@@ -520,6 +520,29 @@ async function main() {
     case "status":
       await cmdStatus();
       break;
+    case "evidence": {
+      // Foto de la página donde se ve el trabajo (commit, PR aprobado, documento…), no del código.
+      const url = arg("--url");
+      const evSub = process.argv[3];
+      if ((evSub !== "shot" && evSub !== "login") || !url) {
+        throw new Error('evidence shot --url "<página>" [--date YYYY-MM-DD] [--name <archivo>] | evidence login --url "<página>"');
+      }
+      const { capturePage, loginForEvidence } = await import("../dev/shot.js");
+      if (evSub === "login") {
+        console.log(JSON.stringify(await loginForEvidence({ url, dataDir: dataDir(), channel: arg("--channel") }), null, 2));
+        break;
+      }
+      const { todayLocalYmd } = await import("./riporHttp.js");
+      const shot = await capturePage({ url, dateYmd: arg("--date") ?? todayLocalYmd(), name: arg("--name"), dataDir: dataDir() });
+      console.log(
+        JSON.stringify(
+          { ...shot, next: "Revisa la imagen antes de adjuntarla (que se vea el trabajo y no datos sensibles): azure attach --id <n> --files <ruta>" },
+          null,
+          2,
+        ),
+      );
+      break;
+    }
     case "browser": {
       const sub = process.argv[3];
       if (sub === "setup") console.log(JSON.stringify(await writeBrowserSetup(dataDir()), null, 2));
