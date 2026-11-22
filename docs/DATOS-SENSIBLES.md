@@ -23,7 +23,7 @@ base se definen las reglas de cifrado, retención y borrado de la versión multi
 | Clave maestra de la web | Linky | Secreto | Llavero, variable de entorno o secreto de Docker | Nunca se escribe en la base ni en los datos |
 | Cookie de sesión de la web y token CSRF | Linky | Secreto | Navegador; en la base, el hash del id de sesión y el CSRF | `httpOnly`, `SameSite=Strict`, `Secure`; se redactan de los logs |
 | Conversaciones del chat | Linky web | Personal confidencial | Base de datos de la web | AES-256-GCM, clave por persona y propósito (HKDF), id del registro como dato asociado |
-| Adjuntos y fotos de evidencia | Persona | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, permisos `0600`; tipo real verificado por contenido |
+| Adjuntos y fotos de evidencia | Persona | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto con nombre aleatorio, permisos `0600`; tipo real verificado por contenido; cuota por persona |
 | Memoria y fragmentos de conversaciones (texto y vectores) | Linky web | Personal confidencial | Base de datos de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un token |
 | Eventos del calendario | Google Calendar | Personal confidencial | Solo en memoria durante la consulta | El ZIP exportado se borra al leerlo |
 | Correos del día (asunto, personas, fragmento) | Gmail | Personal confidencial | Solo en memoria durante la consulta | No se descarga el cuerpo completo |
@@ -58,15 +58,19 @@ Hoy:
 |---|---|---|
 | Títulos, transcripciones e historial de conversaciones | AES-256-GCM, IV aleatorio de 12 bytes, id del registro como dato asociado | Clave `data` de la persona |
 | Aprobaciones pendientes y nombres de adjuntos | Igual | Clave `data` de la persona |
+| Huella de cada adjunto | HMAC-SHA256 del contenido | Clave `files-mac` de la persona |
 | Memoria y fragmentos (texto y vector) | Igual; el vector también se cifra | Clave `data` de la persona |
-| Contenido de adjuntos | Un archivo `.bin` cifrado por adjunto | Clave `files` de la persona |
+| Contenido de adjuntos | Un archivo cifrado por adjunto, id del adjunto como dato asociado; nombre aleatorio, en una carpeta por persona con nombre derivado de su clave `files-mac`; escritura atómica (temporal y renombre) | Clave `files` de la persona |
 | Secretos de Linky en servidor (PAT, cookies de Azure y Ripor) | Bóveda `secrets/vault.json`, AES-256-GCM, nombre del secreto como dato asociado | Clave `vault` de la persona, solo por entorno |
 | Secretos de Linky en el equipo de la persona | Llavero del sistema operativo | La del sistema |
 
 - Las claves por persona salen de la clave maestra con HKDF-SHA256 (sal: id de la persona; contexto: propósito y versión).
 - Cada dato cifrado lleva un byte de versión: el formato admite cambiar de algoritmo o de clave.
-- Quedan en claro en la base: ids, fechas, rol, nombre y correo de la persona; tipo, tamaño y huella SHA-256 de cada
+- Quedan en claro en la base: ids, fechas, rol, nombre y correo de la persona; tipo, tamaño y nombre en disco de cada
   adjunto; estado de las aprobaciones; y la auditoría (acción, resultado, conteos).
+- Los adjuntos del formato anterior (`files/<persona>/<id>.bin`, huella SHA-256) se recifran al arrancar la web y en
+  cada pasada horaria; mientras tanto se leen en ese formato. Los que ninguna conversación usa se conservan hasta su
+  plazo de retención.
 - El archivo de la base (SQLite, modo WAL) no va cifrado como un todo: se protege el contenido, no los metadatos.
 
 Reglas a implementar:
@@ -140,7 +144,7 @@ para registrar o corregir.
 | Invitación | Aún sin uso en la web; la tabla se purga al usarse o al vencer | 72 h, un solo uso | Alcanza para activar la cuenta sin dejar enlaces vivos |
 | Conversación (con aprobaciones y fragmentos) | Sin plazo; la lista muestra solo las 200 más recientes | 12 meses desde su última actualización | Cubre correcciones de meses anteriores; el registro oficial queda en Azure y Ripor |
 | Recuerdos de la memoria | Sin plazo; la persona los borra | Mientras la cuenta exista | Son preferencias de trabajo, no contenido del día; la persona los ve y borra |
-| Adjuntos y fotos de evidencia | Sin plazo | 12 meses desde la carga, o antes si se borra la conversación que los usa | La evidencia aprobada ya quedó adjunta en Azure o Ripor |
+| Adjuntos y fotos de evidencia | 12 meses desde la carga; antes si se borra la conversación que los usa; 24 h si ninguna conversación los usa. Se purga al arrancar y cada hora | Igual | La evidencia aprobada ya quedó adjunta en Azure o Ripor |
 | Copias descifradas de adjuntos (`scratch/evidence`) | Sin plazo | Se borran al terminar la herramienta; máximo 24 h | Están en claro |
 | Preview del día en la web (`scratch/preview-*.json`) | Sin plazo | Se borra al aplicar o rechazar; máximo 7 días | Solo sirve para esa aprobación |
 | Previews del CLI (`last-*.json`) | Se reemplazan con el siguiente preview del mismo tipo | Se borran al aplicar; máximo 7 días | Igual |
@@ -164,7 +168,7 @@ Hoy:
 
 | Acción | Qué borra | Qué no borra |
 |---|---|---|
-| Borrar una conversación | La conversación, sus aprobaciones y sus fragmentos de memoria (en cascada) | Sus adjuntos y el preview del día en `scratch` |
+| Borrar una conversación | La conversación, sus aprobaciones, sus fragmentos de memoria (en cascada) y los adjuntos que solo ella usa | El preview del día en `scratch` |
 | Borrar un recuerdo o todos | Los recuerdos de la persona | Los fragmentos (se van con su conversación) |
 | Borrar mis datos | Todas las conversaciones (con aprobaciones y fragmentos), registros y archivos cifrados de adjuntos y la carpeta `scratch`; deja el conteo en la auditoría | Recuerdos, sesiones, cuenta y el espacio de Linky (bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones) |
 | Desconectar Azure | El PAT de esa organización y su registro | El token sigue vivo en Azure hasta que la persona lo revoque |
@@ -174,7 +178,7 @@ Hoy:
 Reglas a implementar:
 
 - "Borrar mis datos" también borra recuerdos, previews y adjuntos de reuniones descargados.
-- Borrar una conversación borra los adjuntos que solo ella usa y su preview del día.
+- Borrar una conversación borra su preview del día.
 - Desconectar Google o Ripor borra la carpeta del perfil del navegador correspondiente.
 
 ### Lo que borra el admin al retirar a alguien
@@ -194,7 +198,7 @@ Regla a implementar. Borra en una sola operación:
 | Dónde | Qué |
 |---|---|
 | Base | La fila de la persona; en cascada, sus sesiones, invitaciones, conversaciones, adjuntos, aprobaciones y memoria (las tablas ya tienen `ON DELETE CASCADE`) |
-| Disco | `files/<id>/`, `scratch` y `users/<id>/` completo: bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones |
+| Disco | La carpeta de adjuntos de la persona, `scratch` y `users/<id>/` completo: bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones |
 | Claves | Su clave por persona (con envoltura), para que lo que quede en respaldos no se pueda leer |
 | Auditoría | Se conserva sin datos de la persona: solo el id interno, que ya no se asocia a nadie |
 
@@ -229,14 +233,12 @@ Lo que hoy no cumple las reglas de este documento. Cada fila es una Task por cre
 | El token CSRF se guarda en claro en la base | `web/server/store/db.ts` | Guardar su hash o derivarlo del id de sesión |
 | Las copias descifradas de adjuntos quedan en `scratch/evidence` | `web/server/linky/tools.ts` | Borrarlas al terminar la herramienta |
 | El preview del día de la web queda en `scratch` | `web/server/linky/tools.ts` | Borrarlo al aplicar o rechazar |
-| Borrar una conversación no borra sus adjuntos | `web/server/store/db.ts` | Asociar adjuntos a la conversación y borrarlos con ella |
 | "Borrar mis datos" no borra recuerdos ni el espacio de Linky | `web/server/routes.ts` | Ampliar el borrado según esta regla |
 | Las conversaciones más allá de las 200 recientes no se ven ni se borran desde la web | `web/server/store/db.ts` | Paginación y purga por plazo |
-| No hay plazos de retención fuera de sesiones e invitaciones | `web/server/index.ts` | Purga programada con los plazos aprobados |
+| No hay plazos de retención fuera de sesiones, invitaciones y adjuntos | `web/server/index.ts` | Purga programada con los plazos aprobados |
 | No hay cierre de sesión por inactividad | `web/server/security/auth.ts` | Usar el último uso de la sesión |
 | No hay desactivación ni borrado de cuenta | `web/server/store/db.ts`, `web/server/routes.ts` | Desactivar, borrar y verificar según esta regla |
 | Las claves por persona se derivan de la maestra: no se destruyen por separado | `web/server/security/crypto.ts` | Envoltura de claves por persona |
 | No hay rotación de la clave maestra | `web/server/security/crypto.ts` | Rotación con versión de clave y recifrado por lotes |
 | No hay respaldos | Despliegue | Respaldo diario cifrado, retención y prueba de restauración |
-| La huella SHA-256 de cada adjunto queda en claro: permite confirmar si alguien subió un archivo conocido | `web/server/store/db.ts` | Cifrarla o reemplazarla por un HMAC con clave de la persona |
 | En Windows, Node no aplica los permisos `0600` y `0700`; protege el perfil del usuario del sistema | `agent/`, `web/server/` | Documentarlo en la instalación en el equipo; en Docker (Linux) sí aplican |

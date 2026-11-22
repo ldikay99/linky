@@ -37,6 +37,9 @@ export const MSG = {
   fileType: "Formato no permitido. Usa imágenes, PDF, Word, Excel, PowerPoint o texto.",
   fileVideo: "Videos y audio no se adjuntan.",
   fileTooBig: (mb: number) => `El archivo supera ${mb} MB.`,
+  fileQuotaBytes: (used: string, max: string) =>
+    `No hay espacio para este adjunto: usas ${used} de ${max}. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
+  fileQuotaCount: (max: number) => `Llegaste al máximo de ${max} adjuntos. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
   fileNotFound: "Archivo no encontrado.",
   filePreview: "Este formato no tiene vista previa. Puedes descargarlo.",
 

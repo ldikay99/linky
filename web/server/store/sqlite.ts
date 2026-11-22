@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { KeyRing } from "../security/crypto.js";
 import { loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { sealer } from "./sealed.js";
-import type { MemoryKind, Role, Store, StoredHistory, UserRow } from "./types.js";
+import type { FileRow, FileUsage, MemoryKind, Role, Store, StoredHistory, UserRow } from "./types.js";
 
 type Row = Record<string, unknown>;
 
@@ -63,6 +63,34 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     const r = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as Row | undefined;
     return r ? toUser(r) : null;
   }
+  const toFile = (userId: string, r: Row): FileRow => ({
+    id: String(r.id),
+    userId,
+    name: sealed.fileName.open(userId, String(r.id), buf(r.name)),
+    mediaType: String(r.media_type),
+    kind: String(r.kind),
+    size: Number(r.size),
+    blob: r.blob ? String(r.blob) : null,
+    digest: r.digest ? String(r.digest) : null,
+    createdAt: Number(r.created_at),
+  });
+  function fileUsage(userId: string): FileUsage {
+    const r = db.prepare("SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS n FROM files WHERE user_id = ?").get(userId) as Row;
+    return { bytes: Number(r.bytes), files: Number(r.n) };
+  }
+  /** Ejecuta en una transacción (BEGIN IMMEDIATE: nadie más escribe entre la comprobación y la escritura). */
+  function tx<T>(fn: () => T): T {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const out = fn();
+      db.exec("COMMIT");
+      return out;
+    } catch (e) {
+      db.exec("ROLLBACK");
+      throw e;
+    }
+  }
+
   function deleteSession(idHash: string) {
     db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(idHash);
   }
@@ -77,6 +105,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
 
     // ---- usuarios
+    userIds: async () => (db.prepare("SELECT id FROM users").all() as Row[]).map((r) => String(r.id)),
     userById: async (id) => userById(id),
     async owner() {
       const r = db.prepare("SELECT * FROM users WHERE role = 'owner' ORDER BY created_at LIMIT 1").get() as Row | undefined;
@@ -166,6 +195,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     async deleteConversation(userId, id) {
       return Number(db.prepare("DELETE FROM conversations WHERE id = ? AND user_id = ?").run(id, userId).changes) === 1;
     },
+    conversationIds: async (userId) => (db.prepare("SELECT id FROM conversations WHERE user_id = ?").all(userId) as Row[]).map((r) => String(r.id)),
     async deleteUserData(userId) {
       db.exec("BEGIN");
       try {
@@ -180,32 +210,65 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
 
     // ---- archivos
-    async addFile(f) {
-      db.prepare("INSERT INTO files (id, user_id, name, media_type, kind, size, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run(
-        f.id,
-        f.userId,
-        sealed.fileName.seal(f.userId, f.id, f.name),
-        f.mediaType,
-        f.kind,
-        f.size,
-        f.sha256,
-        f.createdAt,
-      );
+    async addFile(f, quota) {
+      return tx(() => {
+        if (quota) {
+          const usage = fileUsage(f.userId);
+          if (usage.files + 1 > quota.maxFiles) return { ok: false, exceeded: "files", usage } as const;
+          if (usage.bytes + f.size > quota.maxBytes) return { ok: false, exceeded: "bytes", usage } as const;
+        }
+        db.prepare("INSERT INTO files (id, user_id, name, media_type, kind, size, blob, digest, sha256, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)").run(
+          f.id,
+          f.userId,
+          sealed.fileName.seal(f.userId, f.id, f.name),
+          f.mediaType,
+          f.kind,
+          f.size,
+          f.blob,
+          f.digest,
+          f.createdAt,
+        );
+        return { ok: true } as const;
+      });
     },
     async file(userId, id) {
       const r = db.prepare("SELECT * FROM files WHERE id = ? AND user_id = ?").get(id, userId) as Row | undefined;
-      if (!r) return null;
-      return {
-        id: String(r.id),
-        userId,
-        name: sealed.fileName.open(userId, id, buf(r.name)),
-        mediaType: String(r.media_type),
-        kind: String(r.kind),
-        size: Number(r.size),
-        sha256: String(r.sha256),
-        createdAt: Number(r.created_at),
-      };
+      return r ? toFile(userId, r) : null;
     },
+    fileUsage: async (userId) => fileUsage(userId),
+    async linkFiles(userId, conversationId, fileIds) {
+      if (!fileIds.length) return 0;
+      const r = db
+        .prepare(
+          `INSERT OR IGNORE INTO file_links (file_id, conversation_id, user_id, created_at)
+           SELECT f.id, c.id, f.user_id, ? FROM files f JOIN conversations c ON c.id = ? AND c.user_id = f.user_id
+           WHERE f.user_id = ? AND f.id IN (SELECT value FROM json_each(?))`,
+        )
+        .run(now(), conversationId, userId, JSON.stringify(fileIds));
+      return Number(r.changes);
+    },
+    conversationFiles: async (userId, conversationId) =>
+      (db.prepare("SELECT file_id FROM file_links WHERE user_id = ? AND conversation_id = ?").all(userId, conversationId) as Row[]).map((r) => String(r.file_id)),
+    async purgeFiles(userId, rule) {
+      const only = rule.only ? " AND id IN (SELECT value FROM json_each(?))" : "";
+      const params: Array<string | number> = [userId, rule.expireBefore, rule.orphanBefore];
+      if (rule.only) params.push(JSON.stringify(rule.only));
+      const rows = db
+        .prepare(
+          `DELETE FROM files WHERE user_id = ? AND (created_at < ? OR (blob IS NOT NULL AND keep_unlinked = 0 AND created_at < ?
+             AND NOT EXISTS (SELECT 1 FROM file_links l WHERE l.file_id = files.id)))${only} RETURNING id, blob`,
+        )
+        .all(...params) as Row[];
+      return rows.map((r) => ({ id: String(r.id), blob: r.blob ? String(r.blob) : null }));
+    },
+    legacyFiles: async (userId) => (db.prepare("SELECT * FROM files WHERE user_id = ? AND blob IS NULL").all(userId) as Row[]).map((r) => toFile(userId, r)),
+    async upgradeFile(userId, id, blob, digest, keepUnlinked) {
+      const r = db
+        .prepare("UPDATE files SET blob = ?, digest = ?, sha256 = NULL, keep_unlinked = ? WHERE id = ? AND user_id = ? AND blob IS NULL")
+        .run(blob, digest, keepUnlinked ? 1 : 0, id, userId);
+      return Number(r.changes) === 1;
+    },
+    fileBlobs: async (userId) => (db.prepare("SELECT blob FROM files WHERE user_id = ? AND blob IS NOT NULL").all(userId) as Row[]).map((r) => String(r.blob)),
 
     // ---- memoria
     async addMemory(m) {

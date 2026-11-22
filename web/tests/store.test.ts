@@ -40,7 +40,7 @@ async function rawDump(t: TestStore, userId: string): Promise<{ bytes: Buffer; r
     await c.query("SELECT set_config('linky.user_id', $1, true)", [userId]);
     const parts: Buffer[] = [];
     let rows = 0;
-    for (const table of ["users", "sessions", "conversations", "files", "approvals", "memories", "audit"]) {
+    for (const table of ["users", "sessions", "conversations", "files", "file_links", "approvals", "memories", "audit"]) {
       for (const row of (await c.query(`SELECT * FROM ${table}`)).rows as Record<string, unknown>[]) {
         rows++;
         for (const v of Object.values(row)) parts.push(Buffer.isBuffer(v) ? v : Buffer.from(String(v)));
@@ -273,7 +273,7 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     const { store } = await openTestStore(backend);
     const a = await store.createUser("A", null, "member");
     const b = await store.createUser("B", null, "member");
-    const file = { id: randomUUID(), userId: a.id, name: `${SECRET}.png`, mediaType: "image/png", kind: "image", size: 1234, sha256: sha256("png"), createdAt: Date.now() };
+    const file = { id: randomUUID(), userId: a.id, name: `${SECRET}.png`, mediaType: "image/png", kind: "image", size: 1234, blob: hash(), digest: hash(), createdAt: Date.now() };
     await store.addFile(file);
     expect(await store.file(a.id, file.id)).toEqual(file);
     expect(await store.file(b.id, file.id)).toBeNull();
@@ -296,7 +296,7 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     const u = await store.createUser("Persona Visible", null, "member");
     const conv = await store.createConversation(u.id, SECRET);
     await store.saveConversation(u.id, conv, { transcript: [{ id: randomUUID(), role: "user", createdAt: Date.now(), text: SECRET, attachments: [] }], history: { messages: [SECRET], previews: {} } });
-    await store.addFile({ id: randomUUID(), userId: u.id, name: SECRET, mediaType: "text/plain", kind: "text", size: 1, sha256: sha256("a"), createdAt: Date.now() });
+    await store.addFile({ id: randomUUID(), userId: u.id, name: SECRET, mediaType: "text/plain", kind: "text", size: 1, blob: hash(), digest: hash(), createdAt: Date.now() });
     await store.addMemory({ id: randomUUID(), userId: u.id, kind: "fact", conversationId: null, text: SECRET, vector: [0.123456789] });
     await store.addApproval({ id: randomUUID(), userId: u.id, conversationId: conv, toolCallId: "t", toolName: "chat_send", input: { texto: SECRET } });
     const dump = await rawDump(t, u.id);
@@ -473,7 +473,7 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     await t.store.addMemory({ id: randomUUID(), userId: b.id, kind: "fact", conversationId: null, text: "de B", vector: null });
     const pool = rawPool(t.schema);
     try {
-      for (const table of ["conversations", "memories", "files", "approvals"]) {
+      for (const table of ["conversations", "memories", "files", "file_links", "approvals"]) {
         expect((await asPerson(pool, null, (q) => q(`SELECT count(*)::int AS n FROM ${table}`))).rows[0].n).toBe(0);
       }
       const seen = await asPerson(pool, a.id, (q) => q("SELECT user_id FROM conversations"));
@@ -523,7 +523,9 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     const conv = await t.store.createConversation(u.id, "uno");
     await t.store.createSession(hash(), u.id, csrf(), 60_000);
     await t.store.createInvite(hash(), u.id, 60_000);
-    await t.store.addFile({ id: randomUUID(), userId: u.id, name: "a.txt", mediaType: "text/plain", kind: "text", size: 1, sha256: sha256("a"), createdAt: Date.now() });
+    const fileId = randomUUID();
+    await t.store.addFile({ id: fileId, userId: u.id, name: "a.txt", mediaType: "text/plain", kind: "text", size: 1, blob: hash(), digest: hash(), createdAt: Date.now() });
+    expect(await t.store.linkFiles(u.id, conv, [fileId])).toBe(1);
     await t.store.addMemory({ id: randomUUID(), userId: u.id, kind: "chunk", conversationId: conv, text: "x", vector: null });
     await t.store.addApproval({ id: randomUUID(), userId: u.id, conversationId: conv, toolCallId: "t", toolName: "x", input: {} });
     await t.store.audit(u.id, "data.deleted", "0");
@@ -532,12 +534,12 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
       await pool.query("DELETE FROM users WHERE id = $1", [u.id]);
       const counts = await asPerson(pool, u.id, async (q) => {
         const out: Record<string, number> = {};
-        for (const table of ["sessions", "invites", "conversations", "files", "approvals", "memories", "audit"]) {
+        for (const table of ["sessions", "invites", "conversations", "files", "file_links", "approvals", "memories", "audit"]) {
           out[table] = Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1`, [u.id])).rows[0].n);
         }
         return out;
       });
-      expect(counts).toEqual({ sessions: 0, invites: 0, conversations: 0, files: 0, approvals: 0, memories: 0, audit: 1 });
+      expect(counts).toEqual({ sessions: 0, invites: 0, conversations: 0, files: 0, file_links: 0, approvals: 0, memories: 0, audit: 1 });
     } finally {
       await pool.end();
     }

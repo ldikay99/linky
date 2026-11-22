@@ -8,7 +8,22 @@ import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 export type Role = "owner" | "admin" | "member";
 export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number };
 export type SessionRow = { userId: string; csrf: string; expiresAt: number };
-export type FileRow = { id: string; userId: string; name: string; mediaType: string; kind: string; size: number; sha256: string; createdAt: number };
+/**
+ * Adjunto. `blob` es el nombre opaco del archivo cifrado en disco y `digest` la huella HMAC con la clave de la persona.
+ * Los dos son null en un adjunto del formato anterior (`files/<persona>/<id>.bin`) que aún no se recifró.
+ */
+export type FileRow = { id: string; userId: string; name: string; mediaType: string; kind: string; size: number; blob: string | null; digest: string | null; createdAt: number };
+export type FileQuota = { maxBytes: number; maxFiles: number };
+export type FileUsage = { bytes: number; files: number };
+export type AddFileResult = { ok: true } | { ok: false; exceeded: "bytes" | "files"; usage: FileUsage };
+/** Lo necesario para borrar el contenido en disco de un adjunto. */
+export type FileRef = { id: string; blob: string | null };
+/**
+ * Qué adjuntos purgar: cargados antes de `expireBefore` (plazo de retención) o, si ya están en el formato actual,
+ * sin ninguna conversación que los use y cargados antes de `orphanBefore`. `only` limita la purga a esos ids.
+ * Los recifrados desde el formato anterior sin conversación que los usara (keep_unlinked) solo se purgan por plazo.
+ */
+export type FilePurge = { orphanBefore: number; expireBefore: number; only?: string[] };
 export type ApprovalRow = { id: string; userId: string; conversationId: string; toolCallId: string; toolName: string; input: Record<string, unknown>; status: string };
 export type ApprovalStatus = "approved" | "rejected";
 
@@ -46,6 +61,8 @@ export interface Store {
   audit(userId: string | null, action: string, detail?: string): Promise<void>;
 
   // ---- usuarios
+  /** Ids de todas las personas (tareas de mantenimiento: recifrado y limpieza de adjuntos). */
+  userIds(): Promise<string[]>;
   userById(id: string): Promise<UserRow | null>;
   owner(): Promise<UserRow | null>;
   createUser(name: string, email: string | null, role: Role): Promise<UserRow>;
@@ -66,12 +83,30 @@ export interface Store {
   saveConversation(userId: string, id: string, data: { transcript: UiMessage[]; history: StoredHistory }): Promise<void>;
   renameConversation(userId: string, id: string, title: string): Promise<boolean>;
   deleteConversation(userId: string, id: string): Promise<boolean>;
+  /** Todos los ids de conversación de la persona, sin límite. */
+  conversationIds(userId: string): Promise<string[]>;
   /** Borra conversaciones (y sus aprobaciones y fragmentos) y el registro de adjuntos de la persona. Los blobs los borra Files. */
   deleteUserData(userId: string): Promise<{ conversations: number; files: number }>;
 
   // ---- archivos (el contenido va cifrado en disco; aquí solo metadatos)
-  addFile(f: FileRow): Promise<void>;
+  /** Registra el adjunto si cabe en la cuota de la persona (se comprueba y se inserta de forma atómica). */
+  addFile(f: FileRow, quota?: FileQuota): Promise<AddFileResult>;
   file(userId: string, id: string): Promise<FileRow | null>;
+  fileUsage(userId: string): Promise<FileUsage>;
+  /** Marca que una conversación usa esos adjuntos (ignora ids ajenos o inexistentes). Devuelve cuántos enlazó. */
+  linkFiles(userId: string, conversationId: string, fileIds: string[]): Promise<number>;
+  conversationFiles(userId: string, conversationId: string): Promise<string[]>;
+  /** Borra los registros que cumplen la regla de purga y devuelve qué borrar en disco. */
+  purgeFiles(userId: string, rule: FilePurge): Promise<FileRef[]>;
+  /** Adjuntos del formato anterior, pendientes de recifrar. */
+  legacyFiles(userId: string): Promise<FileRow[]>;
+  /**
+   * Pasa un adjunto al formato actual una sola vez (false si otra instancia ya lo hizo). keepUnlinked: ninguna
+   * conversación lo usa; se conserva hasta su plazo en vez de tratarlo como huérfano.
+   */
+  upgradeFile(userId: string, id: string, blob: string, digest: string, keepUnlinked: boolean): Promise<boolean>;
+  /** Nombres en disco de los adjuntos registrados de la persona. */
+  fileBlobs(userId: string): Promise<string[]>;
 
   // ---- memoria (texto y vector cifrados: un vector también puede revelar el contenido)
   addMemory(m: NewMemory): Promise<void>;

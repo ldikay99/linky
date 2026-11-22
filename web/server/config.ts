@@ -31,6 +31,13 @@ const Env = z.object({
   LINKY_WEB_INTERACTIVE_LOGIN: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_OPEN_BROWSER: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(25),
+  /** Cuota de adjuntos por persona: espacio total (MB) y número de archivos. */
+  LINKY_WEB_FILE_QUOTA_MB: z.coerce.number().min(1).max(1_048_576).default(2048),
+  LINKY_WEB_FILE_QUOTA_COUNT: z.coerce.number().int().min(1).max(1_000_000).default(5000),
+  /** Retención de adjuntos desde la carga (docs/DATOS-SENSIBLES.md: 12 meses). */
+  LINKY_WEB_FILE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(365),
+  /** Horas que espera un adjunto cargado que ninguna conversación usa antes de borrarse. */
+  LINKY_WEB_FILE_ORPHAN_HOURS: z.coerce.number().min(1).max(24 * 30).default(24),
   LINKY_WEB_SESSION_HOURS: z.coerce.number().min(1).max(24 * 30).default(24 * 7),
   LINKY_AI_PROVIDER: Provider.default("none"),
   LINKY_AI_MODEL: z.string().optional(),
@@ -95,6 +102,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1",
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
+    files: {
+      quota: { maxBytes: Math.round(e.LINKY_WEB_FILE_QUOTA_MB * 1024 * 1024), maxFiles: e.LINKY_WEB_FILE_QUOTA_COUNT },
+      retentionMs: e.LINKY_WEB_FILE_RETENTION_DAYS * 86_400_000,
+      orphanGraceMs: e.LINKY_WEB_FILE_ORPHAN_HOURS * 3600_000,
+    },
     sessionMs: e.LINKY_WEB_SESSION_HOURS * 3600_000,
     ai: { provider: e.LINKY_AI_PROVIDER, model: e.LINKY_AI_MODEL, maxSteps: e.LINKY_AI_MAX_STEPS, contextChars: e.LINKY_AI_CONTEXT_CHARS },
     embed: { provider: e.LINKY_EMBED_PROVIDER, model: e.LINKY_EMBED_MODEL },
