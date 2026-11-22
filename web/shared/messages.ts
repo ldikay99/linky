@@ -14,8 +14,27 @@ export const MSG = {
   origin: "Origen no permitido.",
   csrf: "La sesión cambió. Recarga la página.",
   session: "Sesión vencida. Recarga la página.",
-  multiLogin: "El inicio de sesión con cuenta llega pronto.",
+  forbidden: "No tienes permiso para esta acción.",
   timeout: "Tardó demasiado. Intenta de nuevo.",
+
+  // cuentas y sesiones
+  loginRequired: "Inicia sesión para continuar.",
+  loginFailed: "Correo o contraseña incorrectos.",
+  loginLocked: (min: number) => `Demasiados intentos. Intenta de nuevo en ${min} minuto${min === 1 ? "" : "s"}.`,
+  loginLocal: "En este equipo se entra directo, sin contraseña.",
+  inviteInvalid: "El enlace venció o ya se usó. Pide uno nuevo a quien administra Linky.",
+  passwordShort: "Usa al menos 12 caracteres.",
+  passwordLong: "Máximo 128 caracteres.",
+  passwordCommon: "Esa contraseña es muy común. Usa una frase que solo tú conozcas.",
+  passwordPersonal: "No uses tu correo ni tu nombre en la contraseña.",
+  passwordMismatch: "Las contraseñas no coinciden.",
+  passwordWrong: "La contraseña actual no es correcta.",
+  emailInvalid: "Escribe un correo válido.",
+  emailTaken: "Ya hay una cuenta con ese correo.",
+  userNotFound: "Persona no encontrada.",
+  selfChange: "No puedes cambiar tu propio rol ni desactivar tu cuenta.",
+  userDisabled: "Esa cuenta está desactivada. Reactívala primero.",
+  ownerChange: "La cuenta dueña del equipo no se cambia desde aquí.",
 
   // chat
   emptyMessage: "Escribe un mensaje o adjunta un archivo.",

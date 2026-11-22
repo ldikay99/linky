@@ -10,6 +10,9 @@ ni lee el trabajo de otra persona en su nombre. Los roles de otras áreas se def
 | user | Cada persona del área de Datos | Registrar su propio día. |
 | admin | Responsable de Linky en el área | Lo mismo que user, más gestionar las cuentas y la operación del servidor. |
 
+En el código, user es `member`. La dueña de una instalación en su propio equipo (modo `single`, rol `owner`) tiene los
+permisos de admin. El servidor valida el rol en cada ruta: una ruta de admin responde 403 a un `member`.
+
 ## Permisos
 
 | Acción | user | admin |
@@ -42,7 +45,10 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat:
 
 ## Sesiones y cuentas
 
-- Contraseña guardada con un hash resistente a fuerza bruta; nunca en texto plano.
-- Bloqueo temporal tras varios intentos fallidos y cierre de sesión por inactividad.
+- Contraseña guardada como hash argon2id; nunca en texto plano. Nadie tiene contraseña por defecto: la persona fija
+  la suya con un enlace de un solo uso que le entrega el admin.
+- Bloqueo progresivo tras intentos fallidos, por cuenta y por IP; vence solo o lo quita el admin.
+- La sesión se cierra tras 12 h sin uso y a los 7 días; la persona puede cerrar la actual o todas.
 - Las cuentas se crean y desactivan por el administrador; una cuenta desactivada no puede iniciar sesión ni conserva
   sesiones abiertas.
+- Reglas y parámetros en `web/README.md` (Cuentas y acceso).

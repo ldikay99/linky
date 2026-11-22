@@ -8,9 +8,9 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { randomUUID } from "node:crypto";
 import type { KeyRing } from "../security/crypto.js";
-import { loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
+import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { sealer } from "./sealed.js";
-import type { FileRow, FileUsage, MemoryKind, Role, Store, StoredHistory, UserRow } from "./types.js";
+import { THROTTLE_KEEP_MS, type FileRow, type FileUsage, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
 
 type Row = Record<string, unknown>;
 
@@ -37,7 +37,7 @@ export function migrateSqlite(db: DatabaseSync, dir?: string): MigrationResult {
       throw new Error(`No se pudo aplicar la migración ${m.version} (${m.name}): ${(e as Error).message}`);
     }
   }
-  return { applied: todo.map((m) => m.version), version: migrations.length, existing: existing && applied.length === 0 };
+  return { applied: todo.map((m) => m.version), version: latestVersion(migrations), existing: existing && applied.length === 0 };
 }
 
 export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migration: MigrationResult } {
@@ -57,6 +57,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     role: r.role as Role,
     onboarded: Number(r.onboarded) === 1,
     createdAt: Number(r.created_at),
+    disabledAt: r.disabled_at === null || r.disabled_at === undefined ? null : Number(r.disabled_at),
   });
 
   function userById(id: string): UserRow | null {
@@ -104,50 +105,116 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       db.prepare("INSERT INTO audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)").run(userId, action, detail ?? null, now());
     },
 
+    async auditEntries(limit) {
+      return (db.prepare("SELECT id, user_id, action, detail, at FROM audit ORDER BY at DESC, id DESC LIMIT ?").all(limit) as Row[]).map((r) => ({
+        id: Number(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        action: String(r.action),
+        detail: r.detail === null ? null : String(r.detail),
+        at: Number(r.at),
+      }));
+    },
+
     // ---- usuarios
     userIds: async () => (db.prepare("SELECT id FROM users").all() as Row[]).map((r) => String(r.id)),
     userById: async (id) => userById(id),
+    async userByEmail(email) {
+      const r = db.prepare("SELECT * FROM users WHERE lower(email) = lower(?)").get(email) as Row | undefined;
+      return r ? toUser(r) : null;
+    },
+    async listUsers() {
+      return (db.prepare("SELECT * FROM users ORDER BY created_at").all() as Row[]).map(toUser);
+    },
     async owner() {
       const r = db.prepare("SELECT * FROM users WHERE role = 'owner' ORDER BY created_at LIMIT 1").get() as Row | undefined;
       return r ? toUser(r) : null;
     },
     async createUser(name, email, role) {
       const id = randomUUID();
-      db.prepare("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES (?, ?, ?, ?, 0, ?)").run(id, name, email, role, now());
+      db.prepare("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES (?, ?, ?, ?, 0, ?)").run(id, name, email?.toLowerCase() ?? null, role, now());
       return userById(id)!;
     },
     async updateUser(id, patch) {
       if (patch.name) db.prepare("UPDATE users SET name = ? WHERE id = ?").run(patch.name, id);
       if (patch.onboarded !== undefined) db.prepare("UPDATE users SET onboarded = ? WHERE id = ?").run(patch.onboarded ? 1 : 0, id);
+      if (patch.email !== undefined) db.prepare("UPDATE users SET email = ? WHERE id = ?").run(patch.email?.toLowerCase() ?? null, id);
+      if (patch.role) db.prepare("UPDATE users SET role = ? WHERE id = ?").run(patch.role, id);
+      if (patch.disabledAt !== undefined) db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(patch.disabledAt, id);
+    },
+
+    // ---- contraseñas e intentos fallidos
+    async passwordHash(userId) {
+      const r = db.prepare("SELECT password_hash FROM credentials WHERE user_id = ?").get(userId) as Row | undefined;
+      return r ? String(r.password_hash) : null;
+    },
+    async setPassword(userId, hash) {
+      db.prepare("INSERT INTO credentials (user_id, password_hash, changed_at) VALUES (?, ?, ?) ON CONFLICT (user_id) DO UPDATE SET password_hash = excluded.password_hash, changed_at = excluded.changed_at").run(
+        userId,
+        hash,
+        now(),
+      );
+    },
+    async throttle(key) {
+      const r = db.prepare("SELECT failures, last_failure_at, locked_until FROM auth_throttle WHERE key = ?").get(key) as Row | undefined;
+      return r ? { failures: Number(r.failures), lastFailureAt: Number(r.last_failure_at), lockedUntil: r.locked_until === null ? null : Number(r.locked_until) } : null;
+    },
+    async addFailure(key, resetMs) {
+      const t = now();
+      // Un solo INSERT … ON CONFLICT: dos intentos simultáneos suman los dos.
+      const r = db
+        .prepare(
+          "INSERT INTO auth_throttle (key, failures, last_failure_at) VALUES (?, 1, ?) ON CONFLICT (key) DO UPDATE SET failures = CASE WHEN auth_throttle.last_failure_at < ? THEN 1 ELSE auth_throttle.failures + 1 END, last_failure_at = excluded.last_failure_at RETURNING failures",
+        )
+        .get(key, t, t - resetMs) as Row;
+      return Number(r.failures);
+    },
+    async lockThrottle(key, until) {
+      db.prepare("UPDATE auth_throttle SET locked_until = ? WHERE key = ?").run(until, key);
+    },
+    async clearThrottle(key) {
+      db.prepare("DELETE FROM auth_throttle WHERE key = ?").run(key);
     },
 
     // ---- invitaciones y sesiones
     async createInvite(tokenHash, userId, ttlMs) {
       db.prepare("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(tokenHash, userId, now() + ttlMs);
     },
+    async inviteUser(tokenHash) {
+      const r = db.prepare("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at >= ?").get(tokenHash, now()) as Row | undefined;
+      return r ? String(r.user_id) : null;
+    },
     async consumeInvite(tokenHash) {
       // Un solo UPDATE condicionado: dos usos simultáneos del mismo enlace no entran los dos.
       const r = db.prepare("UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at >= ? RETURNING user_id").get(now(), tokenHash, now()) as Row | undefined;
       return r ? String(r.user_id) : null;
     },
-    async createSession(idHash, userId, csrf, ttlMs) {
-      const t = now();
-      db.prepare("INSERT INTO sessions (id_hash, user_id, csrf, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)").run(idHash, userId, csrf, t, t + ttlMs, t);
+    async deleteInvites(userId) {
+      db.prepare("DELETE FROM invites WHERE user_id = ?").run(userId);
     },
-    async session(idHash) {
-      const r = db.prepare("SELECT user_id, csrf, expires_at FROM sessions WHERE id_hash = ?").get(idHash) as Row | undefined;
+    async createSession(idHash, userId, csrfHash, ttlMs) {
+      const t = now();
+      db.prepare("INSERT INTO sessions (id_hash, user_id, csrf_hash, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)").run(idHash, userId, csrfHash, t, t + ttlMs, t);
+    },
+    async session(idHash, idleMs) {
+      const r = db.prepare("SELECT user_id, csrf_hash, expires_at, last_seen FROM sessions WHERE id_hash = ?").get(idHash) as Row | undefined;
       if (!r) return null;
-      if (Number(r.expires_at) < now()) {
+      const t = now();
+      if (Number(r.expires_at) < t || Number(r.last_seen) < t - idleMs) {
         deleteSession(idHash);
         return null;
       }
-      db.prepare("UPDATE sessions SET last_seen = ? WHERE id_hash = ?").run(now(), idHash);
-      return { userId: String(r.user_id), csrf: String(r.csrf), expiresAt: Number(r.expires_at) };
+      db.prepare("UPDATE sessions SET last_seen = ? WHERE id_hash = ?").run(t, idHash);
+      return { userId: String(r.user_id), csrfHash: String(r.csrf_hash), expiresAt: Number(r.expires_at), lastSeen: t };
     },
     deleteSession: async (idHash) => deleteSession(idHash),
-    async purgeExpired() {
-      db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(now());
-      db.prepare("DELETE FROM invites WHERE expires_at < ? OR used_at IS NOT NULL").run(now());
+    async deleteSessions(userId, exceptHash) {
+      return Number(db.prepare("DELETE FROM sessions WHERE user_id = ? AND id_hash != ?").run(userId, exceptHash ?? "").changes);
+    },
+    async purgeExpired(idleMs) {
+      const t = now();
+      db.prepare("DELETE FROM sessions WHERE expires_at < ? OR last_seen < ?").run(t, t - idleMs);
+      db.prepare("DELETE FROM invites WHERE expires_at < ? OR used_at IS NOT NULL").run(t);
+      db.prepare("DELETE FROM auth_throttle WHERE last_failure_at < ? AND (locked_until IS NULL OR locked_until < ?)").run(t - THROTTLE_KEEP_MS, t);
     },
 
     // ---- conversaciones

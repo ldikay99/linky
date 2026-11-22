@@ -7,7 +7,7 @@ dictado por voz. Convive con el CLI y el servidor MCP: usa los mismos comandos y
 
 | Capa | Decisión | Por qué |
 | --- | --- | --- |
-| Acceso | Directo en el equipo de la persona (solo loopback, Host validado, cookie segura, CSRF) | El inicio de sesión con cuenta y URL por persona llega con el modo `multi`. |
+| Acceso | `single`: directo en el equipo de la persona (solo loopback, Host validado). `multi`: correo y contraseña (argon2id), roles admin y miembro. Cookie segura y CSRF en los dos | Ver [Cuentas y acceso](#cuentas-y-acceso-modo-multi). |
 | Servidor | Node 26 + TypeScript + Fastify 5 | Mismo lenguaje que el CLI (reutiliza sus 30+ herramientas), tipado de punta a punta, rendimiento y un ecosistema de seguridad maduro (helmet, rate-limit). |
 | IA | AI SDK (`ai`) con proveedores oficiales | Un solo código para OpenAI, Claude, Gemini, Vertex, Mistral y DeepSeek; se cambia con variables de entorno. |
 | Datos | Interfaz `Store` con dos motores: SQLite (`node:sqlite`, por defecto) y PostgreSQL 18 (`pg`, con `DATABASE_URL`) | SQLite: sin servicios extra para una persona. PostgreSQL: servidor del área, con aislamiento por persona (Row Level Security). Mismas rutas, mismo cifrado y migraciones versionadas en los dos. Modelo en `docs/MODELO-DE-DATOS.md`. |
@@ -59,10 +59,55 @@ npm run docker:up     # crea la clave maestra y las contraseñas en .secrets/ (f
 Queda en `http://localhost:4780` y se entra directo, publicado solo en el loopback del anfitrión. El contenedor corre sin root,
 con sistema de archivos de solo lectura, sin capacidades, y guarda todo en el volumen `linky-data` (cifrado).
 Para exponerlo a otras personas: detrás de un proxy TLS con `LINKY_WEB_PUBLIC_URL=https://…`, sin
-`LINKY_WEB_ALLOW_HTTP` y con `LINKY_WEB_TENANCY=multi`.
+`LINKY_WEB_ALLOW_HTTP` y con `LINKY_WEB_TENANCY=multi` (cuentas con contraseña, ver abajo).
 
 En el contenedor no hay pantalla para la ventana de inicio de sesión de Google y Ripor; esos conectores llegan
 con la integración directa de Google Cloud. Azure (token) funciona completo.
+
+## Cuentas y acceso (modo multi)
+
+En modo `single` se entra directo y no hay contraseñas. En modo `multi` cada persona entra con su correo y su
+contraseña; nadie tiene contraseña por defecto.
+
+### Primera cuenta admin
+
+Con la misma configuración del servidor (variables de entorno y base):
+
+```bash
+npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
+```
+
+En Docker:
+
+```bash
+docker compose exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts admin --correo persona@empresa.com --nombre "Nombre Apellido"
+```
+
+Imprime un enlace de un solo uso (`…/#invitacion=…`, vence en 72 h). Al abrirlo, la persona crea su contraseña y entra.
+Desde ahí, el admin crea las demás cuentas en **Personas** (menú de la cuenta) y entrega a cada persona su enlace.
+
+| Comando de `web:cuentas` | Qué hace |
+| --- | --- |
+| `admin --correo … --nombre …` | Crea una cuenta admin y da su enlace. |
+| `enlace --correo …` | Enlace nuevo para fijar contraseña (olvidó la suya o no activó la cuenta); invalida los anteriores y desbloquea. |
+| `desbloquear --correo …` | Quita el bloqueo por intentos fallidos. |
+| `duena --correo …` | Le pone correo a la dueña de una instalación `single` para que entre en `multi` con su historial. |
+| `lista` | Cuentas, rol y estado. |
+
+### Reglas
+
+| Tema | Regla |
+| --- | --- |
+| Contraseña | argon2id de Node (64 MiB, 3 pasadas, 4 carriles), sal por contraseña, comparación en tiempo constante. De 12 a 128 caracteres; no se aceptan las comunes ni las que contienen el correo o el nombre. |
+| Mensajes | El mismo error y el mismo tiempo de respuesta exista o no la cuenta, esté desactivada o no. |
+| Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea la cuenta en Personas o con `web:cuentas`. |
+| Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. Cerrar sesión cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
+| CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
+| Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría. `member` solo lo suyo; las rutas de admin le responden 403. La dueña del modo `single` tiene permisos de admin. |
+| Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados y acciones del admin; sin contraseñas, correos ni IP. |
+
+Al actualizar, la migración 0004 cierra las sesiones abiertas una vez (guardaban el CSRF en claro). En modo `single` la
+sesión se vuelve a crear sola.
 
 ## Base de datos: SQLite o PostgreSQL
 
@@ -72,7 +117,8 @@ necesita nada más. Con `DATABASE_URL` usa PostgreSQL: es lo indicado para el se
 ### Migraciones
 
 El esquema está en migraciones versionadas: `server/store/migrations/sqlite/` y `server/store/migrations/postgres/`,
-archivos `NNNN_nombre.sql` numerados desde 0001 y con el mismo número de versión en los dos motores. Al arrancar, la
+archivos `NNNN_nombre.sql` numerados desde 0001, en orden y sin repetir, con el mismo número de versión en los dos
+motores. Se admite un hueco mientras llega una migración hecha en paralelo en otra rama: se aplica cuando llega. Al arrancar, la
 web aplica las pendientes, cada una en su transacción, y las registra en `schema_migrations` (versión, nombre,
 huella y fecha). Volver a arrancar no repite nada.
 
@@ -152,6 +198,9 @@ y luego `docker compose --profile postgres up -d --build`. Los datos de SQLite n
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio total y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
+| `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
+| `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
+| `LINKY_WEB_INVITE_HOURS` | `72` | Vigencia de los enlaces para activar la cuenta o fijar una contraseña nueva. |
 | `DATABASE_URL` | | PostgreSQL (`postgres://usuario@servidor:5432/base`). Sin ella, SQLite en el directorio de datos. |
 | `LINKY_WEB_DATABASE_PASSWORD_FILE` | | Archivo con la contraseña de la base (secreto de Docker). Tiene prioridad sobre la de la URL. |
 | `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL, si no es pública. |

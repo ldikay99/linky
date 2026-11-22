@@ -99,7 +99,10 @@ export function Sidebar({
   onMemory,
   onOnboarding,
   onDeleteData,
+  onPeople,
+  onPassword,
   onLogout,
+  onLogoutAll,
   onCloseMobile,
 }: {
   session: SessionInfo;
@@ -117,7 +120,10 @@ export function Sidebar({
   onMemory: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
+  onPeople: () => void;
+  onPassword: () => void;
   onLogout: () => void;
+  onLogoutAll: () => void;
   onCloseMobile: () => void;
 }) {
   const [query, setQuery] = useState("");
@@ -146,8 +152,11 @@ export function Sidebar({
     .map((s) => s[0].toUpperCase())
     .join("");
 
+  const admin = session.user.role === "admin" || session.user.role === "owner";
+  const multi = session.tenancy === "multi";
   const items: MenuItem[] = [
     { id: "mem", label: "Memoria", icon: "memory", onSelect: onMemory },
+    ...(admin && multi ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },
     { id: "onb", label: "Configuración inicial", icon: "steps", onSelect: onOnboarding },
     { id: "sep1", separator: true },
@@ -167,7 +176,22 @@ export function Sidebar({
         if (ok) await onDeleteData();
       },
     },
-    ...(session.tenancy === "multi" ? ([{ id: "sep2", separator: true }, { id: "out", label: "Cerrar sesión", icon: "logout", onSelect: onLogout }] as MenuItem[]) : []),
+    ...(multi
+      ? ([
+          { id: "sep2", separator: true },
+          { id: "pwd", label: "Cambiar contraseña", icon: "lock", onSelect: onPassword },
+          { id: "out", label: "Cerrar sesión", icon: "logout", onSelect: onLogout },
+          {
+            id: "outall",
+            label: "Cerrar sesión en todos los equipos",
+            icon: "logout",
+            onSelect: async () => {
+              const ok = await confirm({ title: "Cerrar todas las sesiones", message: "Se cierra tu sesión aquí y en cualquier otro equipo o navegador donde hayas entrado.", confirmLabel: "Cerrar todas" });
+              if (ok) onLogoutAll();
+            },
+          },
+        ] as MenuItem[])
+      : []),
   ];
 
   return (
@@ -262,7 +286,7 @@ export function Sidebar({
             header={
               <>
                 <span className="menu__title">{name}</span>
-                <span className="menu__subtitle">Tus datos se guardan cifrados en este equipo.</span>
+                <span className="menu__subtitle">{multi ? `${session.user.email ?? ""} · ${admin ? "Admin" : "Miembro"}` : "Tus datos se guardan cifrados en este equipo."}</span>
               </>
             }
           />

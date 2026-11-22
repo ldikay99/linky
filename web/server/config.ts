@@ -39,6 +39,10 @@ const Env = z.object({
   /** Horas que espera un adjunto cargado que ninguna conversación usa antes de borrarse. */
   LINKY_WEB_FILE_ORPHAN_HOURS: z.coerce.number().min(1).max(24 * 30).default(24),
   LINKY_WEB_SESSION_HOURS: z.coerce.number().min(1).max(24 * 30).default(24 * 7),
+  /** Horas sin uso tras las que la sesión se cierra. */
+  LINKY_WEB_IDLE_HOURS: z.coerce.number().min(0.25).max(24 * 30).default(12),
+  /** Vigencia de los enlaces para activar la cuenta o fijar una contraseña nueva (un solo uso). */
+  LINKY_WEB_INVITE_HOURS: z.coerce.number().min(1).max(24 * 14).default(72),
   LINKY_AI_PROVIDER: Provider.default("none"),
   LINKY_AI_MODEL: z.string().optional(),
   LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(16),
@@ -108,6 +112,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       orphanGraceMs: e.LINKY_WEB_FILE_ORPHAN_HOURS * 3600_000,
     },
     sessionMs: e.LINKY_WEB_SESSION_HOURS * 3600_000,
+    idleMs: Math.min(e.LINKY_WEB_IDLE_HOURS, e.LINKY_WEB_SESSION_HOURS) * 3600_000,
+    inviteMs: e.LINKY_WEB_INVITE_HOURS * 3600_000,
     ai: { provider: e.LINKY_AI_PROVIDER, model: e.LINKY_AI_MODEL, maxSteps: e.LINKY_AI_MAX_STEPS, contextChars: e.LINKY_AI_CONTEXT_CHARS },
     embed: { provider: e.LINKY_EMBED_PROVIDER, model: e.LINKY_EMBED_MODEL },
     stt: { provider: e.LINKY_STT_PROVIDER, model: e.LINKY_STT_MODEL },
