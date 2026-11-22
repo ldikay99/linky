@@ -6,7 +6,7 @@
   <img alt="Node.js 26" src="https://img.shields.io/badge/Node.js-26-339933?logo=nodedotjs&logoColor=white">
   <img alt="TypeScript" src="https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white">
   <img alt="Azure DevOps" src="https://img.shields.io/badge/Azure_DevOps-REST-0078D7?logo=azuredevops&logoColor=white">
-  <img alt="Playwright" src="https://img.shields.io/badge/Playwright-solo_login-2EAD33?logo=playwright&logoColor=white">
+  <img alt="Playwright" src="https://img.shields.io/badge/Playwright-navegador_de_Linky-2EAD33?logo=playwright&logoColor=white">
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-CLI-555?logo=gnubash&logoColor=white">
 </p>
 
@@ -37,18 +37,16 @@ Linky es un **CLI con skills y servidor MCP** que cualquier asistente de IA pued
 
 Linky sirve para cualquier área, no solo para quien programa. Lo esencial es Azure DevOps y Ripor; Google Chat, Calendar, Gmail y los commits son complementos que activas solo si te sirven.
 
-No es una app ni una página web: son comandos locales. Funciona igual en **Windows, macOS y Linux**, y **no necesita API keys**: lo usas con el asistente de IA que prefieras.
+Son comandos locales, con una interfaz web opcional. Funciona igual en **Windows, macOS y Linux**, y **no necesita API keys**: lo usas con el asistente de IA que prefieras.
 
 ## Cómo funciona
 
-<p align="center">
-  <img src="docs/assets/como-funciona.svg" alt="Tú le pides a tu asistente de IA que registre tu día; la IA usa el CLI de Linky, que habla con Azure DevOps (REST con PAT), Ripor (HTTP con tu sesión) y Google Chat (navegador headless), guarda los secretos en el llavero del sistema y te muestra un preview para que apruebes." width="820">
-</p>
-
 1. **Conectas tus cuentas una sola vez.** Azure con PAT (recomendado) o iniciando sesión en el navegador; Ripor iniciando sesión con tu cuenta de Google. El navegador se abre solo para eso y se cierra solo.
-2. **Desde ahí todo va por petición directa**, sin navegador: rápido y sin depender de la interfaz.
+2. **Desde ahí no se abre ninguna ventana.** Azure y Ripor van por petición directa; Calendar, Gmail y Chat, por el navegador de Linky sin ventana.
 3. **Cada cambio pasa por un preview** con lo que se enviará (antes/después) y un hash. Nada se escribe sin tu aprobación sobre ese preview exacto.
 4. **Linky verifica después de escribir.** Si algo no cuadra, se detiene y te pide reconciliar en lugar de repetir a ciegas.
+
+Diagramas de componentes y del flujo de escritura: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
 ## Reglas que respeta
 
@@ -56,7 +54,7 @@ No es una app ni una página web: son comandos locales. Funciona igual en **Wind
 |---|---|
 | Jornada | **8,5 h** de lunes a jueves, **8 h** los viernes, sumando todos los reportes del día. Nunca más. |
 | Menos horas | Solo si tú lo pides explícitamente para esa fecha. |
-| Fechas | La de hoy en tu equipo. Sin fechas futuras ni fines de semana. |
+| Fechas | Hoy en Colombia (`LINKY_TZ` la cambia). Sin fechas futuras. Fines de semana y festivos solo si trabajaste y lo pides. |
 | Proyecto | El **proyecto de tu área** en Ripor, que no es lo mismo que tus proyectos de Azure. |
 | Tarea | "Tarea Personalizada" por defecto. |
 | Descripción | Breve: resumen en pasado de tu trabajo real; 50 a 500 caracteres. |
@@ -71,7 +69,7 @@ No es una app ni una página web: son comandos locales. Funciona igual en **Wind
 
 ## Empezar
 
-Requisitos: **Node.js 26** y Google Chrome o Microsoft Edge (solo para iniciar sesión).
+Requisitos: **Node.js 26** y Google Chrome o Microsoft Edge (para el navegador de Linky).
 
 ```bash
 git clone https://github.com/ldikay99/linky.git
@@ -93,7 +91,7 @@ npm run linky -- azure orgs                                                     
 ```bash
 npm run linky -- ripor login                                  # abre el navegador; inicias sesión; se cierra solo
 npm run linky -- ripor catalog --from-date <un día que ya reportaste>
-npm run linky -- ripor setup --answers ~/.linky/ripor-setup-answers.json --transporte "🏠 Trabajo Remoto"
+npm run linky -- ripor setup --answers ~/.linky/ripor-setup-answers.json --project "<proyecto de tu área>" --transporte "🏠 Trabajo Remoto"
 ```
 
 **3. Conecta Google** (opcional): `npm run linky -- google login` (una vez). Con esa sesión se leen tus reuniones de Calendar (`calendar day`) y tus correos, y Ripor entra con Google sin abrir ventana. Si tu equipo reporta inicio y cierre de jornada en Google Chat, `chat login` elige ese chat (opcional).
@@ -122,8 +120,8 @@ parámetros tipados en vez de componer comandos. **Ya viene configurado en el re
 al abrir la carpeta, tu asistente detecta el servidor `linky` y solo hay que aprobarlo una vez (tu IA puede hacerlo).
 Si tu cliente no lee esa configuración, `npm run linky -- mcp-config` imprime la configuración para registrarlo.
 
-Las escrituras (`ripor_apply`, `azure_hours_apply`, `chat_send`, `azure_delete`) exigen `approved: true` y el hash del
-preview. Cada herramienta tiene tiempo máximo y Linky cierra todos sus procesos al terminar: no deja navegadores ni
+Las escrituras `ripor_apply`, `azure_hours_apply` y `chat_send` exigen `approved: true` y el hash del preview;
+`azure_delete`, `approved: true`. Cada herramienta tiene tiempo máximo y Linky cierra todos sus procesos al terminar: no deja navegadores ni
 procesos zombis (y `npm run linky -- cleanup` limpia si algo quedó colgado).
 
 También puedes cargar las skills; contienen el flujo completo, las reglas y qué preguntar:
@@ -157,12 +155,15 @@ Excel), dictado por voz y aprobación con un clic. `npm run web:install && npm r
 
 ## Documentación
 
-[Referencia Ripor](docs/REFERENCIA-RIPOR.md) · [Referencia Azure](docs/REFERENCIA-AZURE.md) · [Permisos del PAT](docs/PERMISOS-PAT.md) · [Recordatorio de vencimiento](docs/RECORDATORIO-PAT.md) · [Modo navegador guiado](docs/BROWSER-MCP.md)
+[Arquitectura](docs/ARQUITECTURA.md) · [Referencia Ripor](docs/REFERENCIA-RIPOR.md) · [Referencia Azure](docs/REFERENCIA-AZURE.md) · [Permisos del PAT](docs/PERMISOS-PAT.md) · [Vencimiento del PAT](docs/RECORDATORIO-PAT.md) · [Modo navegador guiado](docs/BROWSER-MCP.md)
+
+Web del área: [Alcance](docs/ALCANCE.md) · [Roles y permisos](docs/ROLES-Y-PERMISOS.md) · [Fuentes de datos](docs/FUENTES-DE-DATOS.md) · [Datos sensibles](docs/DATOS-SENSIBLES.md) · [Modelo de datos](docs/MODELO-DE-DATOS.md)
 
 ## Desarrollo
 
 ```bash
 npm test           # suite con servicios simulados (sin cuentas reales)
+npm run web:test   # pruebas de la web
 npm run typecheck
 npm run scan       # busca secretos en el árbol
 npm run demo:mock  # flujo Azure offline

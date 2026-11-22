@@ -40,8 +40,8 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat:
    rechaza y se vuelve a proponer.
 5. **Conciliación.** Si el resultado de una escritura queda incierto, se revisa el destino antes de repetirla. Nunca se
    reintenta a ciegas.
-6. **Auditoría.** Cada escritura aprobada queda registrada con la persona, la acción, el destino y el resultado, sin
-   secretos.
+6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin
+   contenido ni secretos.
 
 ## Sesiones y cuentas
 

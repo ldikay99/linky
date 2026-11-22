@@ -10,7 +10,8 @@ herramientas locales no puede usarla directamente. El esquema exterior del clien
 - Núcleo determinista: `npm run linky` (Node 26 y `npm ci`).
 - Navegador: servidor público `@playwright/mcp`, iniciado por el cliente MCP destinatario.
 - Azure: PAT en keyring/env/session → **REST oficial Azure WIT**. Con PAT válido NO
-  pedir navegador Azure para leer tareas. Ripor usa solo UI con sesión local dedicada.
+  pedir navegador Azure para leer tareas. Ripor va por HTTP (`docs/REFERENCIA-RIPOR.md`); este
+  modo UI guiado es la alternativa manual.
 - No exportar storage, cookies, tokens, contraseñas, trace/session ni HAR. El perfil
   del navegador conserva su estado autenticado PRIVADAMENTE; Linky no lee esos archivos.
 
@@ -36,7 +37,7 @@ Ambas variantes apuntan al **mismo perfil dedicado**:
 `~/.linky/browser-profiles/ripor`. No apuntar a un perfil Chrome personal ni a la sesión
 del bot actual. Los outputs automáticos quedan fuera del repo, en `browser-output`.
 
-## Qué instala/ejecuta la persona (no ejecutado por este build)
+## Qué instala/ejecuta la persona
 
 1. Revisar e importar MANUALMENTE la configuración apropiada en el cliente local.
    La mayoría de clientes MCP de escritorio/IDE admiten `mcpServers`; VS Code usa `servers`.
@@ -44,7 +45,8 @@ del bot actual. Los outputs automáticos quedan fuera del repo, en `browser-outp
    esquema oficial. No asumir que un plugin propietario comparte ese esquema.
 2. Al habilitar el servidor se ejecuta `npx -y @playwright/mcp@latest --config <ruta>`.
    Esto descarga/ejecuta el paquete npm. **latest cambia**: revisar y fijar una versión
-   tras validarla. No hay dependencia Playwright ni SDK añadida a `package.json` de Linky.
+   tras validarla. `@playwright/mcp` no es dependencia de Linky (Linky solo trae `playwright-core`,
+   opcional, para su propio navegador).
 3. Si falta Chromium, en ese dispositivo ejecutar explícitamente:
    `npx playwright install chromium`. Usar versión compatible con el MCP seleccionado;
    fijar también esa versión si se fija MCP. Descarga binarios (cientos de MB), no abre
@@ -77,7 +79,7 @@ Compatible estructuralmente con el Client del SDK MCP; no se inicia transport de
 La IA anfitriona puede inyectar el cliente o llamar los mismos tools públicos siguiendo
 la skill. Los nombres prefijados por cliente se mapean en ese puente, no se adivinan.
 
-Operaciones implementadas (unit tests; no live test en este build):
+Operaciones implementadas (con pruebas unitarias, sin prueba en vivo):
 
 - `openPublicPage`: `browser_navigate` únicamente a `https://ripor.co/u/horas`.
 - `ensureSession`: snapshot + marcadores positivos UI; desconocido no implica autenticado.
@@ -141,7 +143,7 @@ No presentar comprobación sintáctica de URL como comprobación de destino.
 - Evidencia: **una URL** verificada. Multi-URL en campo UI NO confirmado.
 - Lápiz/X sin nombre: fresh snapshot y contexto de fila, no IDs/refs estáticos.
 
-## Fuentes oficiales consultadas (5 nov 2026, America/Bogota)
+## Fuentes oficiales
 
 - https://github.com/microsoft/playwright-mcp (configuración, stdio, tools/schemas, seguridad)
 - https://playwright.dev/mcp/configuration/user-profile (perfil persistente y exclusión mutua)

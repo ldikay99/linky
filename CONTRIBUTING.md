@@ -24,6 +24,7 @@ Requisitos: [GitHub CLI](https://cli.github.com/) con sesión (`gh auth login`).
 - **Datos sintéticos** en tests y ejemplos (`example.com`, `ExampleOrg`, nombres genéricos).
 - **Fail-closed**: ante una respuesta incierta de Azure, Ripor o Google, detenerse y reconciliar; nunca reintentar a ciegas.
 - **Aprobación de la persona** antes de cualquier escritura (preview + hash). No agregar atajos que la salten.
+- Cambios en `agent/` o `web/`: correr también `npm run web:test` (`contribute` no lo corre).
 - Cambios de comportamiento: actualizar la skill correspondiente (`skills/`) y el README si aplica.
 - Commits y PRs sin líneas de co-autoría ni créditos de herramientas de IA.
 - Funciona en Windows, macOS y Linux: rutas con `path`, sin dependencias nativas nuevas sin necesidad.

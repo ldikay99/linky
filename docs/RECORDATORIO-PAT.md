@@ -1,29 +1,26 @@
-# Recordatorio de vencimiento PAT (local)
+# Vencimiento del PAT
 
-## Qué hace Linky por defecto
+## De dónde sale la fecha
 
-Al ejecutar `npm run linky -- status` (y tras onboarding) muestra días restantes según:
+1. `azure connect` la lee del correo que Azure envía al crear el token ("personal access token added"), con la sesión
+   de Google de Linky. No se le pregunta a la persona.
+2. `npm run linky -- azure expires --from-mail` la vuelve a leer para todas las organizaciones conectadas.
+3. Si la persona la sabe: `azure connect --expires YYYY-MM-DD` o `azure expires --org <url> --date YYYY-MM-DD`.
 
-- `expiresOn` **user-reported** (YYYY-MM-DD)
-- zona IANA del **dispositivo** (`Intl` / confirmación si el agente es remoto)
-- reloj del proceso local (no un servidor Linky)
+Sin correo ni fecha, el vencimiento se detecta cuando el token deja de funcionar.
 
-**No** lee la fecha de vencimiento ni los scopes desde el string del PAT. **No** afirma metadata oficial verificada.
+## Avisos
 
-## Aviso a 7 días
+`npm run linky -- alerts` (y `linky_alerts`) avisa:
 
-Si faltan ≤ 7 días (o ya venció), el CLI emite `patReminder.level = warn_7_days | expired`.
+- 7 días antes del vencimiento o menos, y cuando ya venció.
+- Cuando Azure envía su correo de token por vencer.
+- Cuando el PAT ya no funciona (vencido o revocado).
 
-## Recordatorio del SO (opt-in)
+Cada aviso trae el arreglo: crear un PAT nuevo (Full access, 90 días) y conectarlo con `azure connect`.
 
-`localOsReminderOptIn` es **false** por defecto. Linky **no** instala Task Scheduler / launchd / systemd automáticamente.
+## Recordatorio del sistema operativo
 
-Si activas opt-in, tú instalas el scheduler. Sin scheduler activo, **no** hay garantía de aviso mientras la app no corre.
-
-Ejemplos documentales (no auto):
-
-- Windows: `schtasks` diario → `npm run linky -- status`
-- Linux: systemd user timer / cron
-- macOS: LaunchAgent
-
-Ver también `planLocalOsReminder()` en el CLI status.
+Linky no instala tareas programadas. `npm run linky -- status` incluye `patReminder` y `localOsReminderPlan` (desactivado
+por defecto, `localOsReminderOptIn`); si la persona lo quiere, programa ella misma `npm run linky -- alerts` con
+Task Scheduler (Windows), launchd (macOS) o un timer de systemd/cron (Linux).

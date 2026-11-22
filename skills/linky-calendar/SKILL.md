@@ -8,7 +8,7 @@ description: Leer las reuniones del día en Google Calendar (Meet, grabaciones, 
 **Autor:** Jonathan Contreras
 
 Usa la exportación oficial de Google Calendar con la sesión de Google del perfil de Linky (la misma de Chat y Ripor).
-Si no hay sesión: `npm run linky -- chat login`.
+Si no hay sesión: `npm run linky -- google login`.
 
 ```bash
 npm run linky -- calendar day --date YYYY-MM-DD          # calendario principal de la persona

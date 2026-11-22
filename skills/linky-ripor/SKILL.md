@@ -12,7 +12,7 @@ URL oficial: **https://ripor.co/u/horas**. Núcleo: `npm run linky -- ripor …`
 ## Cómo funciona
 
 - **HTTP por defecto**: el CLI envía las mismas peticiones que el formulario web, con la sesión del usuario guardada en el keyring. Rápido, sin navegador.
-- **Navegador solo para login**: `ripor login` abre Chrome/Edge una vez; al iniciar sesión se cierra solo. Si la sesión vence, el CLI responde `RIPOR_SESSION_EXPIRED` → repetir `ripor login`.
+- **Navegador solo para login**: `ripor login` entra con la sesión de Google del navegador de Linky (`google login`) sin abrir ventana; si no alcanza, abre una ventana que se cierra sola al iniciar sesión. Si la sesión vence, el CLI responde `RIPOR_SESSION_EXPIRED` → repetir `ripor login`.
 - Alternativa sin navegador: `ripor login --paste` (el usuario pega, oculto, el header `cookie` de ripor.co).
 - **Nunca** pidas, leas, copies ni guardes cookies/tokens en el chat, repo, archivos o logs. Si el usuario los pega en el chat, adviértele que cierre sesión en ripor.co para invalidarlos.
 
@@ -49,11 +49,11 @@ Transporte (valores oficiales del formulario): 🚗 Vehículo particular · 🏍
    `--evidence`, `--sustained`) tiene prioridad. Revisa el texto con la persona antes de aprobar.
 8. Preview manual:
    ```bash
-   npm run linky -- ripor preview --notes "<descripción>" --evidence <url1> --evidence <url2> --sustained <horas sustentadas en Azure>
+   npm run linky -- ripor preview --notes "<descripción>" --evidence <url> --sustained <horas sustentadas en Azure>
    # opcionales: --date YYYY-MM-DD --transporte "<label del día>" --task "<label>" --update <reportId>
    ```
-8. Mostrar al usuario `mostrarAlUsuario` y pedir aprobación explícita.
-9. Aplicar con el hash del preview:
+9. Mostrar al usuario `mostrarAlUsuario` y pedir aprobación explícita.
+10. Aplicar con el hash del preview:
    ```bash
    npm run linky -- ripor apply --preview <out> --approve --by <usuario> --snapshot <hash>
    ```
@@ -82,7 +82,7 @@ reporte. Linky bloquea el preview si encuentra una y las quita de las sugerencia
 ## Corregir / borrar
 
 - Corregir: `ripor preview --update <reportId> …` (muestra antes/después) → aprobación → `ripor apply`.
-- Ojo: al **editar**, Ripor guarda la evidencia nueva en `evidence` pero la columna visible `evidencia` conserva la de creación (`ripor list` lo advierte). Para cambiar la evidencia visible: borrar y crear, con aprobación del usuario.
+- Al **editar**, Ripor guarda la evidencia nueva en `evidence` pero la columna visible `evidencia` conserva la de creación (`ripor list` lo advierte). Para cambiar la evidencia visible: borrar y crear, con aprobación del usuario.
 - Borrar: solo si el usuario lo pide con fecha + id: `ripor delete-preview --date <fecha> --id <reportId>` → confirmación separada → `ripor apply … --delete-confirmed`. Nunca borrar+crear como atajo sin permiso.
 
 ## Si algo queda incierto

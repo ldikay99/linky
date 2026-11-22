@@ -88,5 +88,5 @@ escribe y qué guarda. Es la base para el modelo de datos en PostgreSQL y para l
 |---|---|---|
 | `~/.linky` (fuera del repositorio) | `profile.json`, previews (`last-*.json`), `idempotency.json` | Perfil y jornada de la persona, últimas vistas previas y control de duplicados |
 | Llavero del sistema o bóveda cifrada (`vault.json`) | Tokens y cookies | Credenciales de Azure, Ripor y Google |
-| Base de datos de la web (hoy SQLite, pasa a PostgreSQL) | Usuarios, sesiones, conversaciones, adjuntos, memoria, aprobaciones, auditoría | Interfaz web multiusuario |
+| Base de datos de la web (SQLite, o PostgreSQL con `DATABASE_URL`) | Usuarios, sesiones, conversaciones, adjuntos, memoria, aprobaciones, auditoría | Interfaz web multiusuario |
 | Carpeta de adjuntos de la web | Archivos cifrados uno a uno | Evidencias que la persona adjunta en el chat |

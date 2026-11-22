@@ -1,0 +1,142 @@
+# Arquitectura de Linky
+
+Todo pasa por el CLI de Linky (`agent/lib/cli/main.ts`). El servidor MCP y la web no hablan con Azure, Ripor ni
+Google: ejecutan el CLI en un proceso hijo con tiempo máximo y lo cierran al terminar.
+
+## Componentes
+
+```mermaid
+flowchart TB
+  persona(["Persona"])
+
+  subgraph asistente["Asistente de IA de la persona"]
+    ia["Asistente de IA"]
+    skills["Skills y reglas<br>skills/*/SKILL.md · AGENTS.md"]
+    mcp["Servidor MCP<br>agent/lib/mcp · stdio"]
+  end
+
+  subgraph web["Interfaz web · web/"]
+    cliente["Cliente React + Vite<br>web/client"]
+    fastify["Servidor Fastify<br>web/server"]
+    auth["Sesiones y roles<br>security/auth.ts · admin.ts"]
+    motor["Motor de chat y memoria<br>chat/engine.ts · memory/"]
+    proveedor["Proveedor de IA<br>AI SDK · LINKY_AI_PROVIDER"]
+    files["Adjuntos cifrados en disco<br>files/files.ts"]
+    store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
+    keyring["Cifrado AES-256-GCM<br>clave por persona (HKDF)"]
+  end
+
+  cli["CLI de Linky<br>agent/lib/cli/main.ts"]
+  datos[("~/.linky<br>perfil, previews, journal")]
+  secretos[("Llavero del sistema<br>o bóveda vault.json")]
+  nav["Navegador de Linky<br>Playwright · browser-profiles/linky"]
+
+  subgraph servicios["Servicios"]
+    azure["Azure DevOps<br>REST con PAT"]
+    ripor["Ripor<br>HTTP con cookies"]
+    google["Google Calendar · Gmail · Chat"]
+    git["Repos git locales"]
+  end
+
+  persona --> ia
+  persona --> cliente
+  ia -.->|lee| skills
+  ia -->|herramientas MCP| mcp
+  ia -->|npm run linky| cli
+  mcp -->|proceso hijo| cli
+  cliente -->|HTTPS · SSE| fastify
+  fastify --> auth
+  fastify --> motor
+  fastify --> files
+  motor --> proveedor
+  motor -->|"herramientas, proceso hijo por persona"| cli
+  auth --> store
+  motor --> store
+  files --> store
+  keyring --- store
+  keyring --- files
+  keyring -.->|LINKY_VAULT_KEY| cli
+  cli --> datos
+  cli --> secretos
+  cli --> azure
+  cli --> ripor
+  cli --> git
+  cli --> nav
+  nav -->|sin ventana| google
+  nav -.->|ripor login| ripor
+  nav -.->|azure login| azure
+```
+
+| Pieza | Código | Qué hace |
+|---|---|---|
+| CLI | `agent/lib/cli/` | Comandos con salida JSON; reglas de jornada, previews, aprobación y journal. |
+| Servidor MCP | `agent/lib/mcp/server.ts`, `tools.ts` | Traduce cada herramienta tipada a un comando del CLI. Las que usan el navegador van de a una. |
+| Skills | `skills/linky-*/SKILL.md` | Flujo y reglas que sigue el asistente con cada servicio. |
+| Web | `web/server/`, `web/client/` | Chat con las mismas herramientas del MCP más las suyas (`linky/tools.ts`); aprobación con botones. |
+| Store | `web/server/store/` | SQLite (`node:sqlite`) sin `DATABASE_URL`; PostgreSQL (`pg`) con ella, con Row Level Security por persona. Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md). |
+| Cifrado de la web | `web/server/security/crypto.ts`, `store/sealed.ts` | Claves `data`, `files`, `files-mac` y `vault` por persona, derivadas de la clave maestra. |
+| Espacio por persona | `web/server/linky/workspace.ts` | Modo `single`: el `~/.linky` y el llavero de la dueña. Modo `multi`: `users/<id>/linky` y su bóveda. |
+| Secretos del CLI | `agent/lib/security/` | PAT y cookies en el llavero del sistema; con `LINKY_VAULT_KEY`, en la bóveda cifrada. |
+| Navegador de Linky | `agent/lib/browser/` | Un perfil propio (Chrome o Edge). Inicio de sesión visible una vez; Calendar, Gmail y Chat sin ventana. |
+| Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. |
+| Ripor | `agent/lib/ripor/http/` | Las mismas peticiones del formulario de `ripor.co/u/horas` con la sesión guardada. |
+| Desarrollo | `agent/lib/dev/` | `git` sobre los repos registrados y PRs por la API de Azure. |
+| Adaptador eve | `agent/agent.ts`, `agent/tools/` | Opcional: herramientas sobre el núcleo para el agente eve. |
+
+## Escrituras: preview, aprobación y escritura
+
+Aplica a Azure (`preview --day` → `apply`, `azure hours --apply`), Ripor (`ripor preview` → `ripor apply`) y Google
+Chat (`chat draft` → `chat send`).
+
+```mermaid
+sequenceDiagram
+  actor P as Persona
+  participant A as Asistente o web
+  participant C as CLI de Linky
+  participant D as Azure, Ripor o Chat
+
+  A->>C: preview
+  C->>D: lee el estado actual
+  C-->>A: preview con snapshotHash, guardado en un archivo
+  A->>P: muestra el preview
+  P->>A: "sí" o botón Aprobar
+  A->>C: apply --approve --snapshot hash
+  C->>C: revalida reglas y que el hash coincida
+  C->>C: journal en pending
+  C->>D: escribe
+  C->>D: verifica el resultado
+  alt cuadra
+    C-->>A: ok
+  else falla la red o no cuadra
+    C-->>A: unknown: bloquea nuevas escrituras
+    A->>C: reconcile o ripor reconcile
+  end
+```
+
+En la web, el modelo solo solicita la escritura: la herramienta de aplicar no tiene ejecución propia. La solicitud
+queda en `approvals` (cifrada) y se ejecuta cuando la persona pulsa **Aprobar**, si el snapshot coincide con el último
+preview que vio. Cada decisión queda en la auditoría.
+
+## Una petición a la web
+
+```mermaid
+flowchart TD
+  req["Petición a /api"] --> host{"¿Host esperado?"}
+  host -->|no| r421["421"]
+  host -->|sí| origen{"¿POST, PUT, PATCH o DELETE<br>con Origin permitido?"}
+  origen -->|no| r403a["403"]
+  origen -->|sí| publica{"¿Ruta pública?<br>health, login, aceptar invitación"}
+  publica -->|sí| ruta
+  publica -->|no| sesion{"¿Cookie linky_sid con sesión<br>vigente y cuenta activa?"}
+  sesion -->|"no, modo single y GET"| duena["Crea la sesión de la dueña"] --> csrf
+  sesion -->|"no, modo multi"| r401["401: iniciar sesión"]
+  sesion -->|sí| csrf{"¿CSRF válido<br>en escrituras?"}
+  csrf -->|no| r403b["403"]
+  csrf -->|sí| rol{"¿Ruta de admin<br>y rol member?"}
+  rol -->|sí| r403c["403 y auditoría"]
+  rol -->|no| ruta["Ruta"]
+  ruta --> datos[("Store: solo filas de la persona")]
+```
+
+Reglas de contraseña, bloqueo y sesión en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi); roles en
+[ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).

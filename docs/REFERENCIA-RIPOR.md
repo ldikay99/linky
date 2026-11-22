@@ -27,7 +27,7 @@ Respuesta de acciones: `{ type: "success" | "failure" | "redirect" | "error", da
 
 ## Sesión
 
-- `ripor login`: Chrome/Edge instalado, contexto efímero (sin perfil en disco). Al detectar la sesión, las cookies de auth van al keyring y se cierra.
+- `ripor login`: navegador de Linky (perfil compartido con `google login`). Primero entra sin ventana con "Google"; si no alcanza, abre una ventana. Al detectar la sesión, las cookies de auth van al keyring y se cierra.
 - `ripor login --paste`: pegar (oculto) el valor del header `cookie` de una petición a ripor.co.
 - El servidor refresca tokens con `Set-Cookie`; Linky los guarda de nuevo en el keyring.
 - `ripor session --check` valida; `ripor logout` borra del almacén local.
@@ -40,15 +40,14 @@ Respuesta de acciones: `{ type: "success" | "failure" | "redirect" | "error", da
 | Lun–Jue | 8.5 | 08:30–18:00 + pausa comida |
 | Viernes | 8 | 08:00–17:00 + pausa comida |
 
-Fecha = calendario **local del dispositivo**; fechas futuras bloqueadas; fin de semana bloqueado.
+Fecha = hoy en Colombia (`LINKY_TZ` la cambia); fechas futuras bloqueadas; fines de semana y festivos bloqueados salvo `--trabajo-extra`.
 Máximo incluye la suma de todos los reportes del día. Menos horas solo con petición explícita fecha + cantidad.
 
 ## Transporte
 
-Valor de formulario verificado: `trabajo_remoto` (🏠 Trabajo Remoto). Los demás (`vehiculo_particular`,
-`moto_particular`, `transporte_publico`, `carro_compartido`, `bicicleta`, `patineta_electrica`,
-`apps_movilidad`) son **supuestos** y quedan bloqueados hasta verlos en un reporte real:
-registra uno en la web con ese medio y ejecuta `ripor catalog --from-date <fecha>` + `ripor setup`.
+Valores del formulario (`agent/lib/ripor/http/index.ts`): `vehiculo_particular`, `moto_particular`,
+`transporte_publico`, `bicicleta`, `patineta_electrica`, `caminata`, `carpooling` (Carro Compartido),
+`apps_movilidad` y `trabajo_remoto`. `ripor catalog` agrega los que vea en reportes reales y no estén en la lista.
 
 ## Seguridad / idempotencia
 

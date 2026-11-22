@@ -50,8 +50,8 @@ de Ripor (skill `linky-ripor`) y para no inventar trabajo.
 Cada persona tiene SU configuración. Nunca copiar valores de otra persona, de ejemplos ni de este repo.
 Con la credencial conectada, **proponer** respuestas leyendo los datos reales de la persona y **confirmarlas** con ella:
 proyecto y HU donde tiene Tasks asignadas, `Activity`/campos de sus Tasks, quién crea sus HU (`System.CreatedBy`),
-su nombre en Azure (`connectionData`). Lo que no se pueda leer (rol, tag/mención del responsable, almuerzo,
-vencimiento del PAT) se pregunta; si no aplica, se deja vacío — no se inventa.
+su nombre en Azure (`connectionData`). Lo que no se pueda leer (rol, tag/mención del responsable, almuerzo) se
+pregunta; si no aplica, se deja vacío — no se inventa.
 
 Preguntar y guardar (sin defaults inventados de proyecto):
 
@@ -62,7 +62,7 @@ Preguntar y guardar (sin defaults inventados de proyecto):
 5. Quién **crea** y quién **refina** HU (`user_or_ai_with_approval` | `scrum_or_third_party_only`). Si scrum/tercero: al trabajar pedir **ID HU existente**; nunca crear/clonar/mover contra política
 6. Horario: texto ambiguo “lun a vie 8:30–18 y viernes 8–17” → interpretar **lun–jue 08:30–18:00 / viernes 08:00–17:00** y **confirmar**. Preguntar **almuerzo** (minutos/rango); no inventar
 7. Convención de títulos (opcional configurable)
-8. PAT: vencimiento user-reported (90 días recomendado) + tz dispositivo; Full access recomendado con ack (mínimo Work Items R/W)
+8. PAT: Full access recomendado con ack (mínimo Work Items R/W). El vencimiento no se pregunta: `azure expires --from-mail`
 
 ## Dónde colgar las Tasks
 
@@ -221,4 +221,4 @@ Detectar campos por proceso en runtime. No afirmar ejemplos de usuario “verifi
 
 ## Recordatorios PAT
 
-CLI con reloj/tz local; scheduler OS solo opt-in documental.
+`alerts` avisa ≤7 días antes del vencimiento y cuando el PAT deja de funcionar. Ver `docs/RECORDATORIO-PAT.md`.
