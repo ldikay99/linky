@@ -1,4 +1,7 @@
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../server/config.js";
 import { sniff, sniffAudio, safeName } from "../server/files/sniff.js";
@@ -61,6 +64,26 @@ describe("configuración segura", () => {
     expect(() => loadConfig({ LINKY_WEB_HOST: "0.0.0.0" })).toThrow(/https/);
     expect(() => loadConfig({ LINKY_WEB_TENANCY: "multi" })).toThrow(/MASTER_KEY/);
     expect(loadConfig({}).host).toBe("127.0.0.1");
+  });
+  it("la clave del proveedor sale del archivo de secreto y va a la variable del proveedor elegido", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "linky-ai-key-"));
+    const file = path.join(dir, "ai.key");
+    writeFileSync(file, "  clave-de-prueba\n");
+    const env: NodeJS.ProcessEnv = { LINKY_AI_PROVIDER: "google", LINKY_AI_API_KEY_FILE: file };
+    loadConfig(env);
+    expect(env.GOOGLE_GENERATIVE_AI_API_KEY).toBe("clave-de-prueba");
+    // La variable explícita tiene prioridad; un archivo vacío o inexistente no pone nada.
+    const explicit: NodeJS.ProcessEnv = { LINKY_AI_PROVIDER: "google", LINKY_AI_API_KEY_FILE: file, GOOGLE_GENERATIVE_AI_API_KEY: "otra" };
+    loadConfig(explicit);
+    expect(explicit.GOOGLE_GENERATIVE_AI_API_KEY).toBe("otra");
+    const empty = path.join(dir, "vacio.key");
+    writeFileSync(empty, "");
+    const none: NodeJS.ProcessEnv = { LINKY_AI_PROVIDER: "openai", LINKY_AI_API_KEY_FILE: empty };
+    loadConfig(none);
+    expect(none.OPENAI_API_KEY).toBeUndefined();
+    const missing: NodeJS.ProcessEnv = { LINKY_AI_PROVIDER: "anthropic", LINKY_AI_API_KEY_FILE: path.join(dir, "no-existe.key") };
+    loadConfig(missing);
+    expect(missing.ANTHROPIC_API_KEY).toBeUndefined();
   });
   it("valida organización y token sin aceptar basura", () => {
     expect(validOrgUrl("https://dev.azure.com/MiOrg")).toBe(true);

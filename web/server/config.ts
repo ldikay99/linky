@@ -2,12 +2,14 @@
  * Configuración del servidor web, solo por variables de entorno (validadas al arrancar).
  * Proveedor de IA, claves y modelo se fijan aquí: ninguna persona tiene que configurar su IA.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
+/** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
+export const AI_KEY_ENV = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", google: "GOOGLE_GENERATIVE_AI_API_KEY", mistral: "MISTRAL_API_KEY", deepseek: "DEEPSEEK_API_KEY" } as const;
 export type ProviderId = z.infer<typeof Provider>;
 
 const Env = z.object({
@@ -45,6 +47,8 @@ const Env = z.object({
   LINKY_WEB_INVITE_HOURS: z.coerce.number().min(1).max(24 * 14).default(72),
   LINKY_AI_PROVIDER: Provider.default("none"),
   LINKY_AI_MODEL: z.string().optional(),
+  /** Archivo con la clave del proveedor elegido (secreto de Docker). La variable de la clave, si está, tiene prioridad. */
+  LINKY_AI_API_KEY_FILE: z.string().optional(),
   LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(16),
   /** Presupuesto de contexto (caracteres) que se envía al modelo; lo más antiguo se resume. ~3,5 caracteres por token. */
   LINKY_AI_CONTEXT_CHARS: z.coerce.number().int().min(20_000).max(2_000_000).default(140_000),
@@ -70,6 +74,12 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const e = Env.parse(env);
   if (e.LINKY_WEB_MASTER_KEY_FILE) e.LINKY_WEB_MASTER_KEY = readFileSync(e.LINKY_WEB_MASTER_KEY_FILE, "utf8").trim();
+  // Los SDK de los proveedores leen su clave del entorno: la del archivo se pone en la variable del proveedor elegido.
+  const keyEnv = e.LINKY_AI_PROVIDER in AI_KEY_ENV ? AI_KEY_ENV[e.LINKY_AI_PROVIDER as keyof typeof AI_KEY_ENV] : null;
+  if (keyEnv && e.LINKY_AI_API_KEY_FILE && !env[keyEnv]?.trim() && existsSync(e.LINKY_AI_API_KEY_FILE)) {
+    const key = readFileSync(e.LINKY_AI_API_KEY_FILE, "utf8").trim();
+    if (key) env[keyEnv] = key;
+  }
   const loopback = LOOPBACK.has(e.LINKY_WEB_HOST);
   const httpOk = e.LINKY_WEB_ALLOW_HTTP === "1" && (!e.LINKY_WEB_PUBLIC_URL || LOOPBACK.has(new URL(e.LINKY_WEB_PUBLIC_URL).hostname));
   if (!loopback && !httpOk && !e.LINKY_WEB_PUBLIC_URL?.startsWith("https://")) {

@@ -49,6 +49,10 @@ En modo `single` (por defecto) la web usa tu Linky de siempre: lo que ya conecta
 npm run docker:up     # crea la clave maestra y las contraseñas en .secrets/ (fuera de git) y levanta el contenedor
 ```
 
+Proveedor de IA: `LINKY_AI_PROVIDER` (y `LINKY_AI_MODEL` si se quiere otro modelo) en un `.env` junto a
+`docker-compose.yml`, y su clave en `.secrets/ai.key`. Por ejemplo, Gemini con clave de Google AI Studio:
+`LINKY_AI_PROVIDER=google`. Luego `npm run docker:up`.
+
 Queda en `http://localhost:4780` y se entra directo, publicado solo en el loopback del anfitrión. El contenedor corre sin root,
 con sistema de archivos de solo lectura, sin capacidades, y guarda todo en el volumen `linky-data` (cifrado).
 Para exponerlo a otras personas: detrás de un proxy TLS con `LINKY_WEB_PUBLIC_URL=https://…`, sin
@@ -178,6 +182,7 @@ y luego `docker compose --profile postgres up -d --build`. Los datos de SQLite n
 | `LINKY_AI_PROVIDER` | `none` | `openai`, `anthropic`, `google`, `vertex`, `mistral` o `deepseek`. Sin proveedor, el chat funciona con acciones directas. |
 | `LINKY_AI_MODEL` | según proveedor | Modelo exacto. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` | | Clave del proveedor elegido. |
+| `LINKY_AI_API_KEY_FILE` | | Archivo con la clave del proveedor elegido. En Docker es `.secrets/ai.key` (lo crea `npm run docker:init` vacío). La variable de la clave tiene prioridad. |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI (credenciales por ADC de GCP). |
 | `LINKY_AI_CONTEXT_CHARS` | `140000` | Presupuesto de contexto por turno; lo más antiguo se resume (el historial completo se conserva). |
 | `LINKY_EMBED_PROVIDER` / `LINKY_EMBED_MODEL` | `auto` | Embeddings de la memoria (`openai`, `google`, `vertex`, `mistral`, `none`). Sin ellos, la búsqueda es por palabras. |

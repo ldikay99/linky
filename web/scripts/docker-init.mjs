@@ -2,6 +2,7 @@
  * Crea los secretos de Docker una sola vez, sin imprimirlos, en .secrets/ (ignorado por git y por Docker build) o en
  * LINKY_SECRETS_DIR:
  * - master.key: clave maestra de la web (32 bytes aleatorios), permisos solo para la persona.
+ * - ai.key: clave del proveedor de IA elegido (LINKY_AI_PROVIDER). Se crea vacía; la persona pega ahí su clave.
  * - postgres-admin.password y postgres.password: contraseñas del administrador de PostgreSQL y del rol de la web.
  *   Van con permisos 0644 dentro de la carpeta 0700: en el anfitrión nadie más entra a la carpeta, y dentro del
  *   contenedor el usuario postgres (uid 999, distinto del de la persona) puede leer el archivo montado.
@@ -22,6 +23,12 @@ const secrets = [
     value: () => randomBytes(32).toString("base64"),
     exists: "La clave maestra ya existe en %s (no se cambia: cambiarla deja ilegibles los datos cifrados).",
     created: "Clave maestra creada en %s. Respáldala en un lugar seguro: sin ella no se leen los datos.",
+  },
+  {
+    file: "ai.key",
+    mode: 0o600,
+    value: () => "",
+    created: "Archivo para la clave del proveedor de IA creado en %s (vacío: pega ahí la clave del proveedor elegido).",
   },
   {
     file: "postgres-admin.password",

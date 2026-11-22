@@ -14,10 +14,11 @@ services:
     environment:
       LINKY_WEB_PUBLIC_URL: "http://localhost:${LINKY_WEB_PORT:-4780}"
       LINKY_WEB_MASTER_KEY_FILE: /run/secrets/linky_master_key
-      # Proveedor de IA (none | openai | anthropic | google | vertex | mistral | deepseek) y su clave.
+      # Proveedor de IA (none | openai | anthropic | google | vertex | mistral | deepseek). Su clave va en .secrets/ai.key.
       LINKY_AI_PROVIDER: ${LINKY_AI_PROVIDER:-none}
       LINKY_AI_MODEL: ${LINKY_AI_MODEL:-}
       LINKY_STT_PROVIDER: ${LINKY_STT_PROVIDER:-browser}
+      LINKY_AI_API_KEY_FILE: /run/secrets/linky_ai_key
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
@@ -33,6 +34,7 @@ services:
       LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: ${LINKY_WEB_DATABASE_ALLOW_PLAINTEXT:-0}
     secrets:
       - linky_master_key
+      - linky_ai_key
       - linky_db_password
     depends_on:
       # Solo si el perfil postgres está activo; sin él, la web arranca sola con SQLite.
@@ -107,6 +109,8 @@ volumes:
 secrets:
   linky_master_key:
     file: ${LINKY_SECRETS_DIR:-./.secrets}/master.key
+  linky_ai_key:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/ai.key
   postgres_admin_password:
     file: ${LINKY_SECRETS_DIR:-./.secrets}/postgres-admin.password
   linky_db_password:
