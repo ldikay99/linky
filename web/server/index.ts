@@ -33,7 +33,7 @@ async function main() {
   const config = loadConfig();
   const keys = new KeyRing(await resolveMasterKey(config.masterKey));
   const store = await openStore(config.dataDir, keys, config.database);
-  const files = createFiles(config.dataDir, keys, store);
+  const files = createFiles(config.dataDir, keys, store, { maxUploadBytes: config.maxUploadBytes, ...config.files });
   const workspaces = createWorkspaces(config, keys);
   const ai = createAi(config);
   const memory = createMemory(store, ai.embedder);
@@ -121,6 +121,17 @@ async function main() {
   }
   await store.purgeExpired();
   setInterval(() => void store.purgeExpired().catch((e: Error) => app.log.warn({ err: e.message }, "no se pudieron purgar las sesiones vencidas")), 3600_000).unref();
+  // Adjuntos: recifrado del formato anterior y limpieza (vencidos, huérfanos, sin registro). Solo conteos en el log.
+  const maintainFiles = () =>
+    files
+      .maintain()
+      .then((m) => {
+        if (m.upgraded || m.purged || m.swept || m.missing) app.log.info({ adjuntos: m }, "mantenimiento de adjuntos");
+        if (m.failed) app.log.warn({ adjuntos: m }, "algunos adjuntos no se pudieron recifrar o limpiar; se reintenta en la próxima pasada");
+      })
+      .catch((e: Error) => app.log.warn({ err: e.message }, "no se pudo hacer el mantenimiento de adjuntos"));
+  await maintainFiles();
+  setInterval(() => void maintainFiles(), 3600_000).unref();
 
   await app.listen({ host: config.host, port: config.port });
   const url = config.dev ? config.publicUrl.replace(`:${config.port}`, ":5173") : config.publicUrl;

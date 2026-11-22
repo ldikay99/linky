@@ -12,7 +12,7 @@ import pg from "pg";
 import type { KeyRing } from "../security/crypto.js";
 import { loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { sealer } from "./sealed.js";
-import { isUuid, type DatabaseConfig, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
+import { isUuid, type DatabaseConfig, type FileRow, type FileUsage, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
 
 type Row = Record<string, unknown>;
 type Db = Pick<pg.PoolClient, "query">;
@@ -175,6 +175,23 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     createdAt: ms(r.created_at),
   });
 
+  const toFile = (userId: string, r: Row): FileRow => ({
+    id: String(r.id),
+    userId,
+    name: sealed.fileName.open(userId, String(r.id), buf(r.name)),
+    mediaType: String(r.media_type),
+    kind: String(r.kind),
+    size: Number(r.size),
+    blob: r.blob ? String(r.blob) : null,
+    digest: r.digest ? String(r.digest) : null,
+    createdAt: ms(r.created_at),
+  });
+  async function fileUsage(db: Db, userId: string): Promise<FileUsage> {
+    const r = (await db.query("SELECT COALESCE(sum(size), 0)::bigint AS bytes, count(*)::int AS n FROM files WHERE user_id = $1", [userId])).rows[0] as Row;
+    return { bytes: Number(r.bytes), files: Number(r.n) };
+  }
+  const uuids = (ids: string[]) => ids.filter(isUuid);
+
   async function deleteSession(idHash: string) {
     await pool.query("DELETE FROM sessions WHERE id_hash = $1", [idHash]);
   }
@@ -190,6 +207,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     },
 
     // ---- usuarios
+    userIds: async () => ((await pool.query("SELECT id FROM users")).rows as Row[]).map((r) => String(r.id)),
     async userById(id) {
       if (!isUuid(id)) return null;
       const r = (await pool.query("SELECT * FROM users WHERE id = $1", [id])).rows[0] as Row | undefined;
@@ -294,6 +312,8 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       const r = await asUser(userId, (db) => db.query("DELETE FROM conversations WHERE id = $1 AND user_id = $2", [id, userId]));
       return r.rowCount === 1;
     },
+    conversationIds: (userId) =>
+      asUser(userId, async (db) => ((await db.query("SELECT id FROM conversations WHERE user_id = $1", [userId])).rows as Row[]).map((r) => String(r.id))),
     deleteUserData: (userId) =>
       asUser(userId, async (db) => {
         const conversations = (await db.query("DELETE FROM conversations WHERE user_id = $1", [userId])).rowCount ?? 0;
@@ -302,37 +322,90 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       }),
 
     // ---- archivos
-    async addFile(f) {
-      await asUser(f.userId, (db) =>
-        db.query("INSERT INTO files (id, user_id, name, media_type, kind, size, sha256, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)", [
+    addFile: (f, quota) =>
+      asUser(f.userId, async (db) => {
+        if (quota) {
+          // Candado de la persona hasta el fin de la transacción: dos cargas a la vez no pasan juntas la cuota.
+          await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`linky-web/adjuntos/${f.userId}`]);
+          const usage = await fileUsage(db, f.userId);
+          if (usage.files + 1 > quota.maxFiles) return { ok: false, exceeded: "files", usage } as const;
+          if (usage.bytes + f.size > quota.maxBytes) return { ok: false, exceeded: "bytes", usage } as const;
+        }
+        await db.query("INSERT INTO files (id, user_id, name, media_type, kind, size, blob, digest, sha256, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NULL, $9)", [
           f.id,
           f.userId,
           sealed.fileName.seal(f.userId, f.id, f.name),
           f.mediaType,
           f.kind,
           f.size,
-          f.sha256,
+          f.blob,
+          f.digest,
           at(f.createdAt),
-        ]),
-      );
-    },
+        ]);
+        return { ok: true } as const;
+      }),
     async file(userId, id) {
       if (!isUuid(id)) return null;
       return asUser(userId, async (db) => {
         const r = (await db.query("SELECT * FROM files WHERE id = $1 AND user_id = $2", [id, userId])).rows[0] as Row | undefined;
-        if (!r) return null;
-        return {
-          id,
-          userId,
-          name: sealed.fileName.open(userId, id, buf(r.name)),
-          mediaType: String(r.media_type),
-          kind: String(r.kind),
-          size: Number(r.size),
-          sha256: String(r.sha256),
-          createdAt: ms(r.created_at),
-        };
+        return r ? toFile(userId, r) : null;
       });
     },
+    fileUsage: (userId) => asUser(userId, (db) => fileUsage(db, userId)),
+    async linkFiles(userId, conversationId, fileIds) {
+      const ids = uuids(fileIds);
+      if (!ids.length || !isUuid(conversationId)) return 0;
+      const r = await asUser(userId, (db) =>
+        db.query(
+          `INSERT INTO file_links (file_id, conversation_id, user_id, created_at)
+           SELECT f.id, c.id, f.user_id, now() FROM files f JOIN conversations c ON c.id = $2 AND c.user_id = f.user_id
+           WHERE f.user_id = $1 AND f.id = ANY($3::uuid[])
+           ON CONFLICT DO NOTHING`,
+          [userId, conversationId, ids],
+        ),
+      );
+      return r.rowCount ?? 0;
+    },
+    async conversationFiles(userId, conversationId) {
+      if (!isUuid(conversationId)) return [];
+      return asUser(userId, async (db) =>
+        ((await db.query("SELECT file_id FROM file_links WHERE user_id = $1 AND conversation_id = $2", [userId, conversationId])).rows as Row[]).map((r) => String(r.file_id)),
+      );
+    },
+    async purgeFiles(userId, rule) {
+      const only = rule.only ? uuids(rule.only) : null;
+      if (only && !only.length) return [];
+      const params: unknown[] = [userId, at(rule.expireBefore), at(rule.orphanBefore)];
+      if (only) params.push(only);
+      const rows = await asUser(userId, async (db) =>
+        (
+          await db.query(
+            `DELETE FROM files f WHERE f.user_id = $1 AND (f.created_at < $2 OR (f.blob IS NOT NULL AND NOT f.keep_unlinked AND f.created_at < $3
+               AND NOT EXISTS (SELECT 1 FROM file_links l WHERE l.file_id = f.id AND l.user_id = f.user_id)))${only ? " AND f.id = ANY($4::uuid[])" : ""}
+             RETURNING f.id, f.blob`,
+            params,
+          )
+        ).rows as Row[],
+      );
+      return rows.map((r) => ({ id: String(r.id), blob: r.blob ? String(r.blob) : null }));
+    },
+    legacyFiles: (userId) =>
+      asUser(userId, async (db) => ((await db.query("SELECT * FROM files WHERE user_id = $1 AND blob IS NULL", [userId])).rows as Row[]).map((r) => toFile(userId, r))),
+    async upgradeFile(userId, id, blob, digest, keepUnlinked) {
+      if (!isUuid(id)) return false;
+      const r = await asUser(userId, (db) =>
+        db.query("UPDATE files SET blob = $1, digest = $2, sha256 = NULL, keep_unlinked = $3 WHERE id = $4 AND user_id = $5 AND blob IS NULL", [
+          blob,
+          digest,
+          keepUnlinked,
+          id,
+          userId,
+        ]),
+      );
+      return r.rowCount === 1;
+    },
+    fileBlobs: (userId) =>
+      asUser(userId, async (db) => ((await db.query("SELECT blob FROM files WHERE user_id = $1 AND blob IS NOT NULL", [userId])).rows as Row[]).map((r) => String(r.blob))),
 
     // ---- memoria
     async addMemory(m) {

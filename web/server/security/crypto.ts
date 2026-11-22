@@ -3,11 +3,12 @@
  * AES-256-GCM con una clave por persona y propósito derivada de la maestra (HKDF-SHA256);
  * el identificador del registro va como AAD, así un dato no se puede mover a otro registro.
  */
-import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 
 const VERSION = 1;
 
-export type Purpose = "data" | "files" | "vault";
+/** files-mac: huella (HMAC) de los adjuntos y nombre de su carpeta; separada de la clave que los cifra. */
+export type Purpose = "data" | "files" | "files-mac" | "vault";
 
 export class KeyRing {
   readonly #master: Buffer;
@@ -42,6 +43,11 @@ export class KeyRing {
     d.setAAD(Buffer.from(aad, "utf8"));
     d.setAuthTag(sealed.subarray(13, 29));
     return Buffer.concat([d.update(sealed.subarray(29)), d.final()]);
+  }
+
+  /** HMAC-SHA256 en hexadecimal con la clave de la persona: huella que solo se puede calcular con su clave. */
+  mac(userId: string, purpose: Purpose, value: Buffer | string): string {
+    return createHmac("sha256", this.key(userId, purpose)).update(value).digest("hex");
   }
 
   sealJson(userId: string, aad: string, value: unknown): Buffer {

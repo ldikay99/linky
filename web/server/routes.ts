@@ -121,7 +121,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   app.delete<{ Params: { id: string } }>("/api/conversations/:id", async (req, reply) => {
     const id = parse(Schemas.id, req.params.id, reply);
     if (!id) return;
-    if (!(await store.deleteConversation(user(req).id, id))) return bad(reply, MSG.conversationNotFound, 404);
+    const u = user(req);
+    const used = await store.conversationFiles(u.id, id);
+    if (!(await store.deleteConversation(u.id, id))) return bad(reply, MSG.conversationNotFound, 404);
+    // Los adjuntos que solo usaba esta conversación se borran con ella (registro y archivo cifrado).
+    await files.releaseConversationFiles(u.id, used);
     return { ok: true };
   });
 
@@ -140,6 +144,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
       }
       if (conversationId && !(await store.conversation(u.id, conversationId))) return bad(reply, MSG.conversationNotFound, 404);
       if (!conversationId) conversationId = await store.createConversation(u.id, NEW_TITLE);
+      // La conversación usa estos adjuntos: dejan de ser huérfanos y se borran con ella.
+      if (attachments.length) await store.linkFiles(u.id, conversationId, attachments.map((a) => a.id));
     } else if (!(await store.conversation(u.id, body.conversationId))) {
       return bad(reply, MSG.conversationNotFound, 404);
     }

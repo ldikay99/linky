@@ -1,43 +1,163 @@
 /**
- * Adjuntos: se guardan cifrados (un archivo por adjunto, AES-256-GCM con la clave de archivos de la persona).
+ * Adjuntos y evidencias de la persona, cifrados en reposo.
+ * - Un archivo por adjunto, AES-256-GCM con la clave `files` de la persona (HKDF desde la maestra) y el id del adjunto
+ *   como dato asociado. En disco: `files/<carpeta>/<blob>`, la carpeta derivada de la clave de la persona y el blob
+ *   aleatorio; nombre, tipo, tamaño y huella van solo en el store (el nombre cifrado; la huella, HMAC de la persona).
+ * - Escritura atómica (temporal + rename): un corte a mitad nunca deja un adjunto a medias con su nombre final.
+ * - Cuota por persona (bytes y número de archivos), comprobada de forma atómica al registrar.
+ * - Mantenimiento (al arrancar y cada hora): recifra los adjuntos del formato anterior (`files/<persona>/<id>.bin`),
+ *   purga los vencidos y los que ninguna conversación usa, y borra del disco lo que no tiene registro.
  * Vista previa y extracción de texto para el modelo (Word, Excel, CSV, texto); PDF e imágenes van directo.
  */
-import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { MSG } from "../../shared/messages.js";
 import type { FilePreview } from "../../shared/protocol.js";
 import type { KeyRing } from "../security/crypto.js";
-import type { FileRow, Store } from "../store/db.js";
+import type { FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
+import { isUuid } from "../store/types.js";
 import { safeName, sniff } from "./sniff.js";
 
 const MAX_ROWS = 2000;
 const MAX_COLS = 60;
 const MAX_TEXT = 400_000;
 
-export function createFiles(dataDir: string, keys: KeyRing, store: Store) {
-  const blobPath = (userId: string, id: string) => path.join(dataDir, "files", userId, `${id}.bin`);
+const HOUR = 3600_000;
+const DAY = 24 * HOUR;
+const BLOB = /^[0-9a-f]{64}$/;
+const TMP = /^\.tmp-[0-9a-f]{24}$/;
+const LEGACY_BLOB = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.bin$/i;
+
+export type FilesOptions = {
+  /** Tamaño máximo por adjunto. */
+  maxUploadBytes?: number;
+  /** Cuota por persona; sin ella no hay límite total. */
+  quota?: FileQuota | null;
+  /** Plazo de retención desde la carga (docs/DATOS-SENSIBLES.md: 12 meses). */
+  retentionMs?: number;
+  /** Tiempo que un adjunto sin conversación espera a que la persona envíe el mensaje. */
+  orphanGraceMs?: number;
+  /** Antigüedad mínima de un archivo del disco sin registro (o temporal) antes de borrarlo. */
+  diskGraceMs?: number;
+  /** Reloj (pruebas). */
+  now?: () => number;
+};
+
+export type Maintenance = { users: number; upgraded: number; missing: number; failed: number; purged: number; swept: number };
+
+const fail = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode });
+const isMissing = (e: unknown) => (e as { code?: string }).code === "ENOENT";
+const listDir = (dir: string) => readdir(dir).catch((e: unknown) => (isMissing(e) ? null : Promise.reject(e)));
+
+/** Tamaño legible en español (KB por debajo de 1 MB). */
+export function formatSize(bytes: number): string {
+  const mb = bytes / 1024 / 1024;
+  if (mb < 1) return `${Math.max(1, Math.ceil(bytes / 1024))} KB`;
+  return `${mb.toLocaleString("es-CO", { maximumFractionDigits: 1 })} MB`;
+}
+
+export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: FilesOptions = {}) {
+  const root = path.join(dataDir, "files");
+  const now = opts.now ?? Date.now;
+  const retentionMs = opts.retentionMs ?? 365 * DAY;
+  const orphanGraceMs = opts.orphanGraceMs ?? DAY;
+  const diskGraceMs = opts.diskGraceMs ?? HOUR;
+  const quota = opts.quota ?? null;
+
+  /** Carpeta de la persona: no revela su id y solo se calcula con su clave. */
+  const dirOf = (userId: string) => path.join(root, keys.mac(userId, "files-mac", "carpeta-de-adjuntos"));
+  const blobPath = (userId: string, blob: string) => {
+    if (!BLOB.test(blob)) throw new Error("Nombre de adjunto inválido.");
+    return path.join(dirOf(userId), blob);
+  };
+  const aadOf = (id: string) => `file-blob:${id}`;
+  // Formato anterior: carpeta con el id de la persona y archivo con el id del adjunto.
+  const legacyDir = (userId: string) => {
+    if (!isUuid(userId)) throw new Error("Id de persona inválido.");
+    return path.join(root, userId);
+  };
+  const legacyPath = (userId: string, id: string) => {
+    if (!isUuid(id)) throw new Error("Id de adjunto inválido.");
+    return path.join(legacyDir(userId), `${id}.bin`);
+  };
+  const legacyAad = (id: string) => `file:${id}`;
+  const digestOf = (userId: string, bytes: Buffer) => keys.mac(userId, "files-mac", bytes);
+  const newBlob = () => randomBytes(32).toString("hex");
+
+  /** Temporal en la misma carpeta, sincronizado a disco, y rename: el nombre final solo existe completo. */
+  async function writeAtomic(file: string, data: Buffer) {
+    const dir = path.dirname(file);
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const tmp = path.join(dir, `.tmp-${randomBytes(12).toString("hex")}`);
+    try {
+      const h = await open(tmp, "wx", 0o600);
+      try {
+        await h.writeFile(data);
+        await h.sync();
+      } finally {
+        await h.close();
+      }
+      await rename(tmp, file);
+    } catch (e) {
+      await rm(tmp, { force: true });
+      throw e;
+    }
+  }
+
+  function quotaError(exceeded: "bytes" | "files", usage: FileUsage, q: FileQuota) {
+    return exceeded === "files" ? fail(MSG.fileQuotaCount(q.maxFiles), 422) : fail(MSG.fileQuotaBytes(formatSize(usage.bytes), formatSize(q.maxBytes)), 413);
+  }
 
   async function save(userId: string, originalName: string, bytes: Buffer): Promise<FileRow> {
-    if (!bytes.length) throw Object.assign(new Error(MSG.fileMissing), { statusCode: 400 });
+    if (!bytes.length) throw fail(MSG.fileMissing, 400);
+    if (opts.maxUploadBytes && bytes.length > opts.maxUploadBytes) throw fail(MSG.fileTooBig(Math.round(opts.maxUploadBytes / 1024 / 1024)), 413);
     const kind = sniff(bytes, originalName);
-    if (!kind) throw Object.assign(new Error(MSG.fileType), { statusCode: 415 });
+    if (!kind) throw fail(MSG.fileType, 415);
+    if (quota) {
+      // Aviso rápido antes de cifrar; la comprobación que cuenta es la atómica de addFile.
+      const usage = await store.fileUsage(userId);
+      if (usage.files + 1 > quota.maxFiles) throw quotaError("files", usage, quota);
+      if (usage.bytes + bytes.length > quota.maxBytes) throw quotaError("bytes", usage, quota);
+    }
     const id = randomUUID();
     let name = safeName(originalName);
     if (!/\.[a-z0-9]{1,8}$/i.test(name)) name = `${name}.${kind.ext}`;
-    const file = blobPath(userId, id);
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    await writeFile(file, keys.seal(userId, "files", `file:${id}`, bytes), { mode: 0o600 });
-    const row: FileRow = { id, userId, name, mediaType: kind.mediaType, kind: kind.kind, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex"), createdAt: Date.now() };
-    await store.addFile(row);
+    const blob = newBlob();
+    const file = blobPath(userId, blob);
+    await writeAtomic(file, keys.seal(userId, "files", aadOf(id), bytes));
+    const row: FileRow = { id, userId, name, mediaType: kind.mediaType, kind: kind.kind, size: bytes.length, blob, digest: digestOf(userId, bytes), createdAt: now() };
+    try {
+      const r = await store.addFile(row, quota ?? undefined);
+      if (!r.ok) throw quotaError(r.exceeded, r.usage, quota!);
+    } catch (e) {
+      await rm(file, { force: true });
+      throw e;
+    }
     return row;
   }
 
+  async function openRow(row: FileRow): Promise<Buffer | null> {
+    const [file, aad] = row.blob ? [blobPath(row.userId, row.blob), aadOf(row.id)] : [legacyPath(row.userId, row.id), legacyAad(row.id)];
+    try {
+      return keys.open(row.userId, "files", aad, await readFile(file));
+    } catch (e) {
+      if (isMissing(e)) return null;
+      throw e;
+    }
+  }
+
+  /** Solo la persona dueña: el store filtra por persona (y en PostgreSQL, además, Row Level Security). */
   async function read(userId: string, id: string): Promise<{ row: FileRow; bytes: Buffer } | null> {
-    const row = await store.file(userId, id);
+    let row = await store.file(userId, id);
     if (!row) return null;
-    const bytes = keys.open(userId, "files", `file:${id}`, await readFile(blobPath(userId, id)));
-    return { row, bytes };
+    let bytes = await openRow(row);
+    if (!bytes && !row.blob) {
+      // Se recifró mientras tanto: el registro ya apunta al formato actual.
+      row = await store.file(userId, id);
+      bytes = row ? await openRow(row) : null;
+    }
+    return row && bytes ? { row, bytes } : null;
   }
 
   async function preview(userId: string, id: string): Promise<FilePreview | null> {
@@ -60,9 +180,154 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store) {
     return { kind: "unsupported", reason: MSG.filePreview };
   }
 
+  async function removeBlobs(userId: string, refs: FileRef[]) {
+    for (const r of refs) await rm(r.blob ? blobPath(userId, r.blob) : legacyPath(userId, r.id), { force: true });
+  }
+
   /** Borra todos los adjuntos cifrados de la persona (el registro lo borra el Store). */
   async function removeAll(userId: string) {
-    await rm(path.join(dataDir, "files", userId), { recursive: true, force: true });
+    await rm(dirOf(userId), { recursive: true, force: true });
+    if (isUuid(userId)) await rm(legacyDir(userId), { recursive: true, force: true });
+  }
+
+  /** Al borrar una conversación: purga los adjuntos que usaba y que ya no usa ninguna otra. */
+  async function releaseConversationFiles(userId: string, fileIds: string[]): Promise<number> {
+    if (!fileIds.length) return 0;
+    const t = now();
+    const refs = await store.purgeFiles(userId, { orphanBefore: t + 1, expireBefore: t - retentionMs, only: fileIds });
+    await removeBlobs(userId, refs);
+    return refs.length;
+  }
+
+  /** Archivo del disco con la antigüedad mínima para borrarlo si no tiene registro. */
+  async function stale(file: string) {
+    const st = await stat(file).catch(() => null);
+    return Boolean(st?.isFile() && now() - st.mtimeMs >= diskGraceMs);
+  }
+
+  /** Borra de la carpeta de la persona los temporales abandonados y los blobs sin registro. No toca nombres ajenos. */
+  async function sweepDir(userId: string): Promise<number> {
+    const dir = dirOf(userId);
+    const names = await listDir(dir);
+    if (!names) return 0;
+    // Los registros se leen después de listar: a un blob recién escrito y aún sin registro lo protege su antigüedad.
+    const known = new Set(await store.fileBlobs(userId));
+    let n = 0;
+    for (const name of names) {
+      if (known.has(name) || !(BLOB.test(name) || TMP.test(name))) continue;
+      const file = path.join(dir, name);
+      if (await stale(file)) {
+        await rm(file, { force: true });
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /** Carpeta del formato anterior: quedan solo los archivos aún sin recifrar; vacía, se borra. */
+  async function sweepLegacyDir(userId: string, pendingIds: Set<string>): Promise<number> {
+    if (!isUuid(userId)) return 0;
+    const dir = legacyDir(userId);
+    const names = await listDir(dir);
+    if (!names) return 0;
+    let n = 0;
+    for (const name of names) {
+      const m = LEGACY_BLOB.exec(name);
+      if (!m || pendingIds.has(m[1].toLowerCase())) continue;
+      const file = path.join(dir, name);
+      if (await stale(file)) {
+        await rm(file, { force: true });
+        n++;
+      }
+    }
+    if (!(await readdir(dir)).length) await rmdir(dir).catch(() => undefined);
+    return n;
+  }
+
+  /** Recifra un adjunto del formato anterior. Si otra instancia se adelantó, descarta su copia. */
+  async function upgradeOne(row: FileRow, keepUnlinked: boolean): Promise<"upgraded" | "missing" | "skipped"> {
+    let sealed: Buffer;
+    try {
+      sealed = await readFile(legacyPath(row.userId, row.id));
+    } catch (e) {
+      if (isMissing(e)) return "missing";
+      throw e;
+    }
+    const bytes = keys.open(row.userId, "files", legacyAad(row.id), sealed);
+    const blob = newBlob();
+    const file = blobPath(row.userId, blob);
+    await writeAtomic(file, keys.seal(row.userId, "files", aadOf(row.id), bytes));
+    if (!(await store.upgradeFile(row.userId, row.id, blob, digestOf(row.userId, bytes), keepUnlinked))) {
+      await rm(file, { force: true });
+      return "skipped";
+    }
+    await rm(legacyPath(row.userId, row.id), { force: true });
+    return "upgraded";
+  }
+
+  /**
+   * Formato anterior → actual, sin pérdida: primero enlaza cada adjunto con las conversaciones que lo muestran y luego
+   * lo recifra. Los que ninguna conversación usa (conversación borrada antes de existir los enlaces, o nunca enviados)
+   * se recifran con keep_unlinked: se borran por plazo, no como huérfanos. Un archivo que no abre (otra clave maestra)
+   * queda tal cual, con su registro.
+   */
+  async function upgradeUser(userId: string, out: Maintenance) {
+    const legacy = await store.legacyFiles(userId);
+    const pendingIds = new Set<string>();
+    if (legacy.length) {
+      const wanted = new Set(legacy.map((f) => f.id));
+      const used = new Set<string>();
+      for (const cid of await store.conversationIds(userId)) {
+        const conv = await store.conversation(userId, cid).catch(() => null);
+        if (!conv) continue;
+        // Lo que ve la persona y el historial del modelo (un turno sin respuesta solo queda en el historial).
+        const shown = conv.transcript.flatMap((m) => (m.attachments ?? []).map((a) => a.id));
+        const sent = conv.history.messages.flatMap((m) => {
+          const content = (m as { content?: unknown }).content;
+          return Array.isArray(content) ? content.filter((p): p is { type: "attachment"; id: string } => p?.type === "attachment" && typeof p.id === "string").map((p) => p.id) : [];
+        });
+        const ids = new Set([...shown, ...sent].filter((id) => wanted.has(id)));
+        if (ids.size) await store.linkFiles(userId, cid, [...ids]);
+        for (const id of ids) used.add(id);
+      }
+      for (const row of legacy) {
+        const r = await upgradeOne(row, !used.has(row.id)).catch(() => "failed" as const);
+        if (r === "upgraded") out.upgraded++;
+        else if (r === "missing") out.missing++;
+        else if (r === "failed") out.failed++;
+        if (r === "missing" || r === "failed") pendingIds.add(row.id.toLowerCase());
+      }
+    }
+    out.swept += await sweepLegacyDir(userId, pendingIds);
+  }
+
+  async function cleanUser(userId: string, out: Maintenance) {
+    const t = now();
+    const refs = await store.purgeFiles(userId, { orphanBefore: t - orphanGraceMs, expireBefore: t - retentionMs });
+    await removeBlobs(userId, refs);
+    out.purged += refs.length;
+    out.swept += await sweepDir(userId);
+  }
+
+  let running: Promise<Maintenance> | null = null;
+  /** Recifrado y limpieza de todas las personas. Idempotente; dos llamadas a la vez comparten la misma pasada. */
+  function maintain(): Promise<Maintenance> {
+    running ??= (async () => {
+      const out: Maintenance = { users: 0, upgraded: 0, missing: 0, failed: 0, purged: 0, swept: 0 };
+      for (const userId of await store.userIds()) {
+        out.users++;
+        try {
+          await upgradeUser(userId, out);
+          await cleanUser(userId, out);
+        } catch {
+          out.failed++;
+        }
+      }
+      return out;
+    })().finally(() => {
+      running = null;
+    });
+    return running;
   }
 
   /** Texto para el modelo cuando el proveedor no lee el formato de forma nativa. */
@@ -77,7 +342,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store) {
     return null;
   }
 
-  return { save, read, preview, textFor, removeAll };
+  return { save, read, preview, textFor, removeAll, releaseConversationFiles, maintain };
 }
 
 async function readSheets(bytes: Buffer) {

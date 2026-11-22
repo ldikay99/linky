@@ -31,6 +31,8 @@ erDiagram
   users ||--o{ memories : "recuerda"
   conversations ||--o{ approvals : "pide"
   conversations ||--o{ memories : "se indexa en"
+  files ||--o{ file_links : "se usa en"
+  conversations ||--o{ file_links : "usa"
   users ||..o{ audit : "deja rastro (sin llave)"
   users ||..o| user_keys : "planeado: su clave"
 
@@ -73,7 +75,16 @@ erDiagram
     text media_type
     text kind
     bigint size
-    text sha256
+    text blob "nombre en disco, aleatorio"
+    text digest "HMAC de la persona"
+    text sha256 "solo formato anterior"
+    boolean keep_unlinked
+    timestamptz created_at
+  }
+  file_links {
+    uuid file_id FK
+    uuid conversation_id FK
+    uuid user_id FK
     timestamptz created_at
   }
   approvals {
@@ -111,8 +122,8 @@ erDiagram
   }
 ```
 
-`approvals` y `memories` llegan a `conversations` por la llave compuesta `(conversation_id, user_id)`: la base no deja
-colgar una aprobación o un fragmento de la conversación de otra persona.
+`approvals`, `memories` y `file_links` llegan a `conversations` por la llave compuesta `(conversation_id, user_id)`: la
+base no deja colgar una aprobación, un fragmento o un adjunto de la conversación de otra persona.
 
 ## Tablas
 
@@ -188,25 +199,37 @@ para el cierre por inactividad.
 
 ### files — adjuntos
 
-El contenido de cada adjunto va cifrado en disco (`files/<persona>/<id>.bin`, clave `files` de la persona); la tabla
-guarda los metadatos.
+El contenido de cada adjunto va cifrado en disco en `files/<carpeta>/<blob>` (clave `files` de la persona); la carpeta
+es un HMAC con la clave `files-mac` de la persona y el blob es aleatorio. La tabla guarda los metadatos.
 
 | Columna | Tipo | Nulo | Restricciones | Cifrado |
 |---|---|---|---|---|
-| `id` | `uuid` | no | PK; también es el dato asociado del archivo cifrado | no |
+| `id` | `uuid` | no | PK; `UNIQUE (id, user_id)`; también es el dato asociado del archivo cifrado | no |
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
 | `name` | `bytea` | no | nombre original | sí |
 | `media_type` | `text` | no | tipo real verificado por contenido; hasta 255 | no |
 | `kind` | `text` | no | `image`, `pdf`, `word`, `sheet`, `slides` o `text` | no |
 | `size` | `bigint` | no | mayor que 0 | no |
-| `sha256` | `text` | no | 64 caracteres hexadecimales | no (planeado: HMAC) |
+| `blob` | `text` | sí | nombre del archivo en disco: 64 caracteres hexadecimales aleatorios; único | no |
+| `digest` | `text` | sí | huella: HMAC-SHA256 del contenido con la clave `files-mac` de la persona | HMAC |
+| `sha256` | `text` | sí | huella SHA-256 de un adjunto del formato anterior; se borra al recifrarlo | no |
+| `keep_unlinked` | `boolean` | no | por defecto `false`; `true` en un adjunto del formato anterior que ninguna conversación usaba al recifrarlo: se borra solo por plazo | no |
 | `created_at` | `timestamptz` | no | plazo de retención | no |
 
-Índice: `files_user (user_id, created_at DESC)`.
+`CHECK files_formato`: formato actual (`blob` y `digest`, sin `sha256`) o anterior (solo `sha256`). Índices:
+`files_user (user_id, created_at DESC)` y `files_legacy (user_id) WHERE blob IS NULL` (adjuntos por recifrar).
 
-Planeado: `sha256` pasa a HMAC con clave de la persona (brecha "huella en claro") y una relación adjunto-conversación
-para borrar los adjuntos que solo usa una conversación al borrarla (brecha "borrar una conversación no borra sus
-adjuntos").
+### file_links — qué conversación usa cada adjunto
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `file_id` | `uuid` | no | FK compuesta `(file_id, user_id)` a `files`, cascada | no |
+| `conversation_id` | `uuid` | no | FK compuesta `(conversation_id, user_id)` a `conversations`, cascada | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `created_at` | `timestamptz` | no | | no |
+
+PK `(file_id, conversation_id)`; índice `file_links_conversation`. Se crea al enviar un mensaje con adjuntos. Un adjunto
+sin enlaces es huérfano: se purga a las 24 h de cargado o al borrar la última conversación que lo usaba.
 
 ### approvals — aprobaciones de escrituras
 
@@ -317,14 +340,14 @@ un valor copiado a otra fila, columna o persona no se descifra.
 | `approvals.input` | `approval:<id>` | JSON de la entrada de la herramienta |
 | `memories.text` | `mem:<id>` | Texto del recuerdo o fragmento |
 | `memories.vector` | `mem-vec:<id>` | JSON del embedding |
-| (disco) `files/<persona>/<id>.bin` | `file:<id>` | Contenido del adjunto (clave `files`) |
+| (disco) `files/<carpeta>/<blob>` | `file-blob:<id>` | Contenido del adjunto (clave `files`) |
 
 El cifrado ocurre en la web (`web/server/store/sealed.ts`), igual para SQLite y PostgreSQL. Por eso los datos se
 pueden copiar de un motor al otro sin descifrarlos.
 
 ## Aislamiento por persona
 
-Las tablas `conversations`, `files`, `approvals` y `memories` tienen Row Level Security con `FORCE` (aplica también al
+Las tablas `conversations`, `files`, `file_links`, `approvals` y `memories` tienen Row Level Security con `FORCE` (aplica también al
 dueño de las tablas) y la política `solo_la_persona`:
 
 ```sql
@@ -359,9 +382,9 @@ El modelo ya tiene lo que necesitan las reglas de `DATOS-SENSIBLES.md`:
 | Sesión: 7 días y cierre tras 12 h sin uso | `sessions.expires_at` (índice) y `last_seen` |
 | Invitación de 72 h y un solo uso | `invites.expires_at` (índice) y `used_at` |
 | Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
-| Adjuntos: 12 meses desde la carga | `files.created_at` (índice con `user_id`) |
+| Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` (índice) |
-| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, invitaciones, conversaciones, adjuntos, aprobaciones y memoria; la auditoría queda con el id suelto; planeado: borra también su fila de `user_keys` |
+| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria; la auditoría queda con el id suelto; planeado: borra también su fila de `user_keys` |
 | Verificación del borrado | Contar por `user_id` en cada tabla debe dar cero (hay una prueba automática que lo hace en PostgreSQL) |
 
 ## Diferencias con el esquema SQLite actual
@@ -381,6 +404,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | `invites.created_at` | No existe | Existe |
 | Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
+| Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback |
 
@@ -393,7 +417,5 @@ Cada una va en las dos carpetas (`sqlite` y `postgres`) con el mismo número.
 | Tabla `user_keys` y versión de clave en lo cifrado | Claves por persona derivadas de la maestra; sin rotación |
 | `users.disabled_at` y borrado de cuenta completa | No hay desactivación ni borrado de cuenta |
 | `sessions.csrf` como hash | Token CSRF en claro |
-| Relación adjunto-conversación | Borrar una conversación no borra sus adjuntos |
-| `files.sha256` como HMAC | Huella de adjuntos en claro |
 | Índice por `sessions.last_seen` | Cierre de sesión por inactividad |
 | Roles separados para migrar y para operar | RLS no protege del rol dueño |
