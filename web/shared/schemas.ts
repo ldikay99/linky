@@ -4,6 +4,7 @@
  */
 import { z } from "zod";
 import { MSG } from "./messages.js";
+import { PASSWORD_MAX, passwordMessage, passwordProblem } from "./password.js";
 
 export const LIMITS = {
   messageChars: 32_000,
@@ -27,6 +28,14 @@ const id = z.uuid({ error: MSG.invalid });
 const text = (max: number) => z.string({ error: MSG.required }).trim().min(1, { error: MSG.required }).max(max, { error: MSG.tooLong(max) });
 const hhmm = z.string().regex(HHMM_RE, { error: MSG.hhmm });
 const toMin = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+const email = z.string({ error: MSG.emailInvalid }).trim().toLowerCase().max(320, { error: MSG.emailInvalid }).pipe(z.email({ error: MSG.emailInvalid }));
+/** Contraseña nueva: la política completa (la regla de no usar el correo o el nombre la aplica el servidor con la cuenta). */
+const newPassword = z.string({ error: MSG.required }).superRefine((v, ctx) => {
+  const p = passwordProblem(v);
+  if (p) ctx.addIssue({ code: "custom", message: passwordMessage(p) });
+});
+/** Contraseña que se compara (inicio de sesión, contraseña actual): sin política, con tope para no gastar de más. */
+const anyPassword = z.string({ error: MSG.required }).min(1, { error: MSG.required }).max(PASSWORD_MAX * 4, { error: MSG.passwordLong });
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMin(s.end) > toMin(s.start), { error: MSG.range, path: ["end"] });
 
 export const Schemas = {
@@ -61,6 +70,14 @@ export const Schemas = {
   devRemove: z.object({ repo: text(500) }),
 
   meeting: z.object({ title: text(300), action: z.enum(["confirm", "ignore"]) }),
+
+  login: z.object({ email, password: anyPassword }),
+  acceptInvite: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/, { error: MSG.inviteInvalid }), password: newPassword }),
+  changePassword: z.object({ current: anyPassword, next: newPassword }),
+  newUser: z.object({ name: text(200), email, role: z.enum(["admin", "member"], { error: MSG.invalid }) }),
+  patchUser: z
+    .object({ role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(), disabled: z.boolean().optional() })
+    .refine((p) => p.role !== undefined || p.disabled !== undefined, { error: MSG.invalid }),
 
   day: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, { error: MSG.invalid }),
 

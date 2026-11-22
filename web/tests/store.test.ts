@@ -18,13 +18,17 @@ afterEach(closeTestStores);
 afterAll(dropTestSchemas);
 
 const MIGRATIONS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../server/store/migrations");
-const VERSION = loadMigrations("sqlite").length;
-const ALL = Array.from({ length: VERSION }, (_, i) => i + 1);
+// Versiones reales: puede haber un hueco mientras una migración hecha en paralelo en otra rama no ha llegado.
+const ALL = loadMigrations("sqlite").map((m) => m.version);
+const VERSION = ALL[ALL.length - 1];
 // Texto que no puede aparecer por casualidad en ids, hashes ni cifrados.
 const SECRET = "Confidencial-Ñandú-Zeta-Persona";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const hash = () => sha256(randomBytes(16));
-const csrf = () => randomBytes(24).toString("base64url");
+/** En la base el CSRF se guarda como hash. */
+const csrf = () => sha256(randomBytes(24));
+const HOUR = 3600_000;
+const PHC = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
 
 /** Todo lo que guarda la base, en bytes, como lo vería alguien con acceso directo a ella (en PostgreSQL, como la persona). */
 async function rawDump(t: TestStore, userId: string): Promise<{ bytes: Buffer; rows: number }> {
@@ -75,6 +79,8 @@ describe("migraciones versionadas", () => {
     const applied = ms.map((m) => ({ version: m.version, name: m.name, checksum: m.checksum }));
     expect(pending(ms, applied)).toEqual([]);
     expect(pending(ms, applied.slice(0, 1)).map((m) => m.version)).toEqual(ALL.slice(1));
+    // La que faltaba (hecha en paralelo) se aplica aunque ya haya una posterior.
+    expect(pending(ms, [applied[0], ...applied.slice(2)]).map((m) => m.version)).toEqual([ALL[1]]);
     expect(() => pending(ms, [{ ...applied[0], checksum: "otra" }])).toThrow(/cambió después de aplicarse/);
     expect(() => pending(ms, [...applied, { version: VERSION + 1, name: "futura", checksum: "x" }])).toThrow(/actualiza Linky/);
   });
@@ -85,8 +91,11 @@ describe("migraciones versionadas", () => {
 
   it("los nombres de archivo y el orden se validan", () => {
     const dir = migrationsCopy("sqlite");
-    writeFileSync(path.join(dir, `${String(VERSION + 2).padStart(4, "0")}_con_hueco.sql`), "SELECT 1;");
+    writeFileSync(path.join(dir, `${String(VERSION).padStart(4, "0")}_repetida.sql`), "SELECT 1;");
     expect(() => loadMigrations("sqlite", dir)).toThrow(/sin orden/);
+    const late = mkdtempSync(path.join(tmpdir(), "linky-mig-sin-0001-"));
+    writeFileSync(path.join(late, "0002_sin_la_primera.sql"), "SELECT 1;");
+    expect(() => loadMigrations("sqlite", late)).toThrow(/sin orden/);
     const bad = migrationsCopy("sqlite");
     writeFileSync(path.join(bad, "9_Mal-Nombre.sql"), "SELECT 1;");
     expect(() => loadMigrations("sqlite", bad)).toThrow(/nombre inválido/);
@@ -152,8 +161,48 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     expect(Math.abs(m.createdAt - Date.now())).toBeLessThan(60_000);
     expect(await store.userById(randomUUID())).toBeNull();
     expect(await store.userById("no-es-un-uuid")).toBeNull();
+    expect(await store.userByEmail("PERSONA@Empresa.co")).toMatchObject({ id: m.id });
+    expect(await store.userByEmail("otra@empresa.co")).toBeNull();
+    const a = await store.createUser("Admin", "Admin@Empresa.co", "admin");
+    expect(a.email).toBe("admin@empresa.co");
+    await store.updateUser(m.id, { role: "admin", disabledAt: 1_700_000_000_000 });
+    expect(await store.userById(m.id)).toMatchObject({ role: "admin", disabledAt: 1_700_000_000_000 });
+    await store.updateUser(m.id, { role: "member", disabledAt: null, email: "Nuevo@Empresa.co" });
+    expect(await store.userById(m.id)).toMatchObject({ role: "member", disabledAt: null, email: "nuevo@empresa.co" });
+    expect((await store.listUsers()).map((u) => u.id)).toEqual([owner.id, m.id, a.id]);
     await store.audit(m.id, "prueba.ok", "1");
+    await sleep(5);
     await store.audit(null, "sistema.ok");
+    const log = await store.auditEntries(10);
+    expect(log.map((e) => e.action)).toEqual(["sistema.ok", "prueba.ok"]);
+    expect(log[1]).toMatchObject({ userId: m.id, detail: "1" });
+  });
+
+  it("contraseñas: solo el hash y una por persona", async () => {
+    const { store } = await openTestStore(backend);
+    const u = await store.createUser("Persona", "p@empresa.co", "member");
+    expect(await store.passwordHash(u.id)).toBeNull();
+    const other = PHC.replace("c2Fs", "b3Ry");
+    await store.setPassword(u.id, PHC);
+    await store.setPassword(u.id, other);
+    expect(await store.passwordHash(u.id)).toBe(other);
+  });
+
+  it("intentos fallidos: suman, se bloquean, se olvidan y se borran", async () => {
+    const { store } = await openTestStore(backend);
+    const key = `cuenta:${hash()}`;
+    expect(await store.throttle(key)).toBeNull();
+    expect(await store.addFailure(key, HOUR)).toBe(1);
+    expect(await store.addFailure(key, HOUR)).toBe(2);
+    const until = Date.now() + 60_000;
+    await store.lockThrottle(key, until);
+    expect(await store.throttle(key)).toMatchObject({ failures: 2, lockedUntil: until });
+    await sleep(20);
+    // Si el último fallo fue hace más de la ventana, vuelve a contar desde 1.
+    expect(await store.addFailure(key, 5)).toBe(1);
+    await store.clearThrottle(key);
+    expect(await store.throttle(key)).toBeNull();
+    await store.purgeExpired(HOUR);
   });
 
   it("sesiones: se guardan por hash, vencen y se borran", async () => {
@@ -161,19 +210,40 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     const u = await store.createUser("Persona", null, "member");
     const [h, expired, purged, token] = [hash(), hash(), hash(), csrf()];
     await store.createSession(h, u.id, token, 60_000);
-    const s = await store.session(h);
-    expect(s).toMatchObject({ userId: u.id, csrf: token });
+    const s = await store.session(h, HOUR);
+    expect(s).toMatchObject({ userId: u.id, csrfHash: token });
     expect(s!.expiresAt).toBeGreaterThan(Date.now());
     await store.createSession(expired, u.id, csrf(), 20);
     await store.createSession(purged, u.id, csrf(), 20);
     await sleep(60);
-    expect(await store.session(expired)).toBeNull();
-    await store.purgeExpired();
-    expect(await store.session(purged)).toBeNull();
-    expect(await store.session(h)).not.toBeNull();
+    expect(await store.session(expired, HOUR)).toBeNull();
+    await store.purgeExpired(HOUR);
+    expect(await store.session(purged, HOUR)).toBeNull();
+    expect(await store.session(h, HOUR)).not.toBeNull();
     await store.deleteSession(h);
-    expect(await store.session(h)).toBeNull();
-    expect(await store.session(hash())).toBeNull();
+    expect(await store.session(h, HOUR)).toBeNull();
+    expect(await store.session(hash(), HOUR)).toBeNull();
+  });
+
+  it("sesiones: se cierran por inactividad y todas a la vez", async () => {
+    const { store } = await openTestStore(backend);
+    const u = await store.createUser("Persona", null, "member");
+    const other = await store.createUser("Otra", null, "member");
+    const [idle, a, b, c] = [hash(), hash(), hash(), hash()];
+    await store.createSession(idle, u.id, csrf(), HOUR);
+    await sleep(40);
+    // La vigencia no alcanza: tras el tiempo sin uso se cierra.
+    expect(await store.session(idle, 20)).toBeNull();
+    expect(await store.session(idle, HOUR)).toBeNull();
+    await store.createSession(a, u.id, csrf(), HOUR);
+    await store.createSession(b, u.id, csrf(), HOUR);
+    await store.createSession(c, other.id, csrf(), HOUR);
+    expect(await store.deleteSessions(u.id, a)).toBe(1);
+    expect(await store.session(a, HOUR)).not.toBeNull();
+    expect(await store.session(b, HOUR)).toBeNull();
+    expect(await store.deleteSessions(u.id)).toBe(1);
+    expect(await store.session(a, HOUR)).toBeNull();
+    expect(await store.session(c, HOUR)).not.toBeNull();
   });
 
   it("invitaciones: un solo uso y con vencimiento", async () => {
@@ -182,12 +252,19 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     const [ok, late] = [hash(), hash()];
     await store.createInvite(ok, u.id, 60_000);
     await store.createInvite(late, u.id, 20);
+    expect(await store.inviteUser(ok)).toBe(u.id);
+    expect(await store.inviteUser(ok)).toBe(u.id);
     expect(await store.consumeInvite(ok)).toBe(u.id);
+    expect(await store.inviteUser(ok)).toBeNull();
     expect(await store.consumeInvite(ok)).toBeNull();
     await sleep(60);
     expect(await store.consumeInvite(late)).toBeNull();
     expect(await store.consumeInvite(hash())).toBeNull();
-    await store.purgeExpired();
+    const again = hash();
+    await store.createInvite(again, u.id, 60_000);
+    await store.deleteInvites(u.id);
+    expect(await store.inviteUser(again)).toBeNull();
+    await store.purgeExpired(HOUR);
   });
 
   it("conversaciones: crear, guardar, renombrar, listar y borrar, cada persona solo lo suyo", async () => {
@@ -508,6 +585,11 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     await expect(t.store.createUser("X", null, "jefe" as never)).rejects.toThrow(/check constraint/);
     await t.store.createUser("Con correo", "Persona@Empresa.co", "member");
     await expect(t.store.createUser("Mismo correo", "persona@empresa.co", "member")).rejects.toThrow(/users_email_unique/);
+    const u = await t.store.userByEmail("persona@empresa.co");
+    // Solo hashes con el formato esperado: ni una contraseña ni un CSRF en claro entran a la base.
+    await expect(t.store.setPassword(u!.id, "contraseña-en-claro")).rejects.toThrow(/check constraint/);
+    await expect(t.store.createSession(hash(), u!.id, randomBytes(24).toString("base64url"), 60_000)).rejects.toThrow(/check constraint/);
+    await expect(t.store.addFailure("cualquier-cosa", HOUR)).rejects.toThrow(/check constraint/);
     await t.store.audit(null, "prueba", "uno");
     const pool = rawPool(t.schema);
     try {
@@ -523,6 +605,7 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     const conv = await t.store.createConversation(u.id, "uno");
     await t.store.createSession(hash(), u.id, csrf(), 60_000);
     await t.store.createInvite(hash(), u.id, 60_000);
+    await t.store.setPassword(u.id, PHC);
     await t.store.addFile({ id: randomUUID(), userId: u.id, name: "a.txt", mediaType: "text/plain", kind: "text", size: 1, sha256: sha256("a"), createdAt: Date.now() });
     await t.store.addMemory({ id: randomUUID(), userId: u.id, kind: "chunk", conversationId: conv, text: "x", vector: null });
     await t.store.addApproval({ id: randomUUID(), userId: u.id, conversationId: conv, toolCallId: "t", toolName: "x", input: {} });
@@ -532,12 +615,12 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
       await pool.query("DELETE FROM users WHERE id = $1", [u.id]);
       const counts = await asPerson(pool, u.id, async (q) => {
         const out: Record<string, number> = {};
-        for (const table of ["sessions", "invites", "conversations", "files", "approvals", "memories", "audit"]) {
+        for (const table of ["sessions", "invites", "credentials", "conversations", "files", "approvals", "memories", "audit"]) {
           out[table] = Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1`, [u.id])).rows[0].n);
         }
         return out;
       });
-      expect(counts).toEqual({ sessions: 0, invites: 0, conversations: 0, files: 0, approvals: 0, memories: 0, audit: 1 });
+      expect(counts).toEqual({ sessions: 0, invites: 0, credentials: 0, conversations: 0, files: 0, approvals: 0, memories: 0, audit: 1 });
     } finally {
       await pool.end();
     }

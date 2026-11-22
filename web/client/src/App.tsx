@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Attachment, SessionInfo } from "../../shared/protocol";
-import { ApiError, api, setCsrf } from "./api";
+import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
+import { PeoplePanel } from "./features/admin/PeoplePanel";
+import { AcceptInviteScreen, LoginScreen } from "./features/auth/AuthScreens";
+import { PasswordDialog } from "./features/auth/PasswordDialog";
 import { clearFileCache } from "./fileCache";
 import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
@@ -45,6 +48,8 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [mobileOpen, setMobileOpen] = useState(false);
   const [panel, setPanel] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [peopleOpen, setPeopleOpen] = useState(false);
+  const [passwordOpen, setPasswordOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
   const [viewer, setViewer] = useState<{ items: Attachment[]; index: number } | null>(null);
   const isMobile = useRef(window.matchMedia("(max-width: 860px)"));
@@ -135,8 +140,20 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
             toast("error", (e as Error).message);
           }
         }}
+        onPeople={() => {
+          setPeopleOpen(true);
+          closeMobile();
+        }}
+        onPassword={() => {
+          setPasswordOpen(true);
+          closeMobile();
+        }}
         onLogout={async () => {
           await api.logout().catch(() => undefined);
+          window.location.replace("/");
+        }}
+        onLogoutAll={async () => {
+          await api.logoutAll().catch(() => undefined);
           window.location.replace("/");
         }}
         onCloseMobile={closeMobile}
@@ -150,6 +167,8 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         onAction={(a) => (a === "open-connectors" ? setPanel(true) : setOnboarding(true))}
       />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
+      {(session.user.role === "admin" || session.user.role === "owner") && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
+      {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
       <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
       {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
@@ -157,22 +176,64 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   );
 }
 
+/** Token del enlace de activación (`#invitacion=…`). Se quita de la barra de direcciones al leerlo. */
+function takeInviteToken(): string | null {
+  const m = /^#invitacion=([A-Za-z0-9_-]+)$/.exec(window.location.hash);
+  if (!m) return null;
+  window.history.replaceState(null, "", window.location.pathname + window.location.search);
+  return m[1];
+}
+
 export function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [locked, setLocked] = useState<string | null>(null);
+  const [invite, setInvite] = useState<string | null>(takeInviteToken);
+  const [needLogin, setNeedLogin] = useState(false);
 
-  useEffect(() => {
-    (async () => {
-      try {
-        const s = await api.session();
-        setCsrf(s.csrf);
-        setSession(s);
-      } catch (e) {
-        setLocked(e instanceof ApiError && e.status === 0 ? "No hay conexión con el servidor de Linky." : (e as Error).message);
-      }
-    })();
+  const load = useCallback(async () => {
+    try {
+      const s = await api.session();
+      setCsrf(s.csrf);
+      setNeedLogin(false);
+      setSession(s);
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "login") return setNeedLogin(true);
+      setLocked(e instanceof ApiError && e.status === 0 ? "No hay conexión con el servidor de Linky." : (e as Error).message);
+    }
   }, []);
 
+  useEffect(() => {
+    if (!invite) void load();
+  }, [invite, load]);
+
+  // El enlace también puede abrirse en una pestaña donde Linky ya estaba abierta (solo cambia el #).
+  useEffect(() => {
+    const onHash = () => {
+      const t = takeInviteToken();
+      if (t) setInvite(t);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
+
+  // Modo multi: si la sesión vence o se cierra en otro equipo, vuelve a la pantalla de inicio de sesión.
+  useEffect(() => {
+    const onLogin = () => {
+      setSession(null);
+      setNeedLogin(true);
+    };
+    window.addEventListener(LOGIN_EVENT, onLogin);
+    return () => window.removeEventListener(LOGIN_EVENT, onLogin);
+  }, []);
+
+  const entered = () => {
+    clearFileCache();
+    setInvite(null);
+    void load();
+  };
+
+  if (invite) return <AcceptInviteScreen token={invite} onDone={entered} />;
+  if (needLogin) return <LoginScreen onDone={entered} />;
   if (locked) return <Locked message={locked} />;
   if (!session) {
     return (

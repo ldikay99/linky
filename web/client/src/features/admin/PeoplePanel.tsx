@@ -1,0 +1,242 @@
+/**
+ * Personas (solo admin): crear cuentas con enlace de activación, cambiar rol, desactivar, desbloquear, dar un enlace
+ * para una contraseña nueva y ver la auditoría. El servidor vuelve a validar el rol en cada ruta.
+ */
+import { useCallback, useEffect, useState, type FormEvent } from "react";
+import type { AccountLink, AdminUser, AuditEntry, SessionInfo } from "../../../../shared/protocol";
+import { Schemas, fieldErrors } from "../../../../shared/schemas";
+import { api } from "../../api";
+import { Icon } from "../../ui/icons";
+import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
+
+const ROLE: Record<AdminUser["role"], string> = { owner: "Dueña", admin: "Admin", member: "Miembro" };
+const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+function LinkBox({ data, onClose }: { data: AccountLink; onClose: () => void }) {
+  const toast = useToast();
+  return (
+    <div className="people-link" role="status">
+      <p>
+        <strong>Enlace para {data.user.email}</strong> · vence {when(data.expiresAt)} · sirve una vez. Entrégalo solo a esa persona: con él crea su contraseña.
+      </p>
+      <div className="people-link__row">
+        <Input readOnly value={data.link} onFocus={(e) => e.currentTarget.select()} aria-label="Enlace de activación" />
+        <Button
+          size="sm"
+          icon="copy"
+          onClick={async () => {
+            await navigator.clipboard.writeText(data.link).catch(() => undefined);
+            toast("ok", "Enlace copiado.");
+          }}
+        >
+          Copiar
+        </Button>
+        <IconButton icon="x" size="sm" label="Ocultar enlace" onClick={onClose} />
+      </div>
+    </div>
+  );
+}
+
+export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
+  const [people, setPeople] = useState<AdminUser[] | null>(null);
+  const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [tab, setTab] = useState<"people" | "audit">("people");
+  const [form, setForm] = useState({ name: "", email: "", role: "member" as "admin" | "member" });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [link, setLink] = useState<AccountLink | null>(null);
+  const toast = useToast();
+  const confirm = useConfirm();
+
+  const load = useCallback(async () => {
+    try {
+      setPeople(await api.people());
+    } catch (e) {
+      setPeople([]);
+      toast("error", (e as Error).message);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    if (!open) return;
+    void load();
+    if (tab === "audit") void api.audit().then(setAudit, (e: Error) => toast("error", e.message));
+  }, [open, tab, load, toast]);
+
+  const act = async (fn: () => Promise<unknown>, ok: string) => {
+    try {
+      await fn();
+      toast("ok", ok);
+      await load();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    }
+  };
+
+  const create = async (e: FormEvent) => {
+    e.preventDefault();
+    const v = Schemas.newUser.safeParse(form);
+    if (!v.success) return setErrors(fieldErrors(v.error));
+    setErrors({});
+    setBusy(true);
+    try {
+      const r = await api.addPerson(v.data.name, v.data.email, v.data.role);
+      setLink(r);
+      setForm({ name: "", email: "", role: "member" });
+      await load();
+    } catch (err) {
+      setErrors({ email: (err as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Overlay open={open} onClose={onClose} kind="sheet" label="Personas">
+      <div className="sheet">
+        <header className="sheet__head">
+          <div>
+            <h2>Personas</h2>
+            <p className="sheet__sub">
+              <Icon name="shield" size={13} /> Cuentas, roles y accesos. No ves conversaciones, memoria, adjuntos ni tokens de nadie.
+            </p>
+          </div>
+          <div className="sheet__actions">
+            <IconButton icon="x" label="Cerrar" side="bottom" onClick={onClose} />
+          </div>
+        </header>
+        <div className="people-tabs" role="tablist">
+          <button type="button" role="tab" aria-selected={tab === "people"} className={tab === "people" ? "is-active" : ""} onClick={() => setTab("people")}>
+            Cuentas
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "audit"} className={tab === "audit" ? "is-active" : ""} onClick={() => setTab("audit")}>
+            Auditoría
+          </button>
+        </div>
+        <div className="sheet__body">
+          {tab === "people" ? (
+            <>
+              <form className="people-add" onSubmit={(e) => void create(e)} noValidate>
+                <Field label="Nombre" error={errors.name}>
+                  {(id) => <Input id={id} value={form.name} maxLength={200} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
+                </Field>
+                <Field label="Correo" error={errors.email}>
+                  {(id) => <Input id={id} type="email" value={form.email} maxLength={320} onChange={(e) => setForm({ ...form, email: e.target.value })} />}
+                </Field>
+                <Field label="Rol">
+                  {(id) => (
+                    <Select
+                      id={id}
+                      value={form.role}
+                      onChange={(role) => setForm({ ...form, role })}
+                      options={[
+                        { value: "member", label: "Miembro" },
+                        { value: "admin", label: "Admin" },
+                      ]}
+                    />
+                  )}
+                </Field>
+                <Button variant="primary" size="md" icon="plus" type="submit" loading={busy}>
+                  Crear cuenta
+                </Button>
+              </form>
+              {link && <LinkBox data={link} onClose={() => setLink(null)} />}
+              {people === null ? (
+                <div className="center pad">
+                  <Spinner size={20} />
+                </div>
+              ) : (
+                <ul className="people-list">
+                  {people.map((p) => {
+                    const self = p.id === session.user.id;
+                    const fixed = self || p.role === "owner";
+                    const locked = p.lockedUntil && p.lockedUntil > Date.now();
+                    return (
+                      <li key={p.id} className={`person ${p.disabled ? "is-disabled" : ""}`}>
+                        <div className="person__meta">
+                          <span className="person__name">
+                            {p.name || p.email || "(sin nombre)"} {self && <span className="muted small">(tú)</span>}
+                          </span>
+                          <span className="person__sub">{p.email ?? "sin correo"}</span>
+                          <span className="person__tags">
+                            <span className="tag">{ROLE[p.role]}</span>
+                            {p.disabled && <span className="tag tag--warn">Desactivada</span>}
+                            {!p.disabled && !p.hasPassword && <span className="tag">Sin activar</span>}
+                            {locked && <span className="tag tag--warn">Bloqueada hasta {when(p.lockedUntil!)}</span>}
+                          </span>
+                        </div>
+                        <div className="person__actions">
+                          {locked && (
+                            <Button size="sm" icon="lock" onClick={() => void act(() => api.unlockPerson(p.id), "Cuenta desbloqueada.")}>
+                              Desbloquear
+                            </Button>
+                          )}
+                          {!p.disabled && p.email && (
+                            <Button
+                              size="sm"
+                              icon="refresh"
+                              onClick={async () => {
+                                try {
+                                  setLink(await api.personLink(p.id));
+                                } catch (e) {
+                                  toast("error", (e as Error).message);
+                                }
+                              }}
+                            >
+                              Enlace nuevo
+                            </Button>
+                          )}
+                          {!fixed && (
+                            <Button size="sm" variant="ghost" onClick={() => void act(() => api.updatePerson(p.id, { role: p.role === "admin" ? "member" : "admin" }), "Rol actualizado.")}>
+                              {p.role === "admin" ? "Hacer miembro" : "Hacer admin"}
+                            </Button>
+                          )}
+                          {!fixed && (
+                            <Button
+                              size="sm"
+                              variant={p.disabled ? "secondary" : "danger"}
+                              onClick={async () => {
+                                if (!p.disabled) {
+                                  const ok = await confirm({
+                                    title: "Desactivar cuenta",
+                                    message: `${p.name || p.email} no podrá entrar y se cerrarán sus sesiones. Sus datos no se borran. Pídele que revoque su token de Azure DevOps y cierre Ripor y Google.`,
+                                    confirmLabel: "Desactivar",
+                                    tone: "danger",
+                                  });
+                                  if (!ok) return;
+                                }
+                                await act(() => api.updatePerson(p.id, { disabled: !p.disabled }), p.disabled ? "Cuenta reactivada." : "Cuenta desactivada.");
+                              }}
+                            >
+                              {p.disabled ? "Reactivar" : "Desactivar"}
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </>
+          ) : audit === null ? (
+            <div className="center pad">
+              <Spinner size={20} />
+            </div>
+          ) : (
+            <ul className="audit-list">
+              {audit.map((a) => (
+                <li key={a.id}>
+                  <span className="audit-list__at">{when(a.at)}</span>
+                  <span className="audit-list__action">{a.action}</span>
+                  <span className="audit-list__who">{a.who ?? (a.userId ? "cuenta borrada" : "sistema")}</span>
+                  {a.detail && <span className="audit-list__detail">{a.detail}</span>}
+                </li>
+              ))}
+              {!audit.length && <li className="muted small">Sin registros.</li>}
+            </ul>
+          )}
+        </div>
+      </div>
+    </Overlay>
+  );
+}

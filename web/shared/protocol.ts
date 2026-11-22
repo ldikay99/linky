@@ -66,7 +66,7 @@ export type StreamEvent =
 export type AiStatus = { configured: boolean; provider: string | null; model: string | null };
 
 export type SessionInfo = {
-  user: { id: string; name: string; email: string | null; role: "owner" | "admin" | "member" };
+  user: { id: string; name: string; email: string | null; role: Role };
   csrf: string;
   ai: AiStatus;
   stt: "server" | "browser";
@@ -77,6 +77,27 @@ export type SessionInfo = {
   interactiveLogin: boolean;
   version: string;
 };
+
+export type Role = "owner" | "admin" | "member";
+
+/** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
+export type AdminUser = {
+  id: string;
+  name: string;
+  email: string | null;
+  role: Role;
+  disabled: boolean;
+  hasPassword: boolean;
+  /** Bloqueada por intentos fallidos hasta esta hora (ms), o null. */
+  lockedUntil: number | null;
+  failures: number;
+  createdAt: number;
+};
+
+/** Respuesta al crear una cuenta o pedir un enlace nuevo: el enlace se muestra una vez para entregarlo a la persona. */
+export type AccountLink = { user: AdminUser; link: string; expiresAt: number };
+
+export type AuditEntry = { id: number; userId: string | null; who: string | null; action: string; detail: string | null; at: number };
 
 export type ConnectorId = "azure" | "google" | "ripor" | "chat" | "dev";
 

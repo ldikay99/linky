@@ -1,6 +1,7 @@
 /**
  * Migraciones versionadas del almacenamiento. Cada motor tiene su carpeta (migrations/sqlite, migrations/postgres)
- * con archivos `NNNN_nombre.sql` numerados desde 0001, sin huecos. La tabla `schema_migrations` registra versión,
+ * con archivos `NNNN_nombre.sql` numerados desde 0001, en orden y sin repetir. Se admite un hueco (dos ramas que
+ * crean migraciones en paralelo): la que falta se aplica cuando llega. La tabla `schema_migrations` registra versión,
  * nombre, huella y fecha de cada una; al arrancar se aplican las pendientes, cada una en su transacción.
  * Reglas: una migración aplicada no se edita (si su huella cambia, la web no arranca) y una base más nueva que el
  * código tampoco arranca (evita que una versión vieja escriba sobre un esquema que no conoce).
@@ -29,12 +30,16 @@ export function loadMigrations(dialect: Dialect, dir = path.join(HERE, "migratio
     const sql = readFileSync(path.join(dir, f), "utf8");
     return { version: Number(m[1]), name: m[2], sql, checksum: checksumOf(sql) };
   });
-  out.forEach((m, i) => {
-    if (m.version !== i + 1) throw new Error(`Migraciones de ${dialect} sin orden: se esperaba la ${i + 1} y llegó la ${m.version}.`);
-  });
   if (!out.length) throw new Error(`No hay migraciones de ${dialect}.`);
+  if (out[0].version !== 1) throw new Error(`Migraciones de ${dialect} sin orden: deben empezar en la 0001.`);
+  out.forEach((m, i) => {
+    if (i > 0 && m.version <= out[i - 1].version) throw new Error(`Migraciones de ${dialect} sin orden: la ${m.version} está repetida o fuera de lugar.`);
+  });
   return out;
 }
+
+/** Versión del modelo: la de la última migración. */
+export const latestVersion = (migrations: Migration[]) => migrations[migrations.length - 1].version;
 
 /** Qué falta aplicar, verificando que lo aplicado coincide con los archivos. */
 export function pending(migrations: Migration[], applied: Applied[]): Migration[] {
@@ -42,7 +47,7 @@ export function pending(migrations: Migration[], applied: Applied[]): Migration[
   for (const a of applied) {
     const m = known.get(a.version);
     if (!m) {
-      throw new Error(`La base está en la versión ${Math.max(...applied.map((x) => x.version))} y esta Linky solo conoce hasta la ${migrations.length}: actualiza Linky.`);
+      throw new Error(`La base está en la versión ${Math.max(...applied.map((x) => x.version))} y esta Linky solo conoce hasta la ${latestVersion(migrations)}: actualiza Linky.`);
     }
     if (m.checksum !== a.checksum) throw new Error(`La migración ${String(a.version).padStart(4, "0")}_${a.name} cambió después de aplicarse; crea una migración nueva en vez de editarla.`);
   }

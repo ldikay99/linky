@@ -13,6 +13,7 @@ import { NEW_TITLE, runTurn, type Deps } from "./chat/engine.js";
 import { sniffAudio } from "./files/sniff.js";
 import type { Connectors } from "./linky/connectors.js";
 import { cli } from "./linky/workspace.js";
+import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
 
@@ -321,6 +322,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     const r = await cli(ws(req), ["welcome"], { timeoutMs: 30_000 });
     return { text: r.text };
   });
+
+  // ---- personas (solo admin)
+  registerAdminRoutes(app, { config, store });
 }
 
 /** Mensaje corto y seguro a partir de un error del CLI: primera línea útil, sin rutas, trazas ni comandos. */

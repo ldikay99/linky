@@ -10,6 +10,7 @@
     "dev": "node scripts/dev.mjs",
     "build": "vite build",
     "start": "tsx server/index.ts",
+    "cuentas": "tsx server/cuentas.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
     "audit": "npm audit"

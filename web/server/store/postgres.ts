@@ -10,9 +10,9 @@ import { randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import pg from "pg";
 import type { KeyRing } from "../security/crypto.js";
-import { loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
+import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { sealer } from "./sealed.js";
-import { isUuid, type DatabaseConfig, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
+import { THROTTLE_KEEP_MS, isUuid, type DatabaseConfig, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
 
 type Row = Record<string, unknown>;
 type Db = Pick<pg.PoolClient, "query">;
@@ -108,7 +108,7 @@ export async function migratePostgres(pool: pg.Pool, schema?: string, dir?: stri
           throw new Error(`No se pudo aplicar la migración ${m.version} (${m.name}): ${(e as Error).message}`);
         }
       }
-      return { applied: todo.map((m) => m.version), version: migrations.length, existing: false };
+      return { applied: todo.map((m) => m.version), version: latestVersion(migrations), existing: false };
     } finally {
       await c.query("SELECT pg_advisory_unlock(hashtext($1))", [lock]);
     }
@@ -173,6 +173,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     role: r.role as Role,
     onboarded: Boolean(r.onboarded),
     createdAt: ms(r.created_at),
+    disabledAt: r.disabled_at ? ms(r.disabled_at) : null,
   });
 
   async function deleteSession(idHash: string) {
@@ -189,25 +190,80 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       await pool.query("INSERT INTO audit (user_id, action, detail, at) VALUES ($1, $2, $3, $4)", [userId && isUuid(userId) ? userId : null, action, detail ?? null, at()]);
     },
 
+    async auditEntries(limit) {
+      return ((await pool.query("SELECT id, user_id, action, detail, at FROM audit ORDER BY at DESC, id DESC LIMIT $1", [limit])).rows as Row[]).map((r) => ({
+        id: Number(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        action: String(r.action),
+        detail: r.detail === null ? null : String(r.detail),
+        at: ms(r.at),
+      }));
+    },
+
     // ---- usuarios
     async userById(id) {
       if (!isUuid(id)) return null;
       const r = (await pool.query("SELECT * FROM users WHERE id = $1", [id])).rows[0] as Row | undefined;
       return r ? toUser(r) : null;
     },
+    async userByEmail(email) {
+      const r = (await pool.query("SELECT * FROM users WHERE lower(email) = lower($1)", [email])).rows[0] as Row | undefined;
+      return r ? toUser(r) : null;
+    },
+    async listUsers() {
+      return ((await pool.query("SELECT * FROM users ORDER BY created_at")).rows as Row[]).map(toUser);
+    },
     async owner() {
       const r = (await pool.query("SELECT * FROM users WHERE role = 'owner' ORDER BY created_at LIMIT 1")).rows[0] as Row | undefined;
       return r ? toUser(r) : null;
     },
     async createUser(name, email, role) {
-      const r = (await pool.query("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES ($1, $2, $3, $4, false, $5) RETURNING *", [randomUUID(), name, email, role, at()]))
-        .rows[0] as Row;
+      const r = (
+        await pool.query("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES ($1, $2, $3, $4, false, $5) RETURNING *", [randomUUID(), name, email?.toLowerCase() ?? null, role, at()])
+      ).rows[0] as Row;
       return toUser(r);
     },
     async updateUser(id, patch) {
       if (!isUuid(id)) return;
       if (patch.name) await pool.query("UPDATE users SET name = $1 WHERE id = $2", [patch.name, id]);
       if (patch.onboarded !== undefined) await pool.query("UPDATE users SET onboarded = $1 WHERE id = $2", [patch.onboarded, id]);
+      if (patch.email !== undefined) await pool.query("UPDATE users SET email = $1 WHERE id = $2", [patch.email?.toLowerCase() ?? null, id]);
+      if (patch.role) await pool.query("UPDATE users SET role = $1 WHERE id = $2", [patch.role, id]);
+      if (patch.disabledAt !== undefined) await pool.query("UPDATE users SET disabled_at = $1 WHERE id = $2", [patch.disabledAt === null ? null : at(patch.disabledAt), id]);
+    },
+
+    // ---- contraseñas e intentos fallidos
+    async passwordHash(userId) {
+      if (!isUuid(userId)) return null;
+      const r = (await pool.query("SELECT password_hash FROM credentials WHERE user_id = $1", [userId])).rows[0] as Row | undefined;
+      return r ? String(r.password_hash) : null;
+    },
+    async setPassword(userId, hash) {
+      await pool.query(
+        "INSERT INTO credentials (user_id, password_hash, changed_at) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET password_hash = excluded.password_hash, changed_at = excluded.changed_at",
+        [userId, hash, at()],
+      );
+    },
+    async throttle(key) {
+      const r = (await pool.query("SELECT failures, last_failure_at, locked_until FROM auth_throttle WHERE key = $1", [key])).rows[0] as Row | undefined;
+      return r ? { failures: Number(r.failures), lastFailureAt: ms(r.last_failure_at), lockedUntil: r.locked_until ? ms(r.locked_until) : null } : null;
+    },
+    async addFailure(key, resetMs) {
+      const t = Date.now();
+      // Un solo INSERT … ON CONFLICT: dos intentos simultáneos suman los dos.
+      const r = (
+        await pool.query(
+          "INSERT INTO auth_throttle (key, failures, last_failure_at) VALUES ($1, 1, $2) ON CONFLICT (key) DO UPDATE SET failures = CASE WHEN auth_throttle.last_failure_at < $3 THEN 1 ELSE auth_throttle.failures + 1 END, last_failure_at = excluded.last_failure_at RETURNING failures",
+          [key, at(t), at(t - resetMs)],
+        )
+      ).rows[0] as Row;
+      return Number(r.failures);
+    },
+    async lockThrottle(key, until) {
+      await pool.query("UPDATE auth_throttle SET locked_until = $1 WHERE key = $2", [at(until), key]);
+    },
+    async clearThrottle(key) {
+      await pool.query("DELETE FROM auth_throttle WHERE key = $1", [key]);
     },
 
     // ---- invitaciones y sesiones
@@ -215,28 +271,43 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       const t = Date.now();
       await pool.query("INSERT INTO invites (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)", [tokenHash, userId, at(t), at(t + ttlMs)]);
     },
+    async inviteUser(tokenHash) {
+      const r = (await pool.query("SELECT user_id FROM invites WHERE token_hash = $1 AND used_at IS NULL AND expires_at >= $2", [tokenHash, at()])).rows[0] as Row | undefined;
+      return r ? String(r.user_id) : null;
+    },
     async consumeInvite(tokenHash) {
       // Un solo UPDATE condicionado: dos usos simultáneos del mismo enlace no entran los dos.
       const t = at();
       const r = (await pool.query("UPDATE invites SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at >= $2 RETURNING user_id", [tokenHash, t])).rows[0] as Row | undefined;
       return r ? String(r.user_id) : null;
     },
-    async createSession(idHash, userId, csrf, ttlMs) {
-      const t = Date.now();
-      await pool.query("INSERT INTO sessions (id_hash, user_id, csrf, created_at, expires_at, last_seen) VALUES ($1, $2, $3, $4, $5, $4)", [idHash, userId, csrf, at(t), at(t + ttlMs)]);
+    async deleteInvites(userId) {
+      if (isUuid(userId)) await pool.query("DELETE FROM invites WHERE user_id = $1", [userId]);
     },
-    async session(idHash) {
-      const t = at();
-      const r = (await pool.query("UPDATE sessions SET last_seen = $2 WHERE id_hash = $1 AND expires_at >= $2 RETURNING user_id, csrf, expires_at", [idHash, t])).rows[0] as Row | undefined;
-      if (r) return { userId: String(r.user_id), csrf: String(r.csrf), expiresAt: ms(r.expires_at) };
-      await pool.query("DELETE FROM sessions WHERE id_hash = $1 AND expires_at < $2", [idHash, t]);
+    async createSession(idHash, userId, csrfHash, ttlMs) {
+      const t = Date.now();
+      await pool.query("INSERT INTO sessions (id_hash, user_id, csrf_hash, created_at, expires_at, last_seen) VALUES ($1, $2, $3, $4, $5, $4)", [idHash, userId, csrfHash, at(t), at(t + ttlMs)]);
+    },
+    async session(idHash, idleMs) {
+      const t = Date.now();
+      const r = (
+        await pool.query("UPDATE sessions SET last_seen = $2 WHERE id_hash = $1 AND expires_at >= $2 AND last_seen >= $3 RETURNING user_id, csrf_hash, expires_at, last_seen", [idHash, at(t), at(t - idleMs)])
+      ).rows[0] as Row | undefined;
+      if (r) return { userId: String(r.user_id), csrfHash: String(r.csrf_hash), expiresAt: ms(r.expires_at), lastSeen: ms(r.last_seen) };
+      // No existe, venció o quedó inactiva: se borra (si existía).
+      await deleteSession(idHash);
       return null;
     },
     deleteSession,
-    async purgeExpired() {
-      const t = at();
-      await pool.query("DELETE FROM sessions WHERE expires_at < $1", [t]);
-      await pool.query("DELETE FROM invites WHERE expires_at < $1 OR used_at IS NOT NULL", [t]);
+    async deleteSessions(userId, exceptHash) {
+      if (!isUuid(userId)) return 0;
+      return (await pool.query("DELETE FROM sessions WHERE user_id = $1 AND id_hash <> $2", [userId, exceptHash ?? ""])).rowCount ?? 0;
+    },
+    async purgeExpired(idleMs) {
+      const t = Date.now();
+      await pool.query("DELETE FROM sessions WHERE expires_at < $1 OR last_seen < $2", [at(t), at(t - idleMs)]);
+      await pool.query("DELETE FROM invites WHERE expires_at < $1 OR used_at IS NOT NULL", [at(t)]);
+      await pool.query("DELETE FROM auth_throttle WHERE last_failure_at < $1 AND (locked_until IS NULL OR locked_until < $2)", [at(t - THROTTLE_KEEP_MS), at(t)]);
     },
 
     // ---- conversaciones

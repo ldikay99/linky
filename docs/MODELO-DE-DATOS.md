@@ -24,6 +24,7 @@ Lo marcado **hoy** ya está en las migraciones (`web/server/store/migrations/pos
 ```mermaid
 erDiagram
   users ||--o{ sessions : "inicia"
+  users ||--o| credentials : "tiene"
   users ||--o{ invites : "recibe"
   users ||--o{ conversations : "tiene"
   users ||--o{ files : "sube"
@@ -41,11 +42,23 @@ erDiagram
     text role "owner, admin o member"
     boolean onboarded
     timestamptz created_at
+    timestamptz disabled_at
+  }
+  credentials {
+    uuid user_id PK
+    text password_hash "argon2id (PHC)"
+    timestamptz changed_at
+  }
+  auth_throttle {
+    text key PK "cuenta: o ip: + SHA-256"
+    integer failures
+    timestamptz last_failure_at
+    timestamptz locked_until
   }
   sessions {
     text id_hash PK "SHA-256 del id de sesión"
     uuid user_id FK
-    text csrf
+    text csrf_hash "SHA-256 del CSRF"
     timestamptz created_at
     timestamptz expires_at
     timestamptz last_seen
@@ -130,6 +143,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `role` | `text` | no | `owner`, `admin` o `member` | no |
 | `onboarded` | `boolean` | no | por defecto `false` | no |
 | `created_at` | `timestamptz` | no | por defecto `now()` | no |
+| `disabled_at` | `timestamptz` | sí | con valor: la cuenta no inicia sesión | no |
 
 Índices: `users_email_unique` (único, `lower(email)` donde hay correo) y `users_single_owner` (único: una sola
 `owner`).
@@ -138,9 +152,28 @@ Roles: `member` es el rol **user** de `ROLES-Y-PERMISOS.md` y `admin` es **admin
 instalación en su propio equipo (modo `single`); en el servidor del área (modo `multi`) no se usa. Se conservan los
 valores del código para no migrar datos existentes.
 
-Planeado: `disabled_at timestamptz` (desactivar la cuenta: no inicia sesión y se borran sus sesiones) y, según el
-método de inicio de sesión que se elija para el modo `multi`, la tabla de credenciales (hash de contraseña resistente
-a fuerza bruta, intentos fallidos, bloqueo temporal) o el id de la cuenta de Google Workspace.
+El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones e invitaciones.
+
+### credentials — contraseñas
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `user_id` | `uuid` | no | PK, FK `users`, cascada | no |
+| `password_hash` | `text` | no | formato PHC de argon2id (`$argon2id$v=19$m=…,t=…,p=…$sal$hash`), hasta 255 | hash |
+| `changed_at` | `timestamptz` | no | | no |
+
+Los parámetros van en el hash: subirlos no invalida lo guardado, y el hash se rehace al siguiente inicio de sesión.
+
+### auth_throttle — intentos fallidos
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `key` | `text` | no | PK; `cuenta:` o `ip:` más el SHA-256 del correo o de la IP | hash |
+| `failures` | `integer` | no | 0 o más; vuelve a 1 tras un día sin fallos | no |
+| `last_failure_at` | `timestamptz` | no | | no |
+| `locked_until` | `timestamptz` | sí | bloqueado hasta esta hora | no |
+
+Índice: `auth_throttle_last` (purga). La llave por correo existe aunque la cuenta no: el bloqueo no revela si existe.
 
 ### sessions — sesiones de la web
 
@@ -148,16 +181,14 @@ a fuerza bruta, intentos fallidos, bloqueo temporal) o el id de la cuenta de Goo
 |---|---|---|---|---|
 | `id_hash` | `text` | no | PK; SHA-256 en hexadecimal (64 caracteres) | hash |
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
-| `csrf` | `text` | no | 16 a 128 caracteres | no (planeado: hash) |
+| `csrf_hash` | `text` | no | SHA-256 en hexadecimal; el CSRF se deriva del id de sesión | hash |
 | `created_at` | `timestamptz` | no | | no |
 | `expires_at` | `timestamptz` | no | posterior a `created_at` | no |
 | `last_seen` | `timestamptz` | no | | no |
 
-Índices: `sessions_user` (cascada al borrar la persona) y `sessions_expires` (purga horaria). El id de la sesión solo
-existe en la cookie del navegador; un volcado de la tabla no da acceso.
-
-Planeado: `csrf` pasa a hash o se deriva del id de sesión (brecha "token CSRF en claro") y un índice por `last_seen`
-para el cierre por inactividad.
+Índices: `sessions_user` (cascada al borrar la persona), `sessions_expires` (purga horaria) y `sessions_last_seen`
+(cierre por inactividad). El id de la sesión solo existe en la cookie del navegador; un volcado de la tabla no da
+acceso.
 
 ### invites — invitaciones
 
@@ -339,8 +370,9 @@ Por qué vale la pena: CA-7 pide que cada persona solo vea lo suyo. La web ya fi
 RLS es la segunda barrera para el día en que una consulta nueva olvide el filtro. El costo es una transacción corta
 por operación.
 
-Por qué no en las demás tablas: `users`, `sessions` e `invites` se consultan antes de saber quién es la persona (para
-autenticarla) y no tienen contenido; `audit` la consulta el admin y no tiene contenido.
+Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle`, `sessions` e `invites` se consultan antes de
+saber quién es la persona (para autenticarla) y no tienen contenido; `audit` la consulta el admin y no tiene
+contenido.
 
 Condiciones para que sirva:
 
@@ -356,12 +388,13 @@ El modelo ya tiene lo que necesitan las reglas de `DATOS-SENSIBLES.md`:
 
 | Regla | Apoyo en el modelo |
 |---|---|
-| Sesión: 7 días y cierre tras 12 h sin uso | `sessions.expires_at` (índice) y `last_seen` |
+| Sesión: 7 días y cierre tras 12 h sin uso | `sessions.expires_at` y `last_seen` (índices) |
+| Intentos fallidos: un día sin fallos | `auth_throttle.last_failure_at` (índice) |
 | Invitación de 72 h y un solo uso | `invites.expires_at` (índice) y `used_at` |
 | Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
 | Adjuntos: 12 meses desde la carga | `files.created_at` (índice con `user_id`) |
 | Auditoría: 12 meses | `audit.at` (índice) |
-| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, invitaciones, conversaciones, adjuntos, aprobaciones y memoria; la auditoría queda con el id suelto; planeado: borra también su fila de `user_keys` |
+| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos, aprobaciones y memoria; la auditoría queda con el id suelto; planeado: borra también su fila de `user_keys` |
 | Verificación del borrado | Contar por `user_id` en cada tabla debe dar cero (hay una prueba automática que lo hace en PostgreSQL) |
 
 ## Diferencias con el esquema SQLite actual
@@ -375,12 +408,13 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | `users.onboarded` | `INTEGER` 0 o 1 | `boolean` |
 | Contenido cifrado | `BLOB` | `bytea`, con longitud mínima y `STORAGE EXTERNAL` en lo grande |
 | Auditoría | `INTEGER AUTOINCREMENT`, se puede modificar | `bigint` identity; un disparador impide modificarla |
-| Validaciones | Solo `NOT NULL` y llaves | `CHECK` de rol, tipo, estado, formato de hashes, tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
+| Validaciones | `NOT NULL`, llaves y correo único (desde 0004) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
 | Llaves de aprobaciones y fragmentos | A la conversación | Compuestas `(conversation_id, user_id)`: misma persona |
 | Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido |
 | `invites.created_at` | No existe | Existe |
 | Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
+| Migración 0004 | `disabled_at`, correo único, `credentials`, `auth_throttle`, `csrf_hash` e índice por `last_seen`; cierra las sesiones abiertas | Lo mismo, con `CHECK` de formato |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback |
 
@@ -391,9 +425,7 @@ Cada una va en las dos carpetas (`sqlite` y `postgres`) con el mismo número.
 | Cambio | Brecha que cierra |
 |---|---|
 | Tabla `user_keys` y versión de clave en lo cifrado | Claves por persona derivadas de la maestra; sin rotación |
-| `users.disabled_at` y borrado de cuenta completa | No hay desactivación ni borrado de cuenta |
-| `sessions.csrf` como hash | Token CSRF en claro |
+| Borrado de cuenta completa | No hay borrado de cuenta |
 | Relación adjunto-conversación | Borrar una conversación no borra sus adjuntos |
 | `files.sha256` como HMAC | Huella de adjuntos en claro |
-| Índice por `sessions.last_seen` | Cierre de sesión por inactividad |
 | Roles separados para migrar y para operar | RLS no protege del rol dueño |

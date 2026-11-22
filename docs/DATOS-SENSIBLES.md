@@ -21,7 +21,10 @@ base se definen las reglas de cifrado, retención y borrado de la versión multi
 | Cookies de sesión de Ripor | Ripor | Secreto | Llavero | Igual que el PAT |
 | Sesión de Google (perfil del navegador de Linky) | Google | Secreto | Perfil del navegador en `~/.linky` | Carpeta de la persona fuera del repositorio |
 | Clave maestra de la web | Linky | Secreto | Llavero, variable de entorno o secreto de Docker | Nunca se escribe en la base ni en los datos |
-| Cookie de sesión de la web y token CSRF | Linky | Secreto | Navegador; en la base, el hash del id de sesión y el CSRF | `httpOnly`, `SameSite=Strict`, `Secure`; se redactan de los logs |
+| Contraseña de la web (modo `multi`) | Persona | Secreto | En la base, solo su hash | argon2id con sal por contraseña; nunca en logs ni en la auditoría |
+| Enlace para fijar la contraseña | Linky | Secreto | Navegador de la persona; en la base, su hash SHA-256 | Un solo uso, 72 h; el token va después de `#` y no llega al servidor al abrir la página |
+| Cookie de sesión de la web y token CSRF | Linky | Secreto | Navegador; en la base, el hash del id de sesión y el del CSRF | `httpOnly`, `SameSite=Strict`, `Secure`; el CSRF se deriva del id de sesión; se redactan de los logs |
+| Intentos fallidos de inicio de sesión | Linky | Interno | Base de datos de la web | Por hash del correo y de la IP, nunca en claro; se borran tras un día sin fallos |
 | Conversaciones del chat | Linky web | Personal confidencial | Base de datos de la web | AES-256-GCM, clave por persona y propósito (HKDF), id del registro como dato asociado |
 | Adjuntos y fotos de evidencia | Persona | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, permisos `0600`; tipo real verificado por contenido |
 | Memoria y fragmentos de conversaciones (texto y vectores) | Linky web | Personal confidencial | Base de datos de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un token |
@@ -122,7 +125,8 @@ Reglas a implementar:
 |---|---|
 | PAT, cookies y sesiones de servicios en claro | Llavero o bóveda cifrada; la bóveda no escribe su clave a disco |
 | Clave maestra en la base o en los datos | Solo entorno, archivo de secreto o llavero |
-| Id de sesión e invitaciones en claro | En la base solo su hash SHA-256 |
+| Contraseñas de la web en claro | En la base solo el hash argon2id |
+| Id de sesión, CSRF e invitaciones en claro | En la base solo su hash SHA-256 |
 | Secretos en la memoria | Se rechaza lo que parezca un token, una clave privada o una contraseña |
 | Cookies, `authorization` y CSRF en los logs | El logger los redacta |
 | Trazas y rutas internas en respuestas de error | Solo se devuelve un mensaje corto y conocido |
@@ -136,8 +140,9 @@ para registrar o corregir.
 
 | Dato | Hoy | Propuesta | Por qué |
 |---|---|---|---|
-| Sesión de la web | Vence a los 7 días (configurable); se purga cada hora y al cerrar sesión | 7 días máximo y cierre tras 12 h sin uso | Una jornada sin volver a entrar; el campo de último uso ya existe |
-| Invitación | Aún sin uso en la web; la tabla se purga al usarse o al vencer | 72 h, un solo uso | Alcanza para activar la cuenta sin dejar enlaces vivos |
+| Sesión de la web | Vence a los 7 días y tras 12 h sin uso (configurables); se purga cada hora y al cerrar sesión | Igual | Una jornada sin volver a entrar |
+| Invitación (enlace para fijar la contraseña) | 72 h, un solo uso; se purga al usarse o al vencer | Igual | Alcanza para activar la cuenta sin dejar enlaces vivos |
+| Intentos fallidos de inicio de sesión | Se olvidan tras un día sin fallos; la purga horaria los borra | Igual | Solo sirven para el bloqueo |
 | Conversación (con aprobaciones y fragmentos) | Sin plazo; la lista muestra solo las 200 más recientes | 12 meses desde su última actualización | Cubre correcciones de meses anteriores; el registro oficial queda en Azure y Ripor |
 | Recuerdos de la memoria | Sin plazo; la persona los borra | Mientras la cuenta exista | Son preferencias de trabajo, no contenido del día; la persona los ve y borra |
 | Adjuntos y fotos de evidencia | Sin plazo | 12 meses desde la carga, o antes si se borra la conversación que los usa | La evidencia aprobada ya quedó adjunta en Azure o Ripor |
@@ -179,9 +184,9 @@ Reglas a implementar:
 
 ### Lo que borra el admin al retirar a alguien
 
-Hoy no existe: no hay desactivación ni borrado de cuentas. Regla a implementar:
+Hoy existe la desactivación (paso 1, en Personas); el borrado de la cuenta no. Regla:
 
-1. **Desactivar** de inmediato: la cuenta no inicia sesión y se borran sus sesiones abiertas.
+1. **Desactivar** de inmediato: la cuenta no inicia sesión y se borran sus sesiones abiertas y sus enlaces.
 2. **Avisar a la persona** que revoque su PAT en Azure DevOps y cierre Ripor y Google en cada servicio; Linky no puede
    revocarlos por ella.
 3. **Borrar la cuenta completa** en 15 días hábiles como máximo (el plazo de la Ley 1581 para atender un reclamo,
@@ -226,15 +231,13 @@ Lo que hoy no cumple las reglas de este documento. Cada fila es una Task por cre
 |---|---|---|
 | `last-preview.json` y `last-ripor-delete-preview.json` se escriben sin permisos `0600` | `agent/lib/cli/main.ts` | Escribir todos los previews con `0600` |
 | La bitácora de Ripor se escribe sin permisos `0600` y crece sin límite | `agent/lib/ripor/journal.ts` | Permisos `0600` y purga de entradas cerradas |
-| El token CSRF se guarda en claro en la base | `web/server/store/db.ts` | Guardar su hash o derivarlo del id de sesión |
 | Las copias descifradas de adjuntos quedan en `scratch/evidence` | `web/server/linky/tools.ts` | Borrarlas al terminar la herramienta |
 | El preview del día de la web queda en `scratch` | `web/server/linky/tools.ts` | Borrarlo al aplicar o rechazar |
 | Borrar una conversación no borra sus adjuntos | `web/server/store/db.ts` | Asociar adjuntos a la conversación y borrarlos con ella |
 | "Borrar mis datos" no borra recuerdos ni el espacio de Linky | `web/server/routes.ts` | Ampliar el borrado según esta regla |
 | Las conversaciones más allá de las 200 recientes no se ven ni se borran desde la web | `web/server/store/db.ts` | Paginación y purga por plazo |
 | No hay plazos de retención fuera de sesiones e invitaciones | `web/server/index.ts` | Purga programada con los plazos aprobados |
-| No hay cierre de sesión por inactividad | `web/server/security/auth.ts` | Usar el último uso de la sesión |
-| No hay desactivación ni borrado de cuenta | `web/server/store/db.ts`, `web/server/routes.ts` | Desactivar, borrar y verificar según esta regla |
+| No hay borrado de cuenta | `web/server/store/db.ts`, `web/server/security/admin.ts` | Borrar y verificar según esta regla |
 | Las claves por persona se derivan de la maestra: no se destruyen por separado | `web/server/security/crypto.ts` | Envoltura de claves por persona |
 | No hay rotación de la clave maestra | `web/server/security/crypto.ts` | Rotación con versión de clave y recifrado por lotes |
 | No hay respaldos | Despliegue | Respaldo diario cifrado, retención y prueba de restauración |

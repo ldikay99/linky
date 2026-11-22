@@ -113,14 +113,15 @@ async function main() {
     app.get("/", async (_req, reply) => reply.type("text/plain; charset=utf-8").send("Interfaz sin compilar: ejecuta npm run build en web/ (o npm run dev)."));
   }
 
-  // Dueña del equipo (modo single): se crea la primera vez con el usuario del sistema.
-  if (!(await store.owner())) {
+  // Dueña del equipo (modo single): se crea la primera vez con el usuario del sistema. En modo multi no hay dueña:
+  // la primera cuenta admin se crea con la herramienta de cuentas (ver web/README.md).
+  if (config.tenancy === "single" && !(await store.owner())) {
     // En contenedores el usuario del sistema no es la persona: el nombre real llega al conectar Azure.
     const os = userInfo().username;
     await store.createUser(process.env.LINKY_WEB_OWNER_NAME?.trim() || (["node", "root", "app"].includes(os) ? "" : os), null, "owner");
   }
-  await store.purgeExpired();
-  setInterval(() => void store.purgeExpired().catch((e: Error) => app.log.warn({ err: e.message }, "no se pudieron purgar las sesiones vencidas")), 3600_000).unref();
+  await store.purgeExpired(config.idleMs);
+  setInterval(() => void store.purgeExpired(config.idleMs).catch((e: Error) => app.log.warn({ err: e.message }, "no se pudieron purgar las sesiones vencidas")), 3600_000).unref();
 
   await app.listen({ host: config.host, port: config.port });
   const url = config.dev ? config.publicUrl.replace(`:${config.port}`, ":5173") : config.publicUrl;

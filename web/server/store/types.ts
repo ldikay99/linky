@@ -6,8 +6,13 @@
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 
 export type Role = "owner" | "admin" | "member";
-export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number };
-export type SessionRow = { userId: string; csrf: string; expiresAt: number };
+export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number; disabledAt: number | null };
+export type UserPatch = { name?: string; onboarded?: boolean; email?: string | null; role?: Role; disabledAt?: number | null };
+/** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
+export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; lastSeen: number };
+/** Intentos fallidos de inicio de sesión por llave ("cuenta:<hash del correo>" o "ip:<hash de la IP>"). */
+export type ThrottleRow = { failures: number; lastFailureAt: number; lockedUntil: number | null };
+export type AuditRow = { id: number; userId: string | null; action: string; detail: string | null; at: number };
 export type FileRow = { id: string; userId: string; name: string; mediaType: string; kind: string; size: number; sha256: string; createdAt: number };
 export type ApprovalRow = { id: string; userId: string; conversationId: string; toolCallId: string; toolName: string; input: Record<string, unknown>; status: string };
 export type ApprovalStatus = "approved" | "rejected";
@@ -45,19 +50,40 @@ export interface Store {
   /** Auditoría: acción, resultado y conteos; nunca contenido ni secretos. */
   audit(userId: string | null, action: string, detail?: string): Promise<void>;
 
-  // ---- usuarios
+  /** Lo más reciente primero. */
+  auditEntries(limit: number): Promise<AuditRow[]>;
+
+  // ---- usuarios (el correo se guarda en minúsculas y es único)
   userById(id: string): Promise<UserRow | null>;
+  userByEmail(email: string): Promise<UserRow | null>;
+  listUsers(): Promise<UserRow[]>;
   owner(): Promise<UserRow | null>;
   createUser(name: string, email: string | null, role: Role): Promise<UserRow>;
-  updateUser(id: string, patch: { name?: string; onboarded?: boolean }): Promise<void>;
+  updateUser(id: string, patch: UserPatch): Promise<void>;
+
+  // ---- contraseñas (solo el hash argon2id) e intentos fallidos
+  passwordHash(userId: string): Promise<string | null>;
+  setPassword(userId: string, hash: string): Promise<void>;
+  throttle(key: string): Promise<ThrottleRow | null>;
+  /** Suma un intento fallido y devuelve cuántos van; si el último fue hace más de `resetMs`, vuelve a contar desde 1. */
+  addFailure(key: string, resetMs: number): Promise<number>;
+  lockThrottle(key: string, until: number): Promise<void>;
+  clearThrottle(key: string): Promise<void>;
 
   // ---- invitaciones y sesiones (solo hashes: un volcado de la base no da acceso)
   createInvite(tokenHash: string, userId: string, ttlMs: number): Promise<void>;
+  /** Persona de una invitación vigente, sin usarla. */
+  inviteUser(tokenHash: string): Promise<string | null>;
   consumeInvite(tokenHash: string): Promise<string | null>;
-  createSession(idHash: string, userId: string, csrf: string, ttlMs: number): Promise<void>;
-  session(idHash: string): Promise<SessionRow | null>;
+  deleteInvites(userId: string): Promise<void>;
+  createSession(idHash: string, userId: string, csrfHash: string, ttlMs: number): Promise<void>;
+  /** La sesión vigente; si venció o lleva más de `idleMs` sin uso, se borra y devuelve null. */
+  session(idHash: string, idleMs: number): Promise<SessionRow | null>;
   deleteSession(idHash: string): Promise<void>;
-  purgeExpired(): Promise<void>;
+  /** Cierra todas las sesiones de la persona (menos `exceptHash`, si se indica). Devuelve cuántas cerró. */
+  deleteSessions(userId: string, exceptHash?: string): Promise<number>;
+  /** Borra sesiones vencidas o inactivas, invitaciones usadas o vencidas e intentos fallidos viejos. */
+  purgeExpired(idleMs: number): Promise<void>;
 
   // ---- conversaciones
   listConversations(userId: string): Promise<ConversationSummary[]>;
@@ -87,6 +113,9 @@ export interface Store {
   settleApproval(userId: string, id: string, status: ApprovalStatus): Promise<boolean>;
   pendingApprovals(userId: string, conversationId: string): Promise<string[]>;
 }
+
+/** Los intentos fallidos se olvidan tras un día sin fallos (y la purga borra esas filas). */
+export const THROTTLE_KEEP_MS = 24 * 3600_000;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Los ids de Linky son UUID; uno que no lo es no existe (en PostgreSQL, además, la columna lo rechazaría con error). */
