@@ -42,11 +42,13 @@ ENV NODE_ENV=production \
     LINKY_DATA_DIR=/data/linky \
     LINKY_TZ=America/Bogota \
     TZ=America/Bogota
+# Sin npm ni corepack: Linky corre con node y tsx, y así no quedan sus dependencias (con vulnerabilidades) en la imagen.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends tini ca-certificates git procps \
  && apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/* \
- && rm -rf /usr/local/lib/node_modules/npm/docs /usr/local/lib/node_modules/npm/man \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
  && mkdir -p /data/web /data/linky \
  && chown -R node:node /data
 WORKDIR /app

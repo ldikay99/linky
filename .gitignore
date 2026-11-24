@@ -2,6 +2,7 @@ node_modules
 .env
 .env.*
 !.env.example
+!.env.servidor.example
 .eve
 .vercel
 .next
@@ -28,6 +29,8 @@ private-ripor/
 
 # Web: clave maestra de Docker y recursos copiados de pdf.js en cada build
 .secrets/
+# Raíz de la CA del proxy del servidor del área (npm run servidor:ca)
+linky-ca.crt
 web/client/public/pdfjs/
 
 # Ajustes locales del asistente (aprobaciones por persona; no se suben)

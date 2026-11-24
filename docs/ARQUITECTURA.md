@@ -90,6 +90,51 @@ flowchart TB
 | Desarrollo | `agent/lib/dev/` | `git` sobre los repos registrados y PRs por la API de Azure. |
 | Adaptador eve | `agent/agent.ts`, `agent/tools/` | Opcional: herramientas sobre el núcleo para el agente eve. |
 
+## Despliegue en el servidor del área
+
+`compose.servidor.yml` (instalación y operación en [web/README.md](../web/README.md#servidor-del-área)).
+
+```mermaid
+flowchart LR
+  equipos(["Equipos del área<br>red interna"])
+  externo(["Origen fuera de<br>redes privadas"])
+
+  subgraph anfitrion["Servidor del área · compose.servidor.yml"]
+    subgraph borde["Red borde"]
+      proxy["proxy · Caddy 2.11.9<br>LINKY_SERVER_IP: 443 HTTPS, 80 → 308<br>TLS 1.2 y 1.3 · cabeceras de seguridad"]
+      web["linky-web · modo multi<br>4780 sin publicar<br>Host y Origin validados"]
+    end
+    subgraph datos["Red datos · interna, sin salida"]
+      pg[("postgres 18.7<br>Row Level Security")]
+    end
+    secretos[/"Secretos de Docker<br>master.key · ai.key · contraseñas"/]
+    vols[("Volúmenes<br>linky-data · linky-pg-data<br>proxy-data · proxy-config")]
+  end
+
+  servicios["Azure DevOps · proveedor de IA"]
+
+  equipos -->|"HTTPS por nombre o IP"| proxy
+  externo -.->|403| proxy
+  proxy -->|"HTTP dentro de la red borde"| web
+  web --> pg
+  web -->|HTTPS| servicios
+  secretos -.-> web
+  secretos -.-> pg
+  vols --- proxy
+  vols --- web
+  vols --- pg
+```
+
+| Capa | Control |
+|---|---|
+| Publicación | Puertos 443 y 80 solo en `LINKY_SERVER_IP`. En Windows, regla de firewall para `LocalSubnet`. |
+| `proxy` | Origen fuera de 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback o fd00::/8: 403. Host distinto del nombre o la IP del servidor: 421. HTTP: 308 a `https://LINKY_SERVER_NAME`. TLS 1.2 y 1.3 con la CA interna o el certificado del área. HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`. |
+| `linky-web` | Host y Origin contra `LINKY_WEB_PUBLIC_URL` y `LINKY_WEB_EXTRA_URLS` (421 y 403), sesión, CSRF y roles (ver [Una petición a la web](#una-petición-a-la-web)). |
+| `postgres` | Solo en la red `datos`, sin puertos publicados. La web entra con el rol `linky` (sin superusuario ni `BYPASSRLS`). |
+
+Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
+capacidades y `no-new-privileges`.
+
 ## Escrituras: preview, aprobación y escritura
 
 Aplica a Azure (`preview --day` → `apply`, `azure task preview` → `azure task apply`, `azure hours --apply`), Ripor

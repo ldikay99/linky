@@ -65,6 +65,14 @@ describe("configuración segura", () => {
     expect(() => loadConfig({ LINKY_WEB_TENANCY: "multi" })).toThrow(/MASTER_KEY/);
     expect(loadConfig({}).host).toBe("127.0.0.1");
   });
+  it("las direcciones extra del servidor del área solo pueden ser https y se suman a los orígenes permitidos", () => {
+    const base = { LINKY_WEB_HOST: "0.0.0.0", LINKY_WEB_PUBLIC_URL: "https://linky.datos.local" };
+    expect(() => loadConfig({ ...base, LINKY_WEB_EXTRA_URLS: "http://192.168.2.6" })).toThrow(/https/);
+    expect(() => loadConfig({ ...base, LINKY_WEB_EXTRA_URLS: "no es una url" })).toThrow(/https/);
+    const c = loadConfig({ ...base, LINKY_WEB_EXTRA_URLS: " https://192.168.2.6:443 , https://linky:8443 " });
+    expect(c.publicUrl).toBe("https://linky.datos.local");
+    expect([...c.origins]).toEqual(expect.arrayContaining(["https://linky.datos.local", "https://192.168.2.6", "https://linky:8443"]));
+  });
   it("la clave del proveedor sale del archivo de secreto y va a la variable del proveedor elegido", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "linky-ai-key-"));
     const file = path.join(dir, "ai.key");

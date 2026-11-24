@@ -19,6 +19,8 @@ const Env = z.object({
   LINKY_WEB_PORT: z.coerce.number().int().min(1).max(65535).default(4780),
   /** Origen público (https) cuando corre detrás de un proxy TLS; obligatorio fuera de loopback. */
   LINKY_WEB_PUBLIC_URL: z.string().url().optional(),
+  /** Otras direcciones https por las que se entra (p. ej. la IP del servidor del área), separadas por coma. */
+  LINKY_WEB_EXTRA_URLS: z.string().optional(),
   LINKY_WEB_DATA_DIR: z.string().optional(),
   /** single: la persona del equipo usa su Linky actual. multi: cada usuario tiene su espacio y bóveda propios. */
   LINKY_WEB_TENANCY: z.enum(["single", "multi"]).default("single"),
@@ -92,6 +94,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   if (!loopback && !httpOk && !e.LINKY_WEB_PUBLIC_URL?.startsWith("https://")) {
     throw new Error("Fuera de loopback la web exige LINKY_WEB_PUBLIC_URL con https (detrás de un proxy TLS).");
   }
+  const extraUrls = (e.LINKY_WEB_EXTRA_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
+  for (const u of extraUrls) {
+    if (!URL.canParse(u) || new URL(u).protocol !== "https:") throw new Error(`LINKY_WEB_EXTRA_URLS solo admite direcciones https: ${u}`);
+  }
   if ((e.LINKY_WEB_TENANCY === "multi" || e.LINKY_WEB_SECRET_BACKEND === "vault") && !e.LINKY_WEB_MASTER_KEY) {
     throw new Error("En modo multi la clave maestra va por LINKY_WEB_MASTER_KEY (o el gestor de secretos del despliegue).");
   }
@@ -108,13 +114,16 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const localOrigin = `http://${e.LINKY_WEB_HOST === "::1" ? "[::1]" : e.LINKY_WEB_HOST}:${e.LINKY_WEB_PORT}`;
   const origins = new Set<string>([localOrigin, `http://localhost:${e.LINKY_WEB_PORT}`, `http://127.0.0.1:${e.LINKY_WEB_PORT}`]);
   if (e.LINKY_WEB_PUBLIC_URL) origins.add(new URL(e.LINKY_WEB_PUBLIC_URL).origin);
+  // El Host y el Origin solo se aceptan si son de estas direcciones (bloquea DNS rebinding).
+  for (const u of extraUrls) origins.add(new URL(u).origin);
   // Servidor de desarrollo de Vite (proxy hacia este servidor).
   if (e.NODE_ENV === "development") origins.add("http://localhost:5173").add("http://127.0.0.1:5173");
   return {
     dev: e.NODE_ENV === "development",
     host: e.LINKY_WEB_HOST,
     port: e.LINKY_WEB_PORT,
-    publicUrl: e.LINKY_WEB_PUBLIC_URL ?? localOrigin,
+    // Normalizada: sin el puerto por defecto (https://x:443 → https://x) ni barra final.
+    publicUrl: e.LINKY_WEB_PUBLIC_URL ? new URL(e.LINKY_WEB_PUBLIC_URL).href.replace(/\/$/, "") : localOrigin,
     origins,
     dataDir: path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web")),
     tenancy: e.LINKY_WEB_TENANCY,

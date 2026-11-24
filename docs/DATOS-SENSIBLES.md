@@ -94,14 +94,14 @@ Hoy:
 - Fuera de loopback la web no arranca sin `LINKY_WEB_PUBLIC_URL` en `https` (detrás de un proxy TLS).
 - Con `https` se envía HSTS de un año con subdominios; la cookie de sesión siempre es `Secure`.
 - En Docker el puerto se publica solo en el loopback del anfitrión.
+- En el servidor del área (`compose.servidor.yml`) el proxy acepta TLS 1.2 y 1.3, con la CA interna o el certificado
+  del área por archivo; Linky no publica puerto y el tramo sin TLS queda en la red de Docker del mismo anfitrión.
 - Azure DevOps (solo acepta organizaciones `https`), Ripor y Google se consultan por `https`.
 
 Reglas a implementar:
 
 | Regla | Por qué |
 |---|---|
-| El proxy acepta solo TLS 1.2 o superior, con certificado de la empresa | Red interna del área, sin texto en claro |
-| Proxy y Linky en el mismo anfitrión o en red privada; Linky sin puerto expuesto | El tramo sin TLS no sale de la máquina |
 | Conexión a PostgreSQL con TLS y verificación del certificado (`verify-full`) | La base puede vivir en otro servidor |
 
 ### Gestión y rotación de claves

@@ -31,7 +31,12 @@
     "docker:init": "node web/scripts/docker-init.mjs",
     "docker:up": "node web/scripts/docker-init.mjs && docker compose up -d --build",
     "db:up": "node web/scripts/docker-init.mjs && docker compose --profile postgres up -d --wait postgres",
-    "db:down": "docker compose --profile postgres stop postgres"
+    "db:down": "docker compose --profile postgres stop postgres",
+    "servidor:up": "node web/scripts/docker-init.mjs && docker compose --env-file .env.servidor -f compose.servidor.yml up -d --build --wait",
+    "servidor:down": "docker compose --env-file .env.servidor -f compose.servidor.yml down",
+    "servidor:ps": "docker compose --env-file .env.servidor -f compose.servidor.yml ps",
+    "servidor:ca": "docker compose --env-file .env.servidor -f compose.servidor.yml cp proxy:/data/caddy/pki/authorities/local/root.crt ./linky-ca.crt",
+    "servidor:cuentas": "docker compose --env-file .env.servidor -f compose.servidor.yml exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts"
   },
   "dependencies": {
     "@napi-rs/keyring": "^2.1.2",

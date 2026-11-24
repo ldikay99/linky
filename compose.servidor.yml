@@ -1,0 +1,131 @@
+# Linky en el servidor del área de Datos: modo multi (cuentas con contraseña), PostgreSQL y proxy TLS (Caddy)
+# publicado solo en la IP de la red interna. Configuración en .env.servidor (copia de .env.servidor.example).
+# Levantar: `npm run servidor:up`. Ver web/README.md, sección "Servidor del área".
+name: linky-servidor
+
+x-endurecido: &endurecido
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt:
+    - no-new-privileges:true
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # Única puerta de entrada: HTTPS en la IP interna, HTTP solo redirige, origen fuera de redes privadas = 403.
+  proxy:
+    <<: *endurecido
+    build: ./web/docker/caddy
+    ports:
+      - "${LINKY_SERVER_IP:?falta LINKY_SERVER_IP en .env.servidor}:${LINKY_HTTPS_PORT:-443}:8443"
+      - "${LINKY_SERVER_IP}:${LINKY_HTTP_PORT:-80}:8080"
+    environment:
+      LINKY_SERVER_NAME: ${LINKY_SERVER_NAME:?falta LINKY_SERVER_NAME en .env.servidor}
+      LINKY_SERVER_IP: ${LINKY_SERVER_IP}
+      LINKY_PUBLIC_URL: https://${LINKY_SERVER_NAME}:${LINKY_HTTPS_PORT:-443}
+      LINKY_TLS: ${LINKY_TLS:-internal}
+    volumes:
+      # CA interna, certificados emitidos y estado de Caddy.
+      - proxy-data:/data
+      - proxy-config:/config
+      # Certificado del área (si LINKY_TLS no es internal): linky.crt y linky.key.
+      - ${LINKY_TLS_DIR:-${LINKY_SECRETS_DIR:-./.secrets}/tls}:/certs:ro
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    networks: [borde]
+    depends_on:
+      linky-web:
+        condition: service_healthy
+    pids_limit: 128
+    mem_limit: 256m
+
+  linky-web:
+    <<: *endurecido
+    build: .
+    # Sin puertos publicados: solo el proxy llega a ella.
+    environment:
+      LINKY_WEB_TENANCY: multi
+      LINKY_WEB_PUBLIC_URL: https://${LINKY_SERVER_NAME}:${LINKY_HTTPS_PORT:-443}
+      # Host y Origin aceptados: el nombre (URL pública) y la IP del servidor. Cualquier otro responde 421.
+      LINKY_WEB_EXTRA_URLS: https://${LINKY_SERVER_IP}:${LINKY_HTTPS_PORT:-443}
+      LINKY_WEB_ALLOW_HTTP: "0"
+      LINKY_WEB_MASTER_KEY_FILE: /run/secrets/linky_master_key
+      LINKY_AI_PROVIDER: ${LINKY_AI_PROVIDER:-none}
+      LINKY_AI_MODEL: ${LINKY_AI_MODEL:-}
+      LINKY_STT_PROVIDER: ${LINKY_STT_PROVIDER:-browser}
+      LINKY_AI_API_KEY_FILE: /run/secrets/linky_ai_key
+      GOOGLE_VERTEX_PROJECT: ${GOOGLE_VERTEX_PROJECT:-}
+      GOOGLE_VERTEX_LOCATION: ${GOOGLE_VERTEX_LOCATION:-}
+      # La red "datos" es interna (sin salida) y no sale del anfitrión.
+      DATABASE_URL: postgres://linky@postgres:5432/linky?sslmode=disable
+      LINKY_WEB_DATABASE_PASSWORD_FILE: /run/secrets/linky_db_password
+      LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: "1"
+    secrets:
+      - linky_master_key
+      - linky_ai_key
+      - linky_db_password
+    volumes:
+      - linky-data:/data
+    tmpfs:
+      - /tmp:size=256m,mode=1777
+      - /home/node:size=64m,uid=1000,gid=1000
+    # borde: proxy y salida a Azure y al proveedor de IA. datos: PostgreSQL.
+    networks: [borde, datos]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    pids_limit: 256
+    mem_limit: 1g
+
+  postgres:
+    <<: *endurecido
+    # PostgreSQL 18.7 sobre Debian 13 (trixie) fijada por digest, con paquetes al día y sin gosu (web/docker/postgres).
+    build: ./web/docker/postgres
+    user: "999:999"
+    environment:
+      POSTGRES_USER: linky_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      LINKY_DB_PASSWORD_FILE: /run/secrets/linky_db_password
+    secrets:
+      - postgres_admin_password
+      - linky_db_password
+    volumes:
+      - linky-pg-data:/var/lib/postgresql
+      - ./web/docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    tmpfs:
+      - /var/run/postgresql:size=8m,uid=999,gid=999,mode=2775
+      - /tmp:size=64m,mode=1777
+    networks: [datos]
+    shm_size: 128m
+    pids_limit: 256
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=linky", "--dbname=linky"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+
+networks:
+  borde: {}
+  datos:
+    internal: true
+
+volumes:
+  linky-data:
+  linky-pg-data:
+  proxy-data:
+  proxy-config:
+
+secrets:
+  linky_master_key:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/master.key
+  linky_ai_key:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/ai.key
+  postgres_admin_password:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/postgres-admin.password
+  linky_db_password:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/postgres.password
