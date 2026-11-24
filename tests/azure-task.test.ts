@@ -1,0 +1,227 @@
+import { mkdtemp, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { createFakeAzure, DEMO_ORG, type FakeAzure } from "../agent/lib/azure/fakeHttp.js";
+import {
+  applyTaskPreview,
+  hashTaskPreview,
+  previewTaskCreate,
+  previewTaskUpdate,
+  reconcileTaskPreview,
+  type TaskContext,
+  type TaskPreview,
+} from "../agent/lib/azure/tasks.js";
+import { getJournal } from "../agent/lib/apply/idempotency.js";
+import { createEmptyProfile, defaultEvidence } from "../agent/lib/profile/store.js";
+
+const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+const STYLE = { title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo. Evidencia: enlace o captura.", mention: "Responsable Demo", approvedAt: "x" };
+const REPO = "https://dev.azure.com/EjemploOrg/Proyecto%20Demo/_git/tablero";
+
+async function setup(over: Partial<TaskContext> = {}) {
+  const dir = await mkdtemp(path.join(tmpdir(), "linky-task-"));
+  const img = path.join(dir, "captura.png");
+  await writeFile(img, PNG);
+  const az = createFakeAzure();
+  const ctx: TaskContext = {
+    organizationUrl: DEMO_ORG,
+    auth: { pat: "doble" },
+    fetchImpl: az.fetch,
+    style: STYLE,
+    profile: null,
+    evidencePolicy: defaultEvidence(),
+    dateYmd: "2026-11-24",
+    todayYmd: "2026-11-24",
+    ...over,
+  };
+  const apply = (p: TaskPreview, snapshot = p.snapshotHash) => applyTaskPreview(p, { approved: true, snapshot }, { auth: ctx.auth, fetchImpl: az.fetch, dataDir: dir });
+  return { dir, img, az, ctx, apply };
+}
+
+const created = (az: FakeAzure) => az.writes().filter((w) => w.method === "POST" && /workitems\/\$Task$/.test(w.path));
+const patches = (az: FakeAzure, id: number) => az.writes().filter((w) => w.method === "PATCH" && w.path.endsWith(`/workitems/${id}`));
+const patchValue = (body: unknown, ref: string) => (body as Array<{ path: string; value: unknown }>).find((p) => p.path === `/fields/${ref}`)?.value;
+
+describe("azure task: crear bajo una HU", () => {
+  it("propone todos los campos del equipo y crea con evidencia, imagen embebida, mención y estado", async () => {
+    const { az, ctx, img, apply } = await setup();
+    const p = await previewTaskCreate(
+      {
+        parentId: 4100,
+        title: "Publicar indicadores por canal - Datos",
+        description: "Se publicaron los indicadores de solicitudes por canal.",
+        estimate: 3,
+        completed: 2.5,
+        tags: ["Equipo Datos"],
+        state: "entregado",
+        evidence: { text: "Tablero revisado con el equipo", links: [`${REPO}/pullrequest/57`], commits: [`${REPO}/commit/3f9c2a1b7d4e`], images: [img] },
+      },
+      ctx,
+    );
+    expect(p.blockers).toEqual([]);
+    expect(p.fields).toMatchObject({
+      "System.IterationPath": "Proyecto Demo\\Sprint 12",
+      "System.AreaPath": "Proyecto Demo\\Datos",
+      "Microsoft.VSTS.Common.Activity": "Development",
+      "Custom.SubActividad": "Construcción",
+      "Microsoft.VSTS.Scheduling.OriginalEstimate": 3,
+      "Microsoft.VSTS.Scheduling.CompletedWork": 2.5,
+      "Microsoft.VSTS.Scheduling.StartDate": "2026-11-24T12:00:00.000Z",
+      "System.AssignedTo": "persona.demo@ejemplo.com",
+      "System.Tags": "Equipo Datos",
+    });
+    expect(p.campos.find((c) => c.referencia === "Custom.SubActividad")?.origen).toMatch(/hermanas/);
+    expect(p.transition).toEqual({ to: "Entregado", fields: { "Custom.FechadeEntregaReal": "2026-11-24T12:00:00.000Z" } });
+    expect(String(p.fields["System.Description"])).toContain("{{adjunto:0}}");
+    expect(az.writes()).toEqual([]); // el preview no escribe
+
+    const r = await apply(p);
+    expect(r).toMatchObject({ ok: true, accion: "create", workItemId: 4200 });
+    const upload = az.writes().find((w) => w.path.endsWith("/_apis/wit/attachments"))!;
+    expect(Buffer.from(upload.bytes!)).toEqual(PNG);
+    const [post] = created(az);
+    const desc = String(patchValue(post.body, "System.Description"));
+    const attUrl = [...az.attachments.keys()].map((id) => `${DEMO_ORG}/_apis/wit/attachments/${id}?fileName=captura.png`)[0];
+    expect(desc).toContain(`<img src="${attUrl}" alt="captura.png">`);
+    expect(desc).not.toContain("{{adjunto");
+    expect(desc).toContain('data-vss-mention="version:2.0,7d1f6a52-0000-4000-8000-00000000a001">@Responsable Demo</a>');
+    expect(desc).toContain(`${REPO}/commit/3f9c2a1b7d4e`);
+    expect(desc).toMatch(/<!--ref=[0-9a-f]{16}-->/);
+    expect(desc.toLowerCase()).not.toContain("linky");
+    const rels = (post.body as Array<{ path: string; value: { rel: string; url: string } }>).filter((x) => x.path === "/relations/-").map((x) => x.value);
+    expect(rels.map((x) => x.rel)).toEqual(["System.LinkTypes.Hierarchy-Reverse", "AttachedFile"]);
+    const [state] = patches(az, 4200);
+    expect(state.body).toEqual([
+      { op: "test", path: "/rev", value: 1 },
+      { op: "add", path: "/fields/System.State", value: "Entregado" },
+      { op: "add", path: "/fields/Custom.FechadeEntregaReal", value: "2026-11-24T12:00:00.000Z" },
+    ]);
+    expect(az.items.get(4200)?.fields["System.Parent"]).toBe(4100);
+
+    const writes = az.writes().length;
+    const again = await apply(p);
+    expect(again.detalle[0]).toMatch(/no se duplica/);
+    expect(az.writes().length).toBe(writes);
+  });
+
+  it("bloquea lo que rompe las reglas y pide lo que falta", async () => {
+    const { az, ctx } = await setup();
+    const p = await previewTaskCreate({ parentId: 4100, title: "Revisar tablero 24/11/2026", description: "Lo hizo Linky el 24 de noviembre." }, { ...ctx, style: undefined });
+    const text = p.blockers.join("\n");
+    expect(text).toMatch(/Sin estilo de Task aprobado/);
+    expect(text).toMatch(/El título no lleva fechas/);
+    expect(text).toMatch(/La descripción no lleva fechas/);
+    expect(text).toMatch(/no menciona a Linky/);
+    expect(text).toMatch(/Falta Original Estimate/);
+
+    const underTask = await previewTaskCreate({ parentId: 4101, title: "Algo - Datos", description: "Texto." }, ctx);
+    expect(underTask.blockers.join()).toMatch(/no una HU/);
+
+    const closing = await previewTaskCreate({ parentId: 4100, title: "Algo - Datos", description: "Texto.", estimate: 1, state: "Cerrado" }, ctx);
+    expect(closing.blockers.join()).toMatch(/Cerrar una Task requiere/);
+
+    await expect(applyTaskPreview(p, { approved: true, snapshot: p.snapshotHash }, { auth: ctx.auth, fetchImpl: az.fetch })).rejects.toThrow(/bloqueos/);
+    expect(az.writes()).toEqual([]);
+  });
+});
+
+describe("azure task: estado, horas y evidencias", () => {
+  it("En Planeación → En Curso → Entregado con horas, fecha de entrega real y evidencia", async () => {
+    const { az, ctx, img, apply } = await setup();
+    const p1 = await previewTaskUpdate({ id: 4103, state: "en_curso" }, ctx);
+    expect(p1.blockers).toEqual([]);
+    expect(p1.campos).toEqual([{ campo: "State", referencia: "System.State", valor: "En Planeación → En Curso", origen: "indicado" }]);
+    await apply(p1);
+    expect(patches(az, 4103)[0].body).toEqual([
+      { op: "test", path: "/rev", value: 3 },
+      { op: "add", path: "/fields/System.State", value: "En Curso" },
+    ]);
+
+    const p2 = await previewTaskUpdate(
+      { id: 4103, state: "Entregado", addHours: 2.5, evidence: { text: "Tablero publicado", commits: [`${REPO}/commit/aa11bb22cc33`], images: [img] }, comment: "Queda publicado para el equipo." },
+      ctx,
+    );
+    expect(p2.blockers).toEqual([]);
+    expect(p2.expectedRev).toBe(4);
+    expect(p2.mostrarAlUsuario.join("\n")).toMatch(/Completed Work: 0 → 2.5/);
+    await apply(p2);
+    const body = patches(az, 4103)[1].body as Array<{ op: string; path: string; value: unknown }>;
+    expect(body[0]).toEqual({ op: "test", path: "/rev", value: 4 });
+    expect(patchValue(body, "System.State")).toBe("Entregado");
+    expect(patchValue(body, "Microsoft.VSTS.Scheduling.CompletedWork")).toBe(2.5);
+    expect(patchValue(body, "Custom.FechadeEntregaReal")).toBe("2026-11-24T12:00:00.000Z");
+    const desc = String(patchValue(body, "System.Description"));
+    expect(desc.startsWith("<div>Publicar el tablero y dar acceso al equipo.</div>")).toBe(true); // conserva lo que había
+    expect(desc).toMatch(/<img src="https:\/\/dev\.azure\.com\/EjemploOrg\/_apis\/wit\/attachments\/[^"]+" alt="captura.png">/);
+    expect(body.some((x) => x.path === "/relations/-" && (x.value as { rel: string }).rel === "AttachedFile")).toBe(true);
+    expect(az.items.get(4103)?.fields["System.State"]).toBe("Entregado");
+  });
+
+  it("no cierra, no entrega contra su política ni registra entregas futuras", async () => {
+    const profile = createEmptyProfile({
+      azure: { organizationUrl: DEMO_ORG, project: "Proyecto Demo", defaultTags: [] },
+      workContext: { occupation: "Analista de datos", projectContext: "Tableros" },
+      responsibility: {},
+    });
+    profile.taskDelivery = "scrum_or_third_party";
+    const { ctx } = await setup({ profile });
+    expect((await previewTaskUpdate({ id: 4102, state: "cerrar" }, ctx)).blockers.join()).toMatch(/Cerrar una Task requiere/);
+    expect((await previewTaskUpdate({ id: 4102, state: "entregado" }, ctx)).blockers.join()).toMatch(/taskDelivery/);
+    expect((await previewTaskUpdate({ id: 4102, deliveryDate: "2026-12-01" }, { ...ctx, profile: null })).blockers.join()).toMatch(/no puede ser futura/);
+  });
+});
+
+describe("azure task: aprobación con huella", () => {
+  it("rechaza sin escribir si la huella no coincide, si el preview se editó, si la Task cambió o si la imagen cambió", async () => {
+    const { az, ctx, img, dir, apply } = await setup();
+    const p = await previewTaskUpdate({ id: 4102, addHours: 1, evidence: { images: [img] } }, ctx);
+    expect(p.blockers).toEqual([]);
+
+    await expect(applyTaskPreview(p, { approved: false, snapshot: p.snapshotHash }, { auth: ctx.auth, fetchImpl: az.fetch, dataDir: dir })).rejects.toThrow(/sin aprobación/);
+    await expect(apply(p, "otra-huella")).rejects.toThrow(/no coincide/);
+
+    const edited: TaskPreview = JSON.parse(JSON.stringify(p));
+    edited.fields["Microsoft.VSTS.Scheduling.CompletedWork"] = 40;
+    await expect(apply(edited, p.snapshotHash)).rejects.toThrow(/cambió después de generarse/);
+    edited.snapshotHash = hashTaskPreview(edited); // aunque recalcule la huella, no es la que la persona aprobó
+    await expect(apply(edited, p.snapshotHash)).rejects.toThrow(/no coincide/);
+
+    await writeFile(img, Buffer.concat([PNG, Buffer.from([0])]));
+    await expect(apply(p)).rejects.toThrow(/imagen captura.png cambió/);
+    await writeFile(img, PNG);
+
+    az.items.get(4102)!.rev += 1; // alguien editó la Task después del preview
+    await expect(apply(p)).rejects.toThrow(/cambió desde el preview/);
+    expect(az.writes()).toEqual([]);
+    expect(await getJournal(p.clientKey, dir)).toBeUndefined();
+  });
+
+  it("respuesta perdida al crear: queda incierta, no se repite y reconcile la encuentra", async () => {
+    const { az, ctx, dir, apply } = await setup();
+    const p = await previewTaskCreate({ parentId: 4100, title: "Documentar consulta por canal - Datos", description: "Se documentó la consulta.", estimate: 1, completed: 1 }, ctx);
+    expect(p.blockers).toEqual([]);
+    az.failNext({ method: "POST", path: /workitems\/\$Task$/, result: "network", when: "after" });
+    await expect(apply(p)).rejects.toThrow(/incierta/);
+    expect((await getJournal(p.clientKey, dir))?.status).toBe("unknown");
+    await expect(apply(p)).rejects.toThrow(/reconcile/);
+    expect(created(az).length).toBe(1);
+
+    const rec = await reconcileTaskPreview(p, { auth: ctx.auth, fetchImpl: az.fetch, dataDir: dir });
+    expect(rec[0]).toMatchObject({ estado: "reconciled", workItemId: 4200 });
+    const again = await apply(p);
+    expect(again.detalle[0]).toMatch(/no se duplica/);
+    expect(created(az).length).toBe(1);
+  });
+
+  it("si la creación no llegó a Azure, reconcile lo verifica y permite aplicar de nuevo", async () => {
+    const { az, ctx, dir, apply } = await setup();
+    const p = await previewTaskCreate({ parentId: 4100, title: "Validar cifras por canal - Datos", description: "Se validaron las cifras.", estimate: 1 }, ctx);
+    az.failNext({ method: "POST", path: /workitems\/\$Task$/, result: "network", when: "before" });
+    await expect(apply(p)).rejects.toThrow(/incierta/);
+    const rec = await reconcileTaskPreview(p, { auth: ctx.auth, fetchImpl: az.fetch, dataDir: dir });
+    expect(rec[0].estado).toMatch(/se puede aplicar de nuevo/);
+    expect((await apply(p)).workItemId).toBe(4200);
+    expect((await getJournal(p.clientKey, dir))?.status).toBe("completed");
+  });
+});

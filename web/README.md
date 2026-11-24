@@ -22,6 +22,18 @@ Toda escritura (Azure, Ripor, Google Chat) pasa por preview y una tarjeta de **A
 no puede aprobar: la herramienta de aplicar no se ejecuta sola y el servidor exige que el snapshot coincida con
 el preview que la persona vio.
 
+| Escritura | Preview | Tarjeta |
+| --- | --- | --- |
+| Task nueva bajo una HU, o estado, horas y evidencias de una Task | `azure_task_preview` | Registrar la Task en Azure |
+| Horas por Task | `azure_hours` | Registrar horas en Azure |
+| Plan del día (varias HU y Tasks) | `azure_day_preview` | Crear y actualizar en Azure |
+| Papelera de Azure | `azure_delete` | Enviar a la papelera de Azure |
+| Reporte de Ripor | `ripor_preview`, `ripor_delete_preview` | Registrar en Ripor |
+| Mensaje de Google Chat | `chat_draft` | Enviar mensaje a Google Chat |
+
+Las fotos de evidencia de una Task salen de los adjuntos de la conversación (`attachment_path`); una ruta fuera de
+ellos se rechaza. Se suben como adjunto de Azure y quedan visibles en la descripción.
+
 ## Contexto y memoria
 
 - **Conversación:** el historial completo se guarda cifrado. Al modelo se envía lo reciente dentro de un presupuesto;

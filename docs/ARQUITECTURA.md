@@ -84,15 +84,16 @@ flowchart TB
 | Servicio de secretos | `agent/lib/security/secretStore.ts`, `secretAudit.ts` | Una sola entrada (`openSecretStore`) para PATs, cookies de Azure y Ripor y la clave maestra de la web: llavero del sistema o, con `LINKY_VAULT_KEY`, bóveda cifrada. Registra cada acceso (proceso, secreto por nombre lógico, acción, resultado), nunca el valor. |
 | Auditoría de secretos | `web/server/security/secretAccess.ts` | En la web, a la tabla `secret_access` (el admin la ve en Personas → Secretos); cada llamada al CLI deja sus accesos en un archivo propio que pasa a la base. Sin la web, a `~/.linky/secrets/access-log.jsonl` (`linky secrets audit`). |
 | Navegador de Linky | `agent/lib/browser/` | Un perfil propio (Chrome o Edge). Inicio de sesión visible una vez; Calendar, Gmail y Chat sin ventana. |
-| Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. |
+| Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. `tasks.ts`: crear y avanzar Tasks con aprobación; `fakeHttp.ts`: doble HTTP de Azure para pruebas y `--mock`. |
 | Ripor | `agent/lib/ripor/http/` | Las mismas peticiones del formulario de `ripor.co/u/horas` con la sesión guardada. |
 | Desarrollo | `agent/lib/dev/` | `git` sobre los repos registrados y PRs por la API de Azure. |
 | Adaptador eve | `agent/agent.ts`, `agent/tools/` | Opcional: herramientas sobre el núcleo para el agente eve. |
 
 ## Escrituras: preview, aprobación y escritura
 
-Aplica a Azure (`preview --day` → `apply`, `azure hours --apply`), Ripor (`ripor preview` → `ripor apply`) y Google
-Chat (`chat draft` → `chat send`).
+Aplica a Azure (`preview --day` → `apply`, `azure task preview` → `azure task apply`, `azure hours --apply`), Ripor
+(`ripor preview` → `ripor apply`) y Google Chat (`chat draft` → `chat send`). En `azure task apply` la revalidación
+incluye la revisión de la Task en Azure y la huella de cada imagen adjunta.
 
 ```mermaid
 sequenceDiagram

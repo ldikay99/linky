@@ -22,7 +22,7 @@ Trabajas en **Azure DevOps**, a veces en varias organizaciones a la vez (la de t
 Linky es un **CLI con skills y servidor MCP** que cualquier asistente de IA puede usar para hacer ese trabajo por ti:
 
 - **Lee lo que hiciste** en Azure DevOps (tareas creadas, estados, horas completadas, comentarios) en todas tus organizaciones.
-- **Crea y actualiza tus Tasks** con descripción corta y evidencias, respetando quién puede crear o cerrar qué.
+- **Crea y actualiza tus Tasks** bajo tus HU, con los campos que llena tu equipo, tu estilo aprobado y evidencias (enlaces, commits y capturas adjuntas), y las avanza de planeación a entregado; respeta quién puede crear o cerrar qué.
 - **Llena tu reporte de Ripor** con un resumen breve de ese trabajo, la evidencia correcta y las horas de tu jornada; y si algo salió mal, lo **edita, borra o recrea**.
 - **Toma tus reuniones de Google Calendar como evidencia**: enlace de Meet, grabación, transcripción, notas y fotos adjuntas (descargables para adjuntarlas en Azure).
 - **Revisa tus correos del día** (Gmail) como evidencia de lo que enviaste.
@@ -105,6 +105,9 @@ npm run linky -- alerts                                    # qué está pendient
 npm run linky -- day                                       # todo el día en una llamada: Azure, reuniones, Ripor (y chat si lo usas)
 npm run linky -- ripor month --suggest                     # días del mes sin reportar, con propuesta para cada uno
 npm run linky -- azure hours                               # propuesta de horas reales por Task
+npm run linky -- azure task preview --parent <HU> --title "…" --description "…"   # Task nueva bajo una HU
+npm run linky -- azure task preview --id <Task> --state entregado --hours 2 --image captura.png   # estado, horas, evidencia
+npm run linky -- azure task apply --approve --snapshot <hash>   # escribe la Task aprobada
 npm run linky -- azure activity --date 2026-11-04          # qué hiciste (usa --all para todas tus organizaciones)
 npm run linky -- ripor list                                # qué hay reportado hoy
 npm run linky -- ripor preview --auto                      # descripción, evidencia y horas sugeridas desde Azure
@@ -120,7 +123,7 @@ parámetros tipados en vez de componer comandos. **Ya viene configurado en el re
 al abrir la carpeta, tu asistente detecta el servidor `linky` y solo hay que aprobarlo una vez (tu IA puede hacerlo).
 Si tu cliente no lee esa configuración, `npm run linky -- mcp-config` imprime la configuración para registrarlo.
 
-Las escrituras `ripor_apply`, `azure_hours_apply` y `chat_send` exigen `approved: true` y el hash del preview;
+Las escrituras `ripor_apply`, `azure_hours_apply`, `azure_task_apply` y `chat_send` exigen `approved: true` y el hash del preview;
 `azure_delete`, `approved: true`. Cada herramienta tiene tiempo máximo y Linky cierra todos sus procesos al terminar: no deja navegadores ni
 procesos zombis (y `npm run linky -- cleanup` limpia si algo quedó colgado).
 
