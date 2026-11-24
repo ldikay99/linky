@@ -110,7 +110,7 @@ async function main() {
     const indexHtml = path.join(DIST, "index.html");
     // Rutas de la app (SPA): siempre index.html sin caché; /api desconocido responde 404 JSON.
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith("/api/") || req.method !== "GET") return reply.code(404).send({ error: MSG.notFound });
+      if (req.url.startsWith("/api/") || (req.method !== "GET" && req.method !== "HEAD")) return reply.code(404).send({ error: MSG.notFound });
       return reply.header("Cache-Control", "no-store").sendFile("index.html", path.dirname(indexHtml), { maxAge: 0, immutable: false });
     });
   } else {
