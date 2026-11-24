@@ -26,6 +26,11 @@ Requisitos: [GitHub CLI](https://cli.github.com/) con sesión (`gh auth login`).
 - **Aprobación de la persona** antes de cualquier escritura (preview + hash). No agregar atajos que la salten.
 - Cambios en `agent/` o `web/`: correr también `npm run web:test` (`contribute` no lo corre).
 - Cambios de comportamiento: actualizar la skill correspondiente (`skills/`) y el README si aplica.
+- Comando nuevo del CLI: registrarlo en `agent/lib/cli/commands.ts` y darle herramienta MCP (`agent/lib/mcp/tools.ts`)
+  o una razón en `CLI_ONLY`; su salida sigue el contrato de `agent/lib/cli/output.ts`. `tests/cli-contract.test.ts`
+  lo verifica, junto con que la documentación solo cite comandos y herramientas que existen.
+- Pruebas: carpetas temporales con `tempDir()` de `tests/support/tempDir.ts` (se borran al terminar la prueba). Cada
+  corrida de `npm test` y `npm run web:test` usa su propia carpeta temporal y la borra al final.
 - Commits y PRs sin líneas de co-autoría ni créditos de herramientas de IA.
 - Funciona en Windows, macOS y Linux: rutas con `path`, sin dependencias nativas nuevas sin necesidad.
 

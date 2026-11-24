@@ -2,7 +2,7 @@
  * Herramientas MCP de Linky: cada una traduce parámetros tipados a argumentos del CLI (ya probado).
  * Las de escritura exigen approved=true + snapshot: la IA debe mostrar el preview y tener el "sí" de la persona.
  */
-type Prop = { type: string; description: string; enum?: string[]; items?: { type: string } };
+type Prop = { type: string; description: string; enum?: string[]; pattern?: string; items?: { type: string } };
 export type ToolDef = {
   name: string;
   description: string;
@@ -17,7 +17,8 @@ export type ToolDef = {
 const str = (description: string): Prop => ({ type: "string", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
 const num = (description: string): Prop => ({ type: "number", description });
-const DATE = str("Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada).");
+const YMD = "^\\d{4}-\\d{2}-\\d{2}$";
+const DATE: Prop = { type: "string", pattern: YMD, description: "Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada)." };
 
 /** `--nombre=valor`: un texto que empiece con "--" (p. ej. "--approve") nunca se lee como otra opción del CLI. */
 function flag(args: string[], name: string, v: unknown) {
@@ -57,7 +58,7 @@ const DEFINITIONS: ToolDef[] = [
   { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
 
-  { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).", properties: { month: str("Mes YYYY-MM."), suggest: bool("Sugerir reporte para cada día pendiente.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest" }) },
+  { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).", properties: { month: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$", description: "Mes YYYY-MM." }, suggest: bool("Sugerir reporte para cada día pendiente.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest" }) },
   { name: "ripor_list", description: "Reportes de Ripor de un día.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "list"], p, { date: "date" }) },
   { name: "ripor_suggest", description: "Sugerencia de reporte Ripor desde Azure: descripción breve (sin fechas), evidencia (HU padre o PR) y horas sustentadas.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "suggest"], p, { date: "date" }) },
   {
@@ -130,8 +131,8 @@ const DEFINITIONS: ToolDef[] = [
       estimate: num("Estimación en horas (OriginalEstimate)."),
       completed: num("Horas completadas en total (CompletedWork)."),
       hours: num("Horas a sumar a las completadas (solo con id)."),
-      start_date: str("Fecha de inicio YYYY-MM-DD (por defecto el día del trabajo)."),
-      delivery_date: str("Fecha de entrega real YYYY-MM-DD (por defecto el día del trabajo al pasar a entregado)."),
+      start_date: { type: "string", pattern: YMD, description: "Fecha de inicio YYYY-MM-DD (por defecto el día del trabajo)." },
+      delivery_date: { type: "string", pattern: YMD, description: "Fecha de entrega real YYYY-MM-DD (por defecto el día del trabajo al pasar a entregado)." },
       date: DATE,
       tags: str("Etiquetas separadas por ;"),
       assigned_to: str("Asignado (por defecto la persona)."),
@@ -201,7 +202,7 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "azure_delete",
     description: "Sin approved muestra qué se borraría; con approved=true lo envía a la papelera (solo si la persona lo pidió).",
-    properties: { id: str("ID del work item."), approved: bool("true solo si la persona confirmó el borrado.") },
+    properties: { id: num("ID del work item."), approved: bool("true solo si la persona confirmó el borrado.") },
     required: ["id"],
     toArgs: (p) => build(["azure", "delete"], p, { id: "id", approved: "approve" }),
   },
@@ -250,12 +251,12 @@ function checkParams(t: ToolDef, p: Record<string, unknown>): void {
     const prop = t.properties[key];
     if (!prop || v === undefined || v === null) continue;
     const ok =
-      prop.type === "string" ? typeof v === "string" && (!prop.enum || prop.enum.includes(v))
+      prop.type === "string" ? typeof v === "string" && (!prop.enum || prop.enum.includes(v)) && (!prop.pattern || new RegExp(prop.pattern).test(v))
       : prop.type === "number" ? isNumeric(v)
       : prop.type === "boolean" ? typeof v === "boolean"
       : prop.type === "array" ? Array.isArray(v) && v.every((x) => typeof x === "string")
       : true;
-    if (!ok) throw new Error(`Parámetro ${key} inválido en ${t.name}: se espera ${prop.enum ? prop.enum.join(" | ") : prop.type}.`);
+    if (!ok) throw new Error(`Parámetro ${key} inválido en ${t.name}: se espera ${prop.enum ? prop.enum.join(" | ") : prop.pattern ? `${prop.type} con formato ${prop.pattern}` : prop.type}.`);
   }
 }
 

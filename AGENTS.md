@@ -11,7 +11,9 @@ skills + servidor MCP; no usa API keys y funciona con el asistente de IA que la 
   cliente detecta el servidor `linky`; si pide aprobarlo, apruébalo tú (la IA) en la configuración local del proyecto.
   Si el cliente no lee esa configuración, ejecuta `npm run linky -- mcp-config` y regístralo tú en el cliente. La persona
   no debe copiar ni pegar nada.
-- Sin MCP: `npm run linky -- <comando>` (salida JSON).
+- Sin MCP: `npm run linky -- <comando>`. stdout es siempre un JSON; `<grupo> --help` da el uso de cada grupo.
+  Un error sale como `{ "ok": false, "error": "…", "siguiente": "npm run linky -- …" }` con código 1: `siguiente`
+  es el comando que lo arregla. Las mismas claves en todos los comandos: `avisos`, `blockers`, `errores`, `siguiente`.
 - Skills: `skills/linky-azure-boards`, `linky-ripor`, `linky-calendar`, `linky-mail`, `linky-chat`, `linky-dev`.
 
 ## Bienvenida (al iniciar el onboarding)

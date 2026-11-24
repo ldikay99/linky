@@ -23,7 +23,7 @@ import { linkyDataDir } from "../security/paths.js";
 import { MissingFileError, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { LinkyError, printJson, printUsage } from "./output.js";
 import { todayYmd } from "../planning/dates.js";
 
 const USAGE = `linky azure task <preview|apply|reconcile>
@@ -80,7 +80,9 @@ async function cmdPreview(a: Argv, dataDir?: string): Promise<void> {
   const id = Number(a.arg("--id"));
   const creating = Number.isInteger(parentId) && parentId > 0;
   const updating = Number.isInteger(id) && id > 0;
-  if (creating === updating) throw new Error(`Indica --parent <HU> (crear) o --id <Task> (actualizar).\n${USAGE}`);
+  if (creating === updating) {
+    throw new LinkyError("Indica --parent <HU> (crear) o --id <Task> (actualizar).", 'npm run linky -- azure task preview --parent <HU> --title "…" --description "…"');
+  }
   const acc = await access(a, a.arg("--org"), dataDir);
   const profile = await loadProfile(dataDir);
   const today = todayYmd();
@@ -173,6 +175,5 @@ export async function runAzureTask(sub: string | undefined, a: Argv, dataDir?: s
     printJson({ modo: acc.modo, resultados: await reconcileTaskPreview(preview, { auth: acc.auth, fetchImpl: acc.fetchImpl, dataDir }) });
     return;
   }
-  console.log(USAGE);
-  if (sub) process.exitCode = 1;
+  printUsage(USAGE, sub);
 }

@@ -14,7 +14,7 @@ import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { errorLine } from "../security/redact.js";
 import { writePrivateJson } from "../storage/jsonFile.js";
 import { argvHelpers, dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { LinkyError, printJson } from "./output.js";
 import type { RiporSetupInput } from "../ripor/setup.js";
 import type {
   RiporAreaProject,
@@ -50,7 +50,7 @@ export type RiporDraftPayload = {
 /** Perfil de Ripor listo para reportar; si falta, el error dice los tres pasos del onboarding. */
 export function requireRiporSetup(profile: RiporProfile | null): RiporProfile {
   if (!profile?.setupComplete) {
-    throw new Error("Falta ripor setup: npm run linky -- ripor login → ripor catalog --from-date <día ya reportado> → ripor setup");
+    throw new LinkyError("Falta ripor setup: npm run linky -- ripor login → ripor catalog --from-date <día ya reportado> → ripor setup", "npm run linky -- ripor login");
   }
   return profile;
 }
@@ -168,7 +168,7 @@ export async function cmdRiporLogin(a: Argv) {
 export async function cmdRiporLogout() {
   const store = await resolveRiporSecretStore();
   await clearRiporSession(store);
-  printJson({ ok: true, message: "Sesión Ripor eliminada del almacén local. Para invalidarla del todo, cierra sesión en ripor.co." });
+  printJson({ ok: true, mensaje: "Sesión Ripor eliminada del almacén local. Para invalidarla del todo, cierra sesión en ripor.co." });
 }
 
 export async function cmdRiporSession(a: Argv, dataDir?: string) {
@@ -276,8 +276,8 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
     transports: transports.map((t) => `${t.label}${t.verifiedFromUi ? " ✓" : " (no verificado)"}`),
     chosen: { project: answers.chosenAreaProjectLabel, task: answers.chosenTaskLabel, transport: answers.chosenTransportLabel },
     topLevelKeys: catalog?.topLevelKeys ?? [],
-    warnings,
-    next: `npm run linky -- ripor setup --answers "${answersPath}"`,
+    avisos: warnings,
+    siguiente: `npm run linky -- ripor setup --answers "${answersPath}"`,
   });
 }
 
@@ -292,7 +292,7 @@ export async function cmdRiporList(a: Argv, dataDir?: string) {
     expectedHours: expectedHoursForDate(dateYmd, profile.schedule),
     totalHours: total,
     reports: reports.map(({ raw: _raw, userId: _u, ...r }) => r),
-    warnings: reports
+    avisos: reports
       .filter((r) => r.evidenceDisplayed && r.evidence && r.evidenceDisplayed !== r.evidence)
       .map(
         (r) =>
@@ -324,7 +324,7 @@ export async function cmdRiporReconcile(a: Argv, dataDir?: string) {
   printJson({
     open,
     liveReportsByDate: live,
-    next: open.length
+    siguiente: open.length
       ? "Compara y marca cada entrada: ripor reconcile --id <journalId> --status ok|failed"
       : "Sin entradas abiertas.",
   });
@@ -354,18 +354,18 @@ export async function riporSuggestion(a: Argv, profile: RiporProfile, dataDir?: 
   });
   for (const err of dev?.errores ?? []) warnings.push(`PRs no leídos de ${err}`);
   const evidenciasAlternativas = dev?.prs.map((p) => ({ url: p.url, titulo: p.title, motivo: `PR ${p.event} ese día` })) ?? [];
-  return { dateYmd, ...base, evidenciasAlternativas, warnings };
+  return { dateYmd, ...base, evidenciasAlternativas, avisos: warnings };
 }
 
 /** `ripor preview --auto`: completa notas/evidencia/horas sustentadas con la sugerencia (lo explícito gana). */
-export async function autoDraftPayload(a: Argv, profile: RiporProfile, dataDir?: string): Promise<RiporDraftPayload & { warnings: string[] }> {
+export async function autoDraftPayload(a: Argv, profile: RiporProfile, dataDir?: string): Promise<RiporDraftPayload & { avisos: string[] }> {
   const s = await riporSuggestion(a, profile, dataDir);
   const argv = [...process.argv];
   if (!a.arg("--date")) argv.push("--date", s.dateYmd);
   if (!a.arg("--notes")) argv.push("--notes", s.notes);
   if (!a.all("--evidence").length && s.evidence) argv.push("--evidence", s.evidence.url);
   if (!a.arg("--sustained")) argv.push("--sustained", String(Math.min(s.sustainedHours, s.expectedHours)));
-  return { ...draftPayloadFromFlags(argvHelpers(argv), profile), warnings: s.warnings };
+  return { ...draftPayloadFromFlags(argvHelpers(argv), profile), avisos: s.avisos };
 }
 
 /** `ripor month`: días laborables del mes que faltan o están incompletos (festivos y fines de semana no se exigen). */
@@ -393,7 +393,7 @@ export async function cmdRiporMonth(a: Argv, dataDir?: string) {
     for (const d of month.totales.diasPendientes) {
       try {
         const s = await riporSuggestion(argvHelpers(["", "", "--date", d]), profile, dataDir);
-        sugerencias.push({ fecha: d, descripcion: s.notes, evidencia: s.evidence?.url, horasAzure: s.sustainedHours, avisos: s.warnings });
+        sugerencias.push({ fecha: d, descripcion: s.notes, evidencia: s.evidence?.url, horasAzure: s.sustainedHours, avisos: s.avisos });
       } catch (e) {
         sugerencias.push({ fecha: d, error: errorLine(e) });
       }

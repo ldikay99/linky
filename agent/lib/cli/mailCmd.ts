@@ -1,7 +1,7 @@
 /** Correos del día como evidencia (solo lectura). */
 import { gmailDay, type MailBox } from "../mail/gmail.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { printJson, printUsage } from "./output.js";
 
 export async function runMailCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
   if (sub === "day") {
@@ -11,7 +11,6 @@ export async function runMailCommand(sub: string | undefined, a: Argv, dataDir?:
     printJson({ dateYmd, bandeja: box, total: items.length, correos: items });
     return;
   }
-  console.log(`linky mail <day>
-  day [--date YYYY-MM-DD] [--received | --all]   correos del día (por defecto los ENVIADOS): asunto, personas, hora, enlace al hilo`);
-  if (sub) process.exitCode = 1;
+  printUsage(`linky mail <day>
+  day [--date YYYY-MM-DD] [--received | --all]   correos del día (por defecto los ENVIADOS): asunto, personas, hora, enlace al hilo`, sub);
 }

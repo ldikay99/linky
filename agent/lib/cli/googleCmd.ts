@@ -6,7 +6,7 @@ import { openSharedBrowser } from "../browser/shared.js";
 import { waitForLogin } from "../browser/launch.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import type { Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { printJson, printUsage } from "./output.js";
 
 export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
   if (sub === "status") {
@@ -25,7 +25,7 @@ export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir
       const page = ctx.pages()[0] ?? (await ctx.newPage());
       await page.goto("https://accounts.google.com/Logout", { waitUntil: "domcontentloaded" }).catch(() => undefined);
       await page.waitForTimeout(3000);
-      printJson({ ok: !(await hasGoogleSession(ctx)), message: "Sesión de Google del perfil de Linky cerrada (cookies invalidadas en Google)." });
+      printJson({ ok: !(await hasGoogleSession(ctx)), mensaje: "Sesión de Google del perfil de Linky cerrada (cookies invalidadas en Google)." });
     } finally {
       await ctx.close().catch(() => undefined);
     }
@@ -51,9 +51,8 @@ export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir
     return;
   }
 
-  console.log(`linky google <login|logout|status>
+  printUsage(`linky google <login|logout|status>
   login    navegador visible: inicias sesión en Google una vez (Chat, Calendar y Ripor con Google)
   logout   cierra e invalida la sesión de Google del perfil de Linky (rotación)
-  status   ¿hay sesión de Google en el perfil de Linky?`);
-  if (sub) process.exitCode = 1;
+  status   ¿hay sesión de Google en el perfil de Linky?`, sub);
 }

@@ -12,7 +12,7 @@ import { linkyDataDir } from "../security/paths.js";
 import { readJsonFile, readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { printJson, printUsage } from "./output.js";
 import { todayYmd } from "../planning/dates.js";
 
 export type ChatDraft = {
@@ -53,7 +53,8 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     if (!picked) {
       printJson({
         ok: false,
-        message: "No se detectó una conversación abierta al cerrar. Repite y cierra la ventana estando dentro del chat.",
+        error: "No se detectó una conversación abierta al cerrar. Repite y cierra la ventana estando dentro del chat.",
+        siguiente: "npm run linky -- chat login",
         visited: result.visited,
       });
       process.exitCode = 1;
@@ -70,7 +71,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       },
       dataDir,
     );
-    printJson({ ok: true, path: p, target: picked, next: "Confirma con la persona que ese es el chat correcto." });
+    printJson({ ok: true, path: p, target: picked, siguiente: "Confirma con la persona que ese es el chat correcto." });
     return;
   }
 
@@ -154,7 +155,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       mostrarAlUsuario: text,
       caracteres: text.length,
       blockers,
-      next: blockers.length
+      siguiente: blockers.length
         ? "Corregir y repetir."
         : `Tras aprobación del usuario: npm run linky -- chat send --draft "${out}" --approve --snapshot ${draft.snapshotHash}`,
     });
@@ -189,11 +190,11 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     return;
   }
 
-  console.log(`linky chat <login|status|read|template|draft|send>
-  login    navegador visible: inicias sesión en Google, abres el chat de reporte y cierras la ventana
-  read     últimos mensajes del chat (formato/estilo, verificación)
-  template --inicio "<texto>" --cierre "<texto>" --item "<línea>"   formato del área de la persona
+  printUsage(`linky chat <login|status|read|template|draft|send>   (opcional: solo si el área reporta en Google Chat)
+  login    [--channel chrome|msedge]   navegador visible: inicias sesión en Google, abres el chat de reporte y cierras la ventana
+  status   chat configurado y plantillas
+  read     [--limit 15]   últimos mensajes del chat (formato/estilo, verificación)
+  template [--inicio "<texto>"] [--cierre "<texto>"] [--item "<línea>"] [--vacio "<texto>"]   formato del área (sin argumentos lo muestra)
   draft    --inicio | --cierre [--date] [--org] (desde Azure) o --text/--file [--to <url chat>]   prepara el mensaje y su hash
-  send     --draft <archivo> --approve --snapshot <hash>   publica (headless) y verifica`);
-  if (sub) process.exitCode = 1;
+  send     [--draft <archivo>] --approve --snapshot <hash> [--resend]   publica (headless) y verifica; --resend solo tras revisar con read`, sub);
 }

@@ -1,0 +1,158 @@
+/**
+ * Contrato del CLI con quien lo usa (la IA por MCP, la web, una persona): stdout es un solo JSON, los errores tienen
+ * la misma forma y traen el comando que los arregla, el uso de cada grupo lista sus subcomandos reales, y cada
+ * comando tiene herramienta MCP o una razón para no tenerla. Sin red: datos en un temporal y secretos en memoria.
+ */
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { CLI_COMMANDS, CLI_ONLY } from "../agent/lib/cli/commands.js";
+import { errorOutput, LinkyError } from "../agent/lib/cli/output.js";
+import { runCli } from "../agent/lib/mcp/server.js";
+import { TOOLS, jsonSchema } from "../agent/lib/mcp/tools.js";
+import { tempDir } from "./support/tempDir.js";
+
+async function cli(args: string[]) {
+  const env = { LINKY_DATA_DIR: await tempDir("linky-contract-"), LINKY_SECRET_BACKEND: "session", LINKY_SECRET_ACTOR: "cli" };
+  const r = await runCli(args, 60_000, { env });
+  return { ...r, json: JSON.parse(r.stdout) as Record<string, unknown> };
+}
+
+const expectError = (json: Record<string, unknown>) => {
+  expect(json.ok).toBe(false);
+  expect(typeof json.error).toBe("string");
+  expect(String(json.error).length).toBeGreaterThan(5);
+};
+
+describe("contrato de salida del CLI", () => {
+  it("un error es JSON en stdout con ok=false, error y el comando que lo arregla; código 1", async () => {
+    const r = await cli(["ripor", "preview", "--mock"]);
+    expect(r.code).toBe(1);
+    expectError(r.json);
+    expect(r.json.error).toMatch(/Falta ripor setup/);
+    expect(r.json.siguiente).toBe("npm run linky -- ripor login");
+    expect(r.stderr).not.toMatch(/at .*\.ts:\d+/);
+  }, 90_000);
+
+  it("entradas inválidas fallan antes de tocar servicios, con un mensaje que dice el formato", async () => {
+    const [date, task] = await Promise.all([cli(["mail", "day", "--date", "ayer"]), cli(["azure", "task", "preview", "--mock"])]);
+    expectError(date.json);
+    expect(date.json.error).toMatch(/--date inválida: ayer \(formato YYYY-MM-DD\)/);
+    expectError(task.json);
+    expect(task.json.siguiente).toMatch(/^npm run linky -- azure task preview --parent/);
+  }, 90_000);
+
+  it("uso en JSON; comando desconocido es error con el uso", async () => {
+    const [help, unknown] = await Promise.all([cli(["--help"]), cli(["inexistente"])]);
+    expect(help.code).toBe(0);
+    expect(typeof help.json.uso).toBe("string");
+    expect(unknown.code).toBe(1);
+    expectError(unknown.json);
+    expect(typeof unknown.json.uso).toBe("string");
+  }, 90_000);
+
+  it("el uso (--help) de cada grupo lista exactamente sus subcomandos", async () => {
+    // `browser` no tiene uso propio: sus dos subcomandos están en el uso general.
+    const groups = Object.entries(CLI_COMMANDS).filter(([g, subs]) => subs.length && g !== "browser");
+    const results = await Promise.all(groups.map(async ([g, subs]) => ({ g, subs, r: await cli([g, "--help"]) })));
+    for (const { g, subs, r } of results) {
+      expect(r.code, g).toBe(0);
+      const listed = /<([^>]+)>/.exec(String(r.json.uso))?.[1].split("|");
+      expect(listed, g).toEqual(subs);
+    }
+  }, 180_000);
+
+  it("errorOutput: comando explícito o el que cita el mensaje; sin credenciales", () => {
+    expect(errorOutput(new LinkyError("Sin perfil.", "npm run linky -- onboarding --answers <json>"))).toEqual({
+      ok: false,
+      error: "Sin perfil.",
+      siguiente: "npm run linky -- onboarding --answers <json>",
+    });
+    expect(errorOutput(new Error("No hay chat configurado. Ejecuta: npm run linky -- chat login")).siguiente).toBe("npm run linky -- chat login");
+    expect(errorOutput(new Error("Falta PAT: ejecuta primero npm run linky -- azure connect --org <url>.")).siguiente).toBe("npm run linky -- azure connect --org <url>");
+    expect(errorOutput(new Error("fallo\nAuthorization: Basic Zm9vOmJhcg==")).error).toBe("fallo");
+  });
+});
+
+describe("documentación alineada con el CLI", () => {
+  it("AGENTS.md, README, docs y skills solo citan comandos y herramientas que existen", () => {
+    const root = path.resolve(__dirname, "..");
+    const files = [
+      "AGENTS.md",
+      "README.md",
+      "CONTRIBUTING.md",
+      ...readdirSync(path.join(root, "docs")).filter((f) => f.endsWith(".md")).map((f) => `docs/${f}`),
+      ...readdirSync(path.join(root, "skills")).map((d) => `skills/${d}/SKILL.md`),
+    ];
+    const tools = new Set(TOOLS.map((t) => t.name));
+    const bad: string[] = [];
+    for (const f of files) {
+      const text = readFileSync(path.join(root, f), "utf8");
+      for (const m of text.matchAll(/npm run linky -- ([a-z-]+)(?: ([a-z-]+))?/g)) {
+        const [, cmd, sub] = m;
+        if (!(cmd in CLI_COMMANDS)) bad.push(`${f}: ${m[0]}`);
+        else if (CLI_COMMANDS[cmd].length && sub && !CLI_COMMANDS[cmd].includes(sub)) bad.push(`${f}: ${m[0]}`);
+      }
+      // Herramientas MCP citadas donde las lee la IA (docs/ también nombra roles de base de datos como linky_admin).
+      if (f.startsWith("docs/")) continue;
+      for (const m of text.matchAll(/`((?:linky|ripor|azure|calendar|mail|dev|chat)_[a-z_]+)`/g)) if (!tools.has(m[1])) bad.push(`${f}: ${m[1]}`);
+    }
+    expect(bad).toEqual([]);
+  });
+});
+
+describe("paridad CLI ↔ MCP", () => {
+  /** Comando del CLI ("grupo sub" o "comando") que lanza una herramienta, con parámetros válidos según su esquema. */
+  const toolCommand = (name: string) => {
+    const t = TOOLS.find((x) => x.name === name)!;
+    const sample: Record<string, unknown> = {};
+    for (const [k, p] of Object.entries(t.properties)) {
+      sample[k] =
+        k === "month" ? "2026-11"
+        : p.enum ? p.enum[0]
+        : p.pattern ? "2026-11-24"
+        : p.type === "number" ? 1
+        : p.type === "boolean" ? true
+        : p.type === "array" ? ["x"]
+        : "x";
+    }
+    const [cmd, sub] = t.toArgs(sample).filter((x) => !x.startsWith("--"));
+    return CLI_COMMANDS[cmd]?.length ? `${cmd} ${sub}` : cmd;
+  };
+
+  it("cada herramienta llama a un comando que existe", () => {
+    for (const t of TOOLS) {
+      const [cmd, sub] = toolCommand(t.name).split(" ");
+      expect(Object.keys(CLI_COMMANDS), t.name).toContain(cmd);
+      if (sub) expect(CLI_COMMANDS[cmd], t.name).toContain(sub);
+    }
+  });
+
+  it("cada comando tiene herramienta MCP o una razón escrita para no tenerla", () => {
+    const covered = new Set(TOOLS.map((t) => toolCommand(t.name)));
+    const missing: string[] = [];
+    for (const [cmd, subs] of Object.entries(CLI_COMMANDS)) {
+      const names = subs.length ? subs.map((s) => `${cmd} ${s}`) : [cmd];
+      for (const n of names) if (!covered.has(n) && !CLI_ONLY[n] && !CLI_ONLY[cmd]) missing.push(n);
+    }
+    expect(missing).toEqual([]);
+    for (const n of Object.keys(CLI_ONLY)) {
+      const [cmd, sub] = n.split(" ");
+      expect(CLI_COMMANDS[cmd], n).toBeDefined();
+      if (sub) expect(CLI_COMMANDS[cmd], n).toContain(sub);
+    }
+  });
+
+  it("esquemas estrictos: sin propiedades extra, requeridos declarados, enums y fechas con formato", () => {
+    for (const t of TOOLS) {
+      const s = jsonSchema(t);
+      expect(s.additionalProperties, t.name).toBe(false);
+      for (const r of s.required) expect(Object.keys(s.properties), t.name).toContain(r);
+      for (const [k, p] of Object.entries(t.properties)) {
+        expect(p.description.length, `${t.name}.${k}`).toBeGreaterThan(5);
+        if (/(^|_)date$/.test(k)) expect(p.pattern, `${t.name}.${k}`).toBeDefined();
+      }
+      if (/_apply$|_send$/.test(t.name)) expect(s.required, t.name).toEqual(expect.arrayContaining(["snapshot", "approved"]));
+    }
+  });
+});

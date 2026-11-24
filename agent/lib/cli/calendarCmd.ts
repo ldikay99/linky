@@ -6,7 +6,7 @@ import { attachmentKind, downloadMeetingAttachments, type AttachmentKind } from 
 import { readCalendarDay } from "../calendar/export.js";
 import { addMeetingRule, loadMeetingRules } from "../calendar/meetings.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { printJson, printUsage } from "./output.js";
 
 /** `--day-view`: leer la vista del día sin intentar la exportación. */
 const modeOf = (a: Argv) => (a.has("--day-view") ? ("vista" as const) : ("auto" as const));
@@ -79,7 +79,7 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
     return;
   }
 
-  console.log(`linky calendar <day|meetings|confirm|ignore|download>
+  printUsage(`linky calendar <day|meetings|confirm|ignore|download>
   meetings [--date …] [--day-view]    reuniones confirmadas / sin confirmar / ignoradas
   confirm  --title "<texto>"          marcar como reunión de trabajo (aplica a recurrentes)
   ignore   --title "<texto>"          marcar como evento general (pausas, charlas…)
@@ -87,6 +87,5 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
            reuniones: hora, Meet, adjuntos (fotos/notas/grabaciones), enlaces; festivos.
            --day-view lee solo la vista del día (hora, título, respuesta; sin adjuntos)
   download [--date …] [--event "<texto>"] [--only-images] [--videos] [--max-mb N]
-           baja adjuntos a ~/.linky/evidence/<fecha>/ (Docs → PDF; grabaciones solo con --videos)`);
-  if (sub) process.exitCode = 1;
+           baja adjuntos a ~/.linky/evidence/<fecha>/ (Docs → PDF; grabaciones solo con --videos)`, sub);
 }

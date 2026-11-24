@@ -74,8 +74,9 @@ flowchart TB
 
 | Pieza | Código | Qué hace |
 |---|---|---|
-| CLI | `agent/lib/cli/` | Comandos con salida JSON; reglas de jornada, previews, aprobación y journal. |
-| Servidor MCP | `agent/lib/mcp/server.ts`, `tools.ts` | Traduce cada herramienta tipada a un comando del CLI. Las que usan el navegador van de a una. |
+| CLI | `agent/lib/cli/` | Comandos con salida JSON; reglas de jornada, previews, aprobación y journal. Contrato de salida en `output.ts` (stdout: un JSON; error `{ ok: false, error, siguiente }`; `--help` por grupo), argumentos en `args.ts` (`--opcion valor` o `--opcion=valor`) y la lista de comandos en `commands.ts`. |
+| Módulos compartidos | `storage/jsonFile.ts`, `planning/dates.ts`, `security/hash.ts`, `security/redact.ts`, `azure/http.ts` | Archivos JSON locales privados y atómicos (un archivo dañado es un error, nunca un registro vacío); fechas en la zona de la jornada; huellas SHA-256 de previews; errores sin cookies ni credenciales; lecturas de Azure con tiempo máximo y reintentos acotados (las escrituras no reintentan). |
+| Servidor MCP | `agent/lib/mcp/server.ts`, `tools.ts` | Traduce cada herramienta tipada a un comando del CLI, con los parámetros validados contra su esquema y pasados como `--opcion=valor`. Las que usan el navegador van de a una. Los comandos sin herramienta están en `cli/commands.ts` (`CLI_ONLY`) con su razón. |
 | Skills | `skills/linky-*/SKILL.md` | Flujo y reglas que sigue el asistente con cada servicio. |
 | Web | `web/server/`, `web/client/` | Chat con las mismas herramientas del MCP más las suyas (`linky/tools.ts`); aprobación con botones. |
 | Store | `web/server/store/` | SQLite (`node:sqlite`) sin `DATABASE_URL`; PostgreSQL (`pg`) con ella, con Row Level Security por persona. Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md). |

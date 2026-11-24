@@ -26,7 +26,6 @@ import { checkObservedRipor, gateObservedRipor, type UiCheckInput } from "../rip
 import { planLocalOsReminder } from "../security/localReminder.js";
 import { evaluatePatReminder } from "../security/patLifecycle.js";
 import { linkyDataDir } from "../security/paths.js";
-import { safeErrorText } from "../security/redact.js";
 import { patStatusLabel, readAzurePat } from "../security/secrets.js";
 import { createSessionSecretStore } from "../security/secretStore.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
@@ -43,7 +42,7 @@ import { runDevCommand } from "./devCmd.js";
 import { runDoctor } from "./doctorCmd.js";
 import { runGoogleCommand } from "./googleCmd.js";
 import { runMailCommand } from "./mailCmd.js";
-import { printJson } from "./output.js";
+import { LinkyError, printError, printJson, printUsage } from "./output.js";
 import {
   autoDraftPayload,
   cmdRiporCatalog,
@@ -78,7 +77,7 @@ const riporMock = () => has("--mock") || process.env.LINKY_RIPOR_MODE === "mock"
 
 async function requireProfile() {
   const profile = await loadProfile(dataDir);
-  if (!profile) throw new Error("No hay perfil. Ejecuta onboarding primero.");
+  if (!profile) throw new LinkyError("No hay perfil de Linky: falta el onboarding.", "npm run linky -- onboarding --answers <respuestas.json>");
   return profile;
 }
 
@@ -203,7 +202,7 @@ async function cmdRiporSetup() {
   answers.chosenTransportLabel = arg("--transporte") ?? answers.chosenTransportLabel;
   const result = buildRiporProfileFromSetup(answers);
   if (!result.ok || !result.profile) {
-    printJson({ ok: false, errors: result.errors, warnings: result.warnings });
+    printJson({ ok: false, error: result.errors.join(" | "), errores: result.errors, avisos: result.warnings, siguiente: "npm run linky -- ripor catalog --from-date <día ya reportado>" });
     process.exitCode = 1;
     return;
   }
@@ -217,7 +216,7 @@ async function cmdRiporSetup() {
     defaultTransport: result.profile.defaultTransport,
     azureProjectHints: result.profile.azureProjectHints,
     schedule: result.profile.schedule,
-    warnings: result.warnings,
+    avisos: result.warnings,
     browserProfileDir: riporBrowserProfileDir(dataDir),
     capabilities: defaultBrowserCapabilities(),
   });
@@ -263,9 +262,9 @@ async function cmdRiporPreview() {
     proposedTotalHours: preview.proposedTotalHours,
     expectedHoursForDay: preview.expectedHoursForDay,
     blockers: preview.blockers,
-    avisos: auto?.warnings ?? [],
+    avisos: auto?.avisos ?? [],
     adapterKind: adapter.kind,
-    next: preview.blockers.length
+    siguiente: preview.blockers.length
       ? "Corregir blockers y repetir preview."
       : `Tras aprobación del usuario: npm run linky -- ripor apply --preview "${out}" --approve --by <usuario> --snapshot ${preview.snapshotHash}`,
   });
@@ -322,7 +321,7 @@ async function cmdRiporDeletePreview() {
   const preview = await previewRiporMutation({ adapter, profile, op: "delete", dateYmd, reportId: id });
   const out = arg("--out") ?? path.join(linkyDataDir(dataDir), "last-ripor-delete-preview.json");
   await writePrivateJson(out, preview);
-  printJson({ out, snapshotHash: preview.snapshotHash, note: "Apply delete requiere --approve --delete-confirmed --by …", antes: preview.before ?? null, blockers: preview.blockers });
+  printJson({ out, snapshotHash: preview.snapshotHash, nota: "Borrar requiere aprobación separada: ripor apply --approve --delete-confirmed --by <quien-aprueba> --snapshot <hash>", siguiente: `npm run linky -- ripor apply --approve --delete-confirmed --by <quien-aprueba> --snapshot ${preview.snapshotHash}`, antes: preview.before ?? null, blockers: preview.blockers });
 }
 
 async function cmdRiporUiCheck(gate: boolean) {
@@ -388,14 +387,57 @@ const RIPOR_COMMANDS: Record<string, () => Promise<void>> = {
   gate: () => cmdRiporUiCheck(true),
 };
 
-/** Ayuda: sin subcomando sale bien; con uno desconocido, código 1. */
-function usage(text: string, unknown: boolean): void {
-  console.log(text);
-  if (unknown) process.exitCode = 1;
-}
+const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   (${RIPOR_PUBLIC_URL}; HTTP con la sesión de la persona)
+  login [--paste] [--channel chrome|msedge]        inicia sesión (navegador visible una vez; --paste: header cookie oculto)
+  logout | session [--check] | status             cerrar sesión local, estado de la sesión, estado del perfil y journal
+  catalog [--from-date YYYY-MM-DD] [--raw-out f]   proyectos, tareas y transportes (con un día ya reportado: IDs exactos)
+  setup --answers <json> [--project …] [--task …] [--transporte …]   guarda el proyecto de ÁREA y los valores por defecto
+  list [--date]                                    reportes de un día
+  month [--month YYYY-MM] [--suggest]              días laborables pendientes del mes
+  suggest [--date] [--org …]                       descripción, evidencia y horas sustentadas desde Azure
+  preview [--date] (--auto | --notes … --evidence …) [--hours h] [--sustained h] [--transporte …] [--task …]
+          [--update <id>] [--under-hours "<motivo>"] [--trabajo-extra] [--draft <json>] [--out f]
+  apply --approve --by <quien> --snapshot <hash> [--preview f] [--delete-confirmed] [--dry-run]
+  delete-preview --date YYYY-MM-DD --id <reporte>  preview de borrado (apply con --delete-confirmed)
+  reconcile [--id <journal> --status ok|failed]    operaciones inciertas: revisar antes de repetir
+  check | gate --input <observación.json>          verificación de una observación local de la UI
+  --mock: adaptador en memoria (sin Ripor)`;
+
+const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run linky -- <comando>)
+  welcome                     logo y créditos (texto, para mostrar tal cual)
+  doctor [--no-browser]       estado de todo y el arreglo exacto de cada problema
+  day [--date] [--all] [--mail]   el día completo: Azure, Ripor, reuniones, desarrollo, borradores de chat
+  alerts                      avisos proactivos (Ripor pendiente, PAT por vencer, Tasks estancadas…)
+  cleanup                     cierra navegadores huérfanos de Linky
+  azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
+  onboarding --answers <json> [--mock] [--secret-backend env|session]   perfil de la persona
+  plan --day <json> | preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]
+  apply --preview <json> --approve --by <quien> --snapshot <hash> | reconcile --key <clientKey>
+  drafts --day <json> | status | browser setup|status | mcp | mcp-config
+Escrituras: preview → la persona aprueba → apply con --approve y el hash (--snapshot). Nunca sin preview.`;
+
+/** Comandos con subcomandos: con --help o sin subcomando muestran su uso. */
+const GROUPS: Record<string, (sub: string | undefined) => Promise<void>> = {
+  azure: (sub) => runAzureCommand(sub, a, dataDir),
+  calendar: (sub) => runCalendarCommand(sub, a, dataDir),
+  chat: (sub) => runChatCommand(sub, a, dataDir),
+  dev: (sub) => runDevCommand(sub, a, dataDir),
+  google: (sub) => runGoogleCommand(sub, a, dataDir),
+  mail: (sub) => runMailCommand(sub, a, dataDir),
+  secrets: (sub) => runSecretsCommand(sub, a, dataDir),
+  ripor: async (sub) => {
+    const run = sub ? RIPOR_COMMANDS[sub] : undefined;
+    if (run) return run();
+    printUsage(RIPOR_USAGE, sub);
+  },
+};
 
 async function main() {
-  const [cmd, sub] = [process.argv[2], process.argv[3]];
+  const cmd = process.argv[2];
+  const sub = has("--help") ? undefined : process.argv[3];
+  const group = cmd ? GROUPS[cmd] : undefined;
+  if (group) return group(sub);
+  if (has("--help") || cmd === "help") return printUsage(MAIN_USAGE);
   switch (cmd) {
     case "onboarding":
       return cmdOnboarding();
@@ -443,50 +485,15 @@ async function main() {
       return runAlerts(a, dataDir);
     case "cleanup": {
       const r = await cleanupLinkyBrowsers(dataDir);
-      return printJson({ ...r, message: r.killed.length ? `Cerrados ${r.killed.length} proceso(s) huérfanos de Linky.` : "Sin navegadores huérfanos de Linky." });
-    }
-    case "google":
-      return runGoogleCommand(sub, a, dataDir);
-    case "dev":
-      return runDevCommand(sub, a, dataDir);
-    case "mail":
-      return runMailCommand(sub, a, dataDir);
-    case "calendar":
-      return runCalendarCommand(sub, a, dataDir);
-    case "chat":
-      return runChatCommand(sub, a, dataDir);
-    case "azure":
-      return runAzureCommand(sub, a, dataDir);
-    case "secrets":
-      return runSecretsCommand(sub, a, dataDir);
-    case "ripor": {
-      const run = sub ? RIPOR_COMMANDS[sub] : undefined;
-      if (run) return run();
-      return usage(
-        `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>
-URL: ${RIPOR_PUBLIC_URL}
-HTTP con la sesión del usuario (keyring); navegador solo en "ripor login". --mock offline.`,
-        Boolean(sub),
-      );
+      return printJson({ ...r, mensaje: r.killed.length ? `Cerrados ${r.killed.length} proceso(s) huérfanos de Linky.` : "Sin navegadores huérfanos de Linky." });
     }
     default:
-      console.log(renderBanner());
-      return usage(
-        `Linky CLI
-Comandos: welcome | doctor | day | alerts | cleanup | mcp | mcp-config | onboarding | plan | preview | apply | reconcile | drafts | status | azure | ripor | google | chat | calendar | mail | dev | browser | secrets
-Flags: --data-dir --mock --secret-backend env|session --approve --by --snapshot --key
-Ripor: ripor login|catalog|setup|list|preview|apply|delete-preview|reconcile|status (URL https://ripor.co/u/horas)
-PAT: keyring OS; alternativa explícita env/session. Nunca archivo plaintext. Accesos a secretos: secrets audit.
-Expiry/scopes: user-reported (no se leen del string PAT). Recordatorio OS solo opt-in.
-Scheduling no se activa al instalar.`,
-        Boolean(cmd),
-      );
+      return printUsage(MAIN_USAGE, cmd);
   }
 }
 
 main().catch((e) => {
-  // Sin cookies ni cabeceras de autenticación (los errores de red de Playwright las incluyen).
-  console.error(safeErrorText(e));
-  // exitCode (no process.exit): en Windows salir con handles de red abiertos dispara una aserción de libuv.
-  process.exitCode = 1;
+  // JSON en stdout, sin cookies ni cabeceras de autenticación; exitCode (no process.exit): en Windows salir con
+  // handles de red abiertos dispara una aserción de libuv.
+  printError(e);
 });

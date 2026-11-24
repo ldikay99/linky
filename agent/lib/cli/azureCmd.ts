@@ -29,7 +29,7 @@ import { validateOrganizationUrl } from "../security/orgUrl.js";
 import { readAzurePat } from "../security/secrets.js";
 import { resolveRiporSecretStore } from "../ripor/http/session.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { printJson, printUsage } from "./output.js";
 
 /**
  * Organización: --org > principal registrada > perfil Linky > sesión web legada.
@@ -152,7 +152,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     if (orgArg) await deleteOrgPat(store, orgArg);
     // Sin credenciales la organización ya no sirve: se quita del registro para que no aparezca como error.
     const reg = orgArg ? await unregisterAzureOrg(orgArg, dataDir) : null;
-    printJson({ ok: true, primary: reg?.primary ?? null, message: `Credenciales locales eliminadas${orgArg ? ` para ${orgArg}` : " (sesión web)"}.` });
+    printJson({ ok: true, primary: reg?.primary ?? null, mensaje: `Credenciales locales eliminadas${orgArg ? ` para ${orgArg}` : " (sesión web)"}.` });
     return;
   }
 
@@ -258,7 +258,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const f = (await createAzureReader(access).get<{ fields: Record<string, unknown> }>(path, 1)).fields;
     const target = { id, type: f["System.WorkItemType"], title: f["System.Title"], state: f["System.State"], project: f["System.TeamProject"] };
     if (!a.has("--approve")) {
-      printJson({ preview: target, note: "Se moverá a la papelera de reciclaje de Azure (recuperable). Repite con --approve tras confirmar con el usuario." });
+      printJson({ preview: target, nota: "Se moverá a la papelera de reciclaje de Azure (recuperable). Repite con --approve tras confirmar con el usuario." });
       return;
     }
     const url = `${access.organizationUrl}${path}`;
@@ -276,26 +276,32 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const reg = await loadAzureOrgs(dataDir);
     const targets = a.has("--all") ? reg.orgs.map((o) => o.organizationUrl) : [orgArg];
     const reports: Array<DayActivityReport & { organizationUrl: string; method: string }> = [];
-    const errors: Array<{ organizationUrl?: string; error: string }> = [];
+    const errores: Array<{ organizationUrl?: string; error: string }> = [];
     for (const org of targets) {
       try {
         const access = await resolveAzureAccess({ org, dataDir });
         const r = await readDayActivity({ organizationUrl: access.organizationUrl, auth: access.auth, dateYmd });
         reports.push({ organizationUrl: access.organizationUrl, method: access.method, ...r });
       } catch (e) {
-        errors.push({ organizationUrl: org, error: safeErrorText(e) });
+        errores.push({ organizationUrl: org, error: safeErrorText(e) });
       }
     }
-    printJson(a.has("--all") ? { dateYmd, reports, errors } : reports[0] ?? { errors });
-    if (!reports.length) process.exitCode = 1;
+    if (!reports.length) {
+      printJson({ ok: false, error: errores.map((x) => x.error).join(" | ") || "Sin organizaciones conectadas.", errores, siguiente: "npm run linky -- azure orgs" });
+      process.exitCode = 1;
+      return;
+    }
+    printJson(a.has("--all") ? { dateYmd, reports, errores } : reports[0]);
     return;
   }
 
-  console.log(`linky azure <connect|login|orgs|use|expires|logout|activity|hus|ceco|fields|style|task|hours|delete>
+  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|hus|ceco|fields|style|task|hours|delete>
   connect --org https://dev.azure.com/<org> [--primary]   PAT (preferido), entrada oculta
   login   [--org …] [--primary]                           sesión web (navegador visible, una vez)
-  orgs                                                    organizaciones conectadas y cuál es la principal
+  orgs | session                                          organizaciones conectadas y cuál es la principal
   use     --org …                                         cambiar la principal
+  expires --org … --date YYYY-MM-DD | --from-mail [--org …]  vencimiento del PAT (del correo de Azure si no se sabe)
+  logout  [--org …]                                       borra credenciales locales (con --org, también su PAT y registro)
   activity [--date YYYY-MM-DD] [--org … | --all]          lo que hiciste ese día
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)
   ceco    --topic "<tema>"                              código de proyecto usado en HU previas del tema (validar antes de proponer)
@@ -305,6 +311,5 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
           apply --approve --snapshot <hash>               escribe lo aprobado (azure task muestra todas las opciones)
   hours   [--date …] [--set id=h,…] [--meetings-task <id>]  propuesta de horas reales por Task (preview)
           --apply --approve --snapshot <hash>             registra las horas aprobadas
-  delete  --id <n> [--org …] [--approve]                  a la papelera de Azure (preview sin --approve)`);
-  if (sub) process.exitCode = 1;
+  delete  --id <n> [--org …] [--approve]                  a la papelera de Azure (preview sin --approve)`, sub);
 }

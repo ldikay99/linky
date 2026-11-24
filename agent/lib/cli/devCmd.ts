@@ -9,7 +9,7 @@ import { azureProjectsFromBases, azurePullRequestsOn, type PullRequestItem } fro
 import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson } from "./output.js";
+import { printJson, printUsage } from "./output.js";
 import { workTimeZone } from "../planning/schedule.js";
 
 function remoteBase(repo: string): string | undefined {
@@ -85,10 +85,9 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
     printJson({ fecha: dateYmd, ...r });
     return;
   }
-  console.log(`linky dev <scan|day>   (opcional: solo si la persona desarrolla)
+  printUsage(`linky dev <scan|repos|remove|day>   (opcional: solo si la persona desarrolla)
   scan --root "<carpeta>" [--email <correo>] [--days 60]   registra los repos locales con tus commits recientes
   repos                                                      repos registrados (mostrar a la persona)
   remove --repo "<nombre o ruta>"                            quitar un repo que no es de trabajo
-  day  [--date YYYY-MM-DD]                                   commits (con enlace y Tasks AB#) y PRs de Azure del día`);
-  if (sub) process.exitCode = 1;
+  day  [--date YYYY-MM-DD]                                   commits (con enlace y Tasks AB#) y PRs de Azure del día`, sub);
 }
