@@ -81,8 +81,8 @@ services:
 
   postgres:
     <<: *endurecido
-    # PostgreSQL 18.7 sobre Debian 13 (trixie), fijada por digest (índice multi-arquitectura), igual que docker-compose.yml.
-    image: postgres:18.7-trixie@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
+    # PostgreSQL 18.7 sobre Debian 13 (trixie) fijada por digest, con paquetes al día y sin gosu (web/docker/postgres).
+    build: ./web/docker/postgres
     user: "999:999"
     environment:
       POSTGRES_USER: linky_admin

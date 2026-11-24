@@ -125,7 +125,7 @@ flowchart LR
 | `linky-web` | Host y Origin contra `LINKY_WEB_PUBLIC_URL` y `LINKY_WEB_EXTRA_URLS` (421 y 403), sesión, CSRF y roles (ver [Una petición a la web](#una-petición-a-la-web)). |
 | `postgres` | Solo en la red `datos`, sin puertos publicados. La web entra con el rol `linky` (sin superusuario ni `BYPASSRLS`). |
 
-Los tres servicios: imagen fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
+Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
 capacidades y `no-new-privileges`.
 
 ## Escrituras: preview, aprobación y escritura

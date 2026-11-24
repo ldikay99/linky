@@ -68,11 +68,12 @@ proxy TLS publicado solo en la IP de la red interna. Diagrama en
 
 | Servicio | Qué hace |
 | --- | --- |
-| `proxy` | Caddy 2.11.9 (`web/docker/caddy/`, imagen fijada por digest, sin root). Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`. Atiende solo el nombre y la IP del servidor (otro Host recibe 421), con TLS 1.2 y 1.3. HTTP responde 308 hacia `https://LINKY_SERVER_NAME`. Un origen fuera de redes privadas (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, fd00::/8, ::1) recibe 403. Cabeceras: HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; sin `Server`. |
+| `proxy` | Caddy 2.11.9 compilado con Go 1.27.4 y módulos con sus correcciones de seguridad (`web/docker/caddy/`), sobre la imagen oficial fijada por digest, sin root. Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`. Atiende solo el nombre y la IP del servidor (otro Host recibe 421), con TLS 1.2 y 1.3. HTTP responde 308 hacia `https://LINKY_SERVER_NAME`. Un origen fuera de redes privadas (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, fd00::/8, ::1) recibe 403. Cabeceras: HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; sin `Server`. |
 | `linky-web` | Modo `multi`, sin puertos publicados. Acepta Host y Origin solo de `https://LINKY_SERVER_NAME` y `https://LINKY_SERVER_IP` (con el puerto si no es 443): cualquier otro Host responde 421. |
-| `postgres` | PostgreSQL 18.7 fijada por digest, en la red `datos` (interna: sin salida a internet ni puertos publicados). |
+| `postgres` | PostgreSQL 18.7 fijada por digest, con los paquetes del sistema al día y sin `gosu` (`web/docker/postgres/`), en la red `datos` (interna: sin salida a internet ni puertos publicados). |
 
-Los tres tienen healthcheck, sistema de archivos de solo lectura, sin capacidades y `no-new-privileges`. Los secretos
+Los tres tienen healthcheck, sistema de archivos de solo lectura, sin capacidades y `no-new-privileges`. La imagen de
+`linky-web` no lleva npm (Linky corre con node y tsx) y su build falla si `npm audit` encuentra vulnerabilidades. Los secretos
 son los de [Docker](#docker) (`.secrets/` o `LINKY_SECRETS_DIR`), montados como secretos de Docker.
 
 ### Instalar
@@ -121,6 +122,13 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `linky-servidor_linky-pg-data` | Base PostgreSQL. |
 | `linky-servidor_proxy-data` | CA interna (clave privada) y certificados emitidos. |
 | `linky-servidor_proxy-config` | Estado de Caddy. |
+
+Revisión de vulnerabilidades de las tres imágenes (`linky-servidor-proxy`, `linky-servidor-linky-web`,
+`linky-servidor-postgres`) con Trivy:
+
+```bash
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.2 image --scanners vuln --ignore-unfixed linky-servidor-proxy
+```
 
 En Docker Desktop el proxy ve como origen la IP de la red de Docker y no la del equipo que se conecta: ahí el filtro
 por red lo hace el firewall de Windows (regla de arriba). En Linux el proxy ve la IP real y aplica el 403.
