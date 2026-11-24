@@ -40,7 +40,7 @@ export function createWorkspaces(config: Config, keys: KeyRing) {
     if (config.tenancy === "single" && user.role === "owner") {
       const linkyDir = process.env.LINKY_DATA_DIR ? path.resolve(process.env.LINKY_DATA_DIR) : path.join(homedir(), ".linky");
       // Sin llavero del sistema (Docker, servidores): bóveda cifrada con clave derivada de la maestra.
-      const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_VAULT_KEY: vaultKey(user.id) } : {};
+      const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) } : {};
       ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env };
     } else {
       const base = path.join(config.dataDir, "users", user.id);
@@ -48,7 +48,8 @@ export function createWorkspaces(config: Config, keys: KeyRing) {
         userId: user.id,
         linkyDir: path.join(base, "linky"),
         scratchDir: path.join(base, "scratch"),
-        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_VAULT_KEY: vaultKey(user.id) },
+        // La bóveda de la persona siempre: un LINKY_SECRET_BACKEND heredado del servidor no la reemplaza.
+        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) },
       };
     }
     cache.set(user.id, ws);
