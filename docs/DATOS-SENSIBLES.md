@@ -39,6 +39,7 @@ base se definen las reglas de cifrado, retención y borrado de la versión multi
 | Clasificación de reuniones | Persona | Interno | `~/.linky/calendar.json` | Permisos `0600` |
 | Repositorios y correos de autor | Persona | Interno | `~/.linky/dev.json` | Permisos `0600`; remotos sin credenciales |
 | Auditoría de acciones | Linky web | Interno | Base de datos de la web | Solo acción, resultado y fecha; sin contenido |
+| Auditoría de accesos a secretos | Linky | Interno | Base de datos de la web (`secret_access`); sin la web, `~/.linky/secrets/access-log.jsonl` | Proceso, persona, secreto por nombre lógico, acción y resultado; nunca el valor. Archivo local con permisos `0600` |
 | Código, skills y documentación | Linky | Público | Repositorio | Escáner de secretos en el pre-commit |
 
 ## Lo que sale de Linky
@@ -70,7 +71,8 @@ Hoy:
 - Las claves por persona salen de la clave maestra con HKDF-SHA256 (sal: id de la persona; contexto: propósito y versión).
 - Cada dato cifrado lleva un byte de versión: el formato admite cambiar de algoritmo o de clave.
 - Quedan en claro en la base: ids, fechas, rol, nombre y correo de la persona; tipo, tamaño y nombre en disco de cada
-  adjunto; estado de las aprobaciones; y la auditoría (acción, resultado, conteos).
+  adjunto; estado de las aprobaciones; la auditoría (acción, resultado, conteos) y los accesos a secretos (nombre
+  lógico, acción y resultado).
 - Los adjuntos del formato anterior (`files/<persona>/<id>.bin`, huella SHA-256) se recifran al arrancar la web y en
   cada pasada horaria; mientras tanto se leen en ese formato. Los que ninguna conversación usa se conservan hasta su
   plazo de retención.
@@ -113,6 +115,23 @@ Hoy:
   los datos.
 - Las claves derivadas viven solo en la memoria del proceso; la de la bóveda pasa al CLI por variable de entorno.
 - No hay rotación implementada.
+
+### Acceso a secretos
+
+Hoy:
+
+- Un solo servicio (`openSecretStore` en `agent/lib/security/secretStore.ts`) guarda y lee los PATs de Azure, las
+  cookies de Azure y Ripor y la clave maestra de la web (en el llavero), en el CLI, el MCP y la web.
+- Cada lectura, escritura y borrado queda registrado: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por
+  nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `web.master-key`, `web.vault-key`,
+  `ai.api-key`, `database.password`), acción (`read`, `write`, `delete`) y resultado (`ok`, `missing`, `error`).
+  También la lectura de la clave del proveedor de IA y de la contraseña de la base al arrancar la web.
+- El registro no tiene campo para el valor. Al pasar a la base se descarta cualquier registro con campos de más o con
+  un nombre fuera de la lista; PostgreSQL valida lo mismo con `CHECK`.
+- En la web va a la tabla `secret_access` (solo crece; la consulta el admin en Personas → Secretos). Cada llamada al
+  CLI escribe sus accesos en un archivo propio en `scratch` que se pasa a la base y se borra al terminar.
+- Sin la web (CLI y MCP en el equipo de la persona) va a `~/.linky/secrets/access-log.jsonl`; se consulta con
+  `npm run linky -- secrets audit`.
 
 Reglas a implementar:
 
@@ -159,7 +178,8 @@ para registrar o corregir.
 | ZIP de calendario | Se lee en memoria y se borra al terminar | Igual (0 días) | Trae el calendario completo de la persona |
 | Perfil del navegador de Linky | Mientras exista la carpeta | Mientras la conexión esté activa; se borra al desconectar o al retirar a la persona | Contiene la sesión de Google |
 | Tokens y sesiones de servicios | Hasta desconectar o vencer | Igual | Los fija cada servicio |
-| Auditoría | Sin plazo | 12 meses | Trazabilidad de escrituras y accesos para el cierre anual; no tiene contenido |
+| Auditoría (acciones y accesos a secretos) | Sin plazo | 12 meses | Trazabilidad de escrituras y accesos para el cierre anual; no tiene contenido |
+| Registro local de accesos a secretos (`~/.linky/secrets/access-log.jsonl`) | Rota a los 512 KB y conserva el anterior | Igual | Sin valores; solo en el equipo de la persona |
 | Logs del servidor | En Docker, rotación de 3 archivos de 10 MB | 30 días como máximo | Diagnóstico, sin secretos |
 | Respaldos | No hay | 30 días, rotativos | Ver Borrado |
 

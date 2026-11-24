@@ -35,6 +35,7 @@ erDiagram
   files ||--o{ file_links : "se usa en"
   conversations ||--o{ file_links : "usa"
   users ||..o{ audit : "deja rastro (sin llave)"
+  users ||..o{ secret_access : "sus secretos (sin llave)"
   users ||..o| user_keys : "planeado: su clave"
 
   users {
@@ -124,6 +125,17 @@ erDiagram
     uuid user_id "sin llave"
     text action
     text detail
+    timestamptz at
+  }
+  secret_access {
+    bigint id PK
+    uuid user_id "sin llave"
+    text actor
+    integer pid
+    text secret "nombre lógico, nunca el valor"
+    text action
+    text result
+    text backend
     timestamptz at
   }
   user_keys {
@@ -326,6 +338,25 @@ guardado.
 Índices: `audit_at` (purga por plazo) y `audit_user (user_id, at DESC)` (consulta del admin). Un disparador impide
 modificar filas: la auditoría solo crece y la purga por plazo borra, no corrige.
 
+### secret_access — accesos a secretos
+
+Un registro por cada lectura, escritura o borrado de un secreto (ver `agent/lib/security/secretAudit.ts`). No hay
+columna para el valor.
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `bigint` | no | PK, `GENERATED ALWAYS AS IDENTITY` | no |
+| `user_id` | `uuid` | sí | persona dueña del secreto; null en los del equipo (clave maestra, clave de la IA, contraseña de la base). **Sin** llave a `users` | no |
+| `actor` | `text` | no | `web`, `cli` o `mcp`: proceso que accedió | no |
+| `pid` | `integer` | sí | id del proceso | no |
+| `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
+| `action` | `text` | no | `read`, `write` o `delete` | no |
+| `result` | `text` | no | `ok`, `missing` o `error` | no |
+| `backend` | `text` | no | `keyring`, `vault`, `env`, `file`, `session` o `derived` | no |
+| `at` | `timestamptz` | no | | no |
+
+Índices: `secret_access_at` y `secret_access_user (user_id, at DESC)`. Usa el mismo disparador que `audit`: solo crece.
+
 ### user_keys — clave de cada persona (planeado)
 
 Cierra las brechas "las claves por persona se derivan de la maestra" y "no hay rotación de la clave maestra".
@@ -394,8 +425,8 @@ RLS es la segunda barrera para el día en que una consulta nueva olvide el filtr
 por operación.
 
 Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle`, `sessions` e `invites` se consultan antes de
-saber quién es la persona (para autenticarla) y no tienen contenido; `audit` la consulta el admin y no tiene
-contenido.
+saber quién es la persona (para autenticarla) y no tienen contenido; `audit` y `secret_access` las consulta el admin
+y no tienen contenido.
 
 Condiciones para que sirva:
 
@@ -416,7 +447,7 @@ El modelo ya tiene lo que necesitan las reglas de `DATOS-SENSIBLES.md`:
 | Invitación de 72 h y un solo uso | `invites.expires_at` (índice) y `used_at` |
 | Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
-| Auditoría: 12 meses | `audit.at` (índice) |
+| Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
 | Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria; la auditoría queda con el id suelto; planeado: borra también su fila de `user_keys` |
 | Verificación del borrado | Contar por `user_id` en cada tabla debe dar cero (hay una prueba automática que lo hace en PostgreSQL) |
 
@@ -430,7 +461,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Tiempos | `INTEGER` en milisegundos | `timestamptz` |
 | `users.onboarded` | `INTEGER` 0 o 1 | `boolean` |
 | Contenido cifrado | `BLOB` | `bytea`, con longitud mínima y `STORAGE EXTERNAL` en lo grande |
-| Auditoría | `INTEGER AUTOINCREMENT`, se puede modificar | `bigint` identity; un disparador impide modificarla |
+| Auditoría | `INTEGER AUTOINCREMENT`; `audit` se puede modificar, `secret_access` no (disparador) | `bigint` identity; un disparador impide modificarlas |
 | Validaciones | `NOT NULL`, llaves y correo único (desde 0004) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
 | Llaves de aprobaciones y fragmentos | A la conversación | Compuestas `(conversation_id, user_id)`: misma persona |
 | Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido |
@@ -439,6 +470,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
 | Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
 | Migración 0004 | `disabled_at`, correo único, `credentials`, `auth_throttle`, `csrf_hash` e índice por `last_seen`; cierra las sesiones abiertas | Lo mismo, con `CHECK` de formato |
+| Migración 0005 | `secret_access` con `CHECK` de actor, acción, resultado y largo del nombre | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback |
 

@@ -99,6 +99,20 @@ export type AccountLink = { user: AdminUser; link: string; expiresAt: number };
 
 export type AuditEntry = { id: number; userId: string | null; who: string | null; action: string; detail: string | null; at: number };
 
+/** Acceso a un secreto (nombre lógico, nunca el valor). userId null: secreto del equipo (clave maestra, clave de la IA). */
+export type SecretAccessEntry = {
+  id: number;
+  userId: string | null;
+  who: string | null;
+  actor: "web" | "cli" | "mcp";
+  pid: number | null;
+  secret: string;
+  action: "read" | "write" | "delete";
+  result: "ok" | "missing" | "error";
+  backend: string;
+  at: number;
+};
+
 export type ConnectorId = "azure" | "google" | "ripor" | "chat" | "dev";
 
 export type ConnectorState = "connected" | "attention" | "disconnected" | "optional";

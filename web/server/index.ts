@@ -24,15 +24,19 @@ import { createWorkspaces } from "./linky/workspace.js";
 import { registerRoutes } from "./routes.js";
 import { createAuth } from "./security/auth.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
+import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "./security/secretAccess.js";
 import { openStore } from "./store/db.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(HERE, "../dist");
 
 async function main() {
+  // Accesos a secretos de este proceso y de sus llamadas al CLI: a la auditoría de la web (ver security/secretAccess.ts).
+  startSecretAccessLog();
   const config = loadConfig();
-  const keys = new KeyRing(await resolveMasterKey(config.masterKey));
+  const keys = new KeyRing(await resolveMasterKey(config.masterKey, config.masterKeySource));
   const store = await openStore(config.dataDir, keys, config.database);
+  await attachSecretAccessLog(store, (e) => process.stderr.write(`No se pudo registrar un acceso a secretos: ${e.message}\n`));
   const files = createFiles(config.dataDir, keys, store, { maxUploadBytes: config.maxUploadBytes, ...config.files });
   const workspaces = createWorkspaces(config, keys);
   const ai = createAi(config);
@@ -148,6 +152,7 @@ async function main() {
   const stop = async () => {
     killAllChildren();
     await app.close().catch(() => undefined);
+    await stopSecretAccessLog().catch(() => undefined);
     await store.close().catch(() => undefined);
     process.exit(0);
   };

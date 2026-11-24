@@ -1,11 +1,12 @@
 /**
  * Gestión de personas (solo admin, ver docs/ROLES-Y-PERMISOS.md): crear cuentas con enlace de activación, asignar rol,
- * desactivar y reactivar, desbloquear, dar un enlace para fijar una contraseña nueva y consultar la auditoría.
+ * desactivar y reactivar, desbloquear, dar un enlace para fijar una contraseña nueva y consultar la auditoría
+ * (acciones y accesos a secretos: quién, qué secreto por nombre, acción y resultado; nunca el valor).
  * El admin no ve contraseñas, conversaciones, memoria, adjuntos ni tokens de nadie: nada de eso pasa por aquí.
  */
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { MSG } from "../../shared/messages.js";
-import type { AdminUser, AuditEntry } from "../../shared/protocol.js";
+import type { AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
 import { Schemas, firstError } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
 import type { Store, UserRow } from "../store/db.js";
@@ -105,8 +106,15 @@ export function registerAdminRoutes(app: FastifyInstance, { config, store }: { c
     return { user: await view(u), ...link };
   });
 
+  const names = async () => new Map((await store.listUsers()).map((u) => [u.id, u.name || u.email || ""]));
+
   app.get("/api/admin/audit", ADMIN, async (): Promise<AuditEntry[]> => {
-    const names = new Map((await store.listUsers()).map((u) => [u.id, u.name || u.email || ""]));
-    return (await store.auditEntries(200)).map((a) => ({ ...a, who: a.userId ? (names.get(a.userId) ?? null) : null }));
+    const who = await names();
+    return (await store.auditEntries(200)).map((a) => ({ ...a, who: a.userId ? (who.get(a.userId) ?? null) : null }));
+  });
+
+  app.get("/api/admin/secret-access", ADMIN, async (): Promise<SecretAccessEntry[]> => {
+    const who = await names();
+    return (await store.secretAccessEntries(300)).map((a) => ({ ...a, who: a.userId ? (who.get(a.userId) ?? null) : null }));
   });
 }

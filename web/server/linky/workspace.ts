@@ -2,17 +2,22 @@
  * Espacio de Linky de cada persona. En modo single, la dueña del equipo usa su Linky de siempre
  * (~/.linky y su llavero), así todo lo que ya conectó en el CLI aparece en la web.
  * En modo multi, cada usuario tiene su directorio y su bóveda cifrada (clave derivada, nunca en disco).
+ * Cada llamada al CLI deja sus accesos a secretos en un archivo propio que luego pasa a la auditoría de la web.
  */
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { runCli } from "../../../agent/lib/mcp/server.js";
+import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import type { Config } from "../config.js";
 import type { KeyRing } from "../security/crypto.js";
+import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
 
 export type Workspace = {
+  /** Persona dueña del espacio (a su nombre quedan los accesos a secretos). */
+  userId: string;
   /** Directorio de datos de Linky de la persona. */
   linkyDir: string;
   /** Archivos temporales de la web (planes del día, evidencias descifradas para adjuntar). */
@@ -23,20 +28,27 @@ export type Workspace = {
 export function createWorkspaces(config: Config, keys: KeyRing) {
   const cache = new Map<string, Workspace>();
 
+  /** Clave de la bóveda de la persona, derivada de la maestra (una vez por proceso: el espacio queda en caché). */
+  function vaultKey(userId: string): string {
+    recordSecretAccess("web.vault-key", "read", "ok", "derived", userId);
+    return keys.key(userId, "vault").toString("base64");
+  }
+
   function forUser(user: UserRow): Workspace {
     let ws = cache.get(user.id);
     if (ws) return ws;
     if (config.tenancy === "single" && user.role === "owner") {
       const linkyDir = process.env.LINKY_DATA_DIR ? path.resolve(process.env.LINKY_DATA_DIR) : path.join(homedir(), ".linky");
       // Sin llavero del sistema (Docker, servidores): bóveda cifrada con clave derivada de la maestra.
-      const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_VAULT_KEY: keys.key(user.id, "vault").toString("base64") } : {};
-      ws = { linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env };
+      const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_VAULT_KEY: vaultKey(user.id) } : {};
+      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env };
     } else {
       const base = path.join(config.dataDir, "users", user.id);
       ws = {
+        userId: user.id,
         linkyDir: path.join(base, "linky"),
         scratchDir: path.join(base, "scratch"),
-        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_VAULT_KEY: keys.key(user.id, "vault").toString("base64") },
+        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_VAULT_KEY: vaultKey(user.id) },
       };
     }
     cache.set(user.id, ws);
@@ -58,7 +70,15 @@ export function serializedFor<T>(userId: string, fn: () => Promise<T>): Promise<
 export type CliResult = { ok: boolean; text: string; json: unknown | null; timedOut: boolean };
 
 export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal } = {}): Promise<CliResult> {
-  const r = await runCli(args, opts.timeoutMs ?? 120_000, { env: { ...ws.env, ...opts.env }, signal: opts.signal });
+  await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
+  const auditFile = path.join(ws.scratchDir, `${randomUUID()}.secretos.jsonl`);
+  const env = { ...ws.env, ...opts.env, LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
+  let r: Awaited<ReturnType<typeof runCli>>;
+  try {
+    r = await runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal });
+  } finally {
+    await ingestSecretAccessFile(ws.userId, auditFile).catch(() => 0);
+  }
   const text = (r.stdout.trim() || r.stderr.trim() || "(sin salida)").slice(0, 200_000);
   let json: unknown | null = null;
   try {

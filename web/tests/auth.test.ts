@@ -4,24 +4,28 @@
  * aislamiento entre personas. Usa las rutas reales del servidor.
  */
 import { randomBytes } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import path from "node:path";
 import Fastify, { type FastifyInstance } from "fastify";
 import cookie from "@fastify/cookie";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { MSG } from "../shared/messages.js";
-import type { AccountLink, AdminUser } from "../shared/protocol.js";
+import type { AccountLink, AdminUser, SecretAccessEntry } from "../shared/protocol.js";
 import { createAi } from "../server/ai/providers.js";
 import { loadConfig, type Config } from "../server/config.js";
 import { runCuentas } from "../server/cuentas.js";
 import { createFiles } from "../server/files/files.js";
 import { createConnectors } from "../server/linky/connectors.js";
-import { createWorkspaces } from "../server/linky/workspace.js";
+import { cli, createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
 import { registerRoutes } from "../server/routes.js";
 import { LOCKOUT, accountKey, ipKey } from "../server/security/accounts.js";
 import { SESSION_COOKIE, createAuth, csrfFor } from "../server/security/auth.js";
 import { sha256 } from "../server/security/crypto.js";
+import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "../server/security/secretAccess.js";
 import type { Argon2Params } from "../server/security/password.js";
 import type { OpenedStore } from "../server/store/db.js";
+import { SQLITE_FILE } from "../server/store/sqlite.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, openTestStore, rawPool, type Backend, type TestStore } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -314,6 +318,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
       ["POST", `/api/admin/users/${user.id}/unlock`],
       ["POST", `/api/admin/users/${adminId}/link`],
       ["GET", "/api/admin/audit"],
+      ["GET", "/api/admin/secret-access"],
     ] as const) {
       const r = await member.req(method, url, body);
       expect(r.status, `${method} ${url}`).toBe(403);
@@ -321,7 +326,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     }
     expect(await a.store.userByEmail("x@empresa.co")).toBeNull();
     expect((await a.store.userById(adminId))?.disabledAt).toBeNull();
-    expect((await a.store.auditEntries(100)).filter((e) => e.action === "auth.forbidden")).toHaveLength(6);
+    expect((await a.store.auditEntries(100)).filter((e) => e.action === "auth.forbidden")).toHaveLength(7);
     // Lo suyo sí.
     expect((await member.session()).body.user).toMatchObject({ role: "member" });
     expect((await member.req("GET", "/api/conversations")).status).toBe(200);
@@ -333,6 +338,53 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const audit = (await admin.req("GET", "/api/admin/audit")).body as unknown as Array<{ action: string }>;
     expect(audit.map((e) => e.action)).toContain("admin.user.updated");
   });
+
+  it("auditoría de secretos: el admin ve quién, qué secreto, acción y resultado de cada acceso; nunca el valor", async () => {
+    const a = await makeApp(backend, "multi");
+    const admin = await bootstrapAdmin(a);
+    const { user } = await addMember(a, admin, "sofi@empresa.co", "Sofía Ripor");
+    const cookie = `${"sb-" + "demoref" + "-auth-token"}=sesion-${randomBytes(16).toString("hex")}`;
+    const value = cookie.split("=")[1];
+    startSecretAccessLog();
+    try {
+      await attachSecretAccessLog(a.store);
+      // El CLI real de la persona, como lo llama la web: guarda, lee y borra su sesión de Ripor en su bóveda.
+      const ws = createWorkspaces(a.config, a.t.keys).forUser((await a.store.userById(user.id))!);
+      const runs = [
+        await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_HIDDEN_INPUT_FALLBACK: cookie } }),
+        await cli(ws, ["ripor", "session"]),
+        await cli(ws, ["ripor", "logout"]),
+      ];
+      for (const r of runs) {
+        expect(r.ok, r.text).toBe(true);
+        expect(r.text).not.toContain(value);
+      }
+      const rows = (await admin.req("GET", "/api/admin/secret-access")).body as unknown as SecretAccessEntry[];
+      const mine = rows.filter((e) => e.userId === user.id).reverse();
+      expect(mine.map((e) => `${e.actor} ${e.secret} ${e.action} ${e.result} ${e.backend}`)).toEqual([
+        "web web.vault-key read ok derived",
+        "web ripor.session write ok vault",
+        "web ripor.session read ok vault",
+        "web ripor.session delete ok vault",
+      ]);
+      expect(mine.every((e) => e.who === "Sofía Ripor")).toBe(true);
+      expect(JSON.stringify(rows)).not.toContain(value);
+      // Ni en la base ni en los archivos de trabajo de la persona (el registro del CLI se borra al pasarlo a la base).
+      if (a.t.backend === "sqlite") {
+        for (const f of readdirSync(a.t.dir).filter((n) => n.startsWith(SQLITE_FILE))) expect(readFileSync(path.join(a.t.dir, f)).includes(value)).toBe(false);
+      } else {
+        const pool = rawPool(a.t.schema);
+        try {
+          expect(JSON.stringify((await pool.query("SELECT * FROM secret_access")).rows)).not.toContain(value);
+        } finally {
+          await pool.end();
+        }
+      }
+      expect(readdirSync(ws.scratchDir).filter((n) => n.endsWith(".secretos.jsonl"))).toEqual([]);
+    } finally {
+      await stopSecretAccessLog();
+    }
+  }, 120_000);
 
   it("desactivar: la cuenta pierde sus sesiones, no inicia sesión y su enlace deja de servir; reactivar la devuelve", async () => {
     const a = await makeApp(backend, "multi");

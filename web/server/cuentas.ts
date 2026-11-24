@@ -13,6 +13,7 @@ import { parseArgs } from "node:util";
 import { loadConfig } from "./config.js";
 import { accountKey, issueLink, normalizeEmail } from "./security/accounts.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
+import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "./security/secretAccess.js";
 import { openStore, type Store } from "./store/db.js";
 import { Schemas } from "../shared/schemas.js";
 
@@ -78,13 +79,17 @@ export async function runCuentas(argv: string[], deps: { config: ReturnType<type
 }
 
 async function main() {
+  // Accesos a secretos de esta herramienta (clave maestra): a la auditoría de la web.
+  startSecretAccessLog();
   const config = loadConfig();
-  const store = await openStore(config.dataDir, new KeyRing(await resolveMasterKey(config.masterKey)), config.database);
+  const store = await openStore(config.dataDir, new KeyRing(await resolveMasterKey(config.masterKey, config.masterKeySource)), config.database);
   try {
+    await attachSecretAccessLog(store);
     const r = await runCuentas(process.argv.slice(2), { config, store });
     (r.ok ? process.stdout : process.stderr).write(`${r.lines.join("\n")}\n`);
     process.exitCode = r.ok ? 0 : 1;
   } finally {
+    await stopSecretAccessLog();
     await store.close();
   }
 }

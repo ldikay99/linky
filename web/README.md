@@ -12,7 +12,7 @@ dictado por voz. Convive con el CLI y el servidor MCP: usa los mismos comandos y
 | IA | AI SDK (`ai`) con proveedores oficiales | Un solo código para OpenAI, Claude, Gemini, Vertex, Mistral y DeepSeek; se cambia con variables de entorno. |
 | Datos | Interfaz `Store` con dos motores: SQLite (`node:sqlite`, por defecto) y PostgreSQL 18 (`pg`, con `DATABASE_URL`) | SQLite: sin servicios extra para una persona. PostgreSQL: servidor del área, con aislamiento por persona (Row Level Security). Mismas rutas, mismo cifrado y migraciones versionadas en los dos. Modelo en [docs/MODELO-DE-DATOS.md](../docs/MODELO-DE-DATOS.md). |
 | Cifrado | AES-256-GCM, clave por persona y propósito (HKDF) | Conversaciones, títulos, adjuntos y aprobaciones cifrados; el id del registro va como AAD. |
-| Secretos de Linky | Llavero del sistema o bóveda cifrada (`LINKY_VAULT_KEY`) | En el equipo, el llavero de siempre; en servidores y Docker, una bóveda por persona. |
+| Secretos de Linky | Un solo servicio (`agent/lib/security/secretStore.ts`): llavero del sistema o bóveda cifrada (`LINKY_VAULT_KEY`), con auditoría de cada acceso | En el equipo, el llavero de siempre; en servidores y Docker, una bóveda por persona. Tokens de Azure, sesiones de Ripor y de Azure y la clave maestra pasan por él. |
 | Cliente | React 19 + Vite, CSS propio | Sin framework de estilos: paleta, tipografía (Inter, JetBrains Mono), iconos y scrollbars propios; no depende del tema del sistema. |
 | Python | Fuera del núcleo | Puede sumarse como servicio aparte donde aporte (p. ej. procesamiento de documentos), nunca como backend. |
 
@@ -100,8 +100,9 @@ Desde ahí, el admin crea las demás cuentas en **Personas** (menú de la cuenta
 | Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea la cuenta en Personas o con `web:cuentas`. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. Cerrar sesión cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
-| Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría. `member` solo lo suyo; las rutas de admin le responden 403. La dueña del modo `single` tiene permisos de admin. |
+| Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo; las rutas de admin le responden 403. La dueña del modo `single` tiene permisos de admin. |
 | Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados y acciones del admin; sin contraseñas, correos ni IP. |
+| Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico (`azure.pat`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`…), acción y resultado. Nunca el valor. Se ve en Personas → Secretos (`GET /api/admin/secret-access`). |
 
 Al actualizar, la migración 0004 cierra las sesiones abiertas una vez (guardaban el CSRF en claro). En modo `single` la
 sesión se vuelve a crear sola.
