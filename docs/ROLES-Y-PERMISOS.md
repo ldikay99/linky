@@ -11,7 +11,16 @@ ni lee el trabajo de otra persona en su nombre. Los roles de otras áreas se def
 | admin | Responsable de Linky en el área | Lo mismo que user, más gestionar las cuentas y la operación del servidor. |
 
 En el código, user es `member`. La dueña de una instalación en su propio equipo (modo `single`, rol `owner`) tiene los
-permisos de admin. El servidor valida el rol en cada ruta: una ruta de admin responde 403 a un `member`.
+permisos de admin. El servidor valida el rol en cada ruta: una ruta de admin responde 403 a un `member`. Las reglas de
+qué ve cada rol están en `web/shared/roles.ts`, y las usan igual el servidor y la interfaz: la interfaz solo muestra lo
+que el servidor permite.
+
+| Vista o acción de la web | Quién la ve | Si se pide igual |
+|---|---|---|
+| Personas (cuentas, auditoría, accesos a secretos) | admin y dueña, solo en modo `multi` | 403 a un `member` |
+| Repositorios (buscar, quitar, listar) | modo `single` | 409: en el servidor del área serían carpetas del servidor |
+| Iniciar sesión en Google, Ripor o Google Chat | modo `single` con pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=1`) | 409: en `multi` la ventana se abriría en el servidor |
+| Cambiar contraseña y cerrar sesión | modo `multi` | Cambiar contraseña: 409 en `single` (se entra directo) |
 
 ## Permisos
 
@@ -19,6 +28,7 @@ permisos de admin. El servidor valida el rol en cada ruta: una ruta de admin res
 |---|---|---|
 | Conversar con el asistente y adjuntar evidencias | Sí | Sí |
 | Conectar sus propias cuentas (Azure DevOps, Google, Ripor) | Sí | Sí |
+| Registrar repositorios para evidencia de desarrollo | Solo en su equipo (modo `single`) | Solo en su equipo (modo `single`) |
 | Ver y aprobar las vistas previas de sus registros | Sí | Sí |
 | Ver sus conversaciones, memoria y adjuntos | Sí | Sí |
 | Crear, desactivar y desbloquear cuentas, y asignar roles | No | Sí |

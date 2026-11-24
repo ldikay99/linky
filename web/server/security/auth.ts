@@ -15,29 +15,19 @@ import { createHmac } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MSG } from "../../shared/messages.js";
 import { passwordMessage, passwordProblem } from "../../shared/password.js";
-import { Schemas, firstError } from "../../shared/schemas.js";
+import { isAdmin } from "../../shared/roles.js";
+import { Schemas } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
-import type { Store, UserRow } from "../store/db.js";
+import { bad, parse } from "../http.js";
+import type { Store } from "../store/db.js";
 import { THROTTLE_KEEP_MS } from "../store/types.js";
-import { LOCKOUT, accountKey, ipKey, isAdmin, lockMs } from "./accounts.js";
+import { LOCKOUT, accountKey, ipKey, lockMs } from "./accounts.js";
 import { randomToken, safeEqual, sha256 } from "./crypto.js";
 import { PASSWORD_PARAMS, dummyHash, hashPassword, needsRehash, verifyPassword, type Argon2Params } from "./password.js";
 
 export const SESSION_COOKIE = "linky_sid";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const PUBLIC = new Set(["/api/health", "/api/auth/login", "/api/auth/accept"]);
-
-declare module "fastify" {
-  interface FastifyRequest {
-    user?: UserRow;
-    csrf?: string;
-    sessionHash?: string;
-  }
-  interface FastifyContextConfig {
-    /** Rol mínimo de la ruta. Sin él, basta con tener sesión. */
-    role?: "admin";
-  }
-}
 
 /** El CSRF se deriva del id de sesión: la base guarda solo su hash y nunca puede entregarlo. */
 export const csrfFor = (sid: string) => createHmac("sha256", sid).update("linky-web/csrf/v1").digest("base64url");
@@ -84,21 +74,21 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
   }
 
   const minutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
-  const locked = (reply: FastifyReply, ms: number) => reply.code(429).send({ error: MSG.loginLocked(minutes(ms)), code: "locked" });
-  const badRequest = (reply: FastifyReply, message: string, code = 400) => reply.code(code).send({ error: message });
+  const locked = (reply: FastifyReply, ms: number) => bad(reply, MSG.loginLocked(minutes(ms)), 429, { code: "locked" });
 
   function register(app: FastifyInstance) {
     app.addHook("onRequest", async (req: FastifyRequest, reply: FastifyReply) => {
       // Solo los nombres de host esperados: una página externa que apunte su dominio a 127.0.0.1 no entra.
       const host = req.headers.host ?? "";
-      if (!allowedHosts.has(host) && !(config.dev && host.endsWith(":5173"))) return reply.code(421).send({ error: MSG.host });
-      const url = req.url.split("?")[0];
-      if (!url.startsWith("/api/")) return;
+      if (!allowedHosts.has(host) && !(config.dev && host.endsWith(":5173"))) return bad(reply, MSG.host, 421);
+      // La ruta que respondió (no la URL tal como llegó): /%61pi/… o /api//… no esquivan la sesión.
+      const route = req.routeOptions.url ?? req.url.split("?")[0];
+      if (!route.startsWith("/api/") && !req.url.startsWith("/api/")) return;
       if (UNSAFE.has(req.method)) {
         const origin = req.headers.origin;
-        if (!origin || !config.origins.has(origin)) return reply.code(403).send({ error: MSG.origin, code: "origin" });
+        if (!origin || !config.origins.has(origin)) return bad(reply, MSG.origin, 403, { code: "origin" });
       }
-      if (PUBLIC.has(url)) return;
+      if (PUBLIC.has(route)) return;
       const sid = req.cookies[SESSION_COOKIE];
       let hash = sid ? sha256(sid) : null;
       let session = hash ? await store.session(hash, config.idleMs) : null;
@@ -121,15 +111,15 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
         }
       }
       if (!session || !user || !hash || !csrf) {
-        return reply.code(401).send(multi ? { error: MSG.loginRequired, code: "login" } : { error: MSG.session, code: "session" });
+        return multi ? bad(reply, MSG.loginRequired, 401, { code: "login" }) : bad(reply, MSG.session, 401, { code: "session" });
       }
       if (UNSAFE.has(req.method)) {
         const sent = req.headers["x-linky-csrf"];
-        if (typeof sent !== "string" || !safeEqual(sha256(sent), session.csrfHash)) return reply.code(403).send({ error: MSG.csrf, code: "csrf" });
+        if (typeof sent !== "string" || !safeEqual(sha256(sent), session.csrfHash)) return bad(reply, MSG.csrf, 403, { code: "csrf" });
       }
       if (req.routeOptions.config?.role === "admin" && !isAdmin(user)) {
-        await store.audit(user.id, "auth.forbidden", url.replace(/[0-9a-f-]{36}/gi, ":id").slice(0, 200));
-        return reply.code(403).send({ error: MSG.forbidden, code: "forbidden" });
+        await store.audit(user.id, "auth.forbidden", route.slice(0, 200));
+        return bad(reply, MSG.forbidden, 403, { code: "forbidden" });
       }
       req.user = user;
       req.csrf = csrf;
@@ -138,10 +128,10 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
 
     // ---- inicio de sesión (modo multi)
     app.post("/api/auth/login", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
-      if (!multi) return badRequest(reply, MSG.loginLocal, 409);
-      const r = Schemas.login.safeParse(req.body);
-      if (!r.success) return badRequest(reply, firstError(r.error));
-      const { email, password } = r.data;
+      if (!multi) return bad(reply, MSG.loginLocal, 409);
+      const body = parse(Schemas.login, req.body, reply);
+      if (!body) return;
+      const { email, password } = body;
       const aKey = accountKey(email);
       const iKey = ipKey(req.ip);
       const user = await store.userByEmail(email);
@@ -158,7 +148,7 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
         const why = !user ? "cuenta desconocida" : user.disabledAt ? "cuenta desactivada" : !stored ? "sin contraseña" : "contraseña";
         await store.audit(user?.id ?? null, "auth.login.failed", lock ? `${why}; bloqueo ${minutes(lock)} min` : why);
         if (lock) return locked(reply, lock);
-        return reply.code(401).send({ error: MSG.loginFailed, code: "credentials" });
+        return bad(reply, MSG.loginFailed, 401, { code: "credentials" });
       }
       await store.clearThrottle(aKey);
       if (needsRehash(stored, params)) await store.setPassword(user.id, await hashPassword(password, params));
@@ -169,17 +159,17 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
 
     // ---- activar la cuenta o fijar una contraseña nueva con el enlace de un solo uso
     app.post("/api/auth/accept", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
-      if (!multi) return badRequest(reply, MSG.loginLocal, 409);
-      const r = Schemas.acceptInvite.safeParse(req.body);
-      if (!r.success) return badRequest(reply, firstError(r.error));
-      const tokenHash = sha256(r.data.token);
+      if (!multi) return bad(reply, MSG.loginLocal, 409);
+      const body = parse(Schemas.acceptInvite, req.body, reply);
+      if (!body) return;
+      const tokenHash = sha256(body.token);
       const userId = await store.inviteUser(tokenHash);
       const user = userId ? await store.userById(userId) : null;
-      if (!user || user.disabledAt) return badRequest(reply, MSG.inviteInvalid);
-      const problem = passwordProblem(r.data.password, user);
-      if (problem) return badRequest(reply, passwordMessage(problem));
-      const hash = await hashPassword(r.data.password, params);
-      if ((await store.consumeInvite(tokenHash)) !== user.id) return badRequest(reply, MSG.inviteInvalid);
+      if (!user || user.disabledAt) return bad(reply, MSG.inviteInvalid);
+      const problem = passwordProblem(body.password, user);
+      if (problem) return bad(reply, passwordMessage(problem));
+      const hash = await hashPassword(body.password, params);
+      if ((await store.consumeInvite(tokenHash)) !== user.id) return bad(reply, MSG.inviteInvalid);
       await store.setPassword(user.id, hash);
       if (user.email) await store.clearThrottle(accountKey(user.email));
       await store.deleteSessions(user.id);
@@ -191,22 +181,22 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
     // ---- cambiar la contraseña (cierra las demás sesiones y rota la actual)
     app.post("/api/auth/password", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
       const user = req.user!;
-      if (!multi) return badRequest(reply, MSG.loginLocal, 409);
-      const r = Schemas.changePassword.safeParse(req.body);
-      if (!r.success) return badRequest(reply, firstError(r.error));
+      if (!multi) return bad(reply, MSG.loginLocal, 409);
+      const body = parse(Schemas.changePassword, req.body, reply);
+      if (!body) return;
       const aKey = accountKey(user.email ?? user.id);
       const wait = await lockedFor([aKey]);
       if (wait) return locked(reply, wait);
       const stored = await store.passwordHash(user.id);
-      if (!stored || !(await verifyPassword(r.data.current, stored))) {
+      if (!stored || !(await verifyPassword(body.current, stored))) {
         const lock = await fail(aKey, LOCKOUT.account);
         await store.audit(user.id, "auth.password.failed", lock ? `bloqueo ${minutes(lock)} min` : undefined);
         if (lock) return locked(reply, lock);
-        return badRequest(reply, MSG.passwordWrong);
+        return bad(reply, MSG.passwordWrong);
       }
-      const problem = passwordProblem(r.data.next, user);
-      if (problem) return badRequest(reply, passwordMessage(problem));
-      await store.setPassword(user.id, await hashPassword(r.data.next, params));
+      const problem = passwordProblem(body.next, user);
+      if (problem) return bad(reply, passwordMessage(problem));
+      await store.setPassword(user.id, await hashPassword(body.next, params));
       await store.clearThrottle(aKey);
       const closed = await store.deleteSessions(user.id, req.sessionHash);
       const s = await startSession(reply, user.id, req.sessionHash);

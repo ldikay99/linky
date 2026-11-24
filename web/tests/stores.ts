@@ -1,11 +1,12 @@
 /**
  * Backends del store para las pruebas. SQLite siempre; PostgreSQL solo si hay LINKY_TEST_DATABASE_URL
  * (`npm run web:test:pg` levanta el contenedor y la fija). Cada store de PostgreSQL vive en un esquema propio
- * que se borra al terminar, así las pruebas no se pisan ni dejan rastro.
+ * que se borra al terminar, y cada carpeta temporal se borra al cerrar los stores: las pruebas no se pisan ni dejan
+ * rastro.
  */
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import pg from "pg";
@@ -24,6 +25,8 @@ export const PG_SKIP_NOTE = "PostgreSQL: pruebas saltadas porque falta LINKY_TES
 
 const schemas = new Set<string>();
 const opened: OpenedStore[] = [];
+/** Carpetas temporales creadas aquí (no las que la prueba pasa en `dir`). */
+const dirs: string[] = [];
 
 /** Cierre idempotente: la prueba puede cerrar antes y el cierre general no falla. */
 function track(store: OpenedStore): OpenedStore {
@@ -40,12 +43,14 @@ function track(store: OpenedStore): OpenedStore {
 
 export async function closeTestStores() {
   for (const s of opened.splice(0)) await s.close().catch(() => undefined);
+  for (const d of dirs.splice(0)) await rm(d, { recursive: true, force: true, maxRetries: 3 });
 }
 
 export type TestStore = { store: OpenedStore; dir: string; keys: KeyRing; backend: Backend; schema?: string };
 
 export async function openTestStore(backend: Backend, opts: { keys?: KeyRing; schema?: string; dir?: string } = {}): Promise<TestStore> {
   const dir = opts.dir ?? (await mkdtemp(path.join(tmpdir(), "linky-store-")));
+  if (!opts.dir) dirs.push(dir);
   const keys = opts.keys ?? new KeyRing(randomBytes(32));
   if (backend === "sqlite") return { store: track(await openStore(dir, keys)), dir, keys, backend };
   if (!PG) throw new Error(PG_SKIP_NOTE);

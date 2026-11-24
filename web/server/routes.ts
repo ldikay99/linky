@@ -4,37 +4,35 @@
  */
 import { rm } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import type { z } from "zod";
 import { experimental_transcribe as transcribe } from "ai";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
-import { LIMITS, Schemas, firstError, memorySchema } from "../shared/schemas.js";
+import { canScanRepos } from "../shared/roles.js";
+import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
 import { NEW_TITLE, runTurn, type Deps } from "./chat/engine.js";
+import { isExpected } from "./errors.js";
 import { sniffAudio } from "./files/sniff.js";
+import { bad, parse } from "./http.js";
+import { cliError } from "./linky/cliError.js";
 import type { Connectors } from "./linky/connectors.js";
-import { cli } from "./linky/workspace.js";
 import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
 
-export function bad(reply: FastifyReply, message: string, code = 400) {
-  return reply.code(code).send({ error: message });
-}
-
-function parse<T>(schema: z.ZodType<T>, value: unknown, reply: FastifyReply): T | null {
-  const r = schema.safeParse(value);
-  if (!r.success) {
-    void bad(reply, firstError(r.error));
-    return null;
-  }
-  return r.data;
-}
+/** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
+const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
 export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Connectors) {
   const { store, files, workspaces, config, ai } = deps;
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
+  /** Repositorios: solo en el equipo de la persona (ver shared/roles.ts). */
+  const reposHere = (reply: FastifyReply) => {
+    if (canScanRepos(config.tenancy)) return true;
+    void bad(reply, MSG.repoLocalOnly, 409);
+    return false;
+  };
 
   app.get("/api/health", async () => ({ ok: true }));
 
@@ -59,7 +57,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- datos de la persona
-  app.delete("/api/me/data", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
+  app.delete("/api/me/data", perMinute(5), async (req) => {
     const u = user(req);
     const removed = await store.deleteUserData(u.id);
     await files.removeAll(u.id);
@@ -78,7 +76,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     };
   });
 
-  app.post("/api/memory", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/memory", perMinute(30), async (req, reply) => {
     const body = parse(memorySchema, req.body, reply);
     if (!body) return;
     const r = await deps.memory.remember(user(req).id, body.text);
@@ -93,7 +91,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true };
   });
 
-  app.delete("/api/memory", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req) => {
+  app.delete("/api/memory", perMinute(5), async (req) => {
     const n = await store.deleteMemories(user(req).id, "fact");
     await store.audit(user(req).id, "memory.deleted", String(n));
     return { ok: true, deleted: n };
@@ -131,7 +129,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- chat (SSE)
-  app.post("/api/chat", { config: { rateLimit: { max: 40, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/chat", perMinute(40), async (req, reply) => {
     const body = parse(Schemas.chat, req.body, reply);
     if (!body) return;
     const u = user(req);
@@ -174,9 +172,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
         await runTurn(deps, u, body.conversationId, { kind: "approval", approvalId: body.approvalId, approve: body.approve }, emit, abort.signal);
       }
     } catch (e) {
-      const known = (e as { expose?: boolean }).expose;
-      if (!known) req.log.error(e);
-      emit({ type: "error", message: known ? (e as Error).message : MSG.internal });
+      if (!isExpected(e)) req.log.error(e);
+      emit({ type: "error", message: isExpected(e) ? e.message : MSG.internal });
       emit({ type: "done" });
     } finally {
       clearInterval(keepAlive);
@@ -185,21 +182,18 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- archivos
-  app.post("/api/files", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/files", perMinute(60), async (req, reply) => {
     const t0 = Date.now();
     const part = await req.file({ limits: { fileSize: config.maxUploadBytes, files: 1 } });
     if (!part) return bad(reply, MSG.fileMissing);
     const bytes = await part.toBuffer();
     if (part.file.truncated) return bad(reply, MSG.fileTooBig(maxMb), 413);
-    try {
-      const row = await files.save(user(req).id, part.filename, bytes);
-      const ms = Date.now() - t0;
-      // Diagnóstico sin datos de la persona: solo tamaño, tipo y tiempo.
-      (ms > 5_000 ? req.log.warn : req.log.info).call(req.log, { upload: { bytes: bytes.length, type: row.mediaType, ms } }, "adjunto recibido");
-      return { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size } satisfies Attachment;
-    } catch (e) {
-      return bad(reply, (e as Error).message, (e as { statusCode?: number }).statusCode ?? 400);
-    }
+    // Formato, tamaño o cuota: mensaje para la persona. Cualquier otro error (disco, base) sale como MSG.internal.
+    const row = await files.save(user(req).id, part.filename, bytes);
+    const ms = Date.now() - t0;
+    // Diagnóstico sin datos de la persona: solo tamaño, tipo y tiempo.
+    (ms > 5_000 ? req.log.warn : req.log.info).call(req.log, { upload: { bytes: bytes.length, type: row.mediaType, ms } }, "adjunto recibido");
+    return { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size } satisfies Attachment;
   });
 
   app.get<{ Params: { id: string }; Querystring: { download?: string } }>("/api/files/:id", async (req, reply) => {
@@ -228,7 +222,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- dictado
-  app.post("/api/transcribe", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/transcribe", perMinute(30), async (req, reply) => {
     if (!ai.transcriber) return bad(reply, MSG.sttOff, 501);
     const part = await req.file({ limits: { fileSize: LIMITS.audioMb * 1024 * 1024, files: 1 } });
     if (!part) return bad(reply, MSG.audioInvalid);
@@ -239,11 +233,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- conectores
-  app.get<{ Querystring: { force?: string } }>("/api/connectors", async (req) => connectors.status(user(req), ws(req), req.query.force === "1"));
+  app.get<{ Querystring: { force?: string } }>("/api/connectors", perMinute(30), async (req) => connectors.status(user(req), ws(req), req.query.force === "1"));
 
-  app.get("/api/connectors/azure/orgs", async (req) => connectors.azureOrgs(ws(req)));
+  app.get("/api/connectors/azure/orgs", perMinute(30), async (req) => connectors.azureOrgs(ws(req)));
 
-  app.post("/api/connectors/azure", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/connectors/azure", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.azureConnect, req.body, reply);
     if (!body) return;
     const r = await connectors.connectAzure(user(req), ws(req), body);
@@ -255,7 +249,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true, user: name ?? null };
   });
 
-  app.post("/api/connectors/azure/disconnect", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/connectors/azure/disconnect", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.azureDisconnect, req.body, reply);
     if (!body) return;
     const r = await connectors.disconnectAzure(user(req), ws(req), body.organizationUrl);
@@ -264,7 +258,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true };
   });
 
-  app.post<{ Params: { which: string; action: string } }>("/api/connectors/:which/:action", async (req, reply) => {
+  app.post<{ Params: { which: string; action: string } }>("/api/connectors/:which/:action", perMinute(10), async (req, reply) => {
     const which = parse(Schemas.loginTarget, req.params.which, reply);
     if (!which) return;
     const action = parse(Schemas.loginAction, req.params.action, reply);
@@ -279,12 +273,14 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true };
   });
 
-  app.get("/api/connectors/dev/repos", async (req) => {
+  app.get("/api/connectors/dev/repos", perMinute(30), async (req, reply) => {
+    if (!reposHere(reply)) return;
     const r = await connectors.devRepos(ws(req));
     return { ok: r.ok, data: r.json ?? null };
   });
 
-  app.post("/api/connectors/dev/scan", async (req, reply) => {
+  app.post("/api/connectors/dev/scan", perMinute(10), async (req, reply) => {
+    if (!reposHere(reply)) return;
     const body = parse(Schemas.devScan, req.body, reply);
     if (!body) return;
     const r = await connectors.devScan(user(req), ws(req), body.root);
@@ -292,7 +288,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true, data: r.json ?? null };
   });
 
-  app.post("/api/connectors/dev/remove", async (req, reply) => {
+  app.post("/api/connectors/dev/remove", perMinute(30), async (req, reply) => {
+    if (!reposHere(reply)) return;
     const body = parse(Schemas.devRemove, req.body, reply);
     if (!body) return;
     const r = await connectors.devRemove(user(req), ws(req), body.repo);
@@ -301,13 +298,13 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- onboarding
-  app.get<{ Querystring: { date?: string } }>("/api/onboarding/meetings", async (req, reply) => {
+  app.get<{ Querystring: { date?: string } }>("/api/onboarding/meetings", perMinute(10), async (req, reply) => {
     const date = req.query.date ? parse(Schemas.day, req.query.date, reply) : undefined;
     if (date === null) return;
     return connectors.meetings(user(req), ws(req), date);
   });
 
-  app.post("/api/onboarding/meetings", async (req, reply) => {
+  app.post("/api/onboarding/meetings", perMinute(60), async (req, reply) => {
     const body = parse(Schemas.meeting, req.body, reply);
     if (!body) return;
     const r = await connectors.classifyMeeting(ws(req), body.title, body.action);
@@ -315,7 +312,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true };
   });
 
-  app.post("/api/onboarding/profile", async (req, reply) => {
+  app.post("/api/onboarding/profile", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.profile, req.body, reply);
     if (!body) return;
     const r = await connectors.saveProfile(user(req), ws(req), body);
@@ -324,31 +321,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return { ok: true };
   });
 
-  app.get("/api/welcome", async (req) => {
-    const r = await cli(ws(req), ["welcome"], { timeoutMs: 30_000 });
-    return { text: r.text };
-  });
-
   // ---- personas (solo admin)
   registerAdminRoutes(app, { config, store });
-}
-
-/** Mensaje corto y seguro a partir de un error del CLI: primera línea útil, sin rutas, trazas ni comandos. */
-export function cliError(text: string): string {
-  if (/Tiempo agotado/.test(text)) return MSG.timeout;
-  let line = "";
-  try {
-    const j = JSON.parse(text) as { error?: string; errors?: string[] };
-    line = j.error ?? j.errors?.[0] ?? "";
-  } catch {
-    line = text.split("\n").find((l) => l.trim() && !/^\s+at /.test(l)) ?? "";
-  }
-  line = line
-    .replace(/^(Error|TypeError|RangeError):\s*/, "")
-    .replace(/[A-Za-z]:\\[^\s"']+|\/(?:home|Users|tmp|app|data|var)\/[^\s"']+/g, "…") // rutas internas
-    // Instrucciones del CLI ("ejecuta npm run linky -- …"): en la web se usan botones.
-    .replace(/\s*[:;,(]?\s*(?:ejecuta|corre|usa|run)?\s*(?:primero\s*)?(?:npm run|linky --)[^.)]*[.)]?/gi, "")
-    .trim();
-  if (!line) return MSG.internal;
-  return line.length > 160 ? `${line.slice(0, 157)}…` : line;
 }

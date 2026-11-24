@@ -15,6 +15,7 @@ import { createAi } from "../server/ai/providers.js";
 import { loadConfig, type Config } from "../server/config.js";
 import { runCuentas } from "../server/cuentas.js";
 import { createFiles } from "../server/files/files.js";
+import { createHttp } from "../server/http.js";
 import { createConnectors } from "../server/linky/connectors.js";
 import { cli, createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
@@ -40,13 +41,14 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 type App = { app: FastifyInstance; store: OpenedStore; config: Config; t: TestStore };
 
-async function makeApp(backend: Backend, tenancy: "single" | "multi", overrides: Partial<Config> = {}, params: Argon2Params = FAST): Promise<App> {
+/** `hardened`: el servidor del arranque (límites de peticiones y manejador de errores); si no, Fastify con cookies. */
+async function makeApp(backend: Backend, tenancy: "single" | "multi", overrides: Partial<Config> = {}, params: Argon2Params = FAST, hardened = false): Promise<App> {
   const t = await openTestStore(backend);
   const env = { LINKY_WEB_DATA_DIR: t.dir, LINKY_WEB_TENANCY: tenancy, LINKY_WEB_MASTER_KEY: randomBytes(32).toString("base64"), LINKY_WEB_SECRET_BACKEND: "vault" };
   const config = { ...loadConfig(env), ...overrides };
   const ai = createAi(config);
-  const app = Fastify();
-  await app.register(cookie);
+  const app = hardened ? await createHttp(config, { logger: false }) : Fastify();
+  if (!hardened) await app.register(cookie);
   createAuth(config, t.store, { passwordParams: params }).register(app);
   registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store), workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, ai.embedder) }, createConnectors());
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
@@ -413,6 +415,74 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     expect((await new Browser(a).req("POST", "/api/auth/accept", { token: tokenOf(pendingLink.link), password: GOOD })).body.error).toBe(MSG.inviteInvalid);
     await admin.req("PATCH", `/api/admin/users/${user.id}`, { disabled: false });
     expect((await new Browser(a).login("dani@empresa.co", GOOD)).status).toBe(200);
+  });
+
+  it("la sesión, el Origin y el rol se deciden por la ruta que responde: una URL codificada no los esquiva", async () => {
+    const a = await makeApp(backend, "multi");
+    const admin = await bootstrapAdmin(a);
+    await a.store.createConversation((await a.store.userByEmail("admin@empresa.co"))!.id, "Privada");
+    const anon = (method: "GET" | "POST", url: string, headers: Record<string, string> = {}, payload?: unknown) =>
+      a.app.inject({ method, url, headers: { host: HOST, ...headers }, remoteAddress: "203.0.113.20", ...(payload ? { payload } : {}) });
+    // /%61pi/… llega a la ruta /api/… (el enrutador decodifica): sin sesión no entra.
+    for (const url of ["/%61pi/conversations", "/%61pi/admin/users", "/%61pi/admin/audit", "/%61pi/admin/secret-access", "/api/%61dmin/users"]) {
+      const r = await anon("GET", url);
+      expect(r.statusCode, url).toBe(401);
+      expect(r.body, url).not.toMatch(/Privada|admin@empresa/);
+    }
+    // Escribir por esa vía exige Origin, sesión y CSRF como cualquier escritura.
+    const create = await anon("POST", "/%61pi/admin/users", { "content-type": "application/json" }, { name: "Intrusa", email: "intrusa@evil.example", role: "admin" });
+    expect(create.statusCode).toBe(403);
+    const withOrigin = await anon("POST", "/%61pi/admin/users", { "content-type": "application/json", origin: ORIGIN }, { name: "Intrusa", email: "intrusa@evil.example", role: "admin" });
+    expect(withOrigin.statusCode).toBe(401);
+    expect(await a.store.userByEmail("intrusa@evil.example")).toBeNull();
+    expect((await anon("GET", "/api//conversations")).statusCode).not.toBe(200);
+    expect((await admin.req("GET", "/api/conversations")).status).toBe(200);
+  });
+
+  it("en el servidor del área: sin repositorios del servidor ni ventana de inicio de sesión, con el mismo aviso que la interfaz", async () => {
+    const a = await makeApp(backend, "multi");
+    const admin = await bootstrapAdmin(a);
+    const { browser: member } = await addMember(a, admin, "repos@empresa.co");
+    expect(a.config.interactiveLogin).toBe(false);
+    expect((await member.session()).body).toMatchObject({ interactiveLogin: false, tenancy: "multi" });
+    for (const [method, url, body] of [
+      ["GET", "/api/connectors/dev/repos"],
+      ["POST", "/api/connectors/dev/scan", { root: "/" }],
+      ["POST", "/api/connectors/dev/remove", { repo: "/app" }],
+    ] as const) {
+      const r = await member.req(method, url, body);
+      expect(r.status, url).toBe(409);
+      expect(r.body.error, url).toBe(MSG.repoLocalOnly);
+    }
+    for (const which of ["google", "ripor", "chat"]) {
+      expect((await member.req("POST", `/api/connectors/${which}/login`)).body.error).toBe(MSG.noInteractiveLogin);
+    }
+  });
+
+  it("límites de peticiones por sesión validada o por IP: una cookie inventada en cada intento no abre un cupo nuevo", async () => {
+    const a = await makeApp(backend, "multi", {}, FAST, true);
+    // /api/auth/accept: 20 por minuto. Cada intento con una cookie distinta y la misma IP.
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i++) {
+      const r = await a.app.inject({
+        method: "POST",
+        url: "/api/auth/accept",
+        headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", cookie: `${SESSION_COOKIE}=${randomBytes(24).toString("base64url")}` },
+        remoteAddress: "203.0.113.77",
+        payload: JSON.stringify({ token: "x".repeat(43), password: GOOD }),
+      });
+      statuses.push(r.statusCode);
+      if (i === 20) expect(r.json()).toEqual({ error: MSG.tooMany });
+    }
+    expect(statuses.slice(0, 20).every((s) => s === 400)).toBe(true);
+    expect(statuses[20]).toBe(429);
+    // Con sesión, el cupo es de cada persona aunque compartan IP (la salida de una oficina).
+    const admin = await bootstrapAdmin(a);
+    const { browser: ana } = await addMember(a, admin, "ana.cupo@empresa.co", "Ana Cupo", "203.0.113.90");
+    const { browser: luis } = await addMember(a, admin, "luis.cupo@empresa.co", "Luis Cupo", "203.0.113.90");
+    for (let i = 0; i < 5; i++) expect((await ana.req("DELETE", "/api/memory")).status).toBe(200);
+    expect((await ana.req("DELETE", "/api/memory")).status).toBe(429);
+    expect((await luis.req("DELETE", "/api/memory")).status).toBe(200);
   });
 
   it("aislamiento: nadie ve las conversaciones de otra persona, tampoco el admin", async () => {

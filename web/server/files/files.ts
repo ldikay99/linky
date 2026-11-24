@@ -14,6 +14,7 @@ import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs
 import path from "node:path";
 import { MSG } from "../../shared/messages.js";
 import type { FilePreview } from "../../shared/protocol.js";
+import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
 import { isUuid } from "../store/types.js";
@@ -46,7 +47,6 @@ export type FilesOptions = {
 
 export type Maintenance = { users: number; upgraded: number; missing: number; failed: number; purged: number; swept: number };
 
-const fail = (message: string, statusCode: number) => Object.assign(new Error(message), { statusCode });
 const isMissing = (e: unknown) => (e as { code?: string }).code === "ENOENT";
 const listDir = (dir: string) => readdir(dir).catch((e: unknown) => (isMissing(e) ? null : Promise.reject(e)));
 
@@ -106,14 +106,14 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   }
 
   function quotaError(exceeded: "bytes" | "files", usage: FileUsage, q: FileQuota) {
-    return exceeded === "files" ? fail(MSG.fileQuotaCount(q.maxFiles), 422) : fail(MSG.fileQuotaBytes(formatSize(usage.bytes), formatSize(q.maxBytes)), 413);
+    return exceeded === "files" ? expected(MSG.fileQuotaCount(q.maxFiles), 422) : expected(MSG.fileQuotaBytes(formatSize(usage.bytes), formatSize(q.maxBytes)), 413);
   }
 
   async function save(userId: string, originalName: string, bytes: Buffer): Promise<FileRow> {
-    if (!bytes.length) throw fail(MSG.fileMissing, 400);
-    if (opts.maxUploadBytes && bytes.length > opts.maxUploadBytes) throw fail(MSG.fileTooBig(Math.round(opts.maxUploadBytes / 1024 / 1024)), 413);
+    if (!bytes.length) throw expected(MSG.fileMissing, 400);
+    if (opts.maxUploadBytes && bytes.length > opts.maxUploadBytes) throw expected(MSG.fileTooBig(Math.round(opts.maxUploadBytes / 1024 / 1024)), 413);
     const kind = sniff(bytes, originalName);
-    if (!kind) throw fail(MSG.fileType, 415);
+    if (!kind) throw expected(MSG.fileType, 415);
     if (quota) {
       // Aviso rápido antes de cifrar; la comprobación que cuenta es la atómica de addFile.
       const usage = await store.fileUsage(userId);

@@ -1,7 +1,9 @@
 /**
  * Mensajes de error de Linky: los mismos en el servidor y en la interfaz. Cortos, claros y sin detalles internos
- * (nada de rutas, trazas, tokens ni nombres de tablas).
+ * (nada de rutas, trazas, tokens ni nombres de tablas). Los números salen de shared/limits.ts.
  */
+import { LIMITS, PASSWORD_MAX, PASSWORD_MIN, formatCount } from "./limits.js";
+
 export const MSG = {
   // generales
   network: "Sin conexión con Linky. Revisa que esté abierto.",
@@ -23,8 +25,8 @@ export const MSG = {
   loginLocked: (min: number) => `Demasiados intentos. Intenta de nuevo en ${min} minuto${min === 1 ? "" : "s"}.`,
   loginLocal: "En este equipo se entra directo, sin contraseña.",
   inviteInvalid: "El enlace venció o ya se usó. Pide uno nuevo a quien administra Linky.",
-  passwordShort: "Usa al menos 12 caracteres.",
-  passwordLong: "Máximo 128 caracteres.",
+  passwordShort: `Usa al menos ${PASSWORD_MIN} caracteres.`,
+  passwordLong: `Máximo ${PASSWORD_MAX} caracteres.`,
   passwordCommon: "Esa contraseña es muy común. Usa una frase que solo tú conozcas.",
   passwordPersonal: "No uses tu correo ni tu nombre en la contraseña.",
   passwordMismatch: "Las contraseñas no coinciden.",
@@ -38,14 +40,14 @@ export const MSG = {
 
   // chat
   emptyMessage: "Escribe un mensaje o adjunta un archivo.",
-  messageTooLong: "El mensaje supera 32.000 caracteres.",
-  tooManyAttachments: "Máximo 12 adjuntos por mensaje.",
+  messageTooLong: `El mensaje supera ${formatCount(LIMITS.messageChars)} caracteres.`,
+  tooManyAttachments: `Máximo ${LIMITS.attachments} adjuntos por mensaje.`,
   busyConversation: "Esta conversación aún está respondiendo.",
   conversationNotFound: "Conversación no encontrada.",
   approvalNotFound: "Aprobación no encontrada.",
   approvalDone: "Esta aprobación ya se resolvió.",
   titleEmpty: "El título no puede quedar vacío.",
-  titleTooLong: "El título admite hasta 120 caracteres.",
+  titleTooLong: `El título admite hasta ${LIMITS.titleChars} caracteres.`,
 
   aiAuth: "El proveedor de IA rechazó la clave configurada.",
   aiRate: "El proveedor de IA está saturado. Intenta en un momento.",
@@ -61,6 +63,7 @@ export const MSG = {
   fileQuotaCount: (max: number) => `Llegaste al máximo de ${max} adjuntos. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
   fileNotFound: "Archivo no encontrado.",
   filePreview: "Este formato no tiene vista previa. Puedes descargarlo.",
+  fileOpen: "No se pudo abrir este archivo. Puedes descargarlo.",
 
   uploadStalled: "La subida se detuvo. Reintenta.",
   uploadRetry: "Reintentar",
@@ -68,7 +71,7 @@ export const MSG = {
 
   // memoria
   memoryEmpty: "Escribe qué debe recordar Linky.",
-  memoryTooLong: "Máximo 1.000 caracteres por recuerdo.",
+  memoryTooLong: `Máximo ${formatCount(LIMITS.memoryChars)} caracteres por recuerdo.`,
   memorySecret: "Eso parece una clave o un token. Linky no guarda secretos en la memoria.",
   memoryNotFound: "Ese recuerdo ya no existe.",
 
@@ -84,10 +87,11 @@ export const MSG = {
   pat: "Token inválido: pégalo completo, sin espacios.",
   noInteractiveLogin: "Este servidor no puede abrir el inicio de sesión de Google o Ripor.",
   repoRoot: "Indica la carpeta de tus repositorios.",
+  repoLocalOnly: "Los repositorios se registran desde Linky en tu equipo: este servidor no ve tus carpetas.",
 
   // perfil
   required: "Campo obligatorio.",
   hhmm: "Usa el formato HH:MM.",
   range: "La salida debe ser después de la entrada.",
-  tooLong: (n: number) => `Máximo ${n} caracteres.`,
+  tooLong: (n: number) => `Máximo ${formatCount(n)} caracteres.`,
 } as const;

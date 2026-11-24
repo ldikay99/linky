@@ -8,6 +8,7 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
+import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, UserRow } from "../store/db.js";
@@ -96,7 +97,7 @@ async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolCon
 function assertImagesInside(paths: unknown, root: string) {
   for (const p of Array.isArray(paths) ? paths : []) {
     const rel = path.relative(root, path.resolve(String(p)));
-    if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).");
+    if (rel.startsWith("..") || path.isAbsolute(rel)) throw expected("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).", 400);
   }
 }
 
@@ -254,8 +255,15 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
           description,
           inputSchema: jsonSchema(schema as never),
           execute: async (input) => {
-            const r = await runTool(name, (input ?? {}) as Record<string, unknown>, ctx);
-            return r.ok ? clip(r.text) : `ERROR: ${clip(r.text, 8000)}`;
+            try {
+              const r = await runTool(name, (input ?? {}) as Record<string, unknown>, ctx);
+              return r.ok ? clip(r.text) : `ERROR: ${clip(r.text, 8000)}`;
+            } catch (e) {
+              // Una regla de la web (p. ej. evidencias solo de adjuntos): el modelo la lee y corrige. Lo demás sigue
+              // como error de la herramienta (la interfaz no lo muestra, ver chat/engine.ts).
+              if (isExpected(e)) return `ERROR: ${e.message}`;
+              throw e;
+            }
           },
         });
   };

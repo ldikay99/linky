@@ -8,14 +8,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import Fastify from "fastify";
-import multipart from "@fastify/multipart";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { MSG } from "../shared/messages.js";
 import type { UiMessage } from "../shared/protocol.js";
 import type { Ai } from "../server/ai/providers.js";
 import { loadConfig } from "../server/config.js";
 import { createFiles, type FilesOptions } from "../server/files/files.js";
+import { createHttp } from "../server/http.js";
 import type { Connectors } from "../server/linky/connectors.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
@@ -379,8 +378,8 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
       const u = await t.store.createUser(name, null, "member");
       users.set(name, u);
     }
-    const app = Fastify();
-    await app.register(multipart, { limits: { fileSize: config.maxUploadBytes, files: 1 } });
+    // El mismo servidor endurecido del arranque (límites, manejador de errores); la persona sale de una cabecera.
+    const app = await createHttp(config, { logger: false });
     app.addHook("onRequest", async (req) => {
       req.user = users.get(String(req.headers["x-persona"]));
     });
@@ -440,6 +439,17 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     expect(count.statusCode).toBe(422);
     expect(count.json().error).toBe(MSG.fileQuotaCount(2));
     expect((await upload("B", "de-b.txt", big)).statusCode).toBe(200);
+  });
+
+  it("un error interno al guardar responde 500 con el mensaje genérico, sin rutas ni textos del sistema", async () => {
+    const { t, upload } = await web();
+    t.store.addFile = async () => {
+      throw new Error("EACCES: permission denied, open 'C:\\datos\\linky-web\\files\\abc'");
+    };
+    const r = await upload("A", "nota.txt", content());
+    expect(r.statusCode).toBe(500);
+    expect(r.json()).toEqual({ error: MSG.internal });
+    expect(r.body).not.toMatch(/EACCES|datos|files/);
   });
 });
 

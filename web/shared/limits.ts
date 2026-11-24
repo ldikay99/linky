@@ -1,0 +1,25 @@
+/**
+ * Límites de la web: los usan los esquemas (shared/schemas.ts), los mensajes (shared/messages.ts), los campos de la
+ * interfaz (maxLength) y el servidor. Un solo valor por límite.
+ */
+export const PASSWORD_MIN = 12;
+export const PASSWORD_MAX = 128;
+
+export const LIMITS = {
+  messageChars: 32_000,
+  attachments: 12,
+  titleChars: 120,
+  /** Texto pegado más largo que esto se adjunta como archivo (el modelo lo lee igual, y el chat queda legible). */
+  pasteAsFileChars: 4_000,
+  memoryChars: 1_000,
+  nameChars: 200,
+  emailChars: 320,
+  pathChars: 500,
+  /** Contraseña que se compara (inicio de sesión, contraseña actual): con tope para no gastar de más al verificarla. */
+  passwordInputChars: PASSWORD_MAX * 4,
+  uploadMbDefault: 25,
+  audioMb: 12,
+} as const;
+
+/** Número con separador de miles en español de Colombia (32.000). */
+export const formatCount = (n: number) => n.toLocaleString("es-CO");

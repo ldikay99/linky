@@ -4,8 +4,9 @@
  * al CLI por la variable de un solo uso LINKY_AZURE_PAT_INPUT y termina cifrado (llavero o bóveda).
  */
 import type { Connector, ConnectorsResponse, MeetingItem, ProfileForm } from "../../shared/protocol.js";
-import { ORG_URL_RE, PAT_RE } from "../../shared/schemas.js";
+import { toMinutes } from "../../shared/schemas.js";
 import type { UserRow } from "../store/db.js";
+import { CLI_HINT, cliError } from "./cliError.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
 type Check = { area: string; ok: boolean; detail?: string; fix?: string };
@@ -13,8 +14,8 @@ type Check = { area: string; ok: boolean; detail?: string; fix?: string };
 const CACHE_MS = 90_000;
 const cache = new Map<string, { at: number; value: ConnectorsResponse }>();
 
-export const validOrgUrl = (v: string) => ORG_URL_RE.test(v.trim());
-export const plausiblePat = (v: string) => PAT_RE.test(v.trim());
+/** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
+const webFix = (fix?: string) => (fix && !CLI_HINT.test(fix) ? fix : undefined);
 
 function connector(id: Connector["id"], name: string, description: string, checks: Check[], optional: boolean): Connector {
   if (!checks.length) return { id, name, description, state: optional ? "optional" : "disconnected", details: [], optional };
@@ -26,7 +27,7 @@ function connector(id: Connector["id"], name: string, description: string, check
     optional,
     state: bad.length === 0 ? "connected" : bad.length === checks.length && !optional ? "disconnected" : "attention",
     details: checks.map((c) => `${c.area.replace(/^(azure|ripor) ?/, "") || c.area}: ${c.detail ?? ""}`.trim()),
-    fix: bad.find((c) => c.fix)?.fix,
+    fix: bad.map((c) => webFix(c.fix)).find(Boolean),
   };
 }
 
@@ -42,7 +43,7 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
       connector("dev", "Repositorios", "Commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
     ],
-    problems: checks.filter((c) => !c.ok && !known.test(c.area)).map((c) => `${c.area}: ${c.detail ?? ""}${c.fix ? ` — ${c.fix}` : ""}`),
+    problems: checks.filter((c) => !c.ok && !known.test(c.area)).map((c) => `${c.area}: ${c.detail ?? ""}${webFix(c.fix) ? ` — ${webFix(c.fix)}` : ""}`),
   };
 }
 
@@ -52,7 +53,7 @@ export function createConnectors() {
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
     const r = await serializedFor(user.id, () => cli(ws, ["doctor"], { timeoutMs: 180_000 }));
     const checks = ((r.json as { checks?: Check[] } | null)?.checks ?? []).filter((c) => c && typeof c.area === "string");
-    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : r.text.split("\n")[0]] };
+    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : cliError(r.text)] };
     cache.set(user.id, { at: Date.now(), value });
     return value;
   }
@@ -96,7 +97,7 @@ export function createConnectors() {
 
   async function meetings(user: UserRow, ws: Workspace, date?: string): Promise<{ items: MeetingItem[]; error?: string }> {
     const r = await serializedFor(user.id, () => cli(ws, ["calendar", "meetings", ...(date ? ["--date", date] : [])], { timeoutMs: 180_000 }));
-    if (!r.ok || !r.json) return { items: [], error: r.text.split("\n")[0] };
+    if (!r.ok || !r.json) return { items: [], error: cliError(r.text) };
     const j = r.json as Record<string, unknown>;
     const titles = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as { title?: string; titulo?: string }).title ?? (x as { titulo?: string }).titulo ?? ""))).filter(Boolean) : []);
     const items: MeetingItem[] = [
@@ -160,7 +161,7 @@ export function createConnectors() {
       friday: form.friday,
       lunchStart: form.lunchStart,
       lunchEnd: form.lunchEnd,
-      lunchMinutes: minutes(form.lunchEnd) - minutes(form.lunchStart),
+      lunchMinutes: toMinutes(form.lunchEnd) - toMinutes(form.lunchStart),
       confirmScheduleInterpretation: true,
       patExpiresOn: known ?? in90,
       scopeChoice: "full_access",
@@ -173,11 +174,6 @@ export function createConnectors() {
   }
 
   return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, meetings, classifyMeeting, devRepos, devScan, devRemove, saveProfile };
-}
-
-function minutes(hhmm: string) {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
 }
 
 export type Connectors = ReturnType<typeof createConnectors>;

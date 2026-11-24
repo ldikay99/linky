@@ -7,7 +7,8 @@ import { loadConfig } from "../server/config.js";
 import { sniff, sniffAudio, safeName } from "../server/files/sniff.js";
 import { parseDelimited } from "../server/files/files.js";
 import { KeyRing } from "../server/security/crypto.js";
-import { plausiblePat, validOrgUrl, mapDoctor } from "../server/linky/connectors.js";
+import { mapDoctor } from "../server/linky/connectors.js";
+import { Schemas } from "../shared/schemas.js";
 import { planLocal } from "../server/chat/local.js";
 
 describe("cifrado por persona", () => {
@@ -94,11 +95,11 @@ describe("configuración segura", () => {
     expect(missing.ANTHROPIC_API_KEY).toBeUndefined();
   });
   it("valida organización y token sin aceptar basura", () => {
-    expect(validOrgUrl("https://dev.azure.com/MiOrg")).toBe(true);
-    expect(validOrgUrl("https://evil.com/dev.azure.com/x")).toBe(false);
-    expect(validOrgUrl("http://dev.azure.com/MiOrg")).toBe(false);
-    expect(plausiblePat("x".repeat(52))).toBe(true);
-    expect(plausiblePat("con espacios dentro del token largo")).toBe(false);
+    const ok = (organizationUrl: string, pat = "x".repeat(52)) => Schemas.azureConnect.safeParse({ organizationUrl, pat }).success;
+    expect(ok("https://dev.azure.com/MiOrg")).toBe(true);
+    expect(ok("https://evil.com/dev.azure.com/x")).toBe(false);
+    expect(ok("http://dev.azure.com/MiOrg")).toBe(false);
+    expect(ok("https://dev.azure.com/MiOrg", "con espacios dentro del token largo")).toBe(false);
   });
 });
 
@@ -113,6 +114,14 @@ describe("conectores desde doctor", () => {
     expect(r.connectors.find((c) => c.id === "google")?.state).toBe("disconnected");
     expect(r.connectors.find((c) => c.id === "chat")?.state).toBe("optional");
     expect(r.problems[0]).toMatch(/llavero/);
+  });
+  it("los arreglos que piden comandos del CLI no llegan a la web (allí son botones)", () => {
+    const r = mapDoctor([
+      { area: "google", ok: false, detail: "sin sesión", fix: "Ejecuta npm run linky -- google login" },
+      { area: "llavero", ok: false, detail: "no disponible", fix: "npm run linky -- doctor" },
+    ]);
+    expect(r.connectors.find((c) => c.id === "google")?.fix).toBeUndefined();
+    expect(r.problems).toEqual(["llavero: no disponible"]);
   });
 });
 

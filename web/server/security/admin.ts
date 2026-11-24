@@ -7,15 +7,15 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { MSG } from "../../shared/messages.js";
 import type { AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
-import { Schemas, firstError } from "../../shared/schemas.js";
+import { Schemas } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
+import { bad, parse } from "../http.js";
 import type { Store, UserRow } from "../store/db.js";
 import { accountKey, issueLink } from "./accounts.js";
 
 const ADMIN = { config: { role: "admin" as const } };
 
 export function registerAdminRoutes(app: FastifyInstance, { config, store }: { config: Config; store: Store }) {
-  const bad = (reply: FastifyReply, message: string, code = 400) => reply.code(code).send({ error: message });
 
   async function view(u: UserRow): Promise<AdminUser> {
     const t = u.email ? await store.throttle(accountKey(u.email)) : null;
@@ -55,28 +55,28 @@ export function registerAdminRoutes(app: FastifyInstance, { config, store }: { c
   app.get("/api/admin/users", ADMIN, async () => Promise.all((await store.listUsers()).map(view)));
 
   app.post("/api/admin/users", { ...ADMIN, config: { ...ADMIN.config, rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const r = Schemas.newUser.safeParse(req.body);
-    if (!r.success) return bad(reply, firstError(r.error));
-    if (await store.userByEmail(r.data.email)) return bad(reply, MSG.emailTaken, 409);
-    const u = await store.createUser(r.data.name, r.data.email, r.data.role);
+    const body = parse(Schemas.newUser, req.body, reply);
+    if (!body) return;
+    if (await store.userByEmail(body.email)) return bad(reply, MSG.emailTaken, 409);
+    const u = await store.createUser(body.name, body.email, body.role);
     const link = await issueLink(config, store, u.id);
     await store.audit(req.user!.id, "admin.user.created", `persona ${u.id}, rol ${u.role}`);
     return { user: await view(u), ...link };
   });
 
   app.patch<{ Params: { id: string } }>("/api/admin/users/:id", ADMIN, async (req, reply) => {
-    const r = Schemas.patchUser.safeParse(req.body);
-    if (!r.success) return bad(reply, firstError(r.error));
+    const body = parse(Schemas.patchUser, req.body, reply);
+    if (!body) return;
     const u = await target(req.params.id, reply, req.user!.id, true);
     if (!u) return;
     const changes: string[] = [];
-    if (r.data.role && r.data.role !== u.role) {
-      await store.updateUser(u.id, { role: r.data.role });
-      changes.push(`rol ${r.data.role}`);
+    if (body.role && body.role !== u.role) {
+      await store.updateUser(u.id, { role: body.role });
+      changes.push(`rol ${body.role}`);
     }
-    if (r.data.disabled !== undefined && r.data.disabled !== Boolean(u.disabledAt)) {
-      await store.updateUser(u.id, { disabledAt: r.data.disabled ? Date.now() : null });
-      if (r.data.disabled) {
+    if (body.disabled !== undefined && body.disabled !== Boolean(u.disabledAt)) {
+      await store.updateUser(u.id, { disabledAt: body.disabled ? Date.now() : null });
+      if (body.disabled) {
         // Desactivar: no inicia sesión, se cierran sus sesiones y sus enlaces dejan de servir.
         const n = await store.deleteSessions(u.id);
         await store.deleteInvites(u.id);

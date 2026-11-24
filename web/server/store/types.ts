@@ -4,8 +4,9 @@
  * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
  */
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
+import type { Role } from "../../shared/roles.js";
 
-export type Role = "owner" | "admin" | "member";
+export type { Role };
 export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number; disabledAt: number | null };
 export type UserPatch = { name?: string; onboarded?: boolean; email?: string | null; role?: Role; disabledAt?: number | null };
 /** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */

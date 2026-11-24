@@ -4,18 +4,10 @@
  */
 import { z } from "zod";
 import { MSG } from "./messages.js";
-import { PASSWORD_MAX, passwordMessage, passwordProblem } from "./password.js";
+import { LIMITS } from "./limits.js";
+import { passwordMessage, passwordProblem } from "./password.js";
 
-export const LIMITS = {
-  messageChars: 32_000,
-  attachments: 12,
-  titleChars: 120,
-  /** Texto pegado más largo que esto se adjunta como archivo (el modelo lo lee igual, y el chat queda legible). */
-  pasteAsFileChars: 4_000,
-  memoryChars: 1_000,
-  uploadMbDefault: 25,
-  audioMb: 12,
-} as const;
+export { LIMITS };
 
 /** Extensiones que la interfaz deja elegir; el servidor además valida el contenido real. */
 export const ACCEPTED_EXT = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "tif", "tiff", "ico", "svg", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "csv", "tsv", "ppt", "pptx", "txt", "md", "json", "log", "xml", "yaml", "yml", "sql", "html"] as const;
@@ -27,16 +19,17 @@ const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const id = z.uuid({ error: MSG.invalid });
 const text = (max: number) => z.string({ error: MSG.required }).trim().min(1, { error: MSG.required }).max(max, { error: MSG.tooLong(max) });
 const hhmm = z.string().regex(HHMM_RE, { error: MSG.hhmm });
-const toMin = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
-const email = z.string({ error: MSG.emailInvalid }).trim().toLowerCase().max(320, { error: MSG.emailInvalid }).pipe(z.email({ error: MSG.emailInvalid }));
+/** Minutos desde medianoche de una hora HH:MM ya validada. */
+export const toMinutes = (v: string) => Number(v.slice(0, 2)) * 60 + Number(v.slice(3, 5));
+const email = z.string({ error: MSG.emailInvalid }).trim().toLowerCase().max(LIMITS.emailChars, { error: MSG.emailInvalid }).pipe(z.email({ error: MSG.emailInvalid }));
 /** Contraseña nueva: la política completa (la regla de no usar el correo o el nombre la aplica el servidor con la cuenta). */
 const newPassword = z.string({ error: MSG.required }).superRefine((v, ctx) => {
   const p = passwordProblem(v);
   if (p) ctx.addIssue({ code: "custom", message: passwordMessage(p) });
 });
 /** Contraseña que se compara (inicio de sesión, contraseña actual): sin política, con tope para no gastar de más. */
-const anyPassword = z.string({ error: MSG.required }).min(1, { error: MSG.required }).max(PASSWORD_MAX * 4, { error: MSG.passwordLong });
-const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMin(s.end) > toMin(s.start), { error: MSG.range, path: ["end"] });
+const anyPassword = z.string({ error: MSG.required }).min(1, { error: MSG.required }).max(LIMITS.passwordInputChars, { error: MSG.passwordLong });
+const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
 
 export const Schemas = {
   id,
@@ -66,15 +59,15 @@ export const Schemas = {
   loginTarget: z.enum(["google", "ripor", "chat"], { error: MSG.notFound }),
   loginAction: z.enum(["login", "logout"], { error: MSG.notFound }),
 
-  devScan: z.object({ root: z.string().trim().min(1, { error: MSG.repoRoot }).max(500, { error: MSG.tooLong(500) }) }),
-  devRemove: z.object({ repo: text(500) }),
+  devScan: z.object({ root: z.string().trim().min(1, { error: MSG.repoRoot }).max(LIMITS.pathChars, { error: MSG.tooLong(LIMITS.pathChars) }) }),
+  devRemove: z.object({ repo: text(LIMITS.pathChars) }),
 
   meeting: z.object({ title: text(300), action: z.enum(["confirm", "ignore"]) }),
 
   login: z.object({ email, password: anyPassword }),
   acceptInvite: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/, { error: MSG.inviteInvalid }), password: newPassword }),
   changePassword: z.object({ current: anyPassword, next: newPassword }),
-  newUser: z.object({ name: text(200), email, role: z.enum(["admin", "member"], { error: MSG.invalid }) }),
+  newUser: z.object({ name: text(LIMITS.nameChars), email, role: z.enum(["admin", "member"], { error: MSG.invalid }) }),
   patchUser: z
     .object({ role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(), disabled: z.boolean().optional() })
     .refine((p) => p.role !== undefined || p.disabled !== undefined, { error: MSG.invalid }),
@@ -97,7 +90,7 @@ export const Schemas = {
       taskClose: z.enum(["same_user", "scrum_or_third_party", "ask_each_time"]),
       huClose: z.enum(["same_user", "scrum_or_third_party", "ask_each_time"]),
     })
-    .refine((p) => toMin(p.lunchEnd) > toMin(p.lunchStart), { error: MSG.range, path: ["lunchEnd"] }),
+    .refine((p) => toMinutes(p.lunchEnd) > toMinutes(p.lunchStart), { error: MSG.range, path: ["lunchEnd"] }),
 };
 
 /**
