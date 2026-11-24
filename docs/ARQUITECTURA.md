@@ -78,6 +78,7 @@ flowchart TB
 | Espacio por persona | `web/server/linky/workspace.ts` | Modo `single`: el `~/.linky` y el llavero de la dueña. Modo `multi`: `users/<id>/linky` y su bóveda. |
 | Secretos del CLI | `agent/lib/security/` | PAT y cookies en el llavero del sistema; con `LINKY_VAULT_KEY`, en la bóveda cifrada. |
 | Navegador de Linky | `agent/lib/browser/` | Un perfil propio (Chrome o Edge). Inicio de sesión visible una vez; Calendar, Gmail y Chat sin ventana. |
+| Calendar y Gmail | `agent/lib/calendar/`, `agent/lib/mail/`, `browser/googleRead.ts` | Calendar: exportación con reintentos y, si no llega, la vista del día. Gmail: tiempo por paso y reintentos. Cada falla se clasifica en sesión vencida, Google lento o página cambiada; `day` sale con lo que cargó y `fuentes` dice qué faltó. |
 | Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. |
 | Ripor | `agent/lib/ripor/http/` | Las mismas peticiones del formulario de `ripor.co/u/horas` con la sesión guardada. |
 | Desarrollo | `agent/lib/dev/` | `git` sobre los repos registrados y PRs por la API de Azure. |

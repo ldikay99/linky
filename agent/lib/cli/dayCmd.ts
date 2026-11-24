@@ -2,12 +2,15 @@
  * `linky day`: todo lo del día en UNA llamada para la IA (rápido y con menos errores):
  * jornada (laborable, horas Ripor, festivos), actividad Azure, Tasks abiertas, reuniones,
  * reportes Ripor existentes, borradores de inicio/cierre y siguientes pasos sugeridos.
- * Solo lectura. Cada sección falla por separado (`errores`) sin tumbar las demás.
+ * Solo lectura. Cada sección falla por separado (`errores`) sin tumbar las demás: el día se arma con lo que sí
+ * cargó y `fuentes` dice qué faltó.
  */
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
-import { calendarDay, downloadCalendarExport } from "../calendar/export.js";
+import { googleFailureMessage, GoogleReadError } from "../browser/googleRead.js";
+import { readCalendarDay, type CalendarDay } from "../calendar/export.js";
 import { gmailDay, type MailItem } from "../mail/gmail.js";
+import { holidayName } from "../ripor/holidays.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { devDay } from "./devCmd.js";
 import { loadChatConfig } from "../chat/config.js";
@@ -66,21 +69,33 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
   })();
 
   // Calendar y correos comparten el perfil de navegador: van en secuencia dentro de este trabajo.
-  let mail: MailItem[] | undefined;
+  // `null` = se intentó y faltó (distinto de "no hubo reuniones/correos").
+  let mail: MailItem[] | null | undefined;
+  let googleSessionExpired = false;
   const calendarJob = (async () => {
-    let cal: ReturnType<typeof calendarDay> | undefined;
+    let cal: CalendarDay | null | undefined;
     if (!a.has("--no-calendar")) {
       try {
-        cal = calendarDay(await downloadCalendarExport({ dataDir }), dateYmd, { rules: await loadMeetingRules(dataDir) });
+        cal = await readCalendarDay({ dateYmd, dataDir, rules: await loadMeetingRules(dataDir) });
       } catch (e) {
         errores.calendar = short(e);
+        googleSessionExpired = e instanceof GoogleReadError && e.kind === "sesion";
+        cal = null;
       }
     }
     if (a.has("--mail")) {
-      try {
-        mail = await gmailDay({ dateYmd, box: "sent", dataDir });
-      } catch (e) {
-        errores.correos = short(e);
+      if (googleSessionExpired) {
+        // Misma sesión de Google: no gastar otra espera para saber lo mismo.
+        errores.correos = googleFailureMessage("sesion", "Gmail");
+        mail = null;
+      } else {
+        try {
+          mail = await gmailDay({ dateYmd, box: "sent", dataDir });
+        } catch (e) {
+          errores.correos = short(e);
+          googleSessionExpired ||= e instanceof GoogleReadError && e.kind === "sesion";
+          mail = null;
+        }
       }
     }
     return cal;
@@ -95,11 +110,29 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
 
   const expected = expectedHoursForDate(dateYmd, riporProfile?.schedule);
   const reported = riporReports?.reduce((s, r) => s + (Number.isFinite(r.hours) ? r.hours : 0), 0);
-  const holidays = calendar?.holidays ?? [];
+  // Festivos: los del calendario de la persona y, si no se pudo leer, la lista de Colombia.
+  const fallbackHoliday = holidayName(dateYmd, riporProfile?.extraHolidays);
+  const holidays = calendar?.holidays.length ? calendar.holidays : fallbackHoliday ? [fallbackHoliday] : [];
   const workday = isWorkday(dateYmd) && !holidays.length;
   const tz = workTimeZone();
 
+  // Qué fuentes alimentaron el día y cuáles faltaron.
+  const azureFailed = Object.keys(errores).some((k) => k.startsWith("azure"));
+  const fuentes: Record<string, string> = {
+    azure: azureFailed ? (azure.reports.length ? "parcial" : "faltó") : "ok",
+    ripor: errores.ripor ? "faltó" : "ok",
+    calendar: calendar === undefined ? "omitida" : calendar === null ? "faltó" : calendar.fuente === "vista del día" ? "vista del día (sin adjuntos ni Meet)" : "ok",
+    desarrollo: errores.desarrollo ? "faltó" : "ok",
+  };
+  if (a.has("--mail")) fuentes.correos = mail === null ? "faltó" : "ok";
+  const faltaron = Object.entries(fuentes)
+    .filter(([, v]) => v === "faltó" || v === "parcial")
+    .map(([k]) => k);
+
   const pasos: string[] = [];
+  if (googleSessionExpired) pasos.push("Google: la sesión venció. Ejecuta `npm run linky -- google login` y vuelve a pedir el día.");
+  if (faltaron.length) pasos.push(`Día parcial: falta ${faltaron.join(", ")} (detalle en errores). Lo demás sí cargó.`);
+  if (calendar?.aviso) pasos.push(calendar.aviso);
   if (!reg.orgs.length || !riporProfile?.setupComplete) {
     pasos.push("Falta el onboarding: `npm run linky -- doctor` muestra cada paso pendiente y cómo resolverlo.");
   }
@@ -137,8 +170,9 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
       tareasAbiertas: azure.open.map((t) => ({ id: t.id, titulo: t.title, estado: t.state, url: t.url })),
       entregadas: azure.delivered.map((t) => ({ id: t.id, titulo: t.title, estado: t.state })),
     },
-    // Solo confirmadas cuentan como reuniones de trabajo; las sin confirmar se preguntan.
-    reuniones: (calendar?.events ?? []).filter((e) => e.reunion !== false).map((e) => ({
+    fuentes,
+    // Solo confirmadas cuentan como reuniones de trabajo; las sin confirmar se preguntan. null = Calendar faltó.
+    reuniones: calendar === null ? null : (calendar?.events ?? []).filter((e) => e.reunion !== false).map((e) => ({
       hora: e.allDay ? "todo el día" : `${e.start}-${e.end}`,
       titulo: e.title,
       confirmada: e.reunion === true,
@@ -153,7 +187,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
           prs: dev.prs.map((p) => ({ id: p.id, titulo: p.title, evento: p.event, repo: p.repo, url: p.url })),
         }
       : undefined,
-    correosEnviados: mail ? mail.map((m) => ({ hora: m.time, asunto: m.subject, para: m.people, enlace: m.url })) : undefined,
+    correosEnviados: mail ? mail.map((m) => ({ hora: m.time, asunto: m.subject, para: m.people, enlace: m.url })) : mail,
     ripor: riporReports
       ? {
           reportado: reported,

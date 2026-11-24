@@ -5,7 +5,7 @@ import { buildAlerts } from "../alerts/alerts.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { openSharedBrowser } from "../browser/shared.js";
-import { calendarDay, downloadCalendarExport } from "../calendar/export.js";
+import { readCalendarDay } from "../calendar/export.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { myOpenTasks } from "../chat/dayMessages.js";
@@ -113,7 +113,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
         await ctx.close().catch(() => undefined);
       }
       if (google) {
-        const cal = calendarDay(await downloadCalendarExport({ dataDir }), today, { rules: await loadMeetingRules(dataDir) });
+        const cal = await readCalendarDay({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
         sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
         // Correos de Azure: completar vencimientos desconocidos y traer avisos "nearing expiration".
         const mail = await applyPatExpiriesFromMail(dataDir, undefined, { days: 14, max: 5 }).catch(() => undefined);

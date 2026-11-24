@@ -11,7 +11,7 @@ import { parseFixedHours, proposeHours, type HoursProposal } from "../azure/hour
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { azureReadJson } from "../azure/http.js";
 import { beginPending, getJournal, isUncertainError, markCompleted, markFailed, markUnknown } from "../apply/idempotency.js";
-import { calendarDay, downloadCalendarExport } from "../calendar/export.js";
+import { readCalendarDay } from "../calendar/export.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { holidayName } from "../ripor/holidays.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
@@ -123,12 +123,13 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
   const avisosExtra: string[] = [];
   if (!a.has("--no-calendar")) {
     try {
-      const cal = calendarDay(await downloadCalendarExport({ dataDir }), dateYmd, { rules: await loadMeetingRules(dataDir) });
+      const cal = await readCalendarDay({ dateYmd, dataDir, rules: await loadMeetingRules(dataDir) });
+      if (cal.aviso) avisosExtra.push(cal.aviso);
       reuniones = Math.round((cal.events.filter((e) => e.reunion === true).reduce((s, e) => s + e.minutes, 0) / 60) * 4) / 4;
       const pendientes = cal.events.filter((e) => e.reunion === null && !e.allDay);
       if (pendientes.length) avisosExtra.push(`${pendientes.length} evento(s) sin confirmar no cuentan como reunión: calendar meetings --date ${dateYmd}`);
     } catch (e) {
-      avisosExtra.push(`Calendar no disponible (${String((e as Error).message).split("\n")[0]}); reuniones = 0.`);
+      avisosExtra.push(`${String((e as Error).message).split("\n")[0]} Sin Calendar, reuniones = 0.`);
     }
   }
 

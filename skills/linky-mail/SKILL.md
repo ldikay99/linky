@@ -17,6 +17,20 @@ npm run linky -- day --mail                              # incluido en el resume
 Devuelve por correo: hora, asunto, personas, fragmento y enlace al hilo. Usa la sesión de Google del perfil de Linky
 (`google login`). El día se calcula en la zona horaria del equipo.
 
+## Fallas
+
+Si Gmail carga lento, Linky reintenta con espera creciente (unos 2 minutos como máximo). Una lista vacía significa
+que ese día no hay correos; si Gmail no terminó de cargar, sale un error, nunca una lista vacía.
+
+| Mensaje | Qué hacer |
+|---|---|
+| `Gmail: la sesión de Google venció…` | `npm run linky -- google login` y repetir. |
+| `Gmail: Google no respondió a tiempo…` | Repetir en unos minutos. |
+| `Gmail: la página de Google cambió…` | `npm run linky -- doctor` (revisa si hay actualización de Linky). |
+
+En `day --mail`, si correos o Calendar fallan, el resto del día sale igual: `fuentes` marca lo que faltó,
+`errores` dice por qué y `correosEnviados: null` / `reuniones: null` significan "no leído", no "vacío".
+
 ## Uso
 
 - Evidencia: un correo enviado puede respaldar una tarea (entregas, coordinación con cliente). Su enlace sirve como

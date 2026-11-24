@@ -75,7 +75,8 @@ export function summarizeLocal(name: string, json: unknown, raw = ""): string | 
   }
   if (name === "linky_day") {
     const ripor = j.ripor as { reportado?: number; esperado?: number } | undefined;
-    const reuniones = Array.isArray(j.reuniones) ? j.reuniones.length : 0;
+    // null = Calendar no se pudo leer (no es lo mismo que un día sin reuniones).
+    const reuniones = Array.isArray(j.reuniones) ? String(j.reuniones.length) : j.reuniones === null ? "sin leer (Calendar faltó)" : "0";
     const orgs = ((j.azure as { organizaciones?: Array<{ actividad?: unknown[]; horasCompletadas?: number }> })?.organizaciones ?? []);
     const items = orgs.reduce((n, o) => n + (o.actividad?.length ?? 0), 0);
     const horas = orgs.reduce((n, o) => n + (o.horasCompletadas ?? 0), 0);

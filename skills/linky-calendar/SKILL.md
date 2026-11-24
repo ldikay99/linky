@@ -20,6 +20,18 @@ transcripción y notas `application/vnd.google-apps.document`, chat `text/plain`
 descripción, organizador, asistentes y la respuesta de la persona (`ACCEPTED`, `NEEDS-ACTION`…). Las rechazadas y
 canceladas no aparecen. `holidays` lista festivos si la persona tiene ese calendario.
 
+## Si la exportación no llega
+
+Linky reintenta la exportación con espera creciente (unos 2 minutos como máximo). Si no llega, lee la **vista del
+día** de Calendar: `fuente: "vista del día"` y `aviso` lo indican. Trae hora, título y respuesta, sin adjuntos, Meet
+ni enlaces; los festivos salen del calendario de Colombia. `--day-view` usa directamente esa vista.
+
+| Mensaje | Qué hacer |
+|---|---|
+| `Calendar: la sesión de Google venció…` | `npm run linky -- google login` y repetir. No reintentar antes. |
+| `Calendar: Google no respondió a tiempo…` | Repetir en unos minutos. |
+| `Calendar: la página de Google cambió…` | `npm run linky -- doctor` (revisa si hay actualización de Linky). |
+
 ## Reuniones confirmadas (obligatorio antes de contarlas)
 
 No todo evento es una reunión de trabajo (pausas activas, charlas, avisos). Solo cuenta lo que la persona confirmó:
