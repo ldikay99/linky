@@ -55,11 +55,75 @@ Proveedor de IA: `LINKY_AI_PROVIDER` (y `LINKY_AI_MODEL` si se quiere otro model
 
 Queda en `http://localhost:4780` y se entra directo, publicado solo en el loopback del anfitrión. El contenedor corre sin root,
 con sistema de archivos de solo lectura, sin capacidades, y guarda todo en el volumen `linky-data` (cifrado).
-Para exponerlo a otras personas: detrás de un proxy TLS con `LINKY_WEB_PUBLIC_URL=https://…`, sin
-`LINKY_WEB_ALLOW_HTTP` y con `LINKY_WEB_TENANCY=multi` (cuentas con contraseña, ver abajo).
+Para que la use el área, el despliegue es el de [Servidor del área](#servidor-del-área).
 
 En el contenedor no hay pantalla para la ventana de inicio de sesión (`LINKY_WEB_INTERACTIVE_LOGIN=0`): Google y
 Ripor no se conectan ahí. Azure (token) funciona completo.
+
+## Servidor del área
+
+`compose.servidor.yml` (proyecto `linky-servidor`) levanta Linky para el área de Datos: modo `multi`, PostgreSQL y un
+proxy TLS publicado solo en la IP de la red interna. Diagrama en
+[docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md#despliegue-en-el-servidor-del-área).
+
+| Servicio | Qué hace |
+| --- | --- |
+| `proxy` | Caddy 2.11.9 (`web/docker/caddy/`, imagen fijada por digest, sin root). Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`. Atiende solo el nombre y la IP del servidor (otro Host recibe 421), con TLS 1.2 y 1.3. HTTP responde 308 hacia `https://LINKY_SERVER_NAME`. Un origen fuera de redes privadas (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, fd00::/8, ::1) recibe 403. Cabeceras: HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; sin `Server`. |
+| `linky-web` | Modo `multi`, sin puertos publicados. Acepta Host y Origin solo de `https://LINKY_SERVER_NAME` y `https://LINKY_SERVER_IP` (con el puerto si no es 443): cualquier otro Host responde 421. |
+| `postgres` | PostgreSQL 18.7 fijada por digest, en la red `datos` (interna: sin salida a internet ni puertos publicados). |
+
+Los tres tienen healthcheck, sistema de archivos de solo lectura, sin capacidades y `no-new-privileges`. Los secretos
+son los de [Docker](#docker) (`.secrets/` o `LINKY_SECRETS_DIR`), montados como secretos de Docker.
+
+### Instalar
+
+```bash
+cp .env.servidor.example .env.servidor   # nombre, IP, puertos y certificado del servidor
+npm run servidor:up                      # crea los secretos que falten, compila, levanta y espera a que todo esté sano
+npm run servidor:ca                      # copia la raíz de la CA interna a ./linky-ca.crt (solo con LINKY_TLS=internal)
+npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
+```
+
+- `linky-ca.crt` se instala en los equipos del área como entidad de certificación raíz de confianza (Windows, como
+  administrador: `certutil -addstore -f Root linky-ca.crt`; o por directiva de grupo). Con el certificado del área
+  no se instala nada.
+- El enlace que imprime `servidor:cuentas` es el de la primera cuenta admin; las demás se crean en **Personas**.
+- En Windows con Docker Desktop, el firewall abre los puertos solo para la red local:
+
+```powershell
+New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -Protocol TCP -LocalPort 443,80 -Profile Domain,Private -RemoteAddress LocalSubnet -Action Allow
+```
+
+### `.env.servidor`
+
+| Variable | Ejemplo | Uso |
+| --- | --- | --- |
+| `LINKY_SERVER_NAME` | `linky.datos.local` | Nombre con el que se entra (DNS interno o nombre del equipo). URL pública: `https://LINKY_SERVER_NAME`. |
+| `LINKY_SERVER_IP` | `192.168.1.10` | IP del servidor en la red interna: los puertos se publican solo en ella. |
+| `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT` | `443`, `80` | Puertos del anfitrión. |
+| `LINKY_TLS` | `internal` | `internal`: CA propia del proxy (en el volumen `proxy-data`). Certificado del área: `"/certs/linky.crt /certs/linky.key"`, con los archivos en `.secrets/tls/` (o `LINKY_TLS_DIR`), legibles por el uid 10001, con la cadena completa y el nombre y la IP del servidor. |
+| `LINKY_AI_PROVIDER`, `LINKY_AI_MODEL` | `none` | Proveedor de IA; su clave en `.secrets/ai.key`. |
+| `LINKY_SECRETS_DIR` | `.secrets` | Carpeta de los secretos. |
+
+### Operar
+
+| Comando | Qué hace |
+| --- | --- |
+| `npm run servidor:up` | Levanta o actualiza (después de `git pull`) y espera a que los tres servicios estén sanos. |
+| `npm run servidor:ps` | Estado y salud de cada servicio. |
+| `npm run servidor:down` | Detiene y quita los contenedores; los volúmenes quedan. |
+| `npm run servidor:cuentas -- <comando>` | Herramienta de cuentas dentro del contenedor (ver [Cuentas y acceso](#cuentas-y-acceso-modo-multi)). |
+| `npm run servidor:ca` | Copia la raíz de la CA interna a `./linky-ca.crt`. |
+
+| Volumen | Contenido |
+| --- | --- |
+| `linky-servidor_linky-data` | Adjuntos cifrados y espacios de cada persona. |
+| `linky-servidor_linky-pg-data` | Base PostgreSQL. |
+| `linky-servidor_proxy-data` | CA interna (clave privada) y certificados emitidos. |
+| `linky-servidor_proxy-config` | Estado de Caddy. |
+
+En Docker Desktop el proxy ve como origen la IP de la red de Docker y no la del equipo que se conecta: ahí el filtro
+por red lo hace el firewall de Windows (regla de arriba). En Linux el proxy ve la IP real y aplica el 403.
 
 ## Cuentas y acceso (modo multi)
 
@@ -192,6 +256,7 @@ y luego `docker compose --profile postgres up -d --build`. Los datos de SQLite n
 | `LINKY_WEB_MASTER_KEY` / `_FILE` | llavero | Clave maestra (32 bytes base64). Obligatoria en `multi` y en Docker. |
 | `LINKY_WEB_SECRET_BACKEND` | `keyring` | `vault` en servidores sin llavero. |
 | `LINKY_WEB_PUBLIC_URL` | `http://127.0.0.1:4780` | Origen público (https fuera de loopback). |
+| `LINKY_WEB_EXTRA_URLS` | | Otras direcciones `https` por las que se entra, separadas por coma (p. ej. la IP del servidor). Se suman al Host y al Origin permitidos. |
 | `LINKY_WEB_PORT`, `LINKY_WEB_HOST` | `4780`, `127.0.0.1` | Escucha. |
 | `LINKY_WEB_ALLOW_HTTP` | `0` | `1` solo en un contenedor publicado en el loopback del anfitrión. |
 | `LINKY_WEB_DATA_DIR` | `~/.linky-web` | Base SQLite, adjuntos y espacios de cada persona. |

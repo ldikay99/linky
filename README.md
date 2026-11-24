@@ -151,7 +151,8 @@ rama `contrib/<tu-usuario>/<tema>` y abre un PR. El mantenedor lo revisa antes d
 
 Linky también tiene una interfaz web tipo chat: conectores cifrados, evidencias con visor (imágenes, PDF, Word,
 Excel), dictado por voz y aprobación con un clic. `npm run web:install && npm run web`, o en Docker con
-`npm run docker:up`. Detalles en [web/README.md](web/README.md).
+`npm run docker:up`. Para el área, en el servidor compartido con HTTPS: `npm run servidor:up`. Detalles en
+[web/README.md](web/README.md).
 
 ## Documentación
 

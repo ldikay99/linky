@@ -6,6 +6,8 @@
  * - postgres-admin.password y postgres.password: contraseñas del administrador de PostgreSQL y del rol de la web.
  *   Van con permisos 0644 dentro de la carpeta 0700: en el anfitrión nadie más entra a la carpeta, y dentro del
  *   contenedor el usuario postgres (uid 999, distinto del de la persona) puede leer el archivo montado.
+ * - tls/: carpeta vacía para el certificado del área (linky.crt y linky.key) en el servidor del área
+ *   (compose.servidor.yml); con LINKY_TLS=internal queda vacía.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
@@ -15,6 +17,7 @@ import { fileURLToPath } from "node:url";
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const dir = path.resolve(process.env.LINKY_SECRETS_DIR ?? path.join(root, ".secrets"));
 mkdirSync(dir, { recursive: true, mode: 0o700 });
+mkdirSync(path.join(dir, "tls"), { recursive: true, mode: 0o700 });
 
 const secrets = [
   {
