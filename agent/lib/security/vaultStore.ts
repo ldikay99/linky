@@ -38,11 +38,15 @@ export function openSecret(key: Buffer, name: string, sealed: string): string {
 /** Candado entre procesos (varios comandos del mismo usuario pueden escribir a la vez). */
 async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
+  // Primera escritura de la persona: sin la carpeta, el candado nunca se podría crear.
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   for (let i = 0; ; i++) {
     try {
       await (await open(lock, "wx")).close();
       break;
-    } catch {
+    } catch (e) {
+      // Ocupado por otro proceso (en Windows, también mientras otro lo borra); cualquier otro error no se arregla esperando.
+      if (!["EEXIST", "EPERM", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
       if (i > 100) await rm(lock, { force: true }); // candado abandonado (proceso muerto)
       await new Promise((r) => setTimeout(r, 30));
     }

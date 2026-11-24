@@ -17,6 +17,13 @@ describe("bóveda cifrada de secretos", () => {
     expect(await store.get("linky-azure-devops", "pat")).toBeNull();
   });
 
+  it("la primera escritura crea la carpeta de la bóveda (no se queda esperando el candado)", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "linky-vault-"));
+    const store = createVaultSecretStore(randomBytes(32), path.join(dir, "secrets", "vault.json"));
+    await store.set("linky-ripor", "session.meta", "{}");
+    expect(await store.get("linky-ripor", "session.meta")).toBe("{}");
+  });
+
   it("otra clave no puede leerla y un valor no sirve bajo otro nombre", () => {
     const key = randomBytes(32);
     const sealed = sealSecret(key, "a::b", "x");
