@@ -29,6 +29,30 @@ const csrf = () => sha256(randomBytes(24));
 const HOUR = 3600_000;
 const PHC = "$argon2id$v=19$m=65536,t=3,p=4$c2FsdHNhbHRzYWx0$aGFzaGhhc2hoYXNoaGFzaGhhc2hoYXNoaGFzaGhhc2g";
 
+/** Filas de la persona en la tabla de memoria, contadas directo en la base (sin el store; en PostgreSQL, como ella). */
+async function rawMemoryRows(t: TestStore, userId: string): Promise<number> {
+  if (t.backend === "sqlite") {
+    const db = new DatabaseSync(path.join(t.dir, SQLITE_FILE), { readOnly: true });
+    try {
+      return Number((db.prepare("SELECT count(*) AS n FROM memories WHERE user_id = ?").get(userId) as { n: number }).n);
+    } finally {
+      db.close();
+    }
+  }
+  const pool = rawPool(t.schema);
+  const c = await pool.connect();
+  try {
+    await c.query("BEGIN");
+    await c.query("SELECT set_config('linky.user_id', $1, true)", [userId]);
+    const n = Number((await c.query("SELECT count(*) AS n FROM memories WHERE user_id = $1", [userId])).rows[0].n);
+    await c.query("COMMIT");
+    return n;
+  } finally {
+    c.release();
+    await pool.end();
+  }
+}
+
 /** Todo lo que guarda la base, en bytes, como lo vería alguien con acceso directo a ella (en PostgreSQL, como la persona). */
 async function rawDump(t: TestStore, userId: string): Promise<{ bytes: Buffer; rows: number }> {
   if (t.backend === "sqlite") {
@@ -360,11 +384,43 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     await store.createConversation(b.id, "de B");
     await store.addMemory({ id: randomUUID(), userId: a.id, kind: "chunk", conversationId: c1, text: "fragmento", vector: null });
     await store.addApproval({ id: randomUUID(), userId: a.id, conversationId: c1, toolCallId: "t1", toolName: "ripor_apply", input: {} });
-    expect(await store.deleteUserData(a.id)).toEqual({ conversations: 2, files: 1 });
+    expect(await store.deleteUserData(a.id)).toEqual({ conversations: 2, memories: 1, files: 1 });
     expect(await store.listConversations(a.id)).toEqual([]);
     expect(await store.file(a.id, file.id)).toBeNull();
     expect(await store.countMemories(a.id, "chunk")).toBe(0);
     expect((await store.listConversations(b.id)).map((c) => c.title)).toEqual(["de B"]);
+  });
+
+  it("borrar los datos de una persona borra toda su memoria (recuerdos, fragmentos y vectores) y nada de la de otra", async () => {
+    const t = await openTestStore(backend);
+    const { store } = t;
+    const a = await store.createUser("A", null, "member");
+    const b = await store.createUser("B", null, "member");
+    const convA = await store.createConversation(a.id, "de A");
+    const convB = await store.createConversation(b.id, "de B");
+    const add = (userId: string, kind: "fact" | "chunk", conversationId: string | null, text: string, vector: number[] | null) =>
+      store.addMemory({ id: randomUUID(), userId, kind, conversationId, text, vector });
+    await add(a.id, "fact", null, "Las Tasks de A llevan la etiqueta X", [0.1, 0.2, 0.3]);
+    await add(a.id, "fact", null, "A menciona a su líder", null);
+    await add(a.id, "chunk", convA, "fragmento de A", [0.4, 0.5, 0.6]);
+    await add(a.id, "chunk", await store.createConversation(a.id, "otra de A"), "otro fragmento de A", [0.7, 0.8, 0.9]);
+    await add(b.id, "fact", null, "B prefiere títulos cortos", [0.9, 0.8, 0.7]);
+    await add(b.id, "chunk", convB, "fragmento de B", [0.6, 0.5, 0.4]);
+    expect(await rawMemoryRows(t, a.id)).toBe(4);
+
+    expect(await store.deleteUserData(a.id)).toEqual({ conversations: 2, memories: 4, files: 0 });
+    expect(await store.memories(a.id)).toEqual([]);
+    expect(await store.countMemories(a.id, "fact")).toBe(0);
+    expect(await store.countMemories(a.id, "chunk")).toBe(0);
+    expect(await rawMemoryRows(t, a.id)).toBe(0);
+    // La de B queda completa, con sus vectores.
+    const kept = await store.memories(b.id);
+    expect(kept.map((m) => [m.kind, m.text]).sort()).toEqual([
+      ["chunk", "fragmento de B"],
+      ["fact", "B prefiere títulos cortos"],
+    ]);
+    expect(kept.every((m) => m.vector?.length === 3)).toBe(true);
+    expect(await rawMemoryRows(t, b.id)).toBe(2);
   });
 
   it("el contenido de la persona no queda en claro en la base", async () => {

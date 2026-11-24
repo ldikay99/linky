@@ -1,4 +1,7 @@
 /** Contrato entre el cliente y el servidor web de Linky (API REST + eventos del chat por SSE). */
+import type { z } from "zod";
+import type { Role, Tenancy } from "./roles.js";
+import type { Schemas } from "./schemas.js";
 
 export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text";
 
@@ -71,14 +74,14 @@ export type SessionInfo = {
   ai: AiStatus;
   stt: "server" | "browser";
   onboarded: boolean;
-  tenancy: "single" | "multi";
+  tenancy: Tenancy;
   maxUploadMb: number;
-  /** false en servidores sin pantalla: Google y Ripor llegarán por la integración directa de Google Cloud. */
+  /** false en modo multi y en servidores sin pantalla: la ventana de inicio de sesión de Google y Ripor no se abre. */
   interactiveLogin: boolean;
   version: string;
 };
 
-export type Role = "owner" | "admin" | "member";
+export type { Role, Tenancy } from "./roles.js";
 
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
 export type AdminUser = {
@@ -131,25 +134,10 @@ export type ConnectorsResponse = { connectors: Connector[]; checkedAt: number; p
 
 export type OnboardingStepId = "azure" | "profile" | "google" | "ripor" | "chat" | "meetings" | "dev" | "review";
 
-export type OnboardingStep = { id: OnboardingStepId; title: string; done: boolean; optional: boolean };
-
 export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored" };
 
-export type ProfileForm = {
-  organizationUrl: string;
-  project: string;
-  occupation: string;
-  projectContext: string;
-  assignedDisplayName: string;
-  responsibleTag?: string;
-  mondayToThursday: { start: string; end: string };
-  friday: { start: string; end: string };
-  lunchStart: string;
-  lunchEnd: string;
-  huCreation: "user_or_ai_with_approval" | "scrum_or_third_party_only";
-  taskClose: "same_user" | "scrum_or_third_party" | "ask_each_time";
-  huClose: "same_user" | "scrum_or_third_party" | "ask_each_time";
-};
+/** Perfil del onboarding: el mismo esquema que valida el servidor (shared/schemas.ts). */
+export type ProfileForm = z.input<typeof Schemas.profile>;
 
 export type FilePreview =
   | { kind: "html"; html: string }

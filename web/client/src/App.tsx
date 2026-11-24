@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Attachment, SessionInfo } from "../../shared/protocol";
+import { canManagePeople } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
 import { PeoplePanel } from "./features/admin/PeoplePanel";
 import { AcceptInviteScreen, LoginScreen } from "./features/auth/AuthScreens";
@@ -130,12 +131,15 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setOnboarding(true);
           closeMobile();
         }}
+        onDataStatus={api.deleteDataStatus}
         onDeleteData={async () => {
           try {
             const r = await api.deleteMyData();
             clearFileCache();
             await chat.clearAll();
-            toast("ok", `Se borraron ${r.conversations} conversación(es) y ${r.files} adjunto(s).`);
+            toast("ok", `Se borraron ${r.conversations} conversación(es), ${r.memories} recuerdo(s) y fragmento(s) de memoria y ${r.files} adjunto(s)${r.space === "space" ? ", y tu espacio de Linky en este servidor" : ""}.`);
+            // Con el espacio borrado, las conexiones cambiaron: se revisan de nuevo.
+            if (r.space === "space") void loadConnectors(true);
           } catch (e) {
             toast("error", (e as Error).message);
           }
@@ -167,7 +171,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         onAction={(a) => (a === "open-connectors" ? setPanel(true) : setOnboarding(true))}
       />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
-      {(session.user.role === "admin" || session.user.role === "owner") && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
+      {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
       {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
       <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />

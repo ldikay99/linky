@@ -7,17 +7,13 @@ import { execFile } from "node:child_process";
 import { userInfo } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import Fastify, { type FastifyError } from "fastify";
 import { MSG } from "../shared/messages.js";
-import cookie from "@fastify/cookie";
-import helmet from "@fastify/helmet";
-import multipart from "@fastify/multipart";
-import rateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import { killAllChildren } from "../../agent/lib/mcp/server.js";
 import { createAi } from "./ai/providers.js";
 import { loadConfig } from "./config.js";
 import { createFiles } from "./files/files.js";
+import { createHttp } from "./http.js";
 import { createMemory } from "./memory/memory.js";
 import { createConnectors } from "./linky/connectors.js";
 import { createWorkspaces } from "./linky/workspace.js";
@@ -44,64 +40,7 @@ async function main() {
   const connectors = createConnectors();
   const auth = createAuth(config, store);
 
-  const app = Fastify({
-    logger: { level: config.dev ? "info" : "warn", redact: ["req.headers.cookie", "req.headers.authorization", "req.headers['x-linky-csrf']"] },
-    bodyLimit: 1024 * 1024,
-    trustProxy: !config.publicUrl.startsWith("http://"),
-  });
-
-  await app.register(helmet, {
-    contentSecurityPolicy: {
-      useDefaults: false,
-      directives: {
-        defaultSrc: ["'self'"],
-        scriptSrc: ["'self'", "'wasm-unsafe-eval'"],
-        styleSrc: ["'self'"],
-        imgSrc: ["'self'", "blob:", "data:"],
-        fontSrc: ["'self'"],
-        connectSrc: ["'self'"],
-        mediaSrc: ["'self'", "blob:"],
-        workerSrc: ["'self'", "blob:"],
-        frameSrc: ["'self'"],
-        objectSrc: ["'none'"],
-        baseUri: ["'none'"],
-        formAction: ["'self'"],
-        frameAncestors: ["'none'"],
-        upgradeInsecureRequests: config.publicUrl.startsWith("https://") ? [] : null,
-      },
-    },
-    crossOriginEmbedderPolicy: false,
-    crossOriginResourcePolicy: { policy: "same-origin" },
-    referrerPolicy: { policy: "no-referrer" },
-    hsts: config.publicUrl.startsWith("https://") ? { maxAge: 31536000, includeSubDomains: true } : false,
-  });
-  // Micrófono solo para esta página (dictado); cámara, geolocalización y demás, apagados.
-  app.addHook("onSend", async (_req, reply) => {
-    reply.header("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), interest-cohort=()");
-  });
-  await app.register(rateLimit, {
-    global: true,
-    max: 600,
-    timeWindow: "1 minute",
-    keyGenerator: (req) => req.cookies?.linky_sid?.slice(0, 16) ?? req.ip,
-    errorResponseBuilder: (_req, ctx) => ({ statusCode: ctx.statusCode, error: MSG.tooMany }),
-  });
-  await app.register(cookie);
-  await app.register(multipart, { limits: { fileSize: config.maxUploadBytes, files: 1, fields: 4, parts: 6 } });
-
-  // Ningún error sale con trazas, rutas ni textos internos: solo un mensaje corto y conocido.
-  app.setErrorHandler((err: FastifyError, req, reply) => {
-    const code = err.code ?? "";
-    const status = err.statusCode && err.statusCode >= 400 ? err.statusCode : 500;
-    let message: string = MSG.internal;
-    if (status === 429) message = MSG.tooMany;
-    else if (code === "FST_REQ_FILE_TOO_LARGE" || code === "FST_FILES_LIMIT" || code === "FST_PARTS_LIMIT") message = MSG.fileTooBig(Math.round(config.maxUploadBytes / 1024 / 1024));
-    else if (code === "FST_ERR_CTP_BODY_TOO_LARGE" || status === 413) message = MSG.tooLarge;
-    else if (code.startsWith("FST_ERR_CTP") || code === "FST_INVALID_MULTIPART_CONTENT_TYPE" || status === 400 || status === 415) message = MSG.invalid;
-    else if (status === 404) message = MSG.notFound;
-    if (status >= 500) req.log.error(err);
-    if (!reply.sent) reply.code(status).send({ error: message });
-  });
+  const app = await createHttp(config);
   auth.register(app);
   registerRoutes(app, { config, ai, store, files, workspaces, memory }, connectors);
 

@@ -76,7 +76,7 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
 }
 
 export type MemoryFact = { id: string; text: string; createdAt: number };
-export type AzureOrg ={ organizationUrl: string; primary: boolean; status: string };
+export type AzureOrg = { organizationUrl: string; primary: boolean; status: string };
 
 /** Rutas de acceso: un 401 aquí es la respuesta (credenciales), no una sesión vencida que renovar. */
 async function authRequest<T>(url: string, body: unknown): Promise<T> {
@@ -109,7 +109,8 @@ export const api = {
 
   session: () => request<SessionInfo>("GET", "/api/session"),
   completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),
-  deleteMyData: () => request<{ ok: true; conversations: number; files: number }>("DELETE", "/api/me/data"),
+  deleteDataStatus: () => request<{ uncertain: number }>("GET", "/api/me/data"),
+  deleteMyData: () => request<{ ok: true; conversations: number; memories: number; files: number; space: "space" | "scratch" }>("DELETE", "/api/me/data"),
 
   conversations: () => request<ConversationSummary[]>("GET", "/api/conversations"),
   conversation: (id: string) => request<Conversation>("GET", `/api/conversations/${id}`),

@@ -9,7 +9,7 @@ import { Schemas, firstError } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Logotype, Mascot } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
-import { Button, Field, Input } from "../../ui/primitives";
+import { Button, Field, Input, PasswordInput } from "../../ui/primitives";
 
 function AuthCard({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   return (
@@ -27,19 +27,6 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle: stri
         <Icon name="lock" size={13} /> Tus datos se guardan cifrados y solo tú los ves.
       </p>
     </main>
-  );
-}
-
-/** Contraseña con botón para mostrarla; con autocompletado del gestor de contraseñas del navegador. */
-function PasswordInput({ id, value, onChange, autoComplete, autoFocus }: { id: string; value: string; onChange: (v: string) => void; autoComplete: "current-password" | "new-password"; autoFocus?: boolean }) {
-  const [show, setShow] = useState(false);
-  return (
-    <div className="secret">
-      <input id={id} className="input" type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)} autoComplete={autoComplete} autoFocus={autoFocus} spellCheck={false} autoCapitalize="off" maxLength={512} />
-      <button type="button" className="secret__toggle" onClick={() => setShow((s) => !s)} aria-label={show ? "Ocultar contraseña" : "Mostrar contraseña"}>
-        <Icon name={show ? "eyeOff" : "eye"} size={16} />
-      </button>
-    </div>
   );
 }
 

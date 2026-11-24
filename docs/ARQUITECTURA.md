@@ -174,12 +174,12 @@ preview que vio. Cada decisión queda en la auditoría.
 
 ```mermaid
 flowchart TD
-  req["Petición a /api"] --> host{"¿Host esperado?"}
+  req["Petición a una ruta /api<br>(la ruta que responde, no la URL tal como llega)"] --> host{"¿Host esperado?"}
   host -->|no| r421["421"]
   host -->|sí| origen{"¿POST, PUT, PATCH o DELETE<br>con Origin permitido?"}
   origen -->|no| r403a["403"]
   origen -->|sí| publica{"¿Ruta pública?<br>health, login, aceptar invitación"}
-  publica -->|sí| ruta
+  publica -->|sí| limite
   publica -->|no| sesion{"¿Cookie linky_sid con sesión<br>vigente y cuenta activa?"}
   sesion -->|"no, modo single y GET"| duena["Crea la sesión de la dueña"] --> csrf
   sesion -->|"no, modo multi"| r401["401: iniciar sesión"]
@@ -187,9 +187,15 @@ flowchart TD
   csrf -->|no| r403b["403"]
   csrf -->|sí| rol{"¿Ruta de admin<br>y rol member?"}
   rol -->|sí| r403c["403 y auditoría"]
-  rol -->|no| ruta["Ruta"]
+  rol -->|no| limite{"¿Dentro del límite de peticiones?<br>por sesión, o por IP sin sesión"}
+  limite -->|no| r429["429"]
+  limite -->|sí| ruta["Ruta"]
   ruta --> datos[("Store: solo filas de la persona")]
 ```
+
+El servidor HTTP (`web/server/http.ts`) es el mismo en el arranque y en las pruebas: cabeceras, límites de peticiones
+y un manejador de errores que solo deja salir los errores esperados (`server/errors.ts`) con su mensaje; cualquier
+otro sale como "Algo falló de nuestro lado" y su detalle queda en el log del servidor.
 
 Reglas de contraseña, bloqueo y sesión en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi); roles en
 [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).

@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
+import { LIMITS } from "../shared/limits.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
 /** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
@@ -35,7 +36,7 @@ const Env = z.object({
   /** 0 cuando no hay pantalla para abrir la ventana de inicio de sesión (Google, Ripor). */
   LINKY_WEB_INTERACTIVE_LOGIN: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_OPEN_BROWSER: z.enum(["0", "1"]).default("1"),
-  LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(25),
+  LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(LIMITS.uploadMbDefault),
   /** Cuota de adjuntos por persona: espacio total (MB) y número de archivos. */
   LINKY_WEB_FILE_QUOTA_MB: z.coerce.number().min(1).max(1_048_576).default(2048),
   LINKY_WEB_FILE_QUOTA_COUNT: z.coerce.number().int().min(1).max(1_000_000).default(5000),
@@ -131,7 +132,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     masterKey: e.LINKY_WEB_MASTER_KEY,
     masterKeySource,
     secretBackend: e.LINKY_WEB_SECRET_BACKEND,
-    interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1",
+    // En multi la ventana se abriría en el servidor, no en el equipo de la persona: no hay inicio de sesión interactivo.
+    interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && e.LINKY_WEB_TENANCY === "single",
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
     files: {

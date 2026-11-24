@@ -1,5 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
+import { MSG } from "../../../../shared/messages";
+import { canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
@@ -99,6 +101,7 @@ export function Sidebar({
   onMemory,
   onOnboarding,
   onDeleteData,
+  onDataStatus,
   onPeople,
   onPassword,
   onLogout,
@@ -120,6 +123,8 @@ export function Sidebar({
   onMemory: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
+  /** Escrituras inciertas sin conciliar: mientras haya, no se puede borrar (el servidor responde 409). */
+  onDataStatus: () => Promise<{ uncertain: number }>;
   onPeople: () => void;
   onPassword: () => void;
   onLogout: () => void;
@@ -130,6 +135,7 @@ export function Sidebar({
   const [menu, setMenu] = useState(false);
   const userBtn = useRef<HTMLButtonElement>(null);
   const confirm = useConfirm();
+  const toast = useToast();
   // Con la barra contraída los nombres no se ven: el tooltip los muestra. Expandida, sobran.
   const tipOff = !collapsed || mobileOpen;
 
@@ -152,24 +158,37 @@ export function Sidebar({
     .map((s) => s[0].toUpperCase())
     .join("");
 
-  const admin = session.user.role === "admin" || session.user.role === "owner";
+  const admin = isAdmin(session.user);
   const multi = session.tenancy === "multi";
   const items: MenuItem[] = [
     { id: "mem", label: "Memoria", icon: "memory", onSelect: onMemory },
-    ...(admin && multi ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
+    ...(canManagePeople(session.user, session.tenancy) ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },
     { id: "onb", label: "Configuración inicial", icon: "steps", onSelect: onOnboarding },
     { id: "sep1", separator: true },
     {
       id: "data",
-      label: "Borrar historial y adjuntos",
+      label: "Borrar mis datos",
       icon: "trash",
       danger: true,
-      disabled: conversations.length === 0,
       onSelect: async () => {
+        let uncertain: number;
+        try {
+          uncertain = (await onDataStatus()).uncertain;
+        } catch (e) {
+          toast("error", (e as Error).message);
+          return;
+        }
+        if (uncertain) {
+          // Incertidumbre = parar: se explica el motivo y el paso; el botón de borrar queda inactivo.
+          await confirm({ title: "Borrar mis datos", message: MSG.deleteUncertain(uncertain), confirmLabel: "Borrar todo", tone: "danger", blocked: true });
+          return;
+        }
         const ok = await confirm({
-          title: "Borrar historial y adjuntos",
-          message: "Se borran todas tus conversaciones y archivos adjuntos de este equipo. Tu memoria y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
+          title: "Borrar mis datos",
+          message: multi
+            ? "Se borran tus conversaciones, tus adjuntos, lo que Linky recuerda de ti y tu espacio en este servidor (conexiones, previews y adjuntos de reuniones): tendrás que volver a conectar Azure, Google y Ripor. Lo registrado en Azure y Ripor no cambia. No se puede deshacer."
+            : "Se borran tus conversaciones, tus adjuntos, lo que Linky recuerda de ti y los archivos temporales de la web. Tus conexiones y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
           confirmLabel: "Borrar todo",
           tone: "danger",
         });

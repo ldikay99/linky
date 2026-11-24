@@ -4,11 +4,13 @@
  */
 import { randomUUID } from "node:crypto";
 import { generateText, stepCountIs, streamText, type ModelMessage, type UserContent } from "ai";
+import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
+import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import { APPROVALS, LABELS, approvalPreview, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
 import type { createWorkspaces } from "../linky/workspace.js";
@@ -97,17 +99,17 @@ export type TurnInput =
 
 export async function runTurn(deps: Deps, user: UserRow, conversationId: string, input: TurnInput, emit: Emit, signal: AbortSignal): Promise<void> {
   const lock = `${user.id}:${conversationId}`;
-  if (busy.has(lock)) throw Object.assign(new Error(MSG.busyConversation), { statusCode: 409, expose: true });
+  if (busy.has(lock)) throw expected(MSG.busyConversation, 409);
   busy.add(lock);
   try {
     const conv = await deps.store.conversation(user.id, conversationId);
-    if (!conv) throw Object.assign(new Error(MSG.conversationNotFound), { statusCode: 404, expose: true });
+    if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
     const ctx: ToolContext = { user, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
     const save = () => deps.store.saveConversation(user.id, conversationId, { transcript, history });
 
     if (input.kind === "message") {
-      const text = input.text.trim().slice(0, 32_000);
+      const text = input.text.trim().slice(0, LIMITS.messageChars);
       transcript.push({ id: randomUUID(), role: "user", createdAt: Date.now(), text, attachments: input.attachments });
       history.messages.push({
         role: "user",
@@ -277,7 +279,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
         break;
       }
       case "tool-error":
-        sink.patchTool(part.toolCallId, { status: "error", output: String((part.error as Error)?.message ?? part.error), ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
+        // Un error interno de una herramienta no se muestra (rutas, trazas): solo los esperados.
+        sink.patchTool(part.toolCallId, { status: "error", output: isExpected(part.error) ? part.error.message : MSG.internal, ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
         break;
       case "error":
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
@@ -329,9 +332,9 @@ async function settleApproval(
   emit: Emit,
 ): Promise<{ continueModel: boolean }> {
   const row = await deps.store.approval(user.id, input.approvalId);
-  if (!row || row.conversationId !== conversationId) throw Object.assign(new Error(MSG.approvalNotFound), { statusCode: 404, expose: true });
+  if (!row || row.conversationId !== conversationId) throw expected(MSG.approvalNotFound, 404);
   if (!(await deps.store.settleApproval(user.id, row.id, input.approve ? "approved" : "rejected"))) {
-    throw Object.assign(new Error(MSG.approvalDone), { statusCode: 409, expose: true });
+    throw expected(MSG.approvalDone, 409);
   }
   await deps.store.audit(user.id, input.approve ? "approval.approved" : "approval.rejected", row.toolName);
   const part = transcript.flatMap((m) => m.parts ?? []).find((p) => p.type === "approval" && p.id === row.id) as ApprovalPart | undefined;

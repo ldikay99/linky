@@ -1,13 +1,10 @@
 /**
- * Reglas de cuentas compartidas por el servidor y la herramienta de cuentas (cuentas.ts): roles, bloqueo progresivo
+ * Reglas de cuentas compartidas por el servidor y la herramienta de cuentas (cuentas.ts): bloqueo progresivo
  * por intentos fallidos y enlaces de un solo uso para activar la cuenta o fijar una contraseña nueva.
  */
 import type { Config } from "../config.js";
-import type { Store, UserRow } from "../store/db.js";
+import type { Store } from "../store/db.js";
 import { randomToken, sha256 } from "./crypto.js";
-
-/** La dueña del equipo (modo single) tiene los permisos de admin. */
-export const isAdmin = (u: Pick<UserRow, "role">) => u.role === "admin" || u.role === "owner";
 
 /**
  * Bloqueo progresivo: desde el intento fallido número `threshold`, 1 minuto, y cada fallo siguiente lo duplica hasta
@@ -21,10 +18,9 @@ export function lockMs(failures: number, threshold: number): number {
 }
 
 /** Llaves de los intentos fallidos: hash del correo (exista o no la cuenta) y de la IP; nunca el valor en claro. */
-export const accountKey = (email: string) => `cuenta:${sha256(email.trim().toLowerCase())}`;
-export const ipKey = (ip: string) => `ip:${sha256(ip)}`;
-
 export const normalizeEmail = (email: string) => email.trim().toLowerCase();
+export const accountKey = (email: string) => `cuenta:${sha256(normalizeEmail(email))}`;
+export const ipKey = (ip: string) => `ip:${sha256(ip)}`;
 
 /**
  * Enlace de un solo uso para fijar la contraseña. El token va después de `#`: el navegador no lo envía al servidor

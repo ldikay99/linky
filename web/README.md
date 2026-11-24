@@ -184,6 +184,7 @@ Desde ahí, el admin crea las demás cuentas en **Personas** (menú de la cuenta
 | Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea la cuenta en Personas o con `web:cuentas`. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. Cerrar sesión cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
+| Límites de peticiones | 600 por minuto y, en las rutas sensibles, uno propio (inicio de sesión 30, enlace 20, conectores y CLI de 10 a 60). Se cuentan por sesión validada o, sin sesión, por IP; detrás del proxy, la IP es la que él agrega. Al pasarse: 429. |
 | Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo; las rutas de admin le responden 403. La dueña del modo `single` tiene permisos de admin. |
 | Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados y acciones del admin; sin contraseñas, correos ni IP. |
 | Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico (`azure.pat`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`…), acción y resultado. Nunca el valor. Se ve en Personas → Secretos (`GET /api/admin/secret-access`). |
@@ -281,7 +282,7 @@ y luego `docker compose --profile postgres up -d --build`. Los datos de SQLite n
 | `LINKY_WEB_PORT`, `LINKY_WEB_HOST` | `4780`, `127.0.0.1` | Escucha. |
 | `LINKY_WEB_ALLOW_HTTP` | `0` | `1` solo en un contenedor publicado en el loopback del anfitrión. |
 | `LINKY_WEB_DATA_DIR` | `~/.linky-web` | Base SQLite, adjuntos y espacios de cada persona. |
-| `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión (Google, Ripor). |
+| `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión (Google, Ripor). En modo `multi` siempre es `0`: la ventana se abriría en el servidor. |
 | `LINKY_WEB_OPEN_BROWSER` | `1` | Abre la web al arrancar (solo en loopback). |
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio total y número de archivos. |

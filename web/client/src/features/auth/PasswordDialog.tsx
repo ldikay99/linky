@@ -7,7 +7,7 @@ import { PASSWORD_MIN } from "../../../../shared/password";
 import { Schemas, firstError } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
-import { Button, Field, IconButton, Overlay, SecretInput, useToast } from "../../ui/primitives";
+import { Button, Field, IconButton, Overlay, PasswordInput, useToast } from "../../ui/primitives";
 
 export function PasswordDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [current, setCurrent] = useState("");
@@ -50,11 +50,11 @@ export function PasswordDialog({ open, onClose }: { open: boolean; onClose: () =
           <h2>Cambiar contraseña</h2>
           <IconButton icon="x" label="Cerrar" type="button" onClick={close} />
         </header>
-        <Field label="Contraseña actual">{(id) => <SecretInput id={id} value={current} onChange={setCurrent} autoComplete="current-password" />}</Field>
+        <Field label="Contraseña actual">{(id) => <PasswordInput id={id} value={current} onChange={setCurrent} autoComplete="current-password" />}</Field>
         <Field label="Contraseña nueva" hint={`Mínimo ${PASSWORD_MIN} caracteres; no uses tu correo ni tu nombre.`}>
-          {(id) => <SecretInput id={id} value={next} onChange={setNext} autoComplete="new-password" />}
+          {(id) => <PasswordInput id={id} value={next} onChange={setNext} autoComplete="new-password" />}
         </Field>
-        <Field label="Repite la nueva">{(id) => <SecretInput id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>
+        <Field label="Repite la nueva">{(id) => <PasswordInput id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>
         {error && (
           <p className="auth__error" role="alert">
             <Icon name="alert" size={15} /> {error}

@@ -4,8 +4,9 @@
  * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
  */
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
+import type { Role } from "../../shared/roles.js";
 
-export type Role = "owner" | "admin" | "member";
+export type { Role };
 export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number; disabledAt: number | null };
 export type UserPatch = { name?: string; onboarded?: boolean; email?: string | null; role?: Role; disabledAt?: number | null };
 /** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
@@ -132,8 +133,11 @@ export interface Store {
   deleteConversation(userId: string, id: string): Promise<boolean>;
   /** Todos los ids de conversación de la persona, sin límite. */
   conversationIds(userId: string): Promise<string[]>;
-  /** Borra conversaciones (y sus aprobaciones y fragmentos) y el registro de adjuntos de la persona. Los blobs los borra Files. */
-  deleteUserData(userId: string): Promise<{ conversations: number; files: number }>;
+  /**
+   * Borra todo el contenido de la persona: conversaciones (con sus aprobaciones), toda su memoria (recuerdos y
+   * fragmentos, con texto y vector cifrados) y el registro de adjuntos. Los blobs los borra Files.
+   */
+  deleteUserData(userId: string): Promise<{ conversations: number; memories: number; files: number }>;
 
   // ---- archivos (el contenido va cifrado en disco; aquí solo metadatos)
   /** Registra el adjunto si cabe en la cuota de la persona (se comprueba y se inserta de forma atómica). */

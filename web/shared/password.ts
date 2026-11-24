@@ -1,7 +1,10 @@
 /**
  * Política de contraseñas de la web, la misma en la interfaz y en el servidor.
  */
+import { PASSWORD_MAX, PASSWORD_MIN } from "./limits.js";
 import { MSG } from "./messages.js";
+
+export { PASSWORD_MAX, PASSWORD_MIN };
 
 /** Contraseñas demasiado comunes (las más usadas en filtraciones, en español e inglés). */
 const COMMON = new Set([
@@ -18,9 +21,6 @@ const COMMON = new Set([
   "bienvenido123",
   "linkylinky12",
 ]);
-
-export const PASSWORD_MIN = 12;
-export const PASSWORD_MAX = 128;
 
 /**
  * Política mínima (NIST SP 800-63B): largo de 12 a 128, sin reglas de composición; no puede ser una contraseña común,
