@@ -133,8 +133,11 @@ export interface Store {
   deleteConversation(userId: string, id: string): Promise<boolean>;
   /** Todos los ids de conversación de la persona, sin límite. */
   conversationIds(userId: string): Promise<string[]>;
-  /** Borra conversaciones (y sus aprobaciones y fragmentos) y el registro de adjuntos de la persona. Los blobs los borra Files. */
-  deleteUserData(userId: string): Promise<{ conversations: number; files: number }>;
+  /**
+   * Borra todo el contenido de la persona: conversaciones (con sus aprobaciones), toda su memoria (recuerdos y
+   * fragmentos, con texto y vector cifrados) y el registro de adjuntos. Los blobs los borra Files.
+   */
+  deleteUserData(userId: string): Promise<{ conversations: number; memories: number; files: number }>;
 
   // ---- archivos (el contenido va cifrado en disco; aquí solo metadatos)
   /** Registra el adjunto si cabe en la cuota de la persona (se comprueba y se inserta de forma atómica). */

@@ -62,7 +62,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     const removed = await store.deleteUserData(u.id);
     await files.removeAll(u.id);
     await rm(ws(req).scratchDir, { recursive: true, force: true });
-    await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.files} archivos`);
+    await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.memories} recuerdos y fragmentos, ${removed.files} archivos`);
     return { ok: true, ...removed };
   });
 

@@ -252,7 +252,7 @@ describe.each(BACKENDS)("adjuntos en %s", (backend) => {
     const fa = await files.save(a.id, "a.txt", content("a"));
     await files.save(a.id, "a2.txt", content("a2"));
     const fb = await files.save(b.id, "b.txt", content("b"));
-    expect(await t.store.deleteUserData(a.id)).toEqual({ conversations: 0, files: 2 });
+    expect(await t.store.deleteUserData(a.id)).toEqual({ conversations: 0, memories: 0, files: 2 });
     await files.removeAll(a.id);
     expect(await files.read(a.id, fa.id)).toBeNull();
     expect(walk(filesDir(t))).toEqual([expect.stringContaining(fb.blob!)]);
@@ -397,7 +397,7 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
   }
 
   it("carga, lectura solo por su dueña, enlace al enviar y borrado con la conversación y con mis datos", async () => {
-    const { t, app, upload, a } = await web();
+    const { t, app, upload, a, b } = await web();
     const up = await upload("A", "evidencia.txt", content());
     expect(up.statusCode).toBe(200);
     const { id } = up.json() as { id: string };
@@ -421,8 +421,12 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
 
     const again = (await upload("A", "otra.txt", content("2"))).json() as { id: string };
     await upload("B", "de-b.txt", content("b"));
+    await t.store.addMemory({ id: randomUUID(), userId: a.id, kind: "fact", conversationId: null, text: "A usa la etiqueta X", vector: [0.1, 0.2] });
+    await t.store.addMemory({ id: randomUUID(), userId: b.id, kind: "fact", conversationId: null, text: "B usa la etiqueta Y", vector: [0.3, 0.4] });
     const del = await app.inject({ method: "DELETE", url: "/api/me/data", headers: { "x-persona": "A" } });
-    expect(del.json()).toMatchObject({ ok: true, files: 1 });
+    expect(del.json()).toMatchObject({ ok: true, files: 1, memories: 1 });
+    expect(await t.store.memories(a.id)).toEqual([]);
+    expect((await t.store.memories(b.id)).map((m) => m.text)).toEqual(["B usa la etiqueta Y"]);
     expect((await app.inject({ method: "GET", url: `/api/files/${again.id}`, headers: { "x-persona": "A" } })).statusCode).toBe(404);
     expect(walk(filesDir(t))).toHaveLength(1); // queda solo el de B
   });

@@ -288,10 +288,12 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     async deleteUserData(userId) {
       db.exec("BEGIN");
       try {
+        // La memoria primero: los fragmentos de conversación se contarían como borrados en cascada sin aparecer aquí.
+        const memories = Number(db.prepare("DELETE FROM memories WHERE user_id = ?").run(userId).changes);
         const conversations = Number(db.prepare("DELETE FROM conversations WHERE user_id = ?").run(userId).changes);
         const files = Number(db.prepare("DELETE FROM files WHERE user_id = ?").run(userId).changes);
         db.exec("COMMIT");
-        return { conversations, files };
+        return { conversations, memories, files };
       } catch (e) {
         db.exec("ROLLBACK");
         throw e;

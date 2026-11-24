@@ -97,7 +97,7 @@ describe("borrar los datos de una persona", () => {
     await store.createConversation(a.id, "dos");
     await store.createConversation(b.id, "de B");
     const f = await files.save(a.id, "nota.txt", Buffer.from("hola"));
-    expect(await store.deleteUserData(a.id)).toEqual({ conversations: 2, files: 1 });
+    expect(await store.deleteUserData(a.id)).toEqual({ conversations: 2, memories: 0, files: 1 });
     await files.removeAll(a.id);
     expect(await store.listConversations(a.id)).toEqual([]);
     expect(await files.read(a.id, f.id)).toBeNull();

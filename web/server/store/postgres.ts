@@ -412,9 +412,11 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       asUser(userId, async (db) => ((await db.query("SELECT id FROM conversations WHERE user_id = $1", [userId])).rows as Row[]).map((r) => String(r.id))),
     deleteUserData: (userId) =>
       asUser(userId, async (db) => {
+        // La memoria primero: los fragmentos de conversación se contarían como borrados en cascada sin aparecer aquí.
+        const memories = (await db.query("DELETE FROM memories WHERE user_id = $1", [userId])).rowCount ?? 0;
         const conversations = (await db.query("DELETE FROM conversations WHERE user_id = $1", [userId])).rowCount ?? 0;
         const files = (await db.query("DELETE FROM files WHERE user_id = $1", [userId])).rowCount ?? 0;
-        return { conversations, files };
+        return { conversations, memories, files };
       }),
 
     // ---- archivos

@@ -109,7 +109,7 @@ export const api = {
 
   session: () => request<SessionInfo>("GET", "/api/session"),
   completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),
-  deleteMyData: () => request<{ ok: true; conversations: number; files: number }>("DELETE", "/api/me/data"),
+  deleteMyData: () => request<{ ok: true; conversations: number; memories: number; files: number }>("DELETE", "/api/me/data"),
 
   conversations: () => request<ConversationSummary[]>("GET", "/api/conversations"),
   conversation: (id: string) => request<Conversation>("GET", `/api/conversations/${id}`),

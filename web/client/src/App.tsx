@@ -136,7 +136,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
             const r = await api.deleteMyData();
             clearFileCache();
             await chat.clearAll();
-            toast("ok", `Se borraron ${r.conversations} conversación(es) y ${r.files} adjunto(s).`);
+            toast("ok", `Se borraron ${r.conversations} conversación(es), ${r.memories} recuerdo(s) y fragmento(s) de memoria y ${r.files} adjunto(s).`);
           } catch (e) {
             toast("error", (e as Error).message);
           }

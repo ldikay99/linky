@@ -163,14 +163,13 @@ export function Sidebar({
     { id: "sep1", separator: true },
     {
       id: "data",
-      label: "Borrar historial y adjuntos",
+      label: "Borrar mis datos",
       icon: "trash",
       danger: true,
-      disabled: conversations.length === 0,
       onSelect: async () => {
         const ok = await confirm({
-          title: "Borrar historial y adjuntos",
-          message: "Se borran todas tus conversaciones y archivos adjuntos. Tu memoria y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
+          title: "Borrar mis datos",
+          message: "Se borran todas tus conversaciones, tus archivos adjuntos y lo que Linky recuerda de ti. Lo registrado en Azure y Ripor y tus conexiones no cambian. No se puede deshacer.",
           confirmLabel: "Borrar todo",
           tone: "danger",
         });
