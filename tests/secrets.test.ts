@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile, mkdir } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
 import { saveAzurePat, readAzurePat, patStatusLabel } from "../agent/lib/security/secrets.js";
@@ -8,7 +8,7 @@ import { secretsDir } from "../agent/lib/security/paths.js";
 
 describe("secrets", () => {
   it("fake provider no crea archivo secreto ni expone fragmentos", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-sec-"));
+    const dataDir = await tempDir("linky-sec-");
     process.env.LINKY_DATA_DIR = dataDir;
     const fake = createFakeSecretStore();
     const saved = await saveAzurePat("synthetic-pat-unit-test-aaaa", { store: fake });
@@ -24,7 +24,7 @@ describe("secrets", () => {
   });
 
   it("bloquea si existe PAT plaintext legado", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-legacy-"));
+    const dataDir = await tempDir("linky-legacy-");
     process.env.LINKY_DATA_DIR = dataDir;
     const dir = secretsDir(dataDir);
     await mkdir(dir, { recursive: true });

@@ -6,6 +6,7 @@ import { applyPreview } from "../agent/lib/apply/apply.js";
 import { resolveTargetState, isClosedLikeState } from "../agent/lib/azure/states.js";
 import type { ProcessMeta } from "../agent/lib/types.js";
 import { buildDayPlan } from "../agent/lib/planning/day.js";
+import { tempDir } from "./support/tempDir.js";
 
 function profileBase() {
   return createEmptyProfile({
@@ -104,9 +105,7 @@ describe("close never automatic", () => {
     };
     const { hashPreviewSnapshot } = await import("../agent/lib/apply/idempotency.js");
     bypass.snapshotHash = hashPreviewSnapshot(bypass);
-    const dataDir = await (await import("node:fs/promises")).mkdtemp(
-      (await import("node:path")).join((await import("node:os")).tmpdir(), "linky-close-"),
-    );
+    const dataDir = await tempDir("linky-close-");
     const result = await applyPreview(
       client,
       bypass,

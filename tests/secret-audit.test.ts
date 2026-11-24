@@ -4,8 +4,8 @@
  */
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../agent/lib/mcp/server.js";
@@ -126,7 +126,7 @@ describe("almacén auditado", () => {
 
 describe("registro en archivo", () => {
   it("escribe JSONL sin el valor y rota al pasar el tamaño", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "linky-secret-audit-"));
+    const dir = await tempDir("linky-secret-audit-");
     const file = path.join(dir, "access-log.jsonl");
     setSecretAuditSink(fileSecretAuditSink(file, 400));
     const store = auditedSecretStore(createFakeSecretStore());
@@ -141,7 +141,7 @@ describe("registro en archivo", () => {
 
 describe("CLI y MCP", () => {
   it("cada proceso registra sus accesos (cli por defecto, mcp al lanzarlo el servidor MCP) y secrets audit los muestra", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-secret-cli-"));
+    const dataDir = await tempDir("linky-secret-cli-");
     const cookie = `${AUTH}=${VALUE}`;
     // Sin LINKY_SECRET_AUDIT_FILE: el registro va al directorio de datos de Linky (aquí, uno temporal).
     const env = { LINKY_DATA_DIR: dataDir, LINKY_SECRET_AUDIT_FILE: "", LINKY_SECRET_BACKEND: "session", LINKY_RIPOR_COOKIE: cookie };

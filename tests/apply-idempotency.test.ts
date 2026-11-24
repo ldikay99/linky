@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { createMockAzureClient } from "../agent/lib/azure/client.js";
 import { applyPreview, reconcileClientKey } from "../agent/lib/apply/apply.js";
@@ -24,7 +23,7 @@ describe("apply journal fail-closed", () => {
   });
 
   it("no duplica creates en reintento completed", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-apply-"));
+    const dataDir = await tempDir("linky-apply-");
     const { client, state } = createMockAzureClient();
     const key = "create::2026-11-05::act-1::Demo";
     const preview = withHash({
@@ -63,7 +62,7 @@ describe("apply journal fail-closed", () => {
   });
 
   it("si Azure crea pero la respuesta falla, NO hay segundo POST", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-uncertain-"));
+    const dataDir = await tempDir("linky-uncertain-");
     const { client, state } = createMockAzureClient({ failAfterCreate: true });
     const key = "create::2026-11-05::act-x::Lost";
     const preview = withHash({

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, access } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { createMockAzureClient } from "../agent/lib/azure/client.js";
 import { runOnboarding } from "../agent/lib/onboarding/wizard.js";
@@ -37,7 +37,7 @@ const baseAnswers: OnboardingAnswers = {
 
 describe("onboarding", () => {
   it("exige proyecto/ocupación/contexto/almuerzo/horario confirmado; sin PAT en perfil", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-test-"));
+    const dataDir = await tempDir("linky-test-");
     const fake = createFakeSecretStore();
     const { client } = createMockAzureClient();
     const result = await runOnboarding(baseAnswers, {
@@ -59,7 +59,7 @@ describe("onboarding", () => {
   });
 
   it("falla sin confirmScheduleInterpretation", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-test-"));
+    const dataDir = await tempDir("linky-test-");
     const fake = createFakeSecretStore();
     const { client } = createMockAzureClient();
     await expect(
@@ -71,7 +71,7 @@ describe("onboarding", () => {
   });
 
   it("rechaza organizationUrl arbitraria", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-test-"));
+    const dataDir = await tempDir("linky-test-");
     const fake = createFakeSecretStore();
     const { client } = createMockAzureClient();
     await expect(

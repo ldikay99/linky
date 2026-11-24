@@ -1,5 +1,4 @@
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { applyPreview, reconcileClientKey } from "../agent/lib/apply/apply.js";
@@ -48,7 +47,7 @@ describe("actualizar un item existente sin perder datos", () => {
     expect(up && up.op === "update" && up.fields["Microsoft.VSTS.Scheduling.CompletedWork"]).toBe(12);
     expect(up && up.op === "update" && up.fields["System.Description"]).toBeUndefined();
     expect(preview.humanSummary.join(" ")).toMatch(/10 → 12/);
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-up-"));
+    const dataDir = await tempDir("linky-up-");
     await applyPreview(client, preview, { approved: true, approvedBy: "t", approvedSnapshotHash: preview.snapshotHash }, { dataDir, profile });
     const after = state.items.get(task.id)!;
     expect(after.fields["System.Description"]).toBe("<p>Criterios de aceptación originales</p>");
@@ -64,7 +63,7 @@ describe("actualizar un item existente sin perder datos", () => {
 
   it("reconcilia un update incierto leyendo el item", async () => {
     const { client, state, task } = await setup();
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-rec-"));
+    const dataDir = await tempDir("linky-rec-");
     const fields = { "Microsoft.VSTS.Scheduling.CompletedWork": 12 };
     await beginPending({ key: "k1", action: "update", previewSnapshotHash: "h", target: { workItemId: task.id, fields }, dataDir });
     await markUnknown("k1", "timeout", dataDir);

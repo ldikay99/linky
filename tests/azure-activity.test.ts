@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { readDayActivity } from "../agent/lib/azure/activity.js";
 import { assertAzureAuthenticated, azureAuthHeaders } from "../agent/lib/azure/client.js";
@@ -120,7 +119,7 @@ describe("azure activity del día", () => {
 
 describe("varias organizaciones", () => {
   it("registra principal + secundaria con PAT propio cada una, sin secretos en el registro", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-orgs-"));
+    const dataDir = await tempDir("linky-orgs-");
     const store = createFakeSecretStore();
     await saveOrgPat(store, "https://dev.azure.com/EmpresaA", "synthetic-pat-a");
     await saveOrgPat(store, "https://dev.azure.com/ClienteB", "synthetic-pat-b");

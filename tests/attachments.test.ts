@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { createMockAzureClient } from "../agent/lib/azure/client.js";
 import { applyPreview } from "../agent/lib/apply/apply.js";
@@ -17,7 +17,7 @@ const PNG = Buffer.from(
 
 describe("attachments API mock", () => {
   it("create y update enlazan AttachedFile con bytes reales", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-att-"));
+    const dataDir = await tempDir("linky-att-");
     const imgPath = path.join(dataDir, "shot.png");
     await writeFile(imgPath, PNG);
     const { client, state } = createMockAzureClient();

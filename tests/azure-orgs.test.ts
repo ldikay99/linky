@@ -1,12 +1,11 @@
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadAzureOrgs, registerAzureOrg, unregisterAzureOrg } from "../agent/lib/azure/orgs.js";
 
 describe("registro de organizaciones Azure", () => {
   it("desvincular quita la organización y pasa la principal a la siguiente", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "linky-orgs-"));
+    const dir = await tempDir("linky-orgs-");
     await registerAzureOrg({ organizationUrl: "https://dev.azure.com/Uno", auth: "pat" }, { primary: true, dataDir: dir });
     await registerAzureOrg({ organizationUrl: "https://dev.azure.com/Dos", auth: "pat" }, { dataDir: dir });
     const after = await unregisterAzureOrg("https://dev.azure.com/uno", dir);

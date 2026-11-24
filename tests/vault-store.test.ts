@@ -1,13 +1,13 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createVaultSecretStore, openSecret, parseVaultKey, sealSecret } from "../agent/lib/security/vaultStore.js";
 
 describe("bóveda cifrada de secretos", () => {
   it("guarda cifrado, lee y borra", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "linky-vault-"));
+    const dir = await tempDir("linky-vault-");
     const file = path.join(dir, "vault.json");
     const store = createVaultSecretStore(randomBytes(32), file);
     await store.set("linky-azure-devops", "pat", "synthetic-secret-value");
@@ -18,7 +18,7 @@ describe("bóveda cifrada de secretos", () => {
   });
 
   it("la primera escritura crea la carpeta de la bóveda (no se queda esperando el candado)", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "linky-vault-"));
+    const dir = await tempDir("linky-vault-");
     const store = createVaultSecretStore(randomBytes(32), path.join(dir, "secrets", "vault.json"));
     await store.set("linky-ripor", "session.meta", "{}");
     expect(await store.get("linky-ripor", "session.meta")).toBe("{}");

@@ -8,7 +8,7 @@ import { DEFAULT_RIPOR_SCHEDULE } from "../agent/lib/ripor/types.js";
 import type { RiporCoverageProof, RiporDraftFields, RiporProfile } from "../agent/lib/ripor/types.js";
 import { linkyDataDir, detectLinkyRepoRoot, isPathInside } from "../agent/lib/security/paths.js";
 import path from "node:path";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import { realpathSync } from "node:fs";
 
 function proof(hours = 8.5): RiporCoverageProof {
@@ -341,9 +341,9 @@ describe("data-dir canonical outside repo", () => {
     expect(() => linkyDataDir(path.join(repo!, ".linky-demo"))).toThrow(/rechazado|dentro del repo/i);
   });
 
-  it("allows tmp outside repo", () => {
+  it("allows tmp outside repo", async () => {
     // Ruta real: en macOS /var es enlace a /private/var y linkyDataDir canoniza.
-    const dir = path.join(realpathSync.native(tmpdir()), "linky-data-canonical-test");
+    const dir = path.join(realpathSync.native(await tempDir("linky-data-")), "datos");
     const repo = detectLinkyRepoRoot(process.cwd());
     expect(repo && isPathInside(dir, repo)).toBe(false);
     expect(linkyDataDir(dir)).toBe(path.resolve(dir));

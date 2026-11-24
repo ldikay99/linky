@@ -1,5 +1,5 @@
-import { mkdtemp, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { writeFile } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { createFakeAzure, DEMO_ORG, type FakeAzure } from "../agent/lib/azure/fakeHttp.js";
@@ -20,7 +20,7 @@ const STYLE = { title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo
 const REPO = "https://dev.azure.com/EjemploOrg/Proyecto%20Demo/_git/tablero";
 
 async function setup(over: Partial<TaskContext> = {}) {
-  const dir = await mkdtemp(path.join(tmpdir(), "linky-task-"));
+  const dir = await tempDir("linky-task-");
   const img = path.join(dir, "captura.png");
   await writeFile(img, PNG);
   const az = createFakeAzure();
