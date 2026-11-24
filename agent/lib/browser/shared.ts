@@ -6,6 +6,7 @@
 import { access, mkdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
+import { errorLine } from "../security/redact.js";
 
 export function sharedBrowserProfileDir(dataDir?: string): string {
   return path.join(linkyDataDir(dataDir), "browser-profiles", "linky");
@@ -52,7 +53,7 @@ function installExitHooks(): void {
   process.once("SIGTERM", onSignal(143));
   process.once("SIGHUP", onSignal(129));
   process.once("uncaughtException", (e) => {
-    process.stderr.write(`${String((e as Error)?.message ?? e).split("\n")[0]}\n`);
+    process.stderr.write(`${errorLine(e)}\n`);
     onSignal(1)();
   });
   process.once("beforeExit", () => void closeAllContexts());
@@ -142,8 +143,7 @@ async function launchShared(pw: typeof import("playwright-core"), dir: string, o
     }
   }
   throw new Error(
-    `No se pudo abrir Chrome/Edge ni Chromium (${String((lastError as Error)?.message ?? lastError).split("\n")[0]}). ` +
-      "Instala Google Chrome o ejecuta: npx playwright-core install chromium",
+    `No se pudo abrir Chrome/Edge ni Chromium (${errorLine(lastError)}). Instala Google Chrome o ejecuta: npx playwright-core install chromium`,
   );
 }
 
@@ -152,6 +152,5 @@ async function launchShared(pw: typeof import("playwright-core"), dir: string, o
  * a sus errores de red. Nunca propagar ni imprimir esos registros.
  */
 export function safeBrowserError(e: unknown, context: string): Error {
-  const first = String((e as Error)?.message ?? e).split("\n")[0].replace(/cookie:.*$/i, "[cookies omitidas]");
-  return new Error(`${context}: ${first.slice(0, 200)}`);
+  return new Error(`${context}: ${errorLine(e, 200)}`);
 }
