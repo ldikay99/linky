@@ -169,7 +169,9 @@ export function Sidebar({
       onSelect: async () => {
         const ok = await confirm({
           title: "Borrar mis datos",
-          message: "Se borran todas tus conversaciones, tus archivos adjuntos y lo que Linky recuerda de ti. Lo registrado en Azure y Ripor y tus conexiones no cambian. No se puede deshacer.",
+          message: multi
+            ? "Se borran tus conversaciones, tus adjuntos, lo que Linky recuerda de ti y tu espacio en este servidor (conexiones, previews y adjuntos de reuniones): tendrás que volver a conectar Azure, Google y Ripor. Lo registrado en Azure y Ripor no cambia. No se puede deshacer."
+            : "Se borran tus conversaciones, tus adjuntos, lo que Linky recuerda de ti y los archivos temporales de la web. Tus conexiones y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
           confirmLabel: "Borrar todo",
           tone: "danger",
         });

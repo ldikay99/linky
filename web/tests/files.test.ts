@@ -3,17 +3,18 @@
  * Corre en SQLite siempre y en PostgreSQL real con `npm run web:test:pg`.
  */
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { MSG } from "../shared/messages.js";
 import type { UiMessage } from "../shared/protocol.js";
 import type { Ai } from "../server/ai/providers.js";
 import { loadConfig } from "../server/config.js";
 import { createFiles, type FilesOptions } from "../server/files/files.js";
+import { removeInside } from "../server/files/safeRemove.js";
 import { createHttp } from "../server/http.js";
 import type { Connectors } from "../server/linky/connectors.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
@@ -47,6 +48,13 @@ function walk(dir: string, base = dir): string[] {
   });
 }
 const filesDir = (t: TestStore) => path.join(t.dir, "files");
+
+/** Carpeta temporal que se borra al terminar la prueba. */
+function tempDir(prefix: string): string {
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
 
 async function setup(backend: Backend, opts: FilesOptions = {}) {
   const t = await openTestStore(backend);
@@ -383,7 +391,7 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     app.addHook("onRequest", async (req) => {
       req.user = users.get(String(req.headers["x-persona"]));
     });
-    registerRoutes(app, { config, ai, store: t.store, files, workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, null) }, {} as Connectors);
+    registerRoutes(app, { config, ai, store: t.store, files, workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, null) }, { invalidate: () => undefined } as unknown as Connectors);
     const upload = (who: string, name: string, body: Buffer) => {
       const boundary = `----linky${randomBytes(8).toString("hex")}`;
       const payload = Buffer.concat([
@@ -393,7 +401,7 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
       ]);
       return app.inject({ method: "POST", url: "/api/files", headers: { "x-persona": who, "content-type": `multipart/form-data; boundary=${boundary}` }, payload });
     };
-    return { t, app, upload, a: users.get("A")!, b: users.get("B")! };
+    return { t, app, config, upload, a: users.get("A")!, b: users.get("B")! };
   }
 
   it("carga, lectura solo por su dueña, enlace al enviar y borrado con la conversación y con mis datos", async () => {
@@ -445,6 +453,63 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     expect((await upload("B", "de-b.txt", big)).statusCode).toBe(200);
   });
 
+  it("borrar mis datos deja sin nada a la persona (base y espacio de Linky en disco) y a la otra intacta", async () => {
+    const { t, app, upload, a, b } = await web();
+    const outside = tempDir("linky-fuera-");
+    writeFileSync(path.join(outside, "no-tocar.txt"), "de otro");
+    // Espacio de cada persona como lo deja el CLI: bóveda, preview, bitácora, adjuntos de reuniones, scratch y un enlace
+    // a una carpeta ajena (no se sigue).
+    for (const u of [a, b]) {
+      const base = path.join(t.dir, "users", u.id);
+      mkdirSync(path.join(base, "linky", "evidence", "2026-11-24"), { recursive: true });
+      mkdirSync(path.join(base, "scratch", "evidence"), { recursive: true });
+      writeFileSync(path.join(base, "linky", "vault.json"), "{}");
+      writeFileSync(path.join(base, "linky", "last-preview.json"), "{}");
+      writeFileSync(path.join(base, "linky", "ripor-journal.json"), "[]");
+      writeFileSync(path.join(base, "linky", "evidence", "2026-11-24", "foto.png"), "png");
+      writeFileSync(path.join(base, "scratch", "preview-1.json"), "{}");
+      symlinkSync(outside, path.join(base, "linky", "enlace"), "junction");
+      await t.store.createConversation(u.id, `de ${u.name}`);
+      await t.store.addMemory({ id: randomUUID(), userId: u.id, kind: "fact", conversationId: null, text: `recuerdo de ${u.name}`, vector: [0.1] });
+      expect((await upload(u.name, "nota.txt", content(u.name))).statusCode).toBe(200);
+    }
+    const before = walk(path.join(t.dir, "users", b.id));
+    const del = await app.inject({ method: "DELETE", url: "/api/me/data", headers: { "x-persona": "A" } });
+    expect(del.json()).toEqual({ ok: true, conversations: 1, memories: 1, files: 1, space: "space" });
+    expect(existsSync(path.join(t.dir, "users", a.id))).toBe(false);
+    expect(await t.store.listConversations(a.id)).toEqual([]);
+    expect(await t.store.memories(a.id)).toEqual([]);
+    expect(await t.store.fileUsage(a.id)).toEqual({ bytes: 0, files: 0 });
+    // B y la carpeta ajena, intactas.
+    expect(walk(path.join(t.dir, "users", b.id))).toEqual(before);
+    expect(readFileSync(path.join(outside, "no-tocar.txt"), "utf8")).toBe("de otro");
+    expect((await t.store.listConversations(b.id)).map((c) => c.title)).toEqual(["de B"]);
+    expect(await t.store.memories(b.id)).toHaveLength(1);
+    expect((await t.store.fileUsage(b.id)).files).toBe(1);
+  });
+
+  it("la dueña en modo single conserva su ~/.linky y sus credenciales: se borra solo lo que guarda la web", async () => {
+    const { t, config } = await web();
+    const owner = await t.store.createUser("Dueña", null, "owner");
+    const linky = tempDir("linky-duena-");
+    writeFileSync(path.join(linky, "vault.json"), "{}");
+    const previous = process.env.LINKY_DATA_DIR;
+    process.env.LINKY_DATA_DIR = linky;
+    try {
+      const workspaces = createWorkspaces(config, t.keys);
+      const ws = workspaces.forUser(owner);
+      expect(ws.linkyDir).toBe(path.resolve(linky));
+      mkdirSync(path.join(ws.scratchDir, "evidence"), { recursive: true });
+      writeFileSync(path.join(ws.scratchDir, "preview-1.json"), "{}");
+      expect(await workspaces.wipe(owner)).toBe("scratch");
+      expect(existsSync(ws.scratchDir)).toBe(false);
+      expect(readFileSync(path.join(linky, "vault.json"), "utf8")).toBe("{}");
+    } finally {
+      if (previous === undefined) delete process.env.LINKY_DATA_DIR;
+      else process.env.LINKY_DATA_DIR = previous;
+    }
+  });
+
   it("un error interno al guardar responde 500 con el mensaje genérico, sin rutas ni textos del sistema", async () => {
     const { t, upload } = await web();
     t.store.addFile = async () => {
@@ -454,6 +519,34 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     expect(r.statusCode).toBe(500);
     expect(r.json()).toEqual({ error: MSG.internal });
     expect(r.body).not.toMatch(/EACCES|datos|files/);
+  });
+});
+
+describe("borrado seguro de la carpeta de una persona", () => {
+  it("nunca borra fuera de la raíz: ni rutas relativas, ni la raíz, ni el destino de un enlace", async () => {
+    const root = tempDir("linky-raiz-");
+    const outside = tempDir("linky-fuera-");
+    writeFileSync(path.join(outside, "no-tocar.txt"), "x");
+    await expect(removeInside(root, "../fuera")).rejects.toThrow(/fuera de la carpeta/);
+    await expect(removeInside(root, path.dirname(root))).rejects.toThrow(/fuera de la carpeta/);
+    await expect(removeInside(root, ".")).rejects.toThrow(/fuera de la carpeta/);
+    expect(await removeInside(root, "no-existe")).toBe(false);
+    // La carpeta de la persona es un enlace: se quita el enlace, no su destino.
+    symlinkSync(outside, path.join(root, "persona-enlace"), "junction");
+    expect(await removeInside(root, "persona-enlace")).toBe(true);
+    expect(() => lstatSync(path.join(root, "persona-enlace"))).toThrow();
+    expect(existsSync(path.join(outside, "no-tocar.txt"))).toBe(true);
+    // Un enlace dentro de la carpeta: se borra la carpeta, el destino queda.
+    mkdirSync(path.join(root, "persona", "sub"), { recursive: true });
+    writeFileSync(path.join(root, "persona", "sub", "a.txt"), "a");
+    symlinkSync(outside, path.join(root, "persona", "sub", "enlace"), "junction");
+    expect(await removeInside(root, "persona")).toBe(true);
+    expect(existsSync(path.join(root, "persona"))).toBe(false);
+    expect(existsSync(path.join(outside, "no-tocar.txt"))).toBe(true);
+    // Una carpeta intermedia enlazada que lleva fuera de la raíz: no se borra nada.
+    symlinkSync(outside, path.join(root, "intermedia"), "junction");
+    await expect(removeInside(root, path.join("intermedia", "no-tocar.txt"))).rejects.toThrow(/fuera de la carpeta/);
+    expect(existsSync(path.join(outside, "no-tocar.txt"))).toBe(true);
   });
 });
 

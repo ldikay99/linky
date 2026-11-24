@@ -4,6 +4,7 @@
  * En modo multi, cada usuario tiene su directorio y su bóveda cifrada (clave derivada, nunca en disco).
  * Cada llamada al CLI deja sus accesos a secretos en un archivo propio que luego pasa a la auditoría de la web.
  */
+import { existsSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
@@ -11,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { runCli } from "../../../agent/lib/mcp/server.js";
 import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import type { Config } from "../config.js";
+import { removeInside } from "../files/safeRemove.js";
 import type { KeyRing } from "../security/crypto.js";
 import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
@@ -34,10 +36,13 @@ export function createWorkspaces(config: Config, keys: KeyRing) {
     return keys.key(userId, "vault").toString("base64");
   }
 
+  /** La dueña del equipo usa su ~/.linky de siempre (CLI y MCP incluidos): la web no es dueña de esa carpeta. */
+  const usesOwnLinky = (user: UserRow) => config.tenancy === "single" && user.role === "owner";
+
   function forUser(user: UserRow): Workspace {
     let ws = cache.get(user.id);
     if (ws) return ws;
-    if (config.tenancy === "single" && user.role === "owner") {
+    if (usesOwnLinky(user)) {
       const linkyDir = process.env.LINKY_DATA_DIR ? path.resolve(process.env.LINKY_DATA_DIR) : path.join(homedir(), ".linky");
       // Sin llavero del sistema (Docker, servidores): bóveda cifrada con clave derivada de la maestra.
       const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) } : {};
@@ -56,7 +61,23 @@ export function createWorkspaces(config: Config, keys: KeyRing) {
     return ws;
   }
 
-  return { forUser };
+  /**
+   * "Borrar mis datos" en disco. Con espacio propio en la web (`users/<id>`: modo multi y cuentas que no son la dueña)
+   * se borra completo: bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones y scratch. La dueña en
+   * modo single conserva ~/.linky y sus credenciales: se borra solo lo que guarda la web (`scratch/<id>`).
+   * Antes se cierran los navegadores de Linky de esa persona, y nada de ella corre mientras tanto (misma cola).
+   */
+  async function wipe(user: UserRow): Promise<"space" | "scratch"> {
+    const own = usesOwnLinky(user);
+    const ws = forUser(user);
+    await serializedFor(user.id, async () => {
+      if (!own && existsSync(path.join(ws.linkyDir, "browser-profiles"))) await cli(ws, ["cleanup"], { timeoutMs: 60_000 }).catch(() => null);
+      await removeInside(path.join(config.dataDir, own ? "scratch" : "users"), user.id);
+    });
+    return own ? "scratch" : "space";
+  }
+
+  return { forUser, wipe };
 }
 
 /** Cola por persona para las herramientas que usan su perfil de navegador (una a la vez). */

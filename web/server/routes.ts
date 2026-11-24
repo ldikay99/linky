@@ -2,7 +2,6 @@
  * Rutas de la API. Todas exigen sesión (ver auth.ts) y validan su entrada con las mismas reglas que la interfaz
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
-import { rm } from "node:fs/promises";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { experimental_transcribe as transcribe } from "ai";
 import { MSG } from "../shared/messages.js";
@@ -61,9 +60,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     const u = user(req);
     const removed = await store.deleteUserData(u.id);
     await files.removeAll(u.id);
-    await rm(ws(req).scratchDir, { recursive: true, force: true });
-    await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.memories} recuerdos y fragmentos, ${removed.files} archivos`);
-    return { ok: true, ...removed };
+    // Espacio de Linky en disco: completo si es de la web; de la dueña en modo single, solo lo que guarda la web.
+    const space = await workspaces.wipe(u);
+    connectors.invalidate(u);
+    const where = space === "space" ? "espacio de Linky borrado" : "archivos de la web borrados";
+    await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.memories} recuerdos y fragmentos, ${removed.files} archivos; ${where}`);
+    return { ok: true, ...removed, space };
   });
 
   // ---- memoria (lo que Linky recuerda de la persona; visible y borrable por ella)

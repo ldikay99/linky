@@ -195,14 +195,19 @@ Hoy:
 |---|---|---|
 | Borrar una conversación | La conversación, sus aprobaciones, sus fragmentos de memoria (en cascada) y los adjuntos que solo ella usa | El preview del día en `scratch` |
 | Borrar un recuerdo o todos | Los recuerdos de la persona | Los fragmentos (se van con su conversación) |
-| Borrar mis datos | Todas las conversaciones (con aprobaciones), toda la memoria (recuerdos y fragmentos, con su texto y vector cifrados), registros y archivos cifrados de adjuntos y la carpeta `scratch`; deja los conteos en la auditoría. La memoria de las demás personas no cambia | Sesiones, cuenta y el espacio de Linky (bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones) |
+| Borrar mis datos | Todas las conversaciones (con aprobaciones), toda la memoria (recuerdos y fragmentos, con su texto y vector cifrados), registros y archivos cifrados de adjuntos y su espacio de Linky en el servidor (`users/<id>`: bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones y `scratch`); deja los conteos en la auditoría. Nada de las demás personas cambia | Sesiones y cuenta |
 | Desconectar Azure | El PAT de esa organización y su registro | El token sigue vivo en Azure hasta que la persona lo revoque |
 | Desconectar Ripor | La sesión guardada | La sesión en ripor.co hasta cerrarla allá |
 | Desconectar Google | Cierra la sesión en Google desde el perfil | La carpeta del perfil |
 
+En modo `single` la dueña usa su `~/.linky` de siempre (CLI y MCP): "Borrar mis datos" no lo toca ni sus credenciales,
+y en disco borra solo lo que guarda la web (`scratch/<id>`).
+
+El borrado en disco no sale de la carpeta de la persona: compara rutas reales y, si encuentra un enlace, quita el enlace
+y no su destino (`web/server/files/safeRemove.ts`).
+
 Reglas a implementar:
 
-- "Borrar mis datos" también borra previews y adjuntos de reuniones descargados.
 - Borrar una conversación borra su preview del día.
 - Desconectar Google o Ripor borra la carpeta del perfil del navegador correspondiente.
 
@@ -257,7 +262,6 @@ Lo que hoy no cumple las reglas de este documento. Cada fila es una Task por cre
 | La bitácora de Ripor se escribe sin permisos `0600` y crece sin límite | `agent/lib/ripor/journal.ts` | Permisos `0600` y purga de entradas cerradas |
 | Las copias descifradas de adjuntos quedan en `scratch/evidence` | `web/server/linky/tools.ts` | Borrarlas al terminar la herramienta |
 | El preview del día de la web queda en `scratch` | `web/server/linky/tools.ts` | Borrarlo al aplicar o rechazar |
-| "Borrar mis datos" no borra el espacio de Linky (previews, adjuntos de reuniones) | `web/server/routes.ts` | Ampliar el borrado según esta regla |
 | Las conversaciones más allá de las 200 recientes no se ven ni se borran desde la web | `web/server/store/db.ts` | Paginación y purga por plazo |
 | No hay plazos de retención fuera de sesiones, intentos fallidos, invitaciones y adjuntos | `web/server/index.ts` | Purga programada con los plazos aprobados |
 | No hay borrado de cuenta | `web/server/store/db.ts`, `web/server/security/admin.ts` | Borrar y verificar según esta regla |
