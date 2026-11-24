@@ -60,9 +60,9 @@ services:
   # Primera vez: `npm run db:up` (crea las contraseñas en .secrets/ y espera a que esté sano). Ver web/README.md.
   postgres:
     profiles: [postgres]
-    # PostgreSQL 18.7 (última estable) sobre Debian 13 (trixie), fijada por digest (índice multi-arquitectura).
-    # Para actualizarla: https://hub.docker.com/v2/repositories/library/postgres/tags?name=18-trixie (campo digest).
-    image: postgres:18.7-trixie@sha256:e754b839f447639b7004895f4d8a4bfcb4e9dbe3a1bc035f27f646562a16fd61
+    # La misma imagen del servidor del área: PostgreSQL 18.7 con paquetes al día y sin gosu (web/docker/postgres).
+    build: ./web/docker/postgres
+    image: linky-postgres:local
     restart: unless-stopped
     # Sin root desde el inicio (sin gosu ni chown): el volumen ya es del usuario postgres de la imagen.
     user: "999:999"
