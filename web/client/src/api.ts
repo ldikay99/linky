@@ -109,6 +109,7 @@ export const api = {
 
   session: () => request<SessionInfo>("GET", "/api/session"),
   completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),
+  deleteDataStatus: () => request<{ uncertain: number }>("GET", "/api/me/data"),
   deleteMyData: () => request<{ ok: true; conversations: number; memories: number; files: number; space: "space" | "scratch" }>("DELETE", "/api/me/data"),
 
   conversations: () => request<ConversationSummary[]>("GET", "/api/conversations"),

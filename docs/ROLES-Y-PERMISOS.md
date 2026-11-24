@@ -49,7 +49,7 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat:
 4. **Aplicación.** Se escribe solo si la huella aprobada coincide con la vista previa vigente; si algo cambió, se
    rechaza y se vuelve a proponer.
 5. **Conciliación.** Si el resultado de una escritura queda incierto, se revisa el destino antes de repetirla. Nunca se
-   reintenta a ciegas.
+   reintenta a ciegas, y mientras haya una sin conciliar "Borrar mis datos" no borra nada.
 6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin
    contenido ni secretos.
 

@@ -488,6 +488,44 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     expect((await t.store.fileUsage(b.id)).files).toBe(1);
   });
 
+  it("con escrituras inciertas sin conciliar (Ripor o Azure) no se borra nada; conciliadas, sí", async () => {
+    const { t, app, a } = await web();
+    const linky = path.join(t.dir, "users", a.id, "linky");
+    mkdirSync(linky, { recursive: true });
+    const ripor = (status: string) =>
+      writeFileSync(path.join(linky, "ripor-journal.json"), JSON.stringify([{ id: "j1", at: "2026-11-24T15:00:00.000Z", op: "create", dateYmd: "2026-11-24", status }]));
+    const azure = (status: string) =>
+      writeFileSync(path.join(linky, "idempotency.json"), JSON.stringify({ records: [{ key: "k1", status, action: "create", at: "", updatedAt: "", previewSnapshotHash: "h" }] }));
+    const as = (method: "GET" | "DELETE") => app.inject({ method, url: "/api/me/data", headers: { "x-persona": "A" } });
+    await t.store.createConversation(a.id, "de A");
+    await t.store.addMemory({ id: randomUUID(), userId: a.id, kind: "fact", conversationId: null, text: "recuerdo de A", vector: null });
+    const untouched = async () => {
+      expect(await t.store.listConversations(a.id)).toHaveLength(1);
+      expect(await t.store.memories(a.id)).toHaveLength(1);
+      expect(existsSync(path.join(linky, "ripor-journal.json"))).toBe(true);
+    };
+
+    ripor("unknown");
+    azure("completed");
+    expect((await as("GET")).json()).toEqual({ uncertain: 1 });
+    const blocked = await as("DELETE");
+    expect(blocked.statusCode).toBe(409);
+    expect(blocked.json()).toEqual({ error: MSG.deleteUncertain(1), code: "uncertain" });
+    await untouched();
+
+    ripor("ok");
+    azure("pending");
+    expect((await as("DELETE")).statusCode).toBe(409);
+    await untouched();
+
+    // Conciliadas (ripor reconcile, azure task reconcile): se borra todo.
+    azure("reconciled");
+    expect((await as("GET")).json()).toEqual({ uncertain: 0 });
+    expect((await as("DELETE")).json()).toMatchObject({ ok: true, conversations: 1, memories: 1, space: "space" });
+    expect(existsSync(path.join(t.dir, "users", a.id))).toBe(false);
+    expect((await t.store.auditEntries(50)).map((e) => e.action)).toEqual(expect.arrayContaining(["data.delete.blocked", "data.deleted"]));
+  });
+
   it("la dueña en modo single conserva su ~/.linky y sus credenciales: se borra solo lo que guarda la web", async () => {
     const { t, config } = await web();
     const owner = await t.store.createUser("Dueña", null, "owner");

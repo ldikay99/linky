@@ -14,6 +14,7 @@ import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
 import type { Connectors } from "./linky/connectors.js";
+import { uncertainWrites } from "./linky/uncertain.js";
 import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
@@ -56,8 +57,21 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- datos de la persona
-  app.delete("/api/me/data", perMinute(5), async (req) => {
+  /** Escrituras inciertas sin conciliar: mientras haya alguna, "Borrar mis datos" no borra nada (incertidumbre = parar). */
+  const pendingWrites = async (req: FastifyRequest) => {
+    const w = await uncertainWrites(ws(req).linkyDir);
+    return w.ripor + w.azure;
+  };
+
+  app.get("/api/me/data", perMinute(30), async (req) => ({ uncertain: await pendingWrites(req) }));
+
+  app.delete("/api/me/data", perMinute(5), async (req, reply) => {
     const u = user(req);
+    const uncertain = await pendingWrites(req);
+    if (uncertain) {
+      await store.audit(u.id, "data.delete.blocked", `${uncertain} escrituras inciertas`);
+      return bad(reply, MSG.deleteUncertain(uncertain), 409, { code: "uncertain" });
+    }
     const removed = await store.deleteUserData(u.id);
     await files.removeAll(u.id);
     // Espacio de Linky en disco: completo si es de la web; de la dueña en modo single, solo lo que guarda la web.

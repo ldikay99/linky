@@ -206,6 +206,9 @@ y en disco borra solo lo que guarda la web (`scratch/<id>`).
 El borrado en disco no sale de la carpeta de la persona: compara rutas reales y, si encuentra un enlace, quita el enlace
 y no su destino (`web/server/files/safeRemove.ts`).
 
+Con escrituras inciertas sin conciliar en Ripor o Azure, "Borrar mis datos" responde 409 y no borra nada hasta conciliarlas
+(`ripor reconcile`, `azure task reconcile`; en la web, pidiéndolo en el chat).
+
 Reglas a implementar:
 
 - Borrar una conversación borra su preview del día.

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
+import { MSG } from "../../../../shared/messages";
 import { canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { Isotype, Logotype } from "../../ui/brand";
@@ -100,6 +101,7 @@ export function Sidebar({
   onMemory,
   onOnboarding,
   onDeleteData,
+  onDataStatus,
   onPeople,
   onPassword,
   onLogout,
@@ -121,6 +123,8 @@ export function Sidebar({
   onMemory: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
+  /** Escrituras inciertas sin conciliar: mientras haya, no se puede borrar (el servidor responde 409). */
+  onDataStatus: () => Promise<{ uncertain: number }>;
   onPeople: () => void;
   onPassword: () => void;
   onLogout: () => void;
@@ -131,6 +135,7 @@ export function Sidebar({
   const [menu, setMenu] = useState(false);
   const userBtn = useRef<HTMLButtonElement>(null);
   const confirm = useConfirm();
+  const toast = useToast();
   // Con la barra contraída los nombres no se ven: el tooltip los muestra. Expandida, sobran.
   const tipOff = !collapsed || mobileOpen;
 
@@ -167,6 +172,18 @@ export function Sidebar({
       icon: "trash",
       danger: true,
       onSelect: async () => {
+        let uncertain: number;
+        try {
+          uncertain = (await onDataStatus()).uncertain;
+        } catch (e) {
+          toast("error", (e as Error).message);
+          return;
+        }
+        if (uncertain) {
+          // Incertidumbre = parar: se explica el motivo y el paso; el botón de borrar queda inactivo.
+          await confirm({ title: "Borrar mis datos", message: MSG.deleteUncertain(uncertain), confirmLabel: "Borrar todo", tone: "danger", blocked: true });
+          return;
+        }
         const ok = await confirm({
           title: "Borrar mis datos",
           message: multi

@@ -223,7 +223,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 }
 
 // ---- confirmaciones (todo lo que borra o desvincula pasa por aquí)
-type ConfirmOptions = { title: string; message: string; confirmLabel: string; tone?: "danger" | "default" };
+/** `blocked`: la acción no se puede hacer ahora; el mensaje dice por qué y el botón de confirmar queda inactivo. */
+type ConfirmOptions = { title: string; message: string; confirmLabel: string; tone?: "danger" | "default"; blocked?: boolean };
 const ConfirmCtx = createContext<(o: ConfirmOptions) => Promise<boolean>>(async () => false);
 export const useConfirm = () => useContext(ConfirmCtx);
 
@@ -249,7 +250,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
               <Button variant="ghost" onClick={() => close(false)} data-autofocus>
                 Cancelar
               </Button>
-              <Button variant={state.tone === "danger" ? "danger" : "primary"} onClick={() => close(true)}>
+              <Button variant={state.tone === "danger" ? "danger" : "primary"} onClick={() => close(true)} disabled={state.blocked}>
                 {state.confirmLabel}
               </Button>
             </div>

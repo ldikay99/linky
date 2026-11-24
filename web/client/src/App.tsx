@@ -131,6 +131,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setOnboarding(true);
           closeMobile();
         }}
+        onDataStatus={api.deleteDataStatus}
         onDeleteData={async () => {
           try {
             const r = await api.deleteMyData();
