@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const SKIP = new Set(["node_modules", ".git", ".linky-demo", "browser-profiles", "dist", "coverage", "private-ripor"]);
+const SKIP = new Set(["node_modules", ".git", ".claude", ".linky-demo", "browser-profiles", "dist", "coverage", "private-ripor"]);
 
 const PATTERNS: Array<{ name: string; re: RegExp }> = [
   { name: "auth-token-cookie", re: /sb-[a-z0-9]+-auth-token/i },
