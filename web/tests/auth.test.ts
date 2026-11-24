@@ -125,6 +125,20 @@ describe("equipo de la persona (modo single)", () => {
     expect((await a.app.inject({ method: "GET", url: "/api/session", headers: { host: "evil.example:4780" } })).statusCode).toBe(421);
   });
 
+  it("en el servidor del área entra por el nombre y por la IP del servidor, y por nada más", async () => {
+    const server = loadConfig({ LINKY_WEB_HOST: "0.0.0.0", LINKY_WEB_PUBLIC_URL: "https://linky.datos.local", LINKY_WEB_EXTRA_URLS: "https://192.168.2.6:8443" });
+    const a = await makeApp("sqlite", "multi", { origins: server.origins, publicUrl: server.publicUrl });
+    const get = (host: string) => a.app.inject({ method: "GET", url: "/api/health", headers: { host } });
+    expect((await get("linky.datos.local")).statusCode).toBe(200);
+    expect((await get("192.168.2.6:8443")).statusCode).toBe(200);
+    expect((await get("192.168.2.6")).statusCode).toBe(421);
+    expect((await get("linky.datos.local.evil.example")).statusCode).toBe(421);
+    const login = (origin: string) =>
+      a.app.inject({ method: "POST", url: "/api/auth/login", headers: { host: "192.168.2.6:8443", origin, "content-type": "application/json" }, payload: "{}" });
+    expect((await login("https://evil.example")).statusCode).toBe(403);
+    expect((await login("https://192.168.2.6:8443")).statusCode).not.toBe(403);
+  });
+
   it("las escrituras exigen Origin permitido y el CSRF de la sesión", async () => {
     const a = await makeApp("sqlite", "single");
     await a.store.createUser("Persona", null, "owner");
