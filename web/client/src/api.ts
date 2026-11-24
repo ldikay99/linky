@@ -76,7 +76,7 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
 }
 
 export type MemoryFact = { id: string; text: string; createdAt: number };
-export type AzureOrg ={ organizationUrl: string; primary: boolean; status: string };
+export type AzureOrg = { organizationUrl: string; primary: boolean; status: string };
 
 /** Rutas de acceso: un 401 aquí es la respuesta (credenciales), no una sesión vencida que renovar. */
 async function authRequest<T>(url: string, body: unknown): Promise<T> {

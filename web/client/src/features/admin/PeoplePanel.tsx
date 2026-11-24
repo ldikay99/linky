@@ -4,8 +4,8 @@
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AccountLink, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
-import { Schemas, fieldErrors } from "../../../../shared/schemas";
-import { api } from "../../api";
+import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
+import { ApiError, api } from "../../api";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
 
@@ -41,10 +41,12 @@ function LinkBox({ data, onClose }: { data: AccountLink; onClose: () => void }) 
         <Button
           size="sm"
           icon="copy"
-          onClick={async () => {
-            await navigator.clipboard.writeText(data.link).catch(() => undefined);
-            toast("ok", "Enlace copiado.");
-          }}
+          onClick={() =>
+            void navigator.clipboard.writeText(data.link).then(
+              () => toast("ok", "Enlace copiado."),
+              () => toast("error", "No se pudo copiar. Selecciona el enlace y cópialo."),
+            )
+          }
         >
           Copiar
         </Button>
@@ -75,11 +77,13 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
     }
   }, [toast]);
 
+  // Cada pestaña carga lo suyo al abrirla; si falla, queda vacía con el aviso (no un cargando sin fin).
   useEffect(() => {
     if (!open) return;
-    void load();
-    if (tab === "audit") void api.audit().then(setAudit, (e: Error) => toast("error", e.message));
-    if (tab === "secrets") void api.secretAccess().then(setSecrets, (e: Error) => toast("error", e.message));
+    const fail = (e: Error) => toast("error", e.message);
+    if (tab === "people") void load();
+    if (tab === "audit") void api.audit().then(setAudit, (e: Error) => (setAudit([]), fail(e)));
+    if (tab === "secrets") void api.secretAccess().then(setSecrets, (e: Error) => (setSecrets([]), fail(e)));
   }, [open, tab, load, toast]);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
@@ -104,7 +108,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
       setForm({ name: "", email: "", role: "member" });
       await load();
     } catch (err) {
-      setErrors({ email: (err as Error).message });
+      // Correo ya usado (409): junto al campo. Cualquier otro error, como aviso.
+      if (err instanceof ApiError && err.status === 409) setErrors({ email: err.message });
+      else toast("error", (err as Error).message);
     } finally {
       setBusy(false);
     }
@@ -140,10 +146,10 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
             <>
               <form className="people-add" onSubmit={(e) => void create(e)} noValidate>
                 <Field label="Nombre" error={errors.name}>
-                  {(id) => <Input id={id} value={form.name} maxLength={200} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
+                  {(id) => <Input id={id} value={form.name} maxLength={LIMITS.nameChars} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
                 </Field>
                 <Field label="Correo" error={errors.email}>
-                  {(id) => <Input id={id} type="email" value={form.email} maxLength={320} onChange={(e) => setForm({ ...form, email: e.target.value })} />}
+                  {(id) => <Input id={id} type="email" value={form.email} maxLength={LIMITS.emailChars} onChange={(e) => setForm({ ...form, email: e.target.value })} />}
                 </Field>
                 <Field label="Rol">
                   {(id) => (

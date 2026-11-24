@@ -4,6 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import { Tooltip, type Side } from "./floating";
+import { LIMITS } from "../../../shared/limits";
 import { Icon, type IconName } from "./icons";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
@@ -77,6 +78,22 @@ export function SecretInput({ value, onChange, ...rest }: Omit<InputHTMLAttribut
         data-lpignore="true"
       />
       <button type="button" className="secret__toggle" onClick={() => setShow((s) => !s)} aria-label={show ? "Ocultar" : "Mostrar"}>
+        <Icon name={show ? "eyeOff" : "eye"} size={16} />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * Contraseña de la cuenta con botón para mostrarla, con el autocompletado del gestor de contraseñas del navegador.
+ * (SecretInput, en cambio, es para tokens: lo apaga.)
+ */
+export function PasswordInput({ id, value, onChange, autoComplete, autoFocus }: { id: string; value: string; onChange: (v: string) => void; autoComplete: "current-password" | "new-password"; autoFocus?: boolean }) {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="secret">
+      <input id={id} className="input" type={show ? "text" : "password"} value={value} onChange={(e) => onChange(e.target.value)} autoComplete={autoComplete} autoFocus={autoFocus} spellCheck={false} autoCapitalize="off" maxLength={LIMITS.passwordInputChars} />
+      <button type="button" className="secret__toggle" onClick={() => setShow((s) => !s)} aria-label={show ? "Ocultar contraseña" : "Mostrar contraseña"}>
         <Icon name={show ? "eyeOff" : "eye"} size={16} />
       </button>
     </div>

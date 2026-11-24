@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
+import { canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
@@ -152,11 +153,11 @@ export function Sidebar({
     .map((s) => s[0].toUpperCase())
     .join("");
 
-  const admin = session.user.role === "admin" || session.user.role === "owner";
+  const admin = isAdmin(session.user);
   const multi = session.tenancy === "multi";
   const items: MenuItem[] = [
     { id: "mem", label: "Memoria", icon: "memory", onSelect: onMemory },
-    ...(admin && multi ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
+    ...(canManagePeople(session.user, session.tenancy) ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },
     { id: "onb", label: "Configuración inicial", icon: "steps", onSelect: onOnboarding },
     { id: "sep1", separator: true },
@@ -169,7 +170,7 @@ export function Sidebar({
       onSelect: async () => {
         const ok = await confirm({
           title: "Borrar historial y adjuntos",
-          message: "Se borran todas tus conversaciones y archivos adjuntos de este equipo. Tu memoria y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
+          message: "Se borran todas tus conversaciones y archivos adjuntos. Tu memoria y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
           confirmLabel: "Borrar todo",
           tone: "danger",
         });

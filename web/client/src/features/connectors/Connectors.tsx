@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Connector, ConnectorsResponse } from "../../../../shared/protocol";
-import { Schemas, fieldErrors } from "../../../../shared/schemas";
+import { MSG } from "../../../../shared/messages";
+import { canScanRepos } from "../../../../shared/roles";
+import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api, type AzureOrg } from "../../api";
 import { useSession } from "../../state/session";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch" };
-const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
+export const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
 
 export function useConnectors() {
   const [data, setData] = useState<ConnectorsResponse | null>(null);
@@ -223,7 +225,20 @@ function LogoutAction({ which, onDone }: { which: "google" | "ripor"; onDone: ()
 
 type Repo = string | { name?: string; path?: string };
 
+/** Repositorios: se registran en el equipo de la persona; en el servidor del área solo se explica (ver shared/roles.ts). */
 export function DevRepos({ onChange }: { onChange?: () => void }) {
+  const session = useSession();
+  if (session && !canScanRepos(session.tenancy)) {
+    return (
+      <p className="login-action__hint">
+        <Icon name="info" size={14} /> {MSG.repoLocalOnly}
+      </p>
+    );
+  }
+  return <DevReposList onChange={onChange} />;
+}
+
+function DevReposList({ onChange }: { onChange?: () => void }) {
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [root, setRoot] = useState("");
   const [busy, setBusy] = useState(false);
@@ -231,9 +246,13 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
   const load = useCallback(async () => {
-    const r = await api.devRepos().catch(() => null);
-    const d = r?.data as { repos?: Repo[] } | null;
-    setRepos(d?.repos ?? []);
+    try {
+      const r = await api.devRepos();
+      setRepos((r.data as { repos?: Repo[] } | null)?.repos ?? []);
+    } catch (e) {
+      setRepos([]);
+      setError((e as Error).message);
+    }
   }, []);
   useEffect(() => {
     void load();
@@ -263,7 +282,7 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
           }
         }}
       >
-        <Input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Carpeta donde tienes tus repositorios" aria-label="Carpeta de repositorios" spellCheck={false} maxLength={500} aria-invalid={!!error} />
+        <Input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Carpeta donde tienes tus repositorios" aria-label="Carpeta de repositorios" spellCheck={false} maxLength={LIMITS.pathChars} aria-invalid={!!error} />
         <Button type="submit" icon="search" loading={busy}>
           Buscar
         </Button>
@@ -337,8 +356,8 @@ function ConnectorCard({ c, onChanged, onAsk, refreshKey }: { c: Connector; onCh
               ))}
             </ul>
           )}
-          {/* Los arreglos del CLI ("npm run linky -- …") aquí se hacen con los botones de abajo. */}
-          {c.fix && !/npm run|linky --/.test(c.fix) && (
+          {/* El servidor solo manda arreglos que se hacen desde la web (los del CLI aquí son los botones de abajo). */}
+          {c.fix && (
             <p className="conn__fix">
               <Icon name="info" size={14} /> {c.fix}
             </p>
@@ -375,9 +394,10 @@ function ConnectorCard({ c, onChanged, onAsk, refreshKey }: { c: Connector; onCh
 export function ConnectorsPanel({ open, onClose, state, onAsk }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors>; onAsk: (text: string) => void }) {
   const { data, loading, error, load } = state;
   const [refreshKey, setRefreshKey] = useState(0);
+  // Una sola carga al abrir: si falla, el error queda a la vista y se reintenta con el botón (no en bucle).
   useEffect(() => {
-    if (open && !data && !loading) void load();
-  }, [open, data, loading, load]);
+    if (open && !data && !loading && !error) void load();
+  }, [open, data, loading, error, load]);
   const changed = () => {
     setRefreshKey((k) => k + 1);
     void load(true);

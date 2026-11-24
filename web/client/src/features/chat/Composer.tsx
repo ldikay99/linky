@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { formatCount } from "../../../../shared/limits";
 import { MSG } from "../../../../shared/messages";
 import type { Attachment } from "../../../../shared/protocol";
 import { ACCEPTED_EXT, LIMITS, extOf } from "../../../../shared/schemas";
@@ -28,7 +29,6 @@ type Pending = {
 export type ComposerHandle = { addFiles: (files: File[]) => void; setText: (t: string) => void; focus: () => void };
 
 const join = (a: string, b: string) => (a && b ? `${a.replace(/\s+$/, "")} ${b}` : a || b);
-const fmt = (n: number) => n.toLocaleString("es-CO");
 
 export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder }: { ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => void; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
   const [text, setText] = useState("");
@@ -304,7 +304,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
         </p>
         {showCount && (
           <span className={`composer__count ${nearLimit ? "is-warn" : ""} ${tooLong ? "is-over" : ""}`} aria-live="polite">
-            {fmt(text.length)} / {fmt(LIMITS.messageChars)}
+            {formatCount(text.length)} / {formatCount(LIMITS.messageChars)}
           </span>
         )}
       </div>

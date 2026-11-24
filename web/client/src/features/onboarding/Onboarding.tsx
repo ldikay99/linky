@@ -5,7 +5,8 @@ import { api } from "../../api";
 import { Isotype, Logotype, Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, StatusDot, TextArea, useToast } from "../../ui/primitives";
-import { AzureConnect, DevRepos, LoginAction } from "../connectors/Connectors";
+import { canScanRepos } from "../../../../shared/roles";
+import { AzureConnect, DevRepos, LoginAction, STATE_TEXT } from "../connectors/Connectors";
 
 type Step = { id: OnboardingStepId; title: string; caption: string; icon: IconName; optional?: boolean };
 
@@ -119,11 +120,11 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
       </div>
       <Field label="¿De qué trata tu proyecto?" error={err("projectContext")}>{(id) => <TextArea id={id} rows={3} value={f.projectContext} onChange={(e) => set("projectContext", e.target.value)} placeholder="Una o dos frases sobre el proyecto y su propósito." />}</Field>
       <div className="form__grid form__grid--4">
-        <Field label="Lun–Jue entrada">{(id) => <Input id={id} type="time" value={f.mondayToThursday.start} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, start: e.target.value })} />}</Field>
+        <Field label="Lun–Jue entrada" error={err("mondayToThursday.start")}>{(id) => <Input id={id} type="time" value={f.mondayToThursday.start} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, start: e.target.value })} />}</Field>
         <Field label="Lun–Jue salida" error={err("mondayToThursday.end")}>{(id) => <Input id={id} type="time" value={f.mondayToThursday.end} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, end: e.target.value })} />}</Field>
-        <Field label="Viernes entrada">{(id) => <Input id={id} type="time" value={f.friday.start} onChange={(e) => set("friday", { ...f.friday, start: e.target.value })} />}</Field>
+        <Field label="Viernes entrada" error={err("friday.start")}>{(id) => <Input id={id} type="time" value={f.friday.start} onChange={(e) => set("friday", { ...f.friday, start: e.target.value })} />}</Field>
         <Field label="Viernes salida" error={err("friday.end")}>{(id) => <Input id={id} type="time" value={f.friday.end} onChange={(e) => set("friday", { ...f.friday, end: e.target.value })} />}</Field>
-        <Field label="Almuerzo desde">{(id) => <Input id={id} type="time" value={f.lunchStart} onChange={(e) => set("lunchStart", e.target.value)} />}</Field>
+        <Field label="Almuerzo desde" error={err("lunchStart")}>{(id) => <Input id={id} type="time" value={f.lunchStart} onChange={(e) => set("lunchStart", e.target.value)} />}</Field>
         <Field label="Almuerzo hasta" error={err("lunchEnd")}>{(id) => <Input id={id} type="time" value={f.lunchEnd} onChange={(e) => set("lunchEnd", e.target.value)} />}</Field>
       </div>
       <div className="form__grid">
@@ -189,8 +190,15 @@ function MeetingsStep() {
     void load();
   }, [load]);
   const classify = async (title: string, action: "confirm" | "ignore") => {
+    const before = items;
     setItems((xs) => xs?.map((x) => (x.title === title ? { ...x, status: action === "confirm" ? "confirmed" : "ignored" } : x)) ?? null);
-    await api.classifyMeeting(title, action).catch((e: Error) => toast("error", e.message));
+    try {
+      await api.classifyMeeting(title, action);
+    } catch (e) {
+      // No quedó guardado: la lista vuelve a como estaba.
+      setItems(before);
+      toast("error", (e as Error).message);
+    }
   };
   if (!items) {
     return (
@@ -226,7 +234,9 @@ function MeetingsStep() {
 export function Onboarding({ session, connectors, reload, onClose, onFinish }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void }) {
   const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded ? "steps" : "welcome");
   const [index, setIndex] = useState(0);
-  const step = STEPS[index];
+  // Repositorios solo en el equipo de la persona (ver shared/roles.ts).
+  const steps = useMemo(() => STEPS.filter((s) => s.id !== "dev" || canScanRepos(session.tenancy)), [session.tenancy]);
+  const step = steps[index];
 
   const done = useMemo(() => {
     const s = (id: string) => stateFor(connectors, id) === "connected";
@@ -242,7 +252,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
     } as Record<OnboardingStepId, boolean>;
   }, [connectors]);
 
-  const next = () => (index < STEPS.length - 1 ? setIndex(index + 1) : onFinish());
+  const next = () => (index < steps.length - 1 ? setIndex(index + 1) : onFinish());
 
   if (phase === "welcome") return <Welcome name={session.user.name} onStart={() => setPhase("steps")} onSkip={onFinish} />;
 
@@ -254,7 +264,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
           <span>Configuración inicial</span>
         </div>
         <ol className="onb__steps">
-          {STEPS.map((s, i) => (
+          {steps.map((s, i) => (
             <li key={s.id}>
               <button type="button" className={`onb__step ${i === index ? "is-current" : ""} ${done[s.id] ? "is-done" : ""}`} onClick={() => setIndex(i)}>
                 <span className="onb__num">{done[s.id] ? <Icon name="check" size={13} strokeWidth={2.2} /> : i + 1}</span>
@@ -272,14 +282,14 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
       </aside>
       <section className="onb__main">
         <div className="onb__progress" aria-hidden="true">
-          <span style={{ transform: `scaleX(${(index + 1) / STEPS.length})` }} />
+          <span style={{ transform: `scaleX(${(index + 1) / steps.length})` }} />
         </div>
         <div className="onb__card" key={step.id}>
           <div className="onb__icon">
             <Icon name={step.icon} size={22} />
           </div>
           <p className="onb__eyebrow">
-            Paso {index + 1} de {STEPS.length}
+            Paso {index + 1} de {steps.length}
             {step.optional ? " · Opcional" : ""}
           </p>
           <h2 className="onb__title">{step.title}</h2>
@@ -362,7 +372,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
                     <li key={c.id}>
                       <StatusDot state={c.state} />
                       <span>{c.name}</span>
-                      <small>{c.state === "connected" ? "Conectado" : c.state === "optional" ? "Opcional" : c.state === "attention" ? "Revisar" : "Sin conectar"}</small>
+                      <small>{STATE_TEXT[c.state]}</small>
                     </li>
                   )) ?? <Spinner />}
                 </ul>
