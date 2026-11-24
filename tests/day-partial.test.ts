@@ -25,7 +25,6 @@ vi.mock("../agent/lib/chat/config.js", () => ({ loadChatConfig: async () => null
 vi.mock("../agent/lib/ripor/profileStore.js", () => ({ loadRiporProfile: async () => ({ setupComplete: true }) }));
 vi.mock("../agent/lib/cli/riporHttp.js", () => ({
   futureDateBlocker: () => undefined,
-  todayLocalYmd: () => "2026-11-23",
   openRiporHttpFresh: async () => ({ adapter: { reportsForDate: async () => [{ id: 1, hours: 4, description: "Avance", evidence: "x" }] } }),
 }));
 vi.mock("../agent/lib/cli/devCmd.js", () => ({ devDay: async () => ({ commits: [], prs: [], errores: [] }) }));

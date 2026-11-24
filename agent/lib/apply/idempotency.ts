@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { idempotencyPath, linkyDataDir } from "../security/paths.js";
+import { sha256Hex } from "../security/hash.js";
+import { idempotencyPath } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview, PlannedChange } from "../types.js";
 
 export type JournalStatus = "pending" | "completed" | "unknown" | "failed" | "reconciled";
@@ -20,18 +20,10 @@ export type JournalRecord = {
 
 type Store = { records: JournalRecord[] };
 
-async function load(dataDir?: string): Promise<Store> {
-  try {
-    return JSON.parse(await readFile(idempotencyPath(dataDir), "utf8")) as Store;
-  } catch {
-    return { records: [] };
-  }
-}
+/** Registro dañado: error (fail-closed). Tratarlo como vacío permitiría repetir escrituras ya hechas. */
+const load = (dataDir?: string) => readJsonFileOr<Store>(idempotencyPath(dataDir), { records: [] });
 
-async function save(store: Store, dataDir?: string): Promise<void> {
-  await mkdir(linkyDataDir(dataDir), { recursive: true, mode: 0o700 });
-  await writeFile(idempotencyPath(dataDir), JSON.stringify(store, null, 2), { encoding: "utf8", mode: 0o600 });
-}
+const save = (store: Store, dataDir?: string) => writePrivateJson(idempotencyPath(dataDir), store);
 
 export function buildClientKey(parts: Array<string | number | undefined>): string {
   return parts.filter((p) => p !== undefined && p !== "").join("::");
@@ -43,7 +35,7 @@ export function hashPreviewSnapshot(preview: Pick<ApplyPreview, "changes" | "gen
     generatedAt: preview.generatedAt,
     changes: preview.changes,
   });
-  return createHash("sha256").update(canonical).digest("hex");
+  return sha256Hex(canonical);
 }
 
 export async function getJournal(key: string, dataDir?: string): Promise<JournalRecord | undefined> {
@@ -93,51 +85,18 @@ export async function beginPending(args: {
   return rec;
 }
 
-export async function markCompleted(
-  key: string,
-  workItemId: number,
-  dataDir?: string,
-): Promise<void> {
+/** Cambia el estado de un registro existente (lo creó `beginPending`). */
+async function transition(key: string, patch: Partial<JournalRecord>, dataDir?: string): Promise<void> {
   const existing = await getJournal(key, dataDir);
   if (!existing) throw new Error(`Journal missing for ${key}`);
-  await writeJournal(
-    {
-      ...existing,
-      status: "completed",
-      workItemId,
-      updatedAt: new Date().toISOString(),
-    },
-    dataDir,
-  );
+  await writeJournal({ ...existing, ...patch, updatedAt: new Date().toISOString() }, dataDir);
 }
 
-export async function markUnknown(key: string, note: string, dataDir?: string): Promise<void> {
-  const existing = await getJournal(key, dataDir);
-  if (!existing) throw new Error(`Journal missing for ${key}`);
-  await writeJournal(
-    {
-      ...existing,
-      status: "unknown",
-      note,
-      updatedAt: new Date().toISOString(),
-    },
-    dataDir,
-  );
-}
+export const markCompleted = (key: string, workItemId: number, dataDir?: string) => transition(key, { status: "completed", workItemId }, dataDir);
 
-export async function markFailed(key: string, note: string, dataDir?: string): Promise<void> {
-  const existing = await getJournal(key, dataDir);
-  if (!existing) throw new Error(`Journal missing for ${key}`);
-  await writeJournal(
-    {
-      ...existing,
-      status: "failed",
-      note,
-      updatedAt: new Date().toISOString(),
-    },
-    dataDir,
-  );
-}
+export const markUnknown = (key: string, note: string, dataDir?: string) => transition(key, { status: "unknown", note }, dataDir);
+
+export const markFailed = (key: string, note: string, dataDir?: string) => transition(key, { status: "failed", note }, dataDir);
 
 export async function markReconciled(key: string, workItemId: number, dataDir?: string): Promise<void> {
   const existing = await getJournal(key, dataDir);

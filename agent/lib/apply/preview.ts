@@ -1,12 +1,12 @@
-import { createHash } from "node:crypto";
-import type { AzureClient } from "../azure/client.js";
+import { childWorkItemIds, type AzureClient, type WorkItem } from "../azure/client.js";
+import { escapeHtml } from "../azure/html.js";
 import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/attachments.js";
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
-import type { WorkItem } from "../azure/client.js";
 import { canTransition, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
 import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan } from "../types.js";
 import { buildClientKey, hashPreviewSnapshot } from "./idempotency.js";
+import { jsonHash } from "../security/hash.js";
 
 export type PreviewOptions = {
   intents?: Record<string, DeliveryIntent>;
@@ -128,7 +128,7 @@ export async function previewDayChanges(
         // Un comentario vacío pedido explícitamente = cambio de campos sin comentario.
         const history = picked.applied["System.History"];
         if (typeof history === "string" && !history.trim()) delete picked.applied["System.History"];
-        const contentKey = createHash("sha256").update(JSON.stringify(picked.applied)).digest("hex").slice(0, 12);
+        const contentKey = jsonHash(picked.applied, 12);
         changes.push({
           op: "update",
           workItemId: act.workItemId,
@@ -268,11 +268,7 @@ export async function previewDayChanges(
         picked = pickWritableFields(meta, desired);
       }
       if (picked.missingRequired.length && parent) {
-        const siblings = (parent.relations ?? [])
-          .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
-          .map((r) => Number(r.url.split("/").pop()))
-          .filter(Number.isInteger);
-        const inferred = await inferFromSiblings(client, siblings, picked.missingRequired);
+        const inferred = await inferFromSiblings(client, childWorkItemIds(parent), picked.missingRequired);
         if (Object.keys(inferred).length) {
           Object.assign(desired, inferred);
           summary.push(
@@ -286,13 +282,7 @@ export async function previewDayChanges(
       // Campos que el equipo suele llenar en las hermanas del mismo tipo y que aquí quedarían vacíos.
       if (parent) {
         const refs: WorkItem[] = [];
-        const siblingIds = (parent.relations ?? [])
-          .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
-          .map((r) => Number(r.url.split("/").pop()))
-          .filter(Number.isInteger)
-          .sort((a, b) => b - a)
-          .slice(0, 8);
-        for (const id of siblingIds) {
+        for (const id of childWorkItemIds(parent).slice(0, 8)) {
           try {
             const wi = await client.getWorkItem(id);
             if (wi.fields["System.WorkItemType"] === undefined || wi.fields["System.WorkItemType"] === typeName) refs.push(wi);
@@ -344,8 +334,4 @@ export async function previewDayChanges(
   };
   preview.snapshotHash = hashPreviewSnapshot(preview);
   return preview;
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

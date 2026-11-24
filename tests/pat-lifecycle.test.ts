@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { daysBetweenYmd, ymdInTimeZone } from "../agent/lib/planning/dates.js";
 import {
-  civilDateInTimeZone,
-  daysBetweenYmd,
   evaluatePatReminder,
   validatePatLifecycleInput,
   FULL_ACCESS_WARNING,
@@ -31,7 +30,7 @@ describe("pat lifecycle", () => {
 
   it("rechaza expiry no futuro según tz (DST-safe civil date)", () => {
     // En Tokyo ya es 2026-11-06 cuando UTC es 2026-11-05 16:00
-    const todayTokyo = civilDateInTimeZone(Date.parse("2026-11-05T16:00:00.000Z"), "Asia/Tokyo");
+    const todayTokyo = ymdInTimeZone(Date.parse("2026-11-05T16:00:00.000Z"), "Asia/Tokyo");
     expect(todayTokyo).toBe("2026-11-06");
     const r = validatePatLifecycleInput({
       expiresOn: "2026-11-06",
@@ -108,8 +107,8 @@ describe("pat lifecycle", () => {
   it("misma civil date en tz distintas al servidor UTC", () => {
     // Server-ish UTC noon vs Bogota morning same calendar day
     const ms = Date.parse("2026-03-08T12:00:00.000Z"); // around DST US; Bogota no DST
-    expect(civilDateInTimeZone(ms, "UTC")).toBe("2026-03-08");
-    expect(civilDateInTimeZone(ms, "America/Bogota")).toBe("2026-03-08");
-    expect(civilDateInTimeZone(ms, "Pacific/Auckland")).toBe("2026-03-09");
+    expect(ymdInTimeZone(ms, "UTC")).toBe("2026-03-08");
+    expect(ymdInTimeZone(ms, "America/Bogota")).toBe("2026-03-08");
+    expect(ymdInTimeZone(ms, "Pacific/Auckland")).toBe("2026-03-09");
   });
 });

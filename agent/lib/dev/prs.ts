@@ -1,7 +1,7 @@
 /** PRs de Azure Repos creados o cerrados por la persona en un día (evidencia de desarrollo). */
-import { azureReadJson } from "../azure/http.js";
-import { azureAuthHeaders, type AzureAuth } from "../azure/client.js";
+import { createAzureReader, type AzureCredentials } from "../azure/http.js";
 import { zonedToUtc } from "../calendar/ics.js";
+import { DAY_MS } from "../planning/dates.js";
 
 export type PullRequestItem = { id: number; title: string; status: string; repo: string; project: string; url: string; event: "creado" | "cerrado" };
 
@@ -18,29 +18,26 @@ export function azureProjectsFromBases(bases: string[], organizationUrl: string)
 
 export async function azurePullRequestsOn(input: {
   organizationUrl: string;
-  auth: Pick<AzureAuth, "pat" | "cookie">;
+  auth: AzureCredentials;
   projects: string[];
   dateYmd: string;
   timeZone: string;
   fetchImpl?: typeof fetch;
 }): Promise<PullRequestItem[]> {
-  const doFetch = input.fetchImpl ?? fetch;
-  const headers = { ...azureAuthHeaders(input.auth), accept: "application/json" };
-  const org = input.organizationUrl;
-  const me = await azureReadJson<{ authenticatedUser: { id: string } }>(doFetch, `${org}/_apis/connectionData`, headers);
+  const az = createAzureReader(input);
+  const org = az.organizationUrl;
+  const me = await az.connectionData();
   const [y, m, d] = input.dateYmd.split("-").map(Number);
   const start = zonedToUtc(y, m, d, 0, 0, 0, input.timeZone);
-  const end = start + 86_400_000;
+  const end = start + DAY_MS;
   const inDay = (iso?: string) => Boolean(iso) && Date.parse(iso!) >= start && Date.parse(iso!) < end;
   const out: PullRequestItem[] = [];
   for (const project of input.projects) {
     const p = encodeURIComponent(project);
-    const data = await azureReadJson<{
+    const data = await az.get<{
       value: Array<{ pullRequestId: number; title: string; status: string; creationDate?: string; closedDate?: string; repository: { name: string } }>;
     }>(
-      doFetch,
-      `${org}/${p}/_apis/git/pullrequests?searchCriteria.creatorId=${me.authenticatedUser.id}&searchCriteria.status=all&$top=200&api-version=7.1`,
-      headers,
+      `/${p}/_apis/git/pullrequests?searchCriteria.creatorId=${me.authenticatedUser.id}&searchCriteria.status=all&$top=200&api-version=7.1`,
     );
     for (const pr of data.value) {
       const event = inDay(pr.closedDate) ? "cerrado" : inDay(pr.creationDate) ? "creado" : undefined;

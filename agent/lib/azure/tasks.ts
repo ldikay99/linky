@@ -5,18 +5,21 @@
  * Preview con huella (snapshotHash) → la persona lo ve y aprueba → apply revalida la huella, la revisión del item y
  * los bytes de cada imagen, y escribe con journal fail-closed. Si algo cambió desde el preview, no escribe nada.
  */
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { reconcileClientKey } from "../apply/apply.js";
 import { beginPending, buildClientKey, getJournal, isUncertainError, markCompleted, markFailed, markUnknown } from "../apply/idempotency.js";
 import { validateLinks } from "../evidence/attachments.js";
+import { isYmd } from "../planning/dates.js";
 import { noDatesError } from "../planning/noDates.js";
+import { sha256Hex } from "../security/hash.js";
+import { errorLine } from "../security/redact.js";
 import type { EvidencePolicy, FieldMeta, LinkyProfile, ProcessMeta } from "../types.js";
 import { attachmentRelationPatch, linkyClientKeyMarker, prepareLocalImageAttachment } from "./attachments.js";
-import { azureAuthHeaders, createHttpAzureClient, type AzureAuth, type AzureClient, type JsonPatch, type WorkItem } from "./client.js";
+import { childWorkItemIds, createHttpAzureClient, type AzureClient, type JsonPatch, type WorkItem } from "./client.js";
 import { commonlyFilledButMissing, fieldUsage } from "./fieldUsage.js";
 import { fieldsToJsonPatch, pickWritableFields } from "./fields.js";
-import { azureReadJson } from "./http.js";
+import { escapeHtml, htmlToText } from "./html.js";
+import { createAzureReader, type AzureCredentials } from "./http.js";
 import { isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
 import type { ItemStyle } from "./style.js";
 
@@ -78,7 +81,7 @@ export type TaskUpdateRequest = {
 
 export type TaskContext = {
   organizationUrl: string;
-  auth: Pick<AzureAuth, "pat" | "cookie">;
+  auth: AzureCredentials;
   fetchImpl?: typeof fetch;
   /** Estilo de Task aprobado por la persona (azure style). */
   style?: ItemStyle;
@@ -122,15 +125,9 @@ export type TaskApplyResult = { ok: boolean; accion: "create" | "update"; workIt
 
 // ---------- utilidades ----------
 
-const sha = (s: string | Uint8Array, n = 64) => createHash("sha256").update(s).digest("hex").slice(0, n);
-
 export function hashTaskPreview(p: TaskPreview): string {
   const { snapshotHash: _omit, ...rest } = p;
-  return sha(JSON.stringify(rest));
-}
-
-export function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  return sha256Hex(JSON.stringify(rest));
 }
 
 function textToHtml(s: string): string {
@@ -143,26 +140,14 @@ function textToHtml(s: string): string {
 
 export function plainText(v: unknown): string {
   if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}T[\d:.]+Z?$/.test(v)) return v.slice(0, 10);
-  const s = typeof v === "object" && v ? String((v as { displayName?: string }).displayName ?? JSON.stringify(v)) : String(v ?? "");
-  return s
-    .replace(/<br\s*\/?>/gi, " ")
-    .replace(/<img[^>]*alt="([^"]*)"[^>]*>/gi, "[imagen $1]")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/<!--.*?-->/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&quot;/g, '"')
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim();
+  return htmlToText(typeof v === "object" && v ? String((v as { displayName?: string }).displayName ?? JSON.stringify(v)) : String(v ?? ""));
 }
 
 const clip = (s: string, n = 220) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const mentionsLinky = (s: string) => /\blinky\b/i.test(s);
 /** Fecha de un campo dateTime: mediodía UTC, así el día no se corre en ninguna zona de América. */
 const azureDate = (ymd: string) => `${ymd}T12:00:00.000Z`;
-const isYmd = (s: string | undefined) => !s || /^\d{4}-\d{2}-\d{2}$/.test(s);
+const isOptionalYmd = (s: string | undefined) => !s || isYmd(s);
 const hours = (n: number) => `${Number(n.toFixed(2))} h`;
 
 const subActivityField = (meta: ProcessMeta) => meta.fields.find((f) => /sub\s*-?\s*actividad/i.test(f.name) || /subactividad/i.test(f.referenceName));
@@ -172,14 +157,6 @@ function coerce(meta: ProcessMeta, ref: string, v: unknown): unknown {
   const f = meta.fields.find((x) => x.referenceName === ref);
   if (f && /double|integer/i.test(f.type) && typeof v === "string" && v.trim() && !Number.isNaN(Number(v.replace(",", ".")))) return Number(v.replace(",", "."));
   return v;
-}
-
-function childIds(parent: WorkItem): number[] {
-  return (parent.relations ?? [])
-    .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
-    .map((r) => Number(r.url.split("/").pop()))
-    .filter((n) => Number.isInteger(n) && n > 0)
-    .sort((a, b) => b - a);
 }
 
 function mostCommon(refs: WorkItem[], ref: string): { value: unknown; n: number } | undefined {
@@ -193,25 +170,17 @@ function mostCommon(refs: WorkItem[], ref: string): { value: unknown; n: number 
   return [...by.values()].sort((a, b) => b.n - a.n)[0];
 }
 
-const readItem = (ctx: TaskContext, id: number) =>
-  azureReadJson<WorkItem>(ctx.fetchImpl ?? fetch, `${ctx.organizationUrl}/_apis/wit/workitems/${id}?$expand=relations&api-version=7.1`, {
-    ...azureAuthHeaders(ctx.auth),
-    accept: "application/json",
-  });
+const reader = (ctx: Pick<TaskContext, "organizationUrl" | "auth" | "fetchImpl">) => createAzureReader(ctx);
+
+const readItem = (ctx: TaskContext, id: number) => reader(ctx).get<WorkItem>(`/_apis/wit/workitems/${id}?$expand=relations&api-version=7.1`);
 
 /** Usuario de la credencial: a quien se asigna la Task si la persona no indica otra cosa. */
-async function currentUser(ctx: TaskContext): Promise<string | undefined> {
+async function currentUser(ctx: TaskContext): Promise<{ user?: string; error?: string }> {
   try {
-    const d = await azureReadJson<{ authenticatedUser?: { providerDisplayName?: string; properties?: { Account?: { $value?: string } } } }>(
-      ctx.fetchImpl ?? fetch,
-      `${ctx.organizationUrl}/_apis/connectionData`,
-      { ...azureAuthHeaders(ctx.auth), accept: "application/json" },
-      undefined,
-      1,
-    );
-    return d.authenticatedUser?.properties?.Account?.$value || d.authenticatedUser?.providerDisplayName || undefined;
-  } catch {
-    return undefined;
+    const d = await reader(ctx).connectionData(1);
+    return { user: d.authenticatedUser?.properties?.Account?.$value || d.authenticatedUser?.providerDisplayName || undefined };
+  } catch (e) {
+    return { error: errorLine(e) };
   }
 }
 
@@ -231,11 +200,8 @@ export async function mentionHtml(ctx: TaskContext, who: string): Promise<{ html
   const base = vsspsBase(ctx.organizationUrl);
   if (base) {
     try {
-      const r = await azureReadJson<{ value?: Array<{ id: string; providerDisplayName?: string; customDisplayName?: string }> }>(
-        ctx.fetchImpl ?? fetch,
+      const r = await reader(ctx).get<{ value?: Array<{ id: string; providerDisplayName?: string; customDisplayName?: string }> }>(
         `${base}/_apis/identities?searchFilter=General&filterValue=${encodeURIComponent(query)}&queryMembership=None&api-version=7.1`,
-        { ...azureAuthHeaders(ctx.auth), accept: "application/json" },
-        undefined,
         1,
       );
       if (r.value?.length === 1) {
@@ -273,7 +239,7 @@ async function planImages(paths: string[], policy: EvidencePolicy, blockers: str
   for (const p of paths) {
     try {
       const prepared = await prepareLocalImageAttachment(p, policy);
-      out.push({ localPath: prepared.localPath, fileName: prepared.fileName, contentType: prepared.contentType, byteLength: prepared.byteLength, sha256: sha(prepared.bytes) });
+      out.push({ localPath: prepared.localPath, fileName: prepared.fileName, contentType: prepared.contentType, byteLength: prepared.byteLength, sha256: sha256Hex(prepared.bytes) });
     } catch (e) {
       blockers.push(`Imagen ${p}: ${(e as Error).message}`);
     }
@@ -350,13 +316,13 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   }
   if (!req.title?.trim()) blockers.push("Falta el título.");
   if (!req.description?.trim()) blockers.push("Falta la descripción.");
-  if (!isYmd(req.startDate) || !isYmd(req.deliveryDate)) blockers.push("Las fechas van en formato YYYY-MM-DD.");
+  if (!isOptionalYmd(req.startDate) || !isOptionalYmd(req.deliveryDate)) blockers.push("Las fechas van en formato YYYY-MM-DD.");
 
   const meta = await client.getProcessMeta("Task");
   const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
 
   // Referencias: las indicadas y las Tasks hermanas más recientes de la misma HU.
-  const refIds = [...new Set([...(req.like ?? []), ...childIds(parent).slice(0, 8)])];
+  const refIds = [...new Set([...(req.like ?? []), ...childWorkItemIds(parent).slice(0, 8)])];
   const refs: WorkItem[] = [];
   for (const id of refIds) {
     try {
@@ -388,7 +354,11 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   if (has(REF.start)) set(REF.start, azureDate(req.startDate ?? ctx.dateYmd), req.startDate ? "indicado" : "día del trabajo");
   const assignee = req.assignedTo ?? ctx.profile?.responsibility.assignedEmail ?? ctx.profile?.responsibility.assignedDisplayName ?? ctx.profile?.azure.identityEmail ?? ctx.profile?.azure.identityDisplayName;
   if (assignee) set(REF.assigned, assignee, req.assignedTo ? "indicado" : "perfil");
-  else set(REF.assigned, await currentUser(ctx), "tu usuario en Azure");
+  else {
+    const me = await currentUser(ctx);
+    set(REF.assigned, me.user, "tu usuario en Azure");
+    if (!me.user) avisos.push(`No se pudo leer tu usuario en Azure${me.error ? ` (${me.error})` : ""}: la Task queda sin asignar; indica --assigned-to.`);
+  }
 
   const explicit: Record<string, unknown> = { ...(req.fields ?? {}) };
   if (req.activity) explicit[REF.activity] = req.activity;
@@ -432,7 +402,7 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   checkEvidence(req.evidence, ctx.evidencePolicy, blockers);
   const who = req.mention ?? ctx.style?.mention ?? ctx.profile?.responsibility.responsibleMention;
   const mention = who?.trim() ? await mentionHtml(ctx, who) : undefined;
-  const clientKey = buildClientKey(["task-create", `${ctx.organizationUrl}/${project}`, req.parentId, sha(`${req.title}\n${req.description}`, 12)]);
+  const clientKey = buildClientKey(["task-create", `${ctx.organizationUrl}/${project}`, req.parentId, sha256Hex(`${req.title}\n${req.description}`, 12)]);
   set(REF.title, req.title?.trim(), "indicado");
   const descriptionHtml = `${textToHtml(req.description ?? "")}${evidenceHtml(req.evidence ?? {}, attachments)}${mention ? `<div>${mention.html}</div>` : ""}${linkyClientKeyMarker(clientKey)}`;
   set(REF.description, descriptionHtml, "indicado");
@@ -523,7 +493,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   if (!TASK_TYPE.test(type)) blockers.push(`#${req.id} es ${type || "otro tipo"}: azure task solo actualiza Tasks.`);
   const meta = await client.getProcessMeta(type || "Task");
   const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
-  if (!isYmd(req.deliveryDate)) blockers.push("La fecha de entrega va en formato YYYY-MM-DD.");
+  if (!isOptionalYmd(req.deliveryDate)) blockers.push("La fecha de entrega va en formato YYYY-MM-DD.");
 
   const changes = new Map<string, { value: unknown; origen: string }>();
   const currentState = String(item.fields[REF.state] ?? "");
@@ -595,7 +565,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
     ...(hasEvidence(req.evidence) ? [`Evidencia que se agrega a la descripción: ${evidenceSummary(req.evidence!, attachments)}`] : []),
     ...(req.comment?.trim() ? [`Comentario: ${clip(req.comment.trim(), 300)}`] : []),
   ];
-  const contentKey = sha(JSON.stringify(picked.applied) + attachments.map((a) => a.sha256).join(), 12);
+  const contentKey = sha256Hex(JSON.stringify(picked.applied) + attachments.map((a) => a.sha256).join(), 12);
 
   return finish({
     version: 1,
@@ -629,7 +599,7 @@ export async function verifyApprovedPreview(preview: TaskPreview, approval: { ap
   const bytes: Uint8Array[] = [];
   for (const a of preview.attachments) {
     const b = new Uint8Array(await readFile(a.localPath).catch(() => Buffer.alloc(0)));
-    if (sha(b) !== a.sha256) throw new Error(`La imagen ${a.fileName} cambió o ya no está desde el preview: genera uno nuevo.`);
+    if (sha256Hex(b) !== a.sha256) throw new Error(`La imagen ${a.fileName} cambió o ya no está desde el preview: genera uno nuevo.`);
     bytes.push(b);
   }
   return bytes;
@@ -669,7 +639,7 @@ async function guarded<T>(key: string, dataDir: string | undefined, fn: () => Pr
   try {
     return await fn();
   } catch (e) {
-    const msg = String((e as Error).message).split("\n")[0];
+    const msg = errorLine(e);
     if (isUncertainError(e)) {
       await markUnknown(key, msg, dataDir);
       throw new Error(`Respuesta incierta de Azure (${msg}). No se reintenta: ejecuta azure task reconcile.`);
@@ -682,7 +652,7 @@ async function guarded<T>(key: string, dataDir: string | undefined, fn: () => Pr
 export async function applyTaskPreview(
   preview: TaskPreview,
   approval: { approved: boolean; snapshot?: string },
-  ctx: { auth: Pick<AzureAuth, "pat" | "cookie">; fetchImpl?: typeof fetch; dataDir?: string },
+  ctx: { auth: AzureCredentials; fetchImpl?: typeof fetch; dataDir?: string },
 ): Promise<TaskApplyResult> {
   const bytes = await verifyApprovedPreview(preview, approval);
   const client = createHttpAzureClient({ organizationUrl: preview.organizationUrl, project: preview.project, ...ctx.auth }, ctx.fetchImpl);
@@ -746,7 +716,7 @@ export async function applyTaskPreview(
 /** Escrituras inciertas de un preview: las verifica en Azure (marcador en la descripción o valores del item). */
 export async function reconcileTaskPreview(
   preview: TaskPreview,
-  ctx: { auth: Pick<AzureAuth, "pat" | "cookie">; fetchImpl?: typeof fetch; dataDir?: string },
+  ctx: { auth: AzureCredentials; fetchImpl?: typeof fetch; dataDir?: string },
 ): Promise<Array<{ clave: string; estado: string; workItemId: number | null }>> {
   const client = createHttpAzureClient({ organizationUrl: preview.organizationUrl, project: preview.project, ...ctx.auth }, ctx.fetchImpl);
   const keys = [preview.clientKey, ...(preview.transition ? [`${preview.clientKey}::estado::${preview.transition.to}`] : [])];
@@ -767,11 +737,16 @@ export async function reconcileTaskPreview(
       const title = String(preview.fields[REF.title] ?? "");
       const parent = await client.getWorkItem(preview.parentId!);
       let found = false;
-      for (const id of childIds(parent).slice(0, 50)) {
+      const unread: number[] = [];
+      for (const id of childWorkItemIds(parent).slice(0, 50)) {
         const wi = await client.getWorkItem(id).catch(() => undefined);
-        if (wi && String(wi.fields[REF.title] ?? "").trim() === title.trim()) found = true;
+        if (!wi) unread.push(id);
+        else if (String(wi.fields[REF.title] ?? "").trim() === title.trim()) found = true;
       }
-      if (!found) {
+      // Una hija sin leer podría ser la Task creada: no se libera (repetir crearía un duplicado).
+      if (!found && unread.length) {
+        out.push({ clave: key, estado: `sigue incierto: no se pudieron leer las Tasks #${unread.join(", #")} de la HU; repite azure task reconcile`, workItemId: null });
+      } else if (!found) {
         await markFailed(key, "Verificado: la Task no existe en la HU; se puede aplicar de nuevo.", ctx.dataDir);
         out.push({ clave: key, estado: "no se creó: se puede aplicar de nuevo", workItemId: null });
       } else out.push({ clave: key, estado: "hay una Task con ese título sin marcador: revisar en Azure", workItemId: null });

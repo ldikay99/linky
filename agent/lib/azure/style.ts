@@ -3,10 +3,10 @@
  * sus HU/Tasks anteriores o de las plantillas genéricas), la persona aprueba o corrige, y desde ahí se reutiliza.
  * Guardado local sin secretos: ~/.linky/azure-style.json.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { noDatesError } from "../planning/noDates.js";
 import { linkyDataDir } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 
 export type StyleKind = "hu" | "task";
 export type ItemStyle = {
@@ -22,12 +22,8 @@ export type AzureStyle = { version: 1; hu?: ItemStyle; task?: ItemStyle };
 const stylePath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "azure-style.json");
 
 export async function loadAzureStyle(dataDir?: string): Promise<AzureStyle> {
-  try {
-    const s = JSON.parse(await readFile(stylePath(dataDir), "utf8")) as AzureStyle;
-    return { version: 1, hu: s.hu, task: s.task };
-  } catch {
-    return { version: 1 };
-  }
+  const s = await readJsonFileOr<Partial<AzureStyle>>(stylePath(dataDir), {});
+  return { version: 1, hu: s.hu, task: s.task };
 }
 
 export async function saveItemStyle(
@@ -44,7 +40,6 @@ export async function saveItemStyle(
   // Solo lo indicado: actualizar un aspecto (p. ej. la mención) no borra el resto del estilo aprobado.
   const given = Object.fromEntries(Object.entries(style).filter(([, v]) => v !== undefined));
   const next: AzureStyle = { ...current, [kind]: { ...current[kind], ...given, approvedAt: new Date().toISOString() } };
-  await mkdir(linkyDataDir(dataDir), { recursive: true, mode: 0o700 });
-  await writeFile(stylePath(dataDir), JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(stylePath(dataDir), next);
   return next;
 }

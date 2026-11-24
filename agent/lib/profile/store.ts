@@ -1,6 +1,6 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import type { LinkyProfile } from "../types.js";
-import { linkyDataDir, profilePath } from "../security/paths.js";
+import { profilePath } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { assertNoSecretInObject } from "../security/secrets.js";
 import { defaultProposedSchedule } from "../planning/scheduleParse.js";
 
@@ -37,22 +37,14 @@ export function defaultEstimate(): LinkyProfile["estimate"] {
   return { planningMarginPercent: 10, requireMarginApproval: true };
 }
 
-export async function loadProfile(dataDir?: string): Promise<LinkyProfile | null> {
-  try {
-    const raw = await readFile(profilePath(dataDir), "utf8");
-    return JSON.parse(raw) as LinkyProfile;
-  } catch {
-    return null;
-  }
+export function loadProfile(dataDir?: string): Promise<LinkyProfile | null> {
+  return readJsonFileOr<LinkyProfile | null>(profilePath(dataDir), null);
 }
 
 export async function saveProfile(profile: LinkyProfile, dataDir?: string): Promise<string> {
   assertNoSecretInObject(profile);
-  const dir = linkyDataDir(dataDir);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
   const p = profilePath(dataDir);
-  const next = { ...profile, updatedAt: new Date().toISOString() };
-  await writeFile(p, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(p, { ...profile, updatedAt: new Date().toISOString() });
   return p;
 }
 

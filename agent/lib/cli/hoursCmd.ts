@@ -2,35 +2,33 @@
  * `azure hours`: propuesta de horas reales (CompletedWork) por Task del día y registro con aprobación.
  * Preview con hash; apply con journal fail-closed, revalidación y control de revisión (test /rev).
  */
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { readDayActivity } from "../azure/activity.js";
-import { azureAuthHeaders, createHttpAzureClient } from "../azure/client.js";
+import { createHttpAzureClient } from "../azure/client.js";
 import { parseFixedHours, proposeHours, type HoursProposal } from "../azure/hours.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
-import { azureReadJson } from "../azure/http.js";
+import { createAzureReader } from "../azure/http.js";
 import { beginPending, getJournal, isUncertainError, markCompleted, markFailed, markUnknown } from "../apply/idempotency.js";
 import { readCalendarDay } from "../calendar/export.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { holidayName } from "../ripor/holidays.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
+import { jsonHash } from "../security/hash.js";
 import { linkyDataDir } from "../security/paths.js";
+import { errorLine } from "../security/redact.js";
+import { readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import { devDay } from "./devCmd.js";
-import { todayLocalYmd, type argvHelpers } from "./riporHttp.js";
+import { dateArg, type Argv } from "./args.js";
+import { printJson } from "./output.js";
 
-type Argv = ReturnType<typeof argvHelpers>;
 type HoursPreviewFile = { proposal: HoursProposal; organizationUrl: string; snapshotHash: string; createdAt: string };
-
-const hashOf = (p: unknown) => createHash("sha256").update(JSON.stringify(p)).digest("hex").slice(0, 32);
-const print = (obj: unknown) => console.log(JSON.stringify(obj, null, 2));
 
 async function applyHours(a: Argv, previewPath: string, dataDir?: string): Promise<void> {
   if (!a.has("--approve")) throw new Error("azure hours --apply requiere --approve (aprobación explícita de la persona).");
-  const file = JSON.parse(await readFile(a.arg("--preview") ?? previewPath, "utf8")) as HoursPreviewFile;
-  if (hashOf(file.proposal) !== file.snapshotHash) throw new Error("El preview fue modificado: genera uno nuevo.");
+  const file = await readJsonFile<HoursPreviewFile>(a.arg("--preview") ?? previewPath);
+  if (jsonHash(file.proposal) !== file.snapshotHash) throw new Error("El preview fue modificado: genera uno nuevo.");
   if (a.arg("--snapshot") !== file.snapshotHash) throw new Error("--snapshot no coincide con el preview aprobado.");
   const access = await resolveAzureAccess({ org: file.organizationUrl, dataDir });
   const results: Array<{ id: number; ok: boolean; detalle: string }> = [];
@@ -55,20 +53,17 @@ async function applyHours(a: Argv, previewPath: string, dataDir?: string): Promi
     }
     await beginPending({ key, action: "hours", previewSnapshotHash: file.snapshotHash, dataDir });
     try {
-      await client.updateWorkItem(t.id, [
-        { op: "test", path: "/rev", value: current.rev },
-        { op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: t.nuevo },
-      ]);
+      await client.updateWorkItem(t.id, [{ op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: t.nuevo }], { ifMatchRev: current.rev });
       await markCompleted(key, t.id, dataDir);
       results.push({ id: t.id, ok: true, detalle: `${t.completadas} → ${t.nuevo} h` });
     } catch (e) {
-      const msg = String((e as Error).message).split("\n")[0];
+      const msg = errorLine(e);
       if (isUncertainError(e)) await markUnknown(key, msg, dataDir);
       else await markFailed(key, msg, dataDir);
       results.push({ id: t.id, ok: false, detalle: msg });
     }
   }
-  print({ fecha: file.proposal.dateYmd, resultados: results });
+  printJson({ fecha: file.proposal.dateYmd, resultados: results });
   if (results.some((r) => !r.ok)) process.exitCode = 1;
 }
 
@@ -76,11 +71,13 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
   const previewPath = path.join(linkyDataDir(dataDir), "last-hours-preview.json");
   if (a.has("--apply")) return applyHours(a, previewPath, dataDir);
 
-  const dateYmd = a.arg("--date") ?? todayLocalYmd();
+  const dateYmd = dateArg(a);
   const access = await resolveAzureAccess({ org: a.arg("--org"), dataDir });
   const day = await readDayActivity({ organizationUrl: access.organizationUrl, auth: access.auth, dateYmd });
   const fixed = parseFixedHours(a.arg("--set"));
-  const meetingsTaskId = a.arg("--meetings-task") ? Number(a.arg("--meetings-task")) : undefined;
+  const meetingsArg = a.arg("--meetings-task");
+  const meetingsTaskId = meetingsArg === undefined ? undefined : Number(meetingsArg);
+  if (meetingsTaskId !== undefined && !(Number.isInteger(meetingsTaskId) && meetingsTaskId > 0)) throw new Error(`--meetings-task inválido:  (ID de una Task).`);
   const ids = [
     ...new Set([
       ...day.items.filter((i) => /task|tarea|bug/i.test(i.type)).map((i) => i.id),
@@ -90,20 +87,16 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
   ];
 
   // Señales de trabajo por Task: cambios de estado, comentarios y commits que la mencionan.
-  const dev = await devDay(dateYmd, dataDir).catch(() => undefined);
+  const avisosExtra: string[] = [];
+  const dev = await devDay(dateYmd, dataDir).catch((e: unknown) => {
+    avisosExtra.push(`Commits no leídos (señal de trabajo por Task): ${errorLine(e)}`);
+    return undefined;
+  });
   const commitRefs = new Map<number, number>();
   for (const c of dev?.commits ?? []) for (const w of c.workItems) commitRefs.set(w, (commitRefs.get(w) ?? 0) + 1);
 
-  const headers = { ...azureAuthHeaders(access.auth), accept: "application/json" };
-  const batch = ids.length
-    ? await azureReadJson<{ value: Array<{ id: number; rev: number; fields: Record<string, unknown> }> }>(
-        fetch,
-        `${access.organizationUrl}/_apis/wit/workitemsbatch?api-version=7.1`,
-        headers,
-        { ids, fields: ["System.Title", "System.TeamProject", "Microsoft.VSTS.Scheduling.CompletedWork"] },
-      )
-    : { value: [] };
-  const tasks = batch.value.map((w) => {
+  const batch = await createAzureReader(access).workItemsBatch(ids, ["System.Title", "System.TeamProject", "Microsoft.VSTS.Scheduling.CompletedWork"]);
+  const tasks = batch.map((w) => {
     const act = day.items.find((i) => i.id === w.id);
     return {
       id: w.id,
@@ -120,7 +113,6 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
   const laborable = isWorkday(dateYmd) && !holidayName(dateYmd, rp?.extraHolidays);
   const jornada = laborable ? expectedHoursForDate(dateYmd, rp?.schedule) : 0;
   let reuniones = 0;
-  const avisosExtra: string[] = [];
   if (!a.has("--no-calendar")) {
     try {
       const cal = await readCalendarDay({ dateYmd, dataDir, rules: await loadMeetingRules(dataDir) });
@@ -129,7 +121,7 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
       const pendientes = cal.events.filter((e) => e.reunion === null && !e.allDay);
       if (pendientes.length) avisosExtra.push(`${pendientes.length} evento(s) sin confirmar no cuentan como reunión: calendar meetings --date ${dateYmd}`);
     } catch (e) {
-      avisosExtra.push(`${String((e as Error).message).split("\n")[0]} Sin Calendar, reuniones = 0.`);
+      avisosExtra.push(`${errorLine(e)} Sin Calendar, reuniones = 0.`);
     }
   }
 
@@ -145,17 +137,16 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
         avisosExtra.push(`${h} h ya registradas ese día en ${o.organizationUrl} cuentan para la jornada.`);
       }
     } catch (e) {
-      avisosExtra.push(`No se pudo leer ${o.organizationUrl} (${String((e as Error).message).split("\n")[0]}): sus horas no se descuentan; revisar con la persona.`);
+      avisosExtra.push(`No se pudo leer ${o.organizationUrl} (${errorLine(e)}): sus horas no se descuentan; revisar con la persona.`);
     }
   }
 
   const proposal = proposeHours({ dateYmd, jornada, yaRegistradas: day.completedWorkHours + otrasOrgs, reunionesConfirmadas: reuniones, tasks, fixed, meetingsTaskId });
   proposal.avisos.push(...avisosExtra);
   if (!laborable) proposal.avisos.push("Día no laborable (fin de semana o festivo): jornada 0 h.");
-  const file: HoursPreviewFile = { proposal, organizationUrl: access.organizationUrl, snapshotHash: hashOf(proposal), createdAt: new Date().toISOString() };
-  await mkdir(path.dirname(previewPath), { recursive: true });
-  await writeFile(previewPath, JSON.stringify(file, null, 2), { encoding: "utf8", mode: 0o600 });
-  print({
+  const file: HoursPreviewFile = { proposal, organizationUrl: access.organizationUrl, snapshotHash: jsonHash(proposal), createdAt: new Date().toISOString() };
+  await writePrivateJson(previewPath, file);
+  printJson({
     ...proposal,
     snapshotHash: file.snapshotHash,
     siguiente: proposal.tareas.length

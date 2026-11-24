@@ -6,7 +6,6 @@
  *   reconcile                 verifica en Azure una escritura incierta antes de repetir
  * --mock usa el doble HTTP en memoria (nunca llama a Azure).
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { createFakeAzure, DEMO_ORG } from "../azure/fakeHttp.js";
 import { loadAzureStyle } from "../azure/style.js";
@@ -21,12 +20,11 @@ import {
 } from "../azure/tasks.js";
 import { defaultEvidence, loadProfile } from "../profile/store.js";
 import { linkyDataDir } from "../security/paths.js";
+import { MissingFileError, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
-import { todayLocalYmd, type argvHelpers } from "./riporHttp.js";
-
-type Argv = ReturnType<typeof argvHelpers>;
-
-const print = (obj: unknown) => console.log(JSON.stringify(obj, null, 2));
+import { dateArg, type Argv } from "./args.js";
+import { printJson } from "./output.js";
+import { todayYmd } from "../planning/dates.js";
 
 const USAGE = `linky azure task <preview|apply|reconcile>
   preview --parent <HU> --title "…" --description "…"        Task nueva bajo una HU existente
@@ -85,13 +83,13 @@ async function cmdPreview(a: Argv, dataDir?: string): Promise<void> {
   if (creating === updating) throw new Error(`Indica --parent <HU> (crear) o --id <Task> (actualizar).\n${USAGE}`);
   const acc = await access(a, a.arg("--org"), dataDir);
   const profile = await loadProfile(dataDir);
-  const today = todayLocalYmd();
+  const today = todayYmd();
   const ctx: TaskContext = {
     ...acc,
     style: (await loadAzureStyle(dataDir)).task,
     profile,
     evidencePolicy: profile?.evidence ?? defaultEvidence(),
-    dateYmd: a.arg("--date") ?? today,
+    dateYmd: dateArg(a),
     todayYmd: today,
   };
   const evidence = evidenceArg(a);
@@ -131,9 +129,8 @@ async function cmdPreview(a: Argv, dataDir?: string): Promise<void> {
         ctx,
       );
   const out = a.arg("--out") ?? path.join(linkyDataDir(dataDir), "last-task-preview.json");
-  await mkdir(path.dirname(out), { recursive: true });
-  await writeFile(out, JSON.stringify(preview, null, 2), { encoding: "utf8", mode: 0o600 });
-  print({
+  await writePrivateJson(out, preview);
+  printJson({
     modo: acc.modo,
     accion: preview.kind === "create" ? "crear Task" : "actualizar Task",
     snapshotHash: preview.snapshotHash,
@@ -152,9 +149,10 @@ async function cmdPreview(a: Argv, dataDir?: string): Promise<void> {
 async function readPreview(a: Argv, dataDir?: string): Promise<TaskPreview> {
   const file = a.arg("--preview") ?? path.join(linkyDataDir(dataDir), "last-task-preview.json");
   try {
-    return JSON.parse((await readFile(file, "utf8")).replace(/^﻿/, "")) as TaskPreview;
-  } catch {
-    throw new Error("No hay preview de Task: ejecuta primero azure task preview.");
+    return await readJsonFile<TaskPreview>(file);
+  } catch (e) {
+    if (e instanceof MissingFileError) throw new Error("No hay preview de Task: ejecuta primero azure task preview.");
+    throw e;
   }
 }
 
@@ -166,13 +164,13 @@ export async function runAzureTask(sub: string | undefined, a: Argv, dataDir?: s
     const acc = await access(a, preview.organizationUrl, dataDir);
     if (acc.modo === "http" && acc.organizationUrl !== preview.organizationUrl) throw new Error("La organización del preview no coincide con la credencial.");
     const r = await applyTaskPreview(preview, { approved: true, snapshot: a.arg("--snapshot") }, { auth: acc.auth, fetchImpl: acc.fetchImpl, dataDir });
-    print({ modo: acc.modo, ...r });
+    printJson({ modo: acc.modo, ...r });
     return;
   }
   if (sub === "reconcile") {
     const preview = await readPreview(a, dataDir);
     const acc = await access(a, preview.organizationUrl, dataDir);
-    print({ modo: acc.modo, resultados: await reconcileTaskPreview(preview, { auth: acc.auth, fetchImpl: acc.fetchImpl, dataDir }) });
+    printJson({ modo: acc.modo, resultados: await reconcileTaskPreview(preview, { auth: acc.auth, fetchImpl: acc.fetchImpl, dataDir }) });
     return;
   }
   console.log(USAGE);

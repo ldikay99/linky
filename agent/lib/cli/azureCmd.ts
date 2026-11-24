@@ -3,8 +3,10 @@
  * connect (PAT por org) | login (sesión web) | orgs | use | session | logout | activity.
  */
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
-import { assertAzureAuthenticated, azureAuthHeaders, type AzureAuth } from "../azure/client.js";
+import { azureFetch, azureJsonHeaders, createAzureReader, type AzureCredentials } from "../azure/http.js";
+import type { WorkItem } from "../azure/client.js";
 import {
+  deleteOrgPat,
   loadAzureOrgs,
   orgKey,
   readOrgPat,
@@ -22,12 +24,12 @@ import {
 } from "../azure/webSession.js";
 import { loadProfile } from "../profile/store.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
+import { errorLine, safeErrorText } from "../security/redact.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
 import { readAzurePat } from "../security/secrets.js";
 import { resolveRiporSecretStore } from "../ripor/http/session.js";
-import { argvHelpers, todayLocalYmd } from "./riporHttp.js";
-
-type Argv = ReturnType<typeof argvHelpers>;
+import { dateArg, type Argv } from "./args.js";
+import { printJson } from "./output.js";
 
 /**
  * Organización: --org > principal registrada > perfil Linky > sesión web legada.
@@ -35,7 +37,7 @@ type Argv = ReturnType<typeof argvHelpers>;
  */
 export async function resolveAzureAccess(opts: { org?: string; dataDir?: string }): Promise<{
   organizationUrl: string;
-  auth: Pick<AzureAuth, "pat" | "cookie">;
+  auth: AzureCredentials;
   method: "pat" | "web";
 }> {
   const store = await resolveRiporSecretStore();
@@ -49,30 +51,19 @@ export async function resolveAzureAccess(opts: { org?: string; dataDir?: string 
   const orgPat = await readOrgPat(store, organizationUrl);
   if (orgPat) return { organizationUrl, auth: { pat: orgPat }, method: "pat" };
   const web = await loadAzureWebSession(store, organizationUrl);
-  const globalPat = await readAzurePat({ dataDir: opts.dataDir }).catch(() => null);
+  const globalPat = await readAzurePat({ dataDir: opts.dataDir });
   // El PAT global solo se usa si la org no tiene credencial propia (un PAT suele valer para una sola org).
   if (globalPat && !web) return { organizationUrl, auth: { pat: globalPat }, method: "pat" };
   if (web) return { organizationUrl, auth: { cookie: azureCookieHeader({ ...web, organizationUrl }) }, method: "web" };
   throw new Error(`Sin acceso a ${organizationUrl}: azure connect --org ${organizationUrl} (PAT) o azure login --org ${organizationUrl}.`);
 }
 
-export async function whoAmI(organizationUrl: string, auth: Pick<AzureAuth, "pat" | "cookie">): Promise<string> {
-  const res = await fetch(`${organizationUrl}/_apis/connectionData`, {
-    headers: { ...azureAuthHeaders(auth), accept: "application/json" },
-    redirect: "manual",
-    signal: AbortSignal.timeout(30_000),
-  });
-  assertAzureAuthenticated(res);
-  if (!res.ok) throw new Error(`connectionData HTTP ${res.status}`);
-  const data = (await res.json()) as { authenticatedUser?: { providerDisplayName?: string; descriptor?: string } };
+export async function whoAmI(organizationUrl: string, auth: AzureCredentials): Promise<string> {
+  const data = await createAzureReader({ organizationUrl, auth }).connectionData(1);
   if (!data.authenticatedUser || /anonymous/i.test(data.authenticatedUser.descriptor ?? "")) {
     throw new Error("Credencial no válida para esta organización.");
   }
   return data.authenticatedUser.providerDisplayName ?? "";
-}
-
-function print(obj: unknown) {
-  console.log(JSON.stringify(obj, null, 2));
 }
 
 export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
@@ -102,7 +93,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
         vence = undefined; // sin sesión de Google o sin correo: se detecta al fallar el token
       }
     }
-    print({ ok: true, organizationUrl, user, primary: reg.primary, vence: vence ?? "(se detectará por correo o al fallar el token)", backend: store.backend });
+    printJson({ ok: true, organizationUrl, user, primary: reg.primary, vence: vence ?? "(se detectará por correo o al fallar el token)", backend: store.backend });
     return;
   }
 
@@ -113,14 +104,14 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
       { organizationUrl: session.organizationUrl, auth: "web", label: a.arg("--label") },
       { primary: a.has("--primary"), dataDir },
     );
-    print({ ok: true, organizationUrl: session.organizationUrl, user: session.userDisplayName, primary: reg.primary });
+    printJson({ ok: true, organizationUrl: session.organizationUrl, user: session.userDisplayName, primary: reg.primary });
     return;
   }
 
   if (sub === "expires") {
     if (a.has("--from-mail")) {
       const { applyPatExpiriesFromMail } = await import("./patMailCmd.js");
-      print(await applyPatExpiriesFromMail(dataDir, orgArg));
+      printJson(await applyPatExpiriesFromMail(dataDir, orgArg));
       return;
     }
     const date = a.arg("--date");
@@ -129,13 +120,13 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const entry = reg.orgs.find((o) => orgKey(o.organizationUrl) === orgKey(orgArg));
     if (!entry) throw new Error(`Organización no conectada: ${orgArg}`);
     const next = await registerAzureOrg({ ...entry, expiresOn: date }, { primary: reg.primary === entry.organizationUrl, dataDir });
-    print({ ok: true, orgs: next.orgs.map((o) => ({ organizacion: o.organizationUrl, vence: o.expiresOn ?? "(sin dato)" })) });
+    printJson({ ok: true, orgs: next.orgs.map((o) => ({ organizacion: o.organizationUrl, vence: o.expiresOn ?? "(sin dato)" })) });
     return;
   }
 
   if (sub === "use") {
     if (!orgArg) throw new Error("azure use --org https://dev.azure.com/<org>");
-    print(await setPrimaryAzureOrg(orgArg, dataDir));
+    printJson(await setPrimaryAzureOrg(orgArg, dataDir));
     return;
   }
 
@@ -148,20 +139,20 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
         const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir });
         status = `${access.method}: ${await whoAmI(access.organizationUrl, access.auth)}`;
       } catch (e) {
-        status = `sin acceso (${(e as Error).message.split(".")[0]})`;
+        status = `sin acceso (${errorLine(e).split(".")[0]})`;
       }
       rows.push({ ...o, primary: reg.primary === o.organizationUrl, status });
     }
-    print({ primary: reg.primary ?? null, orgs: rows });
+    printJson({ primary: reg.primary ?? null, orgs: rows });
     return;
   }
 
   if (sub === "logout") {
     await clearAzureWebSession(store, orgArg);
-    if (orgArg && store.delete) await store.delete("linky-azure-devops", `pat:${orgKey(orgArg)}`);
+    if (orgArg) await deleteOrgPat(store, orgArg);
     // Sin credenciales la organización ya no sirve: se quita del registro para que no aparezca como error.
     const reg = orgArg ? await unregisterAzureOrg(orgArg, dataDir) : null;
-    print({ ok: true, primary: reg?.primary ?? null, message: `Credenciales locales eliminadas${orgArg ? ` para ${orgArg}` : " (sesión web)"}.` });
+    printJson({ ok: true, primary: reg?.primary ?? null, message: `Credenciales locales eliminadas${orgArg ? ` para ${orgArg}` : " (sesión web)"}.` });
     return;
   }
 
@@ -171,7 +162,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const { projectCodesForTopic } = await import("../azure/hus.js");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
     const codigos = await projectCodesForTopic({ organizationUrl: access.organizationUrl, auth: access.auth, topic });
-    print({
+    printJson({
       tema: topic,
       codigos: codigos.map((c) => ({ codigo: c.codigo, cantidad: c.hus.length, ejemplos: c.hus.slice(0, 4) })),
       nota: codigos.length
@@ -184,30 +175,16 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   if (sub === "fields") {
     // Cada campo que el equipo llena en ese tipo, leído de items reales de referencia (no se copian valores).
     const { fieldUsage } = await import("../azure/fieldUsage.js");
-    const { createHttpAzureClient } = await import("../azure/client.js");
+    const { childWorkItemIds, createHttpAzureClient } = await import("../azure/client.js");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
-    const headers = { ...azureAuthHeaders(access.auth), accept: "application/json" };
-    const getItem = async (id: number) => {
-      const res = await fetch(`${access.organizationUrl}/_apis/wit/workitems/${id}?$expand=relations&api-version=7.1`, {
-        headers,
-        redirect: "manual",
-        signal: AbortSignal.timeout(30_000),
-      });
-      assertAzureAuthenticated(res);
-      if (!res.ok) throw new Error(`Work item ${id}: HTTP ${res.status}`);
-      return (await res.json()) as import("../azure/client.js").WorkItem;
-    };
+    const az = createAzureReader(access);
+    const getItem = (id: number) => az.get<WorkItem>(`/_apis/wit/workitems/${id}?$expand=relations&api-version=7.1`);
     const like = (a.arg("--like") ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
     const parentId = Number(a.arg("--parent"));
     let refs = await Promise.all(like.map(getItem));
     if (Number.isInteger(parentId) && parentId > 0) {
       const parent = await getItem(parentId);
-      const kids = (parent.relations ?? [])
-        .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
-        .map((r) => Number(r.url.split("/").pop()))
-        .sort((x, y) => y - x)
-        .slice(0, 8);
-      refs = refs.concat(await Promise.all(kids.map(getItem)));
+      refs = refs.concat(await Promise.all(childWorkItemIds(parent).slice(0, 8).map(getItem)));
     }
     const type = a.arg("--type") ?? String(refs[0]?.fields["System.WorkItemType"] ?? "");
     if (!type) throw new Error('azure fields --type "Task|User Story" [--parent <HU>] [--like <id,id>]');
@@ -216,7 +193,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     if (!project) throw new Error("Indica --like <id> de un item del proyecto o configura el proyecto en onboarding.");
     const client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project, ...access.auth });
     const usage = fieldUsage(await client.getProcessMeta(type), refs);
-    print({
+    printJson({
       tipo: type,
       referencias: refs.map((r) => ({ id: r.id, titulo: r.fields["System.Title"] })),
       campos: usage,
@@ -233,11 +210,11 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const fields = { title: a.arg("--title"), description: a.arg("--description")?.replace(/\\n/g, "\n"), example: a.arg("--example"), mention: a.arg("--mention") };
     if (kind !== undefined || Object.values(fields).some((v) => v !== undefined)) {
       if (kind !== "hu" && kind !== "task") throw new Error('azure style --kind hu|task --title "<formato>" --description "<formato>" --example "<ejemplo aprobado>" [--mention "<responsable>"]');
-      print({ ok: true, style: await saveItemStyle(kind, fields, dataDir) });
+      printJson({ ok: true, style: await saveItemStyle(kind, fields, dataDir) });
       return;
     }
     const style = await loadAzureStyle(dataDir);
-    print({
+    printJson({
       style,
       nota:
         style.hu || style.task
@@ -250,8 +227,10 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   if (sub === "hus") {
     const { candidateParentHus } = await import("../azure/hus.js");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
-    const hus = await candidateParentHus({ organizationUrl: access.organizationUrl, auth: access.auth, sinceDays: Number(a.arg("--days") ?? 45) });
-    print({
+    const days = Number(a.arg("--days") ?? 45);
+    if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error(`--days inválido: ${a.arg("--days")} (entero entre 1 y 365).`);
+    const hus = await candidateParentHus({ organizationUrl: access.organizationUrl, auth: access.auth, sinceDays: days });
+    printJson({
       organizacion: access.organizationUrl,
       hus,
       nota: "Padres válidos para colgar Tasks. Si la persona no crea HU (las crea el scrum), elegir una de estas; nunca crear HU.",
@@ -275,28 +254,25 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const id = Number(a.arg("--id"));
     if (!Number.isInteger(id) || id <= 0) throw new Error("azure delete --id <workItemId> [--org …] [--approve]");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
-    const headers = { ...azureAuthHeaders(access.auth), accept: "application/json" };
-    const url = `${access.organizationUrl}/_apis/wit/workitems/${id}?api-version=7.1`;
-    const get = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    assertAzureAuthenticated(get);
-    if (!get.ok) throw new Error(`Work item ${id}: HTTP ${get.status}`);
-    const f = ((await get.json()) as { fields: Record<string, unknown> }).fields;
+    const path = `/_apis/wit/workitems/${id}?api-version=7.1`;
+    const f = (await createAzureReader(access).get<{ fields: Record<string, unknown> }>(path, 1)).fields;
     const target = { id, type: f["System.WorkItemType"], title: f["System.Title"], state: f["System.State"], project: f["System.TeamProject"] };
     if (!a.has("--approve")) {
-      print({ preview: target, note: "Se moverá a la papelera de reciclaje de Azure (recuperable). Repite con --approve tras confirmar con el usuario." });
+      printJson({ preview: target, note: "Se moverá a la papelera de reciclaje de Azure (recuperable). Repite con --approve tras confirmar con el usuario." });
       return;
     }
-    const del = await fetch(url, { method: "DELETE", headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    assertAzureAuthenticated(del);
+    const url = `${access.organizationUrl}${path}`;
+    const headers = azureJsonHeaders(access.auth);
+    const del = await azureFetch(fetch, url, { method: "DELETE", headers });
     if (!del.ok) throw new Error(`Eliminar ${id}: HTTP ${del.status} ${(await del.text()).slice(0, 200)}`);
-    const check = await fetch(url, { headers, redirect: "manual", signal: AbortSignal.timeout(30_000) });
-    print({ ok: check.status === 404, deleted: target, verify: `GET → HTTP ${check.status}`, recycleBin: true });
+    const check = await azureFetch(fetch, url, { headers });
+    printJson({ ok: check.status === 404, deleted: target, verify: `GET → HTTP ${check.status}`, recycleBin: true });
     if (check.status !== 404) process.exitCode = 1;
     return;
   }
 
   if (sub === "activity") {
-    const dateYmd = a.arg("--date") ?? todayLocalYmd();
+    const dateYmd = dateArg(a);
     const reg = await loadAzureOrgs(dataDir);
     const targets = a.has("--all") ? reg.orgs.map((o) => o.organizationUrl) : [orgArg];
     const reports: Array<DayActivityReport & { organizationUrl: string; method: string }> = [];
@@ -307,10 +283,10 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
         const r = await readDayActivity({ organizationUrl: access.organizationUrl, auth: access.auth, dateYmd });
         reports.push({ organizationUrl: access.organizationUrl, method: access.method, ...r });
       } catch (e) {
-        errors.push({ organizationUrl: org, error: (e as Error).message });
+        errors.push({ organizationUrl: org, error: safeErrorText(e) });
       }
     }
-    print(a.has("--all") ? { dateYmd, reports, errors } : reports[0] ?? { errors });
+    printJson(a.has("--all") ? { dateYmd, reports, errors } : reports[0] ?? { errors });
     if (!reports.length) process.exitCode = 1;
     return;
   }

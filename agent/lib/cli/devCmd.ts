@@ -6,11 +6,11 @@ import { execFileSync } from "node:child_process";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { commitsOn, defaultAuthorEmails, findRepos, hasRecentCommits, loadDevConfig, saveDevConfig, webBaseFromRemote, type Commit } from "../dev/git.js";
 import { azureProjectsFromBases, azurePullRequestsOn, type PullRequestItem } from "../dev/prs.js";
+import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess } from "./azureCmd.js";
-import { todayLocalYmd, type argvHelpers } from "./riporHttp.js";
+import { dateArg, type Argv } from "./args.js";
+import { printJson } from "./output.js";
 import { workTimeZone } from "../planning/schedule.js";
-
-type Argv = ReturnType<typeof argvHelpers>;
 
 function remoteBase(repo: string): string | undefined {
   try {
@@ -38,7 +38,7 @@ export async function devDay(dateYmd: string, dataDir?: string): Promise<{ commi
       const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir });
       prs.push(...(await azurePullRequestsOn({ organizationUrl: access.organizationUrl, auth: access.auth, projects, dateYmd, timeZone: tz })));
     } catch (e) {
-      errores.push(`${o.organizationUrl}: ${String((e as Error).message).split("\n")[0]}`);
+      errores.push(`${o.organizationUrl}: ${errorLine(e)}`);
     }
   }
   return { commits, prs, errores };
@@ -56,12 +56,12 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
     const prev = await loadDevConfig(dataDir);
     const repos = [...new Set([...(prev?.repos ?? []), ...mine])];
     await saveDevConfig({ version: 1, repos, authorEmails: [...new Set([...(prev?.authorEmails ?? []), ...emails])] }, dataDir);
-    console.log(JSON.stringify({ reposEncontrados: all.length, conTusCommits: mine, total: repos.length, correosAutor: emails }, null, 2));
+    printJson({ reposEncontrados: all.length, conTusCommits: mine, total: repos.length, correosAutor: emails });
     return;
   }
   if (sub === "repos") {
     const cfg = await loadDevConfig(dataDir);
-    console.log(JSON.stringify({ repos: cfg?.repos ?? [], correosAutor: cfg?.authorEmails ?? [] }, null, 2));
+    printJson({ repos: cfg?.repos ?? [], correosAutor: cfg?.authorEmails ?? [] });
     return;
   }
   if (sub === "remove") {
@@ -72,17 +72,17 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
     const t = target.toLowerCase();
     const repos = cfg.repos.filter((r) => r.toLowerCase() !== t && r.split(/[\\/]/).pop()!.toLowerCase() !== t);
     await saveDevConfig({ ...cfg, repos }, dataDir);
-    console.log(JSON.stringify({ quitados: cfg.repos.length - repos.length, repos }, null, 2));
+    printJson({ quitados: cfg.repos.length - repos.length, repos });
     return;
   }
   if (sub === "day") {
-    const dateYmd = a.arg("--date") ?? todayLocalYmd();
+    const dateYmd = dateArg(a);
     const r = await devDay(dateYmd, dataDir);
     if (!r) {
-      console.log(JSON.stringify({ activo: false, siguiente: 'Si la persona desarrolla: npm run linky -- dev scan --root "<carpeta>"' }, null, 2));
+      printJson({ activo: false, siguiente: 'Si la persona desarrolla: npm run linky -- dev scan --root "<carpeta>"' });
       return;
     }
-    console.log(JSON.stringify({ fecha: dateYmd, ...r }, null, 2));
+    printJson({ fecha: dateYmd, ...r });
     return;
   }
   console.log(`linky dev <scan|day>   (opcional: solo si la persona desarrolla)

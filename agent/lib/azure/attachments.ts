@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { sha256Hex } from "../security/hash.js";
 import type { EvidencePolicy } from "../types.js";
 
 export type PreparedAttachment = {
@@ -59,13 +59,12 @@ export function attachmentRelationPatch(attachmentUrl: string, comment?: string)
   };
 }
 
-/** Marcador estable embebido para reconciliación (no es secreto). */
 /**
  * Marcador oculto para reconciliar sin duplicar. Guarda un HASH de la clave (que incluye la fecha),
  * así la descripción nunca contiene fechas.
  */
 export function clientKeyToken(clientKey: string): string {
-  return createHash("sha256").update(clientKey).digest("hex").slice(0, 16);
+  return sha256Hex(clientKey, 16);
 }
 
 /** Prefijo neutro del marcador (lo que se busca en la descripción); sin el nombre de la herramienta. */

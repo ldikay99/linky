@@ -1,28 +1,22 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import type { RiporJournalEntry, RiporMutationOp } from "./types.js";
 
 function journalPath(dataDir?: string): string {
   return path.join(linkyDataDir(dataDir), "ripor-journal.json");
 }
 
+/** Journal dañado: error (fail-closed). Tratarlo como vacío desbloquearía mutaciones inciertas. */
 export async function loadRiporJournal(dataDir?: string): Promise<RiporJournalEntry[]> {
-  try {
-    const raw = await readFile(journalPath(dataDir), "utf8");
-    const parsed = JSON.parse(raw) as RiporJournalEntry[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  const file = journalPath(dataDir);
+  const parsed = await readJsonFileOr<unknown>(file, []);
+  if (!Array.isArray(parsed)) throw new Error(`${file} no es una lista de entradas del journal. Corrígelo o restáuralo antes de seguir.`);
+  return parsed as RiporJournalEntry[];
 }
 
-async function saveRiporJournal(entries: RiporJournalEntry[], dataDir?: string): Promise<void> {
-  const p = journalPath(dataDir);
-  await mkdir(path.dirname(p), { recursive: true });
-  await writeFile(p, JSON.stringify(entries, null, 2), "utf8");
-}
+const saveRiporJournal = (entries: RiporJournalEntry[], dataDir?: string) => writePrivateJson(journalPath(dataDir), entries);
 
 export async function appendRiporJournal(
   entry: Omit<RiporJournalEntry, "id" | "at"> & { id?: string; at?: string },

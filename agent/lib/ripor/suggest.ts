@@ -3,9 +3,8 @@
  * descripción breve, evidencia (HU padre más frecuente) y horas sustentadas. Nunca inventa trabajo:
  * si Azure no sustenta la jornada, lo marca para preguntar.
  */
-import { azureReadJson } from "../azure/http.js";
 import type { DayActivityReport } from "../azure/activity.js";
-import { azureAuthHeaders, type AzureAuth } from "../azure/client.js";
+import { createAzureReader, type AzureCredentials } from "../azure/http.js";
 import { RIPOR_DESCRIPTION_MAX_CHARS, RIPOR_DESCRIPTION_MIN_CHARS } from "./policy.js";
 import { stripDates } from "../planning/noDates.js";
 
@@ -53,19 +52,15 @@ export function buildRiporNotes(activity: DayActivityReport, maxChars = RIPOR_DE
 /** HU padre más frecuente entre las Tasks del día (evidencia que cubre todo el trabajo). */
 export async function parentEvidence(input: {
   organizationUrl: string;
-  auth: Pick<AzureAuth, "pat" | "cookie">;
+  auth: AzureCredentials;
   activity: DayActivityReport;
   fetchImpl?: typeof fetch;
 }): Promise<RiporSuggestion["evidence"]> {
   const tasks = input.activity.items.filter((i) => /task|tarea|bug/i.test(i.type));
   if (!tasks.length) return undefined;
-  const doFetch = input.fetchImpl ?? fetch;
-  const headers = { ...azureAuthHeaders(input.auth), accept: "application/json" };
-  const get = <T>(url: string) => azureReadJson<T>(doFetch, url, headers);
+  const az = createAzureReader(input);
   const ids = tasks.map((t) => t.id).slice(0, 200).join(",");
-  const parents = await get<{ value: Array<{ id: number; fields: Record<string, unknown> }> }>(
-    `${input.organizationUrl}/_apis/wit/workitems?ids=${ids}&fields=System.Parent&api-version=7.1`,
-  );
+  const parents = await az.get<{ value: Array<{ id: number; fields: Record<string, unknown> }> }>(`/_apis/wit/workitems?ids=${ids}&fields=System.Parent&api-version=7.1`);
   const counts = new Map<number, number>();
   for (const v of parents.value) {
     const p = Number(v.fields["System.Parent"]);
@@ -76,12 +71,10 @@ export async function parentEvidence(input: {
     const t = tasks[0];
     return { url: t.url, title: t.title, reason: "Task principal del día (sin HU padre)" };
   }
-  const hu = await get<{ fields: Record<string, unknown> }>(
-    `${input.organizationUrl}/_apis/wit/workitems/${best[0]}?fields=System.Title,System.TeamProject&api-version=7.1`,
-  );
+  const hu = await az.get<{ fields: Record<string, unknown> }>(`/_apis/wit/workitems/${best[0]}?fields=System.Title,System.TeamProject&api-version=7.1`);
   const project = String(hu.fields["System.TeamProject"]);
   return {
-    url: `${input.organizationUrl}/${encodeURIComponent(project)}/_workitems/edit/${best[0]}`,
+    url: az.editUrl(project, best[0]),
     title: String(hu.fields["System.Title"]),
     reason: `HU padre de ${best[1]} de ${tasks.length} tarea(s) del día`,
   };

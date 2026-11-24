@@ -18,15 +18,14 @@ import { deliveredOn, myOpenTasks, renderDayMessage, type TaskLine } from "../ch
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
 import { resolveAzureAccess } from "./azureCmd.js";
-import { futureDateBlocker, openRiporHttpFresh, todayLocalYmd, type argvHelpers } from "./riporHttp.js";
+import { futureDateBlocker, openRiporHttpFresh } from "./riporHttp.js";
+import { dateArg, type Argv } from "./args.js";
+import { printJson } from "./output.js";
+import { errorLine } from "../security/redact.js";
 import { workTimeZone } from "../planning/schedule.js";
 
-type Argv = ReturnType<typeof argvHelpers>;
-
-const short = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200);
-
 export async function runDay(a: Argv, dataDir?: string): Promise<void> {
-  const dateYmd = a.arg("--date") ?? todayLocalYmd();
+  const dateYmd = dateArg(a);
   const errores: Record<string, string> = {};
   const [riporProfile, chatCfg, reg] = await Promise.all([loadRiporProfile(dataDir), loadChatConfig(dataDir), loadAzureOrgs(dataDir)]);
   const orgs = a.has("--all") ? reg.orgs.map((o) => o.organizationUrl) : [a.arg("--org") ?? reg.primary];
@@ -48,7 +47,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
           ]);
         }
       } catch (e) {
-        errores[`azure ${org ?? ""}`.trim()] = short(e);
+        errores[`azure ${org ?? ""}`.trim()] = errorLine(e, 200);
       }
     }
     return { reports, open, delivered };
@@ -63,7 +62,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
       const { adapter } = await openRiporHttpFresh(riporProfile);
       return await adapter.reportsForDate(dateYmd);
     } catch (e) {
-      errores.ripor = short(e);
+      errores.ripor = errorLine(e, 200);
       return undefined;
     }
   })();
@@ -78,7 +77,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
       try {
         cal = await readCalendarDay({ dateYmd, dataDir, rules: await loadMeetingRules(dataDir) });
       } catch (e) {
-        errores.calendar = short(e);
+        errores.calendar = errorLine(e, 200);
         googleSessionExpired = e instanceof GoogleReadError && e.kind === "sesion";
         cal = null;
       }
@@ -92,7 +91,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
         try {
           mail = await gmailDay({ dateYmd, box: "sent", dataDir });
         } catch (e) {
-          errores.correos = short(e);
+          errores.correos = errorLine(e, 200);
           googleSessionExpired ||= e instanceof GoogleReadError && e.kind === "sesion";
           mail = null;
         }
@@ -102,7 +101,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
   })();
 
   const devJob = devDay(dateYmd, dataDir).catch((e) => {
-    errores.desarrollo = short(e);
+    errores.desarrollo = errorLine(e, 200);
     return undefined;
   });
 
@@ -210,5 +209,5 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
     siguientesPasos: pasos,
     errores,
   };
-  console.log(JSON.stringify(out, null, 2));
+  printJson(out);
 }

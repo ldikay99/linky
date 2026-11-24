@@ -14,7 +14,10 @@ export type AzureAuth = {
 
 export class AzureSessionExpiredError extends Error {
   constructor(detail: string) {
-    super(`AZURE_AUTH_INVALID: ${detail}. Revisa el PAT o inicia sesión de nuevo: npm run linky -- azure login`);
+    super(
+      `AZURE_AUTH_INVALID: ${detail}. El PAT venció o fue revocado (npm run linky -- azure connect --org <url>) ` +
+        "o la sesión web expiró (npm run linky -- azure login).",
+    );
     this.name = "AzureSessionExpiredError";
   }
 }
@@ -48,6 +51,15 @@ export type WorkItem = {
   relations?: Array<{ rel: string; url: string; attributes?: Record<string, unknown> }>;
 };
 
+/** Hijas directas (relación jerárquica), de la más reciente a la más antigua. */
+export function childWorkItemIds(item: Pick<WorkItem, "relations">): number[] {
+  return (item.relations ?? [])
+    .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
+    .map((r) => Number(r.url.split("/").pop()))
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .sort((a, b) => b - a);
+}
+
 export type AttachmentUploadResult = {
   id: string;
   url: string;
@@ -67,6 +79,9 @@ export type AzureClient = {
   uploadAttachment(fileName: string, contentType: string, bytes: Uint8Array): Promise<AttachmentUploadResult>;
   queryByClientKeyMarker(clientKey: string): Promise<number[]>;
 };
+
+/** Holgado para subir imágenes de evidencia; las herramientas MCP de escritura esperan hasta 180 s. */
+const REQUEST_TIMEOUT_MS = 90_000;
 
 export function createHttpAzureClient(auth: AzureAuth, fetchImpl: typeof fetch = fetch): AzureClient {
   const validated = validateOrganizationUrl(auth.organizationUrl);
@@ -94,9 +109,10 @@ export function createHttpAzureClient(auth: AzureAuth, fetchImpl: typeof fetch =
       headers,
       body,
       redirect: SAFE_FETCH_REDIRECT,
-      signal: init?.signal,
+      // Sin respuesta en este tiempo la escritura queda incierta (journal → reconcile), nunca colgada.
+      signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
-    if (!auth.pat) assertAzureAuthenticated(res);
+    assertAzureAuthenticated(res);
     return res;
   }
 

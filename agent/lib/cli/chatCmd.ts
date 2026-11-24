@@ -1,18 +1,19 @@
 /**
  * Google Chat: login + elección del chat (onboarding), lectura, borradores y envío con aprobación.
  */
-import { createHash } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isConversationUrl, loginAndPickChat } from "../chat/browser.js";
 import { loadChatConfig, saveChatConfig } from "../chat/config.js";
 import { readConversation, sendMessage } from "../chat/conversation.js";
 import { DEFAULT_CHAT_TEMPLATES, deliveredOn, myOpenTasks, renderDayMessage } from "../chat/dayMessages.js";
+import { jsonHash } from "../security/hash.js";
 import { linkyDataDir } from "../security/paths.js";
+import { readJsonFile, readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
-import { todayLocalYmd, type argvHelpers } from "./riporHttp.js";
-
-type Argv = ReturnType<typeof argvHelpers>;
+import { dateArg, type Argv } from "./args.js";
+import { printJson } from "./output.js";
+import { todayYmd } from "../planning/dates.js";
 
 export type ChatDraft = {
   text: string;
@@ -24,28 +25,19 @@ export type ChatDraft = {
 };
 type SentLog = Array<{ snapshotHash: string; status: "sent" | "unknown"; at: string }>;
 
-function print(obj: unknown) {
-  console.log(JSON.stringify(obj, null, 2));
-}
-
 export function chatDraftHash(text: string, targetUrl: string): string {
-  return createHash("sha256").update(JSON.stringify({ text, targetUrl })).digest("hex").slice(0, 32);
+  return jsonHash({ text, targetUrl });
 }
 
 const sentLogPath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "chat-sent.json");
 
-async function loadSentLog(dataDir?: string): Promise<SentLog> {
-  try {
-    return JSON.parse(await readFile(sentLogPath(dataDir), "utf8")) as SentLog;
-  } catch {
-    return [];
-  }
-}
+/** Registro de envíos dañado: error. Tratarlo como vacío permitiría reenviar un mensaje ya publicado. */
+const loadSentLog = (dataDir?: string) => readJsonFileOr<SentLog>(sentLogPath(dataDir), []);
 
 async function appendSentLog(entry: SentLog[number], dataDir?: string) {
   const log = (await loadSentLog(dataDir)).filter((e) => e.snapshotHash !== entry.snapshotHash);
   log.push(entry);
-  await writeFile(sentLogPath(dataDir), JSON.stringify(log, null, 2), { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(sentLogPath(dataDir), log);
 }
 
 async function requireTarget(dataDir?: string) {
@@ -59,7 +51,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     const result = await loginAndPickChat({ dataDir, channel: a.arg("--channel") });
     const picked = result.conversation;
     if (!picked) {
-      print({
+      printJson({
         ok: false,
         message: "No se detectó una conversación abierta al cerrar. Repite y cierra la ventana estando dentro del chat.",
         visited: result.visited,
@@ -78,19 +70,19 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       },
       dataDir,
     );
-    print({ ok: true, path: p, target: picked, next: "Confirma con la persona que ese es el chat correcto." });
+    printJson({ ok: true, path: p, target: picked, next: "Confirma con la persona que ese es el chat correcto." });
     return;
   }
 
   if (sub === "status") {
-    print({ config: await loadChatConfig(dataDir) });
+    printJson({ config: await loadChatConfig(dataDir) });
     return;
   }
 
   if (sub === "read") {
     const cfg = await requireTarget(dataDir);
-    const messages = await readConversation(cfg.target.url, { limit: Number(a.arg("--limit") ?? 15), dataDir });
-    print({ target: cfg.target, messages });
+    const messages = await readConversation(cfg.target.url, { limit: Math.max(1, Math.min(100, Number(a.arg("--limit") ?? 15) || 15)), dataDir });
+    printJson({ target: cfg.target, messages });
     return;
   }
 
@@ -107,10 +99,10 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       await saveChatConfig({ ...cfg, templates }, dataDir);
     }
     const sample = { id: 1234, title: "Ejemplo de tarea", state: "En curso", category: "InProgress", project: "Proyecto", url: "https://example.com" };
-    print({
+    printJson({
       templates: { ...DEFAULT_CHAT_TEMPLATES, ...templates },
-      ejemploInicio: renderDayMessage("inicio", { dateYmd: todayLocalYmd(), tareas: [sample] }, templates),
-      ejemploCierre: renderDayMessage("cierre", { dateYmd: todayLocalYmd(), entregadas: [sample], en_curso: [] }, templates),
+      ejemploInicio: renderDayMessage("inicio", { dateYmd: todayYmd(), tareas: [sample] }, templates),
+      ejemploCierre: renderDayMessage("cierre", { dateYmd: todayYmd(), entregadas: [sample], en_curso: [] }, templates),
       marcadores: "{fecha} {tareas} {entregadas} {en_curso}; por línea: {id} {titulo} {estado} {url}; \\n = salto de línea",
     });
     return;
@@ -122,7 +114,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     let text = (file ? await readFile(file, "utf8") : a.arg("--text") ?? "").replace(/\r\n/g, "\n").trim();
     if (!text && (a.has("--inicio") || a.has("--cierre"))) {
       // Generado desde Azure (organización principal o --org) con la plantilla de la persona.
-      const dateYmd = a.arg("--date") ?? todayLocalYmd();
+      const dateYmd = dateArg(a);
       const access = await resolveAzureAccess({ org: a.arg("--org"), dataDir });
       const open = await myOpenTasks({ organizationUrl: access.organizationUrl, auth: access.auth });
       text = a.has("--inicio")
@@ -154,9 +146,8 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       explicitTarget: targetUrl !== cfg.target.url || undefined,
     };
     const out = a.arg("--out") ?? path.join(linkyDataDir(dataDir), "last-chat-draft.json");
-    await mkdir(path.dirname(out), { recursive: true });
-    await writeFile(out, JSON.stringify(draft, null, 2), { encoding: "utf8", mode: 0o600 });
-    print({
+    await writePrivateJson(out, draft);
+    printJson({
       out,
       snapshotHash: draft.snapshotHash,
       destino: targetUrl === cfg.target.url ? cfg.target.title ?? cfg.target.url : targetUrl,
@@ -174,7 +165,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
   if (sub === "send") {
     if (!a.has("--approve")) throw new Error("chat send requiere --approve (aprobación explícita del usuario sobre el borrador).");
     const file = a.arg("--draft") ?? path.join(linkyDataDir(dataDir), "last-chat-draft.json");
-    const draft = JSON.parse(await readFile(file, "utf8")) as ChatDraft;
+    const draft = await readJsonFile<ChatDraft>(file);
     const cfg = await requireTarget(dataDir);
     if (chatDraftHash(draft.text, draft.targetUrl) !== draft.snapshotHash) throw new Error("El borrador fue modificado: genera uno nuevo.");
     if (a.arg("--snapshot") !== draft.snapshotHash) throw new Error("--snapshot no coincide con el borrador aprobado.");
@@ -189,12 +180,11 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
           : "El envío anterior quedó incierto: revisa con `chat read` antes de reenviar (--resend).",
       );
     }
+    // Incierto hasta verificarlo: si el envío se corta a mitad, el siguiente intento pide revisar el chat antes.
+    await appendSentLog({ snapshotHash: draft.snapshotHash, status: "unknown", at: new Date().toISOString() }, dataDir);
     const result = await sendMessage(draft.targetUrl, draft.text, { dataDir });
-    await appendSentLog(
-      { snapshotHash: draft.snapshotHash, status: result.verified ? "sent" : "unknown", at: new Date().toISOString() },
-      dataDir,
-    );
-    print({ ok: result.verified, verified: result.verified, lastMessages: result.lastMessages });
+    if (result.verified) await appendSentLog({ snapshotHash: draft.snapshotHash, status: "sent", at: new Date().toISOString() }, dataDir);
+    printJson({ ok: result.verified, verified: result.verified, lastMessages: result.lastMessages });
     if (!result.verified) process.exitCode = 1;
     return;
   }

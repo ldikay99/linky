@@ -14,6 +14,7 @@ import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from 
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
 import { evaluatePatReminder } from "../security/patLifecycle.js";
+import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 
 export type Check = { area: string; ok: boolean; detail: string; fix?: string };
@@ -22,7 +23,7 @@ async function attempt(area: string, fn: () => Promise<Omit<Check, "area">>): Pr
   try {
     return { area, ...(await fn()) };
   } catch (e) {
-    return { area, ok: false, detail: String((e as Error).message || e).split("\n")[0].slice(0, 200) };
+    return { area, ok: false, detail: errorLine(e, 200) };
   }
 }
 

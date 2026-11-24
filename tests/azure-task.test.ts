@@ -224,4 +224,16 @@ describe("azure task: aprobación con huella", () => {
     expect((await apply(p)).workItemId).toBe(4200);
     expect((await getJournal(p.clientKey, dir))?.status).toBe("completed");
   });
+
+  it("si reconcile no puede leer una Task hija de la HU, la escritura sigue incierta (no se libera)", async () => {
+    const { az, ctx, dir, apply } = await setup();
+    const p = await previewTaskCreate({ parentId: 4100, title: "Revisar cifras por canal - Datos", description: "Se revisaron las cifras.", estimate: 1 }, ctx);
+    az.failNext({ method: "POST", path: /workitems\/\$Task$/, result: "network", when: "before" });
+    await expect(apply(p)).rejects.toThrow(/incierta/);
+    az.failNext({ method: "GET", path: /workitems\/(?!4100$)\d+$/, result: "network" });
+    const rec = await reconcileTaskPreview(p, { auth: ctx.auth, fetchImpl: az.fetch, dataDir: dir });
+    expect(rec[0].estado).toMatch(/sigue incierto/);
+    expect((await getJournal(p.clientKey, dir))?.status).toBe("unknown");
+    await expect(apply(p)).rejects.toThrow(/reconcile/);
+  });
 });

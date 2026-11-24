@@ -2,6 +2,8 @@
  * Ciclo de vida del PAT: fechas USER-REPORTED + reloj del dispositivo.
  * Nunca deriva expiry del string del token ni afirma inspeccionar scopes vía PAT.
  */
+import { daysBetweenYmd, parseYmd, ymdInTimeZone } from "../planning/dates.js";
+
 export type PatScopeChoice = "work_items_rw" | "full_access";
 
 export type PatLifecycleProfile = {
@@ -55,29 +57,6 @@ export function isValidIanaTimeZone(tz: string): boolean {
   }
 }
 
-/** Fecha civil YYYY-MM-DD en la zona IANA dada (reloj del dispositivo / fake). */
-export function civilDateInTimeZone(ms: number, timeZone: string): string {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  return fmt.format(new Date(ms)); // en-CA → YYYY-MM-DD
-}
-
-export function parseYmd(ymd: string): { y: number; m: number; d: number } {
-  if (!DATE_RE.test(ymd)) throw new Error(`Fecha inválida (use YYYY-MM-DD): ${ymd}`);
-  const [y, m, d] = ymd.split("-").map(Number);
-  if (m < 1 || m > 12 || d < 1 || d > 31) throw new Error(`Fecha inválida: ${ymd}`);
-  // Validar calendario con UTC noon trick
-  const probe = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) {
-    throw new Error(`Fecha inválida (día no existe): ${ymd}`);
-  }
-  return { y, m, d };
-}
-
 export function validatePatLifecycleInput(input: {
   createdOn?: string;
   expiresOn: string;
@@ -121,7 +100,7 @@ export function validatePatLifecycleInput(input: {
   const clock = input.clock ?? systemClock;
   const nowMs = input.nowMs ?? clock.nowMs();
   if (!errors.length && isValidIanaTimeZone(input.deviceTimeZone)) {
-    const today = civilDateInTimeZone(nowMs, input.deviceTimeZone);
+    const today = ymdInTimeZone(nowMs, input.deviceTimeZone);
     if (input.expiresOn <= today) {
       errors.push(`expiresOn debe ser una fecha futura en ${input.deviceTimeZone} (hoy local=${today}).`);
     }
@@ -162,20 +141,11 @@ export type PatReminderStatus = {
   /** Nunca incluye token. */
 };
 
-/** Diferencia de fechas civiles en días (expiry - today) en la misma zona. */
-export function daysBetweenYmd(fromYmd: string, toYmd: string): number {
-  const a = parseYmd(fromYmd);
-  const b = parseYmd(toYmd);
-  const from = Date.UTC(a.y, a.m - 1, a.d);
-  const to = Date.UTC(b.y, b.m - 1, b.d);
-  return Math.round((to - from) / 86_400_000);
-}
-
 export function evaluatePatReminder(
   life: Pick<PatLifecycleProfile, "expiresOn" | "deviceTimeZone" | "reminderDaysBefore" | "dateSource">,
   clock: Clock = systemClock,
 ): PatReminderStatus {
-  const todayLocal = civilDateInTimeZone(clock.nowMs(), life.deviceTimeZone);
+  const todayLocal = ymdInTimeZone(clock.nowMs(), life.deviceTimeZone);
   const daysRemaining = daysBetweenYmd(todayLocal, life.expiresOn);
   const window = life.reminderDaysBefore ?? 7;
   if (daysRemaining < 0) {

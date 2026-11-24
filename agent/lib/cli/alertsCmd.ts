@@ -19,15 +19,16 @@ import { workTimeZone } from "../planning/schedule.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 import { applyPatExpiriesFromMail } from "./patMailCmd.js";
-import { openRiporHttpFresh, todayLocalYmd, type argvHelpers } from "./riporHttp.js";
-
-type Argv = ReturnType<typeof argvHelpers>;
+import { openRiporHttpFresh } from "./riporHttp.js";
+import type { Argv } from "./args.js";
+import { printJson } from "./output.js";
+import { errorLine } from "../security/redact.js";
+import { todayYmd } from "../planning/dates.js";
 
 export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
-  const today = todayLocalYmd();
+  const today = todayYmd();
   const now = new Intl.DateTimeFormat("en-GB", { timeZone: workTimeZone(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
   const errores: Record<string, string> = {};
-  const short = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160);
   const rp = await loadRiporProfile(dataDir);
   const laborableHoy = isWorkday(today) && !holidayName(today, rp?.extraHolidays);
   const wd = new Date(`${today}T12:00:00Z`).getUTCDay();
@@ -60,7 +61,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
         journalBloqueado: journal.reason,
       };
     } catch (e) {
-      errores.ripor = short(e);
+      errores.ripor = errorLine(e, 160);
       return undefined;
     }
   })();
@@ -93,7 +94,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
         .filter((t) => t.category === "InProgress")
         .map((t) => ({ id: t.id, titulo: t.title, desde: t.stateChangedAt }));
     } catch (e) {
-      errores.azure = short(e);
+      errores.azure = errorLine(e, 160);
     }
     return { pats, tareas, conectada: reg.orgs.length > 0 };
   })();
@@ -120,7 +121,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
         avisosAzure = mail?.avisosDeAzure;
       }
     } catch (e) {
-      errores.google = short(e);
+      errores.google = errorLine(e, 160);
     }
     return { google, sinClasificar, avisosAzure };
   });
@@ -130,7 +131,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
   try {
     huerfanos = findOrphanBrowsers(dataDir).length;
   } catch (e) {
-    errores.procesos = short(e);
+    errores.procesos = errorLine(e, 160);
   }
   const alertas = buildAlerts({
     todayYmd: today,
@@ -147,5 +148,5 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     google: browser.google,
     sinConfigurar: [...(azure.conectada ? [] : (["azure"] as const)), ...(rp?.setupComplete ? [] : (["ripor"] as const))],
   });
-  console.log(JSON.stringify({ fecha: today, hora: now, alertas, errores }, null, 2));
+  printJson({ fecha: today, hora: now, alertas, errores });
 }

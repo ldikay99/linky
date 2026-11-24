@@ -4,9 +4,10 @@
  * Los remotos se sanean: nunca se imprime ni se usa una credencial incrustada en la URL.
  */
 import { execFileSync } from "node:child_process";
-import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { zonedToUtc } from "../calendar/ics.js";
 
 export type DevConfig = { version: 1; repos: string[]; authorEmails: string[] };
@@ -14,17 +15,12 @@ export type Commit = { repo: string; sha: string; short: string; time: string; m
 
 const configPath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "dev.json");
 
-export async function loadDevConfig(dataDir?: string): Promise<DevConfig | null> {
-  try {
-    return JSON.parse(await readFile(configPath(dataDir), "utf8")) as DevConfig;
-  } catch {
-    return null;
-  }
+export function loadDevConfig(dataDir?: string): Promise<DevConfig | null> {
+  return readJsonFileOr<DevConfig | null>(configPath(dataDir), null);
 }
 
-export async function saveDevConfig(cfg: DevConfig, dataDir?: string): Promise<void> {
-  await mkdir(linkyDataDir(dataDir), { recursive: true, mode: 0o700 });
-  await writeFile(configPath(dataDir), JSON.stringify(cfg, null, 2), { encoding: "utf8", mode: 0o600 });
+export function saveDevConfig(cfg: DevConfig, dataDir?: string): Promise<void> {
+  return writePrivateJson(configPath(dataDir), cfg);
 }
 
 function git(cwd: string, args: string[]): string {
