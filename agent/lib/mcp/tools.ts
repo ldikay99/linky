@@ -45,13 +45,15 @@ export const TOOLS: ToolDef[] = [
   { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema. Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
   {
     name: "linky_day",
-    description: "Todo el día en una llamada: jornada/festivos, actividad Azure, Tasks, reuniones (confirmadas o no), Ripor, desarrollo, borradores de chat y siguientes pasos.",
+    description:
+      "Todo el día en una llamada: jornada/festivos, actividad Azure, Tasks, reuniones (confirmadas o no), Ripor, desarrollo, borradores de chat y siguientes pasos. " +
+      "Si una fuente no carga, el día sale igual: 'fuentes' dice cuál faltó y 'errores' por qué (null = no leído, no vacío).",
     properties: { date: DATE, all: bool("Todas las organizaciones Azure."), mail: bool("Incluir correos enviados (añade ~18 s).") },
     browser: true,
-    timeoutMs: 240_000,
+    timeoutMs: 270_000,
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
-  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 180_000, toArgs: () => ["alerts"] },
+  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
 
   { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).", properties: { month: str("Mes YYYY-MM."), suggest: bool("Sugerir reporte para cada día pendiente.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest" }) },
@@ -203,13 +205,13 @@ export const TOOLS: ToolDef[] = [
     toArgs: (p) => build(["azure", "delete", "--id", String(p.id)], p, { approved: "approve" }),
   },
 
-  { name: "calendar_day", description: "Reuniones del día con Meet y adjuntos (grabaciones, notas, fotos); 'reunion' indica si la persona la confirmó.", properties: { date: DATE }, browser: true, toArgs: (p) => build(["calendar", "day"], p, { date: "date" }) },
-  { name: "calendar_meetings", description: "Eventos confirmados, sin confirmar e ignorados. Preguntar por los sin confirmar.", properties: { date: DATE }, browser: true, toArgs: (p) => build(["calendar", "meetings"], p, { date: "date" }) },
+  { name: "calendar_day", description: "Reuniones del día con Meet y adjuntos (grabaciones, notas, fotos); 'reunion' indica si la persona la confirmó; 'aviso' indica si salió de la vista del día (sin adjuntos).", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "day"], p, { date: "date" }) },
+  { name: "calendar_meetings", description: "Eventos confirmados, sin confirmar e ignorados. Preguntar por los sin confirmar.", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "meetings"], p, { date: "date" }) },
   { name: "calendar_confirm", description: "Marca un evento (por texto del título) como reunión de trabajo. Solo si la persona lo dijo.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => ["calendar", "confirm", "--title", String(p.title)] },
   { name: "calendar_ignore", description: "Marca un evento (por texto del título) como evento general, no reunión.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => ["calendar", "ignore", "--title", String(p.title)] },
   { name: "calendar_download", description: "Descarga adjuntos de reuniones a ~/.linky/evidence/<fecha>/ (Docs→PDF, fotos, chat).", properties: { date: DATE, event: str("Filtrar por texto del título."), only_images: bool("Solo fotos.") }, browser: true, timeoutMs: 300_000, toArgs: (p) => build(["calendar", "download"], p, { date: "date", event: "event", only_images: "only-images" }) },
 
-  { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 120_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
+  { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
   { name: "dev_day", description: "Commits (con enlace y Tasks AB#) y PRs de Azure del día. Solo si la persona desarrolla.", properties: { date: DATE }, toArgs: (p) => build(["dev", "day"], p, { date: "date" }) },
   { name: "dev_repos", description: "Repos registrados para evidencia de desarrollo.", properties: {}, toArgs: () => ["dev", "repos"] },
 

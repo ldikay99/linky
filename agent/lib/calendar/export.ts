@@ -1,45 +1,108 @@
 /**
- * Google Calendar sin API keys: descarga la exportación oficial (Configuración → Importar y exportar)
- * con la sesión de Google del perfil compartido de Linky, en headless. El ZIP se lee en memoria y se borra.
+ * Google Calendar sin API keys, con la sesión de Google del perfil compartido de Linky, en headless.
+ *
+ * 1. Exportación oficial (Configuración → Importar y exportar): el ZIP se pide con la sesión del navegador y se
+ *    lee en memoria. Trae todo (adjuntos, Meet, festivos). Reintentos acotados con espera creciente.
+ * 2. Si la exportación no llega, la vista del día de Calendar: hora, título y respuesta, sin adjuntos ni Meet.
+ * Sesión vencida corta todo de inmediato (no se reintenta). El navegador se cierra siempre.
  */
-import { readFile, rm } from "node:fs/promises";
-import { openSharedBrowser, safeBrowserError } from "../browser/shared.js";
+import { openSharedBrowser } from "../browser/shared.js";
+import {
+  asGoogleError,
+  googleError,
+  GoogleReadError,
+  isSignedOutUrl,
+  looksLikeSignInHtml,
+  retryGoogle,
+  stderrLog,
+  type BrowserDeps,
+} from "../browser/googleRead.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { eventsOnDate, parseIcs, type DayEvent } from "./ics.js";
 import { unzipEntries } from "./zip.js";
 import { classifyEvent, type MeetingRules } from "./meetings.js";
+import { openDayView, readDayViewEvents } from "./agenda.js";
+import { holidayName } from "../ripor/holidays.js";
 import { workTimeZone } from "../planning/schedule.js";
 
 const EXPORT_URL = "https://calendar.google.com/calendar/exporticalzip";
 
+type Ctx = import("playwright-core").BrowserContext;
+type Page = import("playwright-core").Page;
+
 export type CalendarFile = { name: string; ics: string };
 
-export async function downloadCalendarExport(opts?: { dataDir?: string }): Promise<CalendarFile[]> {
-  const context = await openSharedBrowser({ headless: true, dataDir: opts?.dataDir });
-  try {
-    if (!(await hasGoogleSession(context))) {
-      throw new Error("No hay sesión de Google en el perfil de Linky. Ejecuta: npm run linky -- google login");
-    }
-    const page = context.pages()[0] ?? (await context.newPage());
-    let zipPath: string | null = null;
-    try {
-      const [download] = await Promise.all([
-        page.waitForEvent("download", { timeout: 90_000 }),
-        page.goto(EXPORT_URL).catch(() => undefined), // la navegación "falla" porque termina en descarga
-      ]);
-      zipPath = await download.path();
-      const buf = await readFile(zipPath!);
-      return unzipEntries(buf)
-        .filter((e) => e.name.toLowerCase().endsWith(".ics"))
-        .map((e) => ({ name: e.name.replace(/\.ics$/i, ""), ics: e.data.toString("utf8") }));
-    } catch (e) {
-      throw safeBrowserError(e, "No se pudo exportar Google Calendar");
-    } finally {
-      if (zipPath) await rm(zipPath, { force: true }).catch(() => undefined);
-    }
-  } finally {
-    await context.close().catch(() => undefined);
+/** Tiempos por paso (ms). El total cabe en el tiempo máximo de las herramientas MCP que leen Calendar. */
+export const CALENDAR_TIMEOUTS = {
+  /** Presupuesto total de la lectura (exportación + reintentos + vista del día). */
+  totalMs: 110_000,
+  /** Tiempo de cada intento de exportación (el ZIP de calendarios grandes tarda). */
+  exportAttemptMs: [40_000, 50_000],
+  /** Espera antes del segundo intento (crece ×2 en los siguientes). */
+  retryDelayMs: 2_000,
+  /** Reservado para la vista del día si la exportación no llega. */
+  dayViewMs: 30_000,
+};
+
+/** Un intento de exportación: ZIP → archivos .ics; inicio de sesión → `sesion`; otra respuesta → `cambio`. */
+export async function fetchCalendarExport(context: Ctx, timeoutMs: number): Promise<CalendarFile[]> {
+  const res = await context.request.get(EXPORT_URL, { timeout: timeoutMs, maxRedirects: 10, failOnStatusCode: false });
+  if (isSignedOutUrl(res.url()) || res.status() === 401) throw googleError("sesion", "Calendar");
+  if (res.status() === 429 || res.status() >= 500) throw googleError("lenta", "Calendar", `HTTP ${res.status()}`);
+  const body = await res.body();
+  if (body.length > 3 && body[0] === 0x50 && body[1] === 0x4b) {
+    return unzipEntries(body)
+      .filter((e) => e.name.toLowerCase().endsWith(".ics"))
+      .map((e) => ({ name: e.name.replace(/\.ics$/i, ""), ics: e.data.toString("utf8") }));
   }
+  if (looksLikeSignInHtml(body.toString("utf8"))) throw googleError("sesion", "Calendar");
+  throw googleError("cambio", "Calendar", `la exportación respondió HTTP ${res.status()} sin ZIP`);
+}
+
+async function requireSession(context: Ctx): Promise<void> {
+  if (!(await hasGoogleSession(context))) {
+    throw new GoogleReadError("sesion", "Calendar", "Calendar: no hay sesión de Google en el perfil de Linky. Ejecuta: npm run linky -- google login");
+  }
+}
+
+/**
+ * Exportación con reintentos. Si Google responde con inicio de sesión, `renew` abre Calendar en el navegador
+ * (renueva la sesión del servicio o confirma que venció) y se pide de nuevo una sola vez.
+ */
+function exportWithRetries(context: Ctx, budgetMs: number, deps: BrowserDeps, renew: (timeoutMs: number) => Promise<unknown>): Promise<CalendarFile[]> {
+  const t = CALENDAR_TIMEOUTS.exportAttemptMs;
+  let renewed = false;
+  const fetchOnce = async (timeoutMs: number) => {
+    const deadline = Date.now() + timeoutMs;
+    try {
+      return await fetchCalendarExport(context, timeoutMs);
+    } catch (e) {
+      if (!(e instanceof GoogleReadError && e.kind === "sesion")) throw e;
+      if (renewed) throw googleError("cambio", "Calendar", "la exportación pide iniciar sesión aunque Calendar abrió");
+      await renew(Math.max(5_000, deadline - Date.now())); // lanza `sesion` si de verdad venció
+      renewed = true;
+      return fetchCalendarExport(context, Math.max(5_000, deadline - Date.now())).catch((again) => {
+        if (again instanceof GoogleReadError && again.kind === "sesion") {
+          throw googleError("cambio", "Calendar", "la exportación pide iniciar sesión aunque Calendar abrió");
+        }
+        throw again;
+      });
+    }
+  };
+  return retryGoogle(
+    "Calendar",
+    "exportación",
+    {
+      attempts: t.length,
+      baseDelayMs: CALENDAR_TIMEOUTS.retryDelayMs,
+      budgetMs,
+      sleep: deps.sleep,
+      now: deps.now,
+      onRetry: ({ attempt, waitMs }) =>
+        (deps.log ?? stderrLog)(`Calendar: la exportación no llegó (intento ${attempt}); reintento en ${Math.round(waitMs / 1000)} s.`),
+    },
+    (attempt, remaining) => fetchOnce(Math.min(t[attempt - 1], remaining)),
+  );
 }
 
 /** Calendario principal = el que se llama como la cuenta (correo), no grupos/festivos/importados. */
@@ -59,6 +122,10 @@ export type CalendarDay = {
   events: Array<DayEvent & { calendar: string; reunion: boolean | null }>;
   holidays: string[];
   calendars: string[];
+  /** De dónde salió: exportación completa o vista del día (sin adjuntos, Meet ni enlaces). */
+  fuente?: "exportacion" | "vista del día";
+  /** Qué faltó y por qué, cuando no se usó la exportación. */
+  aviso?: string;
 };
 
 export function calendarDay(
@@ -80,5 +147,67 @@ export function calendarDay(
     if (!opts?.allCalendars && f !== primary) continue;
     events.push(...day.map((e) => ({ ...e, calendar: f.name, reunion: opts?.rules ? classifyEvent(e.title, opts.rules) : null })));
   }
-  return { dateYmd, timeZone: tz, account, events, holidays, calendars: files.map((f) => f.name) };
+  return { dateYmd, timeZone: tz, account, events, holidays, calendars: files.map((f) => f.name), fuente: "exportacion" };
+}
+
+/**
+ * El día de Calendar con la mejor fuente disponible: exportación (con reintentos) y, si no llega, la vista del día.
+ * `mode: "vista"` salta la exportación. Lanza `GoogleReadError` con un aviso corto si ninguna fuente sirve.
+ */
+export async function readCalendarDay(input: {
+  dateYmd: string;
+  dataDir?: string;
+  rules?: MeetingRules;
+  allCalendars?: boolean;
+  timeZone?: string;
+  mode?: "auto" | "vista";
+  deps?: BrowserDeps;
+}): Promise<CalendarDay> {
+  const deps = input.deps ?? {};
+  const now = deps.now ?? Date.now;
+  const start = now();
+  const remaining = () => CALENDAR_TIMEOUTS.totalMs - (now() - start);
+  const context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir });
+  // Vista del día: se abre a lo sumo una vez y sirve para renovar la sesión de Calendar y como alternativa.
+  let view: Page | undefined;
+  const ensureView = async (timeoutMs: number) => (view ??= await openDayView(context, input.dateYmd, timeoutMs));
+  try {
+    await requireSession(context);
+    let exportError: GoogleReadError | undefined;
+    if (input.mode !== "vista") {
+      try {
+        const files = await exportWithRetries(context, remaining() - CALENDAR_TIMEOUTS.dayViewMs, deps, ensureView);
+        return calendarDay(files, input.dateYmd, { timeZone: input.timeZone, allCalendars: input.allCalendars, rules: input.rules });
+      } catch (e) {
+        exportError = asGoogleError(e, "Calendar", "exportación");
+        if (exportError.kind === "sesion") throw exportError;
+        (deps.log ?? stderrLog)(`Calendar: la exportación no llegó (${exportError.kind === "lenta" ? "tiempo agotado" : "respuesta no reconocida"}); leyendo la vista del día.`);
+      }
+    }
+    let events: DayEvent[];
+    try {
+      const page = await ensureView(Math.max(5_000, remaining()));
+      events = await readDayViewEvents(page, Math.max(2_000, remaining()));
+    } catch (e) {
+      const viewError = asGoogleError(e, "Calendar", "vista del día");
+      if (!exportError || viewError.kind === "sesion") throw viewError;
+      const kind = exportError.kind === "lenta" && viewError.kind === "lenta" ? "lenta" : "cambio";
+      throw googleError(kind, "Calendar", "exportación y vista del día");
+    }
+    const holiday = holidayName(input.dateYmd);
+    return {
+      dateYmd: input.dateYmd,
+      timeZone: input.timeZone ?? workTimeZone(),
+      events: events.map((e) => ({ ...e, calendar: "vista del día", reunion: input.rules ? classifyEvent(e.title, input.rules) : null })),
+      holidays: holiday ? [holiday] : [],
+      calendars: [],
+      fuente: "vista del día",
+      aviso:
+        `${exportError ? "La exportación de Calendar no llegó; " : ""}reuniones leídas de la vista del día, ` +
+        "sin adjuntos, Meet ni enlaces. Festivos según el calendario de Colombia.",
+    };
+  } finally {
+    await view?.close().catch(() => undefined);
+    await context.close().catch(() => undefined);
+  }
 }
