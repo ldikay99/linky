@@ -54,7 +54,8 @@ export function runCli(
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [TSX_CLI, MAIN, ...args], {
       cwd: ROOT,
-      env: { ...process.env, ...opts.env, NO_COLOR: "1" },
+      // Quién accede a los secretos (auditoría): mcp, salvo que el proceso que llama diga otra cosa (la web).
+      env: { ...process.env, LINKY_SECRET_ACTOR: process.env.LINKY_SECRET_ACTOR || "mcp", ...opts.env, NO_COLOR: "1" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32",

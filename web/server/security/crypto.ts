@@ -4,6 +4,8 @@
  * el identificador del registro va como AAD, así un dato no se puede mover a otro registro.
  */
 import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
+import { auditedSecretStore, recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
+import { WEB_MASTER_KEY, createOsKeyringSecretStore } from "../../../agent/lib/security/secretStore.js";
 
 const VERSION = 1;
 
@@ -69,23 +71,21 @@ export function safeEqual(a: string, b: string): boolean {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 
-/** Clave maestra: variable de entorno o, en modo single, el llavero del sistema (se crea la primera vez). */
-export async function resolveMasterKey(fromEnv: string | undefined): Promise<Buffer> {
+/**
+ * Clave maestra: variable de entorno, archivo (secreto de Docker) o, en modo single, el llavero del sistema (se crea
+ * la primera vez). Pasa por el servicio de secretos de Linky: cada lectura o creación queda en la auditoría.
+ */
+export async function resolveMasterKey(fromEnv: string | undefined, source: "env" | "file" = "env"): Promise<Buffer> {
   if (fromEnv) {
     const k = Buffer.from(fromEnv.trim(), "base64");
+    recordSecretAccess("web.master-key", "read", k.length === 32 ? "ok" : "error", source);
     if (k.length !== 32) throw new Error("LINKY_WEB_MASTER_KEY debe ser de 32 bytes en base64.");
     return k;
   }
-  const { Entry } = await import("@napi-rs/keyring");
-  const entry = new Entry("linky-web", "master-key");
-  let stored: string | null = null;
-  try {
-    stored = entry.getPassword();
-  } catch {
-    stored = null;
-  }
+  const keyring = auditedSecretStore(await createOsKeyringSecretStore());
+  const stored = await keyring.get(WEB_MASTER_KEY.service, WEB_MASTER_KEY.account);
   if (stored) return Buffer.from(stored, "base64");
   const k = randomBytes(32);
-  entry.setPassword(k.toString("base64"));
+  await keyring.set(WEB_MASTER_KEY.service, WEB_MASTER_KEY.account, k.toString("base64"));
   return k;
 }

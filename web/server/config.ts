@@ -6,6 +6,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
 /** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
@@ -73,12 +74,18 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const e = Env.parse(env);
+  // La lectura de la clave maestra se audita al usarla (resolveMasterKey); aquí solo se sabe de dónde viene.
+  const masterKeySource = e.LINKY_WEB_MASTER_KEY_FILE ? ("file" as const) : ("env" as const);
   if (e.LINKY_WEB_MASTER_KEY_FILE) e.LINKY_WEB_MASTER_KEY = readFileSync(e.LINKY_WEB_MASTER_KEY_FILE, "utf8").trim();
   // Los SDK de los proveedores leen su clave del entorno: la del archivo se pone en la variable del proveedor elegido.
   const keyEnv = e.LINKY_AI_PROVIDER in AI_KEY_ENV ? AI_KEY_ENV[e.LINKY_AI_PROVIDER as keyof typeof AI_KEY_ENV] : null;
-  if (keyEnv && e.LINKY_AI_API_KEY_FILE && !env[keyEnv]?.trim() && existsSync(e.LINKY_AI_API_KEY_FILE)) {
-    const key = readFileSync(e.LINKY_AI_API_KEY_FILE, "utf8").trim();
-    if (key) env[keyEnv] = key;
+  if (keyEnv) {
+    if (env[keyEnv]?.trim()) recordSecretAccess("ai.api-key", "read", "ok", "env");
+    else if (e.LINKY_AI_API_KEY_FILE && existsSync(e.LINKY_AI_API_KEY_FILE)) {
+      const key = readFileSync(e.LINKY_AI_API_KEY_FILE, "utf8").trim();
+      if (key) env[keyEnv] = key;
+      recordSecretAccess("ai.api-key", "read", key ? "ok" : "missing", "file");
+    } else recordSecretAccess("ai.api-key", "read", "missing", e.LINKY_AI_API_KEY_FILE ? "file" : "env");
   }
   const loopback = LOOPBACK.has(e.LINKY_WEB_HOST);
   const httpOk = e.LINKY_WEB_ALLOW_HTTP === "1" && (!e.LINKY_WEB_PUBLIC_URL || LOOPBACK.has(new URL(e.LINKY_WEB_PUBLIC_URL).hostname));
@@ -89,6 +96,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     throw new Error("En modo multi la clave maestra va por LINKY_WEB_MASTER_KEY (o el gestor de secretos del despliegue).");
   }
   const databaseUrl = e.DATABASE_URL?.trim();
+  if (databaseUrl && e.LINKY_WEB_DATABASE_PASSWORD_FILE) recordSecretAccess("database.password", "read", "ok", "file");
   const database = databaseUrl
     ? {
         url: databaseUrl,
@@ -112,6 +120,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     tenancy: e.LINKY_WEB_TENANCY,
     database,
     masterKey: e.LINKY_WEB_MASTER_KEY,
+    masterKeySource,
     secretBackend: e.LINKY_WEB_SECRET_BACKEND,
     interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1",
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,

@@ -12,7 +12,7 @@ import pg from "pg";
 import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { sealer } from "./sealed.js";
-import { THROTTLE_KEEP_MS, isUuid, type DatabaseConfig, type FileRow, type FileUsage, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
+import { THROTTLE_KEEP_MS, isUuid, type DatabaseConfig, type FileRow, type FileUsage, type MemoryKind, type Role, type SecretAccessRow, type Store, type StoredHistory, type UserRow } from "./types.js";
 
 type Row = Record<string, unknown>;
 type Db = Pick<pg.PoolClient, "query">;
@@ -213,6 +213,31 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         userId: r.user_id ? String(r.user_id) : null,
         action: String(r.action),
         detail: r.detail === null ? null : String(r.detail),
+        at: ms(r.at),
+      }));
+    },
+
+    async addSecretAccess(entries) {
+      if (!entries.length) return;
+      const cols = ["user_id", "actor", "pid", "secret", "action", "result", "backend", "at"];
+      const values: unknown[] = [];
+      const rows = entries.map((e, i) => {
+        values.push(e.userId && isUuid(e.userId) ? e.userId : null, e.actor, e.pid, e.secret, e.action, e.result, e.backend, at(e.at));
+        return `(${cols.map((_, j) => `$${i * cols.length + j + 1}`).join(", ")})`;
+      });
+      await pool.query(`INSERT INTO secret_access (${cols.join(", ")}) VALUES ${rows.join(", ")}`, values);
+    },
+
+    async secretAccessEntries(limit) {
+      return ((await pool.query("SELECT * FROM secret_access ORDER BY at DESC, id DESC LIMIT $1", [limit])).rows as Row[]).map((r) => ({
+        id: Number(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        actor: r.actor as SecretAccessRow["actor"],
+        pid: r.pid === null ? null : Number(r.pid),
+        secret: String(r.secret),
+        action: r.action as SecretAccessRow["action"],
+        result: r.result as SecretAccessRow["result"],
+        backend: String(r.backend),
         at: ms(r.at),
       }));
     },

@@ -14,6 +14,22 @@ export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; 
 export type ThrottleRow = { failures: number; lastFailureAt: number; lockedUntil: number | null };
 export type AuditRow = { id: number; userId: string | null; action: string; detail: string | null; at: number };
 /**
+ * Acceso a un secreto (ver agent/lib/security/secretAudit.ts): proceso (web, cli, mcp) y su pid, persona dueña del
+ * secreto (null: del equipo, como la clave maestra), nombre lógico, acción, resultado y almacén. Sin el valor.
+ */
+export type SecretAccessRow = {
+  id: number;
+  userId: string | null;
+  actor: "web" | "cli" | "mcp";
+  pid: number | null;
+  secret: string;
+  action: "read" | "write" | "delete";
+  result: "ok" | "missing" | "error";
+  backend: string;
+  at: number;
+};
+export type NewSecretAccess = Omit<SecretAccessRow, "id">;
+/**
  * Adjunto. `blob` es el nombre opaco del archivo cifrado en disco y `digest` la huella HMAC con la clave de la persona.
  * Los dos son null en un adjunto del formato anterior (`files/<persona>/<id>.bin`) que aún no se recifró.
  */
@@ -67,6 +83,11 @@ export interface Store {
 
   /** Lo más reciente primero. */
   auditEntries(limit: number): Promise<AuditRow[]>;
+
+  /** Registra accesos a secretos (en orden). Solo crece, como la auditoría. */
+  addSecretAccess(entries: NewSecretAccess[]): Promise<void>;
+  /** Lo más reciente primero. */
+  secretAccessEntries(limit: number): Promise<SecretAccessRow[]>;
 
   // ---- usuarios (el correo se guarda en minúsculas y es único)
   /** Ids de todas las personas (tareas de mantenimiento: recifrado y limpieza de adjuntos). */

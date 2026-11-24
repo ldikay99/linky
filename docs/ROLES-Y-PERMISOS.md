@@ -22,7 +22,7 @@ permisos de admin. El servidor valida el rol en cada ruta: una ruta de admin res
 | Ver y aprobar las vistas previas de sus registros | Sí | Sí |
 | Ver sus conversaciones, memoria y adjuntos | Sí | Sí |
 | Crear, desactivar y desbloquear cuentas, y asignar roles | No | Sí |
-| Consultar el registro de auditoría | No | Sí |
+| Consultar el registro de auditoría y de accesos a secretos | No | Sí |
 | Ver conversaciones, memoria, adjuntos o tokens de otra persona | No | No |
 | Aprobar o aplicar registros en nombre de otra persona | No | No |
 

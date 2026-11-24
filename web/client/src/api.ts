@@ -3,7 +3,7 @@
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
 import { MSG } from "../../shared/messages";
-import type { AccountLink, AdminUser, AuditEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AccountLink, AdminUser, AuditEntry, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -105,6 +105,7 @@ export const api = {
   unlockPerson: (id: string) => request<AdminUser>("POST", `/api/admin/users/${id}/unlock`, {}),
   personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
+  secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
 
   session: () => request<SessionInfo>("GET", "/api/session"),
   completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),

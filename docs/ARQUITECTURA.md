@@ -27,7 +27,8 @@ flowchart TB
   end
 
   cli["CLI de Linky<br>agent/lib/cli/main.ts"]
-  datos[("~/.linky<br>perfil, previews, journal")]
+  servsec["Servicio de secretos con auditoría<br>agent/lib/security/secretStore.ts"]
+  datos[("~/.linky<br>perfil, previews, journal,<br>registro de accesos a secretos")]
   secretos[("Llavero del sistema<br>o bóveda vault.json")]
   nav["Navegador de Linky<br>Playwright · browser-profiles/linky"]
 
@@ -56,8 +57,12 @@ flowchart TB
   keyring --- store
   keyring --- files
   keyring -.->|LINKY_VAULT_KEY| cli
+  keyring -.->|clave maestra| servsec
   cli --> datos
-  cli --> secretos
+  cli --> servsec
+  servsec --> secretos
+  servsec -.->|"accesos: CLI y MCP"| datos
+  servsec -.->|"accesos: web"| store
   cli --> azure
   cli --> ripor
   cli --> git
@@ -76,7 +81,8 @@ flowchart TB
 | Store | `web/server/store/` | SQLite (`node:sqlite`) sin `DATABASE_URL`; PostgreSQL (`pg`) con ella, con Row Level Security por persona. Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md). |
 | Cifrado de la web | `web/server/security/crypto.ts`, `store/sealed.ts` | Claves `data`, `files`, `files-mac` y `vault` por persona, derivadas de la clave maestra. |
 | Espacio por persona | `web/server/linky/workspace.ts` | Modo `single`: el `~/.linky` y el llavero de la dueña. Modo `multi`: `users/<id>/linky` y su bóveda. |
-| Secretos del CLI | `agent/lib/security/` | PAT y cookies en el llavero del sistema; con `LINKY_VAULT_KEY`, en la bóveda cifrada. |
+| Servicio de secretos | `agent/lib/security/secretStore.ts`, `secretAudit.ts` | Una sola entrada (`openSecretStore`) para PATs, cookies de Azure y Ripor y la clave maestra de la web: llavero del sistema o, con `LINKY_VAULT_KEY`, bóveda cifrada. Registra cada acceso (proceso, secreto por nombre lógico, acción, resultado), nunca el valor. |
+| Auditoría de secretos | `web/server/security/secretAccess.ts` | En la web, a la tabla `secret_access` (el admin la ve en Personas → Secretos); cada llamada al CLI deja sus accesos en un archivo propio que pasa a la base. Sin la web, a `~/.linky/secrets/access-log.jsonl` (`linky secrets audit`). |
 | Navegador de Linky | `agent/lib/browser/` | Un perfil propio (Chrome o Edge). Inicio de sesión visible una vez; Calendar, Gmail y Chat sin ventana. |
 | Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. |
 | Ripor | `agent/lib/ripor/http/` | Las mismas peticiones del formulario de `ripor.co/u/horas` con la sesión guardada. |

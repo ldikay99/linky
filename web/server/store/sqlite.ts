@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { sealer } from "./sealed.js";
-import { THROTTLE_KEEP_MS, type FileRow, type FileUsage, type MemoryKind, type Role, type Store, type StoredHistory, type UserRow } from "./types.js";
+import { THROTTLE_KEEP_MS, type FileRow, type FileUsage, type MemoryKind, type Role, type SecretAccessRow, type Store, type StoredHistory, type UserRow } from "./types.js";
 
 type Row = Record<string, unknown>;
 
@@ -111,6 +111,28 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         userId: r.user_id ? String(r.user_id) : null,
         action: String(r.action),
         detail: r.detail === null ? null : String(r.detail),
+        at: Number(r.at),
+      }));
+    },
+
+    async addSecretAccess(entries) {
+      if (!entries.length) return;
+      const ins = db.prepare("INSERT INTO secret_access (user_id, actor, pid, secret, action, result, backend, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+      tx(() => {
+        for (const e of entries) ins.run(e.userId, e.actor, e.pid, e.secret, e.action, e.result, e.backend, e.at);
+      });
+    },
+
+    async secretAccessEntries(limit) {
+      return (db.prepare("SELECT * FROM secret_access ORDER BY at DESC, id DESC LIMIT ?").all(limit) as Row[]).map((r) => ({
+        id: Number(r.id),
+        userId: r.user_id ? String(r.user_id) : null,
+        actor: r.actor as SecretAccessRow["actor"],
+        pid: r.pid === null ? null : Number(r.pid),
+        secret: String(r.secret),
+        action: r.action as SecretAccessRow["action"],
+        result: r.result as SecretAccessRow["result"],
+        backend: String(r.backend),
         at: Number(r.at),
       }));
     },

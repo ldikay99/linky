@@ -1,6 +1,7 @@
 import { access } from "node:fs/promises";
 import path from "node:path";
 import { secretsDir } from "./paths.js";
+import { auditedSecretStore, recordSecretAccess } from "./secretAudit.js";
 import {
   createEnvSecretStore,
   createKeyringSecretStore,
@@ -47,24 +48,24 @@ export async function saveAzurePat(
   await assertNoLegacyPlaintextSecretFile(opts?.dataDir);
 
   if (opts?.store) {
-    await opts.store.set(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT, trimmed);
+    await auditedSecretStore(opts.store).set(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT, trimmed);
     return { backend: opts.store.backend, locator: describeBackend(opts.store.backend) };
   }
 
   try {
-    const keyring = await createKeyringSecretStore();
+    const keyring = auditedSecretStore(await createKeyringSecretStore());
     await keyring.set(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT, trimmed);
     return { backend: "keyring", locator: describeBackend("keyring") };
   } catch (e) {
     const reason = (e as Error).message || String(e);
     const fb = opts?.fallbackBackend ?? (process.env.LINKY_SECRET_BACKEND as "env" | "session" | undefined);
     if (fb === "env") {
-      const envStore = createEnvSecretStore();
+      const envStore = auditedSecretStore(createEnvSecretStore());
       await envStore.set(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT, trimmed);
       return { backend: "env", locator: describeBackend("env") };
     }
     if (fb === "session") {
-      const session = createSessionSecretStore();
+      const session = auditedSecretStore(createSessionSecretStore());
       await session.set(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT, trimmed);
       return { backend: "session", locator: describeBackend("session") };
     }
@@ -80,19 +81,24 @@ export async function readAzurePat(opts?: { store?: SecretStore; dataDir?: strin
   await assertNoLegacyPlaintextSecretFile(opts?.dataDir);
 
   const fromEnv = process.env.LINKY_AZURE_PAT?.trim();
-  if (fromEnv) return fromEnv;
-
-  if (opts?.store) {
-    return opts.store.get(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT);
+  if (fromEnv) {
+    recordSecretAccess("azure.pat", "read", "ok", "env");
+    return fromEnv;
   }
 
-  // Sesión en memoria
-  const session = createSessionSecretStore();
-  const fromSession = await session.get(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT);
-  if (fromSession) return fromSession;
+  if (opts?.store) {
+    return auditedSecretStore(opts.store).get(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT);
+  }
+
+  // Sesión en memoria (si no está, el acceso que cuenta es el del llavero)
+  const fromSession = await createSessionSecretStore().get(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT);
+  if (fromSession) {
+    recordSecretAccess("azure.pat", "read", "ok", "session");
+    return fromSession;
+  }
 
   try {
-    const keyring = await createKeyringSecretStore();
+    const keyring = auditedSecretStore(await createKeyringSecretStore());
     return await keyring.get(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT);
   } catch {
     return null;

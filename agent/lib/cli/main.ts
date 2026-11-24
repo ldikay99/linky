@@ -60,6 +60,7 @@ import { cleanupLinkyBrowsers } from "../browser/cleanup.js";
 import { runMailCommand } from "./mailCmd.js";
 import { runDevCommand } from "./devCmd.js";
 import { runAlerts } from "./alertsCmd.js";
+import { runSecretsCommand } from "./secretsCmd.js";
 
 function arg(flag: string): string | undefined {
   const i = process.argv.indexOf(flag);
@@ -588,6 +589,9 @@ async function main() {
     case "azure":
       await runAzureCommand(process.argv[3], argvHelpers(), dataDir());
       break;
+    case "secrets":
+      await runSecretsCommand(process.argv[3], argvHelpers(), dataDir());
+      break;
     case "ripor": {
       const sub = process.argv[3];
       if (sub === "setup") await cmdRiporSetup();
@@ -621,10 +625,10 @@ HTTP con la sesión del usuario (keyring); navegador solo en "ripor login". --mo
     default:
       console.log(renderBanner());
       console.log(`Linky CLI
-Comandos: welcome | doctor | day | alerts | cleanup | mcp | mcp-config | onboarding | plan | preview | apply | reconcile | drafts | status | azure | ripor | google | chat | calendar | mail | dev | browser
+Comandos: welcome | doctor | day | alerts | cleanup | mcp | mcp-config | onboarding | plan | preview | apply | reconcile | drafts | status | azure | ripor | google | chat | calendar | mail | dev | browser | secrets
 Flags: --data-dir --mock --secret-backend env|session --approve --by --snapshot --key
 Ripor: ripor login|catalog|setup|list|preview|apply|delete-preview|reconcile|status (URL https://ripor.co/u/horas)
-PAT: keyring OS; alternativa explícita env/session. Nunca archivo plaintext.
+PAT: keyring OS; alternativa explícita env/session. Nunca archivo plaintext. Accesos a secretos: secrets audit.
 Expiry/scopes: user-reported (no se leen del string PAT). Recordatorio OS solo opt-in.
 Scheduling no se activa al instalar.`);
       process.exit(cmd ? 1 : 0);

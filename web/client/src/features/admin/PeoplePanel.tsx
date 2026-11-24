@@ -1,15 +1,32 @@
 /**
  * Personas (solo admin): crear cuentas con enlace de activación, cambiar rol, desactivar, desbloquear, dar un enlace
- * para una contraseña nueva y ver la auditoría. El servidor vuelve a validar el rol en cada ruta.
+ * para una contraseña nueva y ver la auditoría (acciones y accesos a secretos). El servidor vuelve a validar el rol en cada ruta.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { AccountLink, AdminUser, AuditEntry, SessionInfo } from "../../../../shared/protocol";
+import type { AccountLink, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
 
 const ROLE: Record<AdminUser["role"], string> = { owner: "Dueña", admin: "Admin", member: "Miembro" };
+const SECRET: Record<string, string> = {
+  "azure.pat": "Token de Azure DevOps",
+  "azure.web-session": "Sesión web de Azure",
+  "ripor.session": "Sesión de Ripor",
+  "web.master-key": "Clave maestra",
+  "web.vault-key": "Clave de la bóveda",
+  "ai.api-key": "Clave del proveedor de IA",
+  "database.password": "Contraseña de la base",
+};
+const ACTION: Record<SecretAccessEntry["action"], string> = { read: "Leer", write: "Escribir", delete: "Borrar" };
+const RESULT: Record<SecretAccessEntry["result"], string> = { ok: "correcto", missing: "no existe", error: "error" };
+/** "azure.pat:contoso" → "Token de Azure DevOps (contoso)". */
+function secretLabel(name: string) {
+  const [base, scope] = name.split(":", 2);
+  const label = SECRET[base] ?? name;
+  return scope && SECRET[base] ? `${label} (${scope})` : label;
+}
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function LinkBox({ data, onClose }: { data: AccountLink; onClose: () => void }) {
@@ -40,7 +57,8 @@ function LinkBox({ data, onClose }: { data: AccountLink; onClose: () => void }) 
 export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const [people, setPeople] = useState<AdminUser[] | null>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
-  const [tab, setTab] = useState<"people" | "audit">("people");
+  const [secrets, setSecrets] = useState<SecretAccessEntry[] | null>(null);
+  const [tab, setTab] = useState<"people" | "audit" | "secrets">("people");
   const [form, setForm] = useState({ name: "", email: "", role: "member" as "admin" | "member" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -61,6 +79,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
     if (!open) return;
     void load();
     if (tab === "audit") void api.audit().then(setAudit, (e: Error) => toast("error", e.message));
+    if (tab === "secrets") void api.secretAccess().then(setSecrets, (e: Error) => toast("error", e.message));
   }, [open, tab, load, toast]);
 
   const act = async (fn: () => Promise<unknown>, ok: string) => {
@@ -111,6 +130,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
           </button>
           <button type="button" role="tab" aria-selected={tab === "audit"} className={tab === "audit" ? "is-active" : ""} onClick={() => setTab("audit")}>
             Auditoría
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "secrets"} className={tab === "secrets" ? "is-active" : ""} onClick={() => setTab("secrets")}>
+            Secretos
           </button>
         </div>
         <div className="sheet__body">
@@ -218,6 +240,29 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                 </ul>
               )}
             </>
+          ) : tab === "secrets" ? (
+            secrets === null ? (
+              <div className="center pad">
+                <Spinner size={20} />
+              </div>
+            ) : (
+              <ul className="audit-list" aria-label="Accesos a secretos">
+                {secrets.map((a) => (
+                  <li key={a.id}>
+                    <span className="audit-list__at">{when(a.at)}</span>
+                    <span className="audit-list__action">
+                      {ACTION[a.action]} · {secretLabel(a.secret)}
+                    </span>
+                    <span className="audit-list__who">{a.who ?? (a.userId ? "cuenta borrada" : "equipo")}</span>
+                    <span className="audit-list__detail">
+                      {a.result === "error" ? <span className="tag tag--warn">{RESULT[a.result]}</span> : RESULT[a.result]} · {a.actor}
+                      {a.pid !== null ? ` #${a.pid}` : ""} · {a.backend}
+                    </span>
+                  </li>
+                ))}
+                {!secrets.length && <li className="muted small">Sin registros.</li>}
+              </ul>
+            )
           ) : audit === null ? (
             <div className="center pad">
               <Spinner size={20} />
