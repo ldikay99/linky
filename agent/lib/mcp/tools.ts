@@ -17,12 +17,13 @@ export type ToolDef = {
 const str = (description: string): Prop => ({ type: "string", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
 const num = (description: string): Prop => ({ type: "number", description });
-const DATE = str("Fecha YYYY-MM-DD (por defecto hoy en el equipo).");
+const DATE = str("Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada).");
 
+/** `--nombre=valor`: un texto que empiece con "--" (p. ej. "--approve") nunca se lee como otra opción del CLI. */
 function flag(args: string[], name: string, v: unknown) {
   if (v === undefined || v === null || v === "" || v === false) return;
   if (v === true) args.push(`--${name}`);
-  else args.push(`--${name}`, String(v));
+  else args.push(`--${name}=${String(v)}`);
 }
 
 function build(base: string[], p: Record<string, unknown>, map: Record<string, string>): string[] {
@@ -40,7 +41,7 @@ function requireApproval(p: Record<string, unknown>) {
   if (typeof p.snapshot !== "string" || !p.snapshot) throw new Error("Falta snapshot (hash del preview aprobado).");
 }
 
-export const TOOLS: ToolDef[] = [
+const DEFINITIONS: ToolDef[] = [
   { name: "linky_welcome", description: "Bienvenida de Linky (logo y créditos). Mostrarla tal cual al empezar el onboarding.", properties: {}, toArgs: () => ["welcome"] },
   { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema. Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
   {
@@ -182,7 +183,7 @@ export const TOOLS: ToolDef[] = [
     timeoutMs: 180_000,
     toArgs: (p) => {
       requireApproval(p);
-      return ["azure", "task", "apply", "--approve", "--snapshot", String(p.snapshot)];
+      return build(["azure", "task", "apply", "--approve"], p, { snapshot: "snapshot" });
     },
   },
   { name: "azure_task_reconcile", description: "Si azure_task_apply quedó incierto, verifica en Azure si la escritura se hizo antes de repetir.", properties: {}, toArgs: () => ["azure", "task", "reconcile"] },
@@ -194,7 +195,7 @@ export const TOOLS: ToolDef[] = [
     required: ["snapshot", "approved"],
     toArgs: (p) => {
       requireApproval(p);
-      return ["azure", "hours", "--apply", "--approve", "--snapshot", String(p.snapshot)];
+      return build(["azure", "hours", "--apply", "--approve"], p, { snapshot: "snapshot" });
     },
   },
   {
@@ -202,13 +203,13 @@ export const TOOLS: ToolDef[] = [
     description: "Sin approved muestra qué se borraría; con approved=true lo envía a la papelera (solo si la persona lo pidió).",
     properties: { id: str("ID del work item."), approved: bool("true solo si la persona confirmó el borrado.") },
     required: ["id"],
-    toArgs: (p) => build(["azure", "delete", "--id", String(p.id)], p, { approved: "approve" }),
+    toArgs: (p) => build(["azure", "delete"], p, { id: "id", approved: "approve" }),
   },
 
   { name: "calendar_day", description: "Reuniones del día con Meet y adjuntos (grabaciones, notas, fotos); 'reunion' indica si la persona la confirmó; 'aviso' indica si salió de la vista del día (sin adjuntos).", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "day"], p, { date: "date" }) },
   { name: "calendar_meetings", description: "Eventos confirmados, sin confirmar e ignorados. Preguntar por los sin confirmar.", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "meetings"], p, { date: "date" }) },
-  { name: "calendar_confirm", description: "Marca un evento (por texto del título) como reunión de trabajo. Solo si la persona lo dijo.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => ["calendar", "confirm", "--title", String(p.title)] },
-  { name: "calendar_ignore", description: "Marca un evento (por texto del título) como evento general, no reunión.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => ["calendar", "ignore", "--title", String(p.title)] },
+  { name: "calendar_confirm", description: "Marca un evento (por texto del título) como reunión de trabajo. Solo si la persona lo dijo.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => build(["calendar", "confirm"], p, { title: "title" }) },
+  { name: "calendar_ignore", description: "Marca un evento (por texto del título) como evento general, no reunión.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => build(["calendar", "ignore"], p, { title: "title" }) },
   { name: "calendar_download", description: "Descarga adjuntos de reuniones a ~/.linky/evidence/<fecha>/ (Docs→PDF, fotos, chat).", properties: { date: DATE, event: str("Filtrar por texto del título."), only_images: bool("Solo fotos.") }, browser: true, timeoutMs: 300_000, toArgs: (p) => build(["calendar", "download"], p, { date: "date", event: "event", only_images: "only-images" }) },
 
   { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
@@ -235,10 +236,37 @@ export const TOOLS: ToolDef[] = [
     browser: true,
     toArgs: (p) => {
       requireApproval(p);
-      return ["chat", "send", "--approve", "--snapshot", String(p.snapshot)];
+      return build(["chat", "send", "--approve"], p, { snapshot: "snapshot" });
     },
   },
 ];
+
+const isNumeric = (v: unknown) =>
+  (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v.replace(",", "."))));
+
+/** Cada parámetro conocido con el tipo de su esquema; los desconocidos no llegan al CLI (`build` solo usa los suyos). */
+function checkParams(t: ToolDef, p: Record<string, unknown>): void {
+  for (const [key, v] of Object.entries(p)) {
+    const prop = t.properties[key];
+    if (!prop || v === undefined || v === null) continue;
+    const ok =
+      prop.type === "string" ? typeof v === "string" && (!prop.enum || prop.enum.includes(v))
+      : prop.type === "number" ? isNumeric(v)
+      : prop.type === "boolean" ? typeof v === "boolean"
+      : prop.type === "array" ? Array.isArray(v) && v.every((x) => typeof x === "string")
+      : true;
+    if (!ok) throw new Error(`Parámetro ${key} inválido en ${t.name}: se espera ${prop.enum ? prop.enum.join(" | ") : prop.type}.`);
+  }
+}
+
+/** Herramientas con sus parámetros validados antes de armar los argumentos (lo usan el MCP y la web). */
+export const TOOLS: ToolDef[] = DEFINITIONS.map((t) => ({
+  ...t,
+  toArgs: (p) => {
+    checkParams(t, p);
+    return t.toArgs(p);
+  },
+}));
 
 export function jsonSchema(t: ToolDef) {
   return { type: "object", properties: t.properties, required: t.required ?? [], additionalProperties: false };

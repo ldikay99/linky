@@ -8,6 +8,8 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorLine, safeErrorText } from "../security/redact.js";
+import { parseJsonText } from "../storage/jsonFile.js";
 import { jsonSchema, TOOLS, type ToolDef } from "./tools.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -94,7 +96,7 @@ async function callTool(tool: ToolDef, params: Record<string, unknown>) {
   try {
     args = tool.toArgs(params ?? {});
   } catch (e) {
-    return { content: [{ type: "text", text: String((e as Error).message) }], isError: true };
+    return { content: [{ type: "text", text: safeErrorText(e) }], isError: true };
   }
   const exec = () => runCli(args, tool.timeoutMs);
   const r = await (tool.browser ? serialized(exec) : exec());
@@ -136,7 +138,9 @@ async function handle(req: Rpc) {
       const name = String(req.params?.name ?? "");
       const tool = TOOLS.find((t) => t.name === name);
       if (!tool) return fail(-32602, `Herramienta desconocida: ${name}`);
-      return reply(await callTool(tool, (req.params?.arguments as Record<string, unknown>) ?? {}));
+      const args = req.params?.arguments ?? {};
+      if (typeof args !== "object" || Array.isArray(args)) return fail(-32602, `arguments de ${name} debe ser un objeto.`);
+      return reply(await callTool(tool, args as Record<string, unknown>));
     }
     default:
       return fail(-32601, `Método no soportado: ${req.method}`);
@@ -152,11 +156,11 @@ export function startServer(): void {
     if (!line.trim()) return;
     let req: Rpc;
     try {
-      req = JSON.parse(line.replace(/^﻿/, "")) as Rpc; // BOM de PowerShell en la primera línea
+      req = parseJsonText<Rpc>(line, "mensaje"); // sin el BOM que PowerShell antepone a la primera línea
     } catch {
       return send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON inválido" } });
     }
-    void handle(req).catch((e) => req.id !== undefined && send({ jsonrpc: "2.0", id: req.id, error: { code: -32603, message: String((e as Error).message).split("\n")[0] } }));
+    void handle(req).catch((e) => req.id !== undefined && send({ jsonrpc: "2.0", id: req.id, error: { code: -32603, message: errorLine(e) } }));
   });
   // El cliente cerró la conexión: terminar hijos y salir (sin zombis).
   rl.on("close", () => shutdown(0));
