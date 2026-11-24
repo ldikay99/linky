@@ -78,15 +78,16 @@ flowchart TB
 | Espacio por persona | `web/server/linky/workspace.ts` | Modo `single`: el `~/.linky` y el llavero de la dueña. Modo `multi`: `users/<id>/linky` y su bóveda. |
 | Secretos del CLI | `agent/lib/security/` | PAT y cookies en el llavero del sistema; con `LINKY_VAULT_KEY`, en la bóveda cifrada. |
 | Navegador de Linky | `agent/lib/browser/` | Un perfil propio (Chrome o Edge). Inicio de sesión visible una vez; Calendar, Gmail y Chat sin ventana. |
-| Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. |
+| Azure DevOps | `agent/lib/azure/` | REST con el PAT de cada organización; `azure login` guarda la cookie como alternativa. `tasks.ts`: crear y avanzar Tasks con aprobación; `fakeHttp.ts`: doble HTTP de Azure para pruebas y `--mock`. |
 | Ripor | `agent/lib/ripor/http/` | Las mismas peticiones del formulario de `ripor.co/u/horas` con la sesión guardada. |
 | Desarrollo | `agent/lib/dev/` | `git` sobre los repos registrados y PRs por la API de Azure. |
 | Adaptador eve | `agent/agent.ts`, `agent/tools/` | Opcional: herramientas sobre el núcleo para el agente eve. |
 
 ## Escrituras: preview, aprobación y escritura
 
-Aplica a Azure (`preview --day` → `apply`, `azure hours --apply`), Ripor (`ripor preview` → `ripor apply`) y Google
-Chat (`chat draft` → `chat send`).
+Aplica a Azure (`preview --day` → `apply`, `azure task preview` → `azure task apply`, `azure hours --apply`), Ripor
+(`ripor preview` → `ripor apply`) y Google Chat (`chat draft` → `chat send`). En `azure task apply` la revalidación
+incluye la revisión de la Task en Azure y la huella de cada imagen adjunta.
 
 ```mermaid
 sequenceDiagram

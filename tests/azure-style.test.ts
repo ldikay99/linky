@@ -25,6 +25,12 @@ describe("estilo de HU/Tasks aprobado", () => {
     expect(s.hu).toBeUndefined();
   });
 
+  it("la mención se guarda sin borrar el resto del estilo", async () => {
+    await saveItemStyle("task", { title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo." }, dir);
+    const s = await saveItemStyle("task", { title: undefined, description: undefined, mention: "Responsable Demo" }, dir);
+    expect(s.task).toMatchObject({ title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo.", mention: "Responsable Demo" });
+  });
+
   it("rechaza fechas y estilos vacíos", async () => {
     await expect(saveItemStyle("hu", { example: "Informe del 4 de noviembre" }, dir)).rejects.toThrow(/fechas/);
     await expect(saveItemStyle("hu", {}, dir)).rejects.toThrow(/al menos/);

@@ -34,6 +34,9 @@ export const LABELS: Record<string, string> = {
   azure_style: "Leyendo tu estilo de HU y Tasks",
   azure_hours: "Calculando horas por Task",
   azure_hours_apply: "Registrando horas en Azure",
+  azure_task_preview: "Preparando la Task en Azure",
+  azure_task_apply: "Registrando la Task en Azure",
+  azure_task_reconcile: "Verificando la Task en Azure",
   azure_delete: "Preparando borrado en Azure",
   azure_delete_confirm: "Enviando a la papelera de Azure",
   azure_day_preview: "Preparando cambios en Azure",
@@ -58,6 +61,7 @@ export const LABELS: Record<string, string> = {
 export const APPROVALS: Record<string, { previews: string[]; title: string }> = {
   ripor_apply: { previews: ["ripor_preview", "ripor_delete_preview"], title: "Registrar en Ripor" },
   azure_hours_apply: { previews: ["azure_hours"], title: "Registrar horas en Azure" },
+  azure_task_apply: { previews: ["azure_task_preview"], title: "Registrar la Task en Azure" },
   azure_day_apply: { previews: ["azure_day_preview"], title: "Crear y actualizar en Azure" },
   azure_delete_confirm: { previews: ["azure_delete"], title: "Enviar a la papelera de Azure" },
   chat_send: { previews: ["chat_draft"], title: "Enviar mensaje a Google Chat" },
@@ -88,15 +92,17 @@ async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolCon
   return { ok: r.ok, text: r.text };
 }
 
-/** Evidencias del plan del día: solo archivos que la persona adjuntó en la web (nunca rutas arbitrarias). */
+/** Evidencias: solo archivos que la persona adjuntó en la web (nunca rutas arbitrarias del servidor). */
+function assertImagesInside(paths: unknown, root: string) {
+  for (const p of Array.isArray(paths) ? paths : []) {
+    const rel = path.relative(root, path.resolve(String(p)));
+    if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).");
+  }
+}
+
 function assertEvidenceInside(day: unknown, root: string) {
   const acts = (day as { activities?: Array<{ evidenceImages?: unknown }> })?.activities ?? [];
-  for (const a of acts) {
-    for (const p of Array.isArray(a.evidenceImages) ? a.evidenceImages : []) {
-      const rel = path.relative(root, path.resolve(String(p)));
-      if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).");
-    }
-  }
+  for (const a of acts) assertImagesInside(a.evidenceImages, root);
 }
 
 const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidence");
@@ -140,6 +146,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const def = BY_NAME.get(name);
     if (!def) return { ok: false, text: `Herramienta desconocida: ${name}` };
     if (APPROVALS[name]) return { ok: false, text: "Esta escritura requiere la aprobación de la persona." };
+    if (name === "azure_task_preview") assertImagesInside(input.images, evidenceRoot(ctx));
     out = await runDef(def, input, ctx);
   }
   if (PREVIEW_TOOLS.has(name) && out.ok) ctx.history.previews[name] = out.text;

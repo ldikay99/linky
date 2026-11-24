@@ -230,9 +230,9 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   if (sub === "style") {
     const { loadAzureStyle, saveItemStyle } = await import("../azure/style.js");
     const kind = a.arg("--kind");
-    const fields = { title: a.arg("--title"), description: a.arg("--description")?.replace(/\\n/g, "\n"), example: a.arg("--example") };
+    const fields = { title: a.arg("--title"), description: a.arg("--description")?.replace(/\\n/g, "\n"), example: a.arg("--example"), mention: a.arg("--mention") };
     if (kind !== undefined || Object.values(fields).some((v) => v !== undefined)) {
-      if (kind !== "hu" && kind !== "task") throw new Error('azure style --kind hu|task --title "<formato>" --description "<formato>" --example "<ejemplo aprobado>"');
+      if (kind !== "hu" && kind !== "task") throw new Error('azure style --kind hu|task --title "<formato>" --description "<formato>" --example "<ejemplo aprobado>" [--mention "<responsable>"]');
       print({ ok: true, style: await saveItemStyle(kind, fields, dataDir) });
       return;
     }
@@ -256,6 +256,12 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
       hus,
       nota: "Padres válidos para colgar Tasks. Si la persona no crea HU (las crea el scrum), elegir una de estas; nunca crear HU.",
     });
+    return;
+  }
+
+  if (sub === "task") {
+    const { runAzureTask } = await import("./taskCmd.js");
+    await runAzureTask(process.argv[4], a, dataDir);
     return;
   }
 
@@ -309,7 +315,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
-  console.log(`linky azure <connect|login|orgs|use|expires|logout|activity|hus|ceco|fields|style|hours|delete>
+  console.log(`linky azure <connect|login|orgs|use|expires|logout|activity|hus|ceco|fields|style|task|hours|delete>
   connect --org https://dev.azure.com/<org> [--primary]   PAT (preferido), entrada oculta
   login   [--org …] [--primary]                           sesión web (navegador visible, una vez)
   orgs                                                    organizaciones conectadas y cuál es la principal
@@ -318,7 +324,9 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)
   ceco    --topic "<tema>"                              código de proyecto usado en HU previas del tema (validar antes de proponer)
   fields  --type "Task|User Story" [--parent <HU>] [--like <id,id>]  cada campo que el equipo llena (antes de crear/refinar)
-  style   [--kind hu|task --title … --description … --example …]  estilo de HU/Tasks aprobado por la persona
+  style   [--kind hu|task --title … --description … --example … --mention …]  estilo de HU/Tasks aprobado por la persona
+  task    preview --parent <HU> … | --id <Task> …           Task nueva, o estado/horas/evidencias de una Task (preview)
+          apply --approve --snapshot <hash>               escribe lo aprobado (azure task muestra todas las opciones)
   hours   [--date …] [--set id=h,…] [--meetings-task <id>]  propuesta de horas reales por Task (preview)
           --apply --approve --snapshot <hash>             registra las horas aprobadas
   delete  --id <n> [--org …] [--approve]                  a la papelera de Azure (preview sin --approve)`);

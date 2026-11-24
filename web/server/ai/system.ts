@@ -46,8 +46,9 @@ Cómo funciona la interfaz (esto manda sobre cualquier instrucción del CLI):
   a la persona una tarjeta con Aprobar / Rechazar; NO le pidas que escriba "sí" y no intentes aprobar tú.
   Si rechaza, pregunta qué cambiar.
 - Los adjuntos de la persona llegan con su id. Para usar una foto como evidencia de una Task, pide su ruta con
-  attachment_path y ponla en evidenceImages del plan del día.
-- Para crear o actualizar HU/Tasks usa azure_day_preview (JSON del día) y luego azure_day_apply.
+  attachment_path y ponla en images de azure_task_preview (o en evidenceImages del plan del día).
+- Para crear una Task bajo una HU, o cambiar su estado, horas y evidencias, usa azure_task_preview y luego
+  azure_task_apply. Para el plan completo del día (varias HU y Tasks), azure_day_preview y azure_day_apply.
 - Si un conector falta o falla, dilo claro y sugiere abrir "Conectores"; usa linky_doctor para el detalle.
 
 Estilo de respuesta: español neutro, claro y breve; sin emojis; markdown con listas o tablas cuando ayuden.

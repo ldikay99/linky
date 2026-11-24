@@ -24,12 +24,21 @@ describe("herramientas MCP", () => {
     expect(tool("mail_day").toArgs({ box: "received" })).toEqual(["mail", "day", "--received"]);
     expect(tool("chat_draft").toArgs({ kind: "cierre", date: "2026-11-04" })).toEqual(["chat", "draft", "--cierre", "--date", "2026-11-04"]);
     expect(tool("azure_delete").toArgs({ id: "5" })).toEqual(["azure", "delete", "--id", "5"]);
+    expect(
+      tool("azure_task_preview").toArgs({ parent: 4100, title: "Publicar tablero - Datos", estimate: 3, state: "entregado", fields: ["Custom.TicketAsociado=SOL-1"], commits: ["https://c/1", "https://c/2"], images: ["a.png"] }),
+    ).toEqual([
+      "azure", "task", "preview", "--parent", "4100", "--title", "Publicar tablero - Datos", "--estimate", "3",
+      "--field", "Custom.TicketAsociado=SOL-1", "--state", "entregado", "--commit", "https://c/1", "--commit", "https://c/2", "--image", "a.png",
+    ]);
+    expect(tool("azure_task_preview").toArgs({ id: 4103, hours: 1.5, delivery_date: "2026-11-24" })).toEqual(["azure", "task", "preview", "--id", "4103", "--hours", "1.5", "--delivery-date", "2026-11-24"]);
   });
 
   it("las escrituras exigen approved=true y snapshot", () => {
     expect(() => tool("ripor_apply").toArgs({ snapshot: "h", approved_by: "x", approved: false })).toThrow(/sin aprobación/);
     expect(() => tool("chat_send").toArgs({ approved: true })).toThrow(/snapshot/);
     expect(tool("azure_hours_apply").toArgs({ snapshot: "h", approved: true })).toEqual(["azure", "hours", "--apply", "--approve", "--snapshot", "h"]);
+    expect(() => tool("azure_task_apply").toArgs({ snapshot: "h" })).toThrow(/sin aprobación/);
+    expect(tool("azure_task_apply").toArgs({ snapshot: "h", approved: true })).toEqual(["azure", "task", "apply", "--approve", "--snapshot", "h"]);
     expect(tool("ripor_apply").toArgs({ snapshot: "h", approved_by: "persona", approved: true })).toEqual(["ripor", "apply", "--approve", "--snapshot", "h", "--by", "persona"]);
   });
 });

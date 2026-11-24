@@ -117,8 +117,9 @@ comentario con mención en `System.History`); para refinar una HU existente, `wo
    está bien o qué cambiaría.
 3. Con su aprobación, guárdalo:
    `azure style --kind task --title "<formato>" --description "<formato>" --example "<ejemplo que aprobó>"`
-   (igual con `--kind hu`). Desde ahí se reutiliza sin volver a preguntar; si la persona corrige un texto después,
-   actualiza el estilo.
+   (igual con `--kind hu`). Si su equipo menciona a un responsable en la descripción, agrega
+   `--mention "<nombre o correo en Azure>"`. Desde ahí se reutiliza sin volver a preguntar; si la persona corrige un
+   texto después, actualiza el estilo.
 4. Cada HU/Task concreta igual pasa por preview y aprobación.
 
 ### Crear una HU (solo si su política lo permite; si no, se pide al responsable)
@@ -174,6 +175,55 @@ obligatorios propios del equipo (p. ej. `Microsoft.VSTS.Common.Activity`, `Custo
 valor explícito de la actividad (`fields`) → `azure.taskFieldDefaults` del perfil → valor más usado en las **Tasks
 hermanas** de la misma HU. Siempre valida contra los valores permitidos. Si el proceso exige estimación y la tarea
 ya está hecha, usa la hora real y lo indica en el preview.
+
+## Una Task: crearla y avanzarla (`azure task`)
+
+Para una Task suelta (sin armar el plan del día). Herramientas MCP: `azure_task_preview` → `azure_task_apply`
+(`approved: true` solo tras el "sí") → `azure_task_reconcile` si el apply quedó incierto.
+
+```bash
+# Task nueva bajo una HU existente
+npm run linky -- azure task preview --parent <HU> --title "<título con su estilo>" --description "<qué se hizo o se hará>" \
+  [--activity …] [--subactivity …] [--estimate h] [--completed h] [--tags "a;b"] [--field Ref=valor]… \
+  [--state en_curso|entregado] [--evidence "texto"] [--link url]… [--commit url]… [--image captura.png]…
+
+# Estado, horas, fecha de entrega real y evidencias de una Task
+npm run linky -- azure task preview --id <Task> --state en_curso
+npm run linky -- azure task preview --id <Task> --state entregado --hours 2,5 --evidence "…" --commit url --image captura.png
+
+npm run linky -- azure task apply --approve --snapshot <hash>       # tras el "sí" de la persona
+npm run linky -- azure task reconcile                              # solo si el apply quedó incierto
+```
+
+Crear:
+
+- La HU debe existir, ser HU y estar abierta. Sin estilo de Task aprobado (`azure style`), el preview se bloquea.
+- Campos: Iteración y Área de la HU; `taskFieldDefaults` y etiquetas del perfil; listas de valores (Activity,
+  SubActividad…) que llenan sus Tasks hermanas, con el valor más usado; fecha de inicio = día del trabajo (`--date`);
+  asignada a la persona (perfil o su usuario en Azure). Lo indicado por la persona manda sobre todo lo anterior.
+- Un obligatorio sin valor bloquea; un campo que las hermanas suelen llenar y queda vacío sale en `avisos`. Ambos se
+  le preguntan a la persona. `--like <id,id>` suma referencias. Cada campo del preview dice de dónde salió (`origen`).
+- La mención del estilo (o `--mention`) va al final de la descripción: mención real de Azure si el usuario existe en
+  la organización; si no, texto y el preview lo avisa.
+- `--state` la pasa a ese estado justo después de crearla; con `entregado` también llena la fecha de entrega real.
+
+Avanzar (`--id`):
+
+- Estados: planeación, en curso, entregado (intención o nombre exacto). Cerrar no se hace aquí.
+- `--completed` fija el total de horas completadas; `--hours` suma a las que tiene. El preview muestra `antes → después`.
+- Al pasar a entregado se llena el campo de fecha de entrega real del proceso (`--delivery-date`, por defecto el día
+  del trabajo); nunca una fecha futura. Si la política `taskDelivery` es del scrum o de un tercero, se bloquea.
+- La evidencia se agrega al final de la descripción (sin borrar lo que había); `--comment` va al historial.
+
+Evidencias (en los dos): `--evidence` (texto), `--link` y `--commit` (enlaces) y `--image` (png, jpg, webp o gif
+dentro del límite del perfil). Cada imagen se sube como adjunto de Azure, queda en la descripción y como archivo
+adjunto. El preview guarda la huella de cada imagen.
+
+Aprobación: el apply exige `--approve` y la `--snapshot` del preview mostrado. Se rechaza sin escribir si el archivo
+del preview se editó, si la huella no es la aprobada, si el preview tiene `blockers`, si una imagen cambió o si la Task
+cambió en Azure después del preview (revisión distinta). Repetir un apply ya hecho no duplica; uno incierto queda
+bloqueado hasta `azure task reconcile`. Título, descripción, evidencia y comentario se validan sin fechas y sin
+mención a Linky.
 
 ## Horas reales
 
