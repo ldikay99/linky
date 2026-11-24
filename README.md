@@ -108,6 +108,7 @@ npm run linky -- azure hours                               # propuesta de horas 
 npm run linky -- azure task preview --parent <HU> --title "…" --description "…"   # Task nueva bajo una HU
 npm run linky -- azure task preview --id <Task> --state entregado --hours 2 --image captura.png   # estado, horas, evidencia
 npm run linky -- azure task apply --approve --snapshot <hash>   # escribe la Task aprobada
+npm run linky -- preview --day dia.json                     # HU y Tasks de todo el día (preview; luego apply con el hash)
 npm run linky -- azure activity --date 2026-11-04          # qué hiciste (usa --all para todas tus organizaciones)
 npm run linky -- ripor list                                # qué hay reportado hoy
 npm run linky -- ripor preview --auto                      # descripción, evidencia y horas sugeridas desde Azure
@@ -123,7 +124,9 @@ parámetros tipados en vez de componer comandos. **Ya viene configurado en el re
 al abrir la carpeta, tu asistente detecta el servidor `linky` y solo hay que aprobarlo una vez (tu IA puede hacerlo).
 Si tu cliente no lee esa configuración, `npm run linky -- mcp-config` imprime la configuración para registrarlo.
 
-Las escrituras `ripor_apply`, `azure_hours_apply`, `azure_task_apply` y `chat_send` exigen `approved: true` y el hash del preview;
+Todo lo que hace el CLI tiene herramienta MCP, salvo los inicios de sesión con navegador visible y la configuración del
+onboarding. Las escrituras `azure_day_apply`, `azure_task_apply`, `azure_hours_apply`, `ripor_apply`, `ripor_gate` y `chat_send`
+exigen `approved: true` y el hash del preview;
 `azure_delete`, `approved: true`. Cada herramienta tiene tiempo máximo y Linky cierra todos sus procesos al terminar: no deja navegadores ni
 procesos zombis (y `npm run linky -- cleanup` limpia si algo quedó colgado).
 

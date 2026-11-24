@@ -2,7 +2,15 @@
  * Herramientas MCP de Linky: cada una traduce parámetros tipados a argumentos del CLI (ya probado).
  * Las de escritura exigen approved=true + snapshot: la IA debe mostrar el preview y tener el "sí" de la persona.
  */
-type Prop = { type: string; description: string; enum?: string[]; pattern?: string; items?: { type: string } };
+type Prop = {
+  type: string;
+  description: string;
+  enum?: string[];
+  pattern?: string;
+  items?: { type: string };
+  /** Objetos: forma de cada valor (p. ej. un enum). */
+  additionalProperties?: { type: string; enum?: string[] } | boolean;
+};
 export type ToolDef = {
   name: string;
   description: string;
@@ -19,12 +27,16 @@ const bool = (description: string): Prop => ({ type: "boolean", description });
 const num = (description: string): Prop => ({ type: "number", description });
 const YMD = "^\\d{4}-\\d{2}-\\d{2}$";
 const DATE: Prop = { type: "string", pattern: YMD, description: "Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada)." };
+const DAY: Prop = {
+  type: "object",
+  description: "JSON del día: {date, partialDay?, activities[]} (formato en skills/linky-azure-boards/SKILL.md). Sin fechas en las descripciones.",
+};
 
 /** `--nombre=valor`: un texto que empiece con "--" (p. ej. "--approve") nunca se lee como otra opción del CLI. */
 function flag(args: string[], name: string, v: unknown) {
   if (v === undefined || v === null || v === "" || v === false) return;
   if (v === true) args.push(`--${name}`);
-  else args.push(`--${name}=${String(v)}`);
+  else args.push(`--${name}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
 }
 
 function build(base: string[], p: Record<string, unknown>, map: Record<string, string>): string[] {
@@ -57,6 +69,65 @@ const DEFINITIONS: ToolDef[] = [
   },
   { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
+  { name: "linky_status", description: "Resumen del perfil de Linky: configurado o no, PAT presente (nunca su valor), recordatorio de vencimiento.", properties: {}, toArgs: () => ["status"] },
+  {
+    name: "secrets_audit",
+    description: "Registro de accesos a secretos de Linky (quién, qué secreto por nombre lógico, acción, resultado; nunca el valor). Solo lectura.",
+    properties: { limit: num("Cantidad de accesos, del más reciente (1–1000, por defecto 50).") },
+    toArgs: (p) => build(["secrets", "audit"], p, { limit: "limit" }),
+  },
+
+  // Flujo del día por JSON: plan → preview → (la persona aprueba) → apply → (si quedó incierto) reconcile.
+  {
+    name: "azure_day_plan",
+    description: "Plan del día a partir del JSON del día (jornada, actividades, huecos y lo que falta preguntar). No escribe nada.",
+    properties: { day: DAY },
+    required: ["day"],
+    toArgs: (p) => build(["plan"], p, { day: "day-json" }),
+  },
+  {
+    name: "azure_day_preview",
+    description:
+      "Preview de crear o actualizar HU y Tasks del día en Azure a partir del JSON del día. Muestra 'humanSummary' a la persona; " +
+      "con su sí, azure_day_apply con el snapshotHash. No escribe nada.",
+    properties: {
+      day: DAY,
+      intents: {
+        type: "object",
+        description: "Estado por id de actividad (cerrado solo con intención explícita de la persona).",
+        additionalProperties: { type: "string", enum: ["planeado", "en_curso", "entregado", "cerrado"] },
+      },
+      allow_hu_create: bool("Permitir crear HU (solo si su política lo permite)."),
+    },
+    required: ["day"],
+    timeoutMs: 300_000,
+    toArgs: (p) => build(["preview"], p, { day: "day-json", intents: "intents", allow_hu_create: "allow-hu-create" }),
+  },
+  {
+    name: "azure_day_apply",
+    description: "Escribe en Azure el último preview del día. SOLO tras el 'sí' explícito de la persona; si el preview cambió, se rechaza.",
+    properties: { snapshot: str("snapshotHash del preview."), approved_by: str("Quién aprobó."), approved: bool("true solo si la persona aprobó.") },
+    required: ["snapshot", "approved_by", "approved"],
+    timeoutMs: 300_000,
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["apply", "--approve"], p, { snapshot: "snapshot", approved_by: "by" });
+    },
+  },
+  {
+    name: "azure_day_reconcile",
+    description: "Si azure_day_apply quedó incierto (respuesta perdida), verifica en Azure por su clave si la escritura se hizo antes de repetir.",
+    properties: { key: str("clientKey de la escritura incierta (sale en el resultado de azure_day_apply).") },
+    required: ["key"],
+    toArgs: (p) => build(["reconcile"], p, { key: "key" }),
+  },
+  {
+    name: "azure_day_drafts",
+    description: "Borradores locales de los mensajes del día (inicio y cierre) a partir del JSON del día. No envía nada.",
+    properties: { day: DAY },
+    required: ["day"],
+    toArgs: (p) => build(["drafts"], p, { day: "day-json" }),
+  },
 
   { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).", properties: { month: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$", description: "Mes YYYY-MM." }, suggest: bool("Sugerir reporte para cada día pendiente.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest" }) },
   { name: "ripor_list", description: "Reportes de Ripor de un día.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "list"], p, { date: "date" }) },
@@ -90,6 +161,32 @@ const DEFINITIONS: ToolDef[] = [
   },
   { name: "ripor_delete_preview", description: "Preview para borrar un reporte (fecha + id). Borrar requiere luego ripor_apply con delete_confirmed.", properties: { date: DATE, id: str("ID del reporte.") }, required: ["date", "id"], toArgs: (p) => build(["ripor", "delete-preview"], p, { date: "date", id: "id" }) },
   { name: "ripor_reconcile", description: "Revisa operaciones Ripor inciertas; con id+status las marca tras verificar.", properties: { id: str("ID de journal."), status: { type: "string", enum: ["ok", "failed"], description: "Resultado verificado." } }, toArgs: (p) => build(["ripor", "reconcile"], p, { id: "id", status: "status" }) },
+
+  { name: "ripor_status", description: "Perfil de Ripor (proyecto de área, tarea y transporte por defecto, jornada), journal abierto y estado de la sesión.", properties: {}, toArgs: () => ["ripor", "status"] },
+  { name: "ripor_session", description: "Sesión de Ripor guardada (presente, vencimiento, sin valores); con check=true la valida contra Ripor.", properties: { check: bool("Validar contra Ripor (renueva sin ventana si venció).") }, toArgs: (p) => build(["ripor", "session"], p, { check: "check" }) },
+  {
+    name: "ripor_check",
+    description: "Verifica una observación de la UI de Ripor (modo navegador guiado, docs/BROWSER-MCP.md) contra las reglas: horas, descripción, evidencia, fecha.",
+    properties: { input: { type: "object", description: "Observación local de la UI: {op, dateYmd, reportId?, fields…}. Nunca cookies." } },
+    required: ["input"],
+    toArgs: (p) => build(["ripor", "check"], p, { input: "input-json" }),
+  },
+  {
+    name: "ripor_gate",
+    description: "Compuerta antes de guardar en la UI de Ripor (modo navegador guiado): exige la aprobación de la persona y el hash de ripor_check.",
+    properties: {
+      input: { type: "object", description: "La misma observación verificada con ripor_check." },
+      snapshot: str("snapshotHash que devolvió ripor_check."),
+      approved_by: str("Quién aprobó."),
+      approved: bool("true solo si la persona aprobó."),
+      delete_confirmed: bool("Confirmación separada para borrar."),
+    },
+    required: ["input", "snapshot", "approved_by", "approved"],
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["ripor", "gate", "--approve"], p, { input: "input-json", snapshot: "snapshot", approved_by: "by", delete_confirmed: "delete-confirmed" });
+    },
+  },
 
   { name: "azure_orgs", description: "Organizaciones Azure conectadas, cuál es la principal y su estado.", properties: {}, toArgs: () => ["azure", "orgs"] },
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
@@ -217,6 +314,8 @@ const DEFINITIONS: ToolDef[] = [
   { name: "dev_day", description: "Commits (con enlace y Tasks AB#) y PRs de Azure del día. Solo si la persona desarrolla.", properties: { date: DATE }, toArgs: (p) => build(["dev", "day"], p, { date: "date" }) },
   { name: "dev_repos", description: "Repos registrados para evidencia de desarrollo.", properties: {}, toArgs: () => ["dev", "repos"] },
 
+  { name: "chat_status", description: "Chat de reporte configurado y sus plantillas (opcional: solo si el área reporta en Google Chat).", properties: {}, toArgs: () => ["chat", "status"] },
+  { name: "google_status", description: "¿Hay sesión de Google en el navegador de Linky? (Calendar, Gmail, Chat y Ripor con Google).", properties: {}, browser: true, toArgs: () => ["google", "status"] },
   { name: "chat_read", description: "Últimos mensajes del chat de reporte configurado.", properties: { limit: num("Cantidad (por defecto 15).") }, browser: true, toArgs: (p) => build(["chat", "read"], p, { limit: "limit" }) },
   {
     name: "chat_draft",
@@ -242,6 +341,12 @@ const DEFINITIONS: ToolDef[] = [
   },
 ];
 
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const objectValuesOk = (prop: Prop, v: Record<string, unknown>) => {
+  const each = typeof prop.additionalProperties === "object" ? prop.additionalProperties : undefined;
+  return !each?.enum || Object.values(v).every((x) => each.enum!.includes(String(x)));
+};
+
 const isNumeric = (v: unknown) =>
   (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v.replace(",", "."))));
 
@@ -255,6 +360,7 @@ function checkParams(t: ToolDef, p: Record<string, unknown>): void {
       : prop.type === "number" ? isNumeric(v)
       : prop.type === "boolean" ? typeof v === "boolean"
       : prop.type === "array" ? Array.isArray(v) && v.every((x) => typeof x === "string")
+      : prop.type === "object" ? isPlainObject(v) && objectValuesOk(prop, v)
       : true;
     if (!ok) throw new Error(`Parámetro ${key} inválido en ${t.name}: se espera ${prop.enum ? prop.enum.join(" | ") : prop.pattern ? `${prop.type} con formato ${prop.pattern}` : prop.type}.`);
   }

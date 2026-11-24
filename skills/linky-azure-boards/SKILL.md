@@ -176,6 +176,37 @@ valor explícito de la actividad (`fields`) → `azure.taskFieldDefaults` del pe
 hermanas** de la misma HU. Siempre valida contra los valores permitidos. Si el proceso exige estimación y la tarea
 ya está hecha, usa la hora real y lo indica en el preview.
 
+## El día completo en Azure (`plan` → `preview` → `apply`)
+
+Varias HU y Tasks del día en un solo preview, a partir del JSON del día:
+
+```json
+{
+  "date": "YYYY-MM-DD",
+  "partialDay": false,
+  "activities": [
+    { "id": "a1", "kind": "done", "title": "<Verbo> <objeto> - <frente>", "shortDescription": "<qué se hizo, sin fechas>",
+      "parentHuId": 4100, "workItemType": "Task", "minutesSpent": 120, "evidenceLinks": ["https://…"], "evidenceImages": [] },
+    { "id": "a2", "kind": "done", "title": "…", "shortDescription": "…", "workItemId": 4103, "minutesSpent": 60 }
+  ]
+}
+```
+
+`workItemId` actualiza un item existente; sin él se crea bajo `parentHuId`. `minutesSpent` son minutos reales (no
+inventar); `minutesEstimate`, la estimación. `fields` fija campos del proceso; `stateOnly: true` solo cambia el estado.
+
+| Paso | Herramienta MCP | CLI |
+|---|---|---|
+| Plan (sin escribir) | `azure_day_plan` `{ day }` | `npm run linky -- plan --day <json>` |
+| Preview | `azure_day_preview` `{ day, intents?, allow_hu_create? }` | `npm run linky -- preview --day <json> [--intents '{"a1":"entregado"}'] [--allow-hu-create]` |
+| Aplicar (tras el "sí") | `azure_day_apply` `{ snapshot, approved_by, approved: true }` | `npm run linky -- apply --approve --by <quien> --snapshot <hash>` |
+| Si quedó incierto | `azure_day_reconcile` `{ key }` | `npm run linky -- reconcile --key <clientKey>` |
+| Borradores de mensajes | `azure_day_drafts` `{ day }` | `npm run linky -- drafts --day <json>` |
+
+En el CLI, `--day-json '<json>'` reemplaza al archivo. El preview devuelve `humanSummary` (mostrarlo a la persona) y
+`snapshotHash`; `apply` usa el último preview y se rechaza si el hash no es el aprobado. `intents` por actividad:
+`planeado | en_curso | entregado | cerrado` (cerrar solo con intención explícita y aprobación separada).
+
 ## Una Task: crearla y avanzarla (`azure task`)
 
 Para una Task suelta (sin armar el plan del día). Herramientas MCP: `azure_task_preview` → `azure_task_apply`

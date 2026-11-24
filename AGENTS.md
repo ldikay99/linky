@@ -11,6 +11,8 @@ skills + servidor MCP; no usa API keys y funciona con el asistente de IA que la 
   cliente detecta el servidor `linky`; si pide aprobarlo, apruébalo tú (la IA) en la configuración local del proyecto.
   Si el cliente no lee esa configuración, ejecuta `npm run linky -- mcp-config` y regístralo tú en el cliente. La persona
   no debe copiar ni pegar nada.
+  Todo lo que hace el CLI tiene herramienta MCP, salvo los inicios de sesión con navegador visible y la configuración
+  del onboarding (lista en `agent/lib/cli/commands.ts`).
 - Sin MCP: `npm run linky -- <comando>`. stdout es siempre un JSON; `<grupo> --help` da el uso de cada grupo.
   Un error sale como `{ "ok": false, "error": "…", "siguiente": "npm run linky -- …" }` con código 1: `siguiente`
   es el comando que lo arregla. Las mismas claves en todos los comandos: `avisos`, `blockers`, `errores`, `siguiente`.
@@ -46,6 +48,8 @@ créditos a Jonathan Contreras).
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
 - `ripor month [--suggest]`: días laborables pendientes del mes; `ripor preview --auto --date …` para cada uno.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.
+- HU y Tasks del día: `azure_day_preview` → mostrar `humanSummary` → `azure_day_apply` con su "sí" (CLI: `preview --day`,
+  `apply`); una Task suelta: `azure_task_preview` → `azure_task_apply`. Formato del JSON del día en `skills/linky-azure-boards`.
 
 ## Reglas que no se rompen
 

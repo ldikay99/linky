@@ -129,11 +129,26 @@ async function loadClientForProfile() {
   return { profile, client, mode: "http" as const };
 }
 
+/**
+ * Entrada JSON de un comando: `--<nombre> <archivo>` o `--<nombre>-json '<json>'` (en línea; la usa el MCP).
+ * Debe ser un objeto.
+ */
+async function jsonInput<T>(name: string, usage: string): Promise<T> {
+  const inline = arg(`--${name}-json`);
+  const value = inline !== undefined ? parseJsonText<unknown>(inline, `--${name}-json`) : await readJsonFile<unknown>(requiredArg(`--${name}`, usage));
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`--${name} debe ser un objeto JSON.`);
+  return value as T;
+}
+
+const readDayInput = () => jsonInput<DayInput>("day", "<json> (o --day-json '<json>'): {date, partialDay?, activities[]}");
+
 async function readDayPlan() {
+  const input = await readDayInput();
   const profile = await requireProfile();
-  const input = await readJsonFile<DayInput>(requiredArg("--day", "<json>"));
   return { profile, plan: buildDayPlan(profile, input) };
 }
+
+const lastDayPreview = () => path.join(linkyDataDir(dataDir), "last-preview.json");
 
 const INTENTS: readonly DeliveryIntent[] = ["planeado", "en_curso", "entregado", "cerrado"];
 
@@ -150,18 +165,31 @@ function intentsArg(): Record<string, DeliveryIntent> | undefined {
 }
 
 async function cmdPreview() {
+  // Lo que envió quien llama se valida antes de cargar el perfil y las credenciales.
+  const input = await readDayInput();
+  const intents = intentsArg();
   const { profile, client, mode } = await loadClientForProfile();
-  const plan = buildDayPlan(profile, await readJsonFile<DayInput>(requiredArg("--day", "<json>")));
-  const preview = await previewDayChanges(profile, plan, client, { intents: intentsArg(), allowHuCreate: has("--allow-hu-create") });
-  const out = arg("--out") ?? path.join(linkyDataDir(dataDir), "last-preview.json");
+  const plan = buildDayPlan(profile, input);
+  const preview = await previewDayChanges(profile, plan, client, { intents, allowHuCreate: has("--allow-hu-create") });
+  const out = arg("--out") ?? lastDayPreview();
   await writePrivateJson(out, preview);
-  printJson({ mode, out, snapshotHash: preview.snapshotHash, humanSummary: preview.humanSummary, changes: preview.changes.length });
+  printJson({
+    mode,
+    out,
+    snapshotHash: preview.snapshotHash,
+    humanSummary: preview.humanSummary,
+    changes: preview.changes.length,
+    siguiente: preview.changes.length
+      ? `Mostrar humanSummary a la persona y, solo con su sí: npm run linky -- apply --approve --by <quien-aprueba> --snapshot ${preview.snapshotHash}`
+      : "Nada que escribir en Azure.",
+  });
 }
 
 async function cmdApply() {
   if (!has("--approve")) throw new Error("Apply requiere --approve (autorización explícita).");
   const by = requiredArg("--by", "<quien-aprueba>");
-  const preview = await readJsonFile<ApplyPreview>(requiredArg("--preview", "<json>"));
+  // Sin --preview: el último preview del día. Es seguro porque el hash aprobado debe coincidir.
+  const preview = await readJsonFile<ApplyPreview>(arg("--preview") ?? lastDayPreview());
   // El hash que la persona aprobó es obligatorio: sin él se aplicaría lo que haya en el archivo en ese momento.
   const hash = requiredArg("--snapshot", "<hash del preview que la persona aprobó>.");
   const { client, mode, profile } = await loadClientForProfile();
@@ -325,7 +353,7 @@ async function cmdRiporDeletePreview() {
 }
 
 async function cmdRiporUiCheck(gate: boolean) {
-  const input = await readJsonFile<UiCheckInput>(requiredArg("--input", "<observación-local-de-la-UI.json> (nunca mock ni cookies)."));
+  const input = await jsonInput<UiCheckInput>("input", "<observación-local-de-la-UI.json> (o --input-json '<json>'; nunca mock ni cookies).");
   const profile = await loadRiporProfile(dataDir);
   if (!profile) throw new Error("Falta ripor setup: npm run linky -- ripor setup.");
   if (gate) {
@@ -400,7 +428,7 @@ const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   ($
   apply --approve --by <quien> --snapshot <hash> [--preview f] [--delete-confirmed] [--dry-run]
   delete-preview --date YYYY-MM-DD --id <reporte>  preview de borrado (apply con --delete-confirmed)
   reconcile [--id <journal> --status ok|failed]    operaciones inciertas: revisar antes de repetir
-  check | gate --input <observación.json>          verificación de una observación local de la UI
+  check | gate --input <observación.json>          verificación de una observación local de la UI (o --input-json)
   --mock: adaptador en memoria (sin Ripor)`;
 
 const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run linky -- <comando>)
@@ -411,9 +439,11 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   cleanup                     cierra navegadores huérfanos de Linky
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
   onboarding --answers <json> [--mock] [--secret-backend env|session]   perfil de la persona
-  plan --day <json> | preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]
-  apply --preview <json> --approve --by <quien> --snapshot <hash> | reconcile --key <clientKey>
-  drafts --day <json> | status | browser setup|status | mcp | mcp-config
+  plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
+  preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]   HU y Tasks del día en Azure (preview)
+  apply --approve --by <quien> --snapshot <hash> [--preview f]   escribe el preview aprobado (por defecto el último)
+  reconcile --key <clientKey>  verifica una escritura incierta del preview del día
+  drafts --day <json>          borradores de mensajes del día | status | browser setup|status | mcp | mcp-config
 Escrituras: preview → la persona aprueba → apply con --approve y el hash (--snapshot). Nunca sin preview.`;
 
 /** Comandos con subcomandos: con --help o sin subcomando muestran su uso. */

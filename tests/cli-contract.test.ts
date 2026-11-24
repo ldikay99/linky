@@ -42,6 +42,22 @@ describe("contrato de salida del CLI", () => {
     expect(task.json.siguiente).toMatch(/^npm run linky -- azure task preview --parent/);
   }, 90_000);
 
+  it("flujo del día por MCP: el JSON del día va en línea y apply usa el último preview", async () => {
+    const day = TOOLS.find((t) => t.name === "azure_day_plan")!.toArgs({ day: { date: "2026-11-24", activities: [] } });
+    expect(day).toEqual(["plan", '--day-json={"date":"2026-11-24","activities":[]}']);
+    const [plan, apply, badDay] = await Promise.all([
+      cli(day),
+      cli(TOOLS.find((t) => t.name === "azure_day_apply")!.toArgs({ snapshot: "h", approved_by: "persona", approved: true })),
+      cli(["plan", "--day-json", "[1,2]"]),
+    ]);
+    expectError(plan.json);
+    expect(plan.json.siguiente).toMatch(/^npm run linky -- onboarding/);
+    expectError(apply.json);
+    expect(apply.json.error).toMatch(/No existe el archivo .*last-preview\.json/);
+    expectError(badDay.json);
+    expect(badDay.json.error).toMatch(/--day debe ser un objeto JSON/);
+  }, 90_000);
+
   it("uso en JSON; comando desconocido es error con el uso", async () => {
     const [help, unknown] = await Promise.all([cli(["--help"]), cli(["inexistente"])]);
     expect(help.code).toBe(0);
@@ -114,6 +130,7 @@ describe("paridad CLI ↔ MCP", () => {
         : p.type === "number" ? 1
         : p.type === "boolean" ? true
         : p.type === "array" ? ["x"]
+        : p.type === "object" ? {}
         : "x";
     }
     const [cmd, sub] = t.toArgs(sample).filter((x) => !x.startsWith("--"));
@@ -136,6 +153,11 @@ describe("paridad CLI ↔ MCP", () => {
       for (const n of names) if (!covered.has(n) && !CLI_ONLY[n] && !CLI_ONLY[cmd]) missing.push(n);
     }
     expect(missing).toEqual([]);
+    // Solo login visible o configuración quedan sin herramienta, y nada está en los dos lados.
+    for (const [n, reason] of Object.entries(CLI_ONLY)) {
+      expect(reason, n).toMatch(/^(Login|Configuración): /);
+      expect(covered.has(n), n).toBe(false);
+    }
     for (const n of Object.keys(CLI_ONLY)) {
       const [cmd, sub] = n.split(" ");
       expect(CLI_COMMANDS[cmd], n).toBeDefined();
