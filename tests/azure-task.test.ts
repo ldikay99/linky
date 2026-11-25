@@ -119,7 +119,7 @@ describe("azure task: crear bajo una HU", () => {
     expect(underTask.blockers.join()).toMatch(/no una HU/);
 
     const closing = await previewTaskCreate({ parentId: 4100, title: "Algo - Datos", description: "Texto.", estimate: 1, state: "Cerrado" }, ctx);
-    expect(closing.blockers.join()).toMatch(/Cerrar una Task requiere/);
+    expect(closing.blockers.join()).toMatch(/Linky no cierra work items: el cierre lo hace el líder/);
 
     await expect(applyTaskPreview(p, { approved: true, snapshot: p.snapshotHash }, { auth: ctx.auth, fetchImpl: az.fetch })).rejects.toThrow(/bloqueos/);
     expect(az.writes()).toEqual([]);
@@ -166,7 +166,7 @@ describe("azure task: estado, horas y evidencias", () => {
     });
     profile.taskDelivery = "scrum_or_third_party";
     const { ctx } = await setup({ profile });
-    expect((await previewTaskUpdate({ id: 4102, state: "cerrar" }, ctx)).blockers.join()).toMatch(/Cerrar una Task requiere/);
+    expect((await previewTaskUpdate({ id: 4102, state: "cerrar" }, ctx)).blockers.join()).toMatch(/Linky no cierra work items: el cierre lo hace el líder/);
     expect((await previewTaskUpdate({ id: 4102, state: "entregado" }, ctx)).blockers.join()).toMatch(/taskDelivery/);
     expect((await previewTaskUpdate({ id: 4102, deliveryDate: "2026-12-01" }, { ...ctx, profile: null })).blockers.join()).toMatch(/no puede ser futura/);
   });

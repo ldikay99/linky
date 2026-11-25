@@ -122,3 +122,37 @@ describe("Task en Azure desde el chat", () => {
     expect(r).toEqual({ ok: false, text: "El snapshot no coincide con el preview mostrado; se canceló por seguridad." });
   });
 });
+
+describe("Papelera y cierre en Azure desde el chat", () => {
+  it("la papelera exige la huella del preview y el mismo work item; si no, no ejecuta nada", async () => {
+    const { deps, store, user, ws } = await setup();
+    const conv = await store.createConversation(user.id, "Nueva conversación");
+    const history = { messages: [], previews: {} as Record<string, string> };
+    const ctx: ToolContext = { user, conversationId: conv, ws, files: deps.files, memory: deps.memory, history };
+    const cancel = { snapshot: "El snapshot no coincide con el preview mostrado; se canceló por seguridad.", id: "El work item no es el del preview mostrado; se canceló por seguridad." };
+
+    expect((await runApproved("azure_delete_confirm", { id: "41", snapshot: "h41" }, ctx)).text).toMatch(/No hay un preview previo/);
+    history.previews.azure_delete = JSON.stringify({ preview: { id: 41, title: "Task de prueba" }, snapshotHash: "h41", mostrarAlUsuario: ["Enviar a la papelera #41"] });
+    expect(await runApproved("azure_delete_confirm", { id: "41" }, ctx)).toEqual({ ok: false, text: cancel.snapshot });
+    expect(await runApproved("azure_delete_confirm", { id: "41", snapshot: "otra" }, ctx)).toEqual({ ok: false, text: cancel.snapshot });
+    expect(await runApproved("azure_delete_confirm", { id: "42", snapshot: "h41" }, ctx)).toEqual({ ok: false, text: cancel.id });
+    history.previews.azure_delete = JSON.stringify({ preview: { id: 41 } });
+    expect(await runApproved("azure_delete_confirm", { id: "41", snapshot: "h41" }, ctx)).toEqual({ ok: false, text: cancel.snapshot });
+  });
+
+  it("el preview del día rechaza cerrar (lo hace el líder) con el mismo error del CLI y sin guardar preview", async () => {
+    const { deps, store, user, ws } = await setup();
+    const conv = await store.createConversation(user.id, "Nueva conversación");
+    const history = { messages: [], previews: {} as Record<string, string> };
+    const ctx: ToolContext = { user, conversationId: conv, ws, files: deps.files, memory: deps.memory, history };
+    const r = await runTool("azure_day_preview", { day: { date: "2026-11-24", activities: [] }, intents: { a1: "cerrado" } }, ctx);
+    expect(r.ok).toBe(false);
+    expect(JSON.parse(r.text)).toEqual({
+      ok: false,
+      error: "Linky no cierra work items: el cierre lo hace el líder del equipo. Intent cerrado en: a1. Usa entregado, en_curso o planeado.",
+      siguiente: `npm run linky -- preview --day <json> --intents '{"a1":"entregado"}'`,
+    });
+    expect(history.previews).toEqual({});
+    expect(ctx.history.dayPreviewFile).toBeUndefined();
+  });
+});

@@ -28,8 +28,8 @@ En este orden; pregunta solo lo que falte.
 1. `azure connect --org <url> --primary` (PAT con entrada oculta; recomendar Full access y 90 días). Cada
    organización adicional, con su propio PAT. El vencimiento no se le pregunta a la persona: Linky lo lee del correo
    que Azure envía al crear el token (`azure expires --from-mail`); sin correo, lo detecta cuando el token deja de
-   funcionar. Luego `onboarding --answers <json>` con datos reales de la persona; su `patExpiresOn` es el
-   `expiresOn` que muestra `azure orgs` (sin dato, ver [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md)).
+   funcionar. Luego `onboarding --answers <json>` con datos reales de la persona, sin `patExpiresOn`: toma el
+   vencimiento que registró `azure connect` (ver [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md)).
 2. `google login` (una vez): habilita Calendar, Gmail, Chat y el inicio de sesión de Ripor con Google.
 3. `ripor login` → `ripor catalog --from-date <día ya reportado>` → `ripor setup` (proyecto de área, distinto de los
    proyectos de Azure).

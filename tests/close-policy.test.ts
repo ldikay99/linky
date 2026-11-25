@@ -3,6 +3,8 @@ import { createMockAzureClient } from "../agent/lib/azure/client.js";
 import { createEmptyProfile } from "../agent/lib/profile/store.js";
 import { previewDayChanges } from "../agent/lib/apply/preview.js";
 import { applyPreview } from "../agent/lib/apply/apply.js";
+import { hashPreviewSnapshot } from "../agent/lib/apply/idempotency.js";
+import { LinkyError } from "../agent/lib/cli/output.js";
 import { resolveTargetState, isClosedLikeState } from "../agent/lib/azure/states.js";
 import type { ProcessMeta } from "../agent/lib/types.js";
 import { buildDayPlan } from "../agent/lib/planning/day.js";
@@ -46,7 +48,7 @@ describe("close never automatic", () => {
     expect(r.isCloseLike).toBe(false);
   });
 
-  it("preview no cierra sin intención+aprobación separada; apply bloquea bypass", async () => {
+  it("Linky no cierra: preview rechaza el intent cerrado con el comando que sigue; apply bloquea un cierre forjado", async () => {
     const { client, state } = createMockAzureClient();
     const seeded = await client.createWorkItem("Task", [
       { op: "add", path: "/fields/System.Title", value: "T" },
@@ -80,38 +82,26 @@ describe("close never automatic", () => {
     // clear coverage questions for this unit by accepting gaps as warnings only - may still miss full day coverage
     const planLoose = { ...plan, missingQuestions: plan.missingQuestions.filter((q) => !/Hueco|timeRange|cobertura/i.test(q)) };
 
-    const previewNoClose = await previewDayChanges(profile, planLoose, client, {
-      intents: { "act-1": "cerrado" },
+    const rejected = previewDayChanges(profile, planLoose, client, { intents: { "act-1": "cerrado" } });
+    await expect(rejected).rejects.toBeInstanceOf(LinkyError);
+    await expect(rejected).rejects.toMatchObject({
+      message: expect.stringMatching(/Linky no cierra work items: el cierre lo hace el líder del equipo\. Intent cerrado en: act-1/),
+      siguiente: `npm run linky -- preview --day <json> --intents '{"act-1":"entregado"}'`,
     });
-    expect(previewNoClose.changes.some((c) => c.op === "transition" && c.intent === "cerrado")).toBe(false);
 
-    const previewClose = await previewDayChanges(profile, planLoose, client, {
-      intents: { "act-1": "cerrado" },
-      userExplicitCloseIntentIds: ["act-1"],
-      explicitCloseApprovedIds: ["act-1"],
-    });
-    const closeChange = previewClose.changes.find((c) => c.op === "transition" && c.intent === "cerrado");
-    expect(closeChange).toBeTruthy();
-
-    // Bypass: strip flags and try apply — must block
-    const bypass = {
-      ...previewClose,
-      changes: previewClose.changes.map((c) =>
-        c.op === "transition" && c.intent === "cerrado"
-          ? { ...c, userExplicitCloseIntent: false, explicitCloseApproved: false }
-          : c,
-      ),
-      snapshotHash: "",
-    };
-    const { hashPreviewSnapshot } = await import("../agent/lib/apply/idempotency.js");
-    bypass.snapshotHash = hashPreviewSnapshot(bypass);
-    const dataDir = await tempDir("linky-close-");
-    const result = await applyPreview(
-      client,
-      bypass,
-      { approved: true, approvedBy: "x", approvedSnapshotHash: bypass.snapshotHash },
-      { dataDir, profile },
-    );
-    expect(result.blocked.some((b) => /intención EXPLÍCITA|SEPARADA/i.test(b.reason))).toBe(true);
+    // Un preview editado a mano con un cierre (aunque traiga intent y hash válidos) no se aplica.
+    const delivered = await previewDayChanges(profile, planLoose, client, { intents: { "act-1": "entregado" } });
+    for (const toState of ["Closed", "4.Cerrado"]) {
+      const forged = {
+        ...delivered,
+        changes: [{ op: "transition" as const, workItemId: seeded.id, clientKey: `forjado-${toState}`, toState, intent: "cerrado" as const, workItemTypeHint: "Task" }],
+        snapshotHash: "",
+      };
+      forged.snapshotHash = hashPreviewSnapshot(forged);
+      const dataDir = await tempDir("linky-close-");
+      const result = await applyPreview(client, forged, { approved: true, approvedBy: "x", approvedSnapshotHash: forged.snapshotHash }, { dataDir, profile });
+      expect(result.blocked.map((b) => b.reason)).toEqual(["Cierre bloqueado: Linky no cierra work items: el cierre lo hace el líder del equipo."]);
+    }
+    expect((await client.getWorkItem(seeded.id)).fields["System.State"]).toBe("Entregado");
   });
 });

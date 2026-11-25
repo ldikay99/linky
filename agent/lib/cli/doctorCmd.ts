@@ -13,7 +13,7 @@ import { loadProfile } from "../profile/store.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
-import { evaluatePatReminder } from "../security/patLifecycle.js";
+import { patReminderFor } from "../security/patLifecycle.js";
 import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 
@@ -70,7 +70,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   if (!profile) {
     checks.push({ area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>" });
   } else {
-    const r = profile.patLifecycle ? evaluatePatReminder(profile.patLifecycle) : null;
+    const r = patReminderFor(profile.patLifecycle);
     checks.push({
       area: "azure perfil",
       ok: !r || r.level === "ok",

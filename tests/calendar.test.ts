@@ -3,6 +3,7 @@ import { deflateRawSync } from "node:zlib";
 import { eventsOnDate, parseIcs, zonedToUtc } from "../agent/lib/calendar/ics.js";
 import { calendarDay, primaryCalendar } from "../agent/lib/calendar/export.js";
 import { unzipEntries } from "../agent/lib/calendar/zip.js";
+import { tempDir } from "./support/tempDir.js";
 
 const TZ = "America/Bogota";
 const ME = "persona@example.com";
@@ -143,6 +144,23 @@ describe("descarga de adjuntos y correos (determinista)", async () => {
     expect(attachmentKind(img)).toBe("image");
     expect(downloadUrl(img)).toBe("https://drive.google.com/uc?export=download&id=FotoDemo123456");
     expect(attachmentKind({ url: "x", mime: "video/mp4" })).toBe("video");
+  });
+
+  it("adjuntos grandes: la copia queda privada (0600) aunque el origen o una copia anterior no lo fueran", async () => {
+    const { copyPrivateFile } = await import("../agent/lib/calendar/download.js");
+    const { chmod, readFile, readdir, stat, writeFile } = await import("node:fs/promises");
+    const path = await import("node:path");
+    const dir = await tempDir("linky-evidence-");
+    const from = path.join(dir, "descarga.tmp");
+    const to = path.join(dir, "Notas de la reunión.pdf");
+    await writeFile(from, "pdf sintético", { mode: 0o644 });
+    await writeFile(to, "copia anterior", { mode: 0o644 });
+    await chmod(to, 0o644);
+    await copyPrivateFile(from, to);
+    expect(await readFile(to, "utf8")).toBe("pdf sintético");
+    if (process.platform !== "win32") expect((await stat(to)).mode & 0o777).toBe(0o600);
+    await expect(copyPrivateFile(path.join(dir, "no-existe.tmp"), path.join(dir, "otra.pdf"))).rejects.toThrow();
+    expect((await readdir(dir)).sort()).toEqual(["Notas de la reunión.pdf", "descarga.tmp"]);
   });
 
   it("Gmail: consulta del día exacto (epoch local) y solo operadores positivos", () => {

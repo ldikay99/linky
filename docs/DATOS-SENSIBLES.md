@@ -35,7 +35,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Journal de Ripor (`ripor-journal.json`) y registro de operaciones de Azure (`idempotency.json`) | Personal confidencial | `<datos>` | `0600` |
 | Borradores de mensajes del día (`drafts/`) | Personal confidencial | `<datos>` | Carpeta `0700`, archivos `0600` |
 | Chat de reporte y ejemplos de mensajes propios (`chat.json`) | Personal confidencial | `<datos>` | `0600` |
-| Adjuntos de reuniones descargados | Personal confidencial | `<datos>/evidence/<fecha>/` | Carpeta `0700` |
+| Adjuntos de reuniones descargados | Personal confidencial | `<datos>/evidence/<fecha>/` | Carpeta `0700`, archivos `0600` |
 | Copias descifradas de adjuntos de la web | Personal confidencial | `scratch/evidence/` en `LINKY_WEB_DATA_DIR` | `0600` |
 | Perfil (rol, proyecto, horario) | Interno | `<datos>/profile.json` | `0600` |
 | Organizaciones de Azure y vencimiento del PAT | Interno | `<datos>/azure-orgs.json` | `0600`; sin el token |
@@ -49,8 +49,8 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Auditoría de accesos a secretos | Interno | Base de la web (`secret_access`); sin la web, `<datos>/secrets/access-log.jsonl` | Proceso, persona, nombre lógico del secreto, acción, resultado y almacén; nunca el valor. Archivo local `0600` |
 | Código, skills y documentación | Público | Repositorio | Escáner de secretos en el pre-commit y el CI |
 
-En Windows, Node no aplica los permisos `0600` y `0700`: protege la carpeta del usuario del sistema. En Docker (Linux)
-sí aplican.
+En Windows, `<datos>` queda en el perfil del usuario (`%USERPROFILE%\.linky`), con los permisos de esa cuenta; en
+Docker (Linux) aplican `0600` y `0700`.
 
 ## Lo que sale de Linky
 
@@ -171,10 +171,11 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 
 - En modo `single`, la dueña usa su `~/.linky` de siempre: "Borrar mis datos" no toca esa carpeta ni sus credenciales
   y en disco borra solo `scratch/<id>`.
-- Con entradas `pending` o `unknown` en `ripor-journal.json` o `idempotency.json` del espacio de Linky de la persona,
-  "Borrar mis datos" responde 409 y no borra nada hasta conciliarlas (`ripor reconcile`, `azure task reconcile`; en la
-  web, pidiéndolo en el chat). Un `idempotency.json` ilegible cuenta como sin entradas; los envíos de chat inciertos
-  no bloquean.
+- Con entradas `pending` o `unknown` en `ripor-journal.json`, `idempotency.json` o `chat-sent.json` (el envío se
+  marca `unknown` antes de publicar y pasa a `sent` al verse en el chat) del espacio de Linky de la persona, "Borrar
+  mis datos" responde 409 y no borra nada hasta conciliarlas (`ripor reconcile`, `azure task reconcile`, `chat read`
+  y `chat send --resend`; en la web, pidiéndolo en el chat). Uno de esos archivos dañado o ilegible cuenta como una
+  escritura incierta.
 - El borrado en disco no sale de la carpeta de la persona: compara rutas reales y, ante un enlace, quita el enlace y
   no su destino (`web/server/files/safeRemove.ts`).
 
@@ -221,7 +222,6 @@ No hay respaldos automáticos (los pide el criterio CA-9 de [ALCANCE.md](ALCANCE
 | Borrado de cuenta completa | `web/server/store/`, `web/server/security/admin.ts` |
 | Envoltura de claves por persona (tabla `user_keys`) | `web/server/security/crypto.ts` |
 | Rotación de la clave maestra | `web/server/security/crypto.ts` |
-| `0600` en los adjuntos grandes de reuniones (se copian sin permisos propios) | `agent/lib/calendar/download.ts` |
 | Borrar el perfil del navegador al desconectar Google o Ripor | `agent/lib/cli/googleCmd.ts`, `riporHttp.ts` |
 | Respaldos | Despliegue |
 | Disco del servidor cifrado (cubre metadatos, temporales y perfiles del navegador) | Despliegue |

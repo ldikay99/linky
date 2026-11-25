@@ -3,14 +3,17 @@ import { always } from "eve/tools/approval";
 import { z } from "zod";
 import { applyPreview } from "#lib/apply/apply";
 import { createMockAzureClient, createHttpAzureClient } from "#lib/azure/client";
+import { resolveAzureAccess } from "#lib/azure/access";
+import { errorOutput } from "#lib/cli/output";
 import { loadProfile } from "#lib/profile/store";
-import { readAzurePat } from "#lib/security/secrets";
 import type { ApplyPreview } from "#lib/types";
 
 export default defineTool({
-  description: "Aplica preview Azure SOLO tras aprobación humana + snapshotHash. Journal fail-closed. No CI real.",
+  description:
+    "Aplica preview Azure SOLO tras aprobación humana + snapshotHash. Journal fail-closed. Credencial de `azure connect` de la organización principal (u org).",
   inputSchema: z.object({
     dataDir: z.string().optional(),
+    org: z.string().optional(),
     approvedBy: z.string().min(1),
     approvedSnapshotHash: z.string().min(16),
     note: z.string().optional(),
@@ -26,25 +29,21 @@ export default defineTool({
   async execute(input) {
     const profile = await loadProfile(input.dataDir);
     if (!profile) return { error: "Sin perfil" };
-    const useMock = process.env.LINKY_AZURE_MODE === "mock";
-    const pat = await readAzurePat();
-    const client = useMock
-      ? createMockAzureClient().client
-      : createHttpAzureClient({
-          organizationUrl: profile.azure.organizationUrl,
-          project: profile.azure.project,
-          pat: pat || "",
-        });
-    return applyPreview(
-      client,
-      input.preview as unknown as ApplyPreview,
-      {
-        approved: true,
-        approvedBy: input.approvedBy,
-        approvedSnapshotHash: input.approvedSnapshotHash,
-        note: input.note,
-      },
-      { dataDir: input.dataDir, profile },
-    );
+    try {
+      let client;
+      if (process.env.LINKY_AZURE_MODE === "mock") client = createMockAzureClient().client;
+      else {
+        const access = await resolveAzureAccess({ org: input.org, dataDir: input.dataDir });
+        client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: profile.azure.project, ...access.auth });
+      }
+      return await applyPreview(
+        client,
+        input.preview as unknown as ApplyPreview,
+        { approved: true, approvedBy: input.approvedBy, approvedSnapshotHash: input.approvedSnapshotHash, note: input.note },
+        { dataDir: input.dataDir, profile },
+      );
+    } catch (e) {
+      return errorOutput(e);
+    }
   },
 });

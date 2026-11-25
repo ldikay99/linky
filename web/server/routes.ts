@@ -57,10 +57,13 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- datos de la persona
-  /** Escrituras inciertas sin conciliar: mientras haya alguna, "Borrar mis datos" no borra nada (incertidumbre = parar). */
+  /**
+   * Escrituras inciertas sin conciliar (Ripor, Azure, Google Chat; un registro dañado cuenta como una): mientras haya
+   * alguna, "Borrar mis datos" no borra nada (incertidumbre = parar).
+   */
   const pendingWrites = async (req: FastifyRequest) => {
     const w = await uncertainWrites(ws(req).linkyDir);
-    return w.ripor + w.azure;
+    return w.ripor + w.azure + w.chat;
   };
 
   app.get("/api/me/data", perMinute(30), async (req) => ({ uncertain: await pendingWrites(req) }));

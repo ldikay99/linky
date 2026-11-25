@@ -3,18 +3,15 @@ import { escapeHtml } from "../azure/html.js";
 import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/attachments.js";
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
-import { canTransition, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
+import { canTransition, rejectCloseIntents, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
 import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan } from "../types.js";
 import { buildClientKey, hashPreviewSnapshot } from "./idempotency.js";
 import { jsonHash } from "../security/hash.js";
 
 export type PreviewOptions = {
+  /** planeado | en_curso | entregado por actividad. `cerrado` se rechaza: Linky no cierra work items. */
   intents?: Record<string, DeliveryIntent>;
   allowHuCreate?: boolean;
-  /** IDs de actividad con intención EXPLÍCITA de cerrar dicha por el usuario. */
-  userExplicitCloseIntentIds?: string[];
-  /** IDs con aprobación SEPARADA de cierre (distinta del approve general de apply). */
-  explicitCloseApprovedIds?: string[];
 };
 
 export async function previewDayChanges(
@@ -23,6 +20,7 @@ export async function previewDayChanges(
   client: AzureClient,
   options: PreviewOptions = {},
 ): Promise<ApplyPreview> {
+  rejectCloseIntents(options.intents);
   if (plan.missingQuestions.length) {
     const empty = {
       generatedAt: new Date().toISOString(),
@@ -42,7 +40,7 @@ export async function previewDayChanges(
   const summary: string[] = [
     `Preview para ${plan.date} (proyecto=${profile.azure.project})`,
     `Contexto: ${profile.workContext.occupation} — ${profile.workContext.projectContext.slice(0, 120)}`,
-    "Estados por defecto: planeación / en curso / entregado. Cierre solo con intención+aprobación separadas.",
+    "Estados: planeación / en curso / entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
   ];
 
   for (const act of plan.activities) {
@@ -146,57 +144,29 @@ export async function previewDayChanges(
       }
 
       const intent = options.intents?.[act.id];
+      // planeado | en_curso | entregado (cerrado ya se rechazó al empezar).
       if (intent) {
-        if (intent === "cerrado") {
-          const userExplicit = (options.userExplicitCloseIntentIds ?? []).includes(act.id);
-          const closeApproved = (options.explicitCloseApprovedIds ?? []).includes(act.id);
-          if (!userExplicit || !closeApproved) {
-            summary.push(
-              `NO se cierra #${act.workItemId}: falta intención explícita del usuario y/o aprobación SEPARADA de cierre.`,
-            );
-          } else {
-            const resolved = resolveTargetState(meta, "cerrado");
-            if (!resolved.state) {
-              summary.push(`Cierre #${act.workItemId}: ${resolved.reason}`);
-            } else {
-              changes.push({
-                op: "transition",
-                workItemId: act.workItemId,
-                clientKey: buildClientKey(["transition", plan.date, scope, act.workItemId, resolved.state]),
-                toState: resolved.state,
-                comment: undefined,
-                intent: "cerrado",
-                workItemTypeHint: typeName,
-                userExplicitCloseIntent: true,
-                explicitCloseApproved: true,
-              });
-              summary.push(`Cerrar #${act.workItemId} → ${resolved.state} (intención+aprobación separada)`);
-            }
-          }
+        if (intent === "entregado" && profile.taskDelivery === "scrum_or_third_party" && typeName === "Task") {
+          summary.push(`No se transiciona #${act.workItemId} a entregado: política taskDelivery`);
         } else {
-          // planeado | en_curso | entregado
-          if (intent === "entregado" && profile.taskDelivery === "scrum_or_third_party" && typeName === "Task") {
-            summary.push(`No se transiciona #${act.workItemId} a entregado: política taskDelivery`);
+          const resolved = resolveTargetState(meta, intent);
+          if (resolved.isCloseLike) {
+            summary.push(`Bloqueado: el estado resuelto para ${intent} parece cierre (${resolved.state}).`);
+          } else if (resolved.needsConfirmation || !resolved.state) {
+            summary.push(`Estado para #${act.workItemId}: confirmación requerida (${resolved.reason})`);
           } else {
-            const resolved = resolveTargetState(meta, intent);
-            if (resolved.isCloseLike) {
-              summary.push(`Bloqueado: el estado resuelto para ${intent} parece cierre (${resolved.state}).`);
-            } else if (resolved.needsConfirmation || !resolved.state) {
-              summary.push(`Estado para #${act.workItemId}: confirmación requerida (${resolved.reason})`);
-            } else {
-              changes.push({
-                op: "transition",
-                workItemId: act.workItemId,
-                clientKey: buildClientKey(["transition", plan.date, scope, act.workItemId, resolved.state]),
-                toState: resolved.state,
-                comment: undefined,
-                intent,
-                workItemTypeHint: typeName,
-              });
-              summary.push(`Transicionar #${act.workItemId} → ${resolved.state} (${resolved.reason})`);
-              if (!canTransition(meta, undefined, resolved.state) && meta.transitions.length) {
-                summary.push(`Aviso: transición a ${resolved.state} podría no estar permitida.`);
-              }
+            changes.push({
+              op: "transition",
+              workItemId: act.workItemId,
+              clientKey: buildClientKey(["transition", plan.date, scope, act.workItemId, resolved.state]),
+              toState: resolved.state,
+              comment: undefined,
+              intent,
+              workItemTypeHint: typeName,
+            });
+            summary.push(`Transicionar #${act.workItemId} → ${resolved.state} (${resolved.reason})`);
+            if (!canTransition(meta, undefined, resolved.state) && meta.transitions.length) {
+              summary.push(`Aviso: transición a ${resolved.state} podría no estar permitida.`);
             }
           }
         }

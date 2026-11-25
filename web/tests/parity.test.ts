@@ -10,6 +10,7 @@ import { LIMITS, Schemas, fieldErrors } from "../shared/schemas.js";
 import { aiErrorMessage } from "../server/chat/engine.js";
 import { createFiles } from "../server/files/files.js";
 import { cliError } from "../server/linky/cliError.js";
+import { onboardingAnswers } from "../server/linky/connectors.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { openStore } from "../server/store/db.js";
 
@@ -43,7 +44,12 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
       huClose: "scrum_or_third_party",
     };
     expect(fieldErrors(Schemas.profile.safeParse(base).error!)["mondayToThursday.end"]).toBe(MSG.range);
-    expect(Schemas.profile.safeParse({ ...base, mondayToThursday: { start: "08:30", end: "18:00" } }).success).toBe(true);
+    const ok = Schemas.profile.safeParse({ ...base, mondayToThursday: { start: "08:30", end: "18:00" } });
+    expect(ok.success).toBe(true);
+    // El vencimiento del PAT no se pregunta ni se inventa: el onboarding toma el que registró azure connect.
+    const answers = onboardingAnswers(ok.data!);
+    expect(answers).not.toHaveProperty("patExpiresOn");
+    expect(answers).toMatchObject({ scopeChoice: "full_access", lunchMinutes: 60 });
   });
   it("los mensajes citan los mismos límites que validan los esquemas", () => {
     expect(MSG.messageTooLong).toContain(formatCount(LIMITS.messageChars));

@@ -25,13 +25,13 @@ import { buildRiporProfileFromSetup, type RiporSetupInput } from "../ripor/setup
 import { RIPOR_PUBLIC_URL, type RiporApproval } from "../ripor/types.js";
 import { checkObservedRipor, gateObservedRipor, type UiCheckInput } from "../ripor/uiCheck.js";
 import { planLocalOsReminder } from "../security/localReminder.js";
-import { evaluatePatReminder } from "../security/patLifecycle.js";
+import { patReminderFor } from "../security/patLifecycle.js";
 import { linkyDataDir } from "../security/paths.js";
 import { patStatusLabel, readAzurePat } from "../security/secrets.js";
 import { createSessionSecretStore } from "../security/secretStore.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview } from "../types.js";
-import type { DeliveryIntent } from "../azure/states.js";
+import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from "../azure/states.js";
 import { runAlerts } from "./alertsCmd.js";
 import { argvHelpers, dataDirFrom } from "./args.js";
 import { resolveAzureAccess, runAzureCommand } from "./azureCmd.js";
@@ -151,14 +151,15 @@ async function readDayPlan() {
 
 const lastDayPreview = () => path.join(linkyDataDir(dataDir), "last-preview.json");
 
-const INTENTS: readonly DeliveryIntent[] = ["planeado", "en_curso", "entregado", "cerrado"];
+const INTENTS: readonly DeliveryIntent[] = DEFAULT_SAFE_INTENTS;
 
-/** --intents '{"<actividad>":"entregado"}' validado. */
+/** --intents '{"<actividad>":"entregado"}' validado. `cerrado` se rechaza: Linky no cierra work items. */
 function intentsArg(): Record<string, DeliveryIntent> | undefined {
   const raw = arg("--intents");
   if (!raw) return undefined;
   const parsed = parseJsonText<unknown>(raw, "--intents");
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error('--intents debe ser un objeto JSON: {"<actividad>":"entregado"}.');
+  rejectCloseIntents(parsed);
   for (const [k, v] of Object.entries(parsed)) {
     if (!INTENTS.includes(v as DeliveryIntent)) throw new Error(`--intents: "${k}" tiene "${String(v)}" (usa ${INTENTS.join(", ")}).`);
   }
@@ -218,7 +219,7 @@ async function cmdStatus() {
     pat: patStatusLabel(Boolean(pat)),
     secretBackend: profile.secretBackend ?? null,
     schedulingEnabled: profile.messaging.schedulingEnabled,
-    patReminder: profile.patLifecycle ? evaluatePatReminder(profile.patLifecycle) : null,
+    patReminder: patReminderFor(profile.patLifecycle),
     localOsReminderPlan: profile.patLifecycle ? planLocalOsReminder(profile.patLifecycle) : null,
   });
 }

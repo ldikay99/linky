@@ -20,7 +20,7 @@ import { commonlyFilledButMissing, fieldUsage } from "./fieldUsage.js";
 import { fieldsToJsonPatch, pickWritableFields } from "./fields.js";
 import { escapeHtml, htmlToText } from "./html.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
-import { isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
+import { CLOSE_BY_LEADER, isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
 import type { ItemStyle } from "./style.js";
 
 const REF = {
@@ -266,7 +266,7 @@ type ResolvedState = { state?: string; delivered: boolean; error?: string };
 /** Estado pedido (intención o nombre exacto) → estado del proceso. Cerrar no se hace por aquí. */
 export function resolveTaskState(meta: ProcessMeta, requested: string): ResolvedState {
   const names = meta.states.map((s) => s.name).join(" / ");
-  const closeMsg = `Cerrar una Task requiere intención explícita y aprobación separada; aquí solo planeación, en curso o entregado (estados: ${names}).`;
+  const closeMsg = `${CLOSE_BY_LEADER} Aquí solo planeación, en curso o entregado (estados: ${names}).`;
   const exact = meta.states.find((s) => s.name.trim().toLowerCase() === requested.trim().toLowerCase());
   if (exact) {
     if (isClosedLikeState(exact) || /cerrad|closed|removed|removid/i.test(exact.name) || /completed|removed/i.test(exact.category ?? "")) return { delivered: false, error: closeMsg };

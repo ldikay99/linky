@@ -239,10 +239,6 @@ export type PlannedChange =
       comment?: string;
       intent?: "entregado" | "cerrado" | "en_curso" | "planeado";
       workItemTypeHint?: string;
-      /** Solo para intent=cerrado: intención explícita del usuario en ESTA acción. */
-      userExplicitCloseIntent?: boolean;
-      /** Aprobación SEPARADA de cierre (no vale el approve general de apply). */
-      explicitCloseApproved?: boolean;
       expectedRev?: number;
     };
 

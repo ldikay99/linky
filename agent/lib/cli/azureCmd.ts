@@ -2,61 +2,30 @@
  * Comandos Azure de conexión y lectura, multi-organización:
  * connect (PAT por org) | login (sesión web) | orgs | use | session | logout | activity.
  */
+import { resolveAzureAccess } from "../azure/access.js";
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
-import { azureFetch, azureJsonHeaders, createAzureReader, type AzureCredentials } from "../azure/http.js";
+import { createAzureReader, type AzureCredentials } from "../azure/http.js";
 import type { WorkItem } from "../azure/client.js";
 import {
   deleteOrgPat,
   loadAzureOrgs,
   orgKey,
-  readOrgPat,
   registerAzureOrg,
   saveOrgPat,
   setPrimaryAzureOrg,
   unregisterAzureOrg,
 } from "../azure/orgs.js";
-import {
-  azureCookieHeader,
-  clearAzureWebSession,
-  loadAzureWebSession,
-  loginAzureWithBrowser,
-  saveAzureWebSession,
-} from "../azure/webSession.js";
+import { clearAzureWebSession, loginAzureWithBrowser, saveAzureWebSession } from "../azure/webSession.js";
 import { loadProfile } from "../profile/store.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { errorLine, safeErrorText } from "../security/redact.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
-import { readAzurePat } from "../security/secrets.js";
 import { resolveRiporSecretStore } from "../ripor/http/session.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson, printUsage } from "./output.js";
+import { LinkyError, printJson, printUsage } from "./output.js";
 
-/**
- * Organización: --org > principal registrada > perfil Linky > sesión web legada.
- * Credencial: PAT de esa org → PAT global → sesión web de esa org.
- */
-export async function resolveAzureAccess(opts: { org?: string; dataDir?: string }): Promise<{
-  organizationUrl: string;
-  auth: AzureCredentials;
-  method: "pat" | "web";
-}> {
-  const store = await resolveRiporSecretStore();
-  const reg = await loadAzureOrgs(opts.dataDir);
-  const profile = await loadProfile(opts.dataDir);
-  const legacyWeb = opts.org || reg.primary || profile ? null : await loadAzureWebSession(store);
-  const raw = opts.org ?? reg.primary ?? profile?.azure.organizationUrl ?? legacyWeb?.organizationUrl;
-  if (!raw) throw new Error("Falta organización Azure: azure connect --org https://dev.azure.com/<org> --primary (o azure login).");
-  const organizationUrl = validateOrganizationUrl(raw).organizationUrl;
-
-  const orgPat = await readOrgPat(store, organizationUrl);
-  if (orgPat) return { organizationUrl, auth: { pat: orgPat }, method: "pat" };
-  const web = await loadAzureWebSession(store, organizationUrl);
-  const globalPat = await readAzurePat({ dataDir: opts.dataDir });
-  // El PAT global solo se usa si la org no tiene credencial propia (un PAT suele valer para una sola org).
-  if (globalPat && !web) return { organizationUrl, auth: { pat: globalPat }, method: "pat" };
-  if (web) return { organizationUrl, auth: { cookie: azureCookieHeader({ ...web, organizationUrl }) }, method: "web" };
-  throw new Error(`Sin acceso a ${organizationUrl}: azure connect --org ${organizationUrl} (PAT) o azure login --org ${organizationUrl}.`);
-}
+/** Organización (--org > principal > perfil) y su credencial: ver azure/access.ts. */
+export { resolveAzureAccess };
 
 export async function whoAmI(organizationUrl: string, auth: AzureCredentials): Promise<string> {
   const data = await createAzureReader({ organizationUrl, auth }).connectionData(1);
@@ -251,23 +220,19 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   }
 
   if (sub === "delete") {
-    const id = Number(a.arg("--id"));
-    if (!Number.isInteger(id) || id <= 0) throw new Error("azure delete --id <workItemId> [--org …] [--approve]");
+    const { assertWorkItemId, previewRecycle, recycleWorkItem } = await import("../azure/recycle.js");
+    const id = assertWorkItemId(a.arg("--id"));
+    // Con --approve, la huella se exige antes de leer credenciales.
+    if (a.has("--approve") && !a.arg("--snapshot")) throw new LinkyError("Borrar requiere --snapshot con la huella del preview que la persona confirmó.", `npm run linky -- azure delete --id ${id}`);
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
-    const path = `/_apis/wit/workitems/${id}?api-version=7.1`;
-    const f = (await createAzureReader(access).get<{ fields: Record<string, unknown> }>(path, 1)).fields;
-    const target = { id, type: f["System.WorkItemType"], title: f["System.Title"], state: f["System.State"], project: f["System.TeamProject"] };
     if (!a.has("--approve")) {
-      printJson({ preview: target, nota: "Se moverá a la papelera de reciclaje de Azure (recuperable). Repite con --approve tras confirmar con el usuario." });
+      const p = await previewRecycle(access, id);
+      printJson({ ...p, siguiente: `Mostrar a la persona y, solo con su sí: npm run linky -- azure delete --id ${id} --approve --snapshot ${p.snapshotHash}` });
       return;
     }
-    const url = `${access.organizationUrl}${path}`;
-    const headers = azureJsonHeaders(access.auth);
-    const del = await azureFetch(fetch, url, { method: "DELETE", headers });
-    if (!del.ok) throw new Error(`Eliminar ${id}: HTTP ${del.status} ${(await del.text()).slice(0, 200)}`);
-    const check = await azureFetch(fetch, url, { headers });
-    printJson({ ok: check.status === 404, deleted: target, verify: `GET → HTTP ${check.status}`, recycleBin: true });
-    if (check.status !== 404) process.exitCode = 1;
+    const result = await recycleWorkItem(access, id, a.arg("--snapshot"));
+    printJson(result);
+    if (!result.ok) process.exitCode = 1;
     return;
   }
 
@@ -311,5 +276,5 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
           apply --approve --snapshot <hash>               escribe lo aprobado (azure task muestra todas las opciones)
   hours   [--date …] [--set id=h,…] [--meetings-task <id>]  propuesta de horas reales por Task (preview)
           --apply --approve --snapshot <hash>             registra las horas aprobadas
-  delete  --id <n> [--org …] [--approve]                  a la papelera de Azure (preview sin --approve)`, sub);
+  delete  --id <n> [--org …] [--approve --snapshot <hash>]  a la papelera de Azure (preview con huella sin --approve)`, sub);
 }

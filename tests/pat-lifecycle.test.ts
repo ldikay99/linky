@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { daysBetweenYmd, ymdInTimeZone } from "../agent/lib/planning/dates.js";
+import { planLocalOsReminder } from "../agent/lib/security/localReminder.js";
 import {
   evaluatePatReminder,
   validatePatLifecycleInput,
@@ -76,6 +77,11 @@ describe("pat lifecycle", () => {
       clock: clockAt("2026-11-05T00:00:00.000Z"),
     });
     expect(ok.ok).toBe(true);
+    // Lo recomendado es Full access a 90 días; Work Items (Read & Write) es el mínimo.
+    if (ok.ok) expect(ok.value.notes).toContain("Scope: Full access a 90 días (el recomendado).");
+    const minimal = validatePatLifecycleInput({ deviceTimeZone: "UTC", scopeChoice: "work_items_rw", clock: clockAt("2026-11-05T00:00:00.000Z") });
+    expect(minimal.ok && minimal.value.notes?.join(" ")).toMatch(/el mínimo\. El recomendado es Full access a 90 días/);
+    expect(JSON.stringify(minimal)).not.toMatch(/recomendad[oa]: Work Items/i);
     expect(FULL_ACCESS_WARNING).toMatch(/acceso amplio/);
     expect(FULL_ACCESS_WARNING).toMatch(/llavero/);
   });
@@ -102,6 +108,13 @@ describe("pat lifecycle", () => {
       clockAt("2026-11-05T15:00:00.000Z"),
     );
     expect(ok.level).toBe("ok");
+  });
+
+  it("el recordatorio del sistema operativo programa alerts (no status)", () => {
+    const plan = planLocalOsReminder({ dateSource: "user_reported", deviceTimeZone: "America/Bogota", scopeChoice: "full_access", localOsReminderOptIn: false, reminderDaysBefore: 7 });
+    const text = [...plan.sampleCommands, ...plan.methods, plan.warning].join("\n");
+    expect(plan.sampleCommands).toContain('schtasks /Create /TN "LinkyPatReminder" /TR "npm run linky -- alerts" /SC DAILY /ST 09:00');
+    expect(text).not.toMatch(/linky -- status/);
   });
 
   it("misma civil date en tz distintas al servidor UTC", () => {

@@ -9,7 +9,8 @@ import { readConversation, sendMessage } from "../chat/conversation.js";
 import { DEFAULT_CHAT_TEMPLATES, deliveredOn, myOpenTasks, renderDayMessage } from "../chat/dayMessages.js";
 import { jsonHash } from "../security/hash.js";
 import { linkyDataDir } from "../security/paths.js";
-import { readJsonFile, readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
+import { appendSentLog, loadSentLog } from "../chat/sentLog.js";
+import { readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import { dateArg, type Argv } from "./args.js";
 import { printJson, printUsage } from "./output.js";
@@ -23,21 +24,8 @@ export type ChatDraft = {
   /** Destino distinto del chat de reporte, elegido explícitamente con --to (también va en el hash). */
   explicitTarget?: boolean;
 };
-type SentLog = Array<{ snapshotHash: string; status: "sent" | "unknown"; at: string }>;
-
 export function chatDraftHash(text: string, targetUrl: string): string {
   return jsonHash({ text, targetUrl });
-}
-
-const sentLogPath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "chat-sent.json");
-
-/** Registro de envíos dañado: error. Tratarlo como vacío permitiría reenviar un mensaje ya publicado. */
-const loadSentLog = (dataDir?: string) => readJsonFileOr<SentLog>(sentLogPath(dataDir), []);
-
-async function appendSentLog(entry: SentLog[number], dataDir?: string) {
-  const log = (await loadSentLog(dataDir)).filter((e) => e.snapshotHash !== entry.snapshotHash);
-  log.push(entry);
-  await writePrivateJson(sentLogPath(dataDir), log);
 }
 
 async function requireTarget(dataDir?: string) {

@@ -130,7 +130,7 @@ sequenceDiagram
 | Azure, día completo | `preview --day` | `apply` | `idempotency.json`, por operación | `reconcile --key` |
 | Azure, una Task | `azure task preview` | `azure task apply` | `idempotency.json` | `azure task reconcile` |
 | Azure, horas | `azure hours` | `azure hours --apply` | `idempotency.json` | Revisar la Task en Azure |
-| Azure, papelera | `azure delete --id` | `azure delete --id --approve` | — | — |
+| Azure, papelera | `azure delete --id` | `azure delete --id --approve --snapshot <hash>` | — | Revisar la papelera en Azure |
 | Ripor | `ripor preview`, `ripor delete-preview` | `ripor apply` (`--delete-confirmed` para borrar) | `ripor-journal.json`; una entrada incierta bloquea todo Ripor | `ripor reconcile` |
 | Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat read` y `chat send --resend` |
 
@@ -151,11 +151,11 @@ en la conversación. Cada decisión queda en la auditoría.
 | `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `tools.ts`: esquemas y traducción a argumentos del CLI |
 | `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
-| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`), actividad, HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
+| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
 | `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |
-| `chat/` | Lectura y envío en Google Chat, configuración del chat y mensajes de inicio y cierre desde Azure |
+| `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
 | `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
 | `browser/` | Perfil compartido y su ciclo de vida (`shared.ts`), ventana de inicio de sesión (`launch.ts`), lectura de Google con fallas clasificadas (`googleRead.ts`), limpieza de huérfanos (`cleanup.ts`); `setup.ts` y `mcpAdapter.ts` para el modo navegador guiado |
 | `security/` | Servicio de secretos (`secretStore.ts`), bóveda cifrada (`vaultStore.ts`), auditoría de accesos (`secretAudit.ts`), secretos troceados para el límite de Windows (`chunkedSecret.ts`), PAT y su ciclo de vida, entrada oculta, URL de organización, directorio de datos fuera del repo (`paths.ts`), errores sin credenciales (`redact.ts`), huellas SHA-256 (`hash.ts`) |
@@ -164,7 +164,8 @@ en la conversación. Cada decisión queda en la auditoría.
 | `alerts/`, `messaging/`, `evidence/`, `contrib/` | Avisos, borradores de mensajes del día, validación de enlaces e imágenes de evidencia, reglas de `npm run contribute` |
 
 `agent/agent.ts`, `agent/tools/` y `agent/channels/` son un adaptador opcional para el framework eve; el CLI, el MCP y
-la web no lo usan.
+la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`azure/access.ts`): el PAT de
+`azure connect` de la organización principal, u otra con `org`.
 
 ### Web (`web/`)
 

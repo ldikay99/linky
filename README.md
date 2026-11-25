@@ -130,8 +130,7 @@ Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|
 `mcp-config`.
 
 Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_hours_apply`, `ripor_apply`,
-`ripor_gate`, `chat_send`) exigen `approved: true` y el `snapshot` del preview; `azure_delete` escribe solo con
-`approved: true`.
+`ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.
 
 Uso de cada servicio, con flags y reglas:
 

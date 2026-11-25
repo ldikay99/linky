@@ -2,6 +2,8 @@
  * Herramientas MCP de Linky: cada una traduce parámetros tipados a argumentos del CLI (ya probado).
  * Las de escritura exigen approved=true + snapshot: la IA debe mostrar el preview y tener el "sí" de la persona.
  */
+import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../azure/states.js";
+
 type Prop = {
   type: string;
   description: string;
@@ -19,6 +21,8 @@ export type ToolDef = {
   /** Usa el perfil de navegador compartido (se serializa con las demás que lo usan). */
   browser?: boolean;
   timeoutMs?: number;
+  /** Regla del producto que se explica mejor que un tipo inválido (corre antes de validar los tipos). */
+  check?: (p: Record<string, unknown>) => void;
   toArgs: (p: Record<string, unknown>) => string[];
 };
 
@@ -94,13 +98,14 @@ const DEFINITIONS: ToolDef[] = [
       day: DAY,
       intents: {
         type: "object",
-        description: "Estado por id de actividad (cerrado solo con intención explícita de la persona).",
-        additionalProperties: { type: "string", enum: ["planeado", "en_curso", "entregado", "cerrado"] },
+        description: "Estado por id de actividad. Linky no cierra work items: el cierre lo hace el líder del equipo.",
+        additionalProperties: { type: "string", enum: [...DEFAULT_SAFE_INTENTS] },
       },
       allow_hu_create: bool("Permitir crear HU (solo si su política lo permite)."),
     },
     required: ["day"],
     timeoutMs: 300_000,
+    check: (p) => rejectCloseIntents(p.intents),
     toArgs: (p) => build(["preview"], p, { day: "day-json", intents: "intents", allow_hu_create: "allow-hu-create" }),
   },
   {
@@ -298,10 +303,18 @@ const DEFINITIONS: ToolDef[] = [
   },
   {
     name: "azure_delete",
-    description: "Sin approved muestra qué se borraría; con approved=true lo envía a la papelera (solo si la persona lo pidió).",
-    properties: { id: num("ID del work item."), approved: bool("true solo si la persona confirmó el borrado.") },
+    description:
+      "Sin approved muestra qué se borraría y su snapshotHash; con approved=true y ese snapshot lo envía a la papelera (solo si la persona lo pidió). Si el work item cambió o es otro, se rechaza.",
+    properties: {
+      id: num("ID del work item."),
+      snapshot: str("snapshotHash del preview (con approved)."),
+      approved: bool("true solo si la persona confirmó el borrado."),
+    },
     required: ["id"],
-    toArgs: (p) => build(["azure", "delete"], p, { id: "id", approved: "approve" }),
+    toArgs: (p) => {
+      if (p.approved === true) requireApproval(p);
+      return build(["azure", "delete"], p, { id: "id", approved: "approve", snapshot: "snapshot" });
+    },
   },
 
   { name: "calendar_day", description: "Reuniones del día con Meet y adjuntos (grabaciones, notas, fotos); 'reunion' indica si la persona la confirmó; 'aviso' indica si salió de la vista del día (sin adjuntos).", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "day"], p, { date: "date" }) },
@@ -370,6 +383,7 @@ function checkParams(t: ToolDef, p: Record<string, unknown>): void {
 export const TOOLS: ToolDef[] = DEFINITIONS.map((t) => ({
   ...t,
   toArgs: (p) => {
+    t.check?.(p);
     checkParams(t, p);
     return t.toArgs(p);
   },

@@ -58,6 +58,14 @@ describe("contrato de salida del CLI", () => {
     expect(badDay.json.error).toMatch(/--day debe ser un objeto JSON/);
   }, 90_000);
 
+  it("preview rechaza cerrar un work item (lo hace el líder) antes de cargar el perfil, con el comando que sigue", async () => {
+    const r = await cli(["preview", "--day-json", '{"date":"2026-11-24","activities":[]}', "--intents", '{"a1":"cerrado","a2":"entregado"}']);
+    expect(r.code).toBe(1);
+    expectError(r.json);
+    expect(r.json.error).toBe("Linky no cierra work items: el cierre lo hace el líder del equipo. Intent cerrado en: a1. Usa entregado, en_curso o planeado.");
+    expect(r.json.siguiente).toBe(`npm run linky -- preview --day <json> --intents '{"a1":"entregado"}'`);
+  }, 90_000);
+
   it("uso en JSON; comando desconocido es error con el uso", async () => {
     const [help, unknown] = await Promise.all([cli(["--help"]), cli(["inexistente"])]);
     expect(help.code).toBe(0);

@@ -488,7 +488,7 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     expect((await t.store.fileUsage(b.id)).files).toBe(1);
   });
 
-  it("con escrituras inciertas sin conciliar (Ripor o Azure) no se borra nada; conciliadas, sí", async () => {
+  it("con escrituras inciertas sin conciliar (Ripor, Azure o Google Chat) o un registro dañado no se borra nada; conciliadas, sí", async () => {
     const { t, app, a } = await web();
     const linky = path.join(t.dir, "users", a.id, "linky");
     mkdirSync(linky, { recursive: true });
@@ -518,8 +518,30 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     expect((await as("DELETE")).statusCode).toBe(409);
     await untouched();
 
-    // Conciliadas (ripor reconcile, azure task reconcile): se borra todo.
+    // Registro de Azure dañado o con otra forma: cuenta como incierto (no se sabe qué quedó pendiente).
+    writeFileSync(path.join(linky, "idempotency.json"), "{roto");
+    expect((await as("GET")).json()).toEqual({ uncertain: 1 });
+    expect((await as("DELETE")).statusCode).toBe(409);
+    writeFileSync(path.join(linky, "idempotency.json"), JSON.stringify({ records: "no-es-lista" }));
+    expect((await as("GET")).json()).toEqual({ uncertain: 1 });
+    // Journal de Ripor dañado: igual.
     azure("reconciled");
+    writeFileSync(path.join(linky, "ripor-journal.json"), "{roto");
+    expect((await as("GET")).json()).toEqual({ uncertain: 1 });
+    ripor("ok");
+
+    // Envío a Google Chat incierto (el núcleo lo marca unknown antes de publicar) y registro de chat dañado.
+    const chat = (log: string) => writeFileSync(path.join(linky, "chat-sent.json"), log);
+    chat(JSON.stringify([{ snapshotHash: "c1", status: "sent", at: "" }, { snapshotHash: "c2", status: "unknown", at: "" }]));
+    expect((await as("GET")).json()).toEqual({ uncertain: 1 });
+    expect((await as("DELETE")).statusCode).toBe(409);
+    await untouched();
+    chat("{roto");
+    expect((await as("GET")).json()).toEqual({ uncertain: 1 });
+    // Verificado con chat read y reenviado (chat send --resend): queda "sent".
+    chat(JSON.stringify([{ snapshotHash: "c1", status: "sent", at: "" }, { snapshotHash: "c2", status: "sent", at: "" }]));
+
+    // Conciliadas (ripor reconcile, azure task reconcile, chat read): se borra todo.
     expect((await as("GET")).json()).toEqual({ uncertain: 0 });
     expect((await as("DELETE")).json()).toMatchObject({ ok: true, conversations: 1, memories: 1, space: "space" });
     expect(existsSync(path.join(t.dir, "users", a.id))).toBe(false);

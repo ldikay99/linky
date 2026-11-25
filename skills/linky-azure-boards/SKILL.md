@@ -44,11 +44,11 @@ aplica, queda vacío.
    `responsibleMention` (mención en la descripción).
 4. `huCreation` y `huRefine`: `user_or_ai_with_approval` o `scrum_or_third_party_only`. Con la segunda, al trabajar se
    pide el ID de una HU existente; nunca se crea, clona ni mueve una HU.
-5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y cierra.
+5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y quién cierra en su equipo (Linky no cierra).
 6. Horario: el texto "lun a vie 8:30–18 y viernes 8–17" se interpreta como lunes a jueves 08:30–18:00 y viernes
    08:00–17:00; confírmalo (`confirmScheduleInterpretation: true`). `lunchMinutes` se pregunta, no se inventa.
-7. `patExpiresOn`: el vencimiento que muestra `azure orgs` (sin dato, ver `docs/RECORDATORIO-PAT.md`); `scopeChoice`:
-   `full_access` (con `fullAccessAcknowledged: true`) o `work_items_rw`.
+7. `scopeChoice`: `full_access` (el recomendado, con `fullAccessAcknowledged: true`) o `work_items_rw`. El vencimiento
+   del PAT no se pregunta: el onboarding toma el que registró `azure connect` (ver `docs/RECORDATORIO-PAT.md`).
 8. Opcional: `titleConvention`, `defaultTags`.
 
 Sin `pat` en el JSON, usa el que guardó `azure connect`.
@@ -212,8 +212,8 @@ Varias HU y Tasks del día en un solo preview, a partir del JSON del día:
 | Borradores de mensajes | `azure_day_drafts` `{ day }` | `npm run linky -- drafts --day <json>` |
 
 En el CLI, `--day-json '<json>'` reemplaza al archivo. El preview devuelve `humanSummary` (muéstraselo a la persona) y
-`snapshotHash`; `apply` usa el último preview. `intents` por actividad: `planeado`, `en_curso` o `entregado`. El CLI y
-el MCP no cierran work items: un intent `cerrado` sale en el preview como "NO se cierra".
+`snapshotHash`; `apply` usa el último preview. `intents` por actividad: `planeado`, `en_curso` o `entregado`. Linky no
+cierra work items (lo hace el líder del equipo): un intent `cerrado` es un error con el comando para pedir `entregado`.
 
 ## Horas reales
 
@@ -229,8 +229,9 @@ duplica.
 
 ## Eliminar
 
-Solo si la persona lo pide: `npm run linky -- azure delete --id <n>` muestra qué es y, tras su confirmación,
-`--approve` lo envía a la papelera de Azure (recuperable).
+Solo si la persona lo pide: `npm run linky -- azure delete --id <n>` (`azure_delete` `{ id }`) muestra qué es y su
+`snapshotHash`; tras su confirmación, `--approve --snapshot <hash>` (`{ id, snapshot, approved: true }`) lo envía a la
+papelera de Azure (recuperable). Si el work item cambió desde el preview, se rechaza: muestra el preview de nuevo.
 
 ## Reglas de Azure
 

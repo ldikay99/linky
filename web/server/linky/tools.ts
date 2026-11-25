@@ -7,6 +7,8 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
+import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../../../agent/lib/azure/states.js";
+import { errorOutput } from "../../../agent/lib/cli/output.js";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
@@ -112,6 +114,12 @@ const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidenc
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   let out: ToolOutcome;
   if (name === "azure_day_preview") {
+    // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
+    try {
+      rejectCloseIntents(input.intents);
+    } catch (e) {
+      return { ok: false, text: JSON.stringify(errorOutput(e)) };
+    }
     assertEvidenceInside(input.day, evidenceRoot(ctx));
     const outFile = path.join(ctx.ws.scratchDir, `preview-${randomUUID()}.json`);
     out = await withTempJson(ctx.ws, input.day, async (dayFile) => {
@@ -186,7 +194,19 @@ export async function runApproved(name: string, input: Record<string, unknown>, 
     const r = await cli(ctx.ws, ["apply", "--preview", ctx.history.dayPreviewFile, "--approve", "--by", by, "--snapshot", snapshot], { timeoutMs: 300_000 });
     return { ok: r.ok, text: r.text };
   }
-  if (name === "azure_delete_confirm") return runDef(BY_NAME.get("azure_delete")!, { id: input.id, approved: true }, ctx);
+  if (name === "azure_delete_confirm") {
+    // Solo el work item del preview que la persona vio, con su huella; el CLI la vuelve a comparar con Azure.
+    const shownId = (() => {
+      try {
+        return (JSON.parse(preview) as { preview?: { id?: unknown } }).preview?.id;
+      } catch {
+        return undefined;
+      }
+    })();
+    if (!expected || input.snapshot !== expected) return { ok: false, text: "El snapshot no coincide con el preview mostrado; se canceló por seguridad." };
+    if (shownId === undefined || String(input.id) !== String(shownId)) return { ok: false, text: "El work item no es el del preview mostrado; se canceló por seguridad." };
+    return runDef(BY_NAME.get("azure_delete")!, { id: shownId, snapshot: expected, approved: true }, ctx);
+  }
   const def = BY_NAME.get(name);
   if (!def) return { ok: false, text: `Herramienta desconocida: ${name}` };
   return runDef(def, { ...input, snapshot, approved: true, approved_by: by }, ctx);
@@ -208,7 +228,11 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
       type: "object",
       properties: {
         day: { type: "object", description: "Plan del día: {date, partialDay?, activities[]}.", additionalProperties: true },
-        intents: { type: "object", description: "Estado por id de actividad: entregado | cerrado | en_curso | planeado.", additionalProperties: { type: "string" } },
+        intents: {
+          type: "object",
+          description: "Estado por id de actividad: planeado | en_curso | entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
+          additionalProperties: { type: "string", enum: [...DEFAULT_SAFE_INTENTS] },
+        },
         allow_hu_create: { type: "boolean", description: "Permitir crear HU (solo si su política lo permite)." },
       },
       required: ["day"],
@@ -222,8 +246,14 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
   {
     name: "azure_delete_confirm",
-    description: "Envía a la papelera el work item mostrado con azure_delete. La interfaz pide la aprobación a la persona.",
-    schema: { type: "object", properties: { id: { type: "string", description: "ID del work item." } }, required: ["id"], additionalProperties: false },
+    description:
+      "Envía a la papelera el work item mostrado con azure_delete (mismo id y su snapshotHash). La interfaz pide la aprobación a la persona; si el id o el snapshot no son los del preview, se cancela.",
+    schema: {
+      type: "object",
+      properties: { id: { type: "string", description: "ID del work item del preview." }, snapshot: { type: "string", description: "snapshotHash del preview de azure_delete." } },
+      required: ["id", "snapshot"],
+      additionalProperties: false,
+    },
   },
   {
     name: "memoria_guardar",

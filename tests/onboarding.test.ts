@@ -8,6 +8,8 @@ import { loadProfile } from "../agent/lib/profile/store.js";
 import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
 import { secretsDir } from "../agent/lib/security/paths.js";
 import type { OnboardingAnswers } from "../agent/lib/onboarding/wizard.js";
+import { registerAzureOrg } from "../agent/lib/azure/orgs.js";
+import { patReminderFor } from "../agent/lib/security/patLifecycle.js";
 
 const baseAnswers: OnboardingAnswers = {
   organizationUrl: "https://dev.azure.com/ExampleOrg",
@@ -56,6 +58,34 @@ describe("onboarding", () => {
     expect(JSON.stringify(profile)).not.toContain("synthetic-pat-not-real-0000");
     expect(result.scheduleSummary).toMatch(/lun/);
     await expect(access(path.join(secretsDir(dataDir), "azure-pat"))).rejects.toBeTruthy();
+  });
+
+  it("no le pide el vencimiento del PAT a la persona: toma el de azure connect y, sin él, sigue sin fecha", async () => {
+    const { patExpiresOn: _omit, ...answers } = baseAnswers;
+    const deps = (dataDir: string) => ({ dataDir, createClient: () => createMockAzureClient().client, secretStore: createFakeSecretStore(), nowMs: Date.parse("2026-11-24T15:00:00.000Z") });
+
+    const none = await tempDir("linky-test-");
+    const withoutDate = await runOnboarding(answers, deps(none));
+    expect(withoutDate.profile.patLifecycle?.expiresOn).toBeUndefined();
+    expect(withoutDate.profile.patLifecycle?.notes?.[0]).toMatch(/detecta el token vencido cuando deja de funcionar/);
+    expect(patReminderFor(withoutDate.profile.patLifecycle)).toBeNull();
+
+    // azure connect / azure expires --from-mail registraron la fecha de esa organización.
+    const registered = await tempDir("linky-test-");
+    await registerAzureOrg({ organizationUrl: "https://dev.azure.com/OtraOrg", auth: "pat", expiresOn: "2027-01-10" }, { dataDir: registered });
+    await registerAzureOrg({ organizationUrl: "https://dev.azure.com/exampleorg", auth: "pat", expiresOn: "2027-02-22" }, { primary: true, dataDir: registered });
+    const fromConnect = await runOnboarding(answers, deps(registered));
+    expect(fromConnect.profile.patLifecycle?.expiresOn).toBe("2027-02-22");
+    expect(patReminderFor(fromConnect.profile.patLifecycle)?.expiresOn).toBe("2027-02-22");
+
+    // Una fecha registrada ya pasada no sirve de recordatorio ni bloquea el onboarding.
+    const past = await tempDir("linky-test-");
+    await registerAzureOrg({ organizationUrl: "https://dev.azure.com/ExampleOrg", auth: "pat", expiresOn: "2026-11-01" }, { primary: true, dataDir: past });
+    expect((await runOnboarding(answers, deps(past))).profile.patLifecycle?.expiresOn).toBeUndefined();
+
+    // La que indica la persona tiene prioridad y se valida.
+    expect((await runOnboarding({ ...answers, patExpiresOn: "2027-03-01" }, deps(registered))).profile.patLifecycle?.expiresOn).toBe("2027-03-01");
+    await expect(runOnboarding({ ...answers, patExpiresOn: "2026-11-01" }, deps(none))).rejects.toThrow(/fecha futura/);
   });
 
   it("falla sin confirmScheduleInterpretation", async () => {

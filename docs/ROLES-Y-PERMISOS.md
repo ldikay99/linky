@@ -57,6 +57,10 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat, desde el CLI, el M
 6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin contenido
    ni secretos.
 
-La papelera de Azure no lleva huella: `azure delete --id` muestra el work item y `--approve` lo envía a la papelera
-(recuperable desde Azure). En la web, `azure_delete_confirm` se ejecuta tras un preview de `azure_delete` en la
-conversación, con el id de la solicitud.
+La papelera de Azure sigue el mismo flujo: `azure delete --id` muestra el work item y su huella (organización, id y
+revisión), y `--approve --snapshot <hash>` lo envía a la papelera (recuperable desde Azure) solo si sigue igual. En la
+web, `azure_delete_confirm` exige el `snapshot` y el id del último preview de `azure_delete` en la conversación; si no
+coinciden, se cancela sin ejecutar nada.
+
+Linky no cierra work items: el cierre lo hace el líder del equipo. Un intent `cerrado` se rechaza en el preview (CLI,
+MCP y web) con el comando para pedir `entregado`, y el apply bloquea cualquier cambio a un estado de cierre.

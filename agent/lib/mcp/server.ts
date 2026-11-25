@@ -8,7 +8,8 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { errorLine, safeErrorText } from "../security/redact.js";
+import { errorOutput } from "../cli/output.js";
+import { errorLine } from "../security/redact.js";
 import { parseJsonText } from "../storage/jsonFile.js";
 import { jsonSchema, TOOLS, type ToolDef } from "./tools.js";
 
@@ -96,7 +97,8 @@ async function callTool(tool: ToolDef, params: Record<string, unknown>) {
   try {
     args = tool.toArgs(params ?? {});
   } catch (e) {
-    return { content: [{ type: "text", text: safeErrorText(e) }], isError: true };
+    // Mismo JSON que un error del CLI: qué pasó y, si lo hay, el comando que sigue.
+    return { content: [{ type: "text", text: JSON.stringify(errorOutput(e)) }], isError: true };
   }
   const exec = () => runCli(args, tool.timeoutMs);
   const r = await (tool.browser ? serialized(exec) : exec());

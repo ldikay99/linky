@@ -4,15 +4,19 @@ import { loadProfile } from "#lib/profile/store";
 import { buildDayPlan } from "#lib/planning/day";
 import { previewDayChanges } from "#lib/apply/preview";
 import { createMockAzureClient, createHttpAzureClient } from "#lib/azure/client";
-import { readAzurePat } from "#lib/security/secrets";
+import { resolveAzureAccess } from "#lib/azure/access";
+import { errorOutput } from "#lib/cli/output";
 
 export default defineTool({
-  description: "Previsualiza cambios Azure (incl. adjuntos locales). No aplica. Mock si LINKY_AZURE_MODE=mock.",
+  description:
+    "Previsualiza cambios Azure (incl. adjuntos locales). No aplica. Credencial de `azure connect` de la organización principal (u org). Mock si LINKY_AZURE_MODE=mock.",
   inputSchema: z.object({
     dataDir: z.string().optional(),
+    org: z.string().optional(),
     date: z.string().optional(),
     allowHuCreate: z.boolean().optional(),
-    intents: z.record(z.string(), z.enum(["entregado", "cerrado", "en_curso", "planeado"])).optional(),
+    // Linky no cierra work items: el cierre lo hace el líder del equipo.
+    intents: z.record(z.string(), z.enum(["entregado", "en_curso", "planeado"])).optional(),
     activities: z.array(
       z.object({
         id: z.string().optional(),
@@ -34,19 +38,16 @@ export default defineTool({
     const profile = await loadProfile(input.dataDir);
     if (!profile) return { error: "Sin perfil" };
     const plan = buildDayPlan(profile, { date: input.date, activities: input.activities });
-    const useMock = process.env.LINKY_AZURE_MODE === "mock";
-    const pat = await readAzurePat();
-    if (!useMock && !pat) return { error: "Sin PAT (keyring/env/session)." };
-    const client = useMock
-      ? createMockAzureClient().client
-      : createHttpAzureClient({
-          organizationUrl: profile.azure.organizationUrl,
-          project: profile.azure.project,
-          pat: pat!,
-        });
-    return previewDayChanges(profile, plan, client, {
-      allowHuCreate: input.allowHuCreate,
-      intents: input.intents,
-    });
+    try {
+      let client;
+      if (process.env.LINKY_AZURE_MODE === "mock") client = createMockAzureClient().client;
+      else {
+        const access = await resolveAzureAccess({ org: input.org, dataDir: input.dataDir });
+        client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: profile.azure.project, ...access.auth });
+      }
+      return await previewDayChanges(profile, plan, client, { allowHuCreate: input.allowHuCreate, intents: input.intents });
+    } catch (e) {
+      return errorOutput(e);
+    }
   },
 });

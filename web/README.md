@@ -30,13 +30,14 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | Herramienta | Qué hace |
 | --- | --- |
 | `azure_day_preview`, `azure_day_apply` | Plan del día; reemplazan las del MCP para guardar el preview en el espacio de la persona |
-| `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` |
+| `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` (mismo id y su `snapshot`) |
 | `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
 | `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
 **Aprobar / Rechazar**. Al aprobar, el servidor ejecuta la escritura contra el último preview de ese tipo en la
-conversación; si la solicitud trae `snapshot`, debe coincidir con el de ese preview.
+conversación; si la solicitud trae `snapshot`, debe coincidir con el de ese preview. `azure_delete_confirm` siempre
+lo exige, junto con el id del work item del preview.
 
 | Escritura | Preview que la respalda | Tarjeta |
 | --- | --- | --- |
