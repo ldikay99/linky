@@ -196,10 +196,13 @@ export function uploadFile(file: File, onProgress: (ratio: number) => void, sign
   });
 }
 
-export async function transcribe(audio: Blob): Promise<string> {
+/** Transcribe un trozo de dictado; `context` (lo último dictado) ayuda a continuar la frase. */
+export async function transcribe(audio: Blob, context = "", signal?: AbortSignal): Promise<string> {
   const form = new FormData();
-  form.append("audio", audio, "dictado.webm");
-  const res = await send("POST", "/api/transcribe", { body: form });
+  form.append("context", context); // antes del audio: el servidor lee los campos que llegan primero
+  const ext = /ogg/.test(audio.type) ? "ogg" : /mp4|m4a|aac/.test(audio.type) ? "m4a" : "webm";
+  form.append("audio", audio, `dictado.${ext}`);
+  const res = await send("POST", "/api/transcribe", { body: form, signal });
   const data = (await res.json().catch(() => ({}))) as { text?: string } & ErrorBody;
   if (!res.ok) throw new ApiError(data.error ?? MSG.sttUnavailable, res.status);
   return data.text ?? "";

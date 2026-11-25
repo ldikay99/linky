@@ -65,6 +65,19 @@ ellos se rechaza.
   cifrado porque deja reconstruir el texto. Al arrancar se indexa la memoria que aún no tiene índice.
 - Texto y vectores van cifrados. La memoria rechaza lo que parezca una clave o un token, y no indexa esos turnos.
 
+## Dictado
+
+El micrófono del cuadro de mensaje (o `Ctrl`/`⌘` + `Shift` + `Espacio`) escribe en vivo donde está el cursor, sin
+pisar lo escrito. `Esc` cancela, **Listo** termina y `Enter` envía cuando termina de transcribir.
+
+- `LINKY_STT_PROVIDER=browser`: reconocimiento del navegador (Chrome o Edge) en español; lo provisional se ve
+  resaltado y se reanuda solo si el navegador lo corta.
+- `LINKY_STT_PROVIDER=openai`: el audio se corta en las pausas y cada trozo se transcribe al cerrarse, en español, con
+  el vocabulario de Linky y lo ya dictado como contexto. El audio no se guarda en disco ni en registros.
+
+Lógica común (pulido, unión de trozos, cortes) en `shared/dictation.ts`: muletillas y repeticiones fuera, «punto y
+aparte» y «nueva línea», mayúsculas y nombres como Azure, DevOps, HU, Task y Ripor.
+
 ## En el equipo de la persona
 
 ```bash
@@ -217,7 +230,7 @@ Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás d
 | Crear cuenta o enlace nuevo (admin) | 30 |
 | Chat | 40 |
 | Subir adjunto | 60 |
-| Transcribir | 30 |
+| Transcribir (un trozo de dictado) | 30 |
 | Conectores | 10 a 30 |
 | Memoria: guardar / borrar toda | 30 / 5 |
 | Mis datos: consultar / borrar | 30 / 5 |

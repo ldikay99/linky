@@ -82,9 +82,16 @@ export const MSG = {
   // dictado
   sttOff: "El dictado del servidor no está activo.",
   audioInvalid: "Audio no válido.",
-  micDenied: "Permite el micrófono para dictar.",
+  micDenied: "Permite el micrófono para dictar: toca el candado de la barra de direcciones y activa el micrófono.",
   micUnavailable: "No se pudo usar el micrófono.",
+  micNotFound: "No encuentro un micrófono. Conéctalo y vuelve a intentar.",
+  micBusy: "Otra aplicación está usando el micrófono. Ciérrala y vuelve a intentar.",
+  micInsecure: "El micrófono solo funciona con https o abriendo Linky en este mismo equipo.",
   sttUnavailable: "El dictado no está disponible ahora.",
+  sttNoBrowser: "Este navegador no trae dictado por voz. Usa Chrome o Edge, o pide activar la transcripción del servidor.",
+  sttNoRecorder: "Este navegador no puede grabar audio para dictar.",
+  sttNetwork: "Se perdió la conexión con el dictado. Revisa tu internet y vuelve a intentar.",
+  sttIdle: "Detuve el dictado tras un minuto sin oír tu voz.",
 
   // conectores
   orgUrl: "Usa https://dev.azure.com/tu-organizacion.",

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import { composeDictation } from "../../../../shared/dictation";
 import { formatCount } from "../../../../shared/limits";
 import { MSG } from "../../../../shared/messages";
 import type { Attachment } from "../../../../shared/protocol";
@@ -28,7 +29,12 @@ type Pending = {
 
 export type ComposerHandle = { addFiles: (files: File[]) => void; setText: (t: string) => void; focus: () => void };
 
-const join = (a: string, b: string) => (a && b ? `${a.replace(/\s+$/, "")} ${b}` : a || b);
+/** Dónde va el dictado: lo que había antes y después del cursor al empezar (o al último cambio de la persona). */
+type Anchor = { before: string; after: string; original: string; edited: boolean };
+
+const WAVE = 18;
+const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
+const SHORTCUT = `${MOD}+Shift+Espacio`;
 
 export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder }: { ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => void; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
   const [text, setText] = useState("");
@@ -38,21 +44,114 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   const area = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const bars = useRef<HTMLSpanElement>(null);
-  const base = useRef("");
+  const wave = useRef<HTMLSpanElement>(null);
+  const levels = useRef<number[]>(Array<number>(WAVE).fill(0));
+  const clock = useRef<HTMLSpanElement>(null);
+  const mirror = useRef<HTMLDivElement>(null);
+  const anchor = useRef<Anchor | null>(null);
+  const caretAt = useRef<number | null>(null);
+  const sendAfter = useRef(false);
+  /** Tramo provisional del dictado [inicio, fin) dentro del texto: se resalta hasta que se confirma. */
+  const [mark, setMark] = useState<[number, number] | null>(null);
   const toast = useToast();
 
   const voice = useVoice(stt, {
-    onDictation: useCallback((d: string) => setText(join(base.current, d)), []),
-    onTranscript: useCallback((t: string) => setText((cur) => join(cur, t)), []),
+    onText: useCallback((finals: string, interim: string) => {
+      const a = anchor.current;
+      if (!a) return;
+      const c = composeDictation({ before: a.before, after: a.after, finals, interim });
+      caretAt.current = c.caret;
+      setText(c.value);
+      setMark(c.interimEnd > c.interimStart ? [c.interimStart, c.interimEnd] : null);
+    }, []),
     onLevel: useCallback((level: number) => {
       // Directo al DOM: el medidor no re-renderiza el compositor en cada cuadro.
-      const el = bars.current;
-      if (!el) return;
       const k = [0.55, 1, 0.75, 0.9, 0.6];
-      Array.from(el.children).forEach((c, i) => ((c as HTMLElement).style.transform = `scaleY(${0.22 + level * k[i] * 1.7})`));
+      if (bars.current) Array.from(bars.current.children).forEach((c, i) => ((c as HTMLElement).style.transform = `scaleY(${0.22 + level * k[i] * 1.7})`));
+      const l = levels.current;
+      l.shift();
+      l.push(level);
+      if (wave.current) Array.from(wave.current.children).forEach((c, i) => ((c as HTMLElement).style.transform = `scaleY(${0.12 + Math.min(1, l[i] * 1.4) * 0.88})`));
     }, []),
     onError: useCallback((m: string) => toast("error", m), [toast]),
+    onInfo: useCallback((m: string) => toast("info", m), [toast]),
   });
+
+  /** La persona escribió o movió el cursor durante el dictado: lo siguiente va ahí y lo ya visto queda fijo. */
+  const reanchor = (value: string, caret: number) => {
+    const a = anchor.current;
+    if (!a) return;
+    anchor.current = { before: value.slice(0, caret), after: value.slice(caret), original: a.original, edited: true };
+    caretAt.current = caret;
+    voice.rebase();
+    setMark(null);
+  };
+
+  const startVoice = () => {
+    if (!voice.supported) return toast("error", voice.unsupportedReason ?? MSG.sttUnavailable);
+    const el = area.current;
+    const from = el?.selectionStart ?? text.length;
+    const to = el?.selectionEnd ?? text.length;
+    anchor.current = { before: text.slice(0, from), after: text.slice(to), original: text, edited: false };
+    caretAt.current = from;
+    el?.focus();
+    voice.start();
+  };
+
+  /** Cancelar deja el texto como estaba (o como lo dejó la persona si lo editó mientras dictaba). */
+  const cancelVoice = () => {
+    const a = anchor.current;
+    sendAfter.current = false;
+    voice.cancel();
+    if (a) setText(a.edited ? a.before + a.after : a.original);
+    anchor.current = null;
+    setMark(null);
+  };
+
+  const toggleVoice = () => (voice.state === "idle" ? startVoice() : voice.state === "listening" ? voice.stop() : undefined);
+  const keys = useRef({ toggleVoice, cancelVoice, state: voice.state });
+  keys.current = { toggleVoice, cancelVoice, state: voice.state };
+
+  // Atajo para dictar desde cualquier parte y Esc para cancelar mientras se dicta.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.code === "Space") {
+        e.preventDefault();
+        keys.current.toggleVoice();
+      } else if (e.key === "Escape" && keys.current.state !== "idle") {
+        e.preventDefault();
+        keys.current.cancelVoice();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Reloj del dictado (directo al DOM).
+  const dictating = voice.state !== "idle";
+  useEffect(() => {
+    if (!dictating) return;
+    const t0 = Date.now();
+    const tick = () => {
+      const s = Math.floor((Date.now() - t0) / 1000);
+      if (clock.current) clock.current.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    };
+    tick();
+    const t = window.setInterval(tick, 500);
+    return () => clearInterval(t);
+  }, [dictating]);
+
+  // Cursor al final de lo dictado y resaltado alineado con el cuadro.
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el) return;
+    if (anchor.current && caretAt.current !== null && document.activeElement === el && el.selectionStart === el.selectionEnd) el.setSelectionRange(caretAt.current, caretAt.current);
+    const m = mirror.current;
+    if (m) {
+      m.style.paddingRight = `${6 + el.offsetWidth - el.clientWidth}px`;
+      m.scrollTop = el.scrollTop;
+    }
+  }, [text, mark]);
 
   // Alto automático del cuadro (hasta 40% de la ventana).
   useEffect(() => {
@@ -157,22 +256,32 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
 
   const submit = () => {
     if (tooLong) return toast("error", MSG.messageTooLong);
+    // Dictando: se termina de transcribir lo dicho y se envía apenas quede listo.
+    if (voice.state !== "idle") {
+      sendAfter.current = true;
+      voice.stop();
+      return;
+    }
     if (!canSend) return;
-    if (voice.state === "listening") voice.stop();
     onSend(text.trim(), ready);
     setText("");
-    base.current = "";
     pending.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
     setPending([]);
   };
 
-  const toggleVoice = () => {
-    if (voice.state === "listening") voice.stop();
-    else {
-      base.current = text.trim();
-      void voice.start();
+  // Fin del dictado: lo provisional ya quedó como texto; si la persona pidió enviar, se envía ahora.
+  const submitRef = useRef(submit);
+  submitRef.current = submit;
+  useEffect(() => {
+    if (dictating) return;
+    anchor.current = null;
+    caretAt.current = null;
+    setMark(null);
+    if (sendAfter.current) {
+      sendAfter.current = false;
+      submitRef.current();
     }
-  };
+  }, [dictating]);
 
   const status = (p: Pending) => {
     if (p.status === "error") return p.error ?? MSG.internal;
@@ -182,7 +291,26 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   };
 
   return (
-    <div className={`composer ${voice.state === "listening" ? "is-listening" : ""}`}>
+    <div className={`composer ${dictating ? "is-listening" : ""}`}>
+      {dictating && (
+        <div className={`dictation dictation--${voice.state}`} role="status" aria-live="polite">
+          <span className="dictation__dot" aria-hidden="true" />
+          <span className="dictation__label">{voice.state === "processing" ? "Terminando de transcribir…" : voice.pending > 0 ? "Escuchando · transcribiendo…" : "Escuchando"}</span>
+          <span className="dictation__wave" ref={wave} aria-hidden="true">
+            {Array.from({ length: WAVE }, (_, i) => (
+              <span key={i} />
+            ))}
+          </span>
+          <span className="dictation__time" ref={clock} aria-hidden="true" />
+          <span className="dictation__spacer" />
+          <button type="button" className="dictation__btn" onClick={cancelVoice}>
+            Cancelar
+          </button>
+          <button type="button" className="dictation__btn dictation__btn--primary" onClick={() => voice.stop()} disabled={voice.state !== "listening"}>
+            Listo
+          </button>
+        </div>
+      )}
       {pending.length > 0 && (
         <div className="composer__files">
           {pending.map((p) => (
@@ -226,65 +354,79 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
             e.target.value = "";
           }}
         />
-        <textarea
-          ref={area}
-          className="composer__input"
-          rows={1}
-          value={text}
-          placeholder={voice.state === "listening" ? "Te escucho…" : placeholder}
-          onChange={(e) => {
-            setText(e.target.value);
-            // Lo que la persona escribe o borra manda sobre el dictado.
-            if (voice.state === "listening") {
-              base.current = e.target.value;
-              voice.rebase();
-            }
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              submit();
-            }
-          }}
-          onPaste={(e) => {
-            const files = Array.from(e.clipboardData.files);
-            if (files.length) {
-              e.preventDefault();
-              addFiles(files);
-              return;
-            }
-            // Texto muy largo (un log, un correo completo): se adjunta como archivo; el modelo lo lee igual.
-            const pasted = e.clipboardData.getData("text/plain");
-            if (pasted.length > LIMITS.pasteAsFileChars) {
-              e.preventDefault();
-              const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
-              addFiles([new File([pasted], `texto-pegado-${stamp}.txt`, { type: "text/plain" })]);
-              toast("info", MSG.pastedAsFile);
-            }
-          }}
-          aria-label="Mensaje"
-          aria-invalid={tooLong}
-        />
-        <div className="composer__actions">
-          {voice.supported && (
-            <Tooltip text={voice.state === "listening" ? "Detener dictado" : voice.state === "processing" ? "Transcribiendo" : "Dictar por voz"}>
-              <button type="button" className={`mic mic--${voice.state}`} onClick={toggleVoice} disabled={voice.state === "processing"} aria-label="Dictar por voz" aria-pressed={voice.state === "listening"}>
-                {voice.state === "processing" ? (
-                  <Spinner size={16} />
-                ) : voice.state === "listening" ? (
-                  <span className="mic__bars" ref={bars} aria-hidden="true">
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                ) : (
-                  <Icon name="mic" size={18} />
-                )}
-              </button>
-            </Tooltip>
+        <div className="composer__field">
+          {mark && (
+            // Copia invisible del texto detrás del cuadro: solo pinta el resaltado de lo provisional.
+            <div ref={mirror} className="composer__mirror" aria-hidden="true">
+              {text.slice(0, mark[0])}
+              <mark>{text.slice(mark[0], mark[1])}</mark>
+              {text.slice(mark[1])}
+              {" "}
+            </div>
           )}
+          <textarea
+            ref={area}
+            className="composer__input"
+            rows={1}
+            value={text}
+            placeholder={voice.state === "listening" ? "Habla, te escucho…" : placeholder}
+            onChange={(e) => {
+              setText(e.target.value);
+              // Lo que la persona escribe o borra manda sobre el dictado.
+              if (anchor.current) reanchor(e.target.value, e.target.selectionStart);
+            }}
+            onSelect={(e) => {
+              // Si mueve el cursor mientras dicta, lo siguiente se dicta ahí.
+              const el = e.currentTarget;
+              if (anchor.current && voice.state === "listening" && el.selectionStart === el.selectionEnd && el.selectionStart !== caretAt.current) reanchor(el.value, el.selectionStart);
+            }}
+            onScroll={(e) => {
+              if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                submit();
+              }
+            }}
+            onPaste={(e) => {
+              const files = Array.from(e.clipboardData.files);
+              if (files.length) {
+                e.preventDefault();
+                addFiles(files);
+                return;
+              }
+              // Texto muy largo (un log, un correo completo): se adjunta como archivo; el modelo lo lee igual.
+              const pasted = e.clipboardData.getData("text/plain");
+              if (pasted.length > LIMITS.pasteAsFileChars) {
+                e.preventDefault();
+                const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, "");
+                addFiles([new File([pasted], `texto-pegado-${stamp}.txt`, { type: "text/plain" })]);
+                toast("info", MSG.pastedAsFile);
+              }
+            }}
+            aria-label="Mensaje"
+            aria-invalid={tooLong}
+          />
+        </div>
+        <div className="composer__actions">
+          <Tooltip text={!voice.supported ? (voice.unsupportedReason ?? MSG.sttUnavailable) : voice.state === "listening" ? `Detener dictado (${SHORTCUT})` : voice.state === "processing" ? "Transcribiendo" : `Dictar por voz (${SHORTCUT})`}>
+            <button type="button" className={`mic mic--${voice.state} ${voice.supported ? "" : "is-unavailable"}`} onClick={toggleVoice} disabled={voice.state === "processing"} aria-disabled={!voice.supported} aria-label="Dictar por voz" aria-keyshortcuts={`${MOD === "⌘" ? "Meta" : "Control"}+Shift+Space`} aria-pressed={voice.state === "listening"}>
+              {voice.state === "processing" ? (
+                <Spinner size={16} />
+              ) : voice.state === "listening" ? (
+                <span className="mic__bars" ref={bars} aria-hidden="true">
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                  <span />
+                </span>
+              ) : (
+                <Icon name="mic" size={18} />
+              )}
+            </button>
+          </Tooltip>
           {busy ? (
             <Tooltip text="Detener respuesta">
               <button type="button" className="send send--stop" onClick={onStop} aria-label="Detener respuesta">
@@ -299,9 +441,15 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
         </div>
       </div>
       <div className="composer__foot">
-        <p className="composer__hint">
-          <kbd>Enter</kbd> envía · <kbd>Shift</kbd> + <kbd>Enter</kbd> nueva línea · Toda escritura en Azure, Ripor o Chat pide tu aprobación.
-        </p>
+        {dictating ? (
+          <p className="composer__hint">
+            <kbd>Esc</kbd> cancela · <kbd>Enter</kbd> envía al terminar · Di «punto y aparte» o «nueva línea»{stt === "browser" ? " · Lo resaltado aún puede cambiar." : "."}
+          </p>
+        ) : (
+          <p className="composer__hint">
+            <kbd>Enter</kbd> envía · <kbd>Shift</kbd> + <kbd>Enter</kbd> nueva línea · <kbd>{MOD}</kbd> + <kbd>Shift</kbd> + <kbd>Espacio</kbd> dicta · Toda escritura en Azure, Ripor o Chat pide tu aprobación.
+          </p>
+        )}
         {showCount && (
           <span className={`composer__count ${nearLimit ? "is-warn" : ""} ${tooLong ? "is-over" : ""}`} aria-live="polite">
             {formatCount(text.length)} / {formatCount(LIMITS.messageChars)}
