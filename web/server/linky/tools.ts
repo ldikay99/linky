@@ -55,6 +55,7 @@ export const LABELS: Record<string, string> = {
   chat_read: "Leyendo el chat de reporte",
   chat_draft: "Redactando mensaje",
   chat_send: "Enviando a Google Chat",
+  chat_reconcile: "Conciliando envíos a Google Chat",
   attachment_path: "Preparando evidencia adjunta",
   memoria_guardar: "Guardando en la memoria",
   memoria_buscar: "Buscando en la memoria",

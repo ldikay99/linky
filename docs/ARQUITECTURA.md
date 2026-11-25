@@ -132,7 +132,7 @@ sequenceDiagram
 | Azure, horas | `azure hours` | `azure hours --apply` | `idempotency.json` | Revisar la Task en Azure |
 | Azure, papelera | `azure delete --id` | `azure delete --id --approve --snapshot <hash>` | — | Revisar la papelera en Azure |
 | Ripor | `ripor preview`, `ripor delete-preview` | `ripor apply` (`--delete-confirmed` para borrar) | `ripor-journal.json`; una entrada incierta bloquea todo Ripor | `ripor reconcile` |
-| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat read` y `chat send --resend` |
+| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat reconcile` |
 
 Las escrituras de Azure llevan la revisión leída en el preview: si el work item cambió entretanto, Azure las rechaza.
 `azure task apply` también compara la huella de cada imagen adjunta.

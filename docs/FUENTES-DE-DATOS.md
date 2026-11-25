@@ -67,8 +67,8 @@ defecto).
 
 - **Conexión:** Chat web con la sesión de Google. Solo para las áreas que reportan inicio y cierre de jornada.
 - **Lee y escribe:** el chat de reporte elegido por la persona, u otra conversación indicada con `--to`.
-- **Guarda:** `chat.json` (chat elegido, plantillas, ejemplos de mensajes propios), `chat-sent.json` (hash y estado de
-  cada envío, para no repetir).
+- **Guarda:** `chat.json` (chat elegido, plantillas, ejemplos de mensajes propios), `chat-sent.json` (hash, estado y destino
+  de cada envío, para no repetir; el texto solo mientras está incierto, para `chat reconcile`).
 
 ## Git y Azure Repos
 

@@ -5,15 +5,16 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isConversationUrl, loginAndPickChat } from "../chat/browser.js";
 import { loadChatConfig, saveChatConfig } from "../chat/config.js";
-import { readConversation, sendMessage } from "../chat/conversation.js";
+import { PROBE_WINDOW, readConversation, sendMessage } from "../chat/conversation.js";
 import { DEFAULT_CHAT_TEMPLATES, deliveredOn, myOpenTasks, renderDayMessage } from "../chat/dayMessages.js";
 import { jsonHash } from "../security/hash.js";
 import { linkyDataDir } from "../security/paths.js";
-import { appendSentLog, loadSentLog } from "../chat/sentLog.js";
+import { reconcileChatSends } from "../chat/reconcile.js";
+import { appendSentLog, isUncertain, loadSentLog, updateSentEntry } from "../chat/sentLog.js";
 import { readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import { dateArg, type Argv } from "./args.js";
-import { printJson, printUsage } from "./output.js";
+import { LinkyError, printJson, printUsage } from "./output.js";
 import { todayYmd } from "../planning/dates.js";
 
 export type ChatDraft = {
@@ -162,27 +163,53 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       throw new Error("El chat configurado cambió desde el borrador: genera uno nuevo.");
     }
     const prev = (await loadSentLog(dataDir)).find((e) => e.snapshotHash === draft.snapshotHash);
-    if (prev && !a.has("--resend")) {
-      throw new Error(
-        prev.status === "sent"
-          ? "Este mensaje ya se envió. No se duplica."
-          : "El envío anterior quedó incierto: revisa con `chat read` antes de reenviar (--resend).",
-      );
+    // Incierto: nunca se reintenta a ciegas; se concilia leyendo el chat. not_sent: se envía con esta aprobación.
+    if (prev && isUncertain(prev)) {
+      throw new LinkyError("El envío anterior de este mensaje quedó incierto: concílialo antes (lee el chat, no publica).", `npm run linky -- chat reconcile --id ${draft.snapshotHash}`);
     }
-    // Incierto hasta verificarlo: si el envío se corta a mitad, el siguiente intento pide revisar el chat antes.
-    await appendSentLog({ snapshotHash: draft.snapshotHash, status: "unknown", at: new Date().toISOString() }, dataDir);
-    const result = await sendMessage(draft.targetUrl, draft.text, { dataDir });
-    if (result.verified) await appendSentLog({ snapshotHash: draft.snapshotHash, status: "sent", at: new Date().toISOString() }, dataDir);
-    printJson({ ok: result.verified, verified: result.verified, lastMessages: result.lastMessages });
+    if (prev?.status === "sent" && !a.has("--resend")) throw new Error("Este mensaje ya se envió. No se duplica (--resend solo si la persona pide repetirlo).");
+    // Incierto hasta verificarlo, con destino y texto para poder conciliarlo si el envío se corta a mitad.
+    const sentAt = new Date().toISOString();
+    await appendSentLog({ snapshotHash: draft.snapshotHash, status: "unknown", at: sentAt, targetUrl: draft.targetUrl, text: draft.text }, dataDir);
+    const result = await sendMessage(draft.targetUrl, draft.text, {
+      dataDir,
+      onBaseline: (matchesBefore) => updateSentEntry(draft.snapshotHash, { matchesBefore }, dataDir),
+    });
+    if (result.verified) await appendSentLog({ snapshotHash: draft.snapshotHash, status: "sent", at: new Date().toISOString(), targetUrl: draft.targetUrl }, dataDir);
+    printJson({
+      ok: result.verified,
+      verified: result.verified,
+      lastMessages: result.lastMessages,
+      ...(result.verified ? {} : { siguiente: `npm run linky -- chat reconcile --id ${draft.snapshotHash}` }),
+    });
     if (!result.verified) process.exitCode = 1;
     return;
   }
 
-  printUsage(`linky chat <login|status|read|template|draft|send>   (opcional: solo si el área reporta en Google Chat)
+  if (sub === "reconcile") {
+    // Lee cada chat de destino como `chat read` (sin quitar repetidos); no publica nada.
+    const r = await reconcileChatSends({
+      id: a.arg("--id"),
+      draftFile: a.arg("--draft") ?? path.join(linkyDataDir(dataDir), "last-chat-draft.json"),
+      dataDir,
+      read: (url) => readConversation(url, { limit: PROBE_WINDOW, dedupe: false, dataDir }),
+    });
+    const noSent = r.conciliados.filter((c) => c.estado === "not_sent");
+    printJson({
+      ...r,
+      ...(r.conciliados.length || r.inciertos.length ? {} : { mensaje: "No hay envíos inciertos a Google Chat." }),
+      siguiente: r.inciertos[0]?.siguiente ?? (noSent.length ? "No se publicó: si la persona lo quiere, chat draft y chat send con su aprobación." : undefined),
+    });
+    if (!r.ok) process.exitCode = 1;
+    return;
+  }
+
+  printUsage(`linky chat <login|status|read|template|draft|send|reconcile>   (opcional: solo si el área reporta en Google Chat)
   login    [--channel chrome|msedge]   navegador visible: inicias sesión en Google, abres el chat de reporte y cierras la ventana
   status   chat configurado y plantillas
   read     [--limit 15]   últimos mensajes del chat (formato/estilo, verificación)
   template [--inicio "<texto>"] [--cierre "<texto>"] [--item "<línea>"] [--vacio "<texto>"]   formato del área (sin argumentos lo muestra)
   draft    --inicio | --cierre [--date] [--org] (desde Azure) o --text/--file [--to <url chat>]   prepara el mensaje y su hash
-  send     [--draft <archivo>] --approve --snapshot <hash> [--resend]   publica (headless) y verifica; --resend solo tras revisar con read`, sub);
+  send     [--draft <archivo>] --approve --snapshot <hash> [--resend]   publica (headless) y verifica; --resend repite uno ya enviado
+  reconcile [--id <hash>] [--draft <archivo>]   envíos inciertos: lee el chat y los marca sent o not_sent (no publica)`, sub);
 }

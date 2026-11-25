@@ -70,7 +70,7 @@ En este orden; pregunta solo lo que falte.
   reportan navegadores huérfanos, ejecuta `cleanup` (solo toca el perfil de Linky). No dejes procesos propios
   corriendo.
 - **Incertidumbre = parar**: si una escritura queda incierta, reconcilia (`ripor reconcile`, `azure task reconcile`,
-  `reconcile --key`) antes de repetir. Nunca reintentar a ciegas.
+  `reconcile --key`, `chat reconcile`) antes de repetir. Nunca reintentar a ciegas.
 
 ## Secretos y PAT
 

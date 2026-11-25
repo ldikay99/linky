@@ -5,6 +5,7 @@
 import type { BrowserContext, Frame, Locator, Page } from "playwright-core";
 import { openSharedBrowser } from "../browser/shared.js";
 import { hasGoogleSession } from "./browser.js";
+import { messageProbe } from "./sentLog.js";
 
 const COMPOSER = 'div[contenteditable="true"][role="textbox"], div[contenteditable="true"][aria-label]';
 
@@ -53,18 +54,30 @@ async function withConversation<T>(
   }
 }
 
-export async function readConversation(url: string, opts?: { limit?: number; dataDir?: string }): Promise<string[]> {
-  return withConversation(url, ({ frame }) => recentMessages(frame, opts?.limit ?? 15), opts?.dataDir);
+/** `dedupe: false` conserva los mensajes repetidos (para contar un envío al conciliar). */
+export async function readConversation(url: string, opts?: { limit?: number; dataDir?: string; dedupe?: boolean }): Promise<string[]> {
+  return withConversation(url, ({ frame }) => recentMessages(frame, opts?.limit ?? 15, { dedupe: opts?.dedupe }), opts?.dataDir);
 }
 
-/** Escribe y envía; verifica que el texto aparezca como mensaje. Saltos de línea con Shift+Enter. */
-export async function sendMessage(url: string, text: string, opts?: { dataDir?: string }): Promise<{ verified: boolean; lastMessages: string[] }> {
+/** Mensajes que se leen al contar un envío (al verificar y al conciliar). */
+export const PROBE_WINDOW = 500;
+
+/**
+ * Escribe y envía; verifica que el texto aparezca como mensaje. Saltos de línea con Shift+Enter.
+ * `onBaseline` recibe cuántos mensajes con ese comienzo había antes de escribir (lo usa `chat reconcile`).
+ */
+export async function sendMessage(
+  url: string,
+  text: string,
+  opts?: { dataDir?: string; onBaseline?: (matchesBefore: number) => Promise<void> },
+): Promise<{ verified: boolean; lastMessages: string[] }> {
   return withConversation(
     url,
     async ({ page, frame, box }) => {
-      const probe = text.split("\n").find((l) => l.trim().length > 8)?.trim().slice(0, 40) ?? text.slice(0, 40);
-      const countProbe = async () => (await recentMessages(frame, 500, { dedupe: false })).filter((m) => m.includes(probe)).length;
+      const probe = messageProbe(text);
+      const countProbe = async () => (await recentMessages(frame, PROBE_WINDOW, { dedupe: false })).filter((m) => m.includes(probe)).length;
       const before = await countProbe();
+      await opts?.onBaseline?.(before);
       await box.click();
       const lines = text.split("\n");
       for (const [i, line] of lines.entries()) {

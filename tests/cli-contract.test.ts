@@ -66,6 +66,12 @@ describe("contrato de salida del CLI", () => {
     expect(r.json.siguiente).toBe(`npm run linky -- preview --day <json> --intents '{"a1":"entregado"}'`);
   }, 90_000);
 
+  it("chat reconcile sin envíos inciertos responde sin abrir el navegador", async () => {
+    const r = await cli(["chat", "reconcile"]);
+    expect(r.code).toBe(0);
+    expect(r.json).toMatchObject({ ok: true, conciliados: [], inciertos: [], mensaje: "No hay envíos inciertos a Google Chat." });
+  }, 90_000);
+
   it("uso en JSON; comando desconocido es error con el uso", async () => {
     const [help, unknown] = await Promise.all([cli(["--help"]), cli(["inexistente"])]);
     expect(help.code).toBe(0);

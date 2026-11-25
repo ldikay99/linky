@@ -2,7 +2,7 @@
  * Escrituras inciertas de la persona ("incertidumbre = parar", AGENTS.md): las que el núcleo dejó sin confirmar en su
  * bitácora de Ripor (`ripor-journal.json`), en la de Azure (`idempotency.json`) y en el registro de envíos a Google
  * Chat (`chat-sent.json`, que marca el envío como incierto antes de publicar). Mientras haya alguna, lo que borre ese
- * rastro se bloquea hasta conciliarla (`ripor reconcile`, `azure task reconcile`, `chat read`).
+ * rastro se bloquea hasta conciliarla (`ripor reconcile`, `azure task reconcile`, `chat reconcile`).
  * Un registro dañado o ilegible cuenta como una escritura incierta: no se puede saber qué quedó pendiente.
  */
 import { uncertainChatSends } from "../../../agent/lib/chat/sentLog.js";

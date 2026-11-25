@@ -538,10 +538,10 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     await untouched();
     chat("{roto");
     expect((await as("GET")).json()).toEqual({ uncertain: 1 });
-    // Verificado con chat read y reenviado (chat send --resend): queda "sent".
-    chat(JSON.stringify([{ snapshotHash: "c1", status: "sent", at: "" }, { snapshotHash: "c2", status: "sent", at: "" }]));
+    // chat reconcile lo marcó "not_sent" (no estaba publicado): ya no es incierto.
+    chat(JSON.stringify([{ snapshotHash: "c1", status: "sent", at: "" }, { snapshotHash: "c2", status: "not_sent", at: "" }]));
 
-    // Conciliadas (ripor reconcile, azure task reconcile, chat read): se borra todo.
+    // Conciliadas (ripor reconcile, azure task reconcile, chat reconcile): se borra todo.
     expect((await as("GET")).json()).toEqual({ uncertain: 0 });
     expect((await as("DELETE")).json()).toMatchObject({ ok: true, conversations: 1, memories: 1, space: "space" });
     expect(existsSync(path.join(t.dir, "users", a.id))).toBe(false);

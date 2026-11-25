@@ -352,6 +352,16 @@ const DEFINITIONS: ToolDef[] = [
       return build(["chat", "send", "--approve"], p, { snapshot: "snapshot" });
     },
   },
+  {
+    name: "chat_reconcile",
+    description:
+      "Envíos a Google Chat que quedaron inciertos: lee el chat de destino (como chat_read) y marca cada uno sent si está publicado o not_sent si no. " +
+      "No publica nada; un not_sent se reenvía con chat_draft y chat_send con la aprobación de la persona. Si la lectura falla, sigue incierto.",
+    properties: { id: str("snapshotHash del envío (por defecto, todos los inciertos).") },
+    browser: true,
+    timeoutMs: 180_000,
+    toArgs: (p) => build(["chat", "reconcile"], p, { id: "id" }),
+  },
 ];
 
 const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

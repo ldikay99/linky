@@ -42,7 +42,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Formato aprobado de HU y Tasks | Interno | `<datos>/azure-style.json` | `0600` |
 | Perfil de Ripor y respuestas de configuración | Interno | `<datos>/ripor-profile.json`, `ripor-setup-answers.json` | `0600` |
 | Clasificación de reuniones | Interno | `<datos>/calendar.json` | `0600` |
-| Mensajes de chat enviados (hash, estado, fecha) | Interno | `<datos>/chat-sent.json` | `0600` |
+| Mensajes de chat enviados (hash, estado, fecha y destino; el texto solo mientras el envío está incierto) | Personal confidencial | `<datos>/chat-sent.json` | `0600`; el texto se borra al conciliar |
 | Repositorios y correos de autor | Interno | `<datos>/dev.json` | `0600`; remotos sin credenciales |
 | Intentos fallidos de inicio de sesión | Interno | Base de la web | Por hash del correo y de la IP; se olvidan tras un día sin fallos |
 | Auditoría de acciones | Interno | Base de la web | Acción, resultado, conteos, ids de las personas afectadas y ruta de los accesos denegados; sin contenido |
@@ -173,8 +173,8 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
   y en disco borra solo `scratch/<id>`.
 - Con entradas `pending` o `unknown` en `ripor-journal.json`, `idempotency.json` o `chat-sent.json` (el envío se
   marca `unknown` antes de publicar y pasa a `sent` al verse en el chat) del espacio de Linky de la persona, "Borrar
-  mis datos" responde 409 y no borra nada hasta conciliarlas (`ripor reconcile`, `azure task reconcile`, `chat read`
-  y `chat send --resend`; en la web, pidiéndolo en el chat). Uno de esos archivos dañado o ilegible cuenta como una
+  mis datos" responde 409 y no borra nada hasta conciliarlas (`ripor reconcile`, `azure task reconcile`,
+  `chat reconcile`; en la web, pidiéndolo en el chat). Uno de esos archivos dañado o ilegible cuenta como una
   escritura incierta.
 - El borrado en disco no sale de la carpeta de la persona: compara rutas reales y, ante un enlace, quita el enlace y
   no su destino (`web/server/files/safeRemove.ts`).

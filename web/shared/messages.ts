@@ -71,7 +71,7 @@ export const MSG = {
 
   // borrar mis datos
   deleteUncertain: (n: number) =>
-    `Hay ${n} escritura${n === 1 ? "" : "s"} incierta${n === 1 ? "" : "s"} en Ripor, Azure o Google Chat sin conciliar: no se borra nada hasta conciliarlas. Pide en el chat "Concilia mis escrituras inciertas" (ripor reconcile, azure task reconcile, chat read).`,
+    `Hay ${n} escritura${n === 1 ? "" : "s"} incierta${n === 1 ? "" : "s"} en Ripor, Azure o Google Chat sin conciliar: no se borra nada hasta conciliarlas. Pide en el chat "Concilia mis escrituras inciertas" (ripor reconcile, azure task reconcile, chat reconcile).`,
 
   // memoria
   memoryEmpty: "Escribe qué debe recordar Linky.",

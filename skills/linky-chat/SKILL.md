@@ -49,5 +49,5 @@ npm run linky -- chat send --draft <out> --approve --snapshot <hash>
 - Por defecto va al chat de reporte. Para otra conversación (p. ej. pedir una HU al líder):
   `chat draft --file <texto> --to <url de esa conversación>`; el destino queda en el hash.
 - Tope: 600 caracteres en el chat de reporte (`maxChars` de `chat.json`) y 1500 en otra conversación.
-- `send` verifica que el mensaje apareció. Un borrador no se envía dos veces; si quedó incierto, revisa con
-  `chat read` antes de `chat send --resend`.
+- `send` verifica que el mensaje apareció. Un borrador no se envía dos veces; si quedó incierto,
+  `chat reconcile [--id <hash>]` (`chat_reconcile`) lee el chat y lo marca `sent` o `not_sent` sin publicar nada.

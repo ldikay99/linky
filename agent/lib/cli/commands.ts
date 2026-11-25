@@ -23,7 +23,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   ripor: ["setup", "preview", "apply", "delete-preview", "status", "login", "logout", "session", "catalog", "list", "month", "suggest", "reconcile", "check", "gate"],
   calendar: ["day", "meetings", "confirm", "ignore", "download"],
   mail: ["day"],
-  chat: ["login", "status", "read", "template", "draft", "send"],
+  chat: ["login", "status", "read", "template", "draft", "send", "reconcile"],
   dev: ["scan", "repos", "remove", "day"],
   google: ["login", "logout", "status"],
   secrets: ["audit"],
