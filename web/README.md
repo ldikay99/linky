@@ -1,92 +1,114 @@
 # Linky web
 
-Interfaz web de Linky: un chat con sus herramientas, conectores cifrados, evidencias adjuntas con visor y
-dictado por voz. Convive con el CLI y el servidor MCP: usa los mismos comandos y las mismas reglas.
+La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
+adjuntos con visor (imágenes, PDF, Word, Excel), dictado por voz, memoria por persona y aprobación de escrituras con
+botones. Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
 
-## Arquitectura
+| Capa | Tecnología |
+| --- | --- |
+| Servidor | Node 26, TypeScript, Fastify 5 (`server/`) |
+| Cliente | React 19 y Vite, CSS propio (`client/`) |
+| IA | AI SDK (`ai`) con OpenAI, Anthropic, Google, Vertex, Mistral o DeepSeek, elegido por variables de entorno |
+| Datos | Interfaz `Store`: SQLite (`node:sqlite`) sin `DATABASE_URL`, PostgreSQL 18 (`pg`) con ella ([modelo](../docs/MODELO-DE-DATOS.md)) |
+| Cifrado | AES-256-GCM con claves por persona y propósito derivadas de la clave maestra (HKDF) |
+| Secretos de Linky | El servicio del núcleo (`agent/lib/security/secretStore.ts`): llavero del sistema o bóveda cifrada por persona |
 
-| Capa | Decisión | Por qué |
+## Modos
+
+| Modo | `LINKY_WEB_TENANCY` | Acceso | Espacio de Linky |
+| --- | --- | --- | --- |
+| `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de la dueña: lo conectado en el CLI aparece conectado |
+| `multi` | `multi` | Correo y contraseña, roles `admin` y `member` | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
+
+En `multi` no hay inicio de sesión con ventana (Google, Ripor, Google Chat): se abriría en el servidor. Azure se
+conecta con su PAT desde el panel de conectores.
+
+## Herramientas y aprobaciones
+
+El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las de la web (`server/linky/tools.ts`):
+
+| Herramienta | Qué hace |
+| --- | --- |
+| `azure_day_preview`, `azure_day_apply` | Plan del día; reemplazan las del MCP para guardar el preview en el espacio de la persona |
+| `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` |
+| `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
+| `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
+
+Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
+**Aprobar / Rechazar**. Al aprobar, el servidor ejecuta la escritura contra el último preview de ese tipo en la
+conversación; si la solicitud trae `snapshot`, debe coincidir con el de ese preview.
+
+| Escritura | Preview que la respalda | Tarjeta |
 | --- | --- | --- |
-| Acceso | `single`: directo en el equipo de la persona (solo loopback, Host validado). `multi`: correo y contraseña (argon2id), roles admin y miembro. Cookie segura y CSRF en los dos | Ver [Cuentas y acceso](#cuentas-y-acceso-modo-multi). |
-| Servidor | Node 26 + TypeScript + Fastify 5 | Mismo lenguaje que el CLI (reutiliza sus 30+ herramientas), tipado de punta a punta, rendimiento y un ecosistema de seguridad maduro (helmet, rate-limit). |
-| IA | AI SDK (`ai`) con proveedores oficiales | Un solo código para OpenAI, Claude, Gemini, Vertex, Mistral y DeepSeek; se cambia con variables de entorno. |
-| Datos | Interfaz `Store` con dos motores: SQLite (`node:sqlite`, por defecto) y PostgreSQL 18 (`pg`, con `DATABASE_URL`) | SQLite: sin servicios extra para una persona. PostgreSQL: servidor del área, con aislamiento por persona (Row Level Security). Mismas rutas, mismo cifrado y migraciones versionadas en los dos. Modelo en [docs/MODELO-DE-DATOS.md](../docs/MODELO-DE-DATOS.md). |
-| Cifrado | AES-256-GCM, clave por persona y propósito (HKDF) | Conversaciones, títulos, adjuntos y aprobaciones cifrados; el id del registro va como AAD. |
-| Secretos de Linky | Un solo servicio (`agent/lib/security/secretStore.ts`): llavero del sistema o bóveda cifrada (`LINKY_VAULT_KEY`), con auditoría de cada acceso | En el equipo, el llavero de siempre; en servidores y Docker, una bóveda por persona. Tokens de Azure, sesiones de Ripor y de Azure y la clave maestra pasan por él. |
-| Cliente | React 19 + Vite, CSS propio | Sin framework de estilos: paleta, tipografía (Inter, JetBrains Mono), iconos y scrollbars propios; no depende del tema del sistema. |
-| Python | Fuera del núcleo | Puede sumarse como servicio aparte donde aporte (p. ej. procesamiento de documentos), nunca como backend. |
-
-Diagramas de componentes, del flujo de escritura y de una petición: [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
-
-Toda escritura (Azure, Ripor, Google Chat) pasa por preview y una tarjeta de **Aprobar / Rechazar**. El modelo
-no puede aprobar: la herramienta de aplicar no se ejecuta sola y el servidor exige que el snapshot coincida con
-el preview que la persona vio.
-
-| Escritura | Preview | Tarjeta |
-| --- | --- | --- |
-| Task nueva bajo una HU, o estado, horas y evidencias de una Task | `azure_task_preview` | Registrar la Task en Azure |
-| Horas por Task | `azure_hours` | Registrar horas en Azure |
-| Plan del día (varias HU y Tasks) | `azure_day_preview` | Crear y actualizar en Azure |
-| Papelera de Azure | `azure_delete` | Enviar a la papelera de Azure |
-| Reporte de Ripor | `ripor_preview`, `ripor_delete_preview` | Registrar en Ripor |
-| Mensaje de Google Chat | `chat_draft` | Enviar mensaje a Google Chat |
+| `azure_task_apply` | `azure_task_preview` | Registrar la Task en Azure |
+| `azure_hours_apply` | `azure_hours` | Registrar horas en Azure |
+| `azure_day_apply` | `azure_day_preview` | Crear y actualizar en Azure |
+| `azure_delete_confirm` | `azure_delete` | Enviar a la papelera de Azure |
+| `ripor_apply` | `ripor_preview` o `ripor_delete_preview` | Registrar en Ripor |
+| `chat_send` | `chat_draft` | Enviar mensaje a Google Chat |
 
 Las fotos de evidencia de una Task salen de los adjuntos de la conversación (`attachment_path`); una ruta fuera de
-ellos se rechaza. Se suben como adjunto de Azure y quedan visibles en la descripción.
+ellos se rechaza.
 
 ## Contexto y memoria
 
-- **Conversación:** el historial completo se guarda cifrado. Al modelo se envía lo reciente dentro de un presupuesto;
-  lo anterior viaja como un resumen que se actualiza solo. Nada se pierde.
-- **Memoria de la persona (entre chats):** el asistente guarda lo estable sobre cómo trabaja (etiquetas, a quién
-  mencionar, formatos) y lo sigue en cada conversación. La persona la ve, agrega y borra en *Memoria*.
-- **Conversaciones anteriores:** cada turno se indexa en fragmentos para que el asistente encuentre "lo que hicimos
-  con PQRD". Búsqueda por significado si hay embeddings; si no, por palabras (sin enviar nada a terceros).
-- Texto y vectores van cifrados; la memoria rechaza cualquier cosa que parezca una clave o un token.
+- **Conversación:** el historial completo se guarda cifrado. Al modelo va lo reciente dentro de
+  `LINKY_AI_CONTEXT_CHARS`; lo anterior viaja como un resumen que se actualiza solo.
+- **Recuerdos:** lo estable sobre cómo trabaja la persona (etiquetas, a quién mencionar, formatos). La persona los ve,
+  agrega y borra en *Memoria*.
+- **Conversaciones anteriores:** con un proveedor de IA configurado, cada turno se indexa en fragmentos. La búsqueda
+  combina significado (70 %) y palabras (BM25, 30 %) si hay embeddings; sin ellos, solo palabras.
+- Texto y vectores van cifrados. La memoria rechaza lo que parezca una clave o un token, y no indexa esos turnos.
 
-## Usarla en tu equipo
+## En el equipo de la persona
 
 ```bash
 npm ci && npm run web:install   # una vez
-npm run web                     # compila y abre http://127.0.0.1:4780 (se entra directo)
-npm run web:dev                 # desarrollo con recarga
+npm run web                     # compila y abre http://127.0.0.1:4780
+npm run web:dev                 # desarrollo: servidor con recarga y Vite
 npm run web:test                # pruebas
 ```
-
-En modo `single` (por defecto) la web usa tu Linky de siempre: lo que ya conectaste en el CLI aparece conectado.
 
 ## Docker
 
 ```bash
-npm run docker:up     # crea la clave maestra y las contraseñas en .secrets/ (fuera de git) y levanta el contenedor
+npm run docker:up   # crea los secretos que falten en .secrets/ y levanta el contenedor
 ```
 
-Proveedor de IA: `LINKY_AI_PROVIDER` (y `LINKY_AI_MODEL` si se quiere otro modelo) en un `.env` junto a
-`docker-compose.yml`, y su clave en `.secrets/ai.key`. Por ejemplo, Gemini con clave de Google AI Studio:
-`LINKY_AI_PROVIDER=google`. Luego `npm run docker:up`.
+`npm run docker:init` (lo corre `docker:up`) crea una sola vez, sin imprimirlos, en `.secrets/` (fuera de git) o en
+`LINKY_SECRETS_DIR`:
 
-Queda en `http://localhost:4780` y se entra directo, publicado solo en el loopback del anfitrión. El contenedor corre sin root,
-con sistema de archivos de solo lectura, sin capacidades, y guarda todo en el volumen `linky-data` (cifrado).
-Para que la use el área, el despliegue es el de [Servidor del área](#servidor-del-área).
+| Archivo | Contenido |
+| --- | --- |
+| `master.key` | Clave maestra (32 bytes). Cambiarla deja ilegibles los datos cifrados |
+| `ai.key` | Clave del proveedor de IA; se crea vacía |
+| `postgres-admin.password`, `postgres.password` | Contraseñas de PostgreSQL |
+| `tls/` | Carpeta para el certificado del servidor del área |
 
-En el contenedor no hay pantalla para la ventana de inicio de sesión (`LINKY_WEB_INTERACTIVE_LOGIN=0`): Google y
-Ripor no se conectan ahí. Azure (token) funciona completo.
+El proveedor de IA se elige en un `.env` junto a `docker-compose.yml` (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`) y su
+clave va en `.secrets/ai.key`. Al contenedor solo llegan las variables que declara `docker-compose.yml`; las demás
+toman su valor por defecto.
+
+La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `single` con bóveda
+(`LINKY_WEB_SECRET_BACKEND=vault`). El contenedor corre sin root, con sistema de archivos de solo lectura y sin
+capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), Google y Ripor
+no se conectan ahí; Azure (PAT) funciona completo.
 
 ## Servidor del área
 
-`compose.servidor.yml` (proyecto `linky-servidor`) levanta Linky para el área de Datos: modo `multi`, PostgreSQL y un
-proxy TLS publicado solo en la IP de la red interna. Diagrama en
+`compose.servidor.yml` (proyecto `linky-servidor`) levanta Linky en modo `multi` con PostgreSQL y un proxy TLS
+publicado solo en la IP de la red interna. Diagrama y controles por capa en
 [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md#despliegue-en-el-servidor-del-área).
 
 | Servicio | Qué hace |
 | --- | --- |
-| `proxy` | Caddy 2.11.9 compilado con Go 1.27.4 y módulos con sus correcciones de seguridad (`web/docker/caddy/`), sobre la imagen oficial fijada por digest, sin root. Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`. Atiende solo el nombre y la IP del servidor (otro Host recibe 421), con TLS 1.2 y 1.3. HTTP responde 308 hacia `https://LINKY_SERVER_NAME`. Un origen fuera de redes privadas (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 127.0.0.0/8, fd00::/8, ::1) recibe 403. Cabeceras: HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`; sin `Server`. |
-| `linky-web` | Modo `multi`, sin puertos publicados. Acepta Host y Origin solo de `https://LINKY_SERVER_NAME` y `https://LINKY_SERVER_IP` (con el puerto si no es 443): cualquier otro Host responde 421. |
-| `postgres` | PostgreSQL 18.7 fijada por digest, con los paquetes del sistema al día y sin `gosu` (`web/docker/postgres/`), en la red `datos` (interna: sin salida a internet ni puertos publicados). |
+| `proxy` | Caddy 2.11.9 compilado con Go 1.27.4 (`web/docker/caddy/`), uid 10001. Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`; HTTP responde 308 a `https://LINKY_SERVER_NAME`. Atiende solo el nombre y la IP del servidor (otro Host: 421) y solo orígenes de redes privadas (otro origen: 403). TLS 1.2 y 1.3. Cuerpo máximo de 110 MB. |
+| `linky-web` | Modo `multi`, sin puertos publicados. URL pública `https://LINKY_SERVER_NAME` y `https://LINKY_SERVER_IP` como dirección extra (con el puerto si no es 443). La imagen no lleva npm y su build falla si `npm audit` encuentra vulnerabilidades. |
+| `postgres` | PostgreSQL 18.7 (`web/docker/postgres/`) en la red `datos`: interna, sin salida a internet ni puertos publicados. |
 
-Los tres tienen healthcheck, sistema de archivos de solo lectura, sin capacidades y `no-new-privileges`. La imagen de
-`linky-web` no lleva npm (Linky corre con node y tsx) y su build falla si `npm audit` encuentra vulnerabilidades. Los secretos
-son los de [Docker](#docker) (`.secrets/` o `LINKY_SECRETS_DIR`), montados como secretos de Docker.
+Los tres: imagen fijada por digest, healthcheck, sistema de archivos de solo lectura, sin capacidades y
+`no-new-privileges`. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo lectura en
+el proxy.
 
 ### Instalar
 
@@ -98,10 +120,11 @@ npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre 
 ```
 
 - `linky-ca.crt` se instala en los equipos del área como entidad de certificación raíz de confianza (Windows, como
-  administrador: `certutil -addstore -f Root linky-ca.crt`; o por directiva de grupo). Con el certificado del área
-  no se instala nada.
+  administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con el certificado del área no
+  se instala nada.
 - El enlace que imprime `servidor:cuentas` es el de la primera cuenta admin; las demás se crean en **Personas**.
-- En Windows con Docker Desktop, el firewall abre los puertos solo para la red local:
+- En Windows con Docker Desktop, el proxy ve como origen la IP de la red de Docker: el filtro por red lo hace el
+  firewall de Windows.
 
 ```powershell
 New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -Protocol TCP -LocalPort 443,80 -Profile Domain,Private -RemoteAddress LocalSubnet -Action Allow
@@ -111,12 +134,16 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 
 | Variable | Ejemplo | Uso |
 | --- | --- | --- |
-| `LINKY_SERVER_NAME` | `linky.datos.local` | Nombre con el que se entra (DNS interno o nombre del equipo). URL pública: `https://LINKY_SERVER_NAME`. |
+| `LINKY_SERVER_NAME` | `linky.datos.local` | Nombre con el que se entra (DNS interno o nombre del equipo). |
 | `LINKY_SERVER_IP` | `192.168.1.10` | IP del servidor en la red interna: los puertos se publican solo en ella. |
 | `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT` | `443`, `80` | Puertos del anfitrión. |
-| `LINKY_TLS` | `internal` | `internal`: CA propia del proxy (en el volumen `proxy-data`). Certificado del área: `"/certs/linky.crt /certs/linky.key"`, con los archivos en `.secrets/tls/` (o `LINKY_TLS_DIR`), legibles por el uid 10001, con la cadena completa y el nombre y la IP del servidor. |
+| `LINKY_TLS` | `internal` | `internal`: CA propia del proxy (en el volumen `proxy-data`). Certificado del área: `"/certs/linky.crt /certs/linky.key"`, con los archivos en `.secrets/tls/`, la cadena completa, el nombre y la IP del servidor, legibles (carpeta y archivos) por el uid 10001. |
 | `LINKY_AI_PROVIDER`, `LINKY_AI_MODEL` | `none` | Proveedor de IA; su clave en `.secrets/ai.key`. |
-| `LINKY_SECRETS_DIR` | `.secrets` | Carpeta de los secretos. |
+| `LINKY_STT_PROVIDER` | `browser` | Dictado. |
+| `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI. |
+
+`LINKY_SECRETS_DIR` (carpeta de los secretos) y `LINKY_TLS_DIR` (carpeta del certificado) cambian las rutas por
+defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del entorno de la terminal, así que van ahí.
 
 ### Operar
 
@@ -125,7 +152,7 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `npm run servidor:up` | Levanta o actualiza (después de `git pull`) y espera a que los tres servicios estén sanos. |
 | `npm run servidor:ps` | Estado y salud de cada servicio. |
 | `npm run servidor:down` | Detiene y quita los contenedores; los volúmenes quedan. |
-| `npm run servidor:cuentas -- <comando>` | Herramienta de cuentas dentro del contenedor (ver [Cuentas y acceso](#cuentas-y-acceso-modo-multi)). |
+| `npm run servidor:cuentas -- <comando>` | Herramienta de cuentas dentro del contenedor ([Cuentas y acceso](#cuentas-y-acceso-modo-multi)). |
 | `npm run servidor:ca` | Copia la raíz de la CA interna a `./linky-ca.crt`. |
 
 | Volumen | Contenido |
@@ -135,102 +162,100 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `linky-servidor_proxy-data` | CA interna (clave privada) y certificados emitidos. |
 | `linky-servidor_proxy-config` | Estado de Caddy. |
 
-Revisión de vulnerabilidades de las tres imágenes (`linky-servidor-proxy`, `linky-servidor-linky-web`,
+Revisión de vulnerabilidades de las imágenes (`linky-servidor-proxy`, `linky-servidor-linky-web`,
 `linky-servidor-postgres`) con Trivy:
 
 ```bash
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.2 image --scanners vuln --ignore-unfixed linky-servidor-proxy
 ```
 
-En Docker Desktop el proxy ve como origen la IP de la red de Docker y no la del equipo que se conecta: ahí el filtro
-por red lo hace el firewall de Windows (regla de arriba). En Linux el proxy ve la IP real y aplica el 403.
-
 ## Cuentas y acceso (modo multi)
 
-En modo `single` se entra directo y no hay contraseñas. En modo `multi` cada persona entra con su correo y su
-contraseña; nadie tiene contraseña por defecto.
-
-### Primera cuenta admin
-
-Con la misma configuración del servidor (variables de entorno y base):
+Nadie tiene contraseña por defecto: cada persona fija la suya con un enlace de un solo uso (`…/#invitacion=…`, vence
+en `LINKY_WEB_INVITE_HOURS`, 72 h por defecto). La primera cuenta admin se crea con la herramienta de cuentas, con la
+misma configuración del servidor (variables de entorno y base):
 
 ```bash
 npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
 ```
 
-En Docker:
-
-```bash
-docker compose exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts admin --correo persona@empresa.com --nombre "Nombre Apellido"
-```
-
-Imprime un enlace de un solo uso (`…/#invitacion=…`, vence en 72 h). Al abrirlo, la persona crea su contraseña y entra.
-Desde ahí, el admin crea las demás cuentas en **Personas** (menú de la cuenta) y entrega a cada persona su enlace.
+En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**.
 
 | Comando de `web:cuentas` | Qué hace |
 | --- | --- |
 | `admin --correo … --nombre …` | Crea una cuenta admin y da su enlace. |
-| `enlace --correo …` | Enlace nuevo para fijar contraseña (olvidó la suya o no activó la cuenta); invalida los anteriores y desbloquea. |
+| `enlace --correo …` | Enlace nuevo para fijar contraseña; invalida los anteriores y quita el bloqueo. |
 | `desbloquear --correo …` | Quita el bloqueo por intentos fallidos. |
-| `duena --correo …` | Le pone correo a la dueña de una instalación `single` para que entre en `multi` con su historial. |
-| `lista` | Cuentas, rol y estado. |
-
-### Reglas
+| `duena --correo …` | Pone correo a la dueña de una instalación `single`, la reactiva y da su enlace, para que entre en `multi` con sus conversaciones. Sus conexiones del CLI no pasan: en `multi` tiene su propio espacio. |
+| `lista` | Cuentas con correo, nombre, rol y estado. |
 
 | Tema | Regla |
 | --- | --- |
-| Contraseña | argon2id de Node (64 MiB, 3 pasadas, 4 carriles), sal por contraseña, comparación en tiempo constante. De 12 a 128 caracteres; no se aceptan las comunes ni las que contienen el correo o el nombre. |
+| Contraseña | argon2id (64 MiB, 3 pasadas, 4 carriles), sal por contraseña, comparación en tiempo constante. De 12 a 128 caracteres; no se aceptan las comunes ni las que contienen el correo o el nombre. |
 | Mensajes | El mismo error y el mismo tiempo de respuesta exista o no la cuenta, esté desactivada o no. |
-| Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea la cuenta en Personas o con `web:cuentas`. |
-| Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. Cerrar sesión cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
+| Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea en Personas o con `web:cuentas`. |
+| Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. "Cerrar sesión" cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
-| Límites de peticiones | 600 por minuto y, en las rutas sensibles, uno propio (inicio de sesión 30, enlace 20, conectores y CLI de 10 a 60). Se cuentan por sesión validada o, sin sesión, por IP; detrás del proxy, la IP es la que él agrega. Al pasarse: 429. |
-| Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo; las rutas de admin le responden 403. La dueña del modo `single` tiene permisos de admin. |
-| Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados y acciones del admin; sin contraseñas, correos ni IP. |
-| Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico (`azure.pat`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`…), acción y resultado. Nunca el valor. Se ve en Personas → Secretos (`GET /api/admin/secret-access`). |
+| Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo. Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
+| Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
+| Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico, acción, resultado y almacén; nunca el valor. Personas → Secretos (`GET /api/admin/secret-access`). |
 
-Al actualizar, la migración 0004 cierra las sesiones abiertas una vez (guardaban el CSRF en claro). En modo `single` la
-sesión se vuelve a crear sola.
+Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás del proxy, la IP que él agrega); al pasarse,
+429:
 
-## Base de datos: SQLite o PostgreSQL
+| Ruta | Límite |
+| --- | --- |
+| Cualquiera | 600 |
+| Inicio de sesión | 30 |
+| Aceptar invitación | 20 |
+| Cambiar contraseña | 10 |
+| Crear cuenta o enlace nuevo (admin) | 30 |
+| Chat | 40 |
+| Subir adjunto | 60 |
+| Transcribir | 30 |
+| Conectores | 10 a 30 |
+| Memoria: guardar / borrar toda | 30 / 5 |
+| Mis datos: consultar / borrar | 30 / 5 |
 
-Sin `DATABASE_URL` la web usa SQLite en su directorio de datos: es lo indicado para una persona en su equipo y no
-necesita nada más. Con `DATABASE_URL` usa PostgreSQL: es lo indicado para el servidor del área.
+## Base de datos
+
+Sin `DATABASE_URL`, SQLite en `LINKY_WEB_DATA_DIR`: para una persona en su equipo. Con `DATABASE_URL`, PostgreSQL:
+para el servidor del área.
 
 ### Migraciones
 
-El esquema está en migraciones versionadas: `server/store/migrations/sqlite/` y `server/store/migrations/postgres/`,
-archivos `NNNN_nombre.sql` numerados desde 0001, en orden y sin repetir, con el mismo número de versión en los dos
-motores. Se admite un hueco mientras llega una migración hecha en paralelo en otra rama: se aplica cuando llega. Al arrancar, la
-web aplica las pendientes, cada una en su transacción, y las registra en `schema_migrations` (versión, nombre,
-huella y fecha). Volver a arrancar no repite nada.
+El esquema está en `server/store/migrations/sqlite/` y `server/store/migrations/postgres/`, archivos
+`NNNN_nombre.sql` numerados desde 0001, con el mismo número de versión en los dos motores. Al arrancar, la web aplica
+las pendientes en orden, cada una en su transacción, y las registra en `schema_migrations` (versión, nombre, huella y
+fecha).
 
-- Una base SQLite creada antes de las migraciones se reconoce sola: la 0001 es el esquema de siempre y no le cambia
-  nada; queda registrada y se aplican las siguientes. No hay que hacer nada.
-- Una migración ya aplicada no se edita (si su huella cambia, la web no arranca y lo dice): los cambios van en una
-  migración nueva, en las dos carpetas.
-- Si la base está en una versión más nueva que el código, la web no arranca: hay que actualizar Linky.
-- En PostgreSQL un candado de la base evita que dos instancias que arrancan a la vez migren dos veces.
+- Una migración aplicada no se edita: si su huella cambia, la web no arranca. Los cambios van en una migración nueva,
+  en las dos carpetas.
+- Se admite un hueco en la numeración (una migración de otra rama): se aplica cuando llega.
+- Si la base está en una versión más nueva que el código, la web no arranca.
+- Una base SQLite creada antes de las migraciones se reconoce sola: la 0001 es su esquema y se aplican las siguientes.
+- En PostgreSQL, un candado evita que dos instancias que arrancan a la vez migren dos veces.
+- La 0004 cierra una vez las sesiones abiertas (guardaban el CSRF en claro); en modo `single` la sesión se vuelve a
+  crear sola.
 
 ### PostgreSQL local con Docker
 
 ```bash
-npm run db:up        # crea las contraseñas en .secrets/ (fuera de git), levanta PostgreSQL y espera a que esté sano
+npm run db:up        # crea las contraseñas en .secrets/, levanta PostgreSQL y espera a que esté sano
 npm run db:down      # lo detiene (los datos quedan en el volumen linky-pg-data)
-npm run web:test:pg  # todas las pruebas de la web también contra PostgreSQL (lo levanta y lo detiene si no estaba)
+npm run web:test:pg  # las pruebas de la web contra PostgreSQL
 ```
 
-El servicio `postgres` de `docker-compose.yml` va en el perfil `postgres` (`docker compose up` a secas no lo arranca).
-Imagen PostgreSQL 18.7 fijada por digest, publicada solo en `127.0.0.1:5478` (`LINKY_PG_PORT` para cambiarlo), sin
-root, sin capacidades, con sistema de archivos de solo lectura, healthcheck y contraseñas por secretos de Docker. La
-primera vez crea dos roles:
+El servicio `postgres` de `docker-compose.yml` va en el perfil `postgres` (`docker compose up` a secas no lo arranca),
+publicado solo en `127.0.0.1:5478` (`LINKY_PG_PORT`), sin root, sin capacidades, con sistema de archivos de solo
+lectura y healthcheck. La primera vez crea dos roles:
 
 | Rol | Para qué |
 | --- | --- |
 | `linky_admin` | Superusuario, solo para mantenimiento. Contraseña en `.secrets/postgres-admin.password`. |
 | `linky` | La web y las pruebas. Sin superusuario ni `BYPASSRLS`, así Row Level Security aplica. Dueño de las bases `linky` (desarrollo) y `linky_test` (pruebas). Contraseña en `.secrets/postgres.password`. |
 
-Para correr la web de tu equipo contra ese PostgreSQL (la contraseña nunca va en la URL):
+La web del equipo contra ese PostgreSQL (la contraseña nunca va en la URL):
 
 ```bash
 # bash
@@ -242,24 +267,22 @@ DATABASE_URL=postgres://linky@127.0.0.1:5478/linky LINKY_WEB_DATABASE_PASSWORD_F
 $env:DATABASE_URL = "postgres://linky@127.0.0.1:5478/linky"; $env:LINKY_WEB_DATABASE_PASSWORD_FILE = "$PWD\.secrets\postgres.password"; npm run web:dev
 ```
 
-Para que el contenedor de la web también lo use, en un `.env` junto a `docker-compose.yml` (ignorado por git):
+El contenedor de la web contra ese PostgreSQL, con un `.env` junto a `docker-compose.yml`:
 
 ```bash
 LINKY_WEB_DATABASE_URL=postgres://linky@postgres:5432/linky?sslmode=disable
 LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1   # la red interna de Compose no sale del anfitrión
 ```
 
-y luego `docker compose --profile postgres up -d --build`. Los datos de SQLite no se copian solos a PostgreSQL.
+y `docker compose --profile postgres up -d --build`. Los datos de SQLite no se copian a PostgreSQL.
 
-### PostgreSQL en un servidor
+### PostgreSQL en otro servidor
 
 - Fuera de loopback la conexión va con TLS y verificación completa del certificado y del nombre (`verify-full`),
   aunque la URL no lo diga. `sslmode=require`, `prefer` o `verify-ca` se rechazan; `sslmode=disable` solo con
-  `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1`. Si el certificado lo firma una autoridad propia, va en
-  `LINKY_WEB_DATABASE_CA_FILE`.
-- La web debe conectarse con un rol sin superusuario ni `BYPASSRLS` (si no, lo avisa al arrancar): con él,
-  cada consulta solo ve las filas de la persona de la petición, aunque el código olvidara filtrar.
-- El contenido sigue cifrado por Linky antes de llegar a la base: la clave nunca viaja en las consultas.
+  `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1`. Una autoridad propia va en `LINKY_WEB_DATABASE_CA_FILE`.
+- La web debe conectarse con un rol sin superusuario ni `BYPASSRLS` (si no, lo avisa al arrancar).
+- El contenido llega cifrado por Linky: la clave nunca viaja en las consultas.
 
 ## Variables de entorno
 
@@ -267,34 +290,40 @@ y luego `docker compose --profile postgres up -d --build`. Los datos de SQLite n
 | --- | --- | --- |
 | `LINKY_AI_PROVIDER` | `none` | `openai`, `anthropic`, `google`, `vertex`, `mistral` o `deepseek`. Sin proveedor, el chat funciona con acciones directas. |
 | `LINKY_AI_MODEL` | según proveedor | Modelo exacto. |
-| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` | | Clave del proveedor elegido. |
-| `LINKY_AI_API_KEY_FILE` | | Archivo con la clave del proveedor elegido. En Docker es `.secrets/ai.key` (lo crea `npm run docker:init` vacío). La variable de la clave tiene prioridad. |
-| `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI (credenciales por ADC de GCP). |
-| `LINKY_AI_CONTEXT_CHARS` | `140000` | Presupuesto de contexto por turno; lo más antiguo se resume (el historial completo se conserva). |
-| `LINKY_EMBED_PROVIDER` / `LINKY_EMBED_MODEL` | `auto` | Embeddings de la memoria (`openai`, `google`, `vertex`, `mistral`, `none`). Sin ellos, la búsqueda es por palabras. |
-| `LINKY_AI_MAX_STEPS` | `16` | Pasos máximos (llamadas a herramientas) por turno. |
-| `LINKY_STT_PROVIDER` / `LINKY_STT_MODEL` | `browser` | `openai` para transcribir en el servidor; si no, el dictado del navegador. |
-| `LINKY_WEB_TENANCY` | `single` | `multi`: cada usuario con su espacio y bóveda. |
-| `LINKY_WEB_MASTER_KEY` / `_FILE` | llavero | Clave maestra (32 bytes base64). Obligatoria en `multi` y en Docker. |
-| `LINKY_WEB_SECRET_BACKEND` | `keyring` | `vault` en servidores sin llavero. |
-| `LINKY_WEB_PUBLIC_URL` | `http://127.0.0.1:4780` | Origen público (https fuera de loopback). |
-| `LINKY_WEB_EXTRA_URLS` | | Otras direcciones `https` por las que se entra, separadas por coma (p. ej. la IP del servidor). Se suman al Host y al Origin permitidos. |
-| `LINKY_WEB_PORT`, `LINKY_WEB_HOST` | `4780`, `127.0.0.1` | Escucha. |
+| `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` | | Clave del proveedor. |
+| `LINKY_AI_API_KEY_FILE` | | Archivo con la clave del proveedor elegido (en Docker, `.secrets/ai.key`). La variable de la clave tiene prioridad. |
+| `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI, con credenciales ADC de Google Cloud (los compose no las montan). |
+| `LINKY_AI_CONTEXT_CHARS` | `140000` | Presupuesto de contexto por turno; lo más antiguo se resume. |
+| `LINKY_AI_MAX_STEPS` | `16` | Llamadas a herramientas por turno. |
+| `LINKY_EMBED_PROVIDER` | `auto` | Embeddings de la memoria: `openai`, `google`, `vertex`, `mistral` o `none`. `auto` usa el del proveedor de IA si lo tiene (no Anthropic ni DeepSeek). |
+| `LINKY_EMBED_MODEL` | según proveedor | `text-embedding-3-small`, `gemini-embedding-001`, `text-embedding-005` o `mistral-embed`. |
+| `LINKY_STT_PROVIDER` | `browser` | `openai` transcribe en el servidor (requiere `OPENAI_API_KEY`); `browser`, el dictado del navegador. |
+| `LINKY_STT_MODEL` | `gpt-4o-mini-transcribe` | Modelo de transcripción con `openai`. |
+| `LINKY_WEB_TENANCY` | `single` | `multi`: cuentas con contraseña y un espacio por persona. |
+| `LINKY_WEB_MASTER_KEY` / `LINKY_WEB_MASTER_KEY_FILE` | llavero | Clave maestra (32 bytes en base64); el archivo tiene prioridad. Obligatoria por entorno en `multi` y con bóveda. |
+| `LINKY_WEB_SECRET_BACKEND` | `keyring` | `vault`: bóveda cifrada, para servidores sin llavero. |
+| `LINKY_WEB_PUBLIC_URL` | `http://127.0.0.1:4780` | Origen público; `https` obligatorio fuera de loopback, salvo `LINKY_WEB_ALLOW_HTTP=1`. |
+| `LINKY_WEB_EXTRA_URLS` | | Otras direcciones `https` por las que se entra, separadas por coma. |
+| `LINKY_WEB_HOST`, `LINKY_WEB_PORT` | `127.0.0.1`, `4780` | Escucha. |
 | `LINKY_WEB_ALLOW_HTTP` | `0` | `1` solo en un contenedor publicado en el loopback del anfitrión. |
-| `LINKY_WEB_DATA_DIR` | `~/.linky-web` | Base SQLite, adjuntos y espacios de cada persona. |
-| `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión (Google, Ripor). En modo `multi` siempre es `0`: la ventana se abriría en el servidor. |
+| `LINKY_WEB_DATA_DIR` | `~/.linky-web` | Base SQLite, adjuntos, espacios de cada persona y temporales. |
+| `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión. En `multi` siempre es `0`. |
 | `LINKY_WEB_OPEN_BROWSER` | `1` | Abre la web al arrancar (solo en loopback). |
+| `LINKY_WEB_OWNER_NAME` | usuario del sistema | Nombre de la dueña en modo `single`. |
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
-| `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio total y número de archivos. |
+| `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
-| `LINKY_WEB_INVITE_HOURS` | `72` | Vigencia de los enlaces para activar la cuenta o fijar una contraseña nueva. |
-| `DATABASE_URL` | | PostgreSQL (`postgres://usuario@servidor:5432/base`). Sin ella, SQLite en el directorio de datos. |
-| `LINKY_WEB_DATABASE_PASSWORD_FILE` | | Archivo con la contraseña de la base (secreto de Docker). Tiene prioridad sobre la de la URL. |
-| `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL, si no es pública. |
-| `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT` | `0` | `1` permite `sslmode=disable` fuera de loopback; solo en una red privada del mismo anfitrión. |
-| `LINKY_PG_PORT` | `5478` | Puerto del anfitrión para el PostgreSQL de `docker-compose` (siempre en `127.0.0.1`). |
+| `LINKY_WEB_INVITE_HOURS` | `72` | Vigencia de los enlaces para activar la cuenta o fijar contraseña. |
+| `DATABASE_URL` | | PostgreSQL (`postgres://usuario@servidor:5432/base`). En Docker se pasa como `LINKY_WEB_DATABASE_URL`. |
+| `LINKY_WEB_DATABASE_PASSWORD_FILE` | | Archivo con la contraseña de la base; tiene prioridad sobre la de la URL. |
+| `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL. |
+| `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT` | `0` | `1` permite `sslmode=disable` fuera de loopback. |
+| `LINKY_TZ` | `America/Bogota` | Zona de la jornada. |
+| `LINKY_DATA_DIR` | `~/.linky` | Directorio de Linky de la dueña en modo `single`. |
+| `LINKY_PG_PORT` | `5478` | Puerto del anfitrión para el PostgreSQL de `docker-compose.yml`. |
+| `LINKY_SECRETS_DIR` | `.secrets` | Carpeta de los secretos de Docker. |
 
-Nadie configura su IA: el proveedor y la clave los define quien despliega.
+Las personas no configuran su IA: el proveedor y la clave los define quien despliega.

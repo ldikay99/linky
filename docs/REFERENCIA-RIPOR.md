@@ -1,47 +1,61 @@
 # Referencia Ripor
 
-**URL oficial:** https://ripor.co/u/horas
+URL: https://ripor.co/u/horas. Uso paso a paso en [skills/linky-ripor](../skills/linky-ripor/SKILL.md).
 
 ## Modos
 
-| Modo | Cuándo | Navegador |
-|------|--------|-----------|
-| **HTTP** (por defecto) | Registrar, editar, borrar, listar | Solo `ripor login` |
-| UI guiada (`ripor check/gate`, `docs/BROWSER-MCP.md`) | Alternativa manual | Sí |
-| `--mock` | Pruebas offline | No |
+| Modo | Para qué | Navegador |
+|------|----------|-----------|
+| HTTP (por defecto) | Listar, crear, editar y borrar reportes | Solo para iniciar sesión |
+| Navegador guiado (`ripor check`, `ripor gate`) | Alternativa manual con un MCP de Playwright ([BROWSER-MCP.md](BROWSER-MCP.md)) | Sí |
+| `--mock` o `LINKY_RIPOR_MODE=mock` | Pruebas sin red | No |
 
-## Peticiones (las mismas que hace la web, SvelteKit)
+## Peticiones
+
+Las mismas que hace el formulario web (SvelteKit), en `agent/lib/ripor/http/`:
 
 | Acción | Petición | Campos clave |
 |--------|----------|--------------|
 | Leer día | `GET /u/horas/getReport?date=YYYY-MM-DD` | — |
-| Catálogo/página | `GET /u/horas/__data.json` (formato devalue) | proyectos, tareas, `reports` del mes, `totalhoursPerUser` |
+| Catálogo y mes | `GET /u/horas/__data.json` (formato devalue) | proyectos, tareas, `reports` del mes, `totalhoursPerUser` |
 | Crear | `POST /u/horas?/create` (`x-sveltekit-action: true`) | `notes`, `date`, `project_id`, `code`, `hours`, `analytic_account_id`, `reports=[]`, `currentMonth`, `totalhours`, `report_task_id`, `evidencia`, `medio_transporte` |
-| Editar | `POST /u/horas?/update` | `id`, `date`, `hours`, `code`, `notes`, `report` (objeto original), `reportDate`, `reports`, `report_task_id`, `evidencia`, `medio_transporte`, … |
+| Editar | `POST /u/horas?/update` | `id`, `date`, `hours`, `code`, `notes`, `report` (objeto original), `reportDate`, `reports`, `report_task_id`, `evidencia`, `medio_transporte` |
 | Borrar | `POST /u/horas?/delete` | `id`, `personal_id` (user_id del reporte) |
 
-Respuesta de acciones: `{ type: "success" | "failure" | "redirect" | "error", data }`. Redirect a login / 3xx / HTML = sesión vencida.
+Respuesta de las acciones: `{ type: "success" | "failure" | "redirect" | "error", data }`. Una redirección al login,
+un 3xx o HTML significan sesión vencida. Una respuesta de `getReport` que no se reconoce es un error, nunca un día
+vacío.
 
-`project_id`, `analytic_account_id` y `code` son **distintos** entre sí; se obtienen de un reporte real
-(`ripor catalog --from-date`) o del catálogo de la página. Nunca de ejemplos.
+`project_id`, `analytic_account_id` y `code` son distintos entre sí; salen de un reporte real
+(`ripor catalog --from-date`) o del catálogo de la página, nunca de ejemplos.
+
+Al editar, Ripor guarda la evidencia nueva en `evidence`, pero la columna visible `evidencia` conserva la de la
+creación (`ripor list` lo indica). Cambiar la evidencia visible exige borrar y crear.
 
 ## Sesión
 
-- `ripor login`: navegador de Linky (perfil compartido con `google login`). Primero entra sin ventana con "Google"; si no alcanza, abre una ventana. Al detectar la sesión, las cookies de auth van al keyring y se cierra.
-- `ripor login --paste`: pegar (oculto) el valor del header `cookie` de una petición a ripor.co.
-- El servidor refresca tokens con `Set-Cookie`; Linky los guarda de nuevo en el keyring.
-- `ripor session --check` valida; `ripor logout` borra del almacén local.
-- **Nunca** copiar cookies/curls a repo, fixtures, issues, chat o logs.
+- `ripor login`: usa el navegador de Linky (perfil compartido con `google login`). Primero entra sin ventana con
+  "Iniciar con Google"; si no alcanza, abre una ventana que se cierra al detectar la sesión. Las cookies de
+  autenticación van al servicio de secretos (`linky-ripor`).
+- `ripor login --paste`: pegar con entrada oculta el valor de la cabecera `cookie` de una petición a ripor.co.
+- `LINKY_RIPOR_COOKIE`: la cookie por entorno; tiene prioridad sobre la guardada.
+- Ripor renueva tokens con `Set-Cookie` y Linky los guarda de nuevo. Si la sesión vence, el CLI la renueva sin ventana
+  con la sesión de Google; si no puede, pide `ripor login`.
+- `ripor session [--check]` muestra la sesión guardada (sin valores) y la valida; `ripor logout` la borra.
 
-## Dedicación
+## Reglas
 
-| Día | Horas exactas | Ventana (informativa) |
-|-----|---------------|------------------------|
-| Lun–Jue | 8.5 | 08:30–18:00 + pausa comida |
-| Viernes | 8 | 08:00–17:00 + pausa comida |
+| Día | Horas exactas |
+|-----|---------------|
+| Lunes a jueves | 8,5 |
+| Viernes | 8 |
 
-Fecha = hoy en Colombia (`LINKY_TZ` la cambia); fechas futuras bloqueadas; fines de semana y festivos bloqueados salvo `--trabajo-extra`.
-Máximo incluye la suma de todos los reportes del día. Menos horas solo con petición explícita fecha + cantidad.
+- La fecha por defecto es el día en Colombia (`LINKY_TZ` la cambia). Fechas futuras bloqueadas.
+- Fines de semana, festivos de Colombia (calculados sin red) y `extraHolidays` del perfil bloqueados salvo
+  `--trabajo-extra`, con las horas que la persona indique (tope de una jornada).
+- El máximo cuenta todos los reportes del día. Menos horas solo con `--under-hours "<motivo>" --hours N`.
+- Descripción de 50 a 500 caracteres (tope configurable con `descriptionMaxChars` del perfil de Ripor), sin fechas.
+  Evidencia: una sola URL.
 
 ## Transporte
 
@@ -49,8 +63,11 @@ Valores del formulario (`agent/lib/ripor/http/index.ts`): `vehiculo_particular`,
 `transporte_publico`, `bicicleta`, `patineta_electrica`, `caminata`, `carpooling` (Carro Compartido),
 `apps_movilidad` y `trabajo_remoto`. `ripor catalog` agrega los que vea en reportes reales y no estén en la lista.
 
-## Seguridad / idempotencia
+## Escritura segura
 
-- Preview con `snapshotHash`; apply exige `--approve --by --snapshot`; delete además `--delete-confirmed`.
-- Journal `pending` antes del POST. Error de red durante el POST o verificación que no cuadra → `unknown` → bloquea hasta `ripor reconcile`.
-- Sesión vencida antes de ejecutar → fallo definitivo (no deja el journal abierto).
+- El preview lleva `snapshotHash`; `ripor apply` exige `--approve --by --snapshot`, y borrar, además
+  `--delete-confirmed`.
+- Antes del POST, el journal (`ripor-journal.json`) registra la operación como `pending`. Un error de red durante el
+  POST o una verificación que no cuadra la deja `unknown`, y cualquier entrada abierta bloquea nuevos envíos hasta
+  `ripor reconcile`.
+- Una sesión vencida antes de enviar es un fallo definitivo: no deja el journal abierto.

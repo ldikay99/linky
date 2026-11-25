@@ -1,37 +1,32 @@
-# Referencia Azure (documental, no validación en vivo)
+# Referencia Azure DevOps
 
-Este documento describe campos candidatos. **Linky detecta metadata por proyecto** en runtime; no hardcodea que existan.
+Linky usa la API REST de Azure DevOps (`api-version=7.1`) con el PAT de cada organización. Los campos de cada
+proceso se leen en ejecución: ningún campo propio de un equipo está fijo en el código.
 
-## Campos candidatos a validar
+## Campos
 
-| Reference name | Notas |
-| --- | --- |
-| System.Title | Requerido típico |
-| System.Description | HTML corto + evidencias + marcador de reconciliación `<!--ref=…-->` |
-| System.Tags | Tag(s) de responsable/equipo según tu org |
-| System.AssignedTo | Identidad del usuario |
-| System.IterationPath / AreaPath | Según sprint/área actual |
-| System.State | Separar Entregado vs Closed cuando el proceso lo permita |
-| System.History | Comentario de progreso |
-| Microsoft.VSTS.Common.Activity / Priority | Si el proceso los tiene |
-| Microsoft.VSTS.Scheduling.OriginalEstimate / CompletedWork | Solo si existen; horas reales del usuario |
-| Custom.* | Campos custom: validar siempre con metadata del proceso |
+| Campo | Uso |
+|---|---|
+| `System.Title`, `System.Description` | Título y descripción en HTML. La descripción lleva al final las evidencias y un marcador oculto `<!--ref=<hash>-->` para reconciliar sin duplicar (sin fechas) |
+| `System.History` | Comentario con el resumen y la evidencia del día; menciones reales de Azure |
+| `System.AssignedTo` | Persona asignada (identidad), separada de las etiquetas |
+| `System.Tags` | Etiquetas de responsable o equipo |
+| `System.IterationPath`, `System.AreaPath` | Heredados de la HU padre al crear una Task |
+| `System.State` | Planeación, en curso, entregado; cerrar no lo hace Linky |
+| Relación `System.LinkTypes.Hierarchy-Reverse` | HU padre de cada Task |
+| `Microsoft.VSTS.Scheduling.OriginalEstimate`, `CompletedWork` | Estimación y horas reales, separadas |
+| `Microsoft.VSTS.Scheduling.StartDate` | Día del trabajo al crear una Task |
+| Fecha de entrega real del proceso (nombre que contiene "entrega real") | Se llena al pasar a entregado |
+| `Microsoft.VSTS.Common.Activity` y campos `Custom.*` | Valor explícito, luego `taskFieldDefaults` del perfil, luego el más usado en las Tasks hermanas; siempre dentro de los valores permitidos |
+
+`azure fields` muestra cada campo que el equipo llena, con sus valores permitidos y ejemplos.
 
 ## Adjuntos
 
-Linky sube imágenes locales vía Attachments API (`POST .../wit/attachments`) y enlaza `AttachedFile` en create/update. Límites: tipo MIME y tamaño del perfil de evidencias.
+Las imágenes de evidencia (png, jpg, webp o gif, hasta 5 MB por defecto: `evidence` del perfil) se suben con
+`POST /<proyecto>/_apis/wit/attachments`, se enlazan al work item con la relación `AttachedFile` y se muestran en la
+descripción.
 
 ## Ejemplos
 
-Usa solo `examples/synthetic/*` (ficticios). No copies IDs, URLs internas, nombres de terceros ni evidencias reales al repo.
-
-
-## Tags vs identidad
-
-- `System.Tags`: etiquetas de responsabilidad/equipo (p. ej. tag de cuadrilla).
-- `System.AssignedTo` / menciones: identidad de persona — **separado** de Tags.
-
-## Fotos
-
-- Inline en Description (referencia textual/HTML) **y/o**
-- Attachments API + relación `AttachedFile` (binario validado).
+Solo `examples/synthetic/` (ficticios). IDs, URLs internas, nombres de terceros y evidencias reales no van al repo.

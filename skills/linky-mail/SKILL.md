@@ -3,7 +3,7 @@ name: linky-mail
 description: Leer los correos del día en Gmail (por defecto los enviados por la persona) como evidencia de lo hecho. Solo lectura, headless con la sesión de Google de Linky, sin API keys.
 ---
 
-# Linky — Gmail (agnóstico de proveedor)
+# Linky — Gmail
 
 **Autor:** Jonathan Contreras
 
@@ -15,7 +15,8 @@ npm run linky -- day --mail                              # incluido en el resume
 ```
 
 Devuelve por correo: hora, asunto, personas, fragmento y enlace al hilo. Usa la sesión de Google del perfil de Linky
-(`google login`). El día se calcula en la zona horaria del equipo.
+(`google login`). El día se cuenta en la zona de la jornada (Colombia por defecto, `LINKY_TZ`). Herramienta MCP:
+`mail_day` (`box`: `sent`, `received` o `all`).
 
 ## Fallas
 

@@ -1,37 +1,33 @@
-# Permisos PAT mínimos y revocación
+# PAT de Azure DevOps: permisos, almacenamiento y revocación
 
-## Qué pide Linky
+## Crear el PAT
 
-1. **Onboarding / lectura de metadata** — Work Items (Read)
-2. **Apply autorizado** — Work Items (Read & Write); Attachments implícitos en el mismo scope de work items
-3. El probe **no escribe** work items
+1. Azure DevOps → **User settings** → **Personal access tokens** → **New Token**.
+2. **Organization:** la organización donde trabaja la persona. Un PAT vale para una organización: uno por cada una.
+3. **Expiration:** *Custom defined* → 90 días. Linky lee la fecha del correo de Azure
+   ([RECORDATORIO-PAT.md](RECORDATORIO-PAT.md)).
+4. **Scopes:** **Full access** (recomendado: cubre todo el flujo de Linky). Mínimo: **Work Items (Read & Write)**, que
+   alcanza para leer metadatos, escribir work items y subir adjuntos.
+5. Conectarlo: `npm run linky -- azure connect --org https://dev.azure.com/<org>` (pide el token con entrada oculta).
 
-## Dónde se guarda (nunca en el repo)
+`azure connect` valida el token contra la organización antes de guardarlo. `onboarding` comprueba que puede leer el
+proyecto y no escribe work items. Linky no lee los scopes del token: el alcance lo declara la persona en `onboarding`
+(`scopeChoice`: `full_access`, que exige `fullAccessAcknowledged: true`, o `work_items_rw`, el valor por defecto).
 
-1. **Keyring del SO** (`@napi-rs/keyring`, servicio `linky-azure-devops`, cuenta `pat:<organización>`)
-2. **Bóveda cifrada** (`vault.json`) cuando hay `LINKY_VAULT_KEY` (servidores y la web en Docker)
-3. Alternativa **explícita**: `LINKY_SECRET_BACKEND=env` → variable `LINKY_AZURE_PAT`
-4. Alternativa **explícita**: `LINKY_SECRET_BACKEND=session` → memoria del proceso
+## Dónde se guarda
 
-No hay archivo plaintext. Si existe un `azure-pat` legado en disco, elimínalo: Linky se niega a continuar.
+| Almacén | Cuándo | Ubicación |
+|---|---|---|
+| Llavero del sistema (`@napi-rs/keyring`) | Por defecto | Servicio `linky-azure-devops`, cuenta `pat:<organización>` (y `pat` para el de `onboarding`) |
+| Bóveda cifrada | Con `LINKY_VAULT_KEY` (web en Docker y servidores) | `<datos>/secrets/vault.json` |
+| Memoria del proceso | `LINKY_SECRET_BACKEND=session` o `env` | No se escribe |
+| Variable de entorno | `LINKY_AZURE_PAT` definida | Tiene prioridad sobre lo guardado |
+
+No hay archivo en texto plano. Si existe el archivo legado `<datos>/secrets/azure-pat`, Linky se niega a leer o
+guardar el PAT hasta que se elimine.
 
 ## Revocación
 
-1. Azure DevOps → PATs → Revoke
-2. `npm run linky -- azure logout --org <url>` (o quita `LINKY_AZURE_PAT` / cierra la sesión del proceso)
-3. Nunca regeneres un PAT dentro del repositorio ni de ejemplos
-
-## Cómo crear el PAT (recomendado)
-
-1. Azure DevOps → **User settings** (arriba a la derecha) → **Personal access tokens** → **New Token**.
-2. **Organization:** la organización donde trabajas (crea uno por organización).
-3. **Expiration:** *Custom defined* → **90 días**. Linky lee la fecha del correo de Azure y avisa 7 días antes
-   ([RECORDATORIO-PAT.md](RECORDATORIO-PAT.md)).
-4. **Scopes:** **Full access** (permite todo el flujo de Linky). Mínimo aceptable: Work Items (Read & Write).
-5. Copia el token y guárdalo con `npm run linky -- azure connect --org https://dev.azure.com/<org>` (te lo pide oculto).
-
-## Scopes
-
-- **Recomendado:** Full access, confirmando una vez su amplitud (`fullAccessAcknowledged`).
-- **Mínimo:** Work Items (Read & Write) — suficiente para metadata, apply y attachments.
-- Linky no lee los scopes del string del PAT: la elección de scope la indica la persona.
+1. Azure DevOps → **Personal access tokens** → **Revoke**.
+2. `npm run linky -- azure logout --org <url>`: borra el PAT de esa organización, su sesión web y su registro local.
+   Con `LINKY_AZURE_PAT`, quitar la variable.

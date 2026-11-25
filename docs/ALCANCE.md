@@ -20,12 +20,11 @@ Por orden de prioridad:
    soporte de cada registro.
 3. **Dictado por voz.** Transcripción rápida en el cuadro de mensaje. El asistente responde por escrito; no habla.
 4. **Memoria por persona.** El asistente recuerda las preferencias y el contexto de cada persona entre conversaciones.
-5. **Ripor.** Registro diario con horas, descripción y evidencia, con vista previa y aprobación. Es el último frente
-   del sprint.
+5. **Ripor.** Registro diario con horas, descripción y evidencia, con vista previa y aprobación.
 
 Base que lo soporta:
 
-- Base de datos PostgreSQL local con migraciones versionadas.
+- Base de datos PostgreSQL con migraciones versionadas.
 - Inicio de sesión por persona y control de acceso por rol (ver [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)).
 - Secretos y tokens cifrados por persona, con registro de auditoría.
 - Almacenamiento cifrado de adjuntos y evidencias, con cuota por persona.
@@ -33,18 +32,13 @@ Base que lo soporta:
 
 ## Fuera del alcance
 
-- Infraestructura en la nube y repositorio de la empresa: se solicitan después de presentar los resultados.
+- Infraestructura en la nube y repositorio de la empresa.
 - Respuestas por voz del asistente.
 - Registro en nombre de otra persona.
 - Áreas distintas a Datos.
 
-## Reglas que no cambian
-
-- Nada se escribe en Azure DevOps ni en Ripor sin la aprobación explícita de la persona sobre la vista previa.
-- No se inventan horas, tareas, reuniones ni evidencias. Si falta información, se pregunta.
-- Las descripciones no llevan fechas; la fecha va en su campo.
-- Jornada de lunes a jueves de 8,5 h y viernes de 8 h. Festivos de Colombia, sábados y domingos no se exigen.
-- Los tokens y las sesiones nunca se guardan en texto plano ni salen del equipo de la persona o del servidor del área.
+Aplican sin cambios las [reglas de Linky](../AGENTS.md#reglas-que-no-se-rompen) y la
+[política de aprobación de escrituras](ROLES-Y-PERMISOS.md#política-de-aprobación-de-escrituras).
 
 ## Criterios de aceptación
 

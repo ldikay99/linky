@@ -3,7 +3,7 @@ name: linky-calendar
 description: Leer las reuniones del día en Google Calendar (Meet, grabaciones, transcripciones, notas, fotos adjuntas, enlaces) para usarlas como evidencia en Azure DevOps y Ripor. Sin API keys, headless con la sesión de Google de Linky.
 ---
 
-# Linky — Google Calendar (agnóstico de proveedor)
+# Linky — Google Calendar
 
 **Autor:** Jonathan Contreras
 
@@ -17,7 +17,7 @@ npm run linky -- calendar day --date YYYY-MM-DD --all-calendars
 
 Devuelve por reunión: hora, si es recurrente, enlace de Meet, **adjuntos de Drive** (grabación `video/mp4`,
 transcripción y notas `application/vnd.google-apps.document`, chat `text/plain`, **fotos** `image/*`), enlaces de la
-descripción, organizador, asistentes y la respuesta de la persona (`ACCEPTED`, `NEEDS-ACTION`…). Las rechazadas y
+descripción, organizador, número de asistentes y la respuesta de la persona (`ACCEPTED`, `NEEDS-ACTION`…). Las rechazadas y
 canceladas no aparecen. `holidays` lista festivos si la persona tiene ese calendario.
 
 ## Si la exportación no llega

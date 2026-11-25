@@ -1,64 +1,62 @@
 # Roles, permisos y aprobación de escrituras
 
-Linky trabaja con dos roles. Cada persona tiene uno, y el rol solo amplía lo que se puede administrar: nadie registra
-ni lee el trabajo de otra persona en su nombre. Los roles de otras áreas se definen cuando Linky se abra a ellas.
+Cada persona registra y ve solo su propio trabajo. El rol amplía lo que se puede administrar en la web, nunca el acceso
+al trabajo de otra persona.
 
 ## Roles
 
-| Rol | Quién | Para qué |
-|---|---|---|
-| user | Cada persona del área de Datos | Registrar su propio día. |
-| admin | Responsable de Linky en el área | Lo mismo que user, más gestionar las cuentas y la operación del servidor. |
+| Rol | En el código | Quién | Para qué |
+|---|---|---|---|
+| user | `member` | Cada persona del área | Registrar su propio día |
+| admin | `admin` | Responsable de Linky en el área | Lo mismo, más gestionar cuentas y consultar la auditoría |
+| dueña | `owner` | La persona de una instalación en su propio equipo (modo `single`) | Permisos de admin |
 
-En el código, user es `member`. La dueña de una instalación en su propio equipo (modo `single`, rol `owner`) tiene los
-permisos de admin. El servidor valida el rol en cada ruta: una ruta de admin responde 403 a un `member`. Las reglas de
-qué ve cada rol están en `web/shared/roles.ts`, y las usan igual el servidor y la interfaz: la interfaz solo muestra lo
-que el servidor permite.
+El servidor valida el rol en cada ruta: una ruta de admin responde 403 a un `member` y queda en la auditoría. Las
+reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servidor y la interfaz.
 
-| Vista o acción de la web | Quién la ve | Si se pide igual |
+| Vista o acción de la web | Disponible | Si se pide sin estarlo |
 |---|---|---|
-| Personas (cuentas, auditoría, accesos a secretos) | admin y dueña, solo en modo `multi` | 403 a un `member` |
-| Repositorios (buscar, quitar, listar) | modo `single` | 409: en el servidor del área serían carpetas del servidor |
-| Iniciar sesión en Google, Ripor o Google Chat | modo `single` con pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=1`) | 409: en `multi` la ventana se abriría en el servidor |
-| Cambiar contraseña y cerrar sesión | modo `multi` | Cambiar contraseña: 409 en `single` (se entra directo) |
+| Personas (cuentas, auditoría, accesos a secretos) | admin y dueña; la interfaz la muestra solo en modo `multi` | 403 a un `member` |
+| Repositorios (buscar, quitar) | Modo `single` | 409: en el servidor serían carpetas del servidor |
+| Iniciar sesión en Google, Ripor o Google Chat | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1` | 409: sin pantalla, o en `multi`, donde la ventana se abriría en el servidor |
+| Iniciar sesión, aceptar invitación, cambiar contraseña | Modo `multi` | 409 en `single` (se entra directo) |
 
 ## Permisos
 
 | Acción | user | admin |
 |---|---|---|
 | Conversar con el asistente y adjuntar evidencias | Sí | Sí |
-| Conectar sus propias cuentas (Azure DevOps, Google, Ripor) | Sí | Sí |
-| Registrar repositorios para evidencia de desarrollo | Solo en su equipo (modo `single`) | Solo en su equipo (modo `single`) |
+| Conectar sus cuentas | Azure con PAT; Google, Ripor y Chat solo en modo `single` con pantalla | Igual |
+| Registrar repositorios para evidencia de desarrollo | Solo en modo `single` | Solo en modo `single` |
 | Ver y aprobar las vistas previas de sus registros | Sí | Sí |
-| Ver sus conversaciones, memoria y adjuntos | Sí | Sí |
-| Crear, desactivar y desbloquear cuentas, y asignar roles | No | Sí |
-| Consultar el registro de auditoría y de accesos a secretos | No | Sí |
+| Ver y borrar sus conversaciones, memoria y adjuntos | Sí | Sí |
+| Crear, desactivar y desbloquear cuentas, asignar roles, generar enlaces | No | Sí, salvo su propia cuenta y la de la dueña (409) |
+| Consultar la auditoría y los accesos a secretos | No | Sí |
 | Ver conversaciones, memoria, adjuntos o tokens de otra persona | No | No |
 | Aprobar o aplicar registros en nombre de otra persona | No | No |
 
-El admin opera la plataforma, pero los secretos y el contenido de cada persona están cifrados con claves por persona y
-tampoco puede leerlos.
+La web no tiene ruta para leer el contenido ni los secretos de otra persona. Están cifrados con claves por persona
+derivadas de la clave maestra, que custodia quien opera el servidor ([DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#claves)).
+
+Quien opera el servidor crea la primera cuenta admin y resuelve accesos con `web:cuentas`; contraseñas, bloqueo y
+sesiones en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi).
 
 ## Política de aprobación de escrituras
 
-Aplica a toda escritura en Azure DevOps, Ripor y Google Chat:
+Aplica a toda escritura en Azure DevOps, Ripor y Google Chat, desde el CLI, el MCP o la web:
 
-1. **Vista previa.** Linky arma la propuesta completa (campos, horas, evidencias) y calcula una huella de su contenido.
+1. **Vista previa.** Linky arma la propuesta completa (campos, horas, evidencias) y calcula una huella de su contenido
+   (`snapshotHash`).
 2. **Revisión.** La persona ve exactamente lo que se va a escribir.
-3. **Aprobación.** Solo la persona dueña del registro aprueba, con un botón en la web o con su "sí" en el chat.
-4. **Aplicación.** Se escribe solo si la huella aprobada coincide con la vista previa vigente; si algo cambió, se
+3. **Aprobación.** Solo la persona dueña del registro aprueba: con su "sí" en el chat o con el botón **Aprobar** en la
+   web. Por MCP, la herramienta de aplicar exige `approved: true` y el `snapshot`.
+4. **Aplicación.** El CLI escribe solo si la huella aprobada coincide con la vista previa vigente; si algo cambió, se
    rechaza y se vuelve a proponer.
-5. **Conciliación.** Si el resultado de una escritura queda incierto, se revisa el destino antes de repetirla. Nunca se
-   reintenta a ciegas, y mientras haya una sin conciliar "Borrar mis datos" no borra nada.
-6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin
-   contenido ni secretos.
+5. **Conciliación.** Si el resultado queda incierto, se revisa el destino antes de repetir. Nunca se reintenta a
+   ciegas.
+6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin contenido
+   ni secretos.
 
-## Sesiones y cuentas
-
-- Contraseña guardada como hash argon2id; nunca en texto plano. Nadie tiene contraseña por defecto: la persona fija
-  la suya con un enlace de un solo uso que le entrega el admin.
-- Bloqueo progresivo tras intentos fallidos, por cuenta y por IP; vence solo o lo quita el admin.
-- La sesión se cierra tras 12 h sin uso y a los 7 días; la persona puede cerrar la actual o todas.
-- Las cuentas se crean y desactivan por el administrador; una cuenta desactivada no puede iniciar sesión ni conserva
-  sesiones abiertas.
-- Reglas y parámetros en `web/README.md` (Cuentas y acceso).
+La papelera de Azure no lleva huella: `azure delete --id` muestra el work item y `--approve` lo envía a la papelera
+(recuperable desde Azure). En la web, `azure_delete_confirm` se ejecuta tras un preview de `azure_delete` en la
+conversación, con el id de la solicitud.

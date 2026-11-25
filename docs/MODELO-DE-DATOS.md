@@ -1,11 +1,9 @@
-# Modelo de datos en PostgreSQL
+# Modelo de datos
 
-Tablas de la web de Linky para el servidor del área: personas, sesiones, conversaciones, memoria, adjuntos,
-aprobaciones y auditoría. Parte del esquema SQLite que la web usa hoy, de los roles de
-[ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md) y de las reglas de [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
-
-Lo marcado **hoy** ya está en las migraciones (`web/server/store/migrations/postgres/`) y lo usa la web con
-`DATABASE_URL`. Lo marcado **planeado** es una migración futura, atada a una brecha de `DATOS-SENSIBLES.md`.
+Tablas de la web de Linky: personas, sesiones, conversaciones, memoria, adjuntos, aprobaciones y auditoría. Se
+describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las diferencias con SQLite están en
+[Diferencias con SQLite](#diferencias-con-sqlite). Lo marcado **pendiente** no está en las migraciones (ver
+[DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#pendiente)).
 
 ## Principios
 
@@ -36,7 +34,7 @@ erDiagram
   conversations ||--o{ file_links : "usa"
   users ||..o{ audit : "deja rastro (sin llave)"
   users ||..o{ secret_access : "sus secretos (sin llave)"
-  users ||..o| user_keys : "planeado: su clave"
+  users ||..o| user_keys : "pendiente: su clave"
 
   users {
     uuid id PK
@@ -147,8 +145,9 @@ erDiagram
   }
 ```
 
-`approvals`, `memories` y `file_links` llegan a `conversations` por la llave compuesta `(conversation_id, user_id)`: la
-base no deja colgar una aprobación, un fragmento o un adjunto de la conversación de otra persona.
+En PostgreSQL, `approvals`, `memories` y `file_links` llegan a `conversations` por la llave compuesta
+`(conversation_id, user_id)`: la base no deja colgar una aprobación, un fragmento o un adjunto de la conversación de
+otra persona.
 
 ## Tablas
 
@@ -321,8 +320,8 @@ Se guarda cifrado en `bytea` y la similitud se calcula en la web después de des
 
 Cuándo revisarlo: si una persona supera unas 50.000 filas de memoria o la búsqueda pasa de 200 ms. La alternativa
 entonces requiere una revisión de seguridad propia (por ejemplo, un almacén de vectores aparte con su propio control
-de acceso). Mejora posible sin cambiar la decisión: guardar el vector como `Float32` binario antes de cifrarlo (hoy
-es JSON; ocuparía cerca de la mitad). El byte de versión del cifrado permite cambiar el formato sin romper lo
+de acceso). Mejora posible sin cambiar la decisión: guardar el vector como `Float32` binario antes de cifrarlo (se
+guarda como JSON; ocuparía cerca de la mitad). El byte de versión del cifrado permite cambiar el formato sin romper lo
 guardado.
 
 ### audit — auditoría
@@ -335,13 +334,15 @@ guardado.
 | `detail` | `text` | sí | hasta 500 caracteres: resultado y conteos, nunca contenido ni secretos | no |
 | `at` | `timestamptz` | no | | no |
 
-Índices: `audit_at` (purga por plazo) y `audit_user (user_id, at DESC)` (consulta del admin). Un disparador impide
-modificar filas: la auditoría solo crece y la purga por plazo borra, no corrige.
+Índices: `audit_at` y `audit_user (user_id, at DESC) WHERE user_id IS NOT NULL` (consulta del admin). El disparador
+`audit_no_update` (función `audit_append_only()`) impide modificar filas; borrar queda permitido para la purga por
+plazo (pendiente).
 
 ### secret_access — accesos a secretos
 
-Un registro por cada lectura, escritura o borrado de un secreto (ver `agent/lib/security/secretAudit.ts`). No hay
-columna para el valor.
+Un registro por cada lectura, escritura o borrado de un secreto (ver `agent/lib/security/secretAudit.ts`); los trozos
+de una sesión cuentan como un solo acceso y la prueba del llavero de `doctor` no se registra. No hay columna para el
+valor.
 
 | Columna | Tipo | Nulo | Restricciones | Cifrado |
 |---|---|---|---|---|
@@ -352,14 +353,15 @@ columna para el valor.
 | `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
 | `action` | `text` | no | `read`, `write` o `delete` | no |
 | `result` | `text` | no | `ok`, `missing` o `error` | no |
-| `backend` | `text` | no | `keyring`, `vault`, `env`, `file`, `session` o `derived` | no |
+| `backend` | `text` | no | formato `^[a-z]{1,20}$`; el código usa `keyring`, `vault`, `env`, `file`, `session` y `derived` | no |
 | `at` | `timestamptz` | no | | no |
 
-Índices: `secret_access_at` y `secret_access_user (user_id, at DESC)`. Usa el mismo disparador que `audit`: solo crece.
+Índices: `secret_access_at` y `secret_access_user (user_id, at DESC) WHERE user_id IS NOT NULL`. El disparador
+`secret_access_no_update` (misma función que `audit`) impide modificar filas.
 
-### user_keys — clave de cada persona (planeado)
+### user_keys — clave de cada persona (pendiente)
 
-Cierra las brechas "las claves por persona se derivan de la maestra" y "no hay rotación de la clave maestra".
+Permite destruir la clave de una persona por separado y rotar la clave maestra sin recifrar todo.
 
 | Columna | Tipo | Nulo | Restricciones |
 |---|---|---|---|
@@ -369,8 +371,8 @@ Cierra las brechas "las claves por persona se derivan de la maestra" y "no hay r
 | `wrapped_key` | `bytea` | no | clave aleatoria de 32 bytes cifrada con la maestra (AES-256-GCM, dato asociado: id y versiones) |
 | `created_at` | `timestamptz` | no | |
 
-- La web desenvuelve la clave al primer uso y de ella deriva los propósitos (`data`, `files`, `vault`) con HKDF, como
-  hoy hace desde la maestra.
+- La web desenvuelve la clave al primer uso y de ella deriva los propósitos (`data`, `files`, `files-mac`, `vault`)
+  con HKDF, como ya lo hace desde la maestra.
 - Borrar la cuenta borra esta fila: lo que quede de esa persona en respaldos ya no se puede leer.
 - Rotar la maestra es reenvolver estas filas (una por persona), no recifrar todo el contenido.
 - Sin Row Level Security: la web la lee antes de fijar a la persona y su valor no sirve sin la maestra.
@@ -390,7 +392,7 @@ La crea la web antes de migrar. Aplicar una migración y registrarla ocurre en l
 
 Todo valor cifrado tiene el formato `versión (1 byte) | IV (12) | etiqueta GCM (16) | contenido`, por eso las
 columnas exigen 29 bytes o más. La clave es la de propósito `data` de la persona (HKDF-SHA256 de la maestra con el id
-de la persona como sal; planeado: desde `user_keys`). El dato asociado (AAD) nombra la columna y el id de la fila:
+de la persona como sal y `linky-web/<propósito>/v1` como contexto). El dato asociado (AAD) nombra la columna y el id de la fila:
 un valor copiado a otra fila, columna o persona no se descifra.
 
 | Tabla.columna | Dato asociado | Qué contiene |
@@ -432,13 +434,14 @@ Condiciones para que sirva:
 
 - La web se conecta con un rol sin superusuario ni `BYPASSRLS`; si no, lo avisa al arrancar. En Docker es el rol
   `linky`; `linky_admin` queda solo para mantenimiento.
-- RLS protege de errores de la aplicación, no de quien controla el rol dueño (podría desactivarla). Planeado para
+- RLS protege de errores de la aplicación, no de quien controla el rol dueño (podría desactivarla). Pendiente para
   el servidor del área: un rol dueño que solo migra y un rol de la aplicación con permisos de lectura y escritura,
   sin `ALTER`.
 
 ## Retención y borrado
 
-El modelo ya tiene lo que necesitan las reglas de `DATOS-SENSIBLES.md`:
+Apoyo del modelo para las reglas de [retención](DATOS-SENSIBLES.md#retención). Corren la purga horaria de sesiones,
+invitaciones e intentos fallidos y la de adjuntos; las demás purgas son pendientes.
 
 | Regla | Apoyo en el modelo |
 |---|---|
@@ -448,10 +451,10 @@ El modelo ya tiene lo que necesitan las reglas de `DATOS-SENSIBLES.md`:
 | Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
-| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria; la auditoría queda con el id suelto; planeado: borra también su fila de `user_keys` |
-| Verificación del borrado | Contar por `user_id` en cada tabla debe dar cero (hay una prueba automática que lo hace en PostgreSQL) |
+| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas (`audit` conserva su registro) |
 
-## Diferencias con el esquema SQLite actual
+## Diferencias con SQLite
 
 Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 
@@ -462,23 +465,25 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | `users.onboarded` | `INTEGER` 0 o 1 | `boolean` |
 | Contenido cifrado | `BLOB` | `bytea`, con longitud mínima y `STORAGE EXTERNAL` en lo grande |
 | Auditoría | `INTEGER AUTOINCREMENT`; `audit` se puede modificar, `secret_access` no (disparador) | `bigint` identity; un disparador impide modificarlas |
-| Validaciones | `NOT NULL`, llaves y correo único (desde 0004) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
-| Llaves de aprobaciones y fragmentos | A la conversación | Compuestas `(conversation_id, user_id)`: misma persona |
+| Validaciones | `NOT NULL`, llaves, formato de `files` y `blob` único (0003), correo único (0004), `CHECK` de `secret_access` (0005) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
+| Llaves a la conversación | Simples (`file_links.file_id` sí es compuesta a `files`) | Compuestas `(conversation_id, user_id)`: misma persona |
+| Índices `audit_user` y `secret_access_user` | No existen | Parciales, donde hay `user_id` |
 | Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido |
 | `invites.created_at` | No existe | Existe |
 | Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
 | Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
 | Migración 0004 | `disabled_at`, correo único, `credentials`, `auth_throttle`, `csrf_hash` e índice por `last_seen`; cierra las sesiones abiertas | Lo mismo, con `CHECK` de formato |
-| Migración 0005 | `secret_access` con `CHECK` de actor, acción, resultado y largo del nombre | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
+| Migración 0005 | `secret_access` con `CHECK` de actor, `pid`, acción, resultado y largo del nombre y del almacén | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
-| Transporte | Archivo local | TLS con `verify-full` fuera de loopback |
+| Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
+| `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |
 
-## Migraciones planeadas
+## Migraciones pendientes
 
 Cada una va en las dos carpetas (`sqlite` y `postgres`) con el mismo número.
 
-| Cambio | Brecha que cierra |
+| Cambio | Para qué |
 |---|---|
 | Tabla `user_keys` y versión de clave en lo cifrado | Claves por persona derivadas de la maestra; sin rotación |
 | Borrado de cuenta completa | No hay borrado de cuenta |

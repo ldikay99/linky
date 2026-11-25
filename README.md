@@ -10,66 +10,43 @@
   <img alt="Windows · macOS · Linux" src="https://img.shields.io/badge/Windows%20·%20macOS%20·%20Linux-CLI-555?logo=gnubash&logoColor=white">
 </p>
 
-<p align="center"><b>Tu trabajo en Azure DevOps y tu reporte diario en Ripor, hechos por tu asistente de IA.</b><br>
-Sin abrir el navegador cada día. Sin inventar horas. Con tu aprobación en cada cambio.</p>
+<p align="center"><b>El día de trabajo registrado en Azure DevOps y Ripor por el asistente de IA de cada persona,
+con su aprobación en cada escritura.</b></p>
 
 ---
 
-## ¿Qué es Linky?
+## Qué es
 
-Trabajas en **Azure DevOps**, a veces en varias organizaciones a la vez (la de tu empresa y la de un cliente o consorcio). Al final del día tienes que reportar tu jornada en **Ripor**: proyecto de área, horas exactas, una descripción breve, evidencia y medio de transporte.
+Linky registra el día de trabajo de una persona en **Azure DevOps** (Tasks bajo sus HU, estados, horas y evidencias)
+y en **Ripor** (reporte diario de horas), con sus reuniones de **Google Calendar** y sus correos de **Gmail** como
+evidencia. Según el área, también publica los mensajes de inicio y cierre de jornada en **Google Chat** y toma los
+commits y PRs del día como evidencia. Sirve para cualquier área, no solo para quien programa.
 
-Linky es un **CLI con skills y servidor MCP** que cualquier asistente de IA puede usar para hacer ese trabajo por ti:
-
-- **Lee lo que hiciste** en Azure DevOps (tareas creadas, estados, horas completadas, comentarios) en todas tus organizaciones.
-- **Crea y actualiza tus Tasks** bajo tus HU, con los campos que llena tu equipo, tu estilo aprobado y evidencias (enlaces, commits y capturas adjuntas), y las avanza de planeación a entregado; respeta quién puede crear o cerrar qué.
-- **Llena tu reporte de Ripor** con un resumen breve de ese trabajo, la evidencia correcta y las horas de tu jornada; y si algo salió mal, lo **edita, borra o recrea**.
-- **Toma tus reuniones de Google Calendar como evidencia**: enlace de Meet, grabación, transcripción, notas y fotos adjuntas (descargables para adjuntarlas en Azure).
-- **Revisa tus correos del día** (Gmail) como evidencia de lo que enviaste.
-- **Te pone al día con el mes**: detecta los días laborables sin reportar en Ripor (respetando festivos de Colombia y fines de semana) y te propone cada reporte.
-- **Propone tus horas reales en Azure** por Task, a partir de lo que hiciste y de las reuniones que confirmaste.
-- **Te avisa a tiempo**: Ripor pendiente, PAT por vencer, Tasks estancadas.
-
-**Opcional**, según cómo trabaje tu área:
-
-- **Mensaje de inicio y cierre de jornada** en el chat de Google Chat de tu equipo, con el formato de tu área y el texto que tú apruebes. Si tu equipo no reporta así, no lo configures.
-- **Commits y PRs del día como evidencia** (Azure Repos y GitHub), solo si desarrollas.
-
-Linky sirve para cualquier área, no solo para quien programa. Lo esencial es Azure DevOps y Ripor; Google Chat, Calendar, Gmail y los commits son complementos que activas solo si te sirven.
-
-Son comandos locales, con una interfaz web opcional. Funciona igual en **Windows, macOS y Linux**, y **no necesita API keys**: lo usas con el asistente de IA que prefieras.
+No usa API keys propias: el asistente de IA que la persona prefiera opera Linky, y Linky aplica las reglas (jornada,
+festivos, formato, aprobación). Funciona en Windows, macOS y Linux.
 
 ## Cómo funciona
 
-1. **Conectas tus cuentas una sola vez.** Azure con PAT (recomendado) o iniciando sesión en el navegador; Ripor iniciando sesión con tu cuenta de Google. El navegador se abre solo para eso y se cierra solo.
-2. **Desde ahí no se abre ninguna ventana.** Azure y Ripor van por petición directa; Calendar, Gmail y Chat, por el navegador de Linky sin ventana.
-3. **Cada cambio pasa por un preview** con lo que se enviará (antes/después) y un hash. Nada se escribe sin tu aprobación sobre ese preview exacto.
-4. **Linky verifica después de escribir.** Si algo no cuadra, se detiene y te pide reconciliar en lugar de repetir a ciegas.
+Linky tiene un solo núcleo, el **CLI** (`agent/lib/cli/main.ts`), y tres formas de usarlo:
 
-Diagramas de componentes y del flujo de escritura: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+| Entrada | Quién la usa | Cómo llega al CLI |
+|---|---|---|
+| **CLI** | La persona o un asistente que ejecuta comandos | `npm run linky -- <comando>`; la salida es un objeto JSON |
+| **Servidor MCP** | Cualquier asistente con cliente MCP (stdio) | Cada herramienta ejecuta el comando equivalente del CLI en un proceso hijo |
+| **Web** | El área, desde el navegador (chat con su propio proveedor de IA) | El servidor web ejecuta el CLI por persona; las escrituras se aprueban con botones |
 
-## Reglas que respeta
+El CLI y el MCP exponen lo mismo: cada comando tiene su herramienta MCP, salvo los inicios de sesión con navegador
+visible o entrada oculta y la configuración inicial (`CLI_ONLY` en `agent/lib/cli/commands.ts`). La prueba
+`tests/cli-contract.test.ts` verifica esa paridad.
 
-| Ripor | |
-|---|---|
-| Jornada | **8,5 h** de lunes a jueves, **8 h** los viernes, sumando todos los reportes del día. Nunca más. |
-| Menos horas | Solo si tú lo pides explícitamente para esa fecha. |
-| Fechas | Hoy en Colombia (`LINKY_TZ` la cambia). Sin fechas futuras. Fines de semana y festivos solo si trabajaste y lo pides. |
-| Proyecto | El **proyecto de tu área** en Ripor, que no es lo mismo que tus proyectos de Azure. |
-| Tarea | "Tarea Personalizada" por defecto. |
-| Descripción | Breve: resumen en pasado de tu trabajo real; 50 a 500 caracteres. |
-| Evidencia | Un enlace real que abra (tu HU o Task de Azure, un PR, un documento). |
-| Transporte | El tuyo por defecto (trabajo remoto, moto, transporte público…), con cambio puntual por día. |
+Toda escritura sigue el mismo flujo: **preview** (lo que se enviará, con un hash) → la persona lo revisa → **apply**
+con su aprobación y ese hash → Linky verifica el resultado. Si el resultado queda incierto, se reconcilia antes de
+repetir. Componentes, flujo de datos y módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
-| Azure DevOps | |
-|---|---|
-| Organizaciones | Una **principal** (default) y las secundarias que quieras, cada una con su credencial. |
-| Estados | Planeación → en curso → entregado. **Cerrar** solo con tu intención explícita y una aprobación aparte. |
-| Horas | Reales; la estimación se separa de lo trabajado. Nada inventado. |
+## Instalar
 
-## Empezar
-
-Requisitos: **Node.js 26** y Google Chrome o Microsoft Edge (para el navegador de Linky).
+Requisitos: Node.js 26, git y Google Chrome o Microsoft Edge (el navegador de Linky para Google y los inicios de
+sesión).
 
 ```bash
 git clone https://github.com/ldikay99/linky.git
@@ -77,107 +54,155 @@ cd linky
 npm install
 ```
 
-**1. Conecta Azure DevOps** (tu organización principal primero):
+`npm install` también activa el pre-commit que bloquea secretos (`.githooks/pre-commit` → `npm run scan`).
+
+### Con un asistente por MCP
+
+El repo trae la configuración: `.mcp.json` (clave `mcpServers`) y `.vscode/mcp.json` (clave `servers`). Al abrir la
+carpeta, el cliente detecta el servidor `linky` y pide aprobarlo una vez. Si el cliente no lee esos archivos,
+`npm run linky -- mcp-config` imprime la configuración para registrarlo. El servidor también arranca con
+`npm run mcp` o `npm run linky -- mcp`.
+
+El asistente sigue [AGENTS.md](AGENTS.md) (onboarding, uso diario y reglas) y las skills de `skills/`.
+
+### Sin asistente
+
+La configuración inicial, en el orden de [AGENTS.md](AGENTS.md#onboarding):
 
 ```bash
-npm run linky -- azure connect --org https://dev.azure.com/<tu-org> --primary   # pide el PAT oculto
-npm run linky -- azure connect --org https://dev.azure.com/<otra-org>           # opcional: más organizaciones
-npm run linky -- azure login --org https://dev.azure.com/<tu-org>               # alternativa sin PAT
-npm run linky -- azure orgs                                                     # ver cuáles quedaron
+npm run linky -- azure connect --org https://dev.azure.com/<org> --primary   # pide el PAT con entrada oculta
+npm run linky -- onboarding --answers <respuestas.json>                       # perfil de la persona
+npm run linky -- google login                                                 # Calendar, Gmail, Chat y Ripor con Google
+npm run linky -- ripor login
+npm run linky -- ripor catalog --from-date <día ya reportado>
+npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "<proyecto de área>" --transporte "<transporte>"
+npm run linky -- doctor                                                       # estado y arreglo de cada problema
 ```
 
-**2. Conecta Ripor:**
+Ejemplos de respuestas en `examples/synthetic/`.
 
-```bash
-npm run linky -- ripor login                                  # abre el navegador; inicias sesión; se cierra solo
-npm run linky -- ripor catalog --from-date <un día que ya reportaste>
-npm run linky -- ripor setup --answers ~/.linky/ripor-setup-answers.json --project "<proyecto de tu área>" --transporte "🏠 Trabajo Remoto"
-```
+## Comandos y herramientas MCP
 
-**3. Conecta Google** (opcional): `npm run linky -- google login` (una vez). Con esa sesión se leen tus reuniones de Calendar (`calendar day`) y tus correos, y Ripor entra con Google sin abrir ventana. Si tu equipo reporta inicio y cierre de jornada en Google Chat, `chat login` elige ese chat (opcional).
+Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fecha actual en la zona de la jornada.
 
-**4. Revisa que todo esté conectado:** `npm run linky -- doctor` (dice exactamente qué falta y cómo arreglarlo).
+| Comando | Herramienta MCP | Qué hace |
+|---|---|---|
+| `welcome` | `linky_welcome` | Logo y créditos |
+| `doctor [--no-browser]` | `linky_doctor` | Estado de cada conexión y el comando que arregla cada problema |
+| `day [--date] [--all] [--mail]` | `linky_day` | El día completo: Azure, reuniones, Ripor, desarrollo, borradores de chat; `fuentes` dice qué no cargó |
+| `alerts` | `linky_alerts` | Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos |
+| `cleanup` | `linky_cleanup` | Cierra navegadores huérfanos del perfil de Linky |
+| `status` | `linky_status` | Perfil configurado, PAT presente (nunca su valor), recordatorio de vencimiento |
+| `secrets audit [--limit N]` | `secrets_audit` | Últimos accesos a secretos, sin valores |
+| `plan --day <json>` | `azure_day_plan` | Plan del día sin escribir |
+| `preview --day <json>` | `azure_day_preview` | Preview de las HU y Tasks del día |
+| `apply --approve --by <quien> --snapshot <hash>` | `azure_day_apply` | Escribe el preview del día aprobado |
+| `reconcile --key <clientKey>` | `azure_day_reconcile` | Verifica una escritura incierta del día |
+| `drafts --day <json>` | `azure_day_drafts` | Borradores de mensajes del día |
+| `azure orgs` | `azure_orgs` | Organizaciones conectadas y la principal |
+| `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
+| `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
+| `azure ceco --topic` | `azure_ceco` | Código de proyecto usado en HU anteriores del tema |
+| `azure fields --type` | `azure_fields` | Campos que el equipo llena, con valores permitidos y ejemplos |
+| `azure style` | `azure_style` | Estilo de HU y Tasks aprobado por la persona |
+| `azure task preview` / `apply` / `reconcile` | `azure_task_preview` / `azure_task_apply` / `azure_task_reconcile` | Crear una Task bajo una HU o avanzar estado, horas y evidencias de una Task |
+| `azure hours` / `azure hours --apply` | `azure_hours` / `azure_hours_apply` | Propuesta de horas reales por Task y su registro |
+| `azure delete --id` | `azure_delete` | Envía un work item a la papelera de Azure |
+| `ripor list` | `ripor_list` | Reportes de un día |
+| `ripor month [--suggest]` | `ripor_month` | Días laborables del mes sin reporte completo |
+| `ripor suggest` | `ripor_suggest` | Descripción, evidencia y horas sustentadas desde Azure |
+| `ripor preview` / `ripor apply` | `ripor_preview` / `ripor_apply` | Crear o editar el reporte de un día |
+| `ripor delete-preview --date --id` | `ripor_delete_preview` | Preview de borrado (se aplica con `ripor apply --delete-confirmed`) |
+| `ripor reconcile` | `ripor_reconcile` | Operaciones inciertas en el journal |
+| `ripor status` / `ripor session` | `ripor_status` / `ripor_session` | Perfil de Ripor, journal y sesión |
+| `ripor check` / `ripor gate` | `ripor_check` / `ripor_gate` | Modo navegador guiado ([docs/BROWSER-MCP.md](docs/BROWSER-MCP.md)) |
+| `calendar day` | `calendar_day` | Reuniones del día con Meet y adjuntos |
+| `calendar meetings` / `confirm` / `ignore` | `calendar_meetings` / `calendar_confirm` / `calendar_ignore` | Qué eventos son reuniones de trabajo |
+| `calendar download` | `calendar_download` | Descarga adjuntos de reuniones a `~/.linky/evidence/<fecha>/` |
+| `mail day [--received \| --all]` | `mail_day` | Correos del día (enviados por defecto) |
+| `dev day` / `dev repos` | `dev_day` / `dev_repos` | Commits y PRs del día; repos registrados |
+| `chat status` / `chat read` | `chat_status` / `chat_read` | Chat de reporte y sus últimos mensajes |
+| `chat draft` / `chat send` | `chat_draft` / `chat_send` | Mensaje de inicio o cierre y su envío |
+| `google status` | `google_status` | Sesión de Google del navegador de Linky |
 
-**5. Dile a tu asistente:** *"registra mi día en Ripor con lo que hice ayer en Azure"*. Por debajo hará algo así:
+Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
+`google login|logout`, `chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`,
+`mcp-config`.
 
-```bash
-npm run linky -- alerts                                    # qué está pendiente (hoy, el mes, PATs, Tasks)
-npm run linky -- day                                       # todo el día en una llamada: Azure, reuniones, Ripor (y chat si lo usas)
-npm run linky -- ripor month --suggest                     # días del mes sin reportar, con propuesta para cada uno
-npm run linky -- azure hours                               # propuesta de horas reales por Task
-npm run linky -- azure task preview --parent <HU> --title "…" --description "…"   # Task nueva bajo una HU
-npm run linky -- azure task preview --id <Task> --state entregado --hours 2 --image captura.png   # estado, horas, evidencia
-npm run linky -- azure task apply --approve --snapshot <hash>   # escribe la Task aprobada
-npm run linky -- preview --day dia.json                     # HU y Tasks de todo el día (preview; luego apply con el hash)
-npm run linky -- azure activity --date 2026-11-04          # qué hiciste (usa --all para todas tus organizaciones)
-npm run linky -- ripor list                                # qué hay reportado hoy
-npm run linky -- ripor preview --auto                      # descripción, evidencia y horas sugeridas desde Azure
-npm run linky -- ripor apply --preview <archivo> --approve --by <tú> --snapshot <hash>
-```
+Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_hours_apply`, `ripor_apply`,
+`ripor_gate`, `chat_send`) exigen `approved: true` y el `snapshot` del preview; `azure_delete` escribe solo con
+`approved: true`.
 
-Para corregir: `ripor preview --update <id>` (muestra antes/después). Para borrar: `ripor delete-preview` más una confirmación aparte.
+Uso de cada servicio, con flags y reglas:
 
-## Para asistentes de IA
+| Skill | Servicio |
+|---|---|
+| [skills/linky-azure-boards](skills/linky-azure-boards/SKILL.md) | Azure DevOps: conexión, HU, Tasks, día completo, horas |
+| [skills/linky-ripor](skills/linky-ripor/SKILL.md) | Ripor: configuración, reporte diario, mes, corrección y borrado |
+| [skills/linky-calendar](skills/linky-calendar/SKILL.md) | Google Calendar: reuniones, confirmación, adjuntos |
+| [skills/linky-mail](skills/linky-mail/SKILL.md) | Gmail: correos del día |
+| [skills/linky-chat](skills/linky-chat/SKILL.md) | Google Chat: inicio y cierre de jornada (opcional) |
+| [skills/linky-dev](skills/linky-dev/SKILL.md) | Commits y PRs (opcional) |
 
-**Recomendado: MCP.** Linky expone sus herramientas por el Model Context Protocol, así tu asistente las usa con
-parámetros tipados en vez de componer comandos. **Ya viene configurado en el repo** (`.mcp.json` y `.vscode/mcp.json`):
-al abrir la carpeta, tu asistente detecta el servidor `linky` y solo hay que aprobarlo una vez (tu IA puede hacerlo).
-Si tu cliente no lee esa configuración, `npm run linky -- mcp-config` imprime la configuración para registrarlo.
+## Salida del CLI
 
-Todo lo que hace el CLI tiene herramienta MCP, salvo los inicios de sesión con navegador visible y la configuración del
-onboarding. Las escrituras `azure_day_apply`, `azure_task_apply`, `azure_hours_apply`, `ripor_apply`, `ripor_gate` y `chat_send`
-exigen `approved: true` y el hash del preview;
-`azure_delete`, `approved: true`. Cada herramienta tiene tiempo máximo y Linky cierra todos sus procesos al terminar: no deja navegadores ni
-procesos zombis (y `npm run linky -- cleanup` limpia si algo quedó colgado).
+- stdout lleva un solo objeto JSON; los avisos de progreso van por stderr. `welcome` imprime texto.
+- Error: `{ "ok": false, "error": "…", "siguiente": "<comando que lo arregla>" }` y código de salida 1.
+- Claves comunes: `avisos`, `blockers` (impiden aplicar; código 1), `errores`, `siguiente`.
+- Los valores se pasan como `--opcion valor` o `--opcion=valor`.
 
-También puedes cargar las skills; contienen el flujo completo, las reglas y qué preguntar:
+Contrato completo en `agent/lib/cli/output.ts`.
 
-- [`skills/linky-azure-boards/SKILL.md`](skills/linky-azure-boards/SKILL.md): Azure DevOps.
-- [`skills/linky-ripor/SKILL.md`](skills/linky-ripor/SKILL.md): Ripor.
-- [`skills/linky-chat/SKILL.md`](skills/linky-chat/SKILL.md): mensajes de inicio y cierre en Google Chat (opcional).
-- [`skills/linky-calendar/SKILL.md`](skills/linky-calendar/SKILL.md): Google Calendar.
-- [`skills/linky-mail/SKILL.md`](skills/linky-mail/SKILL.md): Gmail.
-- [`skills/linky-dev/SKILL.md`](skills/linky-dev/SKILL.md): commits y PRs (opcional).
-- [`AGENTS.md`](AGENTS.md): reglas comunes.
+## Configuración
 
-## Contribuir
+| Variable | Uso |
+|---|---|
+| `LINKY_DATA_DIR` | Directorio de datos (por defecto `~/.linky`; `--data-dir` lo cambia por comando). Se rechaza una ruta dentro del repo |
+| `LINKY_TZ` | Zona de la jornada (por defecto `America/Bogota`) |
+| `LINKY_SECRET_BACKEND` | `session` o `env`: secretos solo en la memoria del proceso. Sin valor: llavero del sistema, o la bóveda si hay `LINKY_VAULT_KEY` |
+| `LINKY_VAULT_KEY` | Clave (32 bytes en base64) de la bóveda cifrada `<datos>/secrets/vault.json`, para equipos sin llavero |
+| `LINKY_SECRET_NAMESPACE` | Prefijo de servicio en el llavero, para separar personas que comparten llavero |
+| `LINKY_AZURE_PAT`, `LINKY_RIPOR_COOKIE` | PAT de Azure y cookie de Ripor por entorno; si están, se usan antes que lo guardado |
+| `LINKY_AZURE_PAT_INPUT` | PAT para `azure connect` sin terminal interactiva; se borra del entorno al leerlo |
+| `LINKY_AZURE_MODE=mock`, `LINKY_RIPOR_MODE=mock` | Dobles en memoria de Azure y Ripor (igual que `--mock`) |
 
-¿Tu IA corrigió un bug o amplió algo que le sirve a todos? Con tu aprobación, `npm run contribute` valida todo, crea tu
-rama `contrib/<tu-usuario>/<tema>` y abre un PR. El mantenedor lo revisa antes de integrarlo. Detalle en
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Variables de la web: [web/README.md](web/README.md#variables-de-entorno).
 
 ## Seguridad
 
-- **Tus credenciales nunca salen de tu equipo.** PATs y sesiones viven en el llavero del sistema (Windows Credential Manager, macOS Keychain, Secret Service en Linux). Nada en el repo, en archivos de texto ni en logs.
-- Clonar este repo no da acceso a la cuenta de nadie: cada persona conecta las suyas.
-- `npm install` activa un **pre-commit** que bloquea commits con PATs, cookies de sesión o tokens (`npm run scan`).
-- Si alguna vez pegas un token en un chat, revócalo y crea otro.
+- PATs y sesiones viven en el llavero del sistema (Windows Credential Manager, macOS Keychain, Secret Service) o en
+  la bóveda cifrada; nunca en archivos de texto, el repo ni los logs. Cada acceso queda auditado sin el valor.
+- Los datos de la persona viven en `~/.linky`, fuera del repo.
+- Ninguna escritura sin preview aprobado; el hash aprobado debe coincidir con el preview vigente.
+- Los mensajes de error salen sin cookies ni cabeceras de autorización.
+
+Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y aprobación](docs/ROLES-Y-PERMISOS.md),
+[permisos del PAT](docs/PERMISOS-PAT.md), [vencimiento del PAT](docs/RECORDATORIO-PAT.md).
 
 ## Interfaz web
 
-Linky también tiene una interfaz web tipo chat: conectores cifrados, evidencias con visor (imágenes, PDF, Word,
-Excel), dictado por voz y aprobación con un clic. `npm run web:install && npm run web`, o en Docker con
-`npm run docker:up`. Para el área, en el servidor compartido con HTTPS: `npm run servidor:up`. Detalles en
-[web/README.md](web/README.md).
+La misma Linky como chat: conectores cifrados, adjuntos con visor, dictado por voz, memoria por persona y aprobación
+con botones. Corre en el equipo de la persona (`npm run web:install && npm run web`), en Docker (`npm run docker:up`)
+o en el servidor del área (`npm run servidor:up`). Instalación y operación: [web/README.md](web/README.md).
 
 ## Documentación
 
-[Arquitectura](docs/ARQUITECTURA.md) · [Referencia Ripor](docs/REFERENCIA-RIPOR.md) · [Referencia Azure](docs/REFERENCIA-AZURE.md) · [Permisos del PAT](docs/PERMISOS-PAT.md) · [Vencimiento del PAT](docs/RECORDATORIO-PAT.md) · [Modo navegador guiado](docs/BROWSER-MCP.md)
-
-Web del área: [Alcance](docs/ALCANCE.md) · [Roles y permisos](docs/ROLES-Y-PERMISOS.md) · [Fuentes de datos](docs/FUENTES-DE-DATOS.md) · [Datos sensibles](docs/DATOS-SENSIBLES.md) · [Modelo de datos](docs/MODELO-DE-DATOS.md)
-
-## Desarrollo
-
-```bash
-npm test           # suite con servicios simulados (sin cuentas reales)
-npm run web:test   # pruebas de la web
-npm run typecheck
-npm run scan       # busca secretos en el árbol
-npm run demo:mock  # flujo Azure offline
-npm run demo:ripor # flujo Ripor offline
-```
-
-El CI corre en Windows, macOS y Linux.
+| Documento | Contenido |
+|---|---|
+| [AGENTS.md](AGENTS.md) | Instrucciones para el asistente: onboarding, uso diario, reglas |
+| [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Componentes, flujo de datos, módulos, despliegue |
+| [docs/FUENTES-DE-DATOS.md](docs/FUENTES-DE-DATOS.md) | Qué lee, escribe y guarda Linky de cada servicio |
+| [docs/DATOS-SENSIBLES.md](docs/DATOS-SENSIBLES.md) | Clasificación, cifrado, retención y borrado |
+| [docs/ROLES-Y-PERMISOS.md](docs/ROLES-Y-PERMISOS.md) | Roles de la web y política de aprobación de escrituras |
+| [docs/MODELO-DE-DATOS.md](docs/MODELO-DE-DATOS.md) | Tablas de la web (SQLite y PostgreSQL) |
+| [docs/PERMISOS-PAT.md](docs/PERMISOS-PAT.md) | PAT de Azure: creación, permisos, almacenamiento, revocación |
+| [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md) | Vencimiento del PAT y avisos |
+| [docs/REFERENCIA-AZURE.md](docs/REFERENCIA-AZURE.md) | Campos y adjuntos de Azure DevOps |
+| [docs/REFERENCIA-RIPOR.md](docs/REFERENCIA-RIPOR.md) | Peticiones HTTP, sesión y reglas de Ripor |
+| [docs/BROWSER-MCP.md](docs/BROWSER-MCP.md) | Modo navegador guiado con un MCP de Playwright |
+| [docs/ALCANCE.md](docs/ALCANCE.md) | Alcance y criterios de aceptación de la versión del área |
+| [web/README.md](web/README.md) | Web: instalación, Docker, servidor del área, cuentas, variables |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Pruebas, reglas de código y cómo proponer cambios |
 
 ---
 

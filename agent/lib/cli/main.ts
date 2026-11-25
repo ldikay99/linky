@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /**
- * CLI determinista de Linky (sin IA pagada). stdout lleva JSON; los errores van por stderr con código de salida 1.
+ * CLI determinista de Linky (sin IA pagada). stdout lleva un objeto JSON, también en los errores (código de salida 1);
+ * contrato en output.ts.
  */
 import path from "node:path";
 import { fileURLToPath } from "node:url";
