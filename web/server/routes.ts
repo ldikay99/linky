@@ -3,7 +3,7 @@
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { experimental_transcribe as transcribe } from "ai";
+import { transcribe } from "ai";
 import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
