@@ -4,6 +4,7 @@
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { experimental_transcribe as transcribe } from "ai";
+import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
 import { canScanRepos } from "../shared/roles.js";
@@ -241,14 +242,28 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
   });
 
   // ---- dictado
+  /**
+   * Un trozo de dictado por petición (la interfaz corta el audio en las pausas). El audio vive solo en memoria y no se
+   * registra; `context` (lo último dictado, opcional y acotado) ayuda a continuar la frase.
+   */
   app.post("/api/transcribe", perMinute(30), async (req, reply) => {
     if (!ai.transcriber) return bad(reply, MSG.sttOff, 501);
-    const part = await req.file({ limits: { fileSize: LIMITS.audioMb * 1024 * 1024, files: 1 } });
+    const part = await req.file({ limits: { fileSize: LIMITS.audioMb * 1024 * 1024, files: 1, fields: 1, fieldSize: 2048 } });
     if (!part) return bad(reply, MSG.audioInvalid);
     const bytes = await part.toBuffer();
     if (part.file.truncated || !sniffAudio(bytes)) return bad(reply, MSG.audioInvalid, 415);
-    const r = await transcribe({ model: ai.transcriber, audio: bytes, abortSignal: AbortSignal.timeout(60_000) });
-    return { text: r.text.trim() };
+    const field = part.fields.context;
+    const context = field && !Array.isArray(field) && field.type === "field" ? field.value : "";
+    // Si la persona cancela (cierra la petición), se deja de transcribir.
+    const gone = new AbortController();
+    reply.raw.once("close", () => reply.raw.writableFinished || gone.abort());
+    const r = await transcribe({
+      model: ai.transcriber,
+      audio: bytes,
+      providerOptions: { openai: transcriptionOptions(String(context ?? "")) },
+      abortSignal: AbortSignal.any([gone.signal, AbortSignal.timeout(30_000)]),
+    });
+    return { text: cleanTranscript(r.text) };
   });
 
   // ---- conectores
