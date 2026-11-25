@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { readDayActivity } from "../agent/lib/azure/activity.js";
@@ -274,7 +274,15 @@ describe("lecturas Azure con reintento", async () => {
       if (calls === 2) return json({}, 503);
       return json({ ok: true });
     }) as typeof fetch;
-    expect(await azureReadJson(f, "https://dev.azure.com/X/_apis/a", {})).toEqual({ ok: true });
+    // Las esperas entre reintentos (400 ms y 800 ms) corren con reloj simulado: la prueba no depende de la carga del equipo.
+    vi.useFakeTimers();
+    try {
+      const pending = azureReadJson(f, "https://dev.azure.com/X/_apis/a", {});
+      await vi.runAllTimersAsync();
+      expect(await pending).toEqual({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(calls).toBe(3);
   });
 
