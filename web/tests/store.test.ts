@@ -67,7 +67,7 @@ async function rawDump(t: TestStore, userId: string): Promise<{ bytes: Buffer; r
     await c.query("SELECT set_config('linky.user_id', $1, true)", [userId]);
     const parts: Buffer[] = [];
     let rows = 0;
-    for (const table of ["users", "sessions", "conversations", "files", "file_links", "approvals", "memories", "audit"]) {
+    for (const table of ["users", "sessions", "conversations", "files", "file_links", "approvals", "memories", "memory_terms", "audit"]) {
       for (const row of (await c.query(`SELECT * FROM ${table}`)).rows as Record<string, unknown>[]) {
         rows++;
         for (const v of Object.values(row)) parts.push(Buffer.isBuffer(v) ? v : Buffer.from(String(v)));
@@ -606,12 +606,21 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     await t.store.addMemory({ id: randomUUID(), userId: b.id, kind: "fact", conversationId: null, text: "de B", vector: null });
     const pool = rawPool(t.schema);
     try {
-      for (const table of ["conversations", "memories", "files", "file_links", "approvals"]) {
+      for (const table of ["conversations", "memories", "memory_terms", "files", "file_links", "approvals"]) {
         expect((await asPerson(pool, null, (q) => q(`SELECT count(*)::int AS n FROM ${table}`))).rows[0].n).toBe(0);
       }
       const seen = await asPerson(pool, a.id, (q) => q("SELECT user_id FROM conversations"));
       expect(seen.rows.map((r) => r.user_id)).toEqual([a.id]);
       expect((await asPerson(pool, a.id, (q) => q("SELECT count(*)::int AS n FROM memories"))).rows[0].n).toBe(0);
+      expect((await asPerson(pool, a.id, (q) => q("SELECT count(*)::int AS n FROM memory_terms"))).rows[0].n).toBe(0);
+      // Ni una huella de término se cuelga de la memoria de otra persona.
+      const memB = (await asPerson(pool, b.id, (q) => q("SELECT id FROM memories"))).rows[0].id;
+      await expect(asPerson(pool, a.id, (q) => q("INSERT INTO memory_terms (memory_id, user_id, term, tf) VALUES ($1, $2, $3, 1)", [memB, b.id, Buffer.alloc(16, 2)]))).rejects.toThrow(
+        /row-level security/,
+      );
+      await expect(asPerson(pool, a.id, (q) => q("INSERT INTO memory_terms (memory_id, user_id, term, tf) VALUES ($1, $2, $3, 1)", [memB, a.id, Buffer.alloc(16, 2)]))).rejects.toThrow(
+        /foreign key/,
+      );
       expect((await asPerson(pool, a.id, (q) => q("UPDATE conversations SET updated_at = now() WHERE id = $1", [convB]))).rowCount).toBe(0);
       expect((await asPerson(pool, a.id, (q) => q("DELETE FROM conversations WHERE id = $1", [convB]))).rowCount).toBe(0);
       const bytes = Buffer.alloc(40, 1);
@@ -673,12 +682,12 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
       await pool.query("DELETE FROM users WHERE id = $1", [u.id]);
       const counts = await asPerson(pool, u.id, async (q) => {
         const out: Record<string, number> = {};
-        for (const table of ["sessions", "invites", "credentials", "conversations", "files", "file_links", "approvals", "memories", "audit"]) {
+        for (const table of ["sessions", "invites", "credentials", "conversations", "files", "file_links", "approvals", "memories", "memory_terms", "audit"]) {
           out[table] = Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1`, [u.id])).rows[0].n);
         }
         return out;
       });
-      expect(counts).toEqual({ sessions: 0, invites: 0, credentials: 0, conversations: 0, files: 0, file_links: 0, approvals: 0, memories: 0, audit: 1 });
+      expect(counts).toEqual({ sessions: 0, invites: 0, credentials: 0, conversations: 0, files: 0, file_links: 0, approvals: 0, memories: 0, memory_terms: 0, audit: 1 });
     } finally {
       await pool.end();
     }

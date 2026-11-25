@@ -41,6 +41,9 @@ async function main() {
   const auth = createAuth(config, store);
 
   const app = await createHttp(config);
+  // Memoria anterior al índice de términos: indexada al abrir el almacén. Solo conteos en el log.
+  if (store.reindexed.indexed) app.log.info({ memoria: store.reindexed }, "memoria indexada para la búsqueda en la base");
+  if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");
   auth.register(app);
   registerRoutes(app, { config, ai, store, files, workspaces, memory }, connectors);
 

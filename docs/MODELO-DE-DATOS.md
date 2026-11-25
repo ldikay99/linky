@@ -30,6 +30,7 @@ erDiagram
   users ||--o{ memories : "recuerda"
   conversations ||--o{ approvals : "pide"
   conversations ||--o{ memories : "se indexa en"
+  memories ||--o{ memory_terms : "sus términos"
   files ||--o{ file_links : "se usa en"
   conversations ||--o{ file_links : "usa"
   users ||..o{ audit : "deja rastro (sin llave)"
@@ -116,7 +117,15 @@ erDiagram
     uuid conversation_id FK "solo en chunk"
     bytea text "cifrado"
     bytea vector "cifrado"
+    integer terms "largo en términos"
+    bytea digest "huella HMAC (solo fact)"
     timestamptz created_at
+  }
+  memory_terms {
+    uuid memory_id PK
+    bytea term PK "huella HMAC del término"
+    uuid user_id FK
+    integer tf
   }
   audit {
     bigint id PK
@@ -147,7 +156,7 @@ erDiagram
 
 En PostgreSQL, `approvals`, `memories` y `file_links` llegan a `conversations` por la llave compuesta
 `(conversation_id, user_id)`: la base no deja colgar una aprobación, un fragmento o un adjunto de la conversación de
-otra persona.
+otra persona. `memory_terms` llega igual a `memories` por `(memory_id, user_id)`.
 
 ## Tablas
 
@@ -301,20 +310,39 @@ aplican dos veces.
 | `text` | `bytea` | no | | sí |
 | `vector` | `bytea` | sí | embedding; nulo si no hay proveedor de embeddings | sí |
 | `created_at` | `timestamptz` | no | | no |
+| `terms` | `integer` | sí | largo del texto en términos (BM25); nulo: aún sin indexar | no |
+| `digest` | `bytea` | sí | 32 bytes; HMAC del recuerdo normalizado, solo en `fact` (detecta duplicados) | huella |
 
-Índices: `memories_user (user_id, kind, created_at DESC)` y `memories_conversation` (cascada).
+Índices: `memories_user (user_id, kind, created_at DESC)`, `memories_conversation` (cascada), `memories_pending`
+(filas sin indexar), `memories_digest` y `memories_recent_vector (user_id, created_at DESC)` (candidatos semánticos).
+
+### memory_terms — índice de términos de la memoria
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `memory_id` | `uuid` | no | PK con `term`; FK compuesta `(memory_id, user_id)` a `memories`, cascada | no |
+| `user_id` | `uuid` | no | | no |
+| `term` | `bytea` | no | 16 bytes: HMAC-SHA256 del término con la clave `memory-mac` de la persona | huella |
+| `tf` | `integer` | no | veces que aparece el término en la fila, > 0 | no |
+
+Índice: `memory_terms_lookup (user_id, term) INCLUDE (memory_id, tf)`. La búsqueda por palabras ocurre en la base:
+BM25 con las huellas de la consulta, filtrado por persona, tipo y conversación, con `LIMIT`/`OFFSET` y un tope de
+500 filas; solo las filas que salen se descifran. La base ve qué filas comparten un término y cuántas veces, nunca la
+palabra, y la misma palabra de dos personas da huellas distintas. La web indexa al arrancar las filas con `terms`
+nulo (idempotente; en PostgreSQL por tandas con `SKIP LOCKED`).
 
 #### Vector: `bytea` cifrado, no pgvector
 
-Se guarda cifrado en `bytea` y la similitud se calcula en la web después de descifrar. Razones:
+Se guarda cifrado en `bytea` y la similitud se calcula en la web después de descifrar los candidatos: los mejores
+por palabras y los 300 más recientes con vector. Razones:
 
 1. **Un vector revela el contenido.** Con un embedding se puede reconstruir buena parte del texto que lo originó, así
    que es personal confidencial y va cifrado por persona como el texto. pgvector necesita el vector en claro dentro de
    la base para indexarlo y medir distancias: quedaría visible en volcados, respaldos y para quien administre la base.
-2. **El volumen por persona es pequeño.** La búsqueda es siempre dentro de una persona y lee como máximo 5.000
-   filas. Descifrar y comparar eso en Node toma milisegundos; un índice aproximado (HNSW o IVFFlat) no aporta a esa escala.
-3. **La búsqueda es mixta.** Combina significado (70 %) y palabras exactas con BM25 (30 %), que también necesita el
-   texto en claro: de todos modos ocurre en la web.
+2. **Los candidatos son pocos.** La búsqueda es siempre dentro de una persona y descifra unos cientos de filas como
+   máximo. Compararlas en Node toma milisegundos; un índice aproximado (HNSW o IVFFlat) no aporta a esa escala.
+3. **Las palabras ya se buscan en la base.** BM25 corre sobre `memory_terms` (huellas HMAC) y trae los candidatos
+   léxicos; la mezcla con el significado (70 % significado, 30 % palabras) se hace en la web.
 4. **Un solo modelo para los dos motores.** SQLite y PostgreSQL guardan lo mismo y con el mismo cifrado, sin
    depender de una extensión.
 
@@ -404,6 +432,7 @@ un valor copiado a otra fila, columna o persona no se descifra.
 | `approvals.input` | `approval:<id>` | JSON de la entrada de la herramienta |
 | `memories.text` | `mem:<id>` | Texto del recuerdo o fragmento |
 | `memories.vector` | `mem-vec:<id>` | JSON del embedding |
+| `memory_terms.term`, `memories.digest` | (HMAC, clave `memory-mac`) | Huella de un término o del recuerdo normalizado |
 | (disco) `files/<carpeta>/<blob>` | `file-blob:<id>` | Contenido del adjunto (clave `files`) |
 
 El cifrado ocurre en la web (`web/server/store/sealed.ts`), igual para SQLite y PostgreSQL. Por eso los datos se
@@ -411,7 +440,7 @@ pueden copiar de un motor al otro sin descifrarlos.
 
 ## Aislamiento por persona
 
-Las tablas `conversations`, `files`, `file_links`, `approvals` y `memories` tienen Row Level Security con `FORCE` (aplica también al
+Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories` y `memory_terms` tienen Row Level Security con `FORCE` (aplica también al
 dueño de las tablas) y la política `solo_la_persona`:
 
 ```sql
@@ -451,8 +480,8 @@ invitaciones e intentos fallidos y la de adjuntos; las demás purgas son pendien
 | Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
-| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
-| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas (`audit` conserva su registro) |
+| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 10 tablas (`audit` conserva su registro) |
 
 ## Diferencias con SQLite
 
@@ -475,6 +504,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
 | Migración 0004 | `disabled_at`, correo único, `credentials`, `auth_throttle`, `csrf_hash` e índice por `last_seen`; cierra las sesiones abiertas | Lo mismo, con `CHECK` de formato |
 | Migración 0005 | `secret_access` con `CHECK` de actor, `pid`, acción, resultado y largo del nombre y del almacén | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
+| Migración 0006 | `memories.terms` y `digest`; `memory_terms` con llave simple a `memories` | Lo mismo, con `CHECK` de tamaños, llave compuesta y RLS |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

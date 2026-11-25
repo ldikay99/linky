@@ -71,6 +71,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Títulos, transcripciones e historial de conversaciones | AES-256-GCM, IV aleatorio de 12 bytes, columna e id del registro como dato asociado | `data` de la persona |
 | Aprobaciones pendientes y nombres de adjuntos | Igual | `data` de la persona |
 | Memoria y fragmentos (texto y vector) | Igual | `data` de la persona |
+| Índice de búsqueda de la memoria (términos y recuerdo normalizado) | HMAC-SHA256: la base busca sin ver las palabras | `memory-mac` de la persona |
 | Huella de cada adjunto | HMAC-SHA256 del contenido | `files-mac` de la persona |
 | Contenido de adjuntos | Un archivo por adjunto, id como dato asociado; nombre aleatorio en una carpeta por persona derivada de `files-mac`; escritura atómica | `files` de la persona |
 | Secretos de Linky en la bóveda (`<datos>/secrets/vault.json`) | AES-256-GCM, nombre del secreto como dato asociado | `vault` de la persona, solo por entorno (`LINKY_VAULT_KEY`) |

@@ -61,6 +61,15 @@ export type StoredConversation = { title: string; transcript: UiMessage[]; histo
 export type MemoryKind = "fact" | "chunk";
 export type MemoryRow = { id: string; kind: MemoryKind; conversationId: string | null; text: string; vector: number[] | null; createdAt: number };
 export type NewMemory = { id: string; userId: string; kind: MemoryKind; conversationId: string | null; text: string; vector: number[] | null };
+/**
+ * Búsqueda en la memoria hecha en la base, siempre dentro de una persona. Devuelve las `limit` filas con más puntaje
+ * BM25 (desde `offset`) y, si `recent` > 0, también las `recent` más recientes con vector (candidatas a la similitud
+ * semántica, que se calcula en la web porque el vector va cifrado). `limit` y `recent` se acotan a MEMORY_SEARCH_MAX.
+ */
+export type MemorySearch = { kind?: MemoryKind; excludeConversation?: string; limit: number; offset?: number; recent?: number };
+/** Fila candidata con su puntaje BM25 (0 si solo llegó por reciente). */
+export type MemoryCandidate = MemoryRow & { lexical: number };
+export type MemoryReindex = { indexed: number; failed: number };
 
 /** PostgreSQL: conexión ya validada (ver config.ts y postgres.ts). Sin ella se usa SQLite en el directorio de datos. */
 export type DatabaseConfig = {
@@ -160,7 +169,13 @@ export interface Store {
   fileBlobs(userId: string): Promise<string[]>;
 
   // ---- memoria (texto y vector cifrados: un vector también puede revelar el contenido)
+  /** Guarda la fila y su entrada en el índice de términos (huellas HMAC de la persona) en la misma transacción. */
   addMemory(m: NewMemory): Promise<void>;
+  searchMemories(userId: string, query: string, opts: MemorySearch): Promise<MemoryCandidate[]>;
+  /** Id del recuerdo con las mismas palabras (sin tildes, mayúsculas ni palabras vacías), o null. */
+  findFact(userId: string, text: string): Promise<string | null>;
+  /** Indexa las filas que aún no tienen índice (las de antes de 0006). Idempotente; lo corre openStore al arrancar. */
+  reindexMemories(): Promise<MemoryReindex>;
   memories(userId: string, kind?: MemoryKind, limit?: number): Promise<MemoryRow[]>;
   countMemories(userId: string, kind: MemoryKind): Promise<number>;
   deleteMemory(userId: string, id: string): Promise<boolean>;
@@ -173,6 +188,9 @@ export interface Store {
   settleApproval(userId: string, id: string, status: ApprovalStatus): Promise<boolean>;
   pendingApprovals(userId: string, conversationId: string): Promise<string[]>;
 }
+
+/** Tope de filas por búsqueda en la memoria: nunca se trae toda la memoria de la persona. */
+export const MEMORY_SEARCH_MAX = 500;
 
 /** Los intentos fallidos se olvidan tras un día sin fallos (y la purga borra esas filas). */
 export const THROTTLE_KEEP_MS = 24 * 3600_000;

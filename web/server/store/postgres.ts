@@ -11,8 +11,24 @@ import { isIP } from "node:net";
 import pg from "pg";
 import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
-import { sealer } from "./sealed.js";
-import { THROTTLE_KEEP_MS, isUuid, type DatabaseConfig, type FileRow, type FileUsage, type MemoryKind, type Role, type SecretAccessRow, type Store, type StoredHistory, type UserRow } from "./types.js";
+import { BM25 } from "../memory/terms.js";
+import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
+import {
+  MEMORY_SEARCH_MAX,
+  THROTTLE_KEEP_MS,
+  isUuid,
+  type DatabaseConfig,
+  type FileRow,
+  type FileUsage,
+  type MemoryCandidate,
+  type MemoryKind,
+  type MemoryRow,
+  type Role,
+  type SecretAccessRow,
+  type Store,
+  type StoredHistory,
+  type UserRow,
+} from "./types.js";
 
 type Row = Record<string, unknown>;
 type Db = Pick<pg.PoolClient, "query">;
@@ -21,6 +37,8 @@ const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 const SCHEMA = /^[a-z_][a-z0-9_]{0,62}$/;
 /** Errores de "todavía no está lista" (arranque del contenedor): se reintenta un rato antes de rendirse. */
 const NOT_READY = new Set(["ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "ECONNRESET", "57P03"]);
+/** Filas de memoria que se indexan por transacción al arrancar. */
+const REINDEX_BATCH = 200;
 
 /**
  * Opciones de conexión a partir de la URL, con las reglas de transporte de docs/DATOS-SENSIBLES.md.
@@ -192,6 +210,25 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     return { bytes: Number(r.bytes), files: Number(r.n) };
   }
   const uuids = (ids: string[]) => ids.filter(isUuid);
+
+  const toMemory = (userId: string, r: Row): MemoryRow => ({
+    id: String(r.id),
+    kind: r.kind as MemoryKind,
+    conversationId: r.conversation_id ? String(r.conversation_id) : null,
+    text: sealed.memoryText.open(userId, String(r.id), buf(r.text)),
+    vector: r.vector ? sealed.memoryVector.open(userId, String(r.id), buf(r.vector)) : null,
+    createdAt: ms(r.created_at),
+  });
+  async function writeTerms(db: Db, userId: string, id: string, idx: MemoryIndex) {
+    if (!idx.terms.length) return;
+    await db.query("INSERT INTO memory_terms (memory_id, user_id, term, tf) SELECT $1, $2, t, f FROM unnest($3::bytea[], $4::int[]) AS u(t, f) ON CONFLICT DO NOTHING", [
+      id,
+      userId,
+      idx.terms,
+      idx.tf,
+    ]);
+  }
+  const cap = (n: number | undefined) => Math.max(0, Math.min(MEMORY_SEARCH_MAX, Math.floor(n ?? 0)));
 
   async function deleteSession(idHash: string) {
     await pool.query("DELETE FROM sessions WHERE id_hash = $1", [idHash]);
@@ -413,6 +450,8 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     deleteUserData: (userId) =>
       asUser(userId, async (db) => {
         // La memoria primero: los fragmentos de conversación se contarían como borrados en cascada sin aparecer aquí.
+        // Su índice de términos se iría en cascada; se borra explícito para no depender de ella.
+        await db.query("DELETE FROM memory_terms WHERE user_id = $1", [userId]);
         const memories = (await db.query("DELETE FROM memories WHERE user_id = $1", [userId])).rowCount ?? 0;
         const conversations = (await db.query("DELETE FROM conversations WHERE user_id = $1", [userId])).rowCount ?? 0;
         const files = (await db.query("DELETE FROM files WHERE user_id = $1", [userId])).rowCount ?? 0;
@@ -507,8 +546,9 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
 
     // ---- memoria
     async addMemory(m) {
-      await asUser(m.userId, (db) =>
-        db.query("INSERT INTO memories (id, user_id, kind, conversation_id, text, vector, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [
+      const idx = memoryIndex(sealed, m.userId, m.kind, m.text);
+      await asUser(m.userId, async (db) => {
+        await db.query("INSERT INTO memories (id, user_id, kind, conversation_id, text, vector, created_at, terms, digest) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)", [
           m.id,
           m.userId,
           m.kind,
@@ -516,8 +556,11 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
           sealed.memoryText.seal(m.userId, m.id, m.text),
           m.vector ? sealed.memoryVector.seal(m.userId, m.id, m.vector) : null,
           at(),
-        ]),
-      );
+          idx.length,
+          idx.digest,
+        ]);
+        await writeTerms(db, m.userId, m.id, idx);
+      });
     },
     memories: (userId, kind, limit = 5000) =>
       asUser(userId, async (db) => {
@@ -526,15 +569,91 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
             ? await db.query("SELECT * FROM memories WHERE user_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT $3", [userId, kind, limit])
             : await db.query("SELECT * FROM memories WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", [userId, limit])
         ).rows as Row[];
-        return rows.map((r) => ({
-          id: String(r.id),
-          kind: r.kind as MemoryKind,
-          conversationId: r.conversation_id ? String(r.conversation_id) : null,
-          text: sealed.memoryText.open(userId, String(r.id), buf(r.text)),
-          vector: r.vector ? sealed.memoryVector.open(userId, String(r.id), buf(r.vector)) : null,
-          createdAt: ms(r.created_at),
-        }));
+        return rows.map((r) => toMemory(userId, r));
       }),
+    async searchMemories(userId, query, opts) {
+      const terms = queryTerms(sealed, userId, query);
+      const limit = cap(opts.limit);
+      const recent = cap(opts.recent);
+      if ((!terms.length || !limit) && !recent) return [];
+      const kind = opts.kind ?? null;
+      const exclude = opts.excludeConversation && isUuid(opts.excludeConversation) ? opts.excludeConversation : null;
+      const filter = "m.user_id = $1 AND ($2::text IS NULL OR m.kind = $2) AND ($3::uuid IS NULL OR m.conversation_id IS DISTINCT FROM $3)";
+      const { k1, b } = BM25;
+      return asUser(userId, async (db) => {
+        const out: MemoryCandidate[] = [];
+        if (terms.length && limit) {
+          // BM25 sobre las huellas: N y largo promedio de las filas que cumplen el filtro, en cuántas está cada término
+          // de la consulta y el puntaje de cada fila que contiene alguno. Solo esas filas salen de la base.
+          const rows = (
+            await db.query(
+              `WITH stats AS (
+                 SELECT count(*)::float8 AS n, COALESCE(NULLIF(avg(m.terms), 0), 1)::float8 AS avgdl FROM memories m WHERE ${filter} AND m.terms IS NOT NULL
+               ), hits AS (
+                 SELECT t.memory_id, t.term, t.tf::float8 AS tf, m.terms::float8 AS len
+                 FROM memory_terms t JOIN memories m ON m.id = t.memory_id AND m.user_id = t.user_id
+                 WHERE t.user_id = $1 AND t.term = ANY($4::bytea[]) AND ${filter} AND m.terms IS NOT NULL
+               ), df AS (
+                 SELECT term, count(*)::float8 AS df FROM hits GROUP BY term
+               ), scored AS (
+                 SELECT h.memory_id, sum(ln(1 + (s.n - df.df + 0.5) / (df.df + 0.5)) * (h.tf * ${k1 + 1}) / (h.tf + ${k1} * (1 - ${b} + ${b} * h.len / s.avgdl))) AS score
+                 FROM hits h JOIN df USING (term) CROSS JOIN stats s GROUP BY h.memory_id
+               )
+               SELECT m.*, sc.score FROM scored sc JOIN memories m ON m.id = sc.memory_id AND m.user_id = $1
+               ORDER BY sc.score DESC, m.created_at DESC, m.id LIMIT $5 OFFSET $6`,
+              [userId, kind, exclude, terms, limit, Math.max(0, Math.floor(opts.offset ?? 0))],
+            )
+          ).rows as Row[];
+          for (const r of rows) out.push({ ...toMemory(userId, r), lexical: Number(r.score) });
+        }
+        if (recent) {
+          const seen = new Set(out.map((c) => c.id));
+          const rows = (await db.query(`SELECT m.* FROM memories m WHERE ${filter} AND m.vector IS NOT NULL ORDER BY m.created_at DESC, m.id LIMIT $4`, [userId, kind, exclude, recent]))
+            .rows as Row[];
+          for (const r of rows) if (!seen.has(String(r.id))) out.push({ ...toMemory(userId, r), lexical: 0 });
+        }
+        return out;
+      });
+    },
+    findFact: (userId, text) =>
+      asUser(userId, async (db) => {
+        const digest = memoryIndex(sealed, userId, "fact", text).digest;
+        const r = (await db.query("SELECT id FROM memories WHERE user_id = $1 AND digest = $2 ORDER BY created_at LIMIT 1", [userId, digest])).rows[0] as Row | undefined;
+        return r ? String(r.id) : null;
+      }),
+    async reindexMemories() {
+      let indexed = 0;
+      let failed = 0;
+      for (const userId of ((await pool.query("SELECT id FROM users")).rows as Row[]).map((r) => String(r.id))) {
+        let after = "00000000-0000-0000-0000-000000000000";
+        for (;;) {
+          // Por tandas y con SKIP LOCKED: dos instancias que arrancan a la vez no indexan la misma fila.
+          const n = await asUser(userId, async (db) => {
+            const rows = (
+              await db.query("SELECT id, kind, text FROM memories WHERE user_id = $1 AND terms IS NULL AND id > $2 ORDER BY id LIMIT $3 FOR UPDATE SKIP LOCKED", [userId, after, REINDEX_BATCH])
+            ).rows as Row[];
+            for (const r of rows) {
+              const id = String(r.id);
+              after = id;
+              let idx: MemoryIndex;
+              try {
+                idx = memoryIndex(sealed, userId, r.kind as MemoryKind, sealed.memoryText.open(userId, id, buf(r.text)));
+              } catch {
+                failed++; // no se descifra: queda sin índice y se reintenta en el próximo arranque
+                continue;
+              }
+              await db.query("DELETE FROM memory_terms WHERE memory_id = $1 AND user_id = $2", [id, userId]);
+              await writeTerms(db, userId, id, idx);
+              await db.query("UPDATE memories SET terms = $1, digest = $2 WHERE id = $3 AND user_id = $4", [idx.length, idx.digest, id, userId]);
+              indexed++;
+            }
+            return rows.length;
+          });
+          if (n < REINDEX_BATCH) break;
+        }
+      }
+      return { indexed, failed };
+    },
     countMemories: (userId, kind) =>
       asUser(userId, async (db) => Number((await db.query("SELECT count(*) AS n FROM memories WHERE user_id = $1 AND kind = $2", [userId, kind])).rows[0].n)),
     async deleteMemory(userId, id) {

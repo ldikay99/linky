@@ -9,8 +9,11 @@ import { WEB_MASTER_KEY, createOsKeyringSecretStore } from "../../../agent/lib/s
 
 const VERSION = 1;
 
-/** files-mac: huella (HMAC) de los adjuntos y nombre de su carpeta; separada de la clave que los cifra. */
-export type Purpose = "data" | "files" | "files-mac" | "vault";
+/**
+ * files-mac: huella (HMAC) de los adjuntos y nombre de su carpeta; separada de la clave que los cifra.
+ * memory-mac: huellas de los términos de la memoria, para buscar en la base sin guardar las palabras.
+ */
+export type Purpose = "data" | "files" | "files-mac" | "memory-mac" | "vault";
 
 export class KeyRing {
   readonly #master: Buffer;
