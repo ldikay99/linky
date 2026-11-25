@@ -2,47 +2,24 @@
  * Memoria de Linky para cada persona (todo cifrado en la base):
  * - Recuerdos ("fact"): cómo trabajar para la persona (preferencias, etiquetas, a quién mencionar…), entre chats.
  * - Fragmentos ("chunk"): cada turno de sus conversaciones, para buscar lo hablado antes.
- * Búsqueda semántica con embeddings si el proveedor los tiene; si no, por palabras (BM25), sin enviar nada fuera.
+ * La búsqueda por palabras (BM25) la hace la base sobre huellas HMAC de los términos, siempre dentro de la persona.
+ * Con embeddings del proveedor, la similitud semántica se calcula aquí sobre candidatos acotados (los mejores por
+ * palabras y los más recientes con vector): el vector va cifrado porque deja reconstruir el texto.
  */
 import { randomUUID } from "node:crypto";
 import { cosineSimilarity, embed, embedMany, type EmbeddingModel } from "ai";
 import { looksSecret } from "../../shared/schemas.js";
-import type { MemoryKind, MemoryRow, Store } from "../store/db.js";
+import type { MemoryKind, Store } from "../store/db.js";
+
+export { bm25, tokens } from "./terms.js";
 
 const CHUNK_CHARS = 1_500;
-const STOP = new Set(
-  "a al algo ante como con cual cuando de del desde donde el ella ellos en entre era es esa ese eso esta este esto fue ha hay la las le les lo los mas me mi mis muy no nos o para pero por que se si sin sobre su sus te tu un una uno unos y ya yo the and for".split(" "),
-);
-
-export function tokens(text: string): string[] {
-  return text
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[̀-ͯ]/g, "")
-    .split(/[^a-z0-9]+/)
-    .filter((t) => t.length > 2 && !STOP.has(t));
-}
-
-/** BM25 sobre los textos dados (suficiente para cientos o miles de recuerdos por persona). */
-export function bm25(query: string, docs: string[]): number[] {
-  const q = [...new Set(tokens(query))];
-  if (!q.length || !docs.length) return docs.map(() => 0);
-  const toks = docs.map(tokens);
-  const avg = toks.reduce((n, t) => n + t.length, 0) / toks.length || 1;
-  const df = new Map(q.map((w) => [w, toks.filter((t) => t.includes(w)).length]));
-  const k1 = 1.2;
-  const b = 0.75;
-  return toks.map((t) => {
-    let s = 0;
-    for (const w of q) {
-      const f = t.filter((x) => x === w).length;
-      if (!f) continue;
-      const idf = Math.log(1 + (docs.length - df.get(w)! + 0.5) / (df.get(w)! + 0.5));
-      s += idf * ((f * (k1 + 1)) / (f + k1 * (1 - b + (b * t.length) / avg)));
-    }
-    return s;
-  });
-}
+/** Resultados por búsqueda, como máximo. */
+const MAX_K = 50;
+/** Candidatos por palabras que se traen de la base por cada resultado pedido. */
+const LEXICAL_PER_HIT = 4;
+/** Filas recientes con vector que entran a la comparación semántica aunque no compartan palabras con la consulta. */
+const RECENT_VECTORS = 300;
 
 function chunk(text: string): string[] {
   const out: string[] = [];
@@ -74,10 +51,8 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
     const clean = text.replace(/\s+/g, " ").trim().slice(0, 1_000);
     if (clean.length < 3) return { ok: false, reason: "vacío" };
     if (looksSecret(clean)) return { ok: false, reason: "secreto" };
-    const existing = await store.memories(userId, "fact", 1000);
-    const norm = tokens(clean).join(" ");
-    const dup = existing.find((m) => tokens(m.text).join(" ") === norm);
-    if (dup) return { ok: true, id: dup.id, duplicate: true };
+    const dup = await store.findFact(userId, clean);
+    if (dup) return { ok: true, id: dup, duplicate: true };
     const [vector] = await vectors([clean]);
     const id = randomUUID();
     await store.addMemory({ id, userId, kind: "fact", conversationId: null, text: clean, vector });
@@ -94,19 +69,20 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
   }
 
   async function search(userId: string, query: string, opts: { kind?: MemoryKind; k?: number; excludeConversation?: string } = {}): Promise<MemoryHit[]> {
-    const rows: MemoryRow[] = (await store.memories(userId, opts.kind)).filter((r) => !opts.excludeConversation || r.conversationId !== opts.excludeConversation);
-    if (!rows.length || !query.trim()) return [];
-    const lexical = bm25(query, rows.map((r) => r.text));
-    let semantic: number[] | null = null;
-    if (embedder && rows.some((r) => r.vector)) {
+    if (!query.trim()) return [];
+    const k = Math.max(1, Math.min(MAX_K, Math.floor(opts.k ?? 6)));
+    let q: number[] | null = null;
+    if (embedder) {
       try {
-        const q = (await embed({ model: embedder, value: query, maxRetries: 1, abortSignal: AbortSignal.timeout(15_000) })).embedding;
-        semantic = rows.map((r) => (r.vector && r.vector.length === q.length ? cosineSimilarity(q, r.vector) : 0));
+        q = (await embed({ model: embedder, value: query, maxRetries: 1, abortSignal: AbortSignal.timeout(15_000) })).embedding;
       } catch {
-        semantic = null;
+        q = null;
       }
     }
-    const maxLex = Math.max(...lexical, 1e-9);
+    const rows = await store.searchMemories(userId, query, { kind: opts.kind, excludeConversation: opts.excludeConversation, limit: k * LEXICAL_PER_HIT, recent: q ? RECENT_VECTORS : 0 });
+    if (!rows.length) return [];
+    const semantic = q && rows.some((r) => r.vector?.length === q.length) ? rows.map((r) => (r.vector && r.vector.length === q.length ? cosineSimilarity(q, r.vector) : 0)) : null;
+    const maxLex = Math.max(...rows.map((r) => r.lexical), 1e-9);
     return rows
       .map((r, i) => ({
         id: r.id,
@@ -115,11 +91,11 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
         text: r.text,
         createdAt: r.createdAt,
         // Mezcla: significado (si hay) + palabras exactas (IDs de Tasks, nombres, códigos).
-        score: semantic ? semantic[i] * 0.7 + (lexical[i] / maxLex) * 0.3 : lexical[i],
+        score: semantic ? semantic[i] * 0.7 + (r.lexical / maxLex) * 0.3 : r.lexical,
       }))
       .filter((h) => h.score > (semantic ? 0.2 : 0))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, opts.k ?? 6);
+      .sort((a, b) => b.score - a.score || b.createdAt - a.createdAt)
+      .slice(0, k);
   }
 
   /** Recuerdos para el contexto: los relevantes a lo que se pide más los recientes, dentro del presupuesto. */

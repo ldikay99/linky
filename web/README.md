@@ -59,6 +59,10 @@ ellos se rechaza.
   agrega y borra en *Memoria*.
 - **Conversaciones anteriores:** con un proveedor de IA configurado, cada turno se indexa en fragmentos. La búsqueda
   combina significado (70 %) y palabras (BM25, 30 %) si hay embeddings; sin ellos, solo palabras.
+- **Búsqueda en la base:** SQLite o PostgreSQL puntúan con BM25 sobre un índice de términos guardados como huellas
+  HMAC con la clave de la persona (`memory_terms`), siempre dentro de ella y con tope de filas. La similitud de
+  significado se calcula en la web sobre esos candidatos y los recientes con vector, sin pgvector: el vector va
+  cifrado porque deja reconstruir el texto. Al arrancar se indexa la memoria que aún no tiene índice.
 - Texto y vectores van cifrados. La memoria rechaza lo que parezca una clave o un token, y no indexa esos turnos.
 
 ## En el equipo de la persona
