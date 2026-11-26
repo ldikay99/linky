@@ -5,7 +5,7 @@
 import path from "node:path";
 import { readDayActivity } from "../azure/activity.js";
 import { createHttpAzureClient } from "../azure/client.js";
-import { parseFixedHours, proposeHours, type HoursProposal } from "../azure/hours.js";
+import { hoursSummary, parseFixedHours, proposeHours, type HoursProposal } from "../azure/hours.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { createAzureReader } from "../azure/http.js";
 import { beginPending, getJournal, isUncertainError, markCompleted, markFailed, markUnknown } from "../apply/idempotency.js";
@@ -149,6 +149,7 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
   printJson({
     ...proposal,
     snapshotHash: file.snapshotHash,
+    mostrarAlUsuario: hoursSummary(proposal),
     siguiente: proposal.tareas.length
       ? `Mostrar a la persona y, con su aprobación: npm run linky -- azure hours --apply --approve --snapshot ${file.snapshotHash}`
       : "Nada que registrar.",

@@ -179,7 +179,7 @@ export async function askToRegister(w: World) {
 /** Lo que la propuesta de Azure le mostró a la persona (lo último que leyó el modelo). */
 export async function proposal(w: World, conversationId: string) {
   const c = (await w.a.store.conversation((await w.a.store.userByEmail(ME.mail))!.id, conversationId))!;
-  return JSON.parse(c.history.previews.azure_hours!) as { jornada: number; pendiente: number; tareas: Array<{ id: number; completadas: number; propuesta: number; nuevo: number }> };
+  return JSON.parse(c.history.previews.azure_hours!) as { jornada: number; pendiente: number; tareas: Array<{ id: number; title: string; completadas: number; propuesta: number; nuevo: number }> };
 }
 
 /** Cada archivo bajo `dir` (base de datos, bóvedas, journals, previews, temporales). */
@@ -212,7 +212,9 @@ export async function registerWholeDay(w: World) {
   expect(w.azure.writes()).toEqual([]);
   expect(w.ripor.posts).toEqual([]);
   const prop = await proposal(w, t1.conversationId);
-  expect(t1.approval.summary.join("\n")).toContain(String(prop.tareas[0].propuesta));
+  // La tarjeta muestra la propuesta en palabras (no el JSON): cada Task con lo que se le suma.
+  const horas = (h: number) => `${String(h).replace(".", ",")} h`;
+  for (const t of prop.tareas) expect(t1.approval.summary).toContain(`#${t.id} ${t.title}: +${horas(t.propuesta)} (queda en ${horas(t.nuevo)})`);
 
   const t2 = await send(w, { kind: "approval", conversationId: t1.conversationId, approvalId: t1.approval.id, approve: true });
   expect(updates(t2, t1.approval.id)[0]).toMatchObject({ status: "approved" });

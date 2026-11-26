@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseFixedHours, proposeHours } from "../agent/lib/azure/hours.js";
+import { hoursSummary, parseFixedHours, proposeHours } from "../agent/lib/azure/hours.js";
 import { classifyEvent, normalizeTitle } from "../agent/lib/calendar/meetings.js";
 import { commitUrl, webBaseFromRemote, workItemRefs } from "../agent/lib/dev/git.js";
 import { azureProjectsFromBases } from "../agent/lib/dev/prs.js";
@@ -35,6 +35,18 @@ describe("horas reales (propuesta)", () => {
   it("no inventa: sin Tasks del día avisa; jornada completa no propone", () => {
     expect(proposeHours({ dateYmd: "d", jornada: 8.5, yaRegistradas: 0, reunionesConfirmadas: 0, tasks: [] }).avisos.join(" ")).toMatch(/preguntar a la persona/);
     expect(proposeHours({ dateYmd: "d", jornada: 8.5, yaRegistradas: 8.5, reunionesConfirmadas: 0, tasks: [task(1, 2)] }).tareas).toEqual([]);
+  });
+
+  it("el resumen para la persona dice qué se suma a cada Task, cuánto queda y los avisos", () => {
+    const p = proposeHours({ dateYmd: "2026-11-04", jornada: 8.5, yaRegistradas: 0, reunionesConfirmadas: 2, tasks: [task(1, 1), task(2, 1), task(9, 0)], fixed: { 1: 3 }, meetingsTaskId: 9 });
+    const lineas = hoursSummary(p);
+    expect(lineas[0]).toBe("Fecha: 2026-11-04 · jornada de 8,5 h");
+    expect(lineas[1]).toBe("Ya registradas en Azure: 0 h · reuniones confirmadas: 2 h · por registrar: 6,5 h");
+    expect(lineas).toContain("#2 Tarea 2: +3,5 h (queda en 3,5 h)");
+    expect(lineas.find((l) => l.startsWith("#1 "))).toMatch(/fijada por la persona$/);
+    expect(hoursSummary(proposeHours({ dateYmd: "d", jornada: 8.5, yaRegistradas: 0, reunionesConfirmadas: 0, tasks: [] }))).toEqual(
+      expect.arrayContaining(["Nada que registrar.", expect.stringMatching(/^Aviso: .*preguntar a la persona/)]),
+    );
   });
 
   it("--set acepta id=horas y rechaza formatos inválidos", () => {
