@@ -241,7 +241,7 @@ acceso.
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
 | `title` | `bytea` | no | 29 bytes o más | sí |
 | `transcript` | `bytea` | no | lo que ve la persona (mensajes, tarjetas, herramientas) | sí |
-| `history` | `bytea` | no | historial del modelo, resumen y previews | sí |
+| `history` | `bytea` | no | historial del modelo, resumen, previews y la vista previa de Ripor vigente | sí |
 | `created_at` | `timestamptz` | no | | no |
 | `updated_at` | `timestamptz` | no | orden de la lista y plazo de retención | no |
 
@@ -427,7 +427,7 @@ un valor copiado a otra fila, columna o persona no se descifra.
 |---|---|---|
 | `conversations.title` | `conv-title:<id>` | Título |
 | `conversations.transcript` | `conv-transcript:<id>` | JSON de los mensajes que ve la persona |
-| `conversations.history` | `conv-history:<id>` | JSON del historial del modelo, resumen y previews |
+| `conversations.history` | `conv-history:<id>` | JSON del historial del modelo, resumen, previews y la vista previa de Ripor vigente |
 | `files.name` | `file-name:<id>` | Nombre original del adjunto |
 | `approvals.input` | `approval:<id>` | JSON de la entrada de la herramienta |
 | `memories.text` | `mem:<id>` | Texto del recuerdo o fragmento |

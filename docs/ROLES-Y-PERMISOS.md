@@ -48,10 +48,12 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat, desde el CLI, el M
 1. **Vista previa.** Linky arma la propuesta completa (campos, horas, evidencias) y calcula una huella de su contenido
    (`snapshotHash`).
 2. **Revisión.** La persona ve exactamente lo que se va a escribir.
-3. **Aprobación.** Solo la persona dueña del registro aprueba: con su "sí" en el chat o con el botón **Aprobar** en la
-   web. Por MCP, la herramienta de aplicar exige `approved: true` y el `snapshot`.
+3. **Aprobación.** Solo la persona dueña del registro aprueba: con su "sí" en el chat o, en la web, con la tarjeta
+   **Aprobar / Cancelar** atada a la vista previa que muestra. Por MCP, la herramienta de aplicar exige
+   `approved: true` y el `snapshot`.
 4. **Aplicación.** El CLI escribe solo si la huella aprobada coincide con la vista previa vigente; si algo cambió, se
-   rechaza y se vuelve a proponer.
+   rechaza y se vuelve a proponer. En la web, la vista previa de Ripor aplicada (o incierta) se consume: aprobar dos
+   veces la misma tarjeta no escribe dos veces.
 5. **Conciliación.** Si el resultado queda incierto, se revisa el destino antes de repetir. Nunca se reintenta a
    ciegas.
 6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin contenido

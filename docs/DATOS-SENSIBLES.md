@@ -31,7 +31,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Memoria y fragmentos de conversaciones (texto y vector) | Personal confidencial | Base de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un secreto |
 | Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta | La exportación ZIP se lee en memoria; no se escribe a disco |
 | Correos del día (asunto, personas, fragmento) | Personal confidencial | Solo en memoria durante la consulta | El cuerpo completo solo se lee de los correos de Azure sobre el PAT |
-| Previews de escrituras (`last-*.json`) | Personal confidencial | `<datos>` | `0600`, escritura atómica |
+| Previews de escrituras (`last-*.json`; en la web, `preview-*.json` y `ripor-preview-*.json`) | Personal confidencial | `<datos>`; en la web, `scratch/` de la persona en `LINKY_WEB_DATA_DIR` | `0600`, escritura atómica |
 | Journal de Ripor (`ripor-journal.json`) y registro de operaciones de Azure (`idempotency.json`) | Personal confidencial | `<datos>` | `0600` |
 | Borradores de mensajes del día (`drafts/`) | Personal confidencial | `<datos>` | Carpeta `0700`, archivos `0600` |
 | Chat de reporte y ejemplos de mensajes propios (`chat.json`) | Personal confidencial | `<datos>` | `0600` |
@@ -146,6 +146,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Adjuntos | 365 días desde la carga; con la conversación que los usa; 24 h si ninguna los usa. Purga al arrancar y cada hora | Igual |
 | Copias descifradas de adjuntos (`scratch/evidence`) | Sin plazo | Se borran al terminar la herramienta |
 | Preview del día en la web (`scratch/preview-*.json`) | Sin plazo | Se borra al aplicar o rechazar; máximo 7 días |
+| Preview de Ripor en la web (`scratch/ripor-preview-*.json`) | Se borra al aplicar, al pedir otra vista previa o si la nueva falla | Igual; máximo 7 días |
 | Previews del CLI (`last-*.json`) | Se reemplazan con el siguiente del mismo tipo | Se borran al aplicar; máximo 7 días |
 | Journal de Ripor | Sin límite | Cerradas: 90 días; abiertas: hasta conciliarlas |
 | Registro de operaciones de Azure y de mensajes de chat | Sin plazo | 90 días |
@@ -163,7 +164,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 
 | Acción | Qué borra | Qué no borra |
 |---|---|---|
-| Borrar una conversación | La conversación, sus aprobaciones, sus fragmentos de memoria y los adjuntos que solo ella usa | Su preview del día y las copias descifradas en `scratch` |
+| Borrar una conversación | La conversación, sus aprobaciones, sus fragmentos de memoria y los adjuntos que solo ella usa | Sus previews (del día y de Ripor) y las copias descifradas en `scratch` |
 | Borrar un recuerdo o todos | Los recuerdos | Los fragmentos (se van con su conversación) |
 | Borrar mis datos | Conversaciones, aprobaciones, memoria, adjuntos y, si tiene espacio propio en la web (`users/<id>`), ese espacio completo: bóveda, perfiles del navegador, previews, journals, adjuntos de reuniones y `scratch`. Antes cierra sus navegadores de Linky. La auditoría guarda los conteos | La cuenta y sus sesiones |
 | Desconectar Azure (`azure logout --org`) | El PAT de esa organización, su cookie de sesión, la cookie de sesión anterior a las organizaciones y su registro | El PAT sin organización (cuenta `pat`) y el token en Azure, hasta que la persona lo revoque |

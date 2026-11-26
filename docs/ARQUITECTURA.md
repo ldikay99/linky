@@ -16,10 +16,11 @@ flowchart TB
   end
 
   subgraph web["Interfaz web · web/"]
-    cliente["Cliente React + Vite<br>web/client"]
+    cliente["Cliente React + Vite<br>web/client · tarjetas Aprobar / Cancelar"]
     fastify["Servidor Fastify<br>web/server"]
     auth["Sesiones y roles<br>security/auth.ts · admin.ts"]
     motor["Motor de chat y memoria<br>chat/engine.ts · memory/"]
+    aprob["Herramientas y aprobaciones<br>linky/tools.ts · linky/ripor.ts"]
     proveedor["Proveedor de IA<br>AI SDK · LINKY_AI_PROVIDER"]
     files["Adjuntos cifrados en disco<br>files/files.ts"]
     store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
@@ -51,9 +52,11 @@ flowchart TB
   fastify --> files
   motor --> proveedor
   motor -.->|"instrucciones del modelo"| skills
-  motor -->|"herramientas, proceso hijo por persona"| cli
+  motor --> aprob
+  aprob -->|"proceso hijo por persona"| cli
   auth --> store
   motor --> store
+  aprob -->|"approvals cifradas"| store
   files --> store
   keyring --- store
   keyring --- files
@@ -137,9 +140,50 @@ sequenceDiagram
 Las escrituras de Azure llevan la revisión leída en el preview: si el work item cambió entretanto, Azure las rechaza.
 `azure task apply` también compara la huella de cada imagen adjunta.
 
-En la web, el modelo solo solicita la escritura: la herramienta de aplicar no tiene ejecución propia. La solicitud
-queda en `approvals` (cifrada) y se ejecuta cuando la persona pulsa **Aprobar**, contra el último preview de ese tipo
-en la conversación. Cada decisión queda en la auditoría.
+### Aprobación en la web
+
+El modelo solo solicita la escritura: la herramienta de aplicar no tiene ejecución propia (`APPROVALS` en
+`web/server/linky/tools.ts`). La solicitud corta el turno, queda en `approvals` (cifrada) y la interfaz muestra una
+tarjeta **Aprobar / Cancelar** con el preview vigente de la conversación y su huella.
+
+```mermaid
+sequenceDiagram
+  actor P as Persona
+  participant UI as Interfaz
+  participant S as Servidor web
+  participant M as Modelo
+  participant C as CLI de Linky
+  participant D as Azure o Ripor
+
+  P->>UI: "Registra mi día"
+  UI->>S: POST /api/chat
+  S->>M: turno con herramientas
+  M->>S: azure_hours / ripor_preview
+  S->>C: preview (proceso hijo de la persona)
+  C->>D: lee
+  C-->>S: preview + snapshotHash
+  Note over S: guarda el preview en la conversación<br>(Ripor: archivo propio con id)
+  M->>S: azure_hours_apply / ripor_apply
+  S-->>UI: tarjeta de aprobación (approvals: pending)
+  P->>UI: Aprobar
+  UI->>S: approval + id de la tarjeta
+  S->>S: ¿el preview vigente es el que mostró la tarjeta?
+  alt sí
+    S->>C: apply --approve --snapshot hash
+    C->>D: escribe y verifica
+    C-->>S: resultado
+    S-->>UI: aprobado y aplicado (o resultado incierto)
+  else cambió, no hay preview o ya se aplicó
+    S-->>UI: no se aplicó: pide un preview nuevo
+  end
+```
+
+- Un preview nuevo, uno con bloqueos o uno que falla dejan sin efecto los anteriores de la misma escritura.
+- Ripor (`web/server/linky/ripor.ts`): cada preview va a un archivo propio en `scratch/` de la persona y se aplica ese
+  archivo con su hash. Aplicado o incierto, se consume: una segunda aprobación no escribe dos veces. Las escrituras de
+  Ripor de una persona van de a una.
+- Una escritura aprobada corre hasta el final aunque se cierre la pestaña.
+- Cada aprobación o rechazo queda en la auditoría.
 
 ## Módulos
 
@@ -175,12 +219,12 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/config.ts` | Configuración por variables de entorno, validada al arrancar |
 | `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
-| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial, proveedores de IA e instrucciones del modelo, memoria por persona |
-| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`) |
+| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
+| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |
 | `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente |
-| `client/` | Interfaz React: chat, conectores, memoria, visor de adjuntos, personas |
+| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos, personas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
 
@@ -259,3 +303,26 @@ flowchart LR
 
 Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
 capacidades y `no-new-privileges`.
+
+## Verificación
+
+`npm run security` (`scripts/security.ts`) corre en orden `npm audit` de la raíz y de la web, `npm run scan` y las
+pruebas de seguridad del núcleo (bóveda, secretos, auditoría, PAT, URLs de organización, redirecciones) y de la web
+(accesos por rol en cada ruta, sesiones, CSRF, límites, contraseñas, cifrado de la base y de los adjuntos). Falla si un
+paso falla. Detalle en [CONTRIBUTING.md](../CONTRIBUTING.md#seguridad).
+
+Las pruebas de punta a punta (`web/tests/day-e2e.test.ts` por la API y `ui-e2e.test.ts` en Chrome o Edge sin ventana)
+usan el servidor web, el CLI y la interfaz compilada reales; solo el modelo y los servicios son simulados:
+
+```mermaid
+flowchart LR
+  prueba["Prueba (vitest)<br>modelo simulado y determinista"] --> web["Servidor web real<br>modo multi · SQLite temporal"]
+  nav["Chrome o Edge sin ventana<br>interfaz compilada"] -.->|ui-e2e| web
+  web -->|"proceso hijo por persona"| cli["CLI de Linky<br>NODE_OPTIONS=--import net-guard.mjs"]
+  cli -->|"dev.azure.com → 127.0.0.1"| fazure["Azure DevOps simulado<br>web/tests/e2e/fakes.ts"]
+  cli -->|"ripor.co → 127.0.0.1"| fripor["Ripor simulado<br>web/tests/e2e/fakes.ts"]
+  cli -.->|"otro destino o el navegador de Linky: bloqueado y anotado"| fuera(["Red real"])
+```
+
+Verifican que cada escritura llega una sola vez y con los datos aprobados, que sin aprobación (o cancelando) no se
+escribe nada, que cerrar la pestaña no corta una escritura aprobada y que el día suma la jornada.
