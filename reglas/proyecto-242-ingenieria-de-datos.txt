@@ -1,0 +1,89 @@
+PROYECTO 242 - INGENIERIA DE DATOS  (SEGUNDO PROYECTO / PROYECTO MATRIZ)
+========================================================================
+
+Nombre exacto en Azure DevOps: "242 - INGENIERIA DE DATOS"
+Organización Azure DevOps: Linktic
+
+¡OJO! "242 - FABRICA DE SOFTWARE" NO es mi proyecto: NO SE TOCA y no se usa.
+Cuando se habla del "242" siempre es "242 - INGENIERIA DE DATOS".
+
+Es el proyecto del área de Datos en general para la empresa Linktic.
+Líder que cierra: Yolanda Gómez (@yolanda.gomez)
+
+DIFERENCIA CLAVE CON EL 453
+---------------------------
+  - 453: yo CIERRO mis tareas.
+  - 242: yo NO cierro. Las tareas y las HU solo se dejan en "3. Entregado".
+         Los únicos que cierran son mis líderes (Yolanda).
+
+SPRINTS Y PLANEACIÓN PREVIA
+---------------------------
+- Se maneja por SPRINTS de aproximadamente 2 semanas.
+- Debo tener PLANEACIÓN PREVIA de mis tareas.
+- En el sprint vigente debo tener HU creadas según mis actividades.
+    Ej.: si estoy haciendo cambios en base de datos (varias tareas), creo una HU
+    "cambios en base de datos" y cuelgo de ella cada tarea relacionada.
+
+CICLO DE UNA TAREA (TASK)
+-------------------------
+- Cada tarea dura 1 DÍA HÁBIL.
+- Queda en "1. En Planeación"
+    -> durante el día pasa a "2. En Curso"
+    -> al finalizar pasa a "3. Entregado" con evidencia.
+- Al entregar:
+    * DESCRIPCIÓN: detallada, entendible para usuarios técnicos y no técnicos.
+    * DISCUSIÓN: detalle de lo que realicé + la imagen o el link del adjunto,
+      y MENCIONAR A MI LÍDER (@yolanda.gomez) para que cierre la tarea.
+    * ADJUNTO: subirlo a la Task si corresponde (Adjuntos -> copiar link -> pegarlo en Discusión).
+    * Estado final: "3. Entregado". NUNCA cerrar.
+
+CICLO DE LA HU
+--------------
+- Cuando el sprint está por terminar y sus tareas ya están entregadas,
+  la HU se deja en "Entregado" para que mi líder la cierre. NUNCA cerrarla yo.
+
+CRONOGRAMA (PLANEACIÓN DEL SPRINT)
+----------------------------------
+Archivo: https://docs.google.com/spreadsheets/d/1s05iRBzPXB7TYo-2uxSInE40TtV3M7SpxgyuhsDS-E0/edit?gid=793085291#gid=793085291
+Hoja: "Cronograma"
+Campos a llenar:
+  - HITO ............ = la HU en Azure (242)
+  - RESPONSABLE ..... = mi nombre (Rafael Antonio Escalante Suarez)
+  - TAREAS .......... = las Tasks en Azure
+  - FECHA INICIO / FECHA FIN:
+       * HU: inicio = inicio del sprint, fin = fin del sprint.
+       * Tareas: 1 día hábil cada una, dentro del sprint.
+- Al inicio de cada sprint yo le digo a Claude cómo quiero la planeación y Claude llena el cronograma.
+
+REGLAS PARA EL 242
+------------------
+- NO crear tareas sin avisarme primero.
+- Las tareas deben cuadrar con la planeación (Azure + cronograma).
+- Si hice una tarea que NO está planeada en Azure ni en el cronograma:
+    -> se crea en Azure (con mi aviso/aprobación) SIN TOCAR EL CRONOGRAMA,
+    -> y en la Discusión se indica que no estaba en el cronograma pero igual se crea en Azure.
+- Reglas de evidencias (igual que en todos los proyectos):
+    * Jamás subir grabaciones ni transcripciones de reuniones sin mi aprobación.
+    * Nunca subir archivos "discurso", "speech", "parlamento", "monólogo" o similares.
+
+REFINAMIENTO DE HU (242)
+------------------------
+Una HU sin refinar es devuelta por la líder (Yolanda) aunque sus tareas estén entregadas.
+Campos que se llenan al refinar una HU del 242 (nombre en el formulario -> campo interno):
+  - Pre-Condiciones ......................... Custom.pre_condiciones_329
+  - Como_Rol ................................ Custom.Como_Rol   (valor: "Analista de datos")
+  - Quiero_Objetivo ......................... Custom.Quiero_Objetivo
+  - Para_Beneficio .......................... Custom.Para_Beneficio
+  - Reglas de Negocio ....................... Custom.ReglasdeNegocio
+  - Especificación de la HU ................. System.Description
+  - Criterios de Aceptación ................. Microsoft.VSTS.Common.AcceptanceCriteria
+  - Flujo_Requerimientos No Funcionales ..... Custom.EscenariodelaHU
+  - Control de Refinamientos ................ Custom.ControldeRefinamientos
+El contenido se toma de lo realizado en las tareas de la HU (descripción y discusión).
+ANTES de editar la HU, se muestra al usuario lo que irá en cada campo y se espera su aprobación.
+
+REGLA AL CREAR CADA TAREA EN EL 242
+-----------------------------------
+Cada vez que se crea (o se trabaja) una tarea, revisar si su HU está refinada:
+  - Si YA está refinada -> no se toca y se le avisa al usuario que está refinada.
+  - Si NO está refinada (campos vacíos o con "Refinar!") -> preguntarle al usuario y refinarla juntos.

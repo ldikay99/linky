@@ -1,0 +1,33 @@
+RIPOR - COMPORTAMIENTO Y REGLAS
+===============================
+
+Proyecto (centro de costos): 453 - PROYECTO MONITOREO DE EQUIPOS CPE 2026
+Tarea por defecto: Tarea Personalizada
+Jornada: lunes a jueves 8,5 h, viernes 8 h. Sábados, domingos y festivos de Colombia no se reportan.
+
+DÍAS BLOQUEADOS
+---------------
+- Si un día hábil no se reporta y pasan 2 DÍAS HÁBILES por delante, ese día queda BLOQUEADO
+  en Ripor y ya no se puede cargar de forma normal.
+- Solo cuentan días hábiles (no sábados, domingos ni festivos de Colombia).
+    Ejemplo: viernes sin reportar  -> se bloquea el martes (lunes = 1, martes = 2).
+    Ejemplo: martes sin reportar   -> se bloquea el jueves.
+
+CÓMO REPORTAR UN DÍA BLOQUEADO: botón "CREAR SOLICITUD"
+-------------------------------------------------------
+Campos obligatorios:
+  1. Centro de costos .......... el proyecto (453)
+  2. Fecha de la actividad ..... el día bloqueado que se quiere reportar
+  3. Horas
+  4. Tareas
+  5. Evidencia
+  6. Breve descripción de las actividades realizadas
+  7. Por qué se genera la solicitud
+Después de llenar estos campos se permite cargar las horas del día bloqueado.
+
+NOTA SOBRE LINKY
+----------------
+Linky NO detecta las solicitudes. En "alerts" y "ripor month" aparecen como pendientes días
+que ya tienen solicitud creada (ej.: 3, 4 y 5 de noviembre de 2026). Antes de proponer reportes
+de días pendientes, confirmar si ya tienen solicitud. Si el día ya está bloqueado, preparar los
+campos de la solicitud en vez de intentar cargarlo normal.

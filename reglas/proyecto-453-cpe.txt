@@ -1,0 +1,56 @@
+PROYECTO 453 - MONITOREO DE EQUIPOS CPE 2026  (PROYECTO PRINCIPAL)
+==================================================================
+
+Organización Azure DevOps: Linktic
+En este proyecto principalmente CREO TAREAS (Tasks).
+
+ESTRUCTURA
+----------
+- ÉPICAS: se distribuyen por focos del proyecto. Puedo reportar en todas, pero mi enfoque es:
+    Foco A, Foco B, Foco C y Foco D.
+- FEATURES: es donde debería colgar las tareas generales.
+    Ejemplo: en Foco B tengo la feature "Gestión analítica Foco B".
+- HISTORIAS DE USUARIO (HU): pertenecen a CASOS DE USO o REQUERIMIENTOS del proyecto.
+    Nadie crea una HU si no pertenece a un requerimiento del proyecto o a un caso de uso.
+
+DE DÓNDE CUELGA CADA TAREA
+--------------------------
+1. De la HU del caso de uso / requerimiento:
+   cuando la tarea aporta directamente a ese caso de uso o requerimiento.
+     Ej.: cambiar un dato en la base porque lo necesitaba el caso de uso X -> cuelga de la HU de X.
+2. De la FEATURE (ej. "Gestión analítica Foco B"):
+   cuando la tarea es de reuniones, entendimiento de negocio, análisis o creación de artefactos
+   y NO corresponde a ningún caso de uso ni requerimiento.
+
+CIERRE DE TAREAS
+----------------
+- Mis tareas las CIERRO DE UNA (paso directo a "4. Cerrado").
+  OJO: esto es SOLO en el 453. En el 242 nunca se cierra, solo se deja en "3. Entregado".
+- DESCRIPCIÓN: lo que se realizó, detallado y entendible tanto para usuarios no técnicos
+  como técnicos.
+- DISCUSIÓN: se deja la descripción de lo que realmente se realizó, según la descripción.
+- EVIDENCIA: se sube un adjunto a la Task si corresponde, o una imagen de lo realizado
+  (lo ideal: un pantallazo).
+
+CÓMO SUBIR ADJUNTOS
+-------------------
+1. Subir el archivo en "Adjuntos" (Attachments) de la Task.
+2. Copiar el link del adjunto.
+3. Pegar el link en la Discusión para que cualquiera lo vea.
+
+REGLAS IMPORTANTES DE EVIDENCIAS
+--------------------------------
+- JAMÁS subir grabaciones ni transcripciones de reuniones sin avisarme antes.
+    Si lo apruebo -> se sube.  Si no -> se busca otra evidencia.
+- NUNCA subir archivos con nombre "discurso", "speech", "parlamento", "monólogo" o similares:
+  son de uso personal.
+
+CARPETAS DE TRABAJO (Google Drive, unidad G:)
+---------------------------------------------
+- Foco A (modelo de datos DEV_V3):
+    G:\Mi unidad\Documentos\453-CPE Foco A-Modelo de datos DEV_V3
+- Foco B y Foco C (analítica):
+    G:\Mi unidad\Documentos\CPE_Rafael\Analitica_Rafa_CPE_09_2026
+- Foco D: aún no inicia.
+Gran parte del trabajo está centralizado en estas carpetas: de aquí salen el detalle
+de lo realizado cada día y las evidencias (respetando las reglas de evidencias).

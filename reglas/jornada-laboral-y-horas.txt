@@ -1,0 +1,27 @@
+JORNADA LABORAL Y REGLA DE HORAS (RIPOR + AZURE)
+================================================
+
+QUIÉN SOY
+---------
+- Cargo: Analista de datos (Rafael Antonio Escalante Suarez).
+- Contrato HÍBRIDO: 3 días en oficina y 2 días en casa por semana.
+- Días laborales: lunes a viernes.
+- Horario: 8:00 a. m. a 6:00 p. m.
+
+TRANSPORTE (campo de Ripor)
+---------------------------
+- Días de oficina: Bicicleta.
+- Días en casa: 🏠 Trabajo Remoto.
+- Si no se sabe si el día fue en oficina o en casa, PREGUNTAR antes de reportar.
+
+REGLA DE LAS 8,5 HORAS  (IMPORTANTE)
+------------------------------------
+- Cada día hábil debe sumar 8,5 horas EN CADA UNO:
+    * Ripor: 8,5 h.
+    * Azure 453: 8,5 h (suma de las Tasks del día).
+    * Azure 242: 8,5 h (suma de las Tasks del día).
+  No se reparten las 8,5 h entre proyectos: cada proyecto lleva sus 8,5 h.
+- Aplica de lunes a viernes, también los viernes (8,5 h, no 8 h).
+- Las tareas del día se arman y se reparten para cumplir esas 8,5 horas.
+  No se deja un día con menos horas ni con más.
+- Antes de crear las tareas, se muestra el reparto de horas por tarea y se espera aprobación.
