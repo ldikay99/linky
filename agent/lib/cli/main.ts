@@ -28,6 +28,7 @@ import { patReminderFor } from "../security/patLifecycle.js";
 import { linkyDataDir } from "../security/paths.js";
 import { patStatusLabel, readAzurePat } from "../security/secrets.js";
 import { createSessionSecretStore } from "../security/secretStore.js";
+import { parseVaultKey } from "../security/vaultStore.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview } from "../types.js";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from "../azure/states.js";
@@ -82,11 +83,16 @@ async function requireProfile() {
   return profile;
 }
 
-/** Backend explícito de secretos para el onboarding (sin él, el llavero del sistema). */
+/**
+ * Backend explícito de secretos para el onboarding. Sin él, o con keyring o vault, el almacén por defecto: la bóveda
+ * de la persona si hay LINKY_VAULT_KEY (la web), si no el llavero del sistema.
+ */
 function secretBackendArg(): "env" | "session" | undefined {
   const raw = arg("--secret-backend") || process.env.LINKY_SECRET_BACKEND || undefined;
-  if (raw === undefined || raw === "env" || raw === "session") return raw;
-  throw new Error(`--secret-backend inválido: ${raw} (usa env o session).`);
+  if (raw === "vault" && !parseVaultKey(process.env.LINKY_VAULT_KEY)) throw new Error("--secret-backend vault necesita LINKY_VAULT_KEY.");
+  if (raw === undefined || raw === "keyring" || raw === "vault") return undefined;
+  if (raw === "env" || raw === "session") return raw;
+  throw new Error(`--secret-backend inválido: ${raw} (usa env, session, keyring o vault).`);
 }
 
 async function cmdOnboarding() {
@@ -440,7 +446,7 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   alerts                      avisos proactivos (Ripor pendiente, PAT por vencer, Tasks estancadas…)
   cleanup                     cierra navegadores huérfanos de Linky
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
-  onboarding --answers <json> [--mock] [--secret-backend env|session]   perfil de la persona
+  onboarding --answers <json> [--mock] [--secret-backend env|session|keyring|vault]   perfil de la persona
   plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
   preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]   HU y Tasks del día en Azure (preview)
   apply --approve --by <quien> --snapshot <hash> [--preview f]   escribe el preview aprobado (por defecto el último)

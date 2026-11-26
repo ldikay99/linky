@@ -3,7 +3,8 @@
  * la misma forma y traen el comando que los arregla, el uso de cada grupo lista sus subcomandos reales, y cada
  * comando tiene herramienta MCP o una razón para no tenerla. Sin red: datos en un temporal y secretos en memoria.
  */
-import { readdirSync, readFileSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { CLI_COMMANDS, CLI_ONLY } from "../agent/lib/cli/commands.js";
@@ -32,6 +33,18 @@ describe("contrato de salida del CLI", () => {
     expect(r.json.error).toMatch(/Falta ripor setup/);
     expect(r.json.siguiente).toBe("npm run linky -- ripor login");
     expect(r.stderr).not.toMatch(/at .*\.ts:\d+/);
+  }, 90_000);
+
+  it("onboarding desde la web: LINKY_SECRET_BACKEND=vault usa la bóveda de la persona y sin su llave se rechaza", async () => {
+    const answers = path.join(await tempDir("linky-contract-"), "respuestas.json");
+    writeFileSync(answers, "{}");
+    const base = { LINKY_DATA_DIR: await tempDir("linky-contract-"), LINKY_SECRET_ACTOR: "cli", LINKY_SECRET_BACKEND: "vault" };
+    const [conLlave, sinLlave] = await Promise.all([
+      runCli(["onboarding", "--answers", answers, "--mock"], 60_000, { env: { ...base, LINKY_VAULT_KEY: randomBytes(32).toString("base64") } }),
+      runCli(["onboarding", "--answers", answers, "--mock"], 60_000, { env: base }),
+    ]);
+    expect(conLlave.stdout).not.toMatch(/secret-backend/);
+    expect(JSON.parse(sinLlave.stdout).error).toMatch(/--secret-backend vault necesita LINKY_VAULT_KEY/);
   }, 90_000);
 
   it("entradas inválidas fallan antes de tocar servicios, con un mensaje que dice el formato", async () => {
