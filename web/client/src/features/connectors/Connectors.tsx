@@ -5,6 +5,7 @@ import { canScanRepos } from "../../../../shared/roles";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api, type AzureOrg } from "../../api";
 import { useSession } from "../../state/session";
+import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
@@ -323,7 +324,7 @@ function DevReposList({ onChange }: { onChange?: () => void }) {
           ))}
         </ul>
       ) : (
-        <p className="muted small">Aún no hay repositorios. Busca en la carpeta donde clonas tus proyectos.</p>
+        <EmptyState compact size={44} title="Aún no hay repositorios" text="Busca en la carpeta donde clonas tus proyectos: sus commits y PRs servirán de evidencia." />
       )}
     </div>
   );

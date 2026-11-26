@@ -3,7 +3,7 @@ import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../
 import { MSG } from "../../../../shared/messages";
 import { canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
-import { Isotype, Logotype } from "../../ui/brand";
+import { EmptyState, Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
 import { Icon } from "../../ui/icons";
 import { IconButton, StatusDot, useConfirm, useToast } from "../../ui/primitives";
@@ -278,8 +278,8 @@ export function Sidebar({
               ))}
             </section>
           ))}
-          {!conversations.length && <p className="sidebar__empty">Tus conversaciones aparecerán aquí.</p>}
-          {!!conversations.length && !groups.length && <p className="sidebar__empty">Sin resultados.</p>}
+          {!conversations.length && <EmptyState compact size={44} title="Aún no hay conversaciones" text="Empieza con Nueva conversación o con una sugerencia del chat; aquí quedarán para retomarlas." />}
+          {!!conversations.length && !groups.length && <EmptyState compact live size={44} title="Ninguna conversación coincide" text={`No hay títulos con «${query.trim()}». Prueba con otra palabra.`} />}
         </div>
 
         <div className="sidebar__bottom">

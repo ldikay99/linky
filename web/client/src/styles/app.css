@@ -73,6 +73,65 @@
     transform: translateY(10px) scale(0.92);
   }
 }
+/* Pensando: mira hacia arriba y se balancea despacio; sin guiño para no recargar. */
+.mascot__pupil {
+  transition: transform var(--t-med) var(--ease-out);
+}
+.mascot--thinking .mascot__pupil {
+  transform: translate(1.6px, -2.4px);
+}
+.mascot--thinking .mascot__bird {
+  animation: mascot-think 1.8s var(--ease-in-out) infinite;
+}
+.mascot--thinking .mascot__eye-open,
+.mascot--thinking .mascot__eye-wink {
+  animation: none;
+}
+@keyframes mascot-think {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-5deg) translateY(-1px);
+  }
+}
+
+/* Estados vacíos: la mascota en pequeño, qué pasa y qué hacer */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 28px 20px;
+  text-align: center;
+}
+.empty .mascot {
+  margin-bottom: 6px;
+}
+.empty__title {
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  font-weight: 560;
+}
+.empty__text {
+  max-width: 340px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+.empty__action {
+  margin-top: 8px;
+}
+.empty--compact {
+  gap: 4px;
+  padding: 18px 12px;
+}
+.empty--compact .empty__title {
+  font-size: var(--fs-sm);
+}
+.empty--compact .empty__text {
+  font-size: var(--fs-xs);
+}
 .logotype {
   font-weight: 650;
   letter-spacing: -0.045em;
@@ -1087,11 +1146,6 @@ kbd {
   border-radius: var(--r-xs);
   background: var(--bg-1);
   box-shadow: 0 0 0 1px var(--line-3) inset;
-  font-size: var(--fs-sm);
-}
-.sidebar__empty {
-  padding: 18px 12px;
-  color: var(--text-4);
   font-size: var(--fs-sm);
 }
 .sidebar__bottom {
@@ -3267,6 +3321,15 @@ kbd {
     --header-h: 52px;
     --fs-2xl: 1.6rem;
   }
+  /* La mascota se achica para que las sugerencias y el formulario queden a la vista sin desplazar. */
+  .hello .mascot {
+    width: 72px;
+    height: 72px;
+  }
+  .welcome__content .mascot {
+    width: 96px;
+    height: 96px;
+  }
   .hello__grid,
   .form__grid,
   .form__grid--4 {
@@ -3316,5 +3379,15 @@ kbd {
   }
   .to-bottom {
     bottom: 120px;
+  }
+}
+
+@media (max-height: 640px) {
+  .hello {
+    padding-top: 20px;
+  }
+  .hello .mascot {
+    width: 56px;
+    height: 56px;
   }
 }

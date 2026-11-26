@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import type { ApprovalPart, Attachment, NoticePart, ToolPart, UiMessage } from "../../../../shared/protocol";
 import { cachedUrl, getFile } from "../../fileCache";
-import { Isotype } from "../../ui/brand";
+import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { Button, IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
@@ -180,12 +180,10 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
   const lastIdx = parts.length - 1;
   return (
     <div className="msg msg--assistant">
-      <div className="msg__avatar">
-        <Isotype size={28} />
-      </div>
+      <div className="msg__avatar">{parts.length === 0 && streaming ? <Mascot size={28} mood="thinking" decorative /> : <Isotype size={28} />}</div>
       <div className="msg__content">
         {parts.length === 0 && streaming && (
-          <div className="thinking" aria-label="Pensando">
+          <div className="thinking" role="status" aria-label="Linky está pensando">
             <span />
             <span />
             <span />

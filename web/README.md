@@ -2,7 +2,8 @@
 
 La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
 adjuntos con visor (imágenes, PDF, Word, Excel), dictado por voz, memoria por persona y aprobación de escrituras con
-botones. Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
+botones. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
+vacíos (`client/src/ui/brand.tsx`). Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
 
 | Capa | Tecnología |
 | --- | --- |
