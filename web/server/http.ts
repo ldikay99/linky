@@ -49,10 +49,13 @@ export function parse<T>(schema: z.ZodType<T>, value: unknown, reply: FastifyRep
  */
 export const rateLimitKey = (req: FastifyRequest) => (req.sessionHash ? `s:${req.sessionHash}` : `ip:${req.ip}`);
 
-export async function createHttp(config: Config, opts: { logger?: boolean } = {}): Promise<FastifyInstance> {
+/** Cabeceras que nunca llegan al log (sesión, CSRF, credenciales). */
+const LOG_REDACT = ["req.headers.cookie", "req.headers.authorization", "req.headers['x-linky-csrf']", "res.headers['set-cookie']"];
+
+export async function createHttp(config: Config, opts: { logger?: boolean; logStream?: { write(line: string): unknown } } = {}): Promise<FastifyInstance> {
   const https = config.publicUrl.startsWith("https://");
   const app = Fastify({
-    logger: opts.logger === false ? false : { level: config.dev ? "info" : "warn", redact: ["req.headers.cookie", "req.headers.authorization", "req.headers['x-linky-csrf']"] },
+    logger: opts.logger === false ? false : { level: config.dev ? "info" : "warn", redact: LOG_REDACT, ...(opts.logStream ? { stream: opts.logStream } : {}) },
     bodyLimit: 1024 * 1024,
     // Detrás del proxy TLS (un salto): la IP es la que él agrega, no la que el cliente ponga en X-Forwarded-For.
     trustProxy: https ? (_addr: string, hop: number) => hop < 1 : false,

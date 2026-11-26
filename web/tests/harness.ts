@@ -1,0 +1,144 @@
+/**
+ * La web de las pruebas por HTTP: el servidor con sus rutas reales (acceso, chat, archivos, admin) sobre un store de
+ * prueba, y un navegador que guarda la cookie de sesión y el CSRF como la interfaz. Lo usan las pruebas de acceso, de
+ * seguridad y de punta a punta.
+ */
+import { randomBytes } from "node:crypto";
+import type { Writable } from "node:stream";
+import Fastify, { type FastifyInstance, type RouteOptions } from "fastify";
+import cookie from "@fastify/cookie";
+import fastifyStatic from "@fastify/static";
+import { expect } from "vitest";
+import { MSG } from "../shared/messages.js";
+import type { AccountLink, StreamEvent } from "../shared/protocol.js";
+import { createAi, type Ai } from "../server/ai/providers.js";
+import { loadConfig, type Config } from "../server/config.js";
+import { runCuentas } from "../server/cuentas.js";
+import { createFiles } from "../server/files/files.js";
+import { createHttp } from "../server/http.js";
+import { createConnectors } from "../server/linky/connectors.js";
+import { createWorkspaces } from "../server/linky/workspace.js";
+import { createMemory } from "../server/memory/memory.js";
+import { registerRoutes } from "../server/routes.js";
+import { SESSION_COOKIE, createAuth } from "../server/security/auth.js";
+import type { Argon2Params } from "../server/security/password.js";
+import type { OpenedStore } from "../server/store/db.js";
+import { openTestStore, type Backend, type TestStore } from "./stores.js";
+
+/** Parámetros bajos solo para que las pruebas sean rápidas; los de producción se prueban en password.test.ts. */
+export const FAST: Argon2Params = { memoryKiB: 1024, passes: 1, parallelism: 1 };
+export const HOST = "127.0.0.1:4780";
+export const ORIGIN = `http://${HOST}`;
+export const GOOD = "una frase larga que solo yo sé";
+
+export type Workspaces = ReturnType<typeof createWorkspaces>;
+export type App = { app: FastifyInstance; store: OpenedStore; config: Config; t: TestStore; routes: RouteOptions[]; workspaces: Workspaces };
+
+export type AppExtras = {
+  /** Proveedor de IA de la prueba (p. ej. un modelo simulado); por defecto, el de la configuración (ninguno). */
+  ai?: Ai;
+  /** Ajusta los espacios de Linky (p. ej. el entorno con el que corre el CLI). */
+  workspaces?: (base: Workspaces) => Workspaces;
+  /** Destino del log del servidor endurecido (solo con `hardened`). */
+  logStream?: Writable;
+  /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
+  staticDir?: string;
+};
+
+/** `hardened`: el servidor del arranque (límites de peticiones y manejador de errores); si no, Fastify con cookies. */
+export async function makeApp(
+  backend: Backend,
+  tenancy: "single" | "multi",
+  overrides: Partial<Config> = {},
+  params: Argon2Params = FAST,
+  hardened = false,
+  extras: AppExtras = {},
+): Promise<App> {
+  const t = await openTestStore(backend);
+  const env = { LINKY_WEB_DATA_DIR: t.dir, LINKY_WEB_TENANCY: tenancy, LINKY_WEB_MASTER_KEY: randomBytes(32).toString("base64"), LINKY_WEB_SECRET_BACKEND: "vault" };
+  const config = { ...loadConfig(env), ...overrides };
+  const ai = extras.ai ?? createAi(config);
+  const app = hardened ? await createHttp(config, extras.logStream ? { logStream: extras.logStream } : { logger: false }) : Fastify();
+  if (!hardened) await app.register(cookie);
+  // Todas las rutas registradas (las de la API y la de prueba), para recorrerlas sin depender de una lista a mano.
+  const routes: RouteOptions[] = [];
+  app.addHook("onRoute", (r) => void routes.push(r));
+  const base = createWorkspaces(config, t.keys);
+  const workspaces = extras.workspaces ? extras.workspaces(base) : base;
+  createAuth(config, t.store, { passwordParams: params }).register(app);
+  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder) }, createConnectors());
+  app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
+  if (extras.staticDir) {
+    await app.register(fastifyStatic, { root: extras.staticDir, index: false, wildcard: false, serveDotFiles: false });
+    app.setNotFoundHandler((req, reply) => {
+      if (req.url.startsWith("/api/") || (req.method !== "GET" && req.method !== "HEAD")) return reply.code(404).send({ error: MSG.notFound });
+      return reply.header("Cache-Control", "no-store").sendFile("index.html");
+    });
+  }
+  await app.ready();
+  return { app, store: t.store, config, t, routes, workspaces };
+}
+
+export type Reply = { status: number; body: Record<string, unknown>; events: StreamEvent[]; cookie?: { name: string; value: string; [attr: string]: unknown }; headers: Record<string, unknown>; raw: string };
+
+/** Eventos de una respuesta SSE del chat. */
+export const sseEvents = (raw: string): StreamEvent[] =>
+  raw
+    .split("\n")
+    .filter((l) => l.startsWith("data: "))
+    .map((l) => JSON.parse(l.slice(6)) as StreamEvent);
+
+/** Navegador de prueba: guarda la cookie de sesión y el CSRF como lo hace la interfaz. */
+export class Browser {
+  sid: string | null = null;
+  csrf = "";
+  constructor(
+    readonly a: App,
+    readonly ip = "203.0.113.10",
+  ) {}
+  async req(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: unknown): Promise<Reply> {
+    const headers: Record<string, string> = { host: HOST };
+    if (this.sid) headers.cookie = `${SESSION_COOKIE}=${this.sid}`;
+    if (method !== "GET") Object.assign(headers, { origin: ORIGIN, "x-linky-csrf": this.csrf, "content-type": "application/json" });
+    const r = await this.a.app.inject({ method, url, headers, remoteAddress: this.ip, ...(method !== "GET" ? { payload: JSON.stringify(payload ?? {}) } : {}) });
+    const set = r.cookies.find((c) => c.name === SESSION_COOKIE);
+    if (set) this.sid = set.value || null;
+    const type = String(r.headers["content-type"] ?? "");
+    const sse = type.startsWith("text/event-stream");
+    const body = type.startsWith("application/json") && r.body ? (JSON.parse(r.body) as Record<string, unknown>) : {};
+    if (typeof body.csrf === "string") this.csrf = body.csrf;
+    return { status: r.statusCode, body, events: sse ? sseEvents(r.body) : [], cookie: set, headers: r.headers, raw: r.body };
+  }
+  login(email: string, password: string) {
+    return this.req("POST", "/api/auth/login", { email, password });
+  }
+  async session() {
+    const r = await this.req("GET", "/api/session");
+    if (r.status === 200) this.csrf = String(r.body.csrf);
+    return r;
+  }
+}
+
+export const tokenOf = (link: string) => link.split("#invitacion=")[1];
+
+/** Primera cuenta admin por la herramienta de cuentas, activada con su enlace. */
+export async function bootstrapAdmin(a: App, email = "admin@empresa.co") {
+  const r = await runCuentas(["admin", "--correo", email, "--nombre", "Ana Admin"], { config: a.config, store: a.store });
+  expect(r.ok).toBe(true);
+  const link = r.lines.join("\n").match(/https?:\/\/\S+#invitacion=\S+/)![0];
+  const b = new Browser(a, "198.51.100.1");
+  expect((await b.req("POST", "/api/auth/accept", { token: tokenOf(link), password: GOOD })).status).toBe(200);
+  expect((await b.session()).status).toBe(200);
+  return b;
+}
+
+/** El admin crea a la persona y ella activa su cuenta con el enlace. */
+export async function addMember(a: App, admin: Browser, email: string, name = "Persona Miembro", ip?: string) {
+  const r = await admin.req("POST", "/api/admin/users", { name, email, role: "member" });
+  expect(r.status).toBe(200);
+  const body = r.body as unknown as AccountLink;
+  const b = new Browser(a, ip);
+  expect((await b.req("POST", "/api/auth/accept", { token: tokenOf(body.link), password: GOOD })).status).toBe(200);
+  expect((await b.session()).status).toBe(200);
+  return { browser: b, user: body.user };
+}
