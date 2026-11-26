@@ -176,6 +176,8 @@ Variables de la web: [web/README.md](web/README.md#variables-de-entorno).
 - Los datos de la persona viven en `~/.linky`, fuera del repo.
 - Ninguna escritura sin preview aprobado; el hash aprobado debe coincidir con el preview vigente.
 - Los mensajes de error salen sin cookies ni cabeceras de autorización.
+- `npm run security` verifica todo en un comando: dependencias, secretos en el repo, accesos por rol, cifrado,
+  sesiones y límites de uso ([qué cubre](CONTRIBUTING.md#seguridad)).
 
 Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y aprobación](docs/ROLES-Y-PERMISOS.md),
 [permisos del PAT](docs/PERMISOS-PAT.md), [vencimiento del PAT](docs/RECORDATORIO-PAT.md).

@@ -223,8 +223,12 @@ export function approvalCard(name: string, history: StoredHistory): ApprovalCard
   return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined };
 }
 
-/** Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). */
-export async function runApproved(name: string, approval: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+/**
+ * Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). Corre hasta el final aunque se cierre la
+ * pestaña: cortarla a mitad dejaría la escritura incierta (hecha en Azure o Ripor pero sin confirmar en Linky).
+ */
+export async function runApproved(name: string, approval: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
+  const ctx: ToolContext = { ...turnCtx, signal: undefined };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
   const { shownPreview, ...input } = approval;
   const preview = approvalPreview(name, ctx.history);

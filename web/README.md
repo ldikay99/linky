@@ -39,7 +39,8 @@ Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y l
 **Aprobar / Cancelar** atada al preview que muestra. Al aprobar, el servidor ejecuta la escritura contra ese preview:
 si después llegó otro, o el `snapshot` de la solicitud no coincide, no escribe nada. Sin preview vigente la tarjeta
 solo deja cancelar. Un preview nuevo deja sin efecto a los anteriores de la misma escritura, y uno que falla también.
-`azure_delete_confirm` exige además el id del work item del preview.
+`azure_delete_confirm` exige además el id del work item del preview. Una escritura aprobada corre hasta el final
+aunque se cierre la pestaña: cortarla a mitad la dejaría incierta.
 
 | Escritura | Preview que la respalda | Tarjeta |
 | --- | --- | --- |
