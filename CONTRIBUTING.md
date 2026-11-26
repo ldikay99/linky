@@ -10,7 +10,7 @@ integrarlo a `main`.
 |---|---|
 | `npm run typecheck` | Tipos del núcleo (`agent/`, `scripts/`, `tests/`) |
 | `npm test` | Núcleo, CLI y MCP con servicios simulados (sin cuentas reales), incluido el contrato CLI ↔ MCP ↔ docs |
-| `npm run web:test` | Web: autenticación, almacenamiento, adjuntos, memoria, aprobaciones y seguridad (SQLite) |
+| `npm run web:test` | Web: autenticación, almacenamiento, adjuntos, memoria, aprobaciones, seguridad y punta a punta (SQLite) |
 | `npm run web:test:pg` | Las mismas pruebas de la web contra PostgreSQL en Docker (lo levanta y, si no estaba corriendo, lo detiene) |
 | `npm --prefix web run typecheck` | Tipos de la web |
 | `npm run scan` | Busca secretos en el árbol (lo corre el pre-commit) |
@@ -37,6 +37,19 @@ temporal y la borra al terminar; dentro de una prueba, las carpetas se crean con
   fijación y CSRF ligado a la sesión (`access`, `auth`).
 - **Límites de uso**: bloqueo por intentos de inicio de sesión, tope de peticiones por persona e IP, tamaño de subidas
   y de cuerpos (`auth`, `access`, `files`).
+
+### Punta a punta
+
+`web/tests/day-e2e.test.ts` registra un día completo desde el chat: la persona pide registrar su día, el asistente
+consulta el día, propone horas por Task, la persona aprueba, se escribe en Azure; luego el preview de Ripor, su
+aprobación y la escritura. Verifica que cada escritura llega una sola vez con los datos correctos, que sin aprobación,
+con un rechazo o cancelando no se escribe nada, que cerrar la pestaña no corta una escritura aprobada y que los
+totales cumplen la jornada (lunes a jueves 8,5 h, viernes 8 h). `web/tests/ui-e2e.test.ts` hace lo mismo desde la
+interfaz compilada en Chrome o Edge sin ventana (sin ninguno de los dos, se salta).
+
+El modelo es simulado y determinista; Azure DevOps y Ripor son servidores HTTP simulados (`web/tests/e2e/fakes.ts`).
+El CLI llega a ellos con `web/tests/e2e/net-guard.mjs`, que bloquea cualquier otro destino y el navegador de Linky:
+nunca se toca Azure, Ripor ni Google reales.
 
 El CI (`.github/workflows/ci.yml`) corre en Windows, macOS y Linux: typecheck, pruebas, `scan`, los dos demos y
 `npm audit` del núcleo; typecheck, pruebas, build y `npm audit` de la web; las pruebas de la web contra PostgreSQL y

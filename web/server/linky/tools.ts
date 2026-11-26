@@ -180,8 +180,12 @@ export function approvalPreview(name: string, history: StoredHistory): string | 
   return undefined;
 }
 
-/** Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). */
-export async function runApproved(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+/**
+ * Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). Corre hasta el final aunque se cierre la
+ * pestaña: cortarla a mitad dejaría la escritura incierta (hecha en Azure o Ripor pero sin confirmar en Linky).
+ */
+export async function runApproved(name: string, input: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
+  const ctx: ToolContext = { ...turnCtx, signal: undefined };
   const preview = approvalPreview(name, ctx.history);
   if (!preview) return { ok: false, text: "No hay un preview previo de esta escritura; primero hay que mostrarlo." };
   const expected = snapshotOf(preview);

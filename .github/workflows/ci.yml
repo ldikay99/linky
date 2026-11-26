@@ -49,8 +49,9 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix web
       - run: npm --prefix web run typecheck
-      - run: npm --prefix web test
+      # Primero el build: la prueba de la interfaz en el navegador usa web/dist si está al día.
       - run: npm --prefix web run build
+      - run: npm --prefix web test
       - run: npm --prefix web audit --audit-level=low
 
   # Pruebas de la web también contra PostgreSQL: el mismo servicio de docker-compose y el mismo script de inicio

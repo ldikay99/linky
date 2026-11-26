@@ -37,7 +37,8 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
 **Aprobar / Rechazar**. Al aprobar, el servidor ejecuta la escritura contra el último preview de ese tipo en la
 conversación; si la solicitud trae `snapshot`, debe coincidir con el de ese preview. `azure_delete_confirm` siempre
-lo exige, junto con el id del work item del preview.
+lo exige, junto con el id del work item del preview. Una escritura aprobada corre hasta el final aunque se cierre la
+pestaña: cortarla a mitad la dejaría incierta.
 
 | Escritura | Preview que la respalda | Tarjeta |
 | --- | --- | --- |
