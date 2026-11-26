@@ -73,6 +73,65 @@
     transform: translateY(10px) scale(0.92);
   }
 }
+/* Pensando: mira hacia arriba y se balancea despacio; sin guiño para no recargar. */
+.mascot__pupil {
+  transition: transform var(--t-med) var(--ease-out);
+}
+.mascot--thinking .mascot__pupil {
+  transform: translate(1.6px, -2.4px);
+}
+.mascot--thinking .mascot__bird {
+  animation: mascot-think 1.8s var(--ease-in-out) infinite;
+}
+.mascot--thinking .mascot__eye-open,
+.mascot--thinking .mascot__eye-wink {
+  animation: none;
+}
+@keyframes mascot-think {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  50% {
+    transform: rotate(-5deg) translateY(-1px);
+  }
+}
+
+/* Estados vacíos: la mascota en pequeño, qué pasa y qué hacer */
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 28px 20px;
+  text-align: center;
+}
+.empty .mascot {
+  margin-bottom: 6px;
+}
+.empty__title {
+  color: var(--text-2);
+  font-size: var(--fs-md);
+  font-weight: 560;
+}
+.empty__text {
+  max-width: 340px;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  text-wrap: pretty;
+}
+.empty__action {
+  margin-top: 8px;
+}
+.empty--compact {
+  gap: 4px;
+  padding: 18px 12px;
+}
+.empty--compact .empty__title {
+  font-size: var(--fs-sm);
+}
+.empty--compact .empty__text {
+  font-size: var(--fs-xs);
+}
 .logotype {
   font-weight: 650;
   letter-spacing: -0.045em;
@@ -1089,11 +1148,6 @@ kbd {
   box-shadow: 0 0 0 1px var(--line-3) inset;
   font-size: var(--fs-sm);
 }
-.sidebar__empty {
-  padding: 18px 12px;
-  color: var(--text-4);
-  font-size: var(--fs-sm);
-}
 .sidebar__bottom {
   padding: 10px var(--pad) 12px;
   border-top: 1px solid var(--line-1);
@@ -1581,6 +1635,95 @@ kbd {
   color: var(--text-3);
 }
 .approval--failed .approval__icon {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
+.approval--uncertain .approval__icon {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.approval__lead {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+/* Datos clave (Ripor: fecha, horas, notas, evidencias): etiqueta a la izquierda, valor a la derecha; apilados en móvil. */
+.approval__fields {
+  margin: 0;
+  padding: 4px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  font-size: var(--fs-sm);
+}
+.approval__field {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+}
+.approval__field + .approval__field {
+  border-top: 1px solid var(--line-1);
+}
+.approval__field dt {
+  color: var(--text-3);
+}
+.approval__field dd {
+  margin: 0;
+  color: var(--text-1);
+  display: grid;
+  gap: 2px;
+}
+.approval__line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval__line a {
+  color: var(--text-1);
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.approval__line a:hover {
+  text-decoration-color: var(--text-2);
+}
+.approval__warnings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.approval__warnings li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.approval__blocked,
+.approval__outcome {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-sm);
+  display: grid;
+  gap: 4px;
+}
+.approval__blocked {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.approval__outcome {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+.approval__outcome.is-bad {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.approval--failed .approval__outcome.is-bad {
   color: var(--danger);
   background: var(--danger-bg);
 }
@@ -3267,6 +3410,15 @@ kbd {
     --header-h: 52px;
     --fs-2xl: 1.6rem;
   }
+  /* La mascota se achica para que las sugerencias y el formulario queden a la vista sin desplazar. */
+  .hello .mascot {
+    width: 72px;
+    height: 72px;
+  }
+  .welcome__content .mascot {
+    width: 96px;
+    height: 96px;
+  }
   .hello__grid,
   .form__grid,
   .form__grid--4 {
@@ -3280,6 +3432,10 @@ kbd {
   }
   .msg__avatar {
     display: none;
+  }
+  .approval__field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
   .composer {
     border-radius: var(--r-xl);
@@ -3316,5 +3472,15 @@ kbd {
   }
   .to-bottom {
     bottom: 120px;
+  }
+}
+
+@media (max-height: 640px) {
+  .hello {
+    padding-top: 20px;
+  }
+  .hello .mascot {
+    width: 56px;
+    height: 56px;
   }
 }

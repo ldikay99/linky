@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ConnectorsResponse, MeetingItem, OnboardingStepId, ProfileForm, SessionInfo } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
-import { Isotype, Logotype, Mascot } from "../../ui/brand";
+import { EmptyState, Isotype, Logotype, Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, StatusDot, TextArea, useToast } from "../../ui/primitives";
 import { canScanRepos } from "../../../../shared/roles";
@@ -211,7 +211,7 @@ function MeetingsStep() {
   return (
     <div className="meetings">
       {error && <p className="muted">No se pudo leer el calendario ({error}). Puedes seguir y hacerlo luego desde el chat.</p>}
-      {!items.length && !error && <p className="muted">No hay eventos por clasificar hoy.</p>}
+      {!items.length && !error && <EmptyState title="No hay eventos por clasificar hoy" text="Cuando tengas reuniones en el calendario, aquí eliges cuáles cuentan como trabajo. También puedes hacerlo luego desde el chat." />}
       <ul className="meetings__list">
         {items.map((m) => (
           <li key={m.title} className={`meeting meeting--${m.status}`}>

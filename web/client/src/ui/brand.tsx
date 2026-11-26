@@ -4,7 +4,7 @@
  * - Logotipo: la palabra "Linky" con ajuste óptico propio.
  * - Imagotipo: isotipo + logotipo.
  */
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 
 export function Isotype({ size = 32, animated = false, tile = true }: { size?: number; animated?: boolean; tile?: boolean }) {
   const id = useId().replace(/:/g, "");
@@ -37,14 +37,21 @@ export function Isotype({ size = 32, animated = false, tile = true }: { size?: n
   );
 }
 
+export type MascotMood = "idle" | "thinking";
+
 /**
  * Linky, la mascota de LinkTIC, redibujada en la paleta oscura de la interfaz (grises; el pico claro es el acento).
- * Guiña cada pocos segundos y se inclina al pasar el puntero; sin movimiento si la persona lo prefiere.
+ * Lleva su propio fondo, así se lee igual sobre cualquier superficie.
+ * - `idle`: guiña cada pocos segundos y se inclina al pasar el puntero.
+ * - `thinking`: mira hacia arriba y se balancea despacio (mientras el asistente prepara la respuesta).
+ * Sin movimiento si la persona lo prefiere. `decorative` la oculta a los lectores de pantalla cuando un texto al lado
+ * ya dice lo mismo (estados vacíos, avatar).
  */
-export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC" }: { size?: number; label?: string }) {
+export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC", mood = "idle", decorative = false }: { size?: number; label?: string; mood?: MascotMood; decorative?: boolean }) {
   const id = useId().replace(/:/g, "");
+  const a11y = decorative ? { "aria-hidden": true, focusable: false } : { role: "img", "aria-label": label };
   return (
-    <svg width={size} height={size} viewBox="0 0 120 120" className="mascot" role="img" aria-label={label}>
+    <svg width={size} height={size} viewBox="0 0 120 120" className={`mascot mascot--${mood}`} {...a11y}>
       <defs>
         <linearGradient id={`h${id}`} x1="0" y1="0" x2="0" y2="1">
           <stop offset="0" stopColor="#26262c" />
@@ -73,11 +80,15 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC" }: { 
           <path d="M20 122 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V122 Z" fill={`url(#s${id})`} />
           <circle cx="39" cy="55" r="13" fill="#6a6a76" />
           <circle cx="81" cy="55" r="13" fill="#6a6a76" />
-          <circle cx="39" cy="54" r="6.6" fill="#0b0b0d" />
-          <circle cx="41.6" cy="51.6" r="2.1" fill="#ffffff" />
+          <g className="mascot__pupil">
+            <circle cx="39" cy="54" r="6.6" fill="#0b0b0d" />
+            <circle cx="41.6" cy="51.6" r="2.1" fill="#ffffff" />
+          </g>
           <g className="mascot__eye-open">
-            <circle cx="81" cy="54" r="6.6" fill="#0b0b0d" />
-            <circle cx="83.6" cy="51.6" r="2.1" fill="#ffffff" />
+            <g className="mascot__pupil">
+              <circle cx="81" cy="54" r="6.6" fill="#0b0b0d" />
+              <circle cx="83.6" cy="51.6" r="2.1" fill="#ffffff" />
+            </g>
           </g>
           <path className="mascot__eye-wink" d="M74.5 55.5 L87 51 M74.5 55.5 L87 59" stroke="#0b0b0d" strokeWidth="3.2" strokeLinecap="round" fill="none" />
           <path d="M48 46 L66 40 C71 46 73 56 70 66 L60 82 L50 66 C47 60 46 52 48 46 Z" fill={`url(#b${id})`} />
@@ -86,6 +97,21 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC" }: { 
         </g>
       </g>
     </svg>
+  );
+}
+
+/**
+ * Estado vacío: la mascota en pequeño, qué pasa y qué hacer. `live` lo anuncia al cambiar (p. ej. una búsqueda sin
+ * resultados).
+ */
+export function EmptyState({ title, text, action, size = 56, compact = false, live = false }: { title: string; text?: ReactNode; action?: ReactNode; size?: number; compact?: boolean; live?: boolean }) {
+  return (
+    <div className={`empty ${compact ? "empty--compact" : ""}`} role={live ? "status" : undefined}>
+      <Mascot size={size} decorative />
+      <p className="empty__title">{title}</p>
+      {text && <p className="empty__text">{text}</p>}
+      {action && <div className="empty__action">{action}</div>}
+    </div>
   );
 }
 

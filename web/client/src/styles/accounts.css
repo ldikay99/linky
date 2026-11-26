@@ -221,6 +221,10 @@
 .audit-list li:nth-child(odd) {
   background: var(--bg-3);
 }
+.audit-list li.audit-list__empty {
+  display: block;
+  background: none;
+}
 .audit-list__at {
   color: var(--text-4);
 }

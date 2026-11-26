@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import type { AccountLink, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { ApiError, api } from "../../api";
+import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
 
@@ -266,7 +267,11 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                     </span>
                   </li>
                 ))}
-                {!secrets.length && <li className="muted small">Sin registros.</li>}
+                {!secrets.length && (
+                  <li className="audit-list__empty">
+                    <EmptyState compact size={44} title="Sin accesos a secretos" text="Aquí aparece cada lectura o cambio de un secreto: quién, cuándo y desde dónde, nunca su valor." />
+                  </li>
+                )}
               </ul>
             )
           ) : audit === null ? (
@@ -283,7 +288,11 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                   {a.detail && <span className="audit-list__detail">{a.detail}</span>}
                 </li>
               ))}
-              {!audit.length && <li className="muted small">Sin registros.</li>}
+              {!audit.length && (
+                <li className="audit-list__empty">
+                  <EmptyState compact size={44} title="Sin actividad registrada" text="Aquí aparecen los accesos, los cambios de cuentas y las aprobaciones de escrituras." />
+                </li>
+              )}
             </ul>
           )}
         </div>

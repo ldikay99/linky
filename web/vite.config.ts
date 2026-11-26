@@ -35,6 +35,8 @@ export default defineConfig({
     // Nada incrustado como data: (fuentes, imágenes): todo se sirve como archivo y la CSP queda estricta.
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 4096,
+    // El aviso de tiempos de plugins depende de la carga del equipo (vaciar dist, copiar pdf.js), no del código.
+    rolldownOptions: { checks: { bundlerTimings: false } },
   },
   server: {
     port: 5173,

@@ -7,6 +7,10 @@ import { loadAzureOrgs, readOrgPat, registerAzureOrg, saveOrgPat, setPrimaryAzur
 import { evaluateRiporPolicy } from "../agent/lib/ripor/policy.js";
 import { buildRiporProfileFromSetup } from "../agent/lib/ripor/setup.js";
 import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
+// Importados al cargar el archivo: dentro de una prueba, cargar el CLI con el equipo ocupado puede pasar de 5 s.
+import { renderBanner } from "../agent/lib/cli/banner.js";
+import { isConversationUrl } from "../agent/lib/chat/browser.js";
+import { chatDraftHash } from "../agent/lib/cli/chatCmd.js";
 
 const ORG = "https://dev.azure.com/ExampleOrg";
 const ME = "user-me";
@@ -211,7 +215,6 @@ describe("campos obligatorios al crear Task", async () => {
 
 describe("bienvenida", () => {
   it("muestra logo y créditos; sin color en salida capturada", async () => {
-    const { renderBanner } = await import("../agent/lib/cli/banner.js");
     const plain = renderBanner({ color: false });
     expect(plain).toContain("██╗     ██╗███╗   ██╗");
     expect(plain).toContain("por Jonathan Contreras");
@@ -222,7 +225,6 @@ describe("bienvenida", () => {
 
 describe("google chat (determinista)", () => {
   it("reconoce conversaciones de Chat standalone y dentro de Gmail; rechaza home/marketing", async () => {
-    const { isConversationUrl } = await import("../agent/lib/chat/browser.js");
     expect(isConversationUrl("https://chat.google.com/u/0/app/chat/AbCdEf12345")).toBe(true);
     expect(isConversationUrl("https://chat.google.com/room/AAAAxyz")).toBe(true);
     expect(isConversationUrl("https://mail.google.com/chat/u/0/#chat/dm/AbC123")).toBe(true);
@@ -232,7 +234,6 @@ describe("google chat (determinista)", () => {
   });
 
   it("el hash del borrador cambia con el texto o el destino", async () => {
-    const { chatDraftHash } = await import("../agent/lib/cli/chatCmd.js");
     const a = chatDraftHash("hola", "https://chat.google.com/u/0/app/chat/X1");
     expect(chatDraftHash("hola", "https://chat.google.com/u/0/app/chat/X1")).toBe(a);
     expect(chatDraftHash("hola!", "https://chat.google.com/u/0/app/chat/X1")).not.toBe(a);

@@ -5,6 +5,7 @@
  */
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 import type { Role } from "../../shared/roles.js";
+import type { RiporShown } from "../linky/ripor.js";
 
 export type { Role };
 export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number; disabledAt: number | null };
@@ -53,7 +54,16 @@ export type ApprovalStatus = "approved" | "rejected";
  * Historial del modelo tal como lo guarda Linky: los adjuntos van por id y se hidratan al enviar.
  * `summary` resume lo anterior a `summarizedUpTo` (el historial completo nunca se borra; solo deja de enviarse).
  */
-export type StoredHistory = { messages: unknown[]; previews: Record<string, string>; dayPreviewFile?: string; summary?: string; summarizedUpTo?: number };
+export type StoredHistory = {
+  messages: unknown[];
+  previews: Record<string, string>;
+  dayPreviewFile?: string;
+  /** Vista previa de Ripor vigente (archivo propio y tarjeta) y las ya aplicadas (ver linky/ripor.ts). */
+  ripor?: RiporShown;
+  riporApplied?: string[];
+  summary?: string;
+  summarizedUpTo?: number;
+};
 
 export type StoredConversation = { title: string; transcript: UiMessage[]; history: StoredHistory; updatedAt: number };
 
