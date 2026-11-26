@@ -45,7 +45,8 @@ consulta el día, propone horas por Task, la persona aprueba, se escribe en Azur
 aprobación y la escritura. Verifica que cada escritura llega una sola vez con los datos correctos, que sin aprobación,
 con un rechazo o cancelando no se escribe nada, que cerrar la pestaña no corta una escritura aprobada y que los
 totales cumplen la jornada (lunes a jueves 8,5 h, viernes 8 h). `web/tests/ui-e2e.test.ts` hace lo mismo desde la
-interfaz compilada en Chrome o Edge sin ventana (sin ninguno de los dos, se salta).
+interfaz compilada en Chrome o Edge sin ventana (sin ninguno de los dos, se salta); con
+`LINKY_E2E_SCREENSHOTS=<carpeta>` guarda una captura de cada paso.
 
 El modelo es simulado y determinista; Azure DevOps y Ripor son servidores HTTP simulados (`web/tests/e2e/fakes.ts`).
 El CLI llega a ellos con `web/tests/e2e/net-guard.mjs`, que bloquea cualquier otro destino y el navegador de Linky:

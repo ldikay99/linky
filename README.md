@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/assets/linky-logo.svg" alt="Linky" width="460">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/linky-logo-oscuro.svg">
+    <img src="docs/assets/linky-logo.svg" alt="Linky" width="460">
+  </picture>
 </p>
 
 <p align="center">
@@ -12,6 +15,17 @@
 
 <p align="center"><b>El día de trabajo registrado en Azure DevOps y Ripor por el asistente de IA de cada persona,
 con su aprobación en cada escritura.</b></p>
+
+<p align="center">
+  <a href="#qué-es">Qué es</a> ·
+  <a href="#cómo-funciona">Cómo funciona</a> ·
+  <a href="#interfaz-web">Interfaz web</a> ·
+  <a href="#instalar">Instalar</a> ·
+  <a href="#comandos-y-herramientas-mcp">Comandos</a> ·
+  <a href="#configuración">Configuración</a> ·
+  <a href="#seguridad">Seguridad</a> ·
+  <a href="#documentación">Documentación</a>
+</p>
 
 ---
 
@@ -33,15 +47,42 @@ Linky tiene un solo núcleo, el **CLI** (`agent/lib/cli/main.ts`), y tres formas
 |---|---|---|
 | **CLI** | La persona o un asistente que ejecuta comandos | `npm run linky -- <comando>`; la salida es un objeto JSON |
 | **Servidor MCP** | Cualquier asistente con cliente MCP (stdio) | Cada herramienta ejecuta el comando equivalente del CLI en un proceso hijo |
-| **Web** | El área, desde el navegador (chat con su propio proveedor de IA) | El servidor web ejecuta el CLI por persona; las escrituras se aprueban con botones |
+| **Web** | El área, desde el navegador (chat con su propio proveedor de IA) | El servidor web ejecuta el CLI por persona; las escrituras se aprueban con la tarjeta **Aprobar / Cancelar** |
 
 El CLI y el MCP exponen lo mismo: cada comando tiene su herramienta MCP, salvo los inicios de sesión con navegador
 visible o entrada oculta y la configuración inicial (`CLI_ONLY` en `agent/lib/cli/commands.ts`). La prueba
 `tests/cli-contract.test.ts` verifica esa paridad.
 
 Toda escritura sigue el mismo flujo: **preview** (lo que se enviará, con un hash) → la persona lo revisa → **apply**
-con su aprobación y ese hash → Linky verifica el resultado. Si el resultado queda incierto, se reconcilia antes de
-repetir. Componentes, flujo de datos y módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+con su aprobación y ese hash → Linky verifica el resultado. La persona aprueba con su "sí" al asistente o, en la web,
+con la tarjeta **Aprobar / Cancelar**. Si el resultado queda incierto, se reconcilia antes de repetir. Componentes,
+flujo de datos y módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+
+## Interfaz web
+
+<img src="docs/assets/linky-mascota.svg" alt="Linky, la mascota de LinkTIC" width="88" align="right">
+
+La misma Linky como chat: conectores cifrados, adjuntos con visor, dictado por voz, memoria por persona y aprobación
+de cada escritura con una tarjeta. La mascota de LinkTIC acompaña la bienvenida y los estados vacíos. Corre en el
+equipo de la persona (`npm run web:install && npm run web`), en Docker (`npm run docker:up`) o en el servidor del área
+(`npm run servidor:up`). Instalación y operación: [web/README.md](web/README.md).
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/web-bienvenida.png" alt="Bienvenida de la web con la mascota de LinkTIC"><br><sub><b>Bienvenida.</b> Sugerencias para empezar; escribir, dictar o adjuntar evidencias.</sub></td>
+    <td width="50%"><img src="docs/assets/web-dia.png" alt="El asistente resume el día de trabajo"><br><sub><b>El día.</b> Tasks trabajadas en Azure, horas registradas y lo que falta en Ripor.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/web-aprobar-azure.png" alt="Tarjeta de aprobación de las horas en Azure DevOps"><br><sub><b>Horas en Azure.</b> Nada se escribe hasta pulsar Aprobar.</sub></td>
+    <td><img src="docs/assets/web-aprobar-ripor.png" alt="Tarjeta de aprobación del reporte de Ripor"><br><sub><b>Reporte de Ripor.</b> Fecha, horas frente a la jornada, notas, evidencia, proyecto, tarea y transporte.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/assets/web-conectores.png" alt="Panel de conectores"><br><sub><b>Conectores.</b> Azure con PAT cifrado; estado de Google, Ripor y Google Chat.</sub></td>
+    <td><img src="docs/assets/web-personas.png" alt="Panel de administración de personas"><br><sub><b>Personas</b> (admin, modo <code>multi</code>). Cuentas, roles, auditoría y accesos a secretos.</sub></td>
+  </tr>
+</table>
+
+<sub>Capturas con una persona de prueba y Azure DevOps y Ripor simulados.</sub>
 
 ## Instalar
 
@@ -79,7 +120,11 @@ npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "
 npm run linky -- doctor                                                       # estado y arreglo de cada problema
 ```
 
-Ejemplos de respuestas en `examples/synthetic/`.
+Ejemplos de respuestas en `examples/synthetic/`. `npm run linky -- welcome` muestra el logo y estos pasos:
+
+<p align="center">
+  <img src="docs/assets/cli-welcome.png" alt="Salida de npm run linky -- welcome en una terminal" width="640">
+</p>
 
 ## Comandos y herramientas MCP
 
@@ -178,15 +223,11 @@ Variables de la web: [web/README.md](web/README.md#variables-de-entorno).
 - Los mensajes de error salen sin cookies ni cabeceras de autorización.
 - `npm run security` verifica todo en un comando: dependencias, secretos en el repo, accesos por rol, cifrado,
   sesiones y límites de uso ([qué cubre](CONTRIBUTING.md#seguridad)).
+- Las pruebas de punta a punta registran un día completo desde el chat contra Azure DevOps y Ripor simulados, sin red
+  real: cada escritura llega una sola vez y solo con aprobación ([punta a punta](CONTRIBUTING.md#punta-a-punta)).
 
 Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y aprobación](docs/ROLES-Y-PERMISOS.md),
 [permisos del PAT](docs/PERMISOS-PAT.md), [vencimiento del PAT](docs/RECORDATORIO-PAT.md).
-
-## Interfaz web
-
-La misma Linky como chat: conectores cifrados, adjuntos con visor, dictado por voz, memoria por persona y aprobación
-con botones. Corre en el equipo de la persona (`npm run web:install && npm run web`), en Docker (`npm run docker:up`)
-o en el servidor del área (`npm run servidor:up`). Instalación y operación: [web/README.md](web/README.md).
 
 ## Documentación
 

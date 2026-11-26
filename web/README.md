@@ -1,9 +1,34 @@
 # Linky web
 
+<img src="../docs/assets/linky-mascota.svg" alt="Linky, la mascota de LinkTIC" width="96" align="right">
+
 La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
 adjuntos con visor (imágenes, PDF, Word, Excel), dictado por voz, memoria por persona y aprobación de escrituras con
-botones. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
-vacíos (`client/src/ui/brand.tsx`). Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
+la tarjeta **Aprobar / Cancelar**. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
+vacíos (`client/src/ui/brand.tsx`; la misma figura en [docs/assets/linky-mascota.svg](../docs/assets/linky-mascota.svg)).
+Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
+
+<table>
+  <tr>
+    <td width="50%"><img src="../docs/assets/web-bienvenida.png" alt="Bienvenida con la mascota de LinkTIC"><br><sub><b>Bienvenida.</b> Sugerencias, dictado y adjuntos; la barra lateral guarda las conversaciones.</sub></td>
+    <td width="50%"><img src="../docs/assets/web-dia.png" alt="El asistente resume el día con linky_day"><br><sub><b>El día</b> (<code>linky_day</code>). Tasks de Azure, horas registradas, Ripor pendiente y fuentes que no cargaron.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="../docs/assets/web-aprobar-azure.png" alt="Tarjeta de aprobación de horas en Azure"><br><sub><b>Registrar horas en Azure</b> (<code>azure_hours_apply</code>). La tarjeta muestra el preview de <code>azure_hours</code>.</sub></td>
+    <td><img src="../docs/assets/web-aprobar-ripor.png" alt="Tarjeta de aprobación del reporte de Ripor"><br><sub><b>Registrar en Ripor</b> (<code>ripor_apply</code>). Fecha, horas frente a la jornada, notas, evidencia, proyecto, tarea y transporte.</sub></td>
+  </tr>
+  <tr>
+    <td><img src="../docs/assets/web-ripor-aprobado.png" alt="Reporte de Ripor aprobado y aplicado"><br><sub><b>Aprobado y aplicado.</b> El resultado queda en la tarjeta; una segunda aprobación no escribe dos veces.</sub></td>
+    <td><img src="../docs/assets/web-conectores.png" alt="Panel de conectores"><br><sub><b>Conectores.</b> Azure con PAT cifrado y el estado de cada servicio con su arreglo.</sub></td>
+  </tr>
+</table>
+
+<sub>Capturas en modo <code>multi</code> con una persona de prueba, Azure DevOps y Ripor simulados.</sub>
+
+**Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
+[Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
+[Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso-modo-multi) ·
+[Base de datos](#base-de-datos) · [Variables de entorno](#variables-de-entorno)
 
 | Capa | Tecnología |
 | --- | --- |
@@ -211,6 +236,11 @@ npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apell
 ```
 
 En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**.
+
+<p align="center">
+  <img src="../docs/assets/web-personas.png" alt="Panel Personas: cuentas, roles, auditoría y accesos a secretos" width="760"><br>
+  <sub><b>Personas</b> (admin): crear cuentas, enlace nuevo, rol, desactivar; pestañas de auditoría y accesos a secretos.</sub>
+</p>
 
 | Comando de `web:cuentas` | Qué hace |
 | --- | --- |

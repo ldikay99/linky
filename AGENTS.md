@@ -86,7 +86,7 @@ En este orden; pregunta solo lo que falte.
 
 `web/` es la misma Linky con interfaz de chat ([web/README.md](web/README.md)). Usa estas mismas reglas (su asistente
 las lee desde la sección "Uso diario" de este archivo y desde las skills) y las mismas herramientas; las escrituras se
-aprueban con botones y el proveedor de IA lo fija quien despliega.
+aprueban con la tarjeta **Aprobar / Cancelar** y el proveedor de IA lo fija quien despliega.
 
 ## Contribuir
 
