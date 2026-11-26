@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 import { applyPreview, reconcileClientKey } from "../apply/apply.js";
 import { previewDayChanges } from "../apply/preview.js";
 import { createHttpAzureClient, createMockAzureClient } from "../azure/client.js";
-import { createMockRiporUiAdapter } from "../browser/adapter.js";
 import { defaultBrowserCapabilities } from "../browser/capabilities.js";
 import { cleanupLinkyBrowsers } from "../browser/cleanup.js";
 import { riporBrowserProfileDir } from "../browser/paths.js";
@@ -57,6 +56,7 @@ import {
   fillDraftDefaults,
   futureDateBlocker,
   requireRiporSetup,
+  mockRiporAdapter,
   riporAdapterFor,
   riporSuggestion,
   type RiporDraftPayload,
@@ -321,7 +321,7 @@ async function cmdRiporApply() {
   if (future) throw new Error(future);
 
   const before = preview.before && preview.reportId ? { [preview.dateYmd]: [{ id: preview.reportId, hours: preview.before.hours, summary: preview.before.description }] } : undefined;
-  const adapter = riporMock() ? createMockRiporUiAdapter({ existing: before }) : await riporAdapterFor(profile, false);
+  const adapter = riporMock() ? await mockRiporAdapter({ existing: before }) : await riporAdapterFor(profile, false);
   const result = await applyRiporMutation({
     adapter,
     profile,
@@ -346,7 +346,7 @@ async function cmdRiporDeletePreview() {
   if (!dateYmd || !id) throw new Error("Delete preview requiere --date YYYY-MM-DD y --id <reportId>");
   const profile = requireRiporSetup(await loadRiporProfile(dataDir));
   const adapter = riporMock()
-    ? createMockRiporUiAdapter({ existing: { [dateYmd]: [{ id, hours: Number(arg("--hours") ?? 8.5) }] } })
+    ? await mockRiporAdapter({ existing: { [dateYmd]: [{ id, hours: Number(arg("--hours") ?? 8.5) }] } })
     : await riporAdapterFor(profile, false);
   const preview = await previewRiporMutation({ adapter, profile, op: "delete", dateYmd, reportId: id });
   const out = arg("--out") ?? path.join(linkyDataDir(dataDir), "last-ripor-delete-preview.json");

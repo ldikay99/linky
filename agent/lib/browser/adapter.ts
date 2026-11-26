@@ -69,6 +69,8 @@ export function createMockRiporUiAdapter(seed?: {
   tasks?: string[];
   transports?: string[];
   existing?: Record<string, Array<{ id: string; hours: number; summary?: string }>>;
+  /** Siguiente id de reporte (mock-<n>), para que dos procesos no repitan ids. */
+  nextId?: number;
 }): RiporUiAdapter {
   const state = {
     projects: seed?.projects ?? ["[MOCK no verificado] Área Demo A", "[MOCK no verificado] Área Demo B"],
@@ -85,7 +87,7 @@ export function createMockRiporUiAdapter(seed?: {
       "[MOCK no verificado] apps de movilidad",
     ],
     existing: seed?.existing ?? ({} as Record<string, Array<{ id: string; hours: number; summary?: string }>>),
-    nextId: 1,
+    nextId: seed?.nextId ?? 1,
     pending: false,
   };
 

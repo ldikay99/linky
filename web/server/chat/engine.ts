@@ -12,7 +12,7 @@ import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
-import { APPROVALS, LABELS, approvalPreview, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
+import { APPROVALS, LABELS, approvalCard, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
 import type { createWorkspaces } from "../linky/workspace.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
@@ -39,19 +39,6 @@ export function aiErrorMessage(e: unknown): string {
   if (status === 429 || status === 529 || status === 503) return MSG.aiRate;
   if ((e as Error)?.name === "TimeoutError") return MSG.timeout;
   return MSG.aiFailed;
-}
-
-export function summaryLines(text?: string): string[] {
-  if (!text) return ["No hay preview para mostrar."];
-  try {
-    const j = JSON.parse(text) as Record<string, unknown>;
-    const pick = j.mostrarAlUsuario ?? j.humanSummary ?? j.resumen ?? j.texto ?? j.text;
-    if (Array.isArray(pick)) return pick.map(String);
-    if (typeof pick === "string") return pick.split("\n");
-    return JSON.stringify(j, null, 2).split("\n").slice(0, 60);
-  } catch {
-    return text.split("\n").slice(0, 60);
-  }
 }
 
 /** Convierte el historial guardado en mensajes del modelo; solo los últimos turnos llevan los bytes de adjuntos. */
@@ -291,8 +278,10 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   history.messages.push(...((await result.responseMessages) as unknown[]));
   for (const call of approvalCalls) {
     const id = randomUUID();
-    await deps.store.addApproval({ id, userId: user.id, conversationId: ctx.conversationId, toolCallId: call.toolCallId, toolName: call.toolName, input: call.input });
-    sink.pushPart({ type: "approval", id, toolName: call.toolName, title: APPROVALS[call.toolName].title, summary: summaryLines(approvalPreview(call.toolName, history)), status: "pending" });
+    // La aprobación queda atada al preview que muestra la tarjeta (shownPreview), no al que haya al hacer clic.
+    const { shown, ...card } = approvalCard(call.toolName, history);
+    await deps.store.addApproval({ id, userId: user.id, conversationId: ctx.conversationId, toolCallId: call.toolCallId, toolName: call.toolName, input: shown ? { ...call.input, shownPreview: shown } : call.input });
+    sink.pushPart({ type: "approval", id, toolName: call.toolName, ...card, status: "pending" });
   }
 }
 
@@ -341,9 +330,9 @@ async function settleApproval(
   let output: { type: "text"; value: string } | { type: "execution-denied"; reason: string };
   if (input.approve) {
     const r = await runApproved(row.toolName, row.input, ctx);
-    const status = r.ok ? "approved" : "failed";
-    if (part) Object.assign(part, { status, result: clip(r.text, 20_000) });
-    emit({ type: "part-update", id: row.id, patch: { status, result: clip(r.text, 20_000) } });
+    const patch: Partial<ApprovalPart> = { status: r.ok ? "approved" : r.uncertain ? "uncertain" : "failed", result: clip(r.text, 20_000), ...(r.outcome ? { outcome: r.outcome } : {}) };
+    if (part) Object.assign(part, patch);
+    emit({ type: "part-update", id: row.id, patch });
     output = { type: "text", value: r.ok ? clip(r.text, 60_000) : `ERROR: ${clip(r.text, 8000)}` };
   } else {
     if (part) part.status = "rejected";

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useId, useState } from "react";
 import type { ApprovalPart, Attachment, NoticePart, ToolPart, UiMessage } from "../../../../shared/protocol";
 import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
@@ -35,47 +35,120 @@ function ToolCard({ part }: { part: ToolPart }) {
   );
 }
 
+const APPROVAL_STATUS: Record<ApprovalPart["status"], string> = {
+  pending: "Esperando tu aprobación",
+  approved: "Aprobado y aplicado",
+  rejected: "Cancelado: no se escribió nada",
+  failed: "No se aplicó",
+  uncertain: "Resultado incierto: hay que conciliar antes de repetir",
+};
+
+/** Un valor de la tarjeta: cada línea aparte y los enlaces http(s) como enlaces (nunca otro esquema). */
+function FieldValue({ value }: { value: string }) {
+  return (
+    <>
+      {value.split("\n").map((line, i) => (
+        <span key={i} className="approval__line">
+          {/^https?:\/\/\S+$/i.test(line) ? (
+            <a href={line} target="_blank" rel="noopener noreferrer">
+              {line}
+            </a>
+          ) : (
+            line
+          )}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: (id: string, approve: boolean) => void; busy: boolean }) {
   const [choice, setChoice] = useState<boolean | null>(null);
+  const titleId = useId();
   const pending = part.status === "pending";
   const working = pending && choice !== null && busy;
-  const statusText = { pending: "Esperando tu aprobación", approved: "Aprobado y aplicado", rejected: "Rechazado", failed: "No se pudo aplicar" }[part.status];
+  const statusText = working ? (choice ? "Aplicando…" : "Cancelando…") : pending && part.blocked ? "No se puede aprobar todavía" : APPROVAL_STATUS[part.status];
+  const fields = part.fields ?? [];
+  const bad = part.status === "failed" || part.status === "uncertain";
   return (
-    <div className={`approval approval--${part.status}`}>
+    <section className={`approval approval--${part.status}`} aria-labelledby={titleId}>
       <div className="approval__head">
         <span className="approval__icon">
-          <Icon name="shield" size={18} />
+          <Icon name={bad ? "alert" : part.status === "approved" ? "check" : "shield"} size={18} />
         </span>
         <div>
-          <p className="approval__title">{part.title}</p>
-          <p className="approval__status">{working ? "Aplicando…" : statusText}</p>
+          <p className="approval__title" id={titleId}>
+            {part.title}
+          </p>
+          <p className="approval__status" aria-live="polite">
+            {statusText}
+          </p>
         </div>
       </div>
-      <ul className="approval__summary">
-        {part.summary.map((l, i) => (
-          <li key={i}>{l}</li>
-        ))}
-      </ul>
-      {part.result && part.status !== "pending" && (
+      {fields.length > 0 && part.summary[0] && <p className="approval__lead">{part.summary[0]}</p>}
+      {fields.length > 0 ? (
+        <dl className="approval__fields">
+          {fields.map((f) => (
+            <div key={f.label} className="approval__field">
+              <dt>{f.label}</dt>
+              <dd>
+                <FieldValue value={f.value} />
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        part.summary.length > 0 && (
+          <ul className="approval__summary">
+            {part.summary.map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+        )
+      )}
+      {!!part.warnings?.length && (
+        <ul className="approval__warnings">
+          {part.warnings.map((w, i) => (
+            <li key={i}>
+              <Icon name="info" size={14} /> {w}
+            </li>
+          ))}
+        </ul>
+      )}
+      {pending && part.blocked && (
+        <p className="approval__blocked">
+          <Icon name="alert" size={15} /> {part.blocked}
+        </p>
+      )}
+      {!pending && !!part.outcome?.length && (
+        <div className={`approval__outcome ${bad ? "is-bad" : ""}`} role={bad ? "alert" : "status"}>
+          {part.outcome.map((l, i) => (
+            <p key={i}>{l}</p>
+          ))}
+        </div>
+      )}
+      {part.result && !pending && (
         <details className="approval__result">
-          <summary>Ver resultado</summary>
+          <summary>Ver detalle</summary>
           <pre>{pretty(part.result)}</pre>
         </details>
       )}
       {pending && (
         <div className="approval__actions">
-          <Button
-            variant="primary"
-            icon="check"
-            loading={working && choice === true}
-            disabled={busy}
-            onClick={() => {
-              setChoice(true);
-              onDecide(part.id, true);
-            }}
-          >
-            Aprobar
-          </Button>
+          {!part.blocked && (
+            <Button
+              variant="primary"
+              icon="check"
+              loading={working && choice === true}
+              disabled={busy}
+              onClick={() => {
+                setChoice(true);
+                onDecide(part.id, true);
+              }}
+            >
+              Aprobar
+            </Button>
+          )}
           <Button
             variant="ghost"
             icon="x"
@@ -86,11 +159,11 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
               onDecide(part.id, false);
             }}
           >
-            Rechazar
+            Cancelar
           </Button>
         </div>
       )}
-    </div>
+    </section>
   );
 }
 

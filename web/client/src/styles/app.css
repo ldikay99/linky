@@ -1638,6 +1638,95 @@ kbd {
   color: var(--danger);
   background: var(--danger-bg);
 }
+.approval--uncertain .approval__icon {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.approval__lead {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+/* Datos clave (Ripor: fecha, horas, notas, evidencias): etiqueta a la izquierda, valor a la derecha; apilados en móvil. */
+.approval__fields {
+  margin: 0;
+  padding: 4px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  font-size: var(--fs-sm);
+}
+.approval__field {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+}
+.approval__field + .approval__field {
+  border-top: 1px solid var(--line-1);
+}
+.approval__field dt {
+  color: var(--text-3);
+}
+.approval__field dd {
+  margin: 0;
+  color: var(--text-1);
+  display: grid;
+  gap: 2px;
+}
+.approval__line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.approval__line a {
+  color: var(--text-1);
+  text-decoration: underline;
+  text-decoration-color: var(--line-3);
+  text-underline-offset: 3px;
+}
+.approval__line a:hover {
+  text-decoration-color: var(--text-2);
+}
+.approval__warnings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.approval__warnings li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+}
+.approval__blocked,
+.approval__outcome {
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  font-size: var(--fs-sm);
+  display: grid;
+  gap: 4px;
+}
+.approval__blocked {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.approval__outcome {
+  color: var(--ok);
+  background: var(--ok-bg);
+}
+.approval__outcome.is-bad {
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+.approval--failed .approval__outcome.is-bad {
+  color: var(--danger);
+  background: var(--danger-bg);
+}
 .approval__title {
   font-weight: 620;
   font-size: var(--fs-md);
@@ -3343,6 +3432,10 @@ kbd {
   }
   .msg__avatar {
     display: none;
+  }
+  .approval__field {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
   }
   .composer {
     border-radius: var(--r-xl);

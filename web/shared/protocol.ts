@@ -23,14 +23,28 @@ export type ToolPart = {
   ms?: number;
 };
 
-export type ApprovalPart = {
+/** Lo que la tarjeta de aprobación le muestra a la persona antes de decidir. */
+export type ApprovalCard = {
+  title: string;
+  /** Líneas del preview (o el encabezado, si hay `fields`). */
+  summary: string[];
+  /** Datos clave en pares etiqueta/valor (p. ej. fecha, horas, notas y evidencias de Ripor). */
+  fields?: Array<{ label: string; value: string }>;
+  warnings?: string[];
+  /** Motivo por el que no se puede aprobar (sin preview vigente): la tarjeta solo deja cancelar. */
+  blocked?: string;
+};
+
+export type ApprovalPart = ApprovalCard & {
   type: "approval";
   id: string;
   toolName: string;
-  title: string;
-  summary: string[];
-  status: "pending" | "approved" | "rejected" | "failed";
+  /** uncertain: no se sabe si la escritura quedó; se concilia antes de repetir. */
+  status: "pending" | "approved" | "rejected" | "failed" | "uncertain";
+  /** Salida completa de la escritura (detalle). */
   result?: string;
+  /** Resultado en palabras para la persona. */
+  outcome?: string[];
 };
 
 export type NoticePart = {

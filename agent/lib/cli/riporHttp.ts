@@ -12,7 +12,7 @@ import { expectedHoursForDate } from "../ripor/schedule.js";
 import { loadRiporJournal, reconcileRiporJournalEntry } from "../ripor/journal.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { errorLine } from "../security/redact.js";
-import { writePrivateJson } from "../storage/jsonFile.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { argvHelpers, dateArg, type Argv } from "./args.js";
 import { LinkyError, printJson } from "./output.js";
 import type { RiporSetupInput } from "../ripor/setup.js";
@@ -60,8 +60,37 @@ export function futureDateBlocker(dateYmd: string, now = new Date()): string | u
   return dateYmd > today ? `Fecha futura ${dateYmd} (hoy en la zona de la jornada: ${today}): no se reportan horas por adelantado.` : undefined;
 }
 
+type MockReports = Record<string, Array<{ id: string; hours: number; summary?: string }>>;
+type MockRiporState = { existing?: MockReports; nextId?: number; applyError?: string };
+
+/**
+ * Ripor simulado (`--mock` o LINKY_RIPOR_MODE=mock): nunca toca Ripor real. Con LINKY_RIPOR_MOCK_STATE=<archivo.json>
+ * sus reportes viven en ese archivo de un proceso a otro (preview y apply de punta a punta) y `applyError` simula un
+ * guardado incierto; sin él, cada proceso parte de `seed`.
+ */
+export async function mockRiporAdapter(seed?: { existing?: MockReports }): Promise<RiporUiAdapter> {
+  const file = process.env.LINKY_RIPOR_MOCK_STATE;
+  if (!file) return createMockRiporUiAdapter(seed);
+  const state = await readJsonFileOr<MockRiporState>(file, {});
+  const existing = state.existing ?? {};
+  const nextId = state.nextId ?? 1;
+  const adapter = createMockRiporUiAdapter({ existing: structuredClone(existing), nextId });
+  return {
+    ...adapter,
+    async applyUiAction(action) {
+      if (state.applyError) throw new Error(state.applyError);
+      const r = await adapter.applyUiAction(action);
+      if (r.ok) {
+        existing[action.dateYmd] = (await adapter.listReportsForDate(action.dateYmd)).map(({ id, hours, summary }) => ({ id, hours, summary }));
+        await writePrivateJson(file, { ...state, existing, nextId: action.op === "create" ? nextId + 1 : nextId });
+      }
+      return r;
+    },
+  };
+}
+
 export async function riporAdapterFor(profile: RiporProfile, mock: boolean): Promise<RiporUiAdapter> {
-  if (mock) return createMockRiporUiAdapter();
+  if (mock) return mockRiporAdapter();
   return (await openRiporHttpFresh(profile)).adapter;
 }
 

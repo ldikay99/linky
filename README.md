@@ -165,6 +165,7 @@ Contrato completo en `agent/lib/cli/output.ts`.
 | `LINKY_AZURE_PAT`, `LINKY_RIPOR_COOKIE` | PAT de Azure y cookie de Ripor por entorno; si están, se usan antes que lo guardado |
 | `LINKY_AZURE_PAT_INPUT` | PAT para `azure connect` sin terminal interactiva; se borra del entorno al leerlo |
 | `LINKY_AZURE_MODE=mock`, `LINKY_RIPOR_MODE=mock` | Dobles en memoria de Azure y Ripor (igual que `--mock`) |
+| `LINKY_RIPOR_MOCK_STATE` | Con Ripor simulado: archivo JSON donde guarda sus reportes entre procesos (preview y apply de punta a punta); `applyError` simula un guardado incierto |
 
 Variables de la web: [web/README.md](web/README.md#variables-de-entorno).
 

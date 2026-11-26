@@ -36,9 +36,10 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
-**Aprobar / Rechazar**. Al aprobar, el servidor ejecuta la escritura contra el último preview de ese tipo en la
-conversación; si la solicitud trae `snapshot`, debe coincidir con el de ese preview. `azure_delete_confirm` siempre
-lo exige, junto con el id del work item del preview.
+**Aprobar / Cancelar** atada al preview que muestra. Al aprobar, el servidor ejecuta la escritura contra ese preview:
+si después llegó otro, o el `snapshot` de la solicitud no coincide, no escribe nada. Sin preview vigente la tarjeta
+solo deja cancelar. Un preview nuevo deja sin efecto a los anteriores de la misma escritura, y uno que falla también.
+`azure_delete_confirm` exige además el id del work item del preview.
 
 | Escritura | Preview que la respalda | Tarjeta |
 | --- | --- | --- |
@@ -51,6 +52,16 @@ lo exige, junto con el id del work item del preview.
 
 Las fotos de evidencia de una Task salen de los adjuntos de la conversación (`attachment_path`); una ruta fuera de
 ellos se rechaza.
+
+**Ripor** (`server/linky/ripor.ts`): las reglas son las del núcleo (sin fechas en la descripción, jornada de 8,5 h
+lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview con bloqueos no queda para aprobar.
+
+- La tarjeta muestra fecha, horas frente a la jornada, notas, evidencias, proyecto, tarea y transporte.
+- Cada preview se guarda en un archivo propio de la conversación y se aplica ese mismo archivo con su hash; el núcleo
+  lo recalcula contra Ripor y, si algo cambió, no escribe.
+- Aplicado o incierto, el preview se consume: una segunda aprobación no escribe dos veces.
+- Si no se sabe si Ripor guardó, la tarjeta queda en **Resultado incierto** y no se repite hasta conciliar
+  (`ripor_reconcile`).
 
 ## Contexto y memoria
 
