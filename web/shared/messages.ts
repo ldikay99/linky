@@ -36,6 +36,7 @@ export const MSG = {
   userNotFound: "Persona no encontrada.",
   selfChange: "No puedes cambiar tu propio rol ni desactivar tu cuenta.",
   userDisabled: "Esa cuenta está desactivada. Reactívala primero.",
+  backupBusy: "Ya hay un respaldo o una prueba en curso. Espera a que termine.",
   ownerChange: "La cuenta dueña del equipo no se cambia desde aquí.",
 
   // chat

@@ -69,9 +69,58 @@ const Env = z.object({
   LINKY_WEB_DATABASE_CA_FILE: z.string().optional(),
   /** 1 solo en una red privada del mismo anfitrión (red interna de Docker Compose): permite sslmode=disable fuera de loopback. */
   LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: z.enum(["0", "1"]).default("0"),
+  /** Respaldos automáticos de la base y los adjuntos: cada cuántas horas (0 los apaga) y cuántos se conservan. */
+  LINKY_WEB_RESPALDO_CADA_H: z.coerce.number().min(0).max(24 * 30).default(24),
+  LINKY_WEB_RESPALDO_RETENER: z.coerce.number().int().min(1).max(365).default(7),
+  /** Carpeta de los respaldos. Mejor un volumen o disco distinto del de los datos. Por defecto, respaldos/ en el directorio de datos. */
+  LINKY_WEB_RESPALDO_DIR: z.string().optional(),
+  /** Porcentaje de uso del disco desde el que el panel de administración avisa. */
+  LINKY_WEB_DISCO_ALERTA_PCT: z.coerce.number().int().min(50).max(99).default(85),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
+
+type EnvVars = z.infer<typeof Env>;
+
+function databaseOf(e: Pick<EnvVars, "DATABASE_URL" | "LINKY_WEB_DATABASE_PASSWORD_FILE" | "LINKY_WEB_DATABASE_CA_FILE" | "LINKY_WEB_DATABASE_ALLOW_PLAINTEXT">) {
+  const databaseUrl = e.DATABASE_URL?.trim();
+  if (databaseUrl && e.LINKY_WEB_DATABASE_PASSWORD_FILE) recordSecretAccess("database.password", "read", "ok", "file");
+  return databaseUrl
+    ? {
+        url: databaseUrl,
+        password: e.LINKY_WEB_DATABASE_PASSWORD_FILE ? readFileSync(e.LINKY_WEB_DATABASE_PASSWORD_FILE, "utf8").trim() : undefined,
+        ca: e.LINKY_WEB_DATABASE_CA_FILE ? readFileSync(e.LINKY_WEB_DATABASE_CA_FILE, "utf8") : undefined,
+        allowPlaintext: e.LINKY_WEB_DATABASE_ALLOW_PLAINTEXT === "1",
+      }
+    : null;
+}
+
+function respaldoOf(e: Pick<EnvVars, "LINKY_WEB_RESPALDO_CADA_H" | "LINKY_WEB_RESPALDO_RETENER" | "LINKY_WEB_RESPALDO_DIR" | "LINKY_WEB_DISCO_ALERTA_PCT">, dataDir: string) {
+  return {
+    /** 0: respaldos automáticos apagados (el comando manual sigue disponible). */
+    everyMs: Math.round(e.LINKY_WEB_RESPALDO_CADA_H * 3600_000),
+    retain: e.LINKY_WEB_RESPALDO_RETENER,
+    dir: path.resolve(e.LINKY_WEB_RESPALDO_DIR?.trim() || path.join(dataDir, "respaldos")),
+    diskAlertPct: e.LINKY_WEB_DISCO_ALERTA_PCT,
+  };
+}
+
+/** Lo que usan el respaldo y la restauración: directorio de datos, base y política de respaldos. Sin clave maestra ni proveedor de IA. */
+export function loadStorageConfig(env: NodeJS.ProcessEnv = process.env) {
+  const e = Env.pick({
+    LINKY_WEB_DATA_DIR: true,
+    DATABASE_URL: true,
+    LINKY_WEB_DATABASE_PASSWORD_FILE: true,
+    LINKY_WEB_DATABASE_CA_FILE: true,
+    LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: true,
+    LINKY_WEB_RESPALDO_CADA_H: true,
+    LINKY_WEB_RESPALDO_RETENER: true,
+    LINKY_WEB_RESPALDO_DIR: true,
+    LINKY_WEB_DISCO_ALERTA_PCT: true,
+  }).parse(env);
+  const dataDir = path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web"));
+  return { dataDir, database: databaseOf(e), respaldo: respaldoOf(e, dataDir) };
+}
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
@@ -102,16 +151,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   if ((e.LINKY_WEB_TENANCY === "multi" || e.LINKY_WEB_SECRET_BACKEND === "vault") && !e.LINKY_WEB_MASTER_KEY) {
     throw new Error("En modo multi la clave maestra va por LINKY_WEB_MASTER_KEY (o el gestor de secretos del despliegue).");
   }
-  const databaseUrl = e.DATABASE_URL?.trim();
-  if (databaseUrl && e.LINKY_WEB_DATABASE_PASSWORD_FILE) recordSecretAccess("database.password", "read", "ok", "file");
-  const database = databaseUrl
-    ? {
-        url: databaseUrl,
-        password: e.LINKY_WEB_DATABASE_PASSWORD_FILE ? readFileSync(e.LINKY_WEB_DATABASE_PASSWORD_FILE, "utf8").trim() : undefined,
-        ca: e.LINKY_WEB_DATABASE_CA_FILE ? readFileSync(e.LINKY_WEB_DATABASE_CA_FILE, "utf8") : undefined,
-        allowPlaintext: e.LINKY_WEB_DATABASE_ALLOW_PLAINTEXT === "1",
-      }
-    : null;
+  const database = databaseOf(e);
+  const dataDir = path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web"));
   const localOrigin = `http://${e.LINKY_WEB_HOST === "::1" ? "[::1]" : e.LINKY_WEB_HOST}:${e.LINKY_WEB_PORT}`;
   const origins = new Set<string>([localOrigin, `http://localhost:${e.LINKY_WEB_PORT}`, `http://127.0.0.1:${e.LINKY_WEB_PORT}`]);
   if (e.LINKY_WEB_PUBLIC_URL) origins.add(new URL(e.LINKY_WEB_PUBLIC_URL).origin);
@@ -126,7 +167,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     // Normalizada: sin el puerto por defecto (https://x:443 → https://x) ni barra final.
     publicUrl: e.LINKY_WEB_PUBLIC_URL ? new URL(e.LINKY_WEB_PUBLIC_URL).href.replace(/\/$/, "") : localOrigin,
     origins,
-    dataDir: path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web")),
+    dataDir,
+    respaldo: respaldoOf(e, dataDir),
     tenancy: e.LINKY_WEB_TENANCY,
     database,
     masterKey: e.LINKY_WEB_MASTER_KEY,

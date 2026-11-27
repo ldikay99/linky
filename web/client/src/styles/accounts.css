@@ -242,6 +242,142 @@
   overflow-wrap: anywhere;
 }
 
+/* ---------- Plataforma (admin): salud y respaldos ---------- */
+.platform {
+  display: grid;
+  gap: 12px;
+}
+.platform__state {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: var(--r-lg);
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.platform__state {
+  flex-wrap: wrap;
+}
+.platform__state strong {
+  white-space: nowrap;
+}
+.platform__state .btn {
+  margin-left: auto;
+}
+.platform__backups li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+}
+.platform__backups .audit-list__detail {
+  flex-basis: 100%;
+}
+.platform__backups code {
+  font-family: var(--font-mono);
+  color: var(--text-2);
+}
+.platform__state--atencion {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.platform__state--critico {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.platform__alerts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.platform__alert {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  font-size: var(--fs-sm);
+}
+.platform__alert p {
+  margin: 2px 0 0;
+  color: var(--text-3);
+}
+.platform__alert--critico .tag {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.platform__alert--atencion .tag {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.platform__grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  gap: 10px;
+}
+.platform__card {
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  display: grid;
+  gap: 4px;
+  align-content: start;
+}
+.platform__card h3,
+.platform__title {
+  margin: 0;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.platform__card p {
+  margin: 0;
+}
+.platform__ok {
+  color: var(--ok);
+  font-weight: 600;
+}
+.platform__warn {
+  color: var(--warn);
+  font-weight: 600;
+}
+.platform__bad {
+  color: var(--danger);
+  font-weight: 600;
+}
+.platform__bar {
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--bg-5);
+  overflow: hidden;
+}
+.platform__bar span {
+  display: block;
+  height: 100%;
+  background: var(--ok);
+}
+.platform__bar span.is-warn {
+  background: var(--warn);
+}
+.platform__bar span.is-bad {
+  background: var(--danger);
+}
+.platform__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.platform__title {
+  margin-top: 6px;
+}
+
 @media (max-width: 860px) {
   .people-add {
     grid-template-columns: 1fr;

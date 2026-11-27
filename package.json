@@ -29,6 +29,7 @@
     "web:test": "npm --prefix web test",
     "web:test:pg": "node web/scripts/test-postgres.mjs",
     "web:cuentas": "npm --prefix web run cuentas --",
+    "web:respaldos": "npm --prefix web run respaldos --",
     "docker:init": "node web/scripts/docker-init.mjs",
     "docker:up": "node web/scripts/docker-init.mjs && docker compose up -d --build",
     "db:up": "node web/scripts/docker-init.mjs && docker compose --profile postgres up -d --wait postgres",
@@ -37,7 +38,8 @@
     "servidor:down": "docker compose --env-file .env.servidor -f compose.servidor.yml down",
     "servidor:ps": "docker compose --env-file .env.servidor -f compose.servidor.yml ps",
     "servidor:ca": "docker compose --env-file .env.servidor -f compose.servidor.yml cp proxy:/data/caddy/pki/authorities/local/root.crt ./linky-ca.crt",
-    "servidor:cuentas": "docker compose --env-file .env.servidor -f compose.servidor.yml exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts"
+    "servidor:cuentas": "docker compose --env-file .env.servidor -f compose.servidor.yml exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts",
+    "servidor:respaldos": "docker compose --env-file .env.servidor -f compose.servidor.yml exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts"
   },
   "dependencies": {
     "@napi-rs/keyring": "^2.1.2",

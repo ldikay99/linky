@@ -158,3 +158,36 @@ export type FilePreview =
   | { kind: "sheet"; sheets: Array<{ name: string; rows: string[][]; truncated: boolean }> }
   | { kind: "text"; text: string; language: string; truncated: boolean }
   | { kind: "unsupported"; reason: string };
+
+/** Filas clave de una base respaldada o restaurada (conteos, nunca contenido). */
+export type BackupRows = { usuarios: number; conversaciones: number; memorias: number; adjuntos: number; total: number };
+
+/** Un respaldo guardado, tal como lo ve el admin. */
+export type BackupItem = { nombre: string; at: number; bytes: number; archivosAdjuntos: number; motor: "sqlite" | "postgres"; filas: BackupRows };
+
+export type PlatformAlert = { id: string; nivel: "critico" | "atencion" | "info"; titulo: string; detalle: string };
+
+export type PlatformDisk = { nombre: "datos" | "respaldos"; usadoPct: number; libreBytes: number; totalBytes: number; umbralPct: number };
+
+/**
+ * Estado de la plataforma para el admin: base, disco, respaldos, prueba de restauración, errores recientes y alertas.
+ * Sin contenido de ninguna persona ni rutas del servidor.
+ */
+export type PlatformHealth = {
+  estado: "ok" | "atencion" | "critico";
+  generadoEn: number;
+  base: { ok: boolean; motor: "sqlite" | "postgres"; latenciaMs: number };
+  disco: PlatformDisk[];
+  respaldos: {
+    activo: boolean;
+    cadaH: number;
+    retener: number;
+    enCurso: boolean;
+    ultimo: { at: number; ok: boolean; nombre: string | null; bytes: number | null; duracionMs: number; error: string | null } | null;
+    proximo: number | null;
+    guardados: BackupItem[];
+  };
+  prueba: { at: number; ok: boolean; nombre: string | null; filas: BackupRows | null; duracionMs: number; error: string | null } | null;
+  errores: Array<{ at: number; tipo: string; detalle: string }>;
+  alertas: PlatformAlert[];
+};
