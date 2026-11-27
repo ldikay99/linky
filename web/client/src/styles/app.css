@@ -3034,11 +3034,17 @@ kbd {
   background: var(--bg-3);
   font-size: var(--fs-sm);
 }
-.review li span {
+.review__text {
   flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
 }
 .review li small {
   color: var(--text-3);
+}
+.review__text small {
+  line-height: 1.4;
 }
 
 /* ---------- Visor ---------- */

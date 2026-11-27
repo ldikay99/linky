@@ -37,7 +37,9 @@ evidencia. Según el área, también publica los mensajes de inicio y cierre de 
 commits y PRs del día como evidencia. Sirve para cualquier área, no solo para quien programa.
 
 No usa API keys propias: el asistente de IA que la persona prefiera opera Linky, y Linky aplica las reglas (jornada,
-festivos, formato, aprobación). Funciona en Windows, macOS y Linux.
+festivos, formato, aprobación). Funciona en Windows, macOS y Linux. Para empezar: el
+[manual de uso](docs/MANUAL-DE-USO.md); para operar el servidor, la [guía de administración](docs/GUIA-DE-ADMINISTRACION.md);
+si algo falla, [soporte](docs/SOPORTE.md).
 
 ## Cómo funciona
 
@@ -233,6 +235,9 @@ Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y
 
 | Documento | Contenido |
 |---|---|
+| [docs/MANUAL-DE-USO.md](docs/MANUAL-DE-USO.md) | Manual para las personas del área: primer ingreso, conectar, registrar el día, aprobar, preguntas frecuentes |
+| [docs/GUIA-DE-ADMINISTRACION.md](docs/GUIA-DE-ADMINISTRACION.md) | Instalación en el servidor, cuentas, roles, secretos, actualizaciones, seguridad, respaldos y monitoreo |
+| [docs/SOPORTE.md](docs/SOPORTE.md) | Procedimiento de soporte: cómo reportar, diagnóstico, problemas comunes, escalamiento y tiempos |
 | [AGENTS.md](AGENTS.md) | Instrucciones para el asistente: onboarding, uso diario, reglas |
 | [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Componentes, flujo de datos, módulos, despliegue |
 | [docs/FUENTES-DE-DATOS.md](docs/FUENTES-DE-DATOS.md) | Qué lee, escribe y guarda Linky de cada servicio |

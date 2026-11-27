@@ -142,6 +142,14 @@ export type Connector = {
   details: string[];
   fix?: string;
   optional: boolean;
+  /** Qué falla, en una línea por comprobación (solo lo que no está bien). */
+  issues?: string[];
+  /** Texto del estado cuando "Revisar" no dice qué falta (p. ej. "Falta configurar"). */
+  label?: string;
+  /** Solo Azure: hay al menos una organización con token que funciona. */
+  hasOrg?: boolean;
+  /** Solo Azure: la configuración inicial (proyecto, rol y horario) ya se guardó. */
+  profileDone?: boolean;
 };
 
 export type ConnectorsResponse = { connectors: Connector[]; checkedAt: number; problems: string[] };

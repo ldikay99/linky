@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Attachment, SessionInfo } from "../../shared/protocol";
+import type { Attachment, OnboardingStepId, SessionInfo } from "../../shared/protocol";
 import { canManagePeople } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
 import { PeoplePanel } from "./features/admin/PeoplePanel";
@@ -52,6 +52,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
+  const [onboardingAt, setOnboardingAt] = useState<OnboardingStepId | undefined>(undefined);
   const [viewer, setViewer] = useState<{ items: Attachment[]; index: number } | null>(null);
   const isMobile = useRef(window.matchMedia("(max-width: 860px)"));
 
@@ -96,7 +97,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
 
   if (onboarding) {
     // "Terminar después" también cuenta como visto: la configuración sigue disponible en la barra lateral.
-    return <Onboarding session={session} connectors={connectors.data} reload={() => void connectors.load(true)} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
+    return <Onboarding session={session} startAt={onboardingAt} connectors={connectors.data} reload={() => void connectors.load(true)} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
   }
 
   return (
@@ -128,6 +129,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           closeMobile();
         }}
         onOnboarding={() => {
+          setOnboardingAt(undefined);
           setOnboarding(true);
           closeMobile();
         }}
@@ -168,12 +170,16 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         sidebarCollapsed={collapsed}
         onToggleSidebar={toggleSidebar}
         onOpenFile={(a, all) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) })}
-        onAction={(a) => (a === "open-connectors" ? setPanel(true) : setOnboarding(true))}
+        onAction={(a) => {
+          if (a === "open-connectors") return setPanel(true);
+          setOnboardingAt(undefined);
+          setOnboarding(true);
+        }}
       />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
       {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
-      <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} />
+      <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} onProfile={() => { setOnboardingAt("profile"); setOnboarding(true); }} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
       {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
     </div>
