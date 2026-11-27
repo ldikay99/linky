@@ -86,6 +86,20 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
   const set = <K extends keyof ProfileForm>(k: K, v: ProfileForm[K]) => setF((x) => ({ ...x, [k]: v }));
+  // La organización ya conectada en el paso 1 va escrita: no se vuelve a pedir.
+  useEffect(() => {
+    let live = true;
+    api
+      .azureOrgs()
+      .then((r) => {
+        const org = r.primary ?? r.orgs[0]?.organizationUrl;
+        if (live && org) setF((x) => (x.organizationUrl ? x : { ...x, organizationUrl: org }));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   // Mismas reglas que el servidor (shared/schemas): los errores salen junto a cada campo.
   const [tried, setTried] = useState(false);
   const check = Schemas.profile.safeParse(f);
@@ -231,18 +245,19 @@ function MeetingsStep() {
   );
 }
 
-export function Onboarding({ session, connectors, reload, onClose, onFinish }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void }) {
-  const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded ? "steps" : "welcome");
-  const [index, setIndex] = useState(0);
+export function Onboarding({ session, connectors, reload, onClose, onFinish, startAt }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void; startAt?: OnboardingStepId }) {
+  const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded || startAt ? "steps" : "welcome");
   // Repositorios solo en el equipo de la persona (ver shared/roles.ts).
   const steps = useMemo(() => STEPS.filter((s) => s.id !== "dev" || canScanRepos(session.tenancy)), [session.tenancy]);
+  const [index, setIndex] = useState(() => Math.max(0, steps.findIndex((s) => s.id === startAt)));
   const step = steps[index];
 
   const done = useMemo(() => {
     const s = (id: string) => stateFor(connectors, id) === "connected";
+    const azureCard = connectors?.connectors.find((c) => c.id === "azure");
     return {
-      azure: s("azure") || stateFor(connectors, "azure") === "attention",
-      profile: !!connectors?.connectors.find((c) => c.id === "azure")?.details.some((d) => d.startsWith("perfil")),
+      azure: !!azureCard?.hasOrg,
+      profile: azureCard?.profileDone === true,
       google: s("google"),
       ripor: s("ripor"),
       chat: s("chat"),
@@ -368,13 +383,26 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
               <>
                 <p className="lead">Así quedó todo. Puedes volver a cualquier paso o empezar a registrar tu día.</p>
                 <ul className="review">
-                  {connectors?.connectors.map((c) => (
-                    <li key={c.id}>
-                      <StatusDot state={c.state} />
-                      <span>{c.name}</span>
-                      <small>{STATE_TEXT[c.state]}</small>
-                    </li>
-                  )) ?? <Spinner />}
+                  {connectors?.connectors.map((c) => {
+                    // Qué falta, en palabras, y el paso donde se completa.
+                    const target: OnboardingStepId | null = c.id === "azure" && c.hasOrg && c.profileDone === false ? "profile" : c.state === "connected" || c.state === "optional" ? null : c.id;
+                    const at = target ? steps.findIndex((x) => x.id === target) : -1;
+                    return (
+                      <li key={c.id}>
+                        <StatusDot state={c.state} />
+                        <div className="review__text">
+                          <span>{c.name}</span>
+                          {c.id === "azure" ? <small>{c.details[0]}</small> : !!c.issues?.length && <small>{c.issues.join(" · ")}</small>}
+                        </div>
+                        <small>{c.label ?? STATE_TEXT[c.state]}</small>
+                        {at >= 0 && (
+                          <Button size="sm" variant="ghost" onClick={() => setIndex(at)}>
+                            Completar
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  }) ?? <Spinner />}
                 </ul>
               </>
             )}

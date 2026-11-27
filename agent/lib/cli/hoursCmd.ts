@@ -9,6 +9,7 @@ import { hoursSummary, parseFixedHours, proposeHours, type HoursProposal } from 
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { createAzureReader } from "../azure/http.js";
 import { beginPending, getJournal, isUncertainError, markCompleted, markFailed, markUnknown } from "../apply/idempotency.js";
+import { GoogleReadError } from "../browser/googleRead.js";
 import { readCalendarDay } from "../calendar/export.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { holidayName } from "../ripor/holidays.js";
@@ -24,6 +25,23 @@ import { dateArg, type Argv } from "./args.js";
 import { printJson } from "./output.js";
 
 type HoursPreviewFile = { proposal: HoursProposal; organizationUrl: string; snapshotHash: string; createdAt: string };
+
+/**
+ * Aviso corto cuando no se pudo leer Calendar. En la web el arreglo es el panel Conectores; en el CLI, el comando exacto.
+ * Sin Calendar las reuniones cuentan 0 h en la propuesta.
+ */
+export function calendarWarning(e: unknown, web: boolean): string {
+  const line = errorLine(e);
+  const noBrowser = /playwright-core no está instalado/i.test(line);
+  const noSession = (e instanceof GoogleReadError && e.kind === "sesion") || /sesión de Google/i.test(line);
+  if (web) {
+    if (noBrowser || noSession) return "Sin Calendar en este servidor: no se descontaron reuniones; conéctalo en Conectores › Google.";
+    return "Calendar no se pudo leer ahora: no se descontaron reuniones. Reintenta en unos minutos o revisa Conectores › Google.";
+  }
+  if (noBrowser) return "Sin Calendar: falta el navegador de Linky. Ejecuta `npm install` y luego `npm run linky -- google login`. Reuniones = 0.";
+  if (noSession) return "Sin Calendar: no hay sesión de Google. Ejecuta `npm run linky -- google login`. Reuniones = 0.";
+  return `${line} Sin Calendar, reuniones = 0.`;
+}
 
 async function applyHours(a: Argv, previewPath: string, dataDir?: string): Promise<void> {
   if (!a.has("--approve")) throw new Error("azure hours --apply requiere --approve (aprobación explícita de la persona).");
@@ -121,7 +139,7 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
       const pendientes = cal.events.filter((e) => e.reunion === null && !e.allDay);
       if (pendientes.length) avisosExtra.push(`${pendientes.length} evento(s) sin confirmar no cuentan como reunión: calendar meetings --date ${dateYmd}`);
     } catch (e) {
-      avisosExtra.push(`${errorLine(e)} Sin Calendar, reuniones = 0.`);
+      avisosExtra.push(calendarWarning(e, process.env.LINKY_SECRET_ACTOR === "web"));
     }
   }
 

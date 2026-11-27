@@ -115,6 +115,34 @@ describe("conectores desde doctor", () => {
     expect(r.connectors.find((c) => c.id === "chat")?.state).toBe("optional");
     expect(r.problems[0]).toMatch(/llavero/);
   });
+  it("Azure sin configuración inicial: dice en palabras qué está bien y qué falta, sin el nombre como token", () => {
+    const azure = mapDoctor([
+      { area: "azure https://dev.azure.com/Org (principal)", ok: true, detail: "pat: Jonathan Contreras" },
+      { area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>" },
+    ]).connectors.find((c) => c.id === "azure")!;
+    expect(azure.details).toEqual(["Conectado a Org como principal · falta completar la configuración inicial (proyecto, rol y horario)"]);
+    expect(azure.details.join(" ")).not.toMatch(/pat:|perfil:|Jonathan/);
+    expect(azure).toMatchObject({ state: "attention", label: "Falta configurar", hasOrg: true, profileDone: false });
+  });
+  it("Azure completo queda conectado, y sin organización o con token roto no se maquilla", () => {
+    const ok = mapDoctor([
+      { area: "azure https://dev.azure.com/Org (principal)", ok: true, detail: "pat: Persona" },
+      { area: "azure perfil", ok: true, detail: "Proyecto Datos" },
+    ]).connectors.find((c) => c.id === "azure")!;
+    expect(ok).toMatchObject({ state: "connected", hasOrg: true, profileDone: true });
+    expect(ok.label).toBeUndefined();
+    expect(ok.details).toEqual(["Conectado a Org como principal"]);
+    const none = mapDoctor([
+      { area: "azure", ok: false, detail: "Sin organizaciones conectadas" },
+      { area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)" },
+    ]).connectors.find((c) => c.id === "azure")!;
+    expect(none).toMatchObject({ hasOrg: false, profileDone: false });
+    expect(none.label).toBeUndefined();
+    expect(none.details[0]).toMatch(/^Aún no conectas ninguna organización/);
+    const broken = mapDoctor([{ area: "azure https://dev.azure.com/Org (principal)", ok: false, detail: "401" }]).connectors.find((c) => c.id === "azure")!;
+    expect(broken.hasOrg).toBe(false);
+    expect(broken.details[0]).toMatch(/el token de Org no funciona/i);
+  });
   it("los arreglos que piden comandos del CLI no llegan a la web (allí son botones)", () => {
     const r = mapDoctor([
       { area: "google", ok: false, detail: "sin sesión", fix: "Ejecuta npm run linky -- google login" },

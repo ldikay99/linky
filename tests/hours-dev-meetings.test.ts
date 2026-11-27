@@ -3,6 +3,8 @@ import { hoursSummary, parseFixedHours, proposeHours } from "../agent/lib/azure/
 import { classifyEvent, normalizeTitle } from "../agent/lib/calendar/meetings.js";
 import { commitUrl, webBaseFromRemote, workItemRefs } from "../agent/lib/dev/git.js";
 import { azureProjectsFromBases } from "../agent/lib/dev/prs.js";
+import { GoogleReadError } from "../agent/lib/browser/googleRead.js";
+import { calendarWarning } from "../agent/lib/cli/hoursCmd.js";
 
 const task = (id: number, activity: number, completed = 0) => ({ id, title: `Tarea ${id}`, project: "P", completed, rev: 3, activity });
 
@@ -168,5 +170,23 @@ describe("código de proyecto (CECO) en títulos de HU", async () => {
     expect(parseHuTitle("HU_2.7_453_ETLS")).toBeUndefined();
     expect(parseHuTitle("HU_2.7_AD_453_ETLS - IED")).toMatchObject({ codigo: "453" });
     expect(parseHuTitle("PQRD - Radicación de PQRD")).toBeUndefined();
+  });
+});
+
+describe("aviso cuando falta Calendar en la propuesta de horas", () => {
+  const sinNavegador = new Error("playwright-core no está instalado (dependencia opcional). Ejecuta `npm install`.");
+  const sinSesion = new GoogleReadError("sesion", "Calendar", "Calendar: no hay sesión de Google en el perfil de Linky. Ejecuta: npm run linky -- google login");
+  it("en la web es corto, sin comandos, y manda a Conectores › Google", () => {
+    for (const e of [sinNavegador, sinSesion]) {
+      const w = calendarWarning(e, true);
+      expect(w).toBe("Sin Calendar en este servidor: no se descontaron reuniones; conéctalo en Conectores › Google.");
+      expect(w).not.toMatch(/npm|playwright/);
+    }
+    expect(calendarWarning(new Error("boom"), true)).not.toMatch(/npm|playwright/);
+  });
+  it("en el CLI deja el arreglo exacto", () => {
+    expect(calendarWarning(sinNavegador, false)).toMatch(/`npm install`.*`npm run linky -- google login`/);
+    expect(calendarWarning(sinSesion, false)).toMatch(/`npm run linky -- google login`/);
+    expect(calendarWarning(new Error("otra falla"), false)).toBe("otra falla Sin Calendar, reuniones = 0.");
   });
 });

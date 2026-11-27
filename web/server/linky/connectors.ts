@@ -28,7 +28,37 @@ function connector(id: Connector["id"], name: string, description: string, check
     state: bad.length === 0 ? "connected" : bad.length === checks.length && !optional ? "disconnected" : "attention",
     details: checks.map((c) => `${c.area.replace(/^(azure|ripor) ?/, "") || c.area}: ${c.detail ?? ""}`.trim()),
     fix: bad.map((c) => webFix(c.fix)).find(Boolean),
+    issues: bad.map((c) => `${c.area.replace(/^(azure|ripor) ?/, "") || c.area}: ${c.detail ?? ""}`.trim()),
   };
+}
+
+const orgName = (url: string) => url.replace(/^https:\/\/(dev\.azure\.com\/)?/, "").replace(/\.visualstudio\.com\/?$/, "").replace(/\/$/, "");
+
+/**
+ * Azure en palabras claras: qué organización está conectada (y si es la principal) y qué falta, sin mostrar
+ * detalles técnicos del doctor (método del token, nombre de la persona, etc.).
+ */
+function azureConnector(checks: Check[]): Connector {
+  const base = connector("azure", "Azure DevOps", "HU, Tasks y horas en tus organizaciones.", checks, false);
+  if (!checks.length) return { ...base, hasOrg: false, profileDone: false, details: ["Aún no conectas ninguna organización de Azure."] };
+  const orgs = checks.flatMap((c) => {
+    const m = /^azure (https?:\/\/\S+?)( \(principal\))?$/.exec(c.area);
+    return m ? [{ name: orgName(m[1]), primary: Boolean(m[2]), ok: c.ok }] : [];
+  });
+  const profile = checks.find((c) => c.area === "azure perfil");
+  const profileDone = !!profile && !/^Sin onboarding/.test(profile.detail ?? "");
+  const good = orgs.filter((o) => o.ok);
+  const bad = orgs.filter((o) => !o.ok);
+  const parts: string[] = [];
+  if (good.length === 1 && good[0].primary) parts.push(`Conectado a ${good[0].name} como principal`);
+  else if (good.length) parts.push(`Conectado a ${good.map((o) => (o.primary ? `${o.name} (principal)` : o.name)).join(" y ")}`);
+  for (const o of bad) parts.push(`el token de ${o.name} no funciona: conéctala de nuevo`);
+  if (!orgs.length) parts.push("aún no conectas ninguna organización de Azure");
+  if (profile && !profileDone) parts.push("falta completar la configuración inicial (proyecto, rol y horario)");
+  else if (profile && !profile.ok) parts.push(profile.detail ?? "revisa tu token");
+  const line = parts.join(" · ");
+  const label = good.length && !bad.length && profile && !profileDone ? "Falta configurar" : undefined;
+  return { ...base, details: [line.charAt(0).toUpperCase() + line.slice(1)], hasOrg: good.length > 0, profileDone, ...(label ? { label } : {}) };
 }
 
 export function mapDoctor(checks: Check[]): ConnectorsResponse {
@@ -37,7 +67,7 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
   return {
     checkedAt: Date.now(),
     connectors: [
-      connector("azure", "Azure DevOps", "HU, Tasks y horas en tus organizaciones.", by(/^azure/), false),
+      azureConnector(by(/^azure/)),
       connector("google", "Google", "Calendar, Gmail y el acceso a Ripor con tu cuenta.", by(/^google/), false),
       connector("ripor", "Ripor", "Reporte diario de horas.", by(/^ripor/), false),
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
