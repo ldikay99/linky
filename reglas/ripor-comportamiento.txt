@@ -31,3 +31,13 @@ Linky NO detecta las solicitudes. En "alerts" y "ripor month" aparecen como pend
 que ya tienen solicitud creada (ej.: 3, 4 y 5 de noviembre de 2026). Antes de proponer reportes
 de días pendientes, confirmar si ya tienen solicitud. Si el día ya está bloqueado, preparar los
 campos de la solicitud en vez de intentar cargarlo normal.
+
+REPORTE DIARIO: UN REGISTRO POR CADA TAREA  (REGLA, desde el 26-nov-2026)
+-------------------------------------------------------------------------
+- En Ripor NO se hace un solo reporte consolidado del día.
+- Se crea UN REPORTE POR CADA TAREA DEL 453, tal cual quedó en Azure:
+    * misma descripción (lo realizado),
+    * mismas horas de la Task,
+    * evidencia = el link de esa Task del 453.
+- La suma de los reportes del día debe dar 8,5 h (ver jornada-laboral-y-horas.txt).
+- Transporte según el día: "Bicicleta" (oficina) o "🏠 Trabajo Remoto" (casa).
