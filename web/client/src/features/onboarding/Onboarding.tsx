@@ -385,14 +385,14 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish, sta
                 <ul className="review">
                   {connectors?.connectors.map((c) => {
                     // Qué falta, en palabras, y el paso donde se completa.
-                    const target: OnboardingStepId | null = c.id === "azure" && c.hasOrg && c.profileDone === false ? "profile" : c.state === "connected" || c.state === "optional" ? null : c.id;
+                    const target: OnboardingStepId | null = c.id === "azure" && c.hasOrg && c.profileDone === false ? "profile" : c.state === "connected" ? null : c.id;
                     const at = target ? steps.findIndex((x) => x.id === target) : -1;
                     return (
                       <li key={c.id}>
                         <StatusDot state={c.state} />
                         <div className="review__text">
                           <span>{c.name}</span>
-                          {c.id === "azure" ? <small>{c.details[0]}</small> : !!c.issues?.length && <small>{c.issues.join(" · ")}</small>}
+                          <small>{c.id === "azure" ? c.details[0] : (c.issues?.[0] ?? c.details[0])}</small>
                         </div>
                         <small>{c.label ?? STATE_TEXT[c.state]}</small>
                         {at >= 0 && (

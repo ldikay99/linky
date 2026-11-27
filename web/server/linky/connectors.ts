@@ -15,22 +15,55 @@ const CACHE_MS = 90_000;
 const cache = new Map<string, { at: number; value: ConnectorsResponse }>();
 
 /** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
-const webFix = (fix?: string) => (fix && !CLI_HINT.test(fix) ? fix : undefined);
+const webFix = (fix?: string) => (fix && !CLI_HINT.test(fix) && !/\b(npm|npx)\b|playwright|\bgit pull\b/i.test(fix) ? fix : undefined);
+
+/** Frase para una persona (sin prefijos del doctor, librerías ni comandos) y, si hace falta, el texto del estado. */
+function sentence(id: Connector["id"], checks: Check[]): { text: string; label?: string } {
+  const okAll = checks.length > 0 && checks.every((c) => c.ok);
+  const bad = (re: RegExp) => !checks.some((c) => re.test(c.area) && c.ok) || checks.some((c) => re.test(c.area) && !c.ok);
+  if (id === "google") return okAll ? { text: "Conectado: Linky lee tu Calendar y tu Gmail." } : { text: "Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail." };
+  if (id === "chat") return okAll ? { text: "Conectado: el chat de reporte está configurado." } : { text: "Opcional: el chat de reporte no está configurado." };
+  if (id === "dev") return okAll ? { text: "Conectado: hay repositorios registrados." } : { text: "Opcional: aún no hay repositorios registrados." };
+  if (id === "ripor") {
+    const noSession = bad(/^ripor sesión/);
+    const noSetup = bad(/^ripor setup/);
+    const journal = checks.some((c) => /^ripor journal/.test(c.area) && !c.ok);
+    if (!checks.length || noSession || noSetup) {
+      const what = noSession && noSetup ? "inicia sesión y elige tu proyecto" : noSession ? "inicia sesión" : "elige tu proyecto";
+      return { text: `Falta configurar Ripor: ${checks.length ? what : "inicia sesión y elige tu proyecto"}.`, label: "Falta configurar" };
+    }
+    if (journal) return { text: "Hay un registro de Ripor sin confirmar: pídele al asistente que lo concilie antes de repetirlo.", label: "Revisar" };
+    return { text: "Conectado: Ripor está listo para registrar tu día." };
+  }
+  return { text: "" };
+}
 
 function connector(id: Connector["id"], name: string, description: string, checks: Check[], optional: boolean): Connector {
-  if (!checks.length) return { id, name, description, state: optional ? "optional" : "disconnected", details: [], optional };
+  const { text, label } = sentence(id, checks);
   const bad = checks.filter((c) => !c.ok);
+  const none = !checks.length;
   return {
     id,
     name,
     description,
     optional,
-    state: bad.length === 0 ? "connected" : bad.length === checks.length && !optional ? "disconnected" : "attention",
-    details: checks.map((c) => `${c.area.replace(/^(azure|ripor) ?/, "") || c.area}: ${c.detail ?? ""}`.trim()),
+    state: none ? (optional ? "optional" : "disconnected") : bad.length === 0 ? "connected" : optional ? "optional" : bad.length === checks.length ? "disconnected" : "attention",
+    details: text ? [text] : checks.map((c) => `${c.area}: ${c.detail ?? ""}`.trim()),
     fix: bad.map((c) => webFix(c.fix)).find(Boolean),
-    issues: bad.map((c) => `${c.area.replace(/^(azure|ripor) ?/, "") || c.area}: ${c.detail ?? ""}`.trim()),
+    issues: bad.length || none ? (text ? [text] : []) : [],
+    ...(label && (bad.length || none) ? { label } : {}),
   };
 }
+
+/** Avisos generales (no son de un conector) en palabras claras: nada de nombres de librerías ni comandos. */
+const PROBLEM_TEXT: Array<[RegExp, string]> = [
+  [/^navegador/, "El navegador de Linky no está disponible en este servidor: Google y Ripor no se pueden conectar desde aquí. Avisa a quien administra Linky."],
+  [/^llavero/, "El almacén de secretos del servidor no está disponible. Avisa a quien administra Linky."],
+  [/^node/, "La versión de Node.js del servidor no es la recomendada. Avisa a quien administra Linky."],
+  [/^procesos/, "Hay navegadores de Linky abiertos sin uso. Pídele al asistente que los cierre."],
+  [/^linky/, "Hay una actualización de Linky. Avisa a quien administra Linky."],
+];
+const problemText = (c: Check) => PROBLEM_TEXT.find(([re]) => re.test(c.area))?.[1] ?? `${c.detail ?? c.area}${webFix(c.fix) ? ` — ${webFix(c.fix)}` : ""}`;
 
 const orgName = (url: string) => url.replace(/^https:\/\/(dev\.azure\.com\/)?/, "").replace(/\.visualstudio\.com\/?$/, "").replace(/\/$/, "");
 
@@ -73,7 +106,7 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
       connector("dev", "Repositorios", "Commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
     ],
-    problems: checks.filter((c) => !c.ok && !known.test(c.area)).map((c) => `${c.area}: ${c.detail ?? ""}${webFix(c.fix) ? ` — ${webFix(c.fix)}` : ""}`),
+    problems: checks.filter((c) => !c.ok && !known.test(c.area)).map(problemText),
   };
 }
 

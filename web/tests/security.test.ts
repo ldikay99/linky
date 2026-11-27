@@ -113,7 +113,7 @@ describe("conectores desde doctor", () => {
     expect(r.connectors.find((c) => c.id === "azure")?.state).toBe("connected");
     expect(r.connectors.find((c) => c.id === "google")?.state).toBe("disconnected");
     expect(r.connectors.find((c) => c.id === "chat")?.state).toBe("optional");
-    expect(r.problems[0]).toMatch(/llavero/);
+    expect(r.problems[0]).toMatch(/almacén de secretos/);
   });
   it("Azure sin configuración inicial: dice en palabras qué está bien y qué falta, sin el nombre como token", () => {
     const azure = mapDoctor([
@@ -143,13 +143,38 @@ describe("conectores desde doctor", () => {
     expect(broken.hasOrg).toBe(false);
     expect(broken.details[0]).toMatch(/el token de Org no funciona/i);
   });
+  it("Google, Ripor, chat y avisos generales salen en frases para una persona, sin prefijos, librerías ni comandos", () => {
+    const r = mapDoctor([
+      { area: "navegador", ok: false, detail: "playwright-core no está instalado", fix: "npm install" },
+      { area: "ripor setup", ok: false, detail: "Sin setup de Ripor", fix: "npm run linky -- ripor catalog" },
+      { area: "ripor sesión", ok: false, detail: "Sin sesión", fix: "npm run linky -- ripor login" },
+      { area: "ripor journal", ok: true, detail: "sin operaciones pendientes" },
+      { area: "google", ok: false, detail: "playwright-core no está instalado (dependencia opcional). Ejecuta `npm install`.", fix: "npm install" },
+      { area: "chat", ok: false, detail: "Sin chat de reporte (opcional)", fix: "npm run linky -- chat login" },
+    ]);
+    const c = (id: string) => r.connectors.find((x) => x.id === id)!;
+    expect(c("google").details).toEqual(["Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail."]);
+    expect(c("ripor")).toMatchObject({ state: "attention", label: "Falta configurar", details: ["Falta configurar Ripor: inicia sesión y elige tu proyecto."] });
+    expect(c("chat")).toMatchObject({ state: "optional", details: ["Opcional: el chat de reporte no está configurado."] });
+    const all = JSON.stringify(r);
+    expect(all).not.toMatch(/playwright|npm |google:|setup:|chat:|sesión: Sin/);
+    expect(r.problems).toEqual(["El navegador de Linky no está disponible en este servidor: Google y Ripor no se pueden conectar desde aquí. Avisa a quien administra Linky."]);
+  });
+  it("solo la sesión o solo el proyecto de Ripor, y el conector listo", () => {
+    const sesion = mapDoctor([{ area: "ripor setup", ok: true }, { area: "ripor sesión", ok: false, detail: "Sin sesión" }]).connectors.find((x) => x.id === "ripor")!;
+    expect(sesion.details[0]).toBe("Falta configurar Ripor: inicia sesión.");
+    const listo = mapDoctor([{ area: "ripor setup", ok: true }, { area: "ripor sesión", ok: true }, { area: "ripor journal", ok: true }, { area: "google", ok: true }, { area: "chat", ok: true }]);
+    expect(listo.connectors.find((x) => x.id === "ripor")).toMatchObject({ state: "connected", details: ["Conectado: Ripor está listo para registrar tu día."] });
+    expect(listo.connectors.find((x) => x.id === "google")?.details[0]).toMatch(/^Conectado/);
+    expect(listo.connectors.find((x) => x.id === "chat")?.state).toBe("connected");
+  });
   it("los arreglos que piden comandos del CLI no llegan a la web (allí son botones)", () => {
     const r = mapDoctor([
       { area: "google", ok: false, detail: "sin sesión", fix: "Ejecuta npm run linky -- google login" },
       { area: "llavero", ok: false, detail: "no disponible", fix: "npm run linky -- doctor" },
     ]);
     expect(r.connectors.find((c) => c.id === "google")?.fix).toBeUndefined();
-    expect(r.problems).toEqual(["llavero: no disponible"]);
+    expect(r.problems).toEqual(["El almacén de secretos del servidor no está disponible. Avisa a quien administra Linky."]);
   });
 });
 
