@@ -23,7 +23,7 @@ import { registerRoutes } from "../server/routes.js";
 import { SESSION_COOKIE, createAuth } from "../server/security/auth.js";
 import type { Argon2Params } from "../server/security/password.js";
 import type { OpenedStore } from "../server/store/db.js";
-import { openTestStore, type Backend, type TestStore } from "./stores.js";
+import { PG, openTestStore, type Backend, type TestStore } from "./stores.js";
 
 /** Parámetros bajos solo para que las pruebas sean rápidas; los de producción se prueban en password.test.ts. */
 export const FAST: Argon2Params = { memoryKiB: 1024, passes: 1, parallelism: 1 };
@@ -56,7 +56,9 @@ export async function makeApp(
 ): Promise<App> {
   const t = await openTestStore(backend);
   const env = { LINKY_WEB_DATA_DIR: t.dir, LINKY_WEB_TENANCY: tenancy, LINKY_WEB_MASTER_KEY: randomBytes(32).toString("base64"), LINKY_WEB_SECRET_BACKEND: "vault" };
-  const config = { ...loadConfig(env), ...overrides };
+  // La plataforma (respaldos) respalda la misma base que el store de la prueba (en PostgreSQL, su esquema propio).
+  const database = t.backend === "postgres" ? { ...PG!, schema: t.schema } : null;
+  const config = { ...loadConfig(env), database, ...overrides };
   const ai = extras.ai ?? createAi(config);
   const app = hardened ? await createHttp(config, extras.logStream ? { logStream: extras.logStream } : { logger: false }) : Fastify();
   if (!hardened) await app.register(cookie);

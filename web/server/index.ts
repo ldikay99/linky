@@ -17,6 +17,7 @@ import { createHttp } from "./http.js";
 import { createMemory } from "./memory/memory.js";
 import { createConnectors } from "./linky/connectors.js";
 import { createWorkspaces } from "./linky/workspace.js";
+import { createPlatform } from "./backup/platform.js";
 import { registerRoutes } from "./routes.js";
 import { createAuth } from "./security/auth.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
@@ -39,13 +40,14 @@ async function main() {
   const memory = createMemory(store, ai.embedder);
   const connectors = createConnectors();
   const auth = createAuth(config, store);
+  const platform = createPlatform(config, store);
 
   const app = await createHttp(config);
   // Memoria anterior al índice de términos: indexada al abrir el almacén. Solo conteos en el log.
   if (store.reindexed.indexed) app.log.info({ memoria: store.reindexed }, "memoria indexada para la búsqueda en la base");
   if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");
   auth.register(app);
-  registerRoutes(app, { config, ai, store, files, workspaces, memory }, connectors);
+  registerRoutes(app, { config, ai, store, files, workspaces, memory, platform }, connectors);
 
   if (existsSync(DIST)) {
     await app.register(fastifyStatic, { root: DIST, index: false, wildcard: false, maxAge: "1y", immutable: true, serveDotFiles: false });
@@ -67,7 +69,7 @@ async function main() {
     await store.createUser(process.env.LINKY_WEB_OWNER_NAME?.trim() || (["node", "root", "app"].includes(os) ? "" : os), null, "owner");
   }
   await store.purgeExpired(config.idleMs);
-  setInterval(() => void store.purgeExpired(config.idleMs).catch((e: Error) => app.log.warn({ err: e.message }, "no se pudieron purgar las sesiones vencidas")), 3600_000).unref();
+  setInterval(() => void store.purgeExpired(config.idleMs).catch((e: Error) => (platform.record("mantenimiento", "No se pudieron purgar las sesiones vencidas."), app.log.warn({ err: e.message }, "no se pudieron purgar las sesiones vencidas"))), 3600_000).unref();
   // Adjuntos: recifrado del formato anterior y limpieza (vencidos, huérfanos, sin registro). Solo conteos en el log.
   const maintainFiles = () =>
     files
@@ -76,11 +78,12 @@ async function main() {
         if (m.upgraded || m.purged || m.swept || m.missing) app.log.info({ adjuntos: m }, "mantenimiento de adjuntos");
         if (m.failed) app.log.warn({ adjuntos: m }, "algunos adjuntos no se pudieron recifrar o limpiar; se reintenta en la próxima pasada");
       })
-      .catch((e: Error) => app.log.warn({ err: e.message }, "no se pudo hacer el mantenimiento de adjuntos"));
+      .catch((e: Error) => (platform.record("mantenimiento", "No se pudo hacer el mantenimiento de adjuntos."), app.log.warn({ err: e.message }, "no se pudo hacer el mantenimiento de adjuntos")));
   await maintainFiles();
   setInterval(() => void maintainFiles(), 3600_000).unref();
 
   await app.listen({ host: config.host, port: config.port });
+  platform.start(app.log);
   const url = config.dev ? config.publicUrl.replace(`:${config.port}`, ":5173") : config.publicUrl;
   process.stdout.write(`\n  Linky web lista en ${url}\n\n`);
   if (config.openBrowser) openInBrowser(url);
@@ -93,6 +96,7 @@ async function main() {
 
   const stop = async () => {
     killAllChildren();
+    platform.stop();
     await app.close().catch(() => undefined);
     await stopSecretAccessLog().catch(() => undefined);
     await store.close().catch(() => undefined);

@@ -49,8 +49,8 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
- && mkdir -p /data/web /data/linky \
- && chown -R node:node /data
+ && mkdir -p /data/web /data/linky /respaldos \
+ && chown -R node:node /data /respaldos
 WORKDIR /app
 # Dependencias de producción y, del código, solo lo que se ejecuta (sin pruebas, fuentes de la interfaz ni docs).
 COPY --from=deps --chown=root:root /app/node_modules ./node_modules

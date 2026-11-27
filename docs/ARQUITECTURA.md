@@ -277,7 +277,7 @@ flowchart LR
       pg[("postgres 18.7<br>Row Level Security")]
     end
     secretos[/"Secretos de Docker<br>master.key · ai.key · contraseñas"/]
-    vols[("Volúmenes<br>linky-data · linky-pg-data<br>proxy-data · proxy-config")]
+    vols[("Volúmenes<br>linky-data · linky-pg-data · linky-respaldos<br>proxy-data · proxy-config")]
   end
 
   servicios["Azure DevOps · proveedor de IA"]
@@ -300,6 +300,7 @@ flowchart LR
 | `proxy` | Origen fuera de 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback o fd00::/8: 403. Host distinto del nombre o la IP del servidor: 421. HTTP: 308 a `https://LINKY_SERVER_NAME`. TLS 1.2 y 1.3 con la CA interna o el certificado del área. HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`; sin `Server`, `Via` ni `X-Powered-By`. |
 | `linky-web` | Host y Origin validados, sesión, CSRF y roles (ver [Una petición a la web](#una-petición-a-la-web)). |
 | `postgres` | Solo en la red `datos`, sin puertos publicados. La web entra con el rol `linky` (sin superusuario ni `BYPASSRLS`). |
+| Respaldos | `linky-web` respalda la base y los adjuntos cifrados en el volumen `linky-respaldos` (manifiesto con SHA-256, verificación, retención y prueba de restauración tras cada respaldo, sin la clave maestra). El estado y las alertas los ve el admin en **Personas → Plataforma** ([web/README.md](../web/README.md#respaldos-y-restauración)). |
 
 Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
 capacidades y `no-new-privileges`.

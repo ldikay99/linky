@@ -9,6 +9,7 @@ import { ApiError, api } from "../../api";
 import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
+import { PlatformPanel } from "./PlatformPanel";
 
 const ROLE: Record<AdminUser["role"], string> = { owner: "Dueña", admin: "Admin", member: "Miembro" };
 const SECRET: Record<string, string> = {
@@ -61,7 +62,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
   const [people, setPeople] = useState<AdminUser[] | null>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
   const [secrets, setSecrets] = useState<SecretAccessEntry[] | null>(null);
-  const [tab, setTab] = useState<"people" | "audit" | "secrets">("people");
+  const [tab, setTab] = useState<"people" | "audit" | "secrets" | "platform">("people");
   const [form, setForm] = useState({ name: "", email: "", role: "member" as "admin" | "member" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -141,9 +142,14 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
           <button type="button" role="tab" aria-selected={tab === "secrets"} className={tab === "secrets" ? "is-active" : ""} onClick={() => setTab("secrets")}>
             Secretos
           </button>
+          <button type="button" role="tab" aria-selected={tab === "platform"} className={tab === "platform" ? "is-active" : ""} onClick={() => setTab("platform")}>
+            Plataforma
+          </button>
         </div>
         <div className="sheet__body">
-          {tab === "people" ? (
+          {tab === "platform" ? (
+            <PlatformPanel active={open} />
+          ) : tab === "people" ? (
             <>
               <form className="people-add" onSubmit={(e) => void create(e)} noValidate>
                 <Field label="Nombre" error={errors.name}>

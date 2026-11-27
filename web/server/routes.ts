@@ -16,6 +16,8 @@ import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
 import type { Connectors } from "./linky/connectors.js";
 import { uncertainWrites } from "./linky/uncertain.js";
+import { createPlatform, type Platform } from "./backup/platform.js";
+import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
@@ -23,8 +25,10 @@ const VERSION = "0.1.0";
 /** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
-export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Connectors) {
+export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform }, connectors: Connectors) {
   const { store, files, workspaces, config, ai } = deps;
+  const platform = deps.platform ?? createPlatform(config, store);
+  watchServerErrors(app, platform);
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
@@ -35,7 +39,11 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
     return false;
   };
 
-  app.get("/api/health", async () => ({ ok: true }));
+  // Pública y mínima (la usa el healthcheck de Docker): solo si la base responde. El detalle va en /api/admin/platform.
+  app.get("/api/health", async (_req, reply) => {
+    const base = await store.userIds().then(() => true, () => false);
+    return reply.code(base ? 200 : 503).send({ ok: base, base: base ? "ok" : "error" });
+  });
 
   app.get("/api/session", async (req): Promise<SessionInfo> => {
     const u = user(req);
@@ -357,4 +365,5 @@ export function registerRoutes(app: FastifyInstance, deps: Deps, connectors: Con
 
   // ---- personas (solo admin)
   registerAdminRoutes(app, { config, store });
+  registerPlatformRoutes(app, platform);
 }

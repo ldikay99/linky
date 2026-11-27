@@ -28,7 +28,7 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 **Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
 [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
 [Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso-modo-multi) ·
-[Base de datos](#base-de-datos) · [Variables de entorno](#variables-de-entorno)
+[Base de datos](#base-de-datos) · [Respaldos y restauración](#respaldos-y-restauración) · [Variables de entorno](#variables-de-entorno)
 
 | Capa | Tecnología |
 | --- | --- |
@@ -197,6 +197,8 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `LINKY_AI_PROVIDER`, `LINKY_AI_MODEL` | `none` | Proveedor de IA; su clave en `.secrets/ai.key`. |
 | `LINKY_STT_PROVIDER` | `browser` | Dictado. |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI. |
+| `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos: horas entre respaldos (`0` los apaga) y cuántos se conservan. |
+| `LINKY_RESPALDOS_DIR` | volumen `linky-respaldos` | Carpeta del anfitrión para los respaldos (mejor otro disco; con dueño uid 1000). |
 
 `LINKY_SECRETS_DIR` (carpeta de los secretos) y `LINKY_TLS_DIR` (carpeta del certificado) cambian las rutas por
 defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del entorno de la terminal, así que van ahí.
@@ -210,11 +212,13 @@ defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del ento
 | `npm run servidor:down` | Detiene y quita los contenedores; los volúmenes quedan. |
 | `npm run servidor:cuentas -- <comando>` | Herramienta de cuentas dentro del contenedor ([Cuentas y acceso](#cuentas-y-acceso-modo-multi)). |
 | `npm run servidor:ca` | Copia la raíz de la CA interna a `./linky-ca.crt`. |
+| `npm run servidor:respaldos -- <comando>` | Respaldos dentro del contenedor ([Respaldos y restauración](#respaldos-y-restauración)). |
 
 | Volumen | Contenido |
 | --- | --- |
 | `linky-servidor_linky-data` | Adjuntos cifrados y espacios de cada persona. |
 | `linky-servidor_linky-pg-data` | Base PostgreSQL. |
+| `linky-servidor_linky-respaldos` | Respaldos automáticos de la base y los adjuntos (`/respaldos`); con `LINKY_RESPALDOS_DIR` es una carpeta de otro disco. |
 | `linky-servidor_proxy-data` | CA interna (clave privada) y certificados emitidos. |
 | `linky-servidor_proxy-config` | Estado de Caddy. |
 
@@ -345,6 +349,121 @@ y `docker compose --profile postgres up -d --build`. Los datos de SQLite no se c
 - La web debe conectarse con un rol sin superusuario ni `BYPASSRLS` (si no, lo avisa al arrancar).
 - El contenido llega cifrado por Linky: la clave nunca viaja en las consultas.
 
+## Respaldos y restauración
+
+El servidor respalda solo la base y los adjuntos, prueba cada respaldo y avisa al admin si algo falla. Sin correo ni
+chat: las alertas se ven en **Personas → Plataforma**.
+
+**Qué hace cada respaldo** (carpeta `respaldo-<fecha UTC>` dentro de `LINKY_WEB_RESPALDO_DIR`):
+
+| Archivo | Contenido |
+| --- | --- |
+| `base.sqlite` o `base.jsonl.gz` | La base. SQLite: copia consistente con `VACUUM INTO`, aunque la web esté escribiendo. PostgreSQL: volcado lógico en una sola transacción (`REPEATABLE READ`), hecho con el rol de la aplicación y respetando Row Level Security; no necesita `pg_dump` dentro del contenedor. |
+| `adjuntos/` | Los adjuntos tal como están en disco: cifrados. |
+| `boveda/<persona>/vault.json` | La bóveda de secretos de cada persona (modo `multi`): cifrada. |
+| `manifiesto.json` | Fecha, motor, versión del esquema, filas por tabla, y tamaño y SHA-256 de cada archivo. |
+
+Al terminar, el servidor verifica todas las huellas y la integridad de la copia; solo entonces la carpeta queda con
+su nombre final. Después **prueba la restauración**: carga la base en un lugar temporal (carpeta, o esquema propio en
+PostgreSQL), la abre, cuenta las filas contra el manifiesto y la borra. Cada respaldo y cada prueba quedan en la
+auditoría y en `estado.json`. Se conservan los `LINKY_WEB_RESPALDO_RETENER` más recientes.
+
+**La clave maestra no va en el respaldo.** Sin ella lo cifrado no se abre. Guárdala aparte, en otro lugar y con otro
+acceso que el respaldo (gestor de secretos del área o caja fuerte): en Docker es `.secrets/master.key`. También van
+aparte las contraseñas de la base y la clave del proveedor de IA.
+
+### Configuración
+
+| Variable | Por defecto | Uso |
+| --- | --- | --- |
+| `LINKY_WEB_RESPALDO_CADA_H` | `24` | Horas entre respaldos. `0` apaga los automáticos (el comando manual sigue). |
+| `LINKY_WEB_RESPALDO_RETENER` | `7` | Cuántos respaldos se conservan. |
+| `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos. Mejor un volumen o disco distinto del de los datos; si es el mismo, el panel lo avisa. |
+| `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel alerta (desde 95 %, crítico). |
+
+El primer respaldo corre medio minuto después de arrancar; luego, cada vez que pasa la frecuencia desde el último
+(tras una falla, se reintenta a la hora). Pensado para una sola instancia de la web por carpeta de respaldos: un
+bloqueo en la carpeta evita que dos respaldos corran a la vez.
+
+### Panel de administración
+
+**Personas → Plataforma** (solo admin) muestra el estado de la base, el uso de los dos discos, el último respaldo y la
+última prueba de restauración (con conteos de usuarios, conversaciones, memorias y adjuntos), los respaldos guardados
+y los errores recientes. Los botones **Respaldar ahora** y **Probar el último respaldo** corren en segundo plano.
+Alertas:
+
+| Alerta | Nivel | Cuándo |
+| --- | --- | --- |
+| La base no responde | Crítico | Falla una consulta simple. |
+| El último respaldo falló | Crítico | El respaldo o su verificación terminaron con error. |
+| La prueba de restauración falló | Crítico | Huella, integridad o conteo de filas no coinciden. |
+| Disco casi lleno / sobre el umbral | Crítico / Atención | Uso desde 95 % o desde `LINKY_WEB_DISCO_ALERTA_PCT`. |
+| Respaldo atrasado, sin respaldos, apagados | Atención | Más del doble de la frecuencia desde el último correcto; ninguno tras 10 minutos en marcha; `…CADA_H=0`. |
+| Errores repetidos | Atención | 5 o más respuestas 5xx o fallos de mantenimiento en 15 minutos. |
+| Respaldos en el mismo disco | Aviso | Respaldos y datos comparten dispositivo. |
+
+`GET /api/health` (sin sesión, para el healthcheck) solo dice si la base responde (`{"ok":true,"base":"ok"}`, o 503). El
+detalle va en `GET /api/admin/platform` (admin). El admin ve conteos y estados: nunca contenido de nadie ni rutas del
+servidor.
+
+### Comandos
+
+```bash
+npm run web:respaldos -- lista                       # respaldos guardados
+npm run web:respaldos -- ahora                       # respaldo + prueba de restauración
+npm run web:respaldos -- probar [--desde <nombre>]   # prueba de restauración (el último por defecto)
+npm run web:respaldos -- restaurar --desde <respaldo> --destino <carpeta de datos>
+```
+
+Usan las mismas variables que el servidor (`LINKY_WEB_DATA_DIR`, `DATABASE_URL`, `LINKY_WEB_RESPALDO_*`), sin la clave
+maestra. `--dir` cambia la carpeta de respaldos y `--json` da la salida en JSON. En el servidor del área, los mismos
+comandos dentro del contenedor: `npm run servidor:respaldos -- lista`.
+
+### Restaurar paso a paso
+
+La restauración nunca se hace desde la web ni sobre datos existentes: el destino debe estar vacío y el comando se niega
+si no lo está. Verifica las huellas, restaura, y compara la base restaurada con el manifiesto.
+
+**Equipo con SQLite**
+
+1. Detén la web.
+2. `npm run web:respaldos -- lista` y elige el respaldo.
+3. `npm run web:respaldos -- restaurar --desde respaldo-<fecha> --destino <carpeta nueva>`.
+4. Arranca la web con `LINKY_WEB_DATA_DIR=<carpeta nueva>` y la **misma** clave maestra (llavero o `LINKY_WEB_MASTER_KEY`).
+5. Entra, revisa tus conversaciones y adjuntos, y conserva la carpeta anterior hasta confirmarlo.
+
+**Servidor del área (PostgreSQL)**
+
+1. Ten la base de destino vacía: un servidor o un volumen de PostgreSQL nuevo, sin arrancar la web.
+2. Recupera la clave maestra a `.secrets/master.key` y deja la carpeta de respaldos en el volumen `linky-respaldos`
+   (o apunta `LINKY_RESPALDOS_DIR` a ella).
+3. Levanta solo la base y restaura con la web detenida:
+
+   ```bash
+   docker compose --env-file .env.servidor -f compose.servidor.yml up -d --wait postgres
+   docker compose --env-file .env.servidor -f compose.servidor.yml run --rm --no-deps linky-web \
+     node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts restaurar --desde respaldo-<fecha> --destino /data/web
+   ```
+
+4. `npm run servidor:up`. La web migra, arranca y las personas entran con sus mismas contraseñas.
+
+Tras restaurar, ejecuta `probar` o espera al siguiente respaldo: la prueba confirma que lo restaurado se respalda bien.
+Un respaldo se restaura con la versión de Linky con la que se hizo en PostgreSQL (el esquema debe coincidir); en SQLite
+la web migra al arrancar.
+
+### Alternativa con `pg_dump`
+
+Para un volcado de administración independiente, con el rol `linky_admin`:
+
+```bash
+docker compose --env-file .env.servidor -f compose.servidor.yml exec -T postgres \
+  pg_dump --username=linky_admin --format=custom --dbname=linky > linky.dump
+```
+
+(Con `exec -T` la salida sale por la terminal del anfitrión; el sistema de archivos del contenedor es de solo lectura.)
+
+Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y aparte, como la clave maestra.
+
 ## Variables de entorno
 
 | Variable | Valor por defecto | Uso |
@@ -374,6 +493,9 @@ y `docker compose --profile postgres up -d --build`. Los datos de SQLite no se c
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
+| `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
+| `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |
+| `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel de administración alerta. |
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
