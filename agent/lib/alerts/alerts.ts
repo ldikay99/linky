@@ -17,6 +17,8 @@ export function buildAlerts(input: {
   /** Avisos "nearing expiration" que Azure envió por correo. */
   avisosAzure?: Array<{ organization: string; expiresOn: string }>;
   tareasEnCurso: Array<{ id: number; titulo: string; desde?: string }>;
+  /** Reglas del área sobre el sprint actual (E5, A4, E8, A7), cada una con su arreglo. */
+  reglasSprint?: Array<{ codigo: string; nivel: "alta" | "media"; mensaje: string; arreglo: string }>;
   diasEstancada?: number;
   eventosSinClasificar?: number;
   huerfanos?: number;
@@ -75,6 +77,7 @@ export function buildAlerts(input: {
     const dias = daysBetweenYmd(desde, input.todayYmd);
     if (dias > limit) out.push({ nivel: "info", area: "azure", mensaje: `La Task #${t.id} "${t.titulo}" lleva ${dias} días en curso.`, accion: "¿Se entregó o sigue en curso? Actualizar estado con preview/apply." });
   }
+  for (const f of input.reglasSprint ?? []) out.push({ nivel: f.nivel, area: "azure", mensaje: f.mensaje, accion: f.arreglo });
   if (input.eventosSinClasificar) {
     out.push({ nivel: "info", area: "calendar", mensaje: `${input.eventosSinClasificar} evento(s) de hoy sin clasificar como reunión o no.`, accion: "npm run linky -- calendar meetings" });
   }

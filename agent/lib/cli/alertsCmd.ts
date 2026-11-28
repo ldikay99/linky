@@ -3,6 +3,8 @@
  */
 import { buildAlerts } from "../alerts/alerts.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
+import { checkHuCeco, type HuCecoFinding } from "../azure/cecoHus.js";
+import { checkSprintRules, type SprintFinding } from "../azure/sprintRules.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { readCalendarDay } from "../calendar/export.js";
@@ -88,15 +90,28 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
       }),
     );
     let tareas: Array<{ id: number; titulo: string; desde?: string }> = [];
+    let reglasSprint: Array<SprintFinding | HuCecoFinding> = [];
     try {
       const access = await resolveAzureAccess({ dataDir });
       tareas = (await myOpenTasks({ organizationUrl: access.organizationUrl, auth: access.auth }))
         .filter((t) => t.category === "InProgress")
         .map((t) => ({ id: t.id, titulo: t.title, desde: t.stateChangedAt }));
+      // Reglas del área (E5, A4, E8, A7) sobre el sprint actual: falla por separado de las demás fuentes.
+      try {
+        reglasSprint = (await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: today, extraHolidays: rp?.extraHolidays })).hallazgos;
+      } catch (e) {
+        errores.sprint = errorLine(e, 160);
+      }
+      // Regla del área: HU con código mal formado o centro de costo que no corresponde.
+      try {
+        reglasSprint = [...reglasSprint, ...(await checkHuCeco({ organizationUrl: access.organizationUrl, auth: access.auth }))];
+      } catch (e) {
+        errores.ceco = errorLine(e, 160);
+      }
     } catch (e) {
       errores.azure = errorLine(e, 160);
     }
-    return { pats, tareas, conectada: reg.orgs.length > 0 };
+    return { pats, tareas, reglasSprint, conectada: reg.orgs.length > 0 };
   })();
 
   // Navegador: una sola sesión para Google + Calendar (en secuencia, mismo perfil). Espera a Ripor, que puede
@@ -142,6 +157,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     pats: azure.pats,
     avisosAzure: browser.avisosAzure,
     tareasEnCurso: azure.tareas,
+    reglasSprint: azure.reglasSprint,
     diasEstancada: Number(a.arg("--stale-days") ?? 7),
     eventosSinClasificar: browser.sinClasificar,
     huerfanos,

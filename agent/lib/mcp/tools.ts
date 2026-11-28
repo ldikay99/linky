@@ -60,7 +60,7 @@ function requireApproval(p: Record<string, unknown>) {
 
 const DEFINITIONS: ToolDef[] = [
   { name: "linky_welcome", description: "Bienvenida de Linky (logo y créditos). Mostrarla tal cual al empezar el onboarding.", properties: {}, toArgs: () => ["welcome"] },
-  { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema. Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
+  { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema (incluye las reglas del área sobre el sprint actual). Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
   {
     name: "linky_day",
     description:
@@ -71,7 +71,7 @@ const DEFINITIONS: ToolDef[] = [
     timeoutMs: 270_000,
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
-  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
+  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7: Target Date y entregas, cada una con su arreglo), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
   { name: "linky_status", description: "Resumen del perfil de Linky: configurado o no, PAT presente (nunca su valor), recordatorio de vencimiento.", properties: {}, toArgs: () => ["status"] },
   {
@@ -196,7 +196,20 @@ const DEFINITIONS: ToolDef[] = [
   { name: "azure_orgs", description: "Organizaciones Azure conectadas, cuál es la principal y su estado.", properties: {}, toArgs: () => ["azure", "orgs"] },
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
   { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización (por defecto la principal)."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
-  { name: "azure_ceco", description: "Código de proyecto (CECO) usado en HU previas de un tema. Validar antes de proponer una HU.", properties: { topic: str("Tema de la HU."), org: str("Organización (por defecto la principal).") }, required: ["topic"], toArgs: (p) => build(["azure", "ceco"], p, { topic: "topic", org: "org" }) },
+  {
+    name: "azure_ceco",
+    description:
+      "CECO a proponer para una HU (título HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>, un solo código): explica de dónde sale, avisa de HU previas con código malformado y propone el título corregido. " +
+      "Producto propio del área (Linky, Vera): el CECO es el del proyecto de Azure (internal=true); el de cliente solo si la HU es para ese cliente. Validar antes de proponer una HU.",
+    properties: {
+      topic: str("Tema de la HU."),
+      internal: bool("true si es trabajo interno del área (no es de ningún cliente)."),
+      project: str("Proyecto de Azure (por defecto el del perfil)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    required: ["topic"],
+    toArgs: (p) => build(["azure", "ceco"], p, { topic: "topic", internal: "internal", project: "project", org: "org" }),
+  },
   {
     name: "azure_fields",
     description:
@@ -234,6 +247,7 @@ const DEFINITIONS: ToolDef[] = [
       completed: num("Horas completadas en total (CompletedWork)."),
       hours: num("Horas a sumar a las completadas (solo con id)."),
       start_date: { type: "string", pattern: YMD, description: "Fecha de inicio YYYY-MM-DD (por defecto el día del trabajo)." },
+      target_date: { type: "string", pattern: YMD, description: "Entrega planeada (Target Date) YYYY-MM-DD: por defecto el día de inicio a las 17:00. Sin ella el área no puede cerrar la Task; al avanzar de estado una Task que no la tiene, se completa sola." },
       delivery_date: { type: "string", pattern: YMD, description: "Fecha de entrega real YYYY-MM-DD (por defecto el día del trabajo al pasar a entregado)." },
       date: DATE,
       tags: str("Etiquetas separadas por ;"),
@@ -263,6 +277,7 @@ const DEFINITIONS: ToolDef[] = [
         hours: "hours",
         start_date: "start-date",
         delivery_date: "delivery-date",
+        target_date: "target",
         date: "date",
         tags: "tags",
         assigned_to: "assigned-to",
@@ -287,6 +302,31 @@ const DEFINITIONS: ToolDef[] = [
     toArgs: (p) => {
       requireApproval(p);
       return build(["azure", "task", "apply", "--approve"], p, { snapshot: "snapshot" });
+    },
+  },
+  {
+    name: "azure_task_target",
+    description:
+      "Preview del arreglo en lote de la entrega planeada (Target Date): a cada Task del sprint actual de la persona que no la tiene le pone el día de su inicio a las 17:00 " +
+      "(con set fija otra fecha por Task). Resuelve los hallazgos E5 y A4 de linky_alerts. Muestra 'mostrarAlUsuario', 'avisos' y 'blockers'; aplicar con azure_task_target_apply.",
+    properties: {
+      sprint: bool("Siempre true: actúa sobre el sprint actual."),
+      set: str("Fechas fijadas: id=YYYY-MM-DD,id=YYYY-MM-DD (también para Tasks que ya tienen una)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    required: ["sprint"],
+    timeoutMs: 180_000,
+    toArgs: (p) => build(["azure", "task", "target"], p, { sprint: "sprint", set: "set", org: "org" }),
+  },
+  {
+    name: "azure_task_target_apply",
+    description: "Escribe en Azure la Target Date del último preview de azure_task_target. SOLO tras el 'sí' explícito de la persona; si el preview o alguna Task cambió, se rechaza.",
+    properties: { snapshot: str("snapshotHash del preview."), approved: bool("true solo si la persona aprobó.") },
+    required: ["snapshot", "approved"],
+    timeoutMs: 180_000,
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["azure", "task", "target", "--sprint", "--approve"], p, { snapshot: "snapshot" });
     },
   },
   { name: "azure_task_reconcile", description: "Si azure_task_apply quedó incierto, verifica en Azure si la escritura se hizo antes de repetir.", properties: {}, toArgs: () => ["azure", "task", "reconcile"] },

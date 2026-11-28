@@ -77,8 +77,12 @@ y **confírmala**. Copia el estilo de título de sus Tasks anteriores, sin fecha
 
 Si la persona no crea HU, se le pide al responsable por chat, con borrador y aprobación:
 
-1. Valida el código de proyecto (CECO): `npm run linky -- azure ceco --topic "<tema>"` muestra el usado en HU
-   anteriores del tema. Depende del proyecto y la cuenta; confírmalo con la persona.
+1. Valida el código de proyecto (CECO): `npm run linky -- azure ceco --topic "<tema>" [--internal]`. El título lleva
+   **un solo** código: `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`. Producto propio del área (Linky, Vera: no son de
+   ningún cliente) usa el código del proyecto de Azure del equipo (el prefijo numérico de su nombre, con `--internal`);
+   el CECO de cliente solo va si la HU es para ese cliente y se ve en sus HU previas con ese código. La salida explica de
+   dónde sale el código, ignora las HU previas con código repetido (`_242_242_`) o dudoso y propone el título
+   corregido. Confírmalo con la persona. Al crear una HU, Linky bloquea el doble código y avisa si el CECO no cuadra.
 2. Título que diga **qué se desarrolla**, en el formato de ese responsable (sus HU y su chat).
 3. Mensaje corto en el tono de la persona: sprint, código, título propuesto y evidencia (PRs, repos). Valida en Azure
    las fechas del sprint antes de mencionarlas.
@@ -143,6 +147,9 @@ npm run linky -- azure task preview --parent <HU> --title "<título>" --descript
   [--activity …] [--subactivity …] [--estimate h] [--completed h] [--start-date YYYY-MM-DD] [--tags "a;b"] \
   [--assigned-to …] [--field Ref=valor]… [--like <id,id>] [--mention …] [--state planeado|en_curso|entregado|"<nombre>"]
 
+# La entrega planeada (Target Date) se llena siempre: por defecto el día de inicio a las 17:00; otra con --target YYYY-MM-DD
+npm run linky -- azure task preview --parent <HU> --title "<título>" --description "…" --target YYYY-MM-DD
+
 # Estado, horas y evidencias de una Task
 npm run linky -- azure task preview --id <Task> --state en_curso
 npm run linky -- azure task preview --id <Task> --state entregado --hours 2,5 --evidence "…" --commit <url> --image captura.png
@@ -161,6 +168,9 @@ Crear:
   ambos. Cada campo del preview dice de dónde salió (`origen`).
 - La mención va al final de la descripción: mención real de Azure si el usuario existe en la organización; si no,
   texto, y el preview lo avisa.
+- La Target Date (entrega planeada) se escribe siempre, por defecto el día de inicio a las 17:00 de Colombia, o la de
+  `--target`. El preview la muestra y avisa si inicio o entrega caen en fin de semana o festivo. Sin ella el área no
+  puede cerrar la Task.
 - `--state` la pasa a ese estado justo después de crearla; `entregado` también llena la fecha de entrega real.
 
 Avanzar (`--id`):
@@ -169,6 +179,8 @@ Avanzar (`--id`):
 - `--completed` fija el total de horas completadas; `--hours` suma. El preview muestra `antes → después`.
 - Al pasar a entregado se llena la fecha de entrega real del proceso (`--delivery-date`, por defecto el día del
   trabajo; nunca futura). Si `taskDelivery` es del scrum o de un tercero, se bloquea.
+- Si la Task no tiene Target Date, el preview lo dice y al avanzarla de estado se completa con el día de su inicio (o
+  `--target`): sin ella el área no puede cerrarla.
 - La evidencia se agrega al final de la descripción; `--comment` va al historial.
 
 Evidencias: `--evidence` (texto), `--link` y `--commit` (enlaces) e `--image` (png, jpg, webp o gif dentro del límite
@@ -176,6 +188,30 @@ del perfil). Cada imagen se sube como adjunto de Azure y queda en la descripció
 
 El apply se rechaza sin escribir si el preview se editó, si la huella no es la aprobada, si hay `blockers`, si una
 imagen cambió o si la Task cambió en Azure después del preview. Repetir un apply hecho no duplica.
+
+## Reglas del área sobre el sprint y arreglo en lote
+
+`linky_alerts` y `linky_doctor` revisan el sprint actual de la persona (fechas de la iteración en Azure) con los
+códigos que reporta el área, cada uno con su arreglo:
+
+- **E5**: Tasks entregadas sin Target Date (no se pueden cerrar). **A4**: Tasks en Planeación o En Curso sin Target Date.
+  Arreglo: `azure task target --sprint`.
+- **E8**: días hábiles ya pasados del sprint sin ninguna entrega real. No se inventa: si ese día se entregó una Task,
+  se registra su entrega real con `azure task preview --id <Task> --state entregado --delivery-date <día>`.
+- **A7**: días hábiles que faltan del sprint sin ninguna Task con Target Date ese día. Se planea con `--target` al
+  crear la Task o moviendo la entrega de una existente con `azure task target --sprint --set <id>=<YYYY-MM-DD>`.
+- Días hábiles: lunes a viernes sin festivos de Colombia.
+- **CECO**: HU con código mal formado (dos códigos seguidos) o centro de costo que no corresponde; propone el título
+  corregido. Corregirlo en Azure requiere que su política permita refinar HU; si no, se pide al responsable.
+
+```bash
+npm run linky -- azure task target --sprint [--set id=YYYY-MM-DD,id=YYYY-MM-DD]       # vista previa (no escribe)
+npm run linky -- azure task target --sprint --approve --snapshot <hash>              # tras el "sí"
+```
+
+Herramientas MCP: `azure_task_target` (vista previa) → `azure_task_target_apply` (`approved: true` solo tras el "sí").
+Pone la Target Date que falta (por defecto el día de inicio de cada Task a las 17:00) en las Tasks del sprint; con
+`--set` fija otra por Task. El apply revalida la huella y la revisión de cada Task y no repite lo ya aplicado.
 
 ## El día completo (`plan` → `preview` → `apply`)
 

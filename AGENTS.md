@@ -43,8 +43,9 @@ En este orden; pregunta solo lo que falte.
 
 - `doctor`: estado y arreglo exacto de cada problema. Úsalo antes de diagnosticar a mano. Si avisa que hay
   cambios nuevos de Linky, propón a la persona `git pull && npm install` y hazlo con su sí.
-- `alerts`: Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores
-  huérfanos.
+- `alerts`: Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint
+  (E5, A4, E8, A7: entrega planeada y entregas; HU con CECO mal formado), eventos sin clasificar, navegadores huérfanos.
+  Para E5 y A4: `azure task target --sprint` (preview → aprobación).
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
 - `ripor month [--suggest]`: días laborables pendientes del mes; `ripor preview --auto --date …` para cada uno.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.

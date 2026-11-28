@@ -131,11 +131,16 @@ describe("azure task: estado, horas y evidencias", () => {
     const { az, ctx, img, apply } = await setup();
     const p1 = await previewTaskUpdate({ id: 4103, state: "en_curso" }, ctx);
     expect(p1.blockers).toEqual([]);
-    expect(p1.campos).toEqual([{ campo: "State", referencia: "System.State", valor: "En Planeación → En Curso", origen: "indicado" }]);
+    // La Task de ejemplo no tiene Target Date: al avanzarla se completa con su día de inicio (un sábado: avisa).
+    expect(p1.campos).toEqual([
+      { campo: "State", referencia: "System.State", valor: "En Planeación → En Curso", origen: "indicado" },
+      { campo: "Target Date", referencia: "Microsoft.VSTS.Scheduling.TargetDate", valor: "(vacío) → 2026-11-21", origen: "día de inicio, 17:00" },
+    ]);
     await apply(p1);
     expect(patches(az, 4103)[0].body).toEqual([
       { op: "test", path: "/rev", value: 3 },
       { op: "add", path: "/fields/System.State", value: "En Curso" },
+      { op: "add", path: "/fields/Microsoft.VSTS.Scheduling.TargetDate", value: "2026-11-21T22:00:00.000Z" },
     ]);
 
     const p2 = await previewTaskUpdate(

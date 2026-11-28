@@ -1,5 +1,7 @@
 import { childWorkItemIds, type AzureClient, type WorkItem } from "../azure/client.js";
+import { areaCecoFromProject, checkHuTitle } from "../azure/ceco.js";
 import { escapeHtml } from "../azure/html.js";
+import { fieldYmd, START_DATE_REF, TARGET_DATE_REF, targetDateAt } from "../azure/targetDate.js";
 import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/attachments.js";
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
@@ -94,8 +96,28 @@ export async function previewDayChanges(
 
     if (act.workItemId) {
       const scope = `${profile.azure.organizationUrl}/${profile.azure.project}`;
+      const hasTarget = meta.fields.some((f) => f.referenceName === TARGET_DATE_REF);
       if (act.stateOnly) {
         summary.push(`#${act.workItemId}: solo cambio de estado (no se reescriben campos).`);
+        // Sin Target Date el área no puede cerrar ni planear la Task: se completa al avanzarla de estado.
+        if (options.intents?.[act.id] && hasTarget) {
+          try {
+            const cur = await client.getWorkItem(act.workItemId);
+            if (!fieldYmd(cur.fields[TARGET_DATE_REF])) {
+              const day = fieldYmd(cur.fields[START_DATE_REF]) ?? plan.date;
+              changes.push({
+                op: "update",
+                workItemId: act.workItemId,
+                clientKey: buildClientKey(["update-target", plan.date, `${profile.azure.organizationUrl}/${profile.azure.project}`, act.workItemId, day]),
+                fields: { [TARGET_DATE_REF]: targetDateAt(day) },
+                expectedRev: cur.rev,
+              });
+              summary.push(`#${act.workItemId}: no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla.`);
+            }
+          } catch {
+            /* sin lectura no se completa: azure_task_target lo corrige después */
+          }
+        }
       } else {
         // Leer el item: las horas se SUMAN a las que ya tiene y la revisión leída protege contra cambios ajenos.
         let current: WorkItem | undefined;
@@ -111,6 +133,11 @@ export async function previewDayChanges(
           const before = Number(current.fields[completedRef] ?? 0) || 0;
           desired[completedRef] = Number((before + hoursActual).toFixed(2));
           summary.push(`#${act.workItemId}: horas completadas ${before} → ${desired[completedRef]} (+${Number(hoursActual.toFixed(2))}).`);
+        }
+        if (options.intents?.[act.id] && hasTarget && desired[TARGET_DATE_REF] === undefined && !fieldYmd(current.fields[TARGET_DATE_REF])) {
+          const day = fieldYmd(current.fields[START_DATE_REF]) ?? plan.date;
+          desired[TARGET_DATE_REF] = targetDateAt(day);
+          summary.push(`#${act.workItemId}: no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla.`);
         }
         // La descripción existente NO se toca salvo que la actividad traiga una explícita; el resumen y la
         // evidencia del día van como comentario.
@@ -177,6 +204,17 @@ export async function previewDayChanges(
           summary.push(`No se crea HU "${act.title}": política/aprobación. Indica workItemId existente.`);
           continue;
         }
+        // Título de HU: un solo CECO; el código repetido se bloquea y un CECO distinto al del área se avisa.
+        const area = areaCecoFromProject(profile.azure.project);
+        // Solo aplica a quien usa el formato HU_… (otros equipos titulan distinto).
+        const titleCheck = /^HU[_-]/i.test(act.title) ? checkHuTitle(act.title, { area, conocidos: area ? [area] : [] }) : { problemas: [] as string[], corregido: undefined };
+        if (titleCheck.problemas.some((p) => /Dos códigos|formato/.test(p))) {
+          summary.push(
+            `No se crea HU "${act.title}": ${titleCheck.problemas.join(" ")}${titleCheck.corregido ? ` Título corregido: ${titleCheck.corregido}.` : ""} Confirma el CECO con azure ceco --topic.`,
+          );
+          continue;
+        }
+        if (titleCheck.problemas.length) summary.push(`Aviso HU "${act.title}": ${titleCheck.problemas.join(" ")} Verifícalo con azure ceco --topic (trabajo interno = código del área; cliente = el de sus HU previas).`);
       }
       if ((typeName === "Task" || /task|tarea/i.test(typeName)) && act.parentHuId == null) {
         summary.push(`No se crea Task "${act.title}" sin parentHuId verificado.`);
@@ -230,6 +268,12 @@ export async function previewDayChanges(
             ? `${act.fields["System.Description"]}${linkyClientKeyMarker(clientKey)}`
             : descriptionHtml,
       };
+      // Tasks: inicio y entrega planeada (Target Date, 17:00) del día, si el proceso tiene los campos y no vienen indicadas.
+      if (/task|tarea/i.test(typeName)) {
+        const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
+        if (has(START_DATE_REF) && desired[START_DATE_REF] === undefined) desired[START_DATE_REF] = `${plan.date}T12:00:00.000Z`;
+        if (has(TARGET_DATE_REF) && desired[TARGET_DATE_REF] === undefined) desired[TARGET_DATE_REF] = targetDateAt(plan.date);
+      }
       let picked = pickWritableFields(meta, desired);
       const estimateRef = "Microsoft.VSTS.Scheduling.OriginalEstimate";
       if (picked.missingRequired.includes(estimateRef) && act.kind === "done" && hoursActual != null) {

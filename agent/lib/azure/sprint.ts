@@ -1,0 +1,116 @@
+/**
+ * Sprint actual de la persona y sus Tasks (solo lectura): fechas de la iteración en Azure, y de cada Task su estado,
+ * inicio, entrega planeada (Target Date) y entrega real. Lo usan las reglas del área (alerts/doctor) y el arreglo
+ * en lote de Target Date (`azure task target --sprint`).
+ */
+import { isYmd, utcYmdDaysAgo } from "../planning/dates.js";
+import { createAzureReader, type AzureCredentials } from "./http.js";
+import { DELIVERY_DATE_REF, fieldYmd, START_DATE_REF, TARGET_DATE_REF } from "./targetDate.js";
+
+export type SprintInfo = { project: string; name: string; path: string; start: string; finish: string };
+
+export type SprintTask = {
+  id: number;
+  rev: number;
+  title: string;
+  state: string;
+  /** Categoría del estado: Proposed, InProgress, Resolved, Completed, Removed. */
+  category: string;
+  project: string;
+  iteration: string;
+  /** Días civiles (zona de la jornada); undefined si el campo está vacío. */
+  start?: string;
+  target?: string;
+  delivered?: string;
+  url: string;
+};
+
+export type SprintSnapshot = { sprint: SprintInfo; tasks: SprintTask[] };
+
+type Node = { name: string; attributes?: { startDate?: string; finishDate?: string }; children?: Node[] };
+
+const wiqlText = (s: string) => `'${s.replace(/'/g, "''")}'`;
+const dateOnly = (v: unknown) => (typeof v === "string" && isYmd(v.slice(0, 10)) ? v.slice(0, 10) : undefined);
+
+/** Iteraciones con fechas de un proyecto (ruta como la usan los work items: Proyecto\Sprint). */
+async function projectIterations(az: ReturnType<typeof createAzureReader>, project: string): Promise<SprintInfo[]> {
+  const root = await az.get<Node>(`/${encodeURIComponent(project)}/_apis/wit/classificationnodes/iterations?$depth=6&api-version=7.1`);
+  const out: SprintInfo[] = [];
+  const walk = (n: Node, path: string) => {
+    const start = dateOnly(n.attributes?.startDate);
+    const finish = dateOnly(n.attributes?.finishDate);
+    if (start && finish) out.push({ project, name: n.name, path, start, finish });
+    for (const c of n.children ?? []) walk(c, `${path}\\${c.name}`);
+  };
+  walk(root, root.name || project);
+  return out;
+}
+
+/** Sprint(s) en curso hoy de cada proyecto (el más específico si hay iteraciones anidadas). */
+export async function currentSprints(az: ReturnType<typeof createAzureReader>, projects: string[], todayYmd: string): Promise<{ sprints: SprintInfo[]; avisos: string[] }> {
+  const sprints: SprintInfo[] = [];
+  const avisos: string[] = [];
+  for (const p of projects) {
+    try {
+      const active = (await projectIterations(az, p)).filter((s) => s.start <= todayYmd && todayYmd <= s.finish);
+      const best = active.sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
+      if (best) sprints.push(best);
+      else avisos.push(`El proyecto ${p} no tiene un sprint con fechas que incluya hoy (${todayYmd}).`);
+    } catch (e) {
+      avisos.push(`No se pudieron leer los sprints de ${p}: ${(e as Error).message}`);
+    }
+  }
+  return { sprints, avisos };
+}
+
+/**
+ * Sprint actual de la persona con sus Tasks. Proyectos: los indicados o, si no, los de sus Tasks recientes.
+ * Las Tasks removidas no cuentan.
+ */
+export async function readSprintTasks(input: {
+  organizationUrl: string;
+  auth: AzureCredentials;
+  todayYmd: string;
+  projects?: string[];
+  fetchImpl?: typeof fetch;
+}): Promise<{ sprints: SprintSnapshot[]; avisos: string[] }> {
+  const az = createAzureReader(input);
+  let projects = [...new Set(input.projects ?? [])];
+  if (!projects.length) {
+    const recent = await az.wiqlIds(
+      "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
+        `AND [System.ChangedDate] >= '${utcYmdDaysAgo(60)}' ORDER BY [System.ChangedDate] DESC`,
+    );
+    const batch = await az.workItemsBatch(recent, ["System.TeamProject"]);
+    projects = [...new Set(batch.map((w) => String(w.fields["System.TeamProject"] ?? "")).filter(Boolean))];
+  }
+  const { sprints, avisos } = await currentSprints(az, projects, input.todayYmd);
+  const out: SprintSnapshot[] = [];
+  for (const sprint of sprints) {
+    const ids = await az.wiqlIds(
+      "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
+        `AND [System.IterationPath] = ${wiqlText(sprint.path)} ORDER BY [System.Id]`,
+    );
+    const core = ["System.Title", "System.State", "System.TeamProject", "System.IterationPath", START_DATE_REF, TARGET_DATE_REF];
+    // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
+    const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => az.workItemsBatch(ids, core));
+    const cats = await az.stateCategories(sprint.project, "Task").catch(() => new Map<string, string>());
+    const tasks = rows
+      .map<SprintTask>((w) => ({
+        id: w.id,
+        rev: w.rev,
+        title: String(w.fields["System.Title"] ?? ""),
+        state: String(w.fields["System.State"] ?? ""),
+        category: cats.get(String(w.fields["System.State"])) ?? "",
+        project: sprint.project,
+        iteration: sprint.path,
+        start: fieldYmd(w.fields[START_DATE_REF]),
+        target: fieldYmd(w.fields[TARGET_DATE_REF]),
+        delivered: fieldYmd(w.fields[DELIVERY_DATE_REF]),
+        url: az.editUrl(sprint.project, w.id),
+      }))
+      .filter((t) => !/removed/i.test(t.category));
+    out.push({ sprint, tasks });
+  }
+  return { sprints: out, avisos };
+}
