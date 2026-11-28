@@ -4,7 +4,10 @@
  * la lista de padres válidos; Linky nunca crea una HU por su cuenta.
  */
 import { utcYmdDaysAgo } from "../planning/dates.js";
+import { parseHuTitle } from "./ceco.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
+
+export { parseHuTitle };
 
 export type HuCandidate = { id: number; titulo: string; estado: string; sprint: string; proyecto: string; tusTasks: number; creadaPor: string; url: string };
 
@@ -74,34 +77,3 @@ export async function candidateParentHus(input: {
     .slice(0, 30);
 }
 
-/** "HU_080_ID_005_REFACTORIZACION…" → { codigo: "005", tipo: "ID", resto } */
-export function parseHuTitle(title: string): { numero: string; tipo: string; codigo: string; resto: string } | undefined {
-  const m = /^HU[_-]([\d.]+)_([A-Z]{2})_(\d{3})_(.*)$/.exec(title.trim());
-  return m ? { numero: m[1], tipo: m[2], codigo: m[3], resto: m[4] } : undefined;
-}
-
-/**
- * Código de proyecto (CECO) usado en HU anteriores del mismo tema. Se valida ANTES de proponer una HU:
- * el código depende del proyecto y de la cuenta de la persona; nunca se asume.
- */
-export async function projectCodesForTopic(input: {
-  organizationUrl: string;
-  auth: AzureCredentials;
-  topic: string;
-  fetchImpl?: typeof fetch;
-}): Promise<Array<{ codigo: string; hus: Array<{ id: number; titulo: string; sprint: string; estado: string }> }>> {
-  const words = input.topic.split(/\s+/).filter((w) => w.length >= 3).slice(0, 4);
-  if (!words.length) throw new Error("--topic necesita al menos una palabra de 3 letras (p. ej. PQRD).");
-  const az = createAzureReader(input);
-  const cond = words.map((w) => `[System.Title] CONTAINS ${wiqlText(w)}`).join(" AND ");
-  const ids = await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'User Story' AND ${cond} ORDER BY [System.CreatedDate] DESC`);
-  const items = await az.workItemsBatch(ids, ["System.Title", "System.IterationPath", "System.State"]);
-  const by = new Map<string, Array<{ id: number; titulo: string; sprint: string; estado: string }>>();
-  for (const w of items) {
-    const titulo = String(w.fields["System.Title"]);
-    const p = parseHuTitle(titulo);
-    if (!p) continue;
-    by.set(p.codigo, [...(by.get(p.codigo) ?? []), { id: w.id, titulo, sprint: sprintName(w.fields["System.IterationPath"]), estado: String(w.fields["System.State"]) }]);
-  }
-  return [...by.entries()].map(([codigo, hus]) => ({ codigo, hus })).sort((a, b) => b.hus.length - a.hus.length);
-}
