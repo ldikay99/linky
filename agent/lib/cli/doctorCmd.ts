@@ -5,6 +5,9 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadAzureOrgs } from "../azure/orgs.js";
+import { checkHuCeco } from "../azure/cecoHus.js";
+import { checkSprintRules } from "../azure/sprintRules.js";
+import { todayYmd } from "../planning/dates.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { hasGoogleSession } from "../chat/browser.js";
@@ -79,6 +82,33 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
     });
   }
 
+  // Reglas del área sobre el sprint actual (E5, A4, E8, A7). Informativo: no hace fallar el diagnóstico.
+  if (reg.orgs.length) {
+    checks.push(
+      await attempt("azure sprint", async () => {
+        const access = await resolveAzureAccess({ dataDir: opts.dataDir });
+        const rp0 = await loadRiporProfile(opts.dataDir);
+        const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays });
+        if (!r.sprints.length) return { ok: true, detail: r.avisos[0] ?? "Sin sprint actual con Tasks suyas" };
+        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área (E5, A4, E8, A7)` };
+        return { ok: false, detail: r.hallazgos.map((h) => h.mensaje).join(" | "), fix: [...new Set(r.hallazgos.map((h) => h.arreglo))].join(" · ") };
+      }),
+    );
+  }
+
+  // Regla del área: HU con código mal formado o centro de costo que no corresponde. Informativo.
+  if (reg.orgs.length) {
+    checks.push(
+      await attempt("azure ceco", async () => {
+        const access = await resolveAzureAccess({ dataDir: opts.dataDir });
+        const found = await checkHuCeco({ organizationUrl: access.organizationUrl, auth: access.auth });
+        return found.length
+          ? { ok: false, detail: found.map((f) => f.mensaje).join(" | "), fix: [...new Set(found.map((f) => f.arreglo))].join(" · ") }
+          : { ok: true, detail: "Las HU con Tasks suyas tienen un solo CECO y es coherente con el proyecto" };
+      }),
+    );
+  }
+
   // Ripor: setup + sesión + journal.
   const rp = await loadRiporProfile(opts.dataDir);
   checks.push(
@@ -130,8 +160,8 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
 
   checks.push(linkyUpdateCheck());
 
-  // "chat" y las actualizaciones son informativos: no hacen fallar el diagnóstico.
-  return { ok: checks.filter((c) => c.area !== "chat" && c.area !== "linky").every((c) => c.ok), checks };
+  // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico.
+  return { ok: checks.filter((c) => c.area !== "chat" && c.area !== "linky" && c.area !== "azure sprint" && c.area !== "azure ceco").every((c) => c.ok), checks };
 }
 
 /** ¿Hay arreglos nuevos de Linky en el repo remoto? (quien clonó no se entera solo). Solo lectura: git fetch. */

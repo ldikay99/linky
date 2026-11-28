@@ -16,6 +16,8 @@ proceso se leen en ejecución: ningún campo propio de un equipo está fijo en e
 | Relación `System.LinkTypes.Hierarchy-Reverse` | HU padre de cada Task |
 | `Microsoft.VSTS.Scheduling.OriginalEstimate`, `CompletedWork` | Estimación y horas reales, separadas |
 | `Microsoft.VSTS.Scheduling.StartDate` | Día del trabajo al crear una Task |
+| `Microsoft.VSTS.Scheduling.TargetDate` | Entrega planeada: siempre se llena al crear (por defecto el día de inicio a las 17:00 de Colombia = 22:00 UTC, o `--target`); al avanzar una Task que no la tiene se completa; `azure task target --sprint` la corrige en lote. El área la usa para cerrar Tasks (reglas E5, A4, A7) |
+| Sprint (clasificación de iteraciones) | Fechas del sprint actual de la persona para las reglas del área (E5, A4, E8, A7); solo lectura |
 | Fecha de entrega real del proceso (nombre que contiene "entrega real") | Se llena al pasar a entregado |
 | `Microsoft.VSTS.Common.Activity` y campos `Custom.*` | Valor explícito, luego `taskFieldDefaults` del perfil, luego el más usado en las Tasks hermanas; siempre dentro de los valores permitidos |
 

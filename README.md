@@ -149,10 +149,11 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure orgs` | `azure_orgs` | Organizaciones conectadas y la principal |
 | `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
 | `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
-| `azure ceco --topic` | `azure_ceco` | Código de proyecto usado en HU anteriores del tema |
+| `azure ceco --topic [--internal]` | `azure_ceco` | CECO a proponer para una HU (del área o el de sus HU previas), con el título corregido si hay códigos mal formados |
 | `azure fields --type` | `azure_fields` | Campos que el equipo llena, con valores permitidos y ejemplos |
 | `azure style` | `azure_style` | Estilo de HU y Tasks aprobado por la persona |
 | `azure task preview` / `apply` / `reconcile` | `azure_task_preview` / `azure_task_apply` / `azure_task_reconcile` | Crear una Task bajo una HU o avanzar estado, horas y evidencias de una Task |
+| `azure task target --sprint` / `--approve --snapshot` | `azure_task_target` / `azure_task_target_apply` | Pone la entrega planeada (Target Date) que falta a las Tasks del sprint actual, con vista previa y aprobación |
 | `azure hours` / `azure hours --apply` | `azure_hours` / `azure_hours_apply` | Propuesta de horas reales por Task y su registro |
 | `azure delete --id` | `azure_delete` | Envía un work item a la papelera de Azure |
 | `ripor list` | `ripor_list` | Reportes de un día |
@@ -177,7 +178,7 @@ Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|
 `google login|logout`, `chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`,
 `mcp-config`.
 
-Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_hours_apply`, `ripor_apply`,
+Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_task_target_apply`, `azure_hours_apply`, `ripor_apply`,
 `ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.
 
 Uso de cada servicio, con flags y reglas:

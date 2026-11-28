@@ -49,6 +49,7 @@ function taskFields() {
     f("Microsoft.VSTS.Scheduling.CompletedWork", "Completed Work", "double"),
     f("Microsoft.VSTS.Scheduling.RemainingWork", "Remaining Work", "double"),
     f("Microsoft.VSTS.Scheduling.StartDate", "Start Date", "dateTime"),
+    f("Microsoft.VSTS.Scheduling.TargetDate", "Target Date", "dateTime"),
     f("Custom.FechadeEntregaReal", "Fecha de Entrega Real", "dateTime"),
     f("Custom.TicketAsociado", "Ticket Asociado", "string"),
   ];
@@ -160,7 +161,14 @@ async function readBody(init?: RequestInit): Promise<{ body?: unknown; bytes?: U
   return { body: String(b) };
 }
 
-export function createFakeAzure(opts: { org?: string } = {}): FakeAzure {
+/** Sprints del proyecto de ejemplo (fechas civiles). El 12 es el de las Tasks de ejemplo. */
+export const DEMO_ITERATIONS = [
+  { name: "Sprint 11", start: "2026-11-02", finish: "2026-11-13" },
+  { name: "Sprint 12", start: "2026-11-16", finish: "2026-12-04" },
+];
+
+export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name: string; start: string; finish: string }> } = {}): FakeAzure {
+  const iterations = opts.iterations ?? DEMO_ITERATIONS;
   const org = (opts.org ?? DEMO_ORG).replace(/\/$/, "");
   const orgPath = new URL(org).pathname.replace(/\/$/, "");
   const items = seed(org);
@@ -229,8 +237,30 @@ export function createFakeAzure(opts: { org?: string } = {}): FakeAzure {
     if (rest === "wiql" && method === "POST") {
       const q = String((req.body as { query?: string })?.query ?? "");
       const needle = /CONTAINS '([^']+)'/.exec(q)?.[1] ?? "";
-      const ids = [...items.values()].filter((i) => needle && String(i.fields["System.Description"] ?? "").includes(needle)).map((i) => ({ id: i.id }));
+      const isTask = (i: WorkItem) => i.fields["System.WorkItemType"] === "Task";
+      // Tasks de la persona (todas las del doble son suyas), opcionalmente de una iteración.
+      const iteration = /\[System\.IterationPath\] = '((?:[^']|'')+)'/.exec(q)?.[1]?.replace(/''/g, "'");
+      const mine = !needle && /@Me/.test(q) && /\[System\.WorkItemType\] = 'Task'/.test(q);
+      const ids = [...items.values()]
+        .filter((i) => (mine ? isTask(i) && (!iteration || i.fields["System.IterationPath"] === iteration) : needle && String(i.fields["System.Description"] ?? "").includes(needle)))
+        .map((i) => ({ id: i.id }));
       return json({ workItems: ids });
+    }
+    if (rest === "workitemsbatch" && method === "POST") {
+      const b = req.body as { ids?: number[]; fields?: string[] };
+      const value = (b.ids ?? [])
+        .map((id) => items.get(id))
+        .filter((i): i is WorkItem => Boolean(i))
+        .map((i) => ({ id: i.id, rev: i.rev, fields: Object.fromEntries((b.fields ?? []).filter((f) => i.fields[f] !== undefined).map((f) => [f, structuredClone(i.fields[f])])) }));
+      return json({ count: value.length, value });
+    }
+    if (/^classificationnodes\/iterations/.test(rest) && method === "GET") {
+      return json({
+        name: DEMO_PROJECT,
+        structureType: "iteration",
+        hasChildren: iterations.length > 0,
+        children: iterations.map((it) => ({ name: it.name, structureType: "iteration", attributes: { startDate: `${it.start}T00:00:00Z`, finishDate: `${it.finish}T00:00:00Z` } })),
+      });
     }
     const create = /^workitems\/\$(.+)$/.exec(rest);
     if (create && method === "POST") {
@@ -284,7 +314,7 @@ export function createFakeAzure(opts: { org?: string } = {}): FakeAzure {
     requests,
     items,
     attachments,
-    writes: () => requests.filter((r) => r.method !== "GET" && !r.path.endsWith("/wiql")),
+    writes: () => requests.filter((r) => r.method !== "GET" && !r.path.endsWith("/wiql") && !r.path.endsWith("/workitemsbatch")),
     failNext: (f) => faults.push({ ...f, when: f.when ?? "before" }),
   };
 }

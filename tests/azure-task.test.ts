@@ -72,7 +72,7 @@ describe("azure task: crear bajo una HU", () => {
       "System.Tags": "Equipo Datos",
     });
     expect(p.campos.find((c) => c.referencia === "Custom.SubActividad")?.origen).toMatch(/hermanas/);
-    expect(p.transition).toEqual({ to: "Entregado", fields: { "Custom.FechadeEntregaReal": "2026-11-24T12:00:00.000Z" } });
+    expect(p.transition).toEqual({ to: "Entregado", fields: { "Custom.FechadeEntregaReal": "2026-11-24T22:00:00.000Z" } });
     expect(String(p.fields["System.Description"])).toContain("{{adjunto:0}}");
     expect(az.writes()).toEqual([]); // el preview no escribe
 
@@ -95,7 +95,7 @@ describe("azure task: crear bajo una HU", () => {
     expect(state.body).toEqual([
       { op: "test", path: "/rev", value: 1 },
       { op: "add", path: "/fields/System.State", value: "Entregado" },
-      { op: "add", path: "/fields/Custom.FechadeEntregaReal", value: "2026-11-24T12:00:00.000Z" },
+      { op: "add", path: "/fields/Custom.FechadeEntregaReal", value: "2026-11-24T22:00:00.000Z" },
     ]);
     expect(az.items.get(4200)?.fields["System.Parent"]).toBe(4100);
 
@@ -131,11 +131,16 @@ describe("azure task: estado, horas y evidencias", () => {
     const { az, ctx, img, apply } = await setup();
     const p1 = await previewTaskUpdate({ id: 4103, state: "en_curso" }, ctx);
     expect(p1.blockers).toEqual([]);
-    expect(p1.campos).toEqual([{ campo: "State", referencia: "System.State", valor: "En Planeación → En Curso", origen: "indicado" }]);
+    // La Task de ejemplo no tiene Target Date: al avanzarla se completa con su día de inicio (un sábado: avisa).
+    expect(p1.campos).toEqual([
+      { campo: "State", referencia: "System.State", valor: "En Planeación → En Curso", origen: "indicado" },
+      { campo: "Target Date", referencia: "Microsoft.VSTS.Scheduling.TargetDate", valor: "(vacío) → 2026-11-21", origen: "día de inicio, 17:00" },
+    ]);
     await apply(p1);
     expect(patches(az, 4103)[0].body).toEqual([
       { op: "test", path: "/rev", value: 3 },
       { op: "add", path: "/fields/System.State", value: "En Curso" },
+      { op: "add", path: "/fields/Microsoft.VSTS.Scheduling.TargetDate", value: "2026-11-21T22:00:00.000Z" },
     ]);
 
     const p2 = await previewTaskUpdate(
@@ -150,7 +155,7 @@ describe("azure task: estado, horas y evidencias", () => {
     expect(body[0]).toEqual({ op: "test", path: "/rev", value: 4 });
     expect(patchValue(body, "System.State")).toBe("Entregado");
     expect(patchValue(body, "Microsoft.VSTS.Scheduling.CompletedWork")).toBe(2.5);
-    expect(patchValue(body, "Custom.FechadeEntregaReal")).toBe("2026-11-24T12:00:00.000Z");
+    expect(patchValue(body, "Custom.FechadeEntregaReal")).toBe("2026-11-24T22:00:00.000Z");
     const desc = String(patchValue(body, "System.Description"));
     expect(desc.startsWith("<div>Publicar el tablero y dar acceso al equipo.</div>")).toBe(true); // conserva lo que había
     expect(desc).toMatch(/<img src="https:\/\/dev\.azure\.com\/EjemploOrg\/_apis\/wit\/attachments\/[^"]+" alt="captura.png">/);

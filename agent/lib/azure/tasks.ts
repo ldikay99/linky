@@ -22,6 +22,7 @@ import { escapeHtml, htmlToText } from "./html.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
 import { CLOSE_BY_LEADER, isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
 import type { ItemStyle } from "./style.js";
+import { fieldYmd, nonBusinessDayNote, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
 
 const REF = {
   title: "System.Title",
@@ -53,6 +54,8 @@ export type TaskCreateRequest = {
   estimate?: number;
   completed?: number;
   startDate?: string;
+  /** Entrega planeada (Target Date) YYYY-MM-DD; por defecto el día de inicio. */
+  targetDate?: string;
   tags?: string[];
   assignedTo?: string;
   /** Otros campos del equipo por nombre de referencia (p. ej. Custom.TicketAsociado). */
@@ -74,6 +77,8 @@ export type TaskUpdateRequest = {
   /** Horas a sumar a las completadas. */
   addHours?: number;
   deliveryDate?: string;
+  /** Entrega planeada (Target Date) YYYY-MM-DD; se completa sola si la Task no la tiene al avanzar de estado. */
+  targetDate?: string;
   evidence?: TaskEvidence;
   comment?: string;
   fields?: Record<string, unknown>;
@@ -87,6 +92,8 @@ export type TaskContext = {
   style?: ItemStyle;
   profile?: LinkyProfile | null;
   evidencePolicy: EvidencePolicy;
+  /** Festivos extra de la persona (además de los de Colombia), para avisar si una fecha no es día hábil. */
+  extraHolidays?: string[];
   /** Día del trabajo (YYYY-MM-DD): fecha de inicio y de entrega por defecto. */
   dateYmd: string;
   /** Hoy en la zona de la jornada: no se registra una entrega en el futuro. */
@@ -316,7 +323,7 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   }
   if (!req.title?.trim()) blockers.push("Falta el título.");
   if (!req.description?.trim()) blockers.push("Falta la descripción.");
-  if (!isOptionalYmd(req.startDate) || !isOptionalYmd(req.deliveryDate)) blockers.push("Las fechas van en formato YYYY-MM-DD.");
+  if (!isOptionalYmd(req.startDate) || !isOptionalYmd(req.deliveryDate) || !isOptionalYmd(req.targetDate)) blockers.push("Las fechas van en formato YYYY-MM-DD.");
 
   const meta = await client.getProcessMeta("Task");
   const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
@@ -351,7 +358,22 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
     const common = mostCommon(refs, u.referenceName);
     if (common) set(u.referenceName, common.value, `Tasks hermanas (${common.n}/${refs.length})`);
   }
-  if (has(REF.start)) set(REF.start, azureDate(req.startDate ?? ctx.dateYmd), req.startDate ? "indicado" : "día del trabajo");
+  const startYmd = req.startDate ?? ctx.dateYmd;
+  if (has(REF.start)) set(REF.start, azureDate(startYmd), req.startDate ? "indicado" : "día del trabajo");
+  // Entrega planeada: sin ella el área no puede cerrar la Task. Por defecto, el día de inicio al cierre de la jornada.
+  if (has(TARGET_DATE_REF)) {
+    const target = req.targetDate ?? startYmd;
+    if (isYmd(target)) {
+      set(TARGET_DATE_REF, targetDateAt(target), req.targetDate ? "indicado" : "mismo día de inicio, 17:00");
+      if (target < startYmd) avisos.push(`La entrega planeada (${target}) es anterior al inicio (${startYmd}).`);
+      const note = nonBusinessDayNote(target, "La entrega planeada", ctx.extraHolidays);
+      if (note) avisos.push(note);
+    }
+  } else avisos.push("El proceso no tiene el campo Target Date (entrega planeada): el área no podrá cerrar la Task.");
+  if (isYmd(startYmd)) {
+    const note = nonBusinessDayNote(startYmd, "La fecha de inicio", ctx.extraHolidays);
+    if (note) avisos.push(note);
+  }
   const assignee = req.assignedTo ?? ctx.profile?.responsibility.assignedEmail ?? ctx.profile?.responsibility.assignedDisplayName ?? ctx.profile?.azure.identityEmail ?? ctx.profile?.azure.identityDisplayName;
   if (assignee) set(REF.assigned, assignee, req.assignedTo ? "indicado" : "perfil");
   else {
@@ -389,7 +411,7 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
         const df = deliveryField(meta);
         const when = req.deliveryDate ?? ctx.dateYmd;
         if (when > ctx.todayYmd) blockers.push(`La fecha de entrega real (${when}) no puede ser futura.`);
-        if (df) tf[df.referenceName] = azureDate(when);
+        if (df) tf[df.referenceName] = targetDateAt(when);
         else avisos.push("El proceso no tiene campo de fecha de entrega real: solo cambia el estado.");
         if (req.completed === undefined) avisos.push("Se entrega sin horas completadas: preguntar a la persona cuántas horas reales le dedicó.");
       }
@@ -515,10 +537,27 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   if (delivered || req.deliveryDate) {
     const when = req.deliveryDate ?? ctx.dateYmd;
     if (when > ctx.todayYmd) blockers.push(`La fecha de entrega real (${when}) no puede ser futura.`);
-    if (df) changes.set(df.referenceName, { value: azureDate(when), origen: req.deliveryDate ? "indicado" : "día del trabajo" });
+    if (df) changes.set(df.referenceName, { value: targetDateAt(when), origen: req.deliveryDate ? "indicado" : "día del trabajo" });
     else if (req.deliveryDate) blockers.push("El proceso no tiene campo de fecha de entrega real.");
     else avisos.push("El proceso no tiene campo de fecha de entrega real: solo cambia el estado.");
   }
+
+  // Entrega planeada (Target Date): sin ella el área no puede cerrar la Task. Al avanzar de estado se completa.
+  if (!isOptionalYmd(req.targetDate)) blockers.push("La entrega planeada va en formato YYYY-MM-DD.");
+  else if (has(TARGET_DATE_REF)) {
+    const current = fieldYmd(item.fields[TARGET_DATE_REF]);
+    const startYmd = fieldYmd(item.fields[REF.start]) ?? ctx.dateYmd;
+    if (req.targetDate) {
+      if (req.targetDate !== current) changes.set(TARGET_DATE_REF, { value: targetDateAt(req.targetDate), origen: "indicado" });
+      const note = nonBusinessDayNote(req.targetDate, "La entrega planeada", ctx.extraHolidays);
+      if (note) avisos.push(note);
+    } else if (!current) {
+      if (changes.has(REF.state)) {
+        changes.set(TARGET_DATE_REF, { value: targetDateAt(startYmd), origen: "día de inicio, 17:00" });
+        avisos.push(`La Task #${req.id} no tiene Target Date (entrega planeada): sin ella el área no puede cerrarla. Se completa con ${startYmd} (día de su inicio, 17:00); usa --target para otra fecha.`);
+      } else avisos.push(`La Task #${req.id} no tiene Target Date (entrega planeada): el área no puede cerrarla ni planearla. Indica --target <YYYY-MM-DD> o usa azure task target --sprint.`);
+    }
+  } else if (changes.has(REF.state)) avisos.push("El proceso no tiene el campo Target Date (entrega planeada): el área no podrá cerrar la Task.");
 
   const before = Number(item.fields[REF.completed] ?? 0) || 0;
   if (req.completed !== undefined && req.addHours !== undefined) blockers.push("Usa --completed (total) o --hours (sumar), no los dos.");
@@ -549,7 +588,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
     ],
     blockers,
   );
-  if (!changes.size) blockers.push("Nada que cambiar: indica --state, --completed/--hours, --delivery-date, evidencia o --comment.");
+  if (!changes.size) blockers.push("Nada que cambiar: indica --state, --completed/--hours, --delivery-date, --target, evidencia o --comment.");
 
   const desired = Object.fromEntries([...changes.entries()].map(([k, v]) => [k, v.value]));
   const picked = pickWritableFields({ ...meta, fields: meta.fields.map((f) => ({ ...f, required: false })) as FieldMeta[] }, desired);

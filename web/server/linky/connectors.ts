@@ -100,13 +100,20 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
   return {
     checkedAt: Date.now(),
     connectors: [
-      azureConnector(by(/^azure/)),
+      azureConnector(by(/^azure(?! (sprint|ceco))/)),
       connector("google", "Google", "Calendar, Gmail y el acceso a Ripor con tu cuenta.", by(/^google/), false),
       connector("ripor", "Ripor", "Reporte diario de horas.", by(/^ripor/), false),
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
       connector("dev", "Repositorios", "Commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
     ],
-    problems: checks.filter((c) => !c.ok && !known.test(c.area)).map(problemText),
+    problems: [
+      ...checks.filter((c) => !c.ok && !known.test(c.area)).map(problemText),
+      // Reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo): avisos generales en palabras claras.
+      ...checks
+        .filter((c) => /^azure (sprint|ceco)$/.test(c.area) && !c.ok)
+        .flatMap((c) => (c.detail ?? "").split(" | ").filter(Boolean))
+        .map((m) => `${m.replace(/\.$/, "")}. Pídele al asistente que lo revise: te muestra la vista previa del arreglo y lo aplica con tu aprobación.`),
+    ],
   };
 }
 

@@ -128,15 +128,25 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   if (sub === "ceco") {
     const topic = a.arg("--topic");
     if (!topic) throw new Error('azure ceco --topic "<tema de la HU, p. ej. PQRD>"');
-    const { projectCodesForTopic } = await import("../azure/hus.js");
+    const { projectCodesForTopic } = await import("../azure/cecoHus.js");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
-    const codigos = await projectCodesForTopic({ organizationUrl: access.organizationUrl, auth: access.auth, topic });
+    const profile = await loadProfile(dataDir);
+    const r = await projectCodesForTopic({
+      organizationUrl: access.organizationUrl,
+      auth: access.auth,
+      topic,
+      project: a.arg("--project") ?? profile?.azure.project,
+      interno: a.has("--internal"),
+    });
     printJson({
       tema: topic,
-      codigos: codigos.map((c) => ({ codigo: c.codigo, cantidad: c.hus.length, ejemplos: c.hus.slice(0, 4) })),
-      nota: codigos.length
-        ? "Código usado en HU previas del tema. Confirmarlo con la persona: depende del proyecto y de su cuenta (p. ej. 3T vs Linktic)."
-        : "Sin HU previas del tema: preguntar a la persona el código del proyecto (CECO); no asumir.",
+      proyecto: r.proyecto ?? null,
+      codigoArea: r.codigoArea ?? null,
+      propuesta: r.propuesta,
+      codigos: r.codigos.map((c) => ({ codigo: c.codigo, cantidad: c.hus.length, ejemplos: c.hus.slice(0, 4) })),
+      malformadas: r.malformadas,
+      avisos: r.avisos,
+      nota: "Título de HU: HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE> con UN solo código. Producto propio del área (Linky, Vera): el CECO es el del proyecto de Azure; el de cliente (005, 006…) solo si la HU es para ese cliente. Confirmarlo con la persona antes de proponer la HU.",
     });
     return;
   }
@@ -269,7 +279,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   logout  [--org …]                                       borra credenciales locales (con --org, también su PAT y registro)
   activity [--date YYYY-MM-DD] [--org … | --all]          lo que hiciste ese día
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)
-  ceco    --topic "<tema>"                              código de proyecto usado en HU previas del tema (validar antes de proponer)
+  ceco    --topic "<tema>" [--internal] [--project …]   CECO a proponer: del área (producto propio) o el de sus HU previas; avisa de títulos malformados
   fields  --type "Task|User Story" [--parent <HU>] [--like <id,id>]  cada campo que el equipo llena (antes de crear/refinar)
   style   [--kind hu|task --title … --description … --example … --mention …]  estilo de HU/Tasks aprobado por la persona
   task    preview --parent <HU> … | --id <Task> …           Task nueva, o estado/horas/evidencias de una Task (preview)
