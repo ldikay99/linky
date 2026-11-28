@@ -12,7 +12,7 @@ export const TARGET_DATE_REF = "Microsoft.VSTS.Scheduling.TargetDate";
 export const START_DATE_REF = "Microsoft.VSTS.Scheduling.StartDate";
 export const DELIVERY_DATE_REF = "Custom.FechadeEntregaReal";
 
-/** Valor del campo Target Date de un día: 17:00 en Colombia (22:00 UTC), el mismo día en cualquier zona de América. */
+/** Valor de un campo de fecha de un día (Target Date y entrega real): 17:00 en Colombia (22:00 UTC), el mismo día en cualquier zona de América. */
 export const targetDateAt = (ymd: string) => `${ymd}T22:00:00.000Z`;
 
 /** Día civil (zona de la jornada) de un campo dateTime de Azure; undefined si está vacío o no es una fecha. */

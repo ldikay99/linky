@@ -411,7 +411,7 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
         const df = deliveryField(meta);
         const when = req.deliveryDate ?? ctx.dateYmd;
         if (when > ctx.todayYmd) blockers.push(`La fecha de entrega real (${when}) no puede ser futura.`);
-        if (df) tf[df.referenceName] = azureDate(when);
+        if (df) tf[df.referenceName] = targetDateAt(when);
         else avisos.push("El proceso no tiene campo de fecha de entrega real: solo cambia el estado.");
         if (req.completed === undefined) avisos.push("Se entrega sin horas completadas: preguntar a la persona cuántas horas reales le dedicó.");
       }
@@ -537,7 +537,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   if (delivered || req.deliveryDate) {
     const when = req.deliveryDate ?? ctx.dateYmd;
     if (when > ctx.todayYmd) blockers.push(`La fecha de entrega real (${when}) no puede ser futura.`);
-    if (df) changes.set(df.referenceName, { value: azureDate(when), origen: req.deliveryDate ? "indicado" : "día del trabajo" });
+    if (df) changes.set(df.referenceName, { value: targetDateAt(when), origen: req.deliveryDate ? "indicado" : "día del trabajo" });
     else if (req.deliveryDate) blockers.push("El proceso no tiene campo de fecha de entrega real.");
     else avisos.push("El proceso no tiene campo de fecha de entrega real: solo cambia el estado.");
   }

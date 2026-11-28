@@ -72,7 +72,7 @@ describe("azure task: crear bajo una HU", () => {
       "System.Tags": "Equipo Datos",
     });
     expect(p.campos.find((c) => c.referencia === "Custom.SubActividad")?.origen).toMatch(/hermanas/);
-    expect(p.transition).toEqual({ to: "Entregado", fields: { "Custom.FechadeEntregaReal": "2026-11-24T12:00:00.000Z" } });
+    expect(p.transition).toEqual({ to: "Entregado", fields: { "Custom.FechadeEntregaReal": "2026-11-24T22:00:00.000Z" } });
     expect(String(p.fields["System.Description"])).toContain("{{adjunto:0}}");
     expect(az.writes()).toEqual([]); // el preview no escribe
 
@@ -95,7 +95,7 @@ describe("azure task: crear bajo una HU", () => {
     expect(state.body).toEqual([
       { op: "test", path: "/rev", value: 1 },
       { op: "add", path: "/fields/System.State", value: "Entregado" },
-      { op: "add", path: "/fields/Custom.FechadeEntregaReal", value: "2026-11-24T12:00:00.000Z" },
+      { op: "add", path: "/fields/Custom.FechadeEntregaReal", value: "2026-11-24T22:00:00.000Z" },
     ]);
     expect(az.items.get(4200)?.fields["System.Parent"]).toBe(4100);
 
@@ -155,7 +155,7 @@ describe("azure task: estado, horas y evidencias", () => {
     expect(body[0]).toEqual({ op: "test", path: "/rev", value: 4 });
     expect(patchValue(body, "System.State")).toBe("Entregado");
     expect(patchValue(body, "Microsoft.VSTS.Scheduling.CompletedWork")).toBe(2.5);
-    expect(patchValue(body, "Custom.FechadeEntregaReal")).toBe("2026-11-24T12:00:00.000Z");
+    expect(patchValue(body, "Custom.FechadeEntregaReal")).toBe("2026-11-24T22:00:00.000Z");
     const desc = String(patchValue(body, "System.Description"));
     expect(desc.startsWith("<div>Publicar el tablero y dar acceso al equipo.</div>")).toBe(true); // conserva lo que había
     expect(desc).toMatch(/<img src="https:\/\/dev\.azure\.com\/EjemploOrg\/_apis\/wit\/attachments\/[^"]+" alt="captura.png">/);
