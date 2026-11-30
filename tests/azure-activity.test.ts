@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { readDayActivity } from "../agent/lib/azure/activity.js";
-import { assertAzureAuthenticated, azureAuthHeaders } from "../agent/lib/azure/client.js";
+import { assertAzureAuthenticated, azureAuthHeaders, createHttpAzureClient } from "../agent/lib/azure/client.js";
 import { loadAzureOrgs, readOrgPat, registerAzureOrg, saveOrgPat, setPrimaryAzureOrg } from "../agent/lib/azure/orgs.js";
 import { evaluateRiporPolicy } from "../agent/lib/ripor/policy.js";
 import { buildRiporProfileFromSetup } from "../agent/lib/ripor/setup.js";
@@ -118,6 +118,14 @@ describe("azure activity del día", () => {
     expect(() => assertAzureAuthenticated(res)).toThrow(/AZURE_AUTH_INVALID/);
     expect(azureAuthHeaders({ cookie: "a=b" })["X-TFS-FedAuthRedirect"]).toBe("Suppress");
     expect(() => azureAuthHeaders({})).toThrow();
+  });
+
+  it("un redirect de Azure (organización, proyecto o PAT inválidos) se explica en vez de 'fetch failed'", async () => {
+    const redirected = (async () => {
+      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+    }) as unknown as typeof fetch;
+    const client = createHttpAzureClient({ organizationUrl: "https://dev.azure.com/Org", project: "P", pat: "synthetic-pat-x" }, redirected);
+    await expect(client.probePermissions()).rejects.toThrow(/AZURE_AUTH_INVALID.*organización, el proyecto y el PAT/);
   });
 });
 

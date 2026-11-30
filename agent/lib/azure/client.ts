@@ -35,6 +35,12 @@ export function azureAuthHeaders(auth: Pick<AzureAuth, "pat" | "cookie">): Recor
   throw new Error("Azure: falta PAT o sesión web (azure login).");
 }
 
+/** `fetch` con `redirect: "error"` falla con "unexpected redirect" en la causa cuando Azure responde 3xx. */
+function isRedirectError(error: unknown): boolean {
+  const cause = (error as { cause?: { message?: string } } | undefined)?.cause;
+  return /redirect/i.test(String(cause?.message ?? (error as Error | undefined)?.message ?? ""));
+}
+
 /** Sin auth válida Azure responde 203/HTML de login o 401/302. */
 export function assertAzureAuthenticated(res: Response): void {
   const ct = res.headers.get("content-type") ?? "";
@@ -111,6 +117,10 @@ export function createHttpAzureClient(auth: AzureAuth, fetchImpl: typeof fetch =
       redirect: SAFE_FETCH_REDIRECT,
       // Sin respuesta en este tiempo la escritura queda incierta (journal → reconcile), nunca colgada.
       signal: init?.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      // Azure redirige al inicio de sesión cuando la organización, el proyecto o el PAT no son válidos.
+      if (isRedirectError(error)) throw new AzureSessionExpiredError("Azure redirigió al inicio de sesión: revisa la organización, el proyecto y el PAT");
+      throw error;
     });
     assertAzureAuthenticated(res);
     return res;

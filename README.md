@@ -98,6 +98,7 @@ npm install
 ```
 
 `npm install` también activa el pre-commit que bloquea secretos (`.githooks/pre-commit` → `npm run scan`).
+Para que cada persona del área haga su primer registro, la [guía de arranque](docs/ARRANQUE-AREA.md).
 
 ### Con un asistente por MCP
 
@@ -236,6 +237,7 @@ Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y
 
 | Documento | Contenido |
 |---|---|
+| [docs/ARRANQUE-AREA.md](docs/ARRANQUE-AREA.md) | Primer registro de cada persona del área: requisitos, instalación, onboarding, primer día, si `doctor` marca algo, e invitación para el chat |
 | [docs/MANUAL-DE-USO.md](docs/MANUAL-DE-USO.md) | Manual para las personas del área: primer ingreso, conectar, registrar el día, aprobar, preguntas frecuentes |
 | [docs/GUIA-DE-ADMINISTRACION.md](docs/GUIA-DE-ADMINISTRACION.md) | Instalación en el servidor, cuentas, roles, secretos, actualizaciones, seguridad, respaldos y monitoreo |
 | [docs/SOPORTE.md](docs/SOPORTE.md) | Procedimiento de soporte: cómo reportar, diagnóstico, problemas comunes, escalamiento y tiempos |
