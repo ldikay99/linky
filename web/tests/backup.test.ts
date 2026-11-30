@@ -9,7 +9,13 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { gunzipSync } from "node:zlib";
-import { afterAll, afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { afterAll, afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+
+// El uso del disco no depende del equipo donde corren las pruebas: siempre al 50 %.
+vi.mock("node:fs/promises", async (original) => ({
+  ...(await original<typeof import("node:fs/promises")>()),
+  statfs: async () => ({ blocks: 100, bsize: 1, bavail: 50 }),
+}));
 import type { PlatformHealth, UiMessage } from "../shared/protocol.js";
 import { createFiles } from "../server/files/files.js";
 import { buildAlerts, createPlatform } from "../server/backup/platform.js";
