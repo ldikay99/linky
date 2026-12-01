@@ -34,7 +34,8 @@ Nunca incluyas en el reporte tokens (PAT), contraseñas, cookies ni enlaces de i
 al admin: se reemplaza (PAT nuevo, enlace nuevo).
 
 Se reporta al responsable de Linky del área. Los errores del producto los abre el admin como incidencia en el
-repositorio (`https://github.com/ldikay99/linky`), con los mismos datos.
+repositorio (`https://github.com/ldikay99/linky`). El repositorio es público: la incidencia lleva solo el mensaje de
+error y los pasos, sin nombres, correos, organizaciones, proyectos ni la salida completa de `doctor`.
 
 ## Diagnóstico
 
@@ -80,6 +81,7 @@ Para el servidor, quien administra revisa además `npm run servidor:ps` y los lo
 | `playwright-core no está instalado` | Falta una dependencia | `npm install` en la carpeta de Linky |
 | «navegadores de Linky huérfanos» | Un navegador de Linky quedó vivo | `npm run linky -- cleanup` (solo toca el perfil de Linky) |
 | Hay cambios nuevos de Linky | Actualización disponible | `git pull && npm install` (en el servidor: [Actualizaciones](GUIA-DE-ADMINISTRACION.md#actualizaciones)) |
+| `npm install` falla con `EPERM` (Windows) | El asistente o la web de Linky tienen abiertos archivos de la carpeta | Cierra el asistente y la web local, y repite `npm install` |
 | Web: el enlace de invitación no sirve | Venció (72 h) o ya se usó | El admin genera uno nuevo en **Personas → Enlace nuevo** |
 | Web: «cuenta bloqueada» | Demasiados intentos fallidos | Espera (vence solo) o el admin pulsa **Desbloquear** en **Personas** |
 | Web: «Google, Ripor o el chat no se conectan desde este servidor» | Es el comportamiento del servidor del área | Conéctalos con Linky en tu equipo, o pídelo al admin |
