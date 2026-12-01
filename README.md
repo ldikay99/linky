@@ -176,8 +176,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `google status` | `google_status` | Sesión de Google del navegador de Linky |
 
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
-`google login|logout`, `chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`,
-`mcp-config`.
+`calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
+`chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`, `mcp-config`.
 
 Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_task_target_apply`, `azure_hours_apply`, `ripor_apply`,
 `ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.
@@ -212,7 +212,7 @@ Contrato completo en `agent/lib/cli/output.ts`.
 | `LINKY_VAULT_KEY` | Clave (32 bytes en base64) de la bóveda cifrada `<datos>/secrets/vault.json`, para equipos sin llavero |
 | `LINKY_SECRET_NAMESPACE` | Prefijo de servicio en el llavero, para separar personas que comparten llavero |
 | `LINKY_AZURE_PAT`, `LINKY_RIPOR_COOKIE` | PAT de Azure y cookie de Ripor por entorno; si están, se usan antes que lo guardado |
-| `LINKY_AZURE_PAT_INPUT` | PAT para `azure connect` sin terminal interactiva; se borra del entorno al leerlo |
+| `LINKY_AZURE_PAT_INPUT`, `LINKY_RIPOR_SESSION_INPUT`, `LINKY_CALENDAR_ICAL_INPUT` | PAT para `azure connect`, sesión para `ripor login --paste` y dirección iCal para `calendar connect` sin terminal interactiva; se borran del entorno al leerlas |
 | `LINKY_AZURE_MODE=mock`, `LINKY_RIPOR_MODE=mock` | Dobles en memoria de Azure y Ripor (igual que `--mock`) |
 | `LINKY_RIPOR_MOCK_STATE` | Con Ripor simulado: archivo JSON donde guarda sus reportes entre procesos (preview y apply de punta a punta); `applyError` simula un guardado incierto |
 

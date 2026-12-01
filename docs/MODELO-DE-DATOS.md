@@ -378,7 +378,7 @@ valor.
 | `user_id` | `uuid` | sí | persona dueña del secreto; null en los del equipo (clave maestra, clave de la IA, contraseña de la base). **Sin** llave a `users` | no |
 | `actor` | `text` | no | `web`, `cli` o `mcp`: proceso que accedió | no |
 | `pid` | `integer` | sí | id del proceso | no |
-| `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
+| `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `google.calendar-ical`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
 | `action` | `text` | no | `read`, `write` o `delete` | no |
 | `result` | `text` | no | `ok`, `missing` o `error` | no |
 | `backend` | `text` | no | formato `^[a-z]{1,20}$`; el código usa `keyring`, `vault`, `env`, `file`, `session` y `derived` | no |
@@ -505,6 +505,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0004 | `disabled_at`, correo único, `credentials`, `auth_throttle`, `csrf_hash` e índice por `last_seen`; cierra las sesiones abiertas | Lo mismo, con `CHECK` de formato |
 | Migración 0005 | `secret_access` con `CHECK` de actor, `pid`, acción, resultado y largo del nombre y del almacén | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
 | Migración 0006 | `memories.terms` y `digest`; `memory_terms` con llave simple a `memories` | Lo mismo, con `CHECK` de tamaños, llave compuesta y RLS |
+| Migración 0007 | Sin cambios (el nombre del secreto solo se valida por largo) | `google.calendar-ical` en la lista fija de `secret_access.secret` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

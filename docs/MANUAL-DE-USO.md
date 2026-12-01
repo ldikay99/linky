@@ -78,8 +78,15 @@ Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
 
 **Google, Ripor y Google Chat**
 
-El inicio de sesión abre una ventana del navegador de Linky, así que se hace desde Linky **en tu equipo** (CLI o MCP),
-una sola vez. En el servidor del área esas tarjetas son informativas.
+En tu equipo, el inicio de sesión abre una ventana del navegador de Linky una sola vez. En el servidor del área no
+hay ventana; en **Conectores**:
+
+- **Ripor:** abre `ripor.co/u/horas` con tu sesión → F12 → Red → clic derecho en una petición → *Copiar como cURL*, y
+  pégalo.
+- **Google:** en Calendar, *Configuración → tu calendario → Dirección secreta en formato iCal*; cópiala y pégala.
+  Gmail y Google Chat funcionan solo desde Linky en tu equipo.
+
+Lo pegado se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
@@ -193,11 +200,14 @@ consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)
 **Mi token de Azure venció o falló.** Crea uno nuevo (Full access, 90 días) y conéctalo otra vez en **Conectores →
 Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
 
-**La propuesta de horas dice «Sin Calendar».** No hay sesión de Google disponible: las reuniones cuentan 0 h. Haz
-`google login` en tu equipo y pide la propuesta de nuevo.
+**La propuesta de horas dice «Sin Calendar».** Linky no pudo leer tu Calendar: las reuniones cuentan 0 h. Haz
+`google login` en tu equipo o conecta la dirección iCal en **Conectores → Google**, y pide la propuesta de nuevo.
 
-**La web dice que Google, Ripor o el chat no se conectan desde el servidor.** Es lo esperado en el servidor del área:
-conéctalos con Linky en tu equipo (ver [Conectar](#conectar-azure-google-y-ripor)) o pídeselo a tu administrador.
+**La web dice que Gmail y Google Chat funcionan solo desde Linky en tu equipo.** Es lo esperado en el servidor del
+área: usan la sesión de Google del navegador de Linky. Calendar sí se conecta ahí con la dirección iCal.
+
+**Calendar dice que la dirección iCal ya no funciona.** Se restableció en Google Calendar: copia la nueva y
+conéctala otra vez.
 
 **Olvidé mi contraseña o mi cuenta quedó bloqueada.** Pide a tu administrador un enlace nuevo o que desbloquee tu
 cuenta; el bloqueo también vence solo.

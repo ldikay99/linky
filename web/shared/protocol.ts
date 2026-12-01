@@ -150,6 +150,8 @@ export type Connector = {
   hasOrg?: boolean;
   /** Solo Azure: la configuración inicial (proyecto, rol y horario) ya se guardó. */
   profileDone?: boolean;
+  /** Solo Google: Calendar se lee con la dirección iCal secreta guardada. */
+  calendarIcal?: boolean;
 };
 
 export type ConnectorsResponse = { connectors: Connector[]; checkedAt: number; problems: string[] };

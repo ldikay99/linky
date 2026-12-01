@@ -98,6 +98,10 @@ export const MSG = {
   orgUrl: "Usa https://dev.azure.com/tu-organizacion.",
   pat: "Token inválido: pégalo completo, sin espacios.",
   noInteractiveLogin: "Este servidor no puede abrir el inicio de sesión de Google o Ripor.",
+  riporSession: "Pega la sesión de Ripor: la cabecera Cookie o la petición copiada como cURL.",
+  icalUrl: "Pega la dirección secreta en formato iCal de tu Google Calendar.",
+  googleLocalOnly: "Gmail y Google Chat funcionan solo desde Linky en tu equipo.",
+  chatLocalOnly: "Google Chat se conecta solo desde Linky en tu equipo.",
   repoRoot: "Indica la carpeta de tus repositorios.",
   repoLocalOnly: "Los repositorios se registran desde Linky en tu equipo: este servidor no ve tus carpetas.",
 

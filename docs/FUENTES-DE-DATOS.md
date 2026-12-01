@@ -36,7 +36,7 @@ defecto).
 
 - **Conexión:** formulario de horas (`ripor.co/u/horas`) por HTTP con las cookies de la sesión
   ([REFERENCIA-RIPOR.md](REFERENCIA-RIPOR.md)). La sesión se abre con la cuenta de Google en el navegador de Linky, se
-  pega con `ripor login --paste` o llega por `LINKY_RIPOR_COOKIE`.
+  pega con `ripor login --paste` (en la web, **Conectores → Ripor**) o llega por `LINKY_RIPOR_COOKIE`.
 - **Lee:** catálogo (proyectos de área, tareas, transportes) y los reportes del mes.
 - **Escribe:** crea, edita y borra el reporte de un día, con horas, descripción, evidencia y transporte.
 - **Credencial:** servicio `linky-ripor`.
@@ -47,7 +47,11 @@ defecto).
 
 - **Conexión:** exportación oficial del calendario (ICS en ZIP) con la sesión de Google del navegador de Linky, sin
   ventana; el ZIP se lee en memoria. Si la exportación no llega, la vista del día de Calendar (hora, título y
-  respuesta; sin adjuntos, Meet ni enlaces).
+  respuesta; sin adjuntos, Meet ni enlaces). Sin navegador o sin sesión de Google, la dirección secreta en formato
+  iCal que conectó la persona (`calendar connect`; en la web, **Conectores → Google**): un GET por HTTPS a
+  `calendar.google.com`, sin redirecciones, con tiempo y tamaño máximos; trae su calendario principal y los festivos
+  salen del calendario de Colombia.
+- **Credencial:** la dirección iCal, en el servicio `linky-google-calendar`.
 - **Lee:** de los eventos del día, título, horario, recurrencia, respuesta de la persona, organizador, número de
   asistentes, enlace de Meet, adjuntos de Drive y enlaces de la descripción; festivos si la persona tiene ese
   calendario.

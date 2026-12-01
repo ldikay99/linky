@@ -76,13 +76,15 @@ Para el servidor, quien administra revisa además `npm run servidor:ps` y los lo
 | Escritura incierta en Azure o Chat | Se perdió la respuesta al escribir | `azure task reconcile`, `reconcile --key <clave>` o `chat reconcile`; nunca reintentar a ciegas |
 | «La huella aprobada no coincide» / «snapshot no coincide» | El preview cambió o es otro | Pide un preview nuevo, revísalo y apruébalo de nuevo |
 | `doctor`: «Sin sesión de Google» | Falta `google login` o venció | En tu equipo: `npm run linky -- google login` |
-| «Sin Calendar» en la propuesta de horas | No hay sesión de Google (o navegador) donde corre Linky | Conecta Google en tu equipo; la propuesta cuenta 0 h de reuniones hasta entonces |
+| «Sin Calendar» en la propuesta de horas | Sin sesión de Google ni dirección iCal donde corre Linky | Conecta Google en tu equipo o la dirección iCal en **Conectores → Google**; la propuesta cuenta 0 h de reuniones hasta entonces |
+| «La dirección iCal ya no funciona» | Se restableció en Google Calendar | Copia la nueva y conéctala otra vez |
+| «Lo pegado no trae la sesión de Ripor» | La petición copiada no es de `ripor.co` o no tenía la sesión abierta | Copia como cURL una petición a `ripor.co/u/horas` con la sesión abierta |
 | `playwright-core no está instalado` | Falta una dependencia | `npm install` en la carpeta de Linky |
 | «navegadores de Linky huérfanos» | Un navegador de Linky quedó vivo | `npm run linky -- cleanup` (solo toca el perfil de Linky) |
 | Hay cambios nuevos de Linky | Actualización disponible | `git pull && npm install` (en el servidor: [Actualizaciones](GUIA-DE-ADMINISTRACION.md#actualizaciones)) |
 | Web: el enlace de invitación no sirve | Venció (72 h) o ya se usó | El admin genera uno nuevo en **Personas → Enlace nuevo** |
 | Web: «cuenta bloqueada» | Demasiados intentos fallidos | Espera (vence solo) o el admin pulsa **Desbloquear** en **Personas** |
-| Web: «Google, Ripor o el chat no se conectan desde este servidor» | Es el comportamiento del servidor del área | Conéctalos con Linky en tu equipo, o pídelo al admin |
+| Web: «Gmail y Google Chat funcionan solo desde Linky en tu equipo» | Es el comportamiento del servidor del área | Úsalos desde Linky en tu equipo; Calendar y Ripor se conectan en la web |
 | Web: la sesión se cerró | Vence a los 7 días o a las 12 h sin uso | Entra de nuevo |
 | Web: error 429 | Demasiadas peticiones en un minuto | Espera un minuto y reintenta |
 | Web no abre o no carga | Servicio caído o certificado | Admin: `npm run servidor:ps`, logs de `linky-web` y `proxy`; certificado: [instalación](GUIA-DE-ADMINISTRACION.md#instalación-en-el-servidor) |

@@ -20,6 +20,7 @@ reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servido
 | Plataforma (salud, respaldos, prueba de restauración, alertas) | admin y dueña, en la misma hoja Personas | 403 a un `member` |
 | Repositorios (buscar, quitar) | Modo `single` | 409: en el servidor serían carpetas del servidor |
 | Iniciar sesión en Google, Ripor o Google Chat | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1` | 409: sin pantalla, o en `multi`, donde la ventana se abriría en el servidor |
+| Conectar Ripor (sesión pegada) y Calendar (dirección iCal) | Siempre | |
 | Iniciar sesión, aceptar invitación, cambiar contraseña | Modo `multi` | 409 en `single` (se entra directo) |
 
 ## Permisos
@@ -27,7 +28,7 @@ reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servido
 | Acción | user | admin |
 |---|---|---|
 | Conversar con el asistente y adjuntar evidencias | Sí | Sí |
-| Conectar sus cuentas | Azure con PAT; Google, Ripor y Chat solo en modo `single` con pantalla | Igual |
+| Conectar sus cuentas | Azure con PAT, Ripor con la sesión pegada y Calendar con la dirección iCal; Gmail y Chat solo en modo `single` con pantalla | Igual |
 | Registrar repositorios para evidencia de desarrollo | Solo en modo `single` | Solo en modo `single` |
 | Ver y aprobar las vistas previas de sus registros | Sí | Sí |
 | Ver y borrar sus conversaciones, memoria y adjuntos | Sí | Sí |

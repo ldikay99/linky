@@ -16,6 +16,7 @@ const SECRET: Record<string, string> = {
   "azure.pat": "Token de Azure DevOps",
   "azure.web-session": "Sesión web de Azure",
   "ripor.session": "Sesión de Ripor",
+  "google.calendar-ical": "Dirección iCal de Calendar",
   "web.master-key": "Clave maestra",
   "web.vault-key": "Clave de la bóveda",
   "ai.api-key": "Clave del proveedor de IA",

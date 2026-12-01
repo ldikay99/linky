@@ -32,6 +32,7 @@ import {
   loadRiporSession,
   openRiporHttp,
   resolveRiporSecretStore,
+  RIPOR_SESSION_INPUT_ENV,
   saveRiporSession,
   RiporSessionExpiredError,
   type RiporCatalog,
@@ -178,10 +179,12 @@ export async function cmdRiporLogin(a: Argv) {
   let cookies;
   let source: "browser" | "paste";
   if (a.has("--paste")) {
-    const raw = await readHiddenPrompt(
-      "Pega el valor del header 'cookie' de una petición a ripor.co (una sola línea) y Enter. No se mostrará: ",
-      { allowEnvFallback: true },
-    );
+    // Entrada oculta; sin TTY (la web), la variable de un solo uso LINKY_RIPOR_SESSION_INPUT (no se persiste en disco).
+    const fromEnv = process.env[RIPOR_SESSION_INPUT_ENV]?.trim();
+    delete process.env[RIPOR_SESSION_INPUT_ENV];
+    const raw =
+      fromEnv ||
+      (await readHiddenPrompt("Pega el valor del header 'cookie' de una petición a ripor.co (una sola línea) y Enter. No se mostrará: "));
     cookies = extractAuthCookiesFromPaste(raw);
     source = "paste";
   } else {

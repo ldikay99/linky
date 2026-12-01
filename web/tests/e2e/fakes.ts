@@ -240,3 +240,17 @@ export async function startFakeRipor(opts: { cookie: string }): Promise<FakeRipo
     hoursOn: (day: string) => reports.filter((r) => (r.hr_contractor_reported_hours as { date: string }).date === day).reduce((s, r) => s + Number((r.hr_contractor_reported_hours as { hours: number }).hours), 0),
   });
 }
+
+// ------------------------------------------------------------------------------------------- Google Calendar (iCal)
+
+export type FakeCalendar = Server & { address: string };
+
+/** Dirección secreta iCal de una persona: el calendario solo en su ruta exacta; otra clave o ruta, 404. */
+export async function startFakeCalendar(opts: { key: string; calendarId: string; ics: string }): Promise<FakeCalendar> {
+  const pathname = `/calendar/ical/${opts.calendarId}/private-${opts.key}/basic.ics`;
+  const server = await serve((hit, res) => {
+    if (hit.method === "GET" && hit.path === pathname) return void res.writeHead(200, { "content-type": "text/calendar; charset=utf-8" }).end(opts.ics);
+    return void res.writeHead(404, { "content-type": "text/plain" }).end("Not Found");
+  });
+  return { ...server, address: `https://calendar.google.com/calendar/ical/${encodeURIComponent(opts.calendarId)}/private-${opts.key}/basic.ics` };
+}

@@ -1,10 +1,15 @@
 /**
  * Google Calendar: reuniones del día como evidencia (Meet, adjuntos de Drive, enlaces), festivos y descarga
- * de adjuntos (fotos, notas/transcripciones en PDF, chat) para adjuntarlos en Azure.
+ * de adjuntos (fotos, notas/transcripciones en PDF, chat) para adjuntarlos en Azure. `connect` guarda la dirección
+ * secreta iCal para leer Calendar sin navegador.
  */
 import { attachmentKind, downloadMeetingAttachments, type AttachmentKind } from "../calendar/download.js";
-import { readCalendarDay } from "../calendar/export.js";
+import { calendarDayFromIcal, readCalendarDay } from "../calendar/export.js";
+import { clearIcalAddress, fetchIcal, ICAL_INPUT_ENV, parseIcalAddress, saveIcalAddress } from "../calendar/ical.js";
 import { addMeetingRule, loadMeetingRules } from "../calendar/meetings.js";
+import { todayYmd } from "../planning/dates.js";
+import { readHiddenPrompt } from "../security/hiddenInput.js";
+import { openSecretStore } from "../security/secretStore.js";
 import { dateArg, type Argv } from "./args.js";
 import { printJson, printUsage } from "./output.js";
 
@@ -12,6 +17,25 @@ import { printJson, printUsage } from "./output.js";
 const modeOf = (a: Argv) => (a.has("--day-view") ? ("vista" as const) : ("auto" as const));
 
 export async function runCalendarCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
+  if (sub === "connect") {
+    const fromEnv = process.env[ICAL_INPUT_ENV]?.trim();
+    delete process.env[ICAL_INPUT_ENV];
+    const raw = fromEnv || (await readHiddenPrompt("Dirección secreta en formato iCal de tu Google Calendar (no se mostrará): "));
+    const address = parseIcalAddress(raw);
+    // Se lee una vez antes de guardarla: una dirección restablecida o que no es un calendario no queda conectada.
+    const day = calendarDayFromIcal(await fetchIcal(address.url), address, todayYmd());
+    const store = await openSecretStore();
+    await saveIcalAddress(store, address.url);
+    printJson({ ok: true, calendario: address.calendarId, eventosHoy: day.events.length, backend: store.backend });
+    return;
+  }
+
+  if (sub === "disconnect") {
+    await clearIcalAddress(await openSecretStore());
+    printJson({ ok: true, mensaje: "Dirección iCal borrada. Para invalidarla del todo, restablécela en la configuración de Google Calendar." });
+    return;
+  }
+
   if (sub === "confirm" || sub === "ignore") {
     const title = a.arg("--title");
     if (!title) throw new Error(`calendar ${sub} --title "<texto del título>"`);
@@ -79,7 +103,7 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
     return;
   }
 
-  printUsage(`linky calendar <day|meetings|confirm|ignore|download>
+  printUsage(`linky calendar <day|meetings|confirm|ignore|download|connect|disconnect>
   meetings [--date …] [--day-view]    reuniones confirmadas / sin confirmar / ignoradas
   confirm  --title "<texto>"          marcar como reunión de trabajo (aplica a recurrentes)
   ignore   --title "<texto>"          marcar como evento general (pausas, charlas…)
@@ -87,5 +111,8 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
            reuniones: hora, Meet, adjuntos (fotos/notas/grabaciones), enlaces; festivos.
            --day-view lee solo la vista del día (hora, título, respuesta; sin adjuntos)
   download [--date …] [--event "<texto>"] [--only-images] [--videos] [--max-mb N]
-           baja adjuntos a ~/.linky/evidence/<fecha>/ (Docs → PDF; grabaciones solo con --videos)`, sub);
+           baja adjuntos a ~/.linky/evidence/<fecha>/ (Docs → PDF; grabaciones solo con --videos)
+  connect                             guarda la dirección secreta iCal (entrada oculta o ${ICAL_INPUT_ENV}):
+                                      Calendar sin navegador cuando no hay sesión de Google
+  disconnect                          borra la dirección iCal guardada`, sub);
 }
