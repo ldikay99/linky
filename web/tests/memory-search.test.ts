@@ -64,15 +64,15 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
     const a = await t.store.createUser("A", null, "member");
     const b = await t.store.createUser("B", null, "member");
     const convA = await t.store.createConversation(a.id, "PQRD");
-    await add(t.store, a.id, "fact", "Las Tasks de PQRD llevan la etiqueta DAVIS DIAZ");
+    await add(t.store, a.id, "fact", "Las Tasks de PQRD llevan la etiqueta LUCIA RIOS");
     await add(t.store, a.id, "chunk", "Persona: registra PQRD\nLinky: Creé la Task 565722", convA);
     await add(t.store, b.id, "fact", "Las Tasks de PQRD de B van con 005-SGDEA");
 
     const ofA = await t.store.searchMemories(a.id, "tasks PQRD", { limit: 10 });
-    expect(ofA.map((h) => h.text).sort()).toEqual(["Las Tasks de PQRD llevan la etiqueta DAVIS DIAZ", "Persona: registra PQRD\nLinky: Creé la Task 565722"]);
+    expect(ofA.map((h) => h.text).sort()).toEqual(["Las Tasks de PQRD llevan la etiqueta LUCIA RIOS", "Persona: registra PQRD\nLinky: Creé la Task 565722"]);
     expect(ofA.every((h) => h.lexical > 0)).toBe(true);
     expect((await t.store.searchMemories(b.id, "tasks PQRD", { limit: 10 })).map((h) => h.text)).toEqual(["Las Tasks de PQRD de B van con 005-SGDEA"]);
-    expect(await t.store.searchMemories(b.id, "DAVIS 565722", { limit: 10 })).toEqual([]);
+    expect(await t.store.searchMemories(b.id, "LUCIA RIOS 565722", { limit: 10 })).toEqual([]);
     // Filtros: tipo y conversación actual.
     expect((await t.store.searchMemories(a.id, "PQRD", { limit: 10, kind: "chunk" })).map((h) => h.kind)).toEqual(["chunk"]);
     expect((await t.store.searchMemories(a.id, "PQRD", { limit: 10, excludeConversation: convA })).map((h) => h.kind)).toEqual(["fact"]);
@@ -124,12 +124,12 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
     const u = await t.store.createUser("Persona", null, "member");
     const other = await t.store.createUser("Otra", null, "member");
     const memory = createMemory(t.store, null);
-    const first = await memory.remember(u.id, "Las Tasks de IA llevan DAVIS DIAZ");
-    expect(await memory.remember(u.id, "las tasks de ía llevan Davis Díaz")).toEqual({ ok: true, id: first.id, duplicate: true });
-    expect((await memory.remember(other.id, "Las Tasks de IA llevan DAVIS DIAZ")).duplicate).toBeUndefined();
+    const first = await memory.remember(u.id, "Las Tasks de IA llevan LUCIA RIOS");
+    expect(await memory.remember(u.id, "las tasks de ía llevan Lucía Ríos")).toEqual({ ok: true, id: first.id, duplicate: true });
+    expect((await memory.remember(other.id, "Las Tasks de IA llevan LUCIA RIOS")).duplicate).toBeUndefined();
     const conv = await t.store.createConversation(u.id, "x");
-    await add(t.store, u.id, "chunk", "Las Tasks de IA llevan DAVIS DIAZ", conv); // un fragmento no cuenta como recuerdo
-    expect(await t.store.findFact(u.id, "Las Tasks de IA llevan DAVIS DIAZ")).toBe(first.id);
+    await add(t.store, u.id, "chunk", "Las Tasks de IA llevan LUCIA RIOS", conv); // un fragmento no cuenta como recuerdo
+    expect(await t.store.findFact(u.id, "Las Tasks de IA llevan LUCIA RIOS")).toBe(first.id);
   });
 
   it("búsqueda semántica: encuentra por significado lo que no comparte palabras, sobre candidatos acotados", async () => {
@@ -187,7 +187,7 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
     const u = await t.store.createUser("Persona", null, "member");
     const broken = await t.store.createUser("Con un dato dañado", null, "member");
     const conv = await t.store.createConversation(u.id, "uno");
-    const fact = await add(t.store, u.id, "fact", "Las Tasks de PQRD llevan DAVIS DIAZ");
+    const fact = await add(t.store, u.id, "fact", "Las Tasks de PQRD llevan LUCIA RIOS");
     await add(t.store, u.id, "chunk", "Persona: registra PQRD\nLinky: listo", conv);
     const bad = await add(t.store, broken.id, "fact", "se dañará");
     expect(t.store.reindexed).toEqual({ indexed: 0, failed: 0 });
@@ -204,7 +204,7 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
     expect(again.store.reindexed).toEqual({ indexed: 2, failed: 1 });
     const indexed = await termRows(again, u.id);
     expect((await again.store.searchMemories(u.id, "PQRD", { limit: 10 })).map((h) => h.kind).sort()).toEqual(["chunk", "fact"]);
-    expect(await again.store.findFact(u.id, "las tasks de pqrd llevan davis díaz")).toBe(fact);
+    expect(await again.store.findFact(u.id, "las tasks de pqrd llevan lucía ríos")).toBe(fact);
     await again.store.close();
 
     const third = await openTestStore(backend, { keys: t.keys, dir: t.dir, schema: t.schema });
@@ -227,7 +227,7 @@ describe.skipIf(!PG)(`paridad de la búsqueda SQLite / PostgreSQL${PG ? "" : " (
   it("los dos almacenes dan los mismos resultados y puntajes", async () => {
     const keys = new KeyRing(randomBytes(32));
     const texts: Array<[MemoryKind, string]> = [
-      ["fact", "Las Tasks de PQRD llevan la etiqueta DAVIS DIAZ y 005-SGDEA"],
+      ["fact", "Las Tasks de PQRD llevan la etiqueta LUCIA RIOS y 005-SGDEA"],
       ["fact", "Ripor se llena a las 18:00 con las horas del día"],
       ["chunk", "Persona: registra lo de observaciones de PQRD\nLinky: Creé la Task 565722 con 4 horas bajo la HU 560365."],
       ["chunk", "Persona: ¿cuántas horas llevo?\nLinky: Llevas 6 horas en Azure y faltan 2,5 horas."],

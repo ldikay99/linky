@@ -24,22 +24,22 @@ async function setup() {
 
 describe("memoria de la persona", () => {
   it("búsqueda por palabras ignora tildes y mayúsculas", () => {
-    const s = bm25("tareas de PQRD con Davis", ["Las Tasks de PQRD llevan la etiqueta DAVIS DIAZ", "Ripor se llena a las 18:00", "Reunión diaria"]);
+    const s = bm25("tareas de PQRD con Lucia", ["Las Tasks de PQRD llevan la etiqueta LUCIA RIOS", "Ripor se llena a las 18:00", "Reunión diaria"]);
     expect(s[0]).toBeGreaterThan(s[1]);
     expect(s[0]).toBeGreaterThan(s[2]);
   });
 
   it("guarda recuerdos, no duplica y nunca guarda secretos", async () => {
     const { store, user, memory } = await setup();
-    expect((await memory.remember(user.id, "Las Tasks de IA llevan DAVIS DIAZ y 005-SGDEA")).ok).toBe(true);
-    expect((await memory.remember(user.id, "las tasks de ia llevan davis diaz y 005-sgdea")).duplicate).toBe(true);
+    expect((await memory.remember(user.id, "Las Tasks de IA llevan LUCIA RIOS y 005-SGDEA")).ok).toBe(true);
+    expect((await memory.remember(user.id, "las tasks de ia llevan lucia rios y 005-sgdea")).duplicate).toBe(true);
     expect((await memory.remember(user.id, "mi token es abcd1234efgh5678ijkl9012mnop3456qrst")).reason).toBe("secreto");
     expect((await memory.remember(user.id, "contraseña: Sup3rSecreta")).reason).toBe("secreto");
-    expect((await store.memories(user.id, "fact")).map((m) => m.text)).toEqual(["Las Tasks de IA llevan DAVIS DIAZ y 005-SGDEA"]);
+    expect((await store.memories(user.id, "fact")).map((m) => m.text)).toEqual(["Las Tasks de IA llevan LUCIA RIOS y 005-SGDEA"]);
   });
 
   it("las URL y los IDs normales no se confunden con secretos", () => {
-    expect(looksSecret("La HU es https://dev.azure.com/Linktic/242%20-%20INGENIERIA%20DE%20DATOS/_workitems/edit/560365")).toBe(false);
+    expect(looksSecret("La HU es https://dev.azure.com/EjemploOrg/900%20-%20AREA%20DEMO/_workitems/edit/501")).toBe(false);
     expect(looksSecret("Commit 9c22c26d21f11961046dabe6235cf2ae80acf127")).toBe(true); // hash largo: mejor no guardarlo como recuerdo
     expect(looksSecret("Usa la etiqueta 005-SGDEA en las Tasks de PQRD")).toBe(false);
   });

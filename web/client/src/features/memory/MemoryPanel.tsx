@@ -73,7 +73,7 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
               rows={2}
               value={text}
               maxLength={LIMITS.memoryChars}
-              placeholder="Ej.: Las Tasks de IA llevan las etiquetas DAVIS DIAZ y 005-SGDEA."
+              placeholder="Ej.: Las Tasks de IA llevan las etiquetas LUCIA RIOS y 005-SGDEA."
               onChange={(e) => {
                 setText(e.target.value);
                 setError(null);
