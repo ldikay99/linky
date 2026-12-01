@@ -78,6 +78,8 @@ En este orden; pregunta solo lo que falte.
 - Pide el token con entrada oculta. Se guarda en el llavero del sistema o la bóveda cifrada; nunca en texto plano ni
   en el repo.
 - Si la persona pega un token en el chat, guárdalo con `azure connect` vía `LINKY_AZURE_PAT_INPUT`, nunca en archivos.
+  Igual la sesión de Ripor (`ripor login --paste` vía `LINKY_RIPOR_SESSION_INPUT`) y la dirección iCal de Calendar
+  (`calendar connect` vía `LINKY_CALENDAR_ICAL_INPUT`).
 - Vencimiento: sale del correo de Azure ("personal access token added", fecha en formato mes/día/año) o de
   `--expires` si la persona lo sabe. Linky avisa 7 días antes y cuando el token deja de funcionar. Explícalo simple:
   "es la fecha en que el token deja de servir; te aviso antes para que crees otro".

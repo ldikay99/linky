@@ -15,6 +15,9 @@ export const LIMITS = {
   nameChars: 200,
   emailChars: 320,
   pathChars: 500,
+  /** Sesión de Ripor pegada (cabecera Cookie o «Copiar como cURL»). */
+  riporSessionChars: 16_000,
+  icalChars: 600,
   /** Contraseña que se compara (inicio de sesión, contraseña actual): con tope para no gastar de más al verificarla. */
   passwordInputChars: PASSWORD_MAX * 4,
   uploadMbDefault: 25,

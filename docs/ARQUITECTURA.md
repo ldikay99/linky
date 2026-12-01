@@ -71,6 +71,7 @@ flowchart TB
   cli --> git
   cli --> nav
   nav -->|sin ventana| google
+  cli -.->|"dirección iCal"| google
   nav -.->|"ripor login"| ripor
   nav -.->|"azure login"| azure
 ```
@@ -83,6 +84,7 @@ flowchart TB
   instrucciones del modelo con `AGENTS.md` (desde "Uso diario") y las skills (`web/server/ai/system.ts`).
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
   Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
+  Sin navegador (servidor del área), Ripor usa la sesión pegada y Calendar la dirección iCal de la persona.
   `azure login` abre una ventana efímera, sin perfil, y guarda solo la cookie de Azure. Azure y Ripor se escriben por
   petición directa, no por el navegador.
 
@@ -197,7 +199,7 @@ sequenceDiagram
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
 | `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
-| `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
+| `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), dirección secreta iCal sin navegador (`ical.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |
 | `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
 | `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
@@ -280,7 +282,7 @@ flowchart LR
     vols[("Volúmenes<br>linky-data · linky-pg-data · linky-respaldos<br>proxy-data · proxy-config")]
   end
 
-  servicios["Azure DevOps · proveedor de IA"]
+  servicios["Azure DevOps · Ripor · Google Calendar (iCal) · proveedor de IA"]
 
   equipos -->|"HTTPS por nombre o IP"| proxy
   externo -.->|403| proxy

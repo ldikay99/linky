@@ -46,8 +46,17 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 | `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de la dueña: lo conectado en el CLI aparece conectado |
 | `multi` | `multi` | Correo y contraseña, roles `admin` y `member` | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
 
-En `multi` no hay inicio de sesión con ventana (Google, Ripor, Google Chat): se abriría en el servidor. Azure se
-conecta con su PAT desde el panel de conectores.
+En `multi` no hay inicio de sesión con ventana: se abriría en el servidor. En **Conectores** la persona pega cada
+credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
+
+| Servicio | Qué se pega |
+| --- | --- |
+| Azure DevOps | Su PAT |
+| Ripor | Una petición a `ripor.co/u/horas` copiada como cURL (F12 → Red); Linky guarda solo las cookies de sesión |
+| Google Calendar | Su dirección secreta en formato iCal (Configuración → su calendario); Linky la lee por HTTPS |
+
+Gmail y Google Chat usan la sesión de Google del navegador de Linky: funcionan solo desde Linky en el equipo de la
+persona.
 
 ## Herramientas y aprobaciones
 
@@ -147,8 +156,8 @@ toman su valor por defecto.
 
 La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `single` con bóveda
 (`LINKY_WEB_SECRET_BACKEND=vault`). El contenedor corre sin root, con sistema de archivos de solo lectura y sin
-capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), Google y Ripor
-no se conectan ahí; Azure (PAT) funciona completo.
+capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), los conectores
+son los de [`multi`](#modos): Azure, Ripor y Calendar se conectan pegando la credencial.
 
 ## Servidor del área
 
@@ -163,8 +172,9 @@ publicado solo en la IP de la red interna. Diagrama y controles por capa en
 | `postgres` | PostgreSQL 18.7 (`web/docker/postgres/`) en la red `datos`: interna, sin salida a internet ni puertos publicados. |
 
 Los tres: imagen fijada por digest, healthcheck, sistema de archivos de solo lectura, sin capacidades y
-`no-new-privileges`. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo lectura en
-el proxy.
+`no-new-privileges`. `linky-web` sale a Azure DevOps, `ripor.co`, `calendar.google.com` (dirección iCal de cada
+persona) y el proveedor de IA. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo
+lectura en el proxy.
 
 ### Instalar
 

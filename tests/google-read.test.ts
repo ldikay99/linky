@@ -122,6 +122,7 @@ function deps(ctx: unknown) {
         advance(ms);
       },
       log: (m: string) => void logs.push(m),
+      icalAddress: async () => null,
     },
   };
 }

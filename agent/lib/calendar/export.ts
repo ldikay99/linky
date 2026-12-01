@@ -5,6 +5,7 @@
  *    lee en memoria. Trae todo (adjuntos, Meet, festivos). Reintentos acotados con espera creciente.
  * 2. Si la exportación no llega, la vista del día de Calendar: hora, título y respuesta, sin adjuntos ni Meet.
  * Sesión vencida corta todo de inmediato (no se reintenta). El navegador se cierra siempre.
+ * Sin navegador o sin sesión de Google, la dirección secreta iCal de la persona si la conectó (ical.ts).
  */
 import { openSharedBrowser } from "../browser/shared.js";
 import {
@@ -24,6 +25,8 @@ import { classifyEvent, type MeetingRules } from "./meetings.js";
 import { openDayView, readDayViewEvents } from "./agenda.js";
 import { holidayName } from "../ripor/holidays.js";
 import { workTimeZone } from "../planning/schedule.js";
+import { openSecretStore } from "../security/secretStore.js";
+import { fetchIcal, loadIcalAddress, type IcalAddress } from "./ical.js";
 
 const EXPORT_URL = "https://calendar.google.com/calendar/exporticalzip";
 
@@ -122,8 +125,8 @@ export type CalendarDay = {
   events: Array<DayEvent & { calendar: string; reunion: boolean | null }>;
   holidays: string[];
   calendars: string[];
-  /** De dónde salió: exportación completa o vista del día (sin adjuntos, Meet ni enlaces). */
-  fuente?: "exportacion" | "vista del día";
+  /** De dónde salió: exportación completa, dirección iCal o vista del día (sin adjuntos, Meet ni enlaces). */
+  fuente?: "exportacion" | "ical" | "vista del día";
   /** Qué faltó y por qué, cuando no se usó la exportación. */
   aviso?: string;
 };
@@ -150,24 +153,68 @@ export function calendarDay(
   return { dateYmd, timeZone: tz, account, events, holidays, calendars: files.map((f) => f.name), fuente: "exportacion" };
 }
 
-/**
- * El día de Calendar con la mejor fuente disponible: exportación (con reintentos) y, si no llega, la vista del día.
- * `mode: "vista"` salta la exportación. Lanza `GoogleReadError` con un aviso corto si ninguna fuente sirve.
- */
-export async function readCalendarDay(input: {
+/** El día desde la dirección iCal: su calendario y los festivos de Colombia. */
+export function calendarDayFromIcal(
+  ics: string,
+  address: IcalAddress,
+  dateYmd: string,
+  opts?: { timeZone?: string; rules?: MeetingRules },
+): CalendarDay {
+  const day = calendarDay([{ name: address.calendarId, ics }], dateYmd, { ...opts, allCalendars: true });
+  const holiday = holidayName(dateYmd);
+  return { ...day, holidays: holiday ? [holiday] : [], fuente: "ical" };
+}
+
+export type CalendarDeps = BrowserDeps & {
+  /** Dirección iCal guardada (por defecto, la del almacén de secretos de la persona). */
+  icalAddress?: () => Promise<IcalAddress | null>;
+  fetch?: typeof fetch;
+};
+
+type ReadInput = {
   dateYmd: string;
   dataDir?: string;
   rules?: MeetingRules;
   allCalendars?: boolean;
   timeZone?: string;
   mode?: "auto" | "vista";
-  deps?: BrowserDeps;
-}): Promise<CalendarDay> {
+  deps?: CalendarDeps;
+};
+
+/**
+ * El día de Calendar con la mejor fuente disponible: exportación (con reintentos) y, si no llega, la vista del día.
+ * `mode: "vista"` salta la exportación. Sin navegador o sin sesión de Google, la dirección iCal si está conectada.
+ * Lanza `GoogleReadError` con un aviso corto si ninguna fuente sirve.
+ */
+export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
+  const deps = input.deps ?? {};
+  let context: Ctx;
+  try {
+    context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir });
+  } catch (e) {
+    return readIcalInstead(e, input);
+  }
+  try {
+    return await readWithBrowser(context, input);
+  } catch (e) {
+    if (e instanceof GoogleReadError && e.kind === "sesion") return readIcalInstead(e, input);
+    throw e;
+  }
+}
+
+async function readIcalInstead(browserError: unknown, input: ReadInput): Promise<CalendarDay> {
+  const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
+  const address = await load().catch(() => null);
+  if (!address) throw browserError;
+  const ics = await fetchIcal(address.url, { fetch: input.deps?.fetch });
+  return calendarDayFromIcal(ics, address, input.dateYmd, { timeZone: input.timeZone, rules: input.rules });
+}
+
+async function readWithBrowser(context: Ctx, input: ReadInput): Promise<CalendarDay> {
   const deps = input.deps ?? {};
   const now = deps.now ?? Date.now;
   const start = now();
   const remaining = () => CALENDAR_TIMEOUTS.totalMs - (now() - start);
-  const context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir });
   // Vista del día: se abre a lo sumo una vez y sirve para renovar la sesión de Calendar y como alternativa.
   let view: Page | undefined;
   const ensureView = async (timeoutMs: number) => (view ??= await openDayView(context, input.dateYmd, timeoutMs));

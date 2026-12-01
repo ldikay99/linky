@@ -286,7 +286,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
       // El CLI real de la persona, como lo llama la web: guarda, lee y borra su sesión de Ripor en su bóveda.
       const ws = createWorkspaces(a.config, a.t.keys).forUser((await a.store.userById(user.id))!);
       const runs = [
-        await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_HIDDEN_INPUT_FALLBACK: cookie } }),
+        await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_RIPOR_SESSION_INPUT: cookie } }),
         await cli(ws, ["ripor", "session"]),
         await cli(ws, ["ripor", "logout"]),
       ];

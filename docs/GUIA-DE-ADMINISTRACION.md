@@ -87,7 +87,7 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 | Clave del proveedor de IA | `.secrets/ai.key` |
 | Contraseñas de PostgreSQL | `.secrets/postgres-admin.password`, `.secrets/postgres.password` |
 | Certificado del área | `.secrets/tls/` |
-| PAT, sesiones de Ripor y de Google de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
+| PAT, sesión de Ripor y dirección iCal de Calendar de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
 
 Reglas:
 
@@ -97,6 +97,7 @@ Reglas:
 - Cada lectura, escritura y borrado de un secreto queda registrado sin su valor: **Personas → Secretos** en la web, o
   `npm run linky -- secrets audit` fuera de ella.
 - Si una persona pega un token en un chat o se filtra uno, que lo reemplace: nuevo PAT y **Conectores → Azure DevOps**.
+  Con la dirección iCal, que la restablezca en Google Calendar y conecte la nueva en **Conectores → Google**.
 - Secretos fuera de `.secrets/`: `LINKY_SECRETS_DIR` cambia la carpeta (va en el entorno de la terminal, porque
   `servidor:up` la lee ahí).
 

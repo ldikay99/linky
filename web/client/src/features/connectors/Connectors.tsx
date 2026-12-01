@@ -9,10 +9,6 @@ import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
-/** Qué se pierde sin cada inicio de sesión, para el aviso cuando el servidor no puede abrirlo. */
-const LOGIN_NAME = { google: "Google", ripor: "Ripor", chat: "Google Chat" } as const;
-const LOGIN_LOSS = { google: "no lee tu Calendar ni tu Gmail", ripor: "no registra tu reporte en Ripor", chat: "no envía mensajes a Google Chat" } as const;
-
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch" };
 export const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
 
@@ -153,15 +149,130 @@ function AzureOrgs({ onChanged, refreshKey }: { onChanged: () => void; refreshKe
   );
 }
 
+function LocalOnly({ text }: { text: string }) {
+  return (
+    <p className="login-action__hint">
+      <Icon name="info" size={14} /> {text}
+    </p>
+  );
+}
+
+/** Sin ventana de inicio de sesión (servidor del área): la persona pega la sesión de Ripor o la dirección iCal. */
+function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: () => void }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const toast = useToast();
+  const ripor = which === "ripor";
+  const check = ripor ? Schemas.riporSession.safeParse({ session: value }) : Schemas.calendarIcal.safeParse({ address: value });
+  const error = (touched && !check.success ? check.error.issues[0].message : null) ?? serverError;
+  return (
+    <form
+      className="form form--compact"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setTouched(true);
+        if (!check.success) return;
+        setBusy(true);
+        setServerError(null);
+        try {
+          await (ripor ? api.connectRipor(value.trim()) : api.connectCalendar(value.trim()));
+          setValue("");
+          setTouched(false);
+          toast("ok", ripor ? "Ripor conectado." : "Calendar conectado.");
+          onDone?.();
+        } catch (err) {
+          setServerError((err as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Field
+        label={ripor ? "Sesión de Ripor" : "Dirección secreta de Calendar"}
+        error={error}
+        hint={
+          ripor ? (
+            <>
+              Abre <em>ripor.co/u/horas</em> con tu sesión → F12 → Red → clic derecho en una petición → <em>Copiar como cURL</em>.
+            </>
+          ) : (
+            <>
+              En Calendar: <em>Configuración → tu calendario → Dirección secreta en formato iCal</em>.
+            </>
+          )
+        }
+      >
+        {(id) => (
+          <SecretInput
+            id={id}
+            value={value}
+            onChange={(v) => {
+              setValue(v);
+              setServerError(null);
+            }}
+            onBlur={() => setTouched((t) => t || !!value)}
+            placeholder={ripor ? "Pega lo copiado" : "https://calendar.google.com/calendar/ical/…"}
+            aria-invalid={!!error}
+          />
+        )}
+      </Field>
+      <div className="form__actions">
+        <Button type="submit" variant="primary" icon="lock" loading={busy}>
+          {ripor ? "Conectar Ripor" : "Conectar Calendar"}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+function CalendarDisconnect({ onDone }: { onDone: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const confirm = useConfirm();
+  const toast = useToast();
+  return (
+    <Button
+      variant="ghost"
+      icon="logout"
+      loading={busy}
+      onClick={async () => {
+        const ok = await confirm({
+          title: "Desconectar Calendar",
+          message: "Linky borra tu dirección iCal y deja de leer tu Calendar con ella. Para invalidarla del todo, restablécela en Google Calendar.",
+          confirmLabel: "Desconectar",
+          tone: "danger",
+        });
+        if (!ok) return;
+        setBusy(true);
+        try {
+          await api.disconnectCalendar();
+          toast("ok", "Calendar desconectado.");
+          onDone();
+        } catch (e) {
+          toast("error", (e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      Desconectar Calendar
+    </Button>
+  );
+}
+
 export function LoginAction({ which, label, onDone }: { which: "google" | "ripor" | "chat"; label: string; onDone?: () => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const session = useSession();
   if (session && !session.interactiveLogin) {
+    if (which === "chat") return <LocalOnly text={MSG.chatLocalOnly} />;
     return (
-      <p className="login-action__hint">
-        <Icon name="info" size={14} /> {LOGIN_NAME[which]} no se conecta desde este servidor. Sin esa conexión Linky {LOGIN_LOSS[which]}; pídele a quien administra Linky que la conecte. Puedes seguir con lo demás.
-      </p>
+      <>
+        <PasteConnect which={which} onDone={onDone} />
+        {which === "google" && <LocalOnly text={MSG.googleLocalOnly} />}
+      </>
     );
   }
   return (
@@ -336,6 +447,7 @@ function DevReposList({ onChange }: { onChange?: () => void }) {
 
 function ConnectorCard({ c, onChanged, onAsk, onProfile, refreshKey }: { c: Connector; onChanged: () => void; onAsk: (text: string) => void; onProfile: () => void; refreshKey: number }) {
   const [open, setOpen] = useState(c.state !== "connected" && !c.optional);
+  const interactive = useSession()?.interactiveLogin !== false;
   return (
     <section className={`conn conn--${c.state} ${open ? "is-open" : ""}`}>
       <button type="button" className="conn__head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
@@ -380,15 +492,28 @@ function ConnectorCard({ c, onChanged, onAsk, onProfile, refreshKey }: { c: Conn
               <AzureConnect compact onDone={onChanged} />
             </>
           )}
-          {c.id === "google" && (
-            <div className="conn__row">
-              <LoginAction which="google" label={c.state === "connected" ? "Volver a iniciar sesión" : "Iniciar sesión con Google"} onDone={onChanged} />
-              {c.state === "connected" && <LogoutAction which="google" onDone={onChanged} />}
-            </div>
-          )}
+          {c.id === "google" &&
+            (interactive ? (
+              <div className="conn__row">
+                <LoginAction which="google" label={c.state === "connected" ? "Volver a iniciar sesión" : "Iniciar sesión con Google"} onDone={onChanged} />
+                {c.state === "connected" && <LogoutAction which="google" onDone={onChanged} />}
+                {c.calendarIcal && <CalendarDisconnect onDone={onChanged} />}
+              </div>
+            ) : c.calendarIcal ? (
+              <div className="login-action">
+                <CalendarDisconnect onDone={onChanged} />
+                <LocalOnly text={MSG.googleLocalOnly} />
+              </div>
+            ) : (
+              <>
+                <PasteConnect which="google" onDone={onChanged} />
+                <LocalOnly text={MSG.googleLocalOnly} />
+              </>
+            ))}
+          {c.id === "ripor" && !interactive && <PasteConnect which="ripor" onDone={onChanged} />}
           {c.id === "ripor" && (
             <div className="conn__row">
-              <LoginAction which="ripor" label={c.state === "connected" ? "Renovar sesión de Ripor" : "Iniciar sesión en Ripor"} onDone={onChanged} />
+              {interactive && <LoginAction which="ripor" label={c.state === "connected" ? "Renovar sesión de Ripor" : "Iniciar sesión en Ripor"} onDone={onChanged} />}
               {c.state !== "disconnected" && <LogoutAction which="ripor" onDone={onChanged} />}
               <Button variant="ghost" icon="chat" onClick={() => onAsk("Ayúdame a configurar Ripor: lee mi catálogo y propón el proyecto de área, la tarea y el transporte.")}>
                 Configurar con el asistente

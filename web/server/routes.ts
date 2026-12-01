@@ -300,6 +300,32 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     return { ok: true };
   });
 
+  // Sin ventana (sirven también en el servidor del área): la sesión de Ripor pegada y la dirección iCal de Calendar.
+  app.post("/api/connectors/ripor/session", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.riporSession, req.body, reply);
+    if (!body) return;
+    const r = await connectors.connectRipor(user(req), ws(req), body.session);
+    await store.audit(user(req).id, "connector.ripor.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
+  app.post("/api/connectors/calendar", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.calendarIcal, req.body, reply);
+    if (!body) return;
+    const r = await connectors.connectCalendar(user(req), ws(req), body.address);
+    await store.audit(user(req).id, "connector.calendar.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
+  app.post("/api/connectors/calendar/disconnect", perMinute(10), async (req, reply) => {
+    const r = await connectors.disconnectCalendar(user(req), ws(req));
+    await store.audit(user(req).id, "connector.calendar.disconnect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
   app.post<{ Params: { which: string; action: string } }>("/api/connectors/:which/:action", perMinute(10), async (req, reply) => {
     const which = parse(Schemas.loginTarget, req.params.which, reply);
     if (!which) return;

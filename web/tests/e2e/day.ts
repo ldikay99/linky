@@ -130,7 +130,7 @@ export async function world(day: string, previousDay: string, opts: { overrides?
 
   // Ripor: sesión pegada una vez (como `ripor login --paste`) y el perfil del área ya configurado.
   const ws = a.workspaces.forUser((await a.store.userById(user.id))!);
-  const login = await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_HIDDEN_INPUT_FALLBACK: `cookie: _ga=GA1.1; ${RIPOR_AUTH_COOKIE}=${cookie}` } });
+  const login = await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_RIPOR_SESSION_INPUT: `cookie: _ga=GA1.1; ${RIPOR_AUTH_COOKIE}=${cookie}` } });
   expect(login.ok, login.text).toBe(true);
   const setup = buildRiporProfileFromSetup({
     uiObserved: true,

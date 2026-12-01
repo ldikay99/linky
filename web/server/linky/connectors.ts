@@ -1,8 +1,11 @@
 /**
  * Conectores de la persona (Azure, Google, Ripor, Google Chat, repositorios) sobre los comandos de Linky.
- * El estado sale de `doctor`; las credenciales nunca pasan por logs ni archivos: el token de Azure viaja
- * al CLI por la variable de un solo uso LINKY_AZURE_PAT_INPUT y termina cifrado (llavero o bóveda).
+ * El estado sale de `doctor`; las credenciales nunca pasan por logs ni archivos: el token de Azure, la sesión de
+ * Ripor pegada y la dirección iCal de Calendar viajan al CLI por variables de un solo uso y terminan cifrados
+ * (llavero o bóveda).
  */
+import { ICAL_INPUT_ENV } from "../../../agent/lib/calendar/ical.js";
+import { RIPOR_SESSION_INPUT_ENV } from "../../../agent/lib/ripor/http/session.js";
 import type { Connector, ConnectorsResponse, MeetingItem, ProfileForm } from "../../shared/protocol.js";
 import { toMinutes } from "../../shared/schemas.js";
 import type { UserRow } from "../store/db.js";
@@ -57,7 +60,7 @@ function connector(id: Connector["id"], name: string, description: string, check
 
 /** Avisos generales (no son de un conector) en palabras claras: nada de nombres de librerías ni comandos. */
 const PROBLEM_TEXT: Array<[RegExp, string]> = [
-  [/^navegador/, "El navegador de Linky no está disponible en este servidor: Google y Ripor no se pueden conectar desde aquí. Avisa a quien administra Linky."],
+  [/^navegador/, "El navegador de Linky no está disponible en este servidor: Gmail y Google Chat funcionan solo desde Linky en tu equipo."],
   [/^llavero/, "El almacén de secretos del servidor no está disponible. Avisa a quien administra Linky."],
   [/^node/, "La versión de Node.js del servidor no es la recomendada. Avisa a quien administra Linky."],
   [/^procesos/, "Hay navegadores de Linky abiertos sin uso. Pídele al asistente que los cierre."],
@@ -94,6 +97,15 @@ function azureConnector(checks: Check[]): Connector {
   return { ...base, details: [line.charAt(0).toUpperCase() + line.slice(1)], hasOrg: good.length > 0, profileDone, ...(label ? { label } : {}) };
 }
 
+/** Google: con la dirección iCal, Calendar queda conectado aunque no haya sesión del navegador (Gmail, Chat). */
+function googleConnector(checks: Check[]): Connector {
+  const base = connector("google", "Google", "Calendar, Gmail y el acceso a Ripor con tu cuenta.", checks, false);
+  const ical = checks.some((c) => c.area === "google calendar" && c.ok);
+  const session = checks.some((c) => c.area === "google" && c.ok);
+  if (!ical || session) return { ...base, calendarIcal: ical };
+  return { ...base, state: "connected", details: ["Conectado: Linky lee tu Calendar con la dirección iCal."], fix: undefined, issues: [], calendarIcal: true };
+}
+
 export function mapDoctor(checks: Check[]): ConnectorsResponse {
   const by = (re: RegExp) => checks.filter((c) => re.test(c.area));
   const known = /^(azure|google|ripor|chat|dev)/;
@@ -101,7 +113,7 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
     checkedAt: Date.now(),
     connectors: [
       azureConnector(by(/^azure(?! (sprint|ceco))/)),
-      connector("google", "Google", "Calendar, Gmail y el acceso a Ripor con tu cuenta.", by(/^google/), false),
+      googleConnector(by(/^google/)),
       connector("ripor", "Ripor", "Reporte diario de horas.", by(/^ripor/), false),
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
       connector("dev", "Repositorios", "Commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
@@ -140,6 +152,26 @@ export function createConnectors() {
 
   async function login(user: UserRow, ws: Workspace, which: "google" | "ripor" | "chat") {
     const r = await serializedFor(user.id, () => cli(ws, [which, "login"], { timeoutMs: 600_000 }));
+    invalidate(user);
+    return r;
+  }
+
+  /** Sesión de Ripor pegada (cabecera Cookie o «Copiar como cURL»): sin ventana, sirve en el servidor del área. */
+  async function connectRipor(user: UserRow, ws: Workspace, session: string) {
+    const r = await cli(ws, ["ripor", "login", "--paste"], { timeoutMs: 60_000, env: { [RIPOR_SESSION_INPUT_ENV]: session.trim() } });
+    invalidate(user);
+    return r;
+  }
+
+  /** Dirección secreta iCal de Google Calendar: Calendar sin navegador. */
+  async function connectCalendar(user: UserRow, ws: Workspace, address: string) {
+    const r = await cli(ws, ["calendar", "connect"], { timeoutMs: 60_000, env: { [ICAL_INPUT_ENV]: address.trim() } });
+    invalidate(user);
+    return r;
+  }
+
+  async function disconnectCalendar(user: UserRow, ws: Workspace) {
+    const r = await cli(ws, ["calendar", "disconnect"], { timeoutMs: 60_000 });
     invalidate(user);
     return r;
   }
@@ -206,7 +238,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, meetings, classifyMeeting, devRepos, devScan, devRemove, saveProfile };
+  return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devScan, devRemove, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */
