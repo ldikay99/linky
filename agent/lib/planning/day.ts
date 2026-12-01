@@ -1,7 +1,8 @@
 import type { DayActivity, DayPlan, LinkyProfile } from "../types.js";
 import { validateDescription } from "./description.js";
 import { noDatesError } from "./noDates.js";
-import { scheduleWindowLabel, todayInBogota } from "./schedule.js";
+import { todayYmd } from "./dates.js";
+import { scheduleWindowLabel } from "./schedule.js";
 import { evidenceMissing, validateLinks } from "../evidence/attachments.js";
 import { validateDayCoverage } from "./coverage.js";
 import { applyPlanningMargin, summarizeEstimateVsActual } from "./estimates.js";
@@ -14,7 +15,7 @@ export type DayInput = {
 };
 
 export function buildDayPlan(profile: LinkyProfile, input: DayInput): DayPlan {
-  const date = input.date ?? todayInBogota();
+  const date = input.date ?? todayYmd();
   const missing: string[] = [];
   const warnings: string[] = [scheduleWindowLabel(profile, date)];
   const activities: DayActivity[] = [];

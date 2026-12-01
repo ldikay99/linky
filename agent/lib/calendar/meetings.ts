@@ -3,9 +3,9 @@
  * charlas, avisos): solo cuenta lo que la persona confirmó. Lo no clasificado se pregunta, nunca se asume.
  * Guardado local sin secretos: ~/.linky/calendar.json (coincidencia por texto del título, sin mayúsculas/tildes).
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 
 export type MeetingRules = { version: 1; meetings: string[]; ignore: string[] };
 
@@ -21,12 +21,8 @@ export function normalizeTitle(s: string): string {
 }
 
 export async function loadMeetingRules(dataDir?: string): Promise<MeetingRules> {
-  try {
-    const r = JSON.parse(await readFile(rulesPath(dataDir), "utf8")) as MeetingRules;
-    return { version: 1, meetings: r.meetings ?? [], ignore: r.ignore ?? [] };
-  } catch {
-    return { version: 1, meetings: [], ignore: [] };
-  }
+  const r = await readJsonFileOr<Partial<MeetingRules>>(rulesPath(dataDir), {});
+  return { version: 1, meetings: r.meetings ?? [], ignore: r.ignore ?? [] };
 }
 
 export async function addMeetingRule(kind: "meetings" | "ignore", title: string, dataDir?: string): Promise<MeetingRules> {
@@ -36,8 +32,7 @@ export async function addMeetingRule(kind: "meetings" | "ignore", title: string,
   const other = kind === "meetings" ? "ignore" : "meetings";
   rules[other] = rules[other].filter((p) => p !== pattern);
   if (!rules[kind].includes(pattern)) rules[kind].push(pattern);
-  await mkdir(linkyDataDir(dataDir), { recursive: true, mode: 0o700 });
-  await writeFile(rulesPath(dataDir), JSON.stringify(rules, null, 2), { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(rulesPath(dataDir), rules);
   return rules;
 }
 

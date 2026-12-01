@@ -4,13 +4,15 @@
  */
 import { randomUUID } from "node:crypto";
 import { generateText, stepCountIs, streamText, type ModelMessage, type UserContent } from "ai";
+import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
+import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
-import { APPROVALS, LABELS, approvalPreview, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
+import { APPROVALS, LABELS, approvalCard, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
 import type { createWorkspaces } from "../linky/workspace.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
@@ -37,19 +39,6 @@ export function aiErrorMessage(e: unknown): string {
   if (status === 429 || status === 529 || status === 503) return MSG.aiRate;
   if ((e as Error)?.name === "TimeoutError") return MSG.timeout;
   return MSG.aiFailed;
-}
-
-export function summaryLines(text?: string): string[] {
-  if (!text) return ["No hay preview para mostrar."];
-  try {
-    const j = JSON.parse(text) as Record<string, unknown>;
-    const pick = j.mostrarAlUsuario ?? j.humanSummary ?? j.resumen ?? j.texto ?? j.text;
-    if (Array.isArray(pick)) return pick.map(String);
-    if (typeof pick === "string") return pick.split("\n");
-    return JSON.stringify(j, null, 2).split("\n").slice(0, 60);
-  } catch {
-    return text.split("\n").slice(0, 60);
-  }
 }
 
 /** Convierte el historial guardado en mensajes del modelo; solo los últimos turnos llevan los bytes de adjuntos. */
@@ -97,17 +86,17 @@ export type TurnInput =
 
 export async function runTurn(deps: Deps, user: UserRow, conversationId: string, input: TurnInput, emit: Emit, signal: AbortSignal): Promise<void> {
   const lock = `${user.id}:${conversationId}`;
-  if (busy.has(lock)) throw Object.assign(new Error(MSG.busyConversation), { statusCode: 409, expose: true });
+  if (busy.has(lock)) throw expected(MSG.busyConversation, 409);
   busy.add(lock);
   try {
-    const conv = deps.store.conversation(user.id, conversationId);
-    if (!conv) throw Object.assign(new Error(MSG.conversationNotFound), { statusCode: 404, expose: true });
+    const conv = await deps.store.conversation(user.id, conversationId);
+    if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
     const ctx: ToolContext = { user, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
     const save = () => deps.store.saveConversation(user.id, conversationId, { transcript, history });
 
     if (input.kind === "message") {
-      const text = input.text.trim().slice(0, 32_000);
+      const text = input.text.trim().slice(0, LIMITS.messageChars);
       transcript.push({ id: randomUUID(), role: "user", createdAt: Date.now(), text, attachments: input.attachments });
       history.messages.push({
         role: "user",
@@ -118,12 +107,12 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       });
       if (conv.title === NEW_TITLE && text) {
         const title = text.replace(/\s+/g, " ").slice(0, 64);
-        deps.store.renameConversation(user.id, conversationId, title);
+        await deps.store.renameConversation(user.id, conversationId, title);
         emit({ type: "conversation", id: conversationId, title });
       }
     } else {
       const settled = await settleApproval(deps, user, conversationId, input, ctx, transcript, emit);
-      save();
+      await save();
       if (!settled.continueModel) {
         emit({ type: "done" });
         return;
@@ -157,7 +146,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       if (!signal.aborted) pushPart({ type: "notice", tone: "error", text: aiErrorMessage(e) });
     }
     if (!parts.length) transcript.pop();
-    save();
+    await save();
     emit({ type: "done" });
     // Se indexa el turno en segundo plano para poder encontrarlo después (memoria entre chats).
     const said = parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n");
@@ -277,7 +266,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
         break;
       }
       case "tool-error":
-        sink.patchTool(part.toolCallId, { status: "error", output: String((part.error as Error)?.message ?? part.error), ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
+        // Un error interno de una herramienta no se muestra (rutas, trazas): solo los esperados.
+        sink.patchTool(part.toolCallId, { status: "error", output: isExpected(part.error) ? part.error.message : MSG.internal, ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
         break;
       case "error":
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
@@ -288,8 +278,10 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   history.messages.push(...((await result.responseMessages) as unknown[]));
   for (const call of approvalCalls) {
     const id = randomUUID();
-    deps.store.addApproval({ id, userId: user.id, conversationId: ctx.conversationId, toolCallId: call.toolCallId, toolName: call.toolName, input: call.input });
-    sink.pushPart({ type: "approval", id, toolName: call.toolName, title: APPROVALS[call.toolName].title, summary: summaryLines(approvalPreview(call.toolName, history)), status: "pending" });
+    // La aprobación queda atada al preview que muestra la tarjeta (shownPreview), no al que haya al hacer clic.
+    const { shown, ...card } = approvalCard(call.toolName, history);
+    await deps.store.addApproval({ id, userId: user.id, conversationId: ctx.conversationId, toolCallId: call.toolCallId, toolName: call.toolName, input: shown ? { ...call.input, shownPreview: shown } : call.input });
+    sink.pushPart({ type: "approval", id, toolName: call.toolName, ...card, status: "pending" });
   }
 }
 
@@ -328,19 +320,19 @@ async function settleApproval(
   transcript: UiMessage[],
   emit: Emit,
 ): Promise<{ continueModel: boolean }> {
-  const row = deps.store.approval(user.id, input.approvalId);
-  if (!row || row.conversationId !== conversationId) throw Object.assign(new Error(MSG.approvalNotFound), { statusCode: 404, expose: true });
-  if (!deps.store.settleApproval(user.id, row.id, input.approve ? "approved" : "rejected")) {
-    throw Object.assign(new Error(MSG.approvalDone), { statusCode: 409, expose: true });
+  const row = await deps.store.approval(user.id, input.approvalId);
+  if (!row || row.conversationId !== conversationId) throw expected(MSG.approvalNotFound, 404);
+  if (!(await deps.store.settleApproval(user.id, row.id, input.approve ? "approved" : "rejected"))) {
+    throw expected(MSG.approvalDone, 409);
   }
-  deps.store.audit(user.id, input.approve ? "approval.approved" : "approval.rejected", row.toolName);
+  await deps.store.audit(user.id, input.approve ? "approval.approved" : "approval.rejected", row.toolName);
   const part = transcript.flatMap((m) => m.parts ?? []).find((p) => p.type === "approval" && p.id === row.id) as ApprovalPart | undefined;
   let output: { type: "text"; value: string } | { type: "execution-denied"; reason: string };
   if (input.approve) {
     const r = await runApproved(row.toolName, row.input, ctx);
-    const status = r.ok ? "approved" : "failed";
-    if (part) Object.assign(part, { status, result: clip(r.text, 20_000) });
-    emit({ type: "part-update", id: row.id, patch: { status, result: clip(r.text, 20_000) } });
+    const patch: Partial<ApprovalPart> = { status: r.ok ? "approved" : r.uncertain ? "uncertain" : "failed", result: clip(r.text, 20_000), ...(r.outcome ? { outcome: r.outcome } : {}) };
+    if (part) Object.assign(part, patch);
+    emit({ type: "part-update", id: row.id, patch });
     output = { type: "text", value: r.ok ? clip(r.text, 60_000) : `ERROR: ${clip(r.text, 8000)}` };
   } else {
     if (part) part.status = "rejected";
@@ -349,5 +341,5 @@ async function settleApproval(
   }
   ctx.history.messages.push({ role: "tool", content: [{ type: "tool-result", toolCallId: row.toolCallId, toolName: row.toolName, output }] });
   // Si el modelo pidió varias escrituras a la vez, se continúa cuando todas estén resueltas.
-  return { continueModel: Boolean(deps.ai.model) && deps.store.pendingApprovals(user.id, conversationId).length === 0 };
+  return { continueModel: Boolean(deps.ai.model) && (await deps.store.pendingApprovals(user.id, conversationId)).length === 0 };
 }

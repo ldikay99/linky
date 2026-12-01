@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
-import { mkdtemp, readFile, symlink, mkdir } from "node:fs/promises";
+import { readFile, symlink, mkdir } from "node:fs/promises";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
-import { tmpdir } from "node:os";
 import { browserSetupPlan, browserSetupStatus, writeBrowserSetup } from "../agent/lib/browser/setup.js";
 import { linkyDataDir } from "../agent/lib/security/paths.js";
 import { riporBrowserProfileDir } from "../agent/lib/browser/paths.js";
@@ -41,7 +41,7 @@ function fakeClient(snapshots: string[], targetKey = "target") {
 
 describe("portable browser setup (offline only)", () => {
   it("generates private standard stdio configs without installation, client edits, or browser startup", async () => {
-    const dir = await mkdtemp(path.join(tmpdir(), "linky-browser-"));
+    const dir = await tempDir("linky-browser-");
     const plan = await writeBrowserSetup(dir);
     expect(plan.installed).toBe(false);
     expect(plan.connected).toBe(false);
@@ -63,7 +63,7 @@ describe("portable browser setup (offline only)", () => {
   });
 
   it("canonicalizes symlink ancestors and rejects repo aliases even with a different cwd", async () => {
-    const outside = await mkdtemp(path.join(tmpdir(), "linky-path-"));
+    const outside = await tempDir("linky-path-");
     const repo = process.cwd();
     await symlink(repo, path.join(outside, "alias"), "dir");
     const prev = process.cwd();

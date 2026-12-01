@@ -1,3 +1,4 @@
+import { LinkyError } from "../cli/output.js";
 import type { ProcessMeta, StateMeta } from "../types.js";
 
 export type DeliveryIntent = "entregado" | "cerrado" | "en_curso" | "planeado";
@@ -58,13 +59,13 @@ export function resolveTargetState(
       : { needsConfirmation: true, reason: "No hay estado Entregado distinguible de Closed/Completed.", isCloseLike: false };
   }
 
-  // intent === cerrado — solo si el caller ya trae intención explícita; aquí solo resolvemos nombre
+  // intent === cerrado: solo localiza el nombre para reconocer un cierre; Linky no lo aplica.
   const closed =
     entries.find((s) => CLOSED_NAME.test(s.raw.trim())) ||
     entries.find((s) => /closed|cerrad/i.test(s.l)) ||
     entries.find((s) => s.meta.category && /completed/i.test(s.meta.category) && COMPLETED_NAME.test(s.raw.trim()));
   return closed
-    ? { state: closed.raw, needsConfirmation: false, reason: "Estado de cierre localizado (requiere intención+aprobación separada)", isCloseLike: true }
+    ? { state: closed.raw, needsConfirmation: false, reason: `Estado de cierre localizado. ${CLOSE_BY_LEADER}`, isCloseLike: true }
     : { needsConfirmation: true, reason: "No se localizó Closed/Completed/Cerrado.", isCloseLike: true };
 }
 
@@ -74,5 +75,18 @@ export function canTransition(meta: ProcessMeta, from: string | undefined, to: s
   return meta.transitions.some((t) => t.from === from && t.to === to);
 }
 
-/** Intents permitidos sin cierre explícito. */
+/** Intents que Linky aplica. Cerrar no está: lo hace el líder del equipo. */
 export const DEFAULT_SAFE_INTENTS: DeliveryIntent[] = ["planeado", "en_curso", "entregado"];
+
+export const CLOSE_BY_LEADER = "Linky no cierra work items: el cierre lo hace el líder del equipo.";
+
+/** Un intent `cerrado` se rechaza antes de leer Azure (CLI, MCP, web y adaptador eve). */
+export function rejectCloseIntents(intents: unknown): void {
+  if (!intents || typeof intents !== "object" || Array.isArray(intents)) return;
+  const ids = Object.entries(intents).filter(([, v]) => v === "cerrado").map(([k]) => k);
+  if (!ids.length) return;
+  throw new LinkyError(
+    `${CLOSE_BY_LEADER} Intent cerrado en: ${ids.join(", ")}. Usa entregado, en_curso o planeado.`,
+    `npm run linky -- preview --day <json> --intents '{"${ids[0]}":"entregado"}'`,
+  );
+}

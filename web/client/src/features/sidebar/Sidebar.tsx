@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
+import { MSG } from "../../../../shared/messages";
+import { canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
-import { Isotype, Logotype } from "../../ui/brand";
+import { EmptyState, Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
 import { Icon } from "../../ui/icons";
 import { IconButton, StatusDot, useConfirm, useToast } from "../../ui/primitives";
@@ -99,7 +101,11 @@ export function Sidebar({
   onMemory,
   onOnboarding,
   onDeleteData,
+  onDataStatus,
+  onPeople,
+  onPassword,
   onLogout,
+  onLogoutAll,
   onCloseMobile,
 }: {
   session: SessionInfo;
@@ -117,13 +123,19 @@ export function Sidebar({
   onMemory: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
+  /** Escrituras inciertas sin conciliar: mientras haya, no se puede borrar (el servidor responde 409). */
+  onDataStatus: () => Promise<{ uncertain: number }>;
+  onPeople: () => void;
+  onPassword: () => void;
   onLogout: () => void;
+  onLogoutAll: () => void;
   onCloseMobile: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState(false);
   const userBtn = useRef<HTMLButtonElement>(null);
   const confirm = useConfirm();
+  const toast = useToast();
   // Con la barra contraída los nombres no se ven: el tooltip los muestra. Expandida, sobran.
   const tipOff = !collapsed || mobileOpen;
 
@@ -146,28 +158,59 @@ export function Sidebar({
     .map((s) => s[0].toUpperCase())
     .join("");
 
+  const admin = isAdmin(session.user);
+  const multi = session.tenancy === "multi";
   const items: MenuItem[] = [
     { id: "mem", label: "Memoria", icon: "memory", onSelect: onMemory },
+    ...(canManagePeople(session.user, session.tenancy) ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },
     { id: "onb", label: "Configuración inicial", icon: "steps", onSelect: onOnboarding },
     { id: "sep1", separator: true },
     {
       id: "data",
-      label: "Borrar historial y adjuntos",
+      label: "Borrar mis datos",
       icon: "trash",
       danger: true,
-      disabled: conversations.length === 0,
       onSelect: async () => {
+        let uncertain: number;
+        try {
+          uncertain = (await onDataStatus()).uncertain;
+        } catch (e) {
+          toast("error", (e as Error).message);
+          return;
+        }
+        if (uncertain) {
+          // Incertidumbre = parar: se explica el motivo y el paso; el botón de borrar queda inactivo.
+          await confirm({ title: "Borrar mis datos", message: MSG.deleteUncertain(uncertain), confirmLabel: "Borrar todo", tone: "danger", blocked: true });
+          return;
+        }
         const ok = await confirm({
-          title: "Borrar historial y adjuntos",
-          message: "Se borran todas tus conversaciones y archivos adjuntos de este equipo. Tu memoria y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
+          title: "Borrar mis datos",
+          message: multi
+            ? "Se borran tus conversaciones, tus adjuntos, lo que Linky recuerda de ti y tu espacio en este servidor (conexiones, previews y adjuntos de reuniones): tendrás que volver a conectar Azure, Google y Ripor. Lo registrado en Azure y Ripor no cambia. No se puede deshacer."
+            : "Se borran tus conversaciones, tus adjuntos, lo que Linky recuerda de ti y los archivos temporales de la web. Tus conexiones y lo registrado en Azure y Ripor no cambian. No se puede deshacer.",
           confirmLabel: "Borrar todo",
           tone: "danger",
         });
         if (ok) await onDeleteData();
       },
     },
-    ...(session.tenancy === "multi" ? ([{ id: "sep2", separator: true }, { id: "out", label: "Cerrar sesión", icon: "logout", onSelect: onLogout }] as MenuItem[]) : []),
+    ...(multi
+      ? ([
+          { id: "sep2", separator: true },
+          { id: "pwd", label: "Cambiar contraseña", icon: "lock", onSelect: onPassword },
+          { id: "out", label: "Cerrar sesión", icon: "logout", onSelect: onLogout },
+          {
+            id: "outall",
+            label: "Cerrar sesión en todos los equipos",
+            icon: "logout",
+            onSelect: async () => {
+              const ok = await confirm({ title: "Cerrar todas las sesiones", message: "Se cierra tu sesión aquí y en cualquier otro equipo o navegador donde hayas entrado.", confirmLabel: "Cerrar todas" });
+              if (ok) onLogoutAll();
+            },
+          },
+        ] as MenuItem[])
+      : []),
   ];
 
   return (
@@ -235,8 +278,8 @@ export function Sidebar({
               ))}
             </section>
           ))}
-          {!conversations.length && <p className="sidebar__empty">Tus conversaciones aparecerán aquí.</p>}
-          {!!conversations.length && !groups.length && <p className="sidebar__empty">Sin resultados.</p>}
+          {!conversations.length && <EmptyState compact size={44} title="Aún no hay conversaciones" text="Empieza con Nueva conversación o con una sugerencia del chat; aquí quedarán para retomarlas." />}
+          {!!conversations.length && !groups.length && <EmptyState compact live size={44} title="Ninguna conversación coincide" text={`No hay títulos con «${query.trim()}». Prueba con otra palabra.`} />}
         </div>
 
         <div className="sidebar__bottom">
@@ -262,7 +305,7 @@ export function Sidebar({
             header={
               <>
                 <span className="menu__title">{name}</span>
-                <span className="menu__subtitle">Tus datos se guardan cifrados en este equipo.</span>
+                <span className="menu__subtitle">{multi ? `${session.user.email ?? ""} · ${admin ? "Admin" : "Miembro"}` : "Tus datos se guardan cifrados en este equipo."}</span>
               </>
             }
           />

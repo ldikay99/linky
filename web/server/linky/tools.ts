@@ -1,16 +1,21 @@
 /**
  * Herramientas de Linky para el chat: las mismas del servidor MCP más las propias de la web.
  * Las escrituras NO tienen ejecución directa: el modelo solo las solicita y la interfaz le muestra a la
- * persona el preview con Aprobar/Rechazar. El modelo nunca ve ni puede fijar "approved".
+ * persona el preview con Aprobar/Cancelar. El modelo nunca ve ni puede fijar "approved".
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
+import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../../../agent/lib/azure/states.js";
+import { errorOutput } from "../../../agent/lib/cli/output.js";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
+import type { ApprovalCard } from "../../shared/protocol.js";
+import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, UserRow } from "../store/db.js";
+import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
 export const LABELS: Record<string, string> = {
@@ -34,6 +39,11 @@ export const LABELS: Record<string, string> = {
   azure_style: "Leyendo tu estilo de HU y Tasks",
   azure_hours: "Calculando horas por Task",
   azure_hours_apply: "Registrando horas en Azure",
+  azure_task_preview: "Preparando la Task en Azure",
+  azure_task_apply: "Registrando la Task en Azure",
+  azure_task_target: "Revisando la entrega planeada de tus Tasks",
+  azure_task_target_apply: "Poniendo la entrega planeada en Azure",
+  azure_task_reconcile: "Verificando la Task en Azure",
   azure_delete: "Preparando borrado en Azure",
   azure_delete_confirm: "Enviando a la papelera de Azure",
   azure_day_preview: "Preparando cambios en Azure",
@@ -49,6 +59,7 @@ export const LABELS: Record<string, string> = {
   chat_read: "Leyendo el chat de reporte",
   chat_draft: "Redactando mensaje",
   chat_send: "Enviando a Google Chat",
+  chat_reconcile: "Conciliando envíos a Google Chat",
   attachment_path: "Preparando evidencia adjunta",
   memoria_guardar: "Guardando en la memoria",
   memoria_buscar: "Buscando en la memoria",
@@ -56,8 +67,10 @@ export const LABELS: Record<string, string> = {
 
 /** Escrituras que esperan aprobación y el preview que la persona debe haber visto. */
 export const APPROVALS: Record<string, { previews: string[]; title: string }> = {
-  ripor_apply: { previews: ["ripor_preview", "ripor_delete_preview"], title: "Registrar en Ripor" },
+  ripor_apply: { previews: [...RIPOR_PREVIEWS], title: "Registrar en Ripor" },
   azure_hours_apply: { previews: ["azure_hours"], title: "Registrar horas en Azure" },
+  azure_task_apply: { previews: ["azure_task_preview"], title: "Registrar la Task en Azure" },
+  azure_task_target_apply: { previews: ["azure_task_target"], title: "Poner la entrega planeada (Target Date) en Azure" },
   azure_day_apply: { previews: ["azure_day_preview"], title: "Crear y actualizar en Azure" },
   azure_delete_confirm: { previews: ["azure_delete"], title: "Enviar a la papelera de Azure" },
   chat_send: { previews: ["chat_draft"], title: "Enviar mensaje a Google Chat" },
@@ -77,7 +90,8 @@ export type ToolContext = {
   signal?: AbortSignal;
 };
 
-export type ToolOutcome = { ok: boolean; text: string };
+/** `outcome`: el resultado en palabras para la tarjeta; `uncertain`: no se sabe si la escritura quedó. */
+export type ToolOutcome = { ok: boolean; text: string; outcome?: string[]; uncertain?: boolean };
 
 const clip = (s: string, n = 60_000) => (s.length > n ? `${s.slice(0, n)}\n…(recortado)` : s);
 
@@ -88,15 +102,17 @@ async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolCon
   return { ok: r.ok, text: r.text };
 }
 
-/** Evidencias del plan del día: solo archivos que la persona adjuntó en la web (nunca rutas arbitrarias). */
+/** Evidencias: solo archivos que la persona adjuntó en la web (nunca rutas arbitrarias del servidor). */
+function assertImagesInside(paths: unknown, root: string) {
+  for (const p of Array.isArray(paths) ? paths : []) {
+    const rel = path.relative(root, path.resolve(String(p)));
+    if (rel.startsWith("..") || path.isAbsolute(rel)) throw expected("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).", 400);
+  }
+}
+
 function assertEvidenceInside(day: unknown, root: string) {
   const acts = (day as { activities?: Array<{ evidenceImages?: unknown }> })?.activities ?? [];
-  for (const a of acts) {
-    for (const p of Array.isArray(a.evidenceImages) ? a.evidenceImages : []) {
-      const rel = path.relative(root, path.resolve(String(p)));
-      if (rel.startsWith("..") || path.isAbsolute(rel)) throw new Error("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).");
-    }
-  }
+  for (const a of acts) assertImagesInside(a.evidenceImages, root);
 }
 
 const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidence");
@@ -105,6 +121,12 @@ const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidenc
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   let out: ToolOutcome;
   if (name === "azure_day_preview") {
+    // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
+    try {
+      rejectCloseIntents(input.intents);
+    } catch (e) {
+      return { ok: false, text: JSON.stringify(errorOutput(e)) };
+    }
     assertEvidenceInside(input.day, evidenceRoot(ctx));
     const outFile = path.join(ctx.ws.scratchDir, `preview-${randomUUID()}.json`);
     out = await withTempJson(ctx.ws, input.day, async (dayFile) => {
@@ -140,10 +162,39 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     const def = BY_NAME.get(name);
     if (!def) return { ok: false, text: `Herramienta desconocida: ${name}` };
     if (APPROVALS[name]) return { ok: false, text: "Esta escritura requiere la aprobación de la persona." };
+    if (name === "azure_task_preview") assertImagesInside(input.images, evidenceRoot(ctx));
+    // Ripor: archivo de preview propio de la conversación (ver ripor.ts).
+    if ((RIPOR_PREVIEWS as readonly string[]).includes(name)) return runRiporPreview(name as RiporPreviewTool, def.toArgs(input), ctx.ws, ctx.history, ctx.signal);
     out = await runDef(def, input, ctx);
   }
-  if (PREVIEW_TOOLS.has(name) && out.ok) ctx.history.previews[name] = out.text;
+  if (PREVIEW_TOOLS.has(name)) {
+    // Lo último que la persona vio manda: un preview nuevo deja sin efecto a los otros de la misma escritura, y uno
+    // que falla deja sin efecto también el anterior del mismo tipo.
+    for (const sibling of siblingsOf(name)) delete ctx.history.previews[sibling];
+    if (out.ok) ctx.history.previews[name] = out.text;
+  }
   return out;
+}
+
+/** Previews que respaldan la misma escritura que `name` (él incluido). */
+function siblingsOf(name: string): string[] {
+  return Object.values(APPROVALS)
+    .filter((a) => a.previews.includes(name))
+    .flatMap((a) => a.previews);
+}
+
+/** Líneas del preview para la tarjeta de aprobación. */
+export function summaryLines(text?: string): string[] {
+  if (!text) return ["No hay preview para mostrar."];
+  try {
+    const j = JSON.parse(text) as Record<string, unknown>;
+    const pick = j.mostrarAlUsuario ?? j.humanSummary ?? j.resumen ?? j.texto ?? j.text;
+    if (Array.isArray(pick)) return pick.map(String);
+    if (typeof pick === "string") return pick.split("\n");
+    return JSON.stringify(j, null, 2).split("\n").slice(0, 60);
+  } catch {
+    return text.split("\n").slice(0, 60);
+  }
 }
 
 function snapshotOf(previewText: string | undefined): string | null {
@@ -163,11 +214,32 @@ export function approvalPreview(name: string, history: StoredHistory): string | 
   return undefined;
 }
 
-/** Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). */
-export async function runApproved(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+/**
+ * Lo que muestra la tarjeta de aprobación y la huella del preview que respalda (`shown`): al aprobar, si el preview
+ * vigente ya no es ese, no se escribe nada.
+ */
+export function approvalCard(name: string, history: StoredHistory): ApprovalCard & { shown?: string } {
+  if (name === "ripor_apply") return riporApprovalCard(history);
+  const title = APPROVALS[name]?.title ?? name;
+  const preview = approvalPreview(name, history);
+  if (!preview) return { title, summary: [], blocked: "No hay una vista previa vigente de esta escritura. Pide una nueva antes de aprobar." };
+  return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined };
+}
+
+/**
+ * Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). Corre hasta el final aunque se cierre la
+ * pestaña: cortarla a mitad dejaría la escritura incierta (hecha en Azure o Ripor pero sin confirmar en Linky).
+ */
+export async function runApproved(name: string, approval: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
+  const ctx: ToolContext = { ...turnCtx, signal: undefined };
+  if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
+  const { shownPreview, ...input } = approval;
   const preview = approvalPreview(name, ctx.history);
   if (!preview) return { ok: false, text: "No hay un preview previo de esta escritura; primero hay que mostrarlo." };
   const expected = snapshotOf(preview);
+  if (expected && typeof shownPreview === "string" && shownPreview !== expected) {
+    return { ok: false, text: "La vista previa cambió desde que se mostró esta tarjeta; se canceló por seguridad. Pide una nueva vista previa." };
+  }
   if (expected && input.snapshot !== undefined && input.snapshot !== expected) {
     return { ok: false, text: "El snapshot no coincide con el preview mostrado; se canceló por seguridad." };
   }
@@ -178,7 +250,19 @@ export async function runApproved(name: string, input: Record<string, unknown>, 
     const r = await cli(ctx.ws, ["apply", "--preview", ctx.history.dayPreviewFile, "--approve", "--by", by, "--snapshot", snapshot], { timeoutMs: 300_000 });
     return { ok: r.ok, text: r.text };
   }
-  if (name === "azure_delete_confirm") return runDef(BY_NAME.get("azure_delete")!, { id: input.id, approved: true }, ctx);
+  if (name === "azure_delete_confirm") {
+    // Solo el work item del preview que la persona vio, con su huella; el CLI la vuelve a comparar con Azure.
+    const shownId = (() => {
+      try {
+        return (JSON.parse(preview) as { preview?: { id?: unknown } }).preview?.id;
+      } catch {
+        return undefined;
+      }
+    })();
+    if (!expected || input.snapshot !== expected) return { ok: false, text: "El snapshot no coincide con el preview mostrado; se canceló por seguridad." };
+    if (shownId === undefined || String(input.id) !== String(shownId)) return { ok: false, text: "El work item no es el del preview mostrado; se canceló por seguridad." };
+    return runDef(BY_NAME.get("azure_delete")!, { id: shownId, snapshot: expected, approved: true }, ctx);
+  }
   const def = BY_NAME.get(name);
   if (!def) return { ok: false, text: `Herramienta desconocida: ${name}` };
   return runDef(def, { ...input, snapshot, approved: true, approved_by: by }, ctx);
@@ -200,7 +284,11 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
       type: "object",
       properties: {
         day: { type: "object", description: "Plan del día: {date, partialDay?, activities[]}.", additionalProperties: true },
-        intents: { type: "object", description: "Estado por id de actividad: entregado | cerrado | en_curso | planeado.", additionalProperties: { type: "string" } },
+        intents: {
+          type: "object",
+          description: "Estado por id de actividad: planeado | en_curso | entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
+          additionalProperties: { type: "string", enum: [...DEFAULT_SAFE_INTENTS] },
+        },
         allow_hu_create: { type: "boolean", description: "Permitir crear HU (solo si su política lo permite)." },
       },
       required: ["day"],
@@ -214,8 +302,14 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
   {
     name: "azure_delete_confirm",
-    description: "Envía a la papelera el work item mostrado con azure_delete. La interfaz pide la aprobación a la persona.",
-    schema: { type: "object", properties: { id: { type: "string", description: "ID del work item." } }, required: ["id"], additionalProperties: false },
+    description:
+      "Envía a la papelera el work item mostrado con azure_delete (mismo id y su snapshotHash). La interfaz pide la aprobación a la persona; si el id o el snapshot no son los del preview, se cancela.",
+    schema: {
+      type: "object",
+      properties: { id: { type: "string", description: "ID del work item del preview." }, snapshot: { type: "string", description: "snapshotHash del preview de azure_delete." } },
+      required: ["id", "snapshot"],
+      additionalProperties: false,
+    },
   },
   {
     name: "memoria_guardar",
@@ -247,8 +341,15 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
           description,
           inputSchema: jsonSchema(schema as never),
           execute: async (input) => {
-            const r = await runTool(name, (input ?? {}) as Record<string, unknown>, ctx);
-            return r.ok ? clip(r.text) : `ERROR: ${clip(r.text, 8000)}`;
+            try {
+              const r = await runTool(name, (input ?? {}) as Record<string, unknown>, ctx);
+              return r.ok ? clip(r.text) : `ERROR: ${clip(r.text, 8000)}`;
+            } catch (e) {
+              // Una regla de la web (p. ej. evidencias solo de adjuntos): el modelo la lee y corrige. Lo demás sigue
+              // como error de la herramienta (la interfaz no lo muestra, ver chat/engine.ts).
+              if (isExpected(e)) return `ERROR: ${e.message}`;
+              throw e;
+            }
           },
         });
   };

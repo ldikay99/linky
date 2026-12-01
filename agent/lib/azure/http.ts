@@ -1,37 +1,114 @@
 /**
- * Lecturas Azure (GET y consultas WIQL/batch, que no modifican nada) con reintento ante fallos de red
- * pasajeros. Las ESCRITURAS no usan esto: ahí manda el journal fail-closed (nunca reintentar a ciegas).
+ * Peticiones a Azure DevOps fuera del cliente de work items (`client.ts`).
+ *
+ * - `azureFetch`: una petición sin seguir redirecciones (las credenciales no salen hacia otro host), con tiempo
+ *   máximo y sesión verificada (401, 3xx o la página de login → `AzureSessionExpiredError`).
+ * - `azureReadJson`: lecturas (GET y consultas WIQL/batch, que no modifican nada) con reintentos acotados ante
+ *   fallos pasajeros (red, 429, 5xx). Las ESCRITURAS no reintentan: ahí manda el journal fail-closed.
+ * - `createAzureReader`: las lecturas comunes de una organización con sus cabeceras.
  */
-import { assertAzureAuthenticated, AzureSessionExpiredError } from "./client.js";
+import { validateOrganizationUrl } from "../security/orgUrl.js";
+import { assertAzureAuthenticated, azureAuthHeaders, AzureSessionExpiredError, type AzureAuth } from "./client.js";
 
+export type AzureCredentials = Pick<AzureAuth, "pat" | "cookie">;
+
+const TIMEOUT_MS = 30_000;
+const READ_ATTEMPTS = 3;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Error definitivo (4xx distinto de 429): reintentar no lo arregla. */
+class AzureHttpError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "AzureHttpError";
+  }
+}
+
+export function azureJsonHeaders(auth: AzureCredentials): Record<string, string> {
+  return { ...azureAuthHeaders(auth), accept: "application/json" };
+}
+
+export async function azureFetch(
+  doFetch: typeof fetch,
+  url: string,
+  init: { method?: string; headers: Record<string, string>; body?: unknown },
+): Promise<Response> {
+  const hasBody = init.body !== undefined;
+  const res = await doFetch(url, {
+    method: init.method ?? (hasBody ? "POST" : "GET"),
+    headers: hasBody ? { ...init.headers, "content-type": "application/json" } : init.headers,
+    body: hasBody ? JSON.stringify(init.body) : undefined,
+    redirect: "manual",
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  assertAzureAuthenticated(res);
+  return res;
+}
 
 export async function azureReadJson<T>(
   doFetch: typeof fetch,
   url: string,
   headers: Record<string, string>,
   body?: unknown,
-  attempts = 3,
+  attempts = READ_ATTEMPTS,
 ): Promise<T> {
+  const where = `Azure ${new URL(url).pathname}`;
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      const res = await doFetch(url, {
-        method: body ? "POST" : "GET",
-        headers: body ? { ...headers, "content-type": "application/json" } : headers,
-        body: body ? JSON.stringify(body) : undefined,
-        redirect: "manual",
-        signal: AbortSignal.timeout(30_000),
-      });
-      assertAzureAuthenticated(res);
+      const res = await azureFetch(doFetch, url, { headers, body });
       if (res.status === 429 || res.status >= 500) throw new Error(`HTTP ${res.status}`);
-      if (!res.ok) throw Object.assign(new Error(`Azure ${new URL(url).pathname}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`), { final: true });
+      if (!res.ok) throw new AzureHttpError(`${where}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
       return (await res.json()) as T;
     } catch (e) {
-      if (e instanceof AzureSessionExpiredError || (e as { final?: boolean }).final) throw e;
+      if (e instanceof AzureSessionExpiredError || e instanceof AzureHttpError) throw e;
       lastError = e;
       if (i < attempts - 1) await sleep(400 * 2 ** i);
     }
   }
-  throw new Error(`Azure ${new URL(url).pathname}: ${String((lastError as Error)?.message ?? lastError)} (tras ${attempts} intentos)`);
+  throw new Error(`${where}: ${String((lastError as Error)?.message ?? lastError)} (tras ${attempts} intentos)`);
 }
+
+export type WorkItemFields = { id: number; rev: number; fields: Record<string, unknown> };
+
+/** Lecturas de una organización. `path` empieza con "/" (relativo a la organización) o es una URL completa. */
+export function createAzureReader(input: { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch }) {
+  const organizationUrl = validateOrganizationUrl(input.organizationUrl).organizationUrl;
+  const doFetch = input.fetchImpl ?? fetch;
+  const headers = azureJsonHeaders(input.auth);
+  const url = (path: string) => (/^https:\/\//i.test(path) ? path : `${organizationUrl}${path}`);
+  const get = <T>(path: string, attempts?: number) => azureReadJson<T>(doFetch, url(path), headers, undefined, attempts);
+  const post = <T>(path: string, body: unknown) => azureReadJson<T>(doFetch, url(path), headers, body);
+  return {
+    organizationUrl,
+    get,
+    post,
+    /** Usuario de la credencial. */
+    connectionData: (attempts?: number) =>
+      get<{ authenticatedUser: { id: string; providerDisplayName?: string; descriptor?: string; properties?: { Account?: { $value?: string } } } }>(
+        "/_apis/connectionData",
+        attempts,
+      ),
+    /** IDs de una consulta WIQL (hasta `top`). */
+    async wiqlIds(query: string, top = 200): Promise<number[]> {
+      const r = await post<{ workItems: Array<{ id: number }> }>(`/_apis/wit/wiql?api-version=7.1&$top=${top}`, { query });
+      return r.workItems.map((w) => w.id);
+    },
+    /** Campos de hasta 200 work items en una sola consulta. */
+    async workItemsBatch(ids: number[], fields: string[]): Promise<WorkItemFields[]> {
+      if (!ids.length) return [];
+      const r = await post<{ value: WorkItemFields[] }>("/_apis/wit/workitemsbatch?api-version=7.1", { ids: ids.slice(0, 200), fields });
+      return r.value;
+    },
+    /** Estado → categoría (Proposed, InProgress, Resolved, Completed, Removed) de un tipo en un proyecto. */
+    async stateCategories(project: string, type: string): Promise<Map<string, string>> {
+      const r = await get<{ value: Array<{ name: string; category: string }> }>(
+        `/${encodeURIComponent(project)}/_apis/wit/workitemtypes/${encodeURIComponent(type)}/states?api-version=7.1`,
+      );
+      return new Map(r.value.map((s) => [s.name, s.category]));
+    },
+    editUrl: (project: string, id: number) => `${organizationUrl}/${encodeURIComponent(project)}/_workitems/edit/${id}`,
+  };
+}
+
+export type AzureReader = ReturnType<typeof createAzureReader>;

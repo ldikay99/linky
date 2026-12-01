@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Attachment, NoticePart, SessionInfo } from "../../../../shared/protocol";
 import type { ChatState } from "../../state/useChat";
-import { Isotype, Mascot } from "../../ui/brand";
+import { Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { IconButton, Spinner } from "../../ui/primitives";
 import { Composer, type ComposerHandle } from "./Composer";
@@ -109,9 +109,9 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
             {chat.busy && chat.messages[chat.messages.length - 1]?.role === "user" && (
               <div className="msg msg--assistant">
                 <div className="msg__avatar">
-                  <Isotype size={28} />
+                  <Mascot size={28} mood="thinking" decorative />
                 </div>
-                <div className="thinking" aria-label="Pensando">
+                <div className="thinking" role="status" aria-label="Linky está pensando">
                   <span />
                   <span />
                   <span />

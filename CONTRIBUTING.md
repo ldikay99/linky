@@ -1,41 +1,101 @@
 # Contribuir a Linky
 
-Linky crece con quienes lo usan. Si tu asistente de IA corrige un bug o amplía algo (un comando, un endpoint,
-una regla de tu área) y queda **funcional y probado**, puede proponerlo con un PR. El mantenedor
-(**Jonathan Contreras**, @ldikay99) revisa y aprueba todo antes de integrarlo a `main`.
+Linky crece con quienes lo usan. Un bug corregido o una ampliación (un comando, una regla de un área) que quede
+probada se propone con un PR. El mantenedor (**Jonathan Contreras**, @ldikay99) revisa y aprueba todo antes de
+integrarlo a `main`.
 
-## En un comando
+## Pruebas
 
-```bash
-npm run contribute -- --topic "<tema corto>" --title "<título del PR>" --summary "<qué cambia y por qué>"
-```
+| Comando | Qué prueba |
+|---|---|
+| `npm run typecheck` | Tipos del núcleo (`agent/`, `scripts/`, `tests/`) |
+| `npm test` | Núcleo, CLI y MCP con servicios simulados (sin cuentas reales), incluido el contrato CLI ↔ MCP ↔ docs |
+| `npm run web:test` | Web: autenticación, almacenamiento, adjuntos, memoria, aprobaciones, seguridad y punta a punta (SQLite) |
+| `npm run web:test:pg` | Las mismas pruebas de la web contra PostgreSQL en Docker (lo levanta y, si no estaba corriendo, lo detiene) |
+| `npm --prefix web run typecheck` | Tipos de la web |
+| `npm run scan` | Busca secretos en el árbol (lo corre el pre-commit) |
+| `npm run security` | Toda la verificación de seguridad (ver abajo); con `-- --pg`, también contra PostgreSQL |
+| `npm run demo:mock` / `npm run demo:ripor` | Flujo completo de Azure (con `LINKY_AZURE_MODE=mock`) y de Ripor, sin red |
 
-1. Corre `typecheck`, `test` y `scan`. Si algo falla, **no sube nada**.
-2. Crea tu rama `contrib/<tu-usuario-github>/<tema>` (o reutiliza la tuya si ya estás en ella).
-3. Hace commit con tu identidad de git y sube la rama al repo; si no tienes permiso de escritura, a tu fork.
-4. Abre el PR contra `main`, o lo actualiza si ya existe. **Nunca integra**: eso lo decide el mantenedor.
+`npm run web:test` necesita las dependencias de la web (`npm run web:install`). Cada corrida usa su propia carpeta
+temporal y la borra al terminar; dentro de una prueba, las carpetas se crean con `tempDir()` de
+`tests/support/tempDir.ts`.
 
-Requisitos: [GitHub CLI](https://cli.github.com/) con sesión (`gh auth login`). Prueba con `--dry-run`.
+### Seguridad
+
+`npm run security` falla si algo de esto falla:
+
+- **Dependencias**: `npm audit` de la raíz y de la web en 0 vulnerabilidades.
+- **Secretos en el repo**: `npm run scan`.
+- **Accesos por rol** (`web/tests/access.test.ts`): cada ruta registrada de la API contra sin sesión (401), persona y
+  admin; Origin y CSRF de la propia sesión en toda escritura; solo `/api/admin/*` es de admin, y entero. Una persona
+  no ve ni toca datos, chats, aprobaciones, archivos, memoria ni secretos de otra, tampoco el admin.
+- **Cifrado**: bóveda y almacén de secretos (`tests/vault-store`, `secrets`, `secret-audit`), base y adjuntos
+  cifrados en reposo (`web/tests/store`, `files`), contraseñas argon2id (`password`), logs sin cookies, CSRF,
+  contraseñas ni enlaces (`access`).
+- **Sesiones**: cookie HttpOnly, Secure, SameSite=Strict; vencimiento absoluto y por inactividad, cierre, rotación,
+  fijación y CSRF ligado a la sesión (`access`, `auth`).
+- **Límites de uso**: bloqueo por intentos de inicio de sesión, tope de peticiones por persona e IP, tamaño de subidas
+  y de cuerpos (`auth`, `access`, `files`).
+
+### Punta a punta
+
+`web/tests/day-e2e.test.ts` registra un día completo desde el chat: la persona pide registrar su día, el asistente
+consulta el día, propone horas por Task, la persona aprueba, se escribe en Azure; luego el preview de Ripor, su
+aprobación y la escritura. Verifica que cada escritura llega una sola vez con los datos correctos, que sin aprobación,
+con un rechazo o cancelando no se escribe nada, que cerrar la pestaña no corta una escritura aprobada y que los
+totales cumplen la jornada (lunes a jueves 8,5 h, viernes 8 h). `web/tests/ui-e2e.test.ts` hace lo mismo desde la
+interfaz compilada en Chrome o Edge sin ventana (sin ninguno de los dos, se salta); con
+`LINKY_E2E_SCREENSHOTS=<carpeta>` guarda una captura de cada paso.
+
+El modelo es simulado y determinista; Azure DevOps y Ripor son servidores HTTP simulados (`web/tests/e2e/fakes.ts`).
+El CLI llega a ellos con `web/tests/e2e/net-guard.mjs`, que bloquea cualquier otro destino y el navegador de Linky:
+nunca se toca Azure, Ripor ni Google reales.
+
+El CI (`.github/workflows/ci.yml`) corre en Windows, macOS y Linux: typecheck, pruebas, `scan`, los dos demos y
+`npm audit` del núcleo; typecheck, pruebas, build y `npm audit` de la web; las pruebas de la web contra PostgreSQL y
+el build de la imagen Docker.
 
 ## Reglas
 
 - **Cero secretos**: nada de PATs, cookies, tokens, `.linky/`, perfiles de navegador ni datos reales de personas,
   organizaciones o reportes. El pre-commit (`npm run scan`) y el CI lo bloquean.
-- **Datos sintéticos** en tests y ejemplos (`example.com`, `ExampleOrg`, nombres genéricos).
-- **Fail-closed**: ante una respuesta incierta de Azure, Ripor o Google, detenerse y reconciliar; nunca reintentar a ciegas.
-- **Aprobación de la persona** antes de cualquier escritura (preview + hash). No agregar atajos que la salten.
-- Cambios de comportamiento: actualizar la skill correspondiente (`skills/`) y el README si aplica.
-- Commits y PRs sin líneas de co-autoría ni créditos de herramientas de IA.
-- Funciona en Windows, macOS y Linux: rutas con `path`, sin dependencias nativas nuevas sin necesidad.
+- **Datos sintéticos** en pruebas y ejemplos (`example.com`, `ExampleOrg`, nombres genéricos).
+- **Fail-closed**: ante una respuesta incierta de Azure, Ripor o Google, detenerse y reconciliar; nunca reintentar a
+  ciegas.
+- **Aprobación de la persona** antes de cualquier escritura (preview + hash). Sin atajos que la salten.
+- **Comando nuevo del CLI**: registrarlo en `agent/lib/cli/commands.ts` y darle herramienta MCP en
+  `agent/lib/mcp/tools.ts`, o una razón en `CLI_ONLY` (solo inicio de sesión o configuración). Su salida sigue el
+  contrato de `agent/lib/cli/output.ts`. `tests/cli-contract.test.ts` lo verifica, junto con que README, AGENTS,
+  CONTRIBUTING, `docs/` y las skills solo citen comandos y herramientas que existen.
+- **Cambios en `agent/`**: mantener funcionando el CLI, el MCP y la web; correr también `npm run web:test`.
+- **Esquema de la web**: una migración nueva por cambio, con el mismo número en `web/server/store/migrations/sqlite/`
+  y `postgres/`; una migración aplicada no se edita.
+- **Cambios de comportamiento**: actualizar la skill (`skills/`) y la documentación que lo describe.
+- Windows, macOS y Linux: rutas con `path`, sin dependencias nativas nuevas sin necesidad.
+- Commits y PRs sin líneas de coautoría ni créditos de herramientas de IA.
+
+## Proponer el cambio
+
+```bash
+npm run contribute -- --topic "<tema corto>" --title "<título del PR>" --summary "<qué cambia y por qué>"
+```
+
+1. Corre `typecheck`, `test` y `scan`; si algo falla, no sube nada. No corre `web:test`.
+2. Crea la rama `contrib/<usuario-github>/<tema>`, o la reutiliza si ya está en ella.
+3. Hace commit con la identidad de git de la persona y sube la rama al repo o, sin permiso de escritura, a su fork.
+4. Abre el PR contra `main`, o lo actualiza si ya existe. Nunca integra.
+
+Requiere [GitHub CLI](https://cli.github.com/) con sesión (`gh auth login`). `--dry-run` muestra los pasos sin
+ejecutarlos. Plantilla del PR: `.github/pull_request_template.md`.
 
 ## Si eres una IA
 
-Cuando la persona pida un ajuste que debería servirle a todos (no algo solo de su configuración):
+Cuando la persona pida un ajuste que sirve a todos (no algo de su configuración):
 
-1. Haz el cambio mínimo y añade o actualiza los tests.
-2. Pruébalo con las cuentas reales de la persona si aplica, **sin** dejar datos suyos en el repo.
+1. Haz el cambio mínimo y añade o actualiza las pruebas.
+2. Pruébalo con sus cuentas si aplica, sin dejar datos suyos en el repo.
 3. Muéstrale el resumen y, con su aprobación, ejecuta `npm run contribute`.
-4. Si luego pide más ajustes sobre lo mismo, sigue en su rama y vuelve a ejecutar `npm run contribute` (actualiza el PR).
+4. Si pide más ajustes sobre lo mismo, sigue en su rama y vuelve a ejecutar `npm run contribute` (actualiza el PR).
 
-Ajustes que son solo de su configuración (plantilla de chat, proyecto de área, organizaciones) **no** van al repo:
-viven en su `~/.linky`.
+La configuración personal (plantilla de chat, proyecto de área, organizaciones) no va al repo: vive en su `~/.linky`.

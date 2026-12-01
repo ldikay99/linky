@@ -8,6 +8,8 @@ export default defineConfig({
   test: {
     environment: "node",
     include: ["tests/**/*.test.ts"],
+    // Carpeta temporal propia de la corrida (también para la auditoría de secretos); se borra al terminar.
+    globalSetup: ["tests/support/global-setup.ts"],
   },
   resolve: {
     alias: {

@@ -14,10 +14,11 @@ services:
     environment:
       LINKY_WEB_PUBLIC_URL: "http://localhost:${LINKY_WEB_PORT:-4780}"
       LINKY_WEB_MASTER_KEY_FILE: /run/secrets/linky_master_key
-      # Proveedor de IA (none | openai | anthropic | google | vertex | mistral | deepseek) y su clave.
+      # Proveedor de IA (none | openai | anthropic | google | vertex | mistral | deepseek). Su clave va en .secrets/ai.key.
       LINKY_AI_PROVIDER: ${LINKY_AI_PROVIDER:-none}
       LINKY_AI_MODEL: ${LINKY_AI_MODEL:-}
       LINKY_STT_PROVIDER: ${LINKY_STT_PROVIDER:-browser}
+      LINKY_AI_API_KEY_FILE: /run/secrets/linky_ai_key
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
@@ -25,8 +26,21 @@ services:
       GOOGLE_VERTEX_LOCATION: ${GOOGLE_VERTEX_LOCATION:-}
       MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      # Base de datos: vacío = SQLite en el volumen linky-data. Con el perfil postgres (ver web/README.md):
+      # LINKY_WEB_DATABASE_URL=postgres://linky@postgres:5432/linky?sslmode=disable y LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1
+      # (la red interna de Compose no sale del anfitrión). Una base en otro servidor va con sslmode=verify-full.
+      DATABASE_URL: ${LINKY_WEB_DATABASE_URL:-}
+      LINKY_WEB_DATABASE_PASSWORD_FILE: /run/secrets/linky_db_password
+      LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: ${LINKY_WEB_DATABASE_ALLOW_PLAINTEXT:-0}
     secrets:
       - linky_master_key
+      - linky_ai_key
+      - linky_db_password
+    depends_on:
+      # Solo si el perfil postgres está activo; sin él, la web arranca sola con SQLite.
+      postgres:
+        condition: service_healthy
+        required: false
     volumes:
       - linky-data:/data
     read_only: true
@@ -42,9 +56,62 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
 
+  # PostgreSQL para desarrollo local y pruebas. Perfil "postgres": `docker compose up` a secas no lo arranca.
+  # Primera vez: `npm run db:up` (crea las contraseñas en .secrets/ y espera a que esté sano). Ver web/README.md.
+  postgres:
+    profiles: [postgres]
+    # La misma imagen del servidor del área: PostgreSQL 18.7 con paquetes al día y sin gosu (web/docker/postgres).
+    build: ./web/docker/postgres
+    image: linky-postgres:local
+    restart: unless-stopped
+    # Sin root desde el inicio (sin gosu ni chown): el volumen ya es del usuario postgres de la imagen.
+    user: "999:999"
+    # Solo en el loopback del anfitrión y en un puerto propio (el 5432 suele estar ocupado por otra instalación).
+    ports:
+      - "127.0.0.1:${LINKY_PG_PORT:-5478}:5432"
+    environment:
+      # Administrador solo para mantenimiento; la web y las pruebas usan el rol linky (sin superusuario, con RLS).
+      POSTGRES_USER: linky_admin
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_admin_password
+      LINKY_DB_PASSWORD_FILE: /run/secrets/linky_db_password
+    secrets:
+      - postgres_admin_password
+      - linky_db_password
+    volumes:
+      - linky-pg-data:/var/lib/postgresql
+      # Crea el rol linky y las bases linky y linky_test la primera vez que arranca el volumen.
+      - ./web/docker/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:size=8m,uid=999,gid=999,mode=2775
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    shm_size: 128m
+    pids_limit: 256
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=linky", "--dbname=linky"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
 volumes:
   linky-data:
+  linky-pg-data:
 
 secrets:
   linky_master_key:
     file: ${LINKY_SECRETS_DIR:-./.secrets}/master.key
+  linky_ai_key:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/ai.key
+  postgres_admin_password:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/postgres-admin.password
+  linky_db_password:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/postgres.password

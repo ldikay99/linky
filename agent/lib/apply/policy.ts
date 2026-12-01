@@ -1,8 +1,8 @@
 import type { LinkyProfile, PlannedChange } from "../types.js";
-import { isClosedLikeState } from "../azure/states.js";
+import { CLOSE_BY_LEADER, isClosedLikeState } from "../azure/states.js";
 
 /**
- * Revalida en apply. Cierre nunca pasa con solo approved general de apply.
+ * Revalida en apply. Un cierre nunca pasa, aunque el archivo del preview se haya editado a mano.
  */
 export function enforcePoliciesOnChange(
   profile: LinkyProfile,
@@ -29,29 +29,7 @@ export function enforcePoliciesOnChange(
     const typeHint = change.workItemTypeHint ?? "Task";
 
     if (intent === "cerrado" || looksLikeCloseStateName(change.toState)) {
-      if (profile.closeRequiresExplicitUserIntent !== true) {
-        return { ok: false, reason: "Cierre bloqueado por perfil." };
-      }
-      if (change.userExplicitCloseIntent !== true) {
-        return {
-          ok: false,
-          reason:
-            "Cierre bloqueado: se requiere intención EXPLÍCITA del usuario para cerrar (no basta setup ni approve general).",
-        };
-      }
-      if (change.explicitCloseApproved !== true) {
-        return {
-          ok: false,
-          reason: "Cierre bloqueado: se requiere aprobación SEPARADA de cierre (explicitCloseApproved).",
-        };
-      }
-      if (typeHint === "Task" && profile.taskClose === "scrum_or_third_party") {
-        return { ok: false, reason: "Política taskClose=scrum_or_third_party." };
-      }
-      if (typeHint !== "Task" && profile.huClose === "scrum_or_third_party") {
-        return { ok: false, reason: "Política huClose=scrum_or_third_party." };
-      }
-      return { ok: true };
+      return { ok: false, reason: `Cierre bloqueado: ${CLOSE_BY_LEADER}` };
     }
 
     if (intent === "entregado" && typeHint === "Task" && profile.taskDelivery === "scrum_or_third_party") {

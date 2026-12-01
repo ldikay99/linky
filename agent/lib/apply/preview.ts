@@ -1,20 +1,19 @@
-import { createHash } from "node:crypto";
-import type { AzureClient } from "../azure/client.js";
+import { childWorkItemIds, type AzureClient, type WorkItem } from "../azure/client.js";
+import { areaCecoFromProject, checkHuTitle } from "../azure/ceco.js";
+import { escapeHtml } from "../azure/html.js";
+import { fieldYmd, START_DATE_REF, TARGET_DATE_REF, targetDateAt } from "../azure/targetDate.js";
 import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/attachments.js";
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
-import type { WorkItem } from "../azure/client.js";
-import { canTransition, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
+import { canTransition, rejectCloseIntents, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
 import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan } from "../types.js";
 import { buildClientKey, hashPreviewSnapshot } from "./idempotency.js";
+import { jsonHash } from "../security/hash.js";
 
 export type PreviewOptions = {
+  /** planeado | en_curso | entregado por actividad. `cerrado` se rechaza: Linky no cierra work items. */
   intents?: Record<string, DeliveryIntent>;
   allowHuCreate?: boolean;
-  /** IDs de actividad con intención EXPLÍCITA de cerrar dicha por el usuario. */
-  userExplicitCloseIntentIds?: string[];
-  /** IDs con aprobación SEPARADA de cierre (distinta del approve general de apply). */
-  explicitCloseApprovedIds?: string[];
 };
 
 export async function previewDayChanges(
@@ -23,6 +22,7 @@ export async function previewDayChanges(
   client: AzureClient,
   options: PreviewOptions = {},
 ): Promise<ApplyPreview> {
+  rejectCloseIntents(options.intents);
   if (plan.missingQuestions.length) {
     const empty = {
       generatedAt: new Date().toISOString(),
@@ -42,7 +42,7 @@ export async function previewDayChanges(
   const summary: string[] = [
     `Preview para ${plan.date} (proyecto=${profile.azure.project})`,
     `Contexto: ${profile.workContext.occupation} — ${profile.workContext.projectContext.slice(0, 120)}`,
-    "Estados por defecto: planeación / en curso / entregado. Cierre solo con intención+aprobación separadas.",
+    "Estados: planeación / en curso / entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
   ];
 
   for (const act of plan.activities) {
@@ -96,8 +96,28 @@ export async function previewDayChanges(
 
     if (act.workItemId) {
       const scope = `${profile.azure.organizationUrl}/${profile.azure.project}`;
+      const hasTarget = meta.fields.some((f) => f.referenceName === TARGET_DATE_REF);
       if (act.stateOnly) {
         summary.push(`#${act.workItemId}: solo cambio de estado (no se reescriben campos).`);
+        // Sin Target Date el área no puede cerrar ni planear la Task: se completa al avanzarla de estado.
+        if (options.intents?.[act.id] && hasTarget) {
+          try {
+            const cur = await client.getWorkItem(act.workItemId);
+            if (!fieldYmd(cur.fields[TARGET_DATE_REF])) {
+              const day = fieldYmd(cur.fields[START_DATE_REF]) ?? plan.date;
+              changes.push({
+                op: "update",
+                workItemId: act.workItemId,
+                clientKey: buildClientKey(["update-target", plan.date, `${profile.azure.organizationUrl}/${profile.azure.project}`, act.workItemId, day]),
+                fields: { [TARGET_DATE_REF]: targetDateAt(day) },
+                expectedRev: cur.rev,
+              });
+              summary.push(`#${act.workItemId}: no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla.`);
+            }
+          } catch {
+            /* sin lectura no se completa: azure_task_target lo corrige después */
+          }
+        }
       } else {
         // Leer el item: las horas se SUMAN a las que ya tiene y la revisión leída protege contra cambios ajenos.
         let current: WorkItem | undefined;
@@ -114,6 +134,11 @@ export async function previewDayChanges(
           desired[completedRef] = Number((before + hoursActual).toFixed(2));
           summary.push(`#${act.workItemId}: horas completadas ${before} → ${desired[completedRef]} (+${Number(hoursActual.toFixed(2))}).`);
         }
+        if (options.intents?.[act.id] && hasTarget && desired[TARGET_DATE_REF] === undefined && !fieldYmd(current.fields[TARGET_DATE_REF])) {
+          const day = fieldYmd(current.fields[START_DATE_REF]) ?? plan.date;
+          desired[TARGET_DATE_REF] = targetDateAt(day);
+          summary.push(`#${act.workItemId}: no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla.`);
+        }
         // La descripción existente NO se toca salvo que la actividad traiga una explícita; el resumen y la
         // evidencia del día van como comentario.
         if (typeof act.fields?.["System.Description"] !== "string") delete desired["System.Description"];
@@ -128,7 +153,7 @@ export async function previewDayChanges(
         // Un comentario vacío pedido explícitamente = cambio de campos sin comentario.
         const history = picked.applied["System.History"];
         if (typeof history === "string" && !history.trim()) delete picked.applied["System.History"];
-        const contentKey = createHash("sha256").update(JSON.stringify(picked.applied)).digest("hex").slice(0, 12);
+        const contentKey = jsonHash(picked.applied, 12);
         changes.push({
           op: "update",
           workItemId: act.workItemId,
@@ -146,57 +171,29 @@ export async function previewDayChanges(
       }
 
       const intent = options.intents?.[act.id];
+      // planeado | en_curso | entregado (cerrado ya se rechazó al empezar).
       if (intent) {
-        if (intent === "cerrado") {
-          const userExplicit = (options.userExplicitCloseIntentIds ?? []).includes(act.id);
-          const closeApproved = (options.explicitCloseApprovedIds ?? []).includes(act.id);
-          if (!userExplicit || !closeApproved) {
-            summary.push(
-              `NO se cierra #${act.workItemId}: falta intención explícita del usuario y/o aprobación SEPARADA de cierre.`,
-            );
-          } else {
-            const resolved = resolveTargetState(meta, "cerrado");
-            if (!resolved.state) {
-              summary.push(`Cierre #${act.workItemId}: ${resolved.reason}`);
-            } else {
-              changes.push({
-                op: "transition",
-                workItemId: act.workItemId,
-                clientKey: buildClientKey(["transition", plan.date, scope, act.workItemId, resolved.state]),
-                toState: resolved.state,
-                comment: undefined,
-                intent: "cerrado",
-                workItemTypeHint: typeName,
-                userExplicitCloseIntent: true,
-                explicitCloseApproved: true,
-              });
-              summary.push(`Cerrar #${act.workItemId} → ${resolved.state} (intención+aprobación separada)`);
-            }
-          }
+        if (intent === "entregado" && profile.taskDelivery === "scrum_or_third_party" && typeName === "Task") {
+          summary.push(`No se transiciona #${act.workItemId} a entregado: política taskDelivery`);
         } else {
-          // planeado | en_curso | entregado
-          if (intent === "entregado" && profile.taskDelivery === "scrum_or_third_party" && typeName === "Task") {
-            summary.push(`No se transiciona #${act.workItemId} a entregado: política taskDelivery`);
+          const resolved = resolveTargetState(meta, intent);
+          if (resolved.isCloseLike) {
+            summary.push(`Bloqueado: el estado resuelto para ${intent} parece cierre (${resolved.state}).`);
+          } else if (resolved.needsConfirmation || !resolved.state) {
+            summary.push(`Estado para #${act.workItemId}: confirmación requerida (${resolved.reason})`);
           } else {
-            const resolved = resolveTargetState(meta, intent);
-            if (resolved.isCloseLike) {
-              summary.push(`Bloqueado: el estado resuelto para ${intent} parece cierre (${resolved.state}).`);
-            } else if (resolved.needsConfirmation || !resolved.state) {
-              summary.push(`Estado para #${act.workItemId}: confirmación requerida (${resolved.reason})`);
-            } else {
-              changes.push({
-                op: "transition",
-                workItemId: act.workItemId,
-                clientKey: buildClientKey(["transition", plan.date, scope, act.workItemId, resolved.state]),
-                toState: resolved.state,
-                comment: undefined,
-                intent,
-                workItemTypeHint: typeName,
-              });
-              summary.push(`Transicionar #${act.workItemId} → ${resolved.state} (${resolved.reason})`);
-              if (!canTransition(meta, undefined, resolved.state) && meta.transitions.length) {
-                summary.push(`Aviso: transición a ${resolved.state} podría no estar permitida.`);
-              }
+            changes.push({
+              op: "transition",
+              workItemId: act.workItemId,
+              clientKey: buildClientKey(["transition", plan.date, scope, act.workItemId, resolved.state]),
+              toState: resolved.state,
+              comment: undefined,
+              intent,
+              workItemTypeHint: typeName,
+            });
+            summary.push(`Transicionar #${act.workItemId} → ${resolved.state} (${resolved.reason})`);
+            if (!canTransition(meta, undefined, resolved.state) && meta.transitions.length) {
+              summary.push(`Aviso: transición a ${resolved.state} podría no estar permitida.`);
             }
           }
         }
@@ -207,6 +204,17 @@ export async function previewDayChanges(
           summary.push(`No se crea HU "${act.title}": política/aprobación. Indica workItemId existente.`);
           continue;
         }
+        // Título de HU: un solo CECO; el código repetido se bloquea y un CECO distinto al del área se avisa.
+        const area = areaCecoFromProject(profile.azure.project);
+        // Solo aplica a quien usa el formato HU_… (otros equipos titulan distinto).
+        const titleCheck = /^HU[_-]/i.test(act.title) ? checkHuTitle(act.title, { area, conocidos: area ? [area] : [] }) : { problemas: [] as string[], corregido: undefined };
+        if (titleCheck.problemas.some((p) => /Dos códigos|formato/.test(p))) {
+          summary.push(
+            `No se crea HU "${act.title}": ${titleCheck.problemas.join(" ")}${titleCheck.corregido ? ` Título corregido: ${titleCheck.corregido}.` : ""} Confirma el CECO con azure ceco --topic.`,
+          );
+          continue;
+        }
+        if (titleCheck.problemas.length) summary.push(`Aviso HU "${act.title}": ${titleCheck.problemas.join(" ")} Verifícalo con azure ceco --topic (trabajo interno = código del área; cliente = el de sus HU previas).`);
       }
       if ((typeName === "Task" || /task|tarea/i.test(typeName)) && act.parentHuId == null) {
         summary.push(`No se crea Task "${act.title}" sin parentHuId verificado.`);
@@ -260,6 +268,12 @@ export async function previewDayChanges(
             ? `${act.fields["System.Description"]}${linkyClientKeyMarker(clientKey)}`
             : descriptionHtml,
       };
+      // Tasks: inicio y entrega planeada (Target Date, 17:00) del día, si el proceso tiene los campos y no vienen indicadas.
+      if (/task|tarea/i.test(typeName)) {
+        const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
+        if (has(START_DATE_REF) && desired[START_DATE_REF] === undefined) desired[START_DATE_REF] = `${plan.date}T12:00:00.000Z`;
+        if (has(TARGET_DATE_REF) && desired[TARGET_DATE_REF] === undefined) desired[TARGET_DATE_REF] = targetDateAt(plan.date);
+      }
       let picked = pickWritableFields(meta, desired);
       const estimateRef = "Microsoft.VSTS.Scheduling.OriginalEstimate";
       if (picked.missingRequired.includes(estimateRef) && act.kind === "done" && hoursActual != null) {
@@ -268,11 +282,7 @@ export async function previewDayChanges(
         picked = pickWritableFields(meta, desired);
       }
       if (picked.missingRequired.length && parent) {
-        const siblings = (parent.relations ?? [])
-          .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
-          .map((r) => Number(r.url.split("/").pop()))
-          .filter(Number.isInteger);
-        const inferred = await inferFromSiblings(client, siblings, picked.missingRequired);
+        const inferred = await inferFromSiblings(client, childWorkItemIds(parent), picked.missingRequired);
         if (Object.keys(inferred).length) {
           Object.assign(desired, inferred);
           summary.push(
@@ -286,13 +296,7 @@ export async function previewDayChanges(
       // Campos que el equipo suele llenar en las hermanas del mismo tipo y que aquí quedarían vacíos.
       if (parent) {
         const refs: WorkItem[] = [];
-        const siblingIds = (parent.relations ?? [])
-          .filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward")
-          .map((r) => Number(r.url.split("/").pop()))
-          .filter(Number.isInteger)
-          .sort((a, b) => b - a)
-          .slice(0, 8);
-        for (const id of siblingIds) {
+        for (const id of childWorkItemIds(parent).slice(0, 8)) {
           try {
             const wi = await client.getWorkItem(id);
             if (wi.fields["System.WorkItemType"] === undefined || wi.fields["System.WorkItemType"] === typeName) refs.push(wi);
@@ -344,8 +348,4 @@ export async function previewDayChanges(
   };
   preview.snapshotHash = hashPreviewSnapshot(preview);
   return preview;
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 }

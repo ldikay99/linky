@@ -137,21 +137,28 @@ export function useChat(onError: (message: string) => void) {
 
   const stop = useCallback(() => abortRef.current?.abort(), []);
 
+  // Renombrar y borrar se ven al instante; si el servidor no lo guardó, la lista vuelve a la suya.
   const rename = useCallback(
     async (id: string, title: string) => {
       setConversations((cs) => cs.map((c) => (c.id === id ? { ...c, title } : c)));
-      await api.rename(id, title).catch((e: Error) => onError(e.message));
+      await api.rename(id, title).catch((e: Error) => {
+        onError(e.message);
+        void refreshList();
+      });
     },
-    [onError],
+    [onError, refreshList],
   );
 
   const remove = useCallback(
     async (id: string) => {
       setConversations((cs) => cs.filter((c) => c.id !== id));
       if (activeRef.current === id) void open(null);
-      await api.remove(id).catch((e: Error) => onError(e.message));
+      await api.remove(id).catch((e: Error) => {
+        onError(e.message);
+        void refreshList();
+      });
     },
-    [onError, open],
+    [onError, open, refreshList],
   );
 
   /** Tras borrar el historial: chat vacío y lista recargada desde el servidor. */

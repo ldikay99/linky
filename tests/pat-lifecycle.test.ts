@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { daysBetweenYmd, ymdInTimeZone } from "../agent/lib/planning/dates.js";
+import { planLocalOsReminder } from "../agent/lib/security/localReminder.js";
 import {
-  civilDateInTimeZone,
-  daysBetweenYmd,
   evaluatePatReminder,
   validatePatLifecycleInput,
   FULL_ACCESS_WARNING,
@@ -31,7 +31,7 @@ describe("pat lifecycle", () => {
 
   it("rechaza expiry no futuro según tz (DST-safe civil date)", () => {
     // En Tokyo ya es 2026-11-06 cuando UTC es 2026-11-05 16:00
-    const todayTokyo = civilDateInTimeZone(Date.parse("2026-11-05T16:00:00.000Z"), "Asia/Tokyo");
+    const todayTokyo = ymdInTimeZone(Date.parse("2026-11-05T16:00:00.000Z"), "Asia/Tokyo");
     expect(todayTokyo).toBe("2026-11-06");
     const r = validatePatLifecycleInput({
       expiresOn: "2026-11-06",
@@ -77,6 +77,11 @@ describe("pat lifecycle", () => {
       clock: clockAt("2026-11-05T00:00:00.000Z"),
     });
     expect(ok.ok).toBe(true);
+    // Lo recomendado es Full access a 90 días; Work Items (Read & Write) es el mínimo.
+    if (ok.ok) expect(ok.value.notes).toContain("Scope: Full access a 90 días (el recomendado).");
+    const minimal = validatePatLifecycleInput({ deviceTimeZone: "UTC", scopeChoice: "work_items_rw", clock: clockAt("2026-11-05T00:00:00.000Z") });
+    expect(minimal.ok && minimal.value.notes?.join(" ")).toMatch(/el mínimo\. El recomendado es Full access a 90 días/);
+    expect(JSON.stringify(minimal)).not.toMatch(/recomendad[oa]: Work Items/i);
     expect(FULL_ACCESS_WARNING).toMatch(/acceso amplio/);
     expect(FULL_ACCESS_WARNING).toMatch(/llavero/);
   });
@@ -105,11 +110,18 @@ describe("pat lifecycle", () => {
     expect(ok.level).toBe("ok");
   });
 
+  it("el recordatorio del sistema operativo programa alerts (no status)", () => {
+    const plan = planLocalOsReminder({ dateSource: "user_reported", deviceTimeZone: "America/Bogota", scopeChoice: "full_access", localOsReminderOptIn: false, reminderDaysBefore: 7 });
+    const text = [...plan.sampleCommands, ...plan.methods, plan.warning].join("\n");
+    expect(plan.sampleCommands).toContain('schtasks /Create /TN "LinkyPatReminder" /TR "npm run linky -- alerts" /SC DAILY /ST 09:00');
+    expect(text).not.toMatch(/linky -- status/);
+  });
+
   it("misma civil date en tz distintas al servidor UTC", () => {
     // Server-ish UTC noon vs Bogota morning same calendar day
     const ms = Date.parse("2026-03-08T12:00:00.000Z"); // around DST US; Bogota no DST
-    expect(civilDateInTimeZone(ms, "UTC")).toBe("2026-03-08");
-    expect(civilDateInTimeZone(ms, "America/Bogota")).toBe("2026-03-08");
-    expect(civilDateInTimeZone(ms, "Pacific/Auckland")).toBe("2026-03-09");
+    expect(ymdInTimeZone(ms, "UTC")).toBe("2026-03-08");
+    expect(ymdInTimeZone(ms, "America/Bogota")).toBe("2026-03-08");
+    expect(ymdInTimeZone(ms, "Pacific/Auckland")).toBe("2026-03-09");
   });
 });

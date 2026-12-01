@@ -1,0 +1,94 @@
+# Proxy TLS de Linky en el servidor del área de Datos (compose.servidor.yml).
+# - HTTPS en 8443 para el nombre y la IP del servidor; HTTP en 8080 solo redirige a LINKY_PUBLIC_URL.
+# - Solo atiende redes privadas (RFC 1918, loopback y ULA de IPv6); cualquier otro origen recibe 403.
+# - Certificado: LINKY_TLS=internal (CA propia de Caddy, guardada en el volumen /data) o
+#   "/certs/linky.crt /certs/linky.key" (certificado del área, montado de solo lectura).
+# Variables: LINKY_SERVER_NAME, LINKY_SERVER_IP, LINKY_PUBLIC_URL, LINKY_TLS.
+{
+	admin off
+	persist_config off
+	auto_https disable_redirects
+	http_port 8080
+	https_port 8443
+	# Quien entra por IP no envía SNI: recibe el certificado de la IP.
+	default_sni {$LINKY_SERVER_IP}
+	skip_install_trust
+	servers {
+		protocols h1 h2
+		timeouts {
+			read_header 10s
+			idle 2m
+		}
+	}
+	pki {
+		ca local {
+			name "Linky servidor del area"
+			root_cn "Linky servidor del area - CA raiz"
+			intermediate_cn "Linky servidor del area - CA intermedia"
+		}
+	}
+}
+
+(cabeceras) {
+	header {
+		defer
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Cross-Origin-Opener-Policy same-origin
+		?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+		-Server
+		-Via
+		-X-Powered-By
+	}
+}
+
+(red_interna) {
+	@externa not remote_ip private_ranges
+	respond @externa "Linky solo atiende desde la red interna." 403 {
+		close
+	}
+}
+
+{$LINKY_SERVER_NAME}, {$LINKY_SERVER_IP} {
+	tls {$LINKY_TLS:internal} {
+		protocols tls1.2 tls1.3
+	}
+	import cabeceras
+	header >Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	log
+	route {
+		import red_interna
+		request_body {
+			max_size 110MB
+		}
+		reverse_proxy linky-web:4780 {
+			# Chat en vivo (SSE): cada fragmento sale apenas llega.
+			flush_interval -1
+		}
+	}
+}
+
+# Cualquier otro nombre en el puerto HTTPS (DNS rebinding, Host inventado): 421 sin llegar a Linky.
+:8443 {
+	import cabeceras
+	respond "Nombre de servidor no reconocido." 421 {
+		close
+	}
+}
+
+http:// {
+	import cabeceras
+	log
+	route {
+		import red_interna
+		redir {$LINKY_PUBLIC_URL}{uri} 308
+	}
+}
+
+# Salud del proxy, solo dentro del contenedor (healthcheck).
+http://127.0.0.1:8081 {
+	bind 127.0.0.1
+	respond /salud "ok" 200
+	respond 404
+}

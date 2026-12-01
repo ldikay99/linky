@@ -5,12 +5,8 @@
  *   o en memoria de sesión. Alternativa explícita: env LINKY_RIPOR_COOKIE.
  * - Nunca en el repo, perfil JSON, journal ni logs. Nunca se imprime el valor.
  */
-import {
-  createKeyringSecretStore,
-  createSessionSecretStore,
-  type SecretBackend,
-  type SecretStore,
-} from "../../security/secretStore.js";
+import { openSecretStore, type SecretBackend, type SecretStore } from "../../security/secretStore.js";
+import { recordSecretAccess } from "../../security/secretAudit.js";
 import { clearChunkedSecret, loadChunkedSecret, saveChunkedSecret } from "../../security/chunkedSecret.js";
 
 export const RIPOR_ORIGIN = "https://ripor.co";
@@ -161,20 +157,9 @@ export function describeRiporSession(session: RiporSession | null, now = new Dat
 
 // ---------- almacenamiento ----------
 
+/** Almacén de secretos de la persona (servicio único, con auditoría). Se conserva el nombre por compatibilidad. */
 export async function resolveRiporSecretStore(backend?: SecretBackend): Promise<SecretStore> {
-  const chosen = backend ?? (process.env.LINKY_SECRET_BACKEND as SecretBackend | undefined);
-  if (chosen === "session") return createSessionSecretStore();
-  if (chosen === "env") {
-    // env es solo lectura (LINKY_RIPOR_COOKIE); los refresh se quedan en memoria.
-    return createSessionSecretStore();
-  }
-  try {
-    return await createKeyringSecretStore();
-  } catch (e) {
-    throw new Error(
-      `Keyring no disponible (${(e as Error).message}). Use LINKY_SECRET_BACKEND=session o LINKY_RIPOR_COOKIE. Nunca archivo plaintext.`,
-    );
-  }
+  return openSecretStore(backend);
 }
 
 export async function saveRiporSession(session: RiporSession, store: SecretStore): Promise<void> {
@@ -187,6 +172,7 @@ export async function saveRiporSession(session: RiporSession, store: SecretStore
 export async function loadRiporSession(store: SecretStore): Promise<RiporSession | null> {
   const fromEnv = process.env.LINKY_RIPOR_COOKIE?.trim();
   if (fromEnv) {
+    recordSecretAccess("ripor.session", "read", "ok", "env");
     return { cookies: extractAuthCookiesFromPaste(fromEnv), savedAt: new Date().toISOString(), source: "env" };
   }
   const loaded = await loadChunkedSecret(store, RIPOR_SECRET_SERVICE);

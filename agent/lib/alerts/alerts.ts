@@ -2,10 +2,9 @@
  * Avisos proactivos a partir del estado ya leído (lógica pura, testeable).
  * nivel: "alta" = actuar hoy; "media" = pronto; "info" = sugerencia.
  */
-export type Alert = { nivel: "alta" | "media" | "info"; area: string; mensaje: string; accion?: string };
+import { daysBetweenYmd, isYmd } from "../planning/dates.js";
 
-const daysBetween = (fromYmd: string, toYmd: string) =>
-  Math.round((Date.parse(`${toYmd}T12:00:00Z`) - Date.parse(`${fromYmd}T12:00:00Z`)) / 86_400_000);
+export type Alert = { nivel: "alta" | "media" | "info"; area: string; mensaje: string; accion?: string };
 
 export function buildAlerts(input: {
   todayYmd: string;
@@ -18,6 +17,8 @@ export function buildAlerts(input: {
   /** Avisos "nearing expiration" que Azure envió por correo. */
   avisosAzure?: Array<{ organization: string; expiresOn: string }>;
   tareasEnCurso: Array<{ id: number; titulo: string; desde?: string }>;
+  /** Reglas del área sobre el sprint actual (E5, A4, E8, A7), cada una con su arreglo. */
+  reglasSprint?: Array<{ codigo: string; nivel: "alta" | "media"; mensaje: string; arreglo: string }>;
   diasEstancada?: number;
   eventosSinClasificar?: number;
   huerfanos?: number;
@@ -64,17 +65,19 @@ export function buildAlerts(input: {
         out.push({ nivel: "media", area: "azure", mensaje: `Azure avisa que un PAT de ${p.organizacion} vence el ${n.expiresOn}.`, accion: renew(p.organizacion) });
       }
     }
-    if (!p.vence) continue; // sin fecha: se detecta por correo de Azure o al fallar el token
-    const left = daysBetween(input.todayYmd, p.vence);
+    if (!p.vence || !isYmd(p.vence)) continue; // sin fecha: se detecta por correo de Azure o al fallar el token
+    const left = daysBetweenYmd(input.todayYmd, p.vence);
     if (left < 0) out.push({ nivel: "alta", area: "azure", mensaje: `El PAT de ${p.organizacion} venció (${p.vence}).`, accion: renew(p.organizacion) });
     else if (left <= 7) out.push({ nivel: "media", area: "azure", mensaje: `El PAT de ${p.organizacion} vence en ${left} día(s) (${p.vence}).`, accion: renew(p.organizacion) });
   }
   const limit = input.diasEstancada ?? 7;
   for (const t of input.tareasEnCurso) {
-    if (!t.desde) continue;
-    const dias = daysBetween(t.desde.slice(0, 10), input.todayYmd);
+    const desde = t.desde?.slice(0, 10);
+    if (!desde || !isYmd(desde)) continue;
+    const dias = daysBetweenYmd(desde, input.todayYmd);
     if (dias > limit) out.push({ nivel: "info", area: "azure", mensaje: `La Task #${t.id} "${t.titulo}" lleva ${dias} días en curso.`, accion: "¿Se entregó o sigue en curso? Actualizar estado con preview/apply." });
   }
+  for (const f of input.reglasSprint ?? []) out.push({ nivel: f.nivel, area: "azure", mensaje: f.mensaje, accion: f.arreglo });
   if (input.eventosSinClasificar) {
     out.push({ nivel: "info", area: "calendar", mensaje: `${input.eventosSinClasificar} evento(s) de hoy sin clasificar como reunión o no.`, accion: "npm run linky -- calendar meetings" });
   }

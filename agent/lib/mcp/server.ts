@@ -8,6 +8,9 @@ import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { createInterface } from "node:readline";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { errorOutput } from "../cli/output.js";
+import { errorLine } from "../security/redact.js";
+import { parseJsonText } from "../storage/jsonFile.js";
 import { jsonSchema, TOOLS, type ToolDef } from "./tools.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -54,7 +57,8 @@ export function runCli(
   return new Promise((resolve) => {
     const child = spawn(process.execPath, [TSX_CLI, MAIN, ...args], {
       cwd: ROOT,
-      env: { ...process.env, ...opts.env, NO_COLOR: "1" },
+      // Quién accede a los secretos (auditoría): mcp, salvo que el proceso que llama diga otra cosa (la web).
+      env: { ...process.env, LINKY_SECRET_ACTOR: process.env.LINKY_SECRET_ACTOR || "mcp", ...opts.env, NO_COLOR: "1" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32",
@@ -93,7 +97,8 @@ async function callTool(tool: ToolDef, params: Record<string, unknown>) {
   try {
     args = tool.toArgs(params ?? {});
   } catch (e) {
-    return { content: [{ type: "text", text: String((e as Error).message) }], isError: true };
+    // Mismo JSON que un error del CLI: qué pasó y, si lo hay, el comando que sigue.
+    return { content: [{ type: "text", text: JSON.stringify(errorOutput(e)) }], isError: true };
   }
   const exec = () => runCli(args, tool.timeoutMs);
   const r = await (tool.browser ? serialized(exec) : exec());
@@ -135,7 +140,9 @@ async function handle(req: Rpc) {
       const name = String(req.params?.name ?? "");
       const tool = TOOLS.find((t) => t.name === name);
       if (!tool) return fail(-32602, `Herramienta desconocida: ${name}`);
-      return reply(await callTool(tool, (req.params?.arguments as Record<string, unknown>) ?? {}));
+      const args = req.params?.arguments ?? {};
+      if (typeof args !== "object" || Array.isArray(args)) return fail(-32602, `arguments de ${name} debe ser un objeto.`);
+      return reply(await callTool(tool, args as Record<string, unknown>));
     }
     default:
       return fail(-32601, `Método no soportado: ${req.method}`);
@@ -151,11 +158,11 @@ export function startServer(): void {
     if (!line.trim()) return;
     let req: Rpc;
     try {
-      req = JSON.parse(line.replace(/^﻿/, "")) as Rpc; // BOM de PowerShell en la primera línea
+      req = parseJsonText<Rpc>(line, "mensaje"); // sin el BOM que PowerShell antepone a la primera línea
     } catch {
       return send({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "JSON inválido" } });
     }
-    void handle(req).catch((e) => req.id !== undefined && send({ jsonrpc: "2.0", id: req.id, error: { code: -32603, message: String((e as Error).message).split("\n")[0] } }));
+    void handle(req).catch((e) => req.id !== undefined && send({ jsonrpc: "2.0", id: req.id, error: { code: -32603, message: errorLine(e) } }));
   });
   // El cliente cerró la conexión: terminar hijos y salir (sin zombis).
   rl.on("close", () => shutdown(0));

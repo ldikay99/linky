@@ -3,9 +3,11 @@
  */
 import { buildAlerts } from "../alerts/alerts.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
+import { checkHuCeco, type HuCecoFinding } from "../azure/cecoHus.js";
+import { checkSprintRules, type SprintFinding } from "../azure/sprintRules.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { openSharedBrowser } from "../browser/shared.js";
-import { calendarDay, downloadCalendarExport } from "../calendar/export.js";
+import { readCalendarDay } from "../calendar/export.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { myOpenTasks } from "../chat/dayMessages.js";
@@ -19,15 +21,16 @@ import { workTimeZone } from "../planning/schedule.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 import { applyPatExpiriesFromMail } from "./patMailCmd.js";
-import { openRiporHttpFresh, todayLocalYmd, type argvHelpers } from "./riporHttp.js";
-
-type Argv = ReturnType<typeof argvHelpers>;
+import { openRiporHttpFresh } from "./riporHttp.js";
+import type { Argv } from "./args.js";
+import { printJson } from "./output.js";
+import { errorLine } from "../security/redact.js";
+import { todayYmd } from "../planning/dates.js";
 
 export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
-  const today = todayLocalYmd();
+  const today = todayYmd();
   const now = new Intl.DateTimeFormat("en-GB", { timeZone: workTimeZone(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
   const errores: Record<string, string> = {};
-  const short = (e: unknown) => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160);
   const rp = await loadRiporProfile(dataDir);
   const laborableHoy = isWorkday(today) && !holidayName(today, rp?.extraHolidays);
   const wd = new Date(`${today}T12:00:00Z`).getUTCDay();
@@ -60,7 +63,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
         journalBloqueado: journal.reason,
       };
     } catch (e) {
-      errores.ripor = short(e);
+      errores.ripor = errorLine(e, 160);
       return undefined;
     }
   })();
@@ -87,15 +90,28 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
       }),
     );
     let tareas: Array<{ id: number; titulo: string; desde?: string }> = [];
+    let reglasSprint: Array<SprintFinding | HuCecoFinding> = [];
     try {
       const access = await resolveAzureAccess({ dataDir });
       tareas = (await myOpenTasks({ organizationUrl: access.organizationUrl, auth: access.auth }))
         .filter((t) => t.category === "InProgress")
         .map((t) => ({ id: t.id, titulo: t.title, desde: t.stateChangedAt }));
+      // Reglas del área (E5, A4, E8, A7) sobre el sprint actual: falla por separado de las demás fuentes.
+      try {
+        reglasSprint = (await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: today, extraHolidays: rp?.extraHolidays })).hallazgos;
+      } catch (e) {
+        errores.sprint = errorLine(e, 160);
+      }
+      // Regla del área: HU con código mal formado o centro de costo que no corresponde.
+      try {
+        reglasSprint = [...reglasSprint, ...(await checkHuCeco({ organizationUrl: access.organizationUrl, auth: access.auth }))];
+      } catch (e) {
+        errores.ceco = errorLine(e, 160);
+      }
     } catch (e) {
-      errores.azure = short(e);
+      errores.azure = errorLine(e, 160);
     }
-    return { pats, tareas, conectada: reg.orgs.length > 0 };
+    return { pats, tareas, reglasSprint, conectada: reg.orgs.length > 0 };
   })();
 
   // Navegador: una sola sesión para Google + Calendar (en secuencia, mismo perfil). Espera a Ripor, que puede
@@ -113,14 +129,14 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
         await ctx.close().catch(() => undefined);
       }
       if (google) {
-        const cal = calendarDay(await downloadCalendarExport({ dataDir }), today, { rules: await loadMeetingRules(dataDir) });
+        const cal = await readCalendarDay({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
         sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
         // Correos de Azure: completar vencimientos desconocidos y traer avisos "nearing expiration".
         const mail = await applyPatExpiriesFromMail(dataDir, undefined, { days: 14, max: 5 }).catch(() => undefined);
         avisosAzure = mail?.avisosDeAzure;
       }
     } catch (e) {
-      errores.google = short(e);
+      errores.google = errorLine(e, 160);
     }
     return { google, sinClasificar, avisosAzure };
   });
@@ -130,7 +146,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
   try {
     huerfanos = findOrphanBrowsers(dataDir).length;
   } catch (e) {
-    errores.procesos = short(e);
+    errores.procesos = errorLine(e, 160);
   }
   const alertas = buildAlerts({
     todayYmd: today,
@@ -141,11 +157,12 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     pats: azure.pats,
     avisosAzure: browser.avisosAzure,
     tareasEnCurso: azure.tareas,
+    reglasSprint: azure.reglasSprint,
     diasEstancada: Number(a.arg("--stale-days") ?? 7),
     eventosSinClasificar: browser.sinClasificar,
     huerfanos,
     google: browser.google,
     sinConfigurar: [...(azure.conectada ? [] : (["azure"] as const)), ...(rp?.setupComplete ? [] : (["ripor"] as const))],
   });
-  console.log(JSON.stringify({ fecha: today, hora: now, alertas, errores }, null, 2));
+  printJson({ fecha: today, hora: now, alertas, errores });
 }

@@ -1,6 +1,7 @@
 /**
  * Demo Ripor offline (mock). No red, no cookies, no reportes reales.
  */
+import { rmSync } from "node:fs";
 import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +14,8 @@ import { RIPOR_PUBLIC_URL } from "../agent/lib/ripor/types.js";
 
 async function main() {
   const dataDir = await mkdtemp(path.join(tmpdir(), "linky-ripor-demo-"));
+  // Datos de la demo en un temporal que se borra al salir (también si falla).
+  process.once("exit", () => rmSync(dataDir, { recursive: true, force: true }));
   const setup = buildRiporProfileFromSetup({
     uiObserved: false,
     uiAreaProjects: [{ label: "[MOCK no verificado] Área Demo A", verifiedFromUi: false }],

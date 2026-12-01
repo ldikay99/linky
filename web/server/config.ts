@@ -2,12 +2,16 @@
  * Configuración del servidor web, solo por variables de entorno (validadas al arrancar).
  * Proveedor de IA, claves y modelo se fijan aquí: ninguna persona tiene que configurar su IA.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
+import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
+import { LIMITS } from "../shared/limits.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
+/** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
+export const AI_KEY_ENV = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", google: "GOOGLE_GENERATIVE_AI_API_KEY", mistral: "MISTRAL_API_KEY", deepseek: "DEEPSEEK_API_KEY" } as const;
 export type ProviderId = z.infer<typeof Provider>;
 
 const Env = z.object({
@@ -16,6 +20,8 @@ const Env = z.object({
   LINKY_WEB_PORT: z.coerce.number().int().min(1).max(65535).default(4780),
   /** Origen público (https) cuando corre detrás de un proxy TLS; obligatorio fuera de loopback. */
   LINKY_WEB_PUBLIC_URL: z.string().url().optional(),
+  /** Otras direcciones https por las que se entra (p. ej. la IP del servidor del área), separadas por coma. */
+  LINKY_WEB_EXTRA_URLS: z.string().optional(),
   LINKY_WEB_DATA_DIR: z.string().optional(),
   /** single: la persona del equipo usa su Linky actual. multi: cada usuario tiene su espacio y bóveda propios. */
   LINKY_WEB_TENANCY: z.enum(["single", "multi"]).default("single"),
@@ -30,10 +36,23 @@ const Env = z.object({
   /** 0 cuando no hay pantalla para abrir la ventana de inicio de sesión (Google, Ripor). */
   LINKY_WEB_INTERACTIVE_LOGIN: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_OPEN_BROWSER: z.enum(["0", "1"]).default("1"),
-  LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(25),
+  LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(LIMITS.uploadMbDefault),
+  /** Cuota de adjuntos por persona: espacio total (MB) y número de archivos. */
+  LINKY_WEB_FILE_QUOTA_MB: z.coerce.number().min(1).max(1_048_576).default(2048),
+  LINKY_WEB_FILE_QUOTA_COUNT: z.coerce.number().int().min(1).max(1_000_000).default(5000),
+  /** Retención de adjuntos desde la carga (docs/DATOS-SENSIBLES.md: 12 meses). */
+  LINKY_WEB_FILE_RETENTION_DAYS: z.coerce.number().int().min(1).max(3650).default(365),
+  /** Horas que espera un adjunto cargado que ninguna conversación usa antes de borrarse. */
+  LINKY_WEB_FILE_ORPHAN_HOURS: z.coerce.number().min(1).max(24 * 30).default(24),
   LINKY_WEB_SESSION_HOURS: z.coerce.number().min(1).max(24 * 30).default(24 * 7),
+  /** Horas sin uso tras las que la sesión se cierra. */
+  LINKY_WEB_IDLE_HOURS: z.coerce.number().min(0.25).max(24 * 30).default(12),
+  /** Vigencia de los enlaces para activar la cuenta o fijar una contraseña nueva (un solo uso). */
+  LINKY_WEB_INVITE_HOURS: z.coerce.number().min(1).max(24 * 14).default(72),
   LINKY_AI_PROVIDER: Provider.default("none"),
   LINKY_AI_MODEL: z.string().optional(),
+  /** Archivo con la clave del proveedor elegido (secreto de Docker). La variable de la clave, si está, tiene prioridad. */
+  LINKY_AI_API_KEY_FILE: z.string().optional(),
   LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(16),
   /** Presupuesto de contexto (caracteres) que se envía al modelo; lo más antiguo se resume. ~3,5 caracteres por token. */
   LINKY_AI_CONTEXT_CHARS: z.coerce.number().int().min(20_000).max(2_000_000).default(140_000),
@@ -42,42 +61,131 @@ const Env = z.object({
   LINKY_EMBED_MODEL: z.string().optional(),
   LINKY_STT_PROVIDER: z.enum(["browser", "openai"]).default("browser"),
   LINKY_STT_MODEL: z.string().optional(),
+  /** PostgreSQL (servidor del área). Sin ella, SQLite en el directorio de datos. Mejor sin contraseña en la URL. */
+  DATABASE_URL: z.string().optional(),
+  /** Archivo con la contraseña de la base (secreto de Docker/Kubernetes); tiene prioridad sobre la de la URL. */
+  LINKY_WEB_DATABASE_PASSWORD_FILE: z.string().optional(),
+  /** Certificado (PEM) de la autoridad que firmó el del servidor de PostgreSQL, si no es una pública. */
+  LINKY_WEB_DATABASE_CA_FILE: z.string().optional(),
+  /** 1 solo en una red privada del mismo anfitrión (red interna de Docker Compose): permite sslmode=disable fuera de loopback. */
+  LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: z.enum(["0", "1"]).default("0"),
+  /** Respaldos automáticos de la base y los adjuntos: cada cuántas horas (0 los apaga) y cuántos se conservan. */
+  LINKY_WEB_RESPALDO_CADA_H: z.coerce.number().min(0).max(24 * 30).default(24),
+  LINKY_WEB_RESPALDO_RETENER: z.coerce.number().int().min(1).max(365).default(7),
+  /** Carpeta de los respaldos. Mejor un volumen o disco distinto del de los datos. Por defecto, respaldos/ en el directorio de datos. */
+  LINKY_WEB_RESPALDO_DIR: z.string().optional(),
+  /** Porcentaje de uso del disco desde el que el panel de administración avisa. */
+  LINKY_WEB_DISCO_ALERTA_PCT: z.coerce.number().int().min(50).max(99).default(85),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
+
+type EnvVars = z.infer<typeof Env>;
+
+function databaseOf(e: Pick<EnvVars, "DATABASE_URL" | "LINKY_WEB_DATABASE_PASSWORD_FILE" | "LINKY_WEB_DATABASE_CA_FILE" | "LINKY_WEB_DATABASE_ALLOW_PLAINTEXT">) {
+  const databaseUrl = e.DATABASE_URL?.trim();
+  if (databaseUrl && e.LINKY_WEB_DATABASE_PASSWORD_FILE) recordSecretAccess("database.password", "read", "ok", "file");
+  return databaseUrl
+    ? {
+        url: databaseUrl,
+        password: e.LINKY_WEB_DATABASE_PASSWORD_FILE ? readFileSync(e.LINKY_WEB_DATABASE_PASSWORD_FILE, "utf8").trim() : undefined,
+        ca: e.LINKY_WEB_DATABASE_CA_FILE ? readFileSync(e.LINKY_WEB_DATABASE_CA_FILE, "utf8") : undefined,
+        allowPlaintext: e.LINKY_WEB_DATABASE_ALLOW_PLAINTEXT === "1",
+      }
+    : null;
+}
+
+function respaldoOf(e: Pick<EnvVars, "LINKY_WEB_RESPALDO_CADA_H" | "LINKY_WEB_RESPALDO_RETENER" | "LINKY_WEB_RESPALDO_DIR" | "LINKY_WEB_DISCO_ALERTA_PCT">, dataDir: string) {
+  return {
+    /** 0: respaldos automáticos apagados (el comando manual sigue disponible). */
+    everyMs: Math.round(e.LINKY_WEB_RESPALDO_CADA_H * 3600_000),
+    retain: e.LINKY_WEB_RESPALDO_RETENER,
+    dir: path.resolve(e.LINKY_WEB_RESPALDO_DIR?.trim() || path.join(dataDir, "respaldos")),
+    diskAlertPct: e.LINKY_WEB_DISCO_ALERTA_PCT,
+  };
+}
+
+/** Lo que usan el respaldo y la restauración: directorio de datos, base y política de respaldos. Sin clave maestra ni proveedor de IA. */
+export function loadStorageConfig(env: NodeJS.ProcessEnv = process.env) {
+  const e = Env.pick({
+    LINKY_WEB_DATA_DIR: true,
+    DATABASE_URL: true,
+    LINKY_WEB_DATABASE_PASSWORD_FILE: true,
+    LINKY_WEB_DATABASE_CA_FILE: true,
+    LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: true,
+    LINKY_WEB_RESPALDO_CADA_H: true,
+    LINKY_WEB_RESPALDO_RETENER: true,
+    LINKY_WEB_RESPALDO_DIR: true,
+    LINKY_WEB_DISCO_ALERTA_PCT: true,
+  }).parse(env);
+  const dataDir = path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web"));
+  return { dataDir, database: databaseOf(e), respaldo: respaldoOf(e, dataDir) };
+}
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const e = Env.parse(env);
+  // La lectura de la clave maestra se audita al usarla (resolveMasterKey); aquí solo se sabe de dónde viene.
+  const masterKeySource = e.LINKY_WEB_MASTER_KEY_FILE ? ("file" as const) : ("env" as const);
   if (e.LINKY_WEB_MASTER_KEY_FILE) e.LINKY_WEB_MASTER_KEY = readFileSync(e.LINKY_WEB_MASTER_KEY_FILE, "utf8").trim();
+  // Los SDK de los proveedores leen su clave del entorno: la del archivo se pone en la variable del proveedor elegido.
+  const keyEnv = e.LINKY_AI_PROVIDER in AI_KEY_ENV ? AI_KEY_ENV[e.LINKY_AI_PROVIDER as keyof typeof AI_KEY_ENV] : null;
+  if (keyEnv) {
+    if (env[keyEnv]?.trim()) recordSecretAccess("ai.api-key", "read", "ok", "env");
+    else if (e.LINKY_AI_API_KEY_FILE && existsSync(e.LINKY_AI_API_KEY_FILE)) {
+      const key = readFileSync(e.LINKY_AI_API_KEY_FILE, "utf8").trim();
+      if (key) env[keyEnv] = key;
+      recordSecretAccess("ai.api-key", "read", key ? "ok" : "missing", "file");
+    } else recordSecretAccess("ai.api-key", "read", "missing", e.LINKY_AI_API_KEY_FILE ? "file" : "env");
+  }
   const loopback = LOOPBACK.has(e.LINKY_WEB_HOST);
   const httpOk = e.LINKY_WEB_ALLOW_HTTP === "1" && (!e.LINKY_WEB_PUBLIC_URL || LOOPBACK.has(new URL(e.LINKY_WEB_PUBLIC_URL).hostname));
   if (!loopback && !httpOk && !e.LINKY_WEB_PUBLIC_URL?.startsWith("https://")) {
     throw new Error("Fuera de loopback la web exige LINKY_WEB_PUBLIC_URL con https (detrás de un proxy TLS).");
   }
+  const extraUrls = (e.LINKY_WEB_EXTRA_URLS ?? "").split(",").map((u) => u.trim()).filter(Boolean);
+  for (const u of extraUrls) {
+    if (!URL.canParse(u) || new URL(u).protocol !== "https:") throw new Error(`LINKY_WEB_EXTRA_URLS solo admite direcciones https: ${u}`);
+  }
   if ((e.LINKY_WEB_TENANCY === "multi" || e.LINKY_WEB_SECRET_BACKEND === "vault") && !e.LINKY_WEB_MASTER_KEY) {
     throw new Error("En modo multi la clave maestra va por LINKY_WEB_MASTER_KEY (o el gestor de secretos del despliegue).");
   }
+  const database = databaseOf(e);
+  const dataDir = path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web"));
   const localOrigin = `http://${e.LINKY_WEB_HOST === "::1" ? "[::1]" : e.LINKY_WEB_HOST}:${e.LINKY_WEB_PORT}`;
   const origins = new Set<string>([localOrigin, `http://localhost:${e.LINKY_WEB_PORT}`, `http://127.0.0.1:${e.LINKY_WEB_PORT}`]);
   if (e.LINKY_WEB_PUBLIC_URL) origins.add(new URL(e.LINKY_WEB_PUBLIC_URL).origin);
+  // El Host y el Origin solo se aceptan si son de estas direcciones (bloquea DNS rebinding).
+  for (const u of extraUrls) origins.add(new URL(u).origin);
   // Servidor de desarrollo de Vite (proxy hacia este servidor).
   if (e.NODE_ENV === "development") origins.add("http://localhost:5173").add("http://127.0.0.1:5173");
   return {
     dev: e.NODE_ENV === "development",
     host: e.LINKY_WEB_HOST,
     port: e.LINKY_WEB_PORT,
-    publicUrl: e.LINKY_WEB_PUBLIC_URL ?? localOrigin,
+    // Normalizada: sin el puerto por defecto (https://x:443 → https://x) ni barra final.
+    publicUrl: e.LINKY_WEB_PUBLIC_URL ? new URL(e.LINKY_WEB_PUBLIC_URL).href.replace(/\/$/, "") : localOrigin,
     origins,
-    dataDir: path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web")),
+    dataDir,
+    respaldo: respaldoOf(e, dataDir),
     tenancy: e.LINKY_WEB_TENANCY,
+    database,
     masterKey: e.LINKY_WEB_MASTER_KEY,
+    masterKeySource,
     secretBackend: e.LINKY_WEB_SECRET_BACKEND,
-    interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1",
+    // En multi la ventana se abriría en el servidor, no en el equipo de la persona: no hay inicio de sesión interactivo.
+    interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && e.LINKY_WEB_TENANCY === "single",
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
+    files: {
+      quota: { maxBytes: Math.round(e.LINKY_WEB_FILE_QUOTA_MB * 1024 * 1024), maxFiles: e.LINKY_WEB_FILE_QUOTA_COUNT },
+      retentionMs: e.LINKY_WEB_FILE_RETENTION_DAYS * 86_400_000,
+      orphanGraceMs: e.LINKY_WEB_FILE_ORPHAN_HOURS * 3600_000,
+    },
     sessionMs: e.LINKY_WEB_SESSION_HOURS * 3600_000,
+    idleMs: Math.min(e.LINKY_WEB_IDLE_HOURS, e.LINKY_WEB_SESSION_HOURS) * 3600_000,
+    inviteMs: e.LINKY_WEB_INVITE_HOURS * 3600_000,
     ai: { provider: e.LINKY_AI_PROVIDER, model: e.LINKY_AI_MODEL, maxSteps: e.LINKY_AI_MAX_STEPS, contextChars: e.LINKY_AI_CONTEXT_CHARS },
     embed: { provider: e.LINKY_EMBED_PROVIDER, model: e.LINKY_EMBED_MODEL },
     stt: { provider: e.LINKY_STT_PROVIDER, model: e.LINKY_STT_MODEL },

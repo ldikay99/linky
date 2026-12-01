@@ -1,6 +1,7 @@
 /**
  * Demo local end-to-end con mock (sin Azure real, sin IA pagada).
  */
+import { rmSync } from "node:fs";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -15,6 +16,8 @@ import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
 
 async function main() {
   const dataDir = await mkdtemp(path.join(tmpdir(), "linky-demo-"));
+  // Datos de la demo en un temporal que se borra al salir (también si falla).
+  process.once("exit", () => rmSync(dataDir, { recursive: true, force: true }));
   const fakeSecrets = createFakeSecretStore();
   const { client, state } = createMockAzureClient();
   const hu = await client.createWorkItem("User Story", [

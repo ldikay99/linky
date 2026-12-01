@@ -2,6 +2,8 @@
  * Ciclo de vida del PAT: fechas USER-REPORTED + reloj del dispositivo.
  * Nunca deriva expiry del string del token ni afirma inspeccionar scopes vía PAT.
  */
+import { daysBetweenYmd, parseYmd, ymdInTimeZone } from "../planning/dates.js";
+
 export type PatScopeChoice = "work_items_rw" | "full_access";
 
 export type PatLifecycleProfile = {
@@ -9,8 +11,11 @@ export type PatLifecycleProfile = {
   dateSource: "user_reported";
   /** YYYY-MM-DD opcional (fecha de creación informada por el usuario). */
   createdOn?: string;
-  /** YYYY-MM-DD requerido para recordatorios. */
-  expiresOn: string;
+  /**
+   * YYYY-MM-DD del correo de Azure o el que indicó la persona. Sin él no hay recordatorio por fecha: el token vencido
+   * se detecta cuando deja de funcionar (`alerts`, `doctor`).
+   */
+  expiresOn?: string;
   /** IANA tz del dispositivo (confirmada). */
   deviceTimeZone: string;
   scopeChoice: PatScopeChoice;
@@ -34,8 +39,6 @@ export const systemClock: Clock = {
   nowMs: () => Date.now(),
 };
 
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
 export function detectDeviceTimeZone(): string {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -55,32 +58,9 @@ export function isValidIanaTimeZone(tz: string): boolean {
   }
 }
 
-/** Fecha civil YYYY-MM-DD en la zona IANA dada (reloj del dispositivo / fake). */
-export function civilDateInTimeZone(ms: number, timeZone: string): string {
-  const fmt = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
-  return fmt.format(new Date(ms)); // en-CA → YYYY-MM-DD
-}
-
-export function parseYmd(ymd: string): { y: number; m: number; d: number } {
-  if (!DATE_RE.test(ymd)) throw new Error(`Fecha inválida (use YYYY-MM-DD): ${ymd}`);
-  const [y, m, d] = ymd.split("-").map(Number);
-  if (m < 1 || m > 12 || d < 1 || d > 31) throw new Error(`Fecha inválida: ${ymd}`);
-  // Validar calendario con UTC noon trick
-  const probe = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-  if (probe.getUTCFullYear() !== y || probe.getUTCMonth() !== m - 1 || probe.getUTCDate() !== d) {
-    throw new Error(`Fecha inválida (día no existe): ${ymd}`);
-  }
-  return { y, m, d };
-}
-
 export function validatePatLifecycleInput(input: {
   createdOn?: string;
-  expiresOn: string;
+  expiresOn?: string;
   deviceTimeZone: string;
   scopeChoice: PatScopeChoice;
   fullAccessAcknowledged?: boolean;
@@ -91,10 +71,12 @@ export function validatePatLifecycleInput(input: {
   if (!isValidIanaTimeZone(input.deviceTimeZone)) {
     errors.push(`Zona IANA inválida: ${input.deviceTimeZone}`);
   }
-  try {
-    parseYmd(input.expiresOn);
-  } catch (e) {
-    errors.push((e as Error).message);
+  if (input.expiresOn) {
+    try {
+      parseYmd(input.expiresOn);
+    } catch (e) {
+      errors.push((e as Error).message);
+    }
   }
   if (input.createdOn) {
     try {
@@ -112,7 +94,7 @@ export function validatePatLifecycleInput(input: {
     errors.push("scopeChoice debe ser full_access (recomendado) o work_items_rw (mínimo).");
   }
 
-  if (!errors.length && input.createdOn) {
+  if (!errors.length && input.createdOn && input.expiresOn) {
     if (input.createdOn >= input.expiresOn) {
       errors.push("createdOn debe ser anterior a expiresOn.");
     }
@@ -120,8 +102,8 @@ export function validatePatLifecycleInput(input: {
 
   const clock = input.clock ?? systemClock;
   const nowMs = input.nowMs ?? clock.nowMs();
-  if (!errors.length && isValidIanaTimeZone(input.deviceTimeZone)) {
-    const today = civilDateInTimeZone(nowMs, input.deviceTimeZone);
+  if (!errors.length && input.expiresOn && isValidIanaTimeZone(input.deviceTimeZone)) {
+    const today = ymdInTimeZone(nowMs, input.deviceTimeZone);
     if (input.expiresOn <= today) {
       errors.push(`expiresOn debe ser una fecha futura en ${input.deviceTimeZone} (hoy local=${today}).`);
     }
@@ -141,11 +123,12 @@ export function validatePatLifecycleInput(input: {
       localOsReminderOptIn: false,
       reminderDaysBefore: 7,
       notes: [
-        "Fechas user_reported: Azure PAT no expone expiry/scopes de forma confiable vía el string del token.",
-        "Linky no afirma haber verificado metadata oficial de vencimiento.",
+        input.expiresOn
+          ? "Vencimiento del correo de Azure o indicado por la persona: el token no expone su fecha ni sus scopes."
+          : "Sin fecha de vencimiento: Linky detecta el token vencido cuando deja de funcionar.",
         input.scopeChoice === "full_access"
-          ? "Usuario eligió Full access conscientemente; alternativa recomendada: Work Items Read & Write."
-          : "Scope recomendado: Work Items Read & Write.",
+          ? "Scope: Full access a 90 días (el recomendado)."
+          : "Scope: Work Items (Read & Write), el mínimo. El recomendado es Full access a 90 días.",
       ],
     },
   };
@@ -162,20 +145,11 @@ export type PatReminderStatus = {
   /** Nunca incluye token. */
 };
 
-/** Diferencia de fechas civiles en días (expiry - today) en la misma zona. */
-export function daysBetweenYmd(fromYmd: string, toYmd: string): number {
-  const a = parseYmd(fromYmd);
-  const b = parseYmd(toYmd);
-  const from = Date.UTC(a.y, a.m - 1, a.d);
-  const to = Date.UTC(b.y, b.m - 1, b.d);
-  return Math.round((to - from) / 86_400_000);
-}
-
 export function evaluatePatReminder(
-  life: Pick<PatLifecycleProfile, "expiresOn" | "deviceTimeZone" | "reminderDaysBefore" | "dateSource">,
+  life: Pick<PatLifecycleProfile, "deviceTimeZone" | "reminderDaysBefore" | "dateSource"> & { expiresOn: string },
   clock: Clock = systemClock,
 ): PatReminderStatus {
-  const todayLocal = civilDateInTimeZone(clock.nowMs(), life.deviceTimeZone);
+  const todayLocal = ymdInTimeZone(clock.nowMs(), life.deviceTimeZone);
   const daysRemaining = daysBetweenYmd(todayLocal, life.expiresOn);
   const window = life.reminderDaysBefore ?? 7;
   if (daysRemaining < 0) {
@@ -211,6 +185,11 @@ export function evaluatePatReminder(
   };
 }
 
+/** Recordatorio del perfil; null sin fecha de vencimiento (el token vencido se detecta al fallar). */
+export function patReminderFor(life: PatLifecycleProfile | undefined, clock: Clock = systemClock): PatReminderStatus | null {
+  return life?.expiresOn ? evaluatePatReminder({ ...life, expiresOn: life.expiresOn }, clock) : null;
+}
+
 export const FULL_ACCESS_WARNING =
   "Full access permite todo el flujo de Linky pero da acceso amplio a tu cuenta: guárdalo solo en el llavero (azure connect) y nunca en archivos ni repositorios.";
 
@@ -221,9 +200,9 @@ export const FULL_ACCESS_WARNING =
 export function describeLocalOsReminderMethods(): string[] {
   return [
     "Opt-in únicamente: Linky NO instala schedulers al hacer npm install ni onboarding.",
-    "Windows: Task Scheduler (schtasks) apuntando a `npm run linky -- status` (salida local).",
-    "macOS: launchd LaunchAgent con StartCalendarInterval.",
-    "Linux: systemd --user timer o cron del usuario.",
-    "Sin scheduler instalado/activo, NO hay garantía de aviso mientras la app no corre; el CLI sí avisa al arrancar status/plan/preview/apply.",
+    "Windows: Task Scheduler (schtasks) apuntando a `npm run linky -- alerts` desde la carpeta del repo.",
+    "macOS: launchd LaunchAgent con StartCalendarInterval que ejecute `npm run linky -- alerts`.",
+    "Linux: systemd --user timer o cron del usuario que ejecute `npm run linky -- alerts`.",
+    "Sin scheduler instalado/activo, NO hay garantía de aviso mientras la app no corre; `alerts` y `doctor` avisan al ejecutarse.",
   ];
 }

@@ -1,0 +1,211 @@
+# Manual de uso
+
+Para cualquier persona del área. Si administras el servidor, ve a la [guía de administración](GUIA-DE-ADMINISTRACION.md);
+si algo falla, al [procedimiento de soporte](SOPORTE.md).
+
+## Contenido
+
+1. [Qué es Linky](#qué-es-linky)
+2. [Primer ingreso](#primer-ingreso)
+3. [Conectar Azure, Google y Ripor](#conectar-azure-google-y-ripor)
+4. [Registrar tu día por chat](#registrar-tu-día-por-chat)
+5. [Registrar tu día por CLI o MCP](#registrar-tu-día-por-cli-o-mcp)
+6. [Aprobar](#aprobar)
+7. [Ripor del mes](#ripor-del-mes)
+8. [Alertas](#alertas)
+9. [Reglas de la jornada](#reglas-de-la-jornada)
+10. [Preguntas frecuentes](#preguntas-frecuentes)
+
+## Qué es Linky
+
+Linky reúne lo que hiciste en el día (Tasks de **Azure DevOps**, reuniones de **Calendar**, correos de **Gmail** y,
+si desarrollas, commits y PRs) y lo deja registrado en **Azure DevOps** (horas y estados) y en **Ripor** (reporte
+diario). Opcionalmente publica tus mensajes de inicio y cierre de jornada en **Google Chat**.
+
+Tú escribes o dictas lo que necesitas y revisas lo que Linky propone. **Nada se escribe sin tu aprobación** y Linky
+no inventa horas, tareas ni reuniones: si falta información, te pregunta.
+
+Se usa de tres formas, con las mismas reglas:
+
+| Forma | Para quién |
+|---|---|
+| **Web** (chat en el navegador) | La más simple. En el servidor del área o en tu equipo |
+| **CLI** (`npm run linky -- <comando>`) | Quien prefiere la terminal; la salida es JSON |
+| **MCP** (tu asistente de IA) | Quien ya trabaja con un asistente que opera Linky por ti |
+
+## Primer ingreso
+
+Usa la web de Linky.
+
+1. Tu administrador te envía un enlace de un solo uso (`…/#invitacion=…`). Vence a las 72 horas.
+2. Ábrelo y fija tu contraseña: de 12 a 128 caracteres, sin ser una contraseña común ni contener tu correo o nombre.
+3. Entra con tu correo y contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
+4. La **bienvenida** te guía por la configuración inicial, en este orden:
+
+| Paso | Qué haces |
+|---|---|
+| Azure DevOps | Conectas tu organización con un token personal (PAT) |
+| Tu perfil | Proyecto, a qué te dedicas, horario y quién crea las HU y cierra tus Tasks |
+| Google | Calendar, Gmail y acceso a Ripor con tu cuenta |
+| Ripor | Inicio de sesión; luego el asistente configura tu proyecto de área |
+| Google Chat | Opcional: solo si tu equipo reporta inicio y cierre de jornada ahí |
+| Reuniones | Marcas cuáles eventos son reuniones de trabajo |
+| Revisión | Ves qué quedó listo y qué falta, con un botón **Completar** en cada pendiente |
+
+Puedes **Terminar después**: la configuración sigue en la barra lateral (**Configuración inicial** y **Conectores**).
+
+<p align="center">
+  <img src="assets/web-bienvenida.png" alt="Bienvenida de la web" width="720">
+</p>
+
+## Conectar Azure, Google y Ripor
+
+Abre **Conectores** en la barra lateral. Cada tarjeta dice en palabras qué está conectado y qué falta.
+
+<p align="center">
+  <img src="assets/web-conectores.png" alt="Panel de conectores" width="720">
+</p>
+
+**Azure DevOps** (desde la web)
+
+1. En Azure DevOps: *User settings → Personal access tokens*, nuevo token con **Full access** y **90 días**.
+2. En **Conectores → Azure DevOps** pega la dirección de tu organización (`https://dev.azure.com/<org>`) y el token.
+   El token se guarda cifrado y no se vuelve a mostrar.
+3. Si la tarjeta dice **Falta configurar**, pulsa **Configuración inicial** y completa tu perfil.
+
+Linky lee el vencimiento del token del correo que Azure envía al crearlo y te avisa 7 días antes: no lo anotas tú.
+Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
+
+**Google, Ripor y Google Chat**
+
+El inicio de sesión abre una ventana del navegador de Linky, así que se hace desde Linky **en tu equipo** (CLI o MCP),
+una sola vez. En el servidor del área esas tarjetas son informativas.
+
+```bash
+npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
+npm run linky -- ripor login
+npm run linky -- ripor catalog --from-date <día ya reportado>
+npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "<proyecto de área>" --transporte "<transporte>"
+npm run linky -- chat login                    # opcional
+npm run linky -- calendar meetings             # luego calendar confirm|ignore --title "<evento>"
+npm run linky -- doctor                        # todo en verde
+```
+
+El proyecto de Ripor es el de tu **área**, distinto de los proyectos de Azure.
+
+## Registrar tu día por chat
+
+Escribe o dicta (micrófono del cuadro de mensaje, o `Ctrl`/`⌘` + `Shift` + `Espacio`). Ejemplos:
+
+| Dices | Linky hace |
+|---|---|
+| «¿Qué hice hoy?» | Junta Azure, reuniones, Ripor y commits del día; dice qué fuente no cargó |
+| «Registra esas horas en Azure» | Propone horas reales por Task y espera tu aprobación |
+| «Registra mi día en Ripor» | Arma el reporte con lo que hay en Azure y espera tu aprobación |
+| «¿Qué me falta en Ripor este mes?» | Lista los días pendientes |
+| «Estado» | Revisa tus conexiones (`doctor`) |
+
+Puedes adjuntar fotos y archivos como evidencia.
+
+<p align="center">
+  <img src="assets/web-dia.png" alt="El asistente resume el día" width="720">
+</p>
+
+## Registrar tu día por CLI o MCP
+
+Con MCP, el asistente ejecuta las herramientas (`linky_day`, `azure_hours`, `ripor_preview`…) y te muestra cada
+preview. Con CLI, tú ejecutas el comando; cada comando acepta `--help`.
+
+```bash
+npm run linky -- day --date 2026-11-25         # todo el día en una llamada (--all, --mail opcionales)
+npm run linky -- azure hours --date 2026-11-25 # propuesta de horas por Task (preview, no escribe)
+npm run linky -- azure hours --apply --approve --snapshot <hash>
+npm run linky -- ripor preview --auto --date 2026-11-25
+npm run linky -- ripor apply --approve --by <tu nombre> --snapshot <hash>
+```
+
+El `<hash>` es el `snapshotHash` del preview que acabas de revisar. La tabla completa de comandos y herramientas MCP
+está en el [README](../README.md#comandos-y-herramientas-mcp).
+
+## Aprobar
+
+Toda escritura (Azure, Ripor, Google Chat) sigue el mismo camino: **preview → tú lo revisas → apply con tu "sí"**.
+
+- En la web aparece una tarjeta con lo que se va a escribir y los botones **Aprobar** y **Cancelar**.
+- Por MCP o CLI, aprobar es responderle «sí» al asistente (herramienta con `approved: true`) o pasar `--approve` con el hash.
+- Si algo cambió entre el preview y tu aprobación, no se escribe nada y Linky propone de nuevo.
+- Si el resultado queda **incierto** (no se sabe si Ripor o Azure guardó), no repitas: pide conciliar
+  (`ripor reconcile`, `azure task reconcile`, `chat reconcile`).
+
+<p align="center">
+  <img src="assets/web-aprobar-azure.png" alt="Tarjeta de aprobación de horas en Azure" width="49%">
+  <img src="assets/web-aprobar-ripor.png" alt="Tarjeta de aprobación del reporte de Ripor" width="49%">
+</p>
+
+Las descripciones no llevan fechas (la fecha va solo en su campo) y Linky no cierra work items: el cierre lo hace tu
+líder.
+
+## Ripor del mes
+
+```bash
+npm run linky -- ripor month --suggest         # días laborables pendientes del mes, con propuesta
+npm run linky -- ripor preview --auto --date <día pendiente>
+```
+
+En el chat: «¿Qué me falta en Ripor este mes?». Se registra un día a la vez, cada uno con su aprobación. Sábados,
+domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para esa fecha.
+
+<p align="center">
+  <img src="assets/web-ripor-aprobado.png" alt="Reporte de Ripor registrado" width="720">
+</p>
+
+## Alertas
+
+`npm run linky -- alerts` (o «¿tengo alertas?» en el chat) reúne:
+
+- Ripor pendiente del día y del mes.
+- Token de Azure por vencer o que dejó de funcionar.
+- Tasks estancadas.
+- Eventos de Calendar sin clasificar.
+- Navegadores de Linky huérfanos (`npm run linky -- cleanup` los cierra).
+
+`npm run linky -- doctor` revisa cada conexión y dice el comando exacto que arregla cada problema.
+
+## Reglas de la jornada
+
+| Día | Horas |
+|---|---|
+| Lunes a jueves | 8,5 h |
+| Viernes | 8 h |
+| Sábado, domingo y festivos de Colombia | No se exigen |
+
+Linky reparte las horas de la jornada entre tus Tasks según tu actividad, descuenta las reuniones que confirmaste y
+suma lo ya registrado en tus otras organizaciones de Azure. Solo cuentan las reuniones que tú marcaste como de trabajo
+(`calendar confirm`); pausas y charlas generales no. Registras menos horas solo si lo pides para esa fecha.
+
+## Preguntas frecuentes
+
+**¿Linky escribe algo sin que yo lo apruebe?** No. Toda escritura pasa por un preview y tu aprobación.
+
+**¿Quién ve mis conversaciones y tokens?** Solo tú. Están cifrados por persona; el administrador gestiona cuentas y
+consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)).
+
+**Mi token de Azure venció o falló.** Crea uno nuevo (Full access, 90 días) y conéctalo otra vez en **Conectores →
+Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
+
+**La propuesta de horas dice «Sin Calendar».** No hay sesión de Google disponible: las reuniones cuentan 0 h. Haz
+`google login` en tu equipo y pide la propuesta de nuevo.
+
+**La web dice que Google, Ripor o el chat no se conectan desde el servidor.** Es lo esperado en el servidor del área:
+conéctalos con Linky en tu equipo (ver [Conectar](#conectar-azure-google-y-ripor)) o pídeselo a tu administrador.
+
+**Olvidé mi contraseña o mi cuenta quedó bloqueada.** Pide a tu administrador un enlace nuevo o que desbloquee tu
+cuenta; el bloqueo también vence solo.
+
+**¿Puedo registrar un fin de semana o festivo?** Sí, si lo pides para esa fecha.
+
+**¿Cómo borro mis datos?** Desde el menú de tu cuenta en la web (**Borrar mis datos**); qué se borra está en
+[DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
+
+**Algo no funciona.** Ejecuta `npm run linky -- doctor` (o escribe «estado» en el chat) y sigue el procedimiento de
+[SOPORTE.md](SOPORTE.md).

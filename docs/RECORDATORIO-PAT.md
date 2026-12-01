@@ -1,29 +1,35 @@
-# Recordatorio de vencimiento PAT (local)
+# Vencimiento del PAT
 
-## Qué hace Linky por defecto
+## De dónde sale la fecha
 
-Al ejecutar `npm run linky -- status` (y tras onboarding) muestra días restantes según:
+1. `azure connect` la lee del correo que Azure envía al crear el token ("personal access token", remitente
+   `azuredevops@microsoft.com`) con la sesión de Google del navegador de Linky. No se le pregunta a la persona.
+2. `npm run linky -- azure expires --from-mail` la vuelve a leer para todas las organizaciones conectadas.
+3. Si la persona la sabe: `azure connect --expires YYYY-MM-DD` o `azure expires --org <url> --date YYYY-MM-DD`.
 
-- `expiresOn` **user-reported** (YYYY-MM-DD)
-- zona IANA del **dispositivo** (`Intl` / confirmación si el agente es remoto)
-- reloj del proceso local (no un servidor Linky)
+La fecha queda en `azure-orgs.json` (campo `expiresOn` de cada organización en `azure orgs`). `onboarding` no la
+pide: toma la de su organización y, si no hay (o ya pasó), sigue sin fecha. `patExpiresOn` en las respuestas solo
+reemplaza esa fecha. El correo de Azure la corrige al leerse, y un token vencido o revocado se detecta cuando deja de
+funcionar.
 
-**No** lee la fecha de vencimiento ni los scopes desde el string del PAT. **No** afirma metadata oficial verificada.
+## Avisos
 
-## Aviso a 7 días
+`npm run linky -- alerts` (`linky_alerts`) avisa:
 
-Si faltan ≤ 7 días (o ya venció), el CLI emite `patReminder.level = warn_7_days | expired`.
+- 7 días antes del vencimiento o menos, y cuando ya venció.
+- Cuando Azure envía su correo de token por vencer.
+- Cuando el PAT deja de funcionar (vencido o revocado).
 
-## Recordatorio del SO (opt-in)
+Cada aviso trae el arreglo: crear un PAT nuevo ([PERMISOS-PAT.md](PERMISOS-PAT.md)) y conectarlo con `azure connect`.
 
-`localOsReminderOptIn` es **false** por defecto. Linky **no** instala Task Scheduler / launchd / systemd automáticamente.
+## Recordatorio del sistema operativo
 
-Si activas opt-in, tú instalas el scheduler. Sin scheduler activo, **no** hay garantía de aviso mientras la app no corre.
+Linky no instala tareas programadas. `npm run linky -- status` devuelve `patReminder` (días restantes; `null` sin
+fecha) y `localOsReminderPlan` (desactivado salvo `localOsReminderOptIn: true` en el onboarding, con el comando de
+Windows de la tabla). Para programarlo, la persona agenda `npm run linky -- alerts` en su sistema:
 
-Ejemplos documentales (no auto):
-
-- Windows: `schtasks` diario → `npm run linky -- status`
-- Linux: systemd user timer / cron
-- macOS: LaunchAgent
-
-Ver también `planLocalOsReminder()` en el CLI status.
+| Sistema | Cómo |
+|---|---|
+| Windows | `schtasks /Create /TN "LinkyPatReminder" /TR "npm run linky -- alerts" /SC DAILY /ST 09:00` (desde la carpeta del repo) |
+| macOS | Un `LaunchAgent` de launchd con `StartCalendarInterval` |
+| Linux | Un timer de systemd de usuario (`OnCalendar=*-*-* 09:00`) o cron (`0 9 * * *`) que ejecute el comando en la carpeta del repo |

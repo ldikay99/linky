@@ -1,0 +1,96 @@
+# Fuentes de datos
+
+Lo que Linky lee y escribe de cada servicio, cómo se conecta y qué guarda. La clasificación y protección de cada dato
+está en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md). `<datos>` es el directorio de Linky de la persona (`~/.linky` por
+defecto).
+
+## Resumen
+
+| Fuente | Conexión | Lee | Escribe | Obligatoria |
+|---|---|---|---|---|
+| Azure DevOps | API REST con PAT | HU, Tasks, campos, estados, horas, PRs, comentarios | Tasks, HU, horas, estados, comentarios, imágenes | Sí |
+| Ripor | Formulario de horas por HTTP con la sesión de Ripor | Catálogo y reportes | Reporte diario | Sí |
+| Google Calendar | Exportación del calendario con la sesión de Google del navegador de Linky | Eventos del día | — | Sí |
+| Google Drive | Sesión de Google del navegador de Linky | Adjuntos de las reuniones | — | No |
+| Gmail | Gmail web con la sesión de Google, solo lectura | Correos del día; correos de Azure sobre el PAT | — | No |
+| Google Chat | Chat web con la sesión de Google | Mensajes del chat de reporte | Inicio y cierre de jornada | No |
+| Git y Azure Repos | `git` sobre repositorios locales y API de Azure para PRs | Commits y PRs del día | — | Solo si la persona desarrolla |
+| Proveedor de IA (web) | API del proveedor fijado por variables de entorno | — | Conversación, adjuntos y resultados de herramientas | No (`LINKY_AI_PROVIDER=none` por defecto) |
+
+## Azure DevOps
+
+- **Conexión:** `https://dev.azure.com/<organización>` o `https://<organización>.visualstudio.com` con el PAT
+  (autenticación Basic). Alternativa: la cookie de la sesión web (`azure login`). Una o varias organizaciones; una es
+  la principal.
+- **Lee:** work items (HU y Tasks), campos y valores permitidos del proceso, estados, iteraciones, horas estimadas y
+  completadas, comentarios, PRs creados o cerrados por la persona.
+- **Escribe:** crea y actualiza Tasks (y HU si su política lo permite), horas, estados, comentarios con mención e
+  imágenes como adjuntos. Envía work items a la papelera.
+- **Credenciales:** servicio `linky-azure-devops`, cuenta `pat:<organización>` (y `pat` sin organización); cookie en
+  `linky-azure-web:<organización>`. `LINKY_AZURE_PAT` tiene prioridad si está definida.
+- **Guarda:** `azure-orgs.json` (organizaciones, principal y vencimiento del PAT), `azure-style.json` (formato aprobado
+  de HU y Tasks), `idempotency.json` (operaciones de escritura).
+- **Vencimiento del PAT:** se lee del correo que Azure envía al crearlo ([RECORDATORIO-PAT.md](RECORDATORIO-PAT.md)).
+
+## Ripor
+
+- **Conexión:** formulario de horas (`ripor.co/u/horas`) por HTTP con las cookies de la sesión
+  ([REFERENCIA-RIPOR.md](REFERENCIA-RIPOR.md)). La sesión se abre con la cuenta de Google en el navegador de Linky, se
+  pega con `ripor login --paste` o llega por `LINKY_RIPOR_COOKIE`.
+- **Lee:** catálogo (proyectos de área, tareas, transportes) y los reportes del mes.
+- **Escribe:** crea, edita y borra el reporte de un día, con horas, descripción, evidencia y transporte.
+- **Credencial:** servicio `linky-ripor`.
+- **Guarda:** `ripor-profile.json` (configuración), `ripor-setup-answers.json` (respuestas de `ripor catalog`),
+  `ripor-journal.json` (operaciones, para reconciliar sin duplicar).
+
+## Google Calendar y Drive
+
+- **Conexión:** exportación oficial del calendario (ICS en ZIP) con la sesión de Google del navegador de Linky, sin
+  ventana; el ZIP se lee en memoria. Si la exportación no llega, la vista del día de Calendar (hora, título y
+  respuesta; sin adjuntos, Meet ni enlaces).
+- **Lee:** de los eventos del día, título, horario, recurrencia, respuesta de la persona, organizador, número de
+  asistentes, enlace de Meet, adjuntos de Drive y enlaces de la descripción; festivos si la persona tiene ese
+  calendario.
+- **Descarga** (`calendar download`): adjuntos de Drive de las reuniones a `<datos>/evidence/<fecha>/` (Docs como PDF,
+  fotos, chat como texto; grabaciones solo con `--videos`).
+- **Guarda:** `calendar.json`, la clasificación que hizo la persona de cada título (reunión de trabajo o evento
+  general).
+
+## Gmail
+
+- **Conexión:** Gmail web con la misma sesión de Google, sin ventana. Solo lectura.
+- **Lee:** correos del día (enviados por defecto; recibidos o todos si se pide): hora, asunto, personas, fragmento y
+  enlace al hilo. De los correos de Azure sobre el PAT lee el cuerpo para sacar la fecha de vencimiento.
+- **Guarda:** nada.
+
+## Google Chat
+
+- **Conexión:** Chat web con la sesión de Google. Solo para las áreas que reportan inicio y cierre de jornada.
+- **Lee y escribe:** el chat de reporte elegido por la persona, u otra conversación indicada con `--to`.
+- **Guarda:** `chat.json` (chat elegido, plantillas, ejemplos de mensajes propios), `chat-sent.json` (hash, estado y destino
+  de cada envío, para no repetir; el texto solo mientras está incierto, para `chat reconcile`).
+
+## Git y Azure Repos
+
+- **Conexión:** `git` sobre los repositorios locales registrados. Los PRs, por la API de Azure con el mismo PAT. Las
+  URLs de los remotos se limpian de credenciales incrustadas.
+- **Lee:** commits del día de los correos de la persona y PRs creados o cerrados ese día.
+- **Guarda:** `dev.json` (rutas de los repositorios y correos de autor).
+
+## Proveedor de IA (web)
+
+- **Conexión:** API del proveedor configurado por quien despliega (OpenAI, Anthropic, Google, Vertex, Mistral o
+  DeepSeek). También pueden recibir datos el proveedor de embeddings (`LINKY_EMBED_PROVIDER`) y, para el dictado,
+  OpenAI (`LINKY_STT_PROVIDER=openai`).
+- **Recibe:** los mensajes de la conversación, los adjuntos que la persona envía y los resultados de las herramientas
+  del turno.
+- **Guarda en Linky:** el historial cifrado de la conversación.
+
+## Datos propios de Linky
+
+| Dónde | Qué |
+|---|---|
+| `<datos>` (fuera del repositorio) | `profile.json`, los archivos de cada fuente, previews (`last-*.json`), borradores (`drafts/`), perfiles del navegador (`browser-profiles/`), registro de accesos a secretos (`secrets/access-log.jsonl`) |
+| Llavero del sistema o bóveda cifrada (`<datos>/secrets/vault.json`) | PATs y cookies de Azure y Ripor; en el llavero, también la clave maestra de la web |
+| Base de la web (SQLite en `LINKY_WEB_DATA_DIR`, o PostgreSQL) | Personas, sesiones, conversaciones, adjuntos, memoria, aprobaciones, auditoría ([MODELO-DE-DATOS.md](MODELO-DE-DATOS.md)) |
+| Carpeta de adjuntos de la web | Archivos cifrados uno a uno |

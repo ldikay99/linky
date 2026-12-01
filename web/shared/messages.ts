@@ -1,7 +1,9 @@
 /**
  * Mensajes de error de Linky: los mismos en el servidor y en la interfaz. Cortos, claros y sin detalles internos
- * (nada de rutas, trazas, tokens ni nombres de tablas).
+ * (nada de rutas, trazas, tokens ni nombres de tablas). Los números salen de shared/limits.ts.
  */
+import { LIMITS, PASSWORD_MAX, PASSWORD_MIN, formatCount } from "./limits.js";
+
 export const MSG = {
   // generales
   network: "Sin conexión con Linky. Revisa que esté abierto.",
@@ -14,19 +16,39 @@ export const MSG = {
   origin: "Origen no permitido.",
   csrf: "La sesión cambió. Recarga la página.",
   session: "Sesión vencida. Recarga la página.",
-  multiLogin: "El inicio de sesión con cuenta llega pronto.",
+  forbidden: "No tienes permiso para esta acción.",
   timeout: "Tardó demasiado. Intenta de nuevo.",
+
+  // cuentas y sesiones
+  loginRequired: "Inicia sesión para continuar.",
+  loginFailed: "Correo o contraseña incorrectos.",
+  loginLocked: (min: number) => `Demasiados intentos. Intenta de nuevo en ${min} minuto${min === 1 ? "" : "s"}.`,
+  loginLocal: "En este equipo se entra directo, sin contraseña.",
+  inviteInvalid: "El enlace venció o ya se usó. Pide uno nuevo a quien administra Linky.",
+  passwordShort: `Usa al menos ${PASSWORD_MIN} caracteres.`,
+  passwordLong: `Máximo ${PASSWORD_MAX} caracteres.`,
+  passwordCommon: "Esa contraseña es muy común. Usa una frase que solo tú conozcas.",
+  passwordPersonal: "No uses tu correo ni tu nombre en la contraseña.",
+  passwordMismatch: "Las contraseñas no coinciden.",
+  passwordWrong: "La contraseña actual no es correcta.",
+  emailInvalid: "Escribe un correo válido.",
+  emailTaken: "Ya hay una cuenta con ese correo.",
+  userNotFound: "Persona no encontrada.",
+  selfChange: "No puedes cambiar tu propio rol ni desactivar tu cuenta.",
+  userDisabled: "Esa cuenta está desactivada. Reactívala primero.",
+  backupBusy: "Ya hay un respaldo o una prueba en curso. Espera a que termine.",
+  ownerChange: "La cuenta dueña del equipo no se cambia desde aquí.",
 
   // chat
   emptyMessage: "Escribe un mensaje o adjunta un archivo.",
-  messageTooLong: "El mensaje supera 32.000 caracteres.",
-  tooManyAttachments: "Máximo 12 adjuntos por mensaje.",
+  messageTooLong: `El mensaje supera ${formatCount(LIMITS.messageChars)} caracteres.`,
+  tooManyAttachments: `Máximo ${LIMITS.attachments} adjuntos por mensaje.`,
   busyConversation: "Esta conversación aún está respondiendo.",
   conversationNotFound: "Conversación no encontrada.",
   approvalNotFound: "Aprobación no encontrada.",
   approvalDone: "Esta aprobación ya se resolvió.",
   titleEmpty: "El título no puede quedar vacío.",
-  titleTooLong: "El título admite hasta 120 caracteres.",
+  titleTooLong: `El título admite hasta ${LIMITS.titleChars} caracteres.`,
 
   aiAuth: "El proveedor de IA rechazó la clave configurada.",
   aiRate: "El proveedor de IA está saturado. Intenta en un momento.",
@@ -37,35 +59,51 @@ export const MSG = {
   fileType: "Formato no permitido. Usa imágenes, PDF, Word, Excel, PowerPoint o texto.",
   fileVideo: "Videos y audio no se adjuntan.",
   fileTooBig: (mb: number) => `El archivo supera ${mb} MB.`,
+  fileQuotaBytes: (used: string, max: string) =>
+    `No hay espacio para este adjunto: usas ${used} de ${max}. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
+  fileQuotaCount: (max: number) => `Llegaste al máximo de ${max} adjuntos. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
   fileNotFound: "Archivo no encontrado.",
   filePreview: "Este formato no tiene vista previa. Puedes descargarlo.",
+  fileOpen: "No se pudo abrir este archivo. Puedes descargarlo.",
 
   uploadStalled: "La subida se detuvo. Reintenta.",
   uploadRetry: "Reintentar",
   pastedAsFile: "El texto era muy largo: se adjuntó como archivo.",
 
+  // borrar mis datos
+  deleteUncertain: (n: number) =>
+    `Hay ${n} escritura${n === 1 ? "" : "s"} incierta${n === 1 ? "" : "s"} en Ripor, Azure o Google Chat sin conciliar: no se borra nada hasta conciliarlas. Pide en el chat "Concilia mis escrituras inciertas" (ripor reconcile, azure task reconcile, chat reconcile).`,
+
   // memoria
   memoryEmpty: "Escribe qué debe recordar Linky.",
-  memoryTooLong: "Máximo 1.000 caracteres por recuerdo.",
+  memoryTooLong: `Máximo ${formatCount(LIMITS.memoryChars)} caracteres por recuerdo.`,
   memorySecret: "Eso parece una clave o un token. Linky no guarda secretos en la memoria.",
   memoryNotFound: "Ese recuerdo ya no existe.",
 
   // dictado
   sttOff: "El dictado del servidor no está activo.",
   audioInvalid: "Audio no válido.",
-  micDenied: "Permite el micrófono para dictar.",
+  micDenied: "Permite el micrófono para dictar: toca el candado de la barra de direcciones y activa el micrófono.",
   micUnavailable: "No se pudo usar el micrófono.",
+  micNotFound: "No encuentro un micrófono. Conéctalo y vuelve a intentar.",
+  micBusy: "Otra aplicación está usando el micrófono. Ciérrala y vuelve a intentar.",
+  micInsecure: "El micrófono solo funciona con https o abriendo Linky en este mismo equipo.",
   sttUnavailable: "El dictado no está disponible ahora.",
+  sttNoBrowser: "Este navegador no trae dictado por voz. Usa Chrome o Edge, o pide activar la transcripción del servidor.",
+  sttNoRecorder: "Este navegador no puede grabar audio para dictar.",
+  sttNetwork: "Se perdió la conexión con el dictado. Revisa tu internet y vuelve a intentar.",
+  sttIdle: "Detuve el dictado tras un minuto sin oír tu voz.",
 
   // conectores
   orgUrl: "Usa https://dev.azure.com/tu-organizacion.",
   pat: "Token inválido: pégalo completo, sin espacios.",
   noInteractiveLogin: "Este servidor no puede abrir el inicio de sesión de Google o Ripor.",
   repoRoot: "Indica la carpeta de tus repositorios.",
+  repoLocalOnly: "Los repositorios se registran desde Linky en tu equipo: este servidor no ve tus carpetas.",
 
   // perfil
   required: "Campo obligatorio.",
   hhmm: "Usa el formato HH:MM.",
   range: "La salida debe ser después de la entrada.",
-  tooLong: (n: number) => `Máximo ${n} caracteres.`,
+  tooLong: (n: number) => `Máximo ${formatCount(n)} caracteres.`,
 } as const;

@@ -19,6 +19,7 @@
     "demo:mock": "tsx scripts/demo-mock.ts",
     "demo:ripor": "tsx scripts/demo-ripor-mock.ts",
     "scan": "tsx scripts/scan-secrets.ts",
+    "security": "tsx scripts/security.ts",
     "prepare": "node -e \"try{require('child_process').execSync('git config core.hooksPath .githooks',{stdio:'ignore'})}catch{}\"",
     "contribute": "tsx scripts/contribute.ts",
     "mcp": "tsx agent/lib/mcp/server.ts",
@@ -26,24 +27,35 @@
     "web": "npm --prefix web run build && npm --prefix web start",
     "web:dev": "npm --prefix web run dev",
     "web:test": "npm --prefix web test",
+    "web:test:pg": "node web/scripts/test-postgres.mjs",
+    "web:cuentas": "npm --prefix web run cuentas --",
+    "web:respaldos": "npm --prefix web run respaldos --",
     "docker:init": "node web/scripts/docker-init.mjs",
-    "docker:up": "node web/scripts/docker-init.mjs && docker compose up -d --build"
+    "docker:up": "node web/scripts/docker-init.mjs && docker compose up -d --build",
+    "db:up": "node web/scripts/docker-init.mjs && docker compose --profile postgres up -d --wait postgres",
+    "db:down": "docker compose --profile postgres stop postgres",
+    "servidor:up": "node web/scripts/docker-init.mjs && docker compose --env-file .env.servidor -f compose.servidor.yml up -d --build --wait",
+    "servidor:down": "docker compose --env-file .env.servidor -f compose.servidor.yml down",
+    "servidor:ps": "docker compose --env-file .env.servidor -f compose.servidor.yml ps",
+    "servidor:ca": "docker compose --env-file .env.servidor -f compose.servidor.yml cp proxy:/data/caddy/pki/authorities/local/root.crt ./linky-ca.crt",
+    "servidor:cuentas": "docker compose --env-file .env.servidor -f compose.servidor.yml exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts",
+    "servidor:respaldos": "docker compose --env-file .env.servidor -f compose.servidor.yml exec linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts"
   },
   "dependencies": {
     "@napi-rs/keyring": "^2.1.2",
-    "@vercel/connect": "2.8.0",
-    "ai": "^7.0.137",
-    "eve": "^1.0.0-rc.5",
+    "@vercel/connect": "2.9.4",
+    "ai": "^7.0.177",
+    "eve": "^1.1.0",
     "tsx": "4.23.15",
     "zod": "4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^26.6.6",
     "typescript": "7.0.2",
-    "vitest": "^5.1.0"
+    "vitest": "^5.1.1"
   },
   "engines": {
-    "node": "24.x"
+    "node": "26.x"
   },
   "description": "Linky: CLI + skills agnósticas Azure Boards + Ripor (UI), secretos fuera del repo",
   "bin": {
@@ -52,6 +64,6 @@
   "author": "Jonathan Contreras",
   "license": "MIT",
   "optionalDependencies": {
-    "playwright-core": "1.64.0"
+    "playwright-core": "1.65.1"
   }
 }

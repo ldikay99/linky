@@ -2,7 +2,17 @@
  * Herramientas MCP de Linky: cada una traduce parámetros tipados a argumentos del CLI (ya probado).
  * Las de escritura exigen approved=true + snapshot: la IA debe mostrar el preview y tener el "sí" de la persona.
  */
-type Prop = { type: string; description: string; enum?: string[]; items?: { type: string } };
+import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../azure/states.js";
+
+type Prop = {
+  type: string;
+  description: string;
+  enum?: string[];
+  pattern?: string;
+  items?: { type: string };
+  /** Objetos: forma de cada valor (p. ej. un enum). */
+  additionalProperties?: { type: string; enum?: string[] } | boolean;
+};
 export type ToolDef = {
   name: string;
   description: string;
@@ -11,18 +21,26 @@ export type ToolDef = {
   /** Usa el perfil de navegador compartido (se serializa con las demás que lo usan). */
   browser?: boolean;
   timeoutMs?: number;
+  /** Regla del producto que se explica mejor que un tipo inválido (corre antes de validar los tipos). */
+  check?: (p: Record<string, unknown>) => void;
   toArgs: (p: Record<string, unknown>) => string[];
 };
 
 const str = (description: string): Prop => ({ type: "string", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
 const num = (description: string): Prop => ({ type: "number", description });
-const DATE = str("Fecha YYYY-MM-DD (por defecto hoy en el equipo).");
+const YMD = "^\\d{4}-\\d{2}-\\d{2}$";
+const DATE: Prop = { type: "string", pattern: YMD, description: "Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada)." };
+const DAY: Prop = {
+  type: "object",
+  description: "JSON del día: {date, partialDay?, activities[]} (formato en skills/linky-azure-boards/SKILL.md). Sin fechas en las descripciones.",
+};
 
+/** `--nombre=valor`: un texto que empiece con "--" (p. ej. "--approve") nunca se lee como otra opción del CLI. */
 function flag(args: string[], name: string, v: unknown) {
   if (v === undefined || v === null || v === "" || v === false) return;
   if (v === true) args.push(`--${name}`);
-  else args.push(`--${name}`, String(v));
+  else args.push(`--${name}=${typeof v === "object" ? JSON.stringify(v) : String(v)}`);
 }
 
 function build(base: string[], p: Record<string, unknown>, map: Record<string, string>): string[] {
@@ -40,21 +58,83 @@ function requireApproval(p: Record<string, unknown>) {
   if (typeof p.snapshot !== "string" || !p.snapshot) throw new Error("Falta snapshot (hash del preview aprobado).");
 }
 
-export const TOOLS: ToolDef[] = [
+const DEFINITIONS: ToolDef[] = [
   { name: "linky_welcome", description: "Bienvenida de Linky (logo y créditos). Mostrarla tal cual al empezar el onboarding.", properties: {}, toArgs: () => ["welcome"] },
-  { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema. Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
+  { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema (incluye las reglas del área sobre el sprint actual). Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
   {
     name: "linky_day",
-    description: "Todo el día en una llamada: jornada/festivos, actividad Azure, Tasks, reuniones (confirmadas o no), Ripor, desarrollo, borradores de chat y siguientes pasos.",
+    description:
+      "Todo el día en una llamada: jornada/festivos, actividad Azure, Tasks, reuniones (confirmadas o no), Ripor, desarrollo, borradores de chat y siguientes pasos. " +
+      "Si una fuente no carga, el día sale igual: 'fuentes' dice cuál faltó y 'errores' por qué (null = no leído, no vacío).",
     properties: { date: DATE, all: bool("Todas las organizaciones Azure."), mail: bool("Incluir correos enviados (añade ~18 s).") },
     browser: true,
-    timeoutMs: 240_000,
+    timeoutMs: 270_000,
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
-  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 180_000, toArgs: () => ["alerts"] },
+  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7: Target Date y entregas, cada una con su arreglo), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
+  { name: "linky_status", description: "Resumen del perfil de Linky: configurado o no, PAT presente (nunca su valor), recordatorio de vencimiento.", properties: {}, toArgs: () => ["status"] },
+  {
+    name: "secrets_audit",
+    description: "Registro de accesos a secretos de Linky (quién, qué secreto por nombre lógico, acción, resultado; nunca el valor). Solo lectura.",
+    properties: { limit: num("Cantidad de accesos, del más reciente (1–1000, por defecto 50).") },
+    toArgs: (p) => build(["secrets", "audit"], p, { limit: "limit" }),
+  },
 
-  { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).", properties: { month: str("Mes YYYY-MM."), suggest: bool("Sugerir reporte para cada día pendiente.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest" }) },
+  // Flujo del día por JSON: plan → preview → (la persona aprueba) → apply → (si quedó incierto) reconcile.
+  {
+    name: "azure_day_plan",
+    description: "Plan del día a partir del JSON del día (jornada, actividades, huecos y lo que falta preguntar). No escribe nada.",
+    properties: { day: DAY },
+    required: ["day"],
+    toArgs: (p) => build(["plan"], p, { day: "day-json" }),
+  },
+  {
+    name: "azure_day_preview",
+    description:
+      "Preview de crear o actualizar HU y Tasks del día en Azure a partir del JSON del día. Muestra 'humanSummary' a la persona; " +
+      "con su sí, azure_day_apply con el snapshotHash. No escribe nada.",
+    properties: {
+      day: DAY,
+      intents: {
+        type: "object",
+        description: "Estado por id de actividad. Linky no cierra work items: el cierre lo hace el líder del equipo.",
+        additionalProperties: { type: "string", enum: [...DEFAULT_SAFE_INTENTS] },
+      },
+      allow_hu_create: bool("Permitir crear HU (solo si su política lo permite)."),
+    },
+    required: ["day"],
+    timeoutMs: 300_000,
+    check: (p) => rejectCloseIntents(p.intents),
+    toArgs: (p) => build(["preview"], p, { day: "day-json", intents: "intents", allow_hu_create: "allow-hu-create" }),
+  },
+  {
+    name: "azure_day_apply",
+    description: "Escribe en Azure el último preview del día. SOLO tras el 'sí' explícito de la persona; si el preview cambió, se rechaza.",
+    properties: { snapshot: str("snapshotHash del preview."), approved_by: str("Quién aprobó."), approved: bool("true solo si la persona aprobó.") },
+    required: ["snapshot", "approved_by", "approved"],
+    timeoutMs: 300_000,
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["apply", "--approve"], p, { snapshot: "snapshot", approved_by: "by" });
+    },
+  },
+  {
+    name: "azure_day_reconcile",
+    description: "Si azure_day_apply quedó incierto (respuesta perdida), verifica en Azure por su clave si la escritura se hizo antes de repetir.",
+    properties: { key: str("clientKey de la escritura incierta (sale en el resultado de azure_day_apply).") },
+    required: ["key"],
+    toArgs: (p) => build(["reconcile"], p, { key: "key" }),
+  },
+  {
+    name: "azure_day_drafts",
+    description: "Borradores locales de los mensajes del día (inicio y cierre) a partir del JSON del día. No envía nada.",
+    properties: { day: DAY },
+    required: ["day"],
+    toArgs: (p) => build(["drafts"], p, { day: "day-json" }),
+  },
+
+  { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).", properties: { month: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$", description: "Mes YYYY-MM." }, suggest: bool("Sugerir reporte para cada día pendiente.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest" }) },
   { name: "ripor_list", description: "Reportes de Ripor de un día.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "list"], p, { date: "date" }) },
   { name: "ripor_suggest", description: "Sugerencia de reporte Ripor desde Azure: descripción breve (sin fechas), evidencia (HU padre o PR) y horas sustentadas.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "suggest"], p, { date: "date" }) },
   {
@@ -87,10 +167,49 @@ export const TOOLS: ToolDef[] = [
   { name: "ripor_delete_preview", description: "Preview para borrar un reporte (fecha + id). Borrar requiere luego ripor_apply con delete_confirmed.", properties: { date: DATE, id: str("ID del reporte.") }, required: ["date", "id"], toArgs: (p) => build(["ripor", "delete-preview"], p, { date: "date", id: "id" }) },
   { name: "ripor_reconcile", description: "Revisa operaciones Ripor inciertas; con id+status las marca tras verificar.", properties: { id: str("ID de journal."), status: { type: "string", enum: ["ok", "failed"], description: "Resultado verificado." } }, toArgs: (p) => build(["ripor", "reconcile"], p, { id: "id", status: "status" }) },
 
+  { name: "ripor_status", description: "Perfil de Ripor (proyecto de área, tarea y transporte por defecto, jornada), journal abierto y estado de la sesión.", properties: {}, toArgs: () => ["ripor", "status"] },
+  { name: "ripor_session", description: "Sesión de Ripor guardada (presente, vencimiento, sin valores); con check=true la valida contra Ripor.", properties: { check: bool("Validar contra Ripor (renueva sin ventana si venció).") }, toArgs: (p) => build(["ripor", "session"], p, { check: "check" }) },
+  {
+    name: "ripor_check",
+    description: "Verifica una observación de la UI de Ripor (modo navegador guiado, docs/BROWSER-MCP.md) contra las reglas: horas, descripción, evidencia, fecha.",
+    properties: { input: { type: "object", description: "Observación local de la UI: {op, dateYmd, reportId?, fields…}. Nunca cookies." } },
+    required: ["input"],
+    toArgs: (p) => build(["ripor", "check"], p, { input: "input-json" }),
+  },
+  {
+    name: "ripor_gate",
+    description: "Compuerta antes de guardar en la UI de Ripor (modo navegador guiado): exige la aprobación de la persona y el hash de ripor_check.",
+    properties: {
+      input: { type: "object", description: "La misma observación verificada con ripor_check." },
+      snapshot: str("snapshotHash que devolvió ripor_check."),
+      approved_by: str("Quién aprobó."),
+      approved: bool("true solo si la persona aprobó."),
+      delete_confirmed: bool("Confirmación separada para borrar."),
+    },
+    required: ["input", "snapshot", "approved_by", "approved"],
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["ripor", "gate", "--approve"], p, { input: "input-json", snapshot: "snapshot", approved_by: "by", delete_confirmed: "delete-confirmed" });
+    },
+  },
+
   { name: "azure_orgs", description: "Organizaciones Azure conectadas, cuál es la principal y su estado.", properties: {}, toArgs: () => ["azure", "orgs"] },
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
   { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización (por defecto la principal)."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
-  { name: "azure_ceco", description: "Código de proyecto (CECO) usado en HU previas de un tema. Validar antes de proponer una HU.", properties: { topic: str("Tema de la HU."), org: str("Organización (por defecto la principal).") }, required: ["topic"], toArgs: (p) => build(["azure", "ceco"], p, { topic: "topic", org: "org" }) },
+  {
+    name: "azure_ceco",
+    description:
+      "CECO a proponer para una HU (título HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>, un solo código): explica de dónde sale, avisa de HU previas con código malformado y propone el título corregido. " +
+      "Producto propio del área (Linky, Vera): el CECO es el del proyecto de Azure (internal=true); el de cliente solo si la HU es para ese cliente. Validar antes de proponer una HU.",
+    properties: {
+      topic: str("Tema de la HU."),
+      internal: bool("true si es trabajo interno del área (no es de ningún cliente)."),
+      project: str("Proyecto de Azure (por defecto el del perfil)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    required: ["topic"],
+    toArgs: (p) => build(["azure", "ceco"], p, { topic: "topic", internal: "internal", project: "project", org: "org" }),
+  },
   {
     name: "azure_fields",
     description:
@@ -102,9 +221,115 @@ export const TOOLS: ToolDef[] = [
     name: "azure_style",
     description:
       "Estilo de HU/Tasks aprobado por la persona. Sin argumentos lo muestra. Para guardar: SOLO tras proponer el formato y recibir su aprobación.",
-    properties: { kind: { type: "string", enum: ["hu", "task"], description: "hu o task." }, title: str("Formato del título."), description: str("Formato de la descripción."), example: str("Ejemplo aprobado.") },
-    toArgs: (p) => build(["azure", "style"], p, { kind: "kind", title: "title", description: "description", example: "example" }),
+    properties: {
+      kind: { type: "string", enum: ["hu", "task"], description: "hu o task." },
+      title: str("Formato del título."),
+      description: str("Formato de la descripción."),
+      example: str("Ejemplo aprobado."),
+      mention: str("Responsable que su equipo menciona en la descripción (nombre o correo en Azure), si su estilo lo usa."),
+    },
+    toArgs: (p) => build(["azure", "style"], p, { kind: "kind", title: "title", description: "description", example: "example", mention: "mention" }),
   },
+  {
+    name: "azure_task_preview",
+    description:
+      "Preview de una Task: con parent crea una Task bajo esa HU (hereda Iteración/Área, completa Activity/SubActividad de sus hermanas, asigna, estilo aprobado y mención); " +
+      "con id cambia su estado (planeado/en_curso/entregado), horas completadas y fecha de entrega real, y agrega evidencias. " +
+      "Antes de crear: azure_style y azure_fields. Muestra 'mostrarAlUsuario', 'avisos' y 'blockers' a la persona; lo que falte, pregúntalo.",
+    properties: {
+      parent: num("HU donde crear la Task (crear)."),
+      id: num("Task a actualizar (estado, horas, evidencias)."),
+      title: str("Título con el estilo aprobado, sin fechas."),
+      description: str("Descripción breve (sin fechas ni mención a Linky)."),
+      activity: str("Activity (valor permitido del proceso)."),
+      subactivity: str("SubActividad u otro campo equivalente del equipo."),
+      estimate: num("Estimación en horas (OriginalEstimate)."),
+      completed: num("Horas completadas en total (CompletedWork)."),
+      hours: num("Horas a sumar a las completadas (solo con id)."),
+      start_date: { type: "string", pattern: YMD, description: "Fecha de inicio YYYY-MM-DD (por defecto el día del trabajo)." },
+      target_date: { type: "string", pattern: YMD, description: "Entrega planeada (Target Date) YYYY-MM-DD: por defecto el día de inicio a las 17:00. Sin ella el área no puede cerrar la Task; al avanzar de estado una Task que no la tiene, se completa sola." },
+      delivery_date: { type: "string", pattern: YMD, description: "Fecha de entrega real YYYY-MM-DD (por defecto el día del trabajo al pasar a entregado)." },
+      date: DATE,
+      tags: str("Etiquetas separadas por ;"),
+      assigned_to: str("Asignado (por defecto la persona)."),
+      fields: { type: "array", items: { type: "string" }, description: "Otros campos del equipo: Referencia=valor (p. ej. Custom.TicketAsociado=SOL-12)." },
+      like: str("IDs de Tasks de referencia separados por coma."),
+      mention: str("Responsable a mencionar (por defecto el del estilo aprobado)."),
+      state: str("Estado: planeado | en_curso | entregado o el nombre exacto del proceso. Cerrar no se hace aquí."),
+      evidence: str("Texto de la evidencia."),
+      links: { type: "array", items: { type: "string" }, description: "Enlaces de evidencia." },
+      commits: { type: "array", items: { type: "string" }, description: "Enlaces a commits." },
+      images: { type: "array", items: { type: "string" }, description: "Rutas locales de imágenes: se suben como adjunto y se ven en la descripción." },
+      comment: str("Comentario para el historial (solo con id)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    timeoutMs: 180_000,
+    toArgs: (p) =>
+      build(["azure", "task", "preview"], p, {
+        parent: "parent",
+        id: "id",
+        title: "title",
+        description: "description",
+        activity: "activity",
+        subactivity: "subactivity",
+        estimate: "estimate",
+        completed: "completed",
+        hours: "hours",
+        start_date: "start-date",
+        delivery_date: "delivery-date",
+        target_date: "target",
+        date: "date",
+        tags: "tags",
+        assigned_to: "assigned-to",
+        fields: "field",
+        like: "like",
+        mention: "mention",
+        state: "state",
+        evidence: "evidence",
+        links: "link",
+        commits: "commit",
+        images: "image",
+        comment: "comment",
+        org: "org",
+      }),
+  },
+  {
+    name: "azure_task_apply",
+    description: "Escribe en Azure la última Task del preview (crear o actualizar). SOLO tras el 'sí' explícito de la persona; si el preview cambió, se rechaza.",
+    properties: { snapshot: str("snapshotHash del preview."), approved: bool("true solo si la persona aprobó.") },
+    required: ["snapshot", "approved"],
+    timeoutMs: 180_000,
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["azure", "task", "apply", "--approve"], p, { snapshot: "snapshot" });
+    },
+  },
+  {
+    name: "azure_task_target",
+    description:
+      "Preview del arreglo en lote de la entrega planeada (Target Date): a cada Task del sprint actual de la persona que no la tiene le pone el día de su inicio a las 17:00 " +
+      "(con set fija otra fecha por Task). Resuelve los hallazgos E5 y A4 de linky_alerts. Muestra 'mostrarAlUsuario', 'avisos' y 'blockers'; aplicar con azure_task_target_apply.",
+    properties: {
+      sprint: bool("Siempre true: actúa sobre el sprint actual."),
+      set: str("Fechas fijadas: id=YYYY-MM-DD,id=YYYY-MM-DD (también para Tasks que ya tienen una)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    required: ["sprint"],
+    timeoutMs: 180_000,
+    toArgs: (p) => build(["azure", "task", "target"], p, { sprint: "sprint", set: "set", org: "org" }),
+  },
+  {
+    name: "azure_task_target_apply",
+    description: "Escribe en Azure la Target Date del último preview de azure_task_target. SOLO tras el 'sí' explícito de la persona; si el preview o alguna Task cambió, se rechaza.",
+    properties: { snapshot: str("snapshotHash del preview."), approved: bool("true solo si la persona aprobó.") },
+    required: ["snapshot", "approved"],
+    timeoutMs: 180_000,
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["azure", "task", "target", "--sprint", "--approve"], p, { snapshot: "snapshot" });
+    },
+  },
+  { name: "azure_task_reconcile", description: "Si azure_task_apply quedó incierto, verifica en Azure si la escritura se hizo antes de repetir.", properties: {}, toArgs: () => ["azure", "task", "reconcile"] },
   { name: "azure_hours", description: "Propuesta de horas completadas por Task del día (no inventa; solo reuniones confirmadas). Mostrar a la persona.", properties: { date: DATE, set: str("Horas fijadas: id=h,id=h (acepta 1,5)."), meetings_task: str("Task donde registrar las reuniones confirmadas.") }, browser: true, timeoutMs: 180_000, toArgs: (p) => build(["azure", "hours"], p, { date: "date", set: "set", meetings_task: "meetings-task" }) },
   {
     name: "azure_hours_apply",
@@ -113,27 +338,37 @@ export const TOOLS: ToolDef[] = [
     required: ["snapshot", "approved"],
     toArgs: (p) => {
       requireApproval(p);
-      return ["azure", "hours", "--apply", "--approve", "--snapshot", String(p.snapshot)];
+      return build(["azure", "hours", "--apply", "--approve"], p, { snapshot: "snapshot" });
     },
   },
   {
     name: "azure_delete",
-    description: "Sin approved muestra qué se borraría; con approved=true lo envía a la papelera (solo si la persona lo pidió).",
-    properties: { id: str("ID del work item."), approved: bool("true solo si la persona confirmó el borrado.") },
+    description:
+      "Sin approved muestra qué se borraría y su snapshotHash; con approved=true y ese snapshot lo envía a la papelera (solo si la persona lo pidió). Si el work item cambió o es otro, se rechaza.",
+    properties: {
+      id: num("ID del work item."),
+      snapshot: str("snapshotHash del preview (con approved)."),
+      approved: bool("true solo si la persona confirmó el borrado."),
+    },
     required: ["id"],
-    toArgs: (p) => build(["azure", "delete", "--id", String(p.id)], p, { approved: "approve" }),
+    toArgs: (p) => {
+      if (p.approved === true) requireApproval(p);
+      return build(["azure", "delete"], p, { id: "id", approved: "approve", snapshot: "snapshot" });
+    },
   },
 
-  { name: "calendar_day", description: "Reuniones del día con Meet y adjuntos (grabaciones, notas, fotos); 'reunion' indica si la persona la confirmó.", properties: { date: DATE }, browser: true, toArgs: (p) => build(["calendar", "day"], p, { date: "date" }) },
-  { name: "calendar_meetings", description: "Eventos confirmados, sin confirmar e ignorados. Preguntar por los sin confirmar.", properties: { date: DATE }, browser: true, toArgs: (p) => build(["calendar", "meetings"], p, { date: "date" }) },
-  { name: "calendar_confirm", description: "Marca un evento (por texto del título) como reunión de trabajo. Solo si la persona lo dijo.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => ["calendar", "confirm", "--title", String(p.title)] },
-  { name: "calendar_ignore", description: "Marca un evento (por texto del título) como evento general, no reunión.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => ["calendar", "ignore", "--title", String(p.title)] },
+  { name: "calendar_day", description: "Reuniones del día con Meet y adjuntos (grabaciones, notas, fotos); 'reunion' indica si la persona la confirmó; 'aviso' indica si salió de la vista del día (sin adjuntos).", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "day"], p, { date: "date" }) },
+  { name: "calendar_meetings", description: "Eventos confirmados, sin confirmar e ignorados. Preguntar por los sin confirmar.", properties: { date: DATE }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["calendar", "meetings"], p, { date: "date" }) },
+  { name: "calendar_confirm", description: "Marca un evento (por texto del título) como reunión de trabajo. Solo si la persona lo dijo.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => build(["calendar", "confirm"], p, { title: "title" }) },
+  { name: "calendar_ignore", description: "Marca un evento (por texto del título) como evento general, no reunión.", properties: { title: str("Texto del título.") }, required: ["title"], toArgs: (p) => build(["calendar", "ignore"], p, { title: "title" }) },
   { name: "calendar_download", description: "Descarga adjuntos de reuniones a ~/.linky/evidence/<fecha>/ (Docs→PDF, fotos, chat).", properties: { date: DATE, event: str("Filtrar por texto del título."), only_images: bool("Solo fotos.") }, browser: true, timeoutMs: 300_000, toArgs: (p) => build(["calendar", "download"], p, { date: "date", event: "event", only_images: "only-images" }) },
 
-  { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 120_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
+  { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
   { name: "dev_day", description: "Commits (con enlace y Tasks AB#) y PRs de Azure del día. Solo si la persona desarrolla.", properties: { date: DATE }, toArgs: (p) => build(["dev", "day"], p, { date: "date" }) },
   { name: "dev_repos", description: "Repos registrados para evidencia de desarrollo.", properties: {}, toArgs: () => ["dev", "repos"] },
 
+  { name: "chat_status", description: "Chat de reporte configurado y sus plantillas (opcional: solo si el área reporta en Google Chat).", properties: {}, toArgs: () => ["chat", "status"] },
+  { name: "google_status", description: "¿Hay sesión de Google en el navegador de Linky? (Calendar, Gmail, Chat y Ripor con Google).", properties: {}, browser: true, toArgs: () => ["google", "status"] },
   { name: "chat_read", description: "Últimos mensajes del chat de reporte configurado.", properties: { limit: num("Cantidad (por defecto 15).") }, browser: true, toArgs: (p) => build(["chat", "read"], p, { limit: "limit" }) },
   {
     name: "chat_draft",
@@ -154,10 +389,55 @@ export const TOOLS: ToolDef[] = [
     browser: true,
     toArgs: (p) => {
       requireApproval(p);
-      return ["chat", "send", "--approve", "--snapshot", String(p.snapshot)];
+      return build(["chat", "send", "--approve"], p, { snapshot: "snapshot" });
     },
   },
+  {
+    name: "chat_reconcile",
+    description:
+      "Envíos a Google Chat que quedaron inciertos: lee el chat de destino (como chat_read) y marca cada uno sent si está publicado o not_sent si no. " +
+      "No publica nada; un not_sent se reenvía con chat_draft y chat_send con la aprobación de la persona. Si la lectura falla, sigue incierto.",
+    properties: { id: str("snapshotHash del envío (por defecto, todos los inciertos).") },
+    browser: true,
+    timeoutMs: 180_000,
+    toArgs: (p) => build(["chat", "reconcile"], p, { id: "id" }),
+  },
 ];
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const objectValuesOk = (prop: Prop, v: Record<string, unknown>) => {
+  const each = typeof prop.additionalProperties === "object" ? prop.additionalProperties : undefined;
+  return !each?.enum || Object.values(v).every((x) => each.enum!.includes(String(x)));
+};
+
+const isNumeric = (v: unknown) =>
+  (typeof v === "number" && Number.isFinite(v)) || (typeof v === "string" && v.trim() !== "" && Number.isFinite(Number(v.replace(",", "."))));
+
+/** Cada parámetro conocido con el tipo de su esquema; los desconocidos no llegan al CLI (`build` solo usa los suyos). */
+function checkParams(t: ToolDef, p: Record<string, unknown>): void {
+  for (const [key, v] of Object.entries(p)) {
+    const prop = t.properties[key];
+    if (!prop || v === undefined || v === null) continue;
+    const ok =
+      prop.type === "string" ? typeof v === "string" && (!prop.enum || prop.enum.includes(v)) && (!prop.pattern || new RegExp(prop.pattern).test(v))
+      : prop.type === "number" ? isNumeric(v)
+      : prop.type === "boolean" ? typeof v === "boolean"
+      : prop.type === "array" ? Array.isArray(v) && v.every((x) => typeof x === "string")
+      : prop.type === "object" ? isPlainObject(v) && objectValuesOk(prop, v)
+      : true;
+    if (!ok) throw new Error(`Parámetro ${key} inválido en ${t.name}: se espera ${prop.enum ? prop.enum.join(" | ") : prop.pattern ? `${prop.type} con formato ${prop.pattern}` : prop.type}.`);
+  }
+}
+
+/** Herramientas con sus parámetros validados antes de armar los argumentos (lo usan el MCP y la web). */
+export const TOOLS: ToolDef[] = DEFINITIONS.map((t) => ({
+  ...t,
+  toArgs: (p) => {
+    t.check?.(p);
+    checkParams(t, p);
+    return t.toArgs(p);
+  },
+}));
 
 export function jsonSchema(t: ToolDef) {
   return { type: "object", properties: t.properties, required: t.required ?? [], additionalProperties: false };

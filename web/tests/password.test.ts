@@ -1,0 +1,80 @@
+import { describe, expect, it } from "vitest";
+import { MSG } from "../shared/messages.js";
+import { passwordMessage, passwordProblem } from "../shared/password.js";
+import { Schemas } from "../shared/schemas.js";
+import { LOCKOUT, accountKey, ipKey, lockMs } from "../server/security/accounts.js";
+import { PASSWORD_PARAMS, hashPassword, needsRehash, verifyPassword } from "../server/security/password.js";
+
+describe("hash de contraseñas (argon2id)", () => {
+  it("con los parámetros de producción: formato PHC, sal propia y verificación", async () => {
+    const h = await hashPassword("una frase larga que solo yo sé");
+    expect(h).toMatch(/^\$argon2id\$v=19\$m=65536,t=3,p=4\$[A-Za-z0-9+/]{22}\$[A-Za-z0-9+/]{43}$/);
+    expect(PASSWORD_PARAMS.memoryKiB).toBeGreaterThanOrEqual(19 * 1024);
+    expect(await verifyPassword("una frase larga que solo yo sé", h)).toBe(true);
+    expect(await verifyPassword("una frase larga que solo yo se", h)).toBe(false);
+    expect(needsRehash(h)).toBe(false);
+  });
+
+  it("la misma contraseña da hashes distintos (sal por contraseña)", async () => {
+    const p = { memoryKiB: 1024, passes: 1, parallelism: 1 };
+    const [a, b] = await Promise.all([hashPassword("misma contraseña larga", p), hashPassword("misma contraseña larga", p)]);
+    expect(a).not.toBe(b);
+    expect(a.split("$")[4]).not.toBe(b.split("$")[4]);
+    expect(needsRehash(a)).toBe(true);
+  });
+
+  it("un hash alterado, truncado o con parámetros abusivos no verifica", async () => {
+    const p = { memoryKiB: 1024, passes: 1, parallelism: 1 };
+    const h = await hashPassword("contraseña de prueba larga", p);
+    const parts = h.split("$");
+    const flipped = parts[5][0] === "A" ? "B" + parts[5].slice(1) : "A" + parts[5].slice(1);
+    expect(await verifyPassword("contraseña de prueba larga", [...parts.slice(0, 5), flipped].join("$"))).toBe(false);
+    expect(await verifyPassword("contraseña de prueba larga", h.slice(0, 40))).toBe(false);
+    expect(await verifyPassword("contraseña de prueba larga", h.replace("m=1024", "m=99999999"))).toBe(false);
+    expect(await verifyPassword("contraseña de prueba larga", h.replace("argon2id", "argon2i"))).toBe(false);
+    expect(await verifyPassword("x", "")).toBe(false);
+  });
+
+  it("Unicode equivalente (NFKC) verifica igual", async () => {
+    const p = { memoryKiB: 1024, passes: 1, parallelism: 1 };
+    const h = await hashPassword("año de la contraseña", p);
+    expect(await verifyPassword("año de la contraseña", h)).toBe(true);
+  });
+});
+
+describe("política de contraseñas", () => {
+  it("largo, comunes, repetidas y datos de la persona", () => {
+    expect(passwordProblem("corta")).toBe("corta");
+    expect(passwordProblem("x".repeat(129))).toBe("larga");
+    expect(passwordProblem("Password1234")).toBe("comun");
+    expect(passwordProblem("aaaaaaaaaaaaaaa")).toBe("comun");
+    expect(passwordProblem("ababababababab")).toBe("comun");
+    expect(passwordProblem("mi correo es jperez y ya", { email: "jperez@empresa.co" })).toBe("personal");
+    expect(passwordProblem("Ramírez para siempre", { name: "Ana Ramírez" })).toBe("personal");
+    expect(passwordProblem("una frase larga que solo yo sé", { email: "ana@empresa.co", name: "Ana Ramírez" })).toBeNull();
+    expect(passwordMessage("corta")).toBe(MSG.passwordShort);
+  });
+
+  it("la interfaz y el servidor validan igual", () => {
+    expect(Schemas.acceptInvite.safeParse({ token: "a".repeat(43), password: "corta" }).error?.issues[0].message).toBe(MSG.passwordShort);
+    expect(Schemas.login.safeParse({ email: " Ana@Empresa.CO ", password: "x" }).data).toEqual({ email: "ana@empresa.co", password: "x" });
+    expect(Schemas.login.safeParse({ email: "no-es-correo", password: "x" }).error?.issues[0].message).toBe(MSG.emailInvalid);
+    expect(Schemas.newUser.safeParse({ name: "A", email: "a@b.co", role: "owner" }).success).toBe(false);
+  });
+});
+
+describe("bloqueo progresivo", () => {
+  it("desde el umbral: 1 minuto y se duplica hasta 1 hora", () => {
+    expect(lockMs(LOCKOUT.account - 1, LOCKOUT.account)).toBe(0);
+    expect(lockMs(LOCKOUT.account, LOCKOUT.account)).toBe(60_000);
+    expect(lockMs(LOCKOUT.account + 1, LOCKOUT.account)).toBe(120_000);
+    expect(lockMs(LOCKOUT.account + 3, LOCKOUT.account)).toBe(480_000);
+    expect(lockMs(LOCKOUT.account + 50, LOCKOUT.account)).toBe(3600_000);
+    expect(lockMs(LOCKOUT.ip - 1, LOCKOUT.ip)).toBe(0);
+  });
+  it("las llaves no guardan el correo ni la IP en claro", () => {
+    expect(accountKey(" Ana@Empresa.co")).toBe(accountKey("ana@empresa.co"));
+    expect(accountKey("ana@empresa.co")).not.toContain("ana");
+    expect(ipKey("10.0.0.1")).toMatch(/^ip:[0-9a-f]{64}$/);
+  });
+});

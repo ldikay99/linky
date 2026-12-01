@@ -1,7 +1,9 @@
 /**
  * Secretos grandes (sesiones web) troceados en varias entradas del almacén.
  * Windows Credential Manager limita ~2560 bytes (UTF-16) por credencial.
+ * Auditoría: cuenta una operación por secreto (el registro session.meta), no una por trozo.
  */
+import { rawSecretStore } from "./secretAudit.js";
 import type { SecretStore } from "./secretStore.js";
 
 const META = "session.meta";
@@ -28,7 +30,7 @@ export async function saveChunkedSecret(
 ): Promise<void> {
   const chunks: string[] = [];
   for (let i = 0; i < payload.length; i += CHUNK_CHARS) chunks.push(payload.slice(i, i + CHUNK_CHARS));
-  const previous = await readMeta(store, service);
+  const previous = await readMeta(rawSecretStore(store), service);
   for (const [i, c] of chunks.entries()) await store.set(service, CHUNK(i), c);
   if (previous && store.delete) {
     for (let i = chunks.length; i < previous.chunks; i++) await store.delete(service, CHUNK(i));
@@ -53,7 +55,7 @@ export async function loadChunkedSecret(
 
 export async function clearChunkedSecret(store: SecretStore, service: string): Promise<void> {
   if (!store.delete) return;
-  const meta = await readMeta(store, service);
+  const meta = await readMeta(rawSecretStore(store), service);
   for (let i = 0; i < (meta?.chunks ?? 0); i++) await store.delete(service, CHUNK(i));
   await store.delete(service, META);
 }

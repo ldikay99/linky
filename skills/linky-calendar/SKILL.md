@@ -3,12 +3,12 @@ name: linky-calendar
 description: Leer las reuniones del día en Google Calendar (Meet, grabaciones, transcripciones, notas, fotos adjuntas, enlaces) para usarlas como evidencia en Azure DevOps y Ripor. Sin API keys, headless con la sesión de Google de Linky.
 ---
 
-# Linky — Google Calendar (agnóstico de proveedor)
+# Linky — Google Calendar
 
 **Autor:** Jonathan Contreras
 
 Usa la exportación oficial de Google Calendar con la sesión de Google del perfil de Linky (la misma de Chat y Ripor).
-Si no hay sesión: `npm run linky -- chat login`.
+Si no hay sesión: `npm run linky -- google login`.
 
 ```bash
 npm run linky -- calendar day --date YYYY-MM-DD          # calendario principal de la persona
@@ -17,8 +17,20 @@ npm run linky -- calendar day --date YYYY-MM-DD --all-calendars
 
 Devuelve por reunión: hora, si es recurrente, enlace de Meet, **adjuntos de Drive** (grabación `video/mp4`,
 transcripción y notas `application/vnd.google-apps.document`, chat `text/plain`, **fotos** `image/*`), enlaces de la
-descripción, organizador, asistentes y la respuesta de la persona (`ACCEPTED`, `NEEDS-ACTION`…). Las rechazadas y
+descripción, organizador, número de asistentes y la respuesta de la persona (`ACCEPTED`, `NEEDS-ACTION`…). Las rechazadas y
 canceladas no aparecen. `holidays` lista festivos si la persona tiene ese calendario.
+
+## Si la exportación no llega
+
+Linky reintenta la exportación con espera creciente (unos 2 minutos como máximo). Si no llega, lee la **vista del
+día** de Calendar: `fuente: "vista del día"` y `aviso` lo indican. Trae hora, título y respuesta, sin adjuntos, Meet
+ni enlaces; los festivos salen del calendario de Colombia. `--day-view` usa directamente esa vista.
+
+| Mensaje | Qué hacer |
+|---|---|
+| `Calendar: la sesión de Google venció…` | `npm run linky -- google login` y repetir. No reintentar antes. |
+| `Calendar: Google no respondió a tiempo…` | Repetir en unos minutos. |
+| `Calendar: la página de Google cambió…` | `npm run linky -- doctor` (revisa si hay actualización de Linky). |
 
 ## Reuniones confirmadas (obligatorio antes de contarlas)
 

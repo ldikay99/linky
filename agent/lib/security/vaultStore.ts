@@ -4,9 +4,10 @@
  * La clave llega solo por entorno (LINKY_VAULT_KEY, 32 bytes en base64) y nunca se escribe a disco.
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, rm } from "node:fs/promises";
 import path from "node:path";
 import type { SecretStore } from "./secretStore.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 
 const VERSION = "v1";
 
@@ -38,11 +39,15 @@ export function openSecret(key: Buffer, name: string, sealed: string): string {
 /** Candado entre procesos (varios comandos del mismo usuario pueden escribir a la vez). */
 async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
   const lock = `${file}.lock`;
+  // Primera escritura de la persona: sin la carpeta, el candado nunca se podría crear.
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   for (let i = 0; ; i++) {
     try {
       await (await open(lock, "wx")).close();
       break;
-    } catch {
+    } catch (e) {
+      // Ocupado por otro proceso (en Windows, también mientras otro lo borra); cualquier otro error no se arregla esperando.
+      if (!["EEXIST", "EPERM", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
       if (i > 100) await rm(lock, { force: true }); // candado abandonado (proceso muerto)
       await new Promise((r) => setTimeout(r, 30));
     }
@@ -56,19 +61,9 @@ async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
 
 export function createVaultSecretStore(key: Buffer, file: string): SecretStore {
   const id = (service: string, account: string) => `${service}::${account}`;
-  const load = async (): Promise<Record<string, string>> => {
-    try {
-      return JSON.parse(await readFile(file, "utf8")) as Record<string, string>;
-    } catch {
-      return {};
-    }
-  };
-  const save = async (data: Record<string, string>) => {
-    await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    const tmp = `${file}.${randomBytes(6).toString("hex")}.tmp`;
-    await writeFile(tmp, JSON.stringify(data), { mode: 0o600 });
-    await rename(tmp, file);
-  };
+  // Bóveda dañada: error. Tratarla como vacía haría que el siguiente `set` borrara los demás secretos.
+  const load = () => readJsonFileOr<Record<string, string>>(file, {});
+  const save = (data: Record<string, string>) => writePrivateJson(file, data, { space: 0 });
   return {
     backend: "vault",
     async set(service, account, secret) {

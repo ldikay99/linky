@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { createMockRiporUiAdapter, createUnimplementedRiporAdapter } from "../agent/lib/browser/adapter.js";
 import { buildRiporPreview, assertRiporApproval } from "../agent/lib/ripor/preview.js";
@@ -112,7 +111,7 @@ describe("ripor preview/apply adversarial", () => {
   });
 
   it("create preview+apply mock with proof", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-ripor-"));
+    const dataDir = await tempDir("linky-ripor-");
     const profile = await readyProfile();
     const adapter = createMockRiporUiAdapter();
     const preview = await previewRiporMutation({
@@ -140,7 +139,7 @@ describe("ripor preview/apply adversarial", () => {
   });
 
   it("update requires existing target + before/after", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-ripor-u-"));
+    const dataDir = await tempDir("linky-ripor-u-");
     const profile = await readyProfile();
     const adapter = createMockRiporUiAdapter({
       existing: { "2026-11-05": [{ id: "mock-1", hours: 8.5, summary: "old" }] },
@@ -177,7 +176,7 @@ describe("ripor preview/apply adversarial", () => {
   });
 
   it("delete needs separate confirmation; missing confirm fails", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-ripor-d-"));
+    const dataDir = await tempDir("linky-ripor-d-");
     const profile = await readyProfile();
     const adapter = createMockRiporUiAdapter({
       existing: { "2026-11-05": [{ id: "mock-9", hours: 8.5 }] },

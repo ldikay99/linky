@@ -5,6 +5,9 @@
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { loadAzureOrgs } from "../azure/orgs.js";
+import { checkHuCeco } from "../azure/cecoHus.js";
+import { checkSprintRules } from "../azure/sprintRules.js";
+import { todayYmd } from "../planning/dates.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { hasGoogleSession } from "../chat/browser.js";
@@ -13,7 +16,8 @@ import { loadProfile } from "../profile/store.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
-import { evaluatePatReminder } from "../security/patLifecycle.js";
+import { patReminderFor } from "../security/patLifecycle.js";
+import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 
 export type Check = { area: string; ok: boolean; detail: string; fix?: string };
@@ -22,14 +26,20 @@ async function attempt(area: string, fn: () => Promise<Omit<Check, "area">>): Pr
   try {
     return { area, ...(await fn()) };
   } catch (e) {
-    return { area, ok: false, detail: String((e as Error).message || e).split("\n")[0].slice(0, 200) };
+    return { area, ok: false, detail: errorLine(e, 200) };
   }
 }
 
 export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean }): Promise<{ ok: boolean; checks: Check[] }> {
   const checks: Check[] = [];
   const major = Number(process.versions.node.split(".")[0]);
-  checks.push({ area: "node", ok: major >= 24, detail: `Node ${process.versions.node}`, fix: major >= 24 ? undefined : "Instala Node.js 24+" });
+  // Node 24 sigue en mantenimiento y funciona; la versión objetivo (engines, CI y Docker) es Node 26 LTS.
+  checks.push({
+    area: "node",
+    ok: major >= 24,
+    detail: major >= 26 ? `Node ${process.versions.node}` : `Node ${process.versions.node} (recomendado: Node 26 LTS)`,
+    fix: major >= 24 ? undefined : "Instala Node.js 26 (LTS)",
+  });
 
   checks.push(
     await attempt("navegador", async () => {
@@ -63,13 +73,40 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   if (!profile) {
     checks.push({ area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>" });
   } else {
-    const r = profile.patLifecycle ? evaluatePatReminder(profile.patLifecycle) : null;
+    const r = patReminderFor(profile.patLifecycle);
     checks.push({
       area: "azure perfil",
       ok: !r || r.level === "ok",
       detail: `${profile.azure.project}${r ? ` · PAT: ${r.message}` : ""}`,
       fix: r && r.level !== "ok" ? "Crea un PAT nuevo (Full access, 90 días) y ejecuta azure connect + onboarding" : undefined,
     });
+  }
+
+  // Reglas del área sobre el sprint actual (E5, A4, E8, A7). Informativo: no hace fallar el diagnóstico.
+  if (reg.orgs.length) {
+    checks.push(
+      await attempt("azure sprint", async () => {
+        const access = await resolveAzureAccess({ dataDir: opts.dataDir });
+        const rp0 = await loadRiporProfile(opts.dataDir);
+        const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays });
+        if (!r.sprints.length) return { ok: true, detail: r.avisos[0] ?? "Sin sprint actual con Tasks suyas" };
+        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área (E5, A4, E8, A7)` };
+        return { ok: false, detail: r.hallazgos.map((h) => h.mensaje).join(" | "), fix: [...new Set(r.hallazgos.map((h) => h.arreglo))].join(" · ") };
+      }),
+    );
+  }
+
+  // Regla del área: HU con código mal formado o centro de costo que no corresponde. Informativo.
+  if (reg.orgs.length) {
+    checks.push(
+      await attempt("azure ceco", async () => {
+        const access = await resolveAzureAccess({ dataDir: opts.dataDir });
+        const found = await checkHuCeco({ organizationUrl: access.organizationUrl, auth: access.auth });
+        return found.length
+          ? { ok: false, detail: found.map((f) => f.mensaje).join(" | "), fix: [...new Set(found.map((f) => f.arreglo))].join(" · ") }
+          : { ok: true, detail: "Las HU con Tasks suyas tienen un solo CECO y es coherente con el proyecto" };
+      }),
+    );
   }
 
   // Ripor: setup + sesión + journal.
@@ -123,8 +160,8 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
 
   checks.push(linkyUpdateCheck());
 
-  // "chat" y las actualizaciones son informativos: no hacen fallar el diagnóstico.
-  return { ok: checks.filter((c) => c.area !== "chat" && c.area !== "linky").every((c) => c.ok), checks };
+  // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico.
+  return { ok: checks.filter((c) => c.area !== "chat" && c.area !== "linky" && c.area !== "azure sprint" && c.area !== "azure ceco").every((c) => c.ok), checks };
 }
 
 /** ¿Hay arreglos nuevos de Linky en el repo remoto? (quien clonó no se entera solo). Solo lectura: git fetch. */

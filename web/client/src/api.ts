@@ -3,7 +3,7 @@
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
 import { MSG } from "../../shared/messages";
-import type { Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AccountLink, AdminUser, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -14,10 +14,14 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
   }
 }
+
+/** Evento que avisa a la app que hay que iniciar sesión (modo multi: la sesión venció o se cerró). */
+export const LOGIN_EVENT = "linky:login";
 
 type ErrorBody = { error?: string; code?: string };
 
@@ -28,7 +32,11 @@ let renewing: Promise<void> | null = null;
 function renewSession(): Promise<void> {
   renewing ??= fetch("/api/session", { credentials: "same-origin" })
     .then(async (r) => {
-      if (!r.ok) throw new ApiError(((await r.json().catch(() => ({}))) as ErrorBody).error ?? MSG.session, r.status);
+      if (!r.ok) {
+        const body = (await r.json().catch(() => ({}))) as ErrorBody;
+        if (body.code === "login") window.dispatchEvent(new Event(LOGIN_EVENT));
+        throw new ApiError(body.error ?? MSG.session, r.status, body.code);
+      }
       setCsrf(((await r.json()) as SessionInfo).csrf);
     })
     .finally(() => {
@@ -63,18 +71,49 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
     signal,
   });
   const data = (await res.json().catch(() => ({}))) as T & ErrorBody;
-  if (!res.ok) throw new ApiError(data.error ?? MSG.internal, res.status);
+  if (!res.ok) throw new ApiError(data.error ?? MSG.internal, res.status, data.code);
   return data;
 }
 
 export type MemoryFact = { id: string; text: string; createdAt: number };
-export type AzureOrg ={ organizationUrl: string; primary: boolean; status: string };
+export type AzureOrg = { organizationUrl: string; primary: boolean; status: string };
+
+/** Rutas de acceso: un 401 aquí es la respuesta (credenciales), no una sesión vencida que renovar. */
+async function authRequest<T>(url: string, body: unknown): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "X-Linky-CSRF": csrf }, body: JSON.stringify(body), credentials: "same-origin" });
+  } catch {
+    throw new ApiError(MSG.network, 0);
+  }
+  const data = (await res.json().catch(() => ({}))) as T & ErrorBody & { csrf?: string };
+  if (!res.ok) throw new ApiError(data.error ?? MSG.internal, res.status, data.code);
+  if (data.csrf) setCsrf(data.csrf);
+  return data;
+}
 
 export const api = {
+  signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
+  acceptInvite: (token: string, password: string) => authRequest<{ ok: true }>("/api/auth/accept", { token, password }),
+  changePassword: (current: string, next: string) => authRequest<{ ok: true }>("/api/auth/password", { current, next }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout", {}),
+  logoutAll: () => request<{ ok: true; closed: number }>("POST", "/api/auth/logout-all", {}),
+
+  people: () => request<AdminUser[]>("GET", "/api/admin/users"),
+  addPerson: (name: string, email: string, role: "admin" | "member") => request<AccountLink>("POST", "/api/admin/users", { name, email, role }),
+  updatePerson: (id: string, patch: { role?: "admin" | "member"; disabled?: boolean }) => request<AdminUser>("PATCH", `/api/admin/users/${id}`, patch),
+  unlockPerson: (id: string) => request<AdminUser>("POST", `/api/admin/users/${id}/unlock`, {}),
+  personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
+  audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
+  secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
+  platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
+  runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),
+  testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
+
   session: () => request<SessionInfo>("GET", "/api/session"),
   completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),
-  deleteMyData: () => request<{ ok: true; conversations: number; files: number }>("DELETE", "/api/me/data"),
+  deleteDataStatus: () => request<{ uncertain: number }>("GET", "/api/me/data"),
+  deleteMyData: () => request<{ ok: true; conversations: number; memories: number; files: number; space: "space" | "scratch" }>("DELETE", "/api/me/data"),
 
   conversations: () => request<ConversationSummary[]>("GET", "/api/conversations"),
   conversation: (id: string) => request<Conversation>("GET", `/api/conversations/${id}`),
@@ -160,10 +199,13 @@ export function uploadFile(file: File, onProgress: (ratio: number) => void, sign
   });
 }
 
-export async function transcribe(audio: Blob): Promise<string> {
+/** Transcribe un trozo de dictado; `context` (lo último dictado) ayuda a continuar la frase. */
+export async function transcribe(audio: Blob, context = "", signal?: AbortSignal): Promise<string> {
   const form = new FormData();
-  form.append("audio", audio, "dictado.webm");
-  const res = await send("POST", "/api/transcribe", { body: form });
+  form.append("context", context); // antes del audio: el servidor lee los campos que llegan primero
+  const ext = /ogg/.test(audio.type) ? "ogg" : /mp4|m4a|aac/.test(audio.type) ? "m4a" : "webm";
+  form.append("audio", audio, `dictado.${ext}`);
+  const res = await send("POST", "/api/transcribe", { body: form, signal });
   const data = (await res.json().catch(() => ({}))) as { text?: string } & ErrorBody;
   if (!res.ok) throw new ApiError(data.error ?? MSG.sttUnavailable, res.status);
   return data.text ?? "";

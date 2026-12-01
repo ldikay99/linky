@@ -86,6 +86,19 @@ export function proposeHours(input: {
   return { dateYmd: input.dateYmd, jornada: input.jornada, yaRegistradas: input.yaRegistradas, reuniones: input.reunionesConfirmadas, pendiente, tareas, avisos };
 }
 
+const horas = (h: number) => `${String(h).replace(".", ",")} h`;
+
+/** La propuesta en palabras para la persona (tarjeta de aprobación, CLI y MCP): qué se registra en cada Task. */
+export function hoursSummary(p: HoursProposal): string[] {
+  const lineas = [
+    `Fecha: ${p.dateYmd} · jornada de ${horas(p.jornada)}`,
+    `Ya registradas en Azure: ${horas(p.yaRegistradas)} · reuniones confirmadas: ${horas(p.reuniones)} · por registrar: ${horas(p.pendiente)}`,
+    ...p.tareas.map((t) => `#${t.id} ${t.title}: +${horas(t.propuesta)} (queda en ${horas(t.nuevo)})${t.fijada ? " · fijada por la persona" : ""}`),
+  ];
+  if (!p.tareas.length) lineas.push("Nada que registrar.");
+  return [...lineas, ...p.avisos.map((a) => `Aviso: ${a}`)];
+}
+
 /** "558412=2,558413=1.5" → { 558412: 2, 558413: 1.5 } */
 export function parseFixedHours(spec: string | undefined): Record<number, number> {
   if (!spec) return {};

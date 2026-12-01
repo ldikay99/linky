@@ -8,13 +8,10 @@
  * 4. Abre (o actualiza) el PR contra main. NUNCA integra: el mantenedor aprueba.
  */
 import { execFileSync, spawnSync } from "node:child_process";
+import { argvHelpers } from "../agent/lib/cli/args.js";
 import { contribBranch, needsFork, prBody } from "../agent/lib/contrib/branch.js";
 
-function arg(flag: string): string | undefined {
-  const i = process.argv.indexOf(flag);
-  return i >= 0 ? process.argv[i + 1] : undefined;
-}
-const has = (flag: string) => process.argv.includes(flag);
+const { arg, has } = argvHelpers();
 const dry = has("--dry-run");
 
 function out(cmd: string, args: string[]): string {

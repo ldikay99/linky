@@ -2,8 +2,10 @@
  * Descarga los adjuntos de Drive de las reuniones (fotos, notas/transcripciones como PDF, chat) con la sesión
  * de Google del perfil de Linky, en headless. Destino local fuera del repo (~/.linky/evidence/<fecha>/).
  */
-import { copyFile, mkdir, stat, writeFile } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { openSharedBrowser, safeBrowserError } from "../browser/shared.js";
 import { linkyDataDir } from "../security/paths.js";
 import type { IcsAttachment } from "./ics.js";
@@ -41,6 +43,20 @@ export function downloadUrl(a: IcsAttachment): string | undefined {
 function safeName(title: string | undefined, fallback: string, ext: string): string {
   const base = (title ?? fallback).replace(/[\\/:*?"<>|\u0000-\u001f]/g, "_").replace(/\s+/g, " ").trim().slice(0, 90) || fallback;
   return path.extname(base) ? base : `${base}${ext}`;
+}
+
+/**
+ * Copia un archivo con permisos privados (0600), como el resto de lo que guarda Linky: el destino se crea nuevo con
+ * ese modo (nunca hereda los del origen ni los de una copia anterior) y si la copia falla no queda a medias.
+ */
+export async function copyPrivateFile(from: string, to: string): Promise<void> {
+  await rm(to, { force: true });
+  try {
+    await pipeline(createReadStream(from), createWriteStream(to, { flags: "wx", mode: 0o600 }));
+  } catch (e) {
+    await rm(to, { force: true });
+    throw e;
+  }
 }
 
 export type DownloadedEvidence = { meeting: string; kind: AttachmentKind; title?: string; path?: string; bytes?: number; error?: string; source: string };
@@ -86,7 +102,8 @@ export async function downloadMeetingAttachments(input: {
             results.push({ ...base, bytes: body.length, error: `Supera el tope (${Math.round(maxBytes / 1048576)} MB)` });
           } else {
             const target = path.join(dir, safeName(attachment.title, "adjunto", ext));
-            await writeFile(target, body, { mode: 0o600 });
+            await rm(target, { force: true }); // el modo solo se aplica al crear el archivo
+            await writeFile(target, body, { mode: 0o600, flag: "wx" });
             results.push({ ...base, path: target, bytes: body.length });
           }
           continue;
@@ -104,7 +121,7 @@ export async function downloadMeetingAttachments(input: {
         if (size > maxBytes) {
           results.push({ ...base, bytes: size, error: `Supera el tope (${Math.round(maxBytes / 1048576)} MB)` });
         } else {
-          await copyFile(tmp!, target);
+          await copyPrivateFile(tmp!, target);
           results.push({ ...base, path: target, bytes: size });
         }
       } catch (e) {

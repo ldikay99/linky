@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { applyRiporMutation, previewRiporMutation } from "../agent/lib/ripor/apply.js";
 import { buildRiporProfileFromSetup } from "../agent/lib/ripor/setup.js";
@@ -157,7 +156,7 @@ async function setup(opts?: Parameters<typeof fakeRipor>[0]) {
   const client = createRiporHttpClient(s.handle, server.fetchImpl);
   const p = profile();
   const adapter = createHttpRiporAdapter({ client, profile: p });
-  const dataDir = await mkdtemp(path.join(tmpdir(), "linky-ripor-http-"));
+  const dataDir = await tempDir("linky-ripor-http-");
   return { server, client, adapter, profile: p, dataDir, session: s };
 }
 

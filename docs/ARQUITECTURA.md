@@ -1,0 +1,329 @@
+# Arquitectura de Linky
+
+Todo pasa por el CLI de Linky (`agent/lib/cli/main.ts`). El servidor MCP y la web no hablan con Azure, Ripor ni
+Google: ejecutan el CLI en un proceso hijo con tiempo máximo y matan su árbol de procesos al terminar o al vencer.
+
+## Componentes
+
+```mermaid
+flowchart TB
+  persona(["Persona"])
+
+  subgraph asistente["Asistente de IA de la persona"]
+    ia["Asistente de IA"]
+    skills["Reglas y skills<br>AGENTS.md · skills/*/SKILL.md"]
+    mcp["Servidor MCP<br>agent/lib/mcp · stdio"]
+  end
+
+  subgraph web["Interfaz web · web/"]
+    cliente["Cliente React + Vite<br>web/client · tarjetas Aprobar / Cancelar"]
+    fastify["Servidor Fastify<br>web/server"]
+    auth["Sesiones y roles<br>security/auth.ts · admin.ts"]
+    motor["Motor de chat y memoria<br>chat/engine.ts · memory/"]
+    aprob["Herramientas y aprobaciones<br>linky/tools.ts · linky/ripor.ts"]
+    proveedor["Proveedor de IA<br>AI SDK · LINKY_AI_PROVIDER"]
+    files["Adjuntos cifrados en disco<br>files/files.ts"]
+    store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
+    keyring["Cifrado AES-256-GCM<br>claves por persona (HKDF)"]
+  end
+
+  cli["CLI de Linky<br>agent/lib/cli/main.ts"]
+  servsec["Servicio de secretos con auditoría<br>agent/lib/security/secretStore.ts"]
+  datos[("Directorio de datos ~/.linky<br>perfil, previews, journals,<br>registro de accesos a secretos")]
+  secretos[("Llavero del sistema<br>o bóveda vault.json")]
+  nav["Navegador de Linky<br>Playwright · browser-profiles/linky"]
+
+  subgraph servicios["Servicios"]
+    azure["Azure DevOps<br>REST con PAT"]
+    ripor["Ripor<br>HTTP con cookies"]
+    google["Google Calendar · Gmail · Chat · Drive"]
+    git["Repos git locales"]
+  end
+
+  persona --> ia
+  persona --> cliente
+  ia -.->|lee| skills
+  ia -->|herramientas MCP| mcp
+  ia -->|npm run linky| cli
+  mcp -->|proceso hijo| cli
+  cliente -->|"HTTP(S) · SSE"| fastify
+  fastify --> auth
+  fastify --> motor
+  fastify --> files
+  motor --> proveedor
+  motor -.->|"instrucciones del modelo"| skills
+  motor --> aprob
+  aprob -->|"proceso hijo por persona"| cli
+  auth --> store
+  motor --> store
+  aprob -->|"approvals cifradas"| store
+  files --> store
+  keyring --- store
+  keyring --- files
+  keyring -.->|"LINKY_VAULT_KEY por persona"| cli
+  cli --> datos
+  cli --> servsec
+  servsec --> secretos
+  servsec -.->|"accesos: CLI y MCP"| datos
+  servsec -.->|"accesos: web"| store
+  cli --> azure
+  cli --> ripor
+  cli --> git
+  cli --> nav
+  nav -->|sin ventana| google
+  nav -.->|"ripor login"| ripor
+  nav -.->|"azure login"| azure
+```
+
+- **CLI y MCP** tienen la misma superficie: cada comando de `agent/lib/cli/commands.ts` tiene herramienta en
+  `agent/lib/mcp/tools.ts` o una razón en `CLI_ONLY` (inicio de sesión o configuración). El servidor MCP valida los
+  parámetros contra el esquema de cada herramienta, los pasa como `--opcion=valor` y ejecuta de a una las
+  herramientas que usan el navegador.
+- **La web** usa las mismas herramientas del MCP más las suyas (`web/server/linky/tools.ts`) y arma las
+  instrucciones del modelo con `AGENTS.md` (desde "Uso diario") y las skills (`web/server/ai/system.ts`).
+- **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
+  Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
+  `azure login` abre una ventana efímera, sin perfil, y guarda solo la cookie de Azure. Azure y Ripor se escriben por
+  petición directa, no por el navegador.
+
+## Flujo de datos de un día
+
+1. **Leer.** `day` reúne en una llamada la actividad de Azure (REST), las reuniones de Calendar y los correos
+   (navegador sin ventana), los reportes de Ripor (HTTP), los commits y PRs (git y REST) y los borradores de chat.
+   Lo que no carga queda en `fuentes` y `errores`; el resto sale igual.
+2. **Proponer.** `ripor suggest` arma descripción, evidencia y horas desde Azure; `azure hours` reparte las horas
+   pendientes entre las Tasks del día y las reuniones confirmadas; `plan --day` valida el JSON del día contra la
+   jornada del perfil.
+3. **Preview.** Cada escritura se arma completa, se guarda en `~/.linky/last-*.json` (permisos `0600`) y se firma
+   con un hash SHA-256 (`snapshotHash`).
+4. **Aprobar y aplicar.** Con el "sí" de la persona, apply recibe ese hash, revalida reglas y estado del destino,
+   registra la operación como pendiente, escribe y verifica.
+5. **Reconciliar.** Si la red falla durante la escritura o la verificación no cuadra, la operación queda incierta y
+   bloquea su repetición hasta revisarla.
+
+## Escrituras
+
+```mermaid
+sequenceDiagram
+  actor P as Persona
+  participant A as Asistente o web
+  participant C as CLI de Linky
+  participant D as Azure, Ripor o Chat
+
+  A->>C: preview
+  C->>D: lee el estado actual
+  C-->>A: preview con snapshotHash, guardado en un archivo
+  A->>P: muestra el preview
+  P->>A: "sí" o botón Aprobar
+  A->>C: apply --approve --snapshot hash
+  C->>C: revalida reglas y que el hash coincida
+  C->>C: registro de la operación en pending
+  C->>D: escribe
+  C->>D: verifica el resultado
+  alt cuadra
+    C-->>A: ok
+  else falla la red o no cuadra
+    C-->>A: incierta: bloquea repetir esa operación
+    A->>C: reconcilia antes de repetir
+  end
+```
+
+| Destino | Preview | Aplicar | Registro | Si queda incierta |
+|---|---|---|---|---|
+| Azure, día completo | `preview --day` | `apply` | `idempotency.json`, por operación | `reconcile --key` |
+| Azure, una Task | `azure task preview` | `azure task apply` | `idempotency.json` | `azure task reconcile` |
+| Azure, horas | `azure hours` | `azure hours --apply` | `idempotency.json` | Revisar la Task en Azure |
+| Azure, papelera | `azure delete --id` | `azure delete --id --approve --snapshot <hash>` | — | Revisar la papelera en Azure |
+| Ripor | `ripor preview`, `ripor delete-preview` | `ripor apply` (`--delete-confirmed` para borrar) | `ripor-journal.json`; una entrada incierta bloquea todo Ripor | `ripor reconcile` |
+| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat reconcile` |
+
+Las escrituras de Azure llevan la revisión leída en el preview: si el work item cambió entretanto, Azure las rechaza.
+`azure task apply` también compara la huella de cada imagen adjunta.
+
+### Aprobación en la web
+
+El modelo solo solicita la escritura: la herramienta de aplicar no tiene ejecución propia (`APPROVALS` en
+`web/server/linky/tools.ts`). La solicitud corta el turno, queda en `approvals` (cifrada) y la interfaz muestra una
+tarjeta **Aprobar / Cancelar** con el preview vigente de la conversación y su huella.
+
+```mermaid
+sequenceDiagram
+  actor P as Persona
+  participant UI as Interfaz
+  participant S as Servidor web
+  participant M as Modelo
+  participant C as CLI de Linky
+  participant D as Azure o Ripor
+
+  P->>UI: "Registra mi día"
+  UI->>S: POST /api/chat
+  S->>M: turno con herramientas
+  M->>S: azure_hours / ripor_preview
+  S->>C: preview (proceso hijo de la persona)
+  C->>D: lee
+  C-->>S: preview + snapshotHash
+  Note over S: guarda el preview en la conversación<br>(Ripor: archivo propio con id)
+  M->>S: azure_hours_apply / ripor_apply
+  S-->>UI: tarjeta de aprobación (approvals: pending)
+  P->>UI: Aprobar
+  UI->>S: approval + id de la tarjeta
+  S->>S: ¿el preview vigente es el que mostró la tarjeta?
+  alt sí
+    S->>C: apply --approve --snapshot hash
+    C->>D: escribe y verifica
+    C-->>S: resultado
+    S-->>UI: aprobado y aplicado (o resultado incierto)
+  else cambió, no hay preview o ya se aplicó
+    S-->>UI: no se aplicó: pide un preview nuevo
+  end
+```
+
+- Un preview nuevo, uno con bloqueos o uno que falla dejan sin efecto los anteriores de la misma escritura.
+- Ripor (`web/server/linky/ripor.ts`): cada preview va a un archivo propio en `scratch/` de la persona y se aplica ese
+  archivo con su hash. Aplicado o incierto, se consume: una segunda aprobación no escribe dos veces. Las escrituras de
+  Ripor de una persona van de a una.
+- Una escritura aprobada corre hasta el final aunque se cierre la pestaña.
+- Cada aprobación o rechazo queda en la auditoría.
+
+## Módulos
+
+### Núcleo (`agent/lib/`)
+
+| Módulo | Responsabilidad |
+|---|---|
+| `cli/` | `main.ts` (entrada y comandos del día y de Ripor), un archivo por grupo (`azureCmd`, `taskCmd`, `hoursCmd`, `riporHttp`, `calendarCmd`, `mailCmd`, `chatCmd`, `devCmd`, `googleCmd`, `secretsCmd`), `day`, `doctor` y `alerts`; `commands.ts` (superficie y `CLI_ONLY`), `args.ts` (`--opcion valor` o `--opcion=valor`), `output.ts` (contrato de salida JSON) |
+| `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `tools.ts`: esquemas y traducción a argumentos del CLI |
+| `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
+| `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
+| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
+| `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
+| `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
+| `mail/` | Correos del día en Gmail, solo lectura |
+| `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
+| `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
+| `browser/` | Perfil compartido y su ciclo de vida (`shared.ts`), ventana de inicio de sesión (`launch.ts`), lectura de Google con fallas clasificadas (`googleRead.ts`), limpieza de huérfanos (`cleanup.ts`); `setup.ts` y `mcpAdapter.ts` para el modo navegador guiado |
+| `security/` | Servicio de secretos (`secretStore.ts`), bóveda cifrada (`vaultStore.ts`), auditoría de accesos (`secretAudit.ts`), secretos troceados para el límite de Windows (`chunkedSecret.ts`), PAT y su ciclo de vida, entrada oculta, URL de organización, directorio de datos fuera del repo (`paths.ts`), errores sin credenciales (`redact.ts`), huellas SHA-256 (`hash.ts`) |
+| `storage/` | `jsonFile.ts`: JSON locales con escritura atómica, carpeta `0700` y archivo `0600`; un archivo dañado es un error, nunca un registro vacío |
+| `profile/`, `onboarding/` | Perfil de la persona (`profile.json`) y su creación |
+| `alerts/`, `messaging/`, `evidence/`, `contrib/` | Avisos, borradores de mensajes del día, validación de enlaces e imágenes de evidencia, reglas de `npm run contribute` |
+
+`agent/agent.ts`, `agent/tools/` y `agent/channels/` son un adaptador opcional para el framework eve; el CLI, el MCP y
+la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`azure/access.ts`): el PAT de
+`azure connect` de la organización principal, u otra con `org`.
+
+### Web (`web/`)
+
+| Módulo | Responsabilidad |
+|---|---|
+| `server/index.ts`, `http.ts`, `routes.ts`, `errors.ts` | Arranque, cabeceras, límites de peticiones, rutas y errores (solo los esperados salen con su mensaje) |
+| `server/config.ts` | Configuración por variables de entorno, validada al arrancar |
+| `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
+| `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
+| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
+| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
+| `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |
+| `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |
+| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente |
+| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos, personas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
+
+Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
+
+## Una petición a la web
+
+```mermaid
+flowchart TD
+  req["Petición"] --> host{"¿Host permitido?"}
+  host -->|no| r421["421"]
+  host -->|"sí, fuera de /api"| spa["Interfaz"]
+  host -->|"sí, ruta /api"| origen{"¿POST, PUT, PATCH o DELETE<br>con Origin permitido?"}
+  origen -->|no| r403a["403"]
+  origen -->|sí| publica{"¿Ruta pública?<br>health, login, aceptar invitación"}
+  publica -->|sí| limite
+  publica -->|no| sesion{"¿Cookie linky_sid con sesión<br>vigente y cuenta activa?"}
+  sesion -->|"no, modo single y GET"| duena["Crea la sesión de la dueña"] --> csrf
+  sesion -->|"no, en otro caso"| r401["401"]
+  sesion -->|sí| csrf{"¿CSRF válido<br>en escrituras?"}
+  csrf -->|no| r403b["403"]
+  csrf -->|sí| rol{"¿Ruta de admin<br>y rol member?"}
+  rol -->|sí| r403c["403 y auditoría"]
+  rol -->|no| limite{"¿Dentro del límite de peticiones?<br>por sesión, o por IP sin sesión"}
+  limite -->|no| r429["429"]
+  limite -->|sí| ruta["Ruta"]
+  ruta --> datos[("Store: solo filas de la persona")]
+```
+
+Los Host y Origin permitidos son `LINKY_WEB_PUBLIC_URL`, `LINKY_WEB_EXTRA_URLS` y la dirección local de escucha
+(`http://<LINKY_WEB_HOST>:<puerto>`, `http://localhost:<puerto>`, `http://127.0.0.1:<puerto>`). El servidor HTTP
+(`web/server/http.ts`) es el mismo en el arranque y en las pruebas.
+
+Reglas de contraseña, bloqueo y sesión en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi); roles en
+[ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
+
+## Despliegue en el servidor del área
+
+`compose.servidor.yml`; instalación y operación en [web/README.md](../web/README.md#servidor-del-área).
+
+```mermaid
+flowchart LR
+  equipos(["Equipos del área<br>red interna"])
+  externo(["Origen fuera de<br>redes privadas"])
+
+  subgraph anfitrion["Servidor del área · compose.servidor.yml"]
+    subgraph borde["Red borde"]
+      proxy["proxy · Caddy 2.11.9<br>LINKY_SERVER_IP: 443 HTTPS, 80 → 308<br>TLS 1.2 y 1.3 · cabeceras de seguridad"]
+      web["linky-web · modo multi<br>4780 sin publicar<br>Host y Origin validados"]
+    end
+    subgraph datos["Red datos · interna, sin salida"]
+      pg[("postgres 18.7<br>Row Level Security")]
+    end
+    secretos[/"Secretos de Docker<br>master.key · ai.key · contraseñas"/]
+    vols[("Volúmenes<br>linky-data · linky-pg-data · linky-respaldos<br>proxy-data · proxy-config")]
+  end
+
+  servicios["Azure DevOps · proveedor de IA"]
+
+  equipos -->|"HTTPS por nombre o IP"| proxy
+  externo -.->|403| proxy
+  proxy -->|"HTTP dentro de la red borde"| web
+  web --> pg
+  web -->|HTTPS| servicios
+  secretos -.-> web
+  secretos -.-> pg
+  vols --- proxy
+  vols --- web
+  vols --- pg
+```
+
+| Capa | Control |
+|---|---|
+| Publicación | Puertos 443 y 80 solo en `LINKY_SERVER_IP`. En Windows, regla de firewall para `LocalSubnet`. |
+| `proxy` | Origen fuera de 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, loopback o fd00::/8: 403. Host distinto del nombre o la IP del servidor: 421. HTTP: 308 a `https://LINKY_SERVER_NAME`. TLS 1.2 y 1.3 con la CA interna o el certificado del área. HSTS, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cross-Origin-Opener-Policy: same-origin`; sin `Server`, `Via` ni `X-Powered-By`. |
+| `linky-web` | Host y Origin validados, sesión, CSRF y roles (ver [Una petición a la web](#una-petición-a-la-web)). |
+| `postgres` | Solo en la red `datos`, sin puertos publicados. La web entra con el rol `linky` (sin superusuario ni `BYPASSRLS`). |
+| Respaldos | `linky-web` respalda la base y los adjuntos cifrados en el volumen `linky-respaldos` (manifiesto con SHA-256, verificación, retención y prueba de restauración tras cada respaldo, sin la clave maestra). El estado y las alertas los ve el admin en **Personas → Plataforma** ([web/README.md](../web/README.md#respaldos-y-restauración)). |
+
+Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
+capacidades y `no-new-privileges`.
+
+## Verificación
+
+`npm run security` (`scripts/security.ts`) corre en orden `npm audit` de la raíz y de la web, `npm run scan` y las
+pruebas de seguridad del núcleo (bóveda, secretos, auditoría, PAT, URLs de organización, redirecciones) y de la web
+(accesos por rol en cada ruta, sesiones, CSRF, límites, contraseñas, cifrado de la base y de los adjuntos). Falla si un
+paso falla. Detalle en [CONTRIBUTING.md](../CONTRIBUTING.md#seguridad).
+
+Las pruebas de punta a punta (`web/tests/day-e2e.test.ts` por la API y `ui-e2e.test.ts` en Chrome o Edge sin ventana)
+usan el servidor web, el CLI y la interfaz compilada reales; solo el modelo y los servicios son simulados:
+
+```mermaid
+flowchart LR
+  prueba["Prueba (vitest)<br>modelo simulado y determinista"] --> web["Servidor web real<br>modo multi · SQLite temporal"]
+  nav["Chrome o Edge sin ventana<br>interfaz compilada"] -.->|ui-e2e| web
+  web -->|"proceso hijo por persona"| cli["CLI de Linky<br>NODE_OPTIONS=--import net-guard.mjs"]
+  cli -->|"dev.azure.com → 127.0.0.1"| fazure["Azure DevOps simulado<br>web/tests/e2e/fakes.ts"]
+  cli -->|"ripor.co → 127.0.0.1"| fripor["Ripor simulado<br>web/tests/e2e/fakes.ts"]
+  cli -.->|"otro destino o el navegador de Linky: bloqueado y anotado"| fuera(["Red real"])
+```
+
+Verifican que cada escritura llega una sola vez y con los datos aprobados, que sin aprobación (o cancelando) no se
+escribe nada, que cerrar la pestaña no corta una escritura aprobada y que el día suma la jornada.

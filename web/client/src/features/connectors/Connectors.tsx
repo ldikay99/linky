@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Connector, ConnectorsResponse } from "../../../../shared/protocol";
-import { Schemas, fieldErrors } from "../../../../shared/schemas";
+import { MSG } from "../../../../shared/messages";
+import { canScanRepos } from "../../../../shared/roles";
+import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api, type AzureOrg } from "../../api";
 import { useSession } from "../../state/session";
+import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
+/** Qué se pierde sin cada inicio de sesión, para el aviso cuando el servidor no puede abrirlo. */
+const LOGIN_NAME = { google: "Google", ripor: "Ripor", chat: "Google Chat" } as const;
+const LOGIN_LOSS = { google: "no lee tu Calendar ni tu Gmail", ripor: "no registra tu reporte en Ripor", chat: "no envía mensajes a Google Chat" } as const;
+
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch" };
-const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
+export const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
 
 export function useConnectors() {
   const [data, setData] = useState<ConnectorsResponse | null>(null);
@@ -153,7 +160,7 @@ export function LoginAction({ which, label, onDone }: { which: "google" | "ripor
   if (session && !session.interactiveLogin) {
     return (
       <p className="login-action__hint">
-        <Icon name="info" size={14} /> En este servidor el inicio de sesión de {which === "ripor" ? "Ripor" : "Google"} llega con la integración directa de Google Cloud. Mientras tanto, conéctalo desde Linky en tu equipo.
+        <Icon name="info" size={14} /> {LOGIN_NAME[which]} no se conecta desde este servidor. Sin esa conexión Linky {LOGIN_LOSS[which]}; pídele a quien administra Linky que la conecte. Puedes seguir con lo demás.
       </p>
     );
   }
@@ -223,7 +230,20 @@ function LogoutAction({ which, onDone }: { which: "google" | "ripor"; onDone: ()
 
 type Repo = string | { name?: string; path?: string };
 
+/** Repositorios: se registran en el equipo de la persona; en el servidor del área solo se explica (ver shared/roles.ts). */
 export function DevRepos({ onChange }: { onChange?: () => void }) {
+  const session = useSession();
+  if (session && !canScanRepos(session.tenancy)) {
+    return (
+      <p className="login-action__hint">
+        <Icon name="info" size={14} /> {MSG.repoLocalOnly}
+      </p>
+    );
+  }
+  return <DevReposList onChange={onChange} />;
+}
+
+function DevReposList({ onChange }: { onChange?: () => void }) {
   const [repos, setRepos] = useState<Repo[] | null>(null);
   const [root, setRoot] = useState("");
   const [busy, setBusy] = useState(false);
@@ -231,9 +251,13 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
   const toast = useToast();
   const confirm = useConfirm();
   const load = useCallback(async () => {
-    const r = await api.devRepos().catch(() => null);
-    const d = r?.data as { repos?: Repo[] } | null;
-    setRepos(d?.repos ?? []);
+    try {
+      const r = await api.devRepos();
+      setRepos((r.data as { repos?: Repo[] } | null)?.repos ?? []);
+    } catch (e) {
+      setRepos([]);
+      setError((e as Error).message);
+    }
   }, []);
   useEffect(() => {
     void load();
@@ -263,7 +287,7 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
           }
         }}
       >
-        <Input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Carpeta donde tienes tus repositorios" aria-label="Carpeta de repositorios" spellCheck={false} maxLength={500} aria-invalid={!!error} />
+        <Input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Carpeta donde tienes tus repositorios" aria-label="Carpeta de repositorios" spellCheck={false} maxLength={LIMITS.pathChars} aria-invalid={!!error} />
         <Button type="submit" icon="search" loading={busy}>
           Buscar
         </Button>
@@ -304,13 +328,13 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
           ))}
         </ul>
       ) : (
-        <p className="muted small">Aún no hay repositorios. Busca en la carpeta donde clonas tus proyectos.</p>
+        <EmptyState compact size={44} title="Aún no hay repositorios" text="Busca en la carpeta donde clonas tus proyectos: sus commits y PRs servirán de evidencia." />
       )}
     </div>
   );
 }
 
-function ConnectorCard({ c, onChanged, onAsk, refreshKey }: { c: Connector; onChanged: () => void; onAsk: (text: string) => void; refreshKey: number }) {
+function ConnectorCard({ c, onChanged, onAsk, onProfile, refreshKey }: { c: Connector; onChanged: () => void; onAsk: (text: string) => void; onProfile: () => void; refreshKey: number }) {
   const [open, setOpen] = useState(c.state !== "connected" && !c.optional);
   return (
     <section className={`conn conn--${c.state} ${open ? "is-open" : ""}`}>
@@ -324,7 +348,7 @@ function ConnectorCard({ c, onChanged, onAsk, refreshKey }: { c: Connector; onCh
         </span>
         <span className={`pill pill--${c.state}`}>
           <StatusDot state={c.state} />
-          {STATE_TEXT[c.state]}
+          {c.label ?? STATE_TEXT[c.state]}
         </span>
         <Icon name="chevronDown" size={16} className="conn__chev" />
       </button>
@@ -337,14 +361,21 @@ function ConnectorCard({ c, onChanged, onAsk, refreshKey }: { c: Connector; onCh
               ))}
             </ul>
           )}
-          {/* Los arreglos del CLI ("npm run linky -- …") aquí se hacen con los botones de abajo. */}
-          {c.fix && !/npm run|linky --/.test(c.fix) && (
+          {/* El servidor solo manda arreglos que se hacen desde la web (los del CLI aquí son los botones de abajo). */}
+          {c.fix && (
             <p className="conn__fix">
               <Icon name="info" size={14} /> {c.fix}
             </p>
           )}
           {c.id === "azure" && (
             <>
+              {c.hasOrg && c.profileDone === false && (
+                <div className="conn__row">
+                  <Button variant="primary" icon="steps" onClick={onProfile}>
+                    Configuración inicial
+                  </Button>
+                </div>
+              )}
               <AzureOrgs onChanged={onChanged} refreshKey={refreshKey} />
               <AzureConnect compact onDone={onChanged} />
             </>
@@ -372,12 +403,13 @@ function ConnectorCard({ c, onChanged, onAsk, refreshKey }: { c: Connector; onCh
   );
 }
 
-export function ConnectorsPanel({ open, onClose, state, onAsk }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors>; onAsk: (text: string) => void }) {
+export function ConnectorsPanel({ open, onClose, state, onAsk, onProfile }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors>; onAsk: (text: string) => void; onProfile: () => void }) {
   const { data, loading, error, load } = state;
   const [refreshKey, setRefreshKey] = useState(0);
+  // Una sola carga al abrir: si falla, el error queda a la vista y se reintenta con el botón (no en bucle).
   useEffect(() => {
-    if (open && !data && !loading) void load();
-  }, [open, data, loading, load]);
+    if (open && !data && !loading && !error) void load();
+  }, [open, data, loading, error, load]);
   const changed = () => {
     setRefreshKey((k) => k + 1);
     void load(true);
@@ -418,6 +450,10 @@ export function ConnectorsPanel({ open, onClose, state, onAsk }: { open: boolean
               c={c}
               refreshKey={refreshKey}
               onChanged={changed}
+              onProfile={() => {
+                onClose();
+                onProfile();
+              }}
               onAsk={(t) => {
                 onClose();
                 onAsk(t);

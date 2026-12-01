@@ -2,16 +2,19 @@
  * Comandos Ripor en modo HTTP: login (una vez), sesión, catálogo, listado, reconcile
  * y construcción de draft por flags. Las mutaciones siguen pasando por preview+apply del núcleo.
  */
-import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { RiporUiAdapter } from "../browser/adapter.js";
 import { createMockRiporUiAdapter } from "../browser/adapter.js";
+import { todayYmd } from "../planning/dates.js";
 import { linkyDataDir } from "../security/paths.js";
 import { loadOrEmptyRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate } from "../ripor/schedule.js";
-import { workTimeZone } from "../planning/schedule.js";
 import { loadRiporJournal, reconcileRiporJournalEntry } from "../ripor/journal.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
+import { errorLine } from "../security/redact.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
+import { argvHelpers, dateArg, type Argv } from "./args.js";
+import { LinkyError, printJson } from "./output.js";
 import type { RiporSetupInput } from "../ripor/setup.js";
 import type {
   RiporAreaProject,
@@ -44,38 +47,50 @@ export type RiporDraftPayload = {
   coverageProof?: RiporCoverageProof;
 };
 
-type Argv = { arg(flag: string): string | undefined; has(flag: string): boolean; all(flag: string): string[] };
+/** Perfil de Ripor listo para reportar; si falta, el error dice los tres pasos del onboarding. */
+export function requireRiporSetup(profile: RiporProfile | null): RiporProfile {
+  if (!profile?.setupComplete) {
+    throw new LinkyError("Falta ripor setup: npm run linky -- ripor login → ripor catalog --from-date <día ya reportado> → ripor setup", "npm run linky -- ripor login");
+  }
+  return profile;
+}
 
-export function argvHelpers(argv = process.argv): Argv {
+export function futureDateBlocker(dateYmd: string, now = new Date()): string | undefined {
+  const today = todayYmd(now);
+  return dateYmd > today ? `Fecha futura ${dateYmd} (hoy en la zona de la jornada: ${today}): no se reportan horas por adelantado.` : undefined;
+}
+
+type MockReports = Record<string, Array<{ id: string; hours: number; summary?: string }>>;
+type MockRiporState = { existing?: MockReports; nextId?: number; applyError?: string };
+
+/**
+ * Ripor simulado (`--mock` o LINKY_RIPOR_MODE=mock): nunca toca Ripor real. Con LINKY_RIPOR_MOCK_STATE=<archivo.json>
+ * sus reportes viven en ese archivo de un proceso a otro (preview y apply de punta a punta) y `applyError` simula un
+ * guardado incierto; sin él, cada proceso parte de `seed`.
+ */
+export async function mockRiporAdapter(seed?: { existing?: MockReports }): Promise<RiporUiAdapter> {
+  const file = process.env.LINKY_RIPOR_MOCK_STATE;
+  if (!file) return createMockRiporUiAdapter(seed);
+  const state = await readJsonFileOr<MockRiporState>(file, {});
+  const existing = state.existing ?? {};
+  const nextId = state.nextId ?? 1;
+  const adapter = createMockRiporUiAdapter({ existing: structuredClone(existing), nextId });
   return {
-    arg(flag) {
-      const i = argv.indexOf(flag);
-      return i >= 0 && argv[i + 1] ? argv[i + 1] : undefined;
-    },
-    has: (flag) => argv.includes(flag),
-    all(flag) {
-      const out: string[] = [];
-      argv.forEach((a, i) => {
-        if (a === flag && argv[i + 1]) out.push(argv[i + 1]);
-      });
-      return out;
+    ...adapter,
+    async applyUiAction(action) {
+      if (state.applyError) throw new Error(state.applyError);
+      const r = await adapter.applyUiAction(action);
+      if (r.ok) {
+        existing[action.dateYmd] = (await adapter.listReportsForDate(action.dateYmd)).map(({ id, hours, summary }) => ({ id, hours, summary }));
+        await writePrivateJson(file, { ...state, existing, nextId: action.op === "create" ? nextId + 1 : nextId });
+      }
+      return r;
     },
   };
 }
 
-/** Fecha local del dispositivo (zona/reloj del equipo). */
-/** "Hoy" en la zona de la jornada (Colombia por defecto), no en la del equipo. */
-export function todayLocalYmd(now = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: workTimeZone(), year: "numeric", month: "2-digit", day: "2-digit" }).format(now);
-}
-
-export function futureDateBlocker(dateYmd: string, now = new Date()): string | undefined {
-  const today = todayLocalYmd(now);
-  return dateYmd > today ? `Fecha futura ${dateYmd} (hoy en este dispositivo: ${today}): no se reportan horas por adelantado.` : undefined;
-}
-
 export async function riporAdapterFor(profile: RiporProfile, mock: boolean): Promise<RiporUiAdapter> {
-  if (mock) return createMockRiporUiAdapter();
+  if (mock) return mockRiporAdapter();
   return (await openRiporHttpFresh(profile)).adapter;
 }
 
@@ -117,7 +132,7 @@ export function fillDraftDefaults(draft: RiporDraftFields, profile: RiporProfile
  *   --date --notes --evidence (repetible) --hours --sustained --under-hours "motivo" --transporte --task --update <id>
  */
 export function draftPayloadFromFlags(a: Argv, profile: RiporProfile, now = new Date()): RiporDraftPayload {
-  const dateYmd = a.arg("--date") ?? todayLocalYmd(now);
+  const dateYmd = dateArg(a, now);
   const expected = expectedHoursForDate(dateYmd, profile.schedule);
   const hours = a.arg("--hours") !== undefined ? Number(a.arg("--hours")) : expected;
   const underReason = a.arg("--under-hours");
@@ -158,10 +173,6 @@ export function draftPayloadFromFlags(a: Argv, profile: RiporProfile, now = new 
   };
 }
 
-function print(obj: unknown) {
-  console.log(JSON.stringify(obj, null, 2));
-}
-
 export async function cmdRiporLogin(a: Argv) {
   const store = await resolveRiporSecretStore();
   let cookies;
@@ -180,13 +191,13 @@ export async function cmdRiporLogin(a: Argv) {
   }
   const session = { cookies, savedAt: new Date().toISOString(), source };
   await saveRiporSession(session, store);
-  print({ ok: true, backend: store.backend, session: describeRiporSession(session) });
+  printJson({ ok: true, backend: store.backend, session: describeRiporSession(session) });
 }
 
 export async function cmdRiporLogout() {
   const store = await resolveRiporSecretStore();
   await clearRiporSession(store);
-  print({ ok: true, message: "Sesión Ripor eliminada del almacén local. Para invalidarla del todo, cierra sesión en ripor.co." });
+  printJson({ ok: true, mensaje: "Sesión Ripor eliminada del almacén local. Para invalidarla del todo, cierra sesión en ripor.co." });
 }
 
 export async function cmdRiporSession(a: Argv, dataDir?: string) {
@@ -199,7 +210,7 @@ export async function cmdRiporSession(a: Argv, dataDir?: string) {
     const { adapter } = await openRiporHttpFresh(profile);
     live = (await adapter.ensureSession({ allowHeadedLogin: false })).status;
   }
-  print({ backend: store.backend, ...status, live: live ?? "(usa --check para validar contra Ripor)" });
+  printJson({ backend: store.backend, ...status, live: live ?? "(usa --check para validar contra Ripor)" });
 }
 
 function mergeTransports(observed: string[]): RiporTransportOption[] {
@@ -269,50 +280,48 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
     azureProjectHints: profile.azureProjectHints,
   };
 
-  const dir = linkyDataDir(dataDir);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const answersPath = path.join(dir, "ripor-setup-answers.json");
-  await writeFile(answersPath, JSON.stringify(answers, null, 2), { encoding: "utf8", mode: 0o600 });
+  const answersPath = path.join(linkyDataDir(dataDir), "ripor-setup-answers.json");
+  await writePrivateJson(answersPath, answers);
   const rawOut = a.arg("--raw-out");
   if (rawOut) {
     const { client } = await openRiporHttp(profile);
     // La página incluye la sesión (tokens): se redacta antes de escribir.
-    const redacted = JSON.stringify(
-      await client.getPageData(),
-      (k, v) => (/^(session|access_token|refresh_token|provider_token|provider_refresh_token|token)$/i.test(k) ? "[REDACTADO]" : v),
-      2,
+    const redacted: unknown = JSON.parse(
+      JSON.stringify(await client.getPageData(), (k, v) =>
+        /^(session|access_token|refresh_token|provider_token|provider_refresh_token|token)$/i.test(k) ? "[REDACTADO]" : v,
+      ),
     );
-    await writeFile(rawOut, redacted, { encoding: "utf8", mode: 0o600 });
+    await writePrivateJson(rawOut, redacted);
     warnings.push(`Datos crudos en ${rawOut}: contienen datos personales; no los subas al repo.`);
   }
 
   if (!answers.chosenAreaProjectLabel) warnings.push("Elige el proyecto de ÁREA (no el de Azure) y pásalo con: ripor setup --answers <file> --project \"<label>\".");
   if (!answers.chosenTransportLabel) warnings.push("Elige el transporte por defecto con --transporte \"<label>\".");
   if (!fromDate) warnings.push("Tip: ripor catalog --from-date <YYYY-MM-DD de un reporte ya hecho> da IDs exactos y verificados.");
-  print({
+  printJson({
     answersPath,
     areaProjects: areaProjects.map((p) => `${p.label}${p.code ? ` [${p.code}]` : ""}${p.verifiedFromUi ? " ✓" : ""}`),
     tasks: tasks.map((t) => t.label),
     transports: transports.map((t) => `${t.label}${t.verifiedFromUi ? " ✓" : " (no verificado)"}`),
     chosen: { project: answers.chosenAreaProjectLabel, task: answers.chosenTaskLabel, transport: answers.chosenTransportLabel },
     topLevelKeys: catalog?.topLevelKeys ?? [],
-    warnings,
-    next: `npm run linky -- ripor setup --answers "${answersPath}"`,
+    avisos: warnings,
+    siguiente: `npm run linky -- ripor setup --answers "${answersPath}"`,
   });
 }
 
 export async function cmdRiporList(a: Argv, dataDir?: string) {
   const profile = await loadOrEmptyRiporProfile(dataDir);
   const { adapter } = await openRiporHttpFresh(profile);
-  const dateYmd = a.arg("--date") ?? todayLocalYmd();
+  const dateYmd = dateArg(a);
   const reports = await adapter.reportsForDate(dateYmd);
   const total = reports.reduce((s, r) => s + r.hours, 0);
-  print({
+  printJson({
     dateYmd,
     expectedHours: expectedHoursForDate(dateYmd, profile.schedule),
     totalHours: total,
     reports: reports.map(({ raw: _raw, userId: _u, ...r }) => r),
-    warnings: reports
+    avisos: reports
       .filter((r) => r.evidenceDisplayed && r.evidence && r.evidenceDisplayed !== r.evidence)
       .map(
         (r) =>
@@ -328,7 +337,7 @@ export async function cmdRiporReconcile(a: Argv, dataDir?: string) {
     if (status !== "ok" && status !== "failed") throw new Error("reconcile --id requiere --status ok|failed (tras revisar con ripor list).");
     const row = await reconcileRiporJournalEntry(id, status, `reconciliado manualmente (${status})`, dataDir);
     if (!row) throw new Error(`Entrada de journal ${id} no encontrada.`);
-    print({ ok: true, entry: row });
+    printJson({ ok: true, entry: row });
     return;
   }
   const journal = await loadRiporJournal(dataDir);
@@ -341,10 +350,10 @@ export async function cmdRiporReconcile(a: Argv, dataDir?: string) {
       live[d] = (await adapter.reportsForDate(d)).map((r) => ({ id: r.id, hours: r.hours, description: r.description }));
     }
   }
-  print({
+  printJson({
     open,
     liveReportsByDate: live,
-    next: open.length
+    siguiente: open.length
       ? "Compara y marca cada entrada: ripor reconcile --id <journalId> --status ok|failed"
       : "Sin entradas abiertas.",
   });
@@ -355,7 +364,7 @@ export async function riporSuggestion(a: Argv, profile: RiporProfile, dataDir?: 
   const { resolveAzureAccess } = await import("./azureCmd.js");
   const { readDayActivity } = await import("../azure/activity.js");
   const { buildRiporNotes, parentEvidence, suggestionWarnings } = await import("../ripor/suggest.js");
-  const dateYmd = a.arg("--date") ?? todayLocalYmd();
+  const dateYmd = dateArg(a);
   const access = await resolveAzureAccess({ org: a.arg("--org"), dataDir });
   const activity = await readDayActivity({ organizationUrl: access.organizationUrl, auth: access.auth, dateYmd });
   const expectedHours = expectedHoursForDate(dateYmd, profile.schedule);
@@ -367,30 +376,34 @@ export async function riporSuggestion(a: Argv, profile: RiporProfile, dataDir?: 
   };
   // Para quien desarrolla: los PRs del día son evidencia alternativa (más concreta que la HU).
   const { devDay } = await import("./devCmd.js");
-  const dev = await devDay(dateYmd, dataDir).catch(() => undefined);
+  const warnings = suggestionWarnings(base);
+  const dev = await devDay(dateYmd, dataDir).catch((e: unknown) => {
+    warnings.push(`Desarrollo no leído (PRs como evidencia): ${errorLine(e)}`);
+    return undefined;
+  });
+  for (const err of dev?.errores ?? []) warnings.push(`PRs no leídos de ${err}`);
   const evidenciasAlternativas = dev?.prs.map((p) => ({ url: p.url, titulo: p.title, motivo: `PR ${p.event} ese día` })) ?? [];
-  return { dateYmd, ...base, evidenciasAlternativas, warnings: suggestionWarnings(base) };
+  return { dateYmd, ...base, evidenciasAlternativas, avisos: warnings };
 }
 
 /** `ripor preview --auto`: completa notas/evidencia/horas sustentadas con la sugerencia (lo explícito gana). */
-export async function autoDraftPayload(a: Argv, profile: RiporProfile, dataDir?: string): Promise<RiporDraftPayload & { warnings: string[] }> {
+export async function autoDraftPayload(a: Argv, profile: RiporProfile, dataDir?: string): Promise<RiporDraftPayload & { avisos: string[] }> {
   const s = await riporSuggestion(a, profile, dataDir);
   const argv = [...process.argv];
   if (!a.arg("--date")) argv.push("--date", s.dateYmd);
   if (!a.arg("--notes")) argv.push("--notes", s.notes);
   if (!a.all("--evidence").length && s.evidence) argv.push("--evidence", s.evidence.url);
   if (!a.arg("--sustained")) argv.push("--sustained", String(Math.min(s.sustainedHours, s.expectedHours)));
-  return { ...draftPayloadFromFlags(argvHelpers(argv), profile), warnings: s.warnings };
+  return { ...draftPayloadFromFlags(argvHelpers(argv), profile), avisos: s.avisos };
 }
 
 /** `ripor month`: días laborables del mes que faltan o están incompletos (festivos y fines de semana no se exigen). */
 export async function cmdRiporMonth(a: Argv, dataDir?: string) {
-  const profile = await loadOrEmptyRiporProfile(dataDir);
-  if (!profile.setupComplete) throw new Error("Falta ripor setup: npm run linky -- ripor login → ripor catalog --from-date <día ya reportado> → ripor setup");
+  const profile = requireRiporSetup(await loadOrEmptyRiporProfile(dataDir));
   const { classifyMonth, monthDays } = await import("../ripor/month.js");
-  const today = todayLocalYmd();
+  const today = todayYmd();
   const monthYm = a.arg("--month") ?? today.slice(0, 7);
-  if (!/^\d{4}-\d{2}$/.test(monthYm)) throw new Error("--month YYYY-MM");
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthYm)) throw new Error(`--month inválido: ${monthYm} (formato YYYY-MM).`);
   const { adapter } = await openRiporHttpFresh(profile);
   const days = monthDays(monthYm).filter((d) => d <= today);
   const reportedByDay: Record<string, number> = {};
@@ -409,13 +422,13 @@ export async function cmdRiporMonth(a: Argv, dataDir?: string) {
     for (const d of month.totales.diasPendientes) {
       try {
         const s = await riporSuggestion(argvHelpers(["", "", "--date", d]), profile, dataDir);
-        sugerencias.push({ fecha: d, descripcion: s.notes, evidencia: s.evidence?.url, horasAzure: s.sustainedHours, avisos: s.warnings });
+        sugerencias.push({ fecha: d, descripcion: s.notes, evidencia: s.evidence?.url, horasAzure: s.sustainedHours, avisos: s.avisos });
       } catch (e) {
-        sugerencias.push({ fecha: d, error: String((e as Error).message).split("\n")[0] });
+        sugerencias.push({ fecha: d, error: errorLine(e) });
       }
     }
   }
-  print({
+  printJson({
     mes: monthYm,
     resumen: month.totales,
     dias: month.dias.filter((d) => d.estado !== "futuro"),

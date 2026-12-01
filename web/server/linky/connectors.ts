@@ -4,8 +4,9 @@
  * al CLI por la variable de un solo uso LINKY_AZURE_PAT_INPUT y termina cifrado (llavero o bóveda).
  */
 import type { Connector, ConnectorsResponse, MeetingItem, ProfileForm } from "../../shared/protocol.js";
-import { ORG_URL_RE, PAT_RE } from "../../shared/schemas.js";
+import { toMinutes } from "../../shared/schemas.js";
 import type { UserRow } from "../store/db.js";
+import { CLI_HINT, cliError } from "./cliError.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
 type Check = { area: string; ok: boolean; detail?: string; fix?: string };
@@ -13,21 +14,84 @@ type Check = { area: string; ok: boolean; detail?: string; fix?: string };
 const CACHE_MS = 90_000;
 const cache = new Map<string, { at: number; value: ConnectorsResponse }>();
 
-export const validOrgUrl = (v: string) => ORG_URL_RE.test(v.trim());
-export const plausiblePat = (v: string) => PAT_RE.test(v.trim());
+/** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
+const webFix = (fix?: string) => (fix && !CLI_HINT.test(fix) && !/\b(npm|npx)\b|playwright|\bgit pull\b/i.test(fix) ? fix : undefined);
+
+/** Frase para una persona (sin prefijos del doctor, librerías ni comandos) y, si hace falta, el texto del estado. */
+function sentence(id: Connector["id"], checks: Check[]): { text: string; label?: string } {
+  const okAll = checks.length > 0 && checks.every((c) => c.ok);
+  const bad = (re: RegExp) => !checks.some((c) => re.test(c.area) && c.ok) || checks.some((c) => re.test(c.area) && !c.ok);
+  if (id === "google") return okAll ? { text: "Conectado: Linky lee tu Calendar y tu Gmail." } : { text: "Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail." };
+  if (id === "chat") return okAll ? { text: "Conectado: el chat de reporte está configurado." } : { text: "Opcional: el chat de reporte no está configurado." };
+  if (id === "dev") return okAll ? { text: "Conectado: hay repositorios registrados." } : { text: "Opcional: aún no hay repositorios registrados." };
+  if (id === "ripor") {
+    const noSession = bad(/^ripor sesión/);
+    const noSetup = bad(/^ripor setup/);
+    const journal = checks.some((c) => /^ripor journal/.test(c.area) && !c.ok);
+    if (!checks.length || noSession || noSetup) {
+      const what = noSession && noSetup ? "inicia sesión y elige tu proyecto" : noSession ? "inicia sesión" : "elige tu proyecto";
+      return { text: `Falta configurar Ripor: ${checks.length ? what : "inicia sesión y elige tu proyecto"}.`, label: "Falta configurar" };
+    }
+    if (journal) return { text: "Hay un registro de Ripor sin confirmar: pídele al asistente que lo concilie antes de repetirlo.", label: "Revisar" };
+    return { text: "Conectado: Ripor está listo para registrar tu día." };
+  }
+  return { text: "" };
+}
 
 function connector(id: Connector["id"], name: string, description: string, checks: Check[], optional: boolean): Connector {
-  if (!checks.length) return { id, name, description, state: optional ? "optional" : "disconnected", details: [], optional };
+  const { text, label } = sentence(id, checks);
   const bad = checks.filter((c) => !c.ok);
+  const none = !checks.length;
   return {
     id,
     name,
     description,
     optional,
-    state: bad.length === 0 ? "connected" : bad.length === checks.length && !optional ? "disconnected" : "attention",
-    details: checks.map((c) => `${c.area.replace(/^(azure|ripor) ?/, "") || c.area}: ${c.detail ?? ""}`.trim()),
-    fix: bad.find((c) => c.fix)?.fix,
+    state: none ? (optional ? "optional" : "disconnected") : bad.length === 0 ? "connected" : optional ? "optional" : bad.length === checks.length ? "disconnected" : "attention",
+    details: text ? [text] : checks.map((c) => `${c.area}: ${c.detail ?? ""}`.trim()),
+    fix: bad.map((c) => webFix(c.fix)).find(Boolean),
+    issues: bad.length || none ? (text ? [text] : []) : [],
+    ...(label && (bad.length || none) ? { label } : {}),
   };
+}
+
+/** Avisos generales (no son de un conector) en palabras claras: nada de nombres de librerías ni comandos. */
+const PROBLEM_TEXT: Array<[RegExp, string]> = [
+  [/^navegador/, "El navegador de Linky no está disponible en este servidor: Google y Ripor no se pueden conectar desde aquí. Avisa a quien administra Linky."],
+  [/^llavero/, "El almacén de secretos del servidor no está disponible. Avisa a quien administra Linky."],
+  [/^node/, "La versión de Node.js del servidor no es la recomendada. Avisa a quien administra Linky."],
+  [/^procesos/, "Hay navegadores de Linky abiertos sin uso. Pídele al asistente que los cierre."],
+  [/^linky/, "Hay una actualización de Linky. Avisa a quien administra Linky."],
+];
+const problemText = (c: Check) => PROBLEM_TEXT.find(([re]) => re.test(c.area))?.[1] ?? `${c.detail ?? c.area}${webFix(c.fix) ? ` — ${webFix(c.fix)}` : ""}`;
+
+const orgName = (url: string) => url.replace(/^https:\/\/(dev\.azure\.com\/)?/, "").replace(/\.visualstudio\.com\/?$/, "").replace(/\/$/, "");
+
+/**
+ * Azure en palabras claras: qué organización está conectada (y si es la principal) y qué falta, sin mostrar
+ * detalles técnicos del doctor (método del token, nombre de la persona, etc.).
+ */
+function azureConnector(checks: Check[]): Connector {
+  const base = connector("azure", "Azure DevOps", "HU, Tasks y horas en tus organizaciones.", checks, false);
+  if (!checks.length) return { ...base, hasOrg: false, profileDone: false, details: ["Aún no conectas ninguna organización de Azure."] };
+  const orgs = checks.flatMap((c) => {
+    const m = /^azure (https?:\/\/\S+?)( \(principal\))?$/.exec(c.area);
+    return m ? [{ name: orgName(m[1]), primary: Boolean(m[2]), ok: c.ok }] : [];
+  });
+  const profile = checks.find((c) => c.area === "azure perfil");
+  const profileDone = !!profile && !/^Sin onboarding/.test(profile.detail ?? "");
+  const good = orgs.filter((o) => o.ok);
+  const bad = orgs.filter((o) => !o.ok);
+  const parts: string[] = [];
+  if (good.length === 1 && good[0].primary) parts.push(`Conectado a ${good[0].name} como principal`);
+  else if (good.length) parts.push(`Conectado a ${good.map((o) => (o.primary ? `${o.name} (principal)` : o.name)).join(" y ")}`);
+  for (const o of bad) parts.push(`el token de ${o.name} no funciona: conéctala de nuevo`);
+  if (!orgs.length) parts.push("aún no conectas ninguna organización de Azure");
+  if (profile && !profileDone) parts.push("falta completar la configuración inicial (proyecto, rol y horario)");
+  else if (profile && !profile.ok) parts.push(profile.detail ?? "revisa tu token");
+  const line = parts.join(" · ");
+  const label = good.length && !bad.length && profile && !profileDone ? "Falta configurar" : undefined;
+  return { ...base, details: [line.charAt(0).toUpperCase() + line.slice(1)], hasOrg: good.length > 0, profileDone, ...(label ? { label } : {}) };
 }
 
 export function mapDoctor(checks: Check[]): ConnectorsResponse {
@@ -36,13 +100,20 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
   return {
     checkedAt: Date.now(),
     connectors: [
-      connector("azure", "Azure DevOps", "HU, Tasks y horas en tus organizaciones.", by(/^azure/), false),
+      azureConnector(by(/^azure(?! (sprint|ceco))/)),
       connector("google", "Google", "Calendar, Gmail y el acceso a Ripor con tu cuenta.", by(/^google/), false),
       connector("ripor", "Ripor", "Reporte diario de horas.", by(/^ripor/), false),
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
       connector("dev", "Repositorios", "Commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
     ],
-    problems: checks.filter((c) => !c.ok && !known.test(c.area)).map((c) => `${c.area}: ${c.detail ?? ""}${c.fix ? ` — ${c.fix}` : ""}`),
+    problems: [
+      ...checks.filter((c) => !c.ok && !known.test(c.area)).map(problemText),
+      // Reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo): avisos generales en palabras claras.
+      ...checks
+        .filter((c) => /^azure (sprint|ceco)$/.test(c.area) && !c.ok)
+        .flatMap((c) => (c.detail ?? "").split(" | ").filter(Boolean))
+        .map((m) => `${m.replace(/\.$/, "")}. Pídele al asistente que lo revise: te muestra la vista previa del arreglo y lo aplica con tu aprobación.`),
+    ],
   };
 }
 
@@ -52,7 +123,7 @@ export function createConnectors() {
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
     const r = await serializedFor(user.id, () => cli(ws, ["doctor"], { timeoutMs: 180_000 }));
     const checks = ((r.json as { checks?: Check[] } | null)?.checks ?? []).filter((c) => c && typeof c.area === "string");
-    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : r.text.split("\n")[0]] };
+    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : cliError(r.text)] };
     cache.set(user.id, { at: Date.now(), value });
     return value;
   }
@@ -96,7 +167,7 @@ export function createConnectors() {
 
   async function meetings(user: UserRow, ws: Workspace, date?: string): Promise<{ items: MeetingItem[]; error?: string }> {
     const r = await serializedFor(user.id, () => cli(ws, ["calendar", "meetings", ...(date ? ["--date", date] : [])], { timeoutMs: 180_000 }));
-    if (!r.ok || !r.json) return { items: [], error: r.text.split("\n")[0] };
+    if (!r.ok || !r.json) return { items: [], error: cliError(r.text) };
     const j = r.json as Record<string, unknown>;
     const titles = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as { title?: string; titulo?: string }).title ?? (x as { titulo?: string }).titulo ?? ""))).filter(Boolean) : []);
     const items: MeetingItem[] = [
@@ -127,47 +198,10 @@ export function createConnectors() {
     return r;
   }
 
-  /**
-   * Vencimiento real del token de la organización: primero se lee del correo que Azure envía al crearlo
-   * (azure expires --from-mail) y luego se toma el registrado. null si no hay forma de saberlo.
-   */
-  async function knownExpiry(ws: Workspace, organizationUrl: string): Promise<string | null> {
-    await cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 }).catch(() => null);
-    const key = (u: string) => u.trim().replace(/\/$/, "").toLowerCase();
-    const r = await cli(ws, ["azure", "orgs"], { timeoutMs: 60_000 });
-    const orgs = (r.json as { orgs?: Array<{ organizationUrl: string; expiresOn?: string }> } | null)?.orgs ?? [];
-    const v = orgs.find((o) => key(o.organizationUrl) === key(organizationUrl))?.expiresOn;
-    return v && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : null;
-  }
-
   async function saveProfile(user: UserRow, ws: Workspace, form: ProfileForm) {
-    const known = await knownExpiry(ws, form.organizationUrl);
-    // Solo si no hay correo ni fecha registrada: provisional a 90 días (lo recomendado al crear el token);
-    // Linky lo corrige al llegar el correo o al fallar el token.
-    const in90 = new Date(Date.now() + 90 * 86_400_000).toISOString().slice(0, 10);
-    const answers = {
-      organizationUrl: form.organizationUrl,
-      project: form.project,
-      occupation: form.occupation,
-      projectContext: form.projectContext,
-      assignedDisplayName: form.assignedDisplayName,
-      responsibleTag: form.responsibleTag || undefined,
-      huCreation: form.huCreation,
-      taskDelivery: "same_user",
-      taskClose: form.taskClose,
-      huClose: form.huClose,
-      mondayToThursday: form.mondayToThursday,
-      friday: form.friday,
-      lunchStart: form.lunchStart,
-      lunchEnd: form.lunchEnd,
-      lunchMinutes: minutes(form.lunchEnd) - minutes(form.lunchStart),
-      confirmScheduleInterpretation: true,
-      patExpiresOn: known ?? in90,
-      scopeChoice: "full_access",
-      fullAccessAcknowledged: true,
-      confirmDeviceTimeZone: true,
-    };
-    const r = await withTempJson(ws, answers, (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: 180_000 }));
+    // Vencimiento del PAT: se relee del correo de Azure al guardar; el onboarding toma el registrado o sigue sin él.
+    await cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 }).catch(() => null);
+    const r = await withTempJson(ws, onboardingAnswers(form), (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: 180_000 }));
     invalidate(user);
     return r;
   }
@@ -175,9 +209,29 @@ export function createConnectors() {
   return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, meetings, classifyMeeting, devRepos, devScan, devRemove, saveProfile };
 }
 
-function minutes(hhmm: string) {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
+/** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */
+export function onboardingAnswers(form: ProfileForm) {
+  return {
+    organizationUrl: form.organizationUrl,
+    project: form.project,
+    occupation: form.occupation,
+    projectContext: form.projectContext,
+    assignedDisplayName: form.assignedDisplayName,
+    responsibleTag: form.responsibleTag || undefined,
+    huCreation: form.huCreation,
+    taskDelivery: "same_user",
+    taskClose: form.taskClose,
+    huClose: form.huClose,
+    mondayToThursday: form.mondayToThursday,
+    friday: form.friday,
+    lunchStart: form.lunchStart,
+    lunchEnd: form.lunchEnd,
+    lunchMinutes: toMinutes(form.lunchEnd) - toMinutes(form.lunchStart),
+    confirmScheduleInterpretation: true,
+    scopeChoice: "full_access",
+    fullAccessAcknowledged: true,
+    confirmDeviceTimeZone: true,
+  };
 }
 
 export type Connectors = ReturnType<typeof createConnectors>;

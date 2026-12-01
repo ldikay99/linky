@@ -2,10 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ConnectorsResponse, MeetingItem, OnboardingStepId, ProfileForm, SessionInfo } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
-import { Isotype, Logotype, Mascot } from "../../ui/brand";
+import { EmptyState, Isotype, Logotype, Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, StatusDot, TextArea, useToast } from "../../ui/primitives";
-import { AzureConnect, DevRepos, LoginAction } from "../connectors/Connectors";
+import { canScanRepos } from "../../../../shared/roles";
+import { AzureConnect, DevRepos, LoginAction, STATE_TEXT } from "../connectors/Connectors";
 
 type Step = { id: OnboardingStepId; title: string; caption: string; icon: IconName; optional?: boolean };
 
@@ -85,6 +86,20 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
   const set = <K extends keyof ProfileForm>(k: K, v: ProfileForm[K]) => setF((x) => ({ ...x, [k]: v }));
+  // La organización ya conectada en el paso 1 va escrita: no se vuelve a pedir.
+  useEffect(() => {
+    let live = true;
+    api
+      .azureOrgs()
+      .then((r) => {
+        const org = r.primary ?? r.orgs[0]?.organizationUrl;
+        if (live && org) setF((x) => (x.organizationUrl ? x : { ...x, organizationUrl: org }));
+      })
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, []);
   // Mismas reglas que el servidor (shared/schemas): los errores salen junto a cada campo.
   const [tried, setTried] = useState(false);
   const check = Schemas.profile.safeParse(f);
@@ -119,11 +134,11 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
       </div>
       <Field label="¿De qué trata tu proyecto?" error={err("projectContext")}>{(id) => <TextArea id={id} rows={3} value={f.projectContext} onChange={(e) => set("projectContext", e.target.value)} placeholder="Una o dos frases sobre el proyecto y su propósito." />}</Field>
       <div className="form__grid form__grid--4">
-        <Field label="Lun–Jue entrada">{(id) => <Input id={id} type="time" value={f.mondayToThursday.start} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, start: e.target.value })} />}</Field>
+        <Field label="Lun–Jue entrada" error={err("mondayToThursday.start")}>{(id) => <Input id={id} type="time" value={f.mondayToThursday.start} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, start: e.target.value })} />}</Field>
         <Field label="Lun–Jue salida" error={err("mondayToThursday.end")}>{(id) => <Input id={id} type="time" value={f.mondayToThursday.end} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, end: e.target.value })} />}</Field>
-        <Field label="Viernes entrada">{(id) => <Input id={id} type="time" value={f.friday.start} onChange={(e) => set("friday", { ...f.friday, start: e.target.value })} />}</Field>
+        <Field label="Viernes entrada" error={err("friday.start")}>{(id) => <Input id={id} type="time" value={f.friday.start} onChange={(e) => set("friday", { ...f.friday, start: e.target.value })} />}</Field>
         <Field label="Viernes salida" error={err("friday.end")}>{(id) => <Input id={id} type="time" value={f.friday.end} onChange={(e) => set("friday", { ...f.friday, end: e.target.value })} />}</Field>
-        <Field label="Almuerzo desde">{(id) => <Input id={id} type="time" value={f.lunchStart} onChange={(e) => set("lunchStart", e.target.value)} />}</Field>
+        <Field label="Almuerzo desde" error={err("lunchStart")}>{(id) => <Input id={id} type="time" value={f.lunchStart} onChange={(e) => set("lunchStart", e.target.value)} />}</Field>
         <Field label="Almuerzo hasta" error={err("lunchEnd")}>{(id) => <Input id={id} type="time" value={f.lunchEnd} onChange={(e) => set("lunchEnd", e.target.value)} />}</Field>
       </div>
       <div className="form__grid">
@@ -189,8 +204,15 @@ function MeetingsStep() {
     void load();
   }, [load]);
   const classify = async (title: string, action: "confirm" | "ignore") => {
+    const before = items;
     setItems((xs) => xs?.map((x) => (x.title === title ? { ...x, status: action === "confirm" ? "confirmed" : "ignored" } : x)) ?? null);
-    await api.classifyMeeting(title, action).catch((e: Error) => toast("error", e.message));
+    try {
+      await api.classifyMeeting(title, action);
+    } catch (e) {
+      // No quedó guardado: la lista vuelve a como estaba.
+      setItems(before);
+      toast("error", (e as Error).message);
+    }
   };
   if (!items) {
     return (
@@ -203,7 +225,7 @@ function MeetingsStep() {
   return (
     <div className="meetings">
       {error && <p className="muted">No se pudo leer el calendario ({error}). Puedes seguir y hacerlo luego desde el chat.</p>}
-      {!items.length && !error && <p className="muted">No hay eventos por clasificar hoy.</p>}
+      {!items.length && !error && <EmptyState title="No hay eventos por clasificar hoy" text="Cuando tengas reuniones en el calendario, aquí eliges cuáles cuentan como trabajo. También puedes hacerlo luego desde el chat." />}
       <ul className="meetings__list">
         {items.map((m) => (
           <li key={m.title} className={`meeting meeting--${m.status}`}>
@@ -223,16 +245,19 @@ function MeetingsStep() {
   );
 }
 
-export function Onboarding({ session, connectors, reload, onClose, onFinish }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void }) {
-  const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded ? "steps" : "welcome");
-  const [index, setIndex] = useState(0);
-  const step = STEPS[index];
+export function Onboarding({ session, connectors, reload, onClose, onFinish, startAt }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void; startAt?: OnboardingStepId }) {
+  const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded || startAt ? "steps" : "welcome");
+  // Repositorios solo en el equipo de la persona (ver shared/roles.ts).
+  const steps = useMemo(() => STEPS.filter((s) => s.id !== "dev" || canScanRepos(session.tenancy)), [session.tenancy]);
+  const [index, setIndex] = useState(() => Math.max(0, steps.findIndex((s) => s.id === startAt)));
+  const step = steps[index];
 
   const done = useMemo(() => {
     const s = (id: string) => stateFor(connectors, id) === "connected";
+    const azureCard = connectors?.connectors.find((c) => c.id === "azure");
     return {
-      azure: s("azure") || stateFor(connectors, "azure") === "attention",
-      profile: !!connectors?.connectors.find((c) => c.id === "azure")?.details.some((d) => d.startsWith("perfil")),
+      azure: !!azureCard?.hasOrg,
+      profile: azureCard?.profileDone === true,
       google: s("google"),
       ripor: s("ripor"),
       chat: s("chat"),
@@ -242,7 +267,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
     } as Record<OnboardingStepId, boolean>;
   }, [connectors]);
 
-  const next = () => (index < STEPS.length - 1 ? setIndex(index + 1) : onFinish());
+  const next = () => (index < steps.length - 1 ? setIndex(index + 1) : onFinish());
 
   if (phase === "welcome") return <Welcome name={session.user.name} onStart={() => setPhase("steps")} onSkip={onFinish} />;
 
@@ -254,7 +279,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
           <span>Configuración inicial</span>
         </div>
         <ol className="onb__steps">
-          {STEPS.map((s, i) => (
+          {steps.map((s, i) => (
             <li key={s.id}>
               <button type="button" className={`onb__step ${i === index ? "is-current" : ""} ${done[s.id] ? "is-done" : ""}`} onClick={() => setIndex(i)}>
                 <span className="onb__num">{done[s.id] ? <Icon name="check" size={13} strokeWidth={2.2} /> : i + 1}</span>
@@ -272,14 +297,14 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
       </aside>
       <section className="onb__main">
         <div className="onb__progress" aria-hidden="true">
-          <span style={{ transform: `scaleX(${(index + 1) / STEPS.length})` }} />
+          <span style={{ transform: `scaleX(${(index + 1) / steps.length})` }} />
         </div>
         <div className="onb__card" key={step.id}>
           <div className="onb__icon">
             <Icon name={step.icon} size={22} />
           </div>
           <p className="onb__eyebrow">
-            Paso {index + 1} de {STEPS.length}
+            Paso {index + 1} de {steps.length}
             {step.optional ? " · Opcional" : ""}
           </p>
           <h2 className="onb__title">{step.title}</h2>
@@ -358,13 +383,26 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish }: {
               <>
                 <p className="lead">Así quedó todo. Puedes volver a cualquier paso o empezar a registrar tu día.</p>
                 <ul className="review">
-                  {connectors?.connectors.map((c) => (
-                    <li key={c.id}>
-                      <StatusDot state={c.state} />
-                      <span>{c.name}</span>
-                      <small>{c.state === "connected" ? "Conectado" : c.state === "optional" ? "Opcional" : c.state === "attention" ? "Revisar" : "Sin conectar"}</small>
-                    </li>
-                  )) ?? <Spinner />}
+                  {connectors?.connectors.map((c) => {
+                    // Qué falta, en palabras, y el paso donde se completa.
+                    const target: OnboardingStepId | null = c.id === "azure" && c.hasOrg && c.profileDone === false ? "profile" : c.state === "connected" ? null : c.id;
+                    const at = target ? steps.findIndex((x) => x.id === target) : -1;
+                    return (
+                      <li key={c.id}>
+                        <StatusDot state={c.state} />
+                        <div className="review__text">
+                          <span>{c.name}</span>
+                          <small>{c.id === "azure" ? c.details[0] : (c.issues?.[0] ?? c.details[0])}</small>
+                        </div>
+                        <small>{c.label ?? STATE_TEXT[c.state]}</small>
+                        {at >= 0 && (
+                          <Button size="sm" variant="ghost" onClick={() => setIndex(at)}>
+                            Completar
+                          </Button>
+                        )}
+                      </li>
+                    );
+                  }) ?? <Spinner />}
                 </ul>
               </>
             )}

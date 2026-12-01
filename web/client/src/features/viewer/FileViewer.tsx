@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { MSG } from "../../../../shared/messages";
 import type { Attachment, FilePreview } from "../../../../shared/protocol";
-import { api } from "../../api";
+import { ApiError, api } from "../../api";
 import { cachedUrl, getFile } from "../../fileCache";
 import { Icon, kindIcon } from "../../ui/icons";
 import { sanitize } from "../../ui/Markdown";
 import { IconButton, Overlay, Spinner, formatBytes } from "../../ui/primitives";
 
 const NATIVE_IMG = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon)$/;
+
+/** Mensaje para la persona: el del servidor si lo hay; si falló el decodificador (PDF, HEIC, TIFF), uno corto. */
+const openError = (e: unknown) => (e instanceof ApiError ? e.message : MSG.fileOpen);
 
 function useZoom() {
   const [scale, setScale] = useState(1);
@@ -60,7 +64,7 @@ function ImageView({ att }: { att: Attachment }) {
         decoded = att.mediaType === "image/tiff" ? await decodeTiff(buf) : await decodeHeic(buf);
         if (alive) setSrc(decoded);
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) setError(openError(e));
       }
     })();
     return () => {
@@ -108,7 +112,7 @@ function PdfPage({ doc, n, scale }: { doc: PdfDoc; n: number; scale: number }) {
     if (!visible) return;
     let task: { cancel(): void } | null = null;
     let alive = true;
-    void doc.getPage(n).then((page) => {
+    doc.getPage(n).then((page) => {
       if (!alive || !canvas.current) return;
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const vp = page.getViewport({ scale: scale * dpr });
@@ -120,7 +124,7 @@ function PdfPage({ doc, n, scale }: { doc: PdfDoc; n: number; scale: number }) {
       const t = page.render({ canvasContext: c.getContext("2d")!, viewport: vp, canvas: c });
       task = t;
       t.promise.catch(() => undefined);
-    });
+    }, () => undefined); // página que no se pudo leer: queda en blanco, el resto del PDF se ve
     return () => {
       alive = false;
       task?.cancel();
@@ -150,15 +154,15 @@ function PdfView({ att }: { att: Attachment }) {
         loaded = (await pdfjs.getDocument({ data, enableXfa: false, cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/", wasmUrl: "/pdfjs/wasm/" }).promise) as unknown as PdfDoc;
         if (alive) setDoc(loaded);
       } catch (e) {
-        if (alive) setError((e as Error).message);
+        if (alive) setError(openError(e));
       }
     })();
     return () => {
       alive = false;
-      void loaded?.destroy();
+      loaded?.destroy().catch(() => undefined);
     };
   }, [att]);
-  if (error) return <p className="muted pad">No se pudo abrir el PDF: {error}</p>;
+  if (error) return <p className="muted pad">{error}</p>;
   if (!doc) return <div className="center pad"><Spinner size={26} /></div>;
   return (
     <div className="v-pdf">

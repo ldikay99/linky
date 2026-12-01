@@ -1,12 +1,15 @@
 ---
 name: azure-boards
-description: Adaptador eve opcional. La guía canónica agnóstica está en skills/linky-azure-boards/SKILL.md.
+description: Adaptador opcional para el framework eve. La guía de Azure Boards está en skills/linky-azure-boards/SKILL.md.
 ---
 
 # Adaptador eve (opcional)
 
-Usa las tools `linky_*` solo si corres el agente eve. Fuente de verdad:
+Solo si corres el agente eve (`npm run dev`). Herramientas en `agent/tools/`: `linky_status`, `linky_build_day_plan`,
+`linky_preview_azure_changes`, `linky_apply_azure_changes` (con `approval: always()`) y `linky_draft_day_messages`.
 
-`skills/linky-azure-boards/SKILL.md`
-
-Apply con `approval: always()`. No actives schedules al instalar.
+- Leen el PAT sin organización (cuenta `pat` del llavero, guardada por `onboarding`) o `LINKY_AZURE_PAT`; no los PAT
+  por organización de `azure connect`.
+- El JSON del día de estas herramientas no admite `partialDay`, `fields`, `stateOnly` ni `minutesEstimate`; para eso,
+  el CLI o el MCP (`skills/linky-azure-boards/SKILL.md`).
+- No actives tareas programadas al instalar.

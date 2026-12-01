@@ -14,10 +14,14 @@ import { validateOrganizationUrl } from "../security/orgUrl.js";
 import {
   detectDeviceTimeZone,
   FULL_ACCESS_WARNING,
+  isValidIanaTimeZone,
+  systemClock,
   validatePatLifecycleInput,
   type PatScopeChoice,
   type Clock,
 } from "../security/patLifecycle.js";
+import { loadAzureOrgs, orgKey } from "../azure/orgs.js";
+import { ymdInTimeZone } from "../planning/dates.js";
 import { interpretAmbiguousWorkweekText } from "../planning/scheduleParse.js";
 import type { ClosePolicy, HuCreationPolicy, LinkyProfile } from "../types.js";
 
@@ -55,7 +59,11 @@ export type OnboardingAnswers = {
   holidays?: string[];
   absences?: string[];
   patCreatedOn?: string;
-  patExpiresOn: string;
+  /**
+   * No se le pregunta a la persona. Sin él se usa el que registró `azure connect` / `azure expires --from-mail` para
+   * la organización; si tampoco hay, se sigue sin fecha (Linky detecta el token vencido al fallar).
+   */
+  patExpiresOn?: string;
   deviceTimeZone?: string;
   confirmDeviceTimeZone?: boolean;
   scopeChoice?: PatScopeChoice;
@@ -77,9 +85,20 @@ export const ONBOARDING_QUESTIONS: Array<{ id: string; prompt: string; once: tru
   { id: "huRefine", prompt: "¿Quién REFINA las HU? (misma o distinta política)", once: true },
   { id: "schedule", prompt: "Confirmar horario: lun–jue 08:30–18:00 y viernes 08:00–17:00 (interpretación del texto ambiguo)", once: true },
   { id: "lunchMinutes", prompt: "¿Cuánto dura el almuerzo (minutos)? Obligatorio; no inventar.", once: true },
-  { id: "patExpiresOn", prompt: "Vencimiento PAT YYYY-MM-DD (user-reported; recomendado crear el PAT a 90 días)", once: true },
-  { id: "scopeChoice", prompt: "Scopes: full_access (recomendado, ack requerido) | work_items_rw (mínimo)", once: true },
+  { id: "scopeChoice", prompt: "Scopes del PAT: full_access (recomendado, a 90 días; ack requerido) | work_items_rw (mínimo)", once: true },
 ];
+
+/**
+ * Vencimiento que registró `azure connect` / `azure expires --from-mail` para la organización. Una fecha pasada o
+ * inválida no sirve de recordatorio: se sigue sin ella (el token vencido se detecta al fallar).
+ */
+async function registeredExpiry(organizationUrl: string, tz: string, deps: { dataDir?: string; clock?: Clock; nowMs?: number }): Promise<string | undefined> {
+  const entry = (await loadAzureOrgs(deps.dataDir)).orgs.find((o) => orgKey(o.organizationUrl) === orgKey(organizationUrl));
+  const v = entry?.expiresOn;
+  if (!v || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return undefined;
+  const today = ymdInTimeZone(deps.nowMs ?? (deps.clock ?? systemClock).nowMs(), isValidIanaTimeZone(tz) ? tz : "UTC");
+  return v > today ? v : undefined;
+}
 
 export async function runOnboarding(
   answers: OnboardingAnswers,
@@ -115,7 +134,6 @@ export async function runOnboarding(
 
   const org = validateOrganizationUrl(answers.organizationUrl);
   if (!answers.pat.trim()) throw new Error("PAT requerido.");
-  if (!answers.patExpiresOn?.trim()) throw new Error("patExpiresOn obligatorio (user-reported).");
 
   const ambiguous = interpretAmbiguousWorkweekText(
     answers.ambiguousScheduleText ??
@@ -133,9 +151,10 @@ export async function runOnboarding(
   }
 
   const scopeChoice: PatScopeChoice = answers.scopeChoice ?? "work_items_rw";
+  const expiresOn = answers.patExpiresOn?.trim() || (await registeredExpiry(org.organizationUrl, tz, deps));
   const life = validatePatLifecycleInput({
     createdOn: answers.patCreatedOn,
-    expiresOn: answers.patExpiresOn,
+    expiresOn,
     deviceTimeZone: tz,
     scopeChoice,
     fullAccessAcknowledged: answers.fullAccessAcknowledged,
@@ -225,7 +244,7 @@ export async function runOnboarding(
       notes: [
         ...probe.notes,
         `${patStatusLabel(true)} vía ${saved.backend}.`,
-        "Estados por defecto: planeación / en curso / entregado. Cierre solo con intención explícita + aprobación separada.",
+        "Estados: planeación / en curso / entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
       ],
     },
     processCache,

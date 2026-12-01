@@ -1,0 +1,163 @@
+# Guía de administración
+
+Para quien opera Linky en el servidor del área (rol `admin` y acceso al servidor). El detalle de cada variable y
+comando está en [web/README.md](../web/README.md); aquí va el orden y las decisiones. Para el día a día de las
+personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.md).
+
+## Contenido
+
+1. [Instalación en el servidor](#instalación-en-el-servidor)
+2. [Cuentas e invitaciones](#cuentas-e-invitaciones)
+3. [Roles](#roles)
+4. [Secretos y clave maestra](#secretos-y-clave-maestra)
+5. [Actualizaciones](#actualizaciones)
+6. [Verificación de seguridad](#verificación-de-seguridad)
+7. [Respaldos](#respaldos)
+8. [Monitoreo](#monitoreo)
+
+## Instalación en el servidor
+
+Linky corre en modo `multi` (cuentas con contraseña, un espacio por persona) con tres servicios de Docker: `proxy`
+(Caddy, HTTPS), `linky-web` y `postgres`. Diagrama y controles por capa:
+[ARQUITECTURA.md](ARQUITECTURA.md#despliegue-en-el-servidor-del-área).
+
+Requisitos: Docker con Compose, Node.js y git en el servidor, una IP fija en la red interna y un nombre para entrar
+(DNS interno o nombre del equipo).
+
+```bash
+git clone https://github.com/ldikay99/linky.git
+cd linky
+cp .env.servidor.example .env.servidor   # nombre, IP, puertos, certificado, proveedor de IA
+npm run servidor:up                      # crea los secretos que falten, compila, levanta y espera a que todo esté sano
+npm run servidor:ca                      # solo con LINKY_TLS=internal: copia la CA interna a ./linky-ca.crt
+npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
+```
+
+1. **`.env.servidor`**: `LINKY_SERVER_NAME`, `LINKY_SERVER_IP`, `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT`, `LINKY_TLS` y el
+   proveedor de IA (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`). La clave del proveedor va en `.secrets/ai.key`, nunca en el
+   `.env`. Tabla completa: [web/README.md](../web/README.md#envservidor).
+2. **Certificado**: con `LINKY_TLS=internal`, instala `linky-ca.crt` en los equipos del área como entidad raíz de
+   confianza (Windows, como administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con el
+   certificado del área (`.secrets/tls/linky.crt` y `linky.key`) no se instala nada.
+3. **Firewall**: los puertos se publican solo en `LINKY_SERVER_IP`. En Windows con Docker Desktop el filtro por red lo
+   hace el firewall (regla de ejemplo en [web/README.md](../web/README.md#instalar)).
+4. **Primera cuenta admin**: el comando anterior imprime su enlace de activación. Entrégalo a esa persona.
+5. **Comprobar**: `npm run servidor:ps` debe mostrar los tres servicios sanos, y la web abrir en
+   `https://<LINKY_SERVER_NAME>`.
+
+Las personas no configuran su IA: el proveedor y la clave los define quien despliega.
+
+## Cuentas e invitaciones
+
+Nadie tiene contraseña por defecto. Cada persona fija la suya con un enlace de un solo uso que vence en
+`LINKY_WEB_INVITE_HOURS` (72 h).
+
+- **Crear una cuenta**: en la web, menú de tu cuenta → **Personas** → nombre, correo y rol (**Miembro** o **Admin**) → **Crear cuenta**; copia el enlace que aparece y envíaselo a la persona.
+- **Enlace nuevo** (invitación vencida, contraseña olvidada): en **Personas**, o
+  `npm run servidor:cuentas -- enlace --correo <correo>`. Invalida los anteriores y quita el bloqueo.
+- **Desbloquear** (5 intentos fallidos por cuenta, 20 por IP): en **Personas**, o
+  `npm run servidor:cuentas -- desbloquear --correo <correo>`. El bloqueo también vence solo (1 minuto, y se duplica
+  con cada fallo hasta 1 hora).
+- **Desactivar** a quien sale del área: en **Personas** (queda como «Desactivada»; **Reactivar** la devuelve).
+- **Ver cuentas**: `npm run servidor:cuentas -- lista`.
+- **Recuperar el acceso de admin** si nadie puede entrar: `npm run servidor:cuentas -- admin --correo … --nombre …`.
+
+Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi).
+
+<p align="center">
+  <img src="assets/web-personas.png" alt="Panel Personas" width="720">
+</p>
+
+## Roles
+
+| Rol | Quién | Puede |
+|---|---|---|
+| `member` | Cada persona del área | Registrar su propio día y gestionar lo suyo |
+| `admin` | Responsable de Linky | Lo mismo, más crear, desactivar y desbloquear cuentas, asignar roles, generar enlaces y consultar auditoría y accesos a secretos |
+
+Ningún rol puede leer conversaciones, memoria, adjuntos ni tokens de otra persona, ni aprobar en su nombre: están
+cifrados con claves por persona. Un admin no puede cambiar su propio rol ni desactivarse. Detalle y política de
+aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, para no depender de una sola persona.
+
+## Secretos y clave maestra
+
+| Qué | Dónde |
+|---|---|
+| Clave maestra (32 bytes) | `.secrets/master.key`; la crea `servidor:up` una sola vez, con permisos `0600`, sin imprimirla |
+| Clave del proveedor de IA | `.secrets/ai.key` |
+| Contraseñas de PostgreSQL | `.secrets/postgres-admin.password`, `.secrets/postgres.password` |
+| Certificado del área | `.secrets/tls/` |
+| PAT, sesiones de Ripor y de Google de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
+
+Reglas:
+
+- **No cambies ni pierdas `master.key`.** Cambiarla deja ilegibles los datos cifrados; un respaldo sin ella no se
+  puede leer. Guárdala aparte de los respaldos, en un lugar con acceso restringido ([DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#claves)).
+- `.secrets/` está fuera de git. No copies su contenido a chats, tickets ni correos.
+- Cada lectura, escritura y borrado de un secreto queda registrado sin su valor: **Personas → Secretos** en la web, o
+  `npm run linky -- secrets audit` fuera de ella.
+- Si una persona pega un token en un chat o se filtra uno, que lo reemplace: nuevo PAT y **Conectores → Azure DevOps**.
+- Secretos fuera de `.secrets/`: `LINKY_SECRETS_DIR` cambia la carpeta (va en el entorno de la terminal, porque
+  `servidor:up` la lee ahí).
+
+## Actualizaciones
+
+```bash
+git pull
+npm run servidor:up    # recompila y recrea lo que cambió; espera a que los tres servicios estén sanos
+npm run servidor:ps
+```
+
+- Las migraciones de la base se aplican solas al arrancar, cada una en su transacción. Una migración ya aplicada no
+  se edita; si la base está en una versión más nueva que el código, la web no arranca ([migraciones](../web/README.md#migraciones)).
+- Haz un respaldo antes de actualizar ([Respaldos](#respaldos)) y corre la verificación después.
+- Las personas que usan Linky en su equipo ven el aviso en `doctor` («Hay N cambio(s) nuevo(s) de Linky») y actualizan
+  con `git pull && npm install`.
+- Imágenes: se revisan con Trivy ([web/README.md](../web/README.md#operar)).
+
+## Verificación de seguridad
+
+```bash
+npm run security           # dependencias, secretos en el repo, accesos por rol, cifrado, sesiones y límites
+npm run security -- --pg   # además, las pruebas de la web contra PostgreSQL real (levanta su contenedor)
+```
+
+Sale con código 1 si algún paso falla y resume cada paso al final. Córrela después de cada actualización y antes de
+dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seguridad). Complementa con:
+
+- `npm run scan`: busca secretos en el repo (también corre en el pre-commit).
+- Revisar **Personas → Auditoría**: inicios de sesión fallidos o bloqueados, accesos denegados y acciones de admin.
+- Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
+
+## Respaldos
+
+Los respaldos de la base de datos y de los adjuntos, con su restauración, están en
+[web/README.md](../web/README.md#respaldos). La regla de retención y cifrado: [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#respaldos).
+
+Lo que hay que cubrir, por volumen:
+
+| Volumen | Contenido |
+|---|---|
+| `linky-servidor_linky-pg-data` | Base PostgreSQL |
+| `linky-servidor_linky-data` | Adjuntos cifrados y espacios de cada persona |
+| `linky-servidor_proxy-data` | CA interna y certificados emitidos |
+
+La clave maestra se respalda aparte y nunca junto con los datos.
+
+## Monitoreo
+
+Qué se puede revisar hoy:
+
+| Qué | Cómo |
+|---|---|
+| Estado y salud de los servicios | `npm run servidor:ps` |
+| La web responde | `GET https://<LINKY_SERVER_NAME>/api/health` devuelve `{"ok":true}` |
+| Logs de un servicio | `docker compose --env-file .env.servidor -f compose.servidor.yml logs --tail 200 linky-web` (o `proxy`, `postgres`) |
+| Uso de la plataforma | **Personas → Auditoría** y **Secretos** |
+| Respuestas 429 | Una persona o IP superó el límite de peticiones ([límites](../web/README.md#cuentas-y-acceso-modo-multi)) |
+
+Los logs no llevan contraseñas, tokens ni contenido de conversaciones. Si el monitoreo del área incorpora más
+controles, documéntalos en [web/README.md](../web/README.md).
+
+Revisa a diario que los tres servicios estén sanos y que haya respaldo reciente; cada semana, la auditoría y el espacio
+de los volúmenes (`docker system df -v`).

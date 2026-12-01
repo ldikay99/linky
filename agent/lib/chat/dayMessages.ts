@@ -4,10 +4,9 @@
  * no por nombre, para que sirva con cualquier proceso. El texto sale de plantillas que cada persona
  * ajusta a su área (`chat template`).
  */
-import { azureReadJson } from "../azure/http.js";
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
-import { azureAuthHeaders, type AzureAuth } from "../azure/client.js";
-import { validateOrganizationUrl } from "../security/orgUrl.js";
+import { createAzureReader, type AzureCredentials, type AzureReader } from "../azure/http.js";
+import { utcYmdDaysAgo } from "../planning/dates.js";
 
 export type ChatTemplates = { inicio: string; cierre: string; item: string; vacio: string };
 
@@ -20,95 +19,67 @@ export const DEFAULT_CHAT_TEMPLATES: ChatTemplates = {
 
 export type TaskLine = { id: number; title: string; state: string; category: string; project: string; url: string; stateChangedAt?: string };
 
-type Fetch = typeof fetch;
-
-const getJson = <T>(doFetch: Fetch, url: string, headers: Record<string, string>, body?: unknown) =>
-  azureReadJson<T>(doFetch, url, headers, body);
-
-/** Categoría de cada estado de Task por proyecto (cacheada por llamada). */
-async function stateCategories(doFetch: Fetch, org: string, headers: Record<string, string>, projects: string[]) {
+/**
+ * Categoría de cada estado de Task por proyecto. Un proyecto cuyos estados no se pueden leer queda sin categorías:
+ * sus Tasks no se listan (el mensaje no afirma estados que no se verificaron).
+ */
+async function taskStateCategories(az: AzureReader, projects: string[]): Promise<Map<string, Map<string, string>>> {
   const out = new Map<string, Map<string, string>>();
-  for (const project of projects) {
-    const data = await getJson<{ value: Array<{ name: string; category: string }> }>(
-      doFetch,
-      `${org}/${encodeURIComponent(project)}/_apis/wit/workitemtypes/Task/states?api-version=7.1`,
-      headers,
-    ).catch(() => ({ value: [] }));
-    out.set(project, new Map(data.value.map((s) => [s.name, s.category])));
-  }
+  for (const project of projects) out.set(project, await az.stateCategories(project, "Task").catch(() => new Map<string, string>()));
   return out;
 }
 
 /** Tasks asignadas a la persona que siguen abiertas (Proposed / InProgress), recientes. */
 export async function myOpenTasks(input: {
   organizationUrl: string;
-  auth: Pick<AzureAuth, "pat" | "cookie">;
+  auth: AzureCredentials;
   sinceDays?: number;
-  fetchImpl?: Fetch;
+  fetchImpl?: typeof fetch;
 }): Promise<TaskLine[]> {
-  const org = validateOrganizationUrl(input.organizationUrl).organizationUrl;
-  const doFetch = input.fetchImpl ?? fetch;
-  const headers = { ...azureAuthHeaders(input.auth), accept: "application/json" };
-  const since = new Date(Date.now() - (input.sinceDays ?? 45) * 86_400_000).toISOString().slice(0, 10);
-  const wiql = await getJson<{ workItems: Array<{ id: number }> }>(
-    doFetch,
-    `${org}/_apis/wit/wiql?api-version=7.1&$top=200`,
-    headers,
-    {
-      query:
-        "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
-        `AND [System.ChangedDate] >= '${since}' ORDER BY [System.ChangedDate] DESC`,
-    },
+  const az = createAzureReader(input);
+  const since = utcYmdDaysAgo(input.sinceDays ?? 45);
+  const ids = await az.wiqlIds(
+    "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
+      `AND [System.ChangedDate] >= '${since}' ORDER BY [System.ChangedDate] DESC`,
   );
-  if (!wiql.workItems.length) return [];
-  const batch = await getJson<{ value: Array<{ id: number; fields: Record<string, unknown> }> }>(
-    doFetch,
-    `${org}/_apis/wit/workitemsbatch?api-version=7.1`,
-    headers,
-    {
-      ids: wiql.workItems.slice(0, 200).map((w) => w.id),
-      fields: ["System.Title", "System.State", "System.TeamProject", "Microsoft.VSTS.Common.StateChangeDate"],
-    },
-  );
-  const projects = [...new Set(batch.value.map((w) => String(w.fields["System.TeamProject"])))];
-  const cats = await stateCategories(doFetch, org, headers, projects);
-  const lines = batch.value.map((w) => {
+  const batch = await az.workItemsBatch(ids, ["System.Title", "System.State", "System.TeamProject", "Microsoft.VSTS.Common.StateChangeDate"]);
+  const cats = await taskStateCategories(az, [...new Set(batch.map((w) => String(w.fields["System.TeamProject"])))]);
+  const lines = batch.map((w) => {
     const project = String(w.fields["System.TeamProject"]);
     const state = String(w.fields["System.State"]);
+    const changedAt = w.fields["Microsoft.VSTS.Common.StateChangeDate"];
     return {
       id: w.id,
       title: String(w.fields["System.Title"]),
       state,
       category: cats.get(project)?.get(state) ?? "",
       project,
-      url: `${org}/${encodeURIComponent(project)}/_workitems/edit/${w.id}`,
-      stateChangedAt: typeof w.fields["Microsoft.VSTS.Common.StateChangeDate"] === "string" ? String(w.fields["Microsoft.VSTS.Common.StateChangeDate"]) : undefined,
+      url: az.editUrl(project, w.id),
+      stateChangedAt: typeof changedAt === "string" ? changedAt : undefined,
     };
   });
-  const open = lines.filter((l) => l.category === "InProgress" || l.category === "Proposed");
   // En curso primero, luego planeación.
-  return [...open.filter((l) => l.category === "InProgress"), ...open.filter((l) => l.category === "Proposed")];
+  return [...lines.filter((l) => l.category === "InProgress"), ...lines.filter((l) => l.category === "Proposed")];
 }
 
 /** Lo entregado/cerrado hoy por la persona (cambio de estado propio hoy a Resolved/Completed). */
 export async function deliveredOn(input: {
   organizationUrl: string;
-  auth: Pick<AzureAuth, "pat" | "cookie">;
+  auth: AzureCredentials;
   dateYmd: string;
   /** Actividad ya leída (evita repetir las consultas). */
   day?: DayActivityReport;
-  fetchImpl?: Fetch;
+  fetchImpl?: typeof fetch;
 }): Promise<TaskLine[]> {
-  const org = validateOrganizationUrl(input.organizationUrl).organizationUrl;
-  const doFetch = input.fetchImpl ?? fetch;
-  const headers = { ...azureAuthHeaders(input.auth), accept: "application/json" };
-  const day = input.day ?? await readDayActivity({ organizationUrl: org, auth: input.auth, dateYmd: input.dateYmd, fetchImpl: input.fetchImpl });
+  const az = createAzureReader(input);
+  const day = input.day ?? (await readDayActivity({ organizationUrl: az.organizationUrl, auth: input.auth, dateYmd: input.dateYmd, fetchImpl: input.fetchImpl }));
   const changed = day.items.filter((i) => i.type === "Task" && i.stateChanges.length);
-  const cats = await stateCategories(doFetch, org, headers, [...new Set(changed.map((i) => i.project))]);
+  const cats = await taskStateCategories(az, [...new Set(changed.map((i) => i.project))]);
   return changed
     .map((i) => ({ id: i.id, title: i.title, state: i.state, category: cats.get(i.project)?.get(i.state) ?? "", project: i.project, url: i.url }))
     .filter((l) => l.category === "Resolved" || l.category === "Completed");
 }
+
 
 function fmtDate(dateYmd: string): string {
   const [, m, d] = dateYmd.split("-");

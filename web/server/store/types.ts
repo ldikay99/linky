@@ -1,0 +1,210 @@
+/**
+ * Contrato del almacenamiento de la web. Lo cumplen SQLite (equipo de una persona) y PostgreSQL (servidor del área):
+ * las rutas, el chat y la memoria solo conocen esta interfaz.
+ * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
+ */
+import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
+import type { Role } from "../../shared/roles.js";
+import type { RiporShown } from "../linky/ripor.js";
+
+export type { Role };
+export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number; disabledAt: number | null };
+export type UserPatch = { name?: string; onboarded?: boolean; email?: string | null; role?: Role; disabledAt?: number | null };
+/** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
+export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; lastSeen: number };
+/** Intentos fallidos de inicio de sesión por llave ("cuenta:<hash del correo>" o "ip:<hash de la IP>"). */
+export type ThrottleRow = { failures: number; lastFailureAt: number; lockedUntil: number | null };
+export type AuditRow = { id: number; userId: string | null; action: string; detail: string | null; at: number };
+/**
+ * Acceso a un secreto (ver agent/lib/security/secretAudit.ts): proceso (web, cli, mcp) y su pid, persona dueña del
+ * secreto (null: del equipo, como la clave maestra), nombre lógico, acción, resultado y almacén. Sin el valor.
+ */
+export type SecretAccessRow = {
+  id: number;
+  userId: string | null;
+  actor: "web" | "cli" | "mcp";
+  pid: number | null;
+  secret: string;
+  action: "read" | "write" | "delete";
+  result: "ok" | "missing" | "error";
+  backend: string;
+  at: number;
+};
+export type NewSecretAccess = Omit<SecretAccessRow, "id">;
+/**
+ * Adjunto. `blob` es el nombre opaco del archivo cifrado en disco y `digest` la huella HMAC con la clave de la persona.
+ * Los dos son null en un adjunto del formato anterior (`files/<persona>/<id>.bin`) que aún no se recifró.
+ */
+export type FileRow = { id: string; userId: string; name: string; mediaType: string; kind: string; size: number; blob: string | null; digest: string | null; createdAt: number };
+export type FileQuota = { maxBytes: number; maxFiles: number };
+export type FileUsage = { bytes: number; files: number };
+export type AddFileResult = { ok: true } | { ok: false; exceeded: "bytes" | "files"; usage: FileUsage };
+/** Lo necesario para borrar el contenido en disco de un adjunto. */
+export type FileRef = { id: string; blob: string | null };
+/**
+ * Qué adjuntos purgar: cargados antes de `expireBefore` (plazo de retención) o, si ya están en el formato actual,
+ * sin ninguna conversación que los use y cargados antes de `orphanBefore`. `only` limita la purga a esos ids.
+ * Los recifrados desde el formato anterior sin conversación que los usara (keep_unlinked) solo se purgan por plazo.
+ */
+export type FilePurge = { orphanBefore: number; expireBefore: number; only?: string[] };
+export type ApprovalRow = { id: string; userId: string; conversationId: string; toolCallId: string; toolName: string; input: Record<string, unknown>; status: string };
+export type ApprovalStatus = "approved" | "rejected";
+
+/**
+ * Historial del modelo tal como lo guarda Linky: los adjuntos van por id y se hidratan al enviar.
+ * `summary` resume lo anterior a `summarizedUpTo` (el historial completo nunca se borra; solo deja de enviarse).
+ */
+export type StoredHistory = {
+  messages: unknown[];
+  previews: Record<string, string>;
+  dayPreviewFile?: string;
+  /** Vista previa de Ripor vigente (archivo propio y tarjeta) y las ya aplicadas (ver linky/ripor.ts). */
+  ripor?: RiporShown;
+  riporApplied?: string[];
+  summary?: string;
+  summarizedUpTo?: number;
+};
+
+export type StoredConversation = { title: string; transcript: UiMessage[]; history: StoredHistory; updatedAt: number };
+
+/** fact: lo que Linky debe recordar de la persona (entre chats). chunk: fragmento de una conversación, para buscar. */
+export type MemoryKind = "fact" | "chunk";
+export type MemoryRow = { id: string; kind: MemoryKind; conversationId: string | null; text: string; vector: number[] | null; createdAt: number };
+export type NewMemory = { id: string; userId: string; kind: MemoryKind; conversationId: string | null; text: string; vector: number[] | null };
+/**
+ * Búsqueda en la memoria hecha en la base, siempre dentro de una persona. Devuelve las `limit` filas con más puntaje
+ * BM25 (desde `offset`) y, si `recent` > 0, también las `recent` más recientes con vector (candidatas a la similitud
+ * semántica, que se calcula en la web porque el vector va cifrado). `limit` y `recent` se acotan a MEMORY_SEARCH_MAX.
+ */
+export type MemorySearch = { kind?: MemoryKind; excludeConversation?: string; limit: number; offset?: number; recent?: number };
+/** Fila candidata con su puntaje BM25 (0 si solo llegó por reciente). */
+export type MemoryCandidate = MemoryRow & { lexical: number };
+export type MemoryReindex = { indexed: number; failed: number };
+
+/** PostgreSQL: conexión ya validada (ver config.ts y postgres.ts). Sin ella se usa SQLite en el directorio de datos. */
+export type DatabaseConfig = {
+  url: string;
+  /** Contraseña leída de un archivo de secreto; tiene prioridad sobre la de la URL. */
+  password?: string;
+  /** Certificado de la autoridad que firmó el del servidor (PEM), para verificar la conexión TLS. */
+  ca?: string;
+  /** 1 solo en una red privada del mismo anfitrión (p. ej. la red interna de Docker Compose). */
+  allowPlaintext?: boolean;
+  /** Esquema propio (pruebas aisladas). Por defecto, el del usuario de la base. */
+  schema?: string;
+};
+
+export interface Store {
+  readonly backend: "sqlite" | "postgres";
+  close(): Promise<void>;
+
+  /** Auditoría: acción, resultado y conteos; nunca contenido ni secretos. */
+  audit(userId: string | null, action: string, detail?: string): Promise<void>;
+
+  /** Lo más reciente primero. */
+  auditEntries(limit: number): Promise<AuditRow[]>;
+
+  /** Registra accesos a secretos (en orden). Solo crece, como la auditoría. */
+  addSecretAccess(entries: NewSecretAccess[]): Promise<void>;
+  /** Lo más reciente primero. */
+  secretAccessEntries(limit: number): Promise<SecretAccessRow[]>;
+
+  // ---- usuarios (el correo se guarda en minúsculas y es único)
+  /** Ids de todas las personas (tareas de mantenimiento: recifrado y limpieza de adjuntos). */
+  userIds(): Promise<string[]>;
+  userById(id: string): Promise<UserRow | null>;
+  userByEmail(email: string): Promise<UserRow | null>;
+  listUsers(): Promise<UserRow[]>;
+  owner(): Promise<UserRow | null>;
+  createUser(name: string, email: string | null, role: Role): Promise<UserRow>;
+  updateUser(id: string, patch: UserPatch): Promise<void>;
+
+  // ---- contraseñas (solo el hash argon2id) e intentos fallidos
+  passwordHash(userId: string): Promise<string | null>;
+  setPassword(userId: string, hash: string): Promise<void>;
+  throttle(key: string): Promise<ThrottleRow | null>;
+  /** Suma un intento fallido y devuelve cuántos van; si el último fue hace más de `resetMs`, vuelve a contar desde 1. */
+  addFailure(key: string, resetMs: number): Promise<number>;
+  lockThrottle(key: string, until: number): Promise<void>;
+  clearThrottle(key: string): Promise<void>;
+
+  // ---- invitaciones y sesiones (solo hashes: un volcado de la base no da acceso)
+  createInvite(tokenHash: string, userId: string, ttlMs: number): Promise<void>;
+  /** Persona de una invitación vigente, sin usarla. */
+  inviteUser(tokenHash: string): Promise<string | null>;
+  consumeInvite(tokenHash: string): Promise<string | null>;
+  deleteInvites(userId: string): Promise<void>;
+  createSession(idHash: string, userId: string, csrfHash: string, ttlMs: number): Promise<void>;
+  /** La sesión vigente; si venció o lleva más de `idleMs` sin uso, se borra y devuelve null. */
+  session(idHash: string, idleMs: number): Promise<SessionRow | null>;
+  deleteSession(idHash: string): Promise<void>;
+  /** Cierra todas las sesiones de la persona (menos `exceptHash`, si se indica). Devuelve cuántas cerró. */
+  deleteSessions(userId: string, exceptHash?: string): Promise<number>;
+  /** Borra sesiones vencidas o inactivas, invitaciones usadas o vencidas e intentos fallidos viejos. */
+  purgeExpired(idleMs: number): Promise<void>;
+
+  // ---- conversaciones
+  listConversations(userId: string): Promise<ConversationSummary[]>;
+  createConversation(userId: string, title: string): Promise<string>;
+  conversation(userId: string, id: string): Promise<StoredConversation | null>;
+  saveConversation(userId: string, id: string, data: { transcript: UiMessage[]; history: StoredHistory }): Promise<void>;
+  renameConversation(userId: string, id: string, title: string): Promise<boolean>;
+  deleteConversation(userId: string, id: string): Promise<boolean>;
+  /** Todos los ids de conversación de la persona, sin límite. */
+  conversationIds(userId: string): Promise<string[]>;
+  /**
+   * Borra todo el contenido de la persona: conversaciones (con sus aprobaciones), toda su memoria (recuerdos y
+   * fragmentos, con texto y vector cifrados) y el registro de adjuntos. Los blobs los borra Files.
+   */
+  deleteUserData(userId: string): Promise<{ conversations: number; memories: number; files: number }>;
+
+  // ---- archivos (el contenido va cifrado en disco; aquí solo metadatos)
+  /** Registra el adjunto si cabe en la cuota de la persona (se comprueba y se inserta de forma atómica). */
+  addFile(f: FileRow, quota?: FileQuota): Promise<AddFileResult>;
+  file(userId: string, id: string): Promise<FileRow | null>;
+  fileUsage(userId: string): Promise<FileUsage>;
+  /** Marca que una conversación usa esos adjuntos (ignora ids ajenos o inexistentes). Devuelve cuántos enlazó. */
+  linkFiles(userId: string, conversationId: string, fileIds: string[]): Promise<number>;
+  conversationFiles(userId: string, conversationId: string): Promise<string[]>;
+  /** Borra los registros que cumplen la regla de purga y devuelve qué borrar en disco. */
+  purgeFiles(userId: string, rule: FilePurge): Promise<FileRef[]>;
+  /** Adjuntos del formato anterior, pendientes de recifrar. */
+  legacyFiles(userId: string): Promise<FileRow[]>;
+  /**
+   * Pasa un adjunto al formato actual una sola vez (false si otra instancia ya lo hizo). keepUnlinked: ninguna
+   * conversación lo usa; se conserva hasta su plazo en vez de tratarlo como huérfano.
+   */
+  upgradeFile(userId: string, id: string, blob: string, digest: string, keepUnlinked: boolean): Promise<boolean>;
+  /** Nombres en disco de los adjuntos registrados de la persona. */
+  fileBlobs(userId: string): Promise<string[]>;
+
+  // ---- memoria (texto y vector cifrados: un vector también puede revelar el contenido)
+  /** Guarda la fila y su entrada en el índice de términos (huellas HMAC de la persona) en la misma transacción. */
+  addMemory(m: NewMemory): Promise<void>;
+  searchMemories(userId: string, query: string, opts: MemorySearch): Promise<MemoryCandidate[]>;
+  /** Id del recuerdo con las mismas palabras (sin tildes, mayúsculas ni palabras vacías), o null. */
+  findFact(userId: string, text: string): Promise<string | null>;
+  /** Indexa las filas que aún no tienen índice (las de antes de 0006). Idempotente; lo corre openStore al arrancar. */
+  reindexMemories(): Promise<MemoryReindex>;
+  memories(userId: string, kind?: MemoryKind, limit?: number): Promise<MemoryRow[]>;
+  countMemories(userId: string, kind: MemoryKind): Promise<number>;
+  deleteMemory(userId: string, id: string): Promise<boolean>;
+  deleteMemories(userId: string, kind: MemoryKind): Promise<number>;
+
+  // ---- aprobaciones (escrituras que esperan el sí de la persona)
+  addApproval(a: Omit<ApprovalRow, "status">): Promise<void>;
+  approval(userId: string, id: string): Promise<ApprovalRow | null>;
+  /** Pasa de pending al estado nuevo una sola vez (dos clics no aplican dos veces). */
+  settleApproval(userId: string, id: string, status: ApprovalStatus): Promise<boolean>;
+  pendingApprovals(userId: string, conversationId: string): Promise<string[]>;
+}
+
+/** Tope de filas por búsqueda en la memoria: nunca se trae toda la memoria de la persona. */
+export const MEMORY_SEARCH_MAX = 500;
+
+/** Los intentos fallidos se olvidan tras un día sin fallos (y la purga borra esas filas). */
+export const THROTTLE_KEEP_MS = 24 * 3600_000;
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** Los ids de Linky son UUID; uno que no lo es no existe (en PostgreSQL, además, la columna lo rechazaría con error). */
+export const isUuid = (v: string) => UUID.test(v);

@@ -1,0 +1,520 @@
+# Modelo de datos
+
+Tablas de la web de Linky: personas, sesiones, conversaciones, memoria, adjuntos, aprobaciones y auditoría. Se
+describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las diferencias con SQLite están en
+[Diferencias con SQLite](#diferencias-con-sqlite). Lo marcado **pendiente** no está en las migraciones (ver
+[DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#pendiente)).
+
+## Principios
+
+| Principio | Cómo se cumple |
+|---|---|
+| Todo es de una persona | Cada tabla con datos de alguien lleva `user_id uuid NOT NULL` con llave a `users` y `ON DELETE CASCADE`. Borrar la fila de la persona borra todo lo suyo en una operación. |
+| Lo confidencial va cifrado por Linky | Columnas `bytea` con AES-256-GCM y la clave de la persona (ver [Cifrado](#cifrado)). La base nunca recibe la clave ni el texto: un volcado, un respaldo o un log de consultas no revelan contenido. |
+| Aislamiento también en la base | Row Level Security en las tablas de contenido: cada transacción solo ve y escribe filas de la persona fijada (ver [Aislamiento por persona](#aislamiento-por-persona)). |
+| Tiempos sin ambigüedad | `timestamptz` en todas las fechas (se guardan en UTC). La web trabaja en milisegundos y los convierte al leer y escribir. |
+| Ids sin significado | `uuid` generados por la web (`randomUUID`). No revelan orden ni cantidad, y son el dato asociado del cifrado. |
+| La base valida lo que puede | `CHECK` en roles, tipos, estados, formatos de hash y tamaños; llaves compuestas para que nada cuelgue de un registro de otra persona. |
+| Cambios versionados | Migraciones numeradas `NNNN_nombre.sql`, aplicadas al arrancar, cada una en su transacción, con su huella en `schema_migrations`. Ver `web/README.md`. |
+
+## Diagrama
+
+```mermaid
+erDiagram
+  users ||--o{ sessions : "inicia"
+  users ||--o| credentials : "tiene"
+  users ||--o{ invites : "recibe"
+  users ||--o{ conversations : "tiene"
+  users ||--o{ files : "sube"
+  users ||--o{ approvals : "decide"
+  users ||--o{ memories : "recuerda"
+  conversations ||--o{ approvals : "pide"
+  conversations ||--o{ memories : "se indexa en"
+  memories ||--o{ memory_terms : "sus términos"
+  files ||--o{ file_links : "se usa en"
+  conversations ||--o{ file_links : "usa"
+  users ||..o{ audit : "deja rastro (sin llave)"
+  users ||..o{ secret_access : "sus secretos (sin llave)"
+  users ||..o| user_keys : "pendiente: su clave"
+
+  users {
+    uuid id PK
+    text name
+    text email "único sin distinguir mayúsculas"
+    text role "owner, admin o member"
+    boolean onboarded
+    timestamptz created_at
+    timestamptz disabled_at
+  }
+  credentials {
+    uuid user_id PK
+    text password_hash "argon2id (PHC)"
+    timestamptz changed_at
+  }
+  auth_throttle {
+    text key PK "cuenta: o ip: + SHA-256"
+    integer failures
+    timestamptz last_failure_at
+    timestamptz locked_until
+  }
+  sessions {
+    text id_hash PK "SHA-256 del id de sesión"
+    uuid user_id FK
+    text csrf_hash "SHA-256 del CSRF"
+    timestamptz created_at
+    timestamptz expires_at
+    timestamptz last_seen
+  }
+  invites {
+    text token_hash PK "SHA-256 del enlace"
+    uuid user_id FK
+    timestamptz created_at
+    timestamptz expires_at
+    timestamptz used_at
+  }
+  conversations {
+    uuid id PK
+    uuid user_id FK
+    bytea title "cifrado"
+    bytea transcript "cifrado"
+    bytea history "cifrado"
+    timestamptz created_at
+    timestamptz updated_at
+  }
+  files {
+    uuid id PK
+    uuid user_id FK
+    bytea name "cifrado"
+    text media_type
+    text kind
+    bigint size
+    text blob "nombre en disco, aleatorio"
+    text digest "HMAC de la persona"
+    text sha256 "solo formato anterior"
+    boolean keep_unlinked
+    timestamptz created_at
+  }
+  file_links {
+    uuid file_id FK
+    uuid conversation_id FK
+    uuid user_id FK
+    timestamptz created_at
+  }
+  approvals {
+    uuid id PK
+    uuid user_id FK
+    uuid conversation_id FK
+    text tool_call_id
+    text tool_name
+    bytea input "cifrado"
+    text status "pending, approved o rejected"
+    timestamptz created_at
+  }
+  memories {
+    uuid id PK
+    uuid user_id FK
+    text kind "fact o chunk"
+    uuid conversation_id FK "solo en chunk"
+    bytea text "cifrado"
+    bytea vector "cifrado"
+    integer terms "largo en términos"
+    bytea digest "huella HMAC (solo fact)"
+    timestamptz created_at
+  }
+  memory_terms {
+    uuid memory_id PK
+    bytea term PK "huella HMAC del término"
+    uuid user_id FK
+    integer tf
+  }
+  audit {
+    bigint id PK
+    uuid user_id "sin llave"
+    text action
+    text detail
+    timestamptz at
+  }
+  secret_access {
+    bigint id PK
+    uuid user_id "sin llave"
+    text actor
+    integer pid
+    text secret "nombre lógico, nunca el valor"
+    text action
+    text result
+    text backend
+    timestamptz at
+  }
+  user_keys {
+    uuid user_id PK
+    integer key_version
+    integer master_version
+    bytea wrapped_key "cifrada con la maestra"
+    timestamptz created_at
+  }
+```
+
+En PostgreSQL, `approvals`, `memories` y `file_links` llegan a `conversations` por la llave compuesta
+`(conversation_id, user_id)`: la base no deja colgar una aprobación, un fragmento o un adjunto de la conversación de
+otra persona. `memory_terms` llega igual a `memories` por `(memory_id, user_id)`.
+
+## Tablas
+
+Columnas: **Cifrado** indica que el valor es `bytea` con AES-256-GCM; el resto queda en claro y no tiene contenido
+de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, correo, rol), como define
+`DATOS-SENSIBLES.md`.
+
+### users — personas
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `name` | `text` | no | hasta 200 caracteres; vacío permitido (en contenedores el nombre llega al conectar Azure) | no |
+| `email` | `text` | sí | hasta 320 caracteres, con `@`; único sin distinguir mayúsculas | no |
+| `role` | `text` | no | `owner`, `admin` o `member` | no |
+| `onboarded` | `boolean` | no | por defecto `false` | no |
+| `created_at` | `timestamptz` | no | por defecto `now()` | no |
+| `disabled_at` | `timestamptz` | sí | con valor: la cuenta no inicia sesión | no |
+
+Índices: `users_email_unique` (único, `lower(email)` donde hay correo) y `users_single_owner` (único: una sola
+`owner`).
+
+Roles: `member` es el rol **user** de `ROLES-Y-PERMISOS.md` y `admin` es **admin**. `owner` es la persona dueña de la
+instalación en su propio equipo (modo `single`); en el servidor del área (modo `multi`) no se usa. Se conservan los
+valores del código para no migrar datos existentes.
+
+El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones e invitaciones.
+
+### credentials — contraseñas
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `user_id` | `uuid` | no | PK, FK `users`, cascada | no |
+| `password_hash` | `text` | no | formato PHC de argon2id (`$argon2id$v=19$m=…,t=…,p=…$sal$hash`), hasta 255 | hash |
+| `changed_at` | `timestamptz` | no | | no |
+
+Los parámetros van en el hash: subirlos no invalida lo guardado, y el hash se rehace al siguiente inicio de sesión.
+
+### auth_throttle — intentos fallidos
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `key` | `text` | no | PK; `cuenta:` o `ip:` más el SHA-256 del correo o de la IP | hash |
+| `failures` | `integer` | no | 0 o más; vuelve a 1 tras un día sin fallos | no |
+| `last_failure_at` | `timestamptz` | no | | no |
+| `locked_until` | `timestamptz` | sí | bloqueado hasta esta hora | no |
+
+Índice: `auth_throttle_last` (purga). La llave por correo existe aunque la cuenta no: el bloqueo no revela si existe.
+
+### sessions — sesiones de la web
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id_hash` | `text` | no | PK; SHA-256 en hexadecimal (64 caracteres) | hash |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `csrf_hash` | `text` | no | SHA-256 en hexadecimal; el CSRF se deriva del id de sesión | hash |
+| `created_at` | `timestamptz` | no | | no |
+| `expires_at` | `timestamptz` | no | posterior a `created_at` | no |
+| `last_seen` | `timestamptz` | no | | no |
+
+Índices: `sessions_user` (cascada al borrar la persona), `sessions_expires` (purga horaria) y `sessions_last_seen`
+(cierre por inactividad). El id de la sesión solo existe en la cookie del navegador; un volcado de la tabla no da
+acceso.
+
+### invites — invitaciones
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `token_hash` | `text` | no | PK; SHA-256 en hexadecimal | hash |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `created_at` | `timestamptz` | no | | no |
+| `expires_at` | `timestamptz` | no | posterior a `created_at` | no |
+| `used_at` | `timestamptz` | sí | se marca con un solo `UPDATE` condicionado: un enlace no entra dos veces | no |
+
+Índices: `invites_user`, `invites_expires`.
+
+### conversations — conversaciones
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK; `UNIQUE (id, user_id)` como destino de las llaves compuestas | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `title` | `bytea` | no | 29 bytes o más | sí |
+| `transcript` | `bytea` | no | lo que ve la persona (mensajes, tarjetas, herramientas) | sí |
+| `history` | `bytea` | no | historial del modelo, resumen, previews y la vista previa de Ripor vigente | sí |
+| `created_at` | `timestamptz` | no | | no |
+| `updated_at` | `timestamptz` | no | orden de la lista y plazo de retención | no |
+
+Índice: `conversations_user (user_id, updated_at DESC)` para la lista de la persona. `transcript` y `history` usan
+`STORAGE EXTERNAL`: lo cifrado no se comprime, así la base no gasta tiempo intentándolo.
+
+### files — adjuntos
+
+El contenido de cada adjunto va cifrado en disco en `files/<carpeta>/<blob>` (clave `files` de la persona); la carpeta
+es un HMAC con la clave `files-mac` de la persona y el blob es aleatorio. La tabla guarda los metadatos.
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK; `UNIQUE (id, user_id)`; también es el dato asociado del archivo cifrado | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `name` | `bytea` | no | nombre original | sí |
+| `media_type` | `text` | no | tipo real verificado por contenido; hasta 255 | no |
+| `kind` | `text` | no | `image`, `pdf`, `word`, `sheet`, `slides` o `text` | no |
+| `size` | `bigint` | no | mayor que 0 | no |
+| `blob` | `text` | sí | nombre del archivo en disco: 64 caracteres hexadecimales aleatorios; único | no |
+| `digest` | `text` | sí | huella: HMAC-SHA256 del contenido con la clave `files-mac` de la persona | HMAC |
+| `sha256` | `text` | sí | huella SHA-256 de un adjunto del formato anterior; se borra al recifrarlo | no |
+| `keep_unlinked` | `boolean` | no | por defecto `false`; `true` en un adjunto del formato anterior que ninguna conversación usaba al recifrarlo: se borra solo por plazo | no |
+| `created_at` | `timestamptz` | no | plazo de retención | no |
+
+`CHECK files_formato`: formato actual (`blob` y `digest`, sin `sha256`) o anterior (solo `sha256`). Índices:
+`files_user (user_id, created_at DESC)` y `files_legacy (user_id) WHERE blob IS NULL` (adjuntos por recifrar).
+
+### file_links — qué conversación usa cada adjunto
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `file_id` | `uuid` | no | FK compuesta `(file_id, user_id)` a `files`, cascada | no |
+| `conversation_id` | `uuid` | no | FK compuesta `(conversation_id, user_id)` a `conversations`, cascada | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `created_at` | `timestamptz` | no | | no |
+
+PK `(file_id, conversation_id)`; índice `file_links_conversation`. Se crea al enviar un mensaje con adjuntos. Un adjunto
+sin enlaces es huérfano: se purga a las 24 h de cargado o al borrar la última conversación que lo usaba.
+
+### approvals — aprobaciones de escrituras
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `conversation_id` | `uuid` | no | FK compuesta `(conversation_id, user_id)` a `conversations`, cascada | no |
+| `tool_call_id` | `text` | no | 1 a 200 caracteres | no |
+| `tool_name` | `text` | no | 1 a 100 caracteres | no |
+| `input` | `bytea` | no | entrada de la herramienta que se aplicará | sí |
+| `status` | `text` | no | `pending` (por defecto), `approved` o `rejected` | no |
+| `created_at` | `timestamptz` | no | | no |
+
+Índices: `approvals_conversation` (cascada) y `approvals_pending (user_id, conversation_id) WHERE status = 'pending'`.
+Una aprobación pasa de `pending` a su estado final con un solo `UPDATE … WHERE status = 'pending'`: dos clics no
+aplican dos veces.
+
+### memories — memoria de la persona
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `kind` | `text` | no | `fact` (recuerdo) o `chunk` (fragmento de conversación) | no |
+| `conversation_id` | `uuid` | sí | FK compuesta a `conversations`, cascada; nula en `fact` y obligatoria en `chunk` | no |
+| `text` | `bytea` | no | | sí |
+| `vector` | `bytea` | sí | embedding; nulo si no hay proveedor de embeddings | sí |
+| `created_at` | `timestamptz` | no | | no |
+| `terms` | `integer` | sí | largo del texto en términos (BM25); nulo: aún sin indexar | no |
+| `digest` | `bytea` | sí | 32 bytes; HMAC del recuerdo normalizado, solo en `fact` (detecta duplicados) | huella |
+
+Índices: `memories_user (user_id, kind, created_at DESC)`, `memories_conversation` (cascada), `memories_pending`
+(filas sin indexar), `memories_digest` y `memories_recent_vector (user_id, created_at DESC)` (candidatos semánticos).
+
+### memory_terms — índice de términos de la memoria
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `memory_id` | `uuid` | no | PK con `term`; FK compuesta `(memory_id, user_id)` a `memories`, cascada | no |
+| `user_id` | `uuid` | no | | no |
+| `term` | `bytea` | no | 16 bytes: HMAC-SHA256 del término con la clave `memory-mac` de la persona | huella |
+| `tf` | `integer` | no | veces que aparece el término en la fila, > 0 | no |
+
+Índice: `memory_terms_lookup (user_id, term) INCLUDE (memory_id, tf)`. La búsqueda por palabras ocurre en la base:
+BM25 con las huellas de la consulta, filtrado por persona, tipo y conversación, con `LIMIT`/`OFFSET` y un tope de
+500 filas; solo las filas que salen se descifran. La base ve qué filas comparten un término y cuántas veces, nunca la
+palabra, y la misma palabra de dos personas da huellas distintas. La web indexa al arrancar las filas con `terms`
+nulo (idempotente; en PostgreSQL por tandas con `SKIP LOCKED`).
+
+#### Vector: `bytea` cifrado, no pgvector
+
+Se guarda cifrado en `bytea` y la similitud se calcula en la web después de descifrar los candidatos: los mejores
+por palabras y los 300 más recientes con vector. Razones:
+
+1. **Un vector revela el contenido.** Con un embedding se puede reconstruir buena parte del texto que lo originó, así
+   que es personal confidencial y va cifrado por persona como el texto. pgvector necesita el vector en claro dentro de
+   la base para indexarlo y medir distancias: quedaría visible en volcados, respaldos y para quien administre la base.
+2. **Los candidatos son pocos.** La búsqueda es siempre dentro de una persona y descifra unos cientos de filas como
+   máximo. Compararlas en Node toma milisegundos; un índice aproximado (HNSW o IVFFlat) no aporta a esa escala.
+3. **Las palabras ya se buscan en la base.** BM25 corre sobre `memory_terms` (huellas HMAC) y trae los candidatos
+   léxicos; la mezcla con el significado (70 % significado, 30 % palabras) se hace en la web.
+4. **Un solo modelo para los dos motores.** SQLite y PostgreSQL guardan lo mismo y con el mismo cifrado, sin
+   depender de una extensión.
+
+Cuándo revisarlo: si una persona supera unas 50.000 filas de memoria o la búsqueda pasa de 200 ms. La alternativa
+entonces requiere una revisión de seguridad propia (por ejemplo, un almacén de vectores aparte con su propio control
+de acceso). Mejora posible sin cambiar la decisión: guardar el vector como `Float32` binario antes de cifrarlo (se
+guarda como JSON; ocuparía cerca de la mitad). El byte de versión del cifrado permite cambiar el formato sin romper lo
+guardado.
+
+### audit — auditoría
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `bigint` | no | PK, `GENERATED ALWAYS AS IDENTITY` | no |
+| `user_id` | `uuid` | sí | **sin** llave a `users`: sobrevive al borrado de la cuenta con un id que ya no se asocia a nadie | no |
+| `action` | `text` | no | 1 a 100 caracteres (`approval.approved`, `connector.azure.connect`, …) | no |
+| `detail` | `text` | sí | hasta 500 caracteres: resultado y conteos, nunca contenido ni secretos | no |
+| `at` | `timestamptz` | no | | no |
+
+Índices: `audit_at` y `audit_user (user_id, at DESC) WHERE user_id IS NOT NULL` (consulta del admin). El disparador
+`audit_no_update` (función `audit_append_only()`) impide modificar filas; borrar queda permitido para la purga por
+plazo (pendiente).
+
+### secret_access — accesos a secretos
+
+Un registro por cada lectura, escritura o borrado de un secreto (ver `agent/lib/security/secretAudit.ts`); los trozos
+de una sesión cuentan como un solo acceso y la prueba del llavero de `doctor` no se registra. No hay columna para el
+valor.
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `bigint` | no | PK, `GENERATED ALWAYS AS IDENTITY` | no |
+| `user_id` | `uuid` | sí | persona dueña del secreto; null en los del equipo (clave maestra, clave de la IA, contraseña de la base). **Sin** llave a `users` | no |
+| `actor` | `text` | no | `web`, `cli` o `mcp`: proceso que accedió | no |
+| `pid` | `integer` | sí | id del proceso | no |
+| `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
+| `action` | `text` | no | `read`, `write` o `delete` | no |
+| `result` | `text` | no | `ok`, `missing` o `error` | no |
+| `backend` | `text` | no | formato `^[a-z]{1,20}$`; el código usa `keyring`, `vault`, `env`, `file`, `session` y `derived` | no |
+| `at` | `timestamptz` | no | | no |
+
+Índices: `secret_access_at` y `secret_access_user (user_id, at DESC) WHERE user_id IS NOT NULL`. El disparador
+`secret_access_no_update` (misma función que `audit`) impide modificar filas.
+
+### user_keys — clave de cada persona (pendiente)
+
+Permite destruir la clave de una persona por separado y rotar la clave maestra sin recifrar todo.
+
+| Columna | Tipo | Nulo | Restricciones |
+|---|---|---|---|
+| `user_id` | `uuid` | no | PK, FK `users`, cascada |
+| `key_version` | `integer` | no | versión de la clave de la persona |
+| `master_version` | `integer` | no | versión de la clave maestra que la envuelve |
+| `wrapped_key` | `bytea` | no | clave aleatoria de 32 bytes cifrada con la maestra (AES-256-GCM, dato asociado: id y versiones) |
+| `created_at` | `timestamptz` | no | |
+
+- La web desenvuelve la clave al primer uso y de ella deriva los propósitos (`data`, `files`, `files-mac`, `vault`)
+  con HKDF, como ya lo hace desde la maestra.
+- Borrar la cuenta borra esta fila: lo que quede de esa persona en respaldos ya no se puede leer.
+- Rotar la maestra es reenvolver estas filas (una por persona), no recifrar todo el contenido.
+- Sin Row Level Security: la web la lee antes de fijar a la persona y su valor no sirve sin la maestra.
+
+### schema_migrations — control de versiones
+
+| Columna | Tipo | Restricciones |
+|---|---|---|
+| `version` | `integer` | PK |
+| `name` | `text` | nombre del archivo sin número |
+| `checksum` | `text` | SHA-256 del archivo (saltos de línea normalizados) |
+| `applied_at` | `timestamptz` | por defecto `now()` |
+
+La crea la web antes de migrar. Aplicar una migración y registrarla ocurre en la misma transacción.
+
+## Cifrado
+
+Todo valor cifrado tiene el formato `versión (1 byte) | IV (12) | etiqueta GCM (16) | contenido`, por eso las
+columnas exigen 29 bytes o más. La clave es la de propósito `data` de la persona (HKDF-SHA256 de la maestra con el id
+de la persona como sal y `linky-web/<propósito>/v1` como contexto). El dato asociado (AAD) nombra la columna y el id de la fila:
+un valor copiado a otra fila, columna o persona no se descifra.
+
+| Tabla.columna | Dato asociado | Qué contiene |
+|---|---|---|
+| `conversations.title` | `conv-title:<id>` | Título |
+| `conversations.transcript` | `conv-transcript:<id>` | JSON de los mensajes que ve la persona |
+| `conversations.history` | `conv-history:<id>` | JSON del historial del modelo, resumen, previews y la vista previa de Ripor vigente |
+| `files.name` | `file-name:<id>` | Nombre original del adjunto |
+| `approvals.input` | `approval:<id>` | JSON de la entrada de la herramienta |
+| `memories.text` | `mem:<id>` | Texto del recuerdo o fragmento |
+| `memories.vector` | `mem-vec:<id>` | JSON del embedding |
+| `memory_terms.term`, `memories.digest` | (HMAC, clave `memory-mac`) | Huella de un término o del recuerdo normalizado |
+| (disco) `files/<carpeta>/<blob>` | `file-blob:<id>` | Contenido del adjunto (clave `files`) |
+
+El cifrado ocurre en la web (`web/server/store/sealed.ts`), igual para SQLite y PostgreSQL. Por eso los datos se
+pueden copiar de un motor al otro sin descifrarlos.
+
+## Aislamiento por persona
+
+Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories` y `memory_terms` tienen Row Level Security con `FORCE` (aplica también al
+dueño de las tablas) y la política `solo_la_persona`:
+
+```sql
+USING (user_id = linky_current_user()) WITH CHECK (user_id = linky_current_user())
+```
+
+`linky_current_user()` lee `linky.user_id` de la transacción. La web abre cada operación de una persona con
+`BEGIN` y `set_config('linky.user_id', <id>, true)` (solo dura esa transacción, así un cliente del pool no hereda a
+otra persona). Sin persona fijada no se ve ni se escribe ninguna fila.
+
+Por qué vale la pena: CA-7 pide que cada persona solo vea lo suyo. La web ya filtra por `user_id` en cada consulta;
+RLS es la segunda barrera para el día en que una consulta nueva olvide el filtro. El costo es una transacción corta
+por operación.
+
+Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle`, `sessions` e `invites` se consultan antes de
+saber quién es la persona (para autenticarla) y no tienen contenido; `audit` y `secret_access` las consulta el admin
+y no tienen contenido.
+
+Condiciones para que sirva:
+
+- La web se conecta con un rol sin superusuario ni `BYPASSRLS`; si no, lo avisa al arrancar. En Docker es el rol
+  `linky`; `linky_admin` queda solo para mantenimiento.
+- RLS protege de errores de la aplicación, no de quien controla el rol dueño (podría desactivarla). Pendiente para
+  el servidor del área: un rol dueño que solo migra y un rol de la aplicación con permisos de lectura y escritura,
+  sin `ALTER`.
+
+## Retención y borrado
+
+Apoyo del modelo para las reglas de [retención](DATOS-SENSIBLES.md#retención). Corren la purga horaria de sesiones,
+invitaciones e intentos fallidos y la de adjuntos; las demás purgas son pendientes.
+
+| Regla | Apoyo en el modelo |
+|---|---|
+| Sesión: 7 días y cierre tras 12 h sin uso | `sessions.expires_at` y `last_seen` (índices) |
+| Intentos fallidos: un día sin fallos | `auth_throttle.last_failure_at` (índice) |
+| Invitación de 72 h y un solo uso | `invites.expires_at` (índice) y `used_at` |
+| Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
+| Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
+| Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
+| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 10 tablas (`audit` conserva su registro) |
+
+## Diferencias con SQLite
+
+Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
+
+| Aspecto | SQLite (equipo de una persona) | PostgreSQL (servidor del área) |
+|---|---|---|
+| Ids | `TEXT` | `uuid` (la web devuelve "no existe" ante un id que no es UUID, sin consultar) |
+| Tiempos | `INTEGER` en milisegundos | `timestamptz` |
+| `users.onboarded` | `INTEGER` 0 o 1 | `boolean` |
+| Contenido cifrado | `BLOB` | `bytea`, con longitud mínima y `STORAGE EXTERNAL` en lo grande |
+| Auditoría | `INTEGER AUTOINCREMENT`; `audit` se puede modificar, `secret_access` no (disparador) | `bigint` identity; un disparador impide modificarlas |
+| Validaciones | `NOT NULL`, llaves, formato de `files` y `blob` único (0003), correo único (0004), `CHECK` de `secret_access` (0005) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
+| Llaves a la conversación | Simples (`file_links.file_id` sí es compuesta a `files`) | Compuestas `(conversation_id, user_id)`: misma persona |
+| Índices `audit_user` y `secret_access_user` | No existen | Parciales, donde hay `user_id` |
+| Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido |
+| `invites.created_at` | No existe | Existe |
+| Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
+| Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
+| Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
+| Migración 0004 | `disabled_at`, correo único, `credentials`, `auth_throttle`, `csrf_hash` e índice por `last_seen`; cierra las sesiones abiertas | Lo mismo, con `CHECK` de formato |
+| Migración 0005 | `secret_access` con `CHECK` de actor, `pid`, acción, resultado y largo del nombre y del almacén | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
+| Migración 0006 | `memories.terms` y `digest`; `memory_terms` con llave simple a `memories` | Lo mismo, con `CHECK` de tamaños, llave compuesta y RLS |
+| Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
+| Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
+| `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |
+
+## Migraciones pendientes
+
+Cada una va en las dos carpetas (`sqlite` y `postgres`) con el mismo número.
+
+| Cambio | Para qué |
+|---|---|
+| Tabla `user_keys` y versión de clave en lo cifrado | Claves por persona derivadas de la maestra; sin rotación |
+| Borrado de cuenta completa | No hay borrado de cuenta |
+| Roles separados para migrar y para operar | RLS no protege del rol dueño |

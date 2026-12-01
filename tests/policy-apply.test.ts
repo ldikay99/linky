@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { createMockAzureClient } from "../agent/lib/azure/client.js";
 import { applyPreview } from "../agent/lib/apply/apply.js";
@@ -10,7 +9,7 @@ import type { ApplyPreview } from "../agent/lib/types.js";
 
 describe("policy enforce on apply", () => {
   it("bloquea create HU aunque el preview lo traiga", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-pol-"));
+    const dataDir = await tempDir("linky-pol-");
     const { client, state } = createMockAzureClient();
     const profile = createEmptyProfile({
       azure: { organizationUrl: "https://dev.azure.com/ExampleOrg", project: "Example", defaultTags: [] },

@@ -1,13 +1,16 @@
-import { describe, expect, it } from "vitest";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { describe, expect, it, vi } from "vitest";
+import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
 import { readDayActivity } from "../agent/lib/azure/activity.js";
-import { assertAzureAuthenticated, azureAuthHeaders } from "../agent/lib/azure/client.js";
+import { assertAzureAuthenticated, azureAuthHeaders, createHttpAzureClient } from "../agent/lib/azure/client.js";
 import { loadAzureOrgs, readOrgPat, registerAzureOrg, saveOrgPat, setPrimaryAzureOrg } from "../agent/lib/azure/orgs.js";
 import { evaluateRiporPolicy } from "../agent/lib/ripor/policy.js";
 import { buildRiporProfileFromSetup } from "../agent/lib/ripor/setup.js";
 import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
+// Importados al cargar el archivo: dentro de una prueba, cargar el CLI con el equipo ocupado puede pasar de 5 s.
+import { renderBanner } from "../agent/lib/cli/banner.js";
+import { isConversationUrl } from "../agent/lib/chat/browser.js";
+import { chatDraftHash } from "../agent/lib/cli/chatCmd.js";
 
 const ORG = "https://dev.azure.com/ExampleOrg";
 const ME = "user-me";
@@ -116,11 +119,19 @@ describe("azure activity del día", () => {
     expect(azureAuthHeaders({ cookie: "a=b" })["X-TFS-FedAuthRedirect"]).toBe("Suppress");
     expect(() => azureAuthHeaders({})).toThrow();
   });
+
+  it("un redirect de Azure (organización, proyecto o PAT inválidos) se explica en vez de 'fetch failed'", async () => {
+    const redirected = (async () => {
+      throw new TypeError("fetch failed", { cause: new Error("unexpected redirect") });
+    }) as unknown as typeof fetch;
+    const client = createHttpAzureClient({ organizationUrl: "https://dev.azure.com/Org", project: "P", pat: "synthetic-pat-x" }, redirected);
+    await expect(client.probePermissions()).rejects.toThrow(/AZURE_AUTH_INVALID.*organización, el proyecto y el PAT/);
+  });
 });
 
 describe("varias organizaciones", () => {
   it("registra principal + secundaria con PAT propio cada una, sin secretos en el registro", async () => {
-    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-orgs-"));
+    const dataDir = await tempDir("linky-orgs-");
     const store = createFakeSecretStore();
     await saveOrgPat(store, "https://dev.azure.com/EmpresaA", "synthetic-pat-a");
     await saveOrgPat(store, "https://dev.azure.com/ClienteB", "synthetic-pat-b");
@@ -212,7 +223,6 @@ describe("campos obligatorios al crear Task", async () => {
 
 describe("bienvenida", () => {
   it("muestra logo y créditos; sin color en salida capturada", async () => {
-    const { renderBanner } = await import("../agent/lib/cli/banner.js");
     const plain = renderBanner({ color: false });
     expect(plain).toContain("██╗     ██╗███╗   ██╗");
     expect(plain).toContain("por Jonathan Contreras");
@@ -223,7 +233,6 @@ describe("bienvenida", () => {
 
 describe("google chat (determinista)", () => {
   it("reconoce conversaciones de Chat standalone y dentro de Gmail; rechaza home/marketing", async () => {
-    const { isConversationUrl } = await import("../agent/lib/chat/browser.js");
     expect(isConversationUrl("https://chat.google.com/u/0/app/chat/AbCdEf12345")).toBe(true);
     expect(isConversationUrl("https://chat.google.com/room/AAAAxyz")).toBe(true);
     expect(isConversationUrl("https://mail.google.com/chat/u/0/#chat/dm/AbC123")).toBe(true);
@@ -233,7 +242,6 @@ describe("google chat (determinista)", () => {
   });
 
   it("el hash del borrador cambia con el texto o el destino", async () => {
-    const { chatDraftHash } = await import("../agent/lib/cli/chatCmd.js");
     const a = chatDraftHash("hola", "https://chat.google.com/u/0/app/chat/X1");
     expect(chatDraftHash("hola", "https://chat.google.com/u/0/app/chat/X1")).toBe(a);
     expect(chatDraftHash("hola!", "https://chat.google.com/u/0/app/chat/X1")).not.toBe(a);
@@ -275,7 +283,15 @@ describe("lecturas Azure con reintento", async () => {
       if (calls === 2) return json({}, 503);
       return json({ ok: true });
     }) as typeof fetch;
-    expect(await azureReadJson(f, "https://dev.azure.com/X/_apis/a", {})).toEqual({ ok: true });
+    // Las esperas entre reintentos (400 ms y 800 ms) corren con reloj simulado: la prueba no depende de la carga del equipo.
+    vi.useFakeTimers();
+    try {
+      const pending = azureReadJson(f, "https://dev.azure.com/X/_apis/a", {});
+      await vi.runAllTimersAsync();
+      expect(await pending).toEqual({ ok: true });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(calls).toBe(3);
   });
 

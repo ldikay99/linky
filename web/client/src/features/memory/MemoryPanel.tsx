@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import { MSG } from "../../../../shared/messages";
 import { LIMITS, memorySchema } from "../../../../shared/schemas";
 import { api, type MemoryFact } from "../../api";
+import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, IconButton, Overlay, Spinner, TextArea, useConfirm, useToast } from "../../ui/primitives";
 
@@ -72,7 +73,7 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
               rows={2}
               value={text}
               maxLength={LIMITS.memoryChars}
-              placeholder="Ej.: Las Tasks de IA llevan las etiquetas DAVIS DIAZ y 005-SGDEA."
+              placeholder="Ej.: Las Tasks de IA llevan las etiquetas LUCIA RIOS y 005-SGDEA."
               onChange={(e) => {
                 setText(e.target.value);
                 setError(null);
@@ -120,7 +121,7 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
               ))}
             </ul>
           ) : (
-            <p className="muted small center pad">Aún no hay recuerdos. Linky los irá guardando cuando aprenda cómo trabajas.</p>
+            <EmptyState title="Aún no hay recuerdos" text="Linky los guarda cuando aprende cómo trabajas. También puedes escribir uno arriba, por ejemplo las etiquetas que usan tus Tasks." />
           )}
 
           <section className="mem-foot">

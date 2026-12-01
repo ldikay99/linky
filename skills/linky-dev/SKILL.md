@@ -7,15 +7,18 @@ description: Evidencia de desarrollo (opcional) — commits locales del día con
 
 **Autor:** Jonathan Contreras
 
-No todas las personas hacen commits. En el onboarding, preguntar si desarrolla; si no, omitir esta skill.
+No todas las personas hacen commits. En el onboarding, pregunta si desarrolla; si no, omite esta skill. Herramientas
+MCP: `dev_day` y `dev_repos` (`dev scan` y `dev remove` son solo CLI).
 
 ## Activar (una vez)
 
 ```bash
-npm run linky -- dev scan --root "<carpeta con sus repos>" [--email <correo de git>]
+npm run linky -- dev scan --root "<carpeta con sus repos>" [--email <correo de git>] [--days 60]
 npm run linky -- dev repos                       # mostrar la lista a la persona
-npm run linky -- dev remove --repo "<nombre>"    # quitar repos personales o que no son de trabajo
+npm run linky -- dev remove --repo "<nombre o ruta>"   # quitar repos personales o que no son de trabajo
 ```
+
+`dev scan` registra los repos con commits de la persona en los últimos `--days` días (60 por defecto) en `dev.json`.
 
 ## Uso
 

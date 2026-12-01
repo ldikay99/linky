@@ -6,6 +6,7 @@
 
 - [ ] `npm run typecheck`
 - [ ] `npm test`
+- [ ] `npm run web:test` (si cambia `agent/` o `web/`)
 - [ ] `npm run scan` (sin secretos)
 - [ ] Probado con cuentas reales (indicar qué)
 

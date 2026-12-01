@@ -5,12 +5,12 @@
  *   Sesión web → service "linky-azure-web:<org>"
  * La organización PRINCIPAL es el default; otra solo si el usuario la pide.
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
 import { LINKY_SECRET_ACCOUNT, LINKY_SECRET_SERVICE } from "../security/secrets.js";
 import type { SecretStore } from "../security/secretStore.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 
 export type AzureOrgEntry = {
   organizationUrl: string;
@@ -27,12 +27,8 @@ export function orgKey(organizationUrl: string): string {
   return validateOrganizationUrl(organizationUrl).organization.toLowerCase();
 }
 
-export async function loadAzureOrgs(dataDir?: string): Promise<AzureOrgRegistry> {
-  try {
-    return JSON.parse(await readFile(registryPath(dataDir), "utf8")) as AzureOrgRegistry;
-  } catch {
-    return { orgs: [] };
-  }
+export function loadAzureOrgs(dataDir?: string): Promise<AzureOrgRegistry> {
+  return readJsonFileOr<AzureOrgRegistry>(registryPath(dataDir), { orgs: [] });
 }
 
 export async function registerAzureOrg(
@@ -48,8 +44,7 @@ export async function registerAzureOrg(
     // Conservar el vencimiento ya informado si esta vez no se indicó.
     orgs: [...others, { ...entry, organizationUrl, expiresOn: entry.expiresOn ?? prev?.expiresOn }],
   };
-  await mkdir(linkyDataDir(opts.dataDir), { recursive: true, mode: 0o700 });
-  await writeFile(registryPath(opts.dataDir), JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(registryPath(opts.dataDir), next);
   return next;
 }
 
@@ -60,8 +55,7 @@ export async function unregisterAzureOrg(organizationUrl: string, dataDir?: stri
   const orgs = reg.orgs.filter((o) => orgKey(o.organizationUrl) !== key);
   const wasPrimary = reg.primary !== undefined && orgKey(reg.primary) === key;
   const next: AzureOrgRegistry = { primary: wasPrimary ? orgs[0]?.organizationUrl : reg.primary, orgs };
-  await mkdir(linkyDataDir(dataDir), { recursive: true, mode: 0o700 });
-  await writeFile(registryPath(dataDir), JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
+  await writePrivateJson(registryPath(dataDir), next);
   return next;
 }
 
@@ -72,16 +66,19 @@ export async function setPrimaryAzureOrg(organizationUrl: string, dataDir?: stri
   return registerAzureOrg(found, { primary: true, dataDir });
 }
 
+const orgPatAccount = (organizationUrl: string) => `${LINKY_SECRET_ACCOUNT}:${orgKey(organizationUrl)}`;
+
 export async function saveOrgPat(store: SecretStore, organizationUrl: string, pat: string): Promise<void> {
-  await store.set(LINKY_SECRET_SERVICE, `${LINKY_SECRET_ACCOUNT}:${orgKey(organizationUrl)}`, pat.trim());
+  await store.set(LINKY_SECRET_SERVICE, orgPatAccount(organizationUrl), pat.trim());
 }
 
-/** PAT de la organización; si no hay, el PAT global (onboarding clásico). */
+/** PAT propio de la organización (el PAT global lo resuelve `resolveAzureAccess`). */
 export async function readOrgPat(store: SecretStore, organizationUrl: string): Promise<string | null> {
-  return (
-    (await store.get(LINKY_SECRET_SERVICE, `${LINKY_SECRET_ACCOUNT}:${orgKey(organizationUrl)}`)) ??
-    null
-  );
+  return (await store.get(LINKY_SECRET_SERVICE, orgPatAccount(organizationUrl))) ?? null;
+}
+
+export async function deleteOrgPat(store: SecretStore, organizationUrl: string): Promise<void> {
+  await store.delete?.(LINKY_SECRET_SERVICE, orgPatAccount(organizationUrl));
 }
 
 export function webSessionService(organizationUrl: string): string {

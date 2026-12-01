@@ -1,4 +1,5 @@
-import { trackForExit } from "./shared.js";
+import { errorLine } from "../security/redact.js";
+import { safeBrowserError, trackForExit } from "./shared.js";
 /**
  * Abre Chrome/Edge INSTALADO en modo visible para que la persona inicie sesión.
  * Contexto efímero: no se escribe perfil ni cookies en disco; quien llama copia
@@ -21,26 +22,32 @@ export async function launchVisibleBrowser(opts?: { channel?: string }): Promise
   const channels: Array<string | undefined> = opts?.channel ? [opts.channel] : ["chrome", "msedge", undefined];
   let lastError: unknown;
   for (const channel of channels) {
+    let browser: import("playwright-core").Browser;
     try {
-      const browser = await pw.chromium.launch({
+      browser = await pw.chromium.launch({
         headless: false,
         channel,
         // Google/Microsoft bloquean el login si ven el flag de automatización.
         ignoreDefaultArgs: ["--enable-automation"],
         args: ["--disable-blink-features=AutomationControlled"],
       });
-      const untrack = trackForExit(browser);
-      browser.on("disconnected", untrack);
-      const context = await browser.newContext({ viewport: null });
-      const page = await context.newPage();
-      return { browser, context, page };
     } catch (e) {
       lastError = e;
+      continue;
+    }
+    const untrack = trackForExit(browser);
+    browser.on("disconnected", untrack);
+    try {
+      const context = await browser.newContext({ viewport: null });
+      return { browser, context, page: await context.newPage() };
+    } catch (e) {
+      // El navegador ya abrió: se cierra antes de probar otro (sin ventanas huérfanas).
+      await browser.close().catch(() => undefined);
+      throw safeBrowserError(e, "No se pudo preparar la ventana de inicio de sesión");
     }
   }
   throw new Error(
-    `No se pudo abrir Chrome/Edge ni Chromium (${String((lastError as Error)?.message ?? lastError).split("\n")[0]}). ` +
-      "Instala Google Chrome o ejecuta: npx playwright-core install chromium",
+    `No se pudo abrir Chrome/Edge ni Chromium (${errorLine(lastError)}). Instala Google Chrome o ejecuta: npx playwright-core install chromium`,
   );
 }
 

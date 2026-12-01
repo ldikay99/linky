@@ -1,4 +1,7 @@
 /** Contrato entre el cliente y el servidor web de Linky (API REST + eventos del chat por SSE). */
+import type { z } from "zod";
+import type { Role, Tenancy } from "./roles.js";
+import type { Schemas } from "./schemas.js";
 
 export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text";
 
@@ -20,14 +23,28 @@ export type ToolPart = {
   ms?: number;
 };
 
-export type ApprovalPart = {
+/** Lo que la tarjeta de aprobación le muestra a la persona antes de decidir. */
+export type ApprovalCard = {
+  title: string;
+  /** Líneas del preview (o el encabezado, si hay `fields`). */
+  summary: string[];
+  /** Datos clave en pares etiqueta/valor (p. ej. fecha, horas, notas y evidencias de Ripor). */
+  fields?: Array<{ label: string; value: string }>;
+  warnings?: string[];
+  /** Motivo por el que no se puede aprobar (sin preview vigente): la tarjeta solo deja cancelar. */
+  blocked?: string;
+};
+
+export type ApprovalPart = ApprovalCard & {
   type: "approval";
   id: string;
   toolName: string;
-  title: string;
-  summary: string[];
-  status: "pending" | "approved" | "rejected" | "failed";
+  /** uncertain: no se sabe si la escritura quedó; se concilia antes de repetir. */
+  status: "pending" | "approved" | "rejected" | "failed" | "uncertain";
+  /** Salida completa de la escritura (detalle). */
   result?: string;
+  /** Resultado en palabras para la persona. */
+  outcome?: string[];
 };
 
 export type NoticePart = {
@@ -66,16 +83,51 @@ export type StreamEvent =
 export type AiStatus = { configured: boolean; provider: string | null; model: string | null };
 
 export type SessionInfo = {
-  user: { id: string; name: string; email: string | null; role: "owner" | "admin" | "member" };
+  user: { id: string; name: string; email: string | null; role: Role };
   csrf: string;
   ai: AiStatus;
   stt: "server" | "browser";
   onboarded: boolean;
-  tenancy: "single" | "multi";
+  tenancy: Tenancy;
   maxUploadMb: number;
-  /** false en servidores sin pantalla: Google y Ripor llegarán por la integración directa de Google Cloud. */
+  /** false en modo multi y en servidores sin pantalla: la ventana de inicio de sesión de Google y Ripor no se abre. */
   interactiveLogin: boolean;
   version: string;
+};
+
+export type { Role, Tenancy } from "./roles.js";
+
+/** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
+export type AdminUser = {
+  id: string;
+  name: string;
+  email: string | null;
+  role: Role;
+  disabled: boolean;
+  hasPassword: boolean;
+  /** Bloqueada por intentos fallidos hasta esta hora (ms), o null. */
+  lockedUntil: number | null;
+  failures: number;
+  createdAt: number;
+};
+
+/** Respuesta al crear una cuenta o pedir un enlace nuevo: el enlace se muestra una vez para entregarlo a la persona. */
+export type AccountLink = { user: AdminUser; link: string; expiresAt: number };
+
+export type AuditEntry = { id: number; userId: string | null; who: string | null; action: string; detail: string | null; at: number };
+
+/** Acceso a un secreto (nombre lógico, nunca el valor). userId null: secreto del equipo (clave maestra, clave de la IA). */
+export type SecretAccessEntry = {
+  id: number;
+  userId: string | null;
+  who: string | null;
+  actor: "web" | "cli" | "mcp";
+  pid: number | null;
+  secret: string;
+  action: "read" | "write" | "delete";
+  result: "ok" | "missing" | "error";
+  backend: string;
+  at: number;
 };
 
 export type ConnectorId = "azure" | "google" | "ripor" | "chat" | "dev";
@@ -90,34 +142,60 @@ export type Connector = {
   details: string[];
   fix?: string;
   optional: boolean;
+  /** Qué falla, en una línea por comprobación (solo lo que no está bien). */
+  issues?: string[];
+  /** Texto del estado cuando "Revisar" no dice qué falta (p. ej. "Falta configurar"). */
+  label?: string;
+  /** Solo Azure: hay al menos una organización con token que funciona. */
+  hasOrg?: boolean;
+  /** Solo Azure: la configuración inicial (proyecto, rol y horario) ya se guardó. */
+  profileDone?: boolean;
 };
 
 export type ConnectorsResponse = { connectors: Connector[]; checkedAt: number; problems: string[] };
 
 export type OnboardingStepId = "azure" | "profile" | "google" | "ripor" | "chat" | "meetings" | "dev" | "review";
 
-export type OnboardingStep = { id: OnboardingStepId; title: string; done: boolean; optional: boolean };
-
 export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored" };
 
-export type ProfileForm = {
-  organizationUrl: string;
-  project: string;
-  occupation: string;
-  projectContext: string;
-  assignedDisplayName: string;
-  responsibleTag?: string;
-  mondayToThursday: { start: string; end: string };
-  friday: { start: string; end: string };
-  lunchStart: string;
-  lunchEnd: string;
-  huCreation: "user_or_ai_with_approval" | "scrum_or_third_party_only";
-  taskClose: "same_user" | "scrum_or_third_party" | "ask_each_time";
-  huClose: "same_user" | "scrum_or_third_party" | "ask_each_time";
-};
+/** Perfil del onboarding: el mismo esquema que valida el servidor (shared/schemas.ts). */
+export type ProfileForm = z.input<typeof Schemas.profile>;
 
 export type FilePreview =
   | { kind: "html"; html: string }
   | { kind: "sheet"; sheets: Array<{ name: string; rows: string[][]; truncated: boolean }> }
   | { kind: "text"; text: string; language: string; truncated: boolean }
   | { kind: "unsupported"; reason: string };
+
+/** Filas clave de una base respaldada o restaurada (conteos, nunca contenido). */
+export type BackupRows = { usuarios: number; conversaciones: number; memorias: number; adjuntos: number; total: number };
+
+/** Un respaldo guardado, tal como lo ve el admin. */
+export type BackupItem = { nombre: string; at: number; bytes: number; archivosAdjuntos: number; motor: "sqlite" | "postgres"; filas: BackupRows };
+
+export type PlatformAlert = { id: string; nivel: "critico" | "atencion" | "info"; titulo: string; detalle: string };
+
+export type PlatformDisk = { nombre: "datos" | "respaldos"; usadoPct: number; libreBytes: number; totalBytes: number; umbralPct: number };
+
+/**
+ * Estado de la plataforma para el admin: base, disco, respaldos, prueba de restauración, errores recientes y alertas.
+ * Sin contenido de ninguna persona ni rutas del servidor.
+ */
+export type PlatformHealth = {
+  estado: "ok" | "atencion" | "critico";
+  generadoEn: number;
+  base: { ok: boolean; motor: "sqlite" | "postgres"; latenciaMs: number };
+  disco: PlatformDisk[];
+  respaldos: {
+    activo: boolean;
+    cadaH: number;
+    retener: number;
+    enCurso: boolean;
+    ultimo: { at: number; ok: boolean; nombre: string | null; bytes: number | null; duracionMs: number; error: string | null } | null;
+    proximo: number | null;
+    guardados: BackupItem[];
+  };
+  prueba: { at: number; ok: boolean; nombre: string | null; filas: BackupRows | null; duracionMs: number; error: string | null } | null;
+  errores: Array<{ at: number; tipo: string; detalle: string }>;
+  alertas: PlatformAlert[];
+};

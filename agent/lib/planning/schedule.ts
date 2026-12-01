@@ -8,15 +8,6 @@ export function workTimeZone(): string {
   return process.env.LINKY_TZ?.trim() || "America/Bogota";
 }
 
-export function todayInBogota(now = new Date()): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "America/Bogota",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(now);
-}
-
 export function weekdayInBogota(dateYmd: string): number {
   const [y, m, d] = dateYmd.split("-").map(Number);
   const utc = Date.UTC(y, m - 1, d, 17, 0, 0);

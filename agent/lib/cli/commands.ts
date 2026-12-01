@@ -1,0 +1,57 @@
+/**
+ * Superficie del CLI y su paridad con las herramientas MCP (`mcp/tools.ts`). La prueba de contrato
+ * (tests/cli-contract.test.ts) verifica que cada herramienta use un comando de aquí, que cada comando tenga
+ * herramienta o una razón en `CLI_ONLY`, y que el uso (`--help`) de cada grupo liste exactamente estos subcomandos.
+ */
+export const CLI_COMMANDS: Record<string, string[]> = {
+  welcome: [],
+  doctor: [],
+  day: [],
+  alerts: [],
+  cleanup: [],
+  onboarding: [],
+  plan: [],
+  preview: [],
+  apply: [],
+  reconcile: [],
+  drafts: [],
+  status: [],
+  browser: ["setup", "status"],
+  mcp: [],
+  "mcp-config": [],
+  azure: ["connect", "login", "orgs", "use", "expires", "logout", "activity", "hus", "ceco", "fields", "style", "task", "hours", "delete"],
+  ripor: ["setup", "preview", "apply", "delete-preview", "status", "login", "logout", "session", "catalog", "list", "month", "suggest", "reconcile", "check", "gate"],
+  calendar: ["day", "meetings", "confirm", "ignore", "download"],
+  mail: ["day"],
+  chat: ["login", "status", "read", "template", "draft", "send", "reconcile"],
+  dev: ["scan", "repos", "remove", "day"],
+  google: ["login", "logout", "status"],
+  secrets: ["audit"],
+};
+
+/**
+ * Comandos sin herramienta MCP y por qué. Solo dos clases (la prueba de contrato lo exige):
+ * "Login:" (navegador visible o entrada oculta de un secreto) y "Configuración:" (onboarding o ajustes que la
+ * persona decide en su terminal). Todo lo demás tiene herramienta.
+ */
+export const CLI_ONLY: Record<string, string> = {
+  "azure connect": "Login: pide el PAT con entrada oculta (o LINKY_AZURE_PAT_INPUT en la terminal de la persona).",
+  "azure login": "Login: navegador visible para que la persona inicie sesión.",
+  "ripor login": "Login: navegador visible o cookie pegada con entrada oculta.",
+  "chat login": "Login: navegador visible para iniciar sesión en Google y elegir el chat de reporte.",
+  "google login": "Login: navegador visible para iniciar sesión en Google.",
+  onboarding: "Configuración: perfil inicial a partir de las respuestas de la persona.",
+  "ripor catalog": "Configuración: onboarding de Ripor (proyectos, tareas y transportes de la persona).",
+  "ripor setup": "Configuración: onboarding de Ripor con el archivo que genera ripor catalog.",
+  "chat template": "Configuración: formato de los mensajes del área.",
+  "dev scan": "Configuración: onboarding de desarrollo (recorre carpetas locales de la persona).",
+  "dev remove": "Configuración: quita un repo personal del registro.",
+  "azure use": "Configuración: cambia la organización principal.",
+  "azure expires": "Configuración: registra el vencimiento del PAT (linky_alerts y linky_doctor avisan).",
+  "azure logout": "Configuración: borra credenciales locales; lo decide la persona.",
+  "ripor logout": "Configuración: borra la sesión local de Ripor; lo decide la persona.",
+  "google logout": "Configuración: cierra la sesión de Google del navegador de Linky; lo decide la persona.",
+  browser: "Configuración: genera la configuración local de un MCP de navegador externo.",
+  mcp: "Configuración: inicia el propio servidor MCP.",
+  "mcp-config": "Configuración: imprime cómo registrar el servidor MCP en el cliente.",
+};

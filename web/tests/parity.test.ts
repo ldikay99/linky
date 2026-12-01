@@ -1,13 +1,16 @@
 import { randomBytes } from "node:crypto";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { MSG } from "../shared/messages.js";
+import { PASSWORD_MAX, PASSWORD_MIN, formatCount } from "../shared/limits.js";
+import { canManagePeople, canScanRepos, isAdmin } from "../shared/roles.js";
 import { LIMITS, Schemas, fieldErrors } from "../shared/schemas.js";
 import { aiErrorMessage } from "../server/chat/engine.js";
 import { createFiles } from "../server/files/files.js";
-import { cliError } from "../server/routes.js";
+import { cliError } from "../server/linky/cliError.js";
+import { onboardingAnswers } from "../server/linky/connectors.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { openStore } from "../server/store/db.js";
 
@@ -41,7 +44,29 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
       huClose: "scrum_or_third_party",
     };
     expect(fieldErrors(Schemas.profile.safeParse(base).error!)["mondayToThursday.end"]).toBe(MSG.range);
-    expect(Schemas.profile.safeParse({ ...base, mondayToThursday: { start: "08:30", end: "18:00" } }).success).toBe(true);
+    const ok = Schemas.profile.safeParse({ ...base, mondayToThursday: { start: "08:30", end: "18:00" } });
+    expect(ok.success).toBe(true);
+    // El vencimiento del PAT no se pregunta ni se inventa: el onboarding toma el que registró azure connect.
+    const answers = onboardingAnswers(ok.data!);
+    expect(answers).not.toHaveProperty("patExpiresOn");
+    expect(answers).toMatchObject({ scopeChoice: "full_access", lunchMinutes: 60 });
+  });
+  it("los mensajes citan los mismos límites que validan los esquemas", () => {
+    expect(MSG.messageTooLong).toContain(formatCount(LIMITS.messageChars));
+    expect(MSG.tooManyAttachments).toContain(String(LIMITS.attachments));
+    expect(MSG.titleTooLong).toContain(String(LIMITS.titleChars));
+    expect(MSG.memoryTooLong).toContain(formatCount(LIMITS.memoryChars));
+    expect(MSG.passwordShort).toContain(String(PASSWORD_MIN));
+    expect(MSG.passwordLong).toContain(String(PASSWORD_MAX));
+    expect(Schemas.login.safeParse({ email: "a@b.co", password: "x".repeat(LIMITS.passwordInputChars + 1) }).error?.issues[0].message).toBe(MSG.passwordLong);
+    expect(Schemas.newUser.safeParse({ name: "x".repeat(LIMITS.nameChars + 1), email: "a@b.co", role: "member" }).error?.issues[0].message).toBe(MSG.tooLong(LIMITS.nameChars));
+  });
+  it("roles: lo que la interfaz muestra es lo que el servidor permite", () => {
+    expect([isAdmin({ role: "owner" }), isAdmin({ role: "admin" }), isAdmin({ role: "member" })]).toEqual([true, true, false]);
+    expect(canManagePeople({ role: "admin" }, "multi")).toBe(true);
+    expect(canManagePeople({ role: "member" }, "multi")).toBe(false);
+    expect(canManagePeople({ role: "owner" }, "single")).toBe(false);
+    expect([canScanRepos("single"), canScanRepos("multi")]).toEqual([true, false]);
   });
   it("título de conversación", () => {
     expect(Schemas.rename.safeParse({ title: "  " }).error?.issues[0].message).toBe(MSG.titleEmpty);
@@ -67,20 +92,22 @@ describe("mensajes de error seguros", () => {
 describe("borrar los datos de una persona", () => {
   it("borra conversaciones y adjuntos cifrados solo de esa persona", async () => {
     const dir = await mkdtemp(path.join(tmpdir(), "linky-del-"));
+    onTestFinished(() => rm(dir, { recursive: true, force: true }));
     const keys = new KeyRing(randomBytes(32));
-    const store = openStore(dir, keys);
+    const store = await openStore(dir, keys);
+    onTestFinished(() => store.close());
     const files = createFiles(dir, keys, store);
-    const a = store.createUser("A", null, "member");
-    const b = store.createUser("B", null, "member");
-    store.createConversation(a.id, "uno");
-    store.createConversation(a.id, "dos");
-    store.createConversation(b.id, "de B");
+    const a = await store.createUser("A", null, "member");
+    const b = await store.createUser("B", null, "member");
+    await store.createConversation(a.id, "uno");
+    await store.createConversation(a.id, "dos");
+    await store.createConversation(b.id, "de B");
     const f = await files.save(a.id, "nota.txt", Buffer.from("hola"));
-    expect(store.deleteUserData(a.id)).toEqual({ conversations: 2, files: 1 });
+    expect(await store.deleteUserData(a.id)).toEqual({ conversations: 2, memories: 0, files: 1 });
     await files.removeAll(a.id);
-    expect(store.listConversations(a.id)).toEqual([]);
+    expect(await store.listConversations(a.id)).toEqual([]);
     expect(await files.read(a.id, f.id)).toBeNull();
-    expect(store.listConversations(b.id).map((c) => c.title)).toEqual(["de B"]);
-    expect(store.renameConversation(a.id, crypto.randomUUID(), "x")).toBe(false);
+    expect((await store.listConversations(b.id)).map((c) => c.title)).toEqual(["de B"]);
+    expect(await store.renameConversation(a.id, crypto.randomUUID(), "x")).toBe(false);
   });
 });
