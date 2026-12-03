@@ -8,6 +8,7 @@ import { asGoogleError, GoogleReadError, isSignedOutUrl, retryGoogle } from "../
 import { chipHasTime, eventsFromChips, parseEventChip, parseTimeRange } from "../agent/lib/calendar/agenda.js";
 import { readCalendarDay } from "../agent/lib/calendar/export.js";
 import { gmailDay } from "../agent/lib/mail/gmail.js";
+import { isServiceLoaded } from "../agent/lib/cli/googleCmd.js";
 
 const SIGNIN = "https://accounts.google.com/v3/signin/identifier?continue=x";
 const DAY = "2026-11-23";
@@ -258,6 +259,15 @@ describe("retryGoogle", () => {
     expect(isSignedOutUrl("https://www.google.com/intl/es/gmail/about/")).toBe(true);
     expect(isSignedOutUrl("https://mail.google.com/mail/u/0/#inbox")).toBe(false);
     expect(isSignedOutUrl("https://calendar.google.com/calendar/u/0/r/day/2026/11/23")).toBe(false);
+  });
+
+  it("google login solo da la sesión por lista cuando Calendar carga, no con cookies y la verificación de identidad", () => {
+    expect(isServiceLoaded("https://calendar.google.com/calendar/u/0/r")).toBe(true);
+    expect(isServiceLoaded("https://accounts.google.com/v3/signin/confirmidentifier?continue=x")).toBe(false);
+    expect(isServiceLoaded(SIGNIN)).toBe(false);
+    expect(isServiceLoaded("https://calendar.google.com/calendar/about/")).toBe(false);
+    expect(isServiceLoaded("https://myaccount.google.com/")).toBe(false);
+    expect(isServiceLoaded("no es url")).toBe(false);
   });
 });
 
