@@ -130,8 +130,8 @@ export class Browser {
 export const tokenOf = (link: string) => link.split("#invitacion=")[1];
 
 /** Primera cuenta admin por la herramienta de cuentas, activada con su enlace. */
-export async function bootstrapAdmin(a: App, email = "admin@empresa.co") {
-  const r = await runCuentas(["admin", "--correo", email, "--nombre", "Ana Admin"], { config: a.config, store: a.store });
+export async function bootstrapAdmin(a: App, email = "admin@empresa.co", name = "Administración del área") {
+  const r = await runCuentas(["admin", "--correo", email, "--nombre", name], { config: a.config, store: a.store });
   expect(r.ok).toBe(true);
   const link = r.lines.join("\n").match(/https?:\/\/\S+#invitacion=\S+/)![0];
   const b = new Browser(a, "198.51.100.1");

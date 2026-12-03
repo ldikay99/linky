@@ -181,7 +181,7 @@ describe("recordatorio del registro diario en la interfaz (navegador sin ventana
     const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { staticDir: dist });
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
-    await bootstrapAdmin(a, "jonathan@ejemplo.com");
+    await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
     await a.store.updateUser(me.id, { onboarded: true });
     await a.store.syncReminders(me.id, {

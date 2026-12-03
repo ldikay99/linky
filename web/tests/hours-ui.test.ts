@@ -163,7 +163,7 @@ describe("informe de horas desde la interfaz (navegador sin ventana)", () => {
     expect(await mine.innerText()).toContain("52,5");
     expect(await mine.innerText()).toContain("58,5");
     expect(await mine.innerText()).toContain("4 por revisar");
-    expect(await team.getByRole("row", { name: /Ana Admin/ }).innerText()).toContain("Aún no conecta Azure DevOps");
+    expect(await team.getByRole("row", { name: /Administración del área/ }).innerText()).toContain("Aún no conecta Azure DevOps");
     // El día descuadrado se resalta y dice su estado a quien usa lector de pantalla.
     const bad = mine.locator("td.hours-cell.is-bad");
     expect(await bad.count()).toBe(4);

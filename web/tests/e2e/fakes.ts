@@ -12,7 +12,7 @@ import type { AddressInfo } from "node:net";
 
 export const ORG = "https://dev.azure.com/OrgPrueba";
 export const PROJECT = "Proyecto Datos";
-export const ME = { id: "0f6c1d2e-0000-4000-8000-0000000000a1", displayName: "Persona Prueba", mail: "persona.prueba@ejemplo.com" };
+export const ME = { id: "0f6c1d2e-0000-4000-8000-0000000000a1", displayName: "Jonathan Contreras", mail: "jonathan@ejemplo.com" };
 const OTHER = { id: "0f6c1d2e-0000-4000-8000-0000000000b2", displayName: "Otra Persona" };
 
 export type Hit = { method: string; path: string; search: string; headers: IncomingHttpHeaders; body: string };
