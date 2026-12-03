@@ -16,6 +16,7 @@ import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
+  DEFAULT_REMINDER_HOUR,
   isUuid,
   type DatabaseConfig,
   type FileRow,
@@ -23,6 +24,9 @@ import {
   type MemoryCandidate,
   type MemoryKind,
   type MemoryRow,
+  type ReminderPrefs,
+  type ReminderReason,
+  type ReminderRow,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -229,6 +233,15 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     ]);
   }
   const cap = (n: number | undefined) => Math.max(0, Math.min(MEMORY_SEARCH_MAX, Math.floor(n ?? 0)));
+
+  const toReminderPrefs = (r: Row | undefined): ReminderPrefs => ({
+    enabled: r ? Boolean(r.enabled) : true,
+    hour: r ? String(r.hour) : DEFAULT_REMINDER_HOUR,
+    lastRunDay: r?.last_run_day ? String(r.last_run_day) : null,
+    lastCheckedAt: r?.last_checked_at ? ms(r.last_checked_at) : null,
+  });
+  const reasonsText = (r: ReminderReason[]) => (["ripor", "azure"] as const).filter((x) => r.includes(x)).join(",");
+  const readReminderPrefs = async (db: Db, userId: string) => toReminderPrefs((await db.query("SELECT * FROM reminder_prefs WHERE user_id = $1", [userId])).rows[0] as Row | undefined);
 
   async function deleteSession(idHash: string) {
     await pool.query("DELETE FROM sessions WHERE id_hash = $1", [idHash]);
@@ -455,6 +468,8 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         const memories = (await db.query("DELETE FROM memories WHERE user_id = $1", [userId])).rowCount ?? 0;
         const conversations = (await db.query("DELETE FROM conversations WHERE user_id = $1", [userId])).rowCount ?? 0;
         const files = (await db.query("DELETE FROM files WHERE user_id = $1", [userId])).rowCount ?? 0;
+        await db.query("DELETE FROM reminders WHERE user_id = $1", [userId]);
+        await db.query("DELETE FROM reminder_prefs WHERE user_id = $1", [userId]);
         return { conversations, memories, files };
       }),
 
@@ -704,5 +719,55 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         ((await db.query("SELECT id FROM approvals WHERE user_id = $1 AND conversation_id = $2 AND status = 'pending'", [userId, conversationId])).rows as Row[]).map((r) => String(r.id)),
       );
     },
+
+    // ---- recordatorios del registro diario
+    reminderPrefs: (userId) => asUser(userId, (db) => readReminderPrefs(db, userId)),
+    setReminderPrefs: (userId, patch) =>
+      asUser(userId, async (db) => {
+        const cur = await readReminderPrefs(db, userId);
+        await db.query(
+          "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET enabled = excluded.enabled, hour = excluded.hour",
+          [userId, patch.enabled ?? cur.enabled, patch.hour ?? cur.hour],
+        );
+        return readReminderPrefs(db, userId);
+      }),
+    reminders: (userId) =>
+      asUser(userId, async (db) =>
+        ((await db.query("SELECT id, day, reasons, created_at FROM reminders WHERE user_id = $1 ORDER BY day", [userId])).rows as Row[]).map(
+          (r): ReminderRow => ({ id: String(r.id), day: String(r.day), reasons: String(r.reasons).split(",") as ReminderReason[], createdAt: ms(r.created_at) }),
+        ),
+      ),
+    syncReminders: (userId, sync) =>
+      asUser(userId, async (db) => {
+        // Candado de la persona: dos revisiones a la vez (programada y manual) no se pisan.
+        await db.query("SELECT pg_advisory_xact_lock(hashtext($1))", [`linky-web/recordatorios/${userId}`]);
+        const existing = new Set(((await db.query("SELECT day FROM reminders WHERE user_id = $1", [userId])).rows as Row[]).map((r) => String(r.day)));
+        const wanted = new Set(sync.pending.map((p) => p.day));
+        let created = 0;
+        for (const p of sync.pending) {
+          if (!existing.has(p.day)) created++;
+          await db.query("INSERT INTO reminders (id, user_id, day, reasons, created_at) VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, day) DO UPDATE SET reasons = excluded.reasons", [
+            randomUUID(),
+            userId,
+            p.day,
+            reasonsText(p.reasons),
+            at(),
+          ]);
+        }
+        let resolved = 0;
+        if (sync.resolve) {
+          for (const day of existing) {
+            if (wanted.has(day)) continue;
+            await db.query("DELETE FROM reminders WHERE user_id = $1 AND day = $2", [userId, day]);
+            resolved++;
+          }
+        }
+        await db.query(
+          "INSERT INTO reminder_prefs (user_id, last_checked_at, last_run_day) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET last_checked_at = excluded.last_checked_at, last_run_day = COALESCE(excluded.last_run_day, reminder_prefs.last_run_day)",
+          [userId, at(sync.checkedAt), sync.runDay],
+        );
+        return { created, resolved };
+      }),
+    clearReminders: (userId) => asUser(userId, async (db) => (await db.query("DELETE FROM reminders WHERE user_id = $1", [userId])).rowCount ?? 0),
   };
 }

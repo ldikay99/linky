@@ -18,6 +18,7 @@ import { createMemory } from "./memory/memory.js";
 import { createConnectors } from "./linky/connectors.js";
 import { createWorkspaces } from "./linky/workspace.js";
 import { createPlatform } from "./backup/platform.js";
+import { createReminders } from "./reminders/reminders.js";
 import { registerRoutes } from "./routes.js";
 import { createAuth } from "./security/auth.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
@@ -41,13 +42,14 @@ async function main() {
   const connectors = createConnectors();
   const auth = createAuth(config, store);
   const platform = createPlatform(config, store);
+  const reminders = createReminders({ store, workspaceFor: (u) => workspaces.forUser(u) });
 
   const app = await createHttp(config);
   // Memoria anterior al índice de términos: indexada al abrir el almacén. Solo conteos en el log.
   if (store.reindexed.indexed) app.log.info({ memoria: store.reindexed }, "memoria indexada para la búsqueda en la base");
   if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");
   auth.register(app);
-  registerRoutes(app, { config, ai, store, files, workspaces, memory, platform }, connectors);
+  registerRoutes(app, { config, ai, store, files, workspaces, memory, platform, reminders }, connectors);
 
   if (existsSync(DIST)) {
     await app.register(fastifyStatic, { root: DIST, index: false, wildcard: false, maxAge: "1y", immutable: true, serveDotFiles: false });
@@ -84,6 +86,7 @@ async function main() {
 
   await app.listen({ host: config.host, port: config.port });
   platform.start(app.log);
+  if (config.reminders) reminders.start();
   const url = config.dev ? config.publicUrl.replace(`:${config.port}`, ":5173") : config.publicUrl;
   process.stdout.write(`\n  Linky web lista en ${url}\n\n`);
   if (config.openBrowser) openInBrowser(url);
@@ -95,6 +98,7 @@ async function main() {
   }
 
   const stop = async () => {
+    reminders.stop();
     killAllChildren();
     platform.stop();
     await app.close().catch(() => undefined);

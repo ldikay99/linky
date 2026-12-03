@@ -3,7 +3,7 @@
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
 import { MSG } from "../../shared/messages";
-import type { AccountLink, AdminUser, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AccountLink, AdminReminder, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -106,6 +106,7 @@ export const api = {
   personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
   secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
+  adminReminders: () => request<AdminReminder[]>("GET", "/api/admin/reminders"),
   platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
   runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),
   testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
@@ -141,6 +142,10 @@ export const api = {
   addMemory: (text: string) => request<{ ok: true; id: string; duplicate: boolean }>("POST", "/api/memory", { text }),
   deleteMemory: (id: string) => request<{ ok: true }>("DELETE", `/api/memory/${id}`),
   clearMemory: () => request<{ ok: true; deleted: number }>("DELETE", "/api/memory"),
+
+  reminders: () => request<ReminderView>("GET", "/api/reminders"),
+  setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),
+  checkReminders: () => request<ReminderView>("POST", "/api/reminders/check", {}),
 
   preview: (id: string) => request<FilePreview>("GET", `/api/files/${id}/preview`),
   fileUrl: (id: string, download = false) => `/api/files/${id}${download ? "?download=1" : ""}`,

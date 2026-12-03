@@ -201,6 +201,35 @@ describe.each(BACKENDS)("aislamiento entre personas (%s)", (backend) => {
     // La llave sale de la clave maestra y la persona: no queda en el espacio de nadie.
     expect(JSON.stringify(wsAna)).not.toContain(wsLuis.env.LINKY_VAULT_KEY);
   });
+
+  it("recordatorios: rutas propias con sesión y CSRF, resumen solo para admin, y cada persona solo ve y cambia lo suyo", async () => {
+    const a = await makeApp(backend, "multi", {}, FAST, true);
+    const keys = apiRoutes(a).map((r) => `${r.method} ${r.url}`);
+    expect(keys).toEqual(expect.arrayContaining(["GET /api/reminders", "PATCH /api/reminders/settings", "POST /api/reminders/check", "GET /api/admin/reminders"]));
+    expect(apiRoutes(a).filter((r) => r.admin && r.url.includes("reminders")).map((r) => r.url)).toEqual(["/api/admin/reminders"]);
+
+    const admin = await bootstrapAdmin(a);
+    const { browser: ana, user: anaUser } = await addMember(a, admin, "ana.recordatorios@empresa.co", "Ana Pérez");
+    const { browser: luis, user: luisUser } = await addMember(a, admin, "luis.recordatorios@empresa.co", "Luis Gómez");
+    await a.store.syncReminders(anaUser.id, { pending: [{ day: "2026-11-04", reasons: ["ripor", "azure"] }], resolve: true, runDay: null, checkedAt: 1 });
+
+    // Luis y el admin ven lo suyo (nada), no lo de Ana; sus cambios no tocan las preferencias de Ana.
+    for (const other of [luis, admin]) {
+      expect((await other.req("GET", "/api/reminders")).body).toMatchObject({ reminders: [], enabled: true });
+      expect((await other.req("PATCH", "/api/reminders/settings", { enabled: false, hour: "07:00" })).status).toBe(200);
+    }
+    expect((await ana.req("GET", "/api/reminders")).body).toMatchObject({ enabled: true, hour: "18:00", reminders: [{ day: "2026-11-04" }] });
+    expect(await a.store.reminders(anaUser.id)).toHaveLength(1);
+    expect((await a.store.reminderPrefs(luisUser.id)).enabled).toBe(false);
+
+    // El resumen es de admin: nombres, conteo y días; nunca el pedido ni el texto del recordatorio.
+    const summary = await admin.req("GET", "/api/admin/reminders");
+    expect(summary.status).toBe(200);
+    expect(JSON.stringify(summary.body)).toContain("2026-11-04");
+    expect(JSON.stringify(summary.body)).not.toMatch(/prompt|Registra mi jornada/);
+    expect((await ana.req("GET", "/api/admin/reminders")).status).toBe(403);
+    expect((await luis.req("GET", "/api/admin/reminders")).status).toBe(403);
+  });
 });
 
 describe.each(BACKENDS)("sesiones (%s)", (backend) => {

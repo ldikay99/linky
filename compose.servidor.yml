@@ -66,6 +66,8 @@ services:
       LINKY_WEB_RESPALDO_DIR: /respaldos
       LINKY_WEB_RESPALDO_CADA_H: ${LINKY_WEB_RESPALDO_CADA_H:-24}
       LINKY_WEB_RESPALDO_RETENER: ${LINKY_WEB_RESPALDO_RETENER:-7}
+      # Revisión programada de los recordatorios del registro diario (0 la apaga); ver web/README.md.
+      LINKY_WEB_RECORDATORIOS: ${LINKY_WEB_RECORDATORIOS:-1}
     secrets:
       - linky_master_key
       - linky_ai_key

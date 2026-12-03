@@ -114,6 +114,24 @@ export type AdminUser = {
 /** Respuesta al crear una cuenta o pedir un enlace nuevo: el enlace se muestra una vez para entregarlo a la persona. */
 export type AccountLink = { user: AdminUser; link: string; expiresAt: number };
 
+/** Recordatorio del registro diario: un día laborable pendiente, con el texto y el pedido ya escrito para el chat. */
+export type ReminderItem = { id: string; day: string; label: string; reasons: Array<"ripor" | "azure">; text: string; prompt: string };
+
+/** Lo que ve la persona: sus preferencias y los días pendientes (vacío si los apagó). */
+export type ReminderView = {
+  enabled: boolean;
+  /** HH:MM en la zona de la jornada (`timezone`). */
+  hour: string;
+  timezone: string;
+  /** Última revisión (ms) o null si aún no hubo. */
+  checkedAt: number | null;
+  summary: string;
+  reminders: ReminderItem[];
+};
+
+/** Lo que ve quien administra el área de cada persona: solo conteo y días pendientes, nunca el contenido de sus registros. */
+export type AdminReminder = { userId: string; name: string; enabled: boolean; count: number; days: string[]; checkedAt: number | null };
+
 export type AuditEntry = { id: number; userId: string | null; who: string | null; action: string; detail: string | null; at: number };
 
 /** Acceso a un secreto (nombre lógico, nunca el valor). userId null: secreto del equipo (clave maestra, clave de la IA). */

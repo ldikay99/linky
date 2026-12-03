@@ -3,7 +3,7 @@
  * para una contraseña nueva y ver la auditoría (acciones y accesos a secretos). El servidor vuelve a validar el rol en cada ruta.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { AccountLink, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
+import type { AccountLink, AdminReminder, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { ApiError, api } from "../../api";
 import { EmptyState } from "../../ui/brand";
@@ -30,6 +30,8 @@ function secretLabel(name: string) {
   const label = SECRET[base] ?? name;
   return scope && SECRET[base] ? `${label} (${scope})` : label;
 }
+/** "2026-11-04" → "4 nov". */
+const shortDay = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("es-CO", { day: "numeric", month: "short", timeZone: "UTC" });
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 function LinkBox({ data, onClose }: { data: AccountLink; onClose: () => void }) {
@@ -63,7 +65,8 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
   const [people, setPeople] = useState<AdminUser[] | null>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
   const [secrets, setSecrets] = useState<SecretAccessEntry[] | null>(null);
-  const [tab, setTab] = useState<"people" | "audit" | "secrets" | "platform">("people");
+  const [reminders, setReminders] = useState<AdminReminder[] | null>(null);
+  const [tab, setTab] = useState<"people" | "daily" | "audit" | "secrets" | "platform">("people");
   const [form, setForm] = useState({ name: "", email: "", role: "member" as "admin" | "member" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -85,6 +88,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
     if (!open) return;
     const fail = (e: Error) => toast("error", e.message);
     if (tab === "people") void load();
+    if (tab === "daily") void api.adminReminders().then(setReminders, (e: Error) => (setReminders([]), fail(e)));
     if (tab === "audit") void api.audit().then(setAudit, (e: Error) => (setAudit([]), fail(e)));
     if (tab === "secrets") void api.secretAccess().then(setSecrets, (e: Error) => (setSecrets([]), fail(e)));
   }, [open, tab, load, toast]);
@@ -136,6 +140,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
         <div className="people-tabs" role="tablist">
           <button type="button" role="tab" aria-selected={tab === "people"} className={tab === "people" ? "is-active" : ""} onClick={() => setTab("people")}>
             Cuentas
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "daily"} className={tab === "daily" ? "is-active" : ""} onClick={() => setTab("daily")}>
+            Registro diario
           </button>
           <button type="button" role="tab" aria-selected={tab === "audit"} className={tab === "audit" ? "is-active" : ""} onClick={() => setTab("audit")}>
             Auditoría
@@ -254,6 +261,34 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                 </ul>
               )}
             </>
+          ) : tab === "daily" ? (
+            reminders === null ? (
+              <div className="center pad">
+                <Spinner size={20} />
+              </div>
+            ) : (
+              <ul className="people-list" aria-label="Días pendientes por persona">
+                {reminders.map((r) => (
+                  <li key={r.userId} className="person">
+                    <div className="person__meta">
+                      <span className="person__name">{r.name || "(sin nombre)"}</span>
+                      <span className="person__sub">
+                        {!r.enabled ? "Recordatorios apagados" : r.count ? r.days.map(shortDay).join(", ") : "Al día"}
+                        {r.enabled && r.checkedAt ? ` · revisado ${when(r.checkedAt)}` : ""}
+                      </span>
+                    </div>
+                    <div className="person__actions">
+                      {!r.enabled ? <span className="tag">Apagados</span> : r.count ? <span className="tag tag--warn">{r.count} día{r.count === 1 ? "" : "s"} pendiente{r.count === 1 ? "" : "s"}</span> : <span className="tag">Al día</span>}
+                    </div>
+                  </li>
+                ))}
+                {!reminders.length && (
+                  <li className="audit-list__empty">
+                    <EmptyState compact size={44} title="Sin personas" text="Aquí ves quién tiene días laborables por registrar. Solo el conteo y los días, nunca el contenido de sus registros." />
+                  </li>
+                )}
+              </ul>
+            )
           ) : tab === "secrets" ? (
             secrets === null ? (
               <div className="center pad">

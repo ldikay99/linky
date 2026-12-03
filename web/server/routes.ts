@@ -18,6 +18,8 @@ import type { Connectors } from "./linky/connectors.js";
 import { uncertainWrites } from "./linky/uncertain.js";
 import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
+import { createReminders, type Reminders } from "./reminders/reminders.js";
+import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
@@ -25,10 +27,11 @@ const VERSION = "0.1.0";
 /** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
-export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform }, connectors: Connectors) {
+export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform; reminders?: Reminders }, connectors: Connectors) {
   const { store, files, workspaces, config, ai } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
   watchServerErrors(app, platform);
+  const reminders = deps.reminders ?? createReminders({ store, workspaceFor: (u) => workspaces.forUser(u) });
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
@@ -388,6 +391,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true };
   });
+
+  // ---- recordatorios del registro diario
+  registerReminderRoutes(app, { store, reminders });
 
   // ---- personas (solo admin)
   registerAdminRoutes(app, { config, store });

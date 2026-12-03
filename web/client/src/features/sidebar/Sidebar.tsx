@@ -98,6 +98,8 @@ export function Sidebar({
   onRename,
   onDelete,
   onConnectors,
+  onReminders,
+  remindersCount,
   onMemory,
   onOnboarding,
   onDeleteData,
@@ -120,6 +122,9 @@ export function Sidebar({
   onRename: (id: string, t: string) => void;
   onDelete: (id: string) => void;
   onConnectors: () => void;
+  onReminders: () => void;
+  /** Días pendientes del registro diario (0: nada que mostrar). */
+  remindersCount: number;
   onMemory: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
@@ -251,6 +256,20 @@ export function Sidebar({
                 <StatusDot state={connectorsState} />
               </span>
               <span className="nav-btn__label">Conectores</span>
+            </button>
+          </Tooltip>
+          <Tooltip text="Recordatorios" side="right" disabled={tipOff}>
+            <button type="button" className="nav-btn" onClick={onReminders}>
+              <span className="nav-btn__icon">
+                <Icon name="bell" size={18} />
+                {remindersCount > 0 && <span className="nav-btn__badge" aria-hidden="true" />}
+              </span>
+              <span className="nav-btn__label">Recordatorios</span>
+              {remindersCount > 0 && (
+                <span className="nav-btn__count" aria-label={`${remindersCount} día${remindersCount === 1 ? "" : "s"} pendiente${remindersCount === 1 ? "" : "s"}`}>
+                  {remindersCount}
+                </span>
+              )}
             </button>
           </Tooltip>
           <Tooltip text="Configuración inicial" side="right" disabled={tipOff}>

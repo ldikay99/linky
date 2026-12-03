@@ -51,6 +51,8 @@ async function populated(backend: Backend) {
   await t.store.createConversation(b.id, "De Beto");
   await t.store.addMemory({ id: randomUUID(), userId: a.id, kind: "fact", conversationId: null, text: SECRET, vector: [0.5, -0.25] });
   await t.store.audit(a.id, "prueba", "x");
+  await t.store.syncReminders(a.id, { pending: [{ day: "2026-11-03", reasons: ["ripor"] }, { day: "2026-11-04", reasons: ["ripor", "azure"] }], resolve: true, runDay: null, checkedAt: 1 });
+  await t.store.setReminderPrefs(b.id, { hour: "17:00" });
   const f1 = await files.save(a.id, "informe.txt", Buffer.from(`${SECRET} uno`));
   const f2 = await files.save(b.id, "notas.txt", Buffer.from(`${SECRET} dos`));
   const vault = path.join(t.dir, "users", a.id, "linky", "secrets");
@@ -71,6 +73,7 @@ describe.each(BACKENDS)("respaldo y restauración (%s)", (backend) => {
     expect(manifest.filas.users).toBe(2);
     expect(manifest.filas.conversations).toBe(2);
     expect(manifest.filas.files).toBe(2);
+    expect([manifest.filas.reminders, manifest.filas.reminder_prefs]).toEqual([2, 2]);
     expect(manifest.adjuntos.archivos).toBe(2);
     expect(manifest.boveda.archivos).toBe(1);
     for (const f of manifest.archivos) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
