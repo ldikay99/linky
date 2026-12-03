@@ -15,8 +15,9 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 8. [Informe de horas del sprint](#informe-de-horas-del-sprint)
 9. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
 10. [Alertas](#alertas)
-11. [Reglas de la jornada](#reglas-de-la-jornada)
-12. [Preguntas frecuentes](#preguntas-frecuentes)
+11. [Reglas del área en Azure](#reglas-del-área-en-azure)
+12. [Reglas de la jornada](#reglas-de-la-jornada)
+13. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -210,10 +211,34 @@ schtasks /Create /TN "LinkyRecordatorio" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 1
 - Ripor pendiente del día y del mes.
 - Token de Azure por vencer o que dejó de funcionar.
 - Tasks estancadas.
+- Reglas del área sobre tu sprint que no se cumplen ([Reglas del área en Azure](#reglas-del-área-en-azure)).
 - Eventos de Calendar sin clasificar.
 - Navegadores de Linky huérfanos (`npm run linky -- cleanup` los cierra).
 
 `npm run linky -- doctor` revisa cada conexión y dice el comando exacto que arregla cada problema.
+
+## Reglas del área en Azure
+
+El área revisa cada día tus Tasks del sprint en Azure. Linky cuida esas reglas en dos momentos:
+
+- **Al escribir.** La vista previa de una Task (crearla, avanzarla, entregarla o moverle la entrega planeada) dice qué
+  regla quedaría rota y cómo arreglarla. No deja aplicar inicio y entrega planeada en días distintos ni una entrega
+  planeada fuera del sprint de la Task. Avisa, sin bloquear, si la fecha cae en fin de semana o festivo o si la HU
+  padre tiene el código mal formado. Al entregar, registra la fecha de entrega real; al mover la entrega planeada, el
+  inicio se mueve con ella.
+- **Sobre el sprint.** `npm run linky -- report rules [--sprint "Sprint 12"]` (o «¿cumplo las reglas del área?» en el
+  chat) lista cada regla con su estado y el arreglo de las que no se cumplen. Solo lee.
+
+| Regla | Qué pide |
+|---|---|
+| E5 | Toda Task entregada tiene entrega planeada (Target Date) |
+| A4 | Toda Task en Planeación o En Curso tiene entrega planeada |
+| E8 | Cada día hábil ya pasado del sprint tiene al menos una entrega |
+| A7 | Cada día hábil que falta del sprint tiene al menos una Task planeada |
+| MISMO_DIA | Inicio y entrega planeada de cada Task el mismo día |
+| TARGET_SPRINT | Entrega planeada en un día hábil del sprint de la Task |
+| ENTREGA_REAL | Toda Task entregada tiene fecha de entrega real (si tu equipo usa ese campo) |
+| CECO | HU titulada `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, con un solo centro de costo |
 
 ## Reglas de la jornada
 
