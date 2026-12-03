@@ -8,6 +8,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   doctor: [],
   day: [],
   alerts: [],
+  reminders: [],
   cleanup: [],
   onboarding: [],
   plan: [],

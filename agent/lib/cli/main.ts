@@ -33,6 +33,7 @@ import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFi
 import type { ApplyPreview } from "../types.js";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from "../azure/states.js";
 import { runAlerts } from "./alertsCmd.js";
+import { runReminders } from "./remindersCmd.js";
 import { argvHelpers, dataDirFrom } from "./args.js";
 import { resolveAzureAccess, runAzureCommand } from "./azureCmd.js";
 import { renderBanner } from "./banner.js";
@@ -444,6 +445,7 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   doctor [--no-browser]       estado de todo y el arreglo exacto de cada problema
   day [--date] [--all] [--mail]   el día completo: Azure, Ripor, reuniones, desarrollo, borradores de chat
   alerts                      avisos proactivos (Ripor pendiente, PAT por vencer, Tasks estancadas…)
+  reminders [--date] [--include-today]   días pendientes del registro (Ripor y Azure) y el texto del recordatorio; solo lectura
   cleanup                     cierra navegadores huérfanos de Linky
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
   onboarding --answers <json> [--mock] [--secret-backend env|session|keyring|vault]   perfil de la persona
@@ -521,6 +523,8 @@ async function main() {
     }
     case "alerts":
       return runAlerts(a, dataDir);
+    case "reminders":
+      return runReminders(a, dataDir);
     case "cleanup": {
       const r = await cleanupLinkyBrowsers(dataDir);
       return printJson({ ...r, mensaje: r.killed.length ? `Cerrados ${r.killed.length} proceso(s) huérfanos de Linky.` : "Sin navegadores huérfanos de Linky." });
