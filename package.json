@@ -16,6 +16,7 @@
     "linky": "tsx agent/lib/cli/main.ts",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:regresion": "tsx scripts/regresion.ts",
     "demo:mock": "tsx scripts/demo-mock.ts",
     "demo:ripor": "tsx scripts/demo-ripor-mock.ts",
     "scan": "tsx scripts/scan-secrets.ts",

@@ -231,6 +231,8 @@ Variables de la web: [web/README.md](web/README.md#variables-de-entorno).
   sesiones y límites de uso ([qué cubre](CONTRIBUTING.md#seguridad)).
 - Las pruebas de punta a punta registran un día completo desde el chat contra Azure DevOps y Ripor simulados, sin red
   real: cada escritura llega una sola vez y solo con aprobación ([punta a punta](CONTRIBUTING.md#punta-a-punta)).
+  `npm run test:regresion` corre la regresión del registro del día por CLI, MCP y web con un resumen por escenario
+  ([qué cubre](CONTRIBUTING.md#regresión-de-punta-a-punta)).
 
 Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y aprobación](docs/ROLES-Y-PERMISOS.md),
 [permisos del PAT](docs/PERMISOS-PAT.md), [vencimiento del PAT](docs/RECORDATORIO-PAT.md).

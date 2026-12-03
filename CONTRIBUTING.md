@@ -11,6 +11,7 @@ integrarlo a `main`.
 | `npm run typecheck` | Tipos del núcleo (`agent/`, `scripts/`, `tests/`) |
 | `npm test` | Núcleo, CLI y MCP con servicios simulados (sin cuentas reales), incluido el contrato CLI ↔ MCP ↔ docs |
 | `npm run web:test` | Web: autenticación, almacenamiento, adjuntos, memoria, aprobaciones, seguridad y punta a punta (SQLite) |
+| `npm run test:regresion` | Solo la suite de regresión de punta a punta (núcleo por CLI y MCP, y web) con un resumen por escenario; ya corre dentro de `npm test` y `npm run web:test` |
 | `npm run web:test:pg` | Las mismas pruebas de la web contra PostgreSQL en Docker (lo levanta y, si no estaba corriendo, lo detiene) |
 | `npm --prefix web run typecheck` | Tipos de la web |
 | `npm run scan` | Busca secretos en el árbol (lo corre el pre-commit) |
@@ -53,6 +54,25 @@ los descuadres, el área del admin y su CSV.
 El modelo es simulado y determinista; Azure DevOps y Ripor son servidores HTTP simulados (`web/tests/e2e/fakes.ts`).
 El CLI llega a ellos con `web/tests/e2e/net-guard.mjs`, que bloquea cualquier otro destino y el navegador de Linky:
 nunca se toca Azure, Ripor ni Google reales.
+
+### Regresión de punta a punta
+
+`npm run test:regresion` corre solo esta suite y termina con una línea por escenario (ok o falla) y un resumen. Está en
+`tests/regresion/` (núcleo: procesos reales del CLI y del servidor MCP, cada archivo con su persona, su bóveda y su
+carpeta temporal, que se borra al terminar) y en `web/tests/regresion.test.ts` (desde el chat y la API). Azure DevOps y
+Ripor son los simulados de `web/tests/e2e/fakes.ts`, que también cortan la conexión a mitad de una escritura (`fault`).
+No usa red ni PAT.
+
+| Archivo | Escenarios |
+|---|---|
+| `dia-completo` | Un miércoles: `day` → horas de Azure → hash aprobado → Ripor → `report hours` cuadrado (8,5 h); reaplicar no duplica; un hash viejo se rechaza |
+| `paridad-mcp` | Un viernes (8 h) por MCP; las lecturas y los previews son idénticos a los del CLI; sin `approved` o con otro hash no escribe |
+| `incierto-antes`, `incierto-despues` | Conexión cortada antes o después de que el sistema escribiera: no se reintenta a ciegas, se concilia (`reconcile --key`, `ripor reconcile`) y nada queda duplicado |
+| `reglas-jornada` | Festivo de Colombia y fin de semana no se exigen; las horas van al día en que se trabajó (`workDayOf`) |
+| `reglas-contenido` | Descripción o título con fecha se bloquea; solo cuentan las reuniones confirmadas |
+
+Al agregar un escenario, usa `crearMundo()` de `tests/regresion/mundo.ts`; sus pruebas llaman a `w.cli(...)` o
+`w.mcp()` y revisan lo que llegó a cada servidor simulado.
 
 El CI (`.github/workflows/ci.yml`) corre en Windows, macOS y Linux: typecheck, pruebas, `scan`, los dos demos y
 `npm audit` del núcleo; typecheck, pruebas, build y `npm audit` de la web; las pruebas de la web contra PostgreSQL y
