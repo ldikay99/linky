@@ -94,6 +94,11 @@ flowchart TB
   En la web cada persona lo corre con su propio espacio; para el área, el servidor lo corre una vez por persona activa
   (de a tres, con el resultado guardado 5 minutos) y solo el admin ve el resultado de todas. No escribe en Azure ni en
   Ripor.
+- **Las reglas del área** (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO) se evalúan en dos puntos. Al
+  escribir, los previews de Tasks (`azure task preview`, `azure task target`, `preview` del día) bloquean lo que
+  dejaría la Task mal con certeza (inicio y entrega planeada en días distintos, entrega planeada fuera de su sprint) y
+  avisan lo que puede ser legítimo (día no hábil, HU padre con código mal formado). Sobre el sprint, `sprintRules.ts`
+  y `cecoHus.ts` alimentan `alerts`, `doctor` y `report rules` (solo lectura, una fila por regla con su estado).
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
   Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
   Sin navegador (servidor del área), Ripor usa la sesión pegada y Calendar la dirección iCal de la persona.
@@ -209,8 +214,8 @@ sequenceDiagram
 | `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `tools.ts`: esquemas y traducción a argumentos del CLI |
 | `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
-| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
-| `report/` | `hours.ts`: informe de horas por día (Azure, Ripor y jornada), puro y sin red |
+| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), reglas del área sobre el sprint (`sprintRules.ts`) y al escribir una Task (`taskRules.ts`), CECO de las HU (`ceco.ts`, `cecoHus.ts`), entrega planeada en lote (`targetBatch.ts`), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
+| `report/` | `hours.ts`: informe de horas por día (Azure, Ripor y jornada); `rules.ts`: estado de cada regla del área. Puros y sin red |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
 | `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), dirección secreta iCal sin navegador (`ical.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |

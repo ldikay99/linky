@@ -1,14 +1,51 @@
 import { childWorkItemIds, type AzureClient, type WorkItem } from "../azure/client.js";
 import { areaCecoFromProject, checkHuTitle } from "../azure/ceco.js";
 import { escapeHtml } from "../azure/html.js";
-import { fieldYmd, START_DATE_REF, TARGET_DATE_REF, targetDateAt } from "../azure/targetDate.js";
+import { fieldYmd, START_DATE_REF, startDateAt, TARGET_DATE_REF, targetDateAt } from "../azure/targetDate.js";
+import { deliveryField, huParentNote, ruleNote } from "../azure/taskRules.js";
+import { todayYmd } from "../planning/dates.js";
 import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/attachments.js";
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
 import { canTransition, rejectCloseIntents, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
-import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan } from "../types.js";
+import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan, ProcessMeta } from "../types.js";
 import { buildClientKey, hashPreviewSnapshot } from "./idempotency.js";
 import { jsonHash } from "../security/hash.js";
+
+/**
+ * Campos que las reglas del área exigen al avanzar un work item y que le faltan: Target Date (el día de su inicio;
+ * E5/A4) y, al entregarlo, la fecha de entrega real del día del plan (ENTREGA_REAL/E8), si el proceso los tiene.
+ * `desired`: lo que ya se va a escribir (no se pisa).
+ */
+function areaFieldsOnAdvance(
+  meta: ProcessMeta,
+  current: WorkItem,
+  /** true si el plan entrega el work item (y su política lo permite). */
+  deliver: boolean,
+  planDate: string,
+  desired: Record<string, unknown> = {},
+): { fields: Record<string, unknown>; notes: string[] } {
+  const fields: Record<string, unknown> = {};
+  const notes: string[] = [];
+  const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
+  if (has(TARGET_DATE_REF) && desired[TARGET_DATE_REF] === undefined && !fieldYmd(current.fields[TARGET_DATE_REF])) {
+    const start = fieldYmd(current.fields[START_DATE_REF]);
+    const day = start ?? planDate;
+    fields[TARGET_DATE_REF] = targetDateAt(day);
+    // Regla del área: inicio y entrega planeada el mismo día.
+    if (!start && has(START_DATE_REF) && desired[START_DATE_REF] === undefined) fields[START_DATE_REF] = startDateAt(day);
+    notes.push(`no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla${fields[START_DATE_REF] ? ", con el inicio el mismo día" : ""}.`);
+  }
+  const df = deliveryField(meta);
+  if (deliver && df && desired[df.referenceName] === undefined && !fieldYmd(current.fields[df.referenceName])) {
+    if (planDate > todayYmd()) notes.push(`no se registra ${df.name} futura (${planDate}): se completa el día de la entrega.`);
+    else {
+      fields[df.referenceName] = targetDateAt(planDate);
+      notes.push(`al entregarla se registra ${df.name} ${planDate} (regla del área: sin ella la entrega no cuenta).`);
+    }
+  }
+  return { fields, notes };
+}
 
 export type PreviewOptions = {
   /** planeado | en_curso | entregado por actividad. `cerrado` se rechaza: Linky no cierra work items. */
@@ -65,6 +102,12 @@ export async function previewDayChanges(
 
     const typeName = String(act.workItemType);
     const meta = profile.processCache?.[typeName] ?? (await client.getProcessMeta(typeName));
+    // Entrega del plan que sí se aplica (la política taskDelivery puede dejarla al scrum o a un tercero).
+    const delivers = (intent: DeliveryIntent) => {
+      if (intent !== "entregado" || (profile.taskDelivery === "scrum_or_third_party" && typeName === "Task")) return false;
+      const r = resolveTargetState(meta, intent);
+      return Boolean(r.state && !r.isCloseLike && !r.needsConfirmation);
+    };
 
     const attachmentPlans: AttachmentPlan[] = [];
     for (const img of act.evidenceImages) {
@@ -96,26 +139,27 @@ export async function previewDayChanges(
 
     if (act.workItemId) {
       const scope = `${profile.azure.organizationUrl}/${profile.azure.project}`;
-      const hasTarget = meta.fields.some((f) => f.referenceName === TARGET_DATE_REF);
       if (act.stateOnly) {
         summary.push(`#${act.workItemId}: solo cambio de estado (no se reescriben campos).`);
-        // Sin Target Date el área no puede cerrar ni planear la Task: se completa al avanzarla de estado.
-        if (options.intents?.[act.id] && hasTarget) {
+        // Reglas del área al avanzar de estado: sin Target Date no se puede cerrar ni planear (se completa con el día de
+        // inicio) y una entrega sin fecha de entrega real no cuenta (se completa con el día del plan).
+        const intent = options.intents?.[act.id];
+        if (intent) {
           try {
             const cur = await client.getWorkItem(act.workItemId);
-            if (!fieldYmd(cur.fields[TARGET_DATE_REF])) {
-              const day = fieldYmd(cur.fields[START_DATE_REF]) ?? plan.date;
+            const fill = areaFieldsOnAdvance(meta, cur, delivers(intent), plan.date);
+            if (Object.keys(fill.fields).length) {
               changes.push({
                 op: "update",
                 workItemId: act.workItemId,
-                clientKey: buildClientKey(["update-target", plan.date, `${profile.azure.organizationUrl}/${profile.azure.project}`, act.workItemId, day]),
-                fields: { [TARGET_DATE_REF]: targetDateAt(day) },
+                clientKey: buildClientKey(["update-target", plan.date, `${profile.azure.organizationUrl}/${profile.azure.project}`, act.workItemId, jsonHash(fill.fields, 12)]),
+                fields: fill.fields,
                 expectedRev: cur.rev,
               });
-              summary.push(`#${act.workItemId}: no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla.`);
+              summary.push(...fill.notes.map((n) => `#${act.workItemId}: ${n}`));
             }
           } catch {
-            /* sin lectura no se completa: azure_task_target lo corrige después */
+            /* sin lectura no se completa: azure_task_target y azure_task_preview lo corrigen después */
           }
         }
       } else {
@@ -134,10 +178,11 @@ export async function previewDayChanges(
           desired[completedRef] = Number((before + hoursActual).toFixed(2));
           summary.push(`#${act.workItemId}: horas completadas ${before} → ${desired[completedRef]} (+${Number(hoursActual.toFixed(2))}).`);
         }
-        if (options.intents?.[act.id] && hasTarget && desired[TARGET_DATE_REF] === undefined && !fieldYmd(current.fields[TARGET_DATE_REF])) {
-          const day = fieldYmd(current.fields[START_DATE_REF]) ?? plan.date;
-          desired[TARGET_DATE_REF] = targetDateAt(day);
-          summary.push(`#${act.workItemId}: no tiene Target Date (entrega planeada); se completa con ${day} (17:00) para que el área pueda cerrarla.`);
+        const intent = options.intents?.[act.id];
+        if (intent) {
+          const fill = areaFieldsOnAdvance(meta, current, delivers(intent), plan.date, desired);
+          Object.assign(desired, fill.fields);
+          summary.push(...fill.notes.map((n) => `#${act.workItemId}: ${n}`));
         }
         // La descripción existente NO se toca salvo que la actividad traiga una explícita; el resumen y la
         // evidencia del día van como comentario.
@@ -269,10 +314,21 @@ export async function previewDayChanges(
             : descriptionHtml,
       };
       // Tasks: inicio y entrega planeada (Target Date, 17:00) del día, si el proceso tiene los campos y no vienen indicadas.
+      // Regla del área: los dos el mismo día; si la actividad trae solo uno, el otro va ese día.
       if (/task|tarea/i.test(typeName)) {
         const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
-        if (has(START_DATE_REF) && desired[START_DATE_REF] === undefined) desired[START_DATE_REF] = `${plan.date}T12:00:00.000Z`;
-        if (has(TARGET_DATE_REF) && desired[TARGET_DATE_REF] === undefined) desired[TARGET_DATE_REF] = targetDateAt(plan.date);
+        const start = fieldYmd(desired[START_DATE_REF]);
+        const target = fieldYmd(desired[TARGET_DATE_REF]);
+        if (has(START_DATE_REF) && has(TARGET_DATE_REF) && start && target && start !== target) {
+          summary.push(
+            `No se crea Task "${act.title}": ${ruleNote("MISMO_DIA", `el inicio (${start}) y la entrega planeada (${target}) quedarían en días distintos.`, `el mismo día en ${START_DATE_REF} y ${TARGET_DATE_REF}, o quitar uno de los dos de la actividad.`)}`,
+          );
+          continue;
+        }
+        if (has(START_DATE_REF) && desired[START_DATE_REF] === undefined) desired[START_DATE_REF] = startDateAt(target ?? plan.date);
+        if (has(TARGET_DATE_REF) && desired[TARGET_DATE_REF] === undefined) desired[TARGET_DATE_REF] = targetDateAt(start ?? plan.date);
+        const ceco = parent && act.parentHuId != null ? huParentNote({ id: act.parentHuId, title: String(parent.fields["System.Title"] ?? ""), project: profile.azure.project }) : undefined;
+        if (ceco) summary.push(`Aviso "${act.title}": ${ceco}`);
       }
       let picked = pickWritableFields(meta, desired);
       const estimateRef = "Microsoft.VSTS.Scheduling.OriginalEstimate";

@@ -83,7 +83,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
     });
   }
 
-  // Reglas del área sobre el sprint actual (E5, A4, E8, A7). Informativo: no hace fallar el diagnóstico.
+  // Reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL). Informativo: no hace fallar el diagnóstico.
   if (reg.orgs.length) {
     checks.push(
       await attempt("azure sprint", async () => {
@@ -91,7 +91,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
         const rp0 = await loadRiporProfile(opts.dataDir);
         const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays });
         if (!r.sprints.length) return { ok: true, detail: r.avisos[0] ?? "Sin sprint actual con Tasks suyas" };
-        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área (E5, A4, E8, A7)` };
+        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área sobre el sprint (detalle: report rules)` };
         return { ok: false, detail: r.hallazgos.map((h) => h.mensaje).join(" | "), fix: [...new Set(r.hallazgos.map((h) => h.arreglo))].join(" · ") };
       }),
     );

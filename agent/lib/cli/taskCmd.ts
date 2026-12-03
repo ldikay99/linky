@@ -32,12 +32,12 @@ import { assertYmd, todayYmd } from "../planning/dates.js";
 const USAGE = `linky azure task <preview|apply|reconcile|target>
   preview --parent <HU> --title "…" --description "…"        Task nueva bajo una HU existente
           [--activity …] [--subactivity …] [--estimate h] [--completed h] [--start-date YYYY-MM-DD]
-          [--target YYYY-MM-DD]   entrega planeada (Target Date); por defecto el día de inicio, 17:00
+          [--target YYYY-MM-DD]   entrega planeada (Target Date), el mismo día del inicio y dentro del sprint; por defecto el día de inicio, 17:00
           [--tags "a;b"] [--assigned-to …] [--field Ref=valor]… [--like <id,id>] [--mention …]
           [--state planeado|en_curso|entregado|"<nombre>"] [--delivery-date YYYY-MM-DD]
   preview --id <Task> [--state …] [--completed h | --hours h] [--delivery-date YYYY-MM-DD] [--target YYYY-MM-DD] [--comment "…"]
-          (al avanzar de estado una Task sin Target Date, la completa con su día de inicio o con --target)
-  target  --sprint [--set id=YYYY-MM-DD,id=…] [--org …]       vista previa: Target Date que falta en las Tasks del sprint
+          (al avanzar de estado una Task sin Target Date, la completa con su día de inicio o con --target; el inicio se mueve con ella)
+  target  --sprint [--set id=YYYY-MM-DD,id=…] [--org …]       vista previa: Target Date que falta en las Tasks del sprint y el inicio el mismo día
   target  --sprint --approve --snapshot <hash> [--preview archivo]   escribe lo aprobado
   evidencias (en los dos): [--evidence "texto"] [--link url]… [--commit url]… [--image ruta.png]…
   apply   --approve --snapshot <hash> [--preview archivo]      escribe lo que la persona aprobó

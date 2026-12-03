@@ -44,8 +44,9 @@ En este orden; pregunta solo lo que falte.
 - `doctor`: estado y arreglo exacto de cada problema. Úsalo antes de diagnosticar a mano. Si avisa que hay
   cambios nuevos de Linky, propón a la persona `git pull && npm install` y hazlo con su sí.
 - `alerts`: Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint
-  (E5, A4, E8, A7: entrega planeada y entregas; HU con CECO mal formado), eventos sin clasificar, navegadores huérfanos.
-  Para E5 y A4: `azure task target --sprint` (preview → aprobación).
+  (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL: entrega planeada y entregas; HU con CECO mal formado), eventos
+  sin clasificar, navegadores huérfanos. Para E5, A4 y MISMO_DIA: `azure task target --sprint` (preview → aprobación).
+- `report rules [--sprint …]`: estado de cada regla del área en el sprint (cumple / no cumple), lo afectado y su arreglo.
 - `reminders [--date …] [--include-today]`: días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar)
   y el texto del recordatorio. Solo lectura; para registrar cada día: `day` y luego preview → aprobación.
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
