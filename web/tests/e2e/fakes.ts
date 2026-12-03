@@ -72,7 +72,7 @@ export type FakeAzure = Server & {
 };
 
 /** `day`: fecha de la prueba (YYYY-MM-DD). `pat`: el único token que Azure acepta. */
-export async function startFakeAzure(opts: { day: string; pat: string; previousDay: string }): Promise<FakeAzure> {
+export async function startFakeAzure(opts: { day: string; pat: string; previousDay: string; sprints?: Array<{ name: string; start: string; finish: string }> }): Promise<FakeAzure> {
   const at = (day: string, hhmm: string) => `${day}T${hhmm}:00Z`;
   const by = (who: { id: string; displayName: string }, n: number, rev: number, day: string, fields: Update["fields"]): Update => ({
     id: n,
@@ -135,6 +135,11 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
       const fields = q.get("fields")?.split(",");
       return send(res, { value: ids.map((id) => items.get(id)).filter(Boolean).map((i) => pick(i!, fields)) });
     }
+    // Sprints del proyecto (solo si la prueba los define: el resto de las pruebas no los necesita).
+    if (opts.sprints && new RegExp(`^/${PROJECT}/_apis/wit/classificationnodes/iterations$`, "i").test(p) && hit.method === "GET") {
+      const children = opts.sprints.map((x) => ({ name: x.name, attributes: { startDate: `${x.start}T00:00:00Z`, finishDate: `${x.finish}T00:00:00Z` } }));
+      return send(res, { name: PROJECT, children });
+    }
     const states = /^\/([^/]+)\/_apis\/wit\/workitemtypes\/Task\/states$/.exec(p);
     if (states && hit.method === "GET") return send(res, { value: TASK_STATES });
     const one = /^(?:\/([^/]+))?\/_apis\/wit\/workitems\/(\d+)$/i.exec(p);
@@ -186,6 +191,18 @@ export function riporCookieValue(nonce: string): string {
   return `base64-${Buffer.from(json).toString("base64url")}`;
 }
 
+/** Reporte de Ripor tal como lo devuelve `getReport` (lo usan la simulación y las pruebas que precargan reportes). */
+export const riporRawReport = (id: number, date: string, hours: number, notes: string, evidencia: string, transport: string) => ({
+  hr_contractor_reported_hours: { id, date, hours, user_id: RIPOR_USER_ID, report_task_id: RIPOR_TASK.id, report_description: notes, evidencia },
+  account_analytic_line: { id, date, unit_amount: hours, user_id: RIPOR_USER_ID, project_id: RIPOR_AREA.projectId, account_id: RIPOR_AREA.analyticAccountId, report_description: notes },
+  linktic_report_task: { id: RIPOR_TASK.id, name: RIPOR_TASK.label, task_group_id: 1 },
+  account_analytic_account: { id: RIPOR_AREA.analyticAccountId, code: RIPOR_AREA.code, name: RIPOR_AREA.label },
+  project_id: RIPOR_AREA.projectId,
+  id,
+  evidencia,
+  medio_transporte: transport,
+});
+
 export type RiporPost = { action: string; form: URLSearchParams };
 export type FakeRipor = Server & {
   reports: Array<Record<string, unknown>>;
@@ -199,16 +216,6 @@ export async function startFakeRipor(opts: { cookie: string }): Promise<FakeRipo
   const reports: Array<Record<string, unknown>> = [];
   const posts: RiporPost[] = [];
   let nextId = 7000;
-  const raw = (id: number, date: string, hours: number, notes: string, evidencia: string, transport: string) => ({
-    hr_contractor_reported_hours: { id, date, hours, user_id: RIPOR_USER_ID, report_task_id: RIPOR_TASK.id, report_description: notes, evidencia },
-    account_analytic_line: { id, date, unit_amount: hours, user_id: RIPOR_USER_ID, project_id: RIPOR_AREA.projectId, account_id: RIPOR_AREA.analyticAccountId, report_description: notes },
-    linktic_report_task: { id: RIPOR_TASK.id, name: RIPOR_TASK.label, task_group_id: 1 },
-    account_analytic_account: { id: RIPOR_AREA.analyticAccountId, code: RIPOR_AREA.code, name: RIPOR_AREA.label },
-    project_id: RIPOR_AREA.projectId,
-    id,
-    evidencia,
-    medio_transporte: transport,
-  });
   const fake = { beforeWrite: undefined } as Pick<FakeRipor, "beforeWrite">;
   const server = await serve(async (hit, res) => {
     // Sin la cookie de la persona, Ripor manda al inicio de sesión.
@@ -228,7 +235,7 @@ export async function startFakeRipor(opts: { cookie: string }): Promise<FakeRipo
       posts.push({ action, form });
       await fake.beforeWrite?.();
       if (action !== "create") return send(res, { type: "failure", status: 400, data: JSON.stringify([{ message: 1 }, "acción no soportada en la prueba"]) });
-      reports.push(raw(nextId++, form.get("date")!, Number(form.get("hours")), form.get("notes")!, form.get("evidencia")!, form.get("medio_transporte")!));
+      reports.push(riporRawReport(nextId++, form.get("date")!, Number(form.get("hours")), form.get("notes")!, form.get("evidencia")!, form.get("medio_transporte")!));
       return send(res, { type: "success", status: 200, data: JSON.stringify([{ success: 1 }, true]) });
     }
     return send(res, { message: "no encontrado" }, 404);

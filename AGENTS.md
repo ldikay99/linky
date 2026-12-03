@@ -49,6 +49,8 @@ En este orden; pregunta solo lo que falte.
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
 - `ripor month [--suggest]`: días laborables pendientes del mes; `ripor preview --auto --date …` para cada uno.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.
+- `report hours [--sprint …]`: horas del sprint por día, Azure contra Ripor y contra la jornada (solo lectura); cada día con
+  diferencia se corrige con `azure hours` o `ripor preview --auto --date …`.
 
 ## Reglas que no se rompen
 

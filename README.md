@@ -157,6 +157,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure task target --sprint` / `--approve --snapshot` | `azure_task_target` / `azure_task_target_apply` | Pone la entrega planeada (Target Date) que falta a las Tasks del sprint actual, con vista previa y aprobación |
 | `azure hours` / `azure hours --apply` | `azure_hours` / `azure_hours_apply` | Propuesta de horas reales por Task y su registro |
 | `azure delete --id` | `azure_delete` | Envía un work item a la papelera de Azure |
+| `report hours [--sprint] [--org]` | `report_hours` | Horas del sprint por día: completadas en Azure, reportadas en Ripor, esperadas según la jornada y diferencias; solo lectura |
 | `ripor list` | `ripor_list` | Reportes de un día |
 | `ripor month [--suggest]` | `ripor_month` | Días laborables del mes sin reporte completo |
 | `ripor suggest` | `ripor_suggest` | Descripción, evidencia y horas sustentadas desde Azure |

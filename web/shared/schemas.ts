@@ -92,6 +92,9 @@ export const Schemas = {
 
   day: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, { error: MSG.invalid }),
 
+  /** Informe de horas: sprint por nombre o ruta (opcional) y `force=1` para leer de nuevo sin usar lo guardado. */
+  hoursQuery: z.object({ sprint: z.string().trim().min(1).max(120, { error: MSG.tooLong(120) }).optional(), force: z.literal("1").optional() }),
+
   profile: z
     .object({
       organizationUrl: z.string().trim().regex(ORG_URL_RE, { error: MSG.orgUrl }),

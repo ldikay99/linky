@@ -27,6 +27,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   dev: ["scan", "repos", "remove", "day"],
   google: ["login", "logout", "status"],
   secrets: ["audit"],
+  report: ["hours"],
 };
 
 /**

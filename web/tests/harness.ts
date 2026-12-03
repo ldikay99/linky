@@ -17,6 +17,7 @@ import { runCuentas } from "../server/cuentas.js";
 import { createFiles } from "../server/files/files.js";
 import { createHttp } from "../server/http.js";
 import { createConnectors } from "../server/linky/connectors.js";
+import type { HoursReports } from "../server/linky/hoursReport.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
 import { registerRoutes } from "../server/routes.js";
@@ -41,6 +42,8 @@ export type AppExtras = {
   workspaces?: (base: Workspaces) => Workspaces;
   /** Destino del log del servidor endurecido (solo con `hardened`). */
   logStream?: Writable;
+  /** Fuente del informe de horas (p. ej. una en memoria); por defecto, el CLI de cada persona. */
+  hours?: HoursReports;
   /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
   staticDir?: string;
 };
@@ -68,7 +71,7 @@ export async function makeApp(
   const base = createWorkspaces(config, t.keys);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder) }, createConnectors());
+  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours }, createConnectors());
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {
     await app.register(fastifyStatic, { root: extras.staticDir, index: false, wildcard: false, serveDotFiles: false });

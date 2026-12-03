@@ -53,6 +53,8 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
     const keys = routes.map((r) => `${r.method} ${r.url}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toEqual(expect.arrayContaining(PUBLIC));
+    // Informe de horas: el propio es de cualquier sesión; el del área y su CSV son de admin.
+    expect(keys).toEqual(expect.arrayContaining(["GET /api/reports/hours", "GET /api/admin/reports/hours", "GET /api/admin/reports/hours.csv"]));
     for (const r of routes) expect(r.admin, `${r.method} ${r.url}`).toBe(r.url.startsWith("/api/admin/"));
   });
 
@@ -109,6 +111,28 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
     const forbidden = (await a.store.auditEntries(500)).slice(0, (await a.store.auditEntries(500)).length - before).filter((e) => e.action === "auth.forbidden");
     expect(forbidden).toHaveLength(routes.filter((r) => r.admin).length);
     for (const r of routes.filter((x) => x.admin && x.method === "GET")) expect((await admin.req("GET", r.url)).status, r.url).toBe(200);
+  });
+
+  it("informe de horas: cada persona el suyo; el del área y su CSV solo admin (403 a la persona, auditado)", async () => {
+    const a = await makeApp(backend, "multi", {}, FAST, true);
+    const admin = await bootstrapAdmin(a);
+    const { browser: member, user } = await addMember(a, admin, "miembro@empresa.co", "Persona Miembro");
+    const mine = await member.req("GET", "/api/reports/hours");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toMatchObject({ id: user.id, status: "sin_conectar" }); // sin Azure conectado no se lee nada
+    for (const url of ["/api/admin/reports/hours", "/api/admin/reports/hours?sprint=Sprint%2012", "/api/admin/reports/hours.csv"]) {
+      const res = await member.req("GET", url);
+      expect(res.status, url).toBe(403);
+      expect(res.body, url).toMatchObject({ code: "forbidden" });
+      expect(res.raw, url).not.toContain("admin@empresa.co"); // ni una fila del área
+    }
+    expect((await a.store.auditEntries(50)).filter((e) => e.action === "auth.forbidden")).toHaveLength(3);
+    const area = await admin.req("GET", "/api/admin/reports/hours");
+    expect(area.status).toBe(200);
+    expect((area.body as { people: Array<{ email: string }> }).people.map((p) => p.email).sort()).toEqual(["admin@empresa.co", "miembro@empresa.co"]);
+    const csv = await admin.req("GET", "/api/admin/reports/hours.csv");
+    expect(csv.status).toBe(200);
+    expect(String(csv.headers["content-disposition"])).toMatch(/^attachment; filename="horas-/);
   });
 
   it("en el equipo de la persona (single) una escritura sin sesión no crea una: 401 y nada se ejecuta", async () => {
