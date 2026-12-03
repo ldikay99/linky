@@ -139,6 +139,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `doctor [--no-browser]` | `linky_doctor` | Estado de cada conexión y el comando que arregla cada problema |
 | `day [--date] [--all] [--mail]` | `linky_day` | El día completo: Azure, reuniones, Ripor, desarrollo, borradores de chat; `fuentes` dice qué no cargó |
 | `alerts` | `linky_alerts` | Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos |
+| `reminders [--date] [--include-today]` | `linky_reminders` | Días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar) y el texto del recordatorio; solo lectura, para programarlo ([Manual de uso](docs/MANUAL-DE-USO.md#recordatorios-del-registro-diario)) |
 | `cleanup` | `linky_cleanup` | Cierra navegadores huérfanos del perfil de Linky |
 | `status` | `linky_status` | Perfil configurado, PAT presente (nunca su valor), recordatorio de vencimiento |
 | `secrets audit [--limit N]` | `secrets_audit` | Últimos accesos a secretos, sin valores |

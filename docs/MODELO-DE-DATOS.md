@@ -28,6 +28,8 @@ erDiagram
   users ||--o{ files : "sube"
   users ||--o{ approvals : "decide"
   users ||--o{ memories : "recuerda"
+  users ||--o| reminder_prefs : "elige"
+  users ||--o{ reminders : "tiene días pendientes"
   conversations ||--o{ approvals : "pide"
   conversations ||--o{ memories : "se indexa en"
   memories ||--o{ memory_terms : "sus términos"
@@ -126,6 +128,20 @@ erDiagram
     bytea term PK "huella HMAC del término"
     uuid user_id FK
     integer tf
+  }
+  reminder_prefs {
+    uuid user_id PK
+    boolean enabled
+    text hour "HH:MM, hora de Colombia"
+    text last_run_day "YYYY-MM-DD"
+    timestamptz last_checked_at
+  }
+  reminders {
+    uuid id PK
+    uuid user_id FK
+    text day "YYYY-MM-DD, único con user_id"
+    text reasons "ripor, azure o ripor,azure"
+    timestamptz created_at
   }
   audit {
     bigint id PK
@@ -352,6 +368,26 @@ de acceso). Mejora posible sin cambiar la decisión: guardar el vector como `Flo
 guarda como JSON; ocuparía cerca de la mitad). El byte de versión del cifrado permite cambiar el formato sin romper lo
 guardado.
 
+### reminder_prefs y reminders — recordatorios del registro diario
+
+Preferencias de la persona y un recordatorio por día pendiente. Solo fechas y motivos (nunca el contenido de sus
+registros), por eso van sin cifrar. Sin fila en `reminder_prefs` rigen los valores por defecto: activados, 18:00.
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `reminder_prefs.user_id` | `uuid` | no | PK, FK `users`, cascada | no |
+| `reminder_prefs.enabled` | `boolean` | no | por defecto `true` | no |
+| `reminder_prefs.hour` | `text` | no | `HH:MM` (por defecto `18:00`), hora de Colombia | no |
+| `reminder_prefs.last_run_day` | `text` | sí | `YYYY-MM-DD` del último día en que la revisión programada terminó sin fallas | no |
+| `reminder_prefs.last_checked_at` | `timestamptz` | sí | última revisión | no |
+| `reminders.id` | `uuid` | no | PK | no |
+| `reminders.user_id` | `uuid` | no | FK `users`, cascada; `UNIQUE (user_id, day)`: un recordatorio por persona y día | no |
+| `reminders.day` | `text` | no | `YYYY-MM-DD` | no |
+| `reminders.reasons` | `text` | no | `ripor`, `azure` o `ripor,azure` | no |
+| `reminders.created_at` | `timestamptz` | no | | no |
+
+Un recordatorio se borra cuando el día queda completo (la revisión siguiente ya no lo trae) y al apagar los recordatorios.
+
 ### audit — auditoría
 
 | Columna | Tipo | Nulo | Restricciones | Cifrado |
@@ -440,7 +476,7 @@ pueden copiar de un motor al otro sin descifrarlos.
 
 ## Aislamiento por persona
 
-Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories` y `memory_terms` tienen Row Level Security con `FORCE` (aplica también al
+Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs` y `reminders` tienen Row Level Security con `FORCE` (aplica también al
 dueño de las tablas) y la política `solo_la_persona`:
 
 ```sql
@@ -481,7 +517,7 @@ invitaciones e intentos fallidos y la de adjuntos; las demás purgas son pendien
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
 | Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
-| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 10 tablas (`audit` conserva su registro) |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 10 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos" (`audit` conserva su registro) |
 
 ## Diferencias con SQLite
 
@@ -497,7 +533,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Validaciones | `NOT NULL`, llaves, formato de `files` y `blob` único (0003), correo único (0004), `CHECK` de `secret_access` (0005) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
 | Llaves a la conversación | Simples (`file_links.file_id` sí es compuesta a `files`) | Compuestas `(conversation_id, user_id)`: misma persona |
 | Índices `audit_user` y `secret_access_user` | No existen | Parciales, donde hay `user_id` |
-| Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido |
+| Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido y de recordatorios |
 | `invites.created_at` | No existe | Existe |
 | Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
@@ -506,6 +542,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0005 | `secret_access` con `CHECK` de actor, `pid`, acción, resultado y largo del nombre y del almacén | Lo mismo, con el nombre validado contra la lista fija y el formato del almacén |
 | Migración 0006 | `memories.terms` y `digest`; `memory_terms` con llave simple a `memories` | Lo mismo, con `CHECK` de tamaños, llave compuesta y RLS |
 | Migración 0007 | Sin cambios (el nombre del secreto solo se valida por largo) | `google.calendar-ical` en la lista fija de `secret_access.secret` |
+| Migración 0008 | `reminder_prefs` y `reminders` con `CHECK` de hora, día y motivos | Lo mismo, con expresiones regulares y RLS |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

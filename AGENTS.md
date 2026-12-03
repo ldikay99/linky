@@ -46,6 +46,8 @@ En este orden; pregunta solo lo que falte.
 - `alerts`: Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint
   (E5, A4, E8, A7: entrega planeada y entregas; HU con CECO mal formado), eventos sin clasificar, navegadores huérfanos.
   Para E5 y A4: `azure task target --sprint` (preview → aprobación).
+- `reminders [--date …] [--include-today]`: días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar)
+  y el texto del recordatorio. Solo lectura; para registrar cada día: `day` y luego preview → aprobación.
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
 - `ripor month [--suggest]`: días laborables pendientes del mes; `ripor preview --auto --date …` para cada uno.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.
