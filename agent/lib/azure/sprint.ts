@@ -25,7 +25,12 @@ export type SprintTask = {
   url: string;
 };
 
-export type SprintSnapshot = { sprint: SprintInfo; tasks: SprintTask[] };
+export type SprintSnapshot = {
+  sprint: SprintInfo;
+  tasks: SprintTask[];
+  /** false si el proceso no tiene el campo de entrega real (Custom.FechadeEntregaReal): el equipo no lo usa. */
+  deliveryField?: boolean;
+};
 
 type Node = { name: string; attributes?: { startDate?: string; finishDate?: string }; children?: Node[] };
 
@@ -50,6 +55,19 @@ export async function projectIterations(az: ReturnType<typeof createAzureReader>
 export function matchesSprint(s: SprintInfo, query: string): boolean {
   const q = query.trim().toLowerCase();
   return s.name.toLowerCase() === q || s.path.toLowerCase() === q || s.path.toLowerCase().endsWith(`\\${q}`);
+}
+
+/** Iteración (con fechas) de una ruta de work item; undefined si no está o no tiene fechas. */
+export function sprintForPath(iterations: SprintInfo[], path: unknown): SprintInfo | undefined {
+  const p = typeof path === "string" ? path.trim().toLowerCase() : "";
+  return p ? iterations.find((s) => s.path.toLowerCase() === p) : undefined;
+}
+
+/** Iteración con fechas que contiene el día (la más específica si hay anidadas). */
+export function sprintForDay(iterations: SprintInfo[], ymd: string): SprintInfo | undefined {
+  return iterations
+    .filter((s) => s.start <= ymd && ymd <= s.finish)
+    .sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
 }
 
 /**
@@ -110,7 +128,11 @@ export async function readSprintTasks(input: {
     );
     const core = ["System.Title", "System.State", "System.TeamProject", "System.IterationPath", START_DATE_REF, TARGET_DATE_REF];
     // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
-    const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => az.workItemsBatch(ids, core));
+    let deliveryField = true;
+    const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => {
+      deliveryField = false;
+      return az.workItemsBatch(ids, core);
+    });
     const cats = await az.stateCategories(sprint.project, "Task").catch(() => new Map<string, string>());
     const tasks = rows
       .map<SprintTask>((w) => ({
@@ -127,7 +149,7 @@ export async function readSprintTasks(input: {
         url: az.editUrl(sprint.project, w.id),
       }))
       .filter((t) => !/removed/i.test(t.category));
-    out.push({ sprint, tasks });
+    out.push({ sprint, tasks, deliveryField });
   }
   return { sprints: out, avisos, projects };
 }
