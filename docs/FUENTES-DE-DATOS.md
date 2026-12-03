@@ -24,6 +24,8 @@ defecto).
   la principal.
 - **Lee:** work items (HU y Tasks), campos y valores permitidos del proceso, estados, iteraciones, horas estimadas y
   completadas, comentarios, PRs creados o cerrados por la persona.
+- **Informe de horas:** `report hours` lee las iteraciones del proyecto, las Tasks de la persona en el sprint y el
+  historial de cambios de cada una para sumar las horas completadas por día. Solo lectura.
 - **Escribe:** crea y actualiza Tasks (y HU si su política lo permite), horas, estados, comentarios con mención e
   imágenes como adjuntos. Envía work items a la papelera.
 - **Credenciales:** servicio `linky-azure-devops`, cuenta `pat:<organización>` (y `pat` sin organización); cookie en

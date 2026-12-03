@@ -55,6 +55,17 @@ describe("contrato de salida del CLI", () => {
     expect(task.json.siguiente).toMatch(/^npm run linky -- azure task preview --parent/);
   }, 90_000);
 
+  it("report hours: solo lectura, sin Azure conectado falla diciendo cómo conectarlo y la herramienta MCP pasa el sprint", async () => {
+    const r = await cli(["report", "hours", "--sprint", "Sprint 12"]);
+    expect(r.code).toBe(1);
+    expectError(r.json);
+    expect(r.json.error).toMatch(/azure connect --org/);
+    const tool = TOOLS.find((t) => t.name === "report_hours")!;
+    expect(tool.toArgs({ sprint: "Sprint 12", org: "https://dev.azure.com/EjemploOrg" })).toEqual(["report", "hours", "--sprint=Sprint 12", "--org=https://dev.azure.com/EjemploOrg"]);
+    expect(tool.toArgs({})).toEqual(["report", "hours"]);
+    expect(tool.required ?? []).toEqual([]);
+  }, 90_000);
+
   it("flujo del día por MCP: el JSON del día va en línea y apply usa el último preview", async () => {
     const day = TOOLS.find((t) => t.name === "azure_day_plan")!.toArgs({ day: { date: "2026-11-24", activities: [] } });
     expect(day).toEqual(["plan", '--day-json={"date":"2026-11-24","activities":[]}']);
@@ -138,7 +149,7 @@ describe("documentación alineada con el CLI", () => {
       }
       // Herramientas MCP citadas donde las lee la IA (docs/ también nombra roles de base de datos como linky_admin).
       if (f.startsWith("docs/")) continue;
-      for (const m of text.matchAll(/`((?:linky|ripor|azure|calendar|mail|dev|chat)_[a-z_]+)`/g)) if (!tools.has(m[1])) bad.push(`${f}: ${m[1]}`);
+      for (const m of text.matchAll(/`((?:linky|ripor|azure|calendar|mail|dev|chat|report)_[a-z_]+)`/g)) if (!tools.has(m[1])) bad.push(`${f}: ${m[1]}`);
     }
     expect(bad).toEqual([]);
   });

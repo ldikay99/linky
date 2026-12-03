@@ -342,6 +342,16 @@ const DEFINITIONS: ToolDef[] = [
     },
   },
   {
+    name: "report_hours",
+    description:
+      "Informe de horas de un sprint por día: completadas en Azure, reportadas en Ripor, esperadas según la jornada y diferencias (días faltantes o descuadrados). " +
+      "Solo lectura; por defecto el sprint actual. Si Ripor no carga, sale con Azure y 'errores' dice por qué.",
+    properties: { sprint: str("Nombre o ruta del sprint (por defecto el actual)."), org: str("Organización Azure (por defecto la principal).") },
+    browser: true,
+    timeoutMs: 270_000,
+    toArgs: (p) => build(["report", "hours"], p, { sprint: "sprint", org: "org" }),
+  },
+  {
     name: "azure_delete",
     description:
       "Sin approved muestra qué se borraría y su snapshotHash; con approved=true y ese snapshot lo envía a la papelera (solo si la persona lo pidió). Si el work item cambió o es otro, se rechaza.",

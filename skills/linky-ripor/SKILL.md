@@ -73,6 +73,8 @@ npm run linky -- ripor month [--month YYYY-MM] [--suggest]
 - Si la persona **trabajó** un día no laborable y **pide** reportarlo:
   `ripor preview --date <día> --trabajo-extra --hours <las que indicó>` (tope de una jornada). Nunca lo propongas.
 - `--suggest` propone el reporte de cada día pendiente; para cada uno: `ripor preview --auto --date <día>`.
+- `report hours [--sprint <nombre>]` compara por día las horas de Azure (CompletedWork de las Tasks del sprint) con las de
+  Ripor y con la jornada, y marca los días que faltan o no cuadran. Solo lectura; no corrige nada.
 
 ## Corregir o borrar
 

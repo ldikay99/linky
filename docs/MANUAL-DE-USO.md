@@ -12,9 +12,10 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 5. [Registrar tu día por CLI o MCP](#registrar-tu-día-por-cli-o-mcp)
 6. [Aprobar](#aprobar)
 7. [Ripor del mes](#ripor-del-mes)
-8. [Alertas](#alertas)
-9. [Reglas de la jornada](#reglas-de-la-jornada)
-10. [Preguntas frecuentes](#preguntas-frecuentes)
+8. [Informe de horas del sprint](#informe-de-horas-del-sprint)
+9. [Alertas](#alertas)
+10. [Reglas de la jornada](#reglas-de-la-jornada)
+11. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -165,6 +166,19 @@ domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para es
 <p align="center">
   <img src="assets/web-ripor-aprobado.png" alt="Reporte de Ripor registrado" width="720">
 </p>
+
+## Informe de horas del sprint
+
+En la web, **Informe de horas** (barra lateral). Por día del sprint muestra las horas completadas en Azure, las
+reportadas en Ripor, las que exige tu jornada y la diferencia. Los días sin horas, sin Ripor, sin Azure o con horas
+distintas salen resaltados. Elige otro sprint en el selector; **Leer de nuevo** vuelve a consultar Azure y Ripor.
+
+```bash
+npm run linky -- report hours [--sprint "Sprint 12"]
+```
+
+El informe solo lee: para corregir un día usa `azure hours` o `ripor preview --auto --date <día>`. Si eres admin,
+la pestaña **Área** muestra a todas las personas por día y exporta un CSV para Excel.
 
 ## Alertas
 

@@ -30,12 +30,23 @@ export type DayActivityReport = {
   completedWorkHours: number;
 };
 
-type Update = {
+export type Update = {
   id: number;
   rev?: number;
   revisedBy?: { id?: string; displayName?: string; uniqueName?: string };
   fields?: Record<string, { oldValue?: unknown; newValue?: unknown }>;
 };
+
+/**
+ * Día de trabajo de un cambio: si el mismo cambio fija la fecha de inicio (trabajo registrado después, p. ej. la Task
+ * del jueves creada el viernes), cuenta para ese día; si no, para el día en que se hizo el cambio.
+ */
+export function workDayOf(u: Update, timeZone: string): string | undefined {
+  const changed = u.fields?.["System.ChangedDate"]?.newValue;
+  if (typeof changed !== "string") return undefined;
+  const start = u.fields?.["Microsoft.VSTS.Scheduling.StartDate"]?.newValue;
+  return ymdInTimeZone(new Date(typeof start === "string" && !Number.isNaN(Date.parse(start)) ? start : changed), timeZone);
+}
 
 export async function readDayActivity(input: {
   organizationUrl: string;
@@ -73,14 +84,7 @@ export async function readDayActivity(input: {
     );
     chunk.forEach((wi, k) => updatesById.set(wi.id, results[k].value));
   }
-  // Día de trabajo de un cambio: si el mismo cambio fija la fecha de inicio (trabajo registrado después, p. ej.
-  // la Task del jueves creada el viernes), cuenta para ese día; si no, para el día en que se hizo el cambio.
-  const workDay = (u: Update): string | undefined => {
-    const changed = u.fields?.["System.ChangedDate"]?.newValue;
-    if (typeof changed !== "string") return undefined;
-    const start = u.fields?.["Microsoft.VSTS.Scheduling.StartDate"]?.newValue;
-    return ymdInTimeZone(new Date(typeof start === "string" && !Number.isNaN(Date.parse(start)) ? start : changed), timeZone);
-  };
+  const workDay = (u: Update) => workDayOf(u, timeZone);
   for (const wi of batch) {
     const mine = (updatesById.get(wi.id) ?? []).filter((u) => u.revisedBy?.id === me.id && workDay(u) === input.dateYmd);
     if (!mine.length) continue;
