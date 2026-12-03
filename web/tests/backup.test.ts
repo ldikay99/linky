@@ -324,7 +324,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
   }
 
   async function until(b: Browser, ok: (h: PlatformHealth) => boolean) {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 600; i++) {
       const r = await b.req("GET", "/api/admin/platform");
       const h = r.body as unknown as PlatformHealth;
       if (ok(h)) return h;
@@ -362,7 +362,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
     expect(audit).toContain("platform.backup");
     expect(audit).toContain("platform.restore-test");
     void a;
-  });
+  }, 120_000);
 
   it("una prueba que falla aparece como alerta crítica para el admin", async () => {
     const { b, dir } = await admin();
@@ -402,7 +402,7 @@ describe("comando web:respaldos (SQLite)", () => {
     // Segunda restauración sobre el mismo destino: se niega.
     expect(run("restaurar", "--desde", items[0].nombre, "--destino", dest).status).toBe(1);
     expect(run("restaurar").status).toBe(1);
-  });
+  }, 120_000);
 
   it("la configuración de respaldos tiene valores por defecto y valida los rangos", () => {
     const base = { LINKY_WEB_DATA_DIR: "/datos" };

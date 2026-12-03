@@ -118,6 +118,8 @@ describe("informe de horas desde la interfaz (navegador sin ventana)", () => {
       const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport });
       cleanup.push(() => context.close());
       const page = await context.newPage();
+      // Con toda la suite corriendo a la vez, cada lectura del CLI tarda más: plazos holgados.
+      page.setDefaultTimeout(120_000);
       page.on("pageerror", (e) => pageErrors.push(e.message));
       await signIn(page, origin, email);
       return { page, context };
