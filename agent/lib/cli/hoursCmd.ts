@@ -53,12 +53,12 @@ async function applyHours(a: Argv, previewPath: string, dataDir?: string): Promi
   for (const t of file.proposal.tareas) {
     const key = `hours::${file.proposal.dateYmd}::${t.id}::${t.nuevo}`;
     const prev = await getJournal(key, dataDir);
-    if (prev?.status === "completed") {
+    if (prev?.status === "completed" || prev?.status === "reconciled") {
       results.push({ id: t.id, ok: true, detalle: "ya aplicado (no se duplica)" });
       continue;
     }
     if (prev?.status === "pending" || prev?.status === "unknown") {
-      results.push({ id: t.id, ok: false, detalle: `journal ${prev.status}: verificar la Task en Azure antes de repetir` });
+      results.push({ id: t.id, ok: false, detalle: `escritura ${prev.status === "pending" ? "en curso o interrumpida" : "incierta"}: no se repite a ciegas. Verificar con: npm run linky -- reconcile --key "${key}"` });
       continue;
     }
     const client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: t.project, ...access.auth });
@@ -69,7 +69,9 @@ async function applyHours(a: Argv, previewPath: string, dataDir?: string): Promi
       results.push({ id: t.id, ok: false, detalle: `cambió desde el preview (completadas ${completedNow} ≠ ${t.completadas}): repetir azure hours` });
       continue;
     }
-    await beginPending({ key, action: "hours", previewSnapshotHash: file.snapshotHash, dataDir });
+    // El destino queda en el journal: `reconcile --key` lee la Task y decide si la escritura incierta llegó.
+    const target = { workItemId: t.id, fields: { "Microsoft.VSTS.Scheduling.CompletedWork": t.nuevo } };
+    await beginPending({ key, action: "hours", previewSnapshotHash: file.snapshotHash, target, dataDir });
     try {
       await client.updateWorkItem(t.id, [{ op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: t.nuevo }], { ifMatchRev: current.rev });
       await markCompleted(key, t.id, dataDir);

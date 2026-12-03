@@ -63,12 +63,31 @@ const TASK_STATES = [
 
 const COMPLETED = "Microsoft.VSTS.Scheduling.CompletedWork";
 
+const field = (referenceName: string, name: string, type: string, extra: Record<string, unknown> = {}) => ({ referenceName, name, type, alwaysRequired: false, readOnly: false, ...extra });
+const TASK_FIELDS = [
+  field("System.Title", "Title", "string", { alwaysRequired: true }),
+  field("System.Description", "Description", "html"),
+  field("System.State", "State", "string"),
+  field("System.AssignedTo", "Assigned To", "identity"),
+  field("System.History", "History", "history"),
+  field(COMPLETED, "Completed Work", "double"),
+  field("Microsoft.VSTS.Scheduling.OriginalEstimate", "Original Estimate", "double"),
+  field("Microsoft.VSTS.Scheduling.RemainingWork", "Remaining Work", "double"),
+  field("Microsoft.VSTS.Scheduling.StartDate", "Start Date", "dateTime"),
+  field("Microsoft.VSTS.Scheduling.TargetDate", "Target Date", "dateTime"),
+];
+
 export type FakeAzure = Server & {
   items: Map<number, Item>;
   /** Escrituras (todo lo que no es GET ni una consulta WIQL o batch, que solo leen). */
   writes(): Hit[];
   /** Horas registradas en el día por la persona (suma de los cambios de CompletedWork de ese día). */
   hoursOn(day: string): number;
+  /**
+   * Falla de la próxima escritura (una sola vez): `before` corta la conexión sin escribir; `after` escribe y corta la
+   * conexión antes de responder (la respuesta se pierde y la escritura quedó hecha).
+   */
+  fault: { next?: "before" | "after" };
 };
 
 /** `day`: fecha de la prueba (YYYY-MM-DD). `pat`: el único token que Azure acepta. */
@@ -111,6 +130,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
   const expectedAuth = `Basic ${Buffer.from(`:${opts.pat}`).toString("base64")}`;
   const pick = (it: Item, fields?: string[]) => ({ id: it.id, rev: it.rev, fields: fields ? Object.fromEntries(fields.filter((f) => f in it.fields).map((f) => [f, it.fields[f]])) : structuredClone(it.fields) });
 
+  const fault: FakeAzure["fault"] = {};
   const server = await serve((hit, res) => {
     if (hit.headers.authorization !== expectedAuth) return send(res, { message: "TF400813: no autorizado" }, 401);
     if (!hit.path.startsWith(`${orgPath}/`)) return send(res, { message: "otra organización" }, 404);
@@ -142,6 +162,8 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
     }
     const states = /^\/([^/]+)\/_apis\/wit\/workitemtypes\/Task\/states$/.exec(p);
     if (states && hit.method === "GET") return send(res, { value: TASK_STATES });
+    // Campos del proceso (los pide el preview de crear o cambiar Tasks).
+    if (/^\/([^/]+)\/_apis\/wit\/workitemtypes\/[^/]+\/fields$/.test(p) && hit.method === "GET") return send(res, { value: TASK_FIELDS });
     const one = /^(?:\/([^/]+))?\/_apis\/wit\/workitems\/(\d+)$/i.exec(p);
     if (one) {
       if (one[1] && one[1] !== PROJECT) return send(res, { message: `Proyecto ${one[1]} no existe` }, 404);
@@ -149,6 +171,9 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
       if (!it) return send(res, { message: `Work item ${one[2]} no existe` }, 404);
       if (hit.method === "GET") return send(res, pick(it, q.get("fields")?.split(",")));
       if (hit.method === "PATCH") {
+        const lost = fault.next;
+        fault.next = undefined;
+        if (lost === "before") return void res.socket?.destroy();
         const patch = body as Array<{ op: string; path: string; value: unknown }>;
         const test = patch.find((x) => x.op === "test" && x.path === "/rev");
         if (test && test.value !== it.rev) return send(res, { message: `TF26071: el work item ${it.id} cambió.` }, 412);
@@ -161,6 +186,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
         }
         it.rev += 1;
         it.updates.push({ id: it.updates.length + 1, rev: it.rev, revisedBy: ME, fields });
+        if (lost === "after") return void res.socket?.destroy();
         return send(res, pick(it));
       }
     }
@@ -170,6 +196,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
   return {
     ...server,
     items,
+    fault,
     writes: () => server.hits.filter((h) => h.method !== "GET" && !/\/_apis\/wit\/(wiql|workitemsbatch)$/i.test(h.path)),
     hoursOn: (day) =>
       [...items.values()].flatMap((i) => i.updates).filter((u) => u.revisedBy.id === ME.id && String(u.fields["System.ChangedDate"]?.newValue).startsWith(day)).reduce((s, u) => s + (u.fields[COMPLETED] ? Number(u.fields[COMPLETED].newValue ?? 0) - Number(u.fields[COMPLETED].oldValue ?? 0) : 0), 0),
@@ -210,13 +237,15 @@ export type FakeRipor = Server & {
   hoursOn(day: string): number;
   /** Si está, cada escritura espera a que se resuelva antes de responder (para cortar la conexión a mitad). */
   beforeWrite?: () => Promise<void>;
+  /** Falla de la próxima escritura (una sola vez), igual que en `FakeAzure.fault`. */
+  fault: { next?: "before" | "after" };
 };
 
 export async function startFakeRipor(opts: { cookie: string }): Promise<FakeRipor> {
   const reports: Array<Record<string, unknown>> = [];
   const posts: RiporPost[] = [];
   let nextId = 7000;
-  const fake = { beforeWrite: undefined } as Pick<FakeRipor, "beforeWrite">;
+  const fake = { beforeWrite: undefined, fault: {} } as Pick<FakeRipor, "beforeWrite" | "fault">;
   const server = await serve(async (hit, res) => {
     // Sin la cookie de la persona, Ripor manda al inicio de sesión.
     if (!String(hit.headers.cookie ?? "").includes(`${RIPOR_AUTH_COOKIE}=${opts.cookie}`)) return void res.writeHead(303, { location: "/login" }).end();
@@ -234,8 +263,12 @@ export async function startFakeRipor(opts: { cookie: string }): Promise<FakeRipo
       const form = new URLSearchParams(hit.body);
       posts.push({ action, form });
       await fake.beforeWrite?.();
+      const lost = fake.fault.next;
+      fake.fault.next = undefined;
+      if (lost === "before") return void res.socket?.destroy();
       if (action !== "create") return send(res, { type: "failure", status: 400, data: JSON.stringify([{ message: 1 }, "acción no soportada en la prueba"]) });
       reports.push(riporRawReport(nextId++, form.get("date")!, Number(form.get("hours")), form.get("notes")!, form.get("evidencia")!, form.get("medio_transporte")!));
+      if (lost === "after") return void res.socket?.destroy();
       return send(res, { type: "success", status: 200, data: JSON.stringify([{ success: 1 }, true]) });
     }
     return send(res, { message: "no encontrado" }, 404);
