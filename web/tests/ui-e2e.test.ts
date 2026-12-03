@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Browser as Chromium, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { GOOD, ORIGIN } from "./harness.js";
+import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
 import { assertNoRealNetwork, cleanup, expectAzureWrites, expectRiporWrite, proposal, report, runCleanup, world } from "./e2e/day.js";
 import { ME } from "./e2e/fakes.js";
 import { closeTestStores } from "./stores.js";
@@ -168,4 +168,69 @@ describe("registro de un día desde la interfaz del chat (navegador sin ventana)
     expect(pageErrors).toEqual([]);
     assertNoRealNetwork(w);
   }, 300_000);
+});
+
+describe("recordatorio del registro diario en la interfaz (navegador sin ventana)", () => {
+  it("la franja aparece al entrar, el botón abre el chat con el pedido escrito y apagar los recordatorios la quita", async (ctx) => {
+    if (!browser) {
+      process.stdout.write(`\n  Interfaz: prueba saltada (${skipReason}).\n`);
+      ctx.skip();
+    }
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { staticDir: dist });
+    await a.app.listen({ host: "127.0.0.1", port });
+    cleanup.push(() => a.app.close());
+    await bootstrapAdmin(a, "jonathan@ejemplo.com");
+    const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
+    await a.store.updateUser(me.id, { onboarded: true });
+    await a.store.syncReminders(me.id, {
+      pending: [
+        { day: "2026-11-03", reasons: ["ripor"] },
+        { day: "2026-11-04", reasons: ["ripor", "azure"] },
+      ],
+      resolve: true,
+      runDay: "2026-11-04",
+      checkedAt: Date.parse("2026-11-04T18:00:00-05:00"),
+    });
+
+    const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1280, height: 900 } });
+    cleanup.push(() => context.close());
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    // El chat no se ejecuta: solo se mira el pedido que la interfaz envía.
+    const sent: string[] = [];
+    await page.route("**/api/chat", async (route) => {
+      sent.push(String((route.request().postDataJSON() as { text?: string }).text));
+      await route.fulfill({ status: 200, contentType: "text/event-stream", body: 'data: {"type":"done"}\n\n' });
+    });
+
+    await page.goto(origin);
+    await page.getByLabel("Correo").fill("jonathan@ejemplo.com");
+    await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);
+    await page.getByRole("button", { name: "Entrar" }).click();
+
+    const banner = page.getByRole("status", { name: "Recordatorio del registro diario" });
+    await banner.waitFor({ timeout: 30_000 });
+    await banner.getByText("Te faltan 2 días por registrar este mes").waitFor();
+    await banner.getByText("miércoles 4 de noviembre").waitFor();
+    await shot(page, "recordatorio-1-franja");
+
+    await banner.getByRole("button", { name: "Registrar con Linky" }).last().click();
+    await until("el pedido del recordatorio", () => sent.length === 1, 30_000);
+    expect(sent[0]).toBe("Registra mi jornada del miércoles 4 de noviembre (2026-11-04) en Ripor y Azure: revisa lo que hice ese día y prepara el registro para que lo apruebe.");
+
+    await page.locator(".nav-btn", { hasText: "Recordatorios" }).click();
+    const panel = page.getByRole("dialog", { name: "Recordatorios" });
+    await panel.getByText("Días pendientes").waitFor();
+    await sleep(600); // termina la animación de entrada de la hoja
+    await shot(page, "recordatorio-2-panel");
+    await panel.getByText("Avisarme si me falta registrar mi día").click();
+    await until("recordatorios apagados", async () => !(await a.store.reminderPrefs(me.id)).enabled);
+    expect(await a.store.reminders(me.id)).toEqual([]);
+    await panel.getByRole("button", { name: "Cerrar" }).click();
+    await banner.waitFor({ state: "detached", timeout: 10_000 });
+    expect(pageErrors).toEqual([]);
+  }, 180_000);
 });

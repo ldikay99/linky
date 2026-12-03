@@ -50,6 +50,15 @@ export type FilePurge = { orphanBefore: number; expireBefore: number; only?: str
 export type ApprovalRow = { id: string; userId: string; conversationId: string; toolCallId: string; toolName: string; input: Record<string, unknown>; status: string };
 export type ApprovalStatus = "approved" | "rejected";
 
+/** Recordatorios del registro diario: solo fechas y motivos, nunca el contenido de los registros. */
+export type ReminderReason = "ripor" | "azure";
+export type ReminderPrefs = { enabled: boolean; hour: string; lastRunDay: string | null; lastCheckedAt: number | null };
+export type ReminderRow = { id: string; day: string; reasons: ReminderReason[]; createdAt: number };
+/** Resultado de una revisión: lo que sigue pendiente. `resolve`: los días que no están aquí ya se completaron. */
+export type ReminderSync = { pending: Array<{ day: string; reasons: ReminderReason[] }>; resolve: boolean; runDay: string | null; checkedAt: number };
+/** Hora por defecto del recordatorio (HH:MM, zona de la jornada). */
+export const DEFAULT_REMINDER_HOUR = "18:00";
+
 /**
  * Historial del modelo tal como lo guarda Linky: los adjuntos van por id y se hidratan al enviar.
  * `summary` resume lo anterior a `summarizedUpTo` (el historial completo nunca se borra; solo deja de enviarse).
@@ -197,6 +206,19 @@ export interface Store {
   /** Pasa de pending al estado nuevo una sola vez (dos clics no aplican dos veces). */
   settleApproval(userId: string, id: string, status: ApprovalStatus): Promise<boolean>;
   pendingApprovals(userId: string, conversationId: string): Promise<string[]>;
+
+  // ---- recordatorios del registro diario (fechas y motivos; sin contenido)
+  /** Preferencias de la persona; sin fila, las de por defecto (activados, hora DEFAULT_REMINDER_HOUR). */
+  reminderPrefs(userId: string): Promise<ReminderPrefs>;
+  setReminderPrefs(userId: string, patch: { enabled?: boolean; hour?: string }): Promise<ReminderPrefs>;
+  /** Del día más antiguo al más reciente. */
+  reminders(userId: string): Promise<ReminderRow[]>;
+  /**
+   * Aplica una revisión sin duplicar (un recordatorio por persona y día): crea los días nuevos, actualiza los motivos
+   * y, con `resolve`, borra los que ya no están pendientes. Anota cuándo se revisó y, con `runDay`, que ese día ya corrió.
+   */
+  syncReminders(userId: string, sync: ReminderSync): Promise<{ created: number; resolved: number }>;
+  clearReminders(userId: string): Promise<number>;
 }
 
 /** Tope de filas por búsqueda en la memoria: nunca se trae toda la memoria de la persona. */

@@ -9,6 +9,7 @@ import { clearFileCache } from "./fileCache";
 import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
 import { HoursPanel } from "./features/reports/HoursPanel";
+import { ReminderBanner, ReminderPanel, useReminders } from "./features/reminders/Reminders";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
 import { Onboarding } from "./features/onboarding/Onboarding";
 import { Sidebar } from "./features/sidebar/Sidebar";
@@ -46,11 +47,13 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const onError = useCallback((m: string) => toast("error", m), [toast]);
   const chat = useChat(onError);
   const connectors = useConnectors();
+  const reminders = useReminders();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [panel, setPanel] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
   const [hoursOpen, setHoursOpen] = useState(false);
+  const [remindersOpen, setRemindersOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
@@ -126,6 +129,11 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setPanel(true);
           closeMobile();
         }}
+        onReminders={() => {
+          setRemindersOpen(true);
+          closeMobile();
+        }}
+        remindersCount={reminders.count}
         onMemory={() => {
           setMemoryOpen(true);
           closeMobile();
@@ -172,6 +180,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       />
       <ChatView
         chat={chat}
+        banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setRemindersOpen(true)} />}
         session={session}
         sidebarCollapsed={collapsed}
         onToggleSidebar={toggleSidebar}
@@ -182,6 +191,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setOnboarding(true);
         }}
       />
+      <ReminderPanel open={remindersOpen} onClose={() => setRemindersOpen(false)} state={reminders} onRegister={(prompt) => void chat.ask(prompt)} />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
       <HoursPanel open={hoursOpen} onClose={() => setHoursOpen(false)} session={session} />
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}

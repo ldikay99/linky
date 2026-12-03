@@ -35,6 +35,8 @@ reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servido
 | Ver y aprobar las vistas previas de sus registros | Sí | Sí |
 | Ver y borrar sus conversaciones, memoria y adjuntos | Sí | Sí |
 | Crear, desactivar y desbloquear cuentas, asignar roles, generar enlaces | No | Sí, salvo su propia cuenta y la de la dueña (409) |
+| Ver sus recordatorios del registro diario, activarlos o apagarlos y elegir su hora | Sí | Sí |
+| Ver quién tiene días por registrar (solo conteo y fechas, nunca el contenido de sus registros) | No | Sí |
 | Consultar la auditoría y los accesos a secretos | No | Sí |
 | Ver las horas por día de otras personas (informe del área) | No | Sí: solo horas, sin Tasks, conversaciones ni credenciales |
 | Ver conversaciones, memoria, adjuntos o tokens de otra persona | No | No |

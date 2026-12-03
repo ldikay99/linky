@@ -4,7 +4,7 @@
  */
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import { MSG } from "../../shared/messages";
-import type { AccountLink, AdminUser, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AccountLink, AdminReminder, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -115,6 +115,7 @@ export const api = {
   personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
   secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
+  adminReminders: () => request<AdminReminder[]>("GET", "/api/admin/reminders"),
   platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
   runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),
   testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
@@ -154,6 +155,9 @@ export const api = {
   myHours: (sprint = "", force = false) => request<HoursPerson>("GET", `/api/reports/hours${hoursQuery(sprint, force)}`),
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
   teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
+  reminders: () => request<ReminderView>("GET", "/api/reminders"),
+  setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),
+  checkReminders: () => request<ReminderView>("POST", "/api/reminders/check", {}),
 
   preview: (id: string) => request<FilePreview>("GET", `/api/files/${id}/preview`),
   fileUrl: (id: string, download = false) => `/api/files/${id}${download ? "?download=1" : ""}`,

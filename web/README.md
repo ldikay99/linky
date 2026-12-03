@@ -72,6 +72,7 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` (mismo id y su `snapshot`) |
 | `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
 | `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
+| `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
 **Aprobar / Cancelar** atada al preview que muestra. Al aprobar, el servidor ejecuta la escritura contra ese preview:
@@ -131,6 +132,24 @@ error de una persona no tumba el de las demás. Consultas y exportaciones del á
   significado se calcula en la web sobre esos candidatos y los recientes con vector, sin pgvector: el vector va
   cifrado porque deja reconstruir el texto. Al arrancar se indexa la memoria que aún no tiene índice.
 - Texto y vectores van cifrados. La memoria rechaza lo que parezca una clave o un token, y no indexa esos turnos.
+
+## Recordatorios del registro diario
+
+Un día está pendiente cuando es laborable del mes en curso (lunes a jueves 8,5 h, viernes 8 h; sin fines de semana ni
+festivos de Colombia) y su registro en Ripor está incompleto o las horas completadas en Azure no llegan a la jornada.
+La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP y la web.
+
+- **Revisión.** El servidor despierta cada minuto y, a la hora que eligió cada persona (por defecto 18:00, hora de
+  Colombia, solo días laborables), ejecuta `reminders` con sus propios conectores. Reintenta a los 30 minutos si una
+  fuente falló y, mientras haya días abiertos, vuelve a revisar cada hora para quitarlos cuando el día queda completo.
+  Una fuente que no responde no borra ni inventa recordatorios. El planificador se detiene con el servidor.
+- **Recordatorio.** Uno por persona y día. Al entrar, la franja sobre el chat muestra el día pendiente y **Registrar con
+  Linky** abre una conversación con el pedido ya escrito; registrar sigue pasando por preview y aprobación.
+  **Recordatorios**, en la barra lateral, activa o apaga el aviso, cambia la hora y permite **Revisar ahora**.
+- **Administración.** **Personas → Registro diario** muestra por persona cuántos días tiene pendientes y cuáles (sin
+  el contenido de sus registros). Solo lectura: nada escribe en Azure ni en Ripor ni se envía fuera de la web.
+- Rutas: `GET /api/reminders`, `PATCH /api/reminders/settings`, `POST /api/reminders/check` y, solo admin,
+  `GET /api/admin/reminders`. Tablas `reminders` y `reminder_prefs` (migración 0008).
 
 ## Dictado
 
@@ -523,6 +542,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
+| `LINKY_WEB_RECORDATORIOS` | `1` | `0` apaga la revisión programada de los recordatorios del registro diario (**Revisar ahora** sigue disponible). |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |
 | `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel de administración alerta. |

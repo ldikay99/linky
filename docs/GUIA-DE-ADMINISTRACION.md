@@ -130,6 +130,14 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 - Revisar **Personas → Auditoría**: inicios de sesión fallidos o bloqueados, accesos denegados y acciones de admin.
 - Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
 
+## Recordatorios del registro diario
+
+El servidor revisa a cada persona a la hora que ella eligió (por defecto 18:00, hora de Colombia, solo días laborables) con
+sus propios conectores de Ripor y Azure, y le deja un aviso dentro de la web. Es solo lectura: no escribe en Azure ni en
+Ripor ni envía mensajes fuera de la web. `LINKY_WEB_RECORDATORIOS=0` apaga la revisión programada; cada persona sigue
+pudiendo pedirla con **Revisar ahora**. En **Personas → Registro diario** ves, por persona, cuántos días tiene pendientes
+y cuáles, sin el contenido de sus registros.
+
 ## Respaldos
 
 Los respaldos de la base de datos y de los adjuntos, con su restauración, están en

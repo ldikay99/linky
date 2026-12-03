@@ -22,6 +22,7 @@ flowchart TB
     motor["Motor de chat y memoria<br>chat/engine.ts · memory/"]
     aprob["Herramientas y aprobaciones<br>linky/tools.ts · linky/ripor.ts"]
     informe["Informe de horas, solo lectura<br>reports.ts · linky/hoursReport.ts"]
+    recordatorios["Recordatorios del registro diario<br>reminders/ · planificador con el servidor"]
     proveedor["Proveedor de IA<br>AI SDK · LINKY_AI_PROVIDER"]
     files["Adjuntos cifrados en disco<br>files/files.ts"]
     store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
@@ -57,6 +58,9 @@ flowchart TB
   fastify --> informe
   aprob -->|"proceso hijo por persona"| cli
   informe -->|"report hours: proceso hijo por persona"| cli
+  recordatorios -->|"reminders (solo lectura), proceso hijo por persona"| cli
+  recordatorios --> store
+  fastify --> recordatorios
   auth --> store
   motor --> store
   aprob -->|"approvals cifradas"| store
@@ -216,7 +220,7 @@ sequenceDiagram
 | `security/` | Servicio de secretos (`secretStore.ts`), bóveda cifrada (`vaultStore.ts`), auditoría de accesos (`secretAudit.ts`), secretos troceados para el límite de Windows (`chunkedSecret.ts`), PAT y su ciclo de vida, entrada oculta, URL de organización, directorio de datos fuera del repo (`paths.ts`), errores sin credenciales (`redact.ts`), huellas SHA-256 (`hash.ts`) |
 | `storage/` | `jsonFile.ts`: JSON locales con escritura atómica, carpeta `0700` y archivo `0600`; un archivo dañado es un error, nunca un registro vacío |
 | `profile/`, `onboarding/` | Perfil de la persona (`profile.json`) y su creación |
-| `alerts/`, `messaging/`, `evidence/`, `contrib/` | Avisos, borradores de mensajes del día, validación de enlaces e imágenes de evidencia, reglas de `npm run contribute` |
+| `alerts/`, `reminders/`, `messaging/`, `evidence/`, `contrib/` | Avisos, regla única de día pendiente del registro diario (`reminders/pending.ts`, `collect.ts`), borradores de mensajes del día, validación de enlaces e imágenes de evidencia, reglas de `npm run contribute` |
 
 `agent/agent.ts`, `agent/tools/` y `agent/channels/` son un adaptador opcional para el framework eve; el CLI, el MCP y
 la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`azure/access.ts`): el PAT de
@@ -230,6 +234,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/config.ts` | Configuración por variables de entorno, validada al arrancar |
 | `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
+| `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |

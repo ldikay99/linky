@@ -6,7 +6,7 @@
  */
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { MSG } from "../../shared/messages.js";
-import type { AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
+import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
 import { Schemas } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
 import { bad, parse } from "../http.js";
@@ -104,6 +104,18 @@ export function registerAdminRoutes(app: FastifyInstance, { config, store }: { c
     await store.clearThrottle(accountKey(u.email));
     await store.audit(req.user!.id, "admin.user.link", `persona ${u.id}`);
     return { user: await view(u), ...link };
+  });
+
+  // Quién tiene días pendientes: solo conteo y fechas (nunca el contenido de sus registros). Las cuentas desactivadas no cuentan.
+  app.get("/api/admin/reminders", ADMIN, async (): Promise<AdminReminder[]> => {
+    const out: AdminReminder[] = [];
+    for (const u of await store.listUsers()) {
+      if (u.disabledAt) continue;
+      const prefs = await store.reminderPrefs(u.id);
+      const days = prefs.enabled ? (await store.reminders(u.id)).map((r) => r.day) : [];
+      out.push({ userId: u.id, name: u.name || u.email || "", enabled: prefs.enabled, count: days.length, days, checkedAt: prefs.lastCheckedAt });
+    }
+    return out.sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
   });
 
   const names = async () => new Map((await store.listUsers()).map((u) => [u.id, u.name || u.email || ""]));

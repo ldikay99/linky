@@ -72,6 +72,16 @@ const DEFINITIONS: ToolDef[] = [
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
   { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7: Target Date y entregas, cada una con su arreglo), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
+  {
+    name: "linky_reminders",
+    description:
+      "Recordatorio del registro diario (solo lectura): días laborables del mes cuyo registro está incompleto en Ripor o cuyas horas completadas en Azure no llegan a la jornada, " +
+      "con el motivo de cada uno y el texto del recordatorio. Hoy cuenta desde el fin de la jornada.",
+    properties: { date: DATE, include_today: bool("Contar hoy aunque la jornada no haya terminado.") },
+    browser: true,
+    timeoutMs: 270_000,
+    toArgs: (p) => build(["reminders"], p, { date: "date", include_today: "include-today" }),
+  },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
   { name: "linky_status", description: "Resumen del perfil de Linky: configurado o no, PAT presente (nunca su valor), recordatorio de vencimiento.", properties: {}, toArgs: () => ["status"] },
   {

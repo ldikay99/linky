@@ -13,9 +13,10 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 6. [Aprobar](#aprobar)
 7. [Ripor del mes](#ripor-del-mes)
 8. [Informe de horas del sprint](#informe-de-horas-del-sprint)
-9. [Alertas](#alertas)
-10. [Reglas de la jornada](#reglas-de-la-jornada)
-11. [Preguntas frecuentes](#preguntas-frecuentes)
+9. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+10. [Alertas](#alertas)
+11. [Reglas de la jornada](#reglas-de-la-jornada)
+12. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -179,6 +180,28 @@ npm run linky -- report hours [--sprint "Sprint 12"]
 
 El informe solo lee: para corregir un día usa `azure hours` o `ripor preview --auto --date <día>`. Si eres admin,
 la pestaña **Área** muestra a todas las personas por día y exporta un CSV para Excel.
+
+## Recordatorios del registro diario
+
+Un día está pendiente cuando es laborable y del mes en curso (sábados, domingos y festivos de Colombia no cuentan) y su
+registro en Ripor está incompleto o las horas completadas en Azure no llegan a la jornada (8,5 h de lunes a jueves, 8 h el viernes).
+
+- **En la web.** A la hora que elijas (por defecto 18:00, hora de Colombia, solo días laborables) Linky revisa tu día con
+  tus conexiones. Si falta algo, al entrar ves una franja con el día pendiente y el botón **Registrar con Linky**, que abre
+  el chat con el pedido ya escrito; lo registrado sigue pidiendo tu aprobación. La franja desaparece sola cuando el día
+  queda completo. En **Recordatorios** (barra lateral) los activas, los apagas y cambias la hora.
+- **En tu equipo (CLI o MCP).** `npm run linky -- reminders` (`linky_reminders`) devuelve los días pendientes y el texto
+  del recordatorio. Solo lee. Para recibir el aviso cada tarde, programa esta orden desde la carpeta de Linky:
+
+```powershell
+# Windows (PowerShell, Pro o Enterprise; usa msg)
+schtasks /Create /TN "LinkyRecordatorio" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 18:00 /TR "powershell -NoProfile -Command \"Set-Location 'C:\ruta\linky'; msg $env:USERNAME (npm run --silent linky -- reminders | ConvertFrom-Json).texto\""
+```
+
+```bash
+# Linux o macOS: crontab -e (en macOS, cambia notify-send por osascript -e 'display notification "'"$T"'" with title "Linky"')
+0 18 * * 1-5 cd ~/linky && T=$(npm run --silent linky -- reminders | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).texto') && notify-send Linky "$T"
+```
 
 ## Alertas
 

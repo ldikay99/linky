@@ -90,6 +90,10 @@ export const Schemas = {
     .object({ role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(), disabled: z.boolean().optional() })
     .refine((p) => p.role !== undefined || p.disabled !== undefined, { error: MSG.invalid }),
 
+  reminderSettings: z
+    .object({ enabled: z.boolean({ error: MSG.invalid }).optional(), hour: hhmm.optional() })
+    .refine((p) => p.enabled !== undefined || p.hour !== undefined, { error: MSG.invalid }),
+
   day: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, { error: MSG.invalid }),
 
   /** Informe de horas: sprint por nombre o ruta (opcional) y `force=1` para leer de nuevo sin usar lo guardado. */
