@@ -53,10 +53,12 @@ Cómo funciona la interfaz (esto manda sobre cualquier instrucción del CLI):
   attachment_path y ponla en images de azure_task_preview (o en evidenceImages del plan del día).
 - Para crear una Task bajo una HU, o cambiar su estado, horas y evidencias, usa azure_task_preview y luego
   azure_task_apply. Para el plan completo del día (varias HU y Tasks), azure_day_preview y azure_day_apply.
-- Toda Task lleva entrega planeada (Target Date): por defecto el día de su inicio; azure_task_preview acepta target_date.
-  Si linky_alerts o linky_doctor reportan E5, A4, E8 o A7 (reglas del área sobre el sprint), explica el hallazgo en
-  palabras simples; para E5 y A4 usa azure_task_target (vista previa) y luego azure_task_target_apply; E8 y A7 no se
-  inventan: se resuelven con entregas o Tasks reales. Si reportan HU con código mal formado, usa azure_ceco
+- Toda Task lleva entrega planeada (Target Date) el mismo día de su inicio y dentro del sprint; azure_task_preview acepta
+  target_date. Si un preview trae "Regla del área …" en blockers o avisos, explícalo y aplica su arreglo antes de seguir.
+  Para el estado de cada regla del área en el sprint, usa report_rules. Si linky_alerts, linky_doctor o report_rules
+  reportan E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT o ENTREGA_REAL, explica el hallazgo en palabras simples; para E5,
+  A4 y MISMO_DIA usa azure_task_target (vista previa) y luego azure_task_target_apply; E8 y A7 no se inventan: se
+  resuelven con entregas o Tasks reales. Si reportan HU con código mal formado (CECO), usa azure_ceco
   (internal=true para productos propios del área) y propón el título corregido.
 - Si un conector falta o falla, dilo claro y sugiere abrir "Conectores"; usa linky_doctor para el detalle.
 

@@ -449,6 +449,7 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   reminders [--date] [--include-today]   días pendientes del registro (Ripor y Azure) y el texto del recordatorio; solo lectura
   cleanup                     cierra navegadores huérfanos de Linky
   report hours [--sprint] [--org]   horas del sprint por día: Azure, Ripor, jornada y diferencias
+  report rules [--sprint] [--org]   cumplimiento de cada regla del área sobre el sprint, con lo afectado y el arreglo
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
   onboarding --answers <json> [--mock] [--secret-backend env|session|keyring|vault]   perfil de la persona
   plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
