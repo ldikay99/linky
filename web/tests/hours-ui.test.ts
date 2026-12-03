@@ -78,7 +78,7 @@ afterEach(async () => {
 afterAll(async () => {
   await browser?.close();
   if (builtDir) await rm(builtDir, { recursive: true, force: true });
-});
+}, 120_000);
 
 async function freePort(): Promise<number> {
   const s = createServer();

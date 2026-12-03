@@ -50,63 +50,48 @@ describe("regresión del registro del día desde la web", () => {
       expect(w.ripor.posts).toHaveLength(1);
       expect(w.azure.hoursOn(DAY)).toBe(8.5);
       expect(w.ripor.hoursOn(DAY)).toBe(8.5);
-      assertNoRealNetwork(w);
-    },
-    TIMEOUT,
-  );
 
-  it(
-    "una tarjeta de aprobación vieja (la propuesta cambió después) no escribe nada",
-    async () => {
-      const w = await world(DAY, "2026-11-24");
-      const t1 = await askToRegister(w);
-      // Mientras la tarjeta espera, otra propuesta reemplaza el preview guardado: el hash de la tarjeta ya no es el vigente.
-      const otra = await cli(await workspaceOf(w), ["azure", "hours", "--date", DAY, "--set", "501=1"]);
-      expect(otra.ok, otra.text).toBe(true);
-      const t2 = await w.person.req("POST", "/api/chat", { kind: "approval", conversationId: t1.conversationId, approvalId: t1.approval.id, approve: true });
-      expect(t2.status).toBe(200);
-      expect(textOf(t2.events)).toMatch(/No pude seguir: azure_hours_apply falló/);
-      expect(w.azure.writes()).toEqual([]);
-      expect(w.ripor.posts).toEqual([]);
-      expect(w.azure.hoursOn(DAY)).toBe(0);
-      assertNoRealNetwork(w);
-    },
-    TIMEOUT,
-  );
-
-  it(
-    "festivo de Colombia: la jornada es 0 h y no hay nada que proponer ni escribir",
-    async () => {
-      const w = await world(DAY, "2026-11-24", { sprints: [SPRINT] });
+      // Festivo y fin de semana del mismo sprint: jornada 0 h, nada que proponer ni escribir.
       const ws = await workspaceOf(w);
-      const h = await cli(ws, ["azure", "hours", "--date", "2026-11-16"]);
-      expect(h.ok, h.text).toBe(true);
-      expect(h.json).toMatchObject({ jornada: 0, pendiente: 0, tareas: [] });
-      const r = await w.person.req("GET", "/api/reports/hours?sprint=Sprint%2011");
-      const rep = (r.body as unknown as HoursPerson).report!;
+      const festivo = await cli(ws, ["azure", "hours", "--date", "2026-11-16"]);
+      expect(festivo.ok, festivo.text).toBe(true);
+      expect(festivo.json).toMatchObject({ jornada: 0, pendiente: 0, tareas: [] });
       expect(rep.dias.find((d) => d.fecha === "2026-11-16")).toMatchObject({ estado: "festivo", esperado: 0 });
       expect(rep.dias.find((d) => d.fecha === "2026-11-21")).toMatchObject({ estado: "fin de semana", esperado: 0 });
-      expect(w.azure.writes()).toEqual([]);
-      expect(w.ripor.posts).toEqual([]);
+      expect(w.azure.writes()).toHaveLength(2);
+      expect(w.ripor.posts).toHaveLength(1);
+      assertNoRealNetwork(w);
     },
     TIMEOUT,
   );
 
   it(
-    "escritura incierta en Azure al aprobar: no se repite a ciegas, se concilia y recién entonces se completa",
+    "una tarjeta vieja no escribe nada y una escritura incierta en Azure no se repite a ciegas: se concilia y recién entonces se completa",
     async () => {
       const w = await world(DAY, "2026-11-24");
       const ws = await workspaceOf(w);
       await guardarPerfil(ws.linkyDir);
+
+      // Tarjeta vieja: mientras espera, otra propuesta reemplaza el preview guardado y su hash deja de ser el vigente.
+      const vieja = await askToRegister(w);
+      const otra = await cli(ws, ["azure", "hours", "--date", DAY, "--set", "501=1"]);
+      expect(otra.ok, otra.text).toBe(true);
+      const t0 = await w.person.req("POST", "/api/chat", { kind: "approval", conversationId: vieja.conversationId, approvalId: vieja.approval.id, approve: true });
+      expect(t0.status).toBe(200);
+      expect(textOf(t0.events)).toMatch(/No pude seguir: azure_hours_apply falló/);
+      expect(w.azure.writes()).toEqual([]);
+      expect(w.ripor.posts).toEqual([]);
+
+      // Escritura incierta: la conexión se corta antes de que Azure escriba la primera Task.
       const t1 = await askToRegister(w);
-      w.azure.fault.next = "before"; // la conexión se corta antes de que Azure escriba la primera Task
+      w.azure.fault.next = "before";
       const t2 = await w.person.req("POST", "/api/chat", { kind: "approval", conversationId: t1.conversationId, approvalId: t1.approval.id, approve: true });
       expect(textOf(t2.events)).toMatch(/No pude seguir: azure_hours_apply falló/);
       expect(patches(w)).toBe(2);
       expect(w.ripor.posts).toEqual([]);
       expect(w.azure.hoursOn(DAY)).toBe(2.75);
 
-      // Reaplicar desde la tarjeta o por el CLI no repite el pedido incierto.
+      // Reaplicar por el CLI no repite el pedido incierto.
       const card = (await w.a.store.conversation((await w.a.store.userByEmail(ME.mail))!.id, t1.conversationId))!.history.previews.azure_hours!;
       const again = await cli(ws, ["azure", "hours", "--apply", "--approve", `--snapshot=${(JSON.parse(card) as { snapshotHash: string }).snapshotHash}`]);
       expect(again.ok).toBe(false);

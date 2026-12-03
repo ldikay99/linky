@@ -12,12 +12,22 @@ function pdfjsAssets(): Plugin {
   const dest = path.join(HERE, "client", "public", "pdfjs");
   return {
     name: "linky-pdfjs-assets",
-    buildStart() {
+    async buildStart() {
       for (const dir of ["cmaps", "standard_fonts", "wasm"]) {
         const from = path.join(src, dir);
         if (!existsSync(from)) continue;
-        mkdirSync(path.join(dest, dir), { recursive: true });
-        cpSync(from, path.join(dest, dir), { recursive: true });
+        // Dos compilaciones a la vez (las pruebas de interfaz en paralelo) copian lo mismo a la misma carpeta; en
+        // Windows, si la otra tiene un archivo abierto, se reintenta en vez de fallar.
+        for (let intento = 1; ; intento++) {
+          try {
+            mkdirSync(path.join(dest, dir), { recursive: true });
+            cpSync(from, path.join(dest, dir), { recursive: true });
+            break;
+          } catch (e) {
+            if (intento >= 8) throw e;
+            await new Promise((r) => setTimeout(r, 250 * intento));
+          }
+        }
       }
     },
   };
