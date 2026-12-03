@@ -97,10 +97,10 @@ export function scriptedAi(): Ai {
 
 export type World = { a: App; person: Browser; azure: FakeAzure; ripor: FakeRipor; pat: string; cookie: string; netLog: string; day: string };
 
-export async function world(day: string, previousDay: string, opts: { overrides?: Partial<Config>; staticDir?: string } = {}): Promise<World> {
+export async function world(day: string, previousDay: string, opts: { overrides?: Partial<Config>; staticDir?: string; sprints?: Array<{ name: string; start: string; finish: string }> } = {}): Promise<World> {
   const pat = `e2e${randomBytes(36).toString("base64url")}`;
   const cookie = riporCookieValue(randomBytes(8).toString("hex"));
-  const azure = await startFakeAzure({ day, previousDay, pat });
+  const azure = await startFakeAzure({ day, previousDay, pat, sprints: opts.sprints });
   const ripor = await startFakeRipor({ cookie });
   cleanup.push(() => azure.close(), () => ripor.close());
   const logDir = await mkdtemp(path.join(tmpdir(), "linky-e2e-net-"));

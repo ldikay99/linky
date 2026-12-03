@@ -21,12 +21,16 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
     <td><img src="../docs/assets/web-ripor-aprobado.png" alt="Reporte de Ripor aprobado y aplicado"><br><sub><b>Aprobado y aplicado.</b> El resultado queda en la tarjeta; una segunda aprobación no escribe dos veces.</sub></td>
     <td><img src="../docs/assets/web-conectores.png" alt="Panel de conectores"><br><sub><b>Conectores.</b> Azure con PAT cifrado y el estado de cada servicio con su arreglo.</sub></td>
   </tr>
+  <tr>
+    <td><img src="../docs/assets/web-informe-horas.png" alt="Informe de horas de una persona"><br><sub><b>Informe de horas.</b> Azure, Ripor y jornada por día del sprint; los descuadres, resaltados.</sub></td>
+    <td><img src="../docs/assets/web-informe-area.png" alt="Informe de horas del área"><br><sub><b>Informe del área</b> (admin). Persona × día con totales y exportación a CSV.</sub></td>
+  </tr>
 </table>
 
 <sub>Capturas en modo <code>multi</code> con una persona de prueba, Azure DevOps y Ripor simulados.</sub>
 
 **Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
-[Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
+[Informe de horas](#informe-de-horas) · [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
 [Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso-modo-multi) ·
 [Base de datos](#base-de-datos) · [Respaldos y restauración](#respaldos-y-restauración) · [Variables de entorno](#variables-de-entorno)
 
@@ -97,6 +101,22 @@ lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview 
 - Aplicado o incierto, el preview se consume: una segunda aprobación no escribe dos veces.
 - Si no se sabe si Ripor guardó, la tarjeta queda en **Resultado incierto** y no se repite hasta conciliar
   (`ripor_reconcile`).
+
+## Informe de horas
+
+**Informe de horas** en la barra lateral. Por día del sprint (el actual o el que se elija) muestra las horas
+completadas en Azure, las reportadas en Ripor, las que exige la jornada y la diferencia; los días sin horas, sin Ripor,
+sin Azure o descuadrados salen resaltados. Es el comando `report hours` del CLI, de solo lectura.
+
+| Quién | Qué ve | Ruta |
+| --- | --- | --- |
+| Cada persona | Su informe, con las Tasks que sumaron horas | `GET /api/reports/hours` |
+| Admin (y la dueña en `single`) | Pestaña **Área**: una fila por persona activa y una columna por día, con totales y descuadres resaltados | `GET /api/admin/reports/hours` |
+| Admin | Exportar CSV (`;` y coma decimal, para Excel en español): una fila por persona y día, más su total | `GET /api/admin/reports/hours.csv` |
+
+Los tres aceptan `?sprint=<nombre>` y `force=1` (leer de nuevo). El servidor corre el CLI con el espacio de cada
+persona, de a tres, y guarda cada resultado 5 minutos; la persona sin Azure conectado sale como «sin conectar» y un
+error de una persona no tumba el de las demás. Consultas y exportaciones del área quedan en la auditoría.
 
 ## Contexto y memoria
 

@@ -8,6 +8,7 @@ import { PasswordDialog } from "./features/auth/PasswordDialog";
 import { clearFileCache } from "./fileCache";
 import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
+import { HoursPanel } from "./features/reports/HoursPanel";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
 import { Onboarding } from "./features/onboarding/Onboarding";
 import { Sidebar } from "./features/sidebar/Sidebar";
@@ -49,6 +50,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [mobileOpen, setMobileOpen] = useState(false);
   const [panel, setPanel] = useState(false);
   const [memoryOpen, setMemoryOpen] = useState(false);
+  const [hoursOpen, setHoursOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
@@ -128,6 +130,10 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setMemoryOpen(true);
           closeMobile();
         }}
+        onHours={() => {
+          setHoursOpen(true);
+          closeMobile();
+        }}
         onOnboarding={() => {
           setOnboardingAt(undefined);
           setOnboarding(true);
@@ -177,6 +183,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         }}
       />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
+      <HoursPanel open={hoursOpen} onClose={() => setHoursOpen(false)} session={session} />
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
       {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
       <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} onProfile={() => { setOnboardingAt("profile"); setOnboarding(true); }} />

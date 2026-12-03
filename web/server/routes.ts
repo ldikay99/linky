@@ -15,9 +15,11 @@ import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
 import type { Connectors } from "./linky/connectors.js";
+import { createHoursReports, type HoursReports } from "./linky/hoursReport.js";
 import { uncertainWrites } from "./linky/uncertain.js";
 import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
+import { registerReportRoutes } from "./reports.js";
 import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
@@ -25,9 +27,10 @@ const VERSION = "0.1.0";
 /** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
-export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform }, connectors: Connectors) {
+export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform; hours?: HoursReports }, connectors: Connectors) {
   const { store, files, workspaces, config, ai } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
+  const hours = deps.hours ?? createHoursReports();
   watchServerErrors(app, platform);
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
@@ -89,6 +92,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     // Espacio de Linky en disco: completo si es de la web; de la dueña en modo single, solo lo que guarda la web.
     const space = await workspaces.wipe(u);
     connectors.invalidate(u);
+    hours.invalidate(u.id);
     const where = space === "space" ? "espacio de Linky borrado" : "archivos de la web borrados";
     await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.memories} recuerdos y fragmentos, ${removed.files} archivos; ${where}`);
     return { ok: true, ...removed, space };
@@ -283,6 +287,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     const body = parse(Schemas.azureConnect, req.body, reply);
     if (!body) return;
     const r = await connectors.connectAzure(user(req), ws(req), body);
+    hours.invalidate(user(req).id);
     await store.audit(user(req).id, "connector.azure.connect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     const who = (r.json as { user?: string | { displayName?: string } } | null)?.user;
@@ -295,6 +300,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     const body = parse(Schemas.azureDisconnect, req.body, reply);
     if (!body) return;
     const r = await connectors.disconnectAzure(user(req), ws(req), body.organizationUrl);
+    hours.invalidate(user(req).id);
     await store.audit(user(req).id, "connector.azure.disconnect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true };
@@ -305,6 +311,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     const body = parse(Schemas.riporSession, req.body, reply);
     if (!body) return;
     const r = await connectors.connectRipor(user(req), ws(req), body.session);
+    hours.invalidate(user(req).id);
     await store.audit(user(req).id, "connector.ripor.connect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true };
@@ -391,5 +398,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
 
   // ---- personas (solo admin)
   registerAdminRoutes(app, { config, store });
+  registerReportRoutes(app, { store, workspaces, hours });
   registerPlatformRoutes(app, platform);
 }
