@@ -12,8 +12,10 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
 5. [Actualizaciones](#actualizaciones)
 6. [Verificación de seguridad](#verificación-de-seguridad)
-7. [Respaldos](#respaldos)
-8. [Monitoreo](#monitoreo)
+7. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+8. [Informe de horas del área](#informe-de-horas-del-área)
+9. [Respaldos](#respaldos)
+10. [Monitoreo](#monitoreo)
 
 ## Instalación en el servidor
 
@@ -112,6 +114,8 @@ npm run servidor:ps
 - Las migraciones de la base se aplican solas al arrancar, cada una en su transacción. Una migración ya aplicada no
   se edita; si la base está en una versión más nueva que el código, la web no arranca ([migraciones](../web/README.md#migraciones)).
 - Haz un respaldo antes de actualizar ([Respaldos](#respaldos)) y corre la verificación después.
+- `npm run test:regresion` comprueba el registro del día de punta a punta (CLI, MCP y web) contra Azure y Ripor
+  simulados: no toca los datos reales.
 - Las personas que usan Linky en su equipo ven el aviso en `doctor` («Hay N cambio(s) nuevo(s) de Linky») y actualizan
   con `git pull && npm install`.
 - Imágenes: se revisan con Trivy ([web/README.md](../web/README.md#operar)).
@@ -138,35 +142,54 @@ Ripor ni envía mensajes fuera de la web. `LINKY_WEB_RECORDATORIOS=0` apaga la r
 pudiendo pedirla con **Revisar ahora**. En **Personas → Registro diario** ves, por persona, cuántos días tiene pendientes
 y cuáles, sin el contenido de sus registros.
 
+## Informe de horas del área
+
+En **Informe de horas → Área** ves una fila por persona activa y día del sprint: horas completadas en Azure, horas en
+Ripor y la jornada, con los días descuadrados resaltados. **Exportar CSV** lo descarga para Excel. Cada persona se lee
+con sus propios conectores; el informe no escribe en Azure ni en Ripor y cada consulta o exportación queda en
+**Personas → Auditoría**. Las reglas del área sobre el sprint las revisa cada persona con **¿cumplo las reglas del
+área?** ([manual](MANUAL-DE-USO.md#reglas-del-área-en-azure)).
+
 ## Respaldos
 
-Los respaldos de la base de datos y de los adjuntos, con su restauración, están en
-[web/README.md](../web/README.md#respaldos). La regla de retención y cifrado: [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#respaldos).
+El servidor respalda solo la base y los adjuntos cada `LINKY_WEB_RESPALDO_CADA_H` horas (24), verifica cada respaldo con
+una prueba de restauración aparte y conserva los `LINKY_WEB_RESPALDO_RETENER` más recientes (7). Lo cifrado sigue
+cifrado en el respaldo.
 
-Lo que hay que cubrir, por volumen:
+```bash
+npm run servidor:respaldos -- lista    # respaldos guardados
+npm run servidor:respaldos -- ahora    # respaldo y prueba de restauración
+```
+
+En la web, **Personas → Plataforma** tiene **Respaldar ahora** y **Probar el último respaldo**. Restaurar, paso a paso:
+[web/README.md](../web/README.md#respaldos-y-restauración). Retención y cifrado:
+[DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#respaldos).
 
 | Volumen | Contenido |
 |---|---|
 | `linky-servidor_linky-pg-data` | Base PostgreSQL |
 | `linky-servidor_linky-data` | Adjuntos cifrados y espacios de cada persona |
+| `linky-servidor_linky-respaldos` | Respaldos automáticos; con `LINKY_RESPALDOS_DIR` van a una carpeta de otro disco |
 | `linky-servidor_proxy-data` | CA interna y certificados emitidos |
 
 La clave maestra se respalda aparte y nunca junto con los datos.
 
 ## Monitoreo
 
-Qué se puede revisar hoy:
-
 | Qué | Cómo |
 |---|---|
 | Estado y salud de los servicios | `npm run servidor:ps` |
-| La web responde | `GET https://<LINKY_SERVER_NAME>/api/health` devuelve `{"ok":true}` |
+| La web y la base responden | `GET https://<LINKY_SERVER_NAME>/api/health` devuelve `{"ok":true,"base":"ok"}` (o 503) |
+| Base, discos, respaldos y errores recientes | **Personas → Plataforma**, con sus alertas |
 | Logs de un servicio | `docker compose --env-file .env.servidor -f compose.servidor.yml logs --tail 200 linky-web` (o `proxy`, `postgres`) |
 | Uso de la plataforma | **Personas → Auditoría** y **Secretos** |
+| Registro al día del área | **Personas → Registro diario** (días pendientes) e **Informe de horas → Área** (horas por día) |
 | Respuestas 429 | Una persona o IP superó el límite de peticiones ([límites](../web/README.md#cuentas-y-acceso-modo-multi)) |
 
-Los logs no llevan contraseñas, tokens ni contenido de conversaciones. Si el monitoreo del área incorpora más
-controles, documéntalos en [web/README.md](../web/README.md).
+**Personas → Plataforma** alerta cuando la base no responde, un respaldo o su prueba de restauración falla, el disco
+pasa de `LINKY_WEB_DISCO_ALERTA_PCT` (85 %) o del 95 %, el respaldo se atrasa o hay errores repetidos. Las alertas se ven
+solo ahí: sin correo ni chat. Tabla completa: [web/README.md](../web/README.md#panel-de-administración).
 
-Revisa a diario que los tres servicios estén sanos y que haya respaldo reciente; cada semana, la auditoría y el espacio
-de los volúmenes (`docker system df -v`).
+Los logs no llevan contraseñas, tokens ni contenido de conversaciones.
+
+Revisa a diario **Personas → Plataforma**; cada semana, la auditoría y el espacio de los volúmenes (`docker system df -v`).

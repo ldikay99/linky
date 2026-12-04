@@ -265,6 +265,9 @@ Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
 **La propuesta de horas dice «Sin Calendar».** Linky no pudo leer tu Calendar: las reuniones cuentan 0 h. Haz
 `google login` en tu equipo o conecta la dirección iCal en **Conectores → Google**, y pide la propuesta de nuevo.
 
+**La ventana de `google login` no se cierra.** Google pidió confirmar tu identidad («Demuestra que eres tú»):
+complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
+
 **La web dice que Gmail y Google Chat funcionan solo desde Linky en tu equipo.** Es lo esperado en el servidor del
 área: usan la sesión de Google del navegador de Linky. Calendar sí se conecta ahí con la dirección iCal.
 

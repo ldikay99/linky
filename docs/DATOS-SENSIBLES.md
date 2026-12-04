@@ -157,7 +157,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Auditoría y accesos a secretos en la base | Sin plazo | 12 meses |
 | Registro local de accesos a secretos | Rota a los 512 KB | Igual |
 | Logs del servidor | En Docker, 3 archivos de 10 MB | 30 días como máximo |
-| Respaldos | No hay | Diarios, 30 días |
+| Respaldos | Cada 24 h; se conservan los 7 más recientes | Igual (`LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER`) |
 
 ## Borrado
 
@@ -204,14 +204,15 @@ quién borró, cuándo y los conteos. La prueba `web/tests/store.test.ts` ya hac
 
 ### Respaldos
 
-No hay respaldos automáticos (los pide el criterio CA-9 de [ALCANCE.md](ALCANCE.md)). Regla:
+El servidor respalda la base, los adjuntos y la bóveda de cada persona cada 24 horas y conserva los 7 más recientes
+([web/README.md](../web/README.md#respaldos-y-restauración)).
 
-- Respaldo diario de la base y de los adjuntos, cifrado con una clave distinta de la maestra.
-- La clave maestra se respalda aparte: un respaldo sin ella no se puede leer.
-- Se conservan 30 días. Un dato borrado desaparece cuando vence el último respaldo que lo tenía, o antes si se destruye
-  su clave por persona.
-- Al restaurar, se vuelven a aplicar los borrados de cuenta posteriores al respaldo (salen de la auditoría).
-- Una restauración de prueba cada trimestre.
+- Lo cifrado sigue cifrado en el respaldo. La clave maestra no va en él y se guarda aparte: un respaldo sin ella no se
+  puede leer.
+- Cada respaldo se verifica con sus huellas y con una prueba de restauración aparte, que queda en la auditoría.
+- Un dato borrado desaparece cuando vence el último respaldo que lo tenía (a los 7 días con la configuración por
+  defecto), o antes si se destruye su clave por persona.
+- Se restaura solo con el comando y sobre una carpeta vacía.
 
 ## Pendiente
 
@@ -226,5 +227,5 @@ No hay respaldos automáticos (los pide el criterio CA-9 de [ALCANCE.md](ALCANCE
 | Envoltura de claves por persona (tabla `user_keys`) | `web/server/security/crypto.ts` |
 | Rotación de la clave maestra | `web/server/security/crypto.ts` |
 | Borrar el perfil del navegador al desconectar Google o Ripor | `agent/lib/cli/googleCmd.ts`, `riporHttp.ts` |
-| Respaldos | Despliegue |
+| Respaldos en un disco distinto del de los datos (`LINKY_RESPALDOS_DIR`) | Despliegue |
 | Disco del servidor cifrado (cubre metadatos, temporales y perfiles del navegador) | Despliegue |

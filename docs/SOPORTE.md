@@ -77,6 +77,7 @@ Para el servidor, quien administra revisa además `npm run servidor:ps` y los lo
 | Escritura incierta en Azure o Chat | Se perdió la respuesta al escribir | `azure task reconcile`, `reconcile --key <clave>` o `chat reconcile`; nunca reintentar a ciegas |
 | «La huella aprobada no coincide» / «snapshot no coincide» | El preview cambió o es otro | Pide un preview nuevo, revísalo y apruébalo de nuevo |
 | `doctor`: «Sin sesión de Google» | Falta `google login` o venció | En tu equipo: `npm run linky -- google login` |
+| La ventana de `google login` no se cierra | Google pide confirmar la identidad | Complétalo en esa ventana; se cierra sola cuando Calendar carga |
 | «Sin Calendar» en la propuesta de horas | Sin sesión de Google ni dirección iCal donde corre Linky | Conecta Google en tu equipo o la dirección iCal en **Conectores → Google**; la propuesta cuenta 0 h de reuniones hasta entonces |
 | «La dirección iCal ya no funciona» | Se restableció en Google Calendar | Copia la nueva y conéctala otra vez |
 | «Lo pegado no trae la sesión de Ripor» | La petición copiada no es de `ripor.co` o no tenía la sesión abierta | Copia como cURL una petición a `ripor.co/u/horas` con la sesión abierta |
