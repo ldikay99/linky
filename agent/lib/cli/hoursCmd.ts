@@ -17,6 +17,8 @@ import { loadRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
 import { jsonHash } from "../security/hash.js";
 import { linkyDataDir } from "../security/paths.js";
+import { todayYmd, ymdInTimeZone } from "../planning/dates.js";
+import { workTimeZone } from "../planning/schedule.js";
 import { errorLine } from "../security/redact.js";
 import { readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
@@ -25,6 +27,28 @@ import { dateArg, type Argv } from "./args.js";
 import { printJson } from "./output.js";
 
 type HoursPreviewFile = { proposal: HoursProposal; organizationUrl: string; snapshotHash: string; createdAt: string };
+
+const COMPLETED_REF = "Microsoft.VSTS.Scheduling.CompletedWork";
+const START_REF = "Microsoft.VSTS.Scheduling.StartDate";
+
+/**
+ * Fecha de inicio que acompaña las horas de un día ya pasado. El informe atribuye un cambio de horas al día de su fecha de
+ * inicio solo si el mismo cambio la fija (`workDayOf`); si no, al día en que se escribió. Con inicio ese día se corre un
+ * minuto (Azure solo registra un campo que cambia); sin inicio, se pone ese día; con inicio en otro día no se toca
+ * (`undefined`, igual que para hoy).
+ */
+export function startDateForPastDay(dateYmd: string, currentStart: unknown, today = todayYmd(), timeZone = workTimeZone()): string | undefined {
+  if (dateYmd >= today) return undefined;
+  const iso = (ms: number) => new Date(ms).toISOString().replace(/\.000Z$/, "Z");
+  if (currentStart === undefined || currentStart === null || currentStart === "") {
+    const noon = Date.parse(`${dateYmd}T12:00:00Z`);
+    return iso(ymdInTimeZone(noon, timeZone) === dateYmd ? noon : Date.parse(`${dateYmd}T00:00:00Z`));
+  }
+  const ms = Date.parse(String(currentStart));
+  if (Number.isNaN(ms) || ymdInTimeZone(ms, timeZone) !== dateYmd) return undefined;
+  const later = ms + 60_000;
+  return iso(ymdInTimeZone(later, timeZone) === dateYmd ? later : ms - 60_000);
+}
 
 /**
  * Aviso corto cuando no se pudo leer Calendar. En la web el arreglo es el panel Conectores; en el CLI, el comando exacto.
@@ -69,13 +93,21 @@ async function applyHours(a: Argv, previewPath: string, dataDir?: string): Promi
       results.push({ id: t.id, ok: false, detalle: `cambió desde el preview (completadas ${completedNow} ≠ ${t.completadas}): repetir azure hours` });
       continue;
     }
+    // Un día ya pasado: el mismo cambio fija el inicio en ese día para que las horas cuenten para él.
+    const start = startDateForPastDay(file.proposal.dateYmd, current.fields[START_REF]);
+    const pasadoOtroDia = file.proposal.dateYmd < todayYmd() && start === undefined;
     // El destino queda en el journal: `reconcile --key` lee la Task y decide si la escritura incierta llegó.
-    const target = { workItemId: t.id, fields: { "Microsoft.VSTS.Scheduling.CompletedWork": t.nuevo } };
+    const target = { workItemId: t.id, fields: { [COMPLETED_REF]: t.nuevo, ...(start ? { [START_REF]: start } : {}) } };
     await beginPending({ key, action: "hours", previewSnapshotHash: file.snapshotHash, target, dataDir });
     try {
-      await client.updateWorkItem(t.id, [{ op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: t.nuevo }], { ifMatchRev: current.rev });
+      await client.updateWorkItem(
+        t.id,
+        Object.entries(target.fields).map(([ref, value]) => ({ op: "add" as const, path: `/fields/${ref}`, value })),
+        { ifMatchRev: current.rev },
+      );
       await markCompleted(key, t.id, dataDir);
-      results.push({ id: t.id, ok: true, detalle: `${t.completadas} → ${t.nuevo} h` });
+      const dia = start ? ` (cuentan para ${file.proposal.dateYmd})` : pasadoOtroDia ? " (su inicio es de otro día: cuentan para el día en que se registran)" : "";
+      results.push({ id: t.id, ok: true, detalle: `${t.completadas} → ${t.nuevo} h${dia}` });
     } catch (e) {
       const msg = errorLine(e);
       if (isUncertainError(e)) await markUnknown(key, msg, dataDir);
@@ -164,6 +196,7 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
   const proposal = proposeHours({ dateYmd, jornada, yaRegistradas: day.completedWorkHours + otrasOrgs, reunionesConfirmadas: reuniones, tasks, fixed, meetingsTaskId });
   proposal.avisos.push(...avisosExtra);
   if (!laborable) proposal.avisos.push("Día no laborable (fin de semana o festivo): jornada 0 h.");
+  if (dateYmd < todayYmd()) proposal.avisos.push("Día ya pasado: al aplicar, las Tasks que iniciaron ese día (o sin inicio) quedan con inicio ese día para que sus horas cuenten para él.");
   const file: HoursPreviewFile = { proposal, organizationUrl: access.organizationUrl, snapshotHash: jsonHash(proposal), createdAt: new Date().toISOString() };
   await writePrivateJson(previewPath, file);
   printJson({

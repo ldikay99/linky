@@ -6,6 +6,8 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { crearMundo, dia, expectSinFugas, type Mundo } from "./mundo.js";
+import { todayYmd, ymdInTimeZone } from "../../agent/lib/planning/dates.js";
+import { workTimeZone } from "../../agent/lib/planning/schedule.js";
 
 const TIMEOUT = 600_000;
 const DAY = "2026-11-25"; // miércoles: jornada de 8,5 h
@@ -85,10 +87,16 @@ describe("día completo (miércoles)", () => {
       const writes = w.azure.writes();
       expect(writes.map((h) => `${h.method} ${h.path.split("/").at(-1)}`).sort()).toEqual(["PATCH 501", "PATCH 502"]);
       for (const h of writes) {
-        expect(JSON.parse(h.body)).toEqual([
+        const body = JSON.parse(h.body) as Array<{ op: string; path: string; value: unknown }>;
+        expect(body.slice(0, 2)).toEqual([
           { op: "test", path: "/rev", value: expect.any(Number) },
           { op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: expect.any(Number) },
         ]);
+        // Un día ya pasado: el mismo cambio fija el inicio ese día, para que las horas cuenten para él.
+        const inicio = body.find((op) => op.path === "/fields/Microsoft.VSTS.Scheduling.StartDate");
+        if (DAY < todayYmd()) expect(ymdInTimeZone(Date.parse(String(inicio?.value)), workTimeZone())).toBe(DAY);
+        else expect(inicio).toBeUndefined();
+        expect(body).toHaveLength(inicio ? 3 : 2);
       }
       expect(w.azure.hoursOn(DAY)).toBe(8.5);
       expect(w.ripor.posts).toEqual([]); // Ripor todavía nada

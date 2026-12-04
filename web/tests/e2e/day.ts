@@ -13,6 +13,8 @@ import { MockLanguageModelV4 } from "ai/test";
 import { expect } from "vitest";
 import { buildRiporProfileFromSetup } from "../../../agent/lib/ripor/setup.js";
 import { saveRiporProfile } from "../../../agent/lib/ripor/profileStore.js";
+import { todayYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
+import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import type { ApprovalPart, StreamEvent } from "../../shared/protocol.js";
 import type { Ai } from "../../server/ai/providers.js";
 import type { Config } from "../../server/config.js";
@@ -237,10 +239,15 @@ export function expectAzureWrites(w: World, prop: Awaited<ReturnType<typeof prop
   for (const t of prop.tareas) {
     const h = writes.find((x) => x.path.endsWith(`/workitems/${t.id}`))!;
     const body = JSON.parse(h.body) as Array<{ op: string; path: string; value: unknown }>;
-    expect(body).toEqual([
+    expect(body.slice(0, 2)).toEqual([
       { op: "test", path: "/rev", value: expect.any(Number) },
       { op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: t.nuevo },
     ]);
+    // Un día ya pasado: el mismo cambio fija el inicio ese día, para que las horas cuenten para él.
+    const inicio = body.find((op) => op.path === "/fields/Microsoft.VSTS.Scheduling.StartDate");
+    if (w.day < todayYmd()) expect(ymdInTimeZone(Date.parse(String(inicio?.value)), workTimeZone())).toBe(w.day);
+    else expect(inicio).toBeUndefined();
+    expect(body).toHaveLength(inicio ? 3 : 2);
     expect(t.nuevo).toBe(t.completadas + t.propuesta);
     expect(w.azure.items.get(t.id)!.fields["Microsoft.VSTS.Scheduling.CompletedWork"]).toBe(t.nuevo);
   }

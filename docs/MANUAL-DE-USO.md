@@ -134,6 +134,9 @@ npm run linky -- ripor preview --auto --date 2026-11-25
 npm run linky -- ripor apply --approve --by <tu nombre> --snapshot <hash>
 ```
 
+Para un día ya pasado usa su `--date`: al aplicar, las Tasks que iniciaron ese día quedan con inicio ese día y sus
+horas cuentan para él en el informe de horas.
+
 El `<hash>` es el `snapshotHash` del preview que acabas de revisar. La tabla completa de comandos y herramientas MCP
 está en el [README](../README.md#comandos-y-herramientas-mcp).
 
