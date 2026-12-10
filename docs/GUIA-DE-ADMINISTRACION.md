@@ -188,7 +188,12 @@ La clave maestra se respalda aparte y nunca junto con los datos.
 
 **Personas → Plataforma** alerta cuando la base no responde, un respaldo o su prueba de restauración falla, el disco
 pasa de `LINKY_WEB_DISCO_ALERTA_PCT` (85 %) o del 95 %, el respaldo se atrasa o hay errores repetidos. Las alertas se ven
-solo ahí: sin correo ni chat. Tabla completa: [web/README.md](../web/README.md#panel-de-administración).
+en el panel y, si `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` tiene el webhook de un espacio de Google Chat, también allí: cada alerta
+nueva se avisa una vez y, al resolverse, llega un mensaje de «resuelta». Si el aviso falla, el panel muestra la alerta
+**No se pudo avisar por Google Chat**. Tabla completa: [web/README.md](../web/README.md#panel-de-administración).
+
+Para el webhook: en el espacio de Chat, **Aplicaciones e integraciones → Webhooks**, crea uno y pega su dirección en
+`.env.servidor`; luego `npm run servidor:up`. La dirección es un secreto: no se muestra en el panel ni en la API.
 
 Los logs no llevan contraseñas, tokens ni contenido de conversaciones.
 

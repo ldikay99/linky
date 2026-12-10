@@ -1,6 +1,7 @@
 /**
  * Plataforma: respaldos programados dentro del servidor, monitoreo (base, disco, respaldos, prueba de restauración,
- * errores recientes) y alertas para el admin. Sin correo ni chat: las alertas se ven en el panel de administración.
+ * errores recientes) y alertas para el admin. Las alertas se ven en el panel de administración y, si hay webhook
+ * configurado, se avisan también a un espacio de Google Chat (chat-alerts.ts).
  * El estado de los respaldos vive en estado.json dentro de la carpeta de respaldos (lo comparten el servidor y el comando).
  */
 import { statSync } from "node:fs";
@@ -9,6 +10,7 @@ import path from "node:path";
 import type { PlatformAlert, PlatformDisk, PlatformHealth } from "../../shared/protocol.js";
 import type { Config } from "../config.js";
 import type { Store } from "../store/db.js";
+import { createChatAlerts, type ChatAlerts } from "./chat-alerts.js";
 import { backupItems, readEstado, runCycle, runTest, type Estado, type Target } from "./backup.js";
 
 const MINUTE = 60_000;
@@ -98,7 +100,11 @@ const devOf = (p: string): number | null => {
 export type Platform = ReturnType<typeof createPlatform>;
 type Log = { warn(o: unknown, m?: string): void; error(o: unknown, m?: string): void };
 
-export function createPlatform(config: Pick<Config, "dataDir" | "database" | "respaldo">, store: Store, opts: { now?: () => number; log?: Log } = {}) {
+export function createPlatform(
+  config: Pick<Config, "dataDir" | "database" | "respaldo"> & Partial<Pick<Config, "alertasChat">>,
+  store: Store,
+  opts: { now?: () => number; log?: Log; chatFetch?: Parameters<typeof createChatAlerts>[0]["fetch"] } = {},
+) {
   const now = opts.now ?? Date.now;
   const startedAt = now();
   const cfg = config.respaldo;
@@ -106,6 +112,7 @@ export function createPlatform(config: Pick<Config, "dataDir" | "database" | "re
   let running: "respaldo" | "prueba" | null = null;
   let timer: NodeJS.Timeout | null = null;
   let log: Log | undefined = opts.log;
+  const chat: ChatAlerts = createChatAlerts({ webhook: config.alertasChat?.webhook ?? null, dataDir: config.dataDir, now, fetch: opts.chatFetch, log: () => log });
   // Los manifiestos se releen solo si la carpeta de respaldos cambió (alta o baja de un respaldo, también desde el comando).
   let itemsCache: { stamp: string; items: Awaited<ReturnType<typeof backupItems>> } | null = null;
 
@@ -195,6 +202,8 @@ export function createPlatform(config: Pick<Config, "dataDir" | "database" | "re
       sameDisk: a !== null && a === b && a !== 0,
     });
     const last = estado.ultimoRespaldo;
+    const aviso = chat.failureAlert();
+    if (aviso) alertas.push(aviso);
     return {
       estado: overallState(alertas),
       generadoEn: now(),
@@ -215,10 +224,21 @@ export function createPlatform(config: Pick<Config, "dataDir" | "database" | "re
     };
   }
 
+  /** Avisa a Google Chat las alertas nuevas y las resueltas (sin webhook no hace nada). Nunca lanza. */
+  async function notify(): Promise<void> {
+    if (!chat.enabled) return;
+    try {
+      await chat.sync((await health()).alertas);
+    } catch (e) {
+      log?.warn({ err: (e as Error).message }, "no se pudo revisar la plataforma para avisar a Google Chat");
+    }
+  }
+
   return {
     record,
     health,
     tick,
+    notify,
     runBackup,
     runRestoreTest,
     get running() {
@@ -227,12 +247,16 @@ export function createPlatform(config: Pick<Config, "dataDir" | "database" | "re
     /** Arranca la programación: una pasada poco después de arrancar y luego cada minuto. */
     start(logger: Log) {
       log = logger;
-      if (timer || !cfg.everyMs) return;
-      const run = () =>
-        void tick().catch((e: Error) => {
-          record("respaldo", "No se pudo programar el respaldo.");
-          logger.error({ err: e.message }, "falló la programación de respaldos");
-        });
+      if (timer) return;
+      const run = () => {
+        if (cfg.everyMs)
+          void tick().catch((e: Error) => {
+            record("respaldo", "No se pudo programar el respaldo.");
+            logger.error({ err: e.message }, "falló la programación de respaldos");
+          });
+        void notify();
+      };
+      if (!cfg.everyMs && !chat.enabled) return;
       setTimeout(run, 30_000).unref();
       timer = setInterval(run, MINUTE);
       timer.unref();

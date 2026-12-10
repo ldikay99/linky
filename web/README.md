@@ -401,7 +401,7 @@ y `docker compose --profile postgres up -d --build`. Los datos de SQLite no se c
 ## Respaldos y restauración
 
 El servidor respalda solo la base y los adjuntos, prueba cada respaldo y avisa al admin si algo falla. Sin correo ni
-chat: las alertas se ven en **Personas → Plataforma**.
+chat: las alertas se ven en **Personas → Plataforma** y, con `LINKY_WEB_ALERTAS_CHAT_WEBHOOK`, también en Google Chat.
 
 **Qué hace cada respaldo** (carpeta `respaldo-<fecha UTC>` dentro de `LINKY_WEB_RESPALDO_DIR`):
 
@@ -429,6 +429,7 @@ aparte las contraseñas de la base y la clave del proveedor de IA.
 | `LINKY_WEB_RESPALDO_RETENER` | `7` | Cuántos respaldos se conservan. |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos. Mejor un volumen o disco distinto del de los datos; si es el mismo, el panel lo avisa. |
 | `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel alerta (desde 95 %, crítico). |
+| `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` | vacío | Webhook entrante de Google Chat (`https://chat.googleapis.com/v1/spaces/…/messages?…`) para avisar las alertas ([Avisos a Google Chat](#avisos-a-google-chat)). |
 
 El primer respaldo corre medio minuto después de arrancar; luego, cada vez que pasa la frecuencia desde el último
 (tras una falla, se reintenta a la hora). Pensado para una sola instancia de la web por carpeta de respaldos: un
@@ -450,6 +451,22 @@ Alertas:
 | Respaldo atrasado, sin respaldos, apagados | Atención | Más del doble de la frecuencia desde el último correcto; ninguno tras 10 minutos en marcha; `…CADA_H=0`. |
 | Errores repetidos | Atención | 5 o más respuestas 5xx o fallos de mantenimiento en 15 minutos. |
 | Respaldos en el mismo disco | Aviso | Respaldos y datos comparten dispositivo. |
+
+#### Avisos a Google Chat
+
+Con `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` el servidor revisa la plataforma cada minuto y publica en el espacio:
+
+- Cada alerta de nivel Crítico o Atención nueva, una sola vez (otra vez si sube de Atención a Crítico).
+- Un mensaje corto de «resuelta» cuando la alerta desaparece.
+
+El mensaje lleva solo el título de la alerta y el nivel: nada de personas, tokens, rutas ni conversaciones. Lo avisado
+se guarda en `alertas-chat.json` dentro de `LINKY_WEB_DATA_DIR`, así que un reinicio no repite avisos. Cada llamada
+tiene 10 segundos de plazo y sin reintentos inmediatos: tras un fallo se vuelve a intentar a los 15 minutos y el panel
+muestra la alerta **No se pudo avisar por Google Chat**, que se quita al entregarse un aviso. Un fallo nunca detiene el
+servidor.
+
+La dirección debe ser `https://chat.googleapis.com/v1/spaces/<espacio>/messages…`; otra cosa impide arrancar (el error
+no repite el valor). Es un secreto: no se registra ni aparece en el panel ni en la API.
 
 `GET /api/health` (sin sesión, para el healthcheck) solo dice si la base responde (`{"ok":true,"base":"ok"}`, o 503). El
 detalle va en `GET /api/admin/platform` (admin). El admin ve conteos y estados: nunca contenido de nadie ni rutas del
@@ -546,6 +563,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |
 | `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel de administración alerta. |
+| `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` | vacío | Webhook de Google Chat para avisar las alertas de la plataforma (secreto). |
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
