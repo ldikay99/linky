@@ -4,7 +4,7 @@
  */
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import { MSG } from "../../shared/messages";
-import type { AccountLink, AdminReminder, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AccountLink, AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -115,6 +115,7 @@ export const api = {
   personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
   secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
+  incorporation: (force = false) => request<IncorporationReport>("GET", `/api/admin/incorporacion${force ? "?force=1" : ""}`),
   adminReminders: () => request<AdminReminder[]>("GET", "/api/admin/reminders"),
   platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
   runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),

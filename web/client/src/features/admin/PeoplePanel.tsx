@@ -9,6 +9,7 @@ import { ApiError, api } from "../../api";
 import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
+import { IncorporationPanel } from "./IncorporationPanel";
 import { PlatformPanel } from "./PlatformPanel";
 
 const ROLE: Record<AdminUser["role"], string> = { owner: "Dueña", admin: "Admin", member: "Miembro" };
@@ -66,7 +67,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
   const [secrets, setSecrets] = useState<SecretAccessEntry[] | null>(null);
   const [reminders, setReminders] = useState<AdminReminder[] | null>(null);
-  const [tab, setTab] = useState<"people" | "daily" | "audit" | "secrets" | "platform">("people");
+  const [tab, setTab] = useState<"people" | "onboarding" | "daily" | "audit" | "secrets" | "platform">("people");
   const [form, setForm] = useState({ name: "", email: "", role: "member" as "admin" | "member" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -141,6 +142,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
           <button type="button" role="tab" aria-selected={tab === "people"} className={tab === "people" ? "is-active" : ""} onClick={() => setTab("people")}>
             Cuentas
           </button>
+          <button type="button" role="tab" aria-selected={tab === "onboarding"} className={tab === "onboarding" ? "is-active" : ""} onClick={() => setTab("onboarding")}>
+            Incorporación
+          </button>
           <button type="button" role="tab" aria-selected={tab === "daily"} className={tab === "daily" ? "is-active" : ""} onClick={() => setTab("daily")}>
             Registro diario
           </button>
@@ -157,6 +161,8 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
         <div className="sheet__body">
           {tab === "platform" ? (
             <PlatformPanel active={open} />
+          ) : tab === "onboarding" ? (
+            <IncorporationPanel active={open} />
           ) : tab === "people" ? (
             <>
               <form className="people-add" onSubmit={(e) => void create(e)} noValidate>

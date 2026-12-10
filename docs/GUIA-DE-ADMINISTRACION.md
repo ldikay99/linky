@@ -12,10 +12,11 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
 5. [Actualizaciones](#actualizaciones)
 6. [Verificación de seguridad](#verificación-de-seguridad)
-7. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
-8. [Informe de horas del área](#informe-de-horas-del-área)
-9. [Respaldos](#respaldos)
-10. [Monitoreo](#monitoreo)
+7. [Incorporación de las personas](#incorporación-de-las-personas)
+8. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+9. [Informe de horas del área](#informe-de-horas-del-área)
+10. [Respaldos](#respaldos)
+11. [Monitoreo](#monitoreo)
 
 ## Instalación en el servidor
 
@@ -134,6 +135,16 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 - Revisar **Personas → Auditoría**: inicios de sesión fallidos o bloqueados, accesos denegados y acciones de admin.
 - Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
 
+## Incorporación de las personas
+
+**Personas → Incorporación** muestra, arriba, cuántas personas tienen la incorporación completa y, abajo, una fila por
+persona activa: Azure DevOps, Google, Ripor y Chat (opcional) conectados o no, si ya hizo su primer registro, si recibe
+recordatorios y el siguiente paso. Una persona está completa con su cuenta activa, Azure (con su configuración inicial),
+Google y Ripor conectados, el primer registro hecho y los recordatorios activos. El primer registro es haber aprobado
+alguna escritura o tener historial de recordatorios. Las herramientas se leen con el diagnóstico de cada persona
+(**Actualizar** lo repite); solo ves estados, nunca tokens, sesiones ni el contenido de sus registros. Cada consulta
+queda en **Personas → Auditoría**.
+
 ## Recordatorios del registro diario
 
 El servidor revisa a cada persona a la hora que ella eligió (por defecto 18:00, hora de Colombia, solo días laborables) con
@@ -183,6 +194,7 @@ La clave maestra se respalda aparte y nunca junto con los datos.
 | Base, discos, respaldos y errores recientes | **Personas → Plataforma**, con sus alertas |
 | Logs de un servicio | `docker compose --env-file .env.servidor -f compose.servidor.yml logs --tail 200 linky-web` (o `proxy`, `postgres`) |
 | Uso de la plataforma | **Personas → Auditoría** y **Secretos** |
+| Incorporación de cada persona | **Personas → Incorporación** |
 | Registro al día del área | **Personas → Registro diario** (días pendientes) e **Informe de horas → Área** (horas por día) |
 | Respuestas 429 | Una persona o IP superó el límite de peticiones ([límites](../web/README.md#cuentas-y-acceso-modo-multi)) |
 

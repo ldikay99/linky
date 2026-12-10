@@ -151,6 +151,20 @@ La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP
 - Rutas: `GET /api/reminders`, `PATCH /api/reminders/settings`, `POST /api/reminders/check` y, solo admin,
   `GET /api/admin/reminders`. Tablas `reminders` y `reminder_prefs` (migración 0008).
 
+## Incorporación de las personas
+
+**Personas → Incorporación** (solo admin) resume cómo va cada persona del área, con el conteo de personas completas arriba.
+
+- **Por persona.** Azure DevOps, Google y Ripor conectados o no, y Chat (opcional); si hizo su primer registro (aprobó
+  alguna escritura o tiene historial de recordatorios); si recibe recordatorios; y el siguiente paso en una frase. Está
+  completa con la cuenta activa, las tres herramientas, el primer registro y los recordatorios.
+- **Lectura.** Las herramientas salen del diagnóstico de conectores de cada persona (su espacio y sus credenciales), de
+  a tres y guardado unos minutos; **Actualizar** lo repite. Si no se pudo leer, la fila lo dice en vez de dar la
+  herramienta por faltante. Las cuentas desactivadas no aparecen.
+- **Privacidad.** Solo estados y un texto corto: nunca tokens, sesiones ni el contenido de los registros. Cada consulta
+  queda en la auditoría.
+- Ruta: `GET /api/admin/incorporacion` (solo admin; `?force=1` relee las herramientas). Sin tablas nuevas.
+
 ## Dictado
 
 El micrófono del cuadro de mensaje (o `Ctrl`/`⌘` + `Shift` + `Espacio`) escribe en vivo donde está el cursor, sin

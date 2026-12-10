@@ -156,6 +156,12 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       }));
     },
 
+    async usersWithAudit(actions) {
+      if (!actions.length) return new Set();
+      const rows = db.prepare(`SELECT DISTINCT user_id FROM audit WHERE user_id IS NOT NULL AND action IN (${actions.map(() => "?").join(", ")})`).all(...actions) as Row[];
+      return new Set(rows.map((r) => String(r.user_id)));
+    },
+
     async addSecretAccess(entries) {
       if (!entries.length) return;
       const ins = db.prepare("INSERT INTO secret_access (user_id, actor, pid, secret, action, result, backend, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");

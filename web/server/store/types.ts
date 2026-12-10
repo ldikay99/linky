@@ -112,6 +112,8 @@ export interface Store {
 
   /** Lo más reciente primero. */
   auditEntries(limit: number): Promise<AuditRow[]>;
+  /** Personas con al menos una entrada de auditoría de alguna de estas acciones (solo quién, nunca el detalle). */
+  usersWithAudit(actions: string[]): Promise<Set<string>>;
 
   /** Registra accesos a secretos (en orden). Solo crece, como la auditoría. */
   addSecretAccess(entries: NewSecretAccess[]): Promise<void>;

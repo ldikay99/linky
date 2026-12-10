@@ -17,6 +17,7 @@ import { openSecret, sealSecret } from "../../agent/lib/security/vaultStore.js";
 import { MSG } from "../shared/messages.js";
 import type { AccountLink } from "../shared/protocol.js";
 import { SESSION_COOKIE } from "../server/security/auth.js";
+import { createIncorporation } from "../server/incorporacion.js";
 import { Browser, FAST, GOOD, HOST, ORIGIN, addMember, bootstrapAdmin, makeApp, tokenOf, type App } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
 
@@ -86,7 +87,8 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
   });
 
   it("con sesión: toda escritura exige el CSRF de SU sesión; la persona recibe 403 en cada ruta de admin y el admin entra", async () => {
-    const a = await makeApp(backend, "multi", {}, FAST, true);
+    // La incorporación lee el diagnóstico de cada persona con el CLI: aquí, sin leer nada (solo importa el acceso por rol).
+    const a = await makeApp(backend, "multi", {}, FAST, true, { incorporation: createIncorporation(async () => null) });
     const admin = await bootstrapAdmin(a);
     const { browser: member } = await addMember(a, admin, "miembro@empresa.co", "Persona Miembro");
     const routes = apiRoutes(a).filter((r) => !PUBLIC.includes(`${r.method} ${r.url}`));

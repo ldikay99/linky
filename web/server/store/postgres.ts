@@ -267,6 +267,12 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       }));
     },
 
+    async usersWithAudit(actions) {
+      if (!actions.length) return new Set();
+      const rows = (await pool.query("SELECT DISTINCT user_id FROM audit WHERE user_id IS NOT NULL AND action = ANY($1::text[])", [actions])).rows as Row[];
+      return new Set(rows.map((r) => String(r.user_id)));
+    },
+
     async addSecretAccess(entries) {
       if (!entries.length) return;
       const cols = ["user_id", "actor", "pid", "secret", "action", "result", "backend", "at"];

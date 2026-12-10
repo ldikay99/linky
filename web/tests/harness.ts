@@ -20,6 +20,7 @@ import { createConnectors } from "../server/linky/connectors.js";
 import type { HoursReports } from "../server/linky/hoursReport.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
+import type { Incorporation } from "../server/incorporacion.js";
 import type { Reminders } from "../server/reminders/reminders.js";
 import { registerRoutes } from "../server/routes.js";
 import { SESSION_COOKIE, createAuth } from "../server/security/auth.js";
@@ -47,6 +48,8 @@ export type AppExtras = {
   logStream?: Writable;
   /** Fuente del informe de horas (p. ej. una en memoria); por defecto, el CLI de cada persona. */
   hours?: HoursReports;
+  /** Incorporación del área (p. ej. con las herramientas simuladas); por defecto, el diagnóstico de cada persona. */
+  incorporation?: Incorporation;
   /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
   staticDir?: string;
 };
@@ -74,7 +77,7 @@ export async function makeApp(
   const base = createWorkspaces(config, t.keys);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
+  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {
     await app.register(fastifyStatic, { root: extras.staticDir, index: false, wildcard: false, serveDotFiles: false });

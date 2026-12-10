@@ -135,7 +135,7 @@ export function createConnectors() {
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
     const r = await serializedFor(user.id, () => cli(ws, ["doctor"], { timeoutMs: 180_000 }));
     const checks = ((r.json as { checks?: Check[] } | null)?.checks ?? []).filter((c) => c && typeof c.area === "string");
-    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : cliError(r.text)] };
+    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : cliError(r.text)], unreadable: true };
     cache.set(user.id, { at: Date.now(), value });
     return value;
   }
