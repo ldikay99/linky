@@ -18,8 +18,11 @@ reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servido
 |---|---|---|
 | Personas (cuentas, auditoría, accesos a secretos) | admin y dueña; la interfaz la muestra solo en modo `multi` | 403 a un `member` |
 | Plataforma (salud, respaldos, prueba de restauración, alertas) | admin y dueña, en la misma hoja Personas | 403 a un `member` |
+| Informe de horas propio (Azure contra Ripor por día del sprint) | Toda persona con sesión | |
+| Informe de horas del área y su CSV | admin y dueña | 403 a un `member` |
 | Repositorios (buscar, quitar) | Modo `single` | 409: en el servidor serían carpetas del servidor |
 | Iniciar sesión en Google, Ripor o Google Chat | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1` | 409: sin pantalla, o en `multi`, donde la ventana se abriría en el servidor |
+| Conectar Ripor (sesión pegada) y Calendar (dirección iCal) | Siempre | |
 | Iniciar sesión, aceptar invitación, cambiar contraseña | Modo `multi` | 409 en `single` (se entra directo) |
 
 ## Permisos
@@ -27,14 +30,20 @@ reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servido
 | Acción | user | admin |
 |---|---|---|
 | Conversar con el asistente y adjuntar evidencias | Sí | Sí |
-| Conectar sus cuentas | Azure con PAT; Google, Ripor y Chat solo en modo `single` con pantalla | Igual |
+| Conectar sus cuentas | Azure con PAT, Ripor con la sesión pegada y Calendar con la dirección iCal; Gmail y Chat solo en modo `single` con pantalla | Igual |
 | Registrar repositorios para evidencia de desarrollo | Solo en modo `single` | Solo en modo `single` |
 | Ver y aprobar las vistas previas de sus registros | Sí | Sí |
 | Ver y borrar sus conversaciones, memoria y adjuntos | Sí | Sí |
 | Crear, desactivar y desbloquear cuentas, asignar roles, generar enlaces | No | Sí, salvo su propia cuenta y la de la dueña (409) |
+| Ver sus recordatorios del registro diario, activarlos o apagarlos y elegir su hora | Sí | Sí |
+| Ver quién tiene días por registrar (solo conteo y fechas, nunca el contenido de sus registros) | No | Sí |
 | Consultar la auditoría y los accesos a secretos | No | Sí |
+| Ver las horas por día de otras personas (informe del área) | No | Sí: solo horas, sin Tasks, conversaciones ni credenciales |
 | Ver conversaciones, memoria, adjuntos o tokens de otra persona | No | No |
 | Aprobar o aplicar registros en nombre de otra persona | No | No |
+
+El informe del área lo arma el servidor corriendo `report hours` con el espacio y las credenciales de cada persona activa:
+el admin recibe horas por día y totales, nunca una credencial. Cada consulta o exportación queda en la auditoría.
 
 La web no tiene ruta para leer el contenido ni los secretos de otra persona. Están cifrados con claves por persona
 derivadas de la clave maestra, que custodia quien opera el servidor ([DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#claves)).

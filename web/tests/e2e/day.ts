@@ -13,6 +13,8 @@ import { MockLanguageModelV4 } from "ai/test";
 import { expect } from "vitest";
 import { buildRiporProfileFromSetup } from "../../../agent/lib/ripor/setup.js";
 import { saveRiporProfile } from "../../../agent/lib/ripor/profileStore.js";
+import { todayYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
+import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import type { ApprovalPart, StreamEvent } from "../../shared/protocol.js";
 import type { Ai } from "../../server/ai/providers.js";
 import type { Config } from "../../server/config.js";
@@ -97,10 +99,10 @@ export function scriptedAi(): Ai {
 
 export type World = { a: App; person: Browser; azure: FakeAzure; ripor: FakeRipor; pat: string; cookie: string; netLog: string; day: string };
 
-export async function world(day: string, previousDay: string, opts: { overrides?: Partial<Config>; staticDir?: string } = {}): Promise<World> {
+export async function world(day: string, previousDay: string, opts: { overrides?: Partial<Config>; staticDir?: string; sprints?: Array<{ name: string; start: string; finish: string }> } = {}): Promise<World> {
   const pat = `e2e${randomBytes(36).toString("base64url")}`;
   const cookie = riporCookieValue(randomBytes(8).toString("hex"));
-  const azure = await startFakeAzure({ day, previousDay, pat });
+  const azure = await startFakeAzure({ day, previousDay, pat, sprints: opts.sprints });
   const ripor = await startFakeRipor({ cookie });
   cleanup.push(() => azure.close(), () => ripor.close());
   const logDir = await mkdtemp(path.join(tmpdir(), "linky-e2e-net-"));
@@ -130,7 +132,7 @@ export async function world(day: string, previousDay: string, opts: { overrides?
 
   // Ripor: sesión pegada una vez (como `ripor login --paste`) y el perfil del área ya configurado.
   const ws = a.workspaces.forUser((await a.store.userById(user.id))!);
-  const login = await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_HIDDEN_INPUT_FALLBACK: `cookie: _ga=GA1.1; ${RIPOR_AUTH_COOKIE}=${cookie}` } });
+  const login = await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_RIPOR_SESSION_INPUT: `cookie: _ga=GA1.1; ${RIPOR_AUTH_COOKIE}=${cookie}` } });
   expect(login.ok, login.text).toBe(true);
   const setup = buildRiporProfileFromSetup({
     uiObserved: true,
@@ -237,10 +239,15 @@ export function expectAzureWrites(w: World, prop: Awaited<ReturnType<typeof prop
   for (const t of prop.tareas) {
     const h = writes.find((x) => x.path.endsWith(`/workitems/${t.id}`))!;
     const body = JSON.parse(h.body) as Array<{ op: string; path: string; value: unknown }>;
-    expect(body).toEqual([
+    expect(body.slice(0, 2)).toEqual([
       { op: "test", path: "/rev", value: expect.any(Number) },
       { op: "add", path: "/fields/Microsoft.VSTS.Scheduling.CompletedWork", value: t.nuevo },
     ]);
+    // Un día ya pasado: el mismo cambio fija el inicio ese día, para que las horas cuenten para él.
+    const inicio = body.find((op) => op.path === "/fields/Microsoft.VSTS.Scheduling.StartDate");
+    if (w.day < todayYmd()) expect(ymdInTimeZone(Date.parse(String(inicio?.value)), workTimeZone())).toBe(w.day);
+    else expect(inicio).toBeUndefined();
+    expect(body).toHaveLength(inicio ? 3 : 2);
     expect(t.nuevo).toBe(t.completadas + t.propuesta);
     expect(w.azure.items.get(t.id)!.fields["Microsoft.VSTS.Scheduling.CompletedWork"]).toBe(t.nuevo);
   }

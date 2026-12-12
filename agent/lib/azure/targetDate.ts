@@ -15,6 +15,9 @@ export const DELIVERY_DATE_REF = "Custom.FechadeEntregaReal";
 /** Valor de un campo de fecha de un día (Target Date y entrega real): 17:00 en Colombia (22:00 UTC), el mismo día en cualquier zona de América. */
 export const targetDateAt = (ymd: string) => `${ymd}T22:00:00.000Z`;
 
+/** Valor de la fecha de inicio de un día: mediodía UTC, así el día no se corre en ninguna zona de América. */
+export const startDateAt = (ymd: string) => `${ymd}T12:00:00.000Z`;
+
 /** Día civil (zona de la jornada) de un campo dateTime de Azure; undefined si está vacío o no es una fecha. */
 export function fieldYmd(value: unknown): string | undefined {
   if (typeof value !== "string" || !value.trim()) return undefined;

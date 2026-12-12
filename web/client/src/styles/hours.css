@@ -1,0 +1,303 @@
+/* ---------- Informe de horas ---------- */
+.hours-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 12px 16px 0;
+}
+.hours-bar .field {
+  min-width: min(260px, 100%);
+}
+.hours-body {
+  gap: 14px;
+}
+.hours-sprint {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.hours-sprint strong {
+  color: var(--text-1);
+}
+.hours-loading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.hours-notes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.hours-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-2);
+}
+.hours-note svg {
+  flex: none;
+  margin-top: 2px;
+}
+.hours-note--warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.hours-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+.hours-totals > div {
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+}
+.hours-totals dt {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.hours-totals dd {
+  margin: 4px 0 0;
+  font-size: var(--fs-xl);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-1);
+}
+.hours-totals .is-bad {
+  background: var(--danger-bg);
+}
+.hours-totals .is-bad dd {
+  color: var(--danger);
+}
+.hours-totals .is-warn {
+  background: var(--warn-bg);
+}
+.hours-totals .is-warn dd {
+  color: var(--warn);
+}
+
+.hours-scroll {
+  overflow: auto;
+  max-width: 100%;
+  border-radius: var(--r-md);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+}
+.hours-table {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--fs-sm);
+  font-variant-numeric: tabular-nums;
+}
+.hours-table th,
+.hours-table td {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line-1);
+  text-align: right;
+  white-space: nowrap;
+}
+.hours-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--bg-3);
+  color: var(--text-3);
+  font-weight: 600;
+  font-size: var(--fs-xs);
+}
+.hours-table th:first-child,
+.hours-table td:first-child,
+.hours-table tbody th,
+.hours-table tfoot th {
+  text-align: left;
+}
+.hours-table tbody th,
+.hours-table tfoot th {
+  background: var(--bg-2);
+  color: var(--text-1);
+  font-weight: 500;
+}
+.hours-table tbody tr:last-child > *,
+.hours-table tfoot tr > * {
+  border-bottom: 0;
+}
+.hours-table tfoot th,
+.hours-table tfoot td {
+  background: var(--bg-3);
+  border-top: 1px solid var(--line-2);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.hours-table tr.is-bad > td,
+.hours-table tr.is-bad > th {
+  background: var(--danger-bg);
+}
+.hours-table tr.is-warn > td,
+.hours-table tr.is-warn > th {
+  background: var(--warn-bg);
+}
+.hours-table tr.is-off > td,
+.hours-table tr.is-off > th {
+  color: var(--text-4);
+}
+.hours-tag--bad {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.hours-tag--warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.hours-tag--ok {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.hours-tag--off {
+  color: var(--text-3);
+}
+
+/* Área: persona × día */
+.hours-table--team th:first-child,
+.hours-table--team td:first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+}
+.hours-table--team thead th:first-child {
+  z-index: 3;
+}
+.hours-table--team tbody th {
+  min-width: 170px;
+  max-width: 240px;
+  white-space: normal;
+}
+.hours-who {
+  display: block;
+  color: var(--text-1);
+}
+.hours-day {
+  min-width: 46px;
+  padding: 6px 4px !important;
+  text-align: center !important;
+}
+.hours-day span {
+  display: block;
+  line-height: 1.25;
+}
+.hours-cell {
+  min-width: 46px;
+  padding: 4px !important;
+  text-align: center !important;
+  font-size: var(--fs-xs);
+  line-height: 1.35;
+}
+.hours-cell span:not(.sr-only) {
+  display: block;
+}
+.hours-cell span:nth-child(2) {
+  color: var(--text-3);
+}
+.hours-cell.is-bad {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.hours-cell.is-bad span:nth-child(2) {
+  color: var(--danger);
+}
+.hours-cell.is-warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.hours-cell.is-warn span:nth-child(2) {
+  color: var(--warn);
+}
+.hours-cell.is-off {
+  background: var(--bg-1);
+  color: var(--text-4);
+}
+.hours-table--team td.is-bad:not(.hours-cell) {
+  color: var(--danger);
+}
+.hours-row-off td {
+  text-align: left;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+}
+.hours-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.hours-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  vertical-align: -1px;
+}
+.hours-swatch--bad {
+  background: var(--danger);
+}
+.hours-swatch--warn {
+  background: var(--warn);
+}
+.hours-swatch--off {
+  background: var(--bg-6);
+}
+
+.hours-tasks h3 {
+  margin: 0 0 8px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.hours-tasks ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.hours-tasks li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  font-size: var(--fs-sm);
+}
+.hours-tasks li a {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+.hours-tasks li span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+
+@media (max-width: 860px) {
+  .hours-bar {
+    padding-inline: 14px;
+  }
+  .hours-totals dd {
+    font-size: var(--fs-lg);
+  }
+}

@@ -33,6 +33,7 @@ import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFi
 import type { ApplyPreview } from "../types.js";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from "../azure/states.js";
 import { runAlerts } from "./alertsCmd.js";
+import { runReminders } from "./remindersCmd.js";
 import { argvHelpers, dataDirFrom } from "./args.js";
 import { resolveAzureAccess, runAzureCommand } from "./azureCmd.js";
 import { renderBanner } from "./banner.js";
@@ -43,6 +44,7 @@ import { runDevCommand } from "./devCmd.js";
 import { runDoctor } from "./doctorCmd.js";
 import { runGoogleCommand } from "./googleCmd.js";
 import { runMailCommand } from "./mailCmd.js";
+import { runReportCommand } from "./reportCmd.js";
 import { LinkyError, printError, printJson, printUsage } from "./output.js";
 import {
   autoDraftPayload,
@@ -444,7 +446,10 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   doctor [--no-browser]       estado de todo y el arreglo exacto de cada problema
   day [--date] [--all] [--mail]   el día completo: Azure, Ripor, reuniones, desarrollo, borradores de chat
   alerts                      avisos proactivos (Ripor pendiente, PAT por vencer, Tasks estancadas…)
+  reminders [--date] [--include-today]   días pendientes del registro (Ripor y Azure) y el texto del recordatorio; solo lectura
   cleanup                     cierra navegadores huérfanos de Linky
+  report hours [--sprint] [--org]   horas del sprint por día: Azure, Ripor, jornada y diferencias
+  report rules [--sprint] [--org]   cumplimiento de cada regla del área sobre el sprint, con lo afectado y el arreglo
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
   onboarding --answers <json> [--mock] [--secret-backend env|session|keyring|vault]   perfil de la persona
   plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
@@ -463,6 +468,7 @@ const GROUPS: Record<string, (sub: string | undefined) => Promise<void>> = {
   google: (sub) => runGoogleCommand(sub, a, dataDir),
   mail: (sub) => runMailCommand(sub, a, dataDir),
   secrets: (sub) => runSecretsCommand(sub, a, dataDir),
+  report: (sub) => runReportCommand(sub, a, dataDir),
   ripor: async (sub) => {
     const run = sub ? RIPOR_COMMANDS[sub] : undefined;
     if (run) return run();
@@ -521,6 +527,8 @@ async function main() {
     }
     case "alerts":
       return runAlerts(a, dataDir);
+    case "reminders":
+      return runReminders(a, dataDir);
     case "cleanup": {
       const r = await cleanupLinkyBrowsers(dataDir);
       return printJson({ ...r, mensaje: r.killed.length ? `Cerrados ${r.killed.length} proceso(s) huérfanos de Linky.` : "Sin navegadores huérfanos de Linky." });

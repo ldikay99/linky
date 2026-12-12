@@ -55,6 +55,43 @@ describe("contrato de salida del CLI", () => {
     expect(task.json.siguiente).toMatch(/^npm run linky -- azure task preview --parent/);
   }, 90_000);
 
+  it("report hours: solo lectura, sin Azure conectado falla diciendo cómo conectarlo y la herramienta MCP pasa el sprint", async () => {
+    const r = await cli(["report", "hours", "--sprint", "Sprint 12"]);
+    expect(r.code).toBe(1);
+    expectError(r.json);
+    expect(r.json.error).toMatch(/azure connect --org/);
+    const tool = TOOLS.find((t) => t.name === "report_hours")!;
+    expect(tool.toArgs({ sprint: "Sprint 12", org: "https://dev.azure.com/EjemploOrg" })).toEqual(["report", "hours", "--sprint=Sprint 12", "--org=https://dev.azure.com/EjemploOrg"]);
+    expect(tool.toArgs({})).toEqual(["report", "hours"]);
+    expect(tool.required ?? []).toEqual([]);
+  }, 90_000);
+
+  it("report rules: cada regla del área con su estado sobre Azure simulado; sin Azure conectado dice cómo conectarlo; la herramienta MCP pasa el sprint", async () => {
+    const [mock, real] = await Promise.all([cli(["report", "rules", "--mock", "--today", "2026-11-27"]), cli(["report", "rules"])]);
+    expect(mock.code).toBe(0);
+    const reglas = mock.json.reglas as Array<{ codigo: string; estado: string; arreglo?: string }>;
+    expect(Object.fromEntries(reglas.map((r) => [r.codigo, r.estado]))).toEqual({
+      E5: "no cumple",
+      A4: "no cumple",
+      E8: "no cumple",
+      A7: "no cumple",
+      MISMO_DIA: "cumple",
+      TARGET_SPRINT: "cumple",
+      ENTREGA_REAL: "cumple",
+      CECO: "cumple",
+    });
+    expect(reglas.filter((r) => r.estado === "no cumple").every((r) => (r.arreglo ?? "").length > 20)).toBe(true);
+    expect(mock.json).toMatchObject({ modo: "mock", hoy: "2026-11-27", cumpleTodo: false, sprints: [{ proyecto: "Proyecto Demo", sprint: "Sprint 12", inicio: "2026-11-16", fin: "2026-12-04", tasks: 3 }] });
+    expect(mock.json.siguiente).toMatch(/^Reglas por corregir: E5, A4, E8, A7\./);
+    expect(real.code).toBe(1);
+    expectError(real.json);
+    expect(real.json.error).toMatch(/azure connect --org/);
+    const tool = TOOLS.find((t) => t.name === "report_rules")!;
+    expect(tool.toArgs({ sprint: "Sprint 12", org: "https://dev.azure.com/EjemploOrg" })).toEqual(["report", "rules", "--sprint=Sprint 12", "--org=https://dev.azure.com/EjemploOrg"]);
+    expect(tool.toArgs({})).toEqual(["report", "rules"]);
+    expect(tool.required ?? []).toEqual([]);
+  }, 90_000);
+
   it("flujo del día por MCP: el JSON del día va en línea y apply usa el último preview", async () => {
     const day = TOOLS.find((t) => t.name === "azure_day_plan")!.toArgs({ day: { date: "2026-11-24", activities: [] } });
     expect(day).toEqual(["plan", '--day-json={"date":"2026-11-24","activities":[]}']);
@@ -138,7 +175,7 @@ describe("documentación alineada con el CLI", () => {
       }
       // Herramientas MCP citadas donde las lee la IA (docs/ también nombra roles de base de datos como linky_admin).
       if (f.startsWith("docs/")) continue;
-      for (const m of text.matchAll(/`((?:linky|ripor|azure|calendar|mail|dev|chat)_[a-z_]+)`/g)) if (!tools.has(m[1])) bad.push(`${f}: ${m[1]}`);
+      for (const m of text.matchAll(/`((?:linky|ripor|azure|calendar|mail|dev|chat|report)_[a-z_]+)`/g)) if (!tools.has(m[1])) bad.push(`${f}: ${m[1]}`);
     }
     expect(bad).toEqual([]);
   });

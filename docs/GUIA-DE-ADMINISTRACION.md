@@ -12,8 +12,11 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
 5. [Actualizaciones](#actualizaciones)
 6. [Verificación de seguridad](#verificación-de-seguridad)
-7. [Respaldos](#respaldos)
-8. [Monitoreo](#monitoreo)
+7. [Incorporación de las personas](#incorporación-de-las-personas)
+8. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+9. [Informe de horas del área](#informe-de-horas-del-área)
+10. [Respaldos](#respaldos)
+11. [Monitoreo](#monitoreo)
 
 ## Instalación en el servidor
 
@@ -87,7 +90,7 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 | Clave del proveedor de IA | `.secrets/ai.key` |
 | Contraseñas de PostgreSQL | `.secrets/postgres-admin.password`, `.secrets/postgres.password` |
 | Certificado del área | `.secrets/tls/` |
-| PAT, sesiones de Ripor y de Google de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
+| PAT, sesión de Ripor y dirección iCal de Calendar de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
 
 Reglas:
 
@@ -97,6 +100,7 @@ Reglas:
 - Cada lectura, escritura y borrado de un secreto queda registrado sin su valor: **Personas → Secretos** en la web, o
   `npm run linky -- secrets audit` fuera de ella.
 - Si una persona pega un token en un chat o se filtra uno, que lo reemplace: nuevo PAT y **Conectores → Azure DevOps**.
+  Con la dirección iCal, que la restablezca en Google Calendar y conecte la nueva en **Conectores → Google**.
 - Secretos fuera de `.secrets/`: `LINKY_SECRETS_DIR` cambia la carpeta (va en el entorno de la terminal, porque
   `servidor:up` la lee ahí).
 
@@ -111,6 +115,8 @@ npm run servidor:ps
 - Las migraciones de la base se aplican solas al arrancar, cada una en su transacción. Una migración ya aplicada no
   se edita; si la base está en una versión más nueva que el código, la web no arranca ([migraciones](../web/README.md#migraciones)).
 - Haz un respaldo antes de actualizar ([Respaldos](#respaldos)) y corre la verificación después.
+- `npm run test:regresion` comprueba el registro del día de punta a punta (CLI, MCP y web) contra Azure y Ripor
+  simulados: no toca los datos reales.
 - Las personas que usan Linky en su equipo ven el aviso en `doctor` («Hay N cambio(s) nuevo(s) de Linky») y actualizan
   con `git pull && npm install`.
 - Imágenes: se revisan con Trivy ([web/README.md](../web/README.md#operar)).
@@ -129,35 +135,78 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 - Revisar **Personas → Auditoría**: inicios de sesión fallidos o bloqueados, accesos denegados y acciones de admin.
 - Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
 
+## Incorporación de las personas
+
+**Personas → Incorporación** muestra, arriba, cuántas personas tienen la incorporación completa y, abajo, una fila por
+persona activa: Azure DevOps, Google, Ripor y Chat (opcional) conectados o no, si ya hizo su primer registro, si recibe
+recordatorios y el siguiente paso. Una persona está completa con su cuenta activa, Azure (con su configuración inicial),
+Google y Ripor conectados, el primer registro hecho y los recordatorios activos. El primer registro es haber aprobado
+alguna escritura o tener historial de recordatorios. Las herramientas se leen con el diagnóstico de cada persona
+(**Actualizar** lo repite); solo ves estados, nunca tokens, sesiones ni el contenido de sus registros. Cada consulta
+queda en **Personas → Auditoría**.
+
+## Recordatorios del registro diario
+
+El servidor revisa a cada persona a la hora que ella eligió (por defecto 18:00, hora de Colombia, solo días laborables) con
+sus propios conectores de Ripor y Azure, y le deja un aviso dentro de la web. Es solo lectura: no escribe en Azure ni en
+Ripor ni envía mensajes fuera de la web. `LINKY_WEB_RECORDATORIOS=0` apaga la revisión programada; cada persona sigue
+pudiendo pedirla con **Revisar ahora**. En **Personas → Registro diario** ves, por persona, cuántos días tiene pendientes
+y cuáles, sin el contenido de sus registros.
+
+## Informe de horas del área
+
+En **Informe de horas → Área** ves una fila por persona activa y día del sprint: horas completadas en Azure, horas en
+Ripor y la jornada, con los días descuadrados resaltados. **Exportar CSV** lo descarga para Excel. Cada persona se lee
+con sus propios conectores; el informe no escribe en Azure ni en Ripor y cada consulta o exportación queda en
+**Personas → Auditoría**. Las reglas del área sobre el sprint las revisa cada persona con **¿cumplo las reglas del
+área?** ([manual](MANUAL-DE-USO.md#reglas-del-área-en-azure)).
+
 ## Respaldos
 
-Los respaldos de la base de datos y de los adjuntos, con su restauración, están en
-[web/README.md](../web/README.md#respaldos). La regla de retención y cifrado: [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#respaldos).
+El servidor respalda solo la base y los adjuntos cada `LINKY_WEB_RESPALDO_CADA_H` horas (24), verifica cada respaldo con
+una prueba de restauración aparte y conserva los `LINKY_WEB_RESPALDO_RETENER` más recientes (7). Lo cifrado sigue
+cifrado en el respaldo.
 
-Lo que hay que cubrir, por volumen:
+```bash
+npm run servidor:respaldos -- lista    # respaldos guardados
+npm run servidor:respaldos -- ahora    # respaldo y prueba de restauración
+```
+
+En la web, **Personas → Plataforma** tiene **Respaldar ahora** y **Probar el último respaldo**. Restaurar, paso a paso:
+[web/README.md](../web/README.md#respaldos-y-restauración). Retención y cifrado:
+[DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#respaldos).
 
 | Volumen | Contenido |
 |---|---|
 | `linky-servidor_linky-pg-data` | Base PostgreSQL |
 | `linky-servidor_linky-data` | Adjuntos cifrados y espacios de cada persona |
+| `linky-servidor_linky-respaldos` | Respaldos automáticos; con `LINKY_RESPALDOS_DIR` van a una carpeta de otro disco |
 | `linky-servidor_proxy-data` | CA interna y certificados emitidos |
 
 La clave maestra se respalda aparte y nunca junto con los datos.
 
 ## Monitoreo
 
-Qué se puede revisar hoy:
-
 | Qué | Cómo |
 |---|---|
 | Estado y salud de los servicios | `npm run servidor:ps` |
-| La web responde | `GET https://<LINKY_SERVER_NAME>/api/health` devuelve `{"ok":true}` |
+| La web y la base responden | `GET https://<LINKY_SERVER_NAME>/api/health` devuelve `{"ok":true,"base":"ok"}` (o 503) |
+| Base, discos, respaldos y errores recientes | **Personas → Plataforma**, con sus alertas |
 | Logs de un servicio | `docker compose --env-file .env.servidor -f compose.servidor.yml logs --tail 200 linky-web` (o `proxy`, `postgres`) |
 | Uso de la plataforma | **Personas → Auditoría** y **Secretos** |
+| Incorporación de cada persona | **Personas → Incorporación** |
+| Registro al día del área | **Personas → Registro diario** (días pendientes) e **Informe de horas → Área** (horas por día) |
 | Respuestas 429 | Una persona o IP superó el límite de peticiones ([límites](../web/README.md#cuentas-y-acceso-modo-multi)) |
 
-Los logs no llevan contraseñas, tokens ni contenido de conversaciones. Si el monitoreo del área incorpora más
-controles, documéntalos en [web/README.md](../web/README.md).
+**Personas → Plataforma** alerta cuando la base no responde, un respaldo o su prueba de restauración falla, el disco
+pasa de `LINKY_WEB_DISCO_ALERTA_PCT` (85 %) o del 95 %, el respaldo se atrasa o hay errores repetidos. Las alertas se ven
+en el panel y, si `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` tiene el webhook de un espacio de Google Chat, también allí: cada alerta
+nueva se avisa una vez y, al resolverse, llega un mensaje de «resuelta». Si el aviso falla, el panel muestra la alerta
+**No se pudo avisar por Google Chat**. Tabla completa: [web/README.md](../web/README.md#panel-de-administración).
 
-Revisa a diario que los tres servicios estén sanos y que haya respaldo reciente; cada semana, la auditoría y el espacio
-de los volúmenes (`docker system df -v`).
+Para el webhook: en el espacio de Chat, **Aplicaciones e integraciones → Webhooks**, crea uno y pega su dirección en
+`.env.servidor`; luego `npm run servidor:up`. La dirección es un secreto: no se muestra en el panel ni en la API.
+
+Los logs no llevan contraseñas, tokens ni contenido de conversaciones.
+
+Revisa a diario **Personas → Plataforma**; cada semana, la auditoría y el espacio de los volúmenes (`docker system df -v`).

@@ -8,6 +8,7 @@ import path from "node:path";
 import { z } from "zod";
 import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
 import { LIMITS } from "../shared/limits.js";
+import { parseChatWebhook } from "./backup/chat-alerts.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
 /** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
@@ -69,6 +70,8 @@ const Env = z.object({
   LINKY_WEB_DATABASE_CA_FILE: z.string().optional(),
   /** 1 solo en una red privada del mismo anfitrión (red interna de Docker Compose): permite sslmode=disable fuera de loopback. */
   LINKY_WEB_DATABASE_ALLOW_PLAINTEXT: z.enum(["0", "1"]).default("0"),
+  /** 0 apaga la revisión programada de los recordatorios del registro diario (siguen disponibles a demanda). */
+  LINKY_WEB_RECORDATORIOS: z.enum(["0", "1"]).default("1"),
   /** Respaldos automáticos de la base y los adjuntos: cada cuántas horas (0 los apaga) y cuántos se conservan. */
   LINKY_WEB_RESPALDO_CADA_H: z.coerce.number().min(0).max(24 * 30).default(24),
   LINKY_WEB_RESPALDO_RETENER: z.coerce.number().int().min(1).max(365).default(7),
@@ -76,6 +79,8 @@ const Env = z.object({
   LINKY_WEB_RESPALDO_DIR: z.string().optional(),
   /** Porcentaje de uso del disco desde el que el panel de administración avisa. */
   LINKY_WEB_DISCO_ALERTA_PCT: z.coerce.number().int().min(50).max(99).default(85),
+  /** Webhook entrante de Google Chat al que se avisan las alertas de la plataforma. Es un secreto: solo https://chat.googleapis.com. */
+  LINKY_WEB_ALERTAS_CHAT_WEBHOOK: z.string().optional(),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -169,6 +174,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     origins,
     dataDir,
     respaldo: respaldoOf(e, dataDir),
+    alertasChat: { webhook: e.LINKY_WEB_ALERTAS_CHAT_WEBHOOK?.trim() ? parseChatWebhook(e.LINKY_WEB_ALERTAS_CHAT_WEBHOOK) : null },
+    reminders: e.LINKY_WEB_RECORDATORIOS === "1",
     tenancy: e.LINKY_WEB_TENANCY,
     database,
     masterKey: e.LINKY_WEB_MASTER_KEY,

@@ -198,7 +198,9 @@ export function evaluateRiporPolicy(input: {
   const existingForExtra = sumExistingHoursStrict(input.existingSameDay, { dateYmd: input.dateYmd });
   const expected = extraDay
     ? Math.min((existingForExtra.ok ? existingForExtra.total : 0) + (input.draft?.hours ?? 0), schedule.expectedHoursMonThu)
-    : expectedHoursForDate(input.dateYmd, schedule);
+    : nonWorkday
+      ? 0
+      : expectedHoursForDate(input.dateYmd, schedule);
   const targetId = input.reportId;
 
   const sumAll = sumExistingHoursStrict(input.existingSameDay, { dateYmd: input.dateYmd });

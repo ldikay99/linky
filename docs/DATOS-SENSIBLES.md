@@ -21,6 +21,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Cookie de sesión de Azure (`azure login`) | Secreto | Llavero o bóveda | Igual que el PAT |
 | Cookies de sesión de Ripor | Secreto | Llavero o bóveda | Igual que el PAT |
 | Sesión de Google | Secreto | Perfil del navegador de Linky (`<datos>/browser-profiles/`) | Carpeta de la persona fuera del repositorio; cookies cifradas por el navegador |
+| Dirección secreta iCal de Google Calendar | Secreto | Llavero o bóveda | Igual que el PAT; la web no la devuelve y su clave (`private-…`) se redacta de los errores. Quien la tiene lee el calendario: si se filtra, se restablece en Google Calendar |
 | Clave maestra de la web | Secreto | Llavero, variable de entorno o secreto de Docker (`.secrets/master.key`, `0600`) | Nunca en la base ni en los datos |
 | Clave del proveedor de IA y contraseñas de PostgreSQL | Secreto | Variable de entorno o `.secrets/` (carpeta `0700`) | Fuera de git; montadas como secretos de Docker |
 | Contraseña de la web (`multi`) | Secreto | En la base, solo su hash | argon2id con sal por contraseña |
@@ -29,7 +30,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Conversaciones del chat | Personal confidencial | Base de la web | AES-256-GCM, clave por persona y propósito, id del registro como dato asociado |
 | Adjuntos y fotos de evidencia | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, nombre aleatorio, `0600`; tipo real verificado por contenido; cuota por persona |
 | Memoria y fragmentos de conversaciones (texto y vector) | Personal confidencial | Base de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un secreto |
-| Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta | La exportación ZIP se lee en memoria; no se escribe a disco |
+| Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta | La exportación ZIP o el iCal se leen en memoria; no se escriben a disco |
 | Correos del día (asunto, personas, fragmento) | Personal confidencial | Solo en memoria durante la consulta | El cuerpo completo solo se lee de los correos de Azure sobre el PAT |
 | Previews de escrituras (`last-*.json`; en la web, `preview-*.json` y `ripor-preview-*.json`) | Personal confidencial | `<datos>`; en la web, `scratch/` de la persona en `LINKY_WEB_DATA_DIR` | `0600`, escritura atómica |
 | Journal de Ripor (`ripor-journal.json`) y registro de operaciones de Azure (`idempotency.json`) | Personal confidencial | `<datos>` | `0600` |
@@ -156,7 +157,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Auditoría y accesos a secretos en la base | Sin plazo | 12 meses |
 | Registro local de accesos a secretos | Rota a los 512 KB | Igual |
 | Logs del servidor | En Docker, 3 archivos de 10 MB | 30 días como máximo |
-| Respaldos | No hay | Diarios, 30 días |
+| Respaldos | Cada 24 h; se conservan los 7 más recientes | Igual (`LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER`) |
 
 ## Borrado
 
@@ -203,14 +204,15 @@ quién borró, cuándo y los conteos. La prueba `web/tests/store.test.ts` ya hac
 
 ### Respaldos
 
-No hay respaldos automáticos (los pide el criterio CA-9 de [ALCANCE.md](ALCANCE.md)). Regla:
+El servidor respalda la base, los adjuntos y la bóveda de cada persona cada 24 horas y conserva los 7 más recientes
+([web/README.md](../web/README.md#respaldos-y-restauración)).
 
-- Respaldo diario de la base y de los adjuntos, cifrado con una clave distinta de la maestra.
-- La clave maestra se respalda aparte: un respaldo sin ella no se puede leer.
-- Se conservan 30 días. Un dato borrado desaparece cuando vence el último respaldo que lo tenía, o antes si se destruye
-  su clave por persona.
-- Al restaurar, se vuelven a aplicar los borrados de cuenta posteriores al respaldo (salen de la auditoría).
-- Una restauración de prueba cada trimestre.
+- Lo cifrado sigue cifrado en el respaldo. La clave maestra no va en él y se guarda aparte: un respaldo sin ella no se
+  puede leer.
+- Cada respaldo se verifica con sus huellas y con una prueba de restauración aparte, que queda en la auditoría.
+- Un dato borrado desaparece cuando vence el último respaldo que lo tenía (a los 7 días con la configuración por
+  defecto), o antes si se destruye su clave por persona.
+- Se restaura solo con el comando y sobre una carpeta vacía.
 
 ## Pendiente
 
@@ -225,5 +227,5 @@ No hay respaldos automáticos (los pide el criterio CA-9 de [ALCANCE.md](ALCANCE
 | Envoltura de claves por persona (tabla `user_keys`) | `web/server/security/crypto.ts` |
 | Rotación de la clave maestra | `web/server/security/crypto.ts` |
 | Borrar el perfil del navegador al desconectar Google o Ripor | `agent/lib/cli/googleCmd.ts`, `riporHttp.ts` |
-| Respaldos | Despliegue |
+| Respaldos en un disco distinto del de los datos (`LINKY_RESPALDOS_DIR`) | Despliegue |
 | Disco del servidor cifrado (cubre metadatos, temporales y perfiles del navegador) | Despliegue |

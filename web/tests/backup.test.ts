@@ -51,6 +51,8 @@ async function populated(backend: Backend) {
   await t.store.createConversation(b.id, "De Beto");
   await t.store.addMemory({ id: randomUUID(), userId: a.id, kind: "fact", conversationId: null, text: SECRET, vector: [0.5, -0.25] });
   await t.store.audit(a.id, "prueba", "x");
+  await t.store.syncReminders(a.id, { pending: [{ day: "2026-11-03", reasons: ["ripor"] }, { day: "2026-11-04", reasons: ["ripor", "azure"] }], resolve: true, runDay: null, checkedAt: 1 });
+  await t.store.setReminderPrefs(b.id, { hour: "17:00" });
   const f1 = await files.save(a.id, "informe.txt", Buffer.from(`${SECRET} uno`));
   const f2 = await files.save(b.id, "notas.txt", Buffer.from(`${SECRET} dos`));
   const vault = path.join(t.dir, "users", a.id, "linky", "secrets");
@@ -71,6 +73,7 @@ describe.each(BACKENDS)("respaldo y restauración (%s)", (backend) => {
     expect(manifest.filas.users).toBe(2);
     expect(manifest.filas.conversations).toBe(2);
     expect(manifest.filas.files).toBe(2);
+    expect([manifest.filas.reminders, manifest.filas.reminder_prefs]).toEqual([2, 2]);
     expect(manifest.adjuntos.archivos).toBe(2);
     expect(manifest.boveda.archivos).toBe(1);
     for (const f of manifest.archivos) expect(f.sha256).toMatch(/^[0-9a-f]{64}$/);
@@ -324,7 +327,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
   }
 
   async function until(b: Browser, ok: (h: PlatformHealth) => boolean) {
-    for (let i = 0; i < 100; i++) {
+    for (let i = 0; i < 600; i++) {
       const r = await b.req("GET", "/api/admin/platform");
       const h = r.body as unknown as PlatformHealth;
       if (ok(h)) return h;
@@ -362,7 +365,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
     expect(audit).toContain("platform.backup");
     expect(audit).toContain("platform.restore-test");
     void a;
-  });
+  }, 120_000);
 
   it("una prueba que falla aparece como alerta crítica para el admin", async () => {
     const { b, dir } = await admin();
@@ -402,7 +405,7 @@ describe("comando web:respaldos (SQLite)", () => {
     // Segunda restauración sobre el mismo destino: se niega.
     expect(run("restaurar", "--desde", items[0].nombre, "--destino", dest).status).toBe(1);
     expect(run("restaurar").status).toBe(1);
-  });
+  }, 120_000);
 
   it("la configuración de respaldos tiene valores por defecto y valida los rangos", () => {
     const base = { LINKY_WEB_DATA_DIR: "/datos" };

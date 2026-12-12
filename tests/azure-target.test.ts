@@ -9,6 +9,7 @@ import { tempDir } from "./support/tempDir.js";
 
 const STYLE = { title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo.", mention: "Responsable Demo", approvedAt: "x" };
 const TARGET = "Microsoft.VSTS.Scheduling.TargetDate";
+const START = "Microsoft.VSTS.Scheduling.StartDate";
 const auth = { pat: "doble" };
 
 async function setup(az: FakeAzure = createFakeAzure(), over: Partial<TaskContext> = {}) {
@@ -49,9 +50,13 @@ describe("crear Task: Target Date siempre", () => {
     const { ctx } = await setup();
     const a = await previewTaskCreate({ ...create, estimate: 2, startDate: "2026-11-25" }, ctx);
     expect(a.fields[TARGET]).toBe("2026-11-25T22:00:00.000Z");
-    const b = await previewTaskCreate({ ...create, estimate: 2, startDate: "2026-11-25", targetDate: "2026-11-30" }, ctx);
+    // Solo --target: la Task empieza ese mismo día (regla del área).
+    const b = await previewTaskCreate({ ...create, estimate: 2, targetDate: "2026-11-30" }, ctx);
+    expect(b.blockers).toEqual([]);
     expect(b.fields[TARGET]).toBe("2026-11-30T22:00:00.000Z");
+    expect(b.fields[START]).toBe("2026-11-30T12:00:00.000Z");
     expect(b.campos.find((c) => c.referencia === TARGET)?.origen).toBe("indicado");
+    expect(b.campos.find((c) => c.referencia === START)?.origen).toBe("mismo día de la entrega planeada");
     const bad = await previewTaskCreate({ ...create, estimate: 2, targetDate: "30-11" }, ctx);
     expect(bad.blockers.join()).toMatch(/YYYY-MM-DD/);
   });
@@ -61,10 +66,9 @@ describe("crear Task: Target Date siempre", () => {
     const sat = await previewTaskCreate({ ...create, estimate: 2, startDate: "2026-11-21" }, ctx);
     expect(sat.avisos.join("\n")).toMatch(/fecha de inicio \(2026-11-21\) cae en fin de semana/i);
     expect(sat.avisos.join("\n")).toMatch(/entrega planeada \(2026-11-21\) cae en fin de semana/i);
-    const hol = await previewTaskCreate({ ...create, estimate: 2, startDate: "2026-11-24", targetDate: "2026-12-08" }, ctx);
-    expect(hol.avisos.join("\n")).toMatch(/entrega planeada \(2026-12-08\) es festivo en Colombia \(Inmaculada Concepción\)/);
-    const early = await previewTaskCreate({ ...create, estimate: 2, startDate: "2026-11-24", targetDate: "2026-11-23" }, ctx);
-    expect(early.avisos.join("\n")).toMatch(/anterior al inicio/);
+    const hol = await previewTaskCreate({ ...create, estimate: 2, targetDate: "2026-11-16" }, ctx);
+    expect(hol.blockers).toEqual([]);
+    expect(hol.avisos.join("\n")).toMatch(/entrega planeada \(2026-11-16\) es festivo en Colombia/);
   });
 });
 
@@ -98,7 +102,7 @@ describe("reglas del área sobre el sprint (E5, A4, E8, A7)", () => {
   it("con el sprint de ejemplo y festivos: mismos códigos y textos, con su arreglo", async () => {
     const { az } = await setup();
     const r = await checkSprintRules({ organizationUrl: DEMO_ORG, auth, todayYmd: "2026-11-27", fetchImpl: az.fetch });
-    expect(r.sprints).toEqual([{ proyecto: "Proyecto Demo", sprint: "Sprint 12", inicio: "2026-11-16", fin: "2026-12-04", tasks: 3 }]);
+    expect(r.sprints).toEqual([{ proyecto: "Proyecto Demo", sprint: "Sprint 12", inicio: "2026-11-16", fin: "2026-12-04", tasks: 3, entregaReal: true }]);
     const by = Object.fromEntries(r.hallazgos.map((h) => [h.codigo, h]));
     expect(Object.keys(by).sort()).toEqual(["A4", "A7", "E5", "E8"]);
     expect(by.E5.mensaje).toBe("Tareas entregadas que no se pueden cerrar — E5: sin entrega planeada (1 tarea): #4101.");
@@ -173,11 +177,13 @@ describe("azure task target --sprint: arreglo en lote con aprobación", () => {
 
     const r = await applyTargetPreview(p, { approved: true, snapshot: p.snapshotHash }, { auth, fetchImpl: az.fetch, dataDir: dir });
     expect(r.ok).toBe(true);
+    // La entrega de #4103 se movió al 30: su inicio va con ella (regla del área: el mismo día).
     expect(az.writes().map((w) => (w.body as Array<{ path: string; value: unknown }>).map((x) => x.path))).toEqual([
       ["/rev", `/fields/${TARGET}`],
       ["/rev", `/fields/${TARGET}`],
-      ["/rev", `/fields/${TARGET}`],
+      ["/rev", `/fields/${TARGET}`, `/fields/${START}`],
     ]);
+    expect(az.items.get(4103)?.fields[START]).toBe("2026-11-30T12:00:00.000Z");
     expect(az.items.get(4101)?.fields[TARGET]).toBe("2026-11-17T22:00:00.000Z");
     expect(az.items.get(4103)?.fields[TARGET]).toBe("2026-11-30T22:00:00.000Z");
 
@@ -216,13 +222,17 @@ describe("azure task target --sprint: arreglo en lote con aprobación", () => {
     await expect(applyTargetPreview(bad, { approved: true, snapshot: bad.snapshotHash }, { auth, fetchImpl: az.fetch, dataDir: dir })).rejects.toThrow(/bloqueos/);
   });
 
-  it("avisa de fechas fuera del sprint, de fin de semana y de Tasks sin fecha de inicio", async () => {
+  it("avisa de fin de semana y de Tasks sin fecha de inicio; una fecha indicada fuera del sprint bloquea", async () => {
     const { az } = await setup();
-    az.items.get(4102)!.fields["Microsoft.VSTS.Scheduling.StartDate"] = undefined;
-    const p = await previewTargetFix({ organizationUrl: DEMO_ORG, auth, todayYmd: "2026-11-27", fetchImpl: az.fetch, set: { 4103: "2026-12-12" } });
+    az.items.get(4102)!.fields[START] = undefined;
+    const base = { organizationUrl: DEMO_ORG, auth, todayYmd: "2026-11-27", fetchImpl: az.fetch };
+    const p = await previewTargetFix({ ...base, set: { 4103: "2026-11-28" } });
+    expect(p.blockers).toEqual([]);
     const avisos = p.avisos.join("\n");
     expect(avisos).toMatch(/#4102 no tiene fecha de inicio ni de entrega: indica su fecha con --set 4102=/);
-    expect(avisos).toMatch(/entrega de #4103 \(2026-12-12\) cae en fin de semana/);
-    expect(avisos).toMatch(/#4103 \(2026-12-12\) queda fuera del sprint/);
+    expect(avisos).toMatch(/entrega de #4103 \(2026-11-28\) cae en fin de semana/);
+    const out = await previewTargetFix({ ...base, set: { 4103: "2026-12-12" } });
+    expect(out.blockers.join("\n")).toMatch(/^Regla del área TARGET_SPRINT: --set 4103=2026-12-12 queda fuera del sprint Sprint 12 \(2026-11-16 a 2026-12-04\).*Arreglo: un día hábil entre 2026-11-16 y 2026-12-04/);
+    expect(out.changes.map((c) => c.id)).not.toContain(4103);
   });
 });

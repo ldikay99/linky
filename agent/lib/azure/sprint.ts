@@ -25,7 +25,12 @@ export type SprintTask = {
   url: string;
 };
 
-export type SprintSnapshot = { sprint: SprintInfo; tasks: SprintTask[] };
+export type SprintSnapshot = {
+  sprint: SprintInfo;
+  tasks: SprintTask[];
+  /** false si el proceso no tiene el campo de entrega real (Custom.FechadeEntregaReal): el equipo no lo usa. */
+  deliveryField?: boolean;
+};
 
 type Node = { name: string; attributes?: { startDate?: string; finishDate?: string }; children?: Node[] };
 
@@ -33,7 +38,7 @@ const wiqlText = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const dateOnly = (v: unknown) => (typeof v === "string" && isYmd(v.slice(0, 10)) ? v.slice(0, 10) : undefined);
 
 /** Iteraciones con fechas de un proyecto (ruta como la usan los work items: Proyecto\Sprint). */
-async function projectIterations(az: ReturnType<typeof createAzureReader>, project: string): Promise<SprintInfo[]> {
+export async function projectIterations(az: ReturnType<typeof createAzureReader>, project: string): Promise<SprintInfo[]> {
   const root = await az.get<Node>(`/${encodeURIComponent(project)}/_apis/wit/classificationnodes/iterations?$depth=6&api-version=7.1`);
   const out: SprintInfo[] = [];
   const walk = (n: Node, path: string) => {
@@ -46,16 +51,44 @@ async function projectIterations(az: ReturnType<typeof createAzureReader>, proje
   return out;
 }
 
-/** Sprint(s) en curso hoy de cada proyecto (el más específico si hay iteraciones anidadas). */
-export async function currentSprints(az: ReturnType<typeof createAzureReader>, projects: string[], todayYmd: string): Promise<{ sprints: SprintInfo[]; avisos: string[] }> {
+/** ¿La iteración es la pedida? Por nombre ("Sprint 12") o por ruta completa o final ("Proyecto\\Sprint 12"), sin mayúsculas. */
+export function matchesSprint(s: SprintInfo, query: string): boolean {
+  const q = query.trim().toLowerCase();
+  return s.name.toLowerCase() === q || s.path.toLowerCase() === q || s.path.toLowerCase().endsWith(`\\${q}`);
+}
+
+/** Iteración (con fechas) de una ruta de work item; undefined si no está o no tiene fechas. */
+export function sprintForPath(iterations: SprintInfo[], path: unknown): SprintInfo | undefined {
+  const p = typeof path === "string" ? path.trim().toLowerCase() : "";
+  return p ? iterations.find((s) => s.path.toLowerCase() === p) : undefined;
+}
+
+/** Iteración con fechas que contiene el día (la más específica si hay anidadas). */
+export function sprintForDay(iterations: SprintInfo[], ymd: string): SprintInfo | undefined {
+  return iterations
+    .filter((s) => s.start <= ymd && ymd <= s.finish)
+    .sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
+}
+
+/**
+ * Sprint de cada proyecto: el pedido por nombre o ruta o, sin pedir uno, el que está en curso hoy (el más específico
+ * si hay iteraciones anidadas).
+ */
+export async function currentSprints(
+  az: ReturnType<typeof createAzureReader>,
+  projects: string[],
+  todayYmd: string,
+  query?: string,
+): Promise<{ sprints: SprintInfo[]; avisos: string[] }> {
   const sprints: SprintInfo[] = [];
   const avisos: string[] = [];
   for (const p of projects) {
     try {
-      const active = (await projectIterations(az, p)).filter((s) => s.start <= todayYmd && todayYmd <= s.finish);
-      const best = active.sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
+      const all = await projectIterations(az, p);
+      const found = query ? all.filter((s) => matchesSprint(s, query)) : all.filter((s) => s.start <= todayYmd && todayYmd <= s.finish);
+      const best = found.sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
       if (best) sprints.push(best);
-      else avisos.push(`El proyecto ${p} no tiene un sprint con fechas que incluya hoy (${todayYmd}).`);
+      else avisos.push(query ? `El proyecto ${p} no tiene un sprint llamado ${query}.` : `El proyecto ${p} no tiene un sprint con fechas que incluya hoy (${todayYmd}).`);
     } catch (e) {
       avisos.push(`No se pudieron leer los sprints de ${p}: ${(e as Error).message}`);
     }
@@ -64,7 +97,7 @@ export async function currentSprints(az: ReturnType<typeof createAzureReader>, p
 }
 
 /**
- * Sprint actual de la persona con sus Tasks. Proyectos: los indicados o, si no, los de sus Tasks recientes.
+ * Sprint (por defecto el actual) de la persona con sus Tasks. Proyectos: los indicados o, si no, los de sus Tasks recientes.
  * Las Tasks removidas no cuentan.
  */
 export async function readSprintTasks(input: {
@@ -72,8 +105,10 @@ export async function readSprintTasks(input: {
   auth: AzureCredentials;
   todayYmd: string;
   projects?: string[];
+  /** Nombre o ruta de un sprint; sin él, el que está en curso hoy. */
+  sprint?: string;
   fetchImpl?: typeof fetch;
-}): Promise<{ sprints: SprintSnapshot[]; avisos: string[] }> {
+}): Promise<{ sprints: SprintSnapshot[]; avisos: string[]; projects: string[] }> {
   const az = createAzureReader(input);
   let projects = [...new Set(input.projects ?? [])];
   if (!projects.length) {
@@ -84,7 +119,7 @@ export async function readSprintTasks(input: {
     const batch = await az.workItemsBatch(recent, ["System.TeamProject"]);
     projects = [...new Set(batch.map((w) => String(w.fields["System.TeamProject"] ?? "")).filter(Boolean))];
   }
-  const { sprints, avisos } = await currentSprints(az, projects, input.todayYmd);
+  const { sprints, avisos } = await currentSprints(az, projects, input.todayYmd, input.sprint);
   const out: SprintSnapshot[] = [];
   for (const sprint of sprints) {
     const ids = await az.wiqlIds(
@@ -93,7 +128,11 @@ export async function readSprintTasks(input: {
     );
     const core = ["System.Title", "System.State", "System.TeamProject", "System.IterationPath", START_DATE_REF, TARGET_DATE_REF];
     // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
-    const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => az.workItemsBatch(ids, core));
+    let deliveryField = true;
+    const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => {
+      deliveryField = false;
+      return az.workItemsBatch(ids, core);
+    });
     const cats = await az.stateCategories(sprint.project, "Task").catch(() => new Map<string, string>());
     const tasks = rows
       .map<SprintTask>((w) => ({
@@ -110,7 +149,7 @@ export async function readSprintTasks(input: {
         url: az.editUrl(sprint.project, w.id),
       }))
       .filter((t) => !/removed/i.test(t.category));
-    out.push({ sprint, tasks });
+    out.push({ sprint, tasks, deliveryField });
   }
-  return { sprints: out, avisos };
+  return { sprints: out, avisos, projects };
 }

@@ -44,11 +44,16 @@ En este orden; pregunta solo lo que falte.
 - `doctor`: estado y arreglo exacto de cada problema. Úsalo antes de diagnosticar a mano. Si avisa que hay
   cambios nuevos de Linky, propón a la persona `git pull && npm install` y hazlo con su sí.
 - `alerts`: Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint
-  (E5, A4, E8, A7: entrega planeada y entregas; HU con CECO mal formado), eventos sin clasificar, navegadores huérfanos.
-  Para E5 y A4: `azure task target --sprint` (preview → aprobación).
+  (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL: entrega planeada y entregas; HU con CECO mal formado), eventos
+  sin clasificar, navegadores huérfanos. Para E5, A4 y MISMO_DIA: `azure task target --sprint` (preview → aprobación).
+- `report rules [--sprint …]`: estado de cada regla del área en el sprint (cumple / no cumple), lo afectado y su arreglo.
+- `reminders [--date …] [--include-today]`: días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar)
+  y el texto del recordatorio. Solo lectura; para registrar cada día: `day` y luego preview → aprobación.
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
 - `ripor month [--suggest]`: días laborables pendientes del mes; `ripor preview --auto --date …` para cada uno.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.
+- `report hours [--sprint …]`: horas del sprint por día, Azure contra Ripor y contra la jornada (solo lectura); cada día con
+  diferencia se corrige con `azure hours` o `ripor preview --auto --date …`.
 
 ## Reglas que no se rompen
 
@@ -78,6 +83,8 @@ En este orden; pregunta solo lo que falte.
 - Pide el token con entrada oculta. Se guarda en el llavero del sistema o la bóveda cifrada; nunca en texto plano ni
   en el repo.
 - Si la persona pega un token en el chat, guárdalo con `azure connect` vía `LINKY_AZURE_PAT_INPUT`, nunca en archivos.
+  Igual la sesión de Ripor (`ripor login --paste` vía `LINKY_RIPOR_SESSION_INPUT`) y la dirección iCal de Calendar
+  (`calendar connect` vía `LINKY_CALENDAR_ICAL_INPUT`).
 - Vencimiento: sale del correo de Azure ("personal access token added", fecha en formato mes/día/año) o de
   `--expires` si la persona lo sabe. Linky avisa 7 días antes y cuando el token deja de funcionar. Explícalo simple:
   "es la fecha en que el token deja de servir; te aviso antes para que crees otro".

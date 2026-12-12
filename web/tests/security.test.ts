@@ -8,7 +8,7 @@ import { sniff, sniffAudio, safeName } from "../server/files/sniff.js";
 import { parseDelimited } from "../server/files/files.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { mapDoctor } from "../server/linky/connectors.js";
-import { Schemas } from "../shared/schemas.js";
+import { LIMITS, Schemas } from "../shared/schemas.js";
 import { planLocal } from "../server/chat/local.js";
 
 describe("cifrado por persona", () => {
@@ -101,6 +101,19 @@ describe("configuración segura", () => {
     expect(ok("http://dev.azure.com/MiOrg")).toBe(false);
     expect(ok("https://dev.azure.com/MiOrg", "con espacios dentro del token largo")).toBe(false);
   });
+  it("dirección iCal: solo la secreta de Google Calendar; sesión de Ripor con tope", () => {
+    const key = "0123456789abcdef0123456789abcdef";
+    const ical = (address: string) => Schemas.calendarIcal.safeParse({ address }).success;
+    expect(ical(`https://calendar.google.com/calendar/ical/persona%40empresa.co/private-${key}/basic.ics`)).toBe(true);
+    expect(ical(`https://calendar.google.com.evil.com/calendar/ical/x/private-${key}/basic.ics`)).toBe(false);
+    expect(ical(`http://calendar.google.com/calendar/ical/x/private-${key}/basic.ics`)).toBe(false);
+    expect(ical("https://calendar.google.com/calendar/ical/x/public/basic.ics")).toBe(false);
+    expect(ical(`https://calendar.google.com/calendar/ical/x/private-${key}/basic.ics?r=1`)).toBe(false);
+    const ripor = (session: string) => Schemas.riporSession.safeParse({ session }).success;
+    expect(ripor(`cookie: ${"sb-" + "x" + "-auth-token"}=${key}`)).toBe(true);
+    expect(ripor("corto")).toBe(false);
+    expect(ripor("x".repeat(LIMITS.riporSessionChars + 1))).toBe(false);
+  });
 });
 
 describe("conectores desde doctor", () => {
@@ -158,7 +171,18 @@ describe("conectores desde doctor", () => {
     expect(c("chat")).toMatchObject({ state: "optional", details: ["Opcional: el chat de reporte no está configurado."] });
     const all = JSON.stringify(r);
     expect(all).not.toMatch(/playwright|npm |google:|setup:|chat:|sesión: Sin/);
-    expect(r.problems).toEqual(["El navegador de Linky no está disponible en este servidor: Google y Ripor no se pueden conectar desde aquí. Avisa a quien administra Linky."]);
+    expect(r.problems).toEqual(["El navegador de Linky no está disponible en este servidor: Gmail y Google Chat funcionan solo desde Linky en tu equipo."]);
+  });
+  it("Google con la dirección iCal: Calendar conectado sin la sesión del navegador, sin detalles técnicos", () => {
+    const google = (checks: Parameters<typeof mapDoctor>[0]) => mapDoctor(checks).connectors.find((c) => c.id === "google")!;
+    const ical = google([
+      { area: "google calendar", ok: true, detail: "Calendar por la dirección iCal secreta (persona@empresa.co)" },
+      { area: "google", ok: false, detail: "browserType.launchPersistentContext: Executable doesn't exist", fix: "npm run linky -- google login" },
+    ]);
+    expect(ical).toMatchObject({ state: "connected", calendarIcal: true, details: ["Conectado: Linky lee tu Calendar con la dirección iCal."], issues: [] });
+    expect(JSON.stringify(ical)).not.toMatch(/Executable|persona@|npm /);
+    expect(google([{ area: "google calendar", ok: true }, { area: "google", ok: true }])).toMatchObject({ state: "connected", calendarIcal: true, details: ["Conectado: Linky lee tu Calendar y tu Gmail."] });
+    expect(google([{ area: "google", ok: false, detail: "Sin sesión de Google" }])).toMatchObject({ state: "disconnected", calendarIcal: false });
   });
   it("solo la sesión o solo el proyecto de Ripor, y el conector listo", () => {
     const sesion = mapDoctor([{ area: "ripor setup", ok: true }, { area: "ripor sesión", ok: false, detail: "Sin sesión" }]).connectors.find((x) => x.id === "ripor")!;

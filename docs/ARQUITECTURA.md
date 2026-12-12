@@ -21,6 +21,8 @@ flowchart TB
     auth["Sesiones y roles<br>security/auth.ts · admin.ts"]
     motor["Motor de chat y memoria<br>chat/engine.ts · memory/"]
     aprob["Herramientas y aprobaciones<br>linky/tools.ts · linky/ripor.ts"]
+    informe["Informe de horas, solo lectura<br>reports.ts · linky/hoursReport.ts"]
+    recordatorios["Recordatorios del registro diario<br>reminders/ · planificador con el servidor"]
     proveedor["Proveedor de IA<br>AI SDK · LINKY_AI_PROVIDER"]
     files["Adjuntos cifrados en disco<br>files/files.ts"]
     store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
@@ -53,7 +55,12 @@ flowchart TB
   motor --> proveedor
   motor -.->|"instrucciones del modelo"| skills
   motor --> aprob
+  fastify --> informe
   aprob -->|"proceso hijo por persona"| cli
+  informe -->|"report hours: proceso hijo por persona"| cli
+  recordatorios -->|"reminders (solo lectura), proceso hijo por persona"| cli
+  recordatorios --> store
+  fastify --> recordatorios
   auth --> store
   motor --> store
   aprob -->|"approvals cifradas"| store
@@ -71,6 +78,7 @@ flowchart TB
   cli --> git
   cli --> nav
   nav -->|sin ventana| google
+  cli -.->|"dirección iCal"| google
   nav -.->|"ripor login"| ripor
   nav -.->|"azure login"| azure
 ```
@@ -81,8 +89,19 @@ flowchart TB
   herramientas que usan el navegador.
 - **La web** usa las mismas herramientas del MCP más las suyas (`web/server/linky/tools.ts`) y arma las
   instrucciones del modelo con `AGENTS.md` (desde "Uso diario") y las skills (`web/server/ai/system.ts`).
+- **El informe de horas** (`report hours`) lee, para un sprint, las horas completadas en Azure por día (historial de
+  cambios de las Tasks de la persona), las reportadas en Ripor y la jornada, y marca los días que faltan o no cuadran.
+  En la web cada persona lo corre con su propio espacio; para el área, el servidor lo corre una vez por persona activa
+  (de a tres, con el resultado guardado 5 minutos) y solo el admin ve el resultado de todas. No escribe en Azure ni en
+  Ripor.
+- **Las reglas del área** (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO) se evalúan en dos puntos. Al
+  escribir, los previews de Tasks (`azure task preview`, `azure task target`, `preview` del día) bloquean lo que
+  dejaría la Task mal con certeza (inicio y entrega planeada en días distintos, entrega planeada fuera de su sprint) y
+  avisan lo que puede ser legítimo (día no hábil, HU padre con código mal formado). Sobre el sprint, `sprintRules.ts`
+  y `cecoHus.ts` alimentan `alerts`, `doctor` y `report rules` (solo lectura, una fila por regla con su estado).
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
   Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
+  Sin navegador (servidor del área), Ripor usa la sesión pegada y Calendar la dirección iCal de la persona.
   `azure login` abre una ventana efímera, sin perfil, y guarda solo la cookie de Azure. Azure y Ripor se escriben por
   petición directa, no por el navegador.
 
@@ -191,13 +210,14 @@ sequenceDiagram
 
 | Módulo | Responsabilidad |
 |---|---|
-| `cli/` | `main.ts` (entrada y comandos del día y de Ripor), un archivo por grupo (`azureCmd`, `taskCmd`, `hoursCmd`, `riporHttp`, `calendarCmd`, `mailCmd`, `chatCmd`, `devCmd`, `googleCmd`, `secretsCmd`), `day`, `doctor` y `alerts`; `commands.ts` (superficie y `CLI_ONLY`), `args.ts` (`--opcion valor` o `--opcion=valor`), `output.ts` (contrato de salida JSON) |
+| `cli/` | `main.ts` (entrada y comandos del día y de Ripor), un archivo por grupo (`azureCmd`, `taskCmd`, `hoursCmd`, `riporHttp`, `reportCmd`, `calendarCmd`, `mailCmd`, `chatCmd`, `devCmd`, `googleCmd`, `secretsCmd`), `day`, `doctor` y `alerts`; `commands.ts` (superficie y `CLI_ONLY`), `args.ts` (`--opcion valor` o `--opcion=valor`), `output.ts` (contrato de salida JSON) |
 | `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `tools.ts`: esquemas y traducción a argumentos del CLI |
 | `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
-| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
+| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), reglas del área sobre el sprint (`sprintRules.ts`) y al escribir una Task (`taskRules.ts`), CECO de las HU (`ceco.ts`, `cecoHus.ts`), entrega planeada en lote (`targetBatch.ts`), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
+| `report/` | `hours.ts`: informe de horas por día (Azure, Ripor y jornada); `rules.ts`: estado de cada regla del área. Puros y sin red |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
-| `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
+| `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), dirección secreta iCal sin navegador (`ical.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |
 | `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
 | `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
@@ -205,7 +225,7 @@ sequenceDiagram
 | `security/` | Servicio de secretos (`secretStore.ts`), bóveda cifrada (`vaultStore.ts`), auditoría de accesos (`secretAudit.ts`), secretos troceados para el límite de Windows (`chunkedSecret.ts`), PAT y su ciclo de vida, entrada oculta, URL de organización, directorio de datos fuera del repo (`paths.ts`), errores sin credenciales (`redact.ts`), huellas SHA-256 (`hash.ts`) |
 | `storage/` | `jsonFile.ts`: JSON locales con escritura atómica, carpeta `0700` y archivo `0600`; un archivo dañado es un error, nunca un registro vacío |
 | `profile/`, `onboarding/` | Perfil de la persona (`profile.json`) y su creación |
-| `alerts/`, `messaging/`, `evidence/`, `contrib/` | Avisos, borradores de mensajes del día, validación de enlaces e imágenes de evidencia, reglas de `npm run contribute` |
+| `alerts/`, `reminders/`, `messaging/`, `evidence/`, `contrib/` | Avisos, regla única de día pendiente del registro diario (`reminders/pending.ts`, `collect.ts`), borradores de mensajes del día, validación de enlaces e imágenes de evidencia, reglas de `npm run contribute` |
 
 `agent/agent.ts`, `agent/tools/` y `agent/channels/` son un adaptador opcional para el framework eve; el CLI, el MCP y
 la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`azure/access.ts`): el PAT de
@@ -219,12 +239,14 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/config.ts` | Configuración por variables de entorno, validada al arrancar |
 | `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
+| `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |
+| `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |
 | `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente |
-| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos, personas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
+| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos, personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
 
@@ -280,7 +302,7 @@ flowchart LR
     vols[("Volúmenes<br>linky-data · linky-pg-data · linky-respaldos<br>proxy-data · proxy-config")]
   end
 
-  servicios["Azure DevOps · proveedor de IA"]
+  servicios["Azure DevOps · Ripor · Google Calendar (iCal) · proveedor de IA"]
 
   equipos -->|"HTTPS por nombre o IP"| proxy
   externo -.->|403| proxy
@@ -312,7 +334,8 @@ pruebas de seguridad del núcleo (bóveda, secretos, auditoría, PAT, URLs de or
 (accesos por rol en cada ruta, sesiones, CSRF, límites, contraseñas, cifrado de la base y de los adjuntos). Falla si un
 paso falla. Detalle en [CONTRIBUTING.md](../CONTRIBUTING.md#seguridad).
 
-Las pruebas de punta a punta (`web/tests/day-e2e.test.ts` por la API y `ui-e2e.test.ts` en Chrome o Edge sin ventana)
+Las pruebas de punta a punta (`web/tests/day-e2e.test.ts` y `hours-e2e.test.ts` por la API; `ui-e2e.test.ts` y
+`hours-ui.test.ts` en Chrome o Edge sin ventana)
 usan el servidor web, el CLI y la interfaz compilada reales; solo el modelo y los servicios son simulados:
 
 ```mermaid

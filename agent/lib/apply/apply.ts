@@ -172,8 +172,14 @@ export async function applyPreview(
   return result;
 }
 
-const sameValue = (a: unknown, b: unknown) =>
-  typeof a === "number" || typeof b === "number" ? Number(a) === Number(b) : String(a ?? "") === String(b ?? "");
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/;
+/** Números por valor y fechas por instante (Azure puede devolver la fecha con milisegundos). */
+const sameValue = (a: unknown, b: unknown) => {
+  if (typeof a === "number" || typeof b === "number") return Number(a) === Number(b);
+  const x = String(a ?? "");
+  const y = String(b ?? "");
+  return ISO_DATE.test(x) && ISO_DATE.test(y) ? Date.parse(x) === Date.parse(y) : x === y;
+};
 
 /**
  * Reconcilia un clientKey incierto.

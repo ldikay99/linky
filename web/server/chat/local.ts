@@ -32,6 +32,7 @@ const HELP = [
   "- **Estado de tus conexiones**: escribe *estado*.",
   "- **Tu día**: *mi día*, *mi día de ayer* o *día 2026-11-10*.",
   "- **Avisos**: *avisos*.",
+  "- **Reglas del área en el sprint**: *reglas*.",
   "- **Ripor del mes**: *ripor mes*.",
   "- **Memoria**: *recuerda que …* o *busca …*.",
   "- **Reuniones**: *reuniones de hoy*.",
@@ -52,6 +53,7 @@ export function planLocal(text: string, timeZone: string): LocalPlan {
     return { kind: "text", text: "Te llevo a la configuración inicial, paso a paso.", action: "open-onboarding" };
   }
   if (/\b(estado|doctor|conexion|conexiones|diagnostic)/.test(t)) return { kind: "tool", name: "linky_doctor", input: {}, intro: "Reviso el estado de todo lo conectado." };
+  if (/\b(regla|reglas|cumplimiento)\b/.test(t)) return { kind: "tool", name: "report_rules", input: {}, intro: "Reviso las reglas del área en tu sprint." };
   if (/\b(aviso|avisos|alerta|alertas|pendiente)/.test(t) && !/ripor/.test(t)) return { kind: "tool", name: "linky_alerts", input: {}, intro: "Busco avisos pendientes." };
   if (/ripor/.test(t) && /\b(mes|pendiente|faltan|falta)/.test(t)) return { kind: "tool", name: "ripor_month", input: {}, intro: "Reviso qué días del mes faltan en Ripor." };
   if (/\b(reunion|reuniones|calendario|eventos|llamadas)/.test(t)) return { kind: "tool", name: "calendar_meetings", input: date ? { date } : {}, intro: "Leo tus eventos del calendario." };
@@ -72,6 +74,18 @@ export function summarizeLocal(name: string, json: unknown, raw = ""): string | 
     const bad = checks.filter((c) => !c.ok);
     const lines = checks.map((c) => `- ${c.ok ? "Listo" : "**Revisar**"} · ${c.area}: ${c.detail ?? ""}${c.fix ? ` — ${c.fix}` : ""}`);
     return `${bad.length ? `Hay ${bad.length} punto(s) por revisar.` : "Todo está conectado y en orden."}\n\n${lines.join("\n")}`;
+  }
+  if (name === "report_rules" && Array.isArray(j.reglas)) {
+    type Row = { codigo?: string; regla?: string; estado?: string; hallazgos?: Array<{ mensaje?: string }>; arreglo?: string; nota?: string };
+    const rows = j.reglas as Row[];
+    const sprints = Array.isArray(j.sprints) ? (j.sprints as Array<{ sprint?: string; proyecto?: string }>).map((s) => `${s.sprint} (${s.proyecto})`).join(", ") : "";
+    const lines = rows.map((r) => {
+      const head = `- **${r.codigo}** · ${r.estado === "no cumple" ? "**No cumple**" : r.estado === "cumple" ? "Cumple" : r.estado === "no aplica" ? "No aplica" : "Sin leer"}: ${r.regla ?? ""}`;
+      if (r.estado === "no cumple") return `${head}\n  ${(r.hallazgos ?? []).map((h) => h.mensaje).join(" ")}\n  Arreglo: ${r.arreglo ?? ""}`;
+      return r.estado === "sin leer" && r.nota ? `${head} (${r.nota})` : head;
+    });
+    const bad = rows.filter((r) => r.estado === "no cumple").length;
+    return `${bad ? `${bad} regla(s) del área sin cumplir` : "Cumple las reglas del área"}${sprints ? ` en ${sprints}` : ""}.\n\n${lines.join("\n")}`;
   }
   if (name === "linky_day") {
     const ripor = j.ripor as { reportado?: number; esperado?: number } | undefined;

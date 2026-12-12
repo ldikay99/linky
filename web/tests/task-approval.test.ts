@@ -85,6 +85,8 @@ describe("Task en Azure desde el chat", () => {
         state: "entregado",
         evidence: "Tablero revisado con el equipo",
         images: [image],
+        // Un día hábil dentro del sprint del Azure simulado: la prueba no depende de la fecha en que corre.
+        date: "2026-12-03",
       }),
       // El modelo pide la escritura con el snapshot del preview que acaba de ver.
       (seen) => call("w1", "azure_task_apply", { snapshot: /snapshotHash\\*":\s*\\*"([0-9a-f]{64})/.exec(seen)?.[1] }),

@@ -3490,3 +3490,141 @@ kbd {
     height: 56px;
   }
 }
+
+/* ---------- Recordatorios del registro diario ---------- */
+.nav-btn__badge {
+  position: absolute;
+  right: -3px;
+  top: -2px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  box-shadow: 0 0 0 2px var(--bg-0);
+}
+.nav-btn__count {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: var(--r-full);
+  background: var(--warn-bg);
+  color: var(--warn);
+  font-size: 0.7rem;
+  font-weight: 600;
+  text-align: center;
+}
+.sidebar.is-collapsed:not(.is-mobile-open) .nav-btn__count {
+  display: none;
+}
+.reminder {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 16px 8px;
+  padding: 12px 12px 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-2) inset;
+  animation: fade-in var(--t-med) var(--ease);
+}
+.reminder__icon {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-full);
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.reminder__body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 8px;
+}
+.reminder__title {
+  font-size: var(--fs-sm);
+  font-weight: 560;
+  color: var(--text-1);
+  line-height: 1.4;
+}
+.reminder__days {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.reminder__days li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.reminder__day {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  display: inline-block;
+  min-width: 11ch;
+}
+.reminder__day::first-letter {
+  text-transform: uppercase;
+}
+.reminder__tags {
+  display: inline-flex;
+  gap: 4px;
+}
+.reminder__days .btn {
+  margin-left: auto;
+}
+.reminder__more {
+  justify-self: start;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--text-3);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.reminder__more:hover {
+  color: var(--text-1);
+}
+.reminder__actions {
+  flex: none;
+  display: flex;
+  gap: 2px;
+}
+.reminder-settings,
+.reminder-list {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+}
+.reminder-settings__hour {
+  display: grid;
+  gap: 6px;
+  max-width: 180px;
+}
+.reminder-list__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reminder-list__head h3 {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-1);
+}
+@media (max-width: 860px) {
+  .reminder {
+    margin: 0 10px 8px;
+  }
+}

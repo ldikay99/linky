@@ -333,10 +333,14 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish, sta
             )}
             {step.id === "google" && (
               <>
-                <p className="lead">Un solo inicio de sesión habilita tu Calendar y Gmail como evidencias y el acceso a Ripor con tu cuenta.</p>
+                <p className="lead">
+                  {session.interactiveLogin
+                    ? "Un solo inicio de sesión habilita tu Calendar y Gmail como evidencias y el acceso a Ripor con tu cuenta."
+                    : "Con la dirección secreta de tu Calendar, tus reuniones sirven como evidencia."}
+                </p>
                 {done.google ? (
                   <p className="ok-line">
-                    <StatusDot state="connected" /> Sesión de Google activa.
+                    <StatusDot state="connected" /> {session.interactiveLogin ? "Sesión de Google activa." : "Calendar conectado."}
                   </p>
                 ) : (
                   <LoginAction which="google" label="Iniciar sesión con Google" onDone={reload} />
@@ -345,7 +349,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish, sta
             )}
             {step.id === "ripor" && (
               <>
-                <p className="lead">Inicia sesión en Ripor. Después, el asistente lee tu catálogo y configura tu proyecto de área, tarea y transporte.</p>
+                <p className="lead">Conecta tu sesión de Ripor. Después, el asistente lee tu catálogo y configura tu proyecto de área, tarea y transporte.</p>
                 {done.ripor ? (
                   <p className="ok-line">
                     <StatusDot state="connected" /> Ripor listo.

@@ -71,7 +71,17 @@ const DEFINITIONS: ToolDef[] = [
     timeoutMs: 270_000,
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
-  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7: Target Date y entregas, cada una con su arreglo), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
+  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO, cada una con su arreglo; el estado de cada regla está en report_rules), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
+  {
+    name: "linky_reminders",
+    description:
+      "Recordatorio del registro diario (solo lectura): días laborables del mes cuyo registro está incompleto en Ripor o cuyas horas completadas en Azure no llegan a la jornada, " +
+      "con el motivo de cada uno y el texto del recordatorio. Hoy cuenta desde el fin de la jornada.",
+    properties: { date: DATE, include_today: bool("Contar hoy aunque la jornada no haya terminado.") },
+    browser: true,
+    timeoutMs: 270_000,
+    toArgs: (p) => build(["reminders"], p, { date: "date", include_today: "include-today" }),
+  },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
   { name: "linky_status", description: "Resumen del perfil de Linky: configurado o no, PAT presente (nunca su valor), recordatorio de vencimiento.", properties: {}, toArgs: () => ["status"] },
   {
@@ -235,6 +245,7 @@ const DEFINITIONS: ToolDef[] = [
     description:
       "Preview de una Task: con parent crea una Task bajo esa HU (hereda Iteración/Área, completa Activity/SubActividad de sus hermanas, asigna, estilo aprobado y mención); " +
       "con id cambia su estado (planeado/en_curso/entregado), horas completadas y fecha de entrega real, y agrega evidencias. " +
+      "Valida las reglas del área antes de aplicar (inicio y entrega planeada el mismo día y dentro del sprint, fecha de entrega real, código de la HU padre): cada 'Regla del área' trae su arreglo. " +
       "Antes de crear: azure_style y azure_fields. Muestra 'mostrarAlUsuario', 'avisos' y 'blockers' a la persona; lo que falte, pregúntalo.",
     properties: {
       parent: num("HU donde crear la Task (crear)."),
@@ -308,7 +319,7 @@ const DEFINITIONS: ToolDef[] = [
     name: "azure_task_target",
     description:
       "Preview del arreglo en lote de la entrega planeada (Target Date): a cada Task del sprint actual de la persona que no la tiene le pone el día de su inicio a las 17:00 " +
-      "(con set fija otra fecha por Task). Resuelve los hallazgos E5 y A4 de linky_alerts. Muestra 'mostrarAlUsuario', 'avisos' y 'blockers'; aplicar con azure_task_target_apply.",
+      "(con set fija otra fecha por Task) y pone el inicio el mismo día. Resuelve E5, A4 y MISMO_DIA. Muestra 'mostrarAlUsuario', 'avisos' y 'blockers'; aplicar con azure_task_target_apply.",
     properties: {
       sprint: bool("Siempre true: actúa sobre el sprint actual."),
       set: str("Fechas fijadas: id=YYYY-MM-DD,id=YYYY-MM-DD (también para Tasks que ya tienen una)."),
@@ -340,6 +351,26 @@ const DEFINITIONS: ToolDef[] = [
       requireApproval(p);
       return build(["azure", "hours", "--apply", "--approve"], p, { snapshot: "snapshot" });
     },
+  },
+  {
+    name: "report_hours",
+    description:
+      "Informe de horas de un sprint por día: completadas en Azure, reportadas en Ripor, esperadas según la jornada y diferencias (días faltantes o descuadrados). " +
+      "Solo lectura; por defecto el sprint actual. Si Ripor no carga, sale con Azure y 'errores' dice por qué.",
+    properties: { sprint: str("Nombre o ruta del sprint (por defecto el actual)."), org: str("Organización Azure (por defecto la principal).") },
+    browser: true,
+    timeoutMs: 270_000,
+    toArgs: (p) => build(["report", "hours"], p, { sprint: "sprint", org: "org" }),
+  },
+  {
+    name: "report_rules",
+    description:
+      "Informe de cumplimiento de las reglas del área sobre un sprint (por defecto el actual): E5, A4, E8, A7, MISMO_DIA (inicio y entrega planeada el mismo día), " +
+      "TARGET_SPRINT (entrega planeada en día hábil del sprint), ENTREGA_REAL (fecha de entrega real) y CECO (código de las HU). Cada regla con su estado " +
+      "(cumple, no cumple, no aplica, sin leer), lo afectado y el arreglo exacto. Solo lectura.",
+    properties: { sprint: str("Nombre o ruta del sprint (por defecto el actual)."), org: str("Organización Azure (por defecto la principal).") },
+    timeoutMs: 180_000,
+    toArgs: (p) => build(["report", "rules"], p, { sprint: "sprint", org: "org" }),
   },
   {
     name: "azure_delete",

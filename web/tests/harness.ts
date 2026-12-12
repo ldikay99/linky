@@ -17,8 +17,11 @@ import { runCuentas } from "../server/cuentas.js";
 import { createFiles } from "../server/files/files.js";
 import { createHttp } from "../server/http.js";
 import { createConnectors } from "../server/linky/connectors.js";
+import type { HoursReports } from "../server/linky/hoursReport.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
+import type { Incorporation } from "../server/incorporacion.js";
+import type { Reminders } from "../server/reminders/reminders.js";
 import { registerRoutes } from "../server/routes.js";
 import { SESSION_COOKIE, createAuth } from "../server/security/auth.js";
 import type { Argon2Params } from "../server/security/password.js";
@@ -39,8 +42,14 @@ export type AppExtras = {
   ai?: Ai;
   /** Ajusta los espacios de Linky (p. ej. el entorno con el que corre el CLI). */
   workspaces?: (base: Workspaces) => Workspaces;
+  /** Recordatorios de la prueba (p. ej. con reloj y revisor simulados); por defecto, los reales sin planificador. */
+  reminders?: (ctx: { store: OpenedStore; workspaces: Workspaces }) => Reminders;
   /** Destino del log del servidor endurecido (solo con `hardened`). */
   logStream?: Writable;
+  /** Fuente del informe de horas (p. ej. una en memoria); por defecto, el CLI de cada persona. */
+  hours?: HoursReports;
+  /** Incorporación del área (p. ej. con las herramientas simuladas); por defecto, el diagnóstico de cada persona. */
+  incorporation?: Incorporation;
   /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
   staticDir?: string;
 };
@@ -68,7 +77,7 @@ export async function makeApp(
   const base = createWorkspaces(config, t.keys);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder) }, createConnectors());
+  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {
     await app.register(fastifyStatic, { root: extras.staticDir, index: false, wildcard: false, serveDotFiles: false });
@@ -124,8 +133,8 @@ export class Browser {
 export const tokenOf = (link: string) => link.split("#invitacion=")[1];
 
 /** Primera cuenta admin por la herramienta de cuentas, activada con su enlace. */
-export async function bootstrapAdmin(a: App, email = "admin@empresa.co") {
-  const r = await runCuentas(["admin", "--correo", email, "--nombre", "Ana Admin"], { config: a.config, store: a.store });
+export async function bootstrapAdmin(a: App, email = "admin@empresa.co", name = "Administración del área") {
+  const r = await runCuentas(["admin", "--correo", email, "--nombre", name], { config: a.config, store: a.store });
   expect(r.ok).toBe(true);
   const link = r.lines.join("\n").match(/https?:\/\/\S+#invitacion=\S+/)![0];
   const b = new Browser(a, "198.51.100.1");

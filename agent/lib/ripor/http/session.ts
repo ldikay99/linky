@@ -11,6 +11,8 @@ import { clearChunkedSecret, loadChunkedSecret, saveChunkedSecret } from "../../
 
 export const RIPOR_ORIGIN = "https://ripor.co";
 export const RIPOR_SECRET_SERVICE = "linky-ripor";
+/** Sesión pegada para `ripor login --paste` sin terminal interactiva; se borra del entorno al leerla. */
+export const RIPOR_SESSION_INPUT_ENV = "LINKY_RIPOR_SESSION_INPUT";
 
 export type RiporCookieJar = Record<string, string>;
 
@@ -75,7 +77,7 @@ export function extractAuthCookiesFromPaste(raw: string): RiporCookieJar {
   const auth: RiporCookieJar = {};
   for (const [k, v] of Object.entries(all)) if (isAuthCookieName(k)) auth[k] = v;
   if (!Object.keys(auth).length) {
-    throw new Error("No se encontraron cookies de sesión Ripor en lo pegado (se esperaba el header Cookie de ripor.co).");
+    throw new Error("Lo pegado no trae la sesión de Ripor: copia como cURL una petición a ripor.co hecha con tu sesión abierta.");
   }
   return auth;
 }

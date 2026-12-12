@@ -285,6 +285,20 @@ describe("ripor policy coverage fail-closed", () => {
     expect(r.expectedHoursForDay).toBe(DEFAULT_RIPOR_SCHEDULE.expectedHoursFriday);
   });
 
+  it("festivo: se bloquea y la jornada exigida es 0 h (no la de un día laborable)", () => {
+    const r = evaluateRiporPolicy({
+      op: "create",
+      dateYmd: "2026-11-16", // Independencia de Cartagena (lunes festivo)
+      draft: baseDraft({ dateYmd: "2026-11-16" }),
+      existingSameDay: [],
+      profile: profile(),
+      coverageProof: proof(8.5),
+    });
+    expect(r.ok).toBe(false);
+    expect(r.blockers.join(" ")).toMatch(/Festivo/);
+    expect(r.expectedHoursForDay).toBe(0);
+  });
+
   it("skip day always blocks", () => {
     const r = evaluateRiporPolicy({
       op: "create",

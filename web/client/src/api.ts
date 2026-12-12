@@ -2,8 +2,9 @@
  * Cliente de la API: mismo origen, cookie de sesión (httpOnly) y encabezado CSRF en cada escritura.
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
+import type { HoursPerson, TeamHours } from "../../shared/hours";
 import { MSG } from "../../shared/messages";
-import type { AccountLink, AdminUser, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AccountLink, AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -92,6 +93,14 @@ async function authRequest<T>(url: string, body: unknown): Promise<T> {
   return data;
 }
 
+/** Parámetros del informe de horas: sprint por nombre (vacío = el actual) y `force` para leer de nuevo. */
+const hoursQuery = (sprint: string, force: boolean) => {
+  const q = new URLSearchParams();
+  if (sprint) q.set("sprint", sprint);
+  if (force) q.set("force", "1");
+  return q.size ? `?${q}` : "";
+};
+
 export const api = {
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
   acceptInvite: (token: string, password: string) => authRequest<{ ok: true }>("/api/auth/accept", { token, password }),
@@ -106,6 +115,8 @@ export const api = {
   personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
   secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
+  incorporation: (force = false) => request<IncorporationReport>("GET", `/api/admin/incorporacion${force ? "?force=1" : ""}`),
+  adminReminders: () => request<AdminReminder[]>("GET", "/api/admin/reminders"),
   platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
   runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),
   testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
@@ -126,6 +137,9 @@ export const api = {
   disconnectAzure: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/disconnect", { organizationUrl }),
   login: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/login`, {}),
   logoutConnector: (which: "google" | "ripor") => request<{ ok: true }>("POST", `/api/connectors/${which}/logout`, {}),
+  connectRipor: (session: string) => request<{ ok: true }>("POST", "/api/connectors/ripor/session", { session }),
+  connectCalendar: (address: string) => request<{ ok: true }>("POST", "/api/connectors/calendar", { address }),
+  disconnectCalendar: () => request<{ ok: true }>("POST", "/api/connectors/calendar/disconnect", {}),
   devRepos: () => request<{ ok: boolean; data: unknown }>("GET", "/api/connectors/dev/repos"),
   devScan: (root: string) => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/scan", { root }),
   devRemove: (repo: string) => request<{ ok: true }>("POST", "/api/connectors/dev/remove", { repo }),
@@ -138,6 +152,13 @@ export const api = {
   addMemory: (text: string) => request<{ ok: true; id: string; duplicate: boolean }>("POST", "/api/memory", { text }),
   deleteMemory: (id: string) => request<{ ok: true }>("DELETE", `/api/memory/${id}`),
   clearMemory: () => request<{ ok: true; deleted: number }>("DELETE", "/api/memory"),
+
+  myHours: (sprint = "", force = false) => request<HoursPerson>("GET", `/api/reports/hours${hoursQuery(sprint, force)}`),
+  teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
+  teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
+  reminders: () => request<ReminderView>("GET", "/api/reminders"),
+  setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),
+  checkReminders: () => request<ReminderView>("POST", "/api/reminders/check", {}),
 
   preview: (id: string) => request<FilePreview>("GET", `/api/files/${id}/preview`),
   fileUrl: (id: string, download = false) => `/api/files/${id}${download ? "?download=1" : ""}`,

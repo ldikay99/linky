@@ -14,11 +14,15 @@ import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
+  DEFAULT_REMINDER_HOUR,
   type FileRow,
   type FileUsage,
   type MemoryCandidate,
   type MemoryKind,
   type MemoryRow,
+  type ReminderPrefs,
+  type ReminderReason,
+  type ReminderRow,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -120,6 +124,15 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     }
   }
 
+  const toReminderPrefs = (r: Row | undefined): ReminderPrefs => ({
+    enabled: r ? Number(r.enabled) === 1 : true,
+    hour: r ? String(r.hour) : DEFAULT_REMINDER_HOUR,
+    lastRunDay: r?.last_run_day ? String(r.last_run_day) : null,
+    lastCheckedAt: r?.last_checked_at === null || r?.last_checked_at === undefined ? null : Number(r.last_checked_at),
+  });
+  const reasonsText = (r: ReminderReason[]) => (["ripor", "azure"] as const).filter((x) => r.includes(x)).join(",");
+  const reminderPrefs = (userId: string) => toReminderPrefs(db.prepare("SELECT * FROM reminder_prefs WHERE user_id = ?").get(userId) as Row | undefined);
+
   function deleteSession(idHash: string) {
     db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(idHash);
   }
@@ -141,6 +154,12 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         detail: r.detail === null ? null : String(r.detail),
         at: Number(r.at),
       }));
+    },
+
+    async usersWithAudit(actions) {
+      if (!actions.length) return new Set();
+      const rows = db.prepare(`SELECT DISTINCT user_id FROM audit WHERE user_id IS NOT NULL AND action IN (${actions.map(() => "?").join(", ")})`).all(...actions) as Row[];
+      return new Set(rows.map((r) => String(r.user_id)));
     },
 
     async addSecretAccess(entries) {
@@ -322,6 +341,8 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         const memories = Number(db.prepare("DELETE FROM memories WHERE user_id = ?").run(userId).changes);
         const conversations = Number(db.prepare("DELETE FROM conversations WHERE user_id = ?").run(userId).changes);
         const files = Number(db.prepare("DELETE FROM files WHERE user_id = ?").run(userId).changes);
+        db.prepare("DELETE FROM reminders WHERE user_id = ?").run(userId);
+        db.prepare("DELETE FROM reminder_prefs WHERE user_id = ?").run(userId);
         db.exec("COMMIT");
         return { conversations, memories, files };
       } catch (e) {
@@ -529,6 +550,55 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async pendingApprovals(userId, conversationId) {
       return (db.prepare("SELECT id FROM approvals WHERE user_id = ? AND conversation_id = ? AND status = 'pending'").all(userId, conversationId) as Row[]).map((r) => String(r.id));
+    },
+
+    // ---- recordatorios del registro diario
+    async reminderPrefs(userId) {
+      return reminderPrefs(userId);
+    },
+    async setReminderPrefs(userId, patch) {
+      const cur = reminderPrefs(userId);
+      db.prepare(
+        "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, hour = excluded.hour",
+      ).run(userId, (patch.enabled ?? cur.enabled) ? 1 : 0, patch.hour ?? cur.hour);
+      return reminderPrefs(userId);
+    },
+    async reminders(userId) {
+      return (db.prepare("SELECT id, day, reasons, created_at FROM reminders WHERE user_id = ? ORDER BY day").all(userId) as Row[]).map(
+        (r): ReminderRow => ({ id: String(r.id), day: String(r.day), reasons: String(r.reasons).split(",") as ReminderReason[], createdAt: Number(r.created_at) }),
+      );
+    },
+    async syncReminders(userId, sync) {
+      return tx(() => {
+        const existing = new Set((db.prepare("SELECT day FROM reminders WHERE user_id = ?").all(userId) as Row[]).map((r) => String(r.day)));
+        const wanted = new Set(sync.pending.map((p) => p.day));
+        let created = 0;
+        for (const p of sync.pending) {
+          if (!existing.has(p.day)) created++;
+          db.prepare("INSERT INTO reminders (id, user_id, day, reasons, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(user_id, day) DO UPDATE SET reasons = excluded.reasons").run(
+            randomUUID(),
+            userId,
+            p.day,
+            reasonsText(p.reasons),
+            now(),
+          );
+        }
+        let resolved = 0;
+        if (sync.resolve) {
+          for (const day of existing) {
+            if (wanted.has(day)) continue;
+            db.prepare("DELETE FROM reminders WHERE user_id = ? AND day = ?").run(userId, day);
+            resolved++;
+          }
+        }
+        db.prepare(
+          "INSERT INTO reminder_prefs (user_id, last_checked_at, last_run_day) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_checked_at = excluded.last_checked_at, last_run_day = COALESCE(excluded.last_run_day, last_run_day)",
+        ).run(userId, sync.checkedAt, sync.runDay);
+        return { created, resolved };
+      });
+    },
+    async clearReminders(userId) {
+      return Number(db.prepare("DELETE FROM reminders WHERE user_id = ?").run(userId).changes);
     },
   };
   return store;

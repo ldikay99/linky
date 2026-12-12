@@ -17,6 +17,7 @@ import { openSecret, sealSecret } from "../../agent/lib/security/vaultStore.js";
 import { MSG } from "../shared/messages.js";
 import type { AccountLink } from "../shared/protocol.js";
 import { SESSION_COOKIE } from "../server/security/auth.js";
+import { createIncorporation } from "../server/incorporacion.js";
 import { Browser, FAST, GOOD, HOST, ORIGIN, addMember, bootstrapAdmin, makeApp, tokenOf, type App } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
 
@@ -53,6 +54,8 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
     const keys = routes.map((r) => `${r.method} ${r.url}`);
     expect(new Set(keys).size).toBe(keys.length);
     expect(keys).toEqual(expect.arrayContaining(PUBLIC));
+    // Informe de horas: el propio es de cualquier sesión; el del área y su CSV son de admin.
+    expect(keys).toEqual(expect.arrayContaining(["GET /api/reports/hours", "GET /api/admin/reports/hours", "GET /api/admin/reports/hours.csv"]));
     for (const r of routes) expect(r.admin, `${r.method} ${r.url}`).toBe(r.url.startsWith("/api/admin/"));
   });
 
@@ -84,7 +87,8 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
   });
 
   it("con sesión: toda escritura exige el CSRF de SU sesión; la persona recibe 403 en cada ruta de admin y el admin entra", async () => {
-    const a = await makeApp(backend, "multi", {}, FAST, true);
+    // La incorporación lee el diagnóstico de cada persona con el CLI: aquí, sin leer nada (solo importa el acceso por rol).
+    const a = await makeApp(backend, "multi", {}, FAST, true, { incorporation: createIncorporation(async () => null) });
     const admin = await bootstrapAdmin(a);
     const { browser: member } = await addMember(a, admin, "miembro@empresa.co", "Persona Miembro");
     const routes = apiRoutes(a).filter((r) => !PUBLIC.includes(`${r.method} ${r.url}`));
@@ -109,6 +113,28 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
     const forbidden = (await a.store.auditEntries(500)).slice(0, (await a.store.auditEntries(500)).length - before).filter((e) => e.action === "auth.forbidden");
     expect(forbidden).toHaveLength(routes.filter((r) => r.admin).length);
     for (const r of routes.filter((x) => x.admin && x.method === "GET")) expect((await admin.req("GET", r.url)).status, r.url).toBe(200);
+  });
+
+  it("informe de horas: cada persona el suyo; el del área y su CSV solo admin (403 a la persona, auditado)", async () => {
+    const a = await makeApp(backend, "multi", {}, FAST, true);
+    const admin = await bootstrapAdmin(a);
+    const { browser: member, user } = await addMember(a, admin, "miembro@empresa.co", "Persona Miembro");
+    const mine = await member.req("GET", "/api/reports/hours");
+    expect(mine.status).toBe(200);
+    expect(mine.body).toMatchObject({ id: user.id, status: "sin_conectar" }); // sin Azure conectado no se lee nada
+    for (const url of ["/api/admin/reports/hours", "/api/admin/reports/hours?sprint=Sprint%2012", "/api/admin/reports/hours.csv"]) {
+      const res = await member.req("GET", url);
+      expect(res.status, url).toBe(403);
+      expect(res.body, url).toMatchObject({ code: "forbidden" });
+      expect(res.raw, url).not.toContain("admin@empresa.co"); // ni una fila del área
+    }
+    expect((await a.store.auditEntries(50)).filter((e) => e.action === "auth.forbidden")).toHaveLength(3);
+    const area = await admin.req("GET", "/api/admin/reports/hours");
+    expect(area.status).toBe(200);
+    expect((area.body as { people: Array<{ email: string }> }).people.map((p) => p.email).sort()).toEqual(["admin@empresa.co", "miembro@empresa.co"]);
+    const csv = await admin.req("GET", "/api/admin/reports/hours.csv");
+    expect(csv.status).toBe(200);
+    expect(String(csv.headers["content-disposition"])).toMatch(/^attachment; filename="horas-/);
   });
 
   it("en el equipo de la persona (single) una escritura sin sesión no crea una: 401 y nada se ejecuta", async () => {
@@ -200,6 +226,35 @@ describe.each(BACKENDS)("aislamiento entre personas (%s)", (backend) => {
     expect(() => openSecret(keyLuis, "linky-azure-devops/pat", sealed)).toThrow();
     // La llave sale de la clave maestra y la persona: no queda en el espacio de nadie.
     expect(JSON.stringify(wsAna)).not.toContain(wsLuis.env.LINKY_VAULT_KEY);
+  });
+
+  it("recordatorios: rutas propias con sesión y CSRF, resumen solo para admin, y cada persona solo ve y cambia lo suyo", async () => {
+    const a = await makeApp(backend, "multi", {}, FAST, true);
+    const keys = apiRoutes(a).map((r) => `${r.method} ${r.url}`);
+    expect(keys).toEqual(expect.arrayContaining(["GET /api/reminders", "PATCH /api/reminders/settings", "POST /api/reminders/check", "GET /api/admin/reminders"]));
+    expect(apiRoutes(a).filter((r) => r.admin && r.url.includes("reminders")).map((r) => r.url)).toEqual(["/api/admin/reminders"]);
+
+    const admin = await bootstrapAdmin(a);
+    const { browser: ana, user: anaUser } = await addMember(a, admin, "ana.recordatorios@empresa.co", "Ana Pérez");
+    const { browser: luis, user: luisUser } = await addMember(a, admin, "luis.recordatorios@empresa.co", "Luis Gómez");
+    await a.store.syncReminders(anaUser.id, { pending: [{ day: "2026-11-04", reasons: ["ripor", "azure"] }], resolve: true, runDay: null, checkedAt: 1 });
+
+    // Luis y el admin ven lo suyo (nada), no lo de Ana; sus cambios no tocan las preferencias de Ana.
+    for (const other of [luis, admin]) {
+      expect((await other.req("GET", "/api/reminders")).body).toMatchObject({ reminders: [], enabled: true });
+      expect((await other.req("PATCH", "/api/reminders/settings", { enabled: false, hour: "07:00" })).status).toBe(200);
+    }
+    expect((await ana.req("GET", "/api/reminders")).body).toMatchObject({ enabled: true, hour: "18:00", reminders: [{ day: "2026-11-04" }] });
+    expect(await a.store.reminders(anaUser.id)).toHaveLength(1);
+    expect((await a.store.reminderPrefs(luisUser.id)).enabled).toBe(false);
+
+    // El resumen es de admin: nombres, conteo y días; nunca el pedido ni el texto del recordatorio.
+    const summary = await admin.req("GET", "/api/admin/reminders");
+    expect(summary.status).toBe(200);
+    expect(JSON.stringify(summary.body)).toContain("2026-11-04");
+    expect(JSON.stringify(summary.body)).not.toMatch(/prompt|Registra mi jornada/);
+    expect((await ana.req("GET", "/api/admin/reminders")).status).toBe(403);
+    expect((await luis.req("GET", "/api/admin/reminders")).status).toBe(403);
   });
 });
 

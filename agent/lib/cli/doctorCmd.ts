@@ -10,6 +10,7 @@ import { checkSprintRules } from "../azure/sprintRules.js";
 import { todayYmd } from "../planning/dates.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
+import { loadIcalAddress } from "../calendar/ical.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { loadChatConfig } from "../chat/config.js";
 import { loadProfile } from "../profile/store.js";
@@ -82,7 +83,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
     });
   }
 
-  // Reglas del área sobre el sprint actual (E5, A4, E8, A7). Informativo: no hace fallar el diagnóstico.
+  // Reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL). Informativo: no hace fallar el diagnóstico.
   if (reg.orgs.length) {
     checks.push(
       await attempt("azure sprint", async () => {
@@ -90,7 +91,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
         const rp0 = await loadRiporProfile(opts.dataDir);
         const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays });
         if (!r.sprints.length) return { ok: true, detail: r.avisos[0] ?? "Sin sprint actual con Tasks suyas" };
-        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área (E5, A4, E8, A7)` };
+        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área sobre el sprint (detalle: report rules)` };
         return { ok: false, detail: r.hallazgos.map((h) => h.mensaje).join(" | "), fix: [...new Set(r.hallazgos.map((h) => h.arreglo))].join(" · ") };
       }),
     );
@@ -137,7 +138,12 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
     }),
   );
 
-  // Google (Chat/Calendar) y chat configurado.
+  // Google: Calendar por la dirección iCal (sin navegador) y la sesión del navegador (Gmail, Chat, Calendar completo).
+  const ical = await attempt("google calendar", async () => {
+    const address = await loadIcalAddress(await resolveRiporSecretStore());
+    return address ? { ok: true, detail: `Calendar por la dirección iCal secreta (${address.calendarId})` } : { ok: false, detail: "Sin dirección iCal" };
+  });
+  if (ical.ok) checks.push(ical);
   if (!opts.skipBrowser) {
     checks.push(
       await attempt("google", async () => {
@@ -160,8 +166,10 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
 
   checks.push(linkyUpdateCheck());
 
-  // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico.
-  return { ok: checks.filter((c) => c.area !== "chat" && c.area !== "linky" && c.area !== "azure sprint" && c.area !== "azure ceco").every((c) => c.ok), checks };
+  // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
+  // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
+  const informative = new Set(["chat", "linky", "azure sprint", "azure ceco", ...(ical.ok ? ["google"] : [])]);
+  return { ok: checks.filter((c) => !informative.has(c.area)).every((c) => c.ok), checks };
 }
 
 /** ¿Hay arreglos nuevos de Linky en el repo remoto? (quien clonó no se entera solo). Solo lectura: git fetch. */

@@ -147,7 +147,7 @@ npm run linky -- azure task preview --parent <HU> --title "<título>" --descript
   [--activity …] [--subactivity …] [--estimate h] [--completed h] [--start-date YYYY-MM-DD] [--tags "a;b"] \
   [--assigned-to …] [--field Ref=valor]… [--like <id,id>] [--mention …] [--state planeado|en_curso|entregado|"<nombre>"]
 
-# La entrega planeada (Target Date) se llena siempre: por defecto el día de inicio a las 17:00; otra con --target YYYY-MM-DD
+# La entrega planeada (Target Date) se llena siempre: por defecto el día de inicio a las 17:00; con --target, la Task empieza ese día
 npm run linky -- azure task preview --parent <HU> --title "<título>" --description "…" --target YYYY-MM-DD
 
 # Estado, horas y evidencias de una Task
@@ -169,8 +169,8 @@ Crear:
 - La mención va al final de la descripción: mención real de Azure si el usuario existe en la organización; si no,
   texto, y el preview lo avisa.
 - La Target Date (entrega planeada) se escribe siempre, por defecto el día de inicio a las 17:00 de Colombia, o la de
-  `--target`. El preview la muestra y avisa si inicio o entrega caen en fin de semana o festivo. Sin ella el área no
-  puede cerrar la Task.
+  `--target` (y el inicio va ese mismo día). El preview la muestra y avisa si inicio o entrega caen en fin de semana o
+  festivo. Sin ella el área no puede cerrar la Task.
 - `--state` la pasa a ese estado justo después de crearla; `entregado` también llena la fecha de entrega real.
 
 Avanzar (`--id`):
@@ -180,11 +180,20 @@ Avanzar (`--id`):
 - Al pasar a entregado se llena la fecha de entrega real del proceso (`--delivery-date`, por defecto el día del
   trabajo; nunca futura). Si `taskDelivery` es del scrum o de un tercero, se bloquea.
 - Si la Task no tiene Target Date, el preview lo dice y al avanzarla de estado se completa con el día de su inicio (o
-  `--target`): sin ella el área no puede cerrarla.
+  `--target`): sin ella el área no puede cerrarla. Si la entrega planeada cambia, el inicio se mueve al mismo día.
 - La evidencia se agrega al final de la descripción; `--comment` va al historial.
 
 Evidencias: `--evidence` (texto), `--link` y `--commit` (enlaces) e `--image` (png, jpg, webp o gif dentro del límite
 del perfil). Cada imagen se sube como adjunto de Azure y queda en la descripción.
+
+Reglas del área en el preview (`Regla del área <código>: … Arreglo: …`), antes de aplicar:
+
+- **Bloquean** (la persona lo corrige en el mismo comando): `MISMO_DIA`, `--start-date` y `--target` en días distintos;
+  `TARGET_SPRINT`, entrega planeada fuera del sprint de la Task (el arreglo da los días del sprint o la iteración de ese
+  día con `--field "System.IterationPath=…"`).
+- **Avisan**: entrega planeada en fin de semana o festivo (la persona pudo trabajarlo), HU padre con código mal formado
+  (`CECO`, con el título corregido; la Task se registra igual), Task ya entregada sin fecha de entrega real
+  (`ENTREGA_REAL`, arreglo `--delivery-date`) o con inicio y entrega en días distintos que el cambio no toca.
 
 El apply se rechaza sin escribir si el preview se editó, si la huella no es la aprobada, si hay `blockers`, si una
 imagen cambió o si la Task cambió en Azure después del preview. Repetir un apply hecho no duplica.
@@ -192,7 +201,8 @@ imagen cambió o si la Task cambió en Azure después del preview. Repetir un ap
 ## Reglas del área sobre el sprint y arreglo en lote
 
 `linky_alerts` y `linky_doctor` revisan el sprint actual de la persona (fechas de la iteración en Azure) con los
-códigos que reporta el área, cada uno con su arreglo:
+códigos que reporta el área, cada uno con su arreglo. `npm run linky -- report rules [--sprint …]` (`report_rules`) da
+el estado de cada regla (cumple, no cumple, no aplica, sin leer), lo afectado y el arreglo; solo lee.
 
 - **E5**: Tasks entregadas sin Target Date (no se pueden cerrar). **A4**: Tasks en Planeación o En Curso sin Target Date.
   Arreglo: `azure task target --sprint`.
@@ -200,6 +210,10 @@ códigos que reporta el área, cada uno con su arreglo:
   se registra su entrega real con `azure task preview --id <Task> --state entregado --delivery-date <día>`.
 - **A7**: días hábiles que faltan del sprint sin ninguna Task con Target Date ese día. Se planea con `--target` al
   crear la Task o moviendo la entrega de una existente con `azure task target --sprint --set <id>=<YYYY-MM-DD>`.
+- **MISMO_DIA**: Tasks con inicio y entrega planeada en días distintos. Arreglo: `azure task target --sprint`.
+- **TARGET_SPRINT**: entrega planeada fuera del sprint o en día no hábil. Arreglo: `azure task target --sprint --set <id>=<día>`.
+- **ENTREGA_REAL**: Tasks entregadas sin fecha de entrega real (si el proceso tiene el campo). Arreglo:
+  `azure task preview --id <Task> --delivery-date <día real>`.
 - Días hábiles: lunes a viernes sin festivos de Colombia.
 - **CECO**: HU con código mal formado (dos códigos seguidos) o centro de costo que no corresponde; propone el título
   corregido. Corregirlo en Azure requiere que su política permita refinar HU; si no, se pide al responsable.
@@ -210,8 +224,10 @@ npm run linky -- azure task target --sprint --approve --snapshot <hash>         
 ```
 
 Herramientas MCP: `azure_task_target` (vista previa) → `azure_task_target_apply` (`approved: true` solo tras el "sí").
-Pone la Target Date que falta (por defecto el día de inicio de cada Task a las 17:00) en las Tasks del sprint; con
-`--set` fija otra por Task. El apply revalida la huella y la revisión de cada Task y no repite lo ya aplicado.
+Pone la Target Date que falta (por defecto el día de inicio de cada Task a las 17:00) en las Tasks del sprint y deja el
+inicio el mismo día (también en las que ya tenían entrega planeada); con `--set` fija otra por Task. Una fecha de
+`--set` fuera del sprint bloquea; una por defecto fuera del sprint se omite con aviso. El apply revalida la huella y
+la revisión de cada Task y no repite lo ya aplicado.
 
 ## El día completo (`plan` → `preview` → `apply`)
 

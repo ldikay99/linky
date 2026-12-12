@@ -37,7 +37,8 @@ creación (`ripor list` lo indica). Cambiar la evidencia visible exige borrar y 
 - `ripor login`: usa el navegador de Linky (perfil compartido con `google login`). Primero entra sin ventana con
   "Iniciar con Google"; si no alcanza, abre una ventana que se cierra al detectar la sesión. Las cookies de
   autenticación van al servicio de secretos (`linky-ripor`).
-- `ripor login --paste`: pegar con entrada oculta el valor de la cabecera `cookie` de una petición a ripor.co.
+- `ripor login --paste`: pegar con entrada oculta el valor de la cabecera `cookie` de una petición a ripor.co, o la
+  petición copiada como cURL. Sin terminal, por `LINKY_RIPOR_SESSION_INPUT`; en la web, **Conectores → Ripor**.
 - `LINKY_RIPOR_COOKIE`: la cookie por entorno; tiene prioridad sobre la guardada.
 - Ripor renueva tokens con `Set-Cookie` y Linky los guarda de nuevo. Si la sesión vence, el CLI la renueva sin ventana
   con la sesión de Google; si no puede, pide `ripor login`.

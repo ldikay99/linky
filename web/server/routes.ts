@@ -15,9 +15,14 @@ import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
 import type { Connectors } from "./linky/connectors.js";
+import { createHoursReports, type HoursReports } from "./linky/hoursReport.js";
 import { uncertainWrites } from "./linky/uncertain.js";
 import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
+import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
+import { registerReportRoutes } from "./reports.js";
+import { createReminders, type Reminders } from "./reminders/reminders.js";
+import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 
 const VERSION = "0.1.0";
@@ -25,10 +30,12 @@ const VERSION = "0.1.0";
 /** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
-export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform }, connectors: Connectors) {
+export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation }, connectors: Connectors) {
   const { store, files, workspaces, config, ai } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
+  const hours = deps.hours ?? createHoursReports();
   watchServerErrors(app, platform);
+  const reminders = deps.reminders ?? createReminders({ store, workspaceFor: (u) => workspaces.forUser(u) });
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
@@ -89,6 +96,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     // Espacio de Linky en disco: completo si es de la web; de la dueña en modo single, solo lo que guarda la web.
     const space = await workspaces.wipe(u);
     connectors.invalidate(u);
+    hours.invalidate(u.id);
     const where = space === "space" ? "espacio de Linky borrado" : "archivos de la web borrados";
     await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.memories} recuerdos y fragmentos, ${removed.files} archivos; ${where}`);
     return { ok: true, ...removed, space };
@@ -283,6 +291,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     const body = parse(Schemas.azureConnect, req.body, reply);
     if (!body) return;
     const r = await connectors.connectAzure(user(req), ws(req), body);
+    hours.invalidate(user(req).id);
     await store.audit(user(req).id, "connector.azure.connect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     const who = (r.json as { user?: string | { displayName?: string } } | null)?.user;
@@ -295,7 +304,35 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     const body = parse(Schemas.azureDisconnect, req.body, reply);
     if (!body) return;
     const r = await connectors.disconnectAzure(user(req), ws(req), body.organizationUrl);
+    hours.invalidate(user(req).id);
     await store.audit(user(req).id, "connector.azure.disconnect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
+  // Sin ventana (sirven también en el servidor del área): la sesión de Ripor pegada y la dirección iCal de Calendar.
+  app.post("/api/connectors/ripor/session", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.riporSession, req.body, reply);
+    if (!body) return;
+    const r = await connectors.connectRipor(user(req), ws(req), body.session);
+    hours.invalidate(user(req).id);
+    await store.audit(user(req).id, "connector.ripor.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
+  app.post("/api/connectors/calendar", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.calendarIcal, req.body, reply);
+    if (!body) return;
+    const r = await connectors.connectCalendar(user(req), ws(req), body.address);
+    await store.audit(user(req).id, "connector.calendar.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
+  app.post("/api/connectors/calendar/disconnect", perMinute(10), async (req, reply) => {
+    const r = await connectors.disconnectCalendar(user(req), ws(req));
+    await store.audit(user(req).id, "connector.calendar.disconnect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true };
   });
@@ -363,7 +400,12 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     return { ok: true };
   });
 
+  // ---- recordatorios del registro diario
+  registerReminderRoutes(app, { store, reminders });
+
   // ---- personas (solo admin)
   registerAdminRoutes(app, { config, store });
+  registerReportRoutes(app, { store, workspaces, hours });
+  registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
 }

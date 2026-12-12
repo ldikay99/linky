@@ -22,7 +22,10 @@ import { escapeHtml, htmlToText } from "./html.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
 import { CLOSE_BY_LEADER, isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
 import type { ItemStyle } from "./style.js";
-import { fieldYmd, nonBusinessDayNote, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
+import { sprintForPath } from "./sprint.js";
+import { FIX_SAME_DAY } from "./sprintRules.js";
+import { fieldYmd, nonBusinessDayNote, startDateAt, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
+import { deliveryField, huParentNote, outsideSprint, readIterations, ruleNote, targetSprintBlocker } from "./taskRules.js";
 
 const REF = {
   title: "System.Title",
@@ -53,8 +56,9 @@ export type TaskCreateRequest = {
   subActivity?: string;
   estimate?: number;
   completed?: number;
+  /** Inicio YYYY-MM-DD; por defecto el de la entrega planeada o el día del trabajo. */
   startDate?: string;
-  /** Entrega planeada (Target Date) YYYY-MM-DD; por defecto el día de inicio. */
+  /** Entrega planeada (Target Date) YYYY-MM-DD; por defecto el día de inicio. Regla del área: el mismo día del inicio. */
   targetDate?: string;
   tags?: string[];
   assignedTo?: string;
@@ -77,7 +81,10 @@ export type TaskUpdateRequest = {
   /** Horas a sumar a las completadas. */
   addHours?: number;
   deliveryDate?: string;
-  /** Entrega planeada (Target Date) YYYY-MM-DD; se completa sola si la Task no la tiene al avanzar de estado. */
+  /**
+   * Entrega planeada (Target Date) YYYY-MM-DD; se completa sola si la Task no la tiene al avanzar de estado.
+   * El inicio se mueve al mismo día (regla del área).
+   */
   targetDate?: string;
   evidence?: TaskEvidence;
   comment?: string;
@@ -152,13 +159,10 @@ export function plainText(v: unknown): string {
 
 const clip = (s: string, n = 220) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const mentionsLinky = (s: string) => /\blinky\b/i.test(s);
-/** Fecha de un campo dateTime: mediodía UTC, así el día no se corre en ninguna zona de América. */
-const azureDate = (ymd: string) => `${ymd}T12:00:00.000Z`;
 const isOptionalYmd = (s: string | undefined) => !s || isYmd(s);
 const hours = (n: number) => `${Number(n.toFixed(2))} h`;
 
 const subActivityField = (meta: ProcessMeta) => meta.fields.find((f) => /sub\s*-?\s*actividad/i.test(f.name) || /subactividad/i.test(f.referenceName));
-const deliveryField = (meta: ProcessMeta) => meta.fields.find((f) => /entrega\s*real/i.test(f.name) || /fechadeentregareal/i.test(f.referenceName));
 
 function coerce(meta: ProcessMeta, ref: string, v: unknown): unknown {
   const f = meta.fields.find((x) => x.referenceName === ref);
@@ -317,6 +321,8 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
     const states = await client.getWorkItemTypeStates(parentType).catch(() => []);
     const st = states.find((s) => s.name === parent.fields["System.State"]);
     if (st && /completed|removed/i.test(st.category ?? "")) blockers.push(`La HU #${req.parentId} está ${st.name}: elegir una HU abierta (azure hus).`);
+    const ceco = huParentNote({ id: req.parentId, title: String(parent.fields[REF.title] ?? ""), project });
+    if (ceco) avisos.push(ceco);
   }
   if (!ctx.style?.title && !ctx.style?.description) {
     blockers.push("Sin estilo de Task aprobado: proponer el formato a la persona y guardarlo con su aprobación (azure style --kind task …).");
@@ -358,14 +364,25 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
     const common = mostCommon(refs, u.referenceName);
     if (common) set(u.referenceName, common.value, `Tasks hermanas (${common.n}/${refs.length})`);
   }
-  const startYmd = req.startDate ?? ctx.dateYmd;
-  if (has(REF.start)) set(REF.start, azureDate(startYmd), req.startDate ? "indicado" : "día del trabajo");
+  // Regla del área: la Task es de un día; inicio y entrega planeada van juntos. Con solo --target, empieza ese día.
+  const startYmd = req.startDate ?? req.targetDate ?? ctx.dateYmd;
+  if (has(REF.start)) set(REF.start, startDateAt(startYmd), req.startDate ? "indicado" : req.targetDate ? "mismo día de la entrega planeada" : "día del trabajo");
   // Entrega planeada: sin ella el área no puede cerrar la Task. Por defecto, el día de inicio al cierre de la jornada.
+  let plannedTarget: string | undefined;
   if (has(TARGET_DATE_REF)) {
     const target = req.targetDate ?? startYmd;
     if (isYmd(target)) {
+      plannedTarget = target;
       set(TARGET_DATE_REF, targetDateAt(target), req.targetDate ? "indicado" : "mismo día de inicio, 17:00");
-      if (target < startYmd) avisos.push(`La entrega planeada (${target}) es anterior al inicio (${startYmd}).`);
+      if (has(REF.start) && req.startDate && isYmd(req.startDate) && target !== req.startDate) {
+        blockers.push(
+          ruleNote(
+            "MISMO_DIA",
+            `el inicio (${req.startDate}) y la entrega planeada (${target}) quedarían en días distintos.`,
+            `el mismo día en los dos: --start-date ${target} --target ${target}, o --start-date ${req.startDate} sin --target.`,
+          ),
+        );
+      }
       const note = nonBusinessDayNote(target, "La entrega planeada", ctx.extraHolidays);
       if (note) avisos.push(note);
     }
@@ -418,6 +435,24 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
       transition = { to: r.state, fields: tf };
     }
   } else if (req.deliveryDate) blockers.push("--delivery-date va con --state entregado.");
+
+  // Regla del área: la entrega planeada cae en el sprint de la Task (el que hereda de la HU o el indicado).
+  if (plannedTarget) {
+    const iterations = await readIterations(reader(ctx), project);
+    const sprint = sprintForPath(iterations, values.get(REF.iteration)?.value);
+    if (sprint && outsideSprint(plannedTarget, sprint)) {
+      blockers.push(
+        targetSprintBlocker({
+          label: "La Task",
+          target: plannedTarget,
+          sprint,
+          iterations,
+          fix: (d) => `--target ${d}`,
+          iterationFix: (path) => `--field "System.IterationPath=${path}", o elige una HU de ese sprint con azure hus`,
+        }),
+      );
+    }
+  }
 
   // Descripción: texto de la persona + evidencia + mención aprobada + marcador neutro para reconciliar.
   const attachments = await planImages(req.evidence?.images ?? [], ctx.evidencePolicy, blockers);
@@ -543,21 +578,52 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   }
 
   // Entrega planeada (Target Date): sin ella el área no puede cerrar la Task. Al avanzar de estado se completa.
+  // Regla del área: el inicio va el mismo día; si la entrega planeada se escribe, el inicio se mueve con ella.
+  const currentStart = fieldYmd(item.fields[REF.start]);
   if (!isOptionalYmd(req.targetDate)) blockers.push("La entrega planeada va en formato YYYY-MM-DD.");
   else if (has(TARGET_DATE_REF)) {
     const current = fieldYmd(item.fields[TARGET_DATE_REF]);
-    const startYmd = fieldYmd(item.fields[REF.start]) ?? ctx.dateYmd;
+    const startYmd = currentStart ?? ctx.dateYmd;
+    let written: string | undefined;
     if (req.targetDate) {
-      if (req.targetDate !== current) changes.set(TARGET_DATE_REF, { value: targetDateAt(req.targetDate), origen: "indicado" });
+      if (req.targetDate !== current) {
+        changes.set(TARGET_DATE_REF, { value: targetDateAt(req.targetDate), origen: "indicado" });
+        written = req.targetDate;
+      }
       const note = nonBusinessDayNote(req.targetDate, "La entrega planeada", ctx.extraHolidays);
       if (note) avisos.push(note);
     } else if (!current) {
       if (changes.has(REF.state)) {
         changes.set(TARGET_DATE_REF, { value: targetDateAt(startYmd), origen: "día de inicio, 17:00" });
+        written = startYmd;
         avisos.push(`La Task #${req.id} no tiene Target Date (entrega planeada): sin ella el área no puede cerrarla. Se completa con ${startYmd} (día de su inicio, 17:00); usa --target para otra fecha.`);
       } else avisos.push(`La Task #${req.id} no tiene Target Date (entrega planeada): el área no puede cerrarla ni planearla. Indica --target <YYYY-MM-DD> o usa azure task target --sprint.`);
     }
+    const target = written ?? current;
+    // Con --target (aunque la entrega no cambie) o con la entrega que se completa, el inicio va ese día.
+    const plannedDay = req.targetDate ?? written;
+    if (plannedDay && has(REF.start) && currentStart !== plannedDay) {
+      changes.set(REF.start, { value: startDateAt(plannedDay), origen: "mismo día de la entrega planeada (regla del área)" });
+    } else if (target && currentStart && currentStart !== target) {
+      avisos.push(
+        ruleNote("MISMO_DIA", `#${req.id} tiene el inicio (${currentStart}) y la entrega planeada (${target}) en días distintos.`, `--target ${target} en este preview (el inicio se mueve a ese día) o ${FIX_SAME_DAY}`),
+      );
+    }
+    // Regla del área: la entrega planeada que se escribe cae en el sprint de la Task.
+    if (written) {
+      const iterations = await readIterations(reader(ctx), project);
+      const sprint = sprintForPath(iterations, item.fields[REF.iteration]);
+      if (sprint && outsideSprint(written, sprint)) blockers.push(targetSprintBlocker({ label: `#${req.id}`, target: written, sprint, iterations, fix: (d) => `--target ${d}` }));
+    }
   } else if (changes.has(REF.state)) avisos.push("El proceso no tiene el campo Target Date (entrega planeada): el área no podrá cerrar la Task.");
+
+  // Regla del área: una Task entregada lleva su fecha de entrega real (si el proceso tiene el campo).
+  if (df && !changes.has(REF.state) && !req.deliveryDate && !fieldYmd(item.fields[df.referenceName])) {
+    const category = meta.states.find((st) => st.name === currentState)?.category ?? "";
+    if (/resolved/i.test(category)) {
+      avisos.push(ruleNote("ENTREGA_REAL", `#${req.id} está ${currentState} sin ${df.name}: el área no cuenta esa entrega (E8).`, `--delivery-date <YYYY-MM-DD> en este preview, con el día real de la entrega (si no se sabe, preguntarlo).`));
+    }
+  }
 
   const before = Number(item.fields[REF.completed] ?? 0) || 0;
   if (req.completed !== undefined && req.addHours !== undefined) blockers.push("Usa --completed (total) o --hours (sumar), no los dos.");

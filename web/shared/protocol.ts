@@ -114,6 +114,48 @@ export type AdminUser = {
 /** Respuesta al crear una cuenta o pedir un enlace nuevo: el enlace se muestra una vez para entregarlo a la persona. */
 export type AccountLink = { user: AdminUser; link: string; expiresAt: number };
 
+/** Recordatorio del registro diario: un día laborable pendiente, con el texto y el pedido ya escrito para el chat. */
+export type ReminderItem = { id: string; day: string; label: string; reasons: Array<"ripor" | "azure">; text: string; prompt: string };
+
+/** Lo que ve la persona: sus preferencias y los días pendientes (vacío si los apagó). */
+export type ReminderView = {
+  enabled: boolean;
+  /** HH:MM en la zona de la jornada (`timezone`). */
+  hour: string;
+  timezone: string;
+  /** Última revisión (ms) o null si aún no hubo. */
+  checkedAt: number | null;
+  summary: string;
+  reminders: ReminderItem[];
+};
+
+/** Lo que ve quien administra el área de cada persona: solo conteo y días pendientes, nunca el contenido de sus registros. */
+export type AdminReminder = { userId: string; name: string; enabled: boolean; count: number; days: string[]; checkedAt: number | null };
+
+/** Estado de una herramienta de la persona; "unknown" cuando no se pudo leer. */
+export type IncorporationTool = "connected" | "missing" | "unknown";
+
+/** Cómo va la incorporación de una persona: solo estados y un texto corto, nunca tokens, sesiones ni el contenido de sus registros. */
+export type AdminIncorporation = {
+  userId: string;
+  name: string;
+  email: string | null;
+  /** Ya activó su cuenta (fijó su contraseña). */
+  activated: boolean;
+  tools: { azure: IncorporationTool; google: IncorporationTool; ripor: IncorporationTool; chat: IncorporationTool };
+  firstRegistration: boolean;
+  reminders: boolean;
+  complete: boolean;
+  /** Siguiente paso en una frase corta; null cuando ya terminó. */
+  nextStep: string | null;
+};
+
+export type IncorporationReport = {
+  generatedAt: number;
+  summary: { total: number; complete: number; inProgress: number };
+  people: AdminIncorporation[];
+};
+
 export type AuditEntry = { id: number; userId: string | null; who: string | null; action: string; detail: string | null; at: number };
 
 /** Acceso a un secreto (nombre lógico, nunca el valor). userId null: secreto del equipo (clave maestra, clave de la IA). */
@@ -150,9 +192,17 @@ export type Connector = {
   hasOrg?: boolean;
   /** Solo Azure: la configuración inicial (proyecto, rol y horario) ya se guardó. */
   profileDone?: boolean;
+  /** Solo Google: Calendar se lee con la dirección iCal secreta guardada. */
+  calendarIcal?: boolean;
 };
 
-export type ConnectorsResponse = { connectors: Connector[]; checkedAt: number; problems: string[] };
+export type ConnectorsResponse = {
+  connectors: Connector[];
+  checkedAt: number;
+  problems: string[];
+  /** El diagnóstico no devolvió datos: el estado de los conectores no es fiable. */
+  unreadable?: boolean;
+};
 
 export type OnboardingStepId = "azure" | "profile" | "google" | "ripor" | "chat" | "meetings" | "dev" | "review";
 

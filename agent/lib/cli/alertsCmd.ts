@@ -8,6 +8,7 @@ import { checkSprintRules, type SprintFinding } from "../azure/sprintRules.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { readCalendarDay } from "../calendar/export.js";
+import { loadIcalAddress } from "../calendar/ical.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { myOpenTasks } from "../chat/dayMessages.js";
@@ -122,15 +123,24 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     let avisosAzure: Array<{ organization: string; expiresOn: string }> | undefined;
     if (a.has("--no-browser")) return { google, sinClasificar };
     try {
-      const ctx = await openSharedBrowser({ headless: true, dataDir });
+      // Con la dirección iCal, Calendar no necesita el navegador: sin sesión de Google no hay aviso.
+      const ical = await loadIcalAddress(await resolveRiporSecretStore()).catch(() => null);
       try {
-        google = await hasGoogleSession(ctx);
-      } finally {
-        await ctx.close().catch(() => undefined);
+        const ctx = await openSharedBrowser({ headless: true, dataDir });
+        try {
+          google = await hasGoogleSession(ctx);
+        } finally {
+          await ctx.close().catch(() => undefined);
+        }
+      } catch (e) {
+        if (!ical) throw e;
       }
-      if (google) {
+      if (google || ical) {
         const cal = await readCalendarDay({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
         sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
+      }
+      if (ical && !google) google = undefined;
+      if (google) {
         // Correos de Azure: completar vencimientos desconocidos y traer avisos "nearing expiration".
         const mail = await applyPatExpiriesFromMail(dataDir, undefined, { days: 14, max: 5 }).catch(() => undefined);
         avisosAzure = mail?.avisosDeAzure;

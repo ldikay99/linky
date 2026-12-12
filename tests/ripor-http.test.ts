@@ -189,7 +189,7 @@ describe("sesión Ripor", () => {
     const cmdCurl = `curl ^"https://ripor.co/u/horas^" -b ^"_ga=GA1.1; ${AUTH}.0=base64-abc^%^3D; ${AUTH}.1=def; _clsk=x^"`;
     expect(extractAuthCookiesFromPaste(cmdCurl)).toEqual({ [`${AUTH}.0`]: "base64-abc%3D", [`${AUTH}.1`]: "def" });
     expect(extractAuthCookiesFromPaste(`cookie: _ga=1; ${AUTH}=v`)).toEqual({ [AUTH]: "v" });
-    expect(() => extractAuthCookiesFromPaste("_ga=1; _clck=2")).toThrow(/No se encontraron/);
+    expect(() => extractAuthCookiesFromPaste("_ga=1; _clck=2")).toThrow(/no trae la sesión de Ripor/);
   });
 
   it("aplica Set-Cookie de refresh y borrados", () => {

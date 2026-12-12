@@ -11,6 +11,7 @@
  * Sale con 1 si algún paso falla; al final, un resumen por paso.
  */
 import { spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,7 +37,7 @@ export const WEB_TESTS = [
   "tests/store.test.ts",
 ];
 
-type Step = { name: string; cmd: string; args: string[]; cwd: string };
+type Step = { name: string; cmd: string; args: string[]; cwd: string; needs?: string };
 
 /** npm con el mismo Node y sin shell (rutas con espacios en Windows); si no se lanzó desde npm, el de la ruta. */
 function npm(args: string[], cwd: string): Step {
@@ -44,7 +45,7 @@ function npm(args: string[], cwd: string): Step {
   return cli && /\.c?js$/.test(cli) ? { name: "", cmd: process.execPath, args: [cli, ...args], cwd } : { name: "", cmd: process.platform === "win32" ? "npm.cmd" : "npm", args, cwd };
 }
 
-const node = (script: string, args: string[], cwd: string): Omit<Step, "name"> => ({ cmd: process.execPath, args: [script, ...args], cwd });
+const node = (script: string, args: string[], cwd: string): Omit<Step, "name"> => ({ cmd: process.execPath, args: [script, ...args], cwd, needs: script });
 const tsx = path.join(ROOT, "node_modules", "tsx", "dist", "cli.mjs");
 const vitest = (dir: string) => path.join(dir, "node_modules", "vitest", "vitest.mjs");
 
@@ -65,15 +66,20 @@ const steps: Step[] = [
  */
 const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^npm_config_/i.test(k)));
 
-const results: Array<{ name: string; ok: boolean; s: number }> = [];
+const results: Array<{ name: string; ok: boolean; s: number; why?: string }> = [];
 for (const step of steps) {
   process.stdout.write(`\n=== ${step.name} ===\n`);
+  if (step.needs && !existsSync(step.needs)) {
+    const dir = path.relative(ROOT, step.cwd);
+    results.push({ name: step.name, ok: false, s: 0, why: `faltan las dependencias: npm install${dir ? ` --prefix ${dir}` : ""}` });
+    continue;
+  }
   const t0 = Date.now();
   const r = spawnSync(step.cmd, step.args, { cwd: step.cwd, stdio: "inherit", env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" } });
   results.push({ name: step.name, ok: r.status === 0, s: Math.round((Date.now() - t0) / 1000) });
 }
 
 process.stdout.write("\n=== Resumen de seguridad ===\n");
-for (const r of results) process.stdout.write(`${r.ok ? "OK   " : "FALLA"}  ${r.name} (${r.s} s)\n`);
+for (const r of results) process.stdout.write(`${r.ok ? "OK   " : "FALLA"}  ${r.name} (${r.why ?? `${r.s} s`})\n`);
 if (!pg) process.stdout.write("\nPostgreSQL no se probó: npm run security -- --pg\n");
 process.exit(results.every((r) => r.ok) ? 0 : 1);

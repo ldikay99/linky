@@ -127,6 +127,20 @@ export function useChat(onError: (message: string) => void) {
     [busy, run],
   );
 
+  /** Abre una conversación nueva con el pedido ya escrito (p. ej. desde un recordatorio). */
+  const ask = useCallback(
+    async (text: string) => {
+      if (busy) return;
+      abortRef.current?.abort();
+      // La referencia se pone ya: el envío no espera al próximo render para saber que la conversación es nueva.
+      activeRef.current = null;
+      setActiveId(null);
+      setMessages([]);
+      await send(text, []);
+    },
+    [busy, send],
+  );
+
   const decide = useCallback(
     async (approvalId: string, approve: boolean) => {
       if (busy || !activeRef.current) return;
@@ -169,5 +183,5 @@ export function useChat(onError: (message: string) => void) {
     await refreshList();
   }, [refreshList]);
 
-  return { conversations, activeId, messages, busy, loading, open, send, decide, stop, rename, remove, clearAll };
+  return { conversations, activeId, messages, busy, loading, open, send, ask, decide, stop, rename, remove, clearAll };
 }

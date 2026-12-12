@@ -139,6 +139,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `doctor [--no-browser]` | `linky_doctor` | Estado de cada conexión y el comando que arregla cada problema |
 | `day [--date] [--all] [--mail]` | `linky_day` | El día completo: Azure, reuniones, Ripor, desarrollo, borradores de chat; `fuentes` dice qué no cargó |
 | `alerts` | `linky_alerts` | Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos |
+| `reminders [--date] [--include-today]` | `linky_reminders` | Días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar) y el texto del recordatorio; solo lectura, para programarlo ([Manual de uso](docs/MANUAL-DE-USO.md#recordatorios-del-registro-diario)) |
 | `cleanup` | `linky_cleanup` | Cierra navegadores huérfanos del perfil de Linky |
 | `status` | `linky_status` | Perfil configurado, PAT presente (nunca su valor), recordatorio de vencimiento |
 | `secrets audit [--limit N]` | `secrets_audit` | Últimos accesos a secretos, sin valores |
@@ -157,6 +158,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure task target --sprint` / `--approve --snapshot` | `azure_task_target` / `azure_task_target_apply` | Pone la entrega planeada (Target Date) que falta a las Tasks del sprint actual, con vista previa y aprobación |
 | `azure hours` / `azure hours --apply` | `azure_hours` / `azure_hours_apply` | Propuesta de horas reales por Task y su registro |
 | `azure delete --id` | `azure_delete` | Envía un work item a la papelera de Azure |
+| `report hours [--sprint] [--org]` | `report_hours` | Horas del sprint por día: completadas en Azure, reportadas en Ripor, esperadas según la jornada y diferencias; solo lectura |
+| `report rules [--sprint] [--org]` | `report_rules` | Cada regla del área sobre el sprint (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL, CECO): cumple o no cumple, lo afectado y el arreglo; solo lectura |
 | `ripor list` | `ripor_list` | Reportes de un día |
 | `ripor month [--suggest]` | `ripor_month` | Días laborables del mes sin reporte completo |
 | `ripor suggest` | `ripor_suggest` | Descripción, evidencia y horas sustentadas desde Azure |
@@ -176,8 +179,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `google status` | `google_status` | Sesión de Google del navegador de Linky |
 
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
-`google login|logout`, `chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`,
-`mcp-config`.
+`calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
+`chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`, `mcp-config`.
 
 Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_task_target_apply`, `azure_hours_apply`, `ripor_apply`,
 `ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.
@@ -212,7 +215,7 @@ Contrato completo en `agent/lib/cli/output.ts`.
 | `LINKY_VAULT_KEY` | Clave (32 bytes en base64) de la bóveda cifrada `<datos>/secrets/vault.json`, para equipos sin llavero |
 | `LINKY_SECRET_NAMESPACE` | Prefijo de servicio en el llavero, para separar personas que comparten llavero |
 | `LINKY_AZURE_PAT`, `LINKY_RIPOR_COOKIE` | PAT de Azure y cookie de Ripor por entorno; si están, se usan antes que lo guardado |
-| `LINKY_AZURE_PAT_INPUT` | PAT para `azure connect` sin terminal interactiva; se borra del entorno al leerlo |
+| `LINKY_AZURE_PAT_INPUT`, `LINKY_RIPOR_SESSION_INPUT`, `LINKY_CALENDAR_ICAL_INPUT` | PAT para `azure connect`, sesión para `ripor login --paste` y dirección iCal para `calendar connect` sin terminal interactiva; se borran del entorno al leerlas |
 | `LINKY_AZURE_MODE=mock`, `LINKY_RIPOR_MODE=mock` | Dobles en memoria de Azure y Ripor (igual que `--mock`) |
 | `LINKY_RIPOR_MOCK_STATE` | Con Ripor simulado: archivo JSON donde guarda sus reportes entre procesos (preview y apply de punta a punta); `applyError` simula un guardado incierto |
 
@@ -229,6 +232,8 @@ Variables de la web: [web/README.md](web/README.md#variables-de-entorno).
   sesiones y límites de uso ([qué cubre](CONTRIBUTING.md#seguridad)).
 - Las pruebas de punta a punta registran un día completo desde el chat contra Azure DevOps y Ripor simulados, sin red
   real: cada escritura llega una sola vez y solo con aprobación ([punta a punta](CONTRIBUTING.md#punta-a-punta)).
+  `npm run test:regresion` corre la regresión del registro del día por CLI, MCP y web con un resumen por escenario
+  ([qué cubre](CONTRIBUTING.md#regresión-de-punta-a-punta)).
 
 Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y aprobación](docs/ROLES-Y-PERMISOS.md),
 [permisos del PAT](docs/PERMISOS-PAT.md), [vencimiento del PAT](docs/RECORDATORIO-PAT.md).

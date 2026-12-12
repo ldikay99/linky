@@ -1,6 +1,6 @@
 /**
  * Auditoría de accesos a secretos: qué proceso (cli, mcp, web) y, en la web, qué persona; qué secreto por nombre
- * lógico (azure.pat, ripor.session, web.master-key…); acción (read, write, delete) y resultado (ok, missing, error).
+ * lógico (azure.pat, ripor.session, google.calendar-ical…); acción (read, write, delete) y resultado (ok, missing, error).
  * Nunca el valor: el registro no tiene campo para él y el nombre sale de una lista fija (logicalSecretName).
  *
  * Destino de cada registro:
@@ -33,7 +33,7 @@ export type SecretAccess = {
 export type SecretAuditSink = (e: SecretAccess) => void;
 
 /** Secretos que conoce Linky. Un nombre es uno de estos, con un ámbito opcional (organización de Azure, servicio). */
-export const SECRET_KINDS = ["azure.pat", "azure.web-session", "ripor.session", "web.master-key", "web.vault-key", "ai.api-key", "database.password", "other"] as const;
+export const SECRET_KINDS = ["azure.pat", "azure.web-session", "ripor.session", "google.calendar-ical", "web.master-key", "web.vault-key", "ai.api-key", "database.password", "other"] as const;
 export const SECRET_NAME = new RegExp(`^(${SECRET_KINDS.map((k) => k.replace(/\./g, "\\.")).join("|")})(:[a-z0-9._-]{1,80})?$`);
 const BACKEND = /^[a-z]{1,20}$/;
 const ACTORS: readonly SecretActor[] = ["cli", "mcp", "web"];
@@ -54,6 +54,7 @@ export function logicalSecretName(service: string, account: string): string | nu
   if (service === "linky-azure-web") return "azure.web-session";
   if (service.startsWith("linky-azure-web:")) return `azure.web-session:${clean(service.slice("linky-azure-web:".length))}`;
   if (service === "linky-ripor") return "ripor.session";
+  if (service === "linky-google-calendar") return "google.calendar-ical";
   if (service === "linky-web" && account === "master-key") return "web.master-key";
   return `other:${clean(service)}`;
 }

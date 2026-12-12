@@ -2,21 +2,13 @@ import { createInterface } from "node:readline";
 import { stdin as input, stdout as output, stderr } from "node:process";
 
 /**
- * Lee un secreto sin eco. No registra el valor.
- * En tests/non-TTY, usa process.env.LINKY_HIDDEN_INPUT_FALLBACK solo si se pasa allowEnvFallback.
+ * Lee un secreto sin eco. No registra el valor. Sin TTY falla: cada comando tiene su variable de un solo uso
+ * (LINKY_AZURE_PAT_INPUT, LINKY_RIPOR_SESSION_INPUT, LINKY_CALENDAR_ICAL_INPUT).
  */
-export async function readHiddenPrompt(
-  prompt: string,
-  opts?: { allowEnvFallback?: boolean },
-): Promise<string> {
+export async function readHiddenPrompt(prompt: string): Promise<string> {
   if (!input.isTTY) {
-    if (opts?.allowEnvFallback && process.env.LINKY_HIDDEN_INPUT_FALLBACK) {
-      const v = process.env.LINKY_HIDDEN_INPUT_FALLBACK;
-      delete process.env.LINKY_HIDDEN_INPUT_FALLBACK;
-      return v;
-    }
     throw new Error(
-      "No hay TTY para entrada oculta. Use keyring ya configurado, LINKY_AZURE_PAT, o sesión con --pat-session en entorno controlado.",
+      "No hay terminal para la entrada oculta: pasa el valor por la variable de un solo uso del comando (LINKY_AZURE_PAT_INPUT, LINKY_RIPOR_SESSION_INPUT o LINKY_CALENDAR_ICAL_INPUT).",
     );
   }
 

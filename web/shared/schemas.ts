@@ -6,6 +6,7 @@ import { z } from "zod";
 import { MSG } from "./messages.js";
 import { LIMITS } from "./limits.js";
 import { passwordMessage, passwordProblem } from "./password.js";
+import { parseIcalAddress } from "../../agent/lib/calendar/ical.js";
 
 export { LIMITS };
 
@@ -29,6 +30,15 @@ const newPassword = z.string({ error: MSG.required }).superRefine((v, ctx) => {
 });
 /** Contraseña que se compara (inicio de sesión, contraseña actual): sin política, con tope para no gastar de más. */
 const anyPassword = z.string({ error: MSG.required }).min(1, { error: MSG.required }).max(LIMITS.passwordInputChars, { error: MSG.passwordLong });
+/** Misma validación que el núcleo antes de leer la dirección (solo la secreta de Google Calendar). */
+const isIcalAddress = (v: string) => {
+  try {
+    parseIcalAddress(v);
+    return true;
+  } catch {
+    return false;
+  }
+};
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
 
 export const Schemas = {
@@ -56,6 +66,14 @@ export const Schemas = {
 
   azureDisconnect: z.object({ organizationUrl: z.string().trim().regex(ORG_URL_RE, { error: MSG.orgUrl }) }),
 
+  riporSession: z.object({
+    session: z.string({ error: MSG.riporSession }).trim().min(20, { error: MSG.riporSession }).max(LIMITS.riporSessionChars, { error: MSG.tooLong(LIMITS.riporSessionChars) }),
+  }),
+
+  calendarIcal: z.object({
+    address: z.string({ error: MSG.icalUrl }).trim().max(LIMITS.icalChars, { error: MSG.icalUrl }).refine(isIcalAddress, { error: MSG.icalUrl }),
+  }),
+
   loginTarget: z.enum(["google", "ripor", "chat"], { error: MSG.notFound }),
   loginAction: z.enum(["login", "logout"], { error: MSG.notFound }),
 
@@ -72,7 +90,14 @@ export const Schemas = {
     .object({ role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(), disabled: z.boolean().optional() })
     .refine((p) => p.role !== undefined || p.disabled !== undefined, { error: MSG.invalid }),
 
+  reminderSettings: z
+    .object({ enabled: z.boolean({ error: MSG.invalid }).optional(), hour: hhmm.optional() })
+    .refine((p) => p.enabled !== undefined || p.hour !== undefined, { error: MSG.invalid }),
+
   day: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, { error: MSG.invalid }),
+
+  /** Informe de horas: sprint por nombre o ruta (opcional) y `force=1` para leer de nuevo sin usar lo guardado. */
+  hoursQuery: z.object({ sprint: z.string().trim().min(1).max(120, { error: MSG.tooLong(120) }).optional(), force: z.literal("1").optional() }),
 
   profile: z
     .object({

@@ -17,7 +17,7 @@ técnico en `docs/REFERENCIA-RIPOR.md`.
   abre una ventana que se cierra sola al iniciar sesión. Si la sesión vence, el CLI la renueva sin ventana; si no
   puede, pide `ripor login`.
 - Alternativa sin navegador: `ripor login --paste` (la persona pega, con entrada oculta, la cabecera `cookie` de
-  ripor.co).
+  ripor.co o la petición copiada como cURL; sin terminal, `LINKY_RIPOR_SESSION_INPUT`).
 - Nunca pidas, leas, copies ni guardes cookies o tokens en el chat, el repo, archivos o logs. Si la persona los pega en
   el chat, dile que cierre sesión en ripor.co para invalidarlos.
 
@@ -73,6 +73,8 @@ npm run linky -- ripor month [--month YYYY-MM] [--suggest]
 - Si la persona **trabajó** un día no laborable y **pide** reportarlo:
   `ripor preview --date <día> --trabajo-extra --hours <las que indicó>` (tope de una jornada). Nunca lo propongas.
 - `--suggest` propone el reporte de cada día pendiente; para cada uno: `ripor preview --auto --date <día>`.
+- `report hours [--sprint <nombre>]` compara por día las horas de Azure (CompletedWork de las Tasks del sprint) con las de
+  Ripor y con la jornada, y marca los días que faltan o no cuadran. Solo lectura; no corrige nada.
 
 ## Corregir o borrar
 

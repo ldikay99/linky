@@ -12,9 +12,12 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 5. [Registrar tu día por CLI o MCP](#registrar-tu-día-por-cli-o-mcp)
 6. [Aprobar](#aprobar)
 7. [Ripor del mes](#ripor-del-mes)
-8. [Alertas](#alertas)
-9. [Reglas de la jornada](#reglas-de-la-jornada)
-10. [Preguntas frecuentes](#preguntas-frecuentes)
+8. [Informe de horas del sprint](#informe-de-horas-del-sprint)
+9. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+10. [Alertas](#alertas)
+11. [Reglas del área en Azure](#reglas-del-área-en-azure)
+12. [Reglas de la jornada](#reglas-de-la-jornada)
+13. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -78,8 +81,15 @@ Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
 
 **Google, Ripor y Google Chat**
 
-El inicio de sesión abre una ventana del navegador de Linky, así que se hace desde Linky **en tu equipo** (CLI o MCP),
-una sola vez. En el servidor del área esas tarjetas son informativas.
+En tu equipo, el inicio de sesión abre una ventana del navegador de Linky una sola vez. En el servidor del área no
+hay ventana; en **Conectores**:
+
+- **Ripor:** abre `ripor.co/u/horas` con tu sesión → F12 → Red → clic derecho en una petición → *Copiar como cURL*, y
+  pégalo.
+- **Google:** en Calendar, *Configuración → tu calendario → Dirección secreta en formato iCal*; cópiala y pégala.
+  Gmail y Google Chat funcionan solo desde Linky en tu equipo.
+
+Lo pegado se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
@@ -124,6 +134,9 @@ npm run linky -- ripor preview --auto --date 2026-11-25
 npm run linky -- ripor apply --approve --by <tu nombre> --snapshot <hash>
 ```
 
+Para un día ya pasado usa su `--date`: al aplicar, las Tasks que iniciaron ese día quedan con inicio ese día y sus
+horas cuentan para él en el informe de horas.
+
 El `<hash>` es el `snapshotHash` del preview que acabas de revisar. La tabla completa de comandos y herramientas MCP
 está en el [README](../README.md#comandos-y-herramientas-mcp).
 
@@ -159,6 +172,41 @@ domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para es
   <img src="assets/web-ripor-aprobado.png" alt="Reporte de Ripor registrado" width="720">
 </p>
 
+## Informe de horas del sprint
+
+En la web, **Informe de horas** (barra lateral). Por día del sprint muestra las horas completadas en Azure, las
+reportadas en Ripor, las que exige tu jornada y la diferencia. Los días sin horas, sin Ripor, sin Azure o con horas
+distintas salen resaltados. Elige otro sprint en el selector; **Leer de nuevo** vuelve a consultar Azure y Ripor.
+
+```bash
+npm run linky -- report hours [--sprint "Sprint 12"]
+```
+
+El informe solo lee: para corregir un día usa `azure hours` o `ripor preview --auto --date <día>`. Si eres admin,
+la pestaña **Área** muestra a todas las personas por día y exporta un CSV para Excel.
+
+## Recordatorios del registro diario
+
+Un día está pendiente cuando es laborable y del mes en curso (sábados, domingos y festivos de Colombia no cuentan) y su
+registro en Ripor está incompleto o las horas completadas en Azure no llegan a la jornada (8,5 h de lunes a jueves, 8 h el viernes).
+
+- **En la web.** A la hora que elijas (por defecto 18:00, hora de Colombia, solo días laborables) Linky revisa tu día con
+  tus conexiones. Si falta algo, al entrar ves una franja con el día pendiente y el botón **Registrar con Linky**, que abre
+  el chat con el pedido ya escrito; lo registrado sigue pidiendo tu aprobación. La franja desaparece sola cuando el día
+  queda completo. En **Recordatorios** (barra lateral) los activas, los apagas y cambias la hora.
+- **En tu equipo (CLI o MCP).** `npm run linky -- reminders` (`linky_reminders`) devuelve los días pendientes y el texto
+  del recordatorio. Solo lee. Para recibir el aviso cada tarde, programa esta orden desde la carpeta de Linky:
+
+```powershell
+# Windows (PowerShell, Pro o Enterprise; usa msg)
+schtasks /Create /TN "LinkyRecordatorio" /SC WEEKLY /D MON,TUE,WED,THU,FRI /ST 18:00 /TR "powershell -NoProfile -Command \"Set-Location 'C:\ruta\linky'; msg $env:USERNAME (npm run --silent linky -- reminders | ConvertFrom-Json).texto\""
+```
+
+```bash
+# Linux o macOS: crontab -e (en macOS, cambia notify-send por osascript -e 'display notification "'"$T"'" with title "Linky"')
+0 18 * * 1-5 cd ~/linky && T=$(npm run --silent linky -- reminders | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).texto') && notify-send Linky "$T"
+```
+
 ## Alertas
 
 `npm run linky -- alerts` (o «¿tengo alertas?» en el chat) reúne:
@@ -166,10 +214,34 @@ domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para es
 - Ripor pendiente del día y del mes.
 - Token de Azure por vencer o que dejó de funcionar.
 - Tasks estancadas.
+- Reglas del área sobre tu sprint que no se cumplen ([Reglas del área en Azure](#reglas-del-área-en-azure)).
 - Eventos de Calendar sin clasificar.
 - Navegadores de Linky huérfanos (`npm run linky -- cleanup` los cierra).
 
 `npm run linky -- doctor` revisa cada conexión y dice el comando exacto que arregla cada problema.
+
+## Reglas del área en Azure
+
+El área revisa cada día tus Tasks del sprint en Azure. Linky cuida esas reglas en dos momentos:
+
+- **Al escribir.** La vista previa de una Task (crearla, avanzarla, entregarla o moverle la entrega planeada) dice qué
+  regla quedaría rota y cómo arreglarla. No deja aplicar inicio y entrega planeada en días distintos ni una entrega
+  planeada fuera del sprint de la Task. Avisa, sin bloquear, si la fecha cae en fin de semana o festivo o si la HU
+  padre tiene el código mal formado. Al entregar, registra la fecha de entrega real; al mover la entrega planeada, el
+  inicio se mueve con ella.
+- **Sobre el sprint.** `npm run linky -- report rules [--sprint "Sprint 12"]` (o «¿cumplo las reglas del área?» en el
+  chat) lista cada regla con su estado y el arreglo de las que no se cumplen. Solo lee.
+
+| Regla | Qué pide |
+|---|---|
+| E5 | Toda Task entregada tiene entrega planeada (Target Date) |
+| A4 | Toda Task en Planeación o En Curso tiene entrega planeada |
+| E8 | Cada día hábil ya pasado del sprint tiene al menos una entrega |
+| A7 | Cada día hábil que falta del sprint tiene al menos una Task planeada |
+| MISMO_DIA | Inicio y entrega planeada de cada Task el mismo día |
+| TARGET_SPRINT | Entrega planeada en un día hábil del sprint de la Task |
+| ENTREGA_REAL | Toda Task entregada tiene fecha de entrega real (si tu equipo usa ese campo) |
+| CECO | HU titulada `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, con un solo centro de costo |
 
 ## Reglas de la jornada
 
@@ -193,11 +265,17 @@ consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)
 **Mi token de Azure venció o falló.** Crea uno nuevo (Full access, 90 días) y conéctalo otra vez en **Conectores →
 Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
 
-**La propuesta de horas dice «Sin Calendar».** No hay sesión de Google disponible: las reuniones cuentan 0 h. Haz
-`google login` en tu equipo y pide la propuesta de nuevo.
+**La propuesta de horas dice «Sin Calendar».** Linky no pudo leer tu Calendar: las reuniones cuentan 0 h. Haz
+`google login` en tu equipo o conecta la dirección iCal en **Conectores → Google**, y pide la propuesta de nuevo.
 
-**La web dice que Google, Ripor o el chat no se conectan desde el servidor.** Es lo esperado en el servidor del área:
-conéctalos con Linky en tu equipo (ver [Conectar](#conectar-azure-google-y-ripor)) o pídeselo a tu administrador.
+**La ventana de `google login` no se cierra.** Google pidió confirmar tu identidad («Demuestra que eres tú»):
+complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
+
+**La web dice que Gmail y Google Chat funcionan solo desde Linky en tu equipo.** Es lo esperado en el servidor del
+área: usan la sesión de Google del navegador de Linky. Calendar sí se conecta ahí con la dirección iCal.
+
+**Calendar dice que la dirección iCal ya no funciona.** Se restableció en Google Calendar: copia la nueva y
+conéctala otra vez.
 
 **Olvidé mi contraseña o mi cuenta quedó bloqueada.** Pide a tu administrador un enlace nuevo o que desbloquee tu
 cuenta; el bloqueo también vence solo.

@@ -21,12 +21,16 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
     <td><img src="../docs/assets/web-ripor-aprobado.png" alt="Reporte de Ripor aprobado y aplicado"><br><sub><b>Aprobado y aplicado.</b> El resultado queda en la tarjeta; una segunda aprobación no escribe dos veces.</sub></td>
     <td><img src="../docs/assets/web-conectores.png" alt="Panel de conectores"><br><sub><b>Conectores.</b> Azure con PAT cifrado y el estado de cada servicio con su arreglo.</sub></td>
   </tr>
+  <tr>
+    <td><img src="../docs/assets/web-informe-horas.png" alt="Informe de horas de una persona"><br><sub><b>Informe de horas.</b> Azure, Ripor y jornada por día del sprint; los descuadres, resaltados.</sub></td>
+    <td><img src="../docs/assets/web-informe-area.png" alt="Informe de horas del área"><br><sub><b>Informe del área</b> (admin). Persona × día con totales y exportación a CSV.</sub></td>
+  </tr>
 </table>
 
 <sub>Capturas en modo <code>multi</code> con una persona de prueba, Azure DevOps y Ripor simulados.</sub>
 
 **Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
-[Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
+[Informe de horas](#informe-de-horas) · [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
 [Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso-modo-multi) ·
 [Base de datos](#base-de-datos) · [Respaldos y restauración](#respaldos-y-restauración) · [Variables de entorno](#variables-de-entorno)
 
@@ -46,8 +50,17 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 | `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de la dueña: lo conectado en el CLI aparece conectado |
 | `multi` | `multi` | Correo y contraseña, roles `admin` y `member` | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
 
-En `multi` no hay inicio de sesión con ventana (Google, Ripor, Google Chat): se abriría en el servidor. Azure se
-conecta con su PAT desde el panel de conectores.
+En `multi` no hay inicio de sesión con ventana: se abriría en el servidor. En **Conectores** la persona pega cada
+credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
+
+| Servicio | Qué se pega |
+| --- | --- |
+| Azure DevOps | Su PAT |
+| Ripor | Una petición a `ripor.co/u/horas` copiada como cURL (F12 → Red); Linky guarda solo las cookies de sesión |
+| Google Calendar | Su dirección secreta en formato iCal (Configuración → su calendario); Linky la lee por HTTPS |
+
+Gmail y Google Chat usan la sesión de Google del navegador de Linky: funcionan solo desde Linky en el equipo de la
+persona.
 
 ## Herramientas y aprobaciones
 
@@ -59,6 +72,7 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` (mismo id y su `snapshot`) |
 | `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
 | `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
+| `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
 **Aprobar / Cancelar** atada al preview que muestra. Al aprobar, el servidor ejecuta la escritura contra ese preview:
@@ -89,6 +103,22 @@ lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview 
 - Si no se sabe si Ripor guardó, la tarjeta queda en **Resultado incierto** y no se repite hasta conciliar
   (`ripor_reconcile`).
 
+## Informe de horas
+
+**Informe de horas** en la barra lateral. Por día del sprint (el actual o el que se elija) muestra las horas
+completadas en Azure, las reportadas en Ripor, las que exige la jornada y la diferencia; los días sin horas, sin Ripor,
+sin Azure o descuadrados salen resaltados. Es el comando `report hours` del CLI, de solo lectura.
+
+| Quién | Qué ve | Ruta |
+| --- | --- | --- |
+| Cada persona | Su informe, con las Tasks que sumaron horas | `GET /api/reports/hours` |
+| Admin (y la dueña en `single`) | Pestaña **Área**: una fila por persona activa y una columna por día, con totales y descuadres resaltados | `GET /api/admin/reports/hours` |
+| Admin | Exportar CSV (`;` y coma decimal, para Excel en español): una fila por persona y día, más su total | `GET /api/admin/reports/hours.csv` |
+
+Los tres aceptan `?sprint=<nombre>` y `force=1` (leer de nuevo). El servidor corre el CLI con el espacio de cada
+persona, de a tres, y guarda cada resultado 5 minutos; la persona sin Azure conectado sale como «sin conectar» y un
+error de una persona no tumba el de las demás. Consultas y exportaciones del área quedan en la auditoría.
+
 ## Contexto y memoria
 
 - **Conversación:** el historial completo se guarda cifrado. Al modelo va lo reciente dentro de
@@ -102,6 +132,38 @@ lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview 
   significado se calcula en la web sobre esos candidatos y los recientes con vector, sin pgvector: el vector va
   cifrado porque deja reconstruir el texto. Al arrancar se indexa la memoria que aún no tiene índice.
 - Texto y vectores van cifrados. La memoria rechaza lo que parezca una clave o un token, y no indexa esos turnos.
+
+## Recordatorios del registro diario
+
+Un día está pendiente cuando es laborable del mes en curso (lunes a jueves 8,5 h, viernes 8 h; sin fines de semana ni
+festivos de Colombia) y su registro en Ripor está incompleto o las horas completadas en Azure no llegan a la jornada.
+La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP y la web.
+
+- **Revisión.** El servidor despierta cada minuto y, a la hora que eligió cada persona (por defecto 18:00, hora de
+  Colombia, solo días laborables), ejecuta `reminders` con sus propios conectores. Reintenta a los 30 minutos si una
+  fuente falló y, mientras haya días abiertos, vuelve a revisar cada hora para quitarlos cuando el día queda completo.
+  Una fuente que no responde no borra ni inventa recordatorios. El planificador se detiene con el servidor.
+- **Recordatorio.** Uno por persona y día. Al entrar, la franja sobre el chat muestra el día pendiente y **Registrar con
+  Linky** abre una conversación con el pedido ya escrito; registrar sigue pasando por preview y aprobación.
+  **Recordatorios**, en la barra lateral, activa o apaga el aviso, cambia la hora y permite **Revisar ahora**.
+- **Administración.** **Personas → Registro diario** muestra por persona cuántos días tiene pendientes y cuáles (sin
+  el contenido de sus registros). Solo lectura: nada escribe en Azure ni en Ripor ni se envía fuera de la web.
+- Rutas: `GET /api/reminders`, `PATCH /api/reminders/settings`, `POST /api/reminders/check` y, solo admin,
+  `GET /api/admin/reminders`. Tablas `reminders` y `reminder_prefs` (migración 0008).
+
+## Incorporación de las personas
+
+**Personas → Incorporación** (solo admin) resume cómo va cada persona del área, con el conteo de personas completas arriba.
+
+- **Por persona.** Azure DevOps, Google y Ripor conectados o no, y Chat (opcional); si hizo su primer registro (aprobó
+  alguna escritura o tiene historial de recordatorios); si recibe recordatorios; y el siguiente paso en una frase. Está
+  completa con la cuenta activa, las tres herramientas, el primer registro y los recordatorios.
+- **Lectura.** Las herramientas salen del diagnóstico de conectores de cada persona (su espacio y sus credenciales), de
+  a tres y guardado unos minutos; **Actualizar** lo repite. Si no se pudo leer, la fila lo dice en vez de dar la
+  herramienta por faltante. Las cuentas desactivadas no aparecen.
+- **Privacidad.** Solo estados y un texto corto: nunca tokens, sesiones ni el contenido de los registros. Cada consulta
+  queda en la auditoría.
+- Ruta: `GET /api/admin/incorporacion` (solo admin; `?force=1` relee las herramientas). Sin tablas nuevas.
 
 ## Dictado
 
@@ -147,8 +209,8 @@ toman su valor por defecto.
 
 La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `single` con bóveda
 (`LINKY_WEB_SECRET_BACKEND=vault`). El contenedor corre sin root, con sistema de archivos de solo lectura y sin
-capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), Google y Ripor
-no se conectan ahí; Azure (PAT) funciona completo.
+capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), los conectores
+son los de [`multi`](#modos): Azure, Ripor y Calendar se conectan pegando la credencial.
 
 ## Servidor del área
 
@@ -163,8 +225,9 @@ publicado solo en la IP de la red interna. Diagrama y controles por capa en
 | `postgres` | PostgreSQL 18.7 (`web/docker/postgres/`) en la red `datos`: interna, sin salida a internet ni puertos publicados. |
 
 Los tres: imagen fijada por digest, healthcheck, sistema de archivos de solo lectura, sin capacidades y
-`no-new-privileges`. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo lectura en
-el proxy.
+`no-new-privileges`. `linky-web` sale a Azure DevOps, `ripor.co`, `calendar.google.com` (dirección iCal de cada
+persona) y el proveedor de IA. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo
+lectura en el proxy.
 
 ### Instalar
 
@@ -352,7 +415,7 @@ y `docker compose --profile postgres up -d --build`. Los datos de SQLite no se c
 ## Respaldos y restauración
 
 El servidor respalda solo la base y los adjuntos, prueba cada respaldo y avisa al admin si algo falla. Sin correo ni
-chat: las alertas se ven en **Personas → Plataforma**.
+chat: las alertas se ven en **Personas → Plataforma** y, con `LINKY_WEB_ALERTAS_CHAT_WEBHOOK`, también en Google Chat.
 
 **Qué hace cada respaldo** (carpeta `respaldo-<fecha UTC>` dentro de `LINKY_WEB_RESPALDO_DIR`):
 
@@ -380,6 +443,7 @@ aparte las contraseñas de la base y la clave del proveedor de IA.
 | `LINKY_WEB_RESPALDO_RETENER` | `7` | Cuántos respaldos se conservan. |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos. Mejor un volumen o disco distinto del de los datos; si es el mismo, el panel lo avisa. |
 | `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel alerta (desde 95 %, crítico). |
+| `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` | vacío | Webhook entrante de Google Chat (`https://chat.googleapis.com/v1/spaces/…/messages?…`) para avisar las alertas ([Avisos a Google Chat](#avisos-a-google-chat)). |
 
 El primer respaldo corre medio minuto después de arrancar; luego, cada vez que pasa la frecuencia desde el último
 (tras una falla, se reintenta a la hora). Pensado para una sola instancia de la web por carpeta de respaldos: un
@@ -401,6 +465,22 @@ Alertas:
 | Respaldo atrasado, sin respaldos, apagados | Atención | Más del doble de la frecuencia desde el último correcto; ninguno tras 10 minutos en marcha; `…CADA_H=0`. |
 | Errores repetidos | Atención | 5 o más respuestas 5xx o fallos de mantenimiento en 15 minutos. |
 | Respaldos en el mismo disco | Aviso | Respaldos y datos comparten dispositivo. |
+
+#### Avisos a Google Chat
+
+Con `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` el servidor revisa la plataforma cada minuto y publica en el espacio:
+
+- Cada alerta de nivel Crítico o Atención nueva, una sola vez (otra vez si sube de Atención a Crítico).
+- Un mensaje corto de «resuelta» cuando la alerta desaparece.
+
+El mensaje lleva solo el título de la alerta y el nivel: nada de personas, tokens, rutas ni conversaciones. Lo avisado
+se guarda en `alertas-chat.json` dentro de `LINKY_WEB_DATA_DIR`, así que un reinicio no repite avisos. Cada llamada
+tiene 10 segundos de plazo y sin reintentos inmediatos: tras un fallo se vuelve a intentar a los 15 minutos y el panel
+muestra la alerta **No se pudo avisar por Google Chat**, que se quita al entregarse un aviso. Un fallo nunca detiene el
+servidor.
+
+La dirección debe ser `https://chat.googleapis.com/v1/spaces/<espacio>/messages…`; otra cosa impide arrancar (el error
+no repite el valor). Es un secreto: no se registra ni aparece en el panel ni en la API.
 
 `GET /api/health` (sin sesión, para el healthcheck) solo dice si la base responde (`{"ok":true,"base":"ok"}`, o 503). El
 detalle va en `GET /api/admin/platform` (admin). El admin ve conteos y estados: nunca contenido de nadie ni rutas del
@@ -493,9 +573,11 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
+| `LINKY_WEB_RECORDATORIOS` | `1` | `0` apaga la revisión programada de los recordatorios del registro diario (**Revisar ahora** sigue disponible). |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |
 | `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel de administración alerta. |
+| `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` | vacío | Webhook de Google Chat para avisar las alertas de la plataforma (secreto). |
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
