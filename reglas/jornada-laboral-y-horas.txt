@@ -25,3 +25,19 @@ REGLA DE LAS 8,5 HORAS  (IMPORTANTE)
 - Las tareas del día se arman y se reparten para cumplir esas 8,5 horas.
   No se deja un día con menos horas ni con más.
 - Antes de crear las tareas, se muestra el reparto de horas por tarea y se espera aprobación.
+
+ESTIMACIÓN VS. HORAS REALES Y VARIAS HU POR SPRINT  (REGLA, desde el 12-dic-2026)
+---------------------------------------------------------------------------------
+- Las horas de una Task en "En Planeación" son SOLO ESTIMACIÓN. Al pasarla a
+  Entregado (242) o Cerrado (453) las horas pueden cambiar según lo que realmente se hizo.
+- En un sprint puede haber DOS O MÁS HU. Cada HU tiene su propia planeación de
+  10 a 15 Tasks que cubren los ~10 días hábiles del sprint (una Task por día dentro de la HU).
+- Por eso es VÁLIDO que, en planeación, el mismo día tenga una Task en cada HU
+  (cada una con su estimación, aunque la suma planeada pase de 8,5 h).
+  Excepción: si Rafael lo pide, también puede haber dos Tasks de la misma HU el mismo día.
+- Lo que SÍ es obligatorio: al llegar a Entregado/Cerrado, las Tasks entregadas de ese
+  día (sumando todas las HU) deben dar EXACTAMENTE 8,5 h en cada proyecto (242 y 453).
+- Si un día se trabajó en la Task de una HU y no en la de la otra (ej.: 11-dic se hicieron
+  cambios de base de datos y no la Task de analítica), se entrega la que se trabajó con las
+  horas reales y la otra NO se entrega con horas inventadas: se reprograma a otra fecha
+  (sigue en planeación) o se le dan solo las horas que de verdad tuvo.

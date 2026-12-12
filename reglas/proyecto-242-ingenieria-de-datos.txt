@@ -27,6 +27,8 @@ SPRINTS Y PLANEACIÓN PREVIA
 CICLO DE UNA TAREA (TASK)
 -------------------------
 - Cada tarea dura 1 DÍA HÁBIL.
+  (Una Task por día DENTRO DE CADA HU. Si hay varias HU en el sprint, cada HU puede tener
+   su Task en el mismo día; ver "ESTIMACIÓN VS. HORAS REALES" en jornada-laboral-y-horas.txt.)
 - Queda en "1. En Planeación"
     -> durante el día pasa a "2. En Curso"
     -> al finalizar pasa a "3. Entregado" con evidencia.
