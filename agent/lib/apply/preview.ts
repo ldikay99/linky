@@ -8,6 +8,7 @@ import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/atta
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
 import { canTransition, rejectCloseIntents, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
+import { canClose, canCreateHu, outOfScope, writeScope } from "../azure/scope.js";
 import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan, ProcessMeta } from "../types.js";
 import { buildClientKey, hashPreviewSnapshot } from "./idempotency.js";
 import { jsonHash } from "../security/hash.js";
@@ -59,7 +60,8 @@ export async function previewDayChanges(
   client: AzureClient,
   options: PreviewOptions = {},
 ): Promise<ApplyPreview> {
-  rejectCloseIntents(options.intents);
+  const areaScope = writeScope();
+  rejectCloseIntents(options.intents, canClose(areaScope));
   if (plan.missingQuestions.length) {
     const empty = {
       generatedAt: new Date().toISOString(),
@@ -171,6 +173,11 @@ export async function previewDayChanges(
           summary.push(`No se pudo leer #${act.workItemId}: ${(e as Error).message}`);
           continue;
         }
+        const outside = areaScope && client.whoAmI ? outOfScope(areaScope, await client.whoAmI(), act.workItemId, current.fields) : null;
+        if (outside) {
+          summary.push(`No se cambia ${outside}`);
+          continue;
+        }
         const desired: Record<string, unknown> = { ...baseDesired, ...(act.fields ?? {}) };
         const completedRef = "Microsoft.VSTS.Scheduling.CompletedWork";
         if (hoursActual != null && act.fields?.[completedRef] === undefined) {
@@ -222,7 +229,7 @@ export async function previewDayChanges(
           summary.push(`No se transiciona #${act.workItemId} a entregado: política taskDelivery`);
         } else {
           const resolved = resolveTargetState(meta, intent);
-          if (resolved.isCloseLike) {
+          if (resolved.isCloseLike && !(intent === "cerrado" && canClose(areaScope) && resolved.state && !resolved.needsConfirmation)) {
             summary.push(`Bloqueado: el estado resuelto para ${intent} parece cierre (${resolved.state}).`);
           } else if (resolved.needsConfirmation || !resolved.state) {
             summary.push(`Estado para #${act.workItemId}: confirmación requerida (${resolved.reason})`);
@@ -245,7 +252,8 @@ export async function previewDayChanges(
       }
     } else {
       if (typeName === "User Story" || /user story|historia/i.test(typeName)) {
-        if (profile.huCreation === "scrum_or_third_party_only" || !options.allowHuCreate) {
+        // Con rol de área decide el rol (lo fija la web); sin él, la política del perfil.
+        if ((areaScope ? !canCreateHu(areaScope) : profile.huCreation === "scrum_or_third_party_only") || !options.allowHuCreate) {
           summary.push(`No se crea HU "${act.title}": política/aprobación. Indica workItemId existente.`);
           continue;
         }

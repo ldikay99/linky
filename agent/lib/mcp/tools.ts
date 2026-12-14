@@ -3,6 +3,7 @@
  * Las de escritura exigen approved=true + snapshot: la IA debe mostrar el preview y tener el "sí" de la persona.
  */
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../azure/states.js";
+import { canClose, writeScope } from "../azure/scope.js";
 
 type Prop = {
   type: string;
@@ -115,7 +116,7 @@ const DEFINITIONS: ToolDef[] = [
     },
     required: ["day"],
     timeoutMs: 300_000,
-    check: (p) => rejectCloseIntents(p.intents),
+    check: (p) => rejectCloseIntents(p.intents, canClose(writeScope())),
     toArgs: (p) => build(["preview"], p, { day: "day-json", intents: "intents", allow_hu_create: "allow-hu-create" }),
   },
   {

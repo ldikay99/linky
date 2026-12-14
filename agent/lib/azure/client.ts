@@ -2,6 +2,8 @@
 import type { FieldMeta, PermissionProbeResult, ProcessMeta, StateMeta } from "../types.js";
 import { SAFE_FETCH_REDIRECT, validateOrganizationUrl } from "../security/orgUrl.js";
 import { attachmentRelationPatch, CLIENT_KEY_MARKER_PREFIX, clientKeyToken } from "./attachments.js";
+import { writeProblem, writeScope, type Identity, type WriteScope } from "./scope.js";
+import { LinkyError } from "../cli/output.js";
 
 export type AzureAuth = {
   organizationUrl: string;
@@ -84,7 +86,31 @@ export type AzureClient = {
   updateWorkItem(id: number, patch: JsonPatch, opts?: { ifMatchRev?: number }): Promise<WorkItem>;
   uploadAttachment(fileName: string, contentType: string, bytes: Uint8Array): Promise<AttachmentUploadResult>;
   queryByClientKeyMarker(clientKey: string): Promise<number[]>;
+  /** Usuario de la credencial (solo el cliente HTTP). */
+  whoAmI?(): Promise<Identity>;
 };
+
+/**
+ * Cliente que revisa el alcance del rol de área antes de cada escritura (ver scope.ts): cubre a todos los que escriben
+ * por aquí (día, Tasks, horas, entrega planeada). Lee el item vigente y el usuario de la credencial.
+ */
+export function scopedClient(client: AzureClient, scope: WriteScope, me: () => Promise<Identity>): AzureClient {
+  const deny = (problem: string | null) => {
+    if (problem) throw new LinkyError(`Fuera de tu alcance: ${problem}`);
+  };
+  return {
+    ...client,
+    async createWorkItem(typeName, patch) {
+      deny(writeProblem(scope, await me(), { kind: "create", type: typeName, patch }));
+      return client.createWorkItem(typeName, patch);
+    },
+    async updateWorkItem(id, patch, opts) {
+      const current = await client.getWorkItem(id);
+      deny(writeProblem(scope, await me(), { kind: "update", id, patch, fields: current.fields }));
+      return client.updateWorkItem(id, patch, opts);
+    },
+  };
+}
 
 /** Holgado para subir imágenes de evidencia; las herramientas MCP de escritura esperan hasta 180 s. */
 const REQUEST_TIMEOUT_MS = 90_000;
@@ -126,7 +152,16 @@ export function createHttpAzureClient(auth: AzureAuth, fetchImpl: typeof fetch =
     return res;
   }
 
-  return {
+  let me: Promise<Identity> | undefined;
+  const whoAmI = () =>
+    (me ??= api("/_apis/connectionData").then(async (res) => {
+      if (!res.ok) throw new Error(`connectionData HTTP ${res.status}`);
+      const u = ((await res.json()) as { authenticatedUser?: { id?: string; providerDisplayName?: string; properties?: { Account?: { $value?: string } } } }).authenticatedUser;
+      return { id: u?.id || undefined, uniqueName: u?.properties?.Account?.$value || undefined, displayName: u?.providerDisplayName || undefined };
+    }));
+
+  const client: AzureClient = {
+    whoAmI,
     async probePermissions() {
       const notes: string[] = [];
       let canRead = false;
@@ -242,6 +277,9 @@ export function createHttpAzureClient(auth: AzureAuth, fetchImpl: typeof fetch =
       return (data.workItems || []).map((w) => w.id);
     },
   };
+  // Con rol de área (web en modo multi), toda escritura pasa por la revisión de alcance.
+  const scope = writeScope();
+  return scope ? scopedClient(client, scope, whoAmI) : client;
 }
 
 export type MockAzureState = {

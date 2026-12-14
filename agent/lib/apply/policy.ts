@@ -1,18 +1,21 @@
 import type { LinkyProfile, PlannedChange } from "../types.js";
+import { canClose, canCreateHu, type WriteScope } from "../azure/scope.js";
 import { CLOSE_BY_LEADER, isClosedLikeState } from "../azure/states.js";
 
 /**
- * Revalida en apply. Un cierre nunca pasa, aunque el archivo del preview se haya editado a mano.
+ * Revalida en apply, aunque el archivo del preview se haya editado a mano. Sin rol de área (`scope` null: CLI y MCP
+ * locales), un cierre nunca pasa y las HU siguen la política del perfil; con rol, cerrar y crear HU solo scrum y líder.
  */
 export function enforcePoliciesOnChange(
   profile: LinkyProfile,
   change: PlannedChange,
+  scope: WriteScope | null = null,
 ): { ok: true } | { ok: false; reason: string } {
   if (change.op === "create") {
     const typeName = String(change.workItemType);
     if (
       (typeName === "User Story" || /user story|historia/i.test(typeName)) &&
-      profile.huCreation === "scrum_or_third_party_only"
+      (scope ? !canCreateHu(scope) : profile.huCreation === "scrum_or_third_party_only")
     ) {
       return { ok: false, reason: "Política: HU solo las crea scrum/tercero; create rechazado en apply." };
     }
@@ -28,7 +31,7 @@ export function enforcePoliciesOnChange(
     const intent = change.intent;
     const typeHint = change.workItemTypeHint ?? "Task";
 
-    if (intent === "cerrado" || looksLikeCloseStateName(change.toState)) {
+    if ((intent === "cerrado" || looksLikeCloseStateName(change.toState)) && !canClose(scope)) {
       return { ok: false, reason: `Cierre bloqueado: ${CLOSE_BY_LEADER}` };
     }
 

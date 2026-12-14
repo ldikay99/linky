@@ -5,6 +5,7 @@
 import { LinkyError } from "../cli/output.js";
 import { jsonHash } from "../security/hash.js";
 import { azureFetch, azureJsonHeaders, createAzureReader, type AzureCredentials } from "./http.js";
+import { assertInScope, writeScope } from "./scope.js";
 
 export type RecycleTarget = { id: number; type: unknown; title: unknown; state: unknown; project: unknown; rev: number };
 export type RecyclePreview = { preview: RecycleTarget; snapshotHash: string; mostrarAlUsuario: string[] };
@@ -19,11 +20,19 @@ export function assertWorkItemId(raw: unknown): number {
   return id;
 }
 
-/** Lo que se enviaría a la papelera y su huella (no escribe nada). */
+/**
+ * Lo que se enviaría a la papelera y su huella (no escribe nada). Con rol de área, solo lo que está en su alcance
+ * (lo suyo; scrum y líder, también lo de su equipo): se revisa aquí y otra vez al borrar.
+ */
 export async function previewRecycle(access: Access, id: number): Promise<RecyclePreview> {
   const reader = createAzureReader(access);
   const item = await reader.get<{ rev: number; fields: Record<string, unknown> }>(itemPath(id), 1);
   const f = item.fields;
+  const scope = writeScope();
+  if (scope) {
+    const u = (await reader.connectionData(1)).authenticatedUser;
+    assertInScope(scope, { id: u?.id || undefined, uniqueName: u?.properties?.Account?.$value || undefined, displayName: u?.providerDisplayName || undefined }, id, f);
+  }
   const preview: RecycleTarget = { id, type: f["System.WorkItemType"], title: f["System.Title"], state: f["System.State"], project: f["System.TeamProject"], rev: item.rev };
   return {
     preview,

@@ -43,7 +43,8 @@ aplica, queda vacío.
 3. `assignedDisplayName` (`System.AssignedTo`) separado del responsable: `responsibleTag` (`System.Tags`) y
    `responsibleMention` (mención en la descripción).
 4. `huCreation` y `huRefine`: `user_or_ai_with_approval` o `scrum_or_third_party_only`. Con la segunda, al trabajar se
-   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU.
+   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU. En la web en modo multi no lo elige la persona: sale del rol de
+   área que le asigna el admin (`usuario`, `scrum` o `lider`).
 5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y quién cierra en su equipo (Linky no cierra).
 6. Horario: el texto "lun a vie 8:30–18 y viernes 8–17" se interpreta como lunes a jueves 08:30–18:00 y viernes
    08:00–17:00; confírmalo (`confirmScheduleInterpretation: true`). `lunchMinutes` se pregunta, no se inventa.

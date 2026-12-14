@@ -32,6 +32,7 @@ import { parseVaultKey } from "../security/vaultStore.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview } from "../types.js";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from "../azure/states.js";
+import { canClose, writeScope } from "../azure/scope.js";
 import { runAlerts } from "./alertsCmd.js";
 import { runReminders } from "./remindersCmd.js";
 import { argvHelpers, dataDirFrom } from "./args.js";
@@ -161,15 +162,20 @@ const lastDayPreview = () => path.join(linkyDataDir(dataDir), "last-preview.json
 
 const INTENTS: readonly DeliveryIntent[] = DEFAULT_SAFE_INTENTS;
 
-/** --intents '{"<actividad>":"entregado"}' validado. `cerrado` se rechaza: Linky no cierra work items. */
+/**
+ * --intents '{"<actividad>":"entregado"}' validado. `cerrado` se rechaza (Linky no cierra work items) salvo con rol de
+ * área scrum o líder (LINKY_ACCESS, ver azure/scope.ts).
+ */
 function intentsArg(): Record<string, DeliveryIntent> | undefined {
   const raw = arg("--intents");
   if (!raw) return undefined;
   const parsed = parseJsonText<unknown>(raw, "--intents");
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error('--intents debe ser un objeto JSON: {"<actividad>":"entregado"}.');
-  rejectCloseIntents(parsed);
+  const allowClose = canClose(writeScope());
+  rejectCloseIntents(parsed, allowClose);
+  const allowed: readonly DeliveryIntent[] = allowClose ? [...INTENTS, "cerrado"] : INTENTS;
   for (const [k, v] of Object.entries(parsed)) {
-    if (!INTENTS.includes(v as DeliveryIntent)) throw new Error(`--intents: "${k}" tiene "${String(v)}" (usa ${INTENTS.join(", ")}).`);
+    if (!allowed.includes(v as DeliveryIntent)) throw new Error(`--intents: "${k}" tiene "${String(v)}" (usa ${allowed.join(", ")}).`);
   }
   return parsed as Record<string, DeliveryIntent>;
 }

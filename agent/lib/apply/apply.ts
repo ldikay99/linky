@@ -14,6 +14,7 @@ import {
   markUnknown,
 } from "./idempotency.js";
 import { enforcePoliciesOnChange } from "./policy.js";
+import { writeScope } from "../azure/scope.js";
 
 export type ApplyAuthorization = {
   approved: true;
@@ -59,7 +60,7 @@ export async function applyPreview(
   };
 
   for (const change of preview.changes) {
-    const policy = enforcePoliciesOnChange(options.profile, change);
+    const policy = enforcePoliciesOnChange(options.profile, change, writeScope());
     if (!policy.ok) {
       result.blocked.push({ clientKey: change.clientKey, reason: policy.reason });
       continue;

@@ -20,6 +20,7 @@ import { commonlyFilledButMissing, fieldUsage } from "./fieldUsage.js";
 import { fieldsToJsonPatch, pickWritableFields } from "./fields.js";
 import { escapeHtml, htmlToText } from "./html.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
+import { assigneeOf, canClose, outOfScope, samePerson, writeScope, type Identity } from "./scope.js";
 import { CLOSE_BY_LEADER, isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
 import type { ItemStyle } from "./style.js";
 import { sprintForPath } from "./sprint.js";
@@ -185,6 +186,12 @@ const reader = (ctx: Pick<TaskContext, "organizationUrl" | "auth" | "fetchImpl">
 
 const readItem = (ctx: TaskContext, id: number) => reader(ctx).get<WorkItem>(`/_apis/wit/workitems/${id}?$expand=relations&api-version=7.1`);
 
+/** Usuario de la credencial (para el alcance del rol de área). */
+async function identity(ctx: TaskContext): Promise<Identity> {
+  const u = (await reader(ctx).connectionData(1)).authenticatedUser;
+  return { id: u?.id || undefined, uniqueName: u?.properties?.Account?.$value || undefined, displayName: u?.providerDisplayName || undefined };
+}
+
 /** Usuario de la credencial: a quien se asigna la Task si la persona no indica otra cosa. */
 async function currentUser(ctx: TaskContext): Promise<{ user?: string; error?: string }> {
   try {
@@ -274,17 +281,26 @@ function checkEvidence(ev: TaskEvidence | undefined, policy: EvidencePolicy, blo
 
 type ResolvedState = { state?: string; delivered: boolean; error?: string };
 
-/** Estado pedido (intención o nombre exacto) → estado del proceso. Cerrar no se hace por aquí. */
-export function resolveTaskState(meta: ProcessMeta, requested: string): ResolvedState {
+/**
+ * Estado pedido (intención o nombre exacto) → estado del proceso. Cerrar solo con `allowClose` (rol scrum o líder, ver
+ * scope.ts); Removido nunca: eso es la papelera.
+ */
+export function resolveTaskState(meta: ProcessMeta, requested: string, allowClose = false): ResolvedState {
   const names = meta.states.map((s) => s.name).join(" / ");
   const closeMsg = `${CLOSE_BY_LEADER} Aquí solo planeación, en curso o entregado (estados: ${names}).`;
   const exact = meta.states.find((s) => s.name.trim().toLowerCase() === requested.trim().toLowerCase());
   if (exact) {
-    if (isClosedLikeState(exact) || /cerrad|closed|removed|removid/i.test(exact.name) || /completed|removed/i.test(exact.category ?? "")) return { delivered: false, error: closeMsg };
+    const removed = /removed|removid/i.test(exact.name) || /removed/i.test(exact.category ?? "");
+    const closing = isClosedLikeState(exact) || /cerrad|closed/i.test(exact.name) || /completed/i.test(exact.category ?? "");
+    if (removed || (closing && !allowClose)) return { delivered: false, error: closeMsg };
     return { state: exact.name, delivered: stateBaseName(exact.name) === "entregado" || /resolved/i.test(exact.category ?? "") };
   }
   const key = requested.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim().replace(/[\s-]+/g, "_");
-  if (/cerr|close|complet|done|termin/.test(key)) return { delivered: false, error: closeMsg };
+  if (/cerr|close|complet|done|termin/.test(key)) {
+    if (!allowClose) return { delivered: false, error: closeMsg };
+    const r = resolveTargetState(meta, "cerrado");
+    return r.state && !r.needsConfirmation ? { state: r.state, delivered: false } : { delivered: false, error: `${r.reason} Estados del proceso: ${names}.` };
+  }
   const intent: DeliveryIntent | undefined = /plane|to_?do|nuev|new/.test(key) ? "planeado" : /curso|progress|activ|doing/.test(key) ? "en_curso" : /entreg|resolv/.test(key) ? "entregado" : undefined;
   if (!intent) return { delivered: false, error: `Estado "${requested}" no reconocido. Estados del proceso: ${names}.` };
   const r = resolveTargetState(meta, intent);
@@ -392,7 +408,13 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
     if (note) avisos.push(note);
   }
   const assignee = req.assignedTo ?? ctx.profile?.responsibility.assignedEmail ?? ctx.profile?.responsibility.assignedDisplayName ?? ctx.profile?.azure.identityEmail ?? ctx.profile?.azure.identityDisplayName;
-  if (assignee) set(REF.assigned, assignee, req.assignedTo ? "indicado" : "perfil");
+  const scope = writeScope();
+  if (scope?.role === "usuario") {
+    // Rol usuario: sus Tasks van asignadas a su usuario de Azure (el de la credencial), nunca a otra persona.
+    const me = await identity(ctx);
+    if (req.assignedTo && !samePerson(assigneeOf(req.assignedTo), me)) blockers.push(`Fuera de tu alcance: una Task tuya va asignada a ti, no a ${req.assignedTo}.`);
+    set(REF.assigned, me.uniqueName ?? me.displayName, "tu usuario en Azure");
+  } else if (assignee) set(REF.assigned, assignee, req.assignedTo ? "indicado" : "perfil");
   else {
     const me = await currentUser(ctx);
     set(REF.assigned, me.user, "tu usuario en Azure");
@@ -547,7 +569,12 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   const project = String(item.fields["System.TeamProject"] ?? "");
   const type = String(item.fields["System.WorkItemType"] ?? "");
   const client = createHttpAzureClient({ organizationUrl: ctx.organizationUrl, project, ...ctx.auth }, ctx.fetchImpl);
-  if (!TASK_TYPE.test(type)) blockers.push(`#${req.id} es ${type || "otro tipo"}: azure task solo actualiza Tasks.`);
+  // Con rol de área: solo lo suyo (scrum y líder, también lo de su equipo). Scrum y líder cierran también HU.
+  const scope = writeScope();
+  const closer = canClose(scope);
+  const outside = scope ? outOfScope(scope, await identity(ctx), req.id, item.fields) : null;
+  if (outside) blockers.push(`Fuera de tu alcance: ${outside}`);
+  if (!TASK_TYPE.test(type) && !(closer && HU_TYPE.test(type))) blockers.push(`#${req.id} es ${type || "otro tipo"}: azure task solo actualiza Tasks.`);
   const meta = await client.getProcessMeta(type || "Task");
   const has = (ref: string) => meta.fields.some((f) => f.referenceName === ref);
   if (!isOptionalYmd(req.deliveryDate)) blockers.push("La fecha de entrega va en formato YYYY-MM-DD.");
@@ -556,7 +583,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   const currentState = String(item.fields[REF.state] ?? "");
   let delivered = false;
   if (req.state) {
-    const r = resolveTaskState(meta, req.state);
+    const r = resolveTaskState(meta, req.state, closer);
     if (r.error) blockers.push(r.error);
     else if (r.state === currentState) avisos.push(`#${req.id} ya está en ${currentState}: el estado no cambia.`);
     else if (r.state) {

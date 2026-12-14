@@ -80,9 +80,12 @@ export const DEFAULT_SAFE_INTENTS: DeliveryIntent[] = ["planeado", "en_curso", "
 
 export const CLOSE_BY_LEADER = "Linky no cierra work items: el cierre lo hace el líder del equipo.";
 
-/** Un intent `cerrado` se rechaza antes de leer Azure (CLI, MCP, web y adaptador eve). */
-export function rejectCloseIntents(intents: unknown): void {
-  if (!intents || typeof intents !== "object" || Array.isArray(intents)) return;
+/**
+ * Un intent `cerrado` se rechaza antes de leer Azure (CLI, MCP, web y adaptador eve), salvo que el rol de área de la
+ * persona sea scrum o líder (`allowClose`, ver scope.ts).
+ */
+export function rejectCloseIntents(intents: unknown, allowClose = false): void {
+  if (allowClose || !intents || typeof intents !== "object" || Array.isArray(intents)) return;
   const ids = Object.entries(intents).filter(([, v]) => v === "cerrado").map(([k]) => k);
   if (!ids.length) return;
   throw new LinkyError(
