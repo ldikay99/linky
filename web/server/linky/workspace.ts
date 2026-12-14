@@ -16,6 +16,7 @@ import { removeInside } from "../files/safeRemove.js";
 import type { KeyRing } from "../security/crypto.js";
 import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
+import { accessEnv, type AccessStore } from "./access.js";
 
 export type Workspace = {
   /** Persona dueña del espacio (a su nombre quedan los accesos a secretos). */
@@ -25,10 +26,14 @@ export type Workspace = {
   /** Archivos temporales de la web (planes del día, evidencias descifradas para adjuntar). */
   scratchDir: string;
   env: Record<string, string>;
+  /** Alcance del rol de área para el CLI (LINKY_ACCESS), leído en cada llamada: si el admin lo cambia, rige ya. */
+  access?: () => Promise<string>;
 };
 
-export function createWorkspaces(config: Config, keys: KeyRing) {
+/** `store`: para leer el rol de área en cada llamada al CLI (modo multi). Sin él, en multi rige el rol más estrecho. */
+export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessStore) {
   const cache = new Map<string, Workspace>();
+  const access = (userId: string) => () => accessEnv(store, config.tenancy, userId);
 
   /** Clave de la bóveda de la persona, derivada de la maestra (una vez por proceso: el espacio queda en caché). */
   function vaultKey(userId: string): string {
@@ -46,7 +51,7 @@ export function createWorkspaces(config: Config, keys: KeyRing) {
       const linkyDir = process.env.LINKY_DATA_DIR ? path.resolve(process.env.LINKY_DATA_DIR) : path.join(homedir(), ".linky");
       // Sin llavero del sistema (Docker, servidores): bóveda cifrada con clave derivada de la maestra.
       const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) } : {};
-      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env };
+      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env, access: access(user.id) };
     } else {
       const base = path.join(config.dataDir, "users", user.id);
       ws = {
@@ -55,6 +60,7 @@ export function createWorkspaces(config: Config, keys: KeyRing) {
         scratchDir: path.join(base, "scratch"),
         // La bóveda de la persona siempre: un LINKY_SECRET_BACKEND heredado del servidor no la reemplaza.
         env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) },
+        access: access(user.id),
       };
     }
     cache.set(user.id, ws);
@@ -94,7 +100,8 @@ export type CliResult = { ok: boolean; text: string; json: unknown | null; timed
 export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal } = {}): Promise<CliResult> {
   await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
   const auditFile = path.join(ws.scratchDir, `${randomUUID()}.secretos.jsonl`);
-  const env = { ...ws.env, ...opts.env, LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
+  // Siempre se fija (vacío = sin rol de área): un LINKY_ACCESS del proceso del servidor no se hereda.
+  const env = { ...ws.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
   let r: Awaited<ReturnType<typeof runCli>>;
   try {
     r = await runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal });

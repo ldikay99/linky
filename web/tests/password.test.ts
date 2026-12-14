@@ -56,7 +56,7 @@ describe("política de contraseñas", () => {
   });
 
   it("la interfaz y el servidor validan igual", () => {
-    expect(Schemas.acceptInvite.safeParse({ token: "a".repeat(43), password: "corta" }).error?.issues[0].message).toBe(MSG.passwordShort);
+    expect(Schemas.resetPassword.safeParse({ password: "corta" }).error?.issues[0].message).toBe(MSG.passwordShort);
     expect(Schemas.login.safeParse({ email: " Ana@Empresa.CO ", password: "x" }).data).toEqual({ email: "ana@empresa.co", password: "x" });
     expect(Schemas.login.safeParse({ email: "no-es-correo", password: "x" }).error?.issues[0].message).toBe(MSG.emailInvalid);
     expect(Schemas.newUser.safeParse({ name: "A", email: "a@b.co", role: "owner" }).success).toBe(false);

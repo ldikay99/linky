@@ -40,9 +40,10 @@ Se usa de tres formas, con las mismas reglas:
 
 Usa la web de Linky.
 
-1. Tu administrador te envía un enlace de un solo uso (`…/#invitacion=…`). Vence a las 72 horas.
-2. Ábrelo y fija tu contraseña: de 12 a 128 caracteres, sin ser una contraseña común ni contener tu correo o nombre.
-3. Entra con tu correo y contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
+1. Tu administrador te da tu correo (es tu usuario) y una contraseña inicial.
+2. Entra con ellos: Linky te pide cambiarla antes de seguir. La nueva, distinta de la inicial, tiene de 12 a 128
+   caracteres, sin ser una contraseña común ni contener tu correo o nombre.
+3. Después entras con tu correo y tu contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
 4. La **bienvenida** te guía por la configuración inicial, en este orden:
 
 | Paso | Qué haces |
@@ -277,8 +278,8 @@ complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
 **Calendar dice que la dirección iCal ya no funciona.** Se restableció en Google Calendar: copia la nueva y
 conéctala otra vez.
 
-**Olvidé mi contraseña o mi cuenta quedó bloqueada.** Pide a tu administrador un enlace nuevo o que desbloquee tu
-cuenta; el bloqueo también vence solo.
+**Olvidé mi contraseña o mi cuenta quedó bloqueada.** Pide a tu administrador una contraseña nueva o que desbloquee
+tu cuenta; con la nueva entras y Linky te pide cambiarla. El bloqueo también vence solo.
 
 **¿Puedo registrar un fin de semana o festivo?** Sí, si lo pides para esa fecha.
 

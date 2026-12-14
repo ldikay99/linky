@@ -13,6 +13,9 @@ import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import { APPROVALS, LABELS, approvalCard, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
+import { teamOf } from "../linky/access.js";
+import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
+import { areaCan, effectiveAreaRole } from "../../shared/roles.js";
 import type { createWorkspaces } from "../linky/workspace.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
@@ -20,7 +23,8 @@ import { planLocal, summarizeLocal, todayIn } from "./local.js";
 
 export type Emit = (e: StreamEvent) => void;
 
-export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory };
+/** hours: informe de horas (para la herramienta del equipo de scrum y líder); sin él, uno nuevo. */
+export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports };
 
 type StoredUserPart = { type: "text"; text: string } | { type: "attachment"; id: string; name: string; mediaType: string };
 
@@ -111,6 +115,20 @@ export type TurnInput =
   | { kind: "message"; text: string; attachments: Attachment[] }
   | { kind: "approval"; approvalId: string; approve: boolean };
 
+/**
+ * Rol de área que rige para las herramientas (modo multi) y, para scrum y líder, las horas de su equipo: solo las
+ * personas que el admin puso a su cargo (ver linky/access.ts).
+ */
+function areaContext(deps: Deps, user: UserRow): Pick<ToolContext, "areaRole" | "teamHours"> {
+  const areaRole = effectiveAreaRole(user, deps.config.tenancy);
+  if (!areaRole || !areaCan(areaRole).teamView) return { areaRole };
+  const hours = deps.hours ?? createHoursReports();
+  return {
+    areaRole,
+    teamHours: async (sprint) => hours.team(await teamOf(deps.store, user), (u) => deps.workspaces.forUser(u), { sprint }),
+  };
+}
+
 export async function runTurn(deps: Deps, user: UserRow, conversationId: string, input: TurnInput, emit: Emit, signal: AbortSignal): Promise<void> {
   const lock = `${user.id}:${conversationId}`;
   if (busy.has(lock)) throw expected(MSG.busyConversation, 409);
@@ -119,7 +137,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const conv = await deps.store.conversation(user.id, conversationId);
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
-    const ctx: ToolContext = { user, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
+    const ctx: ToolContext = { user, ...areaContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
     const save = () => deps.store.saveConversation(user.id, conversationId, { transcript, history });
 
     if (input.kind === "message") {

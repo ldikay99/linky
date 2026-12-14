@@ -48,7 +48,7 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 | Modo | `LINKY_WEB_TENANCY` | Acceso | Espacio de Linky |
 | --- | --- | --- | --- |
 | `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de la dueña: lo conectado en el CLI aparece conectado |
-| `multi` | `multi` | Correo y contraseña, roles `admin` y `member` | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
+| `multi` | `multi` | Correo y contraseña, roles `admin` y `member`, y rol de área | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
 
 En `multi` no hay inicio de sesión con ventana: se abriría en el servidor. En **Conectores** la persona pega cada
 credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
@@ -241,7 +241,8 @@ npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre 
 - `linky-ca.crt` se instala en los equipos del área como entidad de certificación raíz de confianza (Windows, como
   administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con el certificado del área no
   se instala nada.
-- El enlace que imprime `servidor:cuentas` es el de la primera cuenta admin; las demás se crean en **Personas**.
+- `servidor:cuentas` imprime una sola vez la contraseña inicial de la primera cuenta admin, que debe cambiarla al
+  entrar; las demás cuentas se crean en **Personas**.
 - En Windows con Docker Desktop, el proxy ve como origen la IP de la red de Docker: el filtro por red lo hace el
   firewall de Windows.
 
@@ -294,28 +295,33 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.
 
 ## Cuentas y acceso (modo multi)
 
-Nadie tiene contraseña por defecto: cada persona fija la suya con un enlace de un solo uso (`…/#invitacion=…`, vence
-en `LINKY_WEB_INVITE_HOURS`, 72 h por defecto). La primera cuenta admin se crea con la herramienta de cuentas, con la
-misma configuración del servidor (variables de entorno y base):
+El admin crea cada cuenta en **Personas** con correo (el usuario) y una contraseña inicial. La persona entra con ellos y
+Linky le pide cambiarla antes de seguir: hasta entonces cualquier ruta salvo `GET /api/session`,
+`POST /api/auth/password` y cerrar sesión responde 403 `password-change`, y la nueva debe ser distinta de la inicial. La
+primera cuenta admin se crea con la herramienta de cuentas, con la misma configuración del servidor (variables de
+entorno y base):
 
 ```bash
 npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
 ```
 
-En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**.
+En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**
+(nombre, correo, contraseña inicial, rol en Linky, rol de área, «A cargo de» y etiqueta en Azure). Si alguien olvida su
+contraseña, el admin le pone una nueva en **Personas → Contraseña nueva** (`POST /api/admin/users/:id/password`): cierra
+sus sesiones y la persona la cambia al entrar.
 
 <p align="center">
   <img src="../docs/assets/web-personas.png" alt="Panel Personas: cuentas, roles, auditoría y accesos a secretos" width="760"><br>
-  <sub><b>Personas</b> (admin): crear cuentas, enlace nuevo, rol, desactivar; pestañas de auditoría y accesos a secretos.</sub>
+  <sub><b>Personas</b> (admin): crear cuentas, contraseña nueva, roles, desactivar; pestañas de auditoría y accesos a secretos.</sub>
 </p>
 
 | Comando de `web:cuentas` | Qué hace |
 | --- | --- |
-| `admin --correo … --nombre …` | Crea una cuenta admin y da su enlace. |
-| `enlace --correo …` | Enlace nuevo para fijar contraseña; invalida los anteriores y quita el bloqueo. |
+| `admin --correo … --nombre …` | Crea una cuenta admin con una contraseña inicial al azar, que se muestra una sola vez en la terminal; debe cambiarla al entrar. |
+| `clave --correo …` | Contraseña inicial nueva al azar; quita el bloqueo y cierra las sesiones de esa cuenta. |
 | `desbloquear --correo …` | Quita el bloqueo por intentos fallidos. |
-| `duena --correo …` | Pone correo a la dueña de una instalación `single`, la reactiva y da su enlace, para que entre en `multi` con sus conversaciones. Sus conexiones del CLI no pasan: en `multi` tiene su propio espacio. |
-| `lista` | Cuentas con correo, nombre, rol y estado. |
+| `duena --correo …` | Pone correo y contraseña inicial a la dueña de una instalación `single`, la reactiva, para que entre en `multi` con sus conversaciones. Sus conexiones del CLI no pasan: en `multi` tiene su propio espacio. |
+| `lista` | Cuentas con correo, nombre, rol, rol de área y estado. |
 
 | Tema | Regla |
 | --- | --- |
@@ -324,7 +330,7 @@ En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuenta
 | Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea en Personas o con `web:cuentas`. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. "Cerrar sesión" cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
-| Roles | `admin` gestiona cuentas (crear, rol, desactivar, desbloquear, enlace nuevo) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo. Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
+| Roles | `admin` gestiona cuentas (crear, roles, desactivar, desbloquear, contraseña nueva) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo. El admin también asigna el rol de área (`usuario`, `scrum`, `lider`), a quién tiene a cargo cada scrum o líder y su etiqueta en Azure; scrum y líder ven las horas de su equipo (pestaña **Mi equipo**). Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
 | Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
 | Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico, acción, resultado y almacén; nunca el valor. Personas → Secretos (`GET /api/admin/secret-access`). |
 
@@ -335,9 +341,8 @@ Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás d
 | --- | --- |
 | Cualquiera | 600 |
 | Inicio de sesión | 30 |
-| Aceptar invitación | 20 |
 | Cambiar contraseña | 10 |
-| Crear cuenta o enlace nuevo (admin) | 30 |
+| Crear cuenta o contraseña nueva (admin) | 30 |
 | Chat | 40 |
 | Subir adjunto | 60 |
 | Transcribir (un trozo de dictado) | 30 |
@@ -581,7 +586,6 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
-| `LINKY_WEB_INVITE_HOURS` | `72` | Vigencia de los enlaces para activar la cuenta o fijar contraseña. |
 | `DATABASE_URL` | | PostgreSQL (`postgres://usuario@servidor:5432/base`). En Docker se pasa como `LINKY_WEB_DATABASE_URL`. |
 | `LINKY_WEB_DATABASE_PASSWORD_FILE` | | Archivo con la contraseña de la base; tiene prioridad sobre la de la URL. |
 | `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL. |

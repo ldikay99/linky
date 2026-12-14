@@ -36,7 +36,7 @@ async function main() {
   const store = await openStore(config.dataDir, keys, config.database);
   await attachSecretAccessLog(store, (e) => process.stderr.write(`No se pudo registrar un acceso a secretos: ${e.message}\n`));
   const files = createFiles(config.dataDir, keys, store, { maxUploadBytes: config.maxUploadBytes, ...config.files });
-  const workspaces = createWorkspaces(config, keys);
+  const workspaces = createWorkspaces(config, keys, store);
   const ai = createAi(config);
   const memory = createMemory(store, ai.embedder);
   const connectors = createConnectors();

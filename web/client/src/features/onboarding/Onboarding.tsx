@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { AREA_ROLE_LABEL, areaCan } from "../../../../shared/roles";
 import type { ConnectorsResponse, MeetingItem, OnboardingStepId, ProfileForm, SessionInfo } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
@@ -141,19 +142,26 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
         <Field label="Almuerzo hasta" error={err("lunchEnd")}>{(id) => <Input id={id} type="time" value={f.lunchEnd} onChange={(e) => set("lunchEnd", e.target.value)} />}</Field>
       </div>
       <div className="form__grid">
-        <Field label="¿Quién crea las HU?">
-          {(id) => (
-            <Select
-              id={id}
-              value={f.huCreation}
-              onChange={(v) => set("huCreation", v)}
-              options={[
-                { value: "scrum_or_third_party_only", label: "Mi líder o el scrum" },
-                { value: "user_or_ai_with_approval", label: "Yo, con mi aprobación" },
-              ]}
-            />
-          )}
-        </Field>
+        {session.user.areaRole ? (
+          // Con rol de área (modo multi), quién crea las HU lo define el rol que asigna el admin.
+          <Field label="¿Quién crea las HU?" hint={`Lo define tu rol de área (${AREA_ROLE_LABEL[session.user.areaRole]}), que asigna quien administra Linky.`}>
+            {(id) => <Input id={id} readOnly value={areaCan(session.user.areaRole!).createHu ? "Yo, con mi aprobación" : "Mi líder o el scrum"} />}
+          </Field>
+        ) : (
+          <Field label="¿Quién crea las HU?">
+            {(id) => (
+              <Select
+                id={id}
+                value={f.huCreation}
+                onChange={(v) => set("huCreation", v)}
+                options={[
+                  { value: "scrum_or_third_party_only", label: "Mi líder o el scrum" },
+                  { value: "user_or_ai_with_approval", label: "Yo, con mi aprobación" },
+                ]}
+              />
+            )}
+          </Field>
+        )}
         <Field label="¿Quién cierra tus Tasks?">
           {(id) => (
             <Select

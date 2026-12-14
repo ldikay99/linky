@@ -7,7 +7,7 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 ## Contenido
 
 1. [Instalación en el servidor](#instalación-en-el-servidor)
-2. [Cuentas e invitaciones](#cuentas-e-invitaciones)
+2. [Cuentas](#cuentas)
 3. [Roles](#roles)
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
 5. [Actualizaciones](#actualizaciones)
@@ -44,20 +44,24 @@ npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre 
    certificado del área (`.secrets/tls/linky.crt` y `linky.key`) no se instala nada.
 3. **Firewall**: los puertos se publican solo en `LINKY_SERVER_IP`. En Windows con Docker Desktop el filtro por red lo
    hace el firewall (regla de ejemplo en [web/README.md](../web/README.md#instalar)).
-4. **Primera cuenta admin**: el comando anterior imprime su enlace de activación. Entrégalo a esa persona.
+4. **Primera cuenta admin**: el comando anterior imprime una sola vez su contraseña inicial. Entrégasela a esa persona: la cambia al
+   entrar.
 5. **Comprobar**: `npm run servidor:ps` debe mostrar los tres servicios sanos, y la web abrir en
    `https://<LINKY_SERVER_NAME>`.
 
 Las personas no configuran su IA: el proveedor y la clave los define quien despliega.
 
-## Cuentas e invitaciones
+## Cuentas
 
-Nadie tiene contraseña por defecto. Cada persona fija la suya con un enlace de un solo uso que vence en
-`LINKY_WEB_INVITE_HOURS` (72 h).
+Las cuentas las crea el admin con el correo de la persona como usuario y una contraseña inicial. La persona entra con
+ellos y Linky le pide cambiarla antes de hacer cualquier otra cosa; la nueva debe ser distinta de la inicial.
 
-- **Crear una cuenta**: en la web, menú de tu cuenta → **Personas** → nombre, correo y rol (**Miembro** o **Admin**) → **Crear cuenta**; copia el enlace que aparece y envíaselo a la persona.
-- **Enlace nuevo** (invitación vencida, contraseña olvidada): en **Personas**, o
-  `npm run servidor:cuentas -- enlace --correo <correo>`. Invalida los anteriores y quita el bloqueo.
+- **Crear una cuenta**: en la web, menú de tu cuenta → **Personas** → nombre, correo, contraseña inicial, rol en Linky
+  (**Miembro** o **Admin**), rol de área, «A cargo de» y etiqueta en Azure → **Crear cuenta**; entrega la contraseña
+  inicial a la persona.
+- **Contraseña nueva** (la olvidó): en **Personas** → **Contraseña nueva**, o
+  `npm run servidor:cuentas -- clave --correo <correo>` (genera una al azar y la muestra una vez). Cierra sus sesiones,
+  quita el bloqueo y la persona la cambia al entrar.
 - **Desbloquear** (5 intentos fallidos por cuenta, 20 por IP): en **Personas**, o
   `npm run servidor:cuentas -- desbloquear --correo <correo>`. El bloqueo también vence solo (1 minuto, y se duplica
   con cada fallo hasta 1 hora).
@@ -76,7 +80,12 @@ Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acc
 | Rol | Quién | Puede |
 |---|---|---|
 | `member` | Cada persona del área | Registrar su propio día y gestionar lo suyo |
-| `admin` | Responsable de Linky | Lo mismo, más crear, desactivar y desbloquear cuentas, asignar roles, generar enlaces y consultar auditoría y accesos a secretos |
+| `admin` | Responsable de Linky | Lo mismo, más crear, desactivar y desbloquear cuentas, asignar roles, poner contraseñas nuevas y consultar auditoría y accesos a secretos |
+
+Además, cada cuenta tiene un **rol de área** que solo asigna el admin y rige en el servidor: `usuario` (crea y trabaja
+sus Tasks bajo HU existentes), `scrum` (crea y cierra HU y Tasks de su equipo y las propias) y `lider` (sus propias HU y
+Tasks, cierra las de su equipo). Scrum y líder ven las horas de su equipo, formado por las personas que el admin les
+pone «A cargo de» y, en Azure, por lo que lleva su etiqueta. Detalle en [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
 
 Ningún rol puede leer conversaciones, memoria, adjuntos ni tokens de otra persona, ni aprobar en su nombre: están
 cifrados con claves por persona. Un admin no puede cambiar su propio rol ni desactivarse. Detalle y política de

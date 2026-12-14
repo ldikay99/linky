@@ -10,7 +10,7 @@ import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { MSG } from "../shared/messages.js";
-import type { AccountLink, AdminUser, SecretAccessEntry } from "../shared/protocol.js";
+import type { AdminUser, SecretAccessEntry } from "../shared/protocol.js";
 import { loadConfig } from "../server/config.js";
 import { runCuentas } from "../server/cuentas.js";
 import { cli, createWorkspaces } from "../server/linky/workspace.js";
@@ -19,7 +19,7 @@ import { SESSION_COOKIE, createAuth, csrfFor } from "../server/security/auth.js"
 import { sha256 } from "../server/security/crypto.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "../server/security/secretAccess.js";
 import { SQLITE_FILE } from "../server/store/sqlite.js";
-import { Browser, FAST, GOOD, HOST, ORIGIN, addMember, bootstrapAdmin, makeApp, tokenOf } from "./harness.js";
+import { Browser, FAST, GOOD, HOST, INITIAL, ORIGIN, addMember, bootstrapAdmin, makeApp } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, rawPool } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -103,7 +103,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const s = await b.session();
     expect(s.body.user).toMatchObject({ email: "admin@empresa.co", role: "admin" });
     const actions = (await a.store.auditEntries(50)).map((e) => e.action);
-    expect(actions).toEqual(expect.arrayContaining(["auth.login.ok", "auth.login.failed", "auth.password.set"]));
+    expect(actions).toEqual(expect.arrayContaining(["auth.login.ok", "auth.login.failed", "auth.password.changed", "cuentas.admin.created"]));
     // La auditoría no guarda contraseñas ni correos.
     expect(JSON.stringify(await a.store.auditEntries(50))).not.toMatch(/frase|@empresa/);
   });
@@ -121,18 +121,32 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     expect(admin.csrf).toBe(csrfFor(admin.sid!));
   });
 
-  it("política de contraseña: corta, común o con el nombre se rechaza; el enlace sirve una sola vez", async () => {
+  it("política de contraseña: corta, común o con el nombre se rechaza; la inicial del admin solo sirve para cambiarla", async () => {
     const a = await makeApp(backend, "multi");
     const admin = await bootstrapAdmin(a);
-    const r = await admin.req("POST", "/api/admin/users", { name: "Carla Ruiz", email: "carla@empresa.co", role: "member" });
-    const token = tokenOf((r.body as unknown as AccountLink).link);
+    const add = (password: string) => admin.req("POST", "/api/admin/users", { name: "Carla Ruiz", email: "carla@empresa.co", role: "member", password });
+    expect((await add("corta")).body.error).toBe(MSG.passwordShort);
+    expect((await add("password1234")).body.error).toBe(MSG.passwordCommon);
+    expect((await add("carla es la mejor del área")).body.error).toBe(MSG.passwordPersonal);
+    expect(await a.store.userByEmail("carla@empresa.co")).toBeNull();
+    expect((await add(INITIAL)).body).toMatchObject({ mustChangePassword: true, hasPassword: true, areaRole: "usuario" });
     const b = new Browser(a);
-    expect((await b.req("POST", "/api/auth/accept", { token, password: "corta" })).body.error).toBe(MSG.passwordShort);
-    expect((await b.req("POST", "/api/auth/accept", { token, password: "password1234" })).body.error).toBe(MSG.passwordCommon);
-    expect((await b.req("POST", "/api/auth/accept", { token, password: "carla es la mejor del área" })).body.error).toBe(MSG.passwordPersonal);
-    expect((await b.req("POST", "/api/auth/accept", { token, password: GOOD })).status).toBe(200);
-    expect((await new Browser(a).req("POST", "/api/auth/accept", { token, password: GOOD })).body.error).toBe(MSG.inviteInvalid);
-    expect((await new Browser(a).req("POST", "/api/auth/accept", { token: "x".repeat(43), password: GOOD })).body.error).toBe(MSG.inviteInvalid);
+    expect((await b.login("carla@empresa.co", INITIAL)).status).toBe(200);
+    // Con la contraseña inicial solo puede ver su sesión, cambiarla o salir.
+    expect((await b.session()).body.user).toMatchObject({ mustChangePassword: true });
+    for (const [method, url] of [["GET", "/api/conversations"], ["GET", "/api/memory"], ["POST", "/api/chat"]] as const) {
+      expect((await b.req(method, url, {})).body, `${method} ${url}`).toEqual({ error: MSG.passwordChangeRequired, code: "password-change" });
+    }
+    expect((await b.req("POST", "/api/auth/password", { current: INITIAL, next: INITIAL })).body.error).toBe(MSG.passwordSame);
+    expect((await b.req("POST", "/api/auth/password", { current: INITIAL, next: "carla es la mejor del área" })).body.error).toBe(MSG.passwordPersonal);
+    expect((await b.req("POST", "/api/auth/password", { current: INITIAL, next: GOOD })).status).toBe(200);
+    expect((await b.session()).body.user).toMatchObject({ mustChangePassword: false });
+    expect((await b.req("GET", "/api/conversations")).status).toBe(200);
+    // Ya no hay enlaces de invitación: ni la ruta para aceptarlos ni la del admin para darlos.
+    expect((await new Browser(a).req("POST", "/api/auth/accept", { token: "x".repeat(43), password: GOOD })).status).toBe(401);
+    expect((await b.req("POST", "/api/auth/accept", { token: "x".repeat(43), password: GOOD })).status).toBe(404);
+    const carla = (await a.store.userByEmail("carla@empresa.co"))!;
+    expect((await admin.req("POST", `/api/admin/users/${carla.id}/link`)).status).toBe(404);
   });
 
   it("bloqueo por cuenta: tras 5 fallos ni la contraseña correcta entra; se desbloquea por tiempo y por un admin", async () => {
@@ -248,10 +262,11 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
     for (const [method, url, body] of [
       ["GET", "/api/admin/users"],
-      ["POST", "/api/admin/users", { name: "X", email: "x@empresa.co", role: "admin" }],
+      ["POST", "/api/admin/users", { name: "X", email: "x@empresa.co", role: "admin", password: INITIAL }],
       ["PATCH", `/api/admin/users/${adminId}`, { disabled: true }],
+      ["PATCH", `/api/admin/users/${user.id}`, { areaRole: "lider" }],
       ["POST", `/api/admin/users/${user.id}/unlock`],
-      ["POST", `/api/admin/users/${adminId}/link`],
+      ["POST", `/api/admin/users/${adminId}/password`, { password: INITIAL }],
       ["GET", "/api/admin/audit"],
       ["GET", "/api/admin/secret-access"],
     ] as const) {
@@ -261,12 +276,13 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     }
     expect(await a.store.userByEmail("x@empresa.co")).toBeNull();
     expect((await a.store.userById(adminId))?.disabledAt).toBeNull();
-    expect((await a.store.auditEntries(100)).filter((e) => e.action === "auth.forbidden")).toHaveLength(7);
+    expect((await a.store.userById(user.id))?.areaRole).toBe("usuario");
+    expect((await a.store.auditEntries(100)).filter((e) => e.action === "auth.forbidden")).toHaveLength(8);
     // Lo suyo sí.
     expect((await member.session()).body.user).toMatchObject({ role: "member" });
     expect((await member.req("GET", "/api/conversations")).status).toBe(200);
     // El admin: correo repetido, su propia cuenta y roles.
-    expect((await admin.req("POST", "/api/admin/users", { name: "Otra", email: "MEMO@empresa.co", role: "member" })).body.error).toBe(MSG.emailTaken);
+    expect((await admin.req("POST", "/api/admin/users", { name: "Otra", email: "MEMO@empresa.co", role: "member", password: INITIAL })).body.error).toBe(MSG.emailTaken);
     expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "member" })).body.error).toBe(MSG.selfChange);
     expect((await admin.req("PATCH", `/api/admin/users/${user.id}`, { role: "admin" })).body).toMatchObject({ role: "admin" });
     expect((await member.req("GET", "/api/admin/users")).status).toBe(200);
@@ -321,19 +337,29 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     }
   }, 120_000);
 
-  it("desactivar: la cuenta pierde sus sesiones, no inicia sesión y su enlace deja de servir; reactivar la devuelve", async () => {
+  it("desactivar: la cuenta pierde sus sesiones y no inicia sesión; reactivar la devuelve; el admin pone una contraseña nueva", async () => {
     const a = await makeApp(backend, "multi");
     const admin = await bootstrapAdmin(a);
     const { browser: member, user } = await addMember(a, admin, "dani@empresa.co");
-    const pendingLink = (await admin.req("POST", `/api/admin/users/${user.id}/link`)).body as unknown as AccountLink;
     expect((await admin.req("PATCH", `/api/admin/users/${user.id}`, { disabled: true })).body).toMatchObject({ disabled: true });
     expect((await member.session()).status).toBe(401);
     const again = await new Browser(a).login("dani@empresa.co", GOOD);
     expect(again.status).toBe(401);
     expect(again.body.error).toBe(MSG.loginFailed);
-    expect((await new Browser(a).req("POST", "/api/auth/accept", { token: tokenOf(pendingLink.link), password: GOOD })).body.error).toBe(MSG.inviteInvalid);
+    expect((await admin.req("POST", `/api/admin/users/${user.id}/password`, { password: INITIAL })).body.error).toBe(MSG.userDisabled);
     await admin.req("PATCH", `/api/admin/users/${user.id}`, { disabled: false });
-    expect((await new Browser(a).login("dani@empresa.co", GOOD)).status).toBe(200);
+    const back = new Browser(a);
+    expect((await back.login("dani@empresa.co", GOOD)).status).toBe(200);
+    // Contraseña nueva del admin: cierra sus sesiones y la persona la cambia al entrar.
+    expect((await admin.req("POST", `/api/admin/users/${user.id}/password`, { password: INITIAL })).body).toMatchObject({ mustChangePassword: true });
+    expect((await back.session()).status).toBe(401);
+    expect((await new Browser(a).login("dani@empresa.co", GOOD)).status).toBe(401);
+    const fresh = new Browser(a);
+    expect((await fresh.login("dani@empresa.co", INITIAL)).status).toBe(200);
+    expect((await fresh.req("GET", "/api/conversations")).status).toBe(403);
+    // Ni su propia contraseña por esta ruta (para eso cambia la suya).
+    const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
+    expect((await admin.req("POST", `/api/admin/users/${adminId}/password`, { password: INITIAL })).body.error).toBe(MSG.selfChange);
   });
 
   it("la sesión, el Origin y el rol se deciden por la ruta que responde: una URL codificada no los esquiva", async () => {
@@ -374,21 +400,21 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
 
   it("límites de peticiones por sesión validada o por IP: una cookie inventada en cada intento no abre un cupo nuevo", async () => {
     const a = await makeApp(backend, "multi", {}, FAST, true);
-    // /api/auth/accept: 20 por minuto. Cada intento con una cookie distinta y la misma IP.
+    // /api/auth/login: 30 por minuto. Cada intento con una cookie distinta y la misma IP.
     const statuses: number[] = [];
-    for (let i = 0; i < 21; i++) {
+    for (let i = 0; i < 31; i++) {
       const r = await a.app.inject({
         method: "POST",
-        url: "/api/auth/accept",
+        url: "/api/auth/login",
         headers: { host: HOST, origin: ORIGIN, "content-type": "application/json", cookie: `${SESSION_COOKIE}=${randomBytes(24).toString("base64url")}` },
         remoteAddress: "203.0.113.77",
-        payload: JSON.stringify({ token: "x".repeat(43), password: GOOD }),
+        payload: JSON.stringify({ email: "no-es-correo", password: GOOD }),
       });
       statuses.push(r.statusCode);
-      if (i === 20) expect(r.json()).toEqual({ error: MSG.tooMany });
+      if (i === 30) expect(r.json()).toEqual({ error: MSG.tooMany });
     }
-    expect(statuses.slice(0, 20).every((s) => s === 400)).toBe(true);
-    expect(statuses[20]).toBe(429);
+    expect(statuses.slice(0, 30).every((s) => s === 400)).toBe(true);
+    expect(statuses[30]).toBe(429);
     // Con sesión, el cupo es de cada persona aunque compartan IP (la salida de una oficina).
     const admin = await bootstrapAdmin(a);
     const { browser: ana } = await addMember(a, admin, "ana.cupo@empresa.co", "Ana Cupo", "203.0.113.90");
@@ -435,29 +461,31 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
 });
 
 describe.each(BACKENDS)("herramienta de cuentas en %s", (backend) => {
-  it("crea el primer admin sin contraseña por defecto, da enlaces, desbloquea y pasa la dueña a modo multi", async () => {
+  it("crea el primer admin con una contraseña inicial al azar, da otra nueva, desbloquea y pasa la dueña a modo multi", async () => {
     const a = await makeApp(backend, "multi");
-    const run = (...args: string[]) => runCuentas(args, { config: a.config, store: a.store });
+    const run = (...args: string[]) => runCuentas(args, { config: a.config, store: a.store, passwordParams: FAST });
+    const initial = (r: { lines: string[] }) => r.lines.join("\n").match(/Contraseña inicial[^:]*: (\S+)/)![1];
     expect((await run("lista")).lines).toEqual(["No hay cuentas."]);
     expect((await run("admin", "--correo", "no-es-correo", "--nombre", "X")).ok).toBe(false);
     expect((await run("admin", "--correo", "jefa@empresa.co")).ok).toBe(false);
     const created = await run("admin", "--correo", "jefa@empresa.co", "--nombre", "Jefa Área");
     expect(created.ok).toBe(true);
+    expect(created.lines.join("\n")).not.toMatch(/invitacion|https?:\/\//);
     const u = (await a.store.userByEmail("jefa@empresa.co"))!;
-    expect(u.role).toBe("admin");
-    expect(await a.store.passwordHash(u.id)).toBeNull();
-    // Sin contraseña no hay forma de entrar: solo con el enlace.
-    expect((await new Browser(a).login("jefa@empresa.co", "")).status).toBe(400);
+    expect(u).toMatchObject({ role: "admin", mustChangePassword: true });
+    expect(await a.store.passwordHash(u.id)).toMatch(/^\$argon2id\$/);
     expect((await run("admin", "--correo", "jefa@empresa.co", "--nombre", "Otra")).ok).toBe(false);
     await a.store.addFailure(accountKey("jefa@empresa.co"), 60_000);
     await a.store.lockThrottle(accountKey("jefa@empresa.co"), Date.now() + 60_000);
     expect((await run("desbloquear", "--correo", "jefa@empresa.co")).ok).toBe(true);
     expect(await a.store.throttle(accountKey("jefa@empresa.co"))).toBeNull();
-    const link = (await run("enlace", "--correo", "jefa@empresa.co")).lines.join("\n").match(/#invitacion=(\S+)/)![1];
-    // El enlace nuevo invalida el anterior.
-    const first = created.lines.join("\n").match(/#invitacion=(\S+)/)![1];
-    expect((await new Browser(a).req("POST", "/api/auth/accept", { token: first, password: GOOD })).status).toBe(400);
-    expect((await new Browser(a).req("POST", "/api/auth/accept", { token: link, password: GOOD })).status).toBe(200);
+    const next = initial(await run("clave", "--correo", "jefa@empresa.co"));
+    // La contraseña nueva reemplaza a la anterior; con ella entra y debe cambiarla.
+    expect((await new Browser(a).login("jefa@empresa.co", initial(created))).status).toBe(401);
+    const b = new Browser(a);
+    expect((await b.login("jefa@empresa.co", next)).status).toBe(200);
+    expect((await b.session()).body.user).toMatchObject({ mustChangePassword: true });
+    expect((await run("enlace", "--correo", "jefa@empresa.co")).ok).toBe(false);
     // Dueña de una instalación single que pasa a multi: conserva su cuenta (y sus datos) y entra con correo.
     const owner = await a.store.createUser("Dueña", null, "owner");
     const d = await run("duena", "--correo", "duena@empresa.co");

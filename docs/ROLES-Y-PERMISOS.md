@@ -1,9 +1,9 @@
 # Roles, permisos y aprobación de escrituras
 
-Cada persona registra y ve solo su propio trabajo. El rol amplía lo que se puede administrar en la web, nunca el acceso
-al trabajo de otra persona.
+Cada persona registra y ve su propio trabajo. Hay dos roles por cuenta: el de **plataforma** (qué administra en la
+web) y el de **área** (qué hace en Azure y qué ve de su equipo). Los dos los asigna solo el administrador.
 
-## Roles
+## Roles de plataforma
 
 | Rol | En el código | Quién | Para qué |
 |---|---|---|---|
@@ -11,45 +11,83 @@ al trabajo de otra persona.
 | admin | `admin` | Responsable de Linky en el área | Lo mismo, más gestionar cuentas y consultar la auditoría |
 | dueña | `owner` | La persona de una instalación en su propio equipo (modo `single`) | Permisos de admin |
 
-El servidor valida el rol en cada ruta: una ruta de admin responde 403 a un `member` y queda en la auditoría. Las
-reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servidor y la interfaz.
+## Roles de área
 
-| Vista o acción de la web | Disponible | Si se pide sin estarlo |
-|---|---|---|
-| Personas (cuentas, auditoría, accesos a secretos) | admin y dueña; la interfaz la muestra solo en modo `multi` | 403 a un `member` |
-| Plataforma (salud, respaldos, prueba de restauración, alertas) | admin y dueña, en la misma hoja Personas | 403 a un `member` |
-| Informe de horas propio (Azure contra Ripor por día del sprint) | Toda persona con sesión | |
-| Informe de horas del área y su CSV | admin y dueña | 403 a un `member` |
-| Repositorios (buscar en Azure con el token de la persona, vincular, quitar) | Siempre | |
-| Iniciar sesión en Google, Ripor o Google Chat | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1` | 409: sin pantalla, o en `multi`, donde la ventana se abriría en el servidor |
-| Conectar Ripor (sesión pegada) y Calendar (dirección iCal) | Siempre | |
-| Iniciar sesión, aceptar invitación, cambiar contraseña | Modo `multi` | 409 en `single` (se entra directo) |
+Rigen en modo `multi` (servidor del área). En modo `single`, el CLI y el MCP la persona es su propia admin y rige su
+perfil (`huCreation`), como siempre.
 
-## Permisos
+| Rol | En el código | Sus HU y Tasks | Las de su equipo | Crea HU | Cierra | Ve de su equipo |
+|---|---|---|---|---|---|---|
+| Usuario | `usuario` | Crea Tasks bajo HU existentes y las trabaja | No | No | No | Nada |
+| Scrum | `scrum` | Sí | Crea, actualiza y cierra HU y Tasks | Sí | Sí | Horas del sprint por persona y día |
+| Líder | `lider` | Sí | Actualiza y cierra | Sí | Sí | Horas del sprint por persona y día |
 
-| Acción | user | admin |
-|---|---|---|
-| Conversar con el asistente y adjuntar evidencias | Sí | Sí |
-| Conectar sus cuentas | Azure con PAT, Ripor con la sesión pegada y Calendar con la dirección iCal; Gmail y Chat solo en modo `single` con pantalla | Igual |
-| Registrar repositorios para evidencia de desarrollo | Solo en modo `single` | Solo en modo `single` |
-| Ver y aprobar las vistas previas de sus registros | Sí | Sí |
-| Ver y borrar sus conversaciones, memoria y adjuntos | Sí | Sí |
-| Crear, desactivar y desbloquear cuentas, asignar roles, generar enlaces | No | Sí, salvo su propia cuenta y la de la dueña (409) |
-| Ver sus recordatorios del registro diario, activarlos o apagarlos y elegir su hora | Sí | Sí |
-| Ver quién tiene días por registrar (solo conteo y fechas, nunca el contenido de sus registros) | No | Sí |
-| Consultar la auditoría y los accesos a secretos | No | Sí |
-| Ver las horas por día de otras personas (informe del área) | No | Sí: solo horas, sin Tasks, conversaciones ni credenciales |
-| Ver conversaciones, memoria, adjuntos o tokens de otra persona | No | No |
-| Aprobar o aplicar registros en nombre de otra persona | No | No |
+El asistente ayuda a todos por igual a analizar y redactar; lo que cambia es lo que puede escribir.
 
-El informe del área lo arma el servidor corriendo `report hours` con el espacio y las credenciales de cada persona activa:
-el admin recibe horas por día y totales, nunca una credencial. Cada consulta o exportación queda en la auditoría.
+### Equipo de un scrum o líder
 
-La web no tiene ruta para leer el contenido ni los secretos de otra persona. Están cifrados con claves por persona
-derivadas de la clave maestra, que custodia quien opera el servidor ([DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#claves)).
+El admin define el equipo en **Personas**:
 
-Quien opera el servidor crea la primera cuenta admin y resuelve accesos con `web:cuentas`; contraseñas, bloqueo y
-sesiones en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi).
+- **A cargo de**: a cada persona le asigna su scrum o líder (una cuenta activa con ese rol).
+- **Etiqueta en Azure**: a cada scrum o líder, la etiqueta que su equipo pone en las Tasks (`System.Tags`, p. ej.
+  `DAVIS DIAZ`).
+
+Con eso:
+
+- **En la web**, su equipo son las personas activas que el admin puso a su cargo. Es lo único que decide qué ve de
+  otras personas; nadie se agrega solo a un equipo.
+- **En Azure**, puede escribir en lo asignado a él, en lo que lleva su etiqueta («todos los que lo etiquetan están a
+  su cargo») y en lo asignado al correo de una persona de su equipo.
+
+## Qué ve y qué puede hacer cada rol
+
+| Vista o acción | Usuario | Scrum | Líder | Admin |
+|---|---|---|---|---|
+| Su chat, memoria, adjuntos, conectores, recordatorios e informe de horas | Sí | Sí | Sí | Sí |
+| Herramientas del chat | Las de su trabajo | Más `equipo_horas` | Más `equipo_horas` | Según su rol de área |
+| Crear HU (`allow_hu_create` lo fija el servidor por rol) | No | Sí | Sí | Según su rol de área |
+| Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las suyas y las de su equipo | Según su rol de área |
+| Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo suyo y lo de su equipo | Según su rol de área |
+| Informe de horas de su equipo (`GET /api/team/reports/hours`, pestaña **Mi equipo**) | 403 | Sí | Sí | Según su rol de área |
+| Personas, Plataforma, Incorporación, Registro diario, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | 403 | Sí, solo en `multi` |
+| Informe de horas del área y su CSV | 403 | 403 | 403 | Sí |
+| Asignar rol de plataforma, rol de área, persona a cargo y etiqueta | 403 | 403 | 403 | Sí (su propio rol de plataforma no) |
+| Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | 403 | Sí, salvo la suya y la de la dueña (409) |
+| Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 | 404 |
+| Aprobar o aplicar registros en nombre de otra persona | No | No | No | No |
+| Iniciar sesión en Google, Ripor o Google Chat con ventana | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1`; si no, 409 | | | |
+
+Un id ajeno en la dirección o en la API responde como si no existiera (404) y una ruta que el rol no tiene responde 403
+y queda en la auditoría. Lo prueban `web/tests/access.test.ts` (todas las rutas, ids ajenos, admin y member),
+`web/tests/roles.test.ts` (rol de área, equipo, herramientas) y `tests/area-scope.test.ts` (alcance en Azure).
+
+## Cómo lo hace cumplir el servidor
+
+| Capa | Qué revisa |
+|---|---|
+| Rutas (`security/auth.ts`, `reports.ts`) | Sesión, CSRF, rol de plataforma (`config.role`) y rol de área en la ruta del equipo |
+| Herramientas (`linky/tools.ts`) | `buildToolSet` da a cada rol solo sus herramientas y su esquema; `runTool` y `runApproved` lo revisan otra vez antes de escribir |
+| CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla). Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera |
+| Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; la persona no lo elige |
+
+Sin `LINKY_ACCESS` (CLI y MCP locales, modo `single`) no hay alcance de rol: limitan el PAT y el perfil, y Linky no
+cierra work items. Un `LINKY_ACCESS` ilegible cuenta como `usuario`.
+
+## Cuentas y sesiones
+
+- Las crea el admin en **Personas** con nombre, correo (usuario), contraseña inicial, rol de plataforma, rol de área,
+  persona a cargo y etiqueta. Sin enlaces de invitación ni enlaces mágicos.
+- Con la contraseña inicial (o la que pone el admin si la olvidó) solo puede ver su sesión, cambiarla o salir: el resto
+  responde 403 `password-change` hasta que la cambie por una suya, distinta de la inicial.
+- La persona cambia su contraseña cuando quiera; eso cierra sus otras sesiones.
+- Cada inicio de sesión crea una sesión nueva y propia (cookie `HttpOnly`, `Secure`, `SameSite=Strict`).
+
+Quien opera el servidor crea la primera cuenta admin con `web:cuentas` (contraseña inicial al azar, mostrada una vez);
+contraseñas, bloqueo y sesiones en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi).
+
+Los informes de equipo y del área los arma el servidor corriendo `report hours` con el espacio y las credenciales de
+cada persona: llegan horas por día y totales, nunca una credencial, y cada consulta queda en la auditoría. El contenido
+y los secretos de cada persona están cifrados con claves por persona ([DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#claves)).
 
 ## Política de aprobación de escrituras
 
@@ -61,9 +99,9 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat, desde el CLI, el M
 3. **Aprobación.** Solo la persona dueña del registro aprueba: con su "sí" en el chat o, en la web, con la tarjeta
    **Aprobar / Cancelar** atada a la vista previa que muestra. Por MCP, la herramienta de aplicar exige
    `approved: true` y el `snapshot`.
-4. **Aplicación.** El CLI escribe solo si la huella aprobada coincide con la vista previa vigente; si algo cambió, se
-   rechaza y se vuelve a proponer. En la web, la vista previa de Ripor aplicada (o incierta) se consume: aprobar dos
-   veces la misma tarjeta no escribe dos veces.
+4. **Aplicación.** El CLI escribe solo si la huella aprobada coincide con la vista previa vigente y el item sigue en el
+   alcance de su rol; si algo cambió, se rechaza y se vuelve a proponer. En la web, la vista previa de Ripor aplicada
+   (o incierta) se consume: aprobar dos veces la misma tarjeta no escribe dos veces.
 5. **Conciliación.** Si el resultado queda incierto, se revisa el destino antes de repetir. Nunca se reintenta a
    ciegas.
 6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin contenido
@@ -74,5 +112,6 @@ revisión), y `--approve --snapshot <hash>` lo envía a la papelera (recuperable
 web, `azure_delete_confirm` exige el `snapshot` y el id del último preview de `azure_delete` en la conversación; si no
 coinciden, se cancela sin ejecutar nada.
 
-Linky no cierra work items: el cierre lo hace el líder del equipo. Un intent `cerrado` se rechaza en el preview (CLI,
-MCP y web) con el comando para pedir `entregado`, y el apply bloquea cualquier cambio a un estado de cierre.
+Cerrar work items lo hacen solo scrum y líder (lo suyo y lo de su equipo). Para los demás, y sin rol de área, un intent
+`cerrado` se rechaza en el preview (CLI, MCP y web) con el comando para pedir `entregado`, y el apply bloquea cualquier
+cambio a un estado de cierre. Removido nunca se aplica como estado: eso es la papelera.

@@ -6,28 +6,6 @@ Lo que el código no hace todavía. El alcance de la versión del área está en
 aprobación de hoy, en [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Al terminar cada punto se actualiza el documento que
 lo describe y se quita de aquí.
 
-## Roles de área y cuentas
-
-Hoy solo hay roles de plataforma (`owner`, `admin`, `member` en `web/shared/roles.ts`). Quién crea las HU lo elige la
-propia persona en el onboarding (`huCreation`) y la IA decide `allow_hu_create`.
-
-- [ ] Rol de área por persona, que solo asigna el administrador:
-  - **Usuario**: no crea HU. Crea y trabaja sus Tasks bajo HU existentes; el asistente lo ayuda a analizar y generar
-    lo que necesite para ellas.
-  - **Scrum**: crea y cierra las HU y Tasks de su equipo, y tiene sus propias HU y Tasks.
-  - **Líder**: tiene sus propias HU y Tasks, cierra las de su equipo y consulta toda la información de su equipo. Su
-    equipo son las personas que lo etiquetan en su trabajo; solo se trae la información de ellas.
-- [ ] El servidor hace cumplir el rol: cada rol recibe solo sus herramientas (`buildToolSet`), `allow_hu_create` sale
-  del rol y no del modelo, y `runApproved` lo revisa otra vez antes de escribir. `huCreation` deja de ser editable por
-  la persona.
-- [ ] Toda escritura en Azure (actualizar, cambiar de estado, borrar) revisa que el item esté asignado a la persona o
-  a alguien de su equipo si es scrum o líder. Hoy solo lo limita el PAT (`agent/lib/azure/tasks.ts`, `recycle.ts`,
-  `targetBatch.ts`, `apply/apply.ts`).
-- [ ] Qué ve cada rol, en una tabla en ROLES-Y-PERMISOS.md, con pruebas de que nadie ve ni toca lo de otra persona por
-  la dirección ni por la API.
-- [ ] Las cuentas las crea el administrador y se entra con usuario y contraseña. Sin enlaces de invitación ni enlaces
-  mágicos.
-
 ## Modos de permiso
 
 - [ ] Cada persona elige su modo:

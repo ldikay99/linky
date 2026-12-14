@@ -1,6 +1,6 @@
 /** Contrato entre el cliente y el servidor web de Linky (API REST + eventos del chat por SSE). */
 import type { z } from "zod";
-import type { Role, Tenancy } from "./roles.js";
+import type { AreaRole, Role, Tenancy } from "./roles.js";
 import type { Schemas } from "./schemas.js";
 
 export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text";
@@ -83,7 +83,8 @@ export type StreamEvent =
 export type AiStatus = { configured: boolean; provider: string | null; model: string | null };
 
 export type SessionInfo = {
-  user: { id: string; name: string; email: string | null; role: Role };
+  /** areaRole: el que rige (null en modo single: rige el perfil). mustChangePassword: debe cambiar la contraseña inicial. */
+  user: { id: string; name: string; email: string | null; role: Role; areaRole: AreaRole | null; mustChangePassword: boolean };
   csrf: string;
   ai: AiStatus;
   stt: "server" | "browser";
@@ -95,7 +96,7 @@ export type SessionInfo = {
   version: string;
 };
 
-export type { Role, Tenancy } from "./roles.js";
+export type { AreaRole, Role, Tenancy } from "./roles.js";
 
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
 export type AdminUser = {
@@ -103,6 +104,13 @@ export type AdminUser = {
   name: string;
   email: string | null;
   role: Role;
+  areaRole: AreaRole;
+  /** Scrum o líder a cargo de la persona (su equipo). */
+  leaderId: string | null;
+  /** Etiqueta de Azure del scrum o líder (System.Tags). */
+  teamTag: string | null;
+  /** La contraseña la puso el admin y la persona aún no la cambia. */
+  mustChangePassword: boolean;
   disabled: boolean;
   hasPassword: boolean;
   /** Bloqueada por intentos fallidos hasta esta hora (ms), o null. */
@@ -111,8 +119,6 @@ export type AdminUser = {
   createdAt: number;
 };
 
-/** Respuesta al crear una cuenta o pedir un enlace nuevo: el enlace se muestra una vez para entregarlo a la persona. */
-export type AccountLink = { user: AdminUser; link: string; expiresAt: number };
 
 /** Recordatorio del registro diario: un día laborable pendiente, con el texto y el pedido ya escrito para el chat. */
 export type ReminderItem = { id: string; day: string; label: string; reasons: Array<"ripor" | "azure">; text: string; prompt: string };

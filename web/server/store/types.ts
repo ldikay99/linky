@@ -4,12 +4,38 @@
  * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
  */
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
-import type { Role } from "../../shared/roles.js";
+import type { AreaRole, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
 
-export type { Role };
-export type UserRow = { id: string; name: string; email: string | null; role: Role; onboarded: boolean; createdAt: number; disabledAt: number | null };
-export type UserPatch = { name?: string; onboarded?: boolean; email?: string | null; role?: Role; disabledAt?: number | null };
+export type { AreaRole, Role };
+/**
+ * areaRole: rol de área que asigna el admin. leaderId: scrum o líder a cargo de la persona. teamTag: etiqueta de Azure
+ * del scrum o líder (p. ej. «DAVIS DIAZ»). mustChangePassword: la contraseña la puso el admin y la persona debe cambiarla.
+ */
+export type UserRow = {
+  id: string;
+  name: string;
+  email: string | null;
+  role: Role;
+  areaRole: AreaRole;
+  leaderId: string | null;
+  teamTag: string | null;
+  mustChangePassword: boolean;
+  onboarded: boolean;
+  createdAt: number;
+  disabledAt: number | null;
+};
+export type UserPatch = {
+  name?: string;
+  onboarded?: boolean;
+  email?: string | null;
+  role?: Role;
+  disabledAt?: number | null;
+  areaRole?: AreaRole;
+  leaderId?: string | null;
+  teamTag?: string | null;
+  mustChangePassword?: boolean;
+};
 /** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
 export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; lastSeen: number };
 /** Intentos fallidos de inicio de sesión por llave ("cuenta:<hash del correo>" o "ip:<hash de la IP>"). */
@@ -139,19 +165,14 @@ export interface Store {
   lockThrottle(key: string, until: number): Promise<void>;
   clearThrottle(key: string): Promise<void>;
 
-  // ---- invitaciones y sesiones (solo hashes: un volcado de la base no da acceso)
-  createInvite(tokenHash: string, userId: string, ttlMs: number): Promise<void>;
-  /** Persona de una invitación vigente, sin usarla. */
-  inviteUser(tokenHash: string): Promise<string | null>;
-  consumeInvite(tokenHash: string): Promise<string | null>;
-  deleteInvites(userId: string): Promise<void>;
+  // ---- sesiones (solo hashes: un volcado de la base no da acceso)
   createSession(idHash: string, userId: string, csrfHash: string, ttlMs: number): Promise<void>;
   /** La sesión vigente; si venció o lleva más de `idleMs` sin uso, se borra y devuelve null. */
   session(idHash: string, idleMs: number): Promise<SessionRow | null>;
   deleteSession(idHash: string): Promise<void>;
   /** Cierra todas las sesiones de la persona (menos `exceptHash`, si se indica). Devuelve cuántas cerró. */
   deleteSessions(userId: string, exceptHash?: string): Promise<number>;
-  /** Borra sesiones vencidas o inactivas, invitaciones usadas o vencidas e intentos fallidos viejos. */
+  /** Borra sesiones vencidas o inactivas e intentos fallidos viejos. */
   purgeExpired(idleMs: number): Promise<void>;
 
   // ---- conversaciones

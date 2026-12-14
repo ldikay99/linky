@@ -17,7 +17,7 @@ el servidor: [guía de administración](GUIA-DE-ADMINISTRACION.md).
 | Nivel | Quién | Qué resuelve |
 |---|---|---|
 | 1. La persona | Quien usa Linky | Lo que dice `doctor` o `alerts`, con el arreglo exacto que muestran |
-| 2. Responsable de Linky del área | Rol `admin` con acceso al servidor | Cuentas, enlaces, bloqueos, servicios caídos, actualizaciones, respaldos |
+| 2. Responsable de Linky del área | Rol `admin` con acceso al servidor | Cuentas, contraseñas, bloqueos, servicios caídos, actualizaciones, respaldos |
 | 3. Mantenimiento de Linky | Autor y mantenedores del repositorio | Errores del producto y mejoras |
 
 ## Cómo reportar
@@ -30,8 +30,8 @@ Antes de reportar, la persona ejecuta el diagnóstico (siguiente sección). Un b
 4. **El resultado de `doctor`** y, si aplica, de `alerts` (sin editar; no contienen secretos).
 5. **Desde cuándo** falla y si antes funcionaba.
 
-Nunca incluyas en el reporte tokens (PAT), contraseñas, cookies ni enlaces de invitación. Si se te escapó uno, avisa
-al admin: se reemplaza (PAT nuevo, enlace nuevo).
+Nunca incluyas en el reporte tokens (PAT), contraseñas ni cookies. Si se te escapó uno, avisa
+al admin: se reemplaza (PAT nuevo, contraseña nueva).
 
 Se reporta al responsable de Linky del área. Los errores del producto los abre el admin como incidencia en el
 repositorio (`https://github.com/ldikay99/linky`). El repositorio es público: la incidencia lleva solo el mensaje de
@@ -85,7 +85,7 @@ Para el servidor, quien administra revisa además `npm run servidor:ps` y los lo
 | «navegadores de Linky huérfanos» | Un navegador de Linky quedó vivo | `npm run linky -- cleanup` (solo toca el perfil de Linky) |
 | Hay cambios nuevos de Linky | Actualización disponible | `git pull && npm install` (en el servidor: [Actualizaciones](GUIA-DE-ADMINISTRACION.md#actualizaciones)) |
 | `npm install` falla con `EPERM` (Windows) | El asistente o la web de Linky tienen abiertos archivos de la carpeta | Cierra el asistente y la web local, y repite `npm install` |
-| Web: el enlace de invitación no sirve | Venció (72 h) o ya se usó | El admin genera uno nuevo en **Personas → Enlace nuevo** |
+| Web: la contraseña inicial o la que dio el admin no entra, o la olvidaste | Se escribió mal, ya la cambiaste o se perdió | El admin pone una nueva en **Personas → Contraseña nueva**; entras y Linky te pide cambiarla |
 | Web: «cuenta bloqueada» | Demasiados intentos fallidos | Espera (vence solo) o el admin pulsa **Desbloquear** en **Personas** |
 | Web: «Gmail y Google Chat funcionan solo desde Linky en tu equipo» | Es el comportamiento del servidor del área | Úsalos desde Linky en tu equipo; Calendar y Ripor se conectan en la web |
 | Web: la sesión se cerró | Vence a los 7 días o a las 12 h sin uso | Entra de nuevo |

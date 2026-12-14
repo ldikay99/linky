@@ -6,13 +6,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { HOURS_ATTENTION, HOURS_STATE_LABEL, formatHours, type HoursDay, type HoursDayState, type HoursPerson, type HoursReport, type TeamHours } from "../../../../shared/hours";
 import type { SessionInfo } from "../../../../shared/protocol";
-import { canManagePeople } from "../../../../shared/roles";
+import { areaCan, canManagePeople } from "../../../../shared/roles";
 import { api } from "../../api";
 import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Field, IconButton, Overlay, Select, Spinner, useToast } from "../../ui/primitives";
 
-type View = "mine" | "team";
+/** mine: la persona; squad: su equipo (scrum y líder); team: el área (admin). */
+type View = "mine" | "squad" | "team";
 
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 const dayNumber = (fecha: string) => Number(fecha.slice(8));
@@ -224,7 +225,7 @@ function TeamView({ data }: { data: TeamHours }) {
           {withData.length > 1 && (
             <tfoot>
               <tr>
-                <th scope="row">Total del área</th>
+                <th scope="row">Total</th>
                 <td>{formatHours(sum((r) => r.totales.esperado))}</td>
                 <td>{formatHours(sum((r) => r.totales.azure))}</td>
                 <td>{formatHours(sum((r) => (r.fuentes.ripor ? r.totales.ripor : 0)))}</td>
@@ -241,6 +242,8 @@ function TeamView({ data }: { data: TeamHours }) {
 
 export function HoursPanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const team = canManagePeople(session.user, session.tenancy);
+  // Scrum y líder (modo multi): las horas de las personas a su cargo, solo de ellas.
+  const squad = Boolean(session.user.areaRole && areaCan(session.user.areaRole).teamView);
   const [view, setView] = useState<View>("mine");
   const [sprint, setSprint] = useState("");
   const [mine, setMine] = useState<HoursPerson | null>(null);
@@ -253,6 +256,7 @@ export function HoursPanel({ open, onClose, session }: { open: boolean; onClose:
       setLoading(true);
       try {
         if (view === "team") setArea(await api.teamHours(sprint, force));
+        else if (view === "squad") setArea(await api.squadHours(sprint, force));
         else setMine(await api.myHours(sprint, force));
       } catch (e) {
         toast("error", (e as Error).message);
@@ -267,9 +271,10 @@ export function HoursPanel({ open, onClose, session }: { open: boolean; onClose:
     if (open) void load(false);
   }, [open, load]);
 
-  const sprints = (view === "team" ? area?.sprintsDisponibles : mine?.report?.sprintsDisponibles) ?? [];
+  const many = view !== "mine";
+  const sprints = (many ? area?.sprintsDisponibles : mine?.report?.sprintsDisponibles) ?? [];
   const options = [{ value: "", label: "Sprint actual" }, ...sprints.map((s) => ({ value: s.nombre, label: `${s.nombre}${s.actual ? " (actual)" : ""}` }))];
-  const current = view === "team" ? area : mine;
+  const current = many ? area : mine;
 
   return (
     <Overlay open={open} onClose={onClose} kind="viewer" label="Informe de horas">
@@ -286,14 +291,21 @@ export function HoursPanel({ open, onClose, session }: { open: boolean; onClose:
             <IconButton icon="x" label="Cerrar" side="bottom" onClick={onClose} />
           </div>
         </header>
-        {team && (
+        {(team || squad) && (
           <div className="people-tabs" role="tablist">
             <button type="button" role="tab" aria-selected={view === "mine"} className={view === "mine" ? "is-active" : ""} onClick={() => setView("mine")}>
               Mi informe
             </button>
-            <button type="button" role="tab" aria-selected={view === "team"} className={view === "team" ? "is-active" : ""} onClick={() => setView("team")}>
-              Área
-            </button>
+            {squad && (
+              <button type="button" role="tab" aria-selected={view === "squad"} className={view === "squad" ? "is-active" : ""} onClick={() => (setArea(null), setView("squad"))}>
+                Mi equipo
+              </button>
+            )}
+            {team && (
+              <button type="button" role="tab" aria-selected={view === "team"} className={view === "team" ? "is-active" : ""} onClick={() => (setArea(null), setView("team"))}>
+                Área
+              </button>
+            )}
           </div>
         )}
         <div className="hours-bar">
@@ -309,9 +321,9 @@ export function HoursPanel({ open, onClose, session }: { open: boolean; onClose:
           {loading && !current ? (
             <div className="center pad">
               <Spinner size={20} />
-              <span className="muted small">{view === "team" ? "Leyendo las horas de cada persona. Puede tardar un minuto." : "Leyendo tus horas de Azure y Ripor."}</span>
+              <span className="muted small">{many ? "Leyendo las horas de cada persona. Puede tardar un minuto." : "Leyendo tus horas de Azure y Ripor."}</span>
             </div>
-          ) : view === "team" ? (
+          ) : many ? (
             area && <TeamView data={area} />
           ) : (
             mine && <MineView data={mine} />

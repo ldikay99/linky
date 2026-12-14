@@ -6,7 +6,7 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import type { ConnectorsResponse, IncorporationReport } from "../shared/protocol.js";
 import { createIncorporation, nextStep, toolsFrom, type Tools, type ToolsSource } from "../server/incorporacion.js";
-import { Browser, FAST, addMember, bootstrapAdmin, makeApp } from "./harness.js";
+import { Browser, FAST, INITIAL, addMember, bootstrapAdmin, makeApp } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -23,7 +23,7 @@ const progress = (over: Partial<{ activated: boolean; tools: Partial<Tools>; fir
 
 describe("siguiente paso de la incorporación", () => {
   it("sigue el orden: cuenta, Azure, Google, Ripor, primer registro y recordatorios", () => {
-    expect(nextStep(progress({ activated: false }))).toBe("Activar su cuenta con el enlace que se le entregó.");
+    expect(nextStep(progress({ activated: false }))).toBe("Entrar con la contraseña inicial y cambiarla por la suya.");
     expect(nextStep(progress({ tools: { azure: "missing", google: "missing", ripor: "missing" } }))).toBe("Conectar Azure DevOps y completar su configuración inicial.");
     expect(nextStep(progress({ tools: { google: "missing", ripor: "missing" } }))).toBe("Conectar su cuenta de Google.");
     expect(nextStep(progress({ tools: { ripor: "missing" } }))).toBe("Conectar Ripor y elegir su proyecto de área.");
@@ -113,15 +113,15 @@ describe.each(BACKENDS)("incorporación del área (%s)", (backend) => {
 
   it("una cuenta sin activar no lee herramientas; una lectura caída o ilegible dice que no se pudo leer; las desactivadas no cuentan", async () => {
     const { admin, ana, luis, eva, calls } = await web({ "ana@ejemplo.com": "falla", "luis@ejemplo.com": null });
-    const pending = await admin.req("POST", "/api/admin/users", { name: "Pía Soto", email: "pia@ejemplo.com", role: "member" });
+    const pending = await admin.req("POST", "/api/admin/users", { name: "Pía Soto", email: "pia@ejemplo.com", role: "member", password: INITIAL });
     expect(pending.status).toBe(200);
     expect((await admin.req("PATCH", `/api/admin/users/${eva.user.id}`, { disabled: true })).status).toBe(200);
 
     const rep = report(await admin.req("GET", "/api/admin/incorporacion"));
     const by = (email: string) => rep.people.find((p) => p.email === email)!;
     expect(rep.people.map((p) => p.email)).not.toContain("eva@ejemplo.com");
-    expect(by("pia@ejemplo.com")).toMatchObject({ activated: false, nextStep: "Activar su cuenta con el enlace que se le entregó.", tools: { azure: "unknown" } });
-    expect(calls).not.toContain((pending.body as unknown as { user: { id: string } }).user.id);
+    expect(by("pia@ejemplo.com")).toMatchObject({ activated: false, nextStep: "Entrar con la contraseña inicial y cambiarla por la suya.", tools: { azure: "unknown" } });
+    expect(calls).not.toContain((pending.body as unknown as { id: string }).id);
     for (const p of [ana, luis]) expect(by(p.user.email!)).toMatchObject({ tools: { azure: "unknown", google: "unknown", ripor: "unknown" }, complete: false, nextStep: expect.stringMatching(/No se pudo leer/) });
   });
 

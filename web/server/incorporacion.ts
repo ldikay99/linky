@@ -38,7 +38,7 @@ export type Progress = { activated: boolean; tools: Tools; firstRegistration: bo
 
 /** Lo que falta, en el orden en que se incorpora una persona; null cuando ya terminó. Chat es opcional y no cuenta. */
 export function nextStep(p: Progress): string | null {
-  if (!p.activated) return "Activar su cuenta con el enlace que se le entregó.";
+  if (!p.activated) return "Entrar con la contraseña inicial y cambiarla por la suya.";
   const t = p.tools;
   if ([t.azure, t.google, t.ripor].includes("unknown")) return "No se pudo leer sus herramientas; revisa de nuevo más tarde.";
   if (t.azure !== "connected") return "Conectar Azure DevOps y completar su configuración inicial.";
@@ -52,7 +52,8 @@ export function nextStep(p: Progress): string | null {
 export function createIncorporation(source: ToolsSource) {
   async function person(store: Store, u: UserRow, registered: Set<string>, force: boolean): Promise<AdminIncorporation> {
     const prefs = await store.reminderPrefs(u.id);
-    const activated = Boolean(await store.passwordHash(u.id));
+    // Activada: ya entró y cambió la contraseña inicial que le dio el admin.
+    const activated = Boolean(await store.passwordHash(u.id)) && !u.mustChangePassword;
     const read = activated ? await source(u, force).catch(() => null) : null;
     const tools = read ? clean(read) : unknownTools;
     // Primer registro: aprobó alguna escritura o ya hay historial de su registro diario (revisión o días pendientes).

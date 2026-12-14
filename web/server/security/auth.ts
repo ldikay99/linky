@@ -3,7 +3,8 @@
  * - Modo single (equipo de la persona): se entra directo, sin contraseña. La sesión de la dueña se crea sola. Es
  *   seguro porque el servidor solo escucha en loopback y se valida el Host (bloquea DNS rebinding).
  * - Modo multi: cada persona entra con su correo y su contraseña (argon2id, ver password.ts). Las cuentas las crea un
- *   admin; la persona fija su contraseña con un enlace de un solo uso.
+ *   admin con una contraseña inicial; sin enlaces de invitación ni enlaces mágicos. Mientras la persona no la cambie,
+ *   solo puede ver su sesión, cambiarla y salir.
  * - Bloqueo progresivo por intentos fallidos, por cuenta y por IP (ver accounts.ts); el mensaje de error es el mismo
  *   exista o no la cuenta, y el tiempo de respuesta también.
  * - Sesión en cookie httpOnly + SameSite=Strict + Secure; en la base solo quedan el hash del id y el del CSRF. Se rota
@@ -27,7 +28,9 @@ import { PASSWORD_PARAMS, dummyHash, hashPassword, needsRehash, verifyPassword, 
 
 export const SESSION_COOKIE = "linky_sid";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const PUBLIC = new Set(["/api/health", "/api/auth/login", "/api/auth/accept"]);
+const PUBLIC = new Set(["/api/health", "/api/auth/login"]);
+/** Lo único que se puede hacer con una contraseña puesta por el admin, antes de cambiarla. */
+const BEFORE_CHANGE = new Set(["GET /api/session", "POST /api/auth/password", "POST /api/auth/logout", "POST /api/auth/logout-all"]);
 
 /** El CSRF se deriva del id de sesión: la base guarda solo su hash y nunca puede entregarlo. */
 export const csrfFor = (sid: string) => createHmac("sha256", sid).update("linky-web/csrf/v1").digest("base64url");
@@ -117,6 +120,9 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
         const sent = req.headers["x-linky-csrf"];
         if (typeof sent !== "string" || !safeEqual(sha256(sent), session.csrfHash)) return bad(reply, MSG.csrf, 403, { code: "csrf" });
       }
+      if (multi && user.mustChangePassword && !BEFORE_CHANGE.has(`${req.method} ${route}`)) {
+        return bad(reply, MSG.passwordChangeRequired, 403, { code: "password-change" });
+      }
       if (req.routeOptions.config?.role === "admin" && !isAdmin(user)) {
         await store.audit(user.id, "auth.forbidden", route.slice(0, 200));
         return bad(reply, MSG.forbidden, 403, { code: "forbidden" });
@@ -157,27 +163,6 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
       return { ok: true, csrf: s.csrf };
     });
 
-    // ---- activar la cuenta o fijar una contraseña nueva con el enlace de un solo uso
-    app.post("/api/auth/accept", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
-      if (!multi) return bad(reply, MSG.loginLocal, 409);
-      const body = parse(Schemas.acceptInvite, req.body, reply);
-      if (!body) return;
-      const tokenHash = sha256(body.token);
-      const userId = await store.inviteUser(tokenHash);
-      const user = userId ? await store.userById(userId) : null;
-      if (!user || user.disabledAt) return bad(reply, MSG.inviteInvalid);
-      const problem = passwordProblem(body.password, user);
-      if (problem) return bad(reply, passwordMessage(problem));
-      const hash = await hashPassword(body.password, params);
-      if ((await store.consumeInvite(tokenHash)) !== user.id) return bad(reply, MSG.inviteInvalid);
-      await store.setPassword(user.id, hash);
-      if (user.email) await store.clearThrottle(accountKey(user.email));
-      await store.deleteSessions(user.id);
-      const s = await startSession(reply, user.id, cookieHash(req));
-      await store.audit(user.id, "auth.password.set", "enlace");
-      return { ok: true, csrf: s.csrf };
-    });
-
     // ---- cambiar la contraseña (cierra las demás sesiones y rota la actual)
     app.post("/api/auth/password", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
       const user = req.user!;
@@ -196,7 +181,9 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
       }
       const problem = passwordProblem(body.next, user);
       if (problem) return bad(reply, passwordMessage(problem));
+      if (body.next === body.current) return bad(reply, MSG.passwordSame);
       await store.setPassword(user.id, await hashPassword(body.next, params));
+      if (user.mustChangePassword) await store.updateUser(user.id, { mustChangePassword: false });
       await store.clearThrottle(aKey);
       const closed = await store.deleteSessions(user.id, req.sessionHash);
       const s = await startSession(reply, user.id, req.sessionHash);

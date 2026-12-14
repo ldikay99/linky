@@ -270,24 +270,18 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     expect(await store.session(c, HOUR)).not.toBeNull();
   });
 
-  it("invitaciones: un solo uso y con vencimiento", async () => {
+  it("rol de área, persona a cargo, etiqueta y cambio de contraseña pendiente; borrar a la persona a cargo la deja sin nadie", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", null, "member");
-    const [ok, late] = [hash(), hash()];
-    await store.createInvite(ok, u.id, 60_000);
-    await store.createInvite(late, u.id, 20);
-    expect(await store.inviteUser(ok)).toBe(u.id);
-    expect(await store.inviteUser(ok)).toBe(u.id);
-    expect(await store.consumeInvite(ok)).toBe(u.id);
-    expect(await store.inviteUser(ok)).toBeNull();
-    expect(await store.consumeInvite(ok)).toBeNull();
-    await sleep(60);
-    expect(await store.consumeInvite(late)).toBeNull();
-    expect(await store.consumeInvite(hash())).toBeNull();
-    const again = hash();
-    await store.createInvite(again, u.id, 60_000);
-    await store.deleteInvites(u.id);
-    expect(await store.inviteUser(again)).toBeNull();
+    const u = await store.createUser("Persona", "persona@empresa.co", "member");
+    expect(u).toMatchObject({ areaRole: "usuario", leaderId: null, teamTag: null, mustChangePassword: false });
+    const lider = await store.createUser("Líder", "lider@empresa.co", "member");
+    await store.updateUser(lider.id, { areaRole: "lider", teamTag: "DAVIS DIAZ" });
+    await store.updateUser(u.id, { leaderId: lider.id, mustChangePassword: true });
+    expect(await store.userById(u.id)).toMatchObject({ leaderId: lider.id, mustChangePassword: true });
+    expect(await store.userById(lider.id)).toMatchObject({ areaRole: "lider", teamTag: "DAVIS DIAZ" });
+    await store.updateUser(u.id, { leaderId: null, mustChangePassword: false });
+    expect(await store.userById(u.id)).toMatchObject({ leaderId: null, mustChangePassword: false });
+    await expect(store.updateUser(u.id, { areaRole: "jefe" as never })).rejects.toThrow();
     await store.purgeExpired(HOUR);
   });
 
@@ -669,7 +663,6 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     const u = await t.store.createUser("Persona", null, "member");
     const conv = await t.store.createConversation(u.id, "uno");
     await t.store.createSession(hash(), u.id, csrf(), 60_000);
-    await t.store.createInvite(hash(), u.id, 60_000);
     await t.store.setPassword(u.id, PHC);
     const fileId = randomUUID();
     await t.store.addFile({ id: fileId, userId: u.id, name: "a.txt", mediaType: "text/plain", kind: "text", size: 1, blob: hash(), digest: hash(), createdAt: Date.now() });
@@ -682,12 +675,12 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
       await pool.query("DELETE FROM users WHERE id = $1", [u.id]);
       const counts = await asPerson(pool, u.id, async (q) => {
         const out: Record<string, number> = {};
-        for (const table of ["sessions", "invites", "credentials", "conversations", "files", "file_links", "approvals", "memories", "memory_terms", "audit"]) {
+        for (const table of ["sessions", "credentials", "conversations", "files", "file_links", "approvals", "memories", "memory_terms", "audit"]) {
           out[table] = Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE user_id = $1`, [u.id])).rows[0].n);
         }
         return out;
       });
-      expect(counts).toEqual({ sessions: 0, invites: 0, credentials: 0, conversations: 0, files: 0, file_links: 0, approvals: 0, memories: 0, memory_terms: 0, audit: 1 });
+      expect(counts).toEqual({ sessions: 0, credentials: 0, conversations: 0, files: 0, file_links: 0, approvals: 0, memories: 0, memory_terms: 0, audit: 1 });
     } finally {
       await pool.end();
     }

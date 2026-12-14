@@ -3,7 +3,7 @@
  * Las escrituras NO tienen ejecución directa: el modelo solo las solicita y la interfaz le muestra a la
  * persona el preview con Aprobar/Cancelar. El modelo nunca ve ni puede fijar "approved".
  */
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
@@ -11,6 +11,7 @@ import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../../../agent/lib/azu
 import { errorOutput } from "../../../agent/lib/cli/output.js";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
 import type { ApprovalCard } from "../../shared/protocol.js";
+import { TEAM_TOOLS, areaCan, type AreaRole } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
@@ -65,6 +66,7 @@ export const LABELS: Record<string, string> = {
   chat_send: "Enviando a Google Chat",
   chat_reconcile: "Conciliando envíos a Google Chat",
   attachment_path: "Preparando evidencia adjunta",
+  equipo_horas: "Leyendo las horas de tu equipo",
   memoria_guardar: "Guardando en la memoria",
   memoria_buscar: "Buscando en la memoria",
 };
@@ -86,6 +88,13 @@ const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 
 export type ToolContext = {
   user: UserRow;
+  /**
+   * Rol de área que rige (modo multi, lo asigna el admin). null o ausente: sin rol de área (modo single), rige el perfil
+   * de la persona como en el CLI.
+   */
+  areaRole?: AreaRole | null;
+  /** Equipo del scrum o líder (solo con ese rol): horas por persona del sprint. */
+  teamHours?: (sprint?: string) => Promise<unknown>;
   conversationId: string;
   ws: Workspace;
   files: Files;
@@ -132,10 +141,12 @@ const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidenc
 /** Ejecuta cualquier herramienta de lectura o preview (también la usa el modo sin IA). */
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   let out: ToolOutcome;
+  const role = ctx.areaRole ?? null;
+  if (!toolAllowed(name, role)) return { ok: false, text: "Esta herramienta no está disponible con tu rol de área." };
   if (name === "azure_day_preview") {
     // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
     try {
-      rejectCloseIntents(input.intents);
+      rejectCloseIntents(input.intents, role ? areaCan(role).close : false);
     } catch (e) {
       return { ok: false, text: JSON.stringify(errorOutput(e)) };
     }
@@ -144,7 +155,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     out = await withTempJson(ctx.ws, input.day, async (dayFile) => {
       const args = ["preview", "--day", dayFile, "--out", outFile];
       if (input.intents && typeof input.intents === "object") args.push("--intents", JSON.stringify(input.intents));
-      if (input.allow_hu_create === true) args.push("--allow-hu-create");
+      // Con rol de área, crear HU lo decide el rol (scrum y líder), no el modelo; sin rol, lo pide el modelo y decide el perfil.
+      if (role ? areaCan(role).createHu : input.allow_hu_create === true) args.push("--allow-hu-create");
       const r = await cli(ctx.ws, args, { timeoutMs: 300_000, signal: ctx.signal });
       return { ok: r.ok, text: r.text };
     });
@@ -162,6 +174,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ? hits.map((h) => `- [${h.kind === "fact" ? "recuerdo" : "conversación anterior"} · ${new Date(h.createdAt).toISOString().slice(0, 10)}] ${h.text}`).join("\n")
         : "Sin resultados en la memoria.",
     };
+  } else if (name === "equipo_horas") {
+    if (!ctx.teamHours) return { ok: false, text: "Solo scrum y líder consultan las horas de su equipo." };
+    out = { ok: true, text: JSON.stringify(await ctx.teamHours(typeof input.sprint === "string" && input.sprint.trim() ? input.sprint.trim().slice(0, 120) : undefined)) };
   } else if (name === "attachment_path") {
     const f = await ctx.files.read(ctx.user.id, String(input.id ?? ""));
     if (!f) return { ok: false, text: "Adjunto no encontrado." };
@@ -244,6 +259,9 @@ export function approvalCard(name: string, history: StoredHistory): ApprovalCard
  */
 export async function runApproved(name: string, approval: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
   const ctx: ToolContext = { ...turnCtx, signal: undefined };
+  // El rol se revisa otra vez antes de escribir (además, el CLI lo exige con LINKY_ACCESS).
+  const denied = await roleDenies(name, ctx);
+  if (denied) return { ok: false, text: `No se escribió nada: ${denied}` };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
   const { shownPreview, ...input } = approval;
   const preview = approvalPreview(name, ctx.history);
@@ -280,32 +298,85 @@ export async function runApproved(name: string, approval: Record<string, unknown
   return runDef(def, { ...input, snapshot, approved: true, approved_by: by }, ctx);
 }
 
+/** Herramientas que no tiene un rol de área (las de equipo, solo scrum y líder). Sin rol de área: todas menos las de equipo. */
+export function toolAllowed(name: string, role: AreaRole | null): boolean {
+  if ((TEAM_TOOLS as readonly string[]).includes(name)) return Boolean(role && areaCan(role).teamView);
+  return true;
+}
+
+const HU_TYPE = /user story|historia|product backlog item|requirement|requerimiento/i;
+const CLOSE_STATE = /^(?:\S{1,2}\s*[.)-]\s+)?(closed|done|completed|complete|cerrad[oa]|finalizad[oa])$/i;
+
+/** Por qué el rol de área no permite esta escritura ya aprobada (null: la permite). */
+async function roleDenies(name: string, ctx: ToolContext): Promise<string | null> {
+  const role = ctx.areaRole ?? null;
+  if (!role) return null;
+  if (!toolAllowed(name, role)) return "esta herramienta no está disponible con tu rol de área.";
+  const can = areaCan(role);
+  if (name === "azure_day_apply" && ctx.history.dayPreviewFile) {
+    let changes: Array<{ op?: string; workItemType?: string; toState?: string; intent?: string }> = [];
+    try {
+      changes = (JSON.parse(await readFile(ctx.history.dayPreviewFile, "utf8")) as { changes?: typeof changes }).changes ?? [];
+    } catch {
+      return null; // sin archivo legible, el CLI rechaza el apply por su cuenta
+    }
+    if (!can.createHu && changes.some((c) => c.op === "create" && HU_TYPE.test(String(c.workItemType ?? "")))) return "las HU las crea el scrum o el líder del equipo.";
+    if (!can.close && changes.some((c) => c.op === "transition" && (c.intent === "cerrado" || CLOSE_STATE.test(String(c.toState ?? ""))))) return "cerrar lo hace el scrum o el líder del equipo.";
+  }
+  if (name === "azure_task_apply" && !can.close) {
+    const preview = approvalPreview(name, ctx.history);
+    try {
+      const campos = (JSON.parse(preview ?? "{}") as { campos?: Array<{ referencia?: string; valor?: string }> }).campos ?? [];
+      if (campos.some((c) => c.referencia === "System.State" && CLOSE_STATE.test(String(c.valor ?? "")))) return "cerrar lo hace el scrum o el líder del equipo.";
+    } catch {
+      /* preview ilegible: el CLI lo revisa al aplicar */
+    }
+  }
+  return null;
+}
+
 function modelSchema(def: Pick<ToolDef, "properties" | "required">) {
   const base = linkySchema(def as ToolDef);
   const properties = Object.fromEntries(Object.entries(base.properties).filter(([k]) => !HIDDEN_PROPS.has(k)));
   return { ...base, properties, required: (base.required ?? []).filter((k) => !HIDDEN_PROPS.has(k)) };
 }
 
-const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
-  {
+/**
+ * Preview del día según el rol de área: usuario no crea HU ni cierra; scrum y líder crean HU (el servidor lo decide, el
+ * modelo no) y cierran. Sin rol de área, el modelo pide crear HU y decide el perfil, como en el CLI.
+ */
+function dayPreviewTool(role: AreaRole | null) {
+  const can = role ? areaCan(role) : null;
+  const intents = can?.close ? [...DEFAULT_SAFE_INTENTS, "cerrado"] : [...DEFAULT_SAFE_INTENTS];
+  const properties: Record<string, unknown> = {
+    day: { type: "object", description: "Plan del día: {date, partialDay?, activities[]}.", additionalProperties: true },
+    intents: {
+      type: "object",
+      description: can?.close
+        ? "Estado por id de actividad: planeado | en_curso | entregado | cerrado. Cerrar solo lo tuyo o lo de tu equipo."
+        : "Estado por id de actividad: planeado | en_curso | entregado. Linky no cierra work items: el cierre lo hace el scrum o el líder del equipo.",
+      additionalProperties: { type: "string", enum: intents },
+    },
+  };
+  if (!role) properties.allow_hu_create = { type: "boolean", description: "Permitir crear HU (solo si su política lo permite)." };
+  const hu = !role ? "" : can?.createHu ? " Puedes proponer HU nuevas de tu equipo." : " No crees HU: elige una HU existente (azure_hus); si falta, pídesela al scrum o al líder.";
+  return {
     name: "azure_day_preview",
     description:
       "Preview de crear/actualizar HU y Tasks del día en Azure (mismo JSON de día que `linky preview --day`: {date, partialDay?, activities:[...]}). " +
-      "Las fotos de evidencia (evidenceImages) deben ser rutas devueltas por attachment_path. Muestra humanSummary a la persona.",
-    schema: {
-      type: "object",
-      properties: {
-        day: { type: "object", description: "Plan del día: {date, partialDay?, activities[]}.", additionalProperties: true },
-        intents: {
-          type: "object",
-          description: "Estado por id de actividad: planeado | en_curso | entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
-          additionalProperties: { type: "string", enum: [...DEFAULT_SAFE_INTENTS] },
-        },
-        allow_hu_create: { type: "boolean", description: "Permitir crear HU (solo si su política lo permite)." },
-      },
-      required: ["day"],
-      additionalProperties: false,
-    },
+      "Las fotos de evidencia (evidenceImages) deben ser rutas devueltas por attachment_path. Muestra humanSummary a la persona." +
+      hu,
+    schema: { type: "object", properties, required: ["day"], additionalProperties: false },
+  };
+}
+
+const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
+  {
+    name: "equipo_horas",
+    description:
+      "Solo scrum y líder: horas del sprint por día de cada persona de su equipo (Azure contra Ripor y la jornada). " +
+      "Solo su equipo; sin conversaciones ni credenciales de nadie.",
+    schema: { type: "object", properties: { sprint: { type: "string", description: "Sprint por nombre o ruta (vacío = el actual)." } }, additionalProperties: false },
   },
   {
     name: "azure_day_apply",
@@ -365,7 +436,9 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
           },
         });
   };
-  for (const def of TOOLS) add(def.name, def.description, modelSchema(def));
-  for (const w of WEB_TOOLS) add(w.name, w.description, w.schema);
+  // Cada rol recibe solo sus herramientas (y runTool y runApproved lo revisan otra vez).
+  const role = ctx.areaRole ?? null;
+  for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
+  for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role)) add(w.name, w.description, w.schema);
   return set;
 }

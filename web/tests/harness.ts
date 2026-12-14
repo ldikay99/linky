@@ -10,7 +10,8 @@ import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import { expect } from "vitest";
 import { MSG } from "../shared/messages.js";
-import type { AccountLink, StreamEvent } from "../shared/protocol.js";
+import type { AdminUser, StreamEvent } from "../shared/protocol.js";
+import type { AreaRole } from "../shared/roles.js";
 import { createAi, type Ai } from "../server/ai/providers.js";
 import { loadConfig, type Config } from "../server/config.js";
 import { runCuentas } from "../server/cuentas.js";
@@ -74,10 +75,10 @@ export async function makeApp(
   // Todas las rutas registradas (las de la API y la de prueba), para recorrerlas sin depender de una lista a mano.
   const routes: RouteOptions[] = [];
   app.addHook("onRoute", (r) => void routes.push(r));
-  const base = createWorkspaces(config, t.keys);
+  const base = createWorkspaces(config, t.keys, t.store);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
+  registerRoutes(app, { config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {
     await app.register(fastifyStatic, { root: extras.staticDir, index: false, wildcard: false, serveDotFiles: false });
@@ -130,26 +131,35 @@ export class Browser {
   }
 }
 
-export const tokenOf = (link: string) => link.split("#invitacion=")[1];
+/** Contraseña inicial que entrega el admin (la persona la cambia al entrar). */
+export const INITIAL = "clave inicial que entrega 4780";
 
-/** Primera cuenta admin por la herramienta de cuentas, activada con su enlace. */
-export async function bootstrapAdmin(a: App, email = "admin@empresa.co", name = "Administración del área") {
-  const r = await runCuentas(["admin", "--correo", email, "--nombre", name], { config: a.config, store: a.store });
-  expect(r.ok).toBe(true);
-  const link = r.lines.join("\n").match(/https?:\/\/\S+#invitacion=\S+/)![0];
-  const b = new Browser(a, "198.51.100.1");
-  expect((await b.req("POST", "/api/auth/accept", { token: tokenOf(link), password: GOOD })).status).toBe(200);
+/** Primera entrada: con la contraseña inicial y cambiándola por GOOD, como lo pide la interfaz. */
+export async function firstLogin(b: Browser, email: string, initial: string) {
+  expect((await b.login(email, initial)).status).toBe(200);
+  expect((await b.session()).body.user).toMatchObject({ mustChangePassword: true });
+  expect((await b.req("POST", "/api/auth/password", { current: initial, next: GOOD })).status).toBe(200);
   expect((await b.session()).status).toBe(200);
+}
+
+/** Primera cuenta admin por la herramienta de cuentas, con su contraseña inicial ya cambiada. */
+export async function bootstrapAdmin(a: App, email = "admin@empresa.co", name = "Administración del área") {
+  const r = await runCuentas(["admin", "--correo", email, "--nombre", name], { config: a.config, store: a.store, passwordParams: FAST });
+  expect(r.ok).toBe(true);
+  const initial = r.lines.join("\n").match(/Contraseña inicial[^:]*: (\S+)/)![1];
+  const b = new Browser(a, "198.51.100.1");
+  await firstLogin(b, email, initial);
   return b;
 }
 
-/** El admin crea a la persona y ella activa su cuenta con el enlace. */
-export async function addMember(a: App, admin: Browser, email: string, name = "Persona Miembro", ip?: string) {
-  const r = await admin.req("POST", "/api/admin/users", { name, email, role: "member" });
+export type NewMember = { role?: "admin" | "member"; areaRole?: AreaRole; leaderId?: string | null; teamTag?: string | null };
+
+/** El admin crea a la persona con usuario y contraseña inicial; ella entra y la cambia. */
+export async function addMember(a: App, admin: Browser, email: string, name = "Persona Miembro", ip?: string, extra: NewMember = {}) {
+  const r = await admin.req("POST", "/api/admin/users", { name, email, role: "member", password: INITIAL, ...extra });
   expect(r.status).toBe(200);
-  const body = r.body as unknown as AccountLink;
+  const user = r.body as unknown as AdminUser;
   const b = new Browser(a, ip);
-  expect((await b.req("POST", "/api/auth/accept", { token: tokenOf(body.link), password: GOOD })).status).toBe(200);
-  expect((await b.session()).status).toBe(200);
-  return { browser: b, user: body.user };
+  await firstLogin(b, email, INITIAL);
+  return { browser: b, user };
 }

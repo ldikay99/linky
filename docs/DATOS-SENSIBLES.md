@@ -25,7 +25,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Clave maestra de la web | Secreto | Llavero, variable de entorno o secreto de Docker (`.secrets/master.key`, `0600`) | Nunca en la base ni en los datos |
 | Clave del proveedor de IA y contraseñas de PostgreSQL | Secreto | Variable de entorno o `.secrets/` (carpeta `0700`) | Fuera de git; montadas como secretos de Docker |
 | Contraseña de la web (`multi`) | Secreto | En la base, solo su hash | argon2id con sal por contraseña |
-| Enlace para fijar la contraseña | Secreto | En la base, su hash SHA-256 | Un solo uso, 72 h; el token va después de `#` y no llega al servidor al abrir la página |
+| Contraseña inicial de una cuenta | Secreto | En la base, solo su hash (como cualquier contraseña) | La pone el admin o la genera `web:cuentas` y se muestra una vez; la persona la cambia al entrar (`users.must_change_password`) |
 | Cookie de sesión de la web y token CSRF | Secreto | En la base, el hash de cada uno | `httpOnly`, `SameSite=Strict`, `Secure`; se redactan de los logs |
 | Conversaciones del chat | Personal confidencial | Base de la web | AES-256-GCM, clave por persona y propósito, id del registro como dato asociado |
 | Adjuntos y fotos de evidencia | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, nombre aleatorio, `0600`; tipo real verificado por contenido; cuota por persona |
@@ -126,7 +126,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | PAT, cookies y sesiones en claro | Llavero o bóveda cifrada; la bóveda no escribe su clave a disco |
 | Clave maestra en la base o en los datos | Solo entorno, archivo de secreto o llavero |
 | Contraseñas de la web en claro | En la base solo el hash argon2id |
-| Id de sesión, CSRF e invitaciones en claro | En la base solo su hash SHA-256 |
+| Id de sesión y CSRF en claro | En la base solo su hash SHA-256 |
 | Secretos en la memoria | Se rechaza lo que parezca un token, una clave privada o una contraseña |
 | Cookies, `authorization` y CSRF en los logs | El logger los redacta |
 | Trazas y rutas internas en respuestas de error | Solo sale un mensaje corto y conocido |
@@ -140,7 +140,6 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Dato | Actual | Propuesto |
 |---|---|---|
 | Sesión de la web | 7 días y 12 h sin uso (configurables); purga cada hora y al cerrar sesión | Igual |
-| Invitación | 72 h, un solo uso; purga al usarse o al vencer | Igual |
 | Intentos fallidos | Se olvidan tras un día sin fallos; purga horaria | Igual |
 | Conversación (con aprobaciones y fragmentos) | Sin plazo; la lista muestra las 200 más recientes | 12 meses desde su última actualización |
 | Recuerdos | Sin plazo; la persona los borra | Mientras la cuenta exista |
@@ -184,7 +183,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 
 ### Retiro de una persona
 
-El admin desactiva la cuenta en Personas: no inicia sesión y se borran sus sesiones y enlaces. La persona revoca su
+El admin desactiva la cuenta en Personas: no inicia sesión y se borran sus sesiones. La persona revoca su
 PAT en Azure DevOps y cierra Ripor y Google en cada servicio; Linky no puede revocarlos por ella. El borrado de la
 cuenta completa está [pendiente](#pendiente); la regla es borrarla en 15 días hábiles como máximo (plazo de la Ley
 1581 para atender un reclamo, art. 15), salvo un motivo documentado del responsable.
@@ -193,7 +192,7 @@ Borrado de cuenta completa, cuando exista:
 
 | Dónde | Qué |
 |---|---|
-| Base | La fila de la persona; en cascada, sus sesiones, contraseña, invitaciones, conversaciones, adjuntos, aprobaciones y memoria |
+| Base | La fila de la persona; en cascada, sus sesiones, contraseña, conversaciones, adjuntos, aprobaciones y memoria |
 | Disco | Su carpeta de adjuntos, `scratch` y `users/<id>/` completo |
 | Claves | Su clave por persona (con envoltura), para que lo que quede en respaldos no se pueda leer |
 | Auditoría | Se conserva con el id interno, que ya no se asocia a nadie |

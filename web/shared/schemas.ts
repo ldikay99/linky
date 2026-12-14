@@ -7,6 +7,7 @@ import { MSG } from "./messages.js";
 import { LIMITS } from "./limits.js";
 import { passwordMessage, passwordProblem } from "./password.js";
 import { parseIcalAddress } from "../../agent/lib/calendar/ical.js";
+import { AREA_ROLES } from "./roles.js";
 
 export { LIMITS };
 
@@ -39,6 +40,14 @@ const isIcalAddress = (v: string) => {
     return false;
   }
 };
+const areaRole = z.enum(AREA_ROLES, { error: MSG.invalid });
+/** Etiqueta de Azure de un scrum o líder (System.Tags): sin «;», que separa etiquetas. Vacía = sin etiqueta. */
+const teamTag = z
+  .string({ error: MSG.invalid })
+  .trim()
+  .max(LIMITS.teamTagChars, { error: MSG.tooLong(LIMITS.teamTagChars) })
+  .refine((v) => !v.includes(";"), { error: MSG.teamTag })
+  .transform((v) => v || null);
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
 
 export const Schemas = {
@@ -83,12 +92,28 @@ export const Schemas = {
   meeting: z.object({ title: text(300), action: z.enum(["confirm", "ignore"]) }),
 
   login: z.object({ email, password: anyPassword }),
-  acceptInvite: z.object({ token: z.string().regex(/^[A-Za-z0-9_-]{32,128}$/, { error: MSG.inviteInvalid }), password: newPassword }),
   changePassword: z.object({ current: anyPassword, next: newPassword }),
-  newUser: z.object({ name: text(LIMITS.nameChars), email, role: z.enum(["admin", "member"], { error: MSG.invalid }) }),
+  /** El admin crea la cuenta con una contraseña inicial que la persona cambia al entrar. */
+  newUser: z.object({
+    name: text(LIMITS.nameChars),
+    email,
+    role: z.enum(["admin", "member"], { error: MSG.invalid }),
+    password: newPassword,
+    areaRole: areaRole.default("usuario"),
+    leaderId: id.nullable().default(null),
+    teamTag: teamTag.nullable().default(null),
+  }),
   patchUser: z
-    .object({ role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(), disabled: z.boolean().optional() })
-    .refine((p) => p.role !== undefined || p.disabled !== undefined, { error: MSG.invalid }),
+    .object({
+      role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(),
+      disabled: z.boolean().optional(),
+      areaRole: areaRole.optional(),
+      leaderId: id.nullable().optional(),
+      teamTag: teamTag.nullable().optional(),
+    })
+    .refine((p) => Object.values(p).some((v) => v !== undefined), { error: MSG.invalid }),
+  /** Contraseña nueva que pone el admin (la persona la cambia al entrar). */
+  resetPassword: z.object({ password: newPassword }),
 
   reminderSettings: z
     .object({ enabled: z.boolean({ error: MSG.invalid }).optional(), hour: hhmm.optional() })

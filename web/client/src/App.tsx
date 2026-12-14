@@ -3,7 +3,7 @@ import type { Attachment, OnboardingStepId, SessionInfo } from "../../shared/pro
 import { canManagePeople } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
 import { PeoplePanel } from "./features/admin/PeoplePanel";
-import { AcceptInviteScreen, LoginScreen } from "./features/auth/AuthScreens";
+import { FirstPasswordScreen, LoginScreen } from "./features/auth/AuthScreens";
 import { PasswordDialog } from "./features/auth/PasswordDialog";
 import { clearFileCache } from "./fileCache";
 import { ChatView } from "./features/chat/ChatView";
@@ -203,18 +203,9 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   );
 }
 
-/** Token del enlace de activación (`#invitacion=…`). Se quita de la barra de direcciones al leerlo. */
-function takeInviteToken(): string | null {
-  const m = /^#invitacion=([A-Za-z0-9_-]+)$/.exec(window.location.hash);
-  if (!m) return null;
-  window.history.replaceState(null, "", window.location.pathname + window.location.search);
-  return m[1];
-}
-
 export function App() {
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [locked, setLocked] = useState<string | null>(null);
-  const [invite, setInvite] = useState<string | null>(takeInviteToken);
   const [needLogin, setNeedLogin] = useState(false);
 
   const load = useCallback(async () => {
@@ -230,18 +221,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    if (!invite) void load();
-  }, [invite, load]);
-
-  // El enlace también puede abrirse en una pestaña donde Linky ya estaba abierta (solo cambia el #).
-  useEffect(() => {
-    const onHash = () => {
-      const t = takeInviteToken();
-      if (t) setInvite(t);
-    };
-    window.addEventListener("hashchange", onHash);
-    return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+    void load();
+  }, [load]);
 
   // Modo multi: si la sesión vence o se cierra en otro equipo, vuelve a la pantalla de inicio de sesión.
   useEffect(() => {
@@ -255,11 +236,15 @@ export function App() {
 
   const entered = () => {
     clearFileCache();
-    setInvite(null);
     void load();
   };
 
-  if (invite) return <AcceptInviteScreen token={invite} onDone={entered} />;
+  const leave = async () => {
+    await api.logout().catch(() => undefined);
+    setSession(null);
+    setNeedLogin(true);
+  };
+
   if (needLogin) return <LoginScreen onDone={entered} />;
   if (locked) return <Locked message={locked} />;
   if (!session) {
@@ -270,6 +255,7 @@ export function App() {
       </div>
     );
   }
+  if (session.user.mustChangePassword) return <FirstPasswordScreen onDone={entered} onLogout={() => void leave()} />;
   return (
     <SessionContext.Provider value={session}>
       <Workspace session={session} onSession={setSession} />

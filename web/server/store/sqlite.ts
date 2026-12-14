@@ -23,6 +23,7 @@ import {
   type ReminderPrefs,
   type ReminderReason,
   type ReminderRow,
+  type AreaRole,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -73,6 +74,10 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     name: String(r.name),
     email: r.email ? String(r.email) : null,
     role: r.role as Role,
+    areaRole: (r.area_role ?? "usuario") as AreaRole,
+    leaderId: r.leader_id ? String(r.leader_id) : null,
+    teamTag: r.team_tag ? String(r.team_tag) : null,
+    mustChangePassword: Number(r.must_change_password) === 1,
     onboarded: Number(r.onboarded) === 1,
     createdAt: Number(r.created_at),
     disabledAt: r.disabled_at === null || r.disabled_at === undefined ? null : Number(r.disabled_at),
@@ -209,6 +214,10 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       if (patch.email !== undefined) db.prepare("UPDATE users SET email = ? WHERE id = ?").run(patch.email?.toLowerCase() ?? null, id);
       if (patch.role) db.prepare("UPDATE users SET role = ? WHERE id = ?").run(patch.role, id);
       if (patch.disabledAt !== undefined) db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(patch.disabledAt, id);
+      if (patch.areaRole) db.prepare("UPDATE users SET area_role = ? WHERE id = ?").run(patch.areaRole, id);
+      if (patch.leaderId !== undefined) db.prepare("UPDATE users SET leader_id = ? WHERE id = ?").run(patch.leaderId, id);
+      if (patch.teamTag !== undefined) db.prepare("UPDATE users SET team_tag = ? WHERE id = ?").run(patch.teamTag, id);
+      if (patch.mustChangePassword !== undefined) db.prepare("UPDATE users SET must_change_password = ? WHERE id = ?").run(patch.mustChangePassword ? 1 : 0, id);
     },
 
     // ---- contraseñas e intentos fallidos
@@ -244,22 +253,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       db.prepare("DELETE FROM auth_throttle WHERE key = ?").run(key);
     },
 
-    // ---- invitaciones y sesiones
-    async createInvite(tokenHash, userId, ttlMs) {
-      db.prepare("INSERT INTO invites (token_hash, user_id, expires_at) VALUES (?, ?, ?)").run(tokenHash, userId, now() + ttlMs);
-    },
-    async inviteUser(tokenHash) {
-      const r = db.prepare("SELECT user_id FROM invites WHERE token_hash = ? AND used_at IS NULL AND expires_at >= ?").get(tokenHash, now()) as Row | undefined;
-      return r ? String(r.user_id) : null;
-    },
-    async consumeInvite(tokenHash) {
-      // Un solo UPDATE condicionado: dos usos simultáneos del mismo enlace no entran los dos.
-      const r = db.prepare("UPDATE invites SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at >= ? RETURNING user_id").get(now(), tokenHash, now()) as Row | undefined;
-      return r ? String(r.user_id) : null;
-    },
-    async deleteInvites(userId) {
-      db.prepare("DELETE FROM invites WHERE user_id = ?").run(userId);
-    },
+    // ---- sesiones
     async createSession(idHash, userId, csrfHash, ttlMs) {
       const t = now();
       db.prepare("INSERT INTO sessions (id_hash, user_id, csrf_hash, created_at, expires_at, last_seen) VALUES (?, ?, ?, ?, ?, ?)").run(idHash, userId, csrfHash, t, t + ttlMs, t);
@@ -282,7 +276,6 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     async purgeExpired(idleMs) {
       const t = now();
       db.prepare("DELETE FROM sessions WHERE expires_at < ? OR last_seen < ?").run(t, t - idleMs);
-      db.prepare("DELETE FROM invites WHERE expires_at < ? OR used_at IS NOT NULL").run(t);
       db.prepare("DELETE FROM auth_throttle WHERE last_failure_at < ? AND (locked_until IS NULL OR locked_until < ?)").run(t - THROTTLE_KEEP_MS, t);
     },
 

@@ -1,9 +1,8 @@
 /**
  * Reglas de cuentas compartidas por el servidor y la herramienta de cuentas (cuentas.ts): bloqueo progresivo
- * por intentos fallidos y enlaces de un solo uso para activar la cuenta o fijar una contraseña nueva.
+ * por intentos fallidos y contraseñas iniciales. Sin enlaces de invitación: el admin crea la cuenta con una
+ * contraseña inicial y la persona la cambia al entrar.
  */
-import type { Config } from "../config.js";
-import type { Store } from "../store/db.js";
 import { randomToken, sha256 } from "./crypto.js";
 
 /**
@@ -22,13 +21,5 @@ export const normalizeEmail = (email: string) => email.trim().toLowerCase();
 export const accountKey = (email: string) => `cuenta:${sha256(normalizeEmail(email))}`;
 export const ipKey = (ip: string) => `ip:${sha256(ip)}`;
 
-/**
- * Enlace de un solo uso para fijar la contraseña. El token va después de `#`: el navegador no lo envía al servidor
- * al abrir la página ni en el Referer. Invalida los enlaces anteriores de la persona.
- */
-export async function issueLink(config: Pick<Config, "publicUrl" | "inviteMs">, store: Store, userId: string) {
-  const token = randomToken(32);
-  await store.deleteInvites(userId);
-  await store.createInvite(sha256(token), userId, config.inviteMs);
-  return { link: `${config.publicUrl.replace(/\/$/, "")}/#invitacion=${token}`, expiresAt: Date.now() + config.inviteMs };
-}
+/** Contraseña inicial al azar (la usa la herramienta de cuentas): 20 caracteres, se muestra una vez. */
+export const initialPassword = () => randomToken(15);

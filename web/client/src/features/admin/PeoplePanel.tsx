@@ -1,14 +1,18 @@
 /**
- * Personas (solo admin): crear cuentas con enlace de activación, cambiar rol, desactivar, desbloquear, dar un enlace
- * para una contraseña nueva y ver la auditoría (acciones y accesos a secretos). El servidor vuelve a validar el rol en cada ruta.
+ * Personas (solo admin): crear cuentas con correo y contraseña inicial (sin enlaces), asignar el rol de plataforma y el
+ * de área (usuario, scrum, líder), la persona a cargo y la etiqueta de Azure de cada scrum o líder, desactivar,
+ * desbloquear, poner una contraseña nueva y ver la auditoría (acciones y accesos a secretos). El servidor vuelve a
+ * validar el rol en cada ruta.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import type { AccountLink, AdminReminder, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
-import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
-import { ApiError, api } from "../../api";
+import { PASSWORD_MIN } from "../../../../shared/password";
+import type { AdminReminder, AdminUser, AreaRole, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
+import { AREA_ROLES, AREA_ROLE_LABEL, leadsTeam } from "../../../../shared/roles";
+import { LIMITS, Schemas, fieldErrors, firstError } from "../../../../shared/schemas";
+import { ApiError, api, type PersonPatch } from "../../api";
 import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
-import { Button, Field, IconButton, Input, Overlay, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
+import { Button, Field, IconButton, Input, Overlay, PasswordInput, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
 import { IncorporationPanel } from "./IncorporationPanel";
 import { PlatformPanel } from "./PlatformPanel";
 
@@ -35,32 +39,80 @@ function secretLabel(name: string) {
 const shortDay = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("es-CO", { day: "numeric", month: "short", timeZone: "UTC" });
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-function LinkBox({ data, onClose }: { data: AccountLink; onClose: () => void }) {
-  const toast = useToast();
+const AREA_OPTIONS = AREA_ROLES.map((r) => ({ value: r, label: AREA_ROLE_LABEL[r] }));
+const NO_LEADER = "";
+
+/** Scrum y líder activos que pueden tener a alguien a cargo (nunca la misma persona). */
+const leaderOptions = (people: AdminUser[], selfId: string | null) => [
+  { value: NO_LEADER, label: "Nadie" },
+  ...people.filter((p) => !p.disabled && leadsTeam(p.areaRole) && p.id !== selfId).map((p) => ({ value: p.id, label: `${p.name || p.email} (${AREA_ROLE_LABEL[p.areaRole]})` })),
+];
+
+/** Rol de área, persona a cargo y etiqueta de Azure de una cuenta. Solo el admin los cambia. */
+function AreaEditor({ person, people, onSave }: { person: AdminUser; people: AdminUser[]; onSave: (patch: PersonPatch) => Promise<void> }) {
+  const [areaRole, setAreaRole] = useState<AreaRole>(person.areaRole);
+  const [leaderId, setLeaderId] = useState(person.leaderId ?? NO_LEADER);
+  const [teamTag, setTeamTag] = useState(person.teamTag ?? "");
+  const [busy, setBusy] = useState(false);
+  const dirty = areaRole !== person.areaRole || leaderId !== (person.leaderId ?? NO_LEADER) || (leadsTeam(areaRole) && teamTag.trim() !== (person.teamTag ?? ""));
+  const save = async () => {
+    setBusy(true);
+    await onSave({ areaRole, leaderId: leaderId || null, ...(leadsTeam(areaRole) ? { teamTag: teamTag.trim() || null } : {}) });
+    setBusy(false);
+  };
   return (
-    <div className="people-link" role="status">
-      <p>
-        <strong>Enlace para {data.user.email}</strong> · vence {when(data.expiresAt)} · sirve una vez. Entrégalo solo a esa persona: con él crea su contraseña.
-      </p>
-      <div className="people-link__row">
-        <Input readOnly value={data.link} onFocus={(e) => e.currentTarget.select()} aria-label="Enlace de activación" />
-        <Button
-          size="sm"
-          icon="copy"
-          onClick={() =>
-            void navigator.clipboard.writeText(data.link).then(
-              () => toast("ok", "Enlace copiado."),
-              () => toast("error", "No se pudo copiar. Selecciona el enlace y cópialo."),
-            )
-          }
-        >
-          Copiar
-        </Button>
-        <IconButton icon="x" size="sm" label="Ocultar enlace" onClick={onClose} />
-      </div>
+    <div className="person__area">
+      <Field label="Rol de área">{(id) => <Select id={id} value={areaRole} onChange={setAreaRole} options={AREA_OPTIONS} />}</Field>
+      <Field label="A cargo de">{(id) => <Select id={id} value={leaderId} onChange={setLeaderId} options={leaderOptions(people, person.id)} />}</Field>
+      {leadsTeam(areaRole) && (
+        <Field label="Etiqueta en Azure">
+          {(id) => <Input id={id} value={teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setTeamTag(e.target.value)} />}
+        </Field>
+      )}
+      <Button size="sm" variant="secondary" icon="check" disabled={!dirty} loading={busy} onClick={() => void save()}>
+        Guardar
+      </Button>
     </div>
   );
 }
+
+/** Contraseña nueva que pone el admin (la persona la cambia al entrar). */
+function PasswordReset({ person, onDone }: { person: AdminUser; onDone: () => void }) {
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const v = Schemas.resetPassword.safeParse({ password });
+    if (!v.success) return setError(firstError(v.error));
+    setBusy(true);
+    try {
+      await api.resetPassword(person.id, v.data.password);
+      toast("ok", "Contraseña nueva guardada. Entrégala solo a esa persona: la cambiará al entrar.");
+      onDone();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <form className="person__reset" onSubmit={(e) => void submit(e)} noValidate>
+      <Field label={`Contraseña nueva para ${person.name || person.email}`} error={error ?? undefined} hint={`Mínimo ${PASSWORD_MIN} caracteres. La cambiará al entrar.`}>
+        {(id) => <PasswordInput id={id} value={password} onChange={setPassword} autoComplete="new-password" />}
+      </Field>
+      <Button size="sm" variant="primary" type="submit" loading={busy}>
+        Guardar
+      </Button>
+      <Button size="sm" variant="ghost" type="button" onClick={onDone}>
+        Cancelar
+      </Button>
+    </form>
+  );
+}
+
+const EMPTY_FORM = { name: "", email: "", role: "member" as "admin" | "member", password: "", areaRole: "usuario" as AreaRole, leaderId: NO_LEADER, teamTag: "" };
 
 export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const [people, setPeople] = useState<AdminUser[] | null>(null);
@@ -68,10 +120,10 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
   const [secrets, setSecrets] = useState<SecretAccessEntry[] | null>(null);
   const [reminders, setReminders] = useState<AdminReminder[] | null>(null);
   const [tab, setTab] = useState<"people" | "onboarding" | "daily" | "audit" | "secrets" | "platform">("people");
-  const [form, setForm] = useState({ name: "", email: "", role: "member" as "admin" | "member" });
+  const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
-  const [link, setLink] = useState<AccountLink | null>(null);
+  const [resetting, setResetting] = useState<string | null>(null);
   const toast = useToast();
   const confirm = useConfirm();
 
@@ -106,14 +158,14 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
-    const v = Schemas.newUser.safeParse(form);
+    const v = Schemas.newUser.safeParse({ ...form, leaderId: form.leaderId || null, teamTag: leadsTeam(form.areaRole) ? form.teamTag : null });
     if (!v.success) return setErrors(fieldErrors(v.error));
     setErrors({});
     setBusy(true);
     try {
-      const r = await api.addPerson(v.data.name, v.data.email, v.data.role);
-      setLink(r);
-      setForm({ name: "", email: "", role: "member" });
+      await api.addPerson(v.data);
+      toast("ok", `Cuenta creada para ${v.data.email}. Entrégale su contraseña inicial: la cambiará al entrar.`);
+      setForm(EMPTY_FORM);
       await load();
     } catch (err) {
       // Correo ya usado (409): junto al campo. Cualquier otro error, como aviso.
@@ -169,10 +221,13 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                 <Field label="Nombre" error={errors.name}>
                   {(id) => <Input id={id} value={form.name} maxLength={LIMITS.nameChars} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
                 </Field>
-                <Field label="Correo" error={errors.email}>
-                  {(id) => <Input id={id} type="email" value={form.email} maxLength={LIMITS.emailChars} onChange={(e) => setForm({ ...form, email: e.target.value })} />}
+                <Field label="Correo (usuario)" error={errors.email}>
+                  {(id) => <Input id={id} type="email" value={form.email} maxLength={LIMITS.emailChars} autoComplete="off" onChange={(e) => setForm({ ...form, email: e.target.value })} />}
                 </Field>
-                <Field label="Rol">
+                <Field label="Contraseña inicial" error={errors.password} hint={`Mínimo ${PASSWORD_MIN} caracteres; la cambia al entrar.`}>
+                  {(id) => <PasswordInput id={id} value={form.password} onChange={(password) => setForm({ ...form, password })} autoComplete="new-password" />}
+                </Field>
+                <Field label="Rol en Linky">
                   {(id) => (
                     <Select
                       id={id}
@@ -185,11 +240,19 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                     />
                   )}
                 </Field>
+                <Field label="Rol de área">{(id) => <Select id={id} value={form.areaRole} onChange={(areaRole) => setForm({ ...form, areaRole })} options={AREA_OPTIONS} />}</Field>
+                <Field label="A cargo de" error={errors.leaderId}>
+                  {(id) => <Select id={id} value={form.leaderId} onChange={(leaderId) => setForm({ ...form, leaderId })} options={leaderOptions(people ?? [], null)} />}
+                </Field>
+                {leadsTeam(form.areaRole) && (
+                  <Field label="Etiqueta en Azure" error={errors.teamTag}>
+                    {(id) => <Input id={id} value={form.teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setForm({ ...form, teamTag: e.target.value })} />}
+                  </Field>
+                )}
                 <Button variant="primary" size="md" icon="plus" type="submit" loading={busy}>
                   Crear cuenta
                 </Button>
               </form>
-              {link && <LinkBox data={link} onClose={() => setLink(null)} />}
               {people === null ? (
                 <div className="center pad">
                   <Spinner size={20} />
@@ -200,6 +263,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                     const self = p.id === session.user.id;
                     const fixed = self || p.role === "owner";
                     const locked = p.lockedUntil && p.lockedUntil > Date.now();
+                    const leader = p.leaderId ? people.find((x) => x.id === p.leaderId) : undefined;
                     return (
                       <li key={p.id} className={`person ${p.disabled ? "is-disabled" : ""}`}>
                         <div className="person__meta">
@@ -209,8 +273,12 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                           <span className="person__sub">{p.email ?? "sin correo"}</span>
                           <span className="person__tags">
                             <span className="tag">{ROLE[p.role]}</span>
+                            <span className="tag">{AREA_ROLE_LABEL[p.areaRole]}</span>
+                            {p.teamTag && <span className="tag">Etiqueta: {p.teamTag}</span>}
+                            {leader && <span className="tag">A cargo de {leader.name || leader.email}</span>}
                             {p.disabled && <span className="tag tag--warn">Desactivada</span>}
-                            {!p.disabled && !p.hasPassword && <span className="tag">Sin activar</span>}
+                            {!p.disabled && !p.hasPassword && <span className="tag">Sin contraseña</span>}
+                            {!p.disabled && p.mustChangePassword && <span className="tag">Debe cambiar su contraseña</span>}
                             {locked && <span className="tag tag--warn">Bloqueada hasta {when(p.lockedUntil!)}</span>}
                           </span>
                         </div>
@@ -220,19 +288,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                               Desbloquear
                             </Button>
                           )}
-                          {!p.disabled && p.email && (
-                            <Button
-                              size="sm"
-                              icon="refresh"
-                              onClick={async () => {
-                                try {
-                                  setLink(await api.personLink(p.id));
-                                } catch (e) {
-                                  toast("error", (e as Error).message);
-                                }
-                              }}
-                            >
-                              Enlace nuevo
+                          {!p.disabled && p.email && !self && (
+                            <Button size="sm" icon="lock" onClick={() => setResetting(resetting === p.id ? null : p.id)}>
+                              Contraseña nueva
                             </Button>
                           )}
                           {!fixed && (
@@ -261,6 +319,8 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                             </Button>
                           )}
                         </div>
+                        <AreaEditor key={`${p.id}:${p.areaRole}:${p.leaderId}:${p.teamTag}`} person={p} people={people} onSave={(patch) => act(() => api.updatePerson(p.id, patch), "Rol de área actualizado.")} />
+                        {resetting === p.id && <PasswordReset person={p} onDone={() => (setResetting(null), void load())} />}
                       </li>
                     );
                   })}

@@ -1,21 +1,27 @@
 /**
- * Gestión de personas (solo admin, ver docs/ROLES-Y-PERMISOS.md): crear cuentas con enlace de activación, asignar rol,
- * desactivar y reactivar, desbloquear, dar un enlace para fijar una contraseña nueva y consultar la auditoría
+ * Gestión de personas (solo admin, ver docs/ROLES-Y-PERMISOS.md): crear cuentas con usuario (correo) y contraseña
+ * inicial, asignar el rol de plataforma y el de área (usuario, scrum, líder), la persona a cargo y la etiqueta de Azure
+ * de cada scrum o líder, desactivar y reactivar, desbloquear, poner una contraseña nueva y consultar la auditoría
  * (acciones y accesos a secretos: quién, qué secreto por nombre, acción y resultado; nunca el valor).
+ * Sin enlaces de invitación. La contraseña que pone el admin solo sirve para entrar y cambiarla.
  * El admin no ve contraseñas, conversaciones, memoria, adjuntos ni tokens de nadie: nada de eso pasa por aquí.
  */
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { MSG } from "../../shared/messages.js";
+import { passwordMessage, passwordProblem } from "../../shared/password.js";
 import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
+import { leadsTeam } from "../../shared/roles.js";
 import { Schemas } from "../../shared/schemas.js";
-import type { Config } from "../config.js";
 import { bad, parse } from "../http.js";
-import type { Store, UserRow } from "../store/db.js";
-import { accountKey, issueLink } from "./accounts.js";
+import type { Store, UserPatch, UserRow } from "../store/db.js";
+import { accountKey } from "./accounts.js";
+import { PASSWORD_PARAMS, hashPassword, type Argon2Params } from "./password.js";
 
 const ADMIN = { config: { role: "admin" as const } };
+const LIMITED = { config: { role: "admin" as const, rateLimit: { max: 30, timeWindow: "1 minute" } } };
 
-export function registerAdminRoutes(app: FastifyInstance, { config, store }: { config: Config; store: Store }) {
+export function registerAdminRoutes(app: FastifyInstance, { store, passwordParams }: { store: Store; passwordParams?: Argon2Params }) {
+  const params = passwordParams ?? PASSWORD_PARAMS;
 
   async function view(u: UserRow): Promise<AdminUser> {
     const t = u.email ? await store.throttle(accountKey(u.email)) : null;
@@ -25,6 +31,10 @@ export function registerAdminRoutes(app: FastifyInstance, { config, store }: { c
       name: u.name,
       email: u.email,
       role: u.role,
+      areaRole: u.areaRole,
+      leaderId: u.leaderId,
+      teamTag: u.teamTag,
+      mustChangePassword: u.mustChangePassword,
       disabled: Boolean(u.disabledAt),
       hasPassword: Boolean(await store.passwordHash(u.id)),
       lockedUntil,
@@ -52,34 +62,77 @@ export function registerAdminRoutes(app: FastifyInstance, { config, store }: { c
     return u;
   }
 
+  /** La persona a cargo existe, está activa, es scrum o líder y no es la misma persona. */
+  async function leaderOk(leaderId: string | null | undefined, selfId: string | null): Promise<boolean> {
+    if (!leaderId) return true;
+    if (leaderId === selfId) return false;
+    const l = await store.userById(leaderId);
+    return Boolean(l && !l.disabledAt && leadsTeam(l.areaRole));
+  }
+
+  /** Contraseña que pone el admin: la política completa; la persona la cambia al entrar. */
+  async function setInitialPassword(u: Pick<UserRow, "id" | "email" | "name">, password: string, reply: FastifyReply): Promise<boolean> {
+    const problem = passwordProblem(password, u);
+    if (problem) {
+      void bad(reply, passwordMessage(problem));
+      return false;
+    }
+    await store.setPassword(u.id, await hashPassword(password, params));
+    await store.updateUser(u.id, { mustChangePassword: true });
+    return true;
+  }
+
   app.get("/api/admin/users", ADMIN, async () => Promise.all((await store.listUsers()).map(view)));
 
-  app.post("/api/admin/users", { ...ADMIN, config: { ...ADMIN.config, rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
+  app.post("/api/admin/users", LIMITED, async (req, reply) => {
     const body = parse(Schemas.newUser, req.body, reply);
     if (!body) return;
     if (await store.userByEmail(body.email)) return bad(reply, MSG.emailTaken, 409);
+    if (!(await leaderOk(body.leaderId, null))) return bad(reply, MSG.leaderInvalid);
+    const problem = passwordProblem(body.password, body);
+    if (problem) return bad(reply, passwordMessage(problem));
     const u = await store.createUser(body.name, body.email, body.role);
-    const link = await issueLink(config, store, u.id);
-    await store.audit(req.user!.id, "admin.user.created", `persona ${u.id}, rol ${u.role}`);
-    return { user: await view(u), ...link };
+    await store.updateUser(u.id, { areaRole: body.areaRole, leaderId: body.leaderId, teamTag: leadsTeam(body.areaRole) ? body.teamTag : null });
+    if (!(await setInitialPassword(u, body.password, reply))) return;
+    await store.audit(req.user!.id, "admin.user.created", `persona ${u.id}, rol ${u.role}, rol de área ${body.areaRole}`);
+    return view((await store.userById(u.id))!);
   });
 
   app.patch<{ Params: { id: string } }>("/api/admin/users/:id", ADMIN, async (req, reply) => {
     const body = parse(Schemas.patchUser, req.body, reply);
     if (!body) return;
-    const u = await target(req.params.id, reply, req.user!.id, true);
+    // Rol de plataforma y estado: ni la propia cuenta ni la dueña. El rol de área, la persona a cargo y la etiqueta sí.
+    const platform = body.role !== undefined || body.disabled !== undefined;
+    const u = await target(req.params.id, reply, req.user!.id, platform);
     if (!u) return;
+    if (body.leaderId !== undefined && !(await leaderOk(body.leaderId, u.id))) return bad(reply, MSG.leaderInvalid);
     const changes: string[] = [];
     if (body.role && body.role !== u.role) {
       await store.updateUser(u.id, { role: body.role });
       changes.push(`rol ${body.role}`);
     }
+    const area: UserPatch = {};
+    if (body.areaRole && body.areaRole !== u.areaRole) {
+      area.areaRole = body.areaRole;
+      changes.push(`rol de área ${body.areaRole}`);
+    }
+    const areaRole = body.areaRole ?? u.areaRole;
+    // Solo scrum y líder tienen etiqueta de equipo.
+    const tag = leadsTeam(areaRole) ? (body.teamTag !== undefined ? body.teamTag : u.teamTag) : null;
+    if (tag !== u.teamTag) {
+      area.teamTag = tag;
+      changes.push(tag ? "etiqueta de equipo" : "sin etiqueta de equipo");
+    }
+    if (body.leaderId !== undefined && body.leaderId !== u.leaderId) {
+      area.leaderId = body.leaderId;
+      changes.push(body.leaderId ? `a cargo de ${body.leaderId}` : "sin persona a cargo");
+    }
+    if (Object.keys(area).length) await store.updateUser(u.id, area);
     if (body.disabled !== undefined && body.disabled !== Boolean(u.disabledAt)) {
       await store.updateUser(u.id, { disabledAt: body.disabled ? Date.now() : null });
       if (body.disabled) {
-        // Desactivar: no inicia sesión, se cierran sus sesiones y sus enlaces dejan de servir.
+        // Desactivar: no inicia sesión y se cierran sus sesiones.
         const n = await store.deleteSessions(u.id);
-        await store.deleteInvites(u.id);
         changes.push(`desactivada, ${n} sesiones cerradas`);
       } else changes.push("reactivada");
     }
@@ -95,15 +148,20 @@ export function registerAdminRoutes(app: FastifyInstance, { config, store }: { c
     return view(u);
   });
 
-  app.post<{ Params: { id: string } }>("/api/admin/users/:id/link", { ...ADMIN, config: { ...ADMIN.config, rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
+  // Contraseña nueva (olvidó la suya): la persona entra con ella y debe cambiarla. Sus sesiones abiertas se cierran.
+  app.post<{ Params: { id: string } }>("/api/admin/users/:id/password", LIMITED, async (req, reply) => {
+    const body = parse(Schemas.resetPassword, req.body, reply);
+    if (!body) return;
     const u = await target(req.params.id, reply, req.user!.id, false);
     if (!u) return;
+    if (u.id === req.user!.id) return bad(reply, MSG.selfChange, 409);
     if (u.disabledAt) return bad(reply, MSG.userDisabled, 409);
     if (!u.email) return bad(reply, MSG.emailInvalid, 409);
-    const link = await issueLink(config, store, u.id);
+    if (!(await setInitialPassword(u, body.password, reply))) return;
+    const n = await store.deleteSessions(u.id);
     await store.clearThrottle(accountKey(u.email));
-    await store.audit(req.user!.id, "admin.user.link", `persona ${u.id}`);
-    return { user: await view(u), ...link };
+    await store.audit(req.user!.id, "admin.user.password", `persona ${u.id}, ${n} sesiones cerradas`);
+    return view((await store.userById(u.id))!);
   });
 
   // Quién tiene días pendientes: solo conteo y fechas (nunca el contenido de sus registros). Las cuentas desactivadas no cuentan.

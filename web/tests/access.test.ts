@@ -5,7 +5,7 @@
  * - Aislamiento: una persona no ve ni toca datos, chats, aprobaciones, archivos, memoria ni secretos de otra.
  * - Sesiones: cookie segura, vencimiento absoluto aunque haya uso, fijación, cierre y CSRF ligado a la sesión.
  * - Límites de uso: tamaño de subidas y de cuerpos, tope general de peticiones.
- * - Logs: sin cookies, CSRF, contraseñas ni enlaces de activación.
+ * - Logs: sin cookies, CSRF ni contraseñas.
  * Lo que ya cubren auth.test.ts (bloqueo, rotación, inactividad), files.test.ts (adjuntos) y store.test.ts (cifrado en
  * la base, RLS) no se repite aquí.
  */
@@ -15,10 +15,9 @@ import type { RouteOptions } from "fastify";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { openSecret, sealSecret } from "../../agent/lib/security/vaultStore.js";
 import { MSG } from "../shared/messages.js";
-import type { AccountLink } from "../shared/protocol.js";
 import { SESSION_COOKIE } from "../server/security/auth.js";
 import { createIncorporation } from "../server/incorporacion.js";
-import { Browser, FAST, GOOD, HOST, ORIGIN, addMember, bootstrapAdmin, makeApp, tokenOf, type App } from "./harness.js";
+import { Browser, FAST, GOOD, HOST, INITIAL, ORIGIN, addMember, bootstrapAdmin, firstLogin, makeApp, type App } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -26,7 +25,7 @@ afterAll(dropTestSchemas);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const PUBLIC = ["GET /api/health", "POST /api/auth/login", "POST /api/auth/accept"];
+const PUBLIC = ["GET /api/health", "POST /api/auth/login"];
 
 type Route = { method: string; url: string; admin: boolean };
 
@@ -47,7 +46,7 @@ function raw(a: App, method: string, url: string, headers: Record<string, string
 }
 
 describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
-  it("el inventario de rutas: tres públicas, todo /api/admin/* es de admin y nada más lo es", async () => {
+  it("el inventario de rutas: dos públicas (salud e inicio de sesión), todo /api/admin/* es de admin y nada más lo es", async () => {
     const a = await makeApp(backend, "multi", {}, FAST, true);
     const routes = apiRoutes(a);
     expect(routes.length).toBeGreaterThan(30);
@@ -378,7 +377,7 @@ describe.each(BACKENDS)("límites de uso (%s)", (backend) => {
 });
 
 describe("logs del servidor", () => {
-  it("no guardan cookies, CSRF, contraseñas ni enlaces de activación, aunque haya errores", async () => {
+  it("no guardan cookies, CSRF ni contraseñas (tampoco la inicial), aunque haya errores", async () => {
     const lines: string[] = [];
     const logStream = new Writable({
       write(chunk, _enc, done) {
@@ -389,10 +388,9 @@ describe("logs del servidor", () => {
     // dev: nivel info, el más detallado (cada petición y su respuesta).
     const a = await makeApp("sqlite", "multi", { dev: true }, FAST, true, { logStream });
     const admin = await bootstrapAdmin(a);
-    const created = (await admin.req("POST", "/api/admin/users", { name: "Persona Log", email: "log@empresa.co", role: "member" })).body as unknown as AccountLink;
-    const token = tokenOf(created.link);
+    expect((await admin.req("POST", "/api/admin/users", { name: "Persona Log", email: "log@empresa.co", role: "member", password: INITIAL })).status).toBe(200);
     const b = new Browser(a);
-    expect((await b.req("POST", "/api/auth/accept", { token, password: GOOD })).status).toBe(200);
+    await firstLogin(b, "log@empresa.co", INITIAL);
     expect((await b.login("log@empresa.co", "contraseña equivocada larga")).status).toBe(401);
     expect((await b.login("log@empresa.co", GOOD)).status).toBe(200);
     await b.session();
@@ -406,7 +404,7 @@ describe("logs del servidor", () => {
     const log = lines.join("");
     expect(log).toContain("fallo simulado de la base");
     expect(log.length).toBeGreaterThan(500);
-    for (const secret of [admin.sid!, admin.csrf, b.sid!, b.csrf, GOOD, "contraseña equivocada larga", token]) expect(log).not.toContain(secret);
+    for (const secret of [admin.sid!, admin.csrf, b.sid!, b.csrf, GOOD, INITIAL, "contraseña equivocada larga"]) expect(log).not.toContain(secret);
     expect(log).not.toMatch(/linky_sid=/);
     expect(log).not.toContain("Recuerdo de prueba");
   });

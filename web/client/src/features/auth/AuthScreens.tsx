@@ -1,6 +1,7 @@
 /**
- * Pantallas de acceso (modo multi): iniciar sesión y fijar la contraseña con el enlace de un solo uso.
- * Las reglas son las del servidor (shared/schemas.ts); los errores llegan con el mismo texto.
+ * Pantallas de acceso (modo multi): iniciar sesión con correo y contraseña y, si la contraseña la puso quien administra
+ * Linky, cambiarla antes de seguir. Sin enlaces de invitación. Las reglas son las del servidor (shared/schemas.ts); los
+ * errores llegan con el mismo texto.
  */
 import { useState, type FormEvent, type ReactNode } from "react";
 import { MSG } from "../../../../shared/messages";
@@ -66,13 +67,15 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
         <Button variant="primary" size="lg" type="submit" loading={busy} className="auth__submit">
           Entrar
         </Button>
-        <p className="auth__hint">¿Olvidaste tu contraseña? Pide un enlace nuevo a quien administra Linky en tu área.</p>
+        <p className="auth__hint">¿Olvidaste tu contraseña? Pide una nueva a quien administra Linky en tu área.</p>
       </form>
     </AuthCard>
   );
 }
 
-export function AcceptInviteScreen({ token, onDone }: { token: string; onDone: () => void }) {
+/** Primera entrada (o contraseña puesta por el admin): la persona la cambia por una que solo ella conoce. */
+export function FirstPasswordScreen({ onDone, onLogout }: { onDone: () => void; onLogout: () => void }) {
+  const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -80,13 +83,13 @@ export function AcceptInviteScreen({ token, onDone }: { token: string; onDone: (
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const v = Schemas.acceptInvite.safeParse({ token, password });
+    const v = Schemas.changePassword.safeParse({ current, next: password });
     if (!v.success) return setError(firstError(v.error));
     if (password !== confirm) return setError(MSG.passwordMismatch);
     setBusy(true);
     setError(null);
     try {
-      await api.acceptInvite(token, password);
+      await api.changePassword(current, password);
       onDone();
     } catch (err) {
       setError((err as Error).message);
@@ -96,10 +99,11 @@ export function AcceptInviteScreen({ token, onDone }: { token: string; onDone: (
   };
 
   return (
-    <AuthCard title="Crea tu contraseña" subtitle="Con ella entras a Linky desde ahora. El enlace sirve una sola vez.">
+    <AuthCard title="Crea tu contraseña" subtitle="Entraste con la contraseña que te dio quien administra Linky. Cámbiala por una que solo tú conozcas.">
       <form className="auth__form" onSubmit={(e) => void submit(e)} noValidate>
+        <Field label="Contraseña que te dieron">{(id) => <PasswordInput id={id} value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />}</Field>
         <Field label="Contraseña nueva" hint={`Mínimo ${PASSWORD_MIN} caracteres. Una frase que solo tú conozcas funciona bien.`}>
-          {(id) => <PasswordInput id={id} value={password} onChange={setPassword} autoComplete="new-password" autoFocus />}
+          {(id) => <PasswordInput id={id} value={password} onChange={setPassword} autoComplete="new-password" />}
         </Field>
         <Field label="Repítela">{(id) => <PasswordInput id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>
         {error && (
@@ -109,6 +113,9 @@ export function AcceptInviteScreen({ token, onDone }: { token: string; onDone: (
         )}
         <Button variant="primary" size="lg" type="submit" loading={busy} className="auth__submit">
           Guardar y entrar
+        </Button>
+        <Button variant="ghost" size="md" type="button" onClick={onLogout}>
+          Salir
         </Button>
       </form>
     </AuthCard>

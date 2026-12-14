@@ -27,6 +27,7 @@ import {
   type ReminderPrefs,
   type ReminderReason,
   type ReminderRow,
+  type AreaRole,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -193,6 +194,10 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     name: String(r.name),
     email: r.email ? String(r.email) : null,
     role: r.role as Role,
+    areaRole: (r.area_role ?? "usuario") as AreaRole,
+    leaderId: r.leader_id ? String(r.leader_id) : null,
+    teamTag: r.team_tag ? String(r.team_tag) : null,
+    mustChangePassword: Boolean(r.must_change_password),
     onboarded: Boolean(r.onboarded),
     createdAt: ms(r.created_at),
     disabledAt: r.disabled_at ? ms(r.disabled_at) : null,
@@ -329,6 +334,10 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (patch.email !== undefined) await pool.query("UPDATE users SET email = $1 WHERE id = $2", [patch.email?.toLowerCase() ?? null, id]);
       if (patch.role) await pool.query("UPDATE users SET role = $1 WHERE id = $2", [patch.role, id]);
       if (patch.disabledAt !== undefined) await pool.query("UPDATE users SET disabled_at = $1 WHERE id = $2", [patch.disabledAt === null ? null : at(patch.disabledAt), id]);
+      if (patch.areaRole) await pool.query("UPDATE users SET area_role = $1 WHERE id = $2", [patch.areaRole, id]);
+      if (patch.leaderId !== undefined) await pool.query("UPDATE users SET leader_id = $1 WHERE id = $2", [patch.leaderId && isUuid(patch.leaderId) ? patch.leaderId : null, id]);
+      if (patch.teamTag !== undefined) await pool.query("UPDATE users SET team_tag = $1 WHERE id = $2", [patch.teamTag, id]);
+      if (patch.mustChangePassword !== undefined) await pool.query("UPDATE users SET must_change_password = $1 WHERE id = $2", [patch.mustChangePassword, id]);
     },
 
     // ---- contraseñas e intentos fallidos
@@ -365,24 +374,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       await pool.query("DELETE FROM auth_throttle WHERE key = $1", [key]);
     },
 
-    // ---- invitaciones y sesiones
-    async createInvite(tokenHash, userId, ttlMs) {
-      const t = Date.now();
-      await pool.query("INSERT INTO invites (token_hash, user_id, created_at, expires_at) VALUES ($1, $2, $3, $4)", [tokenHash, userId, at(t), at(t + ttlMs)]);
-    },
-    async inviteUser(tokenHash) {
-      const r = (await pool.query("SELECT user_id FROM invites WHERE token_hash = $1 AND used_at IS NULL AND expires_at >= $2", [tokenHash, at()])).rows[0] as Row | undefined;
-      return r ? String(r.user_id) : null;
-    },
-    async consumeInvite(tokenHash) {
-      // Un solo UPDATE condicionado: dos usos simultáneos del mismo enlace no entran los dos.
-      const t = at();
-      const r = (await pool.query("UPDATE invites SET used_at = $2 WHERE token_hash = $1 AND used_at IS NULL AND expires_at >= $2 RETURNING user_id", [tokenHash, t])).rows[0] as Row | undefined;
-      return r ? String(r.user_id) : null;
-    },
-    async deleteInvites(userId) {
-      if (isUuid(userId)) await pool.query("DELETE FROM invites WHERE user_id = $1", [userId]);
-    },
+    // ---- sesiones
     async createSession(idHash, userId, csrfHash, ttlMs) {
       const t = Date.now();
       await pool.query("INSERT INTO sessions (id_hash, user_id, csrf_hash, created_at, expires_at, last_seen) VALUES ($1, $2, $3, $4, $5, $4)", [idHash, userId, csrfHash, at(t), at(t + ttlMs)]);
@@ -405,7 +397,6 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     async purgeExpired(idleMs) {
       const t = Date.now();
       await pool.query("DELETE FROM sessions WHERE expires_at < $1 OR last_seen < $2", [at(t), at(t - idleMs)]);
-      await pool.query("DELETE FROM invites WHERE expires_at < $1 OR used_at IS NOT NULL", [at(t)]);
       await pool.query("DELETE FROM auth_throttle WHERE last_failure_at < $1 AND (locked_until IS NULL OR locked_until < $2)", [at(t - THROTTLE_KEEP_MS), at(t)]);
     },
 

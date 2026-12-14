@@ -14,6 +14,8 @@ export const LIMITS = {
   memoryChars: 1_000,
   nameChars: 200,
   emailChars: 320,
+  /** Etiqueta de Azure de un scrum o líder (como en System.Tags). */
+  teamTagChars: 100,
   pathChars: 500,
   /** Sesión de Ripor pegada (cabecera Cookie o «Copiar como cURL»). */
   riporSessionChars: 16_000,

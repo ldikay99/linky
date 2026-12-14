@@ -23,13 +23,19 @@ import { registerReportRoutes } from "./reports.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
 import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
+import type { Argon2Params } from "./security/password.js";
+import { areaCan, effectiveAreaRole } from "../shared/roles.js";
 
 const VERSION = "0.1.0";
 
 /** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
-export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation }, connectors: Connectors) {
+export function registerRoutes(
+  app: FastifyInstance,
+  deps: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params },
+  connectors: Connectors,
+) {
   const { store, files, workspaces, config, ai } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
   const hours = deps.hours ?? createHoursReports();
@@ -48,7 +54,7 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
   app.get("/api/session", async (req): Promise<SessionInfo> => {
     const u = user(req);
     return {
-      user: { id: u.id, name: u.name, email: u.email, role: u.role },
+      user: { id: u.id, name: u.name, email: u.email, role: u.role, areaRole: effectiveAreaRole(u, config.tenancy), mustChangePassword: config.tenancy === "multi" && u.mustChangePassword },
       csrf: req.csrf!,
       ai: ai.status,
       stt: ai.transcriber ? "server" : "browser",
@@ -199,9 +205,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     try {
       if (body.kind === "message") {
         emit({ type: "conversation", id: conversationId, title: (await store.conversation(u.id, conversationId!))!.title });
-        await runTurn(deps, u, conversationId!, { kind: "message", text: body.text, attachments }, emit, abort.signal);
+        await runTurn({ ...deps, hours }, u, conversationId!, { kind: "message", text: body.text, attachments }, emit, abort.signal);
       } else {
-        await runTurn(deps, u, body.conversationId, { kind: "approval", approvalId: body.approvalId, approve: body.approve }, emit, abort.signal);
+        await runTurn({ ...deps, hours }, u, body.conversationId, { kind: "approval", approvalId: body.approvalId, approve: body.approve }, emit, abort.signal);
       }
     } catch (e) {
       if (!isExpected(e)) req.log.error(e);
@@ -401,6 +407,9 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
   app.post("/api/onboarding/profile", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.profile, req.body, reply);
     if (!body) return;
+    // Con rol de área (modo multi), quién crea las HU sale del rol que asignó el admin, no del formulario.
+    const area = effectiveAreaRole(user(req), config.tenancy);
+    if (area) body.huCreation = areaCan(area).createHu ? "user_or_ai_with_approval" : "scrum_or_third_party_only";
     const r = await connectors.saveProfile(user(req), ws(req), body);
     await store.audit(user(req).id, "onboarding.profile", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
@@ -411,8 +420,8 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
   registerReminderRoutes(app, { store, reminders });
 
   // ---- personas (solo admin)
-  registerAdminRoutes(app, { config, store });
-  registerReportRoutes(app, { store, workspaces, hours });
+  registerAdminRoutes(app, { store, passwordParams: deps.passwordParams });
+  registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
 }

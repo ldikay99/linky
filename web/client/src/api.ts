@@ -3,8 +3,9 @@
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
 import type { HoursPerson, TeamHours } from "../../shared/hours";
+import type { AreaRole } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
-import type { AccountLink, AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -101,18 +102,21 @@ const hoursQuery = (sprint: string, force: boolean) => {
   return q.size ? `?${q}` : "";
 };
 
+/** Cuenta nueva: la crea el admin con una contraseña inicial que la persona cambia al entrar. */
+export type NewPerson = { name: string; email: string; role: "admin" | "member"; password: string; areaRole: AreaRole; leaderId: string | null; teamTag: string | null };
+export type PersonPatch = { role?: "admin" | "member"; disabled?: boolean; areaRole?: AreaRole; leaderId?: string | null; teamTag?: string | null };
+
 export const api = {
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
-  acceptInvite: (token: string, password: string) => authRequest<{ ok: true }>("/api/auth/accept", { token, password }),
   changePassword: (current: string, next: string) => authRequest<{ ok: true }>("/api/auth/password", { current, next }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout", {}),
   logoutAll: () => request<{ ok: true; closed: number }>("POST", "/api/auth/logout-all", {}),
 
   people: () => request<AdminUser[]>("GET", "/api/admin/users"),
-  addPerson: (name: string, email: string, role: "admin" | "member") => request<AccountLink>("POST", "/api/admin/users", { name, email, role }),
-  updatePerson: (id: string, patch: { role?: "admin" | "member"; disabled?: boolean }) => request<AdminUser>("PATCH", `/api/admin/users/${id}`, patch),
+  addPerson: (person: NewPerson) => request<AdminUser>("POST", "/api/admin/users", person),
+  updatePerson: (id: string, patch: PersonPatch) => request<AdminUser>("PATCH", `/api/admin/users/${id}`, patch),
   unlockPerson: (id: string) => request<AdminUser>("POST", `/api/admin/users/${id}/unlock`, {}),
-  personLink: (id: string) => request<AccountLink>("POST", `/api/admin/users/${id}/link`, {}),
+  resetPassword: (id: string, password: string) => request<AdminUser>("POST", `/api/admin/users/${id}/password`, { password }),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
   secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
   incorporation: (force = false) => request<IncorporationReport>("GET", `/api/admin/incorporacion${force ? "?force=1" : ""}`),
@@ -157,6 +161,7 @@ export const api = {
 
   myHours: (sprint = "", force = false) => request<HoursPerson>("GET", `/api/reports/hours${hoursQuery(sprint, force)}`),
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
+  squadHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/team/reports/hours${hoursQuery(sprint, force)}`),
   teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
   reminders: () => request<ReminderView>("GET", "/api/reminders"),
   setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),

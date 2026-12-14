@@ -23,7 +23,7 @@ describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las
 erDiagram
   users ||--o{ sessions : "inicia"
   users ||--o| credentials : "tiene"
-  users ||--o{ invites : "recibe"
+  users ||--o{ users : "a cargo de"
   users ||--o{ conversations : "tiene"
   users ||--o{ files : "sube"
   users ||--o{ approvals : "decide"
@@ -44,6 +44,10 @@ erDiagram
     text name
     text email "único sin distinguir mayúsculas"
     text role "owner, admin o member"
+    text area_role "usuario, scrum o lider"
+    uuid leader_id FK "a cargo de"
+    text team_tag "etiqueta de Azure"
+    boolean must_change_password
     boolean onboarded
     timestamptz created_at
     timestamptz disabled_at
@@ -66,13 +70,6 @@ erDiagram
     timestamptz created_at
     timestamptz expires_at
     timestamptz last_seen
-  }
-  invites {
-    text token_hash PK "SHA-256 del enlace"
-    uuid user_id FK
-    timestamptz created_at
-    timestamptz expires_at
-    timestamptz used_at
   }
   conversations {
     uuid id PK
@@ -188,18 +185,25 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `name` | `text` | no | hasta 200 caracteres; vacío permitido (en contenedores el nombre llega al conectar Azure) | no |
 | `email` | `text` | sí | hasta 320 caracteres, con `@`; único sin distinguir mayúsculas | no |
 | `role` | `text` | no | `owner`, `admin` o `member` | no |
+| `area_role` | `text` | no | `usuario`, `scrum` o `lider`; por defecto `usuario` | no |
+| `leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`; distinta de `id` (`CHECK`) | no |
+| `team_tag` | `text` | sí | hasta 100 caracteres | no |
+| `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
 | `onboarded` | `boolean` | no | por defecto `false` | no |
 | `created_at` | `timestamptz` | no | por defecto `now()` | no |
 | `disabled_at` | `timestamptz` | sí | con valor: la cuenta no inicia sesión | no |
 
-Índices: `users_email_unique` (único, `lower(email)` donde hay correo) y `users_single_owner` (único: una sola
-`owner`).
+Índices: `users_email_unique` (único, `lower(email)` donde hay correo), `users_single_owner` (único: una sola
+`owner`) y `users_leader`.
 
 Roles: `member` es el rol **user** de `ROLES-Y-PERMISOS.md` y `admin` es **admin**. `owner` es la persona dueña de la
 instalación en su propio equipo (modo `single`); en el servidor del área (modo `multi`) no se usa. Se conservan los
 valores del código para no migrar datos existentes.
 
-El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones e invitaciones.
+`area_role` es el rol de área de `ROLES-Y-PERMISOS.md`: solo lo asigna el admin y rige en modo `multi`. El equipo de un
+scrum o líder son las cuentas con su `leader_id`; su `team_tag` es la etiqueta que su equipo pone en Azure.
+
+El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones.
 
 ### credentials — contraseñas
 
@@ -236,18 +240,6 @@ Los parámetros van en el hash: subirlos no invalida lo guardado, y el hash se r
 Índices: `sessions_user` (cascada al borrar la persona), `sessions_expires` (purga horaria) y `sessions_last_seen`
 (cierre por inactividad). El id de la sesión solo existe en la cookie del navegador; un volcado de la tabla no da
 acceso.
-
-### invites — invitaciones
-
-| Columna | Tipo | Nulo | Restricciones | Cifrado |
-|---|---|---|---|---|
-| `token_hash` | `text` | no | PK; SHA-256 en hexadecimal | hash |
-| `user_id` | `uuid` | no | FK `users`, cascada | no |
-| `created_at` | `timestamptz` | no | | no |
-| `expires_at` | `timestamptz` | no | posterior a `created_at` | no |
-| `used_at` | `timestamptz` | sí | se marca con un solo `UPDATE` condicionado: un enlace no entra dos veces | no |
-
-Índices: `invites_user`, `invites_expires`.
 
 ### conversations — conversaciones
 
@@ -491,7 +483,7 @@ Por qué vale la pena: CA-7 pide que cada persona solo vea lo suyo. La web ya fi
 RLS es la segunda barrera para el día en que una consulta nueva olvide el filtro. El costo es una transacción corta
 por operación.
 
-Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle`, `sessions` e `invites` se consultan antes de
+Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle` y `sessions` se consultan antes de
 saber quién es la persona (para autenticarla) y no tienen contenido; `audit` y `secret_access` las consulta el admin
 y no tienen contenido.
 
@@ -505,19 +497,18 @@ Condiciones para que sirva:
 
 ## Retención y borrado
 
-Apoyo del modelo para las reglas de [retención](DATOS-SENSIBLES.md#retención). Corren la purga horaria de sesiones,
-invitaciones e intentos fallidos y la de adjuntos; las demás purgas son pendientes.
+Apoyo del modelo para las reglas de [retención](DATOS-SENSIBLES.md#retención). Corren la purga horaria de sesiones
+e intentos fallidos y la de adjuntos; las demás purgas son pendientes.
 
 | Regla | Apoyo en el modelo |
 |---|---|
 | Sesión: 7 días y cierre tras 12 h sin uso | `sessions.expires_at` y `last_seen` (índices) |
 | Intentos fallidos: un día sin fallos | `auth_throttle.last_failure_at` (índice) |
-| Invitación de 72 h y un solo uso | `invites.expires_at` (índice) y `used_at` |
 | Conversación: 12 meses desde su última actualización | `conversations.updated_at` (índice con `user_id`); sus aprobaciones y fragmentos se van en cascada |
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
-| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, invitaciones, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
-| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 10 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos" (`audit` conserva su registro) |
+| Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos" (`audit` conserva su registro) |
 
 ## Diferencias con SQLite
 
@@ -534,7 +525,6 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Llaves a la conversación | Simples (`file_links.file_id` sí es compuesta a `files`) | Compuestas `(conversation_id, user_id)`: misma persona |
 | Índices `audit_user` y `secret_access_user` | No existen | Parciales, donde hay `user_id` |
 | Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido y de recordatorios |
-| `invites.created_at` | No existe | Existe |
 | Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
 | Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
@@ -543,6 +533,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0006 | `memories.terms` y `digest`; `memory_terms` con llave simple a `memories` | Lo mismo, con `CHECK` de tamaños, llave compuesta y RLS |
 | Migración 0007 | Sin cambios (el nombre del secreto solo se valida por largo) | `google.calendar-ical` en la lista fija de `secret_access.secret` |
 | Migración 0008 | `reminder_prefs` y `reminders` con `CHECK` de hora, día y motivos | Lo mismo, con expresiones regulares y RLS |
+| Migración 0009 | `area_role`, `leader_id`, `team_tag` y `must_change_password` (`INTEGER` 0 o 1) en `users`; borra `invites` | Lo mismo, con `CHECK` de que `leader_id` no sea la propia cuenta |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |
