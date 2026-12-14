@@ -1227,6 +1227,12 @@ kbd {
 
 /* ---------- Chat ---------- */
 .chat {
+  /* Todo el chat se mide contra su propio ancho (barra abierta o contraída), no contra la ventana.
+     La conversación y el cuadro de escribir usan el 70 % de ese ancho, entre 780 px y 1440 px, y la letra crece de
+     15 a 17 px con el espacio: en un monitor grande se aprovecha el ancho sin líneas interminables. */
+  container: chat / inline-size;
+  --content-w: clamp(780px, 70cqi, 1440px);
+  --chat-fs: clamp(0.9375rem, 0.62rem + 0.45cqi, 1.0625rem);
   position: relative;
   flex: 1;
   min-width: 0;
@@ -1284,8 +1290,6 @@ kbd {
   box-shadow: 0 0 0 3px var(--ok-bg);
 }
 .chat__scroll {
-  /* Las respuestas se acomodan al ancho real del chat (barra abierta o contraída), no al de la ventana. */
-  container: chat / inline-size;
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1304,6 +1308,7 @@ kbd {
   max-width: var(--content-w);
   margin: 0 auto;
   padding: 12px var(--gutter) 40px;
+  font-size: var(--chat-fs);
   display: grid;
   /* Una columna fija al ancho de la conversación: una tabla o un bloque ancho se desplaza dentro de su caja y
      nunca estira la columna (con la pista implícita "auto" la respuesta se salía hacia la derecha). */
@@ -1327,7 +1332,7 @@ kbd {
   min-width: 0;
 }
 .bubble {
-  max-width: min(85%, 620px);
+  max-width: min(85%, 42em);
   padding: 11px 16px;
   border-radius: var(--r-xl) var(--r-xl) var(--r-sm) var(--r-xl);
   background: var(--bg-4);
@@ -1455,17 +1460,19 @@ kbd {
   border: 0;
   border-top: 1px solid var(--line-2);
 }
+/* La caja de la tabla lleva el borde y se desplaza a lo ancho; la tabla la llena completa. */
+.md figure {
+  margin: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  border-radius: var(--r-md);
+  box-shadow: 0 0 0 1px var(--line-2) inset;
+}
 .md table {
   width: 100%;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: var(--fs-sm);
-  border-radius: var(--r-md);
-  overflow: hidden;
-  box-shadow: 0 0 0 1px var(--line-2);
-  display: block;
-  max-width: 100%;
-  overflow-x: auto;
+  font-size: 0.87em;
 }
 .md th,
 .md td {
@@ -2135,7 +2142,7 @@ kbd {
   background: none;
   resize: none;
   color: var(--text-1);
-  font-size: var(--fs-md);
+  font-size: var(--chat-fs);
   line-height: 1.5;
   overflow-y: auto;
 }

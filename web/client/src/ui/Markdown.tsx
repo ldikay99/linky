@@ -21,7 +21,10 @@ export function sanitize(html: string, extra?: { allowImages?: boolean }) {
   });
 }
 
+/** Cada tabla va en una caja que se desplaza a lo ancho; la tabla llena la caja y solo se desplaza si no cabe. */
+const boxTables = (html: string) => html.replace(/<table>/g, "<figure><table>").replace(/<\/table>/g, "</table></figure>");
+
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
-  const html = useMemo(() => sanitize(md.parse(text, { async: false }) as string), [text]);
+  const html = useMemo(() => sanitize(boxTables(md.parse(text, { async: false }) as string)), [text]);
   return <div className={`md ${streaming ? "is-streaming" : ""}`} dangerouslySetInnerHTML={{ __html: html }} />;
 });
