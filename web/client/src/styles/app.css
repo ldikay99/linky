@@ -1284,6 +1284,8 @@ kbd {
   box-shadow: 0 0 0 3px var(--ok-bg);
 }
 .chat__scroll {
+  /* Las respuestas se acomodan al ancho real del chat (barra abierta o contraída), no al de la ventana. */
+  container: chat / inline-size;
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1344,14 +1346,28 @@ kbd {
   max-width: 85%;
   min-width: 0;
 }
+/* La respuesta ocupa la columna completa, con el mismo margen a los dos lados que el cuadro de escribir. Con espacio,
+   el logo va en el margen izquierdo, fuera de la columna; en un chat angosto va arriba del texto. */
 .msg--assistant {
+  position: relative;
   display: grid;
-  grid-template-columns: 28px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   align-items: start;
 }
 .msg__avatar {
   padding-top: 1px;
+  line-height: 0;
+}
+@container chat (min-width: 880px) {
+  .msg--assistant {
+    gap: 0;
+  }
+  .msg__avatar {
+    position: absolute;
+    top: 0;
+    right: calc(100% + 14px);
+  }
 }
 .msg__content {
   display: grid;
@@ -1464,7 +1480,7 @@ kbd {
   white-space: nowrap;
 }
 .md td {
-  min-width: 6ch;
+  min-width: 14ch;
   overflow-wrap: break-word;
 }
 .md th {
