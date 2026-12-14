@@ -20,7 +20,6 @@ lo describe y se quita de aquí.
   lo aborta al cambiar de chat (hoy lo cortado queda como detenido, con un aviso). El turno corre en el servidor, guarda sus eventos y la web se vuelve a enganchar al
   recargar o volver al chat; solo se detiene con Detener. La barra lateral marca los chats que están trabajando.
 - [ ] Cada persona puede tener todos los chats que quiera y hasta 3 trabajando a la vez.
-- [ ] Cada chat tiene su propia dirección (`/chat/<id>`); la de otra persona responde «no encontrado».
 - [ ] Cada token re-renderiza toda la app (`useChat` vive en `Workspace`, y `onDecide`, `onOpenFile` y `onAction` se
   pasan como funciones nuevas que anulan el `memo` de `Message`); el desplazamiento suave corre en cada trozo.
 - [ ] Un mensaje enviado mientras el chat trabaja se ignora sin avisar (`useChat.send`).
