@@ -73,61 +73,27 @@
     transform: translateY(10px) scale(0.92);
   }
 }
-/* Chat nuevo: Linky entra volando desde arriba a la izquierda, aletea en el camino, se pasa un poco de su sitio y
-   aterriza con un rebote. Con movimiento reducido (base.css) la animación dura 1 ms y aparece ya en su lugar. */
-.hello .mascot {
-  transform-origin: 50% 100%;
-  animation: mascot-fly 1250ms cubic-bezier(0.3, 0.7, 0.2, 1) both;
+/* Chat nuevo: la burbuja espera vacía y Linky entra volando en grande hasta posarse en ella (HelloMascot). */
+.hello__nest {
+  position: relative;
+  display: inline-block;
+  flex: none;
 }
-.hello .mascot__wing {
-  transform-origin: 97px 76px;
-  animation: mascot-flap 150ms var(--ease-in-out) 8 alternate;
+.flybird {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 420px;
+  height: 315px;
+  margin: -157.5px 0 0 -210px;
+  pointer-events: none;
+  z-index: 3;
+  will-change: transform, opacity;
+  filter: drop-shadow(0 18px 24px rgba(0, 0, 0, 0.45));
 }
-.hello .mascot__pupil {
-  animation: mascot-look 1250ms var(--ease-out) both;
-}
-@keyframes mascot-fly {
-  0% {
-    opacity: 0;
-    transform: translate(-42vw, -36vh) rotate(-26deg) scale(0.4);
-  }
-  12% {
-    opacity: 1;
-  }
-  45% {
-    transform: translate(-16vw, -24vh) rotate(-12deg) scale(0.72);
-  }
-  70% {
-    transform: translate(8px, -28px) rotate(9deg) scale(1.04);
-  }
-  82% {
-    transform: translate(0, 4px) rotate(-2deg) scale(1.07, 0.9);
-  }
-  92% {
-    transform: translate(0, -3px) scale(0.98, 1.03);
-  }
-  100% {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes mascot-flap {
-  from {
-    transform: rotate(-30deg);
-  }
-  to {
-    transform: rotate(16deg);
-  }
-}
-/* En el aire mira hacia donde va (abajo a la derecha) y al aterrizar mira al frente. */
-@keyframes mascot-look {
-  0%,
-  60% {
-    transform: translate(2px, 2px);
-  }
-  100% {
-    transform: none;
-  }
+.flybird__wing {
+  transform-box: view-box;
+  transform-origin: 64px 78px;
 }
 
 /* Pensando: mira hacia arriba y se balancea despacio; sin guiño para no recargar. */

@@ -4,7 +4,7 @@
  * - Logotipo: la palabra "Linky" con ajuste óptico propio.
  * - Imagotipo: isotipo + logotipo.
  */
-import { useId, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 export function Isotype({ size = 32, animated = false, tile = true }: { size?: number; animated?: boolean; tile?: boolean }) {
   const id = useId().replace(/:/g, "");
@@ -99,6 +99,122 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC", mood
         </g>
       </g>
     </svg>
+  );
+}
+
+/**
+ * Linky de cuerpo entero con las alas abiertas, para la entrada en vuelo. Mismos colores, ojos y pico que la mascota;
+ * el cuerpo ocupa el centro del lienzo (200 x 150) para que al final coincida con el de la burbuja.
+ */
+function FlyingBird() {
+  const id = useId().replace(/:/g, "");
+  const wing = (
+    <g className="flybird__wing">
+      <path d="M64 70 C46 46 20 38 4 44 C14 50 20 56 24 62 C12 62 6 68 4 76 C16 72 28 74 36 80 C28 84 24 90 24 96 C38 88 52 86 64 88 Z" fill="#8a8a94" />
+      <path d="M64 70 C48 54 30 48 16 50 C28 54 40 62 50 72 Z" fill="#b7b7c0" />
+    </g>
+  );
+  return (
+    <svg viewBox="0 0 200 150" width="100%" height="100%" overflow="visible" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={`fh${id}`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#26262c" />
+          <stop offset="0.38" stopColor="#4b4b55" />
+          <stop offset="1" stopColor="#646470" />
+        </linearGradient>
+        <linearGradient id={`fb${id}`} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f1f1f4" />
+          <stop offset="1" stopColor="#c9c9d0" />
+        </linearGradient>
+      </defs>
+      {wing}
+      <g transform="translate(200 0) scale(-1 1)">{wing}</g>
+      <g transform="translate(40 0)">
+        <path d="M52 126 L60 144 L68 126 Z" fill="#7e7e88" />
+        <path d="M20 96 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V96 C100 118 82 130 60 130 C38 130 20 118 20 96 Z" fill={`url(#fh${id})`} />
+        <circle cx="39" cy="55" r="13" fill="#6a6a76" />
+        <circle cx="81" cy="55" r="13" fill="#6a6a76" />
+        <circle cx="40" cy="55" r="6.6" fill="#0b0b0d" />
+        <circle cx="42.6" cy="52.6" r="2.1" fill="#ffffff" />
+        <circle cx="82" cy="55" r="6.6" fill="#0b0b0d" />
+        <circle cx="84.6" cy="52.6" r="2.1" fill="#ffffff" />
+        <path d="M48 46 L66 40 C71 46 73 56 70 66 L60 82 L50 66 C47 60 46 52 48 46 Z" fill={`url(#fb${id})`} />
+        <path d="M66 40 C71 46 73 56 70 66 L60 82 L61 54 Z" fill="#a7a7b0" />
+      </g>
+    </svg>
+  );
+}
+
+/**
+ * Mascota de la bienvenida: Linky entra volando en grande desde la izquierda, aleteando, se encoge mientras baja,
+ * pliega las alas y se posa dentro de su burbuja, que lo espera vacía. Con movimiento reducido aparece ya en su lugar.
+ */
+export function HelloMascot({ size = 96 }: { size?: number }) {
+  const nest = useRef<HTMLSpanElement>(null);
+  const bird = useRef<HTMLSpanElement>(null);
+  const [flying, setFlying] = useState(
+    () => typeof window !== "undefined" && typeof window.matchMedia === "function" && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+  );
+
+  useLayoutEffect(() => {
+    if (!flying) return;
+    const n = nest.current;
+    const b = bird.current;
+    const scroller = n?.closest(".chat__scroll") ?? n?.parentElement;
+    if (!n || !b || !scroller || typeof b.animate !== "function") {
+      setFlying(false);
+      return;
+    }
+    const W = b.offsetWidth;
+    const H = b.offsetHeight;
+    const nr = n.getBoundingClientRect();
+    const sr = scroller.getBoundingClientRect();
+    const cx = nr.left + nr.width / 2;
+    const cy = nr.top + nr.height / 2;
+    // Escala final: el cuerpo (80 de 200 unidades) mide lo mismo que el de la burbuja (80 de 120) y los ojos coinciden.
+    const end = ((80 / 120) * size) / (0.4 * W);
+    const endY = ((55 - 60) / 120) * size - ((55 - 75) / 150) * H * end;
+    const startX = sr.left + W * 0.1 - cx;
+    const startY = sr.top + H * 0.35 - cy;
+    const dur = 1700;
+    const at = (x: number, y: number, deg: number, s: number) => `translate(${x}px, ${y}px) rotate(${deg}deg) scale(${s})`;
+    const flight = b.animate(
+      [
+        { transform: at(startX, startY, -10, 1), opacity: 0, easing: "ease-out" },
+        { transform: at(startX * 0.82, startY * 0.9, -9, 0.97), opacity: 1, offset: 0.08, easing: "ease-in-out" },
+        { transform: at(startX * 0.35, startY * 0.25 - size * 0.6, 5, 0.45 + end * 0.55), offset: 0.5, easing: "ease-in-out" },
+        { transform: at(0, endY - size * 0.55, -4, end * 1.12), offset: 0.8, easing: "ease-in" },
+        { transform: at(0, endY, 0, end), opacity: 1, offset: 0.93 },
+        { transform: at(0, endY, 0, end), opacity: 0 },
+      ],
+      { duration: dur, fill: "forwards" },
+    );
+    // Aleteo durante el vuelo, un planeo corto al llegar y las alas plegadas al posarse.
+    const flaps: Keyframe[] = [];
+    const beats = 9;
+    for (let i = 0; i <= beats; i++) flaps.push({ transform: `rotate(${i % 2 ? 26 : -34}deg)`, offset: (i / beats) * 0.72 });
+    flaps.push({ transform: "rotate(-8deg)", offset: 0.82 }, { transform: "rotate(52deg) scaleX(0.35)", offset: 0.93 }, { transform: "rotate(52deg) scaleX(0.35)" });
+    const wings = [...b.querySelectorAll<SVGGElement>(".flybird__wing")].map((w) => w.animate(flaps, { duration: dur, fill: "forwards" }));
+    // El pájaro de la burbuja aparece justo cuando el que vuela se posa.
+    const resting = n.querySelector<SVGGElement>(".mascot__bird");
+    const appear = resting?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.9 }, { opacity: 1 }], { duration: dur, fill: "backwards" });
+    flight.onfinish = () => setFlying(false);
+    return () => {
+      flight.cancel();
+      wings.forEach((w) => w.cancel());
+      appear?.cancel();
+    };
+  }, [flying, size]);
+
+  return (
+    <span className="hello__nest" ref={nest} style={{ width: size, height: size }}>
+      <Mascot size={size} />
+      {flying && (
+        <span className="flybird" ref={bird} aria-hidden="true">
+          <FlyingBird />
+        </span>
+      )}
+    </span>
   );
 }
 
