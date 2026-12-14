@@ -887,8 +887,10 @@ kbd {
   flex: none;
   display: flex;
   flex-direction: column;
+  /* Un borde claro y una sombra suave separan la barra del chat aunque los dos fondos sean oscuros. */
   background: var(--bg-0);
-  border-right: 1px solid var(--line-1);
+  border-right: 1px solid var(--line-2);
+  box-shadow: 1px 0 0 rgba(0, 0, 0, 0.6), 8px 0 24px -12px rgba(0, 0, 0, 0.7);
   transition: width var(--t-slow) var(--ease-out);
   overflow: hidden;
   z-index: 40;
