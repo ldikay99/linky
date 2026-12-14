@@ -41,6 +41,8 @@ export type App = { app: FastifyInstance; store: OpenedStore; config: Config; t:
 export type AppExtras = {
   /** Proveedor de IA de la prueba (p. ej. un modelo simulado); por defecto, el de la configuración (ninguno). */
   ai?: Ai;
+  /** IA armada sobre el store de la prueba (p. ej. el hub de proveedores con modelos y fetch simulados). */
+  aiFor?: (store: OpenedStore, config: Config) => Ai;
   /** Ajusta los espacios de Linky (p. ej. el entorno con el que corre el CLI). */
   workspaces?: (base: Workspaces) => Workspaces;
   /** Recordatorios de la prueba (p. ej. con reloj y revisor simulados); por defecto, los reales sin planificador. */
@@ -69,7 +71,7 @@ export async function makeApp(
   // La plataforma (respaldos) respalda la misma base que el store de la prueba (en PostgreSQL, su esquema propio).
   const database = t.backend === "postgres" ? { ...PG!, schema: t.schema } : null;
   const config = { ...loadConfig(env), database, ...overrides };
-  const ai = extras.ai ?? createAi(config);
+  const ai = extras.aiFor?.(t.store, config) ?? extras.ai ?? createAi(config);
   const app = hardened ? await createHttp(config, extras.logStream ? { logStream: extras.logStream } : { logger: false }) : Fastify();
   if (!hardened) await app.register(cookie);
   // Todas las rutas registradas (las de la API y la de prueba), para recorrerlas sin depender de una lista a mano.

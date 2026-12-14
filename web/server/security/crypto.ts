@@ -12,8 +12,12 @@ const VERSION = 1;
 /**
  * files-mac: huella (HMAC) de los adjuntos y nombre de su carpeta; separada de la clave que los cifra.
  * memory-mac: huellas de los términos de la memoria, para buscar en la base sin guardar las palabras.
+ * ai-keys: llaves de los proveedores de IA de la plataforma (con el id PLATFORM, no el de una persona).
  */
-export type Purpose = "data" | "files" | "files-mac" | "memory-mac" | "vault";
+export type Purpose = "data" | "files" | "files-mac" | "memory-mac" | "vault" | "ai-keys";
+
+/** Dueño de lo que es de toda la plataforma (no de una persona) al derivar su clave. */
+export const PLATFORM = "plataforma";
 
 export class KeyRing {
   readonly #master: Buffer;

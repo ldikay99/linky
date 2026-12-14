@@ -25,6 +25,8 @@ import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 import type { Argon2Params } from "./security/password.js";
 import { areaCan, effectiveAreaRole } from "../shared/roles.js";
+import { createAiHub, isAiHub } from "./ai/hub.js";
+import { registerAiRoutes } from "./ai/routes.js";
 
 const VERSION = "0.1.0";
 
@@ -33,10 +35,13 @@ const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1
 
 export function registerRoutes(
   app: FastifyInstance,
-  deps: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params },
   connectors: Connectors,
 ) {
-  const { store, files, workspaces, config, ai } = deps;
+  // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
+  const ai = isAiHub(input.ai) ? input.ai : createAiHub({ config: input.config, store: input.store, base: input.ai });
+  const deps = { ...input, ai };
+  const { store, files, workspaces, config } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
   const hours = deps.hours ?? createHoursReports();
   watchServerErrors(app, platform);
@@ -57,7 +62,7 @@ export function registerRoutes(
       user: { id: u.id, name: u.name, email: u.email, role: u.role, areaRole: effectiveAreaRole(u, config.tenancy), mustChangePassword: config.tenancy === "multi" && u.mustChangePassword },
       csrf: req.csrf!,
       ai: ai.status,
-      stt: ai.transcriber ? "server" : "browser",
+      stt: ai.dictation ?? (ai.transcriber ? "server" : "browser"),
       onboarded: u.onboarded,
       tenancy: config.tenancy,
       maxUploadMb: maxMb,
@@ -265,23 +270,23 @@ export function registerRoutes(
    * registra; `context` (lo último dictado, opcional y acotado) ayuda a continuar la frase.
    */
   app.post("/api/transcribe", perMinute(30), async (req, reply) => {
-    if (!ai.transcriber) return bad(reply, MSG.sttOff, 501);
+    if ((ai.dictation ?? (ai.transcriber ? "server" : "browser")) !== "server") return bad(reply, MSG.sttOff, 501);
     const part = await req.file({ limits: { fileSize: LIMITS.audioMb * 1024 * 1024, files: 1, fields: 1, fieldSize: 2048 } });
     if (!part) return bad(reply, MSG.audioInvalid);
     const bytes = await part.toBuffer();
-    if (part.file.truncated || !sniffAudio(bytes)) return bad(reply, MSG.audioInvalid, 415);
+    const audioType = part.file.truncated ? null : sniffAudio(bytes);
+    if (!audioType) return bad(reply, MSG.audioInvalid, 415);
     const field = part.fields.context;
     const context = field && !Array.isArray(field) && field.type === "field" ? field.value : "";
     // Si la persona cancela (cierra la petición), se deja de transcribir.
     const gone = new AbortController();
     reply.raw.once("close", () => reply.raw.writableFinished || gone.abort());
-    const r = await transcribe({
-      model: ai.transcriber,
-      audio: bytes,
-      providerOptions: { openai: transcriptionOptions(String(context ?? "")) },
-      abortSignal: AbortSignal.any([gone.signal, AbortSignal.timeout(30_000)]),
-    });
-    return { text: cleanTranscript(r.text) };
+    const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(30_000)]);
+    // Con el hub: el mejor transcriptor conectado y, si falla, el siguiente (anota el uso de la persona).
+    const text = ai.transcribe
+      ? await ai.transcribe(user(req).id, bytes, audioType, String(context ?? ""), signal)
+      : (await transcribe({ model: ai.transcriber!, audio: bytes, providerOptions: { openai: transcriptionOptions(String(context ?? "")) }, abortSignal: signal })).text;
+    return { text: cleanTranscript(text) };
   });
 
   // ---- conectores
@@ -424,4 +429,5 @@ export function registerRoutes(
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
+  registerAiRoutes(app, { store, hub: ai });
 }

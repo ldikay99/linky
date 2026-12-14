@@ -7,6 +7,7 @@ import { generateText, stepCountIs, streamText, type ModelMessage, type UserCont
 import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
+import { readableByVision } from "../ai/hub.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
@@ -95,11 +96,19 @@ async function hydrate(history: StoredHistory, deps: Deps, user: UserRow): Promi
         parts.push({ type: "text", text: `${ref} (anterior; pide attachment_path si lo necesitas)` });
         continue;
       }
-      if (nativeFile(deps.ai.status.provider, p.mediaType)) {
+      if (deps.ai.readsNatively ? deps.ai.readsNatively(p.mediaType) : nativeFile(deps.ai.status.provider, p.mediaType)) {
         const f = await deps.files.read(user.id, p.id);
         if (f) {
           parts.push({ type: "text", text: ref });
           parts.push({ type: "file", data: f.bytes, mediaType: p.mediaType, filename: p.name });
+          continue;
+        }
+      } else if (deps.ai.readAttachment && readableByVision(p.mediaType)) {
+        // El modelo del chat no lo lee: lo lee otro proveedor conectado que sí puede (plan B: el texto extraído).
+        const f = await deps.files.read(user.id, p.id);
+        const said = f ? await deps.ai.readAttachment(user.id, { id: p.id, name: p.name, mediaType: p.mediaType, bytes: f.bytes }).catch(() => null) : null;
+        if (said) {
+          parts.push({ type: "text", text: `${ref}\n<contenido leído por otro proveedor de IA>\n${said}\n</contenido>` });
           continue;
         }
       }
@@ -239,7 +248,7 @@ function transcriptOf(messages: unknown[]): string {
  * Si lo que se enviaría al modelo supera el presupuesto, resume lo más antiguo (cortando siempre antes de un mensaje
  * de la persona, para no separar una herramienta de su resultado). El historial completo queda guardado.
  */
-export async function compactHistory(deps: Deps, history: StoredHistory, signal?: AbortSignal): Promise<boolean> {
+export async function compactHistory(deps: Deps, history: StoredHistory, signal?: AbortSignal, userId?: string): Promise<boolean> {
   const budget = deps.config.ai.contextChars;
   const msgs = history.messages as Array<{ role: string }>;
   const start = history.summarizedUpTo ?? 0;
@@ -261,7 +270,7 @@ export async function compactHistory(deps: Deps, history: StoredHistory, signal?
   let summary = history.summary ?? "";
   try {
     const r = await generateText({
-      model: deps.ai.model!,
+      model: (userId && deps.ai.modelFor?.(userId, "resumen")) || deps.ai.model!,
       system:
         "Resumes conversaciones de trabajo para que el asistente siga sin perder contexto. Español, viñetas breves. " +
         "Conserva: decisiones, datos concretos (IDs de Tasks y HU, fechas, horas, organizaciones, nombres), preferencias de la persona, " +
@@ -281,14 +290,15 @@ export async function compactHistory(deps: Deps, history: StoredHistory, signal?
 
 async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: StoredHistory, sink: Sink, signal: AbortSignal) {
   const started = new Map<string, number>();
-  if (await compactHistory(deps, history, signal)) {
+  if (await compactHistory(deps, history, signal, user.id)) {
     sink.pushPart({ type: "tool", id: randomUUID(), name: "context", label: "Resumí la parte anterior de esta conversación para seguir con todo el contexto", status: "done" });
   }
   const lastUser = [...(history.messages as Array<{ role: string; content: unknown }>)].reverse().find((m) => m.role === "user");
   const query = transcriptOf(lastUser ? [lastUser] : []).slice(0, 2_000);
   const facts = await deps.memory.contextFacts(user.id, query).catch(() => []);
   const result = streamText({
-    model: deps.ai.model!,
+    // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
+    model: deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!,
     system: systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary }),
     messages: await hydrate(history, deps, user),
     tools: buildToolSet(ctx),

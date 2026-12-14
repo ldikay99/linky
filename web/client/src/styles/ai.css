@@ -1,0 +1,121 @@
+/* Inteligencia artificial (panel del admin): proveedores, tareas, saldo y consumo. Más ancho que otros paneles. */
+.overlay__panel--sheet:has(.sheet__body.ai) {
+  width: min(780px, calc(100vw - 20px));
+}
+.ai-note {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  font-size: var(--fs-sm);
+}
+.ai-providers {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ai-provider {
+  padding: 12px 14px;
+  border-radius: var(--r-lg);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  display: grid;
+  gap: 8px;
+}
+.ai-provider.is-on {
+  box-shadow: 0 0 0 1px var(--ok) inset;
+}
+.ai-provider__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.ai-provider__head strong {
+  margin-right: 6px;
+}
+.ai-provider__caps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.tag--soft {
+  opacity: 0.8;
+}
+.ai-provider__body,
+.ai-connect {
+  display: grid;
+  gap: 8px;
+}
+.ai-provider__body p {
+  margin: 0;
+}
+.ai-provider__body p svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 2px;
+}
+.ai-provider__actions,
+.ai-connect__actions,
+.ai-usage__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ai-providers {
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  align-items: start;
+}
+.ai-tasks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  gap: 10px;
+}
+.ai-tasks .platform__card {
+  gap: 8px;
+}
+.ai-route {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-sm);
+  color: var(--ok);
+}
+.ai-route--b {
+  color: var(--warn);
+}
+.ai .platform__title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.ai-usage {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-sm);
+}
+.ai-usage th,
+.ai-usage td {
+  text-align: left;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-1);
+  vertical-align: top;
+}
+.ai-usage th {
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-weight: 600;
+}
+.ai-usage td:nth-child(2),
+.ai-usage td:nth-child(3),
+.ai-usage td:nth-child(4) {
+  font-variant-numeric: tabular-nums;
+}

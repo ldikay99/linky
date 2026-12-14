@@ -6,6 +6,7 @@
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 import type { AreaRole, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
+import type { AiStore } from "./ai.js";
 
 export type { AreaRole, Role };
 /**
@@ -129,7 +130,8 @@ export type DatabaseConfig = {
   schema?: string;
 };
 
-export interface Store {
+/** Incluye los proveedores de IA de la plataforma y el consumo por persona (ver ai.ts). */
+export interface Store extends AiStore {
   readonly backend: "sqlite" | "postgres";
   close(): Promise<void>;
 

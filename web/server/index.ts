@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { MSG } from "../shared/messages.js";
 import fastifyStatic from "@fastify/static";
 import { killAllChildren } from "../../agent/lib/mcp/server.js";
-import { createAi } from "./ai/providers.js";
+import { createAiHub } from "./ai/hub.js";
 import { loadConfig } from "./config.js";
 import { createFiles } from "./files/files.js";
 import { createHttp } from "./http.js";
@@ -37,8 +37,11 @@ async function main() {
   await attachSecretAccessLog(store, (e) => process.stderr.write(`No se pudo registrar un acceso a secretos: ${e.message}\n`));
   const files = createFiles(config.dataDir, keys, store, { maxUploadBytes: config.maxUploadBytes, ...config.files });
   const workspaces = createWorkspaces(config, keys, store);
-  const ai = createAi(config);
-  const memory = createMemory(store, ai.embedder);
+  // Proveedores de IA: los del panel del admin (cifrados en la base) o, sin ninguno, los del entorno.
+  const ai = createAiHub({ config, store });
+  await ai.ready;
+  const stopWatch = ai.watch();
+  const memory = createMemory(store, () => ai.embedder, (userId, tokens) => ai.embedUsed?.(userId, tokens));
   const connectors = createConnectors();
   const auth = createAuth(config, store);
   const platform = createPlatform(config, store);
@@ -98,6 +101,7 @@ async function main() {
   }
 
   const stop = async () => {
+    stopWatch();
     reminders.stop();
     killAllChildren();
     platform.stop();

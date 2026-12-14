@@ -23,7 +23,7 @@ flowchart TB
     aprob["Herramientas y aprobaciones<br>linky/tools.ts · linky/ripor.ts"]
     informe["Informe de horas, solo lectura<br>reports.ts · linky/hoursReport.ts"]
     recordatorios["Recordatorios del registro diario<br>reminders/ · planificador con el servidor"]
-    proveedor["Proveedor de IA<br>AI SDK · LINKY_AI_PROVIDER"]
+    proveedor["Proveedores de IA<br>AI SDK · panel del admin o LINKY_AI_PROVIDER"]
     files["Adjuntos cifrados en disco<br>files/files.ts"]
     store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
     keyring["Cifrado AES-256-GCM<br>claves por persona (HKDF)"]

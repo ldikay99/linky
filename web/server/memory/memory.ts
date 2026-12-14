@@ -35,11 +35,18 @@ function chunk(text: string): string[] {
 
 export type MemoryHit = { id: string; kind: MemoryKind; conversationId: string | null; text: string; score: number; createdAt: number };
 
-export function createMemory(store: Store, embedder: EmbeddingModel | null) {
-  async function vectors(texts: string[]): Promise<Array<number[] | null>> {
-    if (!embedder || !texts.length) return texts.map(() => null);
+/**
+ * `embedder`: el modelo de vectores, o una función que da el vigente (el admin puede cambiarlo sin reiniciar).
+ * `onUsage`: anota los tokens de vectores de cada persona.
+ */
+export function createMemory(store: Store, embedder: EmbeddingModel | null | (() => EmbeddingModel | null), onUsage?: (userId: string, tokens: number) => void) {
+  const current = typeof embedder === "function" ? embedder : () => embedder;
+  async function vectors(userId: string, texts: string[]): Promise<Array<number[] | null>> {
+    const model = current();
+    if (!model || !texts.length) return texts.map(() => null);
     try {
-      const r = await embedMany({ model: embedder, values: texts, maxRetries: 1, abortSignal: AbortSignal.timeout(30_000) });
+      const r = await embedMany({ model, values: texts, maxRetries: 1, abortSignal: AbortSignal.timeout(30_000) });
+      onUsage?.(userId, r.usage?.tokens ?? 0);
       return r.embeddings;
     } catch {
       return texts.map(() => null); // sin embeddings igual se guarda: la búsqueda cae a palabras
@@ -53,7 +60,7 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
     if (looksSecret(clean)) return { ok: false, reason: "secreto" };
     const dup = await store.findFact(userId, clean);
     if (dup) return { ok: true, id: dup, duplicate: true };
-    const [vector] = await vectors([clean]);
+    const [vector] = await vectors(userId, [clean]);
     const id = randomUUID();
     await store.addMemory({ id, userId, kind: "fact", conversationId: null, text: clean, vector });
     return { ok: true, id };
@@ -64,7 +71,7 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
     const body = [userText && `Persona: ${userText}`, assistantText && `Linky: ${assistantText}`].filter(Boolean).join("\n").trim();
     if (body.length < 20 || looksSecret(body)) return;
     const parts = chunk(body).slice(0, 8);
-    const vecs = await vectors(parts);
+    const vecs = await vectors(userId, parts);
     for (const [i, text] of parts.entries()) await store.addMemory({ id: randomUUID(), userId, kind: "chunk", conversationId, text, vector: vecs[i] });
   }
 
@@ -72,9 +79,12 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
     if (!query.trim()) return [];
     const k = Math.max(1, Math.min(MAX_K, Math.floor(opts.k ?? 6)));
     let q: number[] | null = null;
-    if (embedder) {
+    const model = current();
+    if (model) {
       try {
-        q = (await embed({ model: embedder, value: query, maxRetries: 1, abortSignal: AbortSignal.timeout(15_000) })).embedding;
+        const r = await embed({ model, value: query, maxRetries: 1, abortSignal: AbortSignal.timeout(15_000) });
+        onUsage?.(userId, r.usage?.tokens ?? 0);
+        q = r.embedding;
       } catch {
         q = null;
       }
@@ -114,7 +124,15 @@ export function createMemory(store: Store, embedder: EmbeddingModel | null) {
     return out;
   }
 
-  return { remember, indexTurn, search, contextFacts, semantic: Boolean(embedder) };
+  return {
+    remember,
+    indexTurn,
+    search,
+    contextFacts,
+    get semantic() {
+      return Boolean(current());
+    },
+  };
 }
 
 export type Memory = ReturnType<typeof createMemory>;

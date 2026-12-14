@@ -62,11 +62,9 @@ lo describe y se quita de aquí.
 
 ## Proveedores de IA
 
-- [ ] El administrador conecta uno o varios proveedores, guarda sus llaves cifradas, las prueba y elige los modelos
-  sin reiniciar (hoy es una variable de entorno leída al arrancar). Ninguna otra persona lo ve ni lo cambia.
-- [ ] En cada caso se usa la capacidad propia del proveedor que mejor sirva (leer imágenes y documentos, vectores,
-  transcribir audio) y, si no la tiene o falla, las herramientas internas.
-- [ ] Saldo cuando el proveedor lo permite y consumo de tokens por persona (hoy `result.usage` se descarta).
+- [ ] Plan B interno más completo para adjuntos cuando ningún proveedor conectado tiene visión: texto de los PDF y
+  lectura de imágenes (OCR) en el servidor (hoy solo Word, Excel, CSV y texto).
+- [ ] Si el dictado del servidor falla con todos los proveedores, la interfaz sigue con el del navegador sin cortar.
 
 ## Velocidad, tokens y memoria
 

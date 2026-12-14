@@ -13,6 +13,7 @@ import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
+import { postgresAiStore } from "./ai.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
@@ -257,6 +258,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     migration,
     warnings,
     close: () => pool.end(),
+    ...postgresAiStore(pool, keys),
 
     async audit(userId, action, detail) {
       await pool.query("INSERT INTO audit (user_id, action, detail, at) VALUES ($1, $2, $3, $4)", [userId && isUuid(userId) ? userId : null, action, detail ?? null, at()]);

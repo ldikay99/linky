@@ -11,6 +11,7 @@ import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
+import { sqliteAiStore } from "./ai.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
@@ -146,6 +147,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     backend: "sqlite",
     migration,
     close: async () => db.close(),
+    ...sqliteAiStore(db, keys),
 
     async audit(userId, action, detail) {
       db.prepare("INSERT INTO audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)").run(userId, action, detail ?? null, now());

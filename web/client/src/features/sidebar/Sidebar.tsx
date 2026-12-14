@@ -106,6 +106,7 @@ export function Sidebar({
   onDeleteData,
   onDataStatus,
   onPeople,
+  onAi,
   onPassword,
   onLogout,
   onLogoutAll,
@@ -133,6 +134,8 @@ export function Sidebar({
   /** Escrituras inciertas sin conciliar: mientras haya, no se puede borrar (el servidor responde 409). */
   onDataStatus: () => Promise<{ uncertain: number }>;
   onPeople: () => void;
+  /** Inteligencia artificial (solo admin): proveedores, modelos, saldo y consumo. */
+  onAi?: () => void;
   onPassword: () => void;
   onLogout: () => void;
   onLogoutAll: () => void;
@@ -170,6 +173,7 @@ export function Sidebar({
   const items: MenuItem[] = [
     { id: "mem", label: "Memoria", icon: "memory", onSelect: onMemory },
     ...(canManagePeople(session.user, session.tenancy) ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
+    ...(admin && onAi ? ([{ id: "ai", label: "Inteligencia artificial", icon: "sliders", onSelect: onAi }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },
     { id: "onb", label: "Configuración inicial", icon: "steps", onSelect: onOnboarding },
     { id: "sep1", separator: true },

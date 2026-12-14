@@ -23,7 +23,8 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Sesión de Google | Secreto | Perfil del navegador de Linky (`<datos>/browser-profiles/`) | Carpeta de la persona fuera del repositorio; cookies cifradas por el navegador |
 | Dirección secreta iCal de Google Calendar | Secreto | Llavero o bóveda | Igual que el PAT; la web no la devuelve y su clave (`private-…`) se redacta de los errores. Quien la tiene lee el calendario: si se filtra, se restablece en Google Calendar |
 | Clave maestra de la web | Secreto | Llavero, variable de entorno o secreto de Docker (`.secrets/master.key`, `0600`) | Nunca en la base ni en los datos |
-| Clave del proveedor de IA y contraseñas de PostgreSQL | Secreto | Variable de entorno o `.secrets/` (carpeta `0700`) | Fuera de git; montadas como secretos de Docker |
+| Llaves de los proveedores de IA (panel del admin) | Secreto | Base de la web (`ai_providers`) | AES-256-GCM con la clave de la plataforma derivada de la maestra y el proveedor como dato asociado; nunca vuelven a salir, solo su comienzo enmascarado |
+| Clave del proveedor de IA por entorno y contraseñas de PostgreSQL | Secreto | Variable de entorno o `.secrets/` (carpeta `0700`) | Fuera de git; montadas como secretos de Docker |
 | Contraseña de la web (`multi`) | Secreto | En la base, solo su hash | argon2id con sal por contraseña |
 | Contraseña inicial de una cuenta | Secreto | En la base, solo su hash (como cualquier contraseña) | La pone el admin o la genera `web:cuentas` y se muestra una vez; la persona la cambia al entrar (`users.must_change_password`) |
 | Cookie de sesión de la web y token CSRF | Secreto | En la base, el hash de cada uno | `httpOnly`, `SameSite=Strict`, `Secure`; se redactan de los logs |

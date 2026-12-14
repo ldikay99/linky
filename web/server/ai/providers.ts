@@ -16,6 +16,7 @@ import { createVertex } from "@ai-sdk/google-vertex";
 import { createMistral } from "@ai-sdk/mistral";
 import { createOpenAI } from "@ai-sdk/openai";
 import type { EmbeddingModel, LanguageModel, TranscriptionModel } from "ai";
+import type { AiPurpose } from "../../shared/ai.js";
 import type { AiStatus } from "../../shared/protocol.js";
 import type { Config, ProviderId } from "../config.js";
 
@@ -37,7 +38,32 @@ const REQUIRED_ENV: Record<Exclude<ProviderId, "none">, string[]> = {
   deepseek: ["DEEPSEEK_API_KEY"],
 };
 
-export type Ai = { status: AiStatus; model: LanguageModel | null; transcriber: TranscriptionModel | null; embedder: EmbeddingModel | null; problem: string | null };
+/** Un adjunto para leerlo con otro proveedor. */
+export type AttachmentBytes = { id: string; name: string; mediaType: string; bytes: Uint8Array };
+
+/**
+ * La IA de la web. Lo básico (modelo, transcriptor, embeddings) basta para las pruebas y para el modo por variables
+ * de entorno; el resto lo agrega el hub de proveedores (ai/hub.ts) cuando el administrador los conecta en el panel.
+ */
+export type Ai = {
+  status: AiStatus;
+  model: LanguageModel | null;
+  transcriber: TranscriptionModel | null;
+  embedder: EmbeddingModel | null;
+  problem: string | null;
+  /** Modelo del chat para esta persona: anota su consumo y, si el principal falla, sigue con otro proveedor. */
+  modelFor?: (userId: string, purpose: AiPurpose) => LanguageModel | null;
+  /** ¿El modelo del chat lee este tipo de adjunto directo? */
+  readsNatively?: (mediaType: string) => boolean;
+  /** Lee una imagen o un PDF con otro proveedor que sí puede; null si ninguno pudo (plan B: el texto extraído). */
+  readAttachment?: (userId: string, file: AttachmentBytes, signal?: AbortSignal) => Promise<string | null>;
+  /** Dictado: server si hay un proveedor que transcribe; si no, el del navegador. */
+  dictation?: "server" | "browser";
+  /** Transcribe con el mejor proveedor disponible y, si falla, con el siguiente. */
+  transcribe?: (userId: string, audio: Uint8Array, mediaType: string, context: string, signal: AbortSignal) => Promise<string>;
+  /** Anota el consumo de los vectores de la memoria de la persona. */
+  embedUsed?: (userId: string, tokens: number) => void;
+};
 
 const EMBED_DEFAULT: Record<"openai" | "google" | "vertex" | "mistral", string> = {
   openai: "text-embedding-3-small",

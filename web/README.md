@@ -38,7 +38,7 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 | --- | --- |
 | Servidor | Node 26, TypeScript, Fastify 5 (`server/`) |
 | Cliente | React 19 y Vite, CSS propio (`client/`) |
-| IA | AI SDK (`ai`) con OpenAI, Anthropic, Google, Vertex, Mistral o DeepSeek, elegido por variables de entorno |
+| IA | AI SDK (`ai`) con OpenAI, Anthropic, Gemini, Vertex y DeepSeek, varios a la vez, conectados por el admin en el panel (o uno por variables de entorno) |
 | Datos | Interfaz `Store`: SQLite (`node:sqlite`) sin `DATABASE_URL`, PostgreSQL 18 (`pg`) con ella ([modelo](../docs/MODELO-DE-DATOS.md)) |
 | Cifrado | AES-256-GCM con claves por persona y propósito derivadas de la clave maestra (HKDF) |
 | Secretos de Linky | El servicio del núcleo (`agent/lib/security/secretStore.ts`): llavero del sistema o bóveda cifrada por persona |
@@ -119,6 +119,39 @@ Los tres aceptan `?sprint=<nombre>` y `force=1` (leer de nuevo). El servidor cor
 persona, de a tres, y guarda cada resultado 5 minutos; la persona sin Azure conectado sale como «sin conectar» y un
 error de una persona no tumba el de las demás. Consultas y exportaciones del área quedan en la auditoría.
 
+## Proveedores de IA
+
+**Inteligencia artificial** (menú de la cuenta, solo admin; en `single`, la dueña) conecta OpenAI, Anthropic, Gemini,
+Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exige el rol admin.
+
+- **Llaves:** se prueban al guardarlas pidiendo la lista de modelos (sin gastar tokens); si el proveedor las rechaza, no
+  se guardan. Van cifradas en la base (AES-256-GCM, clave de la plataforma derivada de la maestra, AAD con el
+  proveedor) y nunca vuelven a salir: el panel muestra solo su comienzo enmascarado. Vertex usa el JSON de una cuenta
+  de servicio y su región. Cada lectura, escritura y borrado queda en los accesos a secretos (`ai.api-key:<proveedor>`).
+- **Modelos y tareas:** el modelo de cada proveedor sale de su lista; el admin elige el principal de la conversación y
+  quién lee imágenes y documentos, quién hace los vectores de la memoria y quién transcribe el dictado. Se aplica sin
+  reiniciar; con varias instancias, cada una recarga en 30 s.
+- **Lo mejor de cada uno y plan B:**
+
+  | Tarea | Primero | Si no hay o falla |
+  | --- | --- | --- |
+  | Conversación | El principal | El siguiente conectado (se puede apagar); si ninguno, acciones directas |
+  | Imágenes y PDF | El principal si los lee | Otro con visión los lee y su lectura entra como texto; si no, el texto que extrae Linky |
+  | Memoria | Vectores del elegido (o el primero que los tenga: OpenAI, Gemini, Vertex) | Búsqueda por palabras (no se mezclan vectores de dos proveedores) |
+  | Dictado | Transcriptor del elegido (OpenAI, Gemini, Vertex) | El siguiente; si ninguno, el dictado del navegador |
+
+  DeepSeek no lee imágenes ni tiene vectores: con Gemini u OpenAI conectados, ellos lo hacen por él.
+- **Saldo:** el de DeepSeek por su API (`/user/balance`); los demás no lo informan y el panel lo dice.
+- **Consumo:** cada llamada suma llamadas y tokens por persona, día, proveedor, modelo y uso (conversación, resumen,
+  adjuntos, memoria, dictado). El admin ve el total por persona; nunca el contenido.
+- **Sin proveedores en el panel** sigue la configuración por variables de entorno (`LINKY_AI_PROVIDER` y la llave en
+  su variable o en `LINKY_AI_API_KEY_FILE`), con saldo y consumo igual. Al conectar uno en el panel, manda el panel; al
+  quitarlos todos, vuelve el entorno.
+- Rutas (solo admin): `GET /api/admin/ai`, `POST /api/admin/ai/providers/:proveedor` (conectar, cambiar llave o
+  modelo), `POST …/:proveedor/test`, `DELETE …/:proveedor`, `PATCH /api/admin/ai/settings`, `GET /api/admin/ai/balance`,
+  `GET /api/admin/ai/usage?days=30`. Tablas `ai_providers`, `ai_settings` y `ai_usage` (migración 0010). Código en
+  `server/ai/` (`hub.ts`, `failover.ts`, `keys.ts`, `routes.ts`) y `client/src/features/admin/AiPanel.tsx`.
+
 ## Contexto y memoria
 
 - **Conversación:** el historial completo se guarda cifrado. Al modelo va lo reciente dentro de
@@ -170,10 +203,13 @@ La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP
 El micrófono del cuadro de mensaje (o `Ctrl`/`⌘` + `Shift` + `Espacio`) escribe en vivo donde está el cursor, sin
 pisar lo escrito. `Esc` cancela, **Listo** termina y `Enter` envía cuando termina de transcribir.
 
-- `LINKY_STT_PROVIDER=browser`: reconocimiento del navegador (Chrome o Edge) en español; lo provisional se ve
-  resaltado y se reanuda solo si el navegador lo corta.
-- `LINKY_STT_PROVIDER=openai`: el audio se corta en las pausas y cada trozo se transcribe al cerrarse, en español, con
-  el vocabulario de Linky y lo ya dictado como contexto. El audio no se guarda en disco ni en registros.
+- **En el navegador** (sin transcriptor conectado o con «Dictado del navegador» en el panel; `LINKY_STT_PROVIDER=browser`
+  por entorno): reconocimiento de Chrome o Edge en español; lo provisional se ve resaltado y se reanuda solo si el
+  navegador lo corta.
+- **En el servidor** (el transcriptor que elige el admin: OpenAI, Gemini o Vertex; `LINKY_STT_PROVIDER=openai` por
+  entorno): el audio se corta en las pausas y cada trozo se transcribe al cerrarse, en español, con el vocabulario de
+  Linky y lo ya dictado como contexto. Si un proveedor falla, sigue el siguiente. El audio no se guarda en disco ni en
+  registros.
 
 Lógica común (pulido, unión de trozos, cortes) en `shared/dictation.ts`: muletillas y repeticiones fuera, «punto y
 aparte» y «nueva línea», mayúsculas y nombres como Azure, DevOps, HU, Task y Ripor.
@@ -203,8 +239,8 @@ npm run docker:up   # crea los secretos que falten en .secrets/ y levanta el con
 | `postgres-admin.password`, `postgres.password` | Contraseñas de PostgreSQL |
 | `tls/` | Carpeta para el certificado del servidor del área |
 
-El proveedor de IA se elige en un `.env` junto a `docker-compose.yml` (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`) y su
-clave va en `.secrets/ai.key`. Al contenedor solo llegan las variables que declara `docker-compose.yml`; las demás
+Los proveedores de IA se conectan en el panel **Inteligencia artificial**. Sin ninguno ahí, vale el `.env` junto a
+`docker-compose.yml` (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`) con la clave en `.secrets/ai.key`. Al contenedor solo llegan las variables que declara `docker-compose.yml`; las demás
 toman su valor por defecto.
 
 La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `single` con bóveda
@@ -258,7 +294,7 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `LINKY_SERVER_IP` | `192.168.1.10` | IP del servidor en la red interna: los puertos se publican solo en ella. |
 | `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT` | `443`, `80` | Puertos del anfitrión. |
 | `LINKY_TLS` | `internal` | `internal`: CA propia del proxy (en el volumen `proxy-data`). Certificado del área: `"/certs/linky.crt /certs/linky.key"`, con los archivos en `.secrets/tls/`, la cadena completa, el nombre y la IP del servidor, legibles (carpeta y archivos) por el uid 10001. |
-| `LINKY_AI_PROVIDER`, `LINKY_AI_MODEL` | `none` | Proveedor de IA; su clave en `.secrets/ai.key`. |
+| `LINKY_AI_PROVIDER`, `LINKY_AI_MODEL` | `none` | Proveedor de IA mientras el panel no tenga ninguno; su clave en `.secrets/ai.key`. |
 | `LINKY_STT_PROVIDER` | `browser` | Dictado. |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI. |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos: horas entre respaldos (`0` los apaga) y cuántos se conservan. |
@@ -553,7 +589,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 
 | Variable | Valor por defecto | Uso |
 | --- | --- | --- |
-| `LINKY_AI_PROVIDER` | `none` | `openai`, `anthropic`, `google`, `vertex`, `mistral` o `deepseek`. Sin proveedor, el chat funciona con acciones directas. |
+| `LINKY_AI_PROVIDER` | `none` | Solo si el panel **Inteligencia artificial** no tiene proveedores: `openai`, `anthropic`, `google` (o `gemini`), `vertex`, `mistral` o `deepseek`. Sin proveedor, el chat funciona con acciones directas. |
 | `LINKY_AI_MODEL` | según proveedor | Modelo exacto. |
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` | | Clave del proveedor. |
 | `LINKY_AI_API_KEY_FILE` | | Archivo con la clave del proveedor elegido (en Docker, `.secrets/ai.key`). La variable de la clave tiene prioridad. |
@@ -595,4 +631,5 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_PG_PORT` | `5478` | Puerto del anfitrión para el PostgreSQL de `docker-compose.yml`. |
 | `LINKY_SECRETS_DIR` | `.secrets` | Carpeta de los secretos de Docker. |
 
-Las personas no configuran su IA: el proveedor y la clave los define quien despliega.
+Las personas no configuran su IA: los proveedores y sus llaves los define el admin en el panel (o quien despliega, por
+variables de entorno).

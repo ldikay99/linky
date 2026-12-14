@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Attachment, OnboardingStepId, SessionInfo } from "../../shared/protocol";
-import { canManagePeople } from "../../shared/roles";
+import { canManagePeople, isAdmin } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
+import { AiPanel } from "./features/admin/AiPanel";
 import { PeoplePanel } from "./features/admin/PeoplePanel";
 import { FirstPasswordScreen, LoginScreen } from "./features/auth/AuthScreens";
 import { PasswordDialog } from "./features/auth/PasswordDialog";
@@ -55,6 +56,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [hoursOpen, setHoursOpen] = useState(false);
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [aiOpen, setAiOpen] = useState(false);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
   const [onboardingAt, setOnboardingAt] = useState<OnboardingStepId | undefined>(undefined);
@@ -164,6 +166,10 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setPeopleOpen(true);
           closeMobile();
         }}
+        onAi={() => {
+          setAiOpen(true);
+          closeMobile();
+        }}
         onPassword={() => {
           setPasswordOpen(true);
           closeMobile();
@@ -195,6 +201,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
       <HoursPanel open={hoursOpen} onClose={() => setHoursOpen(false)} session={session} />
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
+      {isAdmin(session.user) && <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} />}
       {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
       <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} onProfile={() => { setOnboardingAt("profile"); setOnboarding(true); }} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />

@@ -48,9 +48,8 @@ const Env = z.object({
   LINKY_WEB_SESSION_HOURS: z.coerce.number().min(1).max(24 * 30).default(24 * 7),
   /** Horas sin uso tras las que la sesión se cierra. */
   LINKY_WEB_IDLE_HOURS: z.coerce.number().min(0.25).max(24 * 30).default(12),
-  /** Vigencia de los enlaces para activar la cuenta o fijar una contraseña nueva (un solo uso). */
-  LINKY_WEB_INVITE_HOURS: z.coerce.number().min(1).max(24 * 14).default(72),
-  LINKY_AI_PROVIDER: Provider.default("none"),
+  /** gemini es otro nombre de google (Gemini por AI Studio), el que usa el panel de proveedores. */
+  LINKY_AI_PROVIDER: z.preprocess((v) => (v === "gemini" ? "google" : v), Provider.default("none")),
   LINKY_AI_MODEL: z.string().optional(),
   /** Archivo con la clave del proveedor elegido (secreto de Docker). La variable de la clave, si está, tiene prioridad. */
   LINKY_AI_API_KEY_FILE: z.string().optional(),
@@ -192,7 +191,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     },
     sessionMs: e.LINKY_WEB_SESSION_HOURS * 3600_000,
     idleMs: Math.min(e.LINKY_WEB_IDLE_HOURS, e.LINKY_WEB_SESSION_HOURS) * 3600_000,
-    inviteMs: e.LINKY_WEB_INVITE_HOURS * 3600_000,
     ai: { provider: e.LINKY_AI_PROVIDER, model: e.LINKY_AI_MODEL, maxSteps: e.LINKY_AI_MAX_STEPS, contextChars: e.LINKY_AI_CONTEXT_CHARS },
     embed: { provider: e.LINKY_EMBED_PROVIDER, model: e.LINKY_EMBED_MODEL },
     stt: { provider: e.LINKY_STT_PROVIDER, model: e.LINKY_STT_MODEL },

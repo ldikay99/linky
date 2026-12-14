@@ -2,6 +2,7 @@
  * Cliente de la API: mismo origen, cookie de sesión (httpOnly) y encabezado CSRF en cada escritura.
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
+import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AreaRole } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
@@ -122,6 +123,14 @@ export const api = {
   incorporation: (force = false) => request<IncorporationReport>("GET", `/api/admin/incorporacion${force ? "?force=1" : ""}`),
   adminReminders: () => request<AdminReminder[]>("GET", "/api/admin/reminders"),
   platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
+  // Proveedores de IA (solo admin): la llave viaja una vez al guardarla y nunca vuelve.
+  aiAdmin: () => request<AiAdminView>("GET", "/api/admin/ai"),
+  aiConnect: (p: AiProvider, input: AiConnectInput) => request<{ ok: true; message: string; view: AiAdminView }>("POST", `/api/admin/ai/providers/${p}`, input),
+  aiTest: (p: AiProvider) => request<{ ok: boolean; message: string; view: AiAdminView }>("POST", `/api/admin/ai/providers/${p}/test`, {}),
+  aiRemove: (p: AiProvider) => request<{ ok: true; view: AiAdminView }>("DELETE", `/api/admin/ai/providers/${p}`),
+  aiSettings: (s: AiSettings) => request<{ ok: true; message: string; view: AiAdminView }>("PATCH", "/api/admin/ai/settings", s),
+  aiBalance: () => request<AiBalance[]>("GET", "/api/admin/ai/balance"),
+  aiUsage: (days: number) => request<AiUsageReport>("GET", `/api/admin/ai/usage?days=${days}`),
   runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),
   testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
 

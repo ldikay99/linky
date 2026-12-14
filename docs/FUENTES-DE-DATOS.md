@@ -15,7 +15,7 @@ defecto).
 | Gmail | Gmail web con la sesión de Google, solo lectura | Correos del día; correos de Azure sobre el PAT | — | No |
 | Google Chat | Chat web con la sesión de Google | Mensajes del chat de reporte | Inicio y cierre de jornada | No |
 | Git y Azure Repos | `git` sobre repositorios locales y API de Azure para PRs | Commits y PRs del día | — | Solo si la persona desarrolla |
-| Proveedor de IA (web) | API del proveedor fijado por variables de entorno | — | Conversación, adjuntos y resultados de herramientas | No (`LINKY_AI_PROVIDER=none` por defecto) |
+| Proveedor de IA (web) | API de los proveedores que conecta el admin (o el de las variables de entorno) | — | Conversación, adjuntos y resultados de herramientas | No (sin proveedores, acciones directas) |
 
 ## Azure DevOps
 
@@ -85,12 +85,12 @@ defecto).
 
 ## Proveedor de IA (web)
 
-- **Conexión:** API del proveedor configurado por quien despliega (OpenAI, Anthropic, Google, Vertex, Mistral o
-  DeepSeek). También pueden recibir datos el proveedor de embeddings (`LINKY_EMBED_PROVIDER`) y, para el dictado,
-  OpenAI (`LINKY_STT_PROVIDER=openai`).
-- **Recibe:** los mensajes de la conversación, los adjuntos que la persona envía y los resultados de las herramientas
-  del turno.
-- **Guarda en Linky:** el historial cifrado de la conversación.
+- **Conexión:** API de los proveedores que conecta el admin en el panel (OpenAI, Anthropic, Gemini, Vertex, DeepSeek)
+  o, sin ninguno, el de las variables de entorno. Cada tarea va al que la hace mejor: conversación al principal (y al
+  siguiente si falla), imágenes y PDF a uno con visión, vectores de la memoria y dictado a uno que los tenga.
+- **Recibe:** los mensajes de la conversación, los adjuntos que la persona envía, los resultados de las herramientas
+  del turno, los textos de la memoria (vectores) y el audio del dictado en el servidor.
+- **Guarda en Linky:** el historial cifrado de la conversación y el consumo por persona (llamadas y tokens, sin contenido).
 
 ## Datos propios de Linky
 

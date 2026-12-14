@@ -38,7 +38,8 @@ npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre 
 
 1. **`.env.servidor`**: `LINKY_SERVER_NAME`, `LINKY_SERVER_IP`, `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT`, `LINKY_TLS` y el
    proveedor de IA (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`). La clave del proveedor va en `.secrets/ai.key`, nunca en el
-   `.env`. Tabla completa: [web/README.md](../web/README.md#envservidor).
+   `.env`. Tabla completa: [web/README.md](../web/README.md#envservidor). Es opcional: los proveedores también se
+   conectan después en el panel **Inteligencia artificial**, que manda sobre el `.env` cuando tiene alguno.
 2. **Certificado**: con `LINKY_TLS=internal`, instala `linky-ca.crt` en los equipos del área como entidad raíz de
    confianza (Windows, como administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con el
    certificado del área (`.secrets/tls/linky.crt` y `linky.key`) no se instala nada.
@@ -96,7 +97,7 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 | Qué | Dónde |
 |---|---|
 | Clave maestra (32 bytes) | `.secrets/master.key`; la crea `servidor:up` una sola vez, con permisos `0600`, sin imprimirla |
-| Clave del proveedor de IA | `.secrets/ai.key` |
+| Clave del proveedor de IA | `.secrets/ai.key` (por entorno); las del panel, cifradas en la base |
 | Contraseñas de PostgreSQL | `.secrets/postgres-admin.password`, `.secrets/postgres.password` |
 | Certificado del área | `.secrets/tls/` |
 | PAT, sesión de Ripor y dirección iCal de Calendar de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
