@@ -1303,6 +1303,9 @@ kbd {
   margin: 0 auto;
   padding: 12px var(--gutter) 40px;
   display: grid;
+  /* Una columna fija al ancho de la conversación: una tabla o un bloque ancho se desplaza dentro de su caja y
+     nunca estira la columna (con la pista implícita "auto" la respuesta se salía hacia la derecha). */
+  grid-template-columns: minmax(0, 1fr);
   gap: 26px;
 }
 .msg {
@@ -1316,8 +1319,10 @@ kbd {
 }
 .msg--user {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   justify-items: end;
   gap: 8px;
+  min-width: 0;
 }
 .bubble {
   max-width: min(85%, 620px);
@@ -1337,6 +1342,7 @@ kbd {
   justify-content: flex-end;
   gap: 8px;
   max-width: 85%;
+  min-width: 0;
 }
 .msg--assistant {
   display: grid;
@@ -1349,6 +1355,7 @@ kbd {
 }
 .msg__content {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   min-width: 0;
 }
@@ -1370,6 +1377,7 @@ kbd {
 
 /* Markdown */
 .md {
+  min-width: 0;
   color: var(--text-1);
   line-height: 1.7;
   overflow-wrap: anywhere;
@@ -1440,14 +1448,24 @@ kbd {
   overflow: hidden;
   box-shadow: 0 0 0 1px var(--line-2);
   display: block;
+  max-width: 100%;
   overflow-x: auto;
 }
 .md th,
 .md td {
   padding: 9px 12px;
   text-align: left;
+  vertical-align: top;
   border-bottom: 1px solid var(--line-1);
+}
+/* Los encabezados no se parten; el texto de las celdas baja de línea para que la tabla quepa en la columna. Solo
+   una tabla con muchas columnas se desplaza dentro de su caja. */
+.md th {
   white-space: nowrap;
+}
+.md td {
+  min-width: 6ch;
+  overflow-wrap: break-word;
 }
 .md th {
   background: var(--bg-3);
@@ -1507,6 +1525,7 @@ kbd {
 
 /* Herramientas */
 .tool {
+  min-width: 0;
   border-radius: var(--r-md);
   background: var(--bg-2);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -1609,6 +1628,8 @@ kbd {
     var(--shadow-2);
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 14px;
   animation: msg-in var(--t-slow) var(--ease-out);
 }
