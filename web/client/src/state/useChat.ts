@@ -8,9 +8,14 @@ import { ApiError, api, stream } from "../api";
 
 export type ChatState = ReturnType<typeof useChat>;
 
+/** Cada chat tiene su dirección: `/chat/<id>`; un chat nuevo, `/`. */
+export const chatPath = (id: string | null) => (id ? `/chat/${id}` : "/");
+export const chatIdFromPath = (path: string) => /^\/chat\/([0-9a-f-]{36})\/?$/i.exec(path)?.[1] ?? null;
+
 export function useChat(onError: (message: string) => void) {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [activeId, setActiveId] = useState<string | null>(null);
+  // El chat de la dirección se abre al cargar (ver el efecto de abajo).
+  const [activeId, setActiveId] = useState<string | null>(() => chatIdFromPath(window.location.pathname));
   const [messages, setMessages] = useState<UiMessage[]>([]);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -44,12 +49,40 @@ export function useChat(onError: (message: string) => void) {
         if (activeRef.current === id) setMessages(c.messages);
       } catch (e) {
         onError((e as Error).message);
+        // Una dirección de un chat que no existe (o de otra persona) vuelve a un chat nuevo.
+        if (activeRef.current === id && e instanceof ApiError && e.status === 404) {
+          activeRef.current = null;
+          setActiveId(null);
+          setMessages([]);
+        }
       } finally {
         setLoading(false);
       }
     },
     [onError],
   );
+
+  // Al cargar, la dirección dice qué chat abrir; atrás y adelante del navegador cambian de chat.
+  useEffect(() => {
+    const fromUrl = chatIdFromPath(window.location.pathname);
+    if (fromUrl) void open(fromUrl);
+    else if (window.location.pathname.startsWith("/chat")) window.history.replaceState(null, "", "/" + window.location.search + window.location.hash);
+    const onPop = () => {
+      const id = chatIdFromPath(window.location.pathname);
+      if (id !== activeRef.current) void open(id);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [open]);
+
+  // La dirección sigue al chat abierto. Un chat nuevo que recibe su id reemplaza «/» en vez de sumar otra entrada.
+  useEffect(() => {
+    const want = chatPath(activeId);
+    if (window.location.pathname === want) return;
+    const keep = window.location.search + window.location.hash;
+    if (window.location.pathname === "/") window.history.replaceState(null, "", want + keep);
+    else window.history.pushState(null, "", want + keep);
+  }, [activeId]);
 
   /** Aplica cada evento del stream sobre el último mensaje del asistente. */
   const apply = useCallback((e: StreamEvent) => {
