@@ -258,6 +258,7 @@ Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y
 | [docs/REFERENCIA-RIPOR.md](docs/REFERENCIA-RIPOR.md) | Peticiones HTTP, sesión y reglas de Ripor |
 | [docs/BROWSER-MCP.md](docs/BROWSER-MCP.md) | Modo navegador guiado con un MCP de Playwright |
 | [docs/ALCANCE.md](docs/ALCANCE.md) | Alcance y criterios de aceptación de la versión del área |
+| [docs/PLAN.md](docs/PLAN.md) | Lo que falta por hacer y cómo debe quedar |
 | [web/README.md](web/README.md) | Web: instalación, Docker, servidor del área, cuentas, variables |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Pruebas, reglas de código y cómo proponer cambios |
 
