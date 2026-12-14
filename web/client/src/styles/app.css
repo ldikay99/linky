@@ -888,8 +888,8 @@ kbd {
   display: flex;
   flex-direction: column;
   /* Un borde claro y una sombra suave separan la barra del chat aunque los dos fondos sean oscuros. */
-  background: var(--bg-0);
-  border-right: 1px solid var(--line-2);
+  background: var(--sidebar-bg);
+  border-right: 1px solid var(--line-3);
   box-shadow: 1px 0 0 rgba(0, 0, 0, 0.6), 8px 0 24px -12px rgba(0, 0, 0, 0.7);
   transition: width var(--t-slow) var(--ease-out);
   overflow: hidden;
@@ -976,17 +976,17 @@ kbd {
     color var(--t-fast) var(--ease);
 }
 .nav-btn:hover {
-  background: var(--bg-3);
+  background: var(--bg-5);
   color: var(--text-1);
 }
 .nav-btn--primary {
   color: var(--text-1);
-  background: var(--bg-3);
+  background: var(--bg-4);
   box-shadow: 0 0 0 1px var(--line-1) inset;
   margin-bottom: 6px;
 }
 .nav-btn--primary:hover {
-  background: var(--bg-4);
+  background: var(--bg-5);
 }
 .nav-btn__icon {
   position: relative;
@@ -1002,7 +1002,7 @@ kbd {
   top: -2px;
   width: 7px;
   height: 7px;
-  box-shadow: 0 0 0 2px var(--bg-0);
+  box-shadow: 0 0 0 2px var(--sidebar-bg);
 }
 .nav-btn__label {
   flex: 1;
@@ -1081,7 +1081,7 @@ kbd {
 }
 .conv:hover,
 .conv.is-active {
-  background: var(--bg-3);
+  background: var(--bg-5);
 }
 .conv.is-active::before {
   content: "";
@@ -3546,7 +3546,7 @@ kbd {
   height: 7px;
   border-radius: 50%;
   background: var(--warn);
-  box-shadow: 0 0 0 2px var(--bg-0);
+  box-shadow: 0 0 0 2px var(--sidebar-bg);
 }
 .nav-btn__count {
   margin-left: auto;

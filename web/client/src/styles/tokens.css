@@ -10,11 +10,13 @@
   --bg-4: #202025;
   --bg-5: #28282e;
   --bg-6: #313138;
+  /* La barra lateral es un gris más claro que el chat para que se distingan a simple vista. */
+  --sidebar-bg: #17171b;
 
   /* Líneas */
-  --line-1: rgba(255, 255, 255, 0.085);
-  --line-2: rgba(255, 255, 255, 0.13);
-  --line-3: rgba(255, 255, 255, 0.2);
+  --line-1: rgba(255, 255, 255, 0.12);
+  --line-2: rgba(255, 255, 255, 0.17);
+  --line-3: rgba(255, 255, 255, 0.26);
 
   /* Texto */
   --text-1: #f1f1f3;
