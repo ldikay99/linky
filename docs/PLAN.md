@@ -38,9 +38,6 @@ propia persona en el onboarding (`huCreation`) y la IA decide `allow_hu_create`.
 
 ## Chat
 
-- [ ] Con la barra lateral abierta o cerrada el contenido del chat se corre a la derecha. `.thread` es un grid sin
-  columnas definidas (`grid-template-columns: minmax(0, 1fr)`; `min-width: 0` en `.msg--user` y `.msg__atts`) y la
-  barra anima `width`, lo que redibuja el chat en cada cuadro. Comprobar con la versión publicada reconstruida.
 - [ ] Los trabajos no dependen de la pestaña: hoy `routes.ts` aborta el turno al cerrarse la conexión y `useChat.open()`
   lo aborta al cambiar de chat. El turno corre en el servidor, guarda sus eventos y la web se vuelve a enganchar al
   recargar o volver al chat; solo se detiene con Detener. La barra lateral marca los chats que están trabajando.
