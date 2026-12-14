@@ -4,6 +4,10 @@ Linky crece con quienes lo usan. Un bug corregido o una ampliación (un comando,
 probada se propone con un PR. El mantenedor (**Jonathan Contreras**, @ldikay99) revisa y aprueba todo antes de
 integrarlo a `main`.
 
+`main` está protegido: nadie más que el mantenedor sube cambios a `main`, ni directo ni integrando un PR, y no se
+puede borrar ni reescribir su historial. Quien colabora crea su rama, abre el PR y espera la aprobación; lo pendiente
+está en [docs/PLAN.md](docs/PLAN.md).
+
 ## Pruebas
 
 | Comando | Qué prueba |
