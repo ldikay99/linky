@@ -202,6 +202,15 @@ export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
   }
 }
 
+/** El día solo con la dirección iCal (sin navegador); null si la persona no la conectó. */
+export async function readCalendarDayIcal(input: ReadInput): Promise<CalendarDay | null> {
+  const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
+  const address = await load().catch(() => null);
+  if (!address) return null;
+  const ics = await fetchIcal(address.url, { fetch: input.deps?.fetch });
+  return calendarDayFromIcal(ics, address, input.dateYmd, { timeZone: input.timeZone, rules: input.rules });
+}
+
 async function readIcalInstead(browserError: unknown, input: ReadInput): Promise<CalendarDay> {
   const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
   const address = await load().catch(() => null);

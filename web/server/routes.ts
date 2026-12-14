@@ -8,7 +8,7 @@ import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
 import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
-import { NEW_TITLE, runTurn, type Deps } from "./chat/engine.js";
+import { NEW_TITLE, closeInterrupted, isRunning, runTurn, type Deps } from "./chat/engine.js";
 import { isExpected } from "./errors.js";
 import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
@@ -134,7 +134,10 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     if (!id) return;
     const c = await store.conversation(user(req).id, id);
     if (!c) return bad(reply, MSG.conversationNotFound, 404);
-    return { id, title: c.title, updatedAt: c.updatedAt, messages: c.transcript };
+    // Sin turno corriendo, una herramienta «en curso» quedó de un turno cortado: se muestra como detenida.
+    const messages = c.transcript;
+    if (!isRunning(user(req).id, id)) closeInterrupted(messages, true);
+    return { id, title: c.title, updatedAt: c.updatedAt, messages };
   });
 
   app.patch<{ Params: { id: string }; Body: unknown }>("/api/conversations/:id", async (req, reply) => {

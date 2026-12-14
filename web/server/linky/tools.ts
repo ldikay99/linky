@@ -99,10 +99,18 @@ export type ToolOutcome = { ok: boolean; text: string; outcome?: string[]; uncer
 
 const clip = (s: string, n = 60_000) => (s.length > n ? `${s.slice(0, n)}\n…(recortado)` : s);
 
+/**
+ * En el chat las respuestas deben llegar rápido: los avisos no abren el navegador (Calendar por iCal si está
+ * conectada; la sesión de Google se ve en Conectores) y así tampoco esperan la cola del navegador.
+ */
+const WEB_EXTRA_ARGS: Record<string, string[]> = { linky_alerts: ["--no-browser"] };
+
 async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
-  const args = def.toArgs(input);
+  const extra = WEB_EXTRA_ARGS[def.name] ?? [];
+  const args = [...def.toArgs(input), ...extra];
+  const usesBrowser = def.browser && !extra.includes("--no-browser");
   const exec = () => cli(ctx.ws, args, { timeoutMs: def.timeoutMs, signal: ctx.signal });
-  const r = await (def.browser ? serializedFor(ctx.user.id, exec) : exec());
+  const r = await (usesBrowser ? serializedFor(ctx.user.id, exec) : exec());
   return { ok: r.ok, text: r.text };
 }
 

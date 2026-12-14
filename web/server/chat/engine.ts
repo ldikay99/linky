@@ -30,6 +30,33 @@ const HYDRATE_LAST_USER_TURNS = 4;
 
 const busy = new Set<string>();
 
+export const INTERRUPTED_TOOL = "Se detuvo antes de terminar.";
+export const INTERRUPTED_NOTICE = "Me detuve porque saliste de este chat antes de que terminara. Pídemelo de nuevo cuando quieras.";
+
+/**
+ * Un turno cortado (la persona cambió de chat o recargó) no deja herramientas «en curso» para siempre: quedan como
+ * detenidas, con un aviso. También arregla conversaciones guardadas antes de este cambio, al abrirlas.
+ */
+export function closeInterrupted(transcript: UiMessage[], withNotice: boolean): boolean {
+  let changed = false;
+  for (const m of transcript) {
+    if (m.role !== "assistant" || !m.parts) continue;
+    let cut = false;
+    for (const p of m.parts) {
+      if (p.type === "tool" && p.status === "running") {
+        Object.assign(p, { status: "error", output: INTERRUPTED_TOOL });
+        cut = true;
+      }
+    }
+    if (cut && withNotice && !m.parts.some((p) => p.type === "notice" && p.text === INTERRUPTED_NOTICE)) m.parts.push({ type: "notice", tone: "info", text: INTERRUPTED_NOTICE });
+    changed ||= cut;
+  }
+  return changed;
+}
+
+/** ¿Hay un turno corriendo en esta conversación? */
+export const isRunning = (userId: string, conversationId: string) => busy.has(`${userId}:${conversationId}`);
+
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…(recortado)` : s);
 
 /** Error del proveedor de IA en un mensaje corto y sin detalles internos (claves, URLs, cuerpos de respuesta). */
@@ -144,6 +171,10 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool });
     } catch (e) {
       if (!signal.aborted) pushPart({ type: "notice", tone: "error", text: aiErrorMessage(e) });
+    }
+    if (signal.aborted) {
+      closeInterrupted([assistant], false);
+      parts.push({ type: "notice", tone: "info", text: INTERRUPTED_NOTICE });
     }
     if (!parts.length) transcript.pop();
     await save();
