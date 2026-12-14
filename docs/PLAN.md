@@ -39,7 +39,7 @@ propia persona en el onboarding (`huCreation`) y la IA decide `allow_hu_create`.
 ## Chat
 
 - [ ] Los trabajos no dependen de la pestaña: hoy `routes.ts` aborta el turno al cerrarse la conexión y `useChat.open()`
-  lo aborta al cambiar de chat. El turno corre en el servidor, guarda sus eventos y la web se vuelve a enganchar al
+  lo aborta al cambiar de chat (hoy lo cortado queda como detenido, con un aviso). El turno corre en el servidor, guarda sus eventos y la web se vuelve a enganchar al
   recargar o volver al chat; solo se detiene con Detener. La barra lateral marca los chats que están trabajando.
 - [ ] Cada persona puede tener todos los chats que quiera y hasta 3 trabajando a la vez.
 - [ ] Cada chat tiene su propia dirección (`/chat/<id>`); la de otra persona responde «no encontrado».
@@ -54,7 +54,7 @@ propia persona en el onboarding (`huCreation`) y la IA decide `allow_hu_create`.
 - [ ] Azure se ve desconectado estando conectado cuando `doctor` tarda o falla (`mapDoctor([])`); `azure/orgs` se traga
   sus errores y `unreadable` no se muestra.
 - [ ] Ripor y Calendar salen activos sin validar la sesión ni la dirección; Google Chat no se puede desconectar; Gmail
-  no tiene estado propio; Repositorios siempre dice «Opcional» porque `doctor` no tiene revisión `dev`.
+  no tiene estado propio.
 
 ## Onboarding
 
