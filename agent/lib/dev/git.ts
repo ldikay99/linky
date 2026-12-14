@@ -9,8 +9,10 @@ import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
 import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { zonedToUtc } from "../calendar/ics.js";
+import type { AzureRepoRef } from "./azureRepos.js";
 
-export type DevConfig = { version: 1; repos: string[]; authorEmails: string[] };
+/** `repos`: carpetas locales (solo CLI en el equipo de la persona). `azure`: repos de Azure Repos leídos con el token. */
+export type DevConfig = { version: 1; repos: string[]; authorEmails: string[]; azure?: AzureRepoRef[] };
 export type Commit = { repo: string; sha: string; short: string; time: string; message: string; url?: string; workItems: number[] };
 
 const configPath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "dev.json");

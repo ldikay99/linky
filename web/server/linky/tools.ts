@@ -58,6 +58,8 @@ export const LABELS: Record<string, string> = {
   mail_day: "Leyendo correos",
   dev_day: "Leyendo commits y PRs",
   dev_repos: "Leyendo repositorios",
+  dev_azure: "Buscando tus repositorios en Azure",
+  dev_add: "Vinculando el repositorio",
   chat_read: "Leyendo el chat de reporte",
   chat_draft: "Redactando mensaje",
   chat_send: "Enviando a Google Chat",

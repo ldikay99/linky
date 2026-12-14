@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Connector, ConnectorsResponse } from "../../../../shared/protocol";
 import { MSG } from "../../../../shared/messages";
-import { canScanRepos } from "../../../../shared/roles";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api, type AzureOrg } from "../../api";
 import { useSession } from "../../state/session";
@@ -339,107 +338,178 @@ function LogoutAction({ which, onDone }: { which: "google" | "ripor"; onDone: ()
   );
 }
 
-type Repo = string | { name?: string; path?: string };
+type AzRepo = { id: string; nombre: string; proyecto: string; organizacion: string; url: string; vinculado?: boolean };
+type DevData = { azure?: AzRepo[]; repos?: string[] };
 
-/** Repositorios: se registran en el equipo de la persona; en el servidor del área solo se explica (ver shared/roles.ts). */
+/**
+ * Repositorios: se buscan en Azure con el mismo token de la persona (sin carpetas ni rutas), así funciona igual en su
+ * equipo, en un servidor o en Docker. Los repos locales que haya vinculado desde el CLI también se muestran.
+ */
 export function DevRepos({ onChange }: { onChange?: () => void }) {
-  const session = useSession();
-  if (session && !canScanRepos(session.tenancy)) {
-    return (
-      <p className="login-action__hint">
-        <Icon name="info" size={14} /> {MSG.repoLocalOnly}
-      </p>
-    );
-  }
-  return <DevReposList onChange={onChange} />;
-}
-
-function DevReposList({ onChange }: { onChange?: () => void }) {
-  const [repos, setRepos] = useState<Repo[] | null>(null);
-  const [root, setRoot] = useState("");
+  const [data, setData] = useState<DevData | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
   const load = useCallback(async () => {
     try {
       const r = await api.devRepos();
-      setRepos((r.data as { repos?: Repo[] } | null)?.repos ?? []);
+      setData((r.data as DevData | null) ?? {});
     } catch (e) {
-      setRepos([]);
+      setData({});
       setError((e as Error).message);
     }
   }, []);
   useEffect(() => {
     void load();
   }, [load]);
-  const label = (r: Repo) => (typeof r === "string" ? r.split(/[\\/]/).pop() || r : (r.name ?? r.path ?? ""));
-  const value = (r: Repo) => (typeof r === "string" ? r : (r.path ?? r.name ?? ""));
+  const changed = async () => {
+    await load();
+    onChange?.();
+  };
+  const azure = data?.azure ?? [];
+  const local = data?.repos ?? [];
+  const remove = async (value: string, label: string) => {
+    const ok = await confirm({ title: `Quitar ${label}`, message: "Sus commits dejan de usarse como evidencia. El repositorio no se toca.", confirmLabel: "Quitar", tone: "danger" });
+    if (!ok) return;
+    try {
+      await api.devRemove(value);
+      await changed();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    }
+  };
   return (
     <div className="dev">
-      <form
-        className="dev__scan"
-        noValidate
-        onSubmit={async (e) => {
-          e.preventDefault();
-          const v = Schemas.devScan.safeParse({ root });
-          if (!v.success) return setError(v.error.issues[0].message);
-          setError(null);
-          setBusy(true);
-          try {
-            await api.devScan(v.data.root);
-            toast("ok", "Repositorios registrados.");
-            await load();
-            onChange?.();
-          } catch (err) {
-            setError((err as Error).message);
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        <Input value={root} onChange={(e) => setRoot(e.target.value)} placeholder="Carpeta donde tienes tus repositorios" aria-label="Carpeta de repositorios" spellCheck={false} maxLength={LIMITS.pathChars} aria-invalid={!!error} />
-        <Button type="submit" icon="search" loading={busy}>
-          Buscar
+      <div className="dev__actions">
+        <Button
+          variant={azure.length ? "secondary" : "primary"}
+          icon="search"
+          loading={busy}
+          onClick={async () => {
+            setError(null);
+            setBusy(true);
+            try {
+              const r = await api.devAzureFind();
+              const found = ((r.data as { organizaciones?: Array<{ tuyos?: string[] }> } | null)?.organizaciones ?? []).reduce((n, o) => n + (o.tuyos?.length ?? 0), 0);
+              toast("ok", found ? `Encontré ${found} repo${found === 1 ? "" : "s"} donde subiste cambios.` : "No encontré repos con cambios tuyos en los últimos 60 días. Puedes agregarlos a mano.");
+              await changed();
+            } catch (e) {
+              setError((e as Error).message);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {busy ? "Buscando en tus organizaciones de Azure…" : azure.length ? "Volver a buscar en Azure" : "Buscar mis repos en Azure"}
         </Button>
-      </form>
+        <Button variant="ghost" icon="plus" onClick={() => setAdding((v) => !v)} aria-expanded={adding}>
+          Agregar otro repo
+        </Button>
+      </div>
+      <p className="login-action__hint">Linky usa tu conexión de Azure: busca los repos donde subiste cambios en los últimos 60 días. No hace falta clonar nada ni indicar carpetas.</p>
       {error && <p className="field__error">{error}</p>}
-      {repos === null ? (
+      {adding && <AddAzureRepo onAdded={changed} />}
+      {data === null ? (
         <Spinner />
-      ) : repos.length ? (
+      ) : azure.length || local.length ? (
         <ul className="dev__list">
-          {repos.map((r) => (
-            <li key={value(r)}>
+          {azure.map((r) => (
+            <li key={r.id}>
               <Icon name="branch" size={15} />
-              <span className="dev__name" title={value(r)}>
-                {label(r)}
+              <span className="dev__name">
+                <a href={r.url} target="_blank" rel="noreferrer noopener">
+                  {r.nombre}
+                </a>
+                <small>
+                  {r.proyecto} · {r.organizacion}
+                </small>
               </span>
-              <IconButton
-                icon="x"
-                size="sm"
-                label="Quitar"
-                onClick={async () => {
-                  const ok = await confirm({
-                    title: `Quitar ${label(r)}`,
-                    message: "Sus commits dejan de usarse como evidencia. El repositorio no se borra de tu equipo.",
-                    confirmLabel: "Quitar",
-                    tone: "danger",
-                  });
-                  if (!ok) return;
-                  try {
-                    await api.devRemove(value(r));
-                    await load();
-                    onChange?.();
-                  } catch (e) {
-                    toast("error", (e as Error).message);
-                  }
-                }}
-              />
+              <IconButton icon="x" size="sm" label="Quitar" onClick={() => void remove(r.id, r.nombre)} />
             </li>
           ))}
+          {local.map((p) => {
+            const name = p.split(/[\\/]/).pop() || p;
+            return (
+              <li key={p}>
+                <Icon name="folder" size={15} />
+                <span className="dev__name" title={p}>
+                  {name}
+                  <small>En tu equipo</small>
+                </span>
+                <IconButton icon="x" size="sm" label="Quitar" onClick={() => void remove(p, name)} />
+              </li>
+            );
+          })}
         </ul>
       ) : (
-        <EmptyState compact size={44} title="Aún no hay repositorios" text="Busca en la carpeta donde clonas tus proyectos: sus commits y PRs servirán de evidencia." />
+        <EmptyState compact size={44} title="Aún no hay repositorios" text="Búscalos en Azure: sus commits y PRs servirán de evidencia de tu día." />
+      )}
+    </div>
+  );
+}
+
+/** Todos los repos que el token de la persona ve en Azure, con buscador, para vincular uno a mano. */
+function AddAzureRepo({ onAdded }: { onAdded: () => Promise<void> }) {
+  const [all, setAll] = useState<AzRepo[] | null>(null);
+  const [q, setQ] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState<string | null>(null);
+  const toast = useToast();
+  useEffect(() => {
+    api
+      .devAzureAll()
+      .then((r) => setAll((r.data as { repos?: AzRepo[] } | null)?.repos ?? []))
+      .catch((e) => {
+        setAll([]);
+        setError((e as Error).message);
+      });
+  }, []);
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = (all ?? []).filter((r) => !r.vinculado && words.every((w) => `${r.nombre} ${r.proyecto} ${r.organizacion}`.toLowerCase().includes(w)));
+  return (
+    <div className="dev__add">
+      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Busca por nombre del repo o del proyecto" aria-label="Buscar repositorio de Azure" spellCheck={false} maxLength={LIMITS.pathChars} autoFocus />
+      {error && <p className="field__error">{error}</p>}
+      {all === null ? (
+        <Spinner />
+      ) : (
+        <ul className="dev__list dev__list--pick">
+          {shown.slice(0, 40).map((r) => (
+            <li key={r.id}>
+              <Icon name="branch" size={15} />
+              <span className="dev__name">
+                {r.nombre}
+                <small>
+                  {r.proyecto} · {r.organizacion}
+                </small>
+              </span>
+              <Button
+                size="sm"
+                icon="plus"
+                loading={saving === r.id}
+                onClick={async () => {
+                  setSaving(r.id);
+                  try {
+                    await api.devAdd(r.id);
+                    setAll((cur) => cur?.map((x) => (x.id === r.id ? { ...x, vinculado: true } : x)) ?? cur);
+                    toast("ok", `${r.nombre} vinculado.`);
+                    await onAdded();
+                  } catch (e) {
+                    toast("error", (e as Error).message);
+                  } finally {
+                    setSaving(null);
+                  }
+                }}
+              >
+                Vincular
+              </Button>
+            </li>
+          ))}
+          {!shown.length && <li className="dev__none">No hay repos que coincidan.</li>}
+          {shown.length > 40 && <li className="dev__none">Hay {shown.length - 40} más: escribe para filtrar.</li>}
+        </ul>
       )}
     </div>
   );

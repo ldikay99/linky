@@ -141,7 +141,9 @@ export const api = {
   connectCalendar: (address: string) => request<{ ok: true }>("POST", "/api/connectors/calendar", { address }),
   disconnectCalendar: () => request<{ ok: true }>("POST", "/api/connectors/calendar/disconnect", {}),
   devRepos: () => request<{ ok: boolean; data: unknown }>("GET", "/api/connectors/dev/repos"),
-  devScan: (root: string) => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/scan", { root }),
+  devAzureFind: () => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/azure"),
+  devAzureAll: () => request<{ ok: true; data: unknown }>("GET", "/api/connectors/dev/azure/all"),
+  devAdd: (repo: string) => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/add", { repo }),
   devRemove: (repo: string) => request<{ ok: true }>("POST", "/api/connectors/dev/remove", { repo }),
 
   meetings: (date?: string) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/onboarding/meetings${date ? `?date=${date}` : ""}`),

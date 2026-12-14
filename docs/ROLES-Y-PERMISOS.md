@@ -20,7 +20,7 @@ reglas de qué ve cada rol están en `web/shared/roles.ts` y las usan el servido
 | Plataforma (salud, respaldos, prueba de restauración, alertas) | admin y dueña, en la misma hoja Personas | 403 a un `member` |
 | Informe de horas propio (Azure contra Ripor por día del sprint) | Toda persona con sesión | |
 | Informe de horas del área y su CSV | admin y dueña | 403 a un `member` |
-| Repositorios (buscar, quitar) | Modo `single` | 409: en el servidor serían carpetas del servidor |
+| Repositorios (buscar en Azure con el token de la persona, vincular, quitar) | Siempre | |
 | Iniciar sesión en Google, Ripor o Google Chat | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1` | 409: sin pantalla, o en `multi`, donde la ventana se abriría en el servidor |
 | Conectar Ripor (sesión pegada) y Calendar (dirección iCal) | Siempre | |
 | Iniciar sesión, aceptar invitación, cambiar contraseña | Modo `multi` | 409 en `single` (se entra directo) |

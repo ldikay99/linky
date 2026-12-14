@@ -5,7 +5,6 @@ import { api } from "../../api";
 import { EmptyState, Isotype, Logotype, Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, StatusDot, TextArea, useToast } from "../../ui/primitives";
-import { canScanRepos } from "../../../../shared/roles";
 import { AzureConnect, DevRepos, LoginAction, STATE_TEXT } from "../connectors/Connectors";
 
 type Step = { id: OnboardingStepId; title: string; caption: string; icon: IconName; optional?: boolean };
@@ -247,8 +246,7 @@ function MeetingsStep() {
 
 export function Onboarding({ session, connectors, reload, onClose, onFinish, startAt }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void; startAt?: OnboardingStepId }) {
   const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded || startAt ? "steps" : "welcome");
-  // Repositorios solo en el equipo de la persona (ver shared/roles.ts).
-  const steps = useMemo(() => STEPS.filter((s) => s.id !== "dev" || canScanRepos(session.tenancy)), [session.tenancy]);
+  const steps = STEPS;
   const [index, setIndex] = useState(() => Math.max(0, steps.findIndex((s) => s.id === startAt)));
   const step = steps[index];
 
@@ -379,7 +377,7 @@ export function Onboarding({ session, connectors, reload, onClose, onFinish, sta
             )}
             {step.id === "dev" && (
               <>
-                <p className="lead">Si desarrollas, tus commits y PR sirven como evidencia. Indica la carpeta donde tienes tus repositorios.</p>
+                <p className="lead">Si desarrollas, tus commits y PR sirven como evidencia. Linky busca tus repos en Azure con tu misma conexión.</p>
                 <DevRepos onChange={reload} />
               </>
             )}

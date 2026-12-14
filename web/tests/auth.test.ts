@@ -358,21 +358,15 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     expect((await admin.req("GET", "/api/conversations")).status).toBe(200);
   });
 
-  it("en el servidor del área: sin repositorios del servidor ni ventana de inicio de sesión, con el mismo aviso que la interfaz", async () => {
+  it("en el servidor del área: sin ventana de inicio de sesión ni carpetas del servidor; los repos salen de Azure", async () => {
     const a = await makeApp(backend, "multi");
     const admin = await bootstrapAdmin(a);
     const { browser: member } = await addMember(a, admin, "repos@empresa.co");
     expect(a.config.interactiveLogin).toBe(false);
     expect((await member.session()).body).toMatchObject({ interactiveLogin: false, tenancy: "multi" });
-    for (const [method, url, body] of [
-      ["GET", "/api/connectors/dev/repos"],
-      ["POST", "/api/connectors/dev/scan", { root: "/" }],
-      ["POST", "/api/connectors/dev/remove", { repo: "/app" }],
-    ] as const) {
-      const r = await member.req(method, url, body);
-      expect(r.status, url).toBe(409);
-      expect(r.body.error, url).toBe(MSG.repoLocalOnly);
-    }
+    // Ya no existe la búsqueda en carpetas: nada de rutas del servidor.
+    const devRoutes = [...new Set(a.routes.map((r) => r.url).filter((u) => u.startsWith("/api/connectors/dev/")))];
+    expect(devRoutes.sort()).toEqual(["/api/connectors/dev/add", "/api/connectors/dev/azure", "/api/connectors/dev/azure/all", "/api/connectors/dev/remove", "/api/connectors/dev/repos"]);
     for (const which of ["google", "ripor", "chat"]) {
       expect((await member.req("POST", `/api/connectors/${which}/login`)).body.error).toBe(MSG.noInteractiveLogin);
     }

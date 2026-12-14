@@ -40,7 +40,7 @@ Con tu asistente o por comandos, en este orden:
 3. **Ripor.** `ripor login`, `ripor catalog --from-date <día ya reportado>` y `ripor setup` con el proyecto de tu área.
 4. **Chat (opcional).** Si tu equipo reporta inicio y cierre de jornada en Google Chat: `chat login` y `chat template`.
 5. **Reuniones.** `calendar meetings`: confirma cuáles eventos son reuniones de trabajo.
-6. **Desarrollo (opcional).** Si programas: `dev scan --root <carpeta>`.
+6. **Desarrollo (opcional).** Si programas: `dev azure` busca tus repos en Azure con tu mismo token.
 7. **Revisión.** `doctor` debe quedar en verde.
 
 ## Primer día registrado

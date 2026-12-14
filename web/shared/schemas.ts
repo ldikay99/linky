@@ -77,7 +77,7 @@ export const Schemas = {
   loginTarget: z.enum(["google", "ripor", "chat"], { error: MSG.notFound }),
   loginAction: z.enum(["login", "logout"], { error: MSG.notFound }),
 
-  devScan: z.object({ root: z.string().trim().min(1, { error: MSG.repoRoot }).max(LIMITS.pathChars, { error: MSG.tooLong(LIMITS.pathChars) }) }),
+  devAdd: z.object({ repo: text(LIMITS.pathChars) }),
   devRemove: z.object({ repo: text(LIMITS.pathChars) }),
 
   meeting: z.object({ title: text(300), action: z.enum(["confirm", "ignore"]) }),

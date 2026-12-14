@@ -396,7 +396,9 @@ const DEFINITIONS: ToolDef[] = [
 
   { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
   { name: "dev_day", description: "Commits (con enlace y Tasks AB#) y PRs de Azure del día. Solo si la persona desarrolla.", properties: { date: DATE }, toArgs: (p) => build(["dev", "day"], p, { date: "date" }) },
-  { name: "dev_repos", description: "Repos registrados para evidencia de desarrollo.", properties: {}, toArgs: () => ["dev", "repos"] },
+  { name: "dev_repos", description: "Repos vinculados para evidencia de desarrollo (de Azure y, en el CLI, carpetas locales).", properties: {}, toArgs: () => ["dev", "repos"] },
+  { name: "dev_azure", description: "Busca con el token de Azure los repos donde la persona subió cambios (últimos 60 días) y los vincula como evidencia. Con all=true solo lista todos los repos que su token ve, sin vincular.", properties: { all: bool("Solo listar todos los repos, sin vincular."), org: str("URL de una organización (por defecto todas las conectadas).") }, timeoutMs: 120_000, toArgs: (p) => build(["dev", "azure"], p, { all: "all", org: "org" }) },
+  { name: "dev_add", description: "Vincula un repo de Azure como evidencia (id, proyecto/nombre o nombre). Solo si la persona lo pidió.", properties: { repo: str("Id, proyecto/nombre o nombre del repo.") }, required: ["repo"], toArgs: (p) => build(["dev", "add"], p, { repo: "repo" }) },
 
   { name: "chat_status", description: "Chat de reporte configurado y sus plantillas (opcional: solo si el área reporta en Google Chat).", properties: {}, toArgs: () => ["chat", "status"] },
   { name: "google_status", description: "¿Hay sesión de Google en el navegador de Linky? (Calendar, Gmail, Chat y Ripor con Google).", properties: {}, browser: true, toArgs: () => ["google", "status"] },

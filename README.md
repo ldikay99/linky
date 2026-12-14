@@ -172,7 +172,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `calendar meetings` / `confirm` / `ignore` | `calendar_meetings` / `calendar_confirm` / `calendar_ignore` | Qué eventos son reuniones de trabajo |
 | `calendar download` | `calendar_download` | Descarga adjuntos de reuniones a `~/.linky/evidence/<fecha>/` |
 | `mail day [--received \| --all]` | `mail_day` | Correos del día (enviados por defecto) |
-| `dev day` / `dev repos` | `dev_day` / `dev_repos` | Commits y PRs del día; repos registrados |
+| `dev day` / `dev repos` | `dev_day` / `dev_repos` | Commits y PRs del día; repos vinculados |
+| `dev azure [--all]` / `dev add` | `dev_azure` / `dev_add` | Busca con el token de Azure los repos donde subiste cambios y los vincula; vincula otro |
 | `chat status` / `chat read` | `chat_status` / `chat_read` | Chat de reporte y sus últimos mensajes |
 | `chat draft` / `chat send` | `chat_draft` / `chat_send` | Mensaje de inicio o cierre y su envío |
 | `chat reconcile [--id]` | `chat_reconcile` | Envío incierto: lee el chat y lo marca enviado o no enviado, sin publicar |
@@ -180,7 +181,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
 `calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
-`chat login|template`, `dev scan|remove`, `onboarding`, `browser setup|status`, `mcp`, `mcp-config`.
+`chat login|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure), `onboarding`, `browser setup|status`, `mcp`, `mcp-config`.
 
 Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_task_target_apply`, `azure_hours_apply`, `ripor_apply`,
 `ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.

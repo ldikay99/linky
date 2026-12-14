@@ -26,7 +26,7 @@ function sentence(id: Connector["id"], checks: Check[]): { text: string; label?:
   const bad = (re: RegExp) => !checks.some((c) => re.test(c.area) && c.ok) || checks.some((c) => re.test(c.area) && !c.ok);
   if (id === "google") return okAll ? { text: "Conectado: Linky lee tu Calendar y tu Gmail." } : { text: "Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail." };
   if (id === "chat") return okAll ? { text: "Conectado: el chat de reporte está configurado." } : { text: "Opcional: el chat de reporte no está configurado." };
-  if (id === "dev") return okAll ? { text: "Conectado: hay repositorios registrados." } : { text: "Opcional: aún no hay repositorios registrados." };
+  if (id === "dev") return okAll ? { text: `Conectado: ${checks[0]?.detail ?? "hay repositorios vinculados"}.` } : { text: "Opcional: aún no hay repositorios vinculados." };
   if (id === "ripor") {
     const noSession = bad(/^ripor sesión/);
     const noSetup = bad(/^ripor setup/);
@@ -116,7 +116,7 @@ export function mapDoctor(checks: Check[]): ConnectorsResponse {
       googleConnector(by(/^google/)),
       connector("ripor", "Ripor", "Reporte diario de horas.", by(/^ripor/), false),
       connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
-      connector("dev", "Repositorios", "Commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
+      connector("dev", "Repositorios", "Tus repos de Azure: commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
     ],
     problems: [
       ...checks.filter((c) => !c.ok && !known.test(c.area)).map(problemText),
@@ -218,8 +218,20 @@ export function createConnectors() {
     return cli(ws, ["dev", "repos"], { timeoutMs: 60_000 });
   }
 
-  async function devScan(user: UserRow, ws: Workspace, root: string) {
-    const r = await cli(ws, ["dev", "scan", "--root", root], { timeoutMs: 180_000 });
+  /** Busca con el token de Azure los repos donde la persona subió cambios y los vincula. */
+  async function devAzureFind(user: UserRow, ws: Workspace) {
+    const r = await serializedFor(user.id, () => cli(ws, ["dev", "azure"], { timeoutMs: 180_000 }));
+    invalidate(user);
+    return r;
+  }
+
+  /** Todos los repos que su token ve, para vincular otro a mano. */
+  async function devAzureAll(ws: Workspace) {
+    return cli(ws, ["dev", "azure", "--all"], { timeoutMs: 120_000 });
+  }
+
+  async function devAdd(user: UserRow, ws: Workspace, repo: string) {
+    const r = await cli(ws, ["dev", "add", "--repo", repo], { timeoutMs: 120_000 });
     invalidate(user);
     return r;
   }
@@ -238,7 +250,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devScan, devRemove, saveProfile };
+  return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */

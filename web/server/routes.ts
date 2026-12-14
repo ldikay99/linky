@@ -2,12 +2,11 @@
  * Rutas de la API. Todas exigen sesión (ver auth.ts) y validan su entrada con las mismas reglas que la interfaz
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { transcribe } from "ai";
 import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
-import { canScanRepos } from "../shared/roles.js";
 import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
 import { NEW_TITLE, runTurn, type Deps } from "./chat/engine.js";
 import { isExpected } from "./errors.js";
@@ -39,12 +38,6 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
-  /** Repositorios: solo en el equipo de la persona (ver shared/roles.ts). */
-  const reposHere = (reply: FastifyReply) => {
-    if (canScanRepos(config.tenancy)) return true;
-    void bad(reply, MSG.repoLocalOnly, 409);
-    return false;
-  };
 
   // Pública y mínima (la usa el healthcheck de Docker): solo si la base responde. El detalle va en /api/admin/platform.
   app.get("/api/health", async (_req, reply) => {
@@ -352,23 +345,34 @@ export function registerRoutes(app: FastifyInstance, deps: Deps & { platform?: P
     return { ok: true };
   });
 
-  app.get("/api/connectors/dev/repos", perMinute(30), async (req, reply) => {
-    if (!reposHere(reply)) return;
+  // Repositorios: de Azure Repos con el token de la persona; nunca carpetas del equipo donde corre el servidor.
+  app.get("/api/connectors/dev/repos", perMinute(30), async (req) => {
     const r = await connectors.devRepos(ws(req));
     return { ok: r.ok, data: r.json ?? null };
   });
 
-  app.post("/api/connectors/dev/scan", perMinute(10), async (req, reply) => {
-    if (!reposHere(reply)) return;
-    const body = parse(Schemas.devScan, req.body, reply);
+  app.post("/api/connectors/dev/azure", perMinute(6), async (req, reply) => {
+    const r = await connectors.devAzureFind(user(req), ws(req));
+    await store.audit(user(req).id, "connector.dev.azure", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true, data: r.json ?? null };
+  });
+
+  app.get("/api/connectors/dev/azure/all", perMinute(10), async (req, reply) => {
+    const r = await connectors.devAzureAll(ws(req));
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true, data: r.json ?? null };
+  });
+
+  app.post("/api/connectors/dev/add", perMinute(30), async (req, reply) => {
+    const body = parse(Schemas.devAdd, req.body, reply);
     if (!body) return;
-    const r = await connectors.devScan(user(req), ws(req), body.root);
+    const r = await connectors.devAdd(user(req), ws(req), body.repo);
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true, data: r.json ?? null };
   });
 
   app.post("/api/connectors/dev/remove", perMinute(30), async (req, reply) => {
-    if (!reposHere(reply)) return;
     const body = parse(Schemas.devRemove, req.body, reply);
     if (!body) return;
     const r = await connectors.devRemove(user(req), ws(req), body.repo);

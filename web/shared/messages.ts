@@ -103,8 +103,6 @@ export const MSG = {
   icalUrl: "Pega la dirección secreta en formato iCal de tu Google Calendar.",
   googleLocalOnly: "Gmail y Google Chat funcionan solo desde Linky en tu equipo.",
   chatLocalOnly: "Google Chat se conecta solo desde Linky en tu equipo.",
-  repoRoot: "Indica la carpeta de tus repositorios.",
-  repoLocalOnly: "Los repositorios se registran desde Linky en tu equipo: este servidor no ve tus carpetas.",
 
   // perfil
   required: "Campo obligatorio.",

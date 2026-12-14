@@ -5,7 +5,7 @@ import path from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { MSG } from "../shared/messages.js";
 import { PASSWORD_MAX, PASSWORD_MIN, formatCount } from "../shared/limits.js";
-import { canManagePeople, canScanRepos, isAdmin } from "../shared/roles.js";
+import { canManagePeople, isAdmin } from "../shared/roles.js";
 import { LIMITS, Schemas, fieldErrors } from "../shared/schemas.js";
 import { aiErrorMessage } from "../server/chat/engine.js";
 import { createFiles } from "../server/files/files.js";
@@ -66,7 +66,6 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
     expect(canManagePeople({ role: "admin" }, "multi")).toBe(true);
     expect(canManagePeople({ role: "member" }, "multi")).toBe(false);
     expect(canManagePeople({ role: "owner" }, "single")).toBe(false);
-    expect([canScanRepos("single"), canScanRepos("multi")]).toEqual([true, false]);
   });
   it("título de conversación", () => {
     expect(Schemas.rename.safeParse({ title: "  " }).error?.issues[0].message).toBe(MSG.titleEmpty);

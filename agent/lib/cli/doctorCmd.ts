@@ -13,6 +13,7 @@ import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { loadIcalAddress } from "../calendar/ical.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { loadChatConfig } from "../chat/config.js";
+import { loadDevConfig } from "../dev/git.js";
 import { loadProfile } from "../profile/store.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
@@ -164,11 +165,15 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
       : { area: "chat", ok: false, detail: "Sin chat de reporte (opcional)", fix: "npm run linky -- chat login" },
   );
 
+  // Repositorios (opcional): solo aparece si la persona vinculó alguno; sin repos, el conector queda como opcional.
+  const dev = await loadDevConfig(opts.dataDir).catch(() => null);
+  const devCount = (dev?.azure?.length ?? 0) + (dev?.repos.length ?? 0);
+  if (devCount) checks.push({ area: "dev", ok: true, detail: `${devCount} repositorio${devCount === 1 ? "" : "s"} vinculado${devCount === 1 ? "" : "s"}` });
   checks.push(linkyUpdateCheck());
 
   // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
   // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
-  const informative = new Set(["chat", "linky", "azure sprint", "azure ceco", ...(ical.ok ? ["google"] : [])]);
+  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...(ical.ok ? ["google"] : [])]);
   return { ok: checks.filter((c) => !informative.has(c.area)).every((c) => c.ok), checks };
 }
 

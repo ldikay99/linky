@@ -36,7 +36,8 @@ En este orden; pregunta solo lo que falte.
 4. Opcional: pregunta si su equipo reporta inicio y cierre de jornada en Google Chat. Solo si dice que sí:
    `chat login` (chat de reporte) y `chat template` con el formato de su área.
 5. `calendar meetings`: pregunta cuáles eventos son reuniones de trabajo (`calendar confirm|ignore --title`).
-6. Opcional, si desarrolla: `dev scan --root <carpeta>` y quita los repos personales con `dev remove`.
+6. Opcional, si desarrolla: `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin
+   carpetas ni rutas); muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`.
 7. `doctor` debe quedar en verde (chat y actualizaciones de Linky son informativos: no lo hacen fallar).
 
 ## Uso diario
