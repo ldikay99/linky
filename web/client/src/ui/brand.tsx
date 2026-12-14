@@ -74,8 +74,10 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC", mood
       <circle cx="60" cy="60" r="55.4" fill="none" stroke="#ffffff" strokeOpacity="0.07" strokeWidth="1.2" />
       <g clipPath={`url(#c${id})`}>
         <g className="mascot__bird">
-          <path d="M97 74 C110 84 116 102 112 122 L90 122 C93 104 93 88 97 74 Z" fill="#9a9aa4" />
-          <path d="M97 74 C104 80 108 88 110 98 C104 92 99 90 95 90 Z" fill="#b7b7c0" />
+          <g className="mascot__wing">
+            <path d="M97 74 C110 84 116 102 112 122 L90 122 C93 104 93 88 97 74 Z" fill="#9a9aa4" />
+            <path d="M97 74 C104 80 108 88 110 98 C104 92 99 90 95 90 Z" fill="#b7b7c0" />
+          </g>
           <path d="M20 122 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V122 Z" fill={`url(#h${id})`} />
           <path d="M20 122 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V122 Z" fill={`url(#s${id})`} />
           <circle cx="39" cy="55" r="13" fill="#6a6a76" />
