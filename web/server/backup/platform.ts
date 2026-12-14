@@ -65,12 +65,14 @@ export function overallState(alerts: PlatformAlert[]): PlatformHealth["estado"] 
   return alerts.some((a) => a.nivel === "critico") ? "critico" : alerts.some((a) => a.nivel === "atencion") ? "atencion" : "ok";
 }
 
-async function diskOf(nombre: PlatformDisk["nombre"], dir: string, threshold: number): Promise<PlatformDisk | null> {
+type StatFs = (dir: string) => Promise<{ blocks: number; bsize: number; bavail: number }>;
+
+async function diskOf(nombre: PlatformDisk["nombre"], dir: string, threshold: number, fsStat: StatFs = statfs): Promise<PlatformDisk | null> {
   // La carpeta de respaldos puede no existir todavía: se mide el primer directorio existente hacia arriba.
   let at = dir;
   for (let n = 0; n < 8; n++) {
     try {
-      const s = await statfs(at);
+      const s = await fsStat(at);
       const total = s.blocks * s.bsize;
       const free = s.bavail * s.bsize;
       return total > 0 ? { nombre, usadoPct: Math.round((1 - free / total) * 1000) / 10, libreBytes: free, totalBytes: total, umbralPct: threshold } : null;
@@ -103,7 +105,7 @@ type Log = { warn(o: unknown, m?: string): void; error(o: unknown, m?: string): 
 export function createPlatform(
   config: Pick<Config, "dataDir" | "database" | "respaldo"> & Partial<Pick<Config, "alertasChat">>,
   store: Store,
-  opts: { now?: () => number; log?: Log; chatFetch?: Parameters<typeof createChatAlerts>[0]["fetch"] } = {},
+  opts: { now?: () => number; log?: Log; chatFetch?: Parameters<typeof createChatAlerts>[0]["fetch"]; statfs?: StatFs } = {},
 ) {
   const now = opts.now ?? Date.now;
   const startedAt = now();
@@ -187,7 +189,7 @@ export function createPlatform(
     const estado = await readEstado(cfg.dir);
     const stamp = ((await readdir(cfg.dir).catch(() => [] as string[])).filter((n) => n.startsWith("respaldo-")).sort()).join("|");
     if (!itemsCache || itemsCache.stamp !== stamp) itemsCache = { stamp, items: await backupItems(cfg.dir) };
-    const disks = (await Promise.all([diskOf("datos", config.dataDir, cfg.diskAlertPct), diskOf("respaldos", cfg.dir, cfg.diskAlertPct)])).filter((d): d is PlatformDisk => d !== null);
+    const disks = (await Promise.all([diskOf("datos", config.dataDir, cfg.diskAlertPct, opts.statfs), diskOf("respaldos", cfg.dir, cfg.diskAlertPct, opts.statfs)])).filter((d): d is PlatformDisk => d !== null);
     const a = devOf(config.dataDir);
     const b = devOf(cfg.dir);
     const alertas = buildAlerts({

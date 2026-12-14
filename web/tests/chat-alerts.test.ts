@@ -209,7 +209,8 @@ describe("fallos del webhook", () => {
     const platform = createPlatform(
       { dataDir: t.dir, database: null, respaldo: { everyMs: 0, retain: 3, dir: path.join(t.dir, "respaldos"), diskAlertPct: 85 }, alertasChat: { webhook: WEBHOOK } },
       t.store,
-      { now: () => clock, chatFetch: chat.fetch },
+      // Disco medio lleno: el resultado no depende del disco de la máquina que corre la prueba.
+      { now: () => clock, chatFetch: chat.fetch, statfs: async () => ({ blocks: 1000, bsize: 4096, bavail: 500 }) },
     );
     expect((await platform.health()).alertas.map((a) => a.id)).not.toContain(CHAT_ALERT_ID);
     await expect(platform.notify()).resolves.toBeUndefined(); // hay alertas (respaldos apagados): intenta avisar y falla
