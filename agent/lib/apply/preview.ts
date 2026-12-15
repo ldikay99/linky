@@ -60,8 +60,8 @@ export async function previewDayChanges(
   client: AzureClient,
   options: PreviewOptions = {},
 ): Promise<ApplyPreview> {
-  const areaScope = writeScope();
-  rejectCloseIntents(options.intents, canClose(areaScope));
+  const access = writeScope();
+  rejectCloseIntents(options.intents, canClose(access));
   if (plan.missingQuestions.length) {
     const empty = {
       generatedAt: new Date().toISOString(),
@@ -104,9 +104,9 @@ export async function previewDayChanges(
 
     const typeName = String(act.workItemType);
     const meta = profile.processCache?.[typeName] ?? (await client.getProcessMeta(typeName));
-    // Entrega del plan que sí se aplica (la política taskDelivery puede dejarla al scrum o a un tercero).
+    // Entrega del plan que sí se aplica (la política taskDelivery puede dejarla al líder o a un tercero).
     const delivers = (intent: DeliveryIntent) => {
-      if (intent !== "entregado" || (profile.taskDelivery === "scrum_or_third_party" && typeName === "Task")) return false;
+      if (intent !== "entregado" || (profile.taskDelivery === "leader_or_third_party" && typeName === "Task")) return false;
       const r = resolveTargetState(meta, intent);
       return Boolean(r.state && !r.isCloseLike && !r.needsConfirmation);
     };
@@ -173,7 +173,7 @@ export async function previewDayChanges(
           summary.push(`No se pudo leer #${act.workItemId}: ${(e as Error).message}`);
           continue;
         }
-        const outside = areaScope && client.whoAmI ? outOfScope(areaScope, await client.whoAmI(), act.workItemId, current.fields) : null;
+        const outside = access && client.whoAmI ? outOfScope(access, await client.whoAmI(), act.workItemId, current.fields) : null;
         if (outside) {
           summary.push(`No se cambia ${outside}`);
           continue;
@@ -225,11 +225,11 @@ export async function previewDayChanges(
       const intent = options.intents?.[act.id];
       // planeado | en_curso | entregado (cerrado ya se rechazó al empezar).
       if (intent) {
-        if (intent === "entregado" && profile.taskDelivery === "scrum_or_third_party" && typeName === "Task") {
+        if (intent === "entregado" && profile.taskDelivery === "leader_or_third_party" && typeName === "Task") {
           summary.push(`No se transiciona #${act.workItemId} a entregado: política taskDelivery`);
         } else {
           const resolved = resolveTargetState(meta, intent);
-          if (resolved.isCloseLike && !(intent === "cerrado" && canClose(areaScope) && resolved.state && !resolved.needsConfirmation)) {
+          if (resolved.isCloseLike && !(intent === "cerrado" && canClose(access) && resolved.state && !resolved.needsConfirmation)) {
             summary.push(`Bloqueado: el estado resuelto para ${intent} parece cierre (${resolved.state}).`);
           } else if (resolved.needsConfirmation || !resolved.state) {
             summary.push(`Estado para #${act.workItemId}: confirmación requerida (${resolved.reason})`);
@@ -252,8 +252,8 @@ export async function previewDayChanges(
       }
     } else {
       if (typeName === "User Story" || /user story|historia/i.test(typeName)) {
-        // Con rol de área decide el rol (lo fija la web); sin él, la política del perfil.
-        if ((areaScope ? !canCreateHu(areaScope) : profile.huCreation === "scrum_or_third_party_only") || !options.allowHuCreate) {
+        // Decide el rol (lo fija la web); sin él, y para owner, la política del perfil.
+        if (!canCreateHu(access, profile) || !options.allowHuCreate) {
           summary.push(`No se crea HU "${act.title}": política/aprobación. Indica workItemId existente.`);
           continue;
         }

@@ -9,10 +9,10 @@
   "defaultTags": [
     "DEMO TAG"
   ],
-  "huCreation": "scrum_or_third_party_only",
+  "huCreation": "leader_or_third_party_only",
   "taskDelivery": "same_user",
   "taskClose": "ask_each_time",
-  "huClose": "scrum_or_third_party",
+  "huClose": "leader_or_third_party",
   "mondayToThursday": {
     "start": "08:30",
     "end": "18:00"
@@ -34,7 +34,7 @@
   "assignedDisplayName": "Persona Demo",
   "responsibleTag": "RESPONSABLE-DEMO",
   "responsibleMention": "@responsable.demo",
-  "huRefine": "scrum_or_third_party_only",
+  "huRefine": "leader_or_third_party_only",
   "lunchStart": "12:00",
   "lunchEnd": "13:00",
   "confirmScheduleInterpretation": true,

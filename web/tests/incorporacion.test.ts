@@ -113,7 +113,7 @@ describe.each(BACKENDS)("incorporación del área (%s)", (backend) => {
 
   it("una cuenta sin activar no lee herramientas; una lectura caída o ilegible dice que no se pudo leer; las desactivadas no cuentan", async () => {
     const { admin, ana, luis, eva, calls } = await web({ "ana@ejemplo.com": "falla", "luis@ejemplo.com": null });
-    const pending = await admin.req("POST", "/api/admin/users", { name: "Pía Soto", email: "pia@ejemplo.com", role: "member", password: INITIAL });
+    const pending = await admin.req("POST", "/api/admin/users", { name: "Pía Soto", email: "pia@ejemplo.com", role: "usuario", password: INITIAL });
     expect(pending.status).toBe(200);
     expect((await admin.req("PATCH", `/api/admin/users/${eva.user.id}`, { disabled: true })).status).toBe(200);
 

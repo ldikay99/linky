@@ -301,3 +301,48 @@
     font-size: var(--fs-lg);
   }
 }
+
+/* ---------- Quién etiqueta a su líder ---------- */
+.team-tags {
+  display: grid;
+  gap: 10px;
+}
+.team-tags header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.team-tags h3,
+.team-tags p,
+.team-tags ul {
+  margin: 0;
+}
+.team-tags h3 {
+  font-size: var(--fs-sm);
+}
+.team-tag {
+  display: grid;
+  gap: 6px;
+}
+.team-tag details {
+  padding: 8px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  font-size: var(--fs-sm);
+}
+.team-tag summary {
+  cursor: pointer;
+}
+.team-tag summary .muted {
+  margin-left: 8px;
+}
+.team-tag ul {
+  padding: 8px 0 0 18px;
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.team-tag .hours-who {
+  display: inline;
+}

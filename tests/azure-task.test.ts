@@ -169,7 +169,7 @@ describe("azure task: estado, horas y evidencias", () => {
       workContext: { occupation: "Analista de datos", projectContext: "Tableros" },
       responsibility: {},
     });
-    profile.taskDelivery = "scrum_or_third_party";
+    profile.taskDelivery = "leader_or_third_party";
     const { ctx } = await setup({ profile });
     expect((await previewTaskUpdate({ id: 4102, state: "cerrar" }, ctx)).blockers.join()).toMatch(/Linky no cierra work items: el cierre lo hace el líder/);
     expect((await previewTaskUpdate({ id: 4102, state: "entregado" }, ctx)).blockers.join()).toMatch(/taskDelivery/);

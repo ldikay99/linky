@@ -39,9 +39,9 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
       friday: { start: "08:00", end: "17:00" },
       lunchStart: "12:00",
       lunchEnd: "13:00",
-      huCreation: "scrum_or_third_party_only",
-      taskClose: "scrum_or_third_party",
-      huClose: "scrum_or_third_party",
+      huCreation: "leader_or_third_party_only",
+      taskClose: "leader_or_third_party",
+      huClose: "leader_or_third_party",
     };
     expect(fieldErrors(Schemas.profile.safeParse(base).error!)["mondayToThursday.end"]).toBe(MSG.range);
     const ok = Schemas.profile.safeParse({ ...base, mondayToThursday: { start: "08:30", end: "18:00" } });
@@ -59,12 +59,12 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
     expect(MSG.passwordShort).toContain(String(PASSWORD_MIN));
     expect(MSG.passwordLong).toContain(String(PASSWORD_MAX));
     expect(Schemas.login.safeParse({ email: "a@b.co", password: "x".repeat(LIMITS.passwordInputChars + 1) }).error?.issues[0].message).toBe(MSG.passwordLong);
-    expect(Schemas.newUser.safeParse({ name: "x".repeat(LIMITS.nameChars + 1), email: "a@b.co", role: "member" }).error?.issues[0].message).toBe(MSG.tooLong(LIMITS.nameChars));
+    expect(Schemas.newUser.safeParse({ name: "x".repeat(LIMITS.nameChars + 1), email: "a@b.co", role: "usuario" }).error?.issues[0].message).toBe(MSG.tooLong(LIMITS.nameChars));
   });
   it("roles: lo que la interfaz muestra es lo que el servidor permite", () => {
-    expect([isAdmin({ role: "owner" }), isAdmin({ role: "admin" }), isAdmin({ role: "member" })]).toEqual([true, true, false]);
+    expect([isAdmin({ role: "owner" }), isAdmin({ role: "admin" }), isAdmin({ role: "usuario" })]).toEqual([true, true, false]);
     expect(canManagePeople({ role: "admin" }, "multi")).toBe(true);
-    expect(canManagePeople({ role: "member" }, "multi")).toBe(false);
+    expect(canManagePeople({ role: "usuario" }, "multi")).toBe(false);
     expect(canManagePeople({ role: "owner" }, "single")).toBe(false);
   });
   it("título de conversación", () => {
@@ -96,8 +96,8 @@ describe("borrar los datos de una persona", () => {
     const store = await openStore(dir, keys);
     onTestFinished(() => store.close());
     const files = createFiles(dir, keys, store);
-    const a = await store.createUser("A", null, "member");
-    const b = await store.createUser("B", null, "member");
+    const a = await store.createUser("A", null, "usuario");
+    const b = await store.createUser("B", null, "usuario");
     await store.createConversation(a.id, "uno");
     await store.createConversation(a.id, "dos");
     await store.createConversation(b.id, "de B");

@@ -265,9 +265,9 @@ describe("plan del día: reglas del área al crear y entregar", () => {
     expect(p.changes.map((c) => c.op)).toEqual(["update", "transition"]);
     expect(p.humanSummary.join("\n")).toMatch(/al entregarla se registra Fecha de Entrega Real 2026-11-24/);
 
-    // Con la política de entrega del scrum, la fecha de entrega real no se escribe.
-    const scrum = { ...profileFor(types), taskDelivery: "scrum_or_third_party" as const };
-    const q = await previewDayChanges(scrum, plan, client, { intents: { a1: "entregado" } });
+    // Con la política de entrega del líder, la fecha de entrega real no se escribe.
+    const byLeader = { ...profileFor(types), taskDelivery: "leader_or_third_party" as const };
+    const q = await previewDayChanges(byLeader, plan, client, { intents: { a1: "entregado" } });
     const u = q.changes.find((c) => c.op === "update");
     expect(u && "fields" in u ? Object.keys(u.fields) : []).not.toContain(DELIVERY);
   });

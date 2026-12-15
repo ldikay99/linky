@@ -35,7 +35,7 @@ async function hubOnStore(opts: { down?: Set<string>; env?: NodeJS.ProcessEnv; b
   const log: string[] = [];
   const hub = createAiHub({ config, store: t.store, env, base: opts.base, fetch: fakeFetch(log), factory: fakeFactory(calls, opts.down) });
   await hub.ready;
-  const user = await t.store.createUser("Persona Prueba", null, "member");
+  const user = await t.store.createUser("Persona Prueba", null, "usuario");
   return { t, config, hub, calls, log, user };
 }
 

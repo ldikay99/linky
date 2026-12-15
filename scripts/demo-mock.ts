@@ -45,10 +45,10 @@ async function main() {
       confirmDeviceTimeZone: true,
       scopeChoice: "work_items_rw",
       defaultTags: ["DEMO TAG"],
-      huCreation: "scrum_or_third_party_only",
+      huCreation: "leader_or_third_party_only",
       taskDelivery: "same_user",
       taskClose: "ask_each_time",
-      huClose: "scrum_or_third_party",
+      huClose: "leader_or_third_party",
     },
     { dataDir, createClient: () => client, secretStore: fakeSecrets, nowMs: Date.parse("2026-11-05T15:00:00.000Z") },
   );

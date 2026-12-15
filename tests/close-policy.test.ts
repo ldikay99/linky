@@ -15,9 +15,9 @@ function profileBase() {
     azure: { organizationUrl: "https://dev.azure.com/ExampleOrg", project: "Example Project", defaultTags: [] },
     workContext: { occupation: "Ingeniero de datos", projectContext: "Pipelines y reportes sintéticos de demo" },
     responsibility: { assignedDisplayName: "Persona Demo", responsibleTag: "RESPONSABLE-DEMO" },
-    huCreation: "scrum_or_third_party_only",
+    huCreation: "leader_or_third_party_only",
     taskClose: "ask_each_time",
-    huClose: "scrum_or_third_party",
+    huClose: "leader_or_third_party",
   });
 }
 

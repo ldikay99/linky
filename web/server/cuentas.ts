@@ -6,7 +6,7 @@
  *   npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
  *   npm run web:cuentas -- clave --correo persona@empresa.com       (olvidó la contraseña: una inicial nueva)
  *   npm run web:cuentas -- desbloquear --correo persona@empresa.com
- *   npm run web:cuentas -- duena --correo persona@empresa.com       (la dueña del modo single entra en modo multi)
+ *   npm run web:cuentas -- owner --correo persona@empresa.com       (la cuenta owner del modo single entra en modo multi)
  *   npm run web:cuentas -- lista
  */
 import { parseArgs } from "node:util";
@@ -18,7 +18,7 @@ import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from
 import { openStore, type Store } from "./store/db.js";
 import { Schemas } from "../shared/schemas.js";
 
-const USO = `Uso: npm run web:cuentas -- <admin|clave|desbloquear|duena|lista> [--correo <correo>] [--nombre <nombre>]`;
+const USO = `Uso: npm run web:cuentas -- <admin|clave|desbloquear|owner|lista> [--correo <correo>] [--nombre <nombre>]`;
 
 export type CuentasResult = { ok: boolean; lines: string[] };
 
@@ -47,9 +47,9 @@ export async function runCuentas(argv: string[], deps: { config: ReturnType<type
   if (cmd === "lista") {
     const users = await store.listUsers();
     if (!users.length) return { ok: true, lines: ["No hay cuentas."] };
-    return { ok: true, lines: users.map((u) => `${u.role.padEnd(6)} ${u.areaRole.padEnd(7)} ${u.disabledAt ? "desactivada" : "activa     "} ${u.email ?? "(sin correo)"} ${u.name}`) };
+    return { ok: true, lines: users.map((u) => `${u.role.padEnd(7)} ${u.disabledAt ? "desactivada" : "activa     "} ${u.email ?? "(sin correo)"} ${u.name}`) };
   }
-  if (!["admin", "clave", "desbloquear", "duena"].includes(cmd ?? "")) return fail(USO);
+  if (!["admin", "clave", "desbloquear", "owner"].includes(cmd ?? "")) return fail(USO);
   if (!email) return fail("Falta --correo con un correo válido.", USO);
 
   if (cmd === "admin") {
@@ -62,15 +62,15 @@ export async function runCuentas(argv: string[], deps: { config: ReturnType<type
     return { ok: true, lines: [`Cuenta admin creada para ${email}.`, ...lines] };
   }
 
-  if (cmd === "duena") {
+  if (cmd === "owner") {
     const owner = await store.owner();
-    if (!owner) return fail("No hay dueña del equipo en esta base.");
+    if (!owner) return fail("No hay una cuenta owner en esta base.");
     const other = await store.userByEmail(email);
     if (other && other.id !== owner.id) return fail("Ese correo ya es de otra cuenta.");
     await store.updateUser(owner.id, { email, disabledAt: null });
     const lines = await issue(owner.id);
     await store.audit(null, "cuentas.owner.email", `persona ${owner.id}`);
-    return { ok: true, lines: [`La dueña del equipo queda con el correo ${email}.`, ...lines] };
+    return { ok: true, lines: [`La cuenta owner queda con el correo ${email}.`, ...lines] };
   }
 
   const u = await store.userByEmail(email);

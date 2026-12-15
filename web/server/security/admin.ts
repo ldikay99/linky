@@ -1,7 +1,6 @@
 /**
  * Gestión de personas (solo admin, ver docs/ROLES-Y-PERMISOS.md): crear cuentas con usuario (correo) y contraseña
- * inicial, asignar el rol de plataforma y el de área (usuario, scrum, líder), la persona a cargo y la etiqueta de Azure
- * de cada scrum o líder, desactivar y reactivar, desbloquear, poner una contraseña nueva y consultar la auditoría
+ * inicial, asignar el rol (admin, líder o usuario), la persona a cargo y la etiqueta de Azure de cada líder, desactivar y reactivar, desbloquear, poner una contraseña nueva y consultar la auditoría
  * (acciones y accesos a secretos: quién, qué secreto por nombre, acción y resultado; nunca el valor).
  * Sin enlaces de invitación. La contraseña que pone el admin solo sirve para entrar y cambiarla.
  * El admin no ve contraseñas, conversaciones, memoria, adjuntos ni tokens de nadie: nada de eso pasa por aquí.
@@ -31,7 +30,6 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
       name: u.name,
       email: u.email,
       role: u.role,
-      areaRole: u.areaRole,
       leaderId: u.leaderId,
       teamTag: u.teamTag,
       mustChangePassword: u.mustChangePassword,
@@ -43,7 +41,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     };
   }
 
-  /** La persona sobre la que actúa el admin; ni su propia cuenta ni la dueña del equipo cambian de rol o estado aquí. */
+  /** La persona sobre la que actúa el admin; ni su propia cuenta ni owner cambian de rol o estado aquí. */
   async function target(id: string, reply: FastifyReply, adminId: string, guard: boolean): Promise<UserRow | null> {
     const parsed = Schemas.id.safeParse(id);
     const u = parsed.success ? await store.userById(parsed.data) : null;
@@ -62,12 +60,12 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     return u;
   }
 
-  /** La persona a cargo existe, está activa, es scrum o líder y no es la misma persona. */
+  /** La persona a cargo existe, está activa, es líder o admin y no es la misma persona. */
   async function leaderOk(leaderId: string | null | undefined, selfId: string | null): Promise<boolean> {
     if (!leaderId) return true;
     if (leaderId === selfId) return false;
     const l = await store.userById(leaderId);
-    return Boolean(l && !l.disabledAt && leadsTeam(l.areaRole));
+    return Boolean(l && !l.disabledAt && leadsTeam(l.role));
   }
 
   /** Contraseña que pone el admin: la política completa; la persona la cambia al entrar. */
@@ -92,18 +90,18 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     const problem = passwordProblem(body.password, body);
     if (problem) return bad(reply, passwordMessage(problem));
     const u = await store.createUser(body.name, body.email, body.role);
-    await store.updateUser(u.id, { areaRole: body.areaRole, leaderId: body.leaderId, teamTag: leadsTeam(body.areaRole) ? body.teamTag : null });
+    await store.updateUser(u.id, { leaderId: body.leaderId, teamTag: leadsTeam(body.role) ? body.teamTag : null });
     if (!(await setInitialPassword(u, body.password, reply))) return;
-    await store.audit(req.user!.id, "admin.user.created", `persona ${u.id}, rol ${u.role}, rol de área ${body.areaRole}`);
+    await store.audit(req.user!.id, "admin.user.created", `persona ${u.id}, rol ${u.role}`);
     return view((await store.userById(u.id))!);
   });
 
   app.patch<{ Params: { id: string } }>("/api/admin/users/:id", ADMIN, async (req, reply) => {
     const body = parse(Schemas.patchUser, req.body, reply);
     if (!body) return;
-    // Rol de plataforma y estado: ni la propia cuenta ni la dueña. El rol de área, la persona a cargo y la etiqueta sí.
-    const platform = body.role !== undefined || body.disabled !== undefined;
-    const u = await target(req.params.id, reply, req.user!.id, platform);
+    // Rol y estado: ni la propia cuenta ni owner. La persona a cargo y la etiqueta sí.
+    const guarded = body.role !== undefined || body.disabled !== undefined;
+    const u = await target(req.params.id, reply, req.user!.id, guarded);
     if (!u) return;
     if (body.leaderId !== undefined && !(await leaderOk(body.leaderId, u.id))) return bad(reply, MSG.leaderInvalid);
     const changes: string[] = [];
@@ -111,23 +109,24 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
       await store.updateUser(u.id, { role: body.role });
       changes.push(`rol ${body.role}`);
     }
-    const area: UserPatch = {};
-    if (body.areaRole && body.areaRole !== u.areaRole) {
-      area.areaRole = body.areaRole;
-      changes.push(`rol de área ${body.areaRole}`);
+    const team: UserPatch = {};
+    // Un usuario no tiene etiqueta de equipo ni personas a su cargo.
+    const role = body.role ?? u.role;
+    if (!leadsTeam(role) && leadsTeam(u.role)) {
+      const mine = (await store.listUsers()).filter((x) => x.leaderId === u.id);
+      for (const x of mine) await store.updateUser(x.id, { leaderId: null });
+      if (mine.length) changes.push(`${mine.length} personas quedan sin líder`);
     }
-    const areaRole = body.areaRole ?? u.areaRole;
-    // Solo scrum y líder tienen etiqueta de equipo.
-    const tag = leadsTeam(areaRole) ? (body.teamTag !== undefined ? body.teamTag : u.teamTag) : null;
+    const tag = leadsTeam(role) ? (body.teamTag !== undefined ? body.teamTag : u.teamTag) : null;
     if (tag !== u.teamTag) {
-      area.teamTag = tag;
+      team.teamTag = tag;
       changes.push(tag ? "etiqueta de equipo" : "sin etiqueta de equipo");
     }
     if (body.leaderId !== undefined && body.leaderId !== u.leaderId) {
-      area.leaderId = body.leaderId;
+      team.leaderId = body.leaderId;
       changes.push(body.leaderId ? `a cargo de ${body.leaderId}` : "sin persona a cargo");
     }
-    if (Object.keys(area).length) await store.updateUser(u.id, area);
+    if (Object.keys(team).length) await store.updateUser(u.id, team);
     if (body.disabled !== undefined && body.disabled !== Boolean(u.disabledAt)) {
       await store.updateUser(u.id, { disabledAt: body.disabled ? Date.now() : null });
       if (body.disabled) {

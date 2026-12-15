@@ -388,7 +388,7 @@ describe("logs del servidor", () => {
     // dev: nivel info, el más detallado (cada petición y su respuesta).
     const a = await makeApp("sqlite", "multi", { dev: true }, FAST, true, { logStream });
     const admin = await bootstrapAdmin(a);
-    expect((await admin.req("POST", "/api/admin/users", { name: "Persona Log", email: "log@empresa.co", role: "member", password: INITIAL })).status).toBe(200);
+    expect((await admin.req("POST", "/api/admin/users", { name: "Persona Log", email: "log@empresa.co", role: "usuario", password: INITIAL })).status).toBe(200);
     const b = new Browser(a);
     await firstLogin(b, "log@empresa.co", INITIAL);
     expect((await b.login("log@empresa.co", "contraseña equivocada larga")).status).toBe(401);

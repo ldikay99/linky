@@ -11,7 +11,7 @@ import fastifyStatic from "@fastify/static";
 import { expect } from "vitest";
 import { MSG } from "../shared/messages.js";
 import type { AdminUser, StreamEvent } from "../shared/protocol.js";
-import type { AreaRole } from "../shared/roles.js";
+import type { AssignableRole } from "../shared/roles.js";
 import { createAi, type Ai } from "../server/ai/providers.js";
 import { loadConfig, type Config } from "../server/config.js";
 import { runCuentas } from "../server/cuentas.js";
@@ -154,11 +154,11 @@ export async function bootstrapAdmin(a: App, email = "admin@empresa.co", name = 
   return b;
 }
 
-export type NewMember = { role?: "admin" | "member"; areaRole?: AreaRole; leaderId?: string | null; teamTag?: string | null };
+export type NewMember = { role?: AssignableRole; leaderId?: string | null; teamTag?: string | null };
 
 /** El admin crea a la persona con usuario y contraseña inicial; ella entra y la cambia. */
 export async function addMember(a: App, admin: Browser, email: string, name = "Persona Miembro", ip?: string, extra: NewMember = {}) {
-  const r = await admin.req("POST", "/api/admin/users", { name, email, role: "member", password: INITIAL, ...extra });
+  const r = await admin.req("POST", "/api/admin/users", { name, email, role: "usuario", password: INITIAL, ...extra });
   expect(r.status).toBe(200);
   const user = r.body as unknown as AdminUser;
   const b = new Browser(a, ip);

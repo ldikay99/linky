@@ -4,7 +4,8 @@
  */
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
-import type { AreaRole, PermissionMode } from "../../shared/roles";
+import type { TeamTag } from "../../shared/protocol";
+import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
@@ -104,8 +105,8 @@ const hoursQuery = (sprint: string, force: boolean) => {
 };
 
 /** Cuenta nueva: la crea el admin con una contraseña inicial que la persona cambia al entrar. */
-export type NewPerson = { name: string; email: string; role: "admin" | "member"; password: string; areaRole: AreaRole; leaderId: string | null; teamTag: string | null };
-export type PersonPatch = { role?: "admin" | "member"; disabled?: boolean; areaRole?: AreaRole; leaderId?: string | null; teamTag?: string | null };
+export type NewPerson = { name: string; email: string; role: AssignableRole; password: string; leaderId: string | null; teamTag: string | null };
+export type PersonPatch = { role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null };
 
 export const api = {
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
@@ -174,6 +175,7 @@ export const api = {
   myHours: (sprint = "", force = false) => request<HoursPerson>("GET", `/api/reports/hours${hoursQuery(sprint, force)}`),
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
   squadHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/team/reports/hours${hoursQuery(sprint, force)}`),
+  teamTags: () => request<{ etiquetas: TeamTag[] }>("GET", "/api/team/tags"),
   teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
   reminders: () => request<ReminderView>("GET", "/api/reminders"),
   setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),

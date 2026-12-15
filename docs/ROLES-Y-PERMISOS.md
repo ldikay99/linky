@@ -1,35 +1,23 @@
 # Roles, permisos y aprobación de escrituras
 
-Cada persona registra y ve su propio trabajo. Hay dos roles por cuenta: el de **plataforma** (qué administra en la
-web) y el de **área** (qué hace en Azure y qué ve de su equipo). Los dos los asigna solo el administrador.
+Cada cuenta tiene un solo rol, que asigna el admin. Cada rol puede lo del anterior y algo más.
 
-## Roles de plataforma
+| Rol | En el código | Quién | Qué ve | Qué hace en Azure |
+|---|---|---|---|---|
+| Usuario | `usuario` | Cada persona del área | Solo lo suyo | Crea Tasks bajo HU existentes y trabaja lo asignado a él |
+| Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta | Lo suyo y lo de su equipo: crea HU y Tasks (también para ellos), las actualiza y las cierra |
+| Admin | `admin` | Responsable de Linky en el área | Lo de todas las personas, las cuentas y la auditoría | Lo mismo que un líder, con lo de todas las personas |
+| Owner | `owner` | Quien instaló Linky en su propio equipo (modo `single`) | Lo mismo que admin | Lo mismo que admin; si crea las HU lo elige en su perfil |
 
-| Rol | En el código | Quién | Para qué |
-|---|---|---|---|
-| user | `member` | Cada persona del área | Registrar su propio día |
-| admin | `admin` | Responsable de Linky en el área | Lo mismo, más gestionar cuentas y consultar la auditoría |
-| dueña | `owner` | La persona de una instalación en su propio equipo (modo `single`) | Permisos de admin |
+Owner no se asigna: es la única cuenta de una instalación `single`. El asistente ayuda a todos por igual a analizar y
+redactar; lo que cambia es lo que puede ver y escribir.
 
-## Roles de área
+### Equipo de un líder
 
-Rigen en modo `multi` (servidor del área). En modo `single`, el CLI y el MCP la persona es su propia admin y rige su
-perfil (`huCreation`), como siempre.
+El admin lo define en **Personas**:
 
-| Rol | En el código | Sus HU y Tasks | Las de su equipo | Crea HU | Cierra | Ve de su equipo |
-|---|---|---|---|---|---|---|
-| Usuario | `usuario` | Crea Tasks bajo HU existentes y las trabaja | No | No | No | Nada |
-| Scrum | `scrum` | Sí | Crea, actualiza y cierra HU y Tasks | Sí | Sí | Horas del sprint por persona y día |
-| Líder | `lider` | Sí | Actualiza y cierra | Sí | Sí | Horas del sprint por persona y día |
-
-El asistente ayuda a todos por igual a analizar y redactar; lo que cambia es lo que puede escribir.
-
-### Equipo de un scrum o líder
-
-El admin define el equipo en **Personas**:
-
-- **A cargo de**: a cada persona le asigna su scrum o líder (una cuenta activa con ese rol).
-- **Etiqueta en Azure**: a cada scrum o líder, la etiqueta que su equipo pone en las Tasks (`System.Tags`, p. ej.
+- **A cargo de**: a cada persona le asigna su líder (una cuenta activa con rol líder o admin).
+- **Etiqueta en Azure**: a cada líder, la etiqueta que su equipo pone en las HU y Tasks (`System.Tags`, p. ej.
   `DAVIS DIAZ`).
 
 Con eso:
@@ -37,46 +25,53 @@ Con eso:
 - **En la web**, su equipo son las personas activas que el admin puso a su cargo. Es lo único que decide qué ve de
   otras personas; nadie se agrega solo a un equipo.
 - **En Azure**, puede escribir en lo asignado a él, en lo que lleva su etiqueta («todos los que lo etiquetan están a
-  su cargo») y en lo asignado al correo de una persona de su equipo.
+  su cargo») y en lo asignado al correo de una persona de su equipo. Lo que crea va para él, para alguien a su cargo o
+  con su etiqueta.
+
+El equipo de un admin son todas las personas activas, sin ponérselas a cargo. Al pasar un líder a usuario, su equipo queda
+sin líder y él sin etiqueta.
 
 ## Qué ve y qué puede hacer cada rol
 
-| Vista o acción | Usuario | Scrum | Líder | Admin |
-|---|---|---|---|---|
-| Su chat, memoria, adjuntos, conectores, recordatorios e informe de horas | Sí | Sí | Sí | Sí |
-| Herramientas del chat | Las de su trabajo | Más `equipo_horas` | Más `equipo_horas` | Según su rol de área |
-| Crear HU (`allow_hu_create` lo fija el servidor por rol) | No | Sí | Sí | Según su rol de área |
-| Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las suyas y las de su equipo | Según su rol de área |
-| Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo suyo y lo de su equipo | Según su rol de área |
-| Informe de horas de su equipo (`GET /api/team/reports/hours`, pestaña **Mi equipo**) | 403 | Sí | Sí | Según su rol de área |
-| Personas, Plataforma, Incorporación, Registro diario, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | 403 | Sí, solo en `multi` |
-| Informe de horas del área y su CSV | 403 | 403 | 403 | Sí |
-| Asignar rol de plataforma, rol de área, persona a cargo y etiqueta | 403 | 403 | 403 | Sí (su propio rol de plataforma no) |
-| Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | 403 | Sí, salvo la suya y la de la dueña (409) |
-| Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 | 404 |
-| Aprobar o aplicar registros en nombre de otra persona | No | No | No | No |
-| Iniciar sesión en Google, Ripor o Google Chat con ventana | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1`; si no, 409 | | | |
+| Vista o acción | Usuario | Líder | Admin |
+|---|---|---|---|
+| Su chat, memoria, adjuntos, conectores, recordatorios e informe de horas | Sí | Sí | Sí |
+| Horas del equipo (`GET /api/team/reports/hours`, herramienta `equipo_horas`) | 403 | Su equipo | Todas las personas |
+| Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | Su etiqueta | La de todos los líderes |
+| Crear HU (`allow_hu_create` lo fija el servidor por rol) | No | Para él o su equipo | Para cualquiera |
+| Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
+| Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
+| Personas, Plataforma, Incorporación, Registro diario, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
+| Informe de horas del área y su CSV | 403 | 403 | Sí |
+| Asignar rol, persona a cargo y etiqueta | 403 | 403 | Sí (su propio rol no) |
+| Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | Sí, salvo la suya y la de owner (409) |
+| Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 |
+| Aprobar o aplicar registros en nombre de otra persona | No | No | No |
+| Iniciar sesión en Google, Ripor o Google Chat con ventana | Modo `single` con `LINKY_WEB_INTERACTIVE_LOGIN=1`; si no, 409 | | |
+
+El rol no amplía lo que permite Azure: cada quien escribe con su propio token, así que un líder necesita permiso en el
+proyecto de su equipo.
 
 Un id ajeno en la dirección o en la API responde como si no existiera (404) y una ruta que el rol no tiene responde 403
-y queda en la auditoría. Lo prueban `web/tests/access.test.ts` (todas las rutas, ids ajenos, admin y member),
-`web/tests/roles.test.ts` (rol de área, equipo, herramientas) y `tests/area-scope.test.ts` (alcance en Azure).
+y queda en la auditoría. Lo prueban `web/tests/access.test.ts` (todas las rutas, ids ajenos, admin y usuario),
+`web/tests/roles.test.ts` (rol, equipo, herramientas) y `tests/area-scope.test.ts` (alcance en Azure).
 
 ## Cómo lo hace cumplir el servidor
 
 | Capa | Qué revisa |
 |---|---|
-| Rutas (`security/auth.ts`, `reports.ts`) | Sesión, CSRF, rol de plataforma (`config.role`) y rol de área en la ruta del equipo |
+| Rutas (`security/auth.ts`, `reports.ts`) | Sesión, CSRF y rol: `config.role` en las de admin, y líder o admin en las de equipo |
 | Herramientas (`linky/tools.ts`) | `buildToolSet` da a cada rol solo sus herramientas y su esquema; `runTool` y `runApproved` lo revisan otra vez antes de escribir |
 | CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla). Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera |
-| Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; la persona no lo elige |
+| Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; solo owner lo elige |
 
-Sin `LINKY_ACCESS` (CLI y MCP locales, modo `single`) no hay alcance de rol: limitan el PAT y el perfil, y Linky no
+Sin `LINKY_ACCESS` (CLI y MCP locales) no hay alcance de rol: limitan el PAT y el perfil, y Linky no
 cierra work items. Un `LINKY_ACCESS` ilegible cuenta como `usuario`.
 
 ## Cuentas y sesiones
 
-- Las crea el admin en **Personas** con nombre, correo (usuario), contraseña inicial, rol de plataforma, rol de área,
-  persona a cargo y etiqueta. Sin enlaces de invitación ni enlaces mágicos.
+- Las crea el admin en **Personas** con nombre, correo (usuario), contraseña inicial, rol, persona a cargo y
+  etiqueta. Sin enlaces de invitación ni enlaces mágicos.
 - Con la contraseña inicial (o la que pone el admin si la olvidó) solo puede ver su sesión, cambiarla o salir: el resto
   responde 403 `password-change` hasta que la cambie por una suya, distinta de la inicial.
 - La persona cambia su contraseña cuando quiera; eso cierra sus otras sesiones.
@@ -134,6 +129,6 @@ revisión), y `--approve --snapshot <hash>` lo envía a la papelera (recuperable
 web, `azure_delete_confirm` exige el `snapshot` y el id del último preview de `azure_delete` en la conversación; si no
 coinciden, se cancela sin ejecutar nada.
 
-Cerrar work items lo hacen solo scrum y líder (lo suyo y lo de su equipo). Para los demás, y sin rol de área, un intent
+Cerrar work items lo hacen líder (lo suyo y lo de su equipo), admin y owner. Para un usuario, y en el CLI y el MCP locales, un intent
 `cerrado` se rechaza en el preview (CLI, MCP y web) con el comando para pedir `entregado`, y el apply bloquea cualquier
 cambio a un estado de cierre. Removido nunca se aplica como estado: eso es la papelera.

@@ -1,21 +1,22 @@
 /**
- * Alcance de escritura en Azure según el rol de área (ver docs/ROLES-Y-PERMISOS.md).
+ * Alcance en Azure según el rol (ver docs/ROLES-Y-PERMISOS.md).
  *
- * La web en modo multi lo fija por persona y lo pasa al CLI en la variable LINKY_ACCESS (el modelo no la puede tocar):
+ * La web lo fija por persona y lo pasa al CLI en la variable LINKY_ACCESS (el modelo no la puede tocar):
  * - usuario: escribe solo en lo asignado a su usuario de Azure; no crea HU ni cierra.
- * - scrum y lider: además, en lo de su equipo, y pueden crear HU y cerrar. Su equipo es lo que lleva su etiqueta
- *   (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo.
+ * - lider: además, en lo de su equipo, y puede crear HU (propias o para su equipo) y cerrar. Su equipo es lo que lleva su
+ *   etiqueta (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo.
+ * - admin y owner: lo mismo que un líder, con lo de todas las personas.
  *
- * Sin LINKY_ACCESS (CLI y MCP locales, web en modo single) no hay alcance: rigen el perfil y el PAT de la persona.
+ * Sin LINKY_ACCESS (CLI y MCP locales) no hay alcance: rigen el perfil y el PAT de la persona.
  * Una variable presente pero ilegible cuenta como `usuario` sin equipo (falla cerrado).
  */
 import { LinkyError } from "../cli/output.js";
 
-export const AREA_ROLES = ["usuario", "scrum", "lider"] as const;
-export type AreaRole = (typeof AREA_ROLES)[number];
+export const ROLES = ["owner", "admin", "lider", "usuario"] as const;
+export type Role = (typeof ROLES)[number];
 
-/** teamTag: etiqueta de Azure del scrum o líder. team: correos de las personas a su cargo. */
-export type WriteScope = { role: AreaRole; teamTag?: string; team: string[] };
+/** teamTag: su etiqueta de equipo en Azure. team: correos de su equipo. tags (admin): las etiquetas de los líderes. */
+export type WriteScope = { role: Role; teamTag?: string; team: string[]; tags?: string[] };
 /** Usuario de la credencial (connectionData). */
 export type Identity = { id?: string; uniqueName?: string; displayName?: string };
 
@@ -24,11 +25,12 @@ export const ACCESS_ENV = "LINKY_ACCESS";
 export function parseScope(raw: string | undefined): WriteScope | null {
   if (raw === undefined || raw.trim() === "") return null;
   try {
-    const v = JSON.parse(raw) as { role?: unknown; teamTag?: unknown; team?: unknown };
-    const role = AREA_ROLES.includes(v.role as AreaRole) ? (v.role as AreaRole) : "usuario";
+    const v = JSON.parse(raw) as { role?: unknown; teamTag?: unknown; team?: unknown; tags?: unknown };
+    const role = ROLES.includes(v.role as Role) ? (v.role as Role) : "usuario";
     const teamTag = role !== "usuario" && typeof v.teamTag === "string" && v.teamTag.trim() ? v.teamTag.trim() : undefined;
     const team = role !== "usuario" && Array.isArray(v.team) ? v.team.filter((x): x is string => typeof x === "string" && x.includes("@")) : [];
-    return { role, teamTag, team };
+    const tags = (role === "admin" || role === "owner") && Array.isArray(v.tags) ? v.tags.filter((x): x is string => typeof x === "string" && Boolean(x.trim())) : [];
+    return { role, teamTag, team, ...(tags.length ? { tags } : {}) };
   } catch {
     return { role: "usuario", team: [] };
   }
@@ -45,8 +47,12 @@ export function setWriteScope(scope: WriteScope | null | undefined) {
   current = scope;
 }
 
-export const canCreateHu = (s: WriteScope) => s.role !== "usuario";
-export const canClose = (s: WriteScope | null) => s?.role === "scrum" || s?.role === "lider";
+/** Admin y owner trabajan lo de todas las personas. */
+export const seesEveryone = (s: WriteScope) => s.role === "admin" || s.role === "owner";
+/** Owner y el CLI local (sin rol) deciden en su perfil si crean HU; a los demás se lo da el rol. */
+export const canCreateHu = (s: WriteScope | null, profile: { huCreation?: string }) =>
+  !s || s.role === "owner" ? profile.huCreation !== "leader_or_third_party_only" : s.role !== "usuario";
+export const canClose = (s: WriteScope | null) => Boolean(s && s.role !== "usuario");
 
 const norm = (v: unknown) =>
   String(v ?? "")
@@ -89,7 +95,7 @@ const who = (a: Identity | null) => a?.displayName || a?.uniqueName || "nadie";
 /** Por qué este item queda fuera del alcance (null: se puede escribir). */
 export function outOfScope(scope: WriteScope, me: Identity, id: number, fields: Record<string, unknown>): string | null {
   const assignee = assigneeOf(fields["System.AssignedTo"]);
-  if (samePerson(assignee, me)) return null;
+  if (seesEveryone(scope) || samePerson(assignee, me)) return null;
   if (scope.role !== "usuario") {
     if (scope.teamTag && tagsOf(fields).includes(norm(scope.teamTag))) return null;
     const team = new Set(scope.team.map(norm));
@@ -119,11 +125,16 @@ export function writeProblem(
   op: { kind: "create"; type: string; patch: Patch } | { kind: "update"; id: number; patch: Patch; fields: Record<string, unknown> },
 ): string | null {
   const state = fieldIn(op.patch, "System.State");
-  if (typeof state === "string" && CLOSE_STATE.test(stateBase(state)) && !canClose(scope)) return `cerrar (${state}) lo hace el scrum o el líder del equipo.`;
+  if (typeof state === "string" && CLOSE_STATE.test(stateBase(state)) && !canClose(scope)) return `cerrar (${state}) lo hace el líder del equipo.`;
   if (op.kind === "create") {
-    if (HU_TYPE.test(op.type) && !canCreateHu(scope)) return "las HU las crea el scrum o el líder del equipo; elige una HU existente.";
+    if (HU_TYPE.test(op.type) && scope.role === "usuario") return "las HU las crea el líder del equipo; elige una HU existente.";
     const assigned = assigneeOf(fieldIn(op.patch, "System.AssignedTo"));
     if (scope.role === "usuario" && assigned && !samePerson(assigned, me)) return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
+    // Un líder crea para sí o para su equipo: alguien a su cargo, o con su etiqueta en el item.
+    if (scope.role === "lider" && assigned?.uniqueName && !samePerson(assigned, me) && !scope.team.some((e) => norm(e) === norm(assigned.uniqueName))) {
+      const tagged = scope.teamTag && tagsOf({ "System.Tags": fieldIn(op.patch, "System.Tags") }).includes(norm(scope.teamTag));
+      if (!tagged) return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${scope.teamTag ? ` (${scope.teamTag})` : ""}.`;
+    }
     return null;
   }
   return outOfScope(scope, me, op.id, op.fields);

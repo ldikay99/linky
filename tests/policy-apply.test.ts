@@ -16,7 +16,7 @@ describe("policy enforce on apply", () => {
     workContext: { occupation: "Ingeniero de datos", projectContext: "Demo pipelines sintéticos" },
     responsibility: { assignedDisplayName: "Persona Demo", responsibleTag: "DEMO-TAG" },
 
-      huCreation: "scrum_or_third_party_only",
+      huCreation: "leader_or_third_party_only",
     });
     const preview: ApplyPreview = {
       generatedAt: new Date().toISOString(),
@@ -39,7 +39,7 @@ describe("policy enforce on apply", () => {
       { approved: true, approvedBy: "x", approvedSnapshotHash: preview.snapshotHash },
       { dataDir, profile },
     );
-    expect(result.blocked[0]?.reason).toMatch(/scrum/);
+    expect(result.blocked[0]?.reason).toMatch(/líder/);
     expect(state.createCallCount).toBe(0);
   });
 });

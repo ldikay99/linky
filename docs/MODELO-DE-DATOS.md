@@ -43,8 +43,7 @@ erDiagram
     uuid id PK
     text name
     text email "único sin distinguir mayúsculas"
-    text role "owner, admin o member"
-    text area_role "usuario, scrum o lider"
+    text role "owner, admin, lider o usuario"
     uuid leader_id FK "a cargo de"
     text team_tag "etiqueta de Azure"
     boolean must_change_password
@@ -185,8 +184,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `id` | `uuid` | no | PK | no |
 | `name` | `text` | no | hasta 200 caracteres; vacío permitido (en contenedores el nombre llega al conectar Azure) | no |
 | `email` | `text` | sí | hasta 320 caracteres, con `@`; único sin distinguir mayúsculas | no |
-| `role` | `text` | no | `owner`, `admin` o `member` | no |
-| `area_role` | `text` | no | `usuario`, `scrum` o `lider`; por defecto `usuario` | no |
+| `role` | `text` | no | `owner`, `admin`, `lider` o `usuario` (`CHECK`) | no |
 | `leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`; distinta de `id` (`CHECK`) | no |
 | `team_tag` | `text` | sí | hasta 100 caracteres | no |
 | `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
@@ -198,12 +196,9 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 Índices: `users_email_unique` (único, `lower(email)` donde hay correo), `users_single_owner` (único: una sola
 `owner`) y `users_leader`.
 
-Roles: `member` es el rol **user** de `ROLES-Y-PERMISOS.md` y `admin` es **admin**. `owner` es la persona dueña de la
-instalación en su propio equipo (modo `single`); en el servidor del área (modo `multi`) no se usa. Se conservan los
-valores del código para no migrar datos existentes.
-
-`area_role` es el rol de área de `ROLES-Y-PERMISOS.md`: solo lo asigna el admin y rige en modo `multi`. El equipo de un
-scrum o líder son las cuentas con su `leader_id`; su `team_tag` es la etiqueta que su equipo pone en Azure.
+Roles: los de [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md), uno por cuenta. `owner` es quien instaló Linky en su propio equipo
+(modo `single`); en el servidor del área (modo `multi`) no se usa. El equipo de un líder son las cuentas con su
+`leader_id`; su `team_tag` es la etiqueta que su equipo pone en Azure.
 
 El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones.
 
@@ -536,6 +531,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0007 | Sin cambios (el nombre del secreto solo se valida por largo) | `google.calendar-ical` en la lista fija de `secret_access.secret` |
 | Migración 0008 | `reminder_prefs` y `reminders` con `CHECK` de hora, día y motivos | Lo mismo, con expresiones regulares y RLS |
 | Migración 0009 | `area_role`, `leader_id`, `team_tag` y `must_change_password` (`INTEGER` 0 o 1) en `users`; borra `invites` | Lo mismo, con `CHECK` de que `leader_id` no sea la propia cuenta |
+| Migración 0012 | Un solo `role` con `CHECK` (reemplaza a `area_role`, que se borra) | Lo mismo |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

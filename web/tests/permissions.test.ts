@@ -50,7 +50,7 @@ async function setup(mode: PermissionMode) {
   const keys = new KeyRing(randomBytes(32));
   const store = await openStore(dataDir, keys);
   const files = createFiles(dataDir, keys, store);
-  const created = await store.createUser("Persona Prueba", null, "member");
+  const created = await store.createUser("Persona Prueba", null, "usuario");
   expect(created.permissionMode).toBe("normal"); // por defecto
   await store.updateUser(created.id, { permissionMode: mode });
   const user = (await store.userById(created.id))!;

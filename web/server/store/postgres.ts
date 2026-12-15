@@ -28,7 +28,6 @@ import {
   type ReminderPrefs,
   type ReminderReason,
   type ReminderRow,
-  type AreaRole,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -195,7 +194,6 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     name: String(r.name),
     email: r.email ? String(r.email) : null,
     role: r.role as Role,
-    areaRole: (r.area_role ?? "usuario") as AreaRole,
     leaderId: r.leader_id ? String(r.leader_id) : null,
     teamTag: r.team_tag ? String(r.team_tag) : null,
     mustChangePassword: Boolean(r.must_change_password),
@@ -337,7 +335,6 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (patch.email !== undefined) await pool.query("UPDATE users SET email = $1 WHERE id = $2", [patch.email?.toLowerCase() ?? null, id]);
       if (patch.role) await pool.query("UPDATE users SET role = $1 WHERE id = $2", [patch.role, id]);
       if (patch.disabledAt !== undefined) await pool.query("UPDATE users SET disabled_at = $1 WHERE id = $2", [patch.disabledAt === null ? null : at(patch.disabledAt), id]);
-      if (patch.areaRole) await pool.query("UPDATE users SET area_role = $1 WHERE id = $2", [patch.areaRole, id]);
       if (patch.leaderId !== undefined) await pool.query("UPDATE users SET leader_id = $1 WHERE id = $2", [patch.leaderId && isUuid(patch.leaderId) ? patch.leaderId : null, id]);
       if (patch.teamTag !== undefined) await pool.query("UPDATE users SET team_tag = $1 WHERE id = $2", [patch.teamTag, id]);
       if (patch.permissionMode) await pool.query("UPDATE users SET permission_mode = $1 WHERE id = $2", [patch.permissionMode, id]);

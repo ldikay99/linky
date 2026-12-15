@@ -47,7 +47,7 @@ describe("reloj de la jornada", () => {
 describe.each(BACKENDS)("persistencia de recordatorios (%s)", (backend) => {
   it("preferencias por defecto, cambios parciales y un recordatorio por persona y día", async () => {
     const { store } = await openTestStore(backend);
-    const ana = await store.createUser("Ana", null, "member");
+    const ana = await store.createUser("Ana", null, "usuario");
     expect(await store.reminderPrefs(ana.id)).toEqual({ enabled: true, hour: "18:00", lastRunDay: null, lastCheckedAt: null });
     expect(await store.setReminderPrefs(ana.id, { hour: "17:15" })).toMatchObject({ enabled: true, hour: "17:15" });
     expect(await store.setReminderPrefs(ana.id, { enabled: false })).toMatchObject({ enabled: false, hour: "17:15" });
@@ -70,8 +70,8 @@ describe.each(BACKENDS)("persistencia de recordatorios (%s)", (backend) => {
 
   it("cada persona solo lo suyo y 'Borrar mis datos' se lleva recordatorios y preferencias", async () => {
     const t = await openTestStore(backend);
-    const ana = await t.store.createUser("Ana", null, "member");
-    const luis = await t.store.createUser("Luis", null, "member");
+    const ana = await t.store.createUser("Ana", null, "usuario");
+    const luis = await t.store.createUser("Luis", null, "usuario");
     await t.store.setReminderPrefs(ana.id, { hour: "16:00" });
     await t.store.syncReminders(ana.id, { pending: [{ day: "2026-11-04", reasons: ["ripor"] }], resolve: true, runDay: null, checkedAt: 1 });
     expect(await t.store.reminders(luis.id)).toEqual([]);
@@ -94,7 +94,7 @@ describe.each(BACKENDS)("persistencia de recordatorios (%s)", (backend) => {
 
   it("los datos no admiten días ni motivos mal formados", async () => {
     const { store } = await openTestStore(backend);
-    const ana = await store.createUser("Ana", null, "member");
+    const ana = await store.createUser("Ana", null, "usuario");
     await expect(store.syncReminders(ana.id, { pending: [{ day: "mañana", reasons: ["ripor"] }], resolve: true, runDay: null, checkedAt: 1 })).rejects.toThrow();
     await expect(store.setReminderPrefs(ana.id, { hour: "6pm" })).rejects.toThrow();
   });
@@ -103,7 +103,7 @@ describe.each(BACKENDS)("persistencia de recordatorios (%s)", (backend) => {
 describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
   async function setup(start: string) {
     const t = await openTestStore(backend);
-    const ana = await t.store.createUser("Ana", "ana@ejemplo.com", "member");
+    const ana = await t.store.createUser("Ana", "ana@ejemplo.com", "usuario");
     const f = fake(at(...(start.split(" ") as [string, string])));
     const reminders = createReminders({ store: t.store, runCheck: f.runCheck, now: f.now });
     return { ...t, ana, f, reminders };
@@ -209,7 +209,7 @@ describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
 
   it("la revisión de la misma persona no corre dos veces a la vez", async () => {
     const t = await openTestStore(backend);
-    const ana = await t.store.createUser("Ana", null, "member");
+    const ana = await t.store.createUser("Ana", null, "usuario");
     let release: () => void = () => undefined;
     const gate = new Promise<void>((r) => (release = r));
     let runs = 0;
@@ -233,7 +233,7 @@ describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
 
   it("el planificador se detiene con el servidor: después de stop() no queda temporizador ni revisión", async () => {
     const t = await openTestStore(backend);
-    await t.store.createUser("Ana", null, "member");
+    await t.store.createUser("Ana", null, "usuario");
     const f = fake(at("2026-11-04", "18:30"));
     const r = createReminders({ store: t.store, runCheck: f.runCheck, now: f.now, tickMs: 10 });
     r.start();

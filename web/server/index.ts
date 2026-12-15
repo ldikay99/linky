@@ -66,7 +66,7 @@ async function main() {
     app.get("/", async (_req, reply) => reply.type("text/plain; charset=utf-8").send("Interfaz sin compilar: ejecuta npm run build en web/ (o npm run dev)."));
   }
 
-  // Dueña del equipo (modo single): se crea la primera vez con el usuario del sistema. En modo multi no hay dueña:
+  // Owner (modo single): se crea la primera vez con el usuario del sistema. En modo multi no hay owner:
   // la primera cuenta admin se crea con la herramienta de cuentas (ver web/README.md).
   if (config.tenancy === "single" && !(await store.owner())) {
     // En contenedores el usuario del sistema no es la persona: el nombre real llega al conectar Azure.

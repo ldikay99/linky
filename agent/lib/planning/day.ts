@@ -96,11 +96,11 @@ export function buildDayPlan(profile: LinkyProfile, input: DayInput): DayPlan {
     if (
       (raw.kind === "planned" || raw.kind === "done") &&
       (typeName === "User Story" || /historia|user story/i.test(String(typeName))) &&
-      profile.huCreation === "scrum_or_third_party_only" &&
+      profile.huCreation === "leader_or_third_party_only" &&
       raw.workItemId == null
     ) {
       missing.push(
-        `HU "${raw.title}": la crea/refina scrum/tercero — indica workItemId de la HU existente (no crear/clonar/mover contra política)`,
+        `HU "${raw.title}": la crea/refina el líder o un tercero — indica workItemId de la HU existente (no crear/clonar/mover contra política)`,
       );
     }
     if ((typeName === "Task" || /task|tarea/i.test(String(typeName))) && raw.parentHuId == null && raw.workItemId == null) {

@@ -44,7 +44,7 @@ async function setup(responses: unknown[][]) {
   const model = new MockLanguageModelV4({ doStream: async () => streamOf(responses[Math.min(call++, responses.length - 1)]) as never });
   const ai: Ai = { status: { configured: true, provider: "anthropic", model: "mock" }, model, transcriber: null, embedder: null, problem: null };
   // Persona que no es dueña: su Linky queda aislado en el directorio de la prueba (nunca toca ~/.linky).
-  const user = await store.createUser("Persona Prueba", null, "member");
+  const user = await store.createUser("Persona Prueba", null, "usuario");
   const deps: Deps = { config, ai, store, files, workspaces: createWorkspaces(config, keys), memory: createMemory(store, null) };
   return { deps, store, files, user, model };
 }

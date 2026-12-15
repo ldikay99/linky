@@ -42,10 +42,10 @@ aplica, queda vacío.
 2. `occupation` y `projectContext`: rol de la persona y de qué trata el proyecto, para redactar HU y Tasks.
 3. `assignedDisplayName` (`System.AssignedTo`) separado del responsable: `responsibleTag` (`System.Tags`) y
    `responsibleMention` (mención en la descripción).
-4. `huCreation` y `huRefine`: `user_or_ai_with_approval` o `scrum_or_third_party_only`. Con la segunda, al trabajar se
-   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU. En la web en modo multi no lo elige la persona: sale del rol de
-   área que le asigna el admin (`usuario`, `scrum` o `lider`).
-5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y quién cierra en su equipo (Linky no cierra).
+4. `huCreation` y `huRefine`: `user_or_ai_with_approval` o `leader_or_third_party_only`. Con la segunda, al trabajar se
+   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU. En la web del área no lo elige la persona: sale del rol
+   que le asigna el admin (`usuario`, `lider` o `admin`).
+5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y quién cierra en su equipo (cierran líder y admin).
 6. Horario: el texto "lun a vie 8:30–18 y viernes 8–17" se interpreta como lunes a jueves 08:30–18:00 y viernes
    08:00–17:00; confírmalo (`confirmScheduleInterpretation: true`). `lunchMinutes` se pregunta, no se inventa.
 7. `scopeChoice`: `full_access` (el recomendado, con `fullAccessAcknowledged: true`) o `work_items_rw`. El vencimiento
@@ -70,6 +70,9 @@ descripción de Ripor y de lo que se registra: no se inventa trabajo.
 ```bash
 npm run linky -- azure hus      # HU abiertas de sus sprints, con cuántas Tasks suyas y quién la creó
 ```
+
+Un líder o un admin puede crear la HU o la Task para alguien de su equipo: la actividad lleva `System.AssignedTo` con el
+correo de esa persona y la etiqueta del equipo. `azure team` dice quién lo etiqueta y con qué trabajo abierto.
 
 Toda Task va bajo una HU. Elige la HU por el tema del trabajo (repo, componente, Tasks previas de la persona en esa HU)
 y **confírmala**. Copia el estilo de título de sus Tasks anteriores, sin fechas.
@@ -176,10 +179,10 @@ Crear:
 
 Avanzar (`--id`):
 
-- Estados: planeado, en curso, entregado (o el nombre exacto del proceso). Cerrar no se hace aquí.
+- Estados: planeado, en curso, entregado (o el nombre exacto del proceso). Cerrar (`cerrado`) solo con rol líder, admin u owner.
 - `--completed` fija el total de horas completadas; `--hours` suma. El preview muestra `antes → después`.
 - Al pasar a entregado se llena la fecha de entrega real del proceso (`--delivery-date`, por defecto el día del
-  trabajo; nunca futura). Si `taskDelivery` es del scrum o de un tercero, se bloquea.
+  trabajo; nunca futura). Si `taskDelivery` es del líder o de un tercero, se bloquea.
 - Si la Task no tiene Target Date, el preview lo dice y al avanzarla de estado se completa con el día de su inicio (o
   `--target`): sin ella el área no puede cerrarla. Si la entrega planeada cambia, el inicio se mueve al mismo día.
 - La evidencia se agrega al final de la descripción; `--comment` va al historial.

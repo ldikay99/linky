@@ -5,14 +5,14 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import { HOURS_ATTENTION, HOURS_STATE_LABEL, formatHours, type HoursDay, type HoursDayState, type HoursPerson, type HoursReport, type TeamHours } from "../../../../shared/hours";
-import type { SessionInfo } from "../../../../shared/protocol";
-import { areaCan, canManagePeople } from "../../../../shared/roles";
+import type { SessionInfo, TeamTag } from "../../../../shared/protocol";
+import { canManagePeople, roleCan } from "../../../../shared/roles";
 import { api } from "../../api";
 import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
-import { Field, IconButton, Overlay, Select, Spinner, useToast } from "../../ui/primitives";
+import { Button, Field, IconButton, Overlay, Select, Spinner, useToast } from "../../ui/primitives";
 
-/** mine: la persona; squad: su equipo (scrum y líder); team: el área (admin). */
+/** mine: la persona; squad: su equipo (líder); team: el área (admin). */
 type View = "mine" | "squad" | "team";
 
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
@@ -240,10 +240,66 @@ function TeamView({ data }: { data: TeamHours }) {
   );
 }
 
+/** Quién lleva la etiqueta de su líder en sus HU y Tasks abiertas de Azure. Se lee al pedirlo: consulta Azure en vivo. */
+function TeamTags() {
+  const [tags, setTags] = useState<TeamTag[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const load = async () => {
+    setBusy(true);
+    try {
+      setTags((await api.teamTags()).etiquetas);
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="team-tags" aria-label="Quién etiqueta en Azure">
+      <header>
+        <h3>Quién etiqueta en Azure</h3>
+        <Button size="sm" variant="secondary" icon={tags ? "refresh" : "search"} loading={busy} onClick={() => void load()}>
+          {tags ? "Leer de nuevo" : "Consultar"}
+        </Button>
+      </header>
+      {tags?.map((t) => (
+        <div key={t.etiqueta} className="team-tag">
+          <p>
+            <span className="tag">{t.etiqueta}</span>{" "}
+            <span className="muted small">{t.personas.length ? `${t.personas.length} persona${t.personas.length === 1 ? "" : "s"} con trabajo abierto` : "Nadie la lleva en su trabajo abierto"}{t.recortado ? " (los 1.000 cambios más recientes)" : ""}</span>
+          </p>
+          {t.personas.map((p) => (
+            <details key={p.correo ?? p.nombre}>
+              <summary>
+                <span className="hours-who">{p.nombre}</span>
+                <span className="muted small">
+                  {p.hu} HU · {p.tasks} Task{p.tasks === 1 ? "" : "s"}
+                </span>
+              </summary>
+              <ul>
+                {p.items.map((i) => (
+                  <li key={i.id}>
+                    <a href={i.url} target="_blank" rel="noreferrer">
+                      #{i.id}
+                    </a>{" "}
+                    {i.titulo} <span className="muted small">{i.estado}{i.sprint ? ` · ${i.sprint}` : ""}</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ))}
+          {t.sinEtiquetar.length > 0 && <p className="muted small">De tu equipo, sin la etiqueta: {t.sinEtiquetar.join(", ")}</p>}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function HoursPanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const team = canManagePeople(session.user, session.tenancy);
-  // Scrum y líder (modo multi): las horas de las personas a su cargo, solo de ellas.
-  const squad = Boolean(session.user.areaRole && areaCan(session.user.areaRole).teamView);
+  // Un líder (modo multi): las personas a su cargo, solo ellas. Un admin ve a todas en «Área».
+  const squad = !team && session.tenancy === "multi" && roleCan(session.user.role).teamView;
   const [view, setView] = useState<View>("mine");
   const [sprint, setSprint] = useState("");
   const [mine, setMine] = useState<HoursPerson | null>(null);
@@ -324,7 +380,12 @@ export function HoursPanel({ open, onClose, session }: { open: boolean; onClose:
               <span className="muted small">{many ? "Leyendo las horas de cada persona. Puede tardar un minuto." : "Leyendo tus horas de Azure y Ripor."}</span>
             </div>
           ) : many ? (
-            area && <TeamView data={area} />
+            area && (
+              <>
+                <TeamView data={area} />
+                <TeamTags key={view} />
+              </>
+            )
           ) : (
             mine && <MineView data={mine} />
           )}

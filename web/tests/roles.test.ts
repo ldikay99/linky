@@ -1,5 +1,5 @@
 /**
- * Roles de área (usuario, scrum, líder): solo el admin los asigna; el servidor los hace cumplir en las rutas, en las
+ * Roles (owner, admin, líder, usuario): solo el admin los asigna; el servidor los hace cumplir en las rutas, en las
  * herramientas del chat y en el alcance que recibe el CLI. Un líder ve las horas de su equipo y nada más: ni las de
  * otras personas ni el contenido (chats, archivos, memoria) de su propio equipo.
  */
@@ -10,6 +10,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { MSG } from "../shared/messages.js";
 import type { AdminUser } from "../shared/protocol.js";
 import type { TeamHours } from "../shared/hours.js";
+import type { Role } from "../shared/roles.js";
 import { accessEnv } from "../server/linky/access.js";
 import { createHoursReports } from "../server/linky/hoursReport.js";
 import { buildToolSet, runApproved, runTool, type ToolContext } from "../server/linky/tools.js";
@@ -23,42 +24,45 @@ afterAll(dropTestSchemas);
 /** Informe de horas sin CLI: nadie tiene Azure conectado, así cada persona sale como fila sin leer nada. */
 const offline = () => createHoursReports({ connected: async () => false, run: async () => ({ ok: false, text: "", json: null, timedOut: false }) });
 
-describe.each(BACKENDS)("roles de área en %s", (backend) => {
+describe.each(BACKENDS)("roles en %s", (backend) => {
   async function area() {
     const a = await makeApp(backend, "multi", {}, FAST, false, { hours: offline() });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.31", { areaRole: "lider", teamTag: "DAVIS DIAZ" });
+    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.31", { role: "lider", teamTag: "DAVIS DIAZ" });
     const ana = await addMember(a, admin, "ana@empresa.co", "Ana Pérez", "203.0.113.32", { leaderId: lider.user.id });
     const luis = await addMember(a, admin, "luis@empresa.co", "Luis Gómez", "203.0.113.33");
     return { a, admin, lider, ana, luis };
   }
 
-  it("solo el admin asigna rol de área, persona a cargo y etiqueta; con reglas: la persona a cargo es scrum o líder activo", async () => {
+  it("solo el admin asigna rol, persona a cargo y etiqueta; con reglas: la persona a cargo es líder o admin activo", async () => {
     const { a, admin, lider, ana, luis } = await area();
-    expect(lider.user).toMatchObject({ areaRole: "lider", teamTag: "DAVIS DIAZ", leaderId: null });
-    expect(ana.user).toMatchObject({ areaRole: "usuario", leaderId: lider.user.id, teamTag: null });
+    expect(lider.user).toMatchObject({ role: "lider", teamTag: "DAVIS DIAZ", leaderId: null });
+    expect(ana.user).toMatchObject({ role: "usuario", leaderId: lider.user.id, teamTag: null });
     // La persona a cargo: ni un usuario, ni ella misma, ni una cuenta que no existe.
     for (const leaderId of [luis.user.id, ana.user.id, "00000000-0000-4000-8000-000000000000"]) {
       expect((await admin.req("PATCH", `/api/admin/users/${ana.user.id}`, { leaderId })).body.error).toBe(MSG.leaderInvalid);
     }
     expect((await admin.req("PATCH", `/api/admin/users/${lider.user.id}`, { teamTag: "DAVIS; DIAZ" })).body.error).toBe(MSG.teamTag);
-    expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { areaRole: "jefe" })).status).toBe(400);
+    expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role: "jefe" })).status).toBe(400);
+    for (const role of ["scrum", "member", "owner"]) expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role })).status).toBe(400);
     // Un usuario no lleva etiqueta de equipo aunque se envíe.
     expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { teamTag: "LUIS" })).body).toMatchObject({ teamTag: null });
-    // El admin sí cambia el rol de área de su propia cuenta (no su rol de plataforma).
+    // El admin se pone etiqueta, no otro rol.
     const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
-    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { areaRole: "scrum", teamTag: "ADMIN AREA" })).body).toMatchObject({ areaRole: "scrum", teamTag: "ADMIN AREA" });
+    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { teamTag: "ADMIN AREA" })).body).toMatchObject({ role: "admin", teamTag: "ADMIN AREA" });
+    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "lider" })).body.error).toBe(MSG.selfChange);
     // Nadie se asigna rol ni equipo a sí mismo sin ser admin.
     for (const b of [ana.browser, lider.browser]) {
-      const r = await b.req("PATCH", `/api/admin/users/${ana.user.id}`, { areaRole: "lider", leaderId: null });
+      const r = await b.req("PATCH", `/api/admin/users/${ana.user.id}`, { role: "lider", leaderId: null });
       expect(r.status).toBe(403);
     }
-    expect(await a.store.userById(ana.user.id)).toMatchObject({ areaRole: "usuario", leaderId: lider.user.id });
+    expect(await a.store.userById(ana.user.id)).toMatchObject({ role: "usuario", leaderId: lider.user.id });
     // La sesión dice el rol que rige.
-    expect((await ana.browser.session()).body.user).toMatchObject({ areaRole: "usuario", mustChangePassword: false });
-    expect((await lider.browser.session()).body.user).toMatchObject({ areaRole: "lider" });
-    // Bajar a usuario quita la etiqueta.
-    expect(((await admin.req("PATCH", `/api/admin/users/${lider.user.id}`, { areaRole: "usuario" })).body as unknown as AdminUser).teamTag).toBeNull();
+    expect((await ana.browser.session()).body.user).toMatchObject({ role: "usuario", mustChangePassword: false });
+    expect((await lider.browser.session()).body.user).toMatchObject({ role: "lider" });
+    // Bajar a usuario quita la etiqueta y suelta a su equipo.
+    expect(((await admin.req("PATCH", `/api/admin/users/${lider.user.id}`, { role: "usuario" })).body as unknown as AdminUser).teamTag).toBeNull();
+    expect((await a.store.userById(ana.user.id))?.leaderId).toBeNull();
   });
 
   it("horas del equipo: el líder ve solo a quienes tiene a cargo; un usuario recibe 403; nadie ve el contenido de otra persona", async () => {
@@ -71,6 +75,11 @@ describe.each(BACKENDS)("roles de área en %s", (backend) => {
       expect(r.status).toBe(403);
       expect(r.raw).not.toContain("ana@empresa.co");
     }
+    // Un admin ve a todas las personas, sin que se las pongan a cargo.
+    const everyone = await admin.req("GET", "/api/team/reports/hours");
+    expect((everyone.body as unknown as TeamHours).people.map((p) => p.email).sort()).toEqual(["ana@empresa.co", "davis@empresa.co", "luis@empresa.co"]);
+    // Quién etiqueta a su líder: tampoco es de un usuario.
+    for (const b of [ana.browser, luis.browser]) expect((await b.req("GET", "/api/team/tags")).status).toBe(403);
     // Desactivar o cambiar de líder saca a la persona del equipo.
     await admin.req("PATCH", `/api/admin/users/${ana.user.id}`, { leaderId: null });
     expect(((await lider.browser.req("GET", "/api/team/reports/hours")).body as unknown as TeamHours).people).toEqual([]);
@@ -85,62 +94,67 @@ describe.each(BACKENDS)("roles de área en %s", (backend) => {
 
   it("el CLI recibe el alcance del rol en cada llamada: usuario solo lo suyo; líder su etiqueta y los correos de su equipo", async () => {
     const { a, admin, lider, ana, luis } = await area();
-    expect(JSON.parse(await accessEnv(a.store, "multi", ana.user.id))).toEqual({ role: "usuario" });
-    expect(JSON.parse(await accessEnv(a.store, "multi", lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: ["ana@empresa.co"] });
+    expect(JSON.parse(await accessEnv(a.store, ana.user.id))).toEqual({ role: "usuario" });
+    expect(JSON.parse(await accessEnv(a.store, lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: ["ana@empresa.co"] });
     await admin.req("PATCH", `/api/admin/users/${ana.user.id}`, { disabled: true });
-    expect(JSON.parse(await accessEnv(a.store, "multi", lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: [] });
-    // Una cuenta desactivada o que no existe: el alcance más estrecho. En modo single no hay rol de área.
-    expect(JSON.parse(await accessEnv(a.store, "multi", ana.user.id))).toEqual({ role: "usuario" });
-    expect(JSON.parse(await accessEnv(a.store, "multi", "00000000-0000-4000-8000-000000000000"))).toEqual({ role: "usuario" });
-    expect(await accessEnv(a.store, "single", luis.user.id)).toBe("");
+    expect(JSON.parse(await accessEnv(a.store, lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: [] });
+    // Una cuenta desactivada o que no existe: el alcance más estrecho.
+    expect(JSON.parse(await accessEnv(a.store, ana.user.id))).toEqual({ role: "usuario" });
+    expect(JSON.parse(await accessEnv(a.store, "00000000-0000-4000-8000-000000000000"))).toEqual({ role: "usuario" });
+    // Admin: todas las personas activas y las etiquetas de los líderes.
+    const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
+    expect(JSON.parse(await accessEnv(a.store, adminId))).toEqual({ role: "admin", team: ["davis@empresa.co", "luis@empresa.co"], tags: ["DAVIS DIAZ"] });
     // El espacio de Linky lo lee al llamar al CLI: si el admin cambia el rol, rige ya.
     const ws = a.workspaces.forUser((await a.store.userById(luis.user.id))!);
     expect(JSON.parse(await ws.access!())).toEqual({ role: "usuario" });
-    await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { areaRole: "scrum", teamTag: "LUIS G" });
-    expect(JSON.parse(await ws.access!())).toEqual({ role: "scrum", teamTag: "LUIS G", team: [] });
+    await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role: "lider", teamTag: "LUIS G" });
+    expect(JSON.parse(await ws.access!())).toEqual({ role: "lider", teamTag: "LUIS G", team: [] });
   });
 
   it("una cuenta nueva entra con usuario y contraseña inicial, no hay enlaces, y la persona la cambia", async () => {
     const { a, admin } = await area();
-    const r = await admin.req("POST", "/api/admin/users", { name: "Eva Ríos", email: "eva@empresa.co", role: "member", password: INITIAL, areaRole: "scrum", teamTag: "EVA RIOS" });
+    const r = await admin.req("POST", "/api/admin/users", { name: "Eva Ríos", email: "eva@empresa.co", role: "lider", password: INITIAL, teamTag: "EVA RIOS" });
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.body)).not.toMatch(/link|invitacion|https?:\/\//);
-    expect(r.body).toMatchObject({ areaRole: "scrum", teamTag: "EVA RIOS", mustChangePassword: true });
+    expect(r.body).toMatchObject({ role: "lider", teamTag: "EVA RIOS", mustChangePassword: true });
     const eva = new Browser(a, "203.0.113.40");
     expect((await eva.login("eva@empresa.co", INITIAL)).status).toBe(200);
     expect((await eva.req("GET", "/api/team/reports/hours")).body).toMatchObject({ code: "password-change" });
   });
 });
 
-describe("herramientas del chat según el rol de área", () => {
-  const ctxFor = async (areaRole: ToolContext["areaRole"], teamHours?: ToolContext["teamHours"]): Promise<ToolContext> => {
+describe("herramientas del chat según el rol", () => {
+  const ctxFor = async (role: Role, teamHours?: ToolContext["teamHours"]): Promise<ToolContext> => {
     const dir = await mkdtemp(path.join(tmpdir(), "linky-roles-"));
     const ws: Workspace = { userId: "u1", linkyDir: dir, scratchDir: dir, env: {} };
-    const user = { id: "u1", name: "Persona", email: "p@empresa.co", role: "member", areaRole: areaRole ?? "usuario", leaderId: null, teamTag: null, mustChangePassword: false, onboarded: true, createdAt: 0, disabledAt: null } as const;
-    return { user: { ...user }, areaRole, teamHours, conversationId: "c1", ws, files: {} as never, memory: {} as never, history: { messages: [], previews: {} } };
+    const user = { id: "u1", name: "Persona", email: "p@empresa.co", role, leaderId: null, teamTag: null, mustChangePassword: false, onboarded: true, createdAt: 0, disabledAt: null } as const;
+    return { user: { ...user }, teamHours, conversationId: "c1", ws, files: {} as never, memory: {} as never, history: { messages: [], previews: {} } };
   };
   const daySchema = (set: Record<string, unknown>) => JSON.stringify((set.azure_day_preview as { inputSchema: { jsonSchema: unknown } }).inputSchema.jsonSchema);
 
-  it("usuario: sin herramientas de equipo, sin crear HU ni cerrar; scrum y líder sí; sin rol de área, como el CLI", async () => {
+  it("usuario: sin herramientas de equipo, sin crear HU ni cerrar; líder y admin sí; owner elige en su perfil si crea HU", async () => {
     const usuario = buildToolSet(await ctxFor("usuario"));
     expect(usuario.equipo_horas).toBeUndefined();
+    expect(usuario.azure_team).toBeUndefined();
     expect(daySchema(usuario)).not.toContain("allow_hu_create");
     expect(daySchema(usuario)).not.toContain("cerrado");
-    for (const role of ["scrum", "lider"] as const) {
+    for (const role of ["lider", "admin"] as const) {
       const set = buildToolSet(await ctxFor(role, async () => ({})));
       expect(set.equipo_horas).toBeDefined();
+      expect(set.azure_team).toBeDefined();
       expect(daySchema(set)).toContain("cerrado");
       expect(daySchema(set)).not.toContain("allow_hu_create"); // lo decide el rol, no el modelo
     }
-    const single = buildToolSet(await ctxFor(null));
+    const single = buildToolSet(await ctxFor("owner"));
     expect(single.equipo_horas).toBeUndefined();
     expect(daySchema(single)).toContain("allow_hu_create");
-    expect(daySchema(single)).not.toContain("cerrado");
+    expect(daySchema(single)).toContain("cerrado");
   });
 
   it("el servidor lo revisa otra vez: la herramienta de equipo y el cierre se niegan a un usuario aunque el modelo los pida", async () => {
     const ctx = await ctxFor("usuario");
     expect((await runTool("equipo_horas", {}, ctx)).text).toMatch(/no está disponible/);
+    expect((await runTool("azure_team", {}, ctx)).text).toMatch(/no está disponible/);
     const closing = await runTool("azure_day_preview", { day: { date: "2026-12-14", activities: [] }, intents: { a1: "cerrado" } }, ctx);
     expect(closing.ok).toBe(false);
     expect(closing.text).toMatch(/no cierra/);

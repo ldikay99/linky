@@ -1,6 +1,6 @@
 /**
  * HU (User Stories) donde la persona puede colgar sus Tasks: las abiertas de los sprints donde trabajó
- * últimamente, con cuántas Tasks suyas tienen. Para quien no crea HU (las crea el scrum/líder), esto es
+ * últimamente, con cuántas Tasks suyas tienen. Para quien no crea HU (las crea el líder), esto es
  * la lista de padres válidos; Linky nunca crea una HU por su cuenta.
  */
 import { utcYmdDaysAgo } from "../planning/dates.js";

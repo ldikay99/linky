@@ -4,21 +4,20 @@
  * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
  */
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
-import type { AreaRole, PermissionMode, Role } from "../../shared/roles.js";
+import type { PermissionMode, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
 import type { AiStore } from "./ai.js";
 
-export type { AreaRole, Role };
+export type { Role };
 /**
- * areaRole: rol de área que asigna el admin. leaderId: scrum o líder a cargo de la persona. teamTag: etiqueta de Azure
- * del scrum o líder (p. ej. «DAVIS DIAZ»). mustChangePassword: la contraseña la puso el admin y la persona debe cambiarla.
+ * role: uno solo por cuenta (ver shared/roles.ts). leaderId: líder a cargo de la persona. teamTag: etiqueta de Azure
+ * del líder (p. ej. «DAVIS DIAZ»). mustChangePassword: la contraseña la puso el admin y la persona debe cambiarla.
  */
 export type UserRow = {
   id: string;
   name: string;
   email: string | null;
   role: Role;
-  areaRole: AreaRole;
   leaderId: string | null;
   teamTag: string | null;
   mustChangePassword: boolean;
@@ -34,7 +33,6 @@ export type UserPatch = {
   email?: string | null;
   role?: Role;
   disabledAt?: number | null;
-  areaRole?: AreaRole;
   leaderId?: string | null;
   teamTag?: string | null;
   mustChangePassword?: boolean;

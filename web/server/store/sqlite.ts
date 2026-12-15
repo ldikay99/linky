@@ -24,7 +24,6 @@ import {
   type ReminderPrefs,
   type ReminderReason,
   type ReminderRow,
-  type AreaRole,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -75,7 +74,6 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     name: String(r.name),
     email: r.email ? String(r.email) : null,
     role: r.role as Role,
-    areaRole: (r.area_role ?? "usuario") as AreaRole,
     leaderId: r.leader_id ? String(r.leader_id) : null,
     teamTag: r.team_tag ? String(r.team_tag) : null,
     mustChangePassword: Number(r.must_change_password) === 1,
@@ -217,7 +215,6 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       if (patch.email !== undefined) db.prepare("UPDATE users SET email = ? WHERE id = ?").run(patch.email?.toLowerCase() ?? null, id);
       if (patch.role) db.prepare("UPDATE users SET role = ? WHERE id = ?").run(patch.role, id);
       if (patch.disabledAt !== undefined) db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(patch.disabledAt, id);
-      if (patch.areaRole) db.prepare("UPDATE users SET area_role = ? WHERE id = ?").run(patch.areaRole, id);
       if (patch.leaderId !== undefined) db.prepare("UPDATE users SET leader_id = ? WHERE id = ?").run(patch.leaderId, id);
       if (patch.teamTag !== undefined) db.prepare("UPDATE users SET team_tag = ? WHERE id = ?").run(patch.teamTag, id);
       if (patch.permissionMode) db.prepare("UPDATE users SET permission_mode = ? WHERE id = ?").run(patch.permissionMode, id);

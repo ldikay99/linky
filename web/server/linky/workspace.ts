@@ -1,5 +1,5 @@
 /**
- * Espacio de Linky de cada persona. En modo single, la dueña del equipo usa su Linky de siempre
+ * Espacio de Linky de cada persona. En modo single, owner usa su Linky de siempre
  * (~/.linky y su llavero), así todo lo que ya conectó en el CLI aparece en la web.
  * En modo multi, cada usuario tiene su directorio y su bóveda cifrada (clave derivada, nunca en disco).
  * Cada llamada al CLI deja sus accesos a secretos en un archivo propio que luego pasa a la auditoría de la web.
@@ -27,14 +27,14 @@ export type Workspace = {
   /** Archivos temporales de la web (planes del día, evidencias descifradas para adjuntar). */
   scratchDir: string;
   env: Record<string, string>;
-  /** Alcance del rol de área para el CLI (LINKY_ACCESS), leído en cada llamada: si el admin lo cambia, rige ya. */
+  /** Alcance del rol para el CLI (LINKY_ACCESS), leído en cada llamada: si el admin lo cambia, rige ya. */
   access?: () => Promise<string>;
 };
 
-/** `store`: para leer el rol de área en cada llamada al CLI (modo multi). Sin él, en multi rige el rol más estrecho. */
+/** `store`: para leer el rol en cada llamada al CLI (modo multi). Sin él, en multi rige el rol más estrecho. */
 export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessStore) {
   const cache = new Map<string, Workspace>();
-  const access = (userId: string) => () => accessEnv(store, config.tenancy, userId);
+  const access = (userId: string) => () => accessEnv(store, userId);
 
   /** Clave de la bóveda de la persona, derivada de la maestra (una vez por proceso: el espacio queda en caché). */
   function vaultKey(userId: string): string {
@@ -42,7 +42,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
     return keys.key(userId, "vault").toString("base64");
   }
 
-  /** La dueña del equipo usa su ~/.linky de siempre (CLI y MCP incluidos): la web no es dueña de esa carpeta. */
+  /** Owner usa su ~/.linky de siempre (CLI y MCP incluidos): la web no es dueña de esa carpeta. */
   const usesOwnLinky = (user: UserRow) => config.tenancy === "single" && user.role === "owner";
 
   function forUser(user: UserRow): Workspace {
@@ -69,7 +69,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
   }
 
   /**
-   * "Borrar mis datos" en disco. Con espacio propio en la web (`users/<id>`: modo multi y cuentas que no son la dueña)
+   * "Borrar mis datos" en disco. Con espacio propio en la web (`users/<id>`: modo multi y cuentas que no son owner)
    * se borra completo: bóveda, perfiles del navegador, previews, bitácora, adjuntos de reuniones y scratch. La dueña en
    * modo single conserva ~/.linky y sus credenciales: se borra solo lo que guarda la web (`scratch/<id>`).
    * Antes se cierran los navegadores de Linky de esa persona, y nada de ella corre mientras tanto (misma cola).
@@ -105,7 +105,7 @@ export type CliResult = { ok: boolean; text: string; json: unknown | null; timed
 export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal; waitsForPerson?: boolean } = {}): Promise<CliResult> {
   await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
   const auditFile = path.join(ws.scratchDir, `${randomUUID()}.secretos.jsonl`);
-  // Siempre se fija (vacío = sin rol de área): un LINKY_ACCESS del proceso del servidor no se hereda.
+  // Siempre se fija (vacío = sin rol): un LINKY_ACCESS del proceso del servidor no se hereda.
   const env = { ...ws.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
   let r: Awaited<ReturnType<typeof runCli>>;
   try {

@@ -41,7 +41,7 @@ const row = (over: Partial<NewSecretAccess> = {}): NewSecretAccess => ({
 describe.each(BACKENDS)("tabla secret_access en %s", (backend) => {
   it("guarda en orden, lo más reciente primero, y no se modifica", async () => {
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", "p@empresa.co", "member");
+    const u = await t.store.createUser("Persona", "p@empresa.co", "usuario");
     await t.store.addSecretAccess([row({ at: 1000, userId: u.id }), row({ at: 2000, secret: "ripor.session", action: "write", actor: "cli", pid: null })]);
     const got = await t.store.secretAccessEntries(10);
     expect(got.map((e) => [e.secret, e.action, e.actor, e.userId, e.pid])).toEqual([
@@ -108,7 +108,7 @@ describe.each(BACKENDS)("paso a la base en %s", (backend) => {
     // La clave maestra se lee antes de abrir la base.
     await resolveMasterKey(randomBytes(32).toString("base64"));
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", "p@empresa.co", "member");
+    const u = await t.store.createUser("Persona", "p@empresa.co", "usuario");
     await attachSecretAccessLog(t.store);
     const file = path.join(t.dir, `${randomUUID()}.secretos.jsonl`);
     const valid = { at: Date.now(), actor: "web", pid: 77, secret: "ripor.session", action: "read", result: "ok", backend: "vault" };

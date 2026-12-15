@@ -6,11 +6,11 @@ export type WorkItemKind = "User Story" | "Task" | "Bug" | string;
 
 export type HuCreationPolicy =
   | "user_or_ai_with_approval"
-  | "scrum_or_third_party_only";
+  | "leader_or_third_party_only";
 
 export type ClosePolicy =
   | "same_user"
-  | "scrum_or_third_party"
+  | "leader_or_third_party"
   | "ask_each_time";
 
 export type WorkdayHours = {

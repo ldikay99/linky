@@ -44,7 +44,7 @@ async function populated(backend: Backend) {
   const t = await openTestStore(backend);
   const files = createFiles(t.dir, t.keys, t.store);
   const a = await t.store.createUser("Ana", "ana@ejemplo.com", "admin");
-  const b = await t.store.createUser("Beto", "beto@ejemplo.com", "member");
+  const b = await t.store.createUser("Beto", "beto@ejemplo.com", "usuario");
   const conv = await t.store.createConversation(a.id, "Primera");
   const transcript: UiMessage[] = [{ id: randomUUID(), role: "user", createdAt: Date.now(), text: SECRET, attachments: [] }];
   await t.store.saveConversation(a.id, conv, { transcript, history: { messages: [{ role: "user", content: [{ type: "text", text: SECRET }] }], previews: {} } });

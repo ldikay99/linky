@@ -81,7 +81,7 @@ export const ONBOARDING_QUESTIONS: Array<{ id: string; prompt: string; once: tru
   { id: "assignedDisplayName", prompt: "Persona asignada (System.AssignedTo)", once: true },
   { id: "responsibleTag", prompt: "Tag del responsable (System.Tags) — separado de Assigned To", once: true },
   { id: "responsibleMention", prompt: "Mención del responsable en descripción (opcional, distinta del tag)", once: true },
-  { id: "huCreation", prompt: "¿Quién CREA las HU? user_or_ai_with_approval | scrum_or_third_party_only", once: true },
+  { id: "huCreation", prompt: "¿Quién CREA las HU? user_or_ai_with_approval | leader_or_third_party_only", once: true },
   { id: "huRefine", prompt: "¿Quién REFINA las HU? (misma o distinta política)", once: true },
   { id: "schedule", prompt: "Confirmar horario: lun–jue 08:30–18:00 y viernes 08:00–17:00 (interpretación del texto ambiguo)", once: true },
   { id: "lunchMinutes", prompt: "¿Cuánto dura el almuerzo (minutos)? Obligatorio; no inventar.", once: true },

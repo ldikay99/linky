@@ -151,6 +151,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure orgs` | `azure_orgs` | Organizaciones conectadas y la principal |
 | `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
 | `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
+| `azure team [--tag] [--all]` | `azure_team` | Quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona |
 | `azure ceco --topic [--internal]` | `azure_ceco` | CECO a proponer para una HU (del área o el de sus HU previas), con el título corregido si hay códigos mal formados |
 | `azure fields --type` | `azure_fields` | Campos que el equipo llena, con valores permitidos y ejemplos |
 | `azure style` | `azure_style` | Estilo de HU y Tasks aprobado por la persona |

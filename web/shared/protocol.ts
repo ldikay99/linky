@@ -1,6 +1,6 @@
 /** Contrato entre el cliente y el servidor web de Linky (API REST + eventos del chat por SSE). */
 import type { z } from "zod";
-import type { AreaRole, PermissionMode, Role, Tenancy } from "./roles.js";
+import type { PermissionMode, Role, Tenancy } from "./roles.js";
 import type { Schemas } from "./schemas.js";
 
 export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text";
@@ -92,8 +92,8 @@ export type StreamEvent =
 export type AiStatus = { configured: boolean; provider: string | null; model: string | null };
 
 export type SessionInfo = {
-  /** areaRole: el que rige (null en modo single: rige el perfil). mustChangePassword: debe cambiar la contraseña inicial. */
-  user: { id: string; name: string; email: string | null; role: Role; areaRole: AreaRole | null; mustChangePassword: boolean; permissionMode: PermissionMode };
+  /** mustChangePassword: debe cambiar la contraseña inicial. */
+  user: { id: string; name: string; email: string | null; role: Role; mustChangePassword: boolean; permissionMode: PermissionMode };
   csrf: string;
   ai: AiStatus;
   stt: "server" | "browser";
@@ -105,7 +105,16 @@ export type SessionInfo = {
   version: string;
 };
 
-export type { AreaRole, PermissionMode, Role, Tenancy } from "./roles.js";
+export type { PermissionMode, Role, Tenancy } from "./roles.js";
+
+/** Quién lleva la etiqueta de un líder en sus HU y Tasks abiertas de Azure (ver agent/lib/azure/team.ts). */
+export type TeamTag = {
+  etiqueta: string;
+  personas: Array<{ nombre: string; correo?: string; hu: number; tasks: number; items: Array<{ id: number; tipo: string; titulo: string; estado: string; sprint: string; url: string }> }>;
+  /** Correos de su equipo sin ningún item con la etiqueta. */
+  sinEtiquetar: string[];
+  recortado: boolean;
+};
 
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
 export type AdminUser = {
@@ -113,10 +122,9 @@ export type AdminUser = {
   name: string;
   email: string | null;
   role: Role;
-  areaRole: AreaRole;
-  /** Scrum o líder a cargo de la persona (su equipo). */
+  /** Líder a cargo de la persona (su equipo). */
   leaderId: string | null;
-  /** Etiqueta de Azure del scrum o líder (System.Tags). */
+  /** Etiqueta de Azure del líder (System.Tags). */
   teamTag: string | null;
   /** La contraseña la puso el admin y la persona aún no la cambia. */
   mustChangePassword: boolean;

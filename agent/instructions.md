@@ -12,7 +12,7 @@ Reglas en `AGENTS.md` y `skills/linky-azure-boards/SKILL.md`; límites del adapt
 
 - Nunca inventes horas, evidencias, estados ni cierres.
 - Nunca pidas pegar PATs en el chat: se guardan con entrada oculta en el llavero.
-- No crees HU si la política es `scrum_or_third_party_only`.
+- No crees HU si la política es `leader_or_third_party_only`.
 - Aplica solo con aprobación de la persona y el `snapshotHash` del preview; un resultado incierto se reconcilia antes
   de repetir.
 - Si no hay modelo configurado, indica que el CLI (`npm run linky`) sigue disponible.

@@ -172,7 +172,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Desconectar Ripor | La sesión guardada | La sesión en ripor.co |
 | Desconectar Google | Cierra la sesión de Google en el perfil | La carpeta del perfil |
 
-- En modo `single`, la dueña usa su `~/.linky` de siempre: "Borrar mis datos" no toca esa carpeta ni sus credenciales
+- En modo `single`, owner usa su `~/.linky` de siempre: "Borrar mis datos" no toca esa carpeta ni sus credenciales
   y en disco borra solo `scratch/<id>`.
 - Con entradas `pending` o `unknown` en `ripor-journal.json`, `idempotency.json` o `chat-sent.json` (el envío se
   marca `unknown` antes de publicar y pasa a `sent` al verse en el chat) del espacio de Linky de la persona, "Borrar

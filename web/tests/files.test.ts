@@ -60,8 +60,8 @@ async function setup(backend: Backend, opts: FilesOptions = {}) {
   const t = await openTestStore(backend);
   let clock = Date.now();
   const files = createFiles(t.dir, t.keys, t.store, { now: () => clock, ...opts });
-  const a = await t.store.createUser("A", null, "member");
-  const b = await t.store.createUser("B", null, "member");
+  const a = await t.store.createUser("A", null, "usuario");
+  const b = await t.store.createUser("B", null, "usuario");
   return { t, files, a, b, advance: (ms: number) => void (clock += ms) };
 }
 
@@ -383,7 +383,7 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     const ai: Ai = { status: { configured: false, provider: null, model: null }, model: null, transcriber: null, embedder: null, problem: null };
     const users = new Map<string, UserRow>();
     for (const name of ["A", "B"]) {
-      const u = await t.store.createUser(name, null, "member");
+      const u = await t.store.createUser(name, null, "usuario");
       users.set(name, u);
     }
     // El mismo servidor endurecido del arranque (límites, manejador de errores); la persona sale de una cabecera.

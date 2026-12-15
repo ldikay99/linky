@@ -47,8 +47,8 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 
 | Modo | `LINKY_WEB_TENANCY` | Acceso | Espacio de Linky |
 | --- | --- | --- | --- |
-| `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de la dueña: lo conectado en el CLI aparece conectado |
-| `multi` | `multi` | Correo y contraseña, roles `admin` y `member`, y rol de área | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
+| `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de owner: lo conectado en el CLI aparece conectado |
+| `multi` | `multi` | Correo y contraseña, roles `admin`, `lider` y `usuario` | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
 
 En `multi` no hay inicio de sesión con ventana: se abriría en el servidor. En **Conectores** la persona pega cada
 credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
@@ -115,7 +115,7 @@ sin Azure o descuadrados salen resaltados. Es el comando `report hours` del CLI,
 | Quién | Qué ve | Ruta |
 | --- | --- | --- |
 | Cada persona | Su informe, con las Tasks que sumaron horas | `GET /api/reports/hours` |
-| Admin (y la dueña en `single`) | Pestaña **Área**: una fila por persona activa y una columna por día, con totales y descuadres resaltados | `GET /api/admin/reports/hours` |
+| Admin (y owner en `single`) | Pestaña **Área**: una fila por persona activa y una columna por día, con totales y descuadres resaltados | `GET /api/admin/reports/hours` |
 | Admin | Exportar CSV (`;` y coma decimal, para Excel en español): una fila por persona y día, más su total | `GET /api/admin/reports/hours.csv` |
 
 Los tres aceptan `?sprint=<nombre>` y `force=1` (leer de nuevo). El servidor corre el CLI con el espacio de cada
@@ -124,7 +124,7 @@ error de una persona no tumba el de las demás. Consultas y exportaciones del á
 
 ## Proveedores de IA
 
-**Inteligencia artificial** (menú de la cuenta, solo admin; en `single`, la dueña) conecta OpenAI, Anthropic, Gemini,
+**Inteligencia artificial** (menú de la cuenta, solo admin; en `single`, owner) conecta OpenAI, Anthropic, Gemini,
 Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exige el rol admin.
 
 - **Llaves:** se prueban al guardarlas pidiendo la lista de modelos (sin gastar tokens); si el proveedor las rechaza, no
@@ -345,7 +345,7 @@ npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apell
 ```
 
 En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**
-(nombre, correo, contraseña inicial, rol en Linky, rol de área, «A cargo de» y etiqueta en Azure). Si alguien olvida su
+(nombre, correo, contraseña inicial, rol, «A cargo de» y etiqueta en Azure). Si alguien olvida su
 contraseña, el admin le pone una nueva en **Personas → Contraseña nueva** (`POST /api/admin/users/:id/password`): cierra
 sus sesiones y la persona la cambia al entrar.
 
@@ -359,8 +359,8 @@ sus sesiones y la persona la cambia al entrar.
 | `admin --correo … --nombre …` | Crea una cuenta admin con una contraseña inicial al azar, que se muestra una sola vez en la terminal; debe cambiarla al entrar. |
 | `clave --correo …` | Contraseña inicial nueva al azar; quita el bloqueo y cierra las sesiones de esa cuenta. |
 | `desbloquear --correo …` | Quita el bloqueo por intentos fallidos. |
-| `duena --correo …` | Pone correo y contraseña inicial a la dueña de una instalación `single`, la reactiva, para que entre en `multi` con sus conversaciones. Sus conexiones del CLI no pasan: en `multi` tiene su propio espacio. |
-| `lista` | Cuentas con correo, nombre, rol, rol de área y estado. |
+| `owner --correo …` | Pone correo y contraseña inicial a la cuenta owner de una instalación `single`, la reactiva, para que entre en `multi` con sus conversaciones. Sus conexiones del CLI no pasan: en `multi` tiene su propio espacio. |
+| `lista` | Cuentas con correo, nombre, rol y estado. |
 
 | Tema | Regla |
 | --- | --- |
@@ -369,7 +369,7 @@ sus sesiones y la persona la cambia al entrar.
 | Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea en Personas o con `web:cuentas`. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. "Cerrar sesión" cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
-| Roles | `admin` gestiona cuentas (crear, roles, desactivar, desbloquear, contraseña nueva) y consulta la auditoría y los accesos a secretos. `member` solo lo suyo. El admin también asigna el rol de área (`usuario`, `scrum`, `lider`), a quién tiene a cargo cada scrum o líder y su etiqueta en Azure; scrum y líder ven las horas de su equipo (pestaña **Mi equipo**). Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
+| Roles | `admin` gestiona cuentas (crear, roles, desactivar, desbloquear, contraseña nueva) y consulta la auditoría y los accesos a secretos. `lider` ve las horas de su equipo y quién lo etiqueta (pestaña **Mi equipo**), y le crea y cierra HU y Tasks. `usuario` solo lo suyo. El admin asigna el rol, a quién tiene a cargo cada líder y su etiqueta en Azure. Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
 | Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
 | Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico, acción, resultado y almacén; nunca el valor. Personas → Secretos (`GET /api/admin/secret-access`). |
 
@@ -613,7 +613,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_DATA_DIR` | `~/.linky-web` | Base SQLite, adjuntos, espacios de cada persona y temporales. |
 | `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión. En `multi` siempre es `0`. |
 | `LINKY_WEB_OPEN_BROWSER` | `1` | Abre la web al arrancar (solo en loopback). |
-| `LINKY_WEB_OWNER_NAME` | usuario del sistema | Nombre de la dueña en modo `single`. |
+| `LINKY_WEB_OWNER_NAME` | usuario del sistema | Nombre de owner en modo `single`. |
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
@@ -631,7 +631,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL. |
 | `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT` | `0` | `1` permite `sslmode=disable` fuera de loopback. |
 | `LINKY_TZ` | `America/Bogota` | Zona de la jornada. |
-| `LINKY_DATA_DIR` | `~/.linky` | Directorio de Linky de la dueña en modo `single`. |
+| `LINKY_DATA_DIR` | `~/.linky` | Directorio de Linky de owner en modo `single`. |
 | `LINKY_PG_PORT` | `5478` | Puerto del anfitrión para el PostgreSQL de `docker-compose.yml`. |
 | `LINKY_SECRETS_DIR` | `.secrets` | Carpeta de los secretos de Docker. |
 

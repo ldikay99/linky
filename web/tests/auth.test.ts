@@ -124,12 +124,12 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
   it("política de contraseña: corta, común o con el nombre se rechaza; la inicial del admin solo sirve para cambiarla", async () => {
     const a = await makeApp(backend, "multi");
     const admin = await bootstrapAdmin(a);
-    const add = (password: string) => admin.req("POST", "/api/admin/users", { name: "Carla Ruiz", email: "carla@empresa.co", role: "member", password });
+    const add = (password: string) => admin.req("POST", "/api/admin/users", { name: "Carla Ruiz", email: "carla@empresa.co", role: "usuario", password });
     expect((await add("corta")).body.error).toBe(MSG.passwordShort);
     expect((await add("password1234")).body.error).toBe(MSG.passwordCommon);
     expect((await add("carla es la mejor del área")).body.error).toBe(MSG.passwordPersonal);
     expect(await a.store.userByEmail("carla@empresa.co")).toBeNull();
-    expect((await add(INITIAL)).body).toMatchObject({ mustChangePassword: true, hasPassword: true, areaRole: "usuario" });
+    expect((await add(INITIAL)).body).toMatchObject({ mustChangePassword: true, hasPassword: true, role: "usuario" });
     const b = new Browser(a);
     expect((await b.login("carla@empresa.co", INITIAL)).status).toBe(200);
     // Con la contraseña inicial solo puede ver su sesión, cambiarla o salir.
@@ -264,7 +264,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
       ["GET", "/api/admin/users"],
       ["POST", "/api/admin/users", { name: "X", email: "x@empresa.co", role: "admin", password: INITIAL }],
       ["PATCH", `/api/admin/users/${adminId}`, { disabled: true }],
-      ["PATCH", `/api/admin/users/${user.id}`, { areaRole: "lider" }],
+      ["PATCH", `/api/admin/users/${user.id}`, { role: "lider" }],
       ["POST", `/api/admin/users/${user.id}/unlock`],
       ["POST", `/api/admin/users/${adminId}/password`, { password: INITIAL }],
       ["GET", "/api/admin/audit"],
@@ -276,14 +276,14 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     }
     expect(await a.store.userByEmail("x@empresa.co")).toBeNull();
     expect((await a.store.userById(adminId))?.disabledAt).toBeNull();
-    expect((await a.store.userById(user.id))?.areaRole).toBe("usuario");
+    expect((await a.store.userById(user.id))?.role).toBe("usuario");
     expect((await a.store.auditEntries(100)).filter((e) => e.action === "auth.forbidden")).toHaveLength(8);
     // Lo suyo sí.
-    expect((await member.session()).body.user).toMatchObject({ role: "member" });
+    expect((await member.session()).body.user).toMatchObject({ role: "usuario" });
     expect((await member.req("GET", "/api/conversations")).status).toBe(200);
     // El admin: correo repetido, su propia cuenta y roles.
-    expect((await admin.req("POST", "/api/admin/users", { name: "Otra", email: "MEMO@empresa.co", role: "member", password: INITIAL })).body.error).toBe(MSG.emailTaken);
-    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "member" })).body.error).toBe(MSG.selfChange);
+    expect((await admin.req("POST", "/api/admin/users", { name: "Otra", email: "MEMO@empresa.co", role: "usuario", password: INITIAL })).body.error).toBe(MSG.emailTaken);
+    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "usuario" })).body.error).toBe(MSG.selfChange);
     expect((await admin.req("PATCH", `/api/admin/users/${user.id}`, { role: "admin" })).body).toMatchObject({ role: "admin" });
     expect((await member.req("GET", "/api/admin/users")).status).toBe(200);
     const audit = (await admin.req("GET", "/api/admin/audit")).body as unknown as Array<{ action: string }>;
@@ -461,7 +461,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
 });
 
 describe.each(BACKENDS)("herramienta de cuentas en %s", (backend) => {
-  it("crea el primer admin con una contraseña inicial al azar, da otra nueva, desbloquea y pasa la dueña a modo multi", async () => {
+  it("crea el primer admin con una contraseña inicial al azar, da otra nueva, desbloquea y pasa owner a modo multi", async () => {
     const a = await makeApp(backend, "multi");
     const run = (...args: string[]) => runCuentas(args, { config: a.config, store: a.store, passwordParams: FAST });
     const initial = (r: { lines: string[] }) => r.lines.join("\n").match(/Contraseña inicial[^:]*: (\S+)/)![1];
@@ -488,7 +488,7 @@ describe.each(BACKENDS)("herramienta de cuentas en %s", (backend) => {
     expect((await run("enlace", "--correo", "jefa@empresa.co")).ok).toBe(false);
     // Dueña de una instalación single que pasa a multi: conserva su cuenta (y sus datos) y entra con correo.
     const owner = await a.store.createUser("Dueña", null, "owner");
-    const d = await run("duena", "--correo", "duena@empresa.co");
+    const d = await run("owner", "--correo", "duena@empresa.co");
     expect(d.ok).toBe(true);
     expect((await a.store.userById(owner.id))?.email).toBe("duena@empresa.co");
     expect((await run("lista")).lines).toHaveLength(2);

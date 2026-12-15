@@ -1,13 +1,13 @@
 /**
- * Personas (solo admin): crear cuentas con correo y contraseña inicial (sin enlaces), asignar el rol de plataforma y el
- * de área (usuario, scrum, líder), la persona a cargo y la etiqueta de Azure de cada scrum o líder, desactivar,
+ * Personas (solo admin): crear cuentas con correo y contraseña inicial (sin enlaces), asignar el rol
+ * (admin, líder o usuario), la persona a cargo y la etiqueta de Azure de cada líder, desactivar,
  * desbloquear, poner una contraseña nueva y ver la auditoría (acciones y accesos a secretos). El servidor vuelve a
  * validar el rol en cada ruta.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { PASSWORD_MIN } from "../../../../shared/password";
-import type { AdminReminder, AdminUser, AreaRole, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
-import { AREA_ROLES, AREA_ROLE_LABEL, leadsTeam } from "../../../../shared/roles";
+import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
+import { ASSIGNABLE_ROLES, ROLE_LABEL, leadsTeam, type AssignableRole } from "../../../../shared/roles";
 import { LIMITS, Schemas, fieldErrors, firstError } from "../../../../shared/schemas";
 import { ApiError, api, type PersonPatch } from "../../api";
 import { EmptyState } from "../../ui/brand";
@@ -16,7 +16,6 @@ import { Button, Field, IconButton, Input, Overlay, PasswordInput, Select, Spinn
 import { IncorporationPanel } from "./IncorporationPanel";
 import { PlatformPanel } from "./PlatformPanel";
 
-const ROLE: Record<AdminUser["role"], string> = { owner: "Dueña", admin: "Admin", member: "Miembro" };
 const SECRET: Record<string, string> = {
   "azure.pat": "Token de Azure DevOps",
   "azure.web-session": "Sesión web de Azure",
@@ -39,32 +38,32 @@ function secretLabel(name: string) {
 const shortDay = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("es-CO", { day: "numeric", month: "short", timeZone: "UTC" });
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
-const AREA_OPTIONS = AREA_ROLES.map((r) => ({ value: r, label: AREA_ROLE_LABEL[r] }));
+const ROLE_OPTIONS = [...ASSIGNABLE_ROLES].reverse().map((r) => ({ value: r, label: ROLE_LABEL[r] }));
 const NO_LEADER = "";
 
-/** Scrum y líder activos que pueden tener a alguien a cargo (nunca la misma persona). */
+/** Líderes y admins activos que pueden tener a alguien a cargo (nunca la misma persona). */
 const leaderOptions = (people: AdminUser[], selfId: string | null) => [
   { value: NO_LEADER, label: "Nadie" },
-  ...people.filter((p) => !p.disabled && leadsTeam(p.areaRole) && p.id !== selfId).map((p) => ({ value: p.id, label: `${p.name || p.email} (${AREA_ROLE_LABEL[p.areaRole]})` })),
+  ...people.filter((p) => !p.disabled && leadsTeam(p.role) && p.id !== selfId).map((p) => ({ value: p.id, label: `${p.name || p.email} (${ROLE_LABEL[p.role]})` })),
 ];
 
-/** Rol de área, persona a cargo y etiqueta de Azure de una cuenta. Solo el admin los cambia. */
-function AreaEditor({ person, people, onSave }: { person: AdminUser; people: AdminUser[]; onSave: (patch: PersonPatch) => Promise<void> }) {
-  const [areaRole, setAreaRole] = useState<AreaRole>(person.areaRole);
+/** Rol, persona a cargo y etiqueta de Azure de una cuenta. `fixed`: su propia cuenta u owner, que aquí no cambian de rol. */
+function RoleEditor({ person, people, fixed, onSave }: { person: AdminUser; people: AdminUser[]; fixed: boolean; onSave: (patch: PersonPatch) => Promise<void> }) {
+  const [role, setRole] = useState(person.role);
   const [leaderId, setLeaderId] = useState(person.leaderId ?? NO_LEADER);
   const [teamTag, setTeamTag] = useState(person.teamTag ?? "");
   const [busy, setBusy] = useState(false);
-  const dirty = areaRole !== person.areaRole || leaderId !== (person.leaderId ?? NO_LEADER) || (leadsTeam(areaRole) && teamTag.trim() !== (person.teamTag ?? ""));
+  const dirty = role !== person.role || leaderId !== (person.leaderId ?? NO_LEADER) || (leadsTeam(role) && teamTag.trim() !== (person.teamTag ?? ""));
   const save = async () => {
     setBusy(true);
-    await onSave({ areaRole, leaderId: leaderId || null, ...(leadsTeam(areaRole) ? { teamTag: teamTag.trim() || null } : {}) });
+    await onSave({ ...(role !== person.role ? { role: role as AssignableRole } : {}), leaderId: leaderId || null, ...(leadsTeam(role) ? { teamTag: teamTag.trim() || null } : {}) });
     setBusy(false);
   };
   return (
     <div className="person__area">
-      <Field label="Rol de área">{(id) => <Select id={id} value={areaRole} onChange={setAreaRole} options={AREA_OPTIONS} />}</Field>
+      <Field label="Rol">{(id) => (fixed ? <Input id={id} readOnly value={ROLE_LABEL[role]} /> : <Select id={id} value={role as AssignableRole} onChange={setRole} options={ROLE_OPTIONS} />)}</Field>
       <Field label="A cargo de">{(id) => <Select id={id} value={leaderId} onChange={setLeaderId} options={leaderOptions(people, person.id)} />}</Field>
-      {leadsTeam(areaRole) && (
+      {leadsTeam(role) && (
         <Field label="Etiqueta en Azure">
           {(id) => <Input id={id} value={teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setTeamTag(e.target.value)} />}
         </Field>
@@ -112,7 +111,7 @@ function PasswordReset({ person, onDone }: { person: AdminUser; onDone: () => vo
   );
 }
 
-const EMPTY_FORM = { name: "", email: "", role: "member" as "admin" | "member", password: "", areaRole: "usuario" as AreaRole, leaderId: NO_LEADER, teamTag: "" };
+const EMPTY_FORM = { name: "", email: "", role: "usuario" as AssignableRole, password: "", leaderId: NO_LEADER, teamTag: "" };
 
 export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const [people, setPeople] = useState<AdminUser[] | null>(null);
@@ -158,7 +157,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
-    const v = Schemas.newUser.safeParse({ ...form, leaderId: form.leaderId || null, teamTag: leadsTeam(form.areaRole) ? form.teamTag : null });
+    const v = Schemas.newUser.safeParse({ ...form, leaderId: form.leaderId || null, teamTag: leadsTeam(form.role) ? form.teamTag : null });
     if (!v.success) return setErrors(fieldErrors(v.error));
     setErrors({});
     setBusy(true);
@@ -227,24 +226,11 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                 <Field label="Contraseña inicial" error={errors.password} hint={`Mínimo ${PASSWORD_MIN} caracteres; la cambia al entrar.`}>
                   {(id) => <PasswordInput id={id} value={form.password} onChange={(password) => setForm({ ...form, password })} autoComplete="new-password" />}
                 </Field>
-                <Field label="Rol en Linky">
-                  {(id) => (
-                    <Select
-                      id={id}
-                      value={form.role}
-                      onChange={(role) => setForm({ ...form, role })}
-                      options={[
-                        { value: "member", label: "Miembro" },
-                        { value: "admin", label: "Admin" },
-                      ]}
-                    />
-                  )}
-                </Field>
-                <Field label="Rol de área">{(id) => <Select id={id} value={form.areaRole} onChange={(areaRole) => setForm({ ...form, areaRole })} options={AREA_OPTIONS} />}</Field>
+                <Field label="Rol">{(id) => <Select id={id} value={form.role} onChange={(role) => setForm({ ...form, role })} options={ROLE_OPTIONS} />}</Field>
                 <Field label="A cargo de" error={errors.leaderId}>
                   {(id) => <Select id={id} value={form.leaderId} onChange={(leaderId) => setForm({ ...form, leaderId })} options={leaderOptions(people ?? [], null)} />}
                 </Field>
-                {leadsTeam(form.areaRole) && (
+                {leadsTeam(form.role) && (
                   <Field label="Etiqueta en Azure" error={errors.teamTag}>
                     {(id) => <Input id={id} value={form.teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setForm({ ...form, teamTag: e.target.value })} />}
                   </Field>
@@ -272,8 +258,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                           </span>
                           <span className="person__sub">{p.email ?? "sin correo"}</span>
                           <span className="person__tags">
-                            <span className="tag">{ROLE[p.role]}</span>
-                            <span className="tag">{AREA_ROLE_LABEL[p.areaRole]}</span>
+                            <span className="tag">{ROLE_LABEL[p.role]}</span>
                             {p.teamTag && <span className="tag">Etiqueta: {p.teamTag}</span>}
                             {leader && <span className="tag">A cargo de {leader.name || leader.email}</span>}
                             {p.disabled && <span className="tag tag--warn">Desactivada</span>}
@@ -291,11 +276,6 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                           {!p.disabled && p.email && !self && (
                             <Button size="sm" icon="lock" onClick={() => setResetting(resetting === p.id ? null : p.id)}>
                               Contraseña nueva
-                            </Button>
-                          )}
-                          {!fixed && (
-                            <Button size="sm" variant="ghost" onClick={() => void act(() => api.updatePerson(p.id, { role: p.role === "admin" ? "member" : "admin" }), "Rol actualizado.")}>
-                              {p.role === "admin" ? "Hacer miembro" : "Hacer admin"}
                             </Button>
                           )}
                           {!fixed && (
@@ -319,7 +299,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                             </Button>
                           )}
                         </div>
-                        <AreaEditor key={`${p.id}:${p.areaRole}:${p.leaderId}:${p.teamTag}`} person={p} people={people} onSave={(patch) => act(() => api.updatePerson(p.id, patch), "Rol de área actualizado.")} />
+                        <RoleEditor key={`${p.id}:${p.role}:${p.leaderId}:${p.teamTag}`} person={p} people={people} fixed={fixed} onSave={(patch) => act(() => api.updatePerson(p.id, patch), "Cuenta actualizada.")} />
                         {resetting === p.id && <PasswordReset person={p} onDone={() => (setResetting(null), void load())} />}
                       </li>
                     );

@@ -25,7 +25,7 @@ import { createReminders, type Reminders } from "./reminders/reminders.js";
 import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 import type { Argon2Params } from "./security/password.js";
-import { areaCan, effectiveAreaRole } from "../shared/roles.js";
+import { roleCan } from "../shared/roles.js";
 import { createAiHub, isAiHub } from "./ai/hub.js";
 import { registerAiRoutes } from "./ai/routes.js";
 
@@ -93,7 +93,7 @@ export function registerRoutes(
   app.get("/api/session", async (req): Promise<SessionInfo> => {
     const u = user(req);
     return {
-      user: { id: u.id, name: u.name, email: u.email, role: u.role, areaRole: effectiveAreaRole(u, config.tenancy), mustChangePassword: config.tenancy === "multi" && u.mustChangePassword, permissionMode: u.permissionMode },
+      user: { id: u.id, name: u.name, email: u.email, role: u.role, mustChangePassword: config.tenancy === "multi" && u.mustChangePassword, permissionMode: u.permissionMode },
       csrf: req.csrf!,
       ai: ai.status,
       stt: ai.dictation ?? (ai.transcriber ? "server" : "browser"),
@@ -497,9 +497,9 @@ export function registerRoutes(
   app.post("/api/onboarding/profile", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.profile, req.body, reply);
     if (!body) return;
-    // Con rol de área (modo multi), quién crea las HU sale del rol que asignó el admin, no del formulario.
-    const area = effectiveAreaRole(user(req), config.tenancy);
-    if (area) body.huCreation = areaCan(area).createHu ? "user_or_ai_with_approval" : "scrum_or_third_party_only";
+    // Quién crea las HU sale del rol que asignó el admin, no del formulario; owner lo elige en el suyo.
+    const { role } = user(req);
+    if (role !== "owner") body.huCreation = roleCan(role).createHu ? "user_or_ai_with_approval" : "leader_or_third_party_only";
     const r = await connectors.saveProfile(user(req), ws(req), body);
     await store.audit(user(req).id, "onboarding.profile", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);

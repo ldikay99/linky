@@ -4,7 +4,7 @@ import { CLOSE_BY_LEADER, isClosedLikeState } from "../azure/states.js";
 
 /**
  * Revalida en apply, aunque el archivo del preview se haya editado a mano. Sin rol de área (`scope` null: CLI y MCP
- * locales), un cierre nunca pasa y las HU siguen la política del perfil; con rol, cerrar y crear HU solo scrum y líder.
+ * locales), un cierre nunca pasa y las HU siguen la política del perfil; con rol, cerrar y crear HU es de líder, admin y owner.
  */
 export function enforcePoliciesOnChange(
   profile: LinkyProfile,
@@ -15,9 +15,9 @@ export function enforcePoliciesOnChange(
     const typeName = String(change.workItemType);
     if (
       (typeName === "User Story" || /user story|historia/i.test(typeName)) &&
-      (scope ? !canCreateHu(scope) : profile.huCreation === "scrum_or_third_party_only")
+      !canCreateHu(scope, profile)
     ) {
-      return { ok: false, reason: "Política: HU solo las crea scrum/tercero; create rechazado en apply." };
+      return { ok: false, reason: "Política: HU solo las crea el líder o un tercero; create rechazado en apply." };
     }
     if (typeName === "Task" || /task|tarea/i.test(typeName)) {
       if (change.parentHuId == null && !change.relations?.some((r) => /Hierarchy/i.test(r.rel))) {
@@ -35,8 +35,8 @@ export function enforcePoliciesOnChange(
       return { ok: false, reason: `Cierre bloqueado: ${CLOSE_BY_LEADER}` };
     }
 
-    if (intent === "entregado" && typeHint === "Task" && profile.taskDelivery === "scrum_or_third_party") {
-      return { ok: false, reason: "Política taskDelivery=scrum_or_third_party: no marcar entregado en apply." };
+    if (intent === "entregado" && typeHint === "Task" && profile.taskDelivery === "leader_or_third_party") {
+      return { ok: false, reason: "Política taskDelivery=leader_or_third_party: no marcar entregado en apply." };
     }
   }
 

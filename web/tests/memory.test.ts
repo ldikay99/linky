@@ -18,7 +18,7 @@ async function setup() {
   const dir = await mkdtemp(path.join(tmpdir(), "linky-mem-"));
   const keys = new KeyRing(randomBytes(32));
   const store = await openStore(dir, keys);
-  const user = await store.createUser("Persona", null, "member");
+  const user = await store.createUser("Persona", null, "usuario");
   return { dir, keys, store, user, memory: createMemory(store, null) };
 }
 

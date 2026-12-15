@@ -81,7 +81,7 @@ describe("day plan", () => {
     expect(plan.missingQuestions.some((q) => /Hueco/.test(q))).toBe(false);
   });
 
-  it("bloquea crear HU si política scrum", () => {
+  it("bloquea crear HU si las crea el líder", () => {
     const plan = buildDayPlan(profile, {
       date: "2026-11-05",
       activities: [
@@ -93,6 +93,6 @@ describe("day plan", () => {
         },
       ],
     });
-    expect(plan.missingQuestions.join(" ")).toMatch(/scrum/);
+    expect(plan.missingQuestions.join(" ")).toMatch(/líder/);
   });
 });

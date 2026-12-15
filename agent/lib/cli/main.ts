@@ -164,7 +164,7 @@ const INTENTS: readonly DeliveryIntent[] = DEFAULT_SAFE_INTENTS;
 
 /**
  * --intents '{"<actividad>":"entregado"}' validado. `cerrado` se rechaza (Linky no cierra work items) salvo con rol de
- * área scrum o líder (LINKY_ACCESS, ver azure/scope.ts).
+ * líder, admin u owner (LINKY_ACCESS, ver azure/scope.ts).
  */
 function intentsArg(): Record<string, DeliveryIntent> | undefined {
   const raw = arg("--intents");

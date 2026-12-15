@@ -5,7 +5,7 @@ import { buildDayPlan } from "../agent/lib/planning/day.js";
 import { previewDayChanges } from "../agent/lib/apply/preview.js";
 
 describe("preview policies", () => {
-  it("no crea HU bajo política scrum; sí crea Task bajo HU leída", async () => {
+  it("no crea HU si las crea el líder; sí crea Task bajo HU leída", async () => {
     const { client, state } = createMockAzureClient();
     const hu = await client.createWorkItem("User Story", [
       { op: "add", path: "/fields/System.Title", value: "HU padre" },
@@ -14,7 +14,7 @@ describe("preview policies", () => {
       azure: { organizationUrl: "https://dev.azure.com/ExampleOrg", project: "Example Project", defaultTags: [] },
       workContext: { occupation: "Ingeniero de datos", projectContext: "Demo pipelines sintéticos" },
       responsibility: { assignedDisplayName: "Persona Demo", responsibleTag: "DEMO-TAG" },
-      huCreation: "scrum_or_third_party_only",
+      huCreation: "leader_or_third_party_only",
       processCache: state.types,
       schedule: {
         timezone: "America/Bogota",

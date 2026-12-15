@@ -37,8 +37,22 @@ export function defaultEstimate(): LinkyProfile["estimate"] {
   return { planningMarginPercent: 10, requireMarginApproval: true };
 }
 
-export function loadProfile(dataDir?: string): Promise<LinkyProfile | null> {
-  return readJsonFileOr<LinkyProfile | null>(profilePath(dataDir), null);
+/** Nombres anteriores de las políticas: un perfil guardado o unas respuestas con ellos siguen sirviendo. */
+const OLD_POLICY: Record<string, string> = { scrum_or_third_party_only: "leader_or_third_party_only", scrum_or_third_party: "leader_or_third_party" };
+const POLICY_FIELDS = ["huCreation", "huRefine", "taskDelivery", "taskClose", "huClose"] as const;
+
+export function withCurrentPolicies<T extends object>(value: T): T {
+  const out = { ...value } as Record<string, unknown>;
+  for (const k of POLICY_FIELDS) {
+    const now = OLD_POLICY[String(out[k])];
+    if (now) out[k] = now;
+  }
+  return out as T;
+}
+
+export async function loadProfile(dataDir?: string): Promise<LinkyProfile | null> {
+  const p = await readJsonFileOr<LinkyProfile | null>(profilePath(dataDir), null);
+  return p && withCurrentPolicies(p);
 }
 
 export async function saveProfile(profile: LinkyProfile, dataDir?: string): Promise<string> {
@@ -49,12 +63,13 @@ export async function saveProfile(profile: LinkyProfile, dataDir?: string): Prom
 }
 
 export function createEmptyProfile(
-  partial: Partial<LinkyProfile> & {
+  given: Partial<LinkyProfile> & {
     azure: LinkyProfile["azure"];
     workContext: LinkyProfile["workContext"];
     responsibility?: LinkyProfile["responsibility"];
   },
 ): LinkyProfile {
+  const partial = withCurrentPolicies(given);
   const now = new Date().toISOString();
   if (!partial.azure.project?.trim()) {
     throw new Error("azure.project es obligatorio (setup); no se infiere default.");
@@ -69,11 +84,11 @@ export function createEmptyProfile(
     azure: partial.azure,
     responsibility: partial.responsibility ?? {},
     workContext: partial.workContext,
-    huCreation: partial.huCreation ?? "scrum_or_third_party_only",
-    huRefine: partial.huRefine ?? partial.huCreation ?? "scrum_or_third_party_only",
+    huCreation: partial.huCreation ?? "leader_or_third_party_only",
+    huRefine: partial.huRefine ?? partial.huCreation ?? "leader_or_third_party_only",
     taskDelivery: partial.taskDelivery ?? "same_user",
-    taskClose: partial.taskClose ?? "scrum_or_third_party",
-    huClose: partial.huClose ?? "scrum_or_third_party",
+    taskClose: partial.taskClose ?? "leader_or_third_party",
+    huClose: partial.huClose ?? "leader_or_third_party",
     closeRequiresExplicitUserIntent: true,
     schedule: partial.schedule ?? defaultSchedule(),
     estimate: partial.estimate ?? defaultEstimate(),

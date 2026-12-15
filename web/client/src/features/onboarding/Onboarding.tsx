@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AREA_ROLE_LABEL, areaCan } from "../../../../shared/roles";
+import { ROLE_LABEL, roleCan } from "../../../../shared/roles";
 import type { ConnectorsResponse, MeetingItem, OnboardingStepId, ProfileForm, SessionInfo } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
@@ -75,9 +75,9 @@ const DEFAULT_PROFILE: ProfileForm = {
   friday: { start: "08:00", end: "17:00" },
   lunchStart: "12:45",
   lunchEnd: "13:45",
-  huCreation: "scrum_or_third_party_only",
-  taskClose: "scrum_or_third_party",
-  huClose: "scrum_or_third_party",
+  huCreation: "leader_or_third_party_only",
+  taskClose: "leader_or_third_party",
+  huClose: "leader_or_third_party",
 };
 
 function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => void }) {
@@ -142,10 +142,10 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
         <Field label="Almuerzo hasta" error={err("lunchEnd")}>{(id) => <Input id={id} type="time" value={f.lunchEnd} onChange={(e) => set("lunchEnd", e.target.value)} />}</Field>
       </div>
       <div className="form__grid">
-        {session.user.areaRole ? (
-          // Con rol de área (modo multi), quién crea las HU lo define el rol que asigna el admin.
-          <Field label="¿Quién crea las HU?" hint={`Lo define tu rol de área (${AREA_ROLE_LABEL[session.user.areaRole]}), que asigna quien administra Linky.`}>
-            {(id) => <Input id={id} readOnly value={areaCan(session.user.areaRole!).createHu ? "Yo, con mi aprobación" : "Mi líder o el scrum"} />}
+        {session.user.role !== "owner" ? (
+          // Quién crea las HU lo define el rol que asigna el admin; owner lo elige.
+          <Field label="¿Quién crea las HU?" hint={`Lo define tu rol (${ROLE_LABEL[session.user.role]}), que asigna quien administra Linky.`}>
+            {(id) => <Input id={id} readOnly value={roleCan(session.user.role).createHu ? "Yo, con mi aprobación" : "Mi líder"} />}
           </Field>
         ) : (
           <Field label="¿Quién crea las HU?">
@@ -155,7 +155,7 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
                 value={f.huCreation}
                 onChange={(v) => set("huCreation", v)}
                 options={[
-                  { value: "scrum_or_third_party_only", label: "Mi líder o el scrum" },
+                  { value: "leader_or_third_party_only", label: "Mi líder" },
                   { value: "user_or_ai_with_approval", label: "Yo, con mi aprobación" },
                 ]}
               />
@@ -169,7 +169,7 @@ function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => 
               value={f.taskClose}
               onChange={(v) => set("taskClose", v)}
               options={[
-                { value: "scrum_or_third_party", label: "Mi líder o el scrum" },
+                { value: "leader_or_third_party", label: "Mi líder" },
                 { value: "same_user", label: "Yo" },
                 { value: "ask_each_time", label: "Preguntar cada vez" },
               ]}

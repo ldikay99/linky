@@ -27,7 +27,7 @@ export const MSG = {
   passwordSame: "La contraseña nueva debe ser distinta de la actual.",
   passwordChangeRequired: "Cambia la contraseña que te dio quien administra Linky para seguir.",
   teamTag: "La etiqueta no puede llevar «;» (separa etiquetas en Azure).",
-  leaderInvalid: "La persona a cargo debe ser una cuenta activa con rol de área Scrum o Líder, y no la misma persona.",
+  leaderInvalid: "La persona a cargo debe ser una cuenta activa con rol Líder o Admin, y no la misma persona.",
   passwordShort: `Usa al menos ${PASSWORD_MIN} caracteres.`,
   passwordLong: `Máximo ${PASSWORD_MAX} caracteres.`,
   passwordCommon: "Esa contraseña es muy común. Usa una frase que solo tú conozcas.",
@@ -41,7 +41,7 @@ export const MSG = {
   selfChange: "No puedes cambiar tu propio rol ni desactivar tu cuenta.",
   userDisabled: "Esa cuenta está desactivada. Reactívala primero.",
   backupBusy: "Ya hay un respaldo o una prueba en curso. Espera a que termine.",
-  ownerChange: "La cuenta dueña del equipo no se cambia desde aquí.",
+  ownerChange: "La cuenta owner no se cambia desde aquí.",
 
   // chat
   emptyMessage: "Escribe un mensaje o adjunta un archivo.",

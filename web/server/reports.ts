@@ -1,18 +1,19 @@
 /**
- * Informe de horas del sprint (solo lectura). Cada persona ve el suyo; scrum y líder (modo multi) el de las personas
- * que el admin puso a su cargo, y nadie más; el admin (y la dueña del equipo) el de todas las personas activas del área
- * y lo exporta a CSV. Las personas se leen con su propio espacio y sus propias credenciales: aquí no pasa ningún token,
+ * Informe de horas del sprint (solo lectura). Cada persona ve el suyo; un líder (modo multi), el de las personas
+ * que el admin puso a su cargo, y nadie más; admin (y owner), el de todas las personas activas y lo exporta a CSV. Las personas se leen con su propio espacio y sus propias credenciales: aquí no pasa ningún token,
  * y nada se escribe en Azure ni en Ripor.
  */
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { MSG } from "../shared/messages.js";
-import { areaCan, type Tenancy } from "../shared/roles.js";
+import { roleCan, type Tenancy } from "../shared/roles.js";
 import { Schemas } from "../shared/schemas.js";
 import { bad, parse } from "./http.js";
+import type { TeamTag } from "../shared/protocol.js";
 import { teamOf } from "./linky/access.js";
+import { cliError } from "./linky/cliError.js";
 import { hoursCsv } from "./linky/hoursCsv.js";
 import type { HoursReports } from "./linky/hoursReport.js";
-import type { createWorkspaces } from "./linky/workspace.js";
+import { cli, type createWorkspaces } from "./linky/workspace.js";
 import type { Store } from "./store/db.js";
 
 /** Cada lectura del área corre el CLI de varias personas: pocas por minuto. */
@@ -39,13 +40,28 @@ export function registerReportRoutes(app: FastifyInstance, deps: { store: Store;
     return hours.person(req.user!, workspaces.forUser(req.user!), { sprint: q.sprint, force: q.force === "1", withTasks: true });
   });
 
-  // Mi equipo (scrum y líder, modo multi): solo las personas activas a su cargo. A cualquier otro rol, 403.
+  /** Rutas de equipo: modo multi y un rol con equipo. Si no, 403 y a la auditoría. */
+  const mayLead = async (req: FastifyRequest, reply: FastifyReply) => {
+    if (tenancy === "multi" && roleCan(req.user!.role).teamView) return true;
+    await store.audit(req.user!.id, "auth.forbidden", req.routeOptions.url ?? "/api/team");
+    void bad(reply, MSG.forbidden, 403, { code: "forbidden" });
+    return false;
+  };
+
+  // Quién etiqueta a su líder en Azure (solo lectura, con la credencial de quien pregunta): un líder, su etiqueta; admin,
+  // las de todos los líderes. Qué puede consultar lo revisa otra vez el CLI con su alcance (LINKY_ACCESS).
+  app.get("/api/team/tags", ADMIN_RATE, async (req, reply) => {
+    if (!(await mayLead(req, reply))) return reply;
+    const r = await cli(workspaces.forUser(req.user!), ["azure", "team"], { timeoutMs: 120_000 });
+    await store.audit(req.user!.id, "team.tags.view", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { etiquetas: (r.json as { etiquetas?: TeamTag[] } | null)?.etiquetas ?? [] };
+  });
+
+  // Mi equipo (modo multi): de un líder, solo las personas activas a su cargo; de admin, todas. A un usuario, 403.
   app.get("/api/team/reports/hours", ADMIN_RATE, async (req, reply) => {
     const me = req.user!;
-    if (tenancy !== "multi" || !areaCan(me.areaRole).teamView) {
-      await store.audit(me.id, "auth.forbidden", "/api/team/reports/hours");
-      return bad(reply, MSG.forbidden, 403, { code: "forbidden" });
-    }
+    if (!(await mayLead(req, reply))) return reply;
     const q = parse(Schemas.hoursQuery, req.query, reply);
     if (!q) return;
     const t = await hours.team(await teamOf(store, me), (u) => workspaces.forUser(u), { sprint: q.sprint, force: q.force === "1" });

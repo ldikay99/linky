@@ -7,7 +7,7 @@ import { MSG } from "./messages.js";
 import { LIMITS } from "./limits.js";
 import { passwordMessage, passwordProblem } from "./password.js";
 import { parseIcalAddress } from "../../agent/lib/calendar/ical.js";
-import { AREA_ROLES, PERMISSION_MODES } from "./roles.js";
+import { ASSIGNABLE_ROLES, PERMISSION_MODES } from "./roles.js";
 
 export { LIMITS };
 
@@ -40,8 +40,8 @@ const isIcalAddress = (v: string) => {
     return false;
   }
 };
-const areaRole = z.enum(AREA_ROLES, { error: MSG.invalid });
-/** Etiqueta de Azure de un scrum o líder (System.Tags): sin «;», que separa etiquetas. Vacía = sin etiqueta. */
+const role = z.enum(ASSIGNABLE_ROLES, { error: MSG.invalid });
+/** Etiqueta de Azure de un líder (System.Tags): sin «;», que separa etiquetas. Vacía = sin etiqueta. */
 const teamTag = z
   .string({ error: MSG.invalid })
   .trim()
@@ -97,17 +97,15 @@ export const Schemas = {
   newUser: z.object({
     name: text(LIMITS.nameChars),
     email,
-    role: z.enum(["admin", "member"], { error: MSG.invalid }),
+    role,
     password: newPassword,
-    areaRole: areaRole.default("usuario"),
     leaderId: id.nullable().default(null),
     teamTag: teamTag.nullable().default(null),
   }),
   patchUser: z
     .object({
-      role: z.enum(["admin", "member"], { error: MSG.invalid }).optional(),
+      role: role.optional(),
       disabled: z.boolean().optional(),
-      areaRole: areaRole.optional(),
       leaderId: id.nullable().optional(),
       teamTag: teamTag.nullable().optional(),
     })
@@ -138,9 +136,9 @@ export const Schemas = {
       friday: span,
       lunchStart: hhmm,
       lunchEnd: hhmm,
-      huCreation: z.enum(["user_or_ai_with_approval", "scrum_or_third_party_only"]),
-      taskClose: z.enum(["same_user", "scrum_or_third_party", "ask_each_time"]),
-      huClose: z.enum(["same_user", "scrum_or_third_party", "ask_each_time"]),
+      huCreation: z.enum(["user_or_ai_with_approval", "leader_or_third_party_only"]),
+      taskClose: z.enum(["same_user", "leader_or_third_party", "ask_each_time"]),
+      huClose: z.enum(["same_user", "leader_or_third_party", "ask_each_time"]),
     })
     .refine((p) => toMinutes(p.lunchEnd) > toMinutes(p.lunchStart), { error: MSG.range, path: ["lunchEnd"] }),
 };

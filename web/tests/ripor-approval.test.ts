@@ -65,7 +65,7 @@ async function setup() {
   const keys = new KeyRing(randomBytes(32));
   const store = await openStore(dataDir, keys);
   const files = createFiles(dataDir, keys, store);
-  const user = await store.createUser("Persona Prueba", null, "member");
+  const user = await store.createUser("Persona Prueba", null, "usuario");
   const workspaces = createWorkspaces(config, keys);
   const ws = workspaces.forUser(user);
   // Perfil de Ripor ya configurado (proyecto de área, tarea y transporte), como tras `ripor setup`.

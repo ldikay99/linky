@@ -1,6 +1,7 @@
 /**
- * Alcance del rol de área en Azure (LINKY_ACCESS, ver agent/lib/azure/scope.ts): usuario escribe solo en lo asignado
- * a su usuario; scrum y líder, también en lo que lleva su etiqueta o está asignado a su equipo, y cierran y crean HU.
+ * Alcance del rol en Azure (LINKY_ACCESS, ver agent/lib/azure/scope.ts): usuario escribe solo en lo asignado
+ * a su usuario; un líder, también en lo que lleva su etiqueta o está asignado a su equipo, y cierra y crea HU; admin y
+ * owner, lo mismo con lo de todas las personas.
  * Todo contra el doble HTTP de Azure: ninguna prueba llama a Azure.
  */
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +11,7 @@ import { previewRecycle } from "../agent/lib/azure/recycle.js";
 import { outOfScope, parseScope, setWriteScope, type WriteScope } from "../agent/lib/azure/scope.js";
 import { rejectCloseIntents } from "../agent/lib/azure/states.js";
 import { previewTaskCreate, previewTaskUpdate, resolveTaskState, type TaskContext } from "../agent/lib/azure/tasks.js";
+import { tagsToRead, whoTags } from "../agent/lib/azure/team.js";
 import { enforcePoliciesOnChange } from "../agent/lib/apply/policy.js";
 import { createEmptyProfile, defaultEvidence } from "../agent/lib/profile/store.js";
 
@@ -18,6 +20,8 @@ afterEach(() => setWriteScope(undefined));
 const ME = { uniqueName: "persona.demo@ejemplo.com", displayName: "Persona Demo" };
 const OTHER = { displayName: "Otra Persona", uniqueName: "otra@ejemplo.com", id: "x-1" };
 const USUARIO: WriteScope = { role: "usuario", team: [] };
+const ADMIN: WriteScope = { role: "admin", team: ["ana@ejemplo.com"], tags: ["Davis Díaz"] };
+const OWNER: WriteScope = { role: "owner", team: [] };
 const LIDER: WriteScope = { role: "lider", teamTag: "Davis Díaz", team: ["ana@ejemplo.com"] };
 
 function setup() {
@@ -44,6 +48,9 @@ describe("alcance: quién cuenta como suyo o de su equipo", () => {
     expect(parseScope('{"role":"lider","teamTag":" DAVIS DIAZ ","team":["ana@e.co","no-es-correo"]}')).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: ["ana@e.co"] });
     expect(parseScope('{"role":"usuario","teamTag":"X","team":["ana@e.co"]}')).toEqual({ role: "usuario", teamTag: undefined, team: [] });
     expect(parseScope('{"role":"jefe"}')).toEqual({ role: "usuario", teamTag: undefined, team: [] });
+    expect(parseScope('{"role":"scrum","team":["ana@e.co"]}')).toEqual({ role: "usuario", teamTag: undefined, team: [] }); // ya no existe
+    expect(parseScope('{"role":"admin","team":["ana@e.co"],"tags":["DAVIS DIAZ"," "]}')).toEqual({ role: "admin", teamTag: undefined, team: ["ana@e.co"], tags: ["DAVIS DIAZ"] });
+    expect(parseScope('{"role":"lider","team":[],"tags":["OTRA"]}')).toEqual({ role: "lider", teamTag: undefined, team: [] });
     expect(parseScope("{roto")).toEqual({ role: "usuario", team: [] });
   });
 
@@ -57,6 +64,7 @@ describe("alcance: quién cuenta como suyo o de su equipo", () => {
     for (const f of [mine, tagged, teamMate]) expect(outOfScope(LIDER, ME, 1, f)).toBeNull();
     expect(outOfScope(LIDER, ME, 1, unassigned)).toMatch(/lo tuyo y lo de tu equipo/);
     expect(outOfScope(LIDER, ME, 1, { "System.AssignedTo": OTHER, "System.Tags": "OTRO LIDER" })).toMatch(/no lleva tu etiqueta/);
+    for (const s of [ADMIN, OWNER]) for (const f of [mine, tagged, teamMate, unassigned]) expect(outOfScope(s, ME, 1, f)).toBeNull();
   });
 });
 
@@ -79,8 +87,8 @@ describe("alcance al escribir en Azure", () => {
   it("usuario: no crea HU, no cierra y sus Tasks van asignadas a su usuario de Azure", async () => {
     setWriteScope(USUARIO);
     const { az, ctx, client } = setup();
-    await expect(client().createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU nueva" }])).rejects.toThrow(/las HU las crea el scrum o el líder/);
-    await expect(client().updateWorkItem(4103, [{ op: "add", path: "/fields/System.State", value: "Cerrado" }])).rejects.toThrow(/cerrar \(Cerrado\) lo hace el scrum o el líder/);
+    await expect(client().createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU nueva" }])).rejects.toThrow(/las HU las crea el líder/);
+    await expect(client().updateWorkItem(4103, [{ op: "add", path: "/fields/System.State", value: "Cerrado" }])).rejects.toThrow(/cerrar \(Cerrado\) lo hace el líder/);
     await expect(client().createWorkItem("Task", [{ op: "add", path: "/fields/System.AssignedTo", value: "otra@ejemplo.com" }])).rejects.toThrow(/asignada a ti/);
     expect(az.writes()).toEqual([]);
     const other = await previewTaskCreate({ parentId: 4100, title: "Consulta - Datos", description: "Qué se hizo.", assignedTo: "otra@ejemplo.com" }, ctx);
@@ -112,6 +120,63 @@ describe("alcance al escribir en Azure", () => {
     expect(() => rejectCloseIntents({ a1: "cerrado" }, true)).not.toThrow();
   });
 
+  it("líder: crea HU para alguien de su equipo, no para otra persona; admin, para cualquiera", async () => {
+    const { client } = setup();
+    const hu = (who: string, tags = "") => client().createWorkItem("User Story", [
+      { op: "add", path: "/fields/System.Title", value: "HU_051_CO_242_PRUEBA" },
+      { op: "add", path: "/fields/System.AssignedTo", value: who },
+      ...(tags ? [{ op: "add" as const, path: "/fields/System.Tags", value: tags }] : []),
+    ]);
+    setWriteScope(LIDER);
+    await hu("ana@ejemplo.com");
+    await hu("nueva@ejemplo.com", "Equipo Datos; DAVIS DIAZ");
+    await expect(hu("otra@ejemplo.com")).rejects.toThrow(/no es de tu equipo/);
+    setWriteScope(ADMIN);
+    await hu("otra@ejemplo.com");
+  });
+
+  it("admin: cierra lo de cualquiera sin que lleve etiqueta", async () => {
+    setWriteScope(ADMIN);
+    const { az, ctx, client, assign } = setup();
+    assign(4102, OTHER, "OTRO EQUIPO");
+    expect((await previewTaskUpdate({ id: 4102, state: "cerrado" }, ctx)).blockers).toEqual([]);
+    await client().updateWorkItem(4102, [{ op: "add", path: "/fields/System.State", value: "Cerrado" }]);
+    expect(az.items.get(4102)?.fields["System.State"]).toBe("Cerrado");
+  });
+
+  it("quién etiqueta: un líder consulta su etiqueta; admin, las de todos; un usuario, ninguna", async () => {
+    expect(() => tagsToRead(USUARIO)).toThrow(/líder y admin/);
+    expect(tagsToRead(LIDER)).toEqual(["Davis Díaz"]);
+    expect(() => tagsToRead(LIDER, "OTRO LIDER")).toThrow(/Solo consultas tu etiqueta/);
+    expect(() => tagsToRead({ role: "lider", team: [] })).toThrow(/No tienes etiqueta/);
+    expect(tagsToRead({ ...ADMIN, teamTag: "JEFA" })).toEqual(["JEFA", "Davis Díaz"]);
+    expect(tagsToRead(ADMIN, "OTRO LIDER")).toEqual(["OTRO LIDER"]);
+    expect(() => tagsToRead(null)).toThrow(/--tag/);
+
+    const item = (id: number, type: string, state: string, who: unknown, tags: string) => ({ id, fields: { "System.Title": `Item ${id}`, "System.State": state, "System.WorkItemType": type, "System.IterationPath": "Datos\\Sprint 21", "System.TeamProject": "Datos", "System.AssignedTo": who, "System.Tags": tags } });
+    const ana = { displayName: "Ana Pérez", uniqueName: "Ana@ejemplo.com" };
+    const rows = [
+      item(1, "User Story", "Active", ana, "Equipo; DAVIS DIAZ"),
+      item(2, "Task", "Active", ana, "davis diaz"),
+      item(3, "Task", "Closed", ana, "DAVIS DIAZ"),
+      item(4, "Task", "Active", OTHER, "DAVIS DIAZ"),
+      item(5, "Task", "Active", OTHER, "DAVIS DIAZ JUNIOR"), // contiene el texto, pero es otra etiqueta
+    ];
+    const queries: string[] = [];
+    const fetchImpl = (async (url: string, init?: { body?: string }) => {
+      const body = init?.body ? (JSON.parse(init.body) as { query?: string }) : {};
+      if (body.query) queries.push(body.query);
+      const json = url.includes("/wiql") ? { workItems: rows.map((r) => ({ id: r.id })) } : url.includes("workitemsbatch") ? { value: rows } : { value: [{ name: "Active", category: "InProgress" }, { name: "Closed", category: "Completed" }] };
+      return new Response(JSON.stringify(json), { status: 200, headers: { "content-type": "application/json" } });
+    }) as unknown as typeof fetch;
+    const read = (all = false) => whoTags({ organizationUrl: DEMO_ORG, auth: { pat: "doble" }, tags: ["DAVIS DIAZ"], team: ["ana@ejemplo.com", "luis@ejemplo.com"], all, fetchImpl });
+    const [t] = await read();
+    expect(queries[0]).toContain("[System.Tags] CONTAINS 'DAVIS DIAZ'");
+    expect(t.personas.map((p) => [p.nombre, p.hu, p.tasks])).toEqual([["Ana Pérez", 1, 1], ["Otra Persona", 0, 1]]);
+    expect(t.sinEtiquetar).toEqual(["luis@ejemplo.com"]);
+    expect((await read(true))[0].personas[0].tasks).toBe(2);
+  });
+
   it("apply del día: con rol decide el rol (no el perfil); sin rol, como siempre", () => {
     const profile = createEmptyProfile({ azure: { organizationUrl: DEMO_ORG, project: DEMO_PROJECT, defaultTags: [] }, workContext: { occupation: "Datos", projectContext: "Tableros" }, responsibility: {} });
     profile.huCreation = "user_or_ai_with_approval";
@@ -121,6 +186,9 @@ describe("alcance al escribir en Azure", () => {
     expect(enforcePoliciesOnChange(profile, hu, USUARIO).ok).toBe(false);
     expect(enforcePoliciesOnChange(profile, close).ok).toBe(false);
     expect(enforcePoliciesOnChange(profile, close, USUARIO).ok).toBe(false);
-    expect(enforcePoliciesOnChange(profile, close, LIDER)).toEqual({ ok: true });
+    for (const s of [LIDER, ADMIN, OWNER]) expect(enforcePoliciesOnChange(profile, close, s)).toEqual({ ok: true });
+    // Owner decide en su perfil si crea las HU; a líder y admin se lo da el rol.
+    profile.huCreation = "leader_or_third_party_only";
+    expect([LIDER, ADMIN, OWNER].map((s) => enforcePoliciesOnChange(profile, hu, s).ok)).toEqual([true, true, false]);
   });
 });

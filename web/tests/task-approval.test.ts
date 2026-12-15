@@ -38,7 +38,7 @@ async function setup() {
   const keys = new KeyRing(randomBytes(32));
   const store = await openStore(dataDir, keys);
   const files = createFiles(dataDir, keys, store);
-  const user = await store.createUser("Persona Prueba", null, "member");
+  const user = await store.createUser("Persona Prueba", null, "usuario");
   const workspaces = createWorkspaces(config, keys);
   // Cada respuesta del modelo: partes fijas o calculadas a partir de lo que el modelo ya vio (p. ej. el snapshot).
   const responses: Array<unknown[] | ((seen: string) => unknown[])> = [];

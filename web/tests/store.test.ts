@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -167,7 +167,7 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     const t = await openTestStore(backend);
     expect(t.store.backend).toBe(backend);
     expect(t.store.migration).toEqual({ applied: ALL, version: VERSION, existing: false });
-    const u = await t.store.createUser("Persona", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
     await t.store.close();
     const again = await openTestStore(backend, { dir: t.dir, keys: t.keys, schema: t.schema });
     expect(again.store.migration.applied).toEqual([]);
@@ -178,10 +178,10 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     const { store } = await openTestStore(backend);
     expect(await store.owner()).toBeNull();
     const owner = await store.createUser("Dueña", null, "owner");
-    const m = await store.createUser("Persona", "persona@empresa.co", "member");
+    const m = await store.createUser("Persona", "persona@empresa.co", "usuario");
     expect(await store.owner()).toMatchObject({ id: owner.id, role: "owner", onboarded: false });
     await store.updateUser(m.id, { name: "Persona Nueva", onboarded: true });
-    expect(await store.userById(m.id)).toMatchObject({ name: "Persona Nueva", email: "persona@empresa.co", role: "member", onboarded: true });
+    expect(await store.userById(m.id)).toMatchObject({ name: "Persona Nueva", email: "persona@empresa.co", role: "usuario", onboarded: true });
     expect(Math.abs(m.createdAt - Date.now())).toBeLessThan(60_000);
     expect(await store.userById(randomUUID())).toBeNull();
     expect(await store.userById("no-es-un-uuid")).toBeNull();
@@ -191,8 +191,8 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     expect(a.email).toBe("admin@empresa.co");
     await store.updateUser(m.id, { role: "admin", disabledAt: 1_700_000_000_000 });
     expect(await store.userById(m.id)).toMatchObject({ role: "admin", disabledAt: 1_700_000_000_000 });
-    await store.updateUser(m.id, { role: "member", disabledAt: null, email: "Nuevo@Empresa.co" });
-    expect(await store.userById(m.id)).toMatchObject({ role: "member", disabledAt: null, email: "nuevo@empresa.co" });
+    await store.updateUser(m.id, { role: "usuario", disabledAt: null, email: "Nuevo@Empresa.co" });
+    expect(await store.userById(m.id)).toMatchObject({ role: "usuario", disabledAt: null, email: "nuevo@empresa.co" });
     expect((await store.listUsers()).map((u) => u.id)).toEqual([owner.id, m.id, a.id]);
     await store.audit(m.id, "prueba.ok", "1");
     await sleep(5);
@@ -204,7 +204,7 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("contraseñas: solo el hash y una por persona", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", "p@empresa.co", "member");
+    const u = await store.createUser("Persona", "p@empresa.co", "usuario");
     expect(await store.passwordHash(u.id)).toBeNull();
     const other = PHC.replace("c2Fs", "b3Ry");
     await store.setPassword(u.id, PHC);
@@ -231,7 +231,7 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("sesiones: se guardan por hash, vencen y se borran", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", null, "member");
+    const u = await store.createUser("Persona", null, "usuario");
     const [h, expired, purged, token] = [hash(), hash(), hash(), csrf()];
     await store.createSession(h, u.id, token, 60_000);
     const s = await store.session(h, HOUR);
@@ -251,8 +251,8 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("sesiones: se cierran por inactividad y todas a la vez", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", null, "member");
-    const other = await store.createUser("Otra", null, "member");
+    const u = await store.createUser("Persona", null, "usuario");
+    const other = await store.createUser("Otra", null, "usuario");
     const [idle, a, b, c] = [hash(), hash(), hash(), hash()];
     await store.createSession(idle, u.id, csrf(), HOUR);
     await sleep(40);
@@ -272,23 +272,23 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("rol de área, persona a cargo, etiqueta y cambio de contraseña pendiente; borrar a la persona a cargo la deja sin nadie", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", "persona@empresa.co", "member");
-    expect(u).toMatchObject({ areaRole: "usuario", leaderId: null, teamTag: null, mustChangePassword: false });
-    const lider = await store.createUser("Líder", "lider@empresa.co", "member");
-    await store.updateUser(lider.id, { areaRole: "lider", teamTag: "DAVIS DIAZ" });
+    const u = await store.createUser("Persona", "persona@empresa.co", "usuario");
+    expect(u).toMatchObject({ role: "usuario", leaderId: null, teamTag: null, mustChangePassword: false });
+    const lider = await store.createUser("Líder", "lider@empresa.co", "usuario");
+    await store.updateUser(lider.id, { role: "lider", teamTag: "DAVIS DIAZ" });
     await store.updateUser(u.id, { leaderId: lider.id, mustChangePassword: true });
     expect(await store.userById(u.id)).toMatchObject({ leaderId: lider.id, mustChangePassword: true });
-    expect(await store.userById(lider.id)).toMatchObject({ areaRole: "lider", teamTag: "DAVIS DIAZ" });
+    expect(await store.userById(lider.id)).toMatchObject({ role: "lider", teamTag: "DAVIS DIAZ" });
     await store.updateUser(u.id, { leaderId: null, mustChangePassword: false });
     expect(await store.userById(u.id)).toMatchObject({ leaderId: null, mustChangePassword: false });
-    await expect(store.updateUser(u.id, { areaRole: "jefe" as never })).rejects.toThrow();
+    await expect(store.updateUser(u.id, { role: "jefe" as never })).rejects.toThrow();
     await store.purgeExpired(HOUR);
   });
 
   it("conversaciones: crear, guardar, renombrar, listar y borrar, cada persona solo lo suyo", async () => {
     const { store } = await openTestStore(backend);
-    const a = await store.createUser("A", null, "member");
-    const b = await store.createUser("B", null, "member");
+    const a = await store.createUser("A", null, "usuario");
+    const b = await store.createUser("B", null, "usuario");
     const c1 = await store.createConversation(a.id, "Primera");
     await sleep(5);
     const c2 = await store.createConversation(a.id, "Segunda");
@@ -321,8 +321,8 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("aprobaciones: se resuelven una sola vez y se van con su conversación", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", null, "member");
-    const other = await store.createUser("Otra", null, "member");
+    const u = await store.createUser("Persona", null, "usuario");
+    const other = await store.createUser("Otra", null, "usuario");
     const conv = await store.createConversation(u.id, "Con aprobación");
     const id = randomUUID();
     const input = { snapshotHash: "abc", nota: SECRET };
@@ -341,8 +341,8 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("memoria: recuerdos y fragmentos con vector, borrado por persona y con su conversación", async () => {
     const { store } = await openTestStore(backend);
-    const u = await store.createUser("Persona", null, "member");
-    const other = await store.createUser("Otra", null, "member");
+    const u = await store.createUser("Persona", null, "usuario");
+    const other = await store.createUser("Otra", null, "usuario");
     const conv = await store.createConversation(u.id, "PQRD");
     const fact = randomUUID();
     const chunk = randomUUID();
@@ -366,8 +366,8 @@ describe.each(BACKENDS)("store en %s", (backend) => {
 
   it("adjuntos y borrar los datos de una persona sin tocar los de otra", async () => {
     const { store } = await openTestStore(backend);
-    const a = await store.createUser("A", null, "member");
-    const b = await store.createUser("B", null, "member");
+    const a = await store.createUser("A", null, "usuario");
+    const b = await store.createUser("B", null, "usuario");
     const file = { id: randomUUID(), userId: a.id, name: `${SECRET}.png`, mediaType: "image/png", kind: "image", size: 1234, blob: hash(), digest: hash(), createdAt: Date.now() };
     await store.addFile(file);
     expect(await store.file(a.id, file.id)).toEqual(file);
@@ -388,8 +388,8 @@ describe.each(BACKENDS)("store en %s", (backend) => {
   it("borrar los datos de una persona borra toda su memoria (recuerdos, fragmentos y vectores) y nada de la de otra", async () => {
     const t = await openTestStore(backend);
     const { store } = t;
-    const a = await store.createUser("A", null, "member");
-    const b = await store.createUser("B", null, "member");
+    const a = await store.createUser("A", null, "usuario");
+    const b = await store.createUser("B", null, "usuario");
     const convA = await store.createConversation(a.id, "de A");
     const convB = await store.createConversation(b.id, "de B");
     const add = (userId: string, kind: "fact" | "chunk", conversationId: string | null, text: string, vector: number[] | null) =>
@@ -420,7 +420,7 @@ describe.each(BACKENDS)("store en %s", (backend) => {
   it("el contenido de la persona no queda en claro en la base", async () => {
     const t = await openTestStore(backend);
     const { store } = t;
-    const u = await store.createUser("Persona Visible", null, "member");
+    const u = await store.createUser("Persona Visible", null, "usuario");
     const conv = await store.createConversation(u.id, SECRET);
     await store.saveConversation(u.id, conv, { transcript: [{ id: randomUUID(), role: "user", createdAt: Date.now(), text: SECRET, attachments: [] }], history: { messages: [SECRET], previews: {} } });
     await store.addFile({ id: randomUUID(), userId: u.id, name: SECRET, mediaType: "text/plain", kind: "text", size: 1, blob: hash(), digest: hash(), createdAt: Date.now() });
@@ -430,6 +430,39 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     expect(dump.bytes.includes(Buffer.from("Persona Visible"))).toBe(true); // el volcado es real
     if (backend === "postgres") expect(dump.rows).toBeGreaterThanOrEqual(5); // con la persona fijada, RLS deja ver sus filas
     for (const plain of [SECRET, "0.123456789"]) expect(dump.bytes.includes(Buffer.from(plain))).toBe(false);
+  });
+
+  it("0012: los dos roles de antes quedan en uno; admin y owner no cambian, scrum y líder son líder, el resto usuario", async () => {
+    const cases = [
+      ["owner", "usuario", "owner"],
+      ["admin", "scrum", "admin"],
+      ["member", "scrum", "lider"],
+      ["member", "lider", "lider"],
+      ["member", "usuario", "usuario"],
+    ];
+    const before = migrationsCopy(backend);
+    for (const f of readdirSync(before)) if (Number(f.slice(0, 4)) >= 12) rmSync(path.join(before, f));
+    const now = cases.map(([, , r]) => r);
+    const id = (i: number) => `00000000-0000-4000-8000-00000000000${i}`;
+    if (backend === "sqlite") {
+      const db = new DatabaseSync(":memory:");
+      migrateSqlite(db, before);
+      cases.forEach(([role, area], i) => db.prepare("INSERT INTO users (id, name, role, onboarded, created_at, area_role, team_tag) VALUES (?, ?, ?, 0, 0, ?, 'DAVIS')").run(id(i), `P${i}`, role, area));
+      migrateSqlite(db);
+      expect(db.prepare("SELECT role, team_tag FROM users ORDER BY id").all().map((r) => [r.role, r.team_tag])).toEqual(now.map((r) => [r, "DAVIS"]));
+      db.close();
+      return;
+    }
+    const schema = newSchema();
+    const pool = rawPool(schema);
+    try {
+      await migratePostgres(pool, schema, before);
+      for (const [i, [role, area]] of cases.entries()) await pool.query("INSERT INTO users (id, name, role, area_role, team_tag) VALUES ($1, $2, $3, $4, 'DAVIS')", [id(i), `P${i}`, role, area]);
+      await migratePostgres(pool, schema);
+      expect((await pool.query("SELECT role, team_tag FROM users ORDER BY id")).rows.map((r: { role: string; team_tag: string }) => [r.role, r.team_tag])).toEqual(now.map((r) => [r, "DAVIS"]));
+    } finally {
+      await pool.end();
+    }
   });
 
   it("una migración que falla no deja nada a medias", async () => {
@@ -593,8 +626,8 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
 
   it("Row Level Security: sin persona fijada no se ve nada y cada persona solo ve y escribe lo suyo", async () => {
     const t = await openTestStore("postgres");
-    const a = await t.store.createUser("A", null, "member");
-    const b = await t.store.createUser("B", null, "member");
+    const a = await t.store.createUser("A", null, "usuario");
+    const b = await t.store.createUser("B", null, "usuario");
     await t.store.createConversation(a.id, "de A");
     const convB = await t.store.createConversation(b.id, "de B");
     await t.store.addMemory({ id: randomUUID(), userId: b.id, kind: "fact", conversationId: null, text: "de B", vector: null });
@@ -629,8 +662,8 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
 
   it("una aprobación o un fragmento no se cuelgan de la conversación de otra persona", async () => {
     const { store } = await openTestStore("postgres");
-    const a = await store.createUser("A", null, "member");
-    const b = await store.createUser("B", null, "member");
+    const a = await store.createUser("A", null, "usuario");
+    const b = await store.createUser("B", null, "usuario");
     const convA = await store.createConversation(a.id, "de A");
     await expect(store.addApproval({ id: randomUUID(), userId: b.id, conversationId: convA, toolCallId: "t", toolName: "x", input: {} })).rejects.toThrow(/foreign key/);
     await expect(store.addMemory({ id: randomUUID(), userId: b.id, kind: "chunk", conversationId: convA, text: "x", vector: null })).rejects.toThrow(/foreign key/);
@@ -642,8 +675,8 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
     await t.store.createUser("Dueña", null, "owner");
     await expect(t.store.createUser("Otra dueña", null, "owner")).rejects.toThrow(/users_single_owner/);
     await expect(t.store.createUser("X", null, "jefe" as never)).rejects.toThrow(/check constraint/);
-    await t.store.createUser("Con correo", "Persona@Empresa.co", "member");
-    await expect(t.store.createUser("Mismo correo", "persona@empresa.co", "member")).rejects.toThrow(/users_email_unique/);
+    await t.store.createUser("Con correo", "Persona@Empresa.co", "usuario");
+    await expect(t.store.createUser("Mismo correo", "persona@empresa.co", "usuario")).rejects.toThrow(/users_email_unique/);
     const u = await t.store.userByEmail("persona@empresa.co");
     // Solo hashes con el formato esperado: ni una contraseña ni un CSRF en claro entran a la base.
     await expect(t.store.setPassword(u!.id, "contraseña-en-claro")).rejects.toThrow(/check constraint/);
@@ -660,7 +693,7 @@ describe.skipIf(!PG)(`PostgreSQL: aislamiento e integridad${PG ? "" : " (saltada
 
   it("borrar a la persona borra en cascada todo lo suyo y conserva la auditoría", async () => {
     const t = await openTestStore("postgres");
-    const u = await t.store.createUser("Persona", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
     const conv = await t.store.createConversation(u.id, "uno");
     await t.store.createSession(hash(), u.id, csrf(), 60_000);
     await t.store.setPassword(u.id, PHC);

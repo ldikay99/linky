@@ -203,6 +203,20 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
+  if (sub === "team") {
+    const { tagsToRead, whoTags } = await import("../azure/team.js");
+    const { writeScope } = await import("../azure/scope.js");
+    const scope = writeScope();
+    const tags = tagsToRead(scope, a.arg("--tag"));
+    const access = await resolveAzureAccess({ org: orgArg, dataDir });
+    printJson({
+      organizacion: access.organizationUrl,
+      etiquetas: await whoTags({ organizationUrl: access.organizationUrl, auth: access.auth, tags, team: scope?.role === "lider" ? scope.team : undefined, all: a.has("--all") }),
+      nota: "Quién lleva la etiqueta de cada líder en sus HU y Tasks, por persona. Solo lectura.",
+    });
+    return;
+  }
+
   if (sub === "hus") {
     const { candidateParentHus } = await import("../azure/hus.js");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
@@ -212,7 +226,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     printJson({
       organizacion: access.organizationUrl,
       hus,
-      nota: "Padres válidos para colgar Tasks. Si la persona no crea HU (las crea el scrum), elegir una de estas; nunca crear HU.",
+      nota: "Padres válidos para colgar Tasks. Si la persona no crea HU (las crea el líder), elegir una de estas; nunca crear HU.",
     });
     return;
   }
@@ -270,7 +284,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
-  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|hus|ceco|fields|style|task|hours|delete>
+  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|hus|team|ceco|fields|style|task|hours|delete>
   connect --org https://dev.azure.com/<org> [--primary]   PAT (preferido), entrada oculta
   login   [--org …] [--primary]                           sesión web (navegador visible, una vez)
   orgs | session                                          organizaciones conectadas y cuál es la principal
@@ -279,6 +293,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   logout  [--org …]                                       borra credenciales locales (con --org, también su PAT y registro)
   activity [--date YYYY-MM-DD] [--org … | --all]          lo que hiciste ese día
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)
+  team    [--org …] [--tag "ETIQUETA"] [--all]           quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona
   ceco    --topic "<tema>" [--internal] [--project …]   CECO a proponer: del área (producto propio) o el de sus HU previas; avisa de títulos malformados
   fields  --type "Task|User Story" [--parent <HU>] [--like <id,id>]  cada campo que el equipo llena (antes de crear/refinar)
   style   [--kind hu|task --title … --description … --example … --mention …]  estilo de HU/Tasks aprobado por la persona

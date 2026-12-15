@@ -58,7 +58,7 @@ Las cuentas las crea el admin con el correo de la persona como usuario y una con
 ellos y Linky le pide cambiarla antes de hacer cualquier otra cosa; la nueva debe ser distinta de la inicial.
 
 - **Crear una cuenta**: en la web, menú de tu cuenta → **Personas** → nombre, correo, contraseña inicial, rol en Linky
-  (**Miembro** o **Admin**), rol de área, «A cargo de» y etiqueta en Azure → **Crear cuenta**; entrega la contraseña
+  (**Usuario**, **Líder** o **Admin**), «A cargo de» y etiqueta en Azure → **Crear cuenta**; entrega la contraseña
   inicial a la persona.
 - **Contraseña nueva** (la olvidó): en **Personas** → **Contraseña nueva**, o
   `npm run servidor:cuentas -- clave --correo <correo>` (genera una al azar y la muestra una vez). Cierra sus sesiones,
@@ -80,13 +80,12 @@ Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acc
 
 | Rol | Quién | Puede |
 |---|---|---|
-| `member` | Cada persona del área | Registrar su propio día y gestionar lo suyo |
-| `admin` | Responsable de Linky | Lo mismo, más crear, desactivar y desbloquear cuentas, asignar roles, poner contraseñas nuevas y consultar auditoría y accesos a secretos |
+| `usuario` | Cada persona del área | Registrar su propio día y trabajar sus Tasks bajo HU existentes. Ve solo lo suyo |
+| `lider` | Quien tiene un equipo | Lo mismo, más ver las horas de su equipo y quién lo etiqueta en Azure, crearle HU y Tasks y cerrarlas |
+| `admin` | Responsable de Linky | Lo de un líder con todas las personas, más crear, desactivar y desbloquear cuentas, asignar roles, poner contraseñas nuevas y consultar auditoría y accesos a secretos |
 
-Además, cada cuenta tiene un **rol de área** que solo asigna el admin y rige en el servidor: `usuario` (crea y trabaja
-sus Tasks bajo HU existentes), `scrum` (crea y cierra HU y Tasks de su equipo y las propias) y `lider` (sus propias HU y
-Tasks, cierra las de su equipo). Scrum y líder ven las horas de su equipo, formado por las personas que el admin les
-pone «A cargo de» y, en Azure, por lo que lleva su etiqueta. Detalle en [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
+El equipo de un líder son las personas que el admin le pone «A cargo de» y, en Azure, lo que lleva su etiqueta. Detalle en
+[ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
 
 Ningún rol puede leer conversaciones, memoria, adjuntos ni tokens de otra persona, ni aprobar en su nombre: están
 cifrados con claves por persona. Un admin no puede cambiar su propio rol ni desactivarse. Detalle y política de

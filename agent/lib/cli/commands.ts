@@ -20,7 +20,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   browser: ["setup", "status"],
   mcp: [],
   "mcp-config": [],
-  azure: ["connect", "login", "orgs", "use", "expires", "logout", "activity", "hus", "ceco", "fields", "style", "task", "hours", "delete"],
+  azure: ["connect", "login", "orgs", "use", "expires", "logout", "activity", "hus", "team", "ceco", "fields", "style", "task", "hours", "delete"],
   ripor: ["setup", "preview", "apply", "delete-preview", "status", "login", "logout", "session", "catalog", "list", "month", "suggest", "reconcile", "check", "gate"],
   calendar: ["day", "meetings", "confirm", "ignore", "download", "connect", "disconnect"],
   mail: ["day"],

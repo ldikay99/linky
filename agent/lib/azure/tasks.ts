@@ -282,7 +282,7 @@ function checkEvidence(ev: TaskEvidence | undefined, policy: EvidencePolicy, blo
 type ResolvedState = { state?: string; delivered: boolean; error?: string };
 
 /**
- * Estado pedido (intención o nombre exacto) → estado del proceso. Cerrar solo con `allowClose` (rol scrum o líder, ver
+ * Estado pedido (intención o nombre exacto) → estado del proceso. Cerrar solo con `allowClose` (rol líder, admin u owner, ver
  * scope.ts); Removido nunca: eso es la papelera.
  */
 export function resolveTaskState(meta: ProcessMeta, requested: string, allowClose = false): ResolvedState {
@@ -310,7 +310,7 @@ export function resolveTaskState(meta: ProcessMeta, requested: string, allowClos
 }
 
 function deliveryPolicyBlocker(profile: LinkyProfile | null | undefined): string | undefined {
-  return profile?.taskDelivery === "scrum_or_third_party" ? "Su política (taskDelivery) dice que las Tasks las marca como entregadas el scrum o un tercero." : undefined;
+  return profile?.taskDelivery === "leader_or_third_party" ? "Su política (taskDelivery) dice que las Tasks las marca como entregadas el líder o un tercero." : undefined;
 }
 
 function finish(p: Omit<TaskPreview, "snapshotHash">): TaskPreview {
@@ -569,7 +569,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   const project = String(item.fields["System.TeamProject"] ?? "");
   const type = String(item.fields["System.WorkItemType"] ?? "");
   const client = createHttpAzureClient({ organizationUrl: ctx.organizationUrl, project, ...ctx.auth }, ctx.fetchImpl);
-  // Con rol de área: solo lo suyo (scrum y líder, también lo de su equipo). Scrum y líder cierran también HU.
+  // Con rol: solo lo suyo (un líder, también lo de su equipo; admin, lo de todos). Desde líder cierran también HU.
   const scope = writeScope();
   const closer = canClose(scope);
   const outside = scope ? outOfScope(scope, await identity(ctx), req.id, item.fields) : null;

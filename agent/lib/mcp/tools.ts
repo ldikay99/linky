@@ -208,6 +208,13 @@ const DEFINITIONS: ToolDef[] = [
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
   { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización (por defecto la principal)."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
   {
+    name: "azure_team",
+    description:
+      "Quién etiqueta a un líder en Azure: las HU y Tasks que llevan su etiqueta, agrupadas por persona, y quién de su equipo no tiene ninguna. Un líder ve la suya; un admin, la de todos los líderes. Solo lectura.",
+    properties: { tag: str("Etiqueta a consultar (vacío = la tuya o, para un admin, las de todos los líderes)."), all: bool("true para incluir lo cerrado."), org: str("Organización (por defecto la principal).") },
+    toArgs: (p) => build(["azure", "team"], p, { tag: "tag", all: "all", org: "org" }),
+  },
+  {
     name: "azure_ceco",
     description:
       "CECO a proponer para una HU (título HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>, un solo código): explica de dónde sale, avisa de HU previas con código malformado y propone el título corregido. " +

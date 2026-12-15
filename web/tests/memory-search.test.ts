@@ -61,8 +61,8 @@ async function add(store: OpenedStore, userId: string, kind: MemoryKind, text: s
 describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Backend) => {
   it("cada persona solo encuentra lo suyo, aunque use las mismas palabras", async () => {
     const t = await openTestStore(backend);
-    const a = await t.store.createUser("A", null, "member");
-    const b = await t.store.createUser("B", null, "member");
+    const a = await t.store.createUser("A", null, "usuario");
+    const b = await t.store.createUser("B", null, "usuario");
     const convA = await t.store.createConversation(a.id, "PQRD");
     await add(t.store, a.id, "fact", "Las Tasks de PQRD llevan la etiqueta LUCIA RIOS");
     await add(t.store, a.id, "chunk", "Persona: registra PQRD\nLinky: Creé la Task 565722", convA);
@@ -91,7 +91,7 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
 
   it("el puntaje BM25 de la base es el de la fórmula de referencia, con paginación y tope", async () => {
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
     const docs = [
       "Ripor se llena a las 18:00 con las horas del día",
       "Las horas de la reunión diaria van a la Task de reuniones",
@@ -121,8 +121,8 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
 
   it("recuerdos duplicados se detectan por su huella, sin descifrar los demás", async () => {
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", null, "member");
-    const other = await t.store.createUser("Otra", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
+    const other = await t.store.createUser("Otra", null, "usuario");
     const memory = createMemory(t.store, null);
     const first = await memory.remember(u.id, "Las Tasks de IA llevan LUCIA RIOS");
     expect(await memory.remember(u.id, "las tasks de ía llevan Lucía Ríos")).toEqual({ ok: true, id: first.id, duplicate: true });
@@ -134,8 +134,8 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
 
   it("búsqueda semántica: encuentra por significado lo que no comparte palabras, sobre candidatos acotados", async () => {
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", null, "member");
-    const other = await t.store.createUser("Otra", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
+    const other = await t.store.createUser("Otra", null, "usuario");
     const conv = await t.store.createConversation(u.id, "plan");
     const withVectors = createMemory(t.store, embedder());
     await withVectors.remember(u.id, "Pidió días libres la semana de diciembre");
@@ -159,8 +159,8 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
 
   it("borrar un recuerdo, una conversación o todos mis datos borra su índice, y nada de otra persona", async () => {
     const t = await openTestStore(backend);
-    const a = await t.store.createUser("A", null, "member");
-    const b = await t.store.createUser("B", null, "member");
+    const a = await t.store.createUser("A", null, "usuario");
+    const b = await t.store.createUser("B", null, "usuario");
     const fact = await add(t.store, a.id, "fact", "Prefiere descripciones cortas y claras");
     const conv = await t.store.createConversation(a.id, "uno");
     await add(t.store, a.id, "chunk", "Persona: registra la Task de observaciones", conv);
@@ -184,8 +184,8 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
 
   it("la memoria de antes del índice se indexa al arrancar, una sola vez", async () => {
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", null, "member");
-    const broken = await t.store.createUser("Con un dato dañado", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
+    const broken = await t.store.createUser("Con un dato dañado", null, "usuario");
     const conv = await t.store.createConversation(u.id, "uno");
     const fact = await add(t.store, u.id, "fact", "Las Tasks de PQRD llevan LUCIA RIOS");
     await add(t.store, u.id, "chunk", "Persona: registra PQRD\nLinky: listo", conv);
@@ -214,7 +214,7 @@ describe.each(BACKENDS)("búsqueda de la memoria en la base (%s)", (backend: Bac
 
   it("el índice no guarda palabras: solo huellas de 16 bytes y conteos", async () => {
     const t = await openTestStore(backend);
-    const u = await t.store.createUser("Persona", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
     await add(t.store, u.id, "fact", "Confidencialñandú aparece dos veces: confidencialñandú");
     const rows = await raw<{ term: Uint8Array; tf: number }>(t, u.id, { sqlite: "SELECT term, tf FROM memory_terms WHERE user_id = ?", postgres: "SELECT term, tf FROM memory_terms WHERE user_id = $1" }, [u.id]);
     expect(rows.map((r) => Buffer.from(r.term).length)).toEqual(rows.map(() => 16));
@@ -236,7 +236,7 @@ describe.skipIf(!PG)(`paridad de la búsqueda SQLite / PostgreSQL${PG ? "" : " (
     const results: Record<Backend, Array<Array<[string, number]>>> = { sqlite: [], postgres: [] };
     for (const backend of ["sqlite", "postgres"] as const) {
       const { store } = await openTestStore(backend, { keys });
-      const u = await store.createUser("Persona", null, "member");
+      const u = await store.createUser("Persona", null, "usuario");
       const conv = await store.createConversation(u.id, "uno");
       for (const [kind, text] of texts) await add(store, u.id, kind, text, kind === "chunk" ? conv : null);
       for (const [query, kind] of [["PQRD tasks", undefined], ["horas", undefined], ["horas", "chunk"], ["reunión sprint 565722", undefined]] as const) {
@@ -252,7 +252,7 @@ describe.skipIf(!PG)(`paridad de la búsqueda SQLite / PostgreSQL${PG ? "" : " (
 
   it("PostgreSQL: dos instancias que arrancan a la vez indexan cada fila una sola vez", async () => {
     const t = await openTestStore("postgres");
-    const u = await t.store.createUser("Persona", null, "member");
+    const u = await t.store.createUser("Persona", null, "usuario");
     for (let i = 0; i < 450; i += 50) await Promise.all(Array.from({ length: 50 }, (_, j) => add(t.store, u.id, "fact", `recuerdo ${i + j} sobre tareas`)));
     const fresh = await termRows(t, u.id);
     await raw(t, u.id, { sqlite: "", postgres: "DELETE FROM memory_terms WHERE user_id = $1" }, [u.id]);

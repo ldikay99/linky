@@ -1,6 +1,6 @@
 /**
  * Acceso a la web.
- * - Modo single (equipo de la persona): se entra directo, sin contraseña. La sesión de la dueña se crea sola. Es
+ * - Modo single (equipo de la persona): se entra directo, sin contraseña. La sesión de owner se crea sola. Es
  *   seguro porque el servidor solo escucha en loopback y se valida el Host (bloquea DNS rebinding).
  * - Modo multi: cada persona entra con su correo y su contraseña (argon2id, ver password.ts). Las cuentas las crea un
  *   admin con una contraseña inicial; sin enlaces de invitación ni enlaces mágicos. Mientras la persona no la cambie,
@@ -10,7 +10,7 @@
  * - Sesión en cookie httpOnly + SameSite=Strict + Secure; en la base solo quedan el hash del id y el del CSRF. Se rota
  *   al iniciar sesión y al cambiar la contraseña, vence a los 7 días y se cierra tras 12 h sin uso (configurable).
  * - Toda petición que cambia algo exige el encabezado CSRF de la sesión y un Origin permitido.
- * - Autorización por rol en cada ruta: `config: { role: "admin" }` deja pasar solo a admin (y a la dueña del equipo).
+ * - Autorización por rol en cada ruta: `config: { role: "admin" }` deja pasar solo a admin (y a owner).
  */
 import { createHmac } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -102,7 +102,7 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
         user = null;
       }
       let csrf = sid && session ? csrfFor(sid) : null;
-      // Modo single: la dueña del equipo entra directo.
+      // Modo single: owner entra directo.
       if (!session && req.method === "GET" && !multi) {
         const owner = await store.owner();
         if (owner && !owner.disabledAt) {

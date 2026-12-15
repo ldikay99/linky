@@ -22,7 +22,7 @@ export function assertWorkItemId(raw: unknown): number {
 
 /**
  * Lo que se enviaría a la papelera y su huella (no escribe nada). Con rol de área, solo lo que está en su alcance
- * (lo suyo; scrum y líder, también lo de su equipo): se revisa aquí y otra vez al borrar.
+ * (lo suyo; un líder, también lo de su equipo; admin, lo de todos): se revisa aquí y otra vez al borrar.
  */
 export async function previewRecycle(access: Access, id: number): Promise<RecyclePreview> {
   const reader = createAzureReader(access);
