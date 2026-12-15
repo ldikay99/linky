@@ -4,7 +4,7 @@
 
 La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
 adjuntos con visor (imágenes, PDF, Word, Excel), dictado por voz, memoria por persona y aprobación de escrituras con
-la tarjeta **Aprobar / Cancelar**. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
+la tarjeta **Permitir / No permitir** y modos de permiso. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
 vacíos (`client/src/ui/brand.tsx`; la misma figura en [docs/assets/linky-mascota.svg](../docs/assets/linky-mascota.svg)).
 Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
 
@@ -70,14 +70,17 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | --- | --- |
 | `azure_day_preview`, `azure_day_apply` | Plan del día; reemplazan las del MCP para guardar el preview en el espacio de la persona |
 | `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` (mismo id y su `snapshot`) |
+| `permiso_retirar` | Retira un permiso pendiente que ya no aplica (no escribe nada) |
 | `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
 | `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
-Las escrituras no se ejecutan desde el modelo: su herramienta corta el turno y la interfaz muestra una tarjeta
-**Aprobar / Cancelar** atada al preview que muestra. Al aprobar, el servidor ejecuta la escritura contra ese preview:
-si después llegó otro, o el `snapshot` de la solicitud no coincide, no escribe nada. Sin preview vigente la tarjeta
-solo deja cancelar. Un preview nuevo deja sin efecto a los anteriores de la misma escritura, y uno que falla también.
+Las escrituras no se ejecutan desde el modelo: su herramienta corta el paso y el servidor decide según el
+[modo de permiso](../docs/ROLES-Y-PERMISOS.md#modos-de-permiso-web) de la persona: la aplica o muestra una tarjeta
+**Permitir / No permitir** atada al preview que muestra. Al permitir, el servidor ejecuta la escritura contra ese preview:
+si después llegó otro, o el `snapshot` de la solicitud no coincide, no escribe nada. Sin preview vigente no hay
+tarjeta: el asistente prepara uno. Un preview nuevo deja sin efecto a los anteriores de la misma escritura, y uno que
+falla también; cada Task tiene el suyo, así que varias pueden esperar permiso a la vez.
 `azure_delete_confirm` exige además el id del work item del preview. Una escritura aprobada corre hasta el final
 aunque se cierre la pestaña: cortarla a mitad la dejaría incierta.
 

@@ -4,7 +4,7 @@
  * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
  */
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
-import type { AreaRole, Role } from "../../shared/roles.js";
+import type { AreaRole, PermissionMode, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
 import type { AiStore } from "./ai.js";
 
@@ -22,6 +22,8 @@ export type UserRow = {
   leaderId: string | null;
   teamTag: string | null;
   mustChangePassword: boolean;
+  /** Cuándo pide permiso antes de escribir (ver linky/permissions.ts). */
+  permissionMode: PermissionMode;
   onboarded: boolean;
   createdAt: number;
   disabledAt: number | null;
@@ -36,6 +38,7 @@ export type UserPatch = {
   leaderId?: string | null;
   teamTag?: string | null;
   mustChangePassword?: boolean;
+  permissionMode?: PermissionMode;
 };
 /** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
 export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; lastSeen: number };
@@ -90,10 +93,16 @@ export const DEFAULT_REMINDER_HOUR = "18:00";
  * Historial del modelo tal como lo guarda Linky: los adjuntos van por id y se hidratan al enviar.
  * `summary` resume lo anterior a `summarizedUpTo` (el historial completo nunca se borra; solo deja de enviarse).
  */
+export type TaskCard = { text: string; file: string; key: string; assigned: boolean };
+
 export type StoredHistory = {
   messages: unknown[];
   previews: Record<string, string>;
   dayPreviewFile?: string;
+  /** Vistas previas de Tasks por su huella: cada permiso aplica la suya aunque haya otras después (ver linky/tools.ts). */
+  taskCards?: Record<string, TaskCard>;
+  /** Archivo de la última Task cuyo resultado quedó incierto, para conciliarla. */
+  taskUncertain?: string;
   /** Vista previa de Ripor vigente (archivo propio y tarjeta) y las ya aplicadas (ver linky/ripor.ts). */
   ripor?: RiporShown;
   riporApplied?: string[];

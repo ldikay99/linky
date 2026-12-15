@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, OnboardingStepId, SessionInfo } from "../../shared/protocol";
+import type { Attachment, OnboardingStepId, PermissionMode, SessionInfo } from "../../shared/protocol";
 import { canManagePeople, isAdmin } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
 import { AiPanel } from "./features/admin/AiPanel";
@@ -100,6 +100,15 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     setOnboardingAt(undefined);
     setOnboarding(true);
   }, []);
+
+  const onMode = async (mode: PermissionMode) => {
+    try {
+      await api.setPermissionMode(mode);
+      onSession({ ...session, user: { ...session.user, permissionMode: mode } });
+    } catch (e) {
+      onError((e as Error).message);
+    }
+  };
 
   const connectorsState = connectors.loading && !connectors.data ? "busy" : connectors.aggregate;
   const remindersCount = reminders.count;
@@ -207,6 +216,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       {sidebar}
       <ChatView
         chat={chat}
+        onMode={(m) => void onMode(m)}
         banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setRemindersOpen(true)} />}
         session={session}
         sidebarCollapsed={collapsed}

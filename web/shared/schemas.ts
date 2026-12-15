@@ -7,7 +7,7 @@ import { MSG } from "./messages.js";
 import { LIMITS } from "./limits.js";
 import { passwordMessage, passwordProblem } from "./password.js";
 import { parseIcalAddress } from "../../agent/lib/calendar/ical.js";
-import { AREA_ROLES } from "./roles.js";
+import { AREA_ROLES, PERMISSION_MODES } from "./roles.js";
 
 export { LIMITS };
 
@@ -114,6 +114,8 @@ export const Schemas = {
     .refine((p) => Object.values(p).some((v) => v !== undefined), { error: MSG.invalid }),
   /** Contraseña nueva que pone el admin (la persona la cambia al entrar). */
   resetPassword: z.object({ password: newPassword }),
+
+  permissionMode: z.object({ mode: z.enum(PERMISSION_MODES, { error: MSG.invalid }) }),
 
   reminderSettings: z
     .object({ enabled: z.boolean({ error: MSG.invalid }).optional(), hour: hhmm.optional() })

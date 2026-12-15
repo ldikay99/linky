@@ -4,7 +4,7 @@
  */
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
-import type { AreaRole } from "../../shared/roles";
+import type { AreaRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
 
@@ -136,6 +136,7 @@ export const api = {
 
   session: () => request<SessionInfo>("GET", "/api/session"),
   completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),
+  setPermissionMode: (mode: PermissionMode) => request<{ ok: true; mode: PermissionMode }>("PATCH", "/api/me/permissions", { mode }),
   deleteDataStatus: () => request<{ uncertain: number }>("GET", "/api/me/data"),
   deleteMyData: () => request<{ ok: true; conversations: number; memories: number; files: number; space: "space" | "scratch" }>("DELETE", "/api/me/data"),
 

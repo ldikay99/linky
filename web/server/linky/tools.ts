@@ -1,9 +1,10 @@
 /**
  * Herramientas de Linky para el chat: las mismas del servidor MCP más las propias de la web.
  * Las escrituras NO tienen ejecución directa: el modelo solo las solicita y la interfaz le muestra a la
- * persona el preview con Aprobar/Cancelar. El modelo nunca ve ni puede fijar "approved".
+ * persona el preview con Permitir / No permitir (o las aplica sin preguntar según su modo, ver permissions.ts). El modelo
+ * nunca ve ni puede fijar "approved".
  */
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
@@ -15,7 +16,8 @@ import { TEAM_TOOLS, areaCan, type AreaRole } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
-import type { StoredHistory, UserRow } from "../store/db.js";
+import type { StoredHistory, TaskCard, UserRow } from "../store/db.js";
+import type { Backing } from "./permissions.js";
 import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
@@ -69,6 +71,7 @@ export const LABELS: Record<string, string> = {
   equipo_horas: "Leyendo las horas de tu equipo",
   memoria_guardar: "Guardando en la memoria",
   memoria_buscar: "Buscando en la memoria",
+  permiso_retirar: "Retirando un permiso pendiente",
 };
 
 /** Escrituras que esperan aprobación y el preview que la persona debe haber visto. */
@@ -101,6 +104,8 @@ export type ToolContext = {
   memory: Memory;
   history: StoredHistory;
   signal?: AbortSignal;
+  /** Retira un permiso pendiente de esta conversación (no escribe nada). false: no existe o ya se resolvió. */
+  withdraw?: (approvalId: string) => Promise<boolean>;
 };
 
 /** `outcome`: el resultado en palabras para la tarjeta; `uncertain`: no se sabe si la escritura quedó. */
@@ -114,8 +119,8 @@ const clip = (s: string, n = 60_000) => (s.length > n ? `${s.slice(0, n)}\n…(r
  */
 const WEB_EXTRA_ARGS: Record<string, string[]> = { linky_alerts: ["--no-browser"] };
 
-async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
-  const extra = WEB_EXTRA_ARGS[def.name] ?? [];
+async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext, more: string[] = []): Promise<ToolOutcome> {
+  const extra = [...(WEB_EXTRA_ARGS[def.name] ?? []), ...more];
   const args = [...def.toArgs(input), ...extra];
   const usesBrowser = def.browser && !extra.includes("--no-browser");
   const exec = () => cli(ctx.ws, args, { timeoutMs: def.timeoutMs, signal: ctx.signal });
@@ -134,6 +139,36 @@ function assertImagesInside(paths: unknown, root: string) {
 function assertEvidenceInside(day: unknown, root: string) {
   const acts = (day as { activities?: Array<{ evidenceImages?: unknown }> })?.activities ?? [];
   for (const a of acts) assertImagesInside(a.evidenceImages, root);
+}
+
+// ---- Tasks: cada vista previa en su archivo y cada permiso con la suya. Así un permiso pendiente sigue sirviendo aunque
+// después (o en otro chat) se prepare otra Task; solo lo deja sin efecto otra vista previa de la misma Task.
+const MAX_TASK_CARDS = 30;
+const taskKey = (input: Record<string, unknown>) => (input.id != null ? `id:${Number(input.id)}` : `nueva:${Number(input.parent)}:${String(input.title ?? "").trim().toLowerCase()}`);
+
+async function dropTaskCards(history: StoredHistory, gone: (c: TaskCard) => boolean) {
+  for (const [hash, c] of Object.entries(history.taskCards ?? {})) {
+    if (!gone(c)) continue;
+    delete history.taskCards![hash];
+    await rm(c.file, { force: true }).catch(() => undefined);
+  }
+}
+
+async function runTaskPreview(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  const file = path.join(ctx.ws.scratchDir, `task-preview-${randomUUID()}.json`);
+  const out = await runDef(def, input, ctx, ["--out", file]);
+  const key = taskKey(input);
+  await dropTaskCards(ctx.history, (c) => c.key === key);
+  const hash = out.ok ? snapshotOf(out.text) : null;
+  if (!hash) {
+    await rm(file, { force: true }).catch(() => undefined);
+    return out;
+  }
+  const cards = (ctx.history.taskCards ??= {});
+  const oldest = Object.values(cards)[0];
+  if (oldest && Object.keys(cards).length >= MAX_TASK_CARDS) await dropTaskCards(ctx.history, (c) => c === oldest);
+  cards[hash] = { text: out.text, file, key, assigned: typeof input.assigned_to === "string" && Boolean(input.assigned_to.trim()) };
+  return out;
 }
 
 const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidence");
@@ -174,6 +209,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         ? hits.map((h) => `- [${h.kind === "fact" ? "recuerdo" : "conversación anterior"} · ${new Date(h.createdAt).toISOString().slice(0, 10)}] ${h.text}`).join("\n")
         : "Sin resultados en la memoria.",
     };
+  } else if (name === "permiso_retirar") {
+    const done = await ctx.withdraw?.(String(input.id ?? ""));
+    out = done ? { ok: true, text: "Permiso retirado: esa escritura ya no se puede aplicar." } : { ok: false, text: "Ese permiso no existe en esta conversación o ya se resolvió." };
   } else if (name === "equipo_horas") {
     if (!ctx.teamHours) return { ok: false, text: "Solo scrum y líder consultan las horas de su equipo." };
     out = { ok: true, text: JSON.stringify(await ctx.teamHours(typeof input.sprint === "string" && input.sprint.trim() ? input.sprint.trim().slice(0, 120) : undefined)) };
@@ -192,7 +230,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (name === "azure_task_preview") assertImagesInside(input.images, evidenceRoot(ctx));
     // Ripor: archivo de preview propio de la conversación (ver ripor.ts).
     if ((RIPOR_PREVIEWS as readonly string[]).includes(name)) return runRiporPreview(name as RiporPreviewTool, def.toArgs(input), ctx.ws, ctx.history, ctx.signal);
-    out = await runDef(def, input, ctx);
+    if (name === "azure_task_preview") out = await runTaskPreview(def, input, ctx);
+    else if (name === "azure_task_reconcile" && ctx.history.taskUncertain) out = await runDef(def, input, ctx, ["--preview", ctx.history.taskUncertain]);
+    else out = await runDef(def, input, ctx);
   }
   if (PREVIEW_TOOLS.has(name)) {
     // Lo último que la persona vio manda: un preview nuevo deja sin efecto a los otros de la misma escritura, y uno
@@ -241,29 +281,39 @@ export function approvalPreview(name: string, history: StoredHistory): string | 
   return undefined;
 }
 
+/** `key`: qué se escribe; otro permiso con la misma llave reemplaza al pendiente. `backing`: con qué se decide si se pregunta. */
+export type ApprovalRequest = ApprovalCard & { shown?: string; key: string; backing: Backing };
+
 /**
- * Lo que muestra la tarjeta de aprobación y la huella del preview que respalda (`shown`): al aprobar, si el preview
+ * Lo que muestra la tarjeta de permiso y la huella del preview que respalda (`shown`): al permitir, si el preview
  * vigente ya no es ese, no se escribe nada.
  */
-export function approvalCard(name: string, history: StoredHistory): ApprovalCard & { shown?: string } {
-  if (name === "ripor_apply") return riporApprovalCard(history);
+export function approvalCard(name: string, history: StoredHistory, input: Record<string, unknown> = {}): ApprovalRequest {
+  const base = { key: name, backing: {} };
+  if (name === "ripor_apply") return { ...riporApprovalCard(history), ...base };
   const title = APPROVALS[name]?.title ?? name;
+  if (name === "azure_task_apply" && history.taskCards) {
+    const hash = typeof input.snapshot === "string" && input.snapshot ? input.snapshot : snapshotOf(history.previews.azure_task_preview);
+    const card = hash ? history.taskCards[hash] : undefined;
+    if (hash && card) return { title, summary: summaryLines(card.text), shown: hash, key: card.key, backing: { file: card.file, assigned: card.assigned } };
+  }
   const preview = approvalPreview(name, history);
-  if (!preview) return { title, summary: [], blocked: "No hay una vista previa vigente de esta escritura. Pide una nueva antes de aprobar." };
-  return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined };
+  if (!preview) return { title, summary: [], blocked: "No hay una vista previa vigente de esta escritura. Pide una nueva antes de permitirla.", ...base };
+  return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined, ...base };
 }
 
 /**
- * Ejecuta una escritura YA aprobada por la persona (clic en Aprobar). Corre hasta el final aunque se cierre la
+ * Ejecuta una escritura YA permitida por la persona (clic en Permitir, o su modo de permiso). Corre hasta el final aunque se cierre la
  * pestaña: cortarla a mitad dejaría la escritura incierta (hecha en Azure o Ripor pero sin confirmar en Linky).
  */
 export async function runApproved(name: string, approval: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
   const ctx: ToolContext = { ...turnCtx, signal: undefined };
   // El rol se revisa otra vez antes de escribir (además, el CLI lo exige con LINKY_ACCESS).
-  const denied = await roleDenies(name, ctx);
+  const denied = await roleDenies(name, ctx, approval);
   if (denied) return { ok: false, text: `No se escribió nada: ${denied}` };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
   const { shownPreview, ...input } = approval;
+  if (name === "azure_task_apply" && typeof shownPreview === "string" && ctx.history.taskCards) return applyTask(shownPreview, input, ctx);
   const preview = approvalPreview(name, ctx.history);
   if (!preview) return { ok: false, text: "No hay un preview previo de esta escritura; primero hay que mostrarlo." };
   const expected = snapshotOf(preview);
@@ -298,6 +348,22 @@ export async function runApproved(name: string, approval: Record<string, unknown
   return runDef(def, { ...input, snapshot, approved: true, approved_by: by }, ctx);
 }
 
+/** Aplica la Task de la tarjeta, con su propio archivo de preview: el núcleo compara su huella y la revisión en Azure. */
+async function applyTask(shown: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  const card = ctx.history.taskCards?.[shown];
+  if (!card || (input.snapshot !== undefined && input.snapshot !== shown)) {
+    return { ok: false, text: "La vista previa cambió desde que se mostró esta tarjeta; se canceló por seguridad. Pide una nueva vista previa." };
+  }
+  const r = await runDef(BY_NAME.get("azure_task_apply")!, { snapshot: shown, approved: true }, ctx, ["--preview", card.file]);
+  if (r.ok) await dropTaskCards(ctx.history, (c) => c === card);
+  else {
+    // Puede haber quedado a medias: se conserva para conciliarla (azure_task_reconcile), sin poder aplicarla otra vez.
+    ctx.history.taskUncertain = card.file;
+    delete ctx.history.taskCards![shown];
+  }
+  return r;
+}
+
 /** Herramientas que no tiene un rol de área (las de equipo, solo scrum y líder). Sin rol de área: todas menos las de equipo. */
 export function toolAllowed(name: string, role: AreaRole | null): boolean {
   if ((TEAM_TOOLS as readonly string[]).includes(name)) return Boolean(role && areaCan(role).teamView);
@@ -308,7 +374,7 @@ const HU_TYPE = /user story|historia|product backlog item|requirement|requerimie
 const CLOSE_STATE = /^(?:\S{1,2}\s*[.)-]\s+)?(closed|done|completed|complete|cerrad[oa]|finalizad[oa])$/i;
 
 /** Por qué el rol de área no permite esta escritura ya aprobada (null: la permite). */
-async function roleDenies(name: string, ctx: ToolContext): Promise<string | null> {
+async function roleDenies(name: string, ctx: ToolContext, approval: Record<string, unknown>): Promise<string | null> {
   const role = ctx.areaRole ?? null;
   if (!role) return null;
   if (!toolAllowed(name, role)) return "esta herramienta no está disponible con tu rol de área.";
@@ -324,10 +390,10 @@ async function roleDenies(name: string, ctx: ToolContext): Promise<string | null
     if (!can.close && changes.some((c) => c.op === "transition" && (c.intent === "cerrado" || CLOSE_STATE.test(String(c.toState ?? ""))))) return "cerrar lo hace el scrum o el líder del equipo.";
   }
   if (name === "azure_task_apply" && !can.close) {
-    const preview = approvalPreview(name, ctx.history);
+    const preview = ctx.history.taskCards?.[String(approval.shownPreview ?? "")]?.text ?? approvalPreview(name, ctx.history);
     try {
       const campos = (JSON.parse(preview ?? "{}") as { campos?: Array<{ referencia?: string; valor?: string }> }).campos ?? [];
-      if (campos.some((c) => c.referencia === "System.State" && CLOSE_STATE.test(String(c.valor ?? "")))) return "cerrar lo hace el scrum o el líder del equipo.";
+      if (campos.some((c) => c.referencia === "System.State" && CLOSE_STATE.test(String(c.valor ?? "").split("→").pop()!.trim()))) return "cerrar lo hace el scrum o el líder del equipo.";
     } catch {
       /* preview ilegible: el CLI lo revisa al aplicar */
     }
@@ -405,6 +471,13 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
     name: "memoria_buscar",
     description: "Busca en los recuerdos de la persona y en sus conversaciones anteriores (p. ej. 'lo que hicimos con PQRD', 'qué etiqueta uso').",
     schema: { type: "object", properties: { consulta: { type: "string", description: "Qué buscar." } }, required: ["consulta"], additionalProperties: false },
+  },
+  {
+    name: "permiso_retirar",
+    description:
+      "Retira un permiso pendiente de esta conversación que ya no aplica (la persona pidió un cambio o dijo que no). No escribe nada. " +
+      "Los ids están en «Permisos pendientes».",
+    schema: { type: "object", properties: { id: { type: "string", description: "ID del permiso pendiente." } }, required: ["id"], additionalProperties: false },
   },
   {
     name: "attachment_path",

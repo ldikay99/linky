@@ -96,16 +96,38 @@ Aplica a toda escritura en Azure DevOps, Ripor y Google Chat, desde el CLI, el M
 1. **Vista previa.** Linky arma la propuesta completa (campos, horas, evidencias) y calcula una huella de su contenido
    (`snapshotHash`).
 2. **Revisión.** La persona ve exactamente lo que se va a escribir.
-3. **Aprobación.** Solo la persona dueña del registro aprueba: con su "sí" en el chat o, en la web, con la tarjeta
-   **Aprobar / Cancelar** atada a la vista previa que muestra. Por MCP, la herramienta de aplicar exige
+3. **Permiso.** Solo la persona dueña del registro lo da: con su "sí" en el CLI y el MCP o, en la web, según el
+   [modo de permiso](#modos-de-permiso-web) que eligió: la tarjeta **Permitir / No permitir** atada a la vista previa que
+   muestra, o la aplicación directa de lo que su modo no pregunta. Por MCP, la herramienta de aplicar exige
    `approved: true` y el `snapshot`.
 4. **Aplicación.** El CLI escribe solo si la huella aprobada coincide con la vista previa vigente y el item sigue en el
    alcance de su rol; si algo cambió, se rechaza y se vuelve a proponer. En la web, la vista previa de Ripor aplicada
    (o incierta) se consume: aprobar dos veces la misma tarjeta no escribe dos veces.
 5. **Conciliación.** Si el resultado queda incierto, se revisa el destino antes de repetir. Nunca se reintenta a
    ciegas.
-6. **Auditoría.** En la web, cada aprobación o rechazo queda registrado con la persona y la herramienta, sin contenido
-   ni secretos.
+6. **Auditoría.** En la web queda registrado cada permiso dado, negado, reemplazado o aplicado sin preguntar (con el
+   modo), y cada cambio de modo, con la persona y la herramienta, sin contenido ni secretos.
+
+### Modos de permiso (web)
+
+Cada persona elige el suyo en el cuadro de escribir (`PATCH /api/me/permissions`); rige desde la siguiente escritura.
+Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): el asistente no puede cambiarlo.
+
+| Escritura | Normal (por defecto) | Acceso total |
+|---|---|---|
+| Borrar en Azure o en Ripor | Pide permiso | Pide permiso |
+| Crear una Task, pasarla a planeación o En Curso, cambiar su título, descripción, etiquetas, fechas o estimado | Aplica | Aplica |
+| Poner la entrega planeada que falta en el sprint | Aplica | Aplica |
+| Entregar o pasar a cualquier otro estado, registrar horas, asignar a otra persona | Pide permiso | Aplica |
+| Vista previa con un aviso de regla del área, con bloqueos o que no se pudo revisar | Pide permiso | Aplica; con bloqueos el CLI no la deja pasar |
+| Plan del día (varios items), horas del día, Ripor, Google Chat | Pide permiso | Aplica |
+
+El modo no amplía lo que el rol permite: el rol y el CLI se revisan igual antes de escribir. En los dos modos hay vista
+previa y la tarjeta queda en el chat con lo que se escribió.
+
+Mientras un permiso está pendiente la conversación sigue: el asistente atiende lo demás, se lo recuerda a la persona y la
+interfaz lo deja a la vista. Otra vista previa de la misma escritura reemplaza el permiso anterior, que ya no se puede
+aplicar; cada Task conserva la suya, así que varias pueden esperar a la vez.
 
 La papelera de Azure sigue el mismo flujo: `azure delete --id` muestra el work item y su huella (organización, id y
 revisión), y `--approve --snapshot <hash>` lo envía a la papelera (recuperable desde Azure) solo si sigue igual. En la

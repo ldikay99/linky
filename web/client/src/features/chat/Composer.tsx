@@ -2,7 +2,7 @@ import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, u
 import { composeDictation } from "../../../../shared/dictation";
 import { formatCount } from "../../../../shared/limits";
 import { MSG } from "../../../../shared/messages";
-import type { Attachment } from "../../../../shared/protocol";
+import type { Attachment, PermissionMode } from "../../../../shared/protocol";
 import { ACCEPTED_EXT, LIMITS, extOf } from "../../../../shared/schemas";
 import { ApiError, uploadFile } from "../../api";
 import { seedFile } from "../../fileCache";
@@ -10,6 +10,7 @@ import { Tooltip } from "../../ui/floating";
 import { Icon, kindIcon } from "../../ui/icons";
 import { IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
 import { optimizeImage } from "./optimize";
+import { PermissionPicker } from "./PermissionPicker";
 import { useVoice } from "./useVoice";
 
 export const ACCEPT = ACCEPTED_EXT.map((e) => `.${e}`).join(",");
@@ -36,7 +37,7 @@ const WAVE = 18;
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const SHORTCUT = `${MOD}+Shift+Espacio`;
 
-export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder }: { ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => Promise<boolean>; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
+export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder, mode, onMode }: { mode: PermissionMode; onMode: (m: PermissionMode) => void; ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => Promise<boolean>; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending[]>([]);
   const pendingRef = useRef(pending);
@@ -416,6 +417,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
           />
         </div>
         <div className="composer__actions">
+          <PermissionPicker mode={mode} onChange={onMode} />
           <Tooltip text={!voice.supported ? (voice.unsupportedReason ?? MSG.sttUnavailable) : voice.state === "listening" ? `Detener dictado (${SHORTCUT})` : voice.state === "processing" ? "Transcribiendo" : `Dictar por voz (${SHORTCUT})`}>
             <button type="button" className={`mic mic--${voice.state} ${voice.supported ? "" : "is-unavailable"}`} onClick={toggleVoice} disabled={voice.state === "processing"} aria-disabled={!voice.supported} aria-label="Dictar por voz" aria-keyshortcuts={`${MOD === "⌘" ? "Meta" : "Control"}+Shift+Space`} aria-pressed={voice.state === "listening"}>
               {voice.state === "processing" ? (
@@ -453,7 +455,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
           </p>
         ) : (
           <p className="composer__hint">
-            <kbd>Enter</kbd> envía · <kbd>Shift</kbd> + <kbd>Enter</kbd> nueva línea · <kbd>{MOD}</kbd> + <kbd>Shift</kbd> + <kbd>Espacio</kbd> dicta · Toda escritura en Azure, Ripor o Chat pide tu aprobación.
+            <kbd>Enter</kbd> envía · <kbd>Shift</kbd> + <kbd>Enter</kbd> nueva línea · <kbd>{MOD}</kbd> + <kbd>Shift</kbd> + <kbd>Espacio</kbd> dicta · {mode === "total" ? "Acceso total: solo pide permiso para borrar." : "Pide permiso para borrar y para lo que tenga riesgo."}
           </p>
         )}
         {showCount && (

@@ -9,6 +9,10 @@
  */
 export type Role = "owner" | "admin" | "member";
 export type Tenancy = "single" | "multi";
+/** Modo de permiso de cada persona: normal (pide para borrar y para lo riesgoso) o total (solo para borrar). */
+export const PERMISSION_MODES = ["normal", "total"] as const;
+export type PermissionMode = (typeof PERMISSION_MODES)[number];
+
 export const AREA_ROLES = ["usuario", "scrum", "lider"] as const;
 export type AreaRole = (typeof AREA_ROLES)[number];
 

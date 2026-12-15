@@ -79,6 +79,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     leaderId: r.leader_id ? String(r.leader_id) : null,
     teamTag: r.team_tag ? String(r.team_tag) : null,
     mustChangePassword: Number(r.must_change_password) === 1,
+    permissionMode: r.permission_mode === "total" ? "total" : "normal",
     onboarded: Number(r.onboarded) === 1,
     createdAt: Number(r.created_at),
     disabledAt: r.disabled_at === null || r.disabled_at === undefined ? null : Number(r.disabled_at),
@@ -219,6 +220,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       if (patch.areaRole) db.prepare("UPDATE users SET area_role = ? WHERE id = ?").run(patch.areaRole, id);
       if (patch.leaderId !== undefined) db.prepare("UPDATE users SET leader_id = ? WHERE id = ?").run(patch.leaderId, id);
       if (patch.teamTag !== undefined) db.prepare("UPDATE users SET team_tag = ? WHERE id = ?").run(patch.teamTag, id);
+      if (patch.permissionMode) db.prepare("UPDATE users SET permission_mode = ? WHERE id = ?").run(patch.permissionMode, id);
       if (patch.mustChangePassword !== undefined) db.prepare("UPDATE users SET must_change_password = ? WHERE id = ?").run(patch.mustChangePassword ? 1 : 0, id);
     },
 

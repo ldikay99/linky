@@ -25,7 +25,7 @@ Linky reúne lo que hiciste en el día (Tasks de **Azure DevOps**, reuniones de 
 si desarrollas, commits y PRs) y lo deja registrado en **Azure DevOps** (horas y estados) y en **Ripor** (reporte
 diario). Opcionalmente publica tus mensajes de inicio y cierre de jornada en **Google Chat**.
 
-Tú escribes o dictas lo que necesitas y revisas lo que Linky propone. **Nada se escribe sin tu aprobación** y Linky
+Tú escribes o dictas lo que necesitas y revisas lo que Linky propone. **Tú decides cuándo te pide permiso para escribir** y Linky
 no inventa horas, tareas ni reuniones: si falta información, te pregunta.
 
 Se usa de tres formas, con las mismas reglas:
@@ -149,11 +149,21 @@ está en el [README](../README.md#comandos-y-herramientas-mcp).
 
 ## Aprobar
 
-Toda escritura (Azure, Ripor, Google Chat) sigue el mismo camino: **preview → tú lo revisas → apply con tu "sí"**.
+Linky siempre arma una vista previa antes de escribir. Cuándo te pregunta depende del modo que elijas junto al cuadro de
+escribir:
 
-- En la web aparece una tarjeta con lo que se va a escribir y los botones **Aprobar** y **Cancelar**.
-- Por MCP o CLI, aprobar es responderle «sí» al asistente (herramienta con `approved: true`) o pasar `--approve` con el hash.
-- Si algo cambió entre el preview y tu aprobación, no se escribe nada y Linky propone de nuevo.
+| Modo | Qué hace |
+|---|---|
+| **Normal** | Aplica lo simple y reversible (crear una Task, pasarla a En Curso, poner su entrega planeada) y pide permiso para borrar, entregar, registrar horas, Ripor, Google Chat y cambios en lote |
+| **Acceso total** | Solo pide permiso para borrar |
+
+- Cuando pide permiso aparece una tarjeta con lo que se va a escribir, el motivo y los botones **Permitir** y **No
+  permitir**.
+- Puedes seguir conversando con un permiso pendiente: queda una franja encima del cuadro de escribir y Linky te lo recuerda.
+- Si quieres un cambio, escríbelo: Linky prepara la propuesta nueva y la anterior deja de valer.
+- Por MCP o CLI siempre se pregunta: respondes «sí» al asistente (herramienta con `approved: true`) o pasas `--approve`
+  con el hash.
+- Si algo cambió entre la vista previa y tu permiso, no se escribe nada y Linky propone de nuevo.
 - Si el resultado queda **incierto** (no se sabe si Ripor o Azure guardó), no repitas: pide conciliar
   (`ripor reconcile`, `azure task reconcile`, `chat reconcile`).
 
@@ -264,7 +274,8 @@ suma lo ya registrado en tus otras organizaciones de Azure. Solo cuentan las reu
 
 ## Preguntas frecuentes
 
-**¿Linky escribe algo sin que yo lo apruebe?** No. Toda escritura pasa por un preview y tu aprobación.
+**¿Linky escribe algo sin que yo lo apruebe?** En el modo Normal, solo lo simple y reversible; en
+Acceso total, todo menos borrar. El modo lo eliges tú y cada escritura queda a la vista en el chat. Por MCP y CLI, nunca.
 
 **¿Quién ve mis conversaciones y tokens?** Solo tú. Están cifrados por persona; el administrador gestiona cuentas y
 consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)).

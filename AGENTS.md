@@ -59,7 +59,8 @@ En este orden; pregunta solo lo que falte.
 ## Reglas que no se rompen
 
 - **Aprobación**: toda escritura (Ripor, Azure, Chat) va con preview → mostrar a la persona → aplicar con su "sí"
-  (`--approve` + hash, o `approved: true` + `snapshot` por MCP). Nunca saltar el preview.
+  (`--approve` + hash, o `approved: true` + `snapshot` por MCP). Nunca saltar el preview. En la web lo decide el modo de
+  permiso de la persona ([modos](docs/ROLES-Y-PERMISOS.md#modos-de-permiso-web)): el "sí" es su clic o su modo.
 - **No inventar**: ni horas, ni tareas, ni reuniones, ni evidencias. Si falta información, preguntar.
 - **Sin fechas en descripciones** (Ripor y Azure): la fecha va solo en su campo. Linky lo bloquea.
 - **Jornada**: lunes a jueves 8,5 h, viernes 8 h. Festivos de Colombia, sábados y domingos no se exigen ni se llenan;
@@ -95,7 +96,7 @@ En este orden; pregunta solo lo que falte.
 
 `web/` es la misma Linky con interfaz de chat ([web/README.md](web/README.md)). Usa estas mismas reglas (su asistente
 las lee desde la sección "Uso diario" de este archivo y desde las skills) y las mismas herramientas; las escrituras se
-aprueban con la tarjeta **Aprobar / Cancelar** y los proveedores de IA los conecta el admin en el panel **Inteligencia artificial** (o quien despliega, por entorno).
+permiten con la tarjeta **Permitir / No permitir** según el modo de la persona y los proveedores de IA los conecta el admin en el panel **Inteligencia artificial** (o quien despliega, por entorno).
 
 ## Contribuir
 

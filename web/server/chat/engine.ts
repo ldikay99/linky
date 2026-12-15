@@ -1,6 +1,7 @@
 /**
  * Un turno del chat: arma el historial (hidratando adjuntos), llama al modelo con las herramientas de Linky,
- * transmite texto y herramientas por SSE y, si el modelo pide una escritura, deja la aprobación pendiente.
+ * transmite texto y herramientas por SSE y, si el modelo pide una escritura, la aplica o deja pendiente el permiso según
+ * el modo de la persona (linky/permissions.ts).
  */
 import { randomUUID } from "node:crypto";
 import { generateText, stepCountIs, streamText, type ModelMessage, type UserContent } from "ai";
@@ -17,10 +18,12 @@ import { APPROVALS, LABELS, approvalCard, buildToolSet, runApproved, runTool, ty
 import { teamOf } from "../linky/access.js";
 import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { areaCan, effectiveAreaRole } from "../../shared/roles.js";
+import { askReason } from "../linky/permissions.js";
 import type { createWorkspaces } from "../linky/workspace.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
 import { planLocal, summarizeLocal, todayIn } from "./local.js";
+import { answered, fillMissingResults } from "./pending.js";
 
 export type Emit = (e: StreamEvent) => void;
 
@@ -32,6 +35,8 @@ type StoredUserPart = { type: "text"; text: string } | { type: "attachment"; id:
 const TZ = process.env.LINKY_TZ || "America/Bogota";
 export const NEW_TITLE = "Nueva conversación";
 const HYDRATE_LAST_USER_TURNS = 4;
+/** Veces seguidas que el modelo puede continuar tras escribir sin preguntar, en un mismo turno. */
+const MAX_AUTO_ROUNDS = 20;
 
 const busy = new Set<string>();
 
@@ -149,6 +154,21 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
     const ctx: ToolContext = { user, ...areaContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
+    /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
+    const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {
+      const p = transcript.flatMap((m) => m.parts ?? []).find((x) => x.type === "approval" && x.id === id);
+      if (p) Object.assign(p, patch);
+      emit({ type: "part-update", id, patch });
+    };
+    /** Deja sin efecto un permiso pendiente de esta conversación. */
+    const replace = async (id: string) => {
+      const row = await deps.store.approval(user.id, id);
+      if (!row || row.conversationId !== conversationId || !(await deps.store.settleApproval(user.id, id, "rejected"))) return false;
+      await deps.store.audit(user.id, "approval.replaced", row.toolName);
+      patchApproval(id, { status: "replaced" });
+      return true;
+    };
+    ctx.withdraw = replace;
     closeInterrupted(transcript, true);
     live?.(transcript);
     // Los guardados van en orden: el de mitad de turno nunca pisa al final.
@@ -156,6 +176,8 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const save = () => (saving = saving.catch(() => undefined).then(() => deps.store.saveConversation(user.id, conversationId, { transcript, history })));
 
     if (input.kind === "message") {
+      // Con un permiso pendiente la persona puede escribir otra cosa: lo pendiente queda como tal y se sigue.
+      fillMissingResults(history);
       const text = input.text.trim().slice(0, LIMITS.messageChars);
       transcript.push({ id: randomUUID(), role: "user", createdAt: Date.now(), text, attachments: input.attachments });
       history.messages.push({
@@ -172,7 +194,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       }
       await save(); // lo que pidió la persona queda guardado aunque el turno no termine
     } else {
-      const settled = await settleApproval(deps, user, conversationId, input, ctx, transcript, emit);
+      const settled = await settleApproval(deps, user, conversationId, input, ctx, patchApproval);
       await save();
       if (!settled.continueModel) {
         emit({ type: "done" });
@@ -212,8 +234,15 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const known = history.messages.length;
 
     try {
-      if (deps.ai.model) await modelTurn(deps, user, ctx, history, { pushText, pushPart, patchTool }, signal);
-      else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool });
+      if (deps.ai.model) {
+        const sink: Sink = { pushText, pushPart, patchTool, patchApproval, replace };
+        for (let round = 0; (await modelTurn(deps, user, ctx, history, sink, signal)) && !signal.aborted; round++) {
+          if (round < MAX_AUTO_ROUNDS) continue;
+          pushPart({ type: "notice", tone: "info", text: "Hice varias escrituras seguidas y paré aquí. Dime si sigo." });
+          break;
+        }
+      }
+      else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool, patchApproval, replace });
     } catch (e) {
       if (!signal.aborted) pushPart({ type: "notice", tone: "error", text: aiErrorMessage(e) });
     } finally {
@@ -244,6 +273,8 @@ type Sink = {
   pushText: (d: string) => void;
   pushPart: (p: ToolPart | ApprovalPart | Extract<UiPart, { type: "notice" }>) => void;
   patchTool: (id: string, patch: Partial<ToolPart>) => void;
+  patchApproval: (id: string, patch: Partial<ApprovalPart>) => void;
+  replace: (approvalId: string) => Promise<boolean>;
 };
 
 const msgSize = (m: unknown) => JSON.stringify(m).length;
@@ -312,7 +343,15 @@ export async function compactHistory(deps: Deps, history: StoredHistory, signal?
   return true;
 }
 
-async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: StoredHistory, sink: Sink, signal: AbortSignal) {
+/** Permisos que siguen pendientes en la conversación, para que el asistente los recuerde. */
+async function pendingPermissions(deps: Deps, ctx: ToolContext): Promise<Array<{ id: string; title: string; summary: string }>> {
+  const ids = await deps.store.pendingApprovals(ctx.user.id, ctx.conversationId);
+  const rows = await Promise.all(ids.slice(-5).map((id) => deps.store.approval(ctx.user.id, id)));
+  return rows.flatMap((r) => (r ? [{ id: r.id, title: APPROVALS[r.toolName]?.title ?? r.toolName, summary: String(r.input.summary ?? "") }] : []));
+}
+
+/** Un paso del modelo. true: pidió escrituras que ya se resolvieron sin preguntar y hay que dejarlo continuar. */
+async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: StoredHistory, sink: Sink, signal: AbortSignal): Promise<boolean> {
   const started = new Map<string, number>();
   if (await compactHistory(deps, history, signal, user.id)) {
     sink.pushPart({ type: "tool", id: randomUUID(), name: "context", label: "Resumí la parte anterior de esta conversación para seguir con todo el contexto", status: "done" });
@@ -320,10 +359,12 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   const lastUser = [...(history.messages as Array<{ role: string; content: unknown }>)].reverse().find((m) => m.role === "user");
   const query = transcriptOf(lastUser ? [lastUser] : []).slice(0, 2_000);
   const facts = await deps.memory.contextFacts(user.id, query).catch(() => []);
+  const { permissionMode } = (await deps.store.userById(user.id)) ?? user;
+  const pending = await pendingPermissions(deps, ctx);
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
     model: deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!,
-    system: systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary }),
+    system: systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending }),
     messages: await hydrate(history, deps, user),
     tools: buildToolSet(ctx),
     stopWhen: stepCountIs(deps.config.ai.maxSteps),
@@ -359,13 +400,55 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     }
   }
   history.messages.push(...((await result.responseMessages) as unknown[]));
+  if (!approvalCalls.length || signal.aborted) return false;
+  let waiting = false;
+  const answer = (call: { toolCallId: string; toolName: string }, value: string) =>
+    history.messages.push({ role: "tool", content: [{ type: "tool-result", toolCallId: call.toolCallId, toolName: call.toolName, output: { type: "text", value } }] });
   for (const call of approvalCalls) {
+    if (signal.aborted) return false;
     const id = randomUUID();
-    // La aprobación queda atada al preview que muestra la tarjeta (shownPreview), no al que haya al hacer clic.
-    const { shown, ...card } = approvalCard(call.toolName, history);
-    await deps.store.addApproval({ id, userId: user.id, conversationId: ctx.conversationId, toolCallId: call.toolCallId, toolName: call.toolName, input: shown ? { ...call.input, shownPreview: shown } : call.input });
-    sink.pushPart({ type: "approval", id, toolName: call.toolName, ...card, status: "pending" });
+    // El permiso queda atado al preview que muestra la tarjeta (shownPreview), no al que haya al hacer clic.
+    const { shown, key, backing, ...card } = approvalCard(call.toolName, history, call.input);
+    if (card.blocked) {
+      // Sin vista previa vigente no hay nada que permitir: el asistente la prepara y vuelve a pedirlo.
+      answer(call, `ERROR: ${card.blocked}`);
+      continue;
+    }
+    // El modo se lee en cada escritura: si la persona lo cambia a mitad del trabajo, rige desde la siguiente.
+    const mode = (await deps.store.userById(user.id))?.permissionMode ?? "normal";
+    const why = await askReason(mode, call.toolName, history, backing);
+    // Otro permiso para lo mismo: el anterior ya no vale (la persona pidió un cambio).
+    for (const old of await deps.store.pendingApprovals(user.id, ctx.conversationId)) {
+      const row = await deps.store.approval(user.id, old);
+      if (row?.toolName !== call.toolName || (row.input.key ?? row.toolName) !== key) continue;
+      if ((await sink.replace(old)) && !answered(history, row.toolCallId)) answer(row, "Lo reemplazó otro permiso para lo mismo; este no se aplicó.");
+    }
+    const input = { ...call.input, ...(shown ? { shownPreview: shown } : {}), key, summary: card.summary[0] ?? "" };
+    await deps.store.addApproval({ id, userId: user.id, conversationId: ctx.conversationId, toolCallId: call.toolCallId, toolName: call.toolName, input });
+    if (why !== null) {
+      sink.pushPart({ type: "approval", id, toolName: call.toolName, ...card, why, status: "pending" });
+      waiting = true;
+      continue;
+    }
+    sink.pushPart({ type: "approval", id, toolName: call.toolName, ...card, status: "pending", auto: mode });
+    await deps.store.settleApproval(user.id, id, "approved");
+    await deps.store.audit(user.id, "approval.auto", `${call.toolName} (modo ${mode})`);
+    const { patch, value } = await applyApproved(call.toolName, input, ctx);
+    sink.patchApproval(id, patch);
+    answer(call, value);
   }
+  return !waiting;
+}
+
+/** Aplica una escritura permitida: lo que muestra la tarjeta y lo que lee el modelo. */
+async function applyApproved(toolName: string, input: Record<string, unknown>, ctx: ToolContext): Promise<{ patch: Partial<ApprovalPart>; value: string }> {
+  // key y summary son de la web: no son parámetros de la herramienta.
+  const { key: _key, summary: _summary, ...args } = input;
+  const r = await runApproved(toolName, args, ctx);
+  return {
+    patch: { status: r.ok ? "approved" : r.uncertain ? "uncertain" : "failed", result: clip(r.text, 20_000), ...(r.outcome ? { outcome: r.outcome } : {}) },
+    value: r.ok ? clip(r.text, 60_000) : `ERROR: ${clip(r.text, 8000)}`,
+  };
 }
 
 async function localTurn(deps: Deps, ctx: ToolContext, input: TurnInput, sink: Sink) {
@@ -400,8 +483,7 @@ async function settleApproval(
   conversationId: string,
   input: Extract<TurnInput, { kind: "approval" }>,
   ctx: ToolContext,
-  transcript: UiMessage[],
-  emit: Emit,
+  patchApproval: (id: string, patch: Partial<ApprovalPart>) => void,
 ): Promise<{ continueModel: boolean }> {
   const row = await deps.store.approval(user.id, input.approvalId);
   if (!row || row.conversationId !== conversationId) throw expected(MSG.approvalNotFound, 404);
@@ -409,20 +491,30 @@ async function settleApproval(
     throw expected(MSG.approvalDone, 409);
   }
   await deps.store.audit(user.id, input.approve ? "approval.approved" : "approval.rejected", row.toolName);
-  const part = transcript.flatMap((m) => m.parts ?? []).find((p) => p.type === "approval" && p.id === row.id) as ApprovalPart | undefined;
   let output: { type: "text"; value: string } | { type: "execution-denied"; reason: string };
   if (input.approve) {
-    const r = await runApproved(row.toolName, row.input, ctx);
-    const patch: Partial<ApprovalPart> = { status: r.ok ? "approved" : r.uncertain ? "uncertain" : "failed", result: clip(r.text, 20_000), ...(r.outcome ? { outcome: r.outcome } : {}) };
-    if (part) Object.assign(part, patch);
-    emit({ type: "part-update", id: row.id, patch });
-    output = { type: "text", value: r.ok ? clip(r.text, 60_000) : `ERROR: ${clip(r.text, 8000)}` };
+    const { patch, value } = await applyApproved(row.toolName, row.input, ctx);
+    patchApproval(row.id, patch);
+    output = { type: "text", value };
   } else {
-    if (part) part.status = "rejected";
-    emit({ type: "part-update", id: row.id, patch: { status: "rejected" } });
-    output = { type: "execution-denied", reason: "La persona rechazó esta escritura." };
+    patchApproval(row.id, { status: "rejected" });
+    output = { type: "execution-denied", reason: "La persona no permitió esta escritura. Pregúntale qué cambiar; si la pide distinta, prepara una vista previa nueva y pide el permiso otra vez." };
   }
-  ctx.history.messages.push({ role: "tool", content: [{ type: "tool-result", toolCallId: row.toolCallId, toolName: row.toolName, output }] });
-  // Si el modelo pidió varias escrituras a la vez, se continúa cuando todas estén resueltas.
-  return { continueModel: Boolean(deps.ai.model) && (await deps.store.pendingApprovals(user.id, conversationId)).length === 0 };
+  if (answered(ctx.history, row.toolCallId)) {
+    // La conversación siguió mientras estaba pendiente: la decisión llega como aviso de la interfaz, después de dejar
+    // como pendiente cualquier otro permiso más nuevo (una llamada y su resultado van siempre juntos).
+    fillMissingResults(ctx.history);
+    const title = APPROVALS[row.toolName]?.title ?? row.toolName;
+    const said = output.type === "text" ? `La persona permitió «${title}». Resultado:\n${output.value}` : `«${title}»: ${output.reason}`;
+    ctx.history.messages.push({ role: "user", content: [{ type: "text", text: `[Aviso de la interfaz sobre un permiso] ${said}` }] });
+  } else {
+    ctx.history.messages.push({ role: "tool", content: [{ type: "tool-result", toolCallId: row.toolCallId, toolName: row.toolName, output }] });
+  }
+  if (!deps.ai.model) return { continueModel: false };
+  // Si el modelo pidió varias escrituras a la vez, se continúa cuando ninguna llamada quede sin respuesta.
+  for (const id of await deps.store.pendingApprovals(user.id, conversationId)) {
+    const other = await deps.store.approval(user.id, id);
+    if (other && !answered(ctx.history, other.toolCallId)) return { continueModel: false };
+  }
+  return { continueModel: true };
 }

@@ -1,0 +1,73 @@
+/**
+ * Cuándo Linky pide permiso antes de escribir, según el modo que eligió la persona (docs/ROLES-Y-PERMISOS.md):
+ * - Acceso total: solo para borrar.
+ * - Normal: para borrar y para lo que tenga riesgo. Lo simple y reversible (crear una Task, pasarla a En Curso, poner su
+ *   entrega planeada) se aplica sin preguntar.
+ * Lo decide el servidor con la vista previa en la mano, nunca el modelo. Si algo no se puede leer o no está en la lista de
+ * lo simple, se pide permiso.
+ */
+import { readFile } from "node:fs/promises";
+import type { PermissionMode } from "../../shared/roles.js";
+import type { StoredHistory } from "../store/db.js";
+
+/** Lo que se guarda de la tarjeta para decidir y aplicar (ver taskCards en tools.ts). */
+export type Backing = { file?: string; assigned?: boolean };
+
+/** Estados a los que se avanza sin riesgo. Entregar, cerrar o cualquier otro se pregunta. */
+const SAFE_STATE = /^(?:\S{1,2}\s*[.)-]\s*)?(?:en\s+)?(?:planead[oa]|planeaci[oó]n|curso|progreso|new|to do|nuevo|por hacer|active|activ[oa]|doing|in progress)$/i;
+/** Campos que se cambian en una Task existente sin preguntar. */
+const SAFE_FIELDS = new Set([
+  "System.State",
+  "System.Title",
+  "System.Description",
+  "System.Tags",
+  "Microsoft.VSTS.Scheduling.StartDate",
+  "Microsoft.VSTS.Scheduling.TargetDate",
+  "Microsoft.VSTS.Scheduling.OriginalEstimate",
+  "Microsoft.VSTS.Scheduling.RemainingWork",
+]);
+
+/** Avisos con consecuencias. Los demás son consejos de rutina para completar la Task (evidencia, campos vacíos). */
+const SERIOUS = /Regla del área|sin asignar/i;
+
+type TaskFile = { kind?: string; fields?: Record<string, unknown>; transition?: { to?: string; fields?: Record<string, unknown> }; avisos?: unknown[]; blockers?: unknown[] };
+
+async function taskRisk(b: Backing): Promise<string | null> {
+  if (!b.file) return "No se pudo revisar la vista previa.";
+  let p: TaskFile;
+  try {
+    p = JSON.parse(await readFile(b.file, "utf8")) as TaskFile;
+  } catch {
+    return "No se pudo revisar la vista previa.";
+  }
+  const fields = { ...p.fields, ...p.transition?.fields };
+  const state = String(p.transition?.to ?? p.fields?.["System.State"] ?? "").trim();
+  if (state && !SAFE_STATE.test(state)) return `Cambia el estado a «${state}».`;
+  if (Number(fields["Microsoft.VSTS.Scheduling.CompletedWork"] ?? 0) > 0) return "Registra horas completadas.";
+  const serious = [...(p.blockers ?? []), ...(p.avisos ?? []).filter((a) => SERIOUS.test(String(a)))][0];
+  if (serious) return String(serious).slice(0, 200);
+  if (b.assigned) return "Se asigna a otra persona.";
+  if (p.kind === "create") return null;
+  if (p.kind !== "update") return "No se pudo revisar la vista previa.";
+  if (Object.keys(fields).some((f) => !SAFE_FIELDS.has(f))) return "Cambia campos que no son de rutina.";
+  return null;
+}
+
+/** Borrados: piden permiso siempre, en cualquier modo. */
+const deletes = (tool: string, history: StoredHistory) => tool === "azure_delete_confirm" || (tool === "ripor_apply" && history.ripor?.op === "delete");
+
+const RISK: Record<string, string> = {
+  ripor_apply: "Queda en tu registro oficial de horas.",
+  azure_hours_apply: "Registra horas completadas.",
+  azure_day_apply: "Cambia varios items de Azure a la vez.",
+  chat_send: "Lo leen otras personas.",
+};
+
+/** Por qué hay que pedir permiso para esta escritura, o null si se aplica sin preguntar. */
+export async function askReason(mode: PermissionMode, tool: string, history: StoredHistory, backing: Backing): Promise<string | null> {
+  if (deletes(tool, history)) return "Es un borrado.";
+  if (mode === "total") return null;
+  if (tool === "azure_task_target_apply") return null;
+  if (tool === "azure_task_apply") return taskRisk(backing);
+  return RISK[tool] ?? "Es una escritura que no es de rutina.";
+}

@@ -5,6 +5,7 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { PermissionMode } from "../../shared/roles.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -42,9 +43,13 @@ Cómo funciona la interfaz (esto manda sobre cualquier instrucción del CLI):
   "Conectores" de la barra lateral. Nunca pidas tokens, contraseñas ni cookies en el chat. Si la persona pega
   un token, dile que no lo comparta por chat y que use el panel; no lo repitas.
 - Toda escritura (Ripor, Azure, Google Chat) va así: primero la herramienta de preview, luego resumes en pocas
-  líneas lo que se va a escribir y llamas a la herramienta de aplicar con su snapshot. La interfaz le muestra
-  a la persona una tarjeta con Aprobar / Cancelar; NO le pidas que escriba "sí" y no intentes aprobar tú.
-  Si cancela, pregunta qué cambiar. Si cambias algo, haz una vista previa nueva: la tarjeta anterior ya no aplica.
+  líneas lo que se va a escribir y llamas a la herramienta de aplicar con su snapshot, sin preguntar antes "¿lo
+  aplico?". La interfaz decide según el modo de permiso de la persona (ver "Permisos"): la aplica y te da el resultado,
+  o le muestra una tarjeta con Permitir / No permitir. NO le pidas que escriba "sí" y no intentes permitirlo tú.
+- Mientras un permiso está pendiente la persona puede escribir otra cosa: atiende eso primero y, al final, recuérdale en
+  una línea lo que espera su permiso. Si no lo permite, pregúntale qué cambiar. Si pide un cambio en lo pendiente, haz
+  una vista previa nueva y pide el permiso nuevo; si ya no lo quiere o lo nuevo lo sustituye, retira el anterior con
+  permiso_retirar. Nunca digas que algo pendiente quedó registrado.
 - Registro del día en Ripor: ripor_preview con la fecha, las horas (la jornada si no te dicen otra), notas en pasado
   y sin fechas, la evidencia y sustained con las horas sustentadas en actividad real (o auto=true para tomarlo de
   Azure); si trae blockers, corrígelos con la persona y repite. Luego ripor_apply con su snapshot. Si el resultado
@@ -83,11 +88,22 @@ Memoria:
 - Lo que está en "Recuerdos" son preferencias que la persona ya te enseñó: síguelas.
 `.trim();
 
-export function systemPrompt(ctx: { userName: string; today: string; timeZone: string; facts?: string[]; summary?: string }): string {
+const MODES: Record<PermissionMode, string> = {
+  normal:
+    "Normal: lo simple y reversible (crear una Task, pasarla a En Curso, poner su entrega planeada) se aplica sin preguntar; " +
+    "borrar, entregar, registrar horas, Ripor, Google Chat y los cambios en lote piden permiso.",
+  total: "Acceso total: todo se aplica sin preguntar, salvo borrar. Igual haz la vista previa y cuenta qué quedó escrito. No escribas más de lo que pidió.",
+};
+
+type Prompt = { userName: string; today: string; timeZone: string; facts?: string[]; summary?: string; mode?: PermissionMode; pending?: Array<{ id: string; title: string; summary: string }> };
+
+export function systemPrompt(ctx: Prompt): string {
   return [
     WEB_RULES,
     MEMORY_RULES,
     `Persona: ${ctx.userName || "(nombre aún sin conectar)"}. Hoy es ${ctx.today} (zona ${ctx.timeZone}).`,
+    `Permisos. Modo de la persona (solo ella lo cambia, en el cuadro de escribir): ${MODES[ctx.mode ?? "normal"]}`,
+    ctx.pending?.length ? `Permisos pendientes en esta conversación:\n${ctx.pending.map((p) => `- ${p.title}${p.summary ? `: ${p.summary}` : ""} (id ${p.id})`).join("\n")}` : "",
     ctx.facts?.length ? `Recuerdos de la persona:\n${ctx.facts.map((f) => `- ${f}`).join("\n")}` : "",
     ctx.summary ? `Resumen de la parte anterior de esta conversación:\n${ctx.summary}` : "",
     "Conocimiento de Linky (reglas y skills):",

@@ -49,7 +49,7 @@ Linky tiene un solo núcleo, el **CLI** (`agent/lib/cli/main.ts`), y tres formas
 |---|---|---|
 | **CLI** | La persona o un asistente que ejecuta comandos | `npm run linky -- <comando>`; la salida es un objeto JSON |
 | **Servidor MCP** | Cualquier asistente con cliente MCP (stdio) | Cada herramienta ejecuta el comando equivalente del CLI en un proceso hijo |
-| **Web** | El área, desde el navegador (chat con su propio proveedor de IA) | El servidor web ejecuta el CLI por persona; las escrituras se aprueban con la tarjeta **Aprobar / Cancelar** |
+| **Web** | El área, desde el navegador (chat con su propio proveedor de IA) | El servidor web ejecuta el CLI por persona; las escrituras se permiten con la tarjeta **Permitir / No permitir**, según el modo de la persona |
 
 El CLI y el MCP exponen lo mismo: cada comando tiene su herramienta MCP, salvo los inicios de sesión con navegador
 visible o entrada oculta y la configuración inicial (`CLI_ONLY` en `agent/lib/cli/commands.ts`). La prueba
@@ -57,7 +57,7 @@ visible o entrada oculta y la configuración inicial (`CLI_ONLY` en `agent/lib/c
 
 Toda escritura sigue el mismo flujo: **preview** (lo que se enviará, con un hash) → la persona lo revisa → **apply**
 con su aprobación y ese hash → Linky verifica el resultado. La persona aprueba con su "sí" al asistente o, en la web,
-con la tarjeta **Aprobar / Cancelar**. Si el resultado queda incierto, se reconcilia antes de repetir. Componentes,
+con la tarjeta **Permitir / No permitir** o el modo de permiso que eligió. Si el resultado queda incierto, se reconcilia antes de repetir. Componentes,
 flujo de datos y módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
 ## Interfaz web
@@ -75,7 +75,7 @@ equipo de la persona (`npm run web:install && npm run web`), en Docker (`npm run
     <td width="50%"><img src="docs/assets/web-dia.png" alt="El asistente resume el día de trabajo"><br><sub><b>El día.</b> Tasks trabajadas en Azure, horas registradas y lo que falta en Ripor.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/assets/web-aprobar-azure.png" alt="Tarjeta de aprobación de las horas en Azure DevOps"><br><sub><b>Horas en Azure.</b> Nada se escribe hasta pulsar Aprobar.</sub></td>
+    <td><img src="docs/assets/web-aprobar-azure.png" alt="Tarjeta de aprobación de las horas en Azure DevOps"><br><sub><b>Horas en Azure.</b> Registrar horas espera tu permiso.</sub></td>
     <td><img src="docs/assets/web-aprobar-ripor.png" alt="Tarjeta de aprobación del reporte de Ripor"><br><sub><b>Reporte de Ripor.</b> Fecha, horas frente a la jornada, notas, evidencia, proyecto, tarea y transporte.</sub></td>
   </tr>
   <tr>

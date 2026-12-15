@@ -16,7 +16,7 @@ flowchart TB
   end
 
   subgraph web["Interfaz web · web/"]
-    cliente["Cliente React + Vite<br>web/client · tarjetas Aprobar / Cancelar"]
+    cliente["Cliente React + Vite<br>web/client · tarjetas Permitir / No permitir"]
     fastify["Servidor Fastify<br>web/server"]
     auth["Sesiones y roles<br>security/auth.ts · admin.ts"]
     motor["Motor de chat y memoria<br>chat/engine.ts · memory/"]
@@ -133,7 +133,7 @@ sequenceDiagram
   C->>D: lee el estado actual
   C-->>A: preview con snapshotHash, guardado en un archivo
   A->>P: muestra el preview
-  P->>A: "sí" o botón Aprobar
+  P->>A: "sí" o botón Permitir
   A->>C: apply --approve --snapshot hash
   C->>C: revalida reglas y que el hash coincida
   C->>C: registro de la operación en pending
@@ -163,7 +163,7 @@ Las escrituras de Azure llevan la revisión leída en el preview: si el work ite
 
 El modelo solo solicita la escritura: la herramienta de aplicar no tiene ejecución propia (`APPROVALS` en
 `web/server/linky/tools.ts`). La solicitud corta el turno, queda en `approvals` (cifrada) y la interfaz muestra una
-tarjeta **Aprobar / Cancelar** con el preview vigente de la conversación y su huella.
+tarjeta **Permitir / No permitir** con el preview vigente de la conversación y su huella.
 
 ```mermaid
 sequenceDiagram
@@ -183,9 +183,12 @@ sequenceDiagram
   C-->>S: preview + snapshotHash
   Note over S: guarda el preview en la conversación<br>(Ripor: archivo propio con id)
   M->>S: azure_hours_apply / ripor_apply
-  S-->>UI: tarjeta de aprobación (approvals: pending)
-  P->>UI: Aprobar
-  UI->>S: approval + id de la tarjeta
+  S->>S: ¿el modo de la persona lo pregunta? (permissions.ts)
+  opt pide permiso
+    S-->>UI: tarjeta de permiso (approvals: pending)
+    P->>UI: Permitir
+    UI->>S: approval + id de la tarjeta
+  end
   S->>S: ¿el preview vigente es el que mostró la tarjeta?
   alt sí
     S->>C: apply --approve --snapshot hash
@@ -202,7 +205,11 @@ sequenceDiagram
   archivo con su hash. Aplicado o incierto, se consume: una segunda aprobación no escribe dos veces. Las escrituras de
   Ripor de una persona van de a una.
 - Una escritura aprobada corre hasta el final aunque se cierre la pestaña o se pulse Detener.
-- Cada aprobación o rechazo queda en la auditoría.
+- Cada Task tiene su archivo de preview en `scratch/`: varios permisos de Tasks distintas pueden esperar a la vez y cada uno
+  aplica el suyo. Otro preview de la misma Task reemplaza el permiso anterior.
+- Si la persona escribe con un permiso pendiente, la llamada del modelo recibe «pendiente» (`chat/pending.ts`) y el turno
+  sigue; su decisión llega después como aviso de la interfaz.
+- Cada permiso dado, negado, reemplazado o aplicado sin preguntar queda en la auditoría.
 
 ## Chats que siguen trabajando
 
@@ -268,7 +275,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
-| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), rol de área hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
+| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol de área hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |

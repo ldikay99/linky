@@ -41,7 +41,7 @@ function Welcome({ name, onStart, onSkip }: { name: string; onStart: () => void;
         </p>
         <ul className="welcome__points">
           <li>
-            <Icon name="shield" size={16} /> Nada se escribe sin tu aprobación.
+            <Icon name="shield" size={16} /> Tú decides cuándo Linky te pide permiso.
           </li>
           <li>
             <Icon name="lock" size={16} /> Credenciales y conversaciones cifradas.

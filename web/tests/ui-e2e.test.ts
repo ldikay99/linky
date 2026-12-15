@@ -135,8 +135,8 @@ describe("registro de un día desde la interfaz del chat (navegador sin ventana)
     await box.fill(`Registra mi día ${w.day} en Azure y Ripor`);
     await page.getByRole("button", { name: "Enviar" }).click();
 
-    // Tarjeta de aprobación de las horas de Azure: hasta el clic no se escribe nada.
-    const approve = page.getByRole("button", { name: "Aprobar" });
+    // Tarjeta de permiso de las horas de Azure: hasta el clic no se escribe nada.
+    const approve = page.getByRole("button", { name: "Permitir", exact: true });
     await approve.first().waitFor({ timeout: 120_000 });
     expect(await approve.count()).toBe(1);
     await sleep(500);
@@ -272,6 +272,127 @@ describe("chats que siguen trabajando en la interfaz (navegador sin ventana)", (
     await until("no queda ninguno trabajando", async () => (await page.locator(".conv__working").count()) === 0, 15_000);
     expect(pageErrors).toEqual([]);
   }, 180_000);
+});
+
+describe("modos de permiso en la interfaz (navegador sin ventana)", () => {
+  it("normal aplica lo simple y pide permiso para entregar; el pendiente se recuerda; acceso total no pregunta", async (ctx) => {
+    if (!browser) {
+      process.stdout.write(`\n  Interfaz: prueba saltada (${skipReason}).\n`);
+      ctx.skip();
+    }
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const { ai, turns } = steppedAi();
+    // Azure simulado dentro del CLI: nada sale del equipo.
+    const azureMode = process.env.LINKY_AZURE_MODE;
+    process.env.LINKY_AZURE_MODE = "mock";
+    cleanup.push(async () => {
+      if (azureMode === undefined) delete process.env.LINKY_AZURE_MODE;
+      else process.env.LINKY_AZURE_MODE = azureMode;
+    });
+    const a = await makeApp("sqlite", "single", { origins: new Set([ORIGIN, origin]), port }, FAST, true, {
+      staticDir: dist,
+      ai,
+      // La dueña usaría su ~/.linky: en la prueba, una carpeta propia y vacía.
+      workspaces: (base) => ({ ...base, forUser: (u) => ({ ...base.forUser(u), linkyDir: path.join(a.config.dataDir, "linky"), env: { ...base.forUser(u).env, LINKY_DATA_DIR: path.join(a.config.dataDir, "linky") } }) }),
+    });
+    await a.app.listen({ host: "127.0.0.1", port });
+    cleanup.push(() => a.app.close());
+    const me = await a.store.createUser("Jonathan Contreras", null, "owner");
+    await a.store.updateUser(me.id, { onboarded: true });
+
+    const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 900 } });
+    cleanup.push(() => context.close());
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    await page.goto(origin);
+    const box = page.getByLabel("Mensaje", { exact: true });
+    await box.waitFor({ timeout: 30_000 });
+
+    const step = async (n: number) => {
+      await until(`paso ${n} del modelo`, () => turns.length >= n, 60_000);
+      return turns[n - 1];
+    };
+    const ask = async (text: string) => {
+      await box.fill(text);
+      await box.press("Enter");
+    };
+    const lastHash = (prompt: string) => [...prompt.matchAll(/snapshotHash\\*":\s*\\*"([0-9a-f]{64})/g)].at(-1)![1];
+    const task = (title: string, extra = {}) => ({ parent: 4100, title, description: "Se prepara el tablero de indicadores del área.", estimate: 2, date: "2026-12-03", tags: "Equipo Datos", ...extra });
+    const write = async (n: number, input: object, intro: string) => {
+      let t = await step(n);
+      t.call("azure_task_preview", input);
+      t.end();
+      t = await step(n + 1);
+      t.say(intro);
+      t.call("azure_task_apply", { snapshot: lastHash(t.prompt) });
+      t.end();
+    };
+
+    // El estilo de la Task se acuerda antes (como en el onboarding), para que la vista previa no traiga pendientes.
+    await ask("Usa el estilo de mi equipo y crea la Task del tablero");
+    const first = await step(1);
+    first.call("azure_style", { kind: "task", title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo.", mention: "Responsable Demo" });
+    first.end();
+    await write(2, task("Construir el tablero de indicadores - Datos"), "Creo la Task en planeación. ");
+    const auto = page.locator(".approval").first();
+    await auto.getByText("Aplicado sin preguntar · modo Normal").waitFor({ timeout: 60_000 });
+    const afterAuto = await step(4);
+    afterAuto.say("Listo: la Task quedó creada.");
+    afterAuto.end();
+    await page.getByText("Listo: la Task quedó creada.").waitFor();
+    expect(await page.getByRole("button", { name: "Permitir", exact: true }).count()).toBe(0);
+    await shot(page, "permisos-1-normal-aplica-lo-simple");
+
+    await ask("Crea la de documentación y entrégala con 2 horas");
+    await write(5, task("Documentar el tablero - Datos", { completed: 2, state: "entregado", evidence: "Documento publicado" }), "Esta entrega necesita tu permiso. ");
+    const allow = page.getByRole("button", { name: "Permitir", exact: true });
+    await allow.waitFor({ timeout: 60_000 });
+    await page.getByText(/Espera tu permiso · Cambia el estado a/).waitFor();
+    await sleep(400);
+    await shot(page, "permisos-2-pide-permiso");
+
+    // Con el permiso pendiente se puede hablar de otra cosa, y queda a la vista.
+    await ask("¿Qué más me falta esta semana?");
+    const other = await step(7);
+    expect(other.prompt).toContain("Permisos pendientes en esta conversación");
+    other.say("Te falta planear el viernes. Además, la entrega de «Documentar el tablero» espera tu permiso.");
+    other.end();
+    const chip = page.getByRole("button", { name: /Espera tu permiso: Registrar la Task en Azure/ });
+    await chip.waitFor();
+    await page.getByText("Te falta planear el viernes.").waitFor();
+    await sleep(400);
+    await shot(page, "permisos-3-recuerda-el-pendiente");
+    await chip.click();
+    await allow.click();
+    await page.getByText("Permitido y aplicado").waitFor({ timeout: 60_000 });
+    const done = await step(8);
+    done.say("Quedó entregada.");
+    done.end();
+    await page.getByText("Quedó entregada.").waitFor();
+    await chip.waitFor({ state: "detached" });
+
+    // Acceso total: se elige al lado de donde se escribe, con confirmación, y deja de preguntar.
+    await page.getByRole("button", { name: "Permisos: Normal" }).click();
+    await sleep(300);
+    await shot(page, "permisos-4-elegir-modo");
+    await page.getByRole("menuitemradio", { name: /Acceso total/ }).click();
+    await page.getByRole("button", { name: "Usar acceso total" }).click();
+    await page.getByRole("button", { name: "Permisos: Acceso total" }).waitFor();
+    expect((await a.store.userById(me.id))!.permissionMode).toBe("total");
+    await ask("Crea la del manual y entrégala con 1 hora");
+    await write(9, task("Escribir el manual del tablero - Datos", { completed: 1, state: "entregado", evidence: "Manual publicado" }), "La creo y la entrego. ");
+    await page.getByText("Aplicado sin preguntar · modo Acceso total").waitFor({ timeout: 60_000 });
+    const last = await step(11);
+    last.say("Creada y entregada.");
+    last.end();
+    await page.getByText("Creada y entregada.").waitFor();
+    expect(await allow.count()).toBe(0);
+    await sleep(400);
+    await shot(page, "permisos-5-acceso-total");
+    expect(pageErrors).toEqual([]);
+  }, 240_000);
 });
 
 describe("recordatorio del registro diario en la interfaz (navegador sin ventana)", () => {

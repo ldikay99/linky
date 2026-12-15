@@ -93,7 +93,7 @@ export function registerRoutes(
   app.get("/api/session", async (req): Promise<SessionInfo> => {
     const u = user(req);
     return {
-      user: { id: u.id, name: u.name, email: u.email, role: u.role, areaRole: effectiveAreaRole(u, config.tenancy), mustChangePassword: config.tenancy === "multi" && u.mustChangePassword },
+      user: { id: u.id, name: u.name, email: u.email, role: u.role, areaRole: effectiveAreaRole(u, config.tenancy), mustChangePassword: config.tenancy === "multi" && u.mustChangePassword, permissionMode: u.permissionMode },
       csrf: req.csrf!,
       ai: ai.status,
       stt: ai.dictation ?? (ai.transcriber ? "server" : "browser"),
@@ -103,6 +103,15 @@ export function registerRoutes(
       interactiveLogin: config.interactiveLogin,
       version: VERSION,
     };
+  });
+
+  /** Modo de permiso: lo cambia solo la persona, desde la interfaz (el asistente no tiene cómo). Rige desde ya. */
+  app.patch("/api/me/permissions", perMinute(30), async (req, reply) => {
+    const body = parse(Schemas.permissionMode, req.body, reply);
+    if (!body) return;
+    await store.updateUser(user(req).id, { permissionMode: body.mode });
+    await store.audit(user(req).id, "permissions.mode", body.mode);
+    return { ok: true, mode: body.mode };
   });
 
   app.post("/api/onboarding/complete", async (req) => {

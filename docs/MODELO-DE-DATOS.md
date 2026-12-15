@@ -48,6 +48,7 @@ erDiagram
     uuid leader_id FK "a cargo de"
     text team_tag "etiqueta de Azure"
     boolean must_change_password
+    text permission_mode "normal o total"
     boolean onboarded
     timestamptz created_at
     timestamptz disabled_at
@@ -189,6 +190,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`; distinta de `id` (`CHECK`) | no |
 | `team_tag` | `text` | sí | hasta 100 caracteres | no |
 | `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
+| `permission_mode` | `text` | no | `normal` (por defecto) o `total`: cuándo pide permiso antes de escribir | no |
 | `onboarded` | `boolean` | no | por defecto `false` | no |
 | `created_at` | `timestamptz` | no | por defecto `now()` | no |
 | `disabled_at` | `timestamptz` | sí | con valor: la cuenta no inicia sesión | no |

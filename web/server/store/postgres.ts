@@ -199,6 +199,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     leaderId: r.leader_id ? String(r.leader_id) : null,
     teamTag: r.team_tag ? String(r.team_tag) : null,
     mustChangePassword: Boolean(r.must_change_password),
+    permissionMode: r.permission_mode === "total" ? "total" : "normal",
     onboarded: Boolean(r.onboarded),
     createdAt: ms(r.created_at),
     disabledAt: r.disabled_at ? ms(r.disabled_at) : null,
@@ -339,6 +340,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (patch.areaRole) await pool.query("UPDATE users SET area_role = $1 WHERE id = $2", [patch.areaRole, id]);
       if (patch.leaderId !== undefined) await pool.query("UPDATE users SET leader_id = $1 WHERE id = $2", [patch.leaderId && isUuid(patch.leaderId) ? patch.leaderId : null, id]);
       if (patch.teamTag !== undefined) await pool.query("UPDATE users SET team_tag = $1 WHERE id = $2", [patch.teamTag, id]);
+      if (patch.permissionMode) await pool.query("UPDATE users SET permission_mode = $1 WHERE id = $2", [patch.permissionMode, id]);
       if (patch.mustChangePassword !== undefined) await pool.query("UPDATE users SET must_change_password = $1 WHERE id = $2", [patch.mustChangePassword, id]);
     },
 

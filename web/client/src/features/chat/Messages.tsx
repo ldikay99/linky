@@ -4,6 +4,7 @@ import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
 import { copyText as copyToClipboard, Markdown } from "../../ui/Markdown";
+import { MODE_LABEL } from "./PermissionPicker";
 import { Button, IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
 
 function pretty(text?: string) {
@@ -36,9 +37,10 @@ function ToolCard({ part }: { part: ToolPart }) {
 }
 
 const APPROVAL_STATUS: Record<ApprovalPart["status"], string> = {
-  pending: "Esperando tu aprobación",
-  approved: "Aprobado y aplicado",
-  rejected: "Cancelado: no se escribió nada",
+  pending: "Espera tu permiso",
+  approved: "Permitido y aplicado",
+  rejected: "No permitido: no se escribió nada",
+  replaced: "Ya no aplica: otro permiso ocupó su lugar o se retiró",
   failed: "No se aplicó",
   uncertain: "Resultado incierto: hay que conciliar antes de repetir",
 };
@@ -67,11 +69,25 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
   const titleId = useId();
   const pending = part.status === "pending";
   const working = pending && choice !== null && busy;
-  const statusText = working ? (choice ? "Aplicando…" : "Cancelando…") : pending && part.blocked ? "No se puede aprobar todavía" : APPROVAL_STATUS[part.status];
+  const statusText = part.auto
+    ? part.status === "pending"
+      ? "Aplicando…"
+      : part.status === "approved"
+        ? `Aplicado sin preguntar · modo ${MODE_LABEL[part.auto]}`
+        : APPROVAL_STATUS[part.status]
+    : working
+      ? choice
+        ? "Aplicando…"
+        : "Un momento…"
+      : pending && part.blocked
+        ? "No se puede permitir todavía"
+        : APPROVAL_STATUS[part.status];
   const fields = part.fields ?? [];
+  // Ya resuelta: basta con qué era; el resto queda en el detalle.
+  const brief = !pending && part.summary.length > 3 && !fields.length;
   const bad = part.status === "failed" || part.status === "uncertain";
   return (
-    <section className={`approval approval--${part.status}`} aria-labelledby={titleId}>
+    <section id={`permiso-${part.id}`} className={`approval approval--${part.status}`} aria-labelledby={titleId}>
       <div className="approval__head">
         <span className="approval__icon">
           <Icon name={bad ? "alert" : part.status === "approved" ? "check" : "shield"} size={18} />
@@ -82,6 +98,7 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
           </p>
           <p className="approval__status" aria-live="polite">
             {statusText}
+            {pending && !part.auto && part.why ? ` · ${part.why}` : ""}
           </p>
         </div>
       </div>
@@ -100,7 +117,7 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
       ) : (
         part.summary.length > 0 && (
           <ul className="approval__summary">
-            {part.summary.map((l, i) => (
+            {(brief ? part.summary.slice(0, 2) : part.summary).map((l, i) => (
               <li key={i}>{l}</li>
             ))}
           </ul>
@@ -130,10 +147,17 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
       {part.result && !pending && (
         <details className="approval__result">
           <summary>Ver detalle</summary>
+          {brief && (
+            <ul className="approval__summary">
+              {part.summary.map((l, i) => (
+                <li key={i}>{l}</li>
+              ))}
+            </ul>
+          )}
           <pre>{pretty(part.result)}</pre>
         </details>
       )}
-      {pending && (
+      {pending && !part.auto && (
         <div className="approval__actions">
           {!part.blocked && (
             <Button
@@ -146,7 +170,7 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
                 onDecide(part.id, true);
               }}
             >
-              Aprobar
+              Permitir
             </Button>
           )}
           <Button
@@ -159,7 +183,7 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
               onDecide(part.id, false);
             }}
           >
-            Cancelar
+            No permitir
           </Button>
         </div>
       )}

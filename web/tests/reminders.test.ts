@@ -158,7 +158,7 @@ describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
     expect(await store.reminders(ana.id)).toHaveLength(1);
     f.clock.t += 1;
     expect((await reminders.view(ana)).reminders).toHaveLength(1); // se muestra lo guardado y se revisa por detrás
-    await new Promise((r) => setTimeout(r, 20));
+    await vi.waitFor(async () => expect(await store.reminders(ana.id)).toEqual([]), 5_000);
     expect((await reminders.view(ana)).summary).toBe("Tu registro del mes está al día.");
   });
 

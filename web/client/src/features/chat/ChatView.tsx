@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import type { Attachment, NoticePart, SessionInfo } from "../../../../shared/protocol";
+import type { ApprovalPart, Attachment, NoticePart, PermissionMode, SessionInfo } from "../../../../shared/protocol";
 import type { ChatState } from "../../state/useChat";
 import { HelloMascot, Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
@@ -15,7 +15,7 @@ const SUGGESTIONS: Array<{ icon: IconName; title: string; text: string }> = [
   { icon: "plug", title: "Mis conexiones", text: "Revisa el estado de mis conexiones." },
 ];
 
-export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed, onToggleSidebar, banner }: { banner?: ReactNode; chat: ChatState; session: SessionInfo; onOpenFile: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>) => void; sidebarCollapsed: boolean; onToggleSidebar: () => void }) {
+export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed, onToggleSidebar, banner, onMode }: { onMode: (m: PermissionMode) => void; banner?: ReactNode; chat: ChatState; session: SessionInfo; onOpenFile: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>) => void; sidebarCollapsed: boolean; onToggleSidebar: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const [stick, setStick] = useState(true);
@@ -49,6 +49,10 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
   const empty = chat.messages.length === 0 && !chat.loading;
   const compact = useMedia(COMPACT_QUERY);
   const title = chat.conversations.find((c) => c.id === chat.activeId)?.title ?? "Nueva conversación";
+  // Permiso pendiente más arriba en la conversación: se recuerda junto al cuadro de escribir hasta que se decida.
+  const waiting = chat.messages.slice(0, -1).flatMap((m) => (m.parts ?? []).filter((p): p is ApprovalPart => p.type === "approval" && p.status === "pending"));
+  const about = (p: ApprovalPart) => p.summary.find((l) => l.startsWith("Título: "))?.slice(8) ?? p.fields?.[0]?.value ?? p.summary[0] ?? "";
+  const showWaiting = () => document.getElementById(`permiso-${waiting[0]?.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const lastId = chat.messages[chat.messages.length - 1]?.id;
 
   return (
@@ -136,7 +140,14 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
       </button>
 
       <div className="chat__composer">
-        <Composer ref={composer} busy={chat.busy} onSend={chat.send} onStop={chat.stop} stt={session.stt} maxUploadMb={session.maxUploadMb} onOpen={(a) => onOpenFile(a, [a])} placeholder="Escribe o dicta lo que hiciste…" />
+        {waiting.length > 0 && (
+          <button type="button" className="waiting" onClick={showWaiting}>
+            <Icon name="shield" size={15} />
+            <span className="waiting__text">{waiting.length === 1 ? `Espera tu permiso: ${waiting[0].title}${about(waiting[0]) ? ` · ${about(waiting[0])}` : ""}` : `${waiting.length} permisos esperan tu decisión`}</span>
+            <span className="waiting__go">Ver</span>
+          </button>
+        )}
+        <Composer mode={session.user.permissionMode} onMode={onMode} ref={composer} busy={chat.busy} onSend={chat.send} onStop={chat.stop} stt={session.stt} maxUploadMb={session.maxUploadMb} onOpen={(a) => onOpenFile(a, [a])} placeholder="Escribe o dicta lo que hiciste…" />
       </div>
 
       <div className={`dropzone ${dragging ? "is-active" : ""}`} aria-hidden={!dragging}>

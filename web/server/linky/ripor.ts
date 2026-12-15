@@ -130,7 +130,7 @@ export async function runRiporPreview(tool: RiporPreviewTool, args: string[], ws
 export function riporApprovalCard(history: StoredHistory): ApprovalCard & { shown?: string } {
   const shown = history.ripor;
   if (!shown) {
-    return { title: "Registrar en Ripor", summary: [], blocked: "No hay una vista previa vigente de Ripor. Pide una nueva antes de aprobar." };
+    return { title: "Registrar en Ripor", summary: [], blocked: "No hay una vista previa vigente de Ripor. Pide una nueva antes de permitirla." };
   }
   return { ...shown.card, shown: shown.id };
 }

@@ -119,7 +119,7 @@ export function Tooltip({ text, side = "top", disabled, children }: { text: stri
   );
 }
 
-export type MenuItem = { id: string; label: string; icon?: IconName; danger?: boolean; disabled?: boolean; hint?: string; onSelect: () => void } | { id: string; separator: true };
+export type MenuItem = { id: string; label: string; icon?: IconName; danger?: boolean; disabled?: boolean; hint?: string; /** Segunda línea que explica la opción. */ detail?: string; /** Opción de una lista excluyente: marca la elegida. */ checked?: boolean; onSelect: () => void } | { id: string; separator: true };
 
 /** Menú anclado: se abre hacia donde haya espacio, se cierra con clic fuera, Escape o al cambiar el tamaño. */
 export function Menu({ anchor, open, onClose, items, side = "top", align = "start", header }: { anchor: RefObject<HTMLElement | null>; open: boolean; onClose: () => void; items: MenuItem[]; side?: Side; align?: "start" | "center" | "end"; header?: ReactNode }) {
@@ -181,8 +181,9 @@ export function Menu({ anchor, open, onClose, items, side = "top", align = "star
           <button
             key={it.id}
             type="button"
-            role="menuitem"
-            className={`menu__item ${it.danger ? "is-danger" : ""}`}
+            role={it.checked === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={it.checked}
+            className={`menu__item ${it.danger ? "is-danger" : ""} ${it.detail ? "has-detail" : ""}`}
             disabled={it.disabled}
             onClick={() => {
               onClose();
@@ -190,7 +191,11 @@ export function Menu({ anchor, open, onClose, items, side = "top", align = "star
             }}
           >
             {it.icon && <Icon name={it.icon} size={16} />}
-            <span className="menu__label">{it.label}</span>
+            <span className="menu__label">
+              {it.label}
+              {it.detail && <span className="menu__detail">{it.detail}</span>}
+            </span>
+            {it.checked && <Icon name="check" size={16} />}
             {it.hint && <span className="menu__hint">{it.hint}</span>}
           </button>
         ),

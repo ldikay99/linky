@@ -6,14 +6,6 @@ Lo que el código no hace todavía. El alcance de la versión del área está en
 aprobación de hoy, en [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Al terminar cada punto se actualiza el documento que
 lo describe y se quita de aquí.
 
-## Modos de permiso
-
-- [ ] Cada persona elige su modo:
-  - **Acceso total**: solo pide permiso para borrar.
-  - **Normal**: pide permiso para borrar y para lo que tenga riesgo, sin preguntar a cada paso.
-- [ ] El permiso aparece en el chat con Permitir o No permitir. Si la persona escribe otra cosa, el asistente sigue con
-  lo demás y le recuerda el permiso pendiente; si lo niega o pide un cambio, ajusta lo que hará y pide el permiso nuevo.
-
 ## Conectores
 
 - [ ] Cada conector se valida al guardarlo y muestra cuenta, vencimiento, última revisión y un error claro, con

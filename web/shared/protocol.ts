@@ -1,6 +1,6 @@
 /** Contrato entre el cliente y el servidor web de Linky (API REST + eventos del chat por SSE). */
 import type { z } from "zod";
-import type { AreaRole, Role, Tenancy } from "./roles.js";
+import type { AreaRole, PermissionMode, Role, Tenancy } from "./roles.js";
 import type { Schemas } from "./schemas.js";
 
 export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text";
@@ -39,8 +39,12 @@ export type ApprovalPart = ApprovalCard & {
   type: "approval";
   id: string;
   toolName: string;
-  /** uncertain: no se sabe si la escritura quedó; se concilia antes de repetir. */
-  status: "pending" | "approved" | "rejected" | "failed" | "uncertain";
+  /** uncertain: no se sabe si la escritura quedó; se concilia antes de repetir. replaced: otro permiso ocupó su lugar. */
+  status: "pending" | "approved" | "rejected" | "failed" | "uncertain" | "replaced";
+  /** Por qué se pide permiso, en una frase. */
+  why?: string;
+  /** Se aplicó sin preguntar, por el modo de permiso de la persona. */
+  auto?: PermissionMode;
   /** Salida completa de la escritura (detalle). */
   result?: string;
   /** Resultado en palabras para la persona. */
@@ -89,7 +93,7 @@ export type AiStatus = { configured: boolean; provider: string | null; model: st
 
 export type SessionInfo = {
   /** areaRole: el que rige (null en modo single: rige el perfil). mustChangePassword: debe cambiar la contraseña inicial. */
-  user: { id: string; name: string; email: string | null; role: Role; areaRole: AreaRole | null; mustChangePassword: boolean };
+  user: { id: string; name: string; email: string | null; role: Role; areaRole: AreaRole | null; mustChangePassword: boolean; permissionMode: PermissionMode };
   csrf: string;
   ai: AiStatus;
   stt: "server" | "browser";
@@ -101,7 +105,7 @@ export type SessionInfo = {
   version: string;
 };
 
-export type { AreaRole, Role, Tenancy } from "./roles.js";
+export type { AreaRole, PermissionMode, Role, Tenancy } from "./roles.js";
 
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
 export type AdminUser = {
