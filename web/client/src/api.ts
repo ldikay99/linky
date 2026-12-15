@@ -141,6 +141,8 @@ export const api = {
 
   conversations: () => request<ConversationSummary[]>("GET", "/api/conversations"),
   conversation: (id: string) => request<Conversation>("GET", `/api/conversations/${id}`),
+  stopChat: (id: string) => request<{ ok: true; stopped: boolean }>("POST", `/api/conversations/${id}/stop`, {}),
+  workingChats: () => request<{ ids: string[] }>("GET", "/api/chat/working"),
   rename: (id: string, title: string) => request<{ ok: true }>("PATCH", `/api/conversations/${id}`, { title }),
   remove: (id: string) => request<{ ok: true }>("DELETE", `/api/conversations/${id}`),
 
@@ -248,26 +250,39 @@ export async function transcribe(audio: Blob, context = "", signal?: AbortSignal
   return data.text ?? "";
 }
 
-/** POST que responde por SSE; cada evento llega a onEvent. */
-export async function stream(body: unknown, onEvent: (e: StreamEvent) => void, signal: AbortSignal): Promise<void> {
-  const res = await send("POST", "/api/chat", { headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body), signal });
+/** Lee una respuesta SSE; cada evento llega a onEvent. Devuelve si el servidor la cerró completa (evento «done»). */
+async function readEvents(res: Response, onEvent: (e: StreamEvent) => void): Promise<boolean> {
   if (!res.ok || !res.body) {
     const data = (await res.json().catch(() => ({}))) as ErrorBody;
-    throw new ApiError(data.error ?? MSG.internal, res.status);
+    throw new ApiError(data.error ?? MSG.internal, res.status, data.code);
   }
   const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
+  let finished = false;
   for (;;) {
     const { value, done } = await reader.read();
-    if (done) break;
+    if (done) return finished;
     buffer += value;
     let i: number;
     while ((i = buffer.indexOf("\n\n")) >= 0) {
       const chunk = buffer.slice(0, i);
       buffer = buffer.slice(i + 2);
       for (const line of chunk.split("\n")) {
-        if (line.startsWith("data: ")) onEvent(JSON.parse(line.slice(6)) as StreamEvent);
+        if (!line.startsWith("data: ")) continue;
+        const e = JSON.parse(line.slice(6)) as StreamEvent;
+        finished ||= e.type === "done";
+        onEvent(e);
       }
     }
   }
+}
+
+/** Pide un turno y lo sigue en vivo. Cortar la señal solo deja de mirarlo: el turno sigue en el servidor. */
+export async function stream(body: unknown, onEvent: (e: StreamEvent) => void, signal: AbortSignal): Promise<boolean> {
+  return readEvents(await send("POST", "/api/chat", { headers: { "Content-Type": "application/json", Accept: "text/event-stream" }, body: JSON.stringify(body), signal }), onEvent);
+}
+
+/** Vuelve a un chat: primero la conversación como va y después lo que falte en vivo. */
+export async function followChat(id: string, onEvent: (e: StreamEvent) => void, signal: AbortSignal): Promise<boolean> {
+  return readEvents(await send("GET", `/api/conversations/${id}/stream`, { headers: { Accept: "text/event-stream" }, signal }), onEvent);
 }

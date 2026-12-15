@@ -780,6 +780,10 @@ kbd {
   pointer-events: none;
   width: min(92vw, 460px);
 }
+/* Con el chat a la vista, encima del cuadro de escribir: un aviso no tapa lo que la persona escribe. */
+body:has(.chat__composer) .toasts {
+  bottom: 128px;
+}
 .toast {
   display: flex;
   align-items: center;
@@ -1118,6 +1122,9 @@ kbd {
   background: var(--text-1);
 }
 .conv__open {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1;
   min-width: 0;
   height: 36px;
@@ -1132,16 +1139,51 @@ kbd {
 }
 .conv__title {
   display: block;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+/* Trabajando (tres puntos) o con una respuesta que la persona aún no ha visto (punto). */
+.conv__working {
+  display: inline-flex;
+  flex: none;
+  margin-left: auto;
+  gap: 3px;
+}
+.conv__working span {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-2);
+  animation: bounce 1.2s var(--ease) infinite;
+}
+.conv__working span:nth-child(2) {
+  animation-delay: 0.15s;
+}
+.conv__working span:nth-child(3) {
+  animation-delay: 0.3s;
+}
+.conv__unseen {
+  flex: none;
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-1);
+}
 .conv__actions {
   display: flex;
   gap: 1px;
-  padding-right: 4px;
+  position: absolute;
+  right: 4px;
   opacity: 0;
   transition: opacity var(--t-fast);
+}
+/* Los botones solo ocupan lugar cuando se ven: sin ellos, el título usa todo el ancho. */
+.conv:hover .conv__open,
+.conv:focus-within .conv__open {
+  padding-right: 68px;
 }
 .conv:hover .conv__actions,
 .conv:focus-within .conv__actions {
@@ -1150,6 +1192,9 @@ kbd {
 @media (hover: none) {
   .conv__actions {
     opacity: 1;
+  }
+  .conv__open {
+    padding-right: 68px;
   }
 }
 .conv__confirm {

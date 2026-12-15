@@ -8,6 +8,8 @@ export const PASSWORD_MAX = 128;
 export const LIMITS = {
   messageChars: 32_000,
   attachments: 12,
+  /** Chats trabajando a la vez por persona (puede tener todos los chats que quiera). */
+  workingChats: 3,
   titleChars: 120,
   /** Texto pegado más largo que esto se adjunta como archivo (el modelo lo lee igual, y el chat queda legible). */
   pasteAsFileChars: 4_000,

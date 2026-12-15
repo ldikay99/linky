@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, OnboardingStepId, SessionInfo } from "../../shared/protocol";
 import { canManagePeople, isAdmin } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
@@ -63,6 +63,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [viewer, setViewer] = useState<{ items: Attachment[]; index: number } | null>(null);
   const isMobile = useRef(window.matchMedia("(max-width: 860px)"));
 
+  const { conversations, activeId, unseen, open, rename, remove, clearAll } = chat;
   const loadConnectors = connectors.load;
   useEffect(() => {
     void loadConnectors();
@@ -80,7 +81,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        void chat.open(null);
+        void open(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "b") {
         e.preventDefault();
@@ -89,44 +90,44 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [chat]);
+  }, [open]);
 
-  const toggleSidebar = () => (isMobile.current.matches ? setMobileOpen((o) => !o) : setCollapsed((c) => !c));
-  const closeMobile = () => setMobileOpen(false);
+  const toggleSidebar = useCallback(() => (isMobile.current.matches ? setMobileOpen((o) => !o) : setCollapsed((c) => !c)), []);
+  const closeMobile = useCallback(() => setMobileOpen(false), []);
+  const onOpenFile = useCallback((a: Attachment, all: Attachment[]) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) }), []);
+  const onAction = useCallback((a: "open-connectors" | "open-onboarding") => {
+    if (a === "open-connectors") return setPanel(true);
+    setOnboardingAt(undefined);
+    setOnboarding(true);
+  }, []);
 
-  const finishOnboarding = async () => {
-    setOnboarding(false);
-    if (!session.onboarded) {
-      await api.completeOnboarding().catch(() => undefined);
-      onSession({ ...session, onboarded: true });
-    }
-  };
-
-  if (onboarding) {
-    // "Terminar después" también cuenta como visto: la configuración sigue disponible en la barra lateral.
-    return <Onboarding session={session} startAt={onboardingAt} connectors={connectors.data} reload={() => void connectors.load(true)} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
-  }
-
-  return (
-    <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
+  const connectorsState = connectors.loading && !connectors.data ? "busy" : connectors.aggregate;
+  const remindersCount = reminders.count;
+  // El chat abierto cuenta como trabajando desde que se envía, antes de que el servidor lo confirme.
+  const working = useMemo(() => (chat.busy && activeId ? new Set([...chat.working, activeId]) : chat.working), [chat.busy, chat.working, activeId]);
+  // La barra no se vuelve a dibujar con cada tanda de texto del chat.
+  const sidebar = useMemo(
+    () => (
       <Sidebar
         session={session}
         collapsed={collapsed}
         mobileOpen={mobileOpen}
-        conversations={chat.conversations}
-        activeId={chat.activeId}
-        connectorsState={connectors.loading && !connectors.data ? "busy" : connectors.aggregate}
+        conversations={conversations}
+        activeId={activeId}
+        working={working}
+        unseen={unseen}
+        connectorsState={connectorsState}
         onToggle={toggleSidebar}
         onNew={() => {
-          void chat.open(null);
+          void open(null);
           closeMobile();
         }}
         onOpen={(id) => {
-          void chat.open(id);
+          void open(id);
           closeMobile();
         }}
-        onRename={(id, t) => void chat.rename(id, t)}
-        onDelete={(id) => void chat.remove(id)}
+        onRename={(id, t) => void rename(id, t)}
+        onDelete={(id) => void remove(id)}
         onConnectors={() => {
           setPanel(true);
           closeMobile();
@@ -135,7 +136,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setRemindersOpen(true);
           closeMobile();
         }}
-        remindersCount={reminders.count}
+        remindersCount={remindersCount}
         onMemory={() => {
           setMemoryOpen(true);
           closeMobile();
@@ -154,7 +155,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           try {
             const r = await api.deleteMyData();
             clearFileCache();
-            await chat.clearAll();
+            await clearAll();
             toast("ok", `Se borraron ${r.conversations} conversación(es), ${r.memories} recuerdo(s) y fragmento(s) de memoria y ${r.files} adjunto(s)${r.space === "space" ? ", y tu espacio de Linky en este servidor" : ""}.`);
             // Con el espacio borrado, las conexiones cambiaron: se revisan de nuevo.
             if (r.space === "space") void loadConnectors(true);
@@ -184,18 +185,34 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         }}
         onCloseMobile={closeMobile}
       />
+    ),
+    [session, collapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, remindersCount, toggleSidebar, closeMobile, open, rename, remove, clearAll, toast, loadConnectors],
+  );
+
+  const finishOnboarding = async () => {
+    setOnboarding(false);
+    if (!session.onboarded) {
+      await api.completeOnboarding().catch(() => undefined);
+      onSession({ ...session, onboarded: true });
+    }
+  };
+
+  if (onboarding) {
+    // "Terminar después" también cuenta como visto: la configuración sigue disponible en la barra lateral.
+    return <Onboarding session={session} startAt={onboardingAt} connectors={connectors.data} reload={() => void connectors.load(true)} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
+  }
+
+  return (
+    <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
+      {sidebar}
       <ChatView
         chat={chat}
         banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setRemindersOpen(true)} />}
         session={session}
         sidebarCollapsed={collapsed}
         onToggleSidebar={toggleSidebar}
-        onOpenFile={(a, all) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) })}
-        onAction={(a) => {
-          if (a === "open-connectors") return setPanel(true);
-          setOnboardingAt(undefined);
-          setOnboarding(true);
-        }}
+        onOpenFile={onOpenFile}
+        onAction={onAction}
       />
       <ReminderPanel open={remindersOpen} onClose={() => setRemindersOpen(false)} state={reminders} onRegister={(prompt) => void chat.ask(prompt)} />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />

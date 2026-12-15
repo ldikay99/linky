@@ -20,7 +20,7 @@ function groupOf(ts: number) {
   return "Anteriores";
 }
 
-function Row({ c, active, onOpen, onRename, onDelete }: { c: ConversationSummary; active: boolean; onOpen: () => void; onRename: (t: string) => void; onDelete: () => void }) {
+function Row({ c, active, working, unseen, onOpen, onRename, onDelete }: { c: ConversationSummary; active: boolean; working: boolean; unseen: boolean; onOpen: () => void; onRename: (t: string) => void; onDelete: () => void }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState(c.title);
   const [confirm, setConfirm] = useState(false);
@@ -60,6 +60,15 @@ function Row({ c, active, onOpen, onRename, onDelete }: { c: ConversationSummary
     <div className={`conv ${active ? "is-active" : ""}`} onMouseLeave={() => setConfirm(false)}>
       <button type="button" className="conv__open" onClick={onOpen} title={c.title}>
         <span className="conv__title">{c.title}</span>
+        {working ? (
+          <span className="conv__working" role="img" aria-label="Trabajando" title="Linky está trabajando en este chat">
+            <span />
+            <span />
+            <span />
+          </span>
+        ) : (
+          unseen && <span className="conv__unseen" role="img" aria-label="Respuesta nueva" title="Terminó mientras estabas en otro chat" />
+        )}
       </button>
       <div className="conv__actions">
         {confirm ? (
@@ -91,6 +100,8 @@ export function Sidebar({
   mobileOpen,
   conversations,
   activeId,
+  working,
+  unseen,
   connectorsState,
   onToggle,
   onNew,
@@ -117,6 +128,9 @@ export function Sidebar({
   mobileOpen: boolean;
   conversations: ConversationSummary[];
   activeId: string | null;
+  /** Chats con un turno en curso y chats que terminaron mientras la persona miraba otro. */
+  working: ReadonlySet<string>;
+  unseen: ReadonlySet<string>;
   connectorsState: ConnectorState | "busy";
   onToggle: () => void;
   onNew: () => void;
@@ -307,7 +321,7 @@ export function Sidebar({
             <section key={g} className="conv-group">
               <h3 className="conv-group__title">{g}</h3>
               {list.map((c) => (
-                <Row key={c.id} c={c} active={c.id === activeId} onOpen={() => onOpen(c.id)} onRename={(t) => onRename(c.id, t)} onDelete={() => onDelete(c.id)} />
+                <Row key={c.id} c={c} active={c.id === activeId} working={working.has(c.id)} unseen={unseen.has(c.id)} onOpen={() => onOpen(c.id)} onRename={(t) => onRename(c.id, t)} onDelete={() => onDelete(c.id)} />
               ))}
             </section>
           ))}

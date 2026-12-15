@@ -36,17 +36,21 @@ const HYDRATE_LAST_USER_TURNS = 4;
 const busy = new Set<string>();
 
 export const INTERRUPTED_TOOL = "Se detuvo antes de terminar.";
-export const INTERRUPTED_NOTICE = "Me detuve porque saliste de este chat antes de que terminara. Pídemelo de nuevo cuando quieras.";
+export const INTERRUPTED_NOTICE = "Linky se reinició antes de terminar esta respuesta. Pídemelo de nuevo cuando quieras.";
+export const STOPPED_NOTICE = "Detenido. Pídemelo de nuevo cuando quieras.";
+/** Cada cuánto se guarda una respuesta larga mientras se escribe. */
+const SAVE_EVERY_MS = 5_000;
 
 /**
- * Un turno cortado (la persona cambió de chat o recargó) no deja herramientas «en curso» para siempre: quedan como
- * detenidas, con un aviso. También arregla conversaciones guardadas antes de este cambio, al abrirlas.
+ * Una respuesta cortada (la persona la detuvo o el servidor se apagó) no queda «en curso» para siempre: sus herramientas
+ * quedan como detenidas, con un aviso. Se aplica al detener, al abrir la conversación y antes del siguiente turno.
  */
 export function closeInterrupted(transcript: UiMessage[], withNotice: boolean): boolean {
   let changed = false;
   for (const m of transcript) {
     if (m.role !== "assistant" || !m.parts) continue;
-    let cut = false;
+    let cut = Boolean(m.live);
+    delete m.live;
     for (const p of m.parts) {
       if (p.type === "tool" && p.status === "running") {
         Object.assign(p, { status: "error", output: INTERRUPTED_TOOL });
@@ -58,9 +62,6 @@ export function closeInterrupted(transcript: UiMessage[], withNotice: boolean): 
   }
   return changed;
 }
-
-/** ¿Hay un turno corriendo en esta conversación? */
-export const isRunning = (userId: string, conversationId: string) => busy.has(`${userId}:${conversationId}`);
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}\n…(recortado)` : s);
 
@@ -138,7 +139,8 @@ function areaContext(deps: Deps, user: UserRow): Pick<ToolContext, "areaRole" | 
   };
 }
 
-export async function runTurn(deps: Deps, user: UserRow, conversationId: string, input: TurnInput, emit: Emit, signal: AbortSignal): Promise<void> {
+/** `live`: entrega la conversación en memoria apenas se carga, para quien se enganche a mitad del turno (ver jobs.ts). */
+export async function runTurn(deps: Deps, user: UserRow, conversationId: string, input: TurnInput, emit: Emit, signal: AbortSignal, live?: (transcript: UiMessage[]) => void): Promise<void> {
   const lock = `${user.id}:${conversationId}`;
   if (busy.has(lock)) throw expected(MSG.busyConversation, 409);
   busy.add(lock);
@@ -147,7 +149,11 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
     const ctx: ToolContext = { user, ...areaContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
-    const save = () => deps.store.saveConversation(user.id, conversationId, { transcript, history });
+    closeInterrupted(transcript, true);
+    live?.(transcript);
+    // Los guardados van en orden: el de mitad de turno nunca pisa al final.
+    let saving: Promise<void> = Promise.resolve();
+    const save = () => (saving = saving.catch(() => undefined).then(() => deps.store.saveConversation(user.id, conversationId, { transcript, history })));
 
     if (input.kind === "message") {
       const text = input.text.trim().slice(0, LIMITS.messageChars);
@@ -164,6 +170,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
         await deps.store.renameConversation(user.id, conversationId, title);
         emit({ type: "conversation", id: conversationId, title });
       }
+      await save(); // lo que pidió la persona queda guardado aunque el turno no termine
     } else {
       const settled = await settleApproval(deps, user, conversationId, input, ctx, transcript, emit);
       await save();
@@ -173,44 +180,61 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       }
     }
 
-    const assistant: UiMessage = { id: randomUUID(), role: "assistant", createdAt: Date.now(), parts: [] };
+    const assistant: UiMessage = { id: randomUUID(), role: "assistant", createdAt: Date.now(), parts: [], live: true };
     transcript.push(assistant);
     emit({ type: "message", message: assistant });
     const parts = assistant.parts!;
+    let dirty = false;
     const pushText = (delta: string) => {
+      dirty = true;
       const last = parts[parts.length - 1];
       if (last?.type === "text") last.text += delta;
       else parts.push({ type: "text", text: delta });
       emit({ type: "text", delta });
     };
     const pushPart = (part: ToolPart | ApprovalPart | Extract<UiPart, { type: "notice" }>) => {
+      dirty = true;
       parts.push(part);
       emit({ type: "part", part });
     };
     const patchTool = (id: string, patch: Partial<ToolPart>) => {
       const p = parts.find((x) => x.type === "tool" && x.id === id) as ToolPart | undefined;
+      dirty = true;
       if (p) Object.assign(p, patch);
       emit({ type: "part-update", id, patch });
     };
+    const said = () => parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n");
+    const autosave = setInterval(() => {
+      if (!dirty) return;
+      dirty = false;
+      void save().catch(() => undefined);
+    }, SAVE_EVERY_MS);
+    const known = history.messages.length;
 
     try {
       if (deps.ai.model) await modelTurn(deps, user, ctx, history, { pushText, pushPart, patchTool }, signal);
       else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool });
     } catch (e) {
       if (!signal.aborted) pushPart({ type: "notice", tone: "error", text: aiErrorMessage(e) });
+    } finally {
+      clearInterval(autosave);
     }
     if (signal.aborted) {
-      closeInterrupted([assistant], false);
-      parts.push({ type: "notice", tone: "info", text: INTERRUPTED_NOTICE });
+      for (const p of parts) if (p.type === "tool" && p.status === "running") patchTool(p.id, { status: "error", output: INTERRUPTED_TOOL });
+      pushPart({ type: "notice", tone: "info", text: signal.reason === "shutdown" ? INTERRUPTED_NOTICE : STOPPED_NOTICE });
+    }
+    delete assistant.live;
+    // Una respuesta a medias también queda en el contexto: si la persona dice «sigue», el modelo sabe qué alcanzó a decir.
+    if (deps.ai.model && history.messages.length === known && said()) {
+      history.messages.push({ role: "assistant", content: [{ type: "text", text: `${said()}\n\n(Respuesta sin terminar.)` }] });
     }
     if (!parts.length) transcript.pop();
     await save();
     emit({ type: "done" });
     // Se indexa el turno en segundo plano para poder encontrarlo después (memoria entre chats).
-    const said = parts.filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n");
     const asked = input.kind === "message" ? input.text : "";
     // (sin modelo, las respuestas son ayudas fijas: no aportan a la memoria)
-    if (deps.ai.model) void deps.memory.indexTurn(user.id, conversationId, asked, said).catch(() => undefined);
+    if (deps.ai.model && signal.reason !== "deleted") void deps.memory.indexTurn(user.id, conversationId, asked, said()).catch(() => undefined);
   } finally {
     busy.delete(lock);
   }

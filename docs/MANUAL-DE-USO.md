@@ -104,6 +104,12 @@ npm run linky -- doctor                        # todo en verde
 
 El proyecto de Ripor es el de tu **área**, distinto de los proyectos de Azure.
 
+## Varios chats a la vez
+
+Linky sigue trabajando aunque cambies de chat, recargues o cierres la pestaña; al volver ves lo que lleva y lo que falta.
+Puedes tener todos los chats que quieras y hasta 3 trabajando a la vez. En la barra lateral, los tres puntos marcan los
+que están trabajando y el punto blanco, los que terminaron mientras mirabas otro. **Detener** para solo el chat abierto.
+
 ## Registrar tu día por chat
 
 Escribe o dicta (micrófono del cuadro de mensaje, o `Ctrl`/`⌘` + `Shift` + `Espacio`). Ejemplos:

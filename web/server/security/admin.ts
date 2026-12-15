@@ -20,7 +20,7 @@ import { PASSWORD_PARAMS, hashPassword, type Argon2Params } from "./password.js"
 const ADMIN = { config: { role: "admin" as const } };
 const LIMITED = { config: { role: "admin" as const, rateLimit: { max: 30, timeWindow: "1 minute" } } };
 
-export function registerAdminRoutes(app: FastifyInstance, { store, passwordParams }: { store: Store; passwordParams?: Argon2Params }) {
+export function registerAdminRoutes(app: FastifyInstance, { store, passwordParams, onDisabled }: { store: Store; passwordParams?: Argon2Params; onDisabled?: (userId: string) => Promise<void> }) {
   const params = passwordParams ?? PASSWORD_PARAMS;
 
   async function view(u: UserRow): Promise<AdminUser> {
@@ -131,8 +131,9 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     if (body.disabled !== undefined && body.disabled !== Boolean(u.disabledAt)) {
       await store.updateUser(u.id, { disabledAt: body.disabled ? Date.now() : null });
       if (body.disabled) {
-        // Desactivar: no inicia sesión y se cierran sus sesiones.
+        // Desactivar: no inicia sesión, se cierran sus sesiones y se detienen sus chats en curso.
         const n = await store.deleteSessions(u.id);
+        await onDisabled?.(u.id);
         changes.push(`desactivada, ${n} sesiones cerradas`);
       } else changes.push("reactivada");
     }

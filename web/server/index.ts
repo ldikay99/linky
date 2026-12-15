@@ -52,7 +52,7 @@ async function main() {
   if (store.reindexed.indexed) app.log.info({ memoria: store.reindexed }, "memoria indexada para la búsqueda en la base");
   if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");
   auth.register(app);
-  registerRoutes(app, { config, ai, store, files, workspaces, memory, platform, reminders }, connectors);
+  const { jobs } = registerRoutes(app, { config, ai, store, files, workspaces, memory, platform, reminders }, connectors);
 
   if (existsSync(DIST)) {
     await app.register(fastifyStatic, { root: DIST, index: false, wildcard: false, maxAge: "1y", immutable: true, serveDotFiles: false });
@@ -103,6 +103,8 @@ async function main() {
   const stop = async () => {
     stopWatch();
     reminders.stop();
+    // Primero los chats que trabajan (guardan lo que llevan y dejan terminar una escritura aprobada); luego, los procesos.
+    await jobs.shutdown();
     killAllChildren();
     platform.stop();
     await app.close().catch(() => undefined);

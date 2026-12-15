@@ -18,6 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
 import { assertNoRealNetwork, cleanup, expectAzureWrites, expectRiporWrite, proposal, report, runCleanup, world } from "./e2e/day.js";
 import { ME } from "./e2e/fakes.js";
+import { steppedAi } from "./e2e/turns.js";
 import { closeTestStores } from "./stores.js";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -168,6 +169,109 @@ describe("registro de un día desde la interfaz del chat (navegador sin ventana)
     expect(pageErrors).toEqual([]);
     assertNoRealNetwork(w);
   }, 300_000);
+});
+
+describe("chats que siguen trabajando en la interfaz (navegador sin ventana)", () => {
+  it("cambiar de chat o recargar no corta el trabajo; la barra marca los que trabajan y los que terminaron; máximo 3 a la vez", async (ctx) => {
+    if (!browser) {
+      process.stdout.write(`\n  Interfaz: prueba saltada (${skipReason}).\n`);
+      ctx.skip();
+    }
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const { ai, turns } = steppedAi();
+    const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { staticDir: dist, ai });
+    await a.app.listen({ host: "127.0.0.1", port });
+    cleanup.push(() => a.app.close());
+    await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
+    const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
+    await a.store.updateUser(me.id, { onboarded: true });
+
+    const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 768 } });
+    cleanup.push(() => context.close());
+    const page = await context.newPage();
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    // La primera lista de chats llega tarde, pedida antes de crear el primero: no debe borrarlo de la barra.
+    await page.route(
+      "**/api/conversations",
+      async (route) => {
+        const response = await route.fetch();
+        await sleep(4_000);
+        await route.fulfill({ response });
+      },
+      { times: 1 },
+    );
+    await page.goto(origin);
+    await page.getByLabel("Correo").fill("jonathan@ejemplo.com");
+    await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);
+    await page.getByRole("button", { name: "Entrar" }).click();
+
+    const box = page.getByLabel("Mensaje", { exact: true });
+    const row = (title: string) => page.locator(".conv", { hasText: title });
+    const answer = page.locator(".msg--assistant").last();
+    const ask = async (text: string) => {
+      const n = turns.length;
+      await box.fill(text);
+      await box.press("Enter");
+      await until(`empieza «${text}»`, () => turns.length > n, 30_000);
+      return turns[n];
+    };
+    const fresh = () => page.locator(".nav-btn--primary").click();
+
+    await box.waitFor({ timeout: 30_000 });
+    const one = await ask("Revisa mis Tasks del sprint");
+    one.say("Estoy revisando tus Tasks. ");
+    await answer.getByText("Estoy revisando tus Tasks.").waitFor();
+    await sleep(4_500);
+    await row("Revisa mis Tasks").getByLabel("Trabajando").waitFor({ timeout: 5_000 });
+
+    // Otro chat mientras el primero trabaja; el primero sigue y termina fuera de la vista.
+    await fresh();
+    const two = await ask("Resume mis reuniones de la semana");
+    two.say("Tienes tres reuniones confirmadas. ");
+    await answer.getByText("Tienes tres reuniones").waitFor();
+    expect(one.aborted).toBe(false);
+    await shot(page, "trabajando-1-dos-chats");
+
+    // Recargar a mitad: se ve lo escrito y lo que sigue llegando.
+    await page.reload();
+    await answer.getByText("Tienes tres reuniones").waitFor({ timeout: 30_000 });
+    two.say("La primera es el martes a las 9.");
+    await answer.getByText("La primera es el martes a las 9.").waitFor();
+    expect(two.aborted).toBe(false);
+    await page.getByRole("button", { name: "Detener respuesta" }).waitFor();
+
+    await fresh();
+    const three = await ask("Prepara el resumen del mes");
+    three.say("Voy por la segunda semana.");
+    await fresh();
+    await box.fill("Una cuarta tarea");
+    await box.press("Enter");
+    await page.getByText("Ya tienes 3 chats trabajando a la vez.").waitFor();
+    expect(turns).toHaveLength(3);
+    expect(await box.inputValue()).toBe("Una cuarta tarea"); // lo escrito no se pierde
+    await shot(page, "trabajando-2-maximo-tres");
+
+    one.say("Todas cumplen las reglas del área.");
+    one.end();
+    await row("Revisa mis Tasks").getByLabel("Respuesta nueva").waitFor({ timeout: 15_000 });
+    await shot(page, "trabajando-3-termino-fuera-de-la-vista");
+    await row("Revisa mis Tasks").locator(".conv__open").click();
+    await answer.getByText("Estoy revisando tus Tasks. Todas cumplen las reglas del área.").waitFor();
+    await row("Revisa mis Tasks").getByLabel("Respuesta nueva").waitFor({ state: "detached" });
+
+    // Detener solo detiene el chat abierto.
+    await row("Prepara el resumen").locator(".conv__open").click();
+    await page.getByRole("button", { name: "Detener respuesta" }).click();
+    await answer.getByText("Detenido.").waitFor();
+    expect(three.aborted).toBe(true);
+    expect(two.aborted).toBe(false);
+    await shot(page, "trabajando-4-detenido");
+    two.end();
+    await until("no queda ninguno trabajando", async () => (await page.locator(".conv__working").count()) === 0, 15_000);
+    expect(pageErrors).toEqual([]);
+  }, 180_000);
 });
 
 describe("recordatorio del registro diario en la interfaz (navegador sin ventana)", () => {

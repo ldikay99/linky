@@ -14,16 +14,6 @@ lo describe y se quita de aquí.
 - [ ] El permiso aparece en el chat con Permitir o No permitir. Si la persona escribe otra cosa, el asistente sigue con
   lo demás y le recuerda el permiso pendiente; si lo niega o pide un cambio, ajusta lo que hará y pide el permiso nuevo.
 
-## Chat
-
-- [ ] Los trabajos no dependen de la pestaña: hoy `routes.ts` aborta el turno al cerrarse la conexión y `useChat.open()`
-  lo aborta al cambiar de chat (hoy lo cortado queda como detenido, con un aviso). El turno corre en el servidor, guarda sus eventos y la web se vuelve a enganchar al
-  recargar o volver al chat; solo se detiene con Detener. La barra lateral marca los chats que están trabajando.
-- [ ] Cada persona puede tener todos los chats que quiera y hasta 3 trabajando a la vez.
-- [ ] Cada token re-renderiza toda la app (`useChat` vive en `Workspace`, y `onDecide`, `onOpenFile` y `onAction` se
-  pasan como funciones nuevas que anulan el `memo` de `Message`); el desplazamiento suave corre en cada trozo.
-- [ ] Un mensaje enviado mientras el chat trabaja se ignora sin avisar (`useChat.send`).
-
 ## Conectores
 
 - [ ] Cada conector se valida al guardarlo y muestra cuenta, vencimiento, última revisión y un error claro, con

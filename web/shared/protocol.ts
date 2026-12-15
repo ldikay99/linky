@@ -65,14 +65,19 @@ export type UiMessage = {
   text?: string;
   attachments?: Attachment[];
   parts?: UiPart[];
+  /** La respuesta aún se está escribiendo; si queda así sin un turno en curso, es que se cortó. */
+  live?: boolean;
 };
 
-export type ConversationSummary = { id: string; title: string; updatedAt: number };
+/** working: hay un turno en curso en el servidor. */
+export type ConversationSummary = { id: string; title: string; updatedAt: number; working?: boolean };
 
 export type Conversation = ConversationSummary & { messages: UiMessage[] };
 
 export type StreamEvent =
   | { type: "conversation"; id: string; title: string }
+  /** La conversación completa como va: lo primero que recibe quien vuelve a un chat que está trabajando. */
+  | { type: "snapshot"; messages: UiMessage[] }
   | { type: "message"; message: UiMessage }
   | { type: "text"; delta: string }
   | { type: "part"; part: ToolPart | ApprovalPart | NoticePart }

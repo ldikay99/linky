@@ -201,8 +201,35 @@ sequenceDiagram
 - Ripor (`web/server/linky/ripor.ts`): cada preview va a un archivo propio en `scratch/` de la persona y se aplica ese
   archivo con su hash. Aplicado o incierto, se consume: una segunda aprobación no escribe dos veces. Las escrituras de
   Ripor de una persona van de a una.
-- Una escritura aprobada corre hasta el final aunque se cierre la pestaña.
+- Una escritura aprobada corre hasta el final aunque se cierre la pestaña o se pulse Detener.
 - Cada aprobación o rechazo queda en la auditoría.
+
+## Chats que siguen trabajando
+
+Cada turno corre en el servidor (`web/server/chat/jobs.ts`) y no depende de la pestaña que lo pidió.
+
+```mermaid
+sequenceDiagram
+  participant UI as Interfaz
+  participant J as Turnos en curso (jobs.ts)
+  participant E as Motor (engine.ts)
+
+  UI->>J: POST /api/chat
+  J->>E: turno (en el servidor)
+  E-->>J: texto, herramientas, aprobaciones
+  J-->>UI: eventos en vivo (SSE)
+  Note over UI: cambia de chat, recarga o cierra
+  E-->>J: el turno sigue y se guarda cada 5 s
+  UI->>J: GET /api/conversations/:id/stream
+  J-->>UI: conversación como va + lo que falta en vivo
+```
+
+- Hasta 3 turnos a la vez por persona (`LIMITS.workingChats`); el siguiente se rechaza con 409 sin crear un chat vacío.
+- Un turno termina solo, con Detener (`POST /api/conversations/:id/stop`), al borrar su conversación o los datos de la
+  persona, al desactivar su cuenta o al apagar el servidor. Lo escrito hasta ahí se guarda con un aviso.
+- `GET /api/chat/working` da los chats que trabajan sin tocar la base; la barra lateral lo consulta mientras haya alguno
+  fuera de la vista y marca los que terminaron.
+- Los turnos viven en el proceso del servidor: si se cae, la conversación conserva lo último guardado y queda como detenida.
 
 ## Módulos
 
@@ -240,7 +267,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
-| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
+| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y aprobaciones (`tools.ts`), rol de área hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |

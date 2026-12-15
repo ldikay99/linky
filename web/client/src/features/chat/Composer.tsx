@@ -36,7 +36,7 @@ const WAVE = 18;
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const SHORTCUT = `${MOD}+Shift+Espacio`;
 
-export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder }: { ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => void; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
+export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder }: { ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => Promise<boolean>; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending[]>([]);
   const pendingRef = useRef(pending);
@@ -262,10 +262,16 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       voice.stop();
       return;
     }
+    if (busy && (text.trim() || ready.length)) return toast("info", MSG.busyConversation);
     if (!canSend) return;
-    onSend(text.trim(), ready);
+    const sent = { text, pending };
+    void onSend(text.trim(), ready).then((ok) => {
+      if (ok) return sent.pending.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
+      // No se envió (sin cupo, sin conexión): vuelve lo escrito, salvo que la persona ya esté escribiendo otra cosa.
+      setText((t) => t || sent.text);
+      setPending((p) => (p.length ? p : sent.pending));
+    });
     setText("");
-    pending.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
     setPending([]);
   };
 

@@ -2,13 +2,14 @@
  * Rutas de la API. Todas exigen sesión (ver auth.ts) y validan su entrada con las mismas reglas que la interfaz
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { transcribe } from "ai";
 import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
 import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
-import { NEW_TITLE, closeInterrupted, isRunning, runTurn, type Deps } from "./chat/engine.js";
+import { NEW_TITLE, closeInterrupted, runTurn, type Deps, type TurnInput } from "./chat/engine.js";
+import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
 import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
@@ -33,6 +34,36 @@ const VERSION = "0.1.0";
 /** Límite propio de una ruta, por persona (o por IP sin sesión) y por minuto; además del general de 600. */
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 
+/**
+ * Responde por SSE lo que entregue `attach` hasta que termine. Cerrar la conexión solo deja de mirar: el turno sigue en
+ * el servidor. `attach` corre con la respuesta ya abierta.
+ */
+async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Promise<Watch | null> | Watch | null) {
+  reply.hijack();
+  reply.raw.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-store",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
+    "X-Content-Type-Options": "nosniff",
+  });
+  const send: Listener = (e) => {
+    if (!reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
+  };
+  const keepAlive = setInterval(() => !reply.raw.destroyed && reply.raw.write(": ping\n\n"), 15_000);
+  const gone = new Promise<void>((r) => reply.raw.once("close", r));
+  try {
+    const w = await attach(send);
+    if (w) {
+      await Promise.race([w.ended, gone]);
+      w.leave();
+    }
+  } finally {
+    clearInterval(keepAlive);
+    reply.raw.end();
+  }
+}
+
 export function registerRoutes(
   app: FastifyInstance,
   input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params },
@@ -46,6 +77,9 @@ export function registerRoutes(
   const hours = deps.hours ?? createHoursReports();
   watchServerErrors(app, platform);
   const reminders = deps.reminders ?? createReminders({ store, workspaceFor: (u) => workspaces.forUser(u) });
+  const jobs = createJobs();
+  // Antes de cerrar las conexiones: cada turno se corta, guarda lo que lleva y avisa.
+  app.addHook("preClose", () => jobs.shutdown());
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
@@ -95,6 +129,7 @@ export function registerRoutes(
       await store.audit(u.id, "data.delete.blocked", `${uncertain} escrituras inciertas`);
       return bad(reply, MSG.deleteUncertain(uncertain), 409, { code: "uncertain" });
     }
+    await jobs.stopAll(u.id);
     const removed = await store.deleteUserData(u.id);
     await files.removeAll(u.id);
     // Espacio de Linky en disco: completo si es de la web; de la dueña en modo single, solo lo que guarda la web.
@@ -138,17 +173,50 @@ export function registerRoutes(
   });
 
   // ---- conversaciones
-  app.get("/api/conversations", async (req): Promise<ConversationSummary[]> => store.listConversations(user(req).id));
+  app.get("/api/conversations", async (req): Promise<ConversationSummary[]> => {
+    const working = new Set(jobs.working(user(req).id));
+    return (await store.listConversations(user(req).id)).map((c) => (working.has(c.id) ? { ...c, working: true } : c));
+  });
+
+  /** Ids de los chats que están trabajando: la barra lateral lo consulta mientras haya alguno (no toca la base). */
+  app.get("/api/chat/working", async (req) => ({ ids: jobs.working(user(req).id) }));
 
   app.get<{ Params: { id: string } }>("/api/conversations/:id", async (req, reply) => {
     const id = parse(Schemas.id, req.params.id, reply);
     if (!id) return;
     const c = await store.conversation(user(req).id, id);
     if (!c) return bad(reply, MSG.conversationNotFound, 404);
-    // Sin turno corriendo, una herramienta «en curso» quedó de un turno cortado: se muestra como detenida.
-    const messages = c.transcript;
-    if (!isRunning(user(req).id, id)) closeInterrupted(messages, true);
-    return { id, title: c.title, updatedAt: c.updatedAt, messages };
+    const working = jobs.isWorking(user(req).id, id);
+    const messages = jobs.transcript(user(req).id, id) ?? c.transcript;
+    // Sin turno corriendo, una respuesta «en curso» quedó de un turno cortado: se muestra como detenida.
+    if (!working) closeInterrupted(messages, true);
+    return { id, title: c.title, updatedAt: c.updatedAt, working, messages };
+  });
+
+  /** Volver a un chat: la conversación como va y, si sigue trabajando, lo que falta en vivo. */
+  app.get<{ Params: { id: string } }>("/api/conversations/:id/stream", async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const u = user(req);
+    if (!(await store.conversation(u.id, id))) return bad(reply, MSG.conversationNotFound, 404);
+    await streamEvents(reply, async (send) => {
+      const w = await jobs.follow(u.id, id, send);
+      if (w) return w;
+      const c = await store.conversation(u.id, id);
+      if (c) {
+        closeInterrupted(c.transcript, true);
+        send({ type: "snapshot", messages: c.transcript });
+      }
+      send({ type: "done" });
+      return null;
+    });
+  });
+
+  app.post<{ Params: { id: string } }>("/api/conversations/:id/stop", async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    if (!(await store.conversation(user(req).id, id))) return bad(reply, MSG.conversationNotFound, 404);
+    return { ok: true, stopped: await jobs.stop(user(req).id, id) };
   });
 
   app.patch<{ Params: { id: string }; Body: unknown }>("/api/conversations/:id", async (req, reply) => {
@@ -164,6 +232,7 @@ export function registerRoutes(
     const id = parse(Schemas.id, req.params.id, reply);
     if (!id) return;
     const u = user(req);
+    if (await store.conversation(u.id, id)) await jobs.stop(u.id, id, "deleted");
     const used = await store.conversationFiles(u.id, id);
     if (!(await store.deleteConversation(u.id, id))) return bad(reply, MSG.conversationNotFound, 404);
     // Los adjuntos que solo usaba esta conversación se borran con ella (registro y archivo cifrado).
@@ -177,6 +246,7 @@ export function registerRoutes(
     if (!body) return;
     const u = user(req);
     let conversationId = body.conversationId;
+    let title = NEW_TITLE;
     const attachments: Attachment[] = [];
     if (body.kind === "message") {
       for (const fid of body.attachmentIds) {
@@ -184,46 +254,50 @@ export function registerRoutes(
         if (!f) return bad(reply, MSG.fileNotFound, 404);
         attachments.push({ id: f.id, name: f.name, mediaType: f.mediaType, kind: f.kind as FileKind, size: f.size });
       }
-      if (conversationId && !(await store.conversation(u.id, conversationId))) return bad(reply, MSG.conversationNotFound, 404);
-      if (!conversationId) conversationId = await store.createConversation(u.id, NEW_TITLE);
+      if (conversationId) {
+        const c = await store.conversation(u.id, conversationId);
+        if (!c) return bad(reply, MSG.conversationNotFound, 404);
+        title = c.title;
+      }
+      jobs.assertRoom(u.id, conversationId);
+      conversationId ??= await store.createConversation(u.id, NEW_TITLE);
       // La conversación usa estos adjuntos: dejan de ser huérfanos y se borran con ella.
       if (attachments.length) await store.linkFiles(u.id, conversationId, attachments.map((a) => a.id));
     } else if (!(await store.conversation(u.id, body.conversationId))) {
       return bad(reply, MSG.conversationNotFound, 404);
     }
-    const abort = new AbortController();
-    reply.raw.on("close", () => {
-      if (!reply.raw.writableFinished) abort.abort();
-    });
-    reply.hijack();
-    reply.raw.writeHead(200, {
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-store",
-      Connection: "keep-alive",
-      "X-Accel-Buffering": "no",
-      "X-Content-Type-Options": "nosniff",
-    });
-    const emit = (e: unknown) => {
-      if (!reply.raw.destroyed) reply.raw.write(`data: ${JSON.stringify(e)}\n\n`);
-    };
-    const keepAlive = setInterval(() => !reply.raw.destroyed && reply.raw.write(": ping\n\n"), 15_000);
+    const id = conversationId!;
+    const turn: TurnInput = body.kind === "message" ? { kind: "message", text: body.text, attachments } : { kind: "approval", approvalId: body.approvalId, approve: body.approve };
+    let send: Listener = () => undefined;
+    let w: Watch;
     try {
-      if (body.kind === "message") {
-        emit({ type: "conversation", id: conversationId, title: (await store.conversation(u.id, conversationId!))!.title });
-        await runTurn({ ...deps, hours }, u, conversationId!, { kind: "message", text: body.text, attachments }, emit, abort.signal);
-      } else {
-        await runTurn({ ...deps, hours }, u, body.conversationId, { kind: "approval", approvalId: body.approvalId, approve: body.approve }, emit, abort.signal);
-        // Una escritura aprobada (Ripor o Azure) puede dejar el día al día: el recordatorio se revisa ya, no a la hora siguiente.
-        if (body.approve) void reminders.check(u).catch(() => undefined);
-      }
+      w = jobs.start(
+        u.id,
+        id,
+        async (emit, signal, live) => {
+          try {
+            await runTurn({ ...deps, hours }, u, id, turn, emit, signal, live);
+            // Una escritura aprobada (Ripor o Azure) puede dejar el día al día: el recordatorio se revisa ya.
+            if (turn.kind === "approval" && turn.approve) void reminders.check(u).catch(() => undefined);
+          } catch (e) {
+            if (!isExpected(e)) req.log.error(e);
+            emit({ type: "error", message: isExpected(e) ? e.message : MSG.internal });
+            emit({ type: "done" });
+          }
+        },
+        (e) => send(e),
+      );
     } catch (e) {
-      if (!isExpected(e)) req.log.error(e);
-      emit({ type: "error", message: isExpected(e) ? e.message : MSG.internal });
-      emit({ type: "done" });
-    } finally {
-      clearInterval(keepAlive);
-      reply.raw.end();
+      // Dos envíos a la vez llenaron el cupo: no queda una conversación vacía.
+      if (!body.conversationId) await store.deleteConversation(u.id, id);
+      throw e;
     }
+    // En el mismo paso en que arranca: no se pierde ningún evento.
+    await streamEvents(reply, (s) => {
+      send = s;
+      if (body.kind === "message") s({ type: "conversation", id, title });
+      return w;
+    });
   });
 
   // ---- archivos
@@ -427,9 +501,10 @@ export function registerRoutes(
   registerReminderRoutes(app, { store, reminders });
 
   // ---- personas (solo admin)
-  registerAdminRoutes(app, { store, passwordParams: deps.passwordParams });
+  registerAdminRoutes(app, { store, passwordParams: deps.passwordParams, onDisabled: (id) => jobs.stopAll(id, "stop") });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });
+  return { jobs };
 }

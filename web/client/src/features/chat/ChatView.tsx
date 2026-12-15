@@ -28,9 +28,10 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? "smooth" : "auto" });
   }, []);
 
-  // Seguir el final mientras llega texto, salvo que la persona haya subido a leer.
+  // Seguir el final mientras llega texto, salvo que la persona haya subido a leer. Sin animación: en cada tanda de texto
+  // una animación nueva corta la anterior y la pantalla tiembla.
   useLayoutEffect(() => {
-    if (stick) toBottom(chat.busy);
+    if (stick) toBottom(false);
   }, [chat.messages, stick, toBottom, chat.busy]);
 
   useEffect(() => {
@@ -112,7 +113,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         ) : (
           <div className="thread">
             {chat.messages.map((m) => (
-              <Message key={m.id} m={m} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={(id, a) => void chat.decide(id, a)} onOpen={onOpenFile} onAction={onAction} />
+              <Message key={m.id} m={m} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={onOpenFile} onAction={onAction} />
             ))}
             {chat.busy && chat.messages[chat.messages.length - 1]?.role === "user" && (
               <div className="msg msg--assistant">
@@ -135,7 +136,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
       </button>
 
       <div className="chat__composer">
-        <Composer ref={composer} busy={chat.busy} onSend={(t, a) => void chat.send(t, a)} onStop={chat.stop} stt={session.stt} maxUploadMb={session.maxUploadMb} onOpen={(a) => onOpenFile(a, [a])} placeholder="Escribe o dicta lo que hiciste…" />
+        <Composer ref={composer} busy={chat.busy} onSend={chat.send} onStop={chat.stop} stt={session.stt} maxUploadMb={session.maxUploadMb} onOpen={(a) => onOpenFile(a, [a])} placeholder="Escribe o dicta lo que hiciste…" />
       </div>
 
       <div className={`dropzone ${dragging ? "is-active" : ""}`} aria-hidden={!dragging}>
