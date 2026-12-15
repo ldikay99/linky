@@ -1476,50 +1476,72 @@ kbd {
   padding: 0;
   background: none;
 }
-/* Bloque de código: barra con el lenguaje y Copiar; el bloque se desplaza a lo ancho sin mover la barra. */
-.md .code {
+/*
+ * Bloques de código y tablas: una caja con barra (lenguaje y botón de copiar con ícono). La barra queda fija arriba
+ * mientras se recorre un bloque largo y el contenido se desplaza a lo ancho sin moverla.
+ */
+.md .blk {
+  position: relative;
   margin: 0.9em 0;
   border-radius: var(--r-md);
   background: var(--bg-0);
   box-shadow: 0 0 0 1px var(--line-2) inset;
-  overflow: hidden;
 }
-.md .code pre {
+.md .blk pre,
+.md .blk figure {
   margin: 0;
-  border-radius: 0;
+  border-radius: 0 0 var(--r-md) var(--r-md);
   box-shadow: none;
   background: none;
 }
-.code__bar {
+.blk__bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 4px 6px 4px 14px;
+  min-height: 34px;
+  padding: 3px 5px 3px 14px;
+  border-radius: var(--r-md) var(--r-md) 0 0;
   border-bottom: 1px solid var(--line-1);
   background: var(--bg-2);
+  box-shadow: 0 0 0 1px var(--line-2) inset;
   font-size: var(--fs-xs);
 }
-.code__lang {
+.blk__lang {
   color: var(--text-3);
-  font-family: var(--font-mono, ui-monospace, monospace);
+  font-family: var(--font-mono);
   text-transform: lowercase;
 }
-.code__copy {
-  padding: 3px 10px;
+.blk__copy {
+  display: inline-grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
   border: 0;
   border-radius: var(--r-sm);
   background: transparent;
-  color: var(--text-2);
-  font: inherit;
+  color: var(--text-3);
   cursor: pointer;
+  transition: background 0.15s, color 0.15s;
 }
-.code__copy:hover,
-.code__copy:focus-visible {
+.blk__copy:hover,
+.blk__copy:focus-visible {
   background: var(--bg-5);
   color: var(--text-1);
 }
-.code__copy.is-done {
+.blk__copy > .blk__ico {
+  grid-area: 1 / 1;
+}
+.blk__ico--done,
+.blk__copy.is-done > .blk__ico--copy {
+  display: none;
+}
+.blk__copy.is-done > .blk__ico--done {
+  display: block;
   color: #7ee2a8;
 }
 /* Colores del código (tema oscuro, contraste AA sobre el fondo del bloque). */

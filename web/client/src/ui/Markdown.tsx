@@ -2,7 +2,7 @@
 import DOMPurify from "dompurify";
 import { Marked } from "marked";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { LANG_ALIAS, codeBars, keepLang } from "./codeBlocks";
+import { LANG_ALIAS, codeBars, keepLang, tableToTsv } from "./codeBlocks";
 
 const md = new Marked({ gfm: true, breaks: true });
 
@@ -22,9 +22,6 @@ export function sanitize(html: string, extra?: { allowImages?: boolean }) {
   });
 }
 
-/** Cada tabla va en una caja que se desplaza a lo ancho; la tabla llena la caja y solo se desplaza si no cabe. */
-const boxTables = (html: string) => html.replace(/<table>/g, "<figure><table>").replace(/<\/table>/g, "</table></figure>");
-
 /** Colores de código: highlight.js se carga solo la primera vez que un mensaje trae código. */
 let hljsLoad: Promise<typeof import("highlight.js/lib/common").default> | null = null;
 const loadHljs = () => (hljsLoad ??= import("highlight.js/lib/common").then((m) => m.default));
@@ -43,7 +40,7 @@ async function highlightIn(root: HTMLElement) {
     code.innerHTML = DOMPurify.sanitize(res.value, { ALLOWED_TAGS: ["span"], ALLOWED_ATTR: ["class"] });
     code.classList.add("hljs");
     code.dataset.hl = "1";
-    const label = pre.parentElement?.querySelector<HTMLElement>(".code__lang");
+    const label = pre.parentElement?.querySelector<HTMLElement>(".blk__lang");
     if (label && !pre.dataset.lang && res.language && (res.relevance ?? 0) >= 5) label.textContent = res.language;
   }
 }
@@ -71,7 +68,7 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
-  const html = useMemo(() => codeBars(sanitize(keepLang(boxTables(md.parse(text, { async: false }) as string)))), [text]);
+  const html = useMemo(() => codeBars(sanitize(keepLang(md.parse(text, { async: false }) as string))), [text]);
   const ref = useRef<HTMLDivElement>(null);
   // Se colorea al terminar de llegar la respuesta (mientras llega, el bloque cambia con cada trozo).
   useEffect(() => {
@@ -83,14 +80,23 @@ export const Markdown = memo(function Markdown({ text, streaming }: { text: stri
       className={`md ${streaming ? "is-streaming" : ""}`}
       onClick={async (e) => {
         const btn = (e.target as HTMLElement).closest<HTMLButtonElement>("[data-copy]");
-        const code = btn?.closest(".code")?.querySelector("pre code");
-        if (!btn || !code) return;
-        const ok = await copyText(code.textContent ?? "");
-        btn.textContent = ok ? "Copiado" : "No se pudo copiar";
+        const box = btn?.closest(".blk");
+        if (!btn || !box) return;
+        let text = "";
+        if (btn.dataset.copy === "table") {
+          const rows = [...box.querySelectorAll("tr")].map((tr) => [...tr.querySelectorAll("th,td")].map((c) => c.textContent ?? ""));
+          text = tableToTsv(rows);
+        } else text = box.querySelector("pre code")?.textContent ?? "";
+        const ok = await copyText(text);
+        const label = btn.dataset.label ?? btn.getAttribute("aria-label") ?? "";
+        btn.dataset.label = label;
         btn.classList.toggle("is-done", ok);
+        btn.setAttribute("aria-label", ok ? "Copiado" : "No se pudo copiar");
+        btn.title = ok ? "Copiado" : "No se pudo copiar";
         window.setTimeout(() => {
-          btn.textContent = "Copiar";
           btn.classList.remove("is-done");
+          btn.setAttribute("aria-label", label);
+          btn.title = label;
         }, 1600);
       }}
       dangerouslySetInnerHTML={{ __html: html }}

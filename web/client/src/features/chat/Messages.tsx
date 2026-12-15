@@ -3,7 +3,7 @@ import type { ApprovalPart, Attachment, NoticePart, ToolPart, UiMessage } from "
 import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
-import { Markdown } from "../../ui/Markdown";
+import { copyText as copyToClipboard, Markdown } from "../../ui/Markdown";
 import { Button, IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
 
 function pretty(text?: string) {
@@ -281,7 +281,7 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
               size="sm"
               label="Copiar respuesta"
               onClick={() => {
-                void navigator.clipboard.writeText(copyText(m)).then(() => toast("ok", "Copiado."));
+                void copyToClipboard(copyText(m)).then((ok) => toast(ok ? "ok" : "error", ok ? "Copiado." : "No se pudo copiar."));
               }}
             />
           </div>
