@@ -213,6 +213,8 @@ export function registerRoutes(
         await runTurn({ ...deps, hours }, u, conversationId!, { kind: "message", text: body.text, attachments }, emit, abort.signal);
       } else {
         await runTurn({ ...deps, hours }, u, body.conversationId, { kind: "approval", approvalId: body.approvalId, approve: body.approve }, emit, abort.signal);
+        // Una escritura aprobada (Ripor o Azure) puede dejar el día al día: el recordatorio se revisa ya, no a la hora siguiente.
+        if (body.approve) void reminders.check(u).catch(() => undefined);
       }
     } catch (e) {
       if (!isExpected(e)) req.log.error(e);

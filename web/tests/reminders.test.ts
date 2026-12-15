@@ -6,7 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import type { RemindersResult } from "../../agent/lib/reminders/collect.js";
 import { MSG } from "../shared/messages.js";
 import type { AdminReminder, ReminderView } from "../shared/protocol.js";
-import { REFRESH_MS, RETRY_MS, createReminders, isRequiredDay, localClock, type RunCheck } from "../server/reminders/reminders.js";
+import { REFRESH_MS, RETRY_MS, STALE_VIEW_MS, createReminders, isRequiredDay, localClock, type RunCheck } from "../server/reminders/reminders.js";
 import { FAST, addMember, bootstrapAdmin, makeApp } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, openTestStore, rawPool } from "./stores.js";
 
@@ -118,7 +118,7 @@ describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
     expect(f.calls).toEqual([{ date: "2026-11-04", includeToday: true }]);
     expect((await store.reminders(ana.id)).map((r) => r.day)).toEqual(["2026-11-03", "2026-11-04"]);
     // Minutos después: ya corrió hoy y no hay nada que refrescar todavía.
-    f.clock.t = at("2026-11-04", "18:20");
+    f.clock.t = at("2026-11-04", "18:10");
     expect(await reminders.tick()).toBe(0);
     expect(f.calls).toHaveLength(1);
     // Sin duplicados aunque se revise a mano.
@@ -145,6 +145,21 @@ describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
     expect((await reminders.view(ana)).summary).toBe("Tu registro del mes está al día.");
     f.clock.t += REFRESH_MS * 3;
     expect(await reminders.tick()).toBe(0); // sin recordatorios abiertos no hay nada que refrescar
+  });
+
+  it("al mirar un aviso viejo se revisa en segundo plano y la siguiente consulta ya lo ve resuelto", async () => {
+    const { store, ana, f, reminders } = await setup("2026-11-04 18:00");
+    f.box.next = result([["2026-11-04", ["ripor"]]]);
+    await reminders.tick();
+    f.box.next = result([]); // la persona registró su día
+    f.clock.t += STALE_VIEW_MS - 1;
+    expect((await reminders.view(ana)).reminders).toHaveLength(1); // revisión reciente: no se repite
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await store.reminders(ana.id)).toHaveLength(1);
+    f.clock.t += 1;
+    expect((await reminders.view(ana)).reminders).toHaveLength(1); // se muestra lo guardado y se revisa por detrás
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await reminders.view(ana)).summary).toBe("Tu registro del mes está al día.");
   });
 
   it("no revisa fines de semana ni festivos, ni a quien los apagó o tiene la cuenta desactivada", async () => {

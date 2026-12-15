@@ -20,7 +20,9 @@ export const MINUTE = 60_000;
 /** Tras una revisión sin resultado (fuentes caídas o sin conectar) no se reintenta antes de esto. */
 export const RETRY_MS = 30 * MINUTE;
 /** Mientras haya recordatorios abiertos, se vuelven a revisar con esta frecuencia para que desaparezcan solos. */
-export const REFRESH_MS = 60 * MINUTE;
+export const REFRESH_MS = 15 * MINUTE;
+/** Si la persona mira sus recordatorios y la última revisión es más vieja que esto, se revisa en segundo plano. */
+export const STALE_VIEW_MS = 5 * MINUTE;
 
 /** Revisión de una persona: el resultado del comando `reminders`, o null si no se pudo ejecutar. */
 export type RunCheck = (user: UserRow, input: { date: string; includeToday: boolean }) => Promise<RemindersResult | null>;
@@ -142,6 +144,11 @@ export function createReminders(deps: RemindersDeps) {
   async function view(user: UserRow): Promise<ReminderView> {
     const prefs = await store.reminderPrefs(user.id);
     const rows = prefs.enabled ? await store.reminders(user.id) : [];
+    // Un aviso abierto puede haber quedado resuelto (la persona ya registró): se revisa sin hacerla esperar y la
+    // siguiente consulta de la página ya lo ve al día.
+    if (rows.length && (prefs.lastCheckedAt === null || now() - prefs.lastCheckedAt >= STALE_VIEW_MS)) {
+      void check(user).catch((e: unknown) => deps.log?.warn({ err: (e as Error).message }, "no se pudo refrescar los recordatorios"));
+    }
     const days = rows.map((r) => ({ fecha: r.day, motivos: r.reasons }));
     return {
       enabled: prefs.enabled,
