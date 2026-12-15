@@ -3,6 +3,7 @@ import type { Attachment, NoticePart, SessionInfo } from "../../../../shared/pro
 import type { ChatState } from "../../state/useChat";
 import { HelloMascot, Mascot } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
+import { COMPACT_QUERY, useMedia } from "../../ui/media";
 import { IconButton, Spinner } from "../../ui/primitives";
 import { Composer, type ComposerHandle } from "./Composer";
 import { Message } from "./Messages";
@@ -45,6 +46,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
   };
 
   const empty = chat.messages.length === 0 && !chat.loading;
+  const compact = useMedia(COMPACT_QUERY);
   const title = chat.conversations.find((c) => c.id === chat.activeId)?.title ?? "Nueva conversación";
   const lastId = chat.messages[chat.messages.length - 1]?.id;
 
@@ -68,14 +70,18 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         composer.current?.addFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      <header className="chat__header">
+      {/* Barra superior delgada: el título del chat. El modelo no se muestra (lo elige y lo ve el administrador); solo se
+          avisa si no hay IA. En un chat vacío no ocupa espacio en escritorio. */}
+      <header className={`chat__header ${empty && session.ai.configured ? "is-bare" : ""}`}>
         {/* Solo en móvil: abre el cajón. En escritorio la barra se expande desde su propio logo. */}
         <IconButton icon="sidebar" label="Abrir barra lateral" side="bottom" onClick={onToggleSidebar} className="chat__toggle" />
         <h1 className="chat__title">{empty ? "" : title}</h1>
-        <div className={`ai-pill ${session.ai.configured ? "is-on" : ""}`} title={session.ai.configured ? `${session.ai.provider} · ${session.ai.model}` : "Sin proveedor de IA: modo de acciones directas"}>
-          <span className="ai-pill__dot" />
-          {session.ai.configured ? (session.ai.model ?? "IA") : "Acciones directas"}
-        </div>
+        {!session.ai.configured && (
+          <div className="ai-pill" title="Sin proveedor de IA: modo de acciones directas">
+            <span className="ai-pill__dot" />
+            Acciones directas
+          </div>
+        )}
       </header>
 
       {banner}
@@ -88,7 +94,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         )}
         {empty ? (
           <section className="hello">
-            <HelloMascot size={96} />
+            <HelloMascot size={compact ? 72 : 96} />
             <h2 className="hello__title">{firstName ? `Hola, ${firstName}` : "Hola"}</h2>
             <p className="hello__sub">¿Qué registramos hoy? Puedes escribir, dictar o adjuntar evidencias.</p>
             <div className="hello__grid">

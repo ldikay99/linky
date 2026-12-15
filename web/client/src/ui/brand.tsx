@@ -176,34 +176,61 @@ export function HelloMascot({ size = 96 }: { size?: number }) {
     const endY = ((55 - 60) / 120) * size - ((55 - 75) / 150) * H * end;
     const startX = sr.left + W * 0.1 - cx;
     const startY = sr.top + H * 0.35 - cy;
-    const dur = 1700;
-    const at = (x: number, y: number, deg: number, s: number) => `translate(${x}px, ${y}px) rotate(${deg}deg) scale(${s})`;
-    const flight = b.animate(
-      [
-        { transform: at(startX, startY, -10, 1), opacity: 0, easing: "ease-out" },
-        { transform: at(startX * 0.82, startY * 0.9, -9, 0.97), opacity: 1, offset: 0.08, easing: "ease-in-out" },
-        { transform: at(startX * 0.35, startY * 0.25 - size * 0.6, 5, 0.45 + end * 0.55), offset: 0.5, easing: "ease-in-out" },
-        { transform: at(0, endY - size * 0.55, -4, end * 1.12), offset: 0.8, easing: "ease-in" },
-        { transform: at(0, endY, 0, end), opacity: 1, offset: 0.93 },
-        { transform: at(0, endY, 0, end), opacity: 0 },
-      ],
-      { duration: dur, fill: "forwards" },
-    );
-    // Aleteo durante el vuelo, un planeo corto al llegar y las alas plegadas al posarse.
-    const flaps: Keyframe[] = [];
-    const beats = 9;
-    for (let i = 0; i <= beats; i++) flaps.push({ transform: `rotate(${i % 2 ? 26 : -34}deg)`, offset: (i / beats) * 0.72 });
-    flaps.push({ transform: "rotate(-8deg)", offset: 0.82 }, { transform: "rotate(52deg) scaleX(0.35)", offset: 0.93 }, { transform: "rotate(52deg) scaleX(0.35)" });
-    const wings = [...b.querySelectorAll<SVGGElement>(".flybird__wing")].map((w) => w.animate(flaps, { duration: dur, fill: "forwards" }));
-    // El pájaro de la burbuja aparece justo cuando el que vuela se posa.
-    const resting = n.querySelector<SVGGElement>(".mascot__bird");
-    const appear = resting?.animate([{ opacity: 0 }, { opacity: 0, offset: 0.9 }, { opacity: 1 }], { duration: dur, fill: "backwards" });
-    flight.onfinish = () => setFlying(false);
-    return () => {
-      flight.cancel();
-      wings.forEach((w) => w.cancel());
-      appear?.cancel();
-    };
+    let cleanup: (() => void) | undefined;
+    try {
+      const dur = 2300;
+      const at = (x: number, y: number, deg: number, s: number) => `translate(${x}px, ${y}px) rotate(${deg}deg) scale(${s})`;
+      // Vuelo en arco, llegada planeando por encima de la burbuja, frenada, toque con un rebote corto y quieto en su sitio.
+      const flight = b.animate(
+        [
+          { transform: at(startX, startY, -10, 1), opacity: 0, easing: "ease-out" },
+          { transform: at(startX * 0.82, startY * 0.9, -9, 0.97), opacity: 1, offset: 0.07, easing: "ease-in-out" },
+          { transform: at(startX * 0.35, startY * 0.25 - size * 0.6, 5, 0.45 + end * 0.55), offset: 0.45, easing: "ease-in-out" },
+          { transform: at(0, endY - size * 0.5, -6, end * 1.14), offset: 0.7, easing: "cubic-bezier(0.3, 0, 0.6, 1)" },
+          { transform: at(0, endY - size * 0.12, 3, end * 1.04), offset: 0.8, easing: "cubic-bezier(0.4, 0, 0.7, 1)" },
+          { transform: at(0, endY + size * 0.035, 0, end * 0.985), offset: 0.845, easing: "ease-out" },
+          { transform: at(0, endY - size * 0.012, 0, end * 1.005), offset: 0.875, easing: "ease-in-out" },
+          { transform: at(0, endY, 0, end * 0.97), opacity: 1, offset: 0.9, easing: "ease-in" },
+          { transform: at(0, endY, 0, end * 0.95), opacity: 0, offset: 0.96 },
+          { transform: at(0, endY, 0, end * 0.95), opacity: 0 },
+        ],
+        { duration: dur, fill: "forwards" },
+      );
+      // Aleteo durante el vuelo, planeo al acercarse, un aletazo para frenar y las alas se pliegan despacio al posarse.
+      const flaps: Keyframe[] = [];
+      const beats = 8;
+      for (let i = 0; i <= beats; i++) flaps.push({ transform: `rotate(${i % 2 ? 26 : -34}deg)`, offset: (i / beats) * 0.6 });
+      flaps.push(
+        { transform: "rotate(-10deg)", offset: 0.7, easing: "ease-in-out" },
+        { transform: "rotate(-40deg)", offset: 0.79, easing: "ease-out" },
+        { transform: "rotate(18deg)", offset: 0.85, easing: "ease-in-out" },
+        { transform: "rotate(52deg) scaleX(0.35)", offset: 0.95 },
+        { transform: "rotate(52deg) scaleX(0.35)" },
+      );
+      const wings = [...b.querySelectorAll<SVGGElement>(".flybird__wing")].map((w) => w.animate(flaps, { duration: dur, fill: "forwards" }));
+      // El pájaro de la burbuja se funde mientras el que vuela termina de posarse, con el mismo rebote corto.
+      const resting = n.querySelector<SVGGElement>(".mascot__bird");
+      const appear = resting?.animate(
+        [
+          { opacity: 0, transform: "translateY(0)" },
+          { opacity: 0, transform: "translateY(0)", offset: 0.84 },
+          { opacity: 0.75, transform: "translateY(1.5px)", offset: 0.9 },
+          { opacity: 1, transform: "translateY(0)", offset: 0.95 },
+          { opacity: 1, transform: "translateY(0)" },
+        ],
+        { duration: dur, fill: "backwards" },
+      );
+      flight.onfinish = () => setFlying(false);
+      cleanup = () => {
+        flight.cancel();
+        wings.forEach((w) => w.cancel());
+        appear?.cancel();
+      };
+    } catch {
+      setFlying(false);
+      return;
+    }
+    return cleanup;
   }, [flying, size]);
 
   return (

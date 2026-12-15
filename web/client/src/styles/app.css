@@ -188,11 +188,13 @@
     color var(--t-fast) var(--ease),
     box-shadow var(--t-fast) var(--ease),
     transform var(--t-fast) var(--ease),
+    scale var(--t-fast) var(--ease),
     opacity var(--t-fast);
   user-select: none;
 }
+/* Presionar usa «scale», que se suma a cualquier transform de posición: el botón no se mueve bajo el cursor. */
 .btn:active:not(:disabled) {
-  transform: scale(0.98);
+  scale: 0.98;
 }
 .btn:disabled {
   opacity: 0.45;
@@ -252,7 +254,7 @@
   transition:
     background-color var(--t-fast) var(--ease),
     color var(--t-fast) var(--ease),
-    transform var(--t-fast) var(--ease);
+    scale var(--t-fast) var(--ease);
   flex: none;
 }
 .icon-btn:hover:not(:disabled),
@@ -261,7 +263,7 @@
   color: var(--text-1);
 }
 .icon-btn:active:not(:disabled) {
-  transform: scale(0.94);
+  scale: 0.94;
 }
 .icon-btn:disabled {
   opacity: 0.4;
@@ -968,8 +970,7 @@ kbd {
 .sidebar__toggle {
   position: absolute;
   right: 10px;
-  top: 50%;
-  transform: translateY(-50%);
+  top: calc(50% - var(--s) / 2);
   transition: opacity var(--t-med) var(--ease);
 }
 .sidebar.is-collapsed .sidebar__toggle {
@@ -1278,6 +1279,12 @@ kbd {
 /* En escritorio la barra se expande desde su propio logo: el título del chat no se desplaza. */
 .chat__toggle {
   display: none;
+}
+/* Chat vacío en escritorio: sin barra superior (no hay título que mostrar); en el celular queda por el botón del cajón. */
+@media (min-width: 861px) {
+  .chat__header.is-bare {
+    display: none;
+  }
 }
 .chat__title {
   flex: 1;
@@ -3854,5 +3861,93 @@ kbd {
 @media (max-width: 860px) {
   .reminder {
     margin: 0 10px 8px;
+  }
+}
+
+/*
+ * ---------- Densidad compacta ----------
+ * Pantallas de laptop (ancho o alto reducidos): la interfaz se ajusta para que no se vea grande ni apretada. Debe
+ * coincidir con COMPACT_QUERY de ui/media.ts. En pantallas grandes no cambia nada.
+ */
+@media (max-width: 1600px), (max-height: 860px) {
+  :root {
+    --sidebar-w: 248px;
+    --header-h: 44px;
+    --gutter: 14px;
+  }
+  .sidebar {
+    --pad: 10px;
+  }
+  .brand-btn {
+    height: 36px;
+  }
+  .sidebar__section {
+    padding: 4px var(--pad) 8px;
+  }
+  .nav-btn {
+    height: 34px;
+    gap: 10px;
+    padding: 0 10px;
+  }
+  .nav-btn--primary {
+    margin-bottom: 4px;
+  }
+  /* El atajo de teclado no cabe junto a «Nueva conversación» en la barra angosta. */
+  .nav-btn__kbd {
+    display: none;
+  }
+  .conv__open {
+    height: 32px;
+    padding: 0 10px;
+  }
+  .conv-group + .conv-group {
+    margin-top: 10px;
+  }
+  .chat {
+    --chat-fs: clamp(0.875rem, 0.6rem + 0.42cqi, 1rem);
+  }
+  .hello {
+    padding: 20px var(--gutter) 14px;
+    gap: 10px;
+  }
+  .hello__title {
+    margin-top: 4px;
+    font-size: clamp(1.35rem, 2.4vw, 1.85rem);
+  }
+  .hello__sub {
+    font-size: var(--fs-sm);
+  }
+  .hello__grid {
+    margin-top: 12px;
+    gap: 8px;
+  }
+  .suggest {
+    padding: 10px 12px;
+    column-gap: 10px;
+  }
+  .suggest__icon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+  }
+  .composer {
+    padding: 6px;
+    border-radius: var(--r-xl);
+  }
+  .composer__hint {
+    padding: 4px 10px 0;
+    font-size: 0.66rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .chat__composer {
+    padding-bottom: max(10px, env(safe-area-inset-bottom));
+  }
+}
+/* Laptops con poca altura: los atajos del teclado se esconden para darle espacio a la conversación. */
+@media (max-height: 720px) {
+  .composer__hint {
+    display: none;
   }
 }
