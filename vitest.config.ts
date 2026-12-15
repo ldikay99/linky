@@ -10,6 +10,8 @@ export default defineConfig({
     include: ["tests/**/*.test.ts"],
     // Carpeta temporal propia de la corrida (también para la auditoría de secretos); se borra al terminar.
     globalSetup: ["tests/support/global-setup.ts"],
+    // Ninguna prueba llama a un modelo real: se corta antes de salir.
+    setupFiles: ["tests/support/noAi.ts"],
   },
   resolve: {
     alias: {

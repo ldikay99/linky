@@ -8,5 +8,7 @@ export default defineConfig({
     testTimeout: 30_000,
     // Carpeta temporal propia de la corrida (también para la auditoría de secretos); se borra al terminar.
     globalSetup: ["tests/global-setup.ts"],
+    // Ninguna prueba llama a un modelo real: se corta antes de salir.
+    setupFiles: ["../tests/support/noAi.ts"],
   },
 });
