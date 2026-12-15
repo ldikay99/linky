@@ -82,16 +82,18 @@ export async function currentSprints(
 ): Promise<{ sprints: SprintInfo[]; avisos: string[] }> {
   const sprints: SprintInfo[] = [];
   const avisos: string[] = [];
-  for (const p of projects) {
-    try {
-      const all = await projectIterations(az, p);
-      const found = query ? all.filter((s) => matchesSprint(s, query)) : all.filter((s) => s.start <= todayYmd && todayYmd <= s.finish);
-      const best = found.sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
-      if (best) sprints.push(best);
-      else avisos.push(query ? `El proyecto ${p} no tiene un sprint llamado ${query}.` : `El proyecto ${p} no tiene un sprint con fechas que incluya hoy (${todayYmd}).`);
-    } catch (e) {
-      avisos.push(`No se pudieron leer los sprints de ${p}: ${(e as Error).message}`);
+  const iterations = await Promise.all(projects.map((p) => projectIterations(az, p).then((all) => ({ all }), (error: Error) => ({ error }))));
+  for (const [i, p] of projects.entries()) {
+    const read = iterations[i];
+    if ("error" in read) {
+      avisos.push(`No se pudieron leer los sprints de ${p}: ${read.error.message}`);
+      continue;
     }
+    const all = read.all;
+    const found = query ? all.filter((s) => matchesSprint(s, query)) : all.filter((s) => s.start <= todayYmd && todayYmd <= s.finish);
+    const best = found.sort((a, b) => b.start.localeCompare(a.start) || a.finish.localeCompare(b.finish))[0];
+    if (best) sprints.push(best);
+    else avisos.push(query ? `El proyecto ${p} no tiene un sprint llamado ${query}.` : `El proyecto ${p} no tiene un sprint con fechas que incluya hoy (${todayYmd}).`);
   }
   return { sprints, avisos };
 }

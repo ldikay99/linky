@@ -8,7 +8,7 @@ import { loadAzureOrgs } from "../../../agent/lib/azure/orgs.js";
 import type { HoursPerson, HoursReport, HoursSprintItem, TeamHours } from "../../shared/hours.js";
 import type { UserRow } from "../store/db.js";
 import { cliError } from "./cliError.js";
-import { cli, serializedFor, type CliResult, type Workspace } from "./workspace.js";
+import { cli, type CliResult, type Workspace } from "./workspace.js";
 
 /** De dónde sale el informe de una persona: sus conexiones y el CLI. Las pruebas lo reemplazan por uno en memoria. */
 export type HoursSource = {
@@ -59,7 +59,7 @@ export function createHoursReports(source: HoursSource = cliHoursSource) {
     const base = identity(user);
     if (!(await source.connected(ws).catch(() => false))) return { ...base, status: "sin_conectar" };
     const args = ["report", "hours", ...(sprint ? [`--sprint=${sprint}`] : [])];
-    const r = await serializedFor(user.id, () => source.run(ws, args));
+    const r = await source.run(ws, args);
     const json = r.json as Record<string, unknown> | null;
     if (!r.ok || !json || json.ok === false || !json.sprint) return { ...base, status: "error", error: cliError(r.text) };
     return { ...base, status: "ok", report: toReport(json, withTasks) };

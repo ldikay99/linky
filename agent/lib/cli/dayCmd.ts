@@ -32,25 +32,27 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
 
   // Azure, Ripor y Calendar en paralelo: el total ≈ la parte más lenta.
   const azureJob = (async () => {
-    const reports: Array<DayActivityReport & { organizationUrl: string }> = [];
     let open: TaskLine[] = [];
     let delivered: TaskLine[] = [];
-    for (const org of orgs) {
-      try {
-        const access = await resolveAzureAccess({ org, dataDir });
-        const day = await readDayActivity({ organizationUrl: access.organizationUrl, auth: access.auth, dateYmd });
-        reports.push({ organizationUrl: access.organizationUrl, ...day });
-        if (access.organizationUrl === (reg.primary ?? access.organizationUrl) || orgs.length === 1) {
-          [open, delivered] = await Promise.all([
-            myOpenTasks({ organizationUrl: access.organizationUrl, auth: access.auth }),
-            deliveredOn({ organizationUrl: access.organizationUrl, auth: access.auth, dateYmd, day }),
-          ]);
+    // Todas las organizaciones a la vez, y las Tasks abiertas sin esperar a la actividad del día.
+    const reports = await Promise.all(
+      orgs.map(async (org): Promise<(DayActivityReport & { organizationUrl: string }) | null> => {
+        try {
+          const { organizationUrl, auth } = await resolveAzureAccess({ org, dataDir });
+          const main = organizationUrl === (reg.primary ?? organizationUrl) || orgs.length === 1;
+          const [day, mine] = await Promise.all([readDayActivity({ organizationUrl, auth, dateYmd }), main ? myOpenTasks({ organizationUrl, auth }) : []]);
+          if (main) {
+            open = mine;
+            delivered = await deliveredOn({ organizationUrl, auth, dateYmd, day });
+          }
+          return { organizationUrl, ...day };
+        } catch (e) {
+          errores[`azure ${org ?? ""}`.trim()] = errorLine(e, 200);
+          return null;
         }
-      } catch (e) {
-        errores[`azure ${org ?? ""}`.trim()] = errorLine(e, 200);
-      }
-    }
-    return { reports, open, delivered };
+      }),
+    );
+    return { reports: reports.filter((r) => r !== null), open, delivered };
   })();
 
   const riporJob = (async () => {

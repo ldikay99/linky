@@ -93,22 +93,19 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     let tareas: Array<{ id: number; titulo: string; desde?: string }> = [];
     let reglasSprint: Array<SprintFinding | HuCecoFinding> = [];
     try {
-      const access = await resolveAzureAccess({ dataDir });
-      tareas = (await myOpenTasks({ organizationUrl: access.organizationUrl, auth: access.auth }))
-        .filter((t) => t.category === "InProgress")
-        .map((t) => ({ id: t.id, titulo: t.title, desde: t.stateChangedAt }));
-      // Reglas del área (E5, A4, E8, A7) sobre el sprint actual: falla por separado de las demás fuentes.
-      try {
-        reglasSprint = (await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: today, extraHolidays: rp?.extraHolidays })).hallazgos;
-      } catch (e) {
-        errores.sprint = errorLine(e, 160);
-      }
-      // Regla del área: HU con código mal formado o centro de costo que no corresponde.
-      try {
-        reglasSprint = [...reglasSprint, ...(await checkHuCeco({ organizationUrl: access.organizationUrl, auth: access.auth }))];
-      } catch (e) {
-        errores.ceco = errorLine(e, 160);
-      }
+      const { organizationUrl, auth } = await resolveAzureAccess({ dataDir });
+      // A la vez. Las reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo) fallan por separado de las Tasks.
+      const failed = (source: string) => (e: unknown) => {
+        errores[source] = errorLine(e, 160);
+        return [];
+      };
+      const [open, sprint, ceco] = await Promise.all([
+        myOpenTasks({ organizationUrl, auth }),
+        checkSprintRules({ organizationUrl, auth, todayYmd: today, extraHolidays: rp?.extraHolidays }).then((r) => r.hallazgos, failed("sprint")),
+        checkHuCeco({ organizationUrl, auth }).catch(failed("ceco")),
+      ]);
+      tareas = open.filter((t) => t.category === "InProgress").map((t) => ({ id: t.id, titulo: t.title, desde: t.stateChangedAt }));
+      reglasSprint = [...sprint, ...ceco];
     } catch (e) {
       errores.azure = errorLine(e, 160);
     }

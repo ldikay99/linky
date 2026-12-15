@@ -327,7 +327,7 @@ export async function compactHistory(deps: Deps, history: StoredHistory, signal?
     const r = await generateText({
       model: (userId && deps.ai.modelFor?.(userId, "resumen")) || deps.ai.model!,
       system:
-        "Resumes conversaciones de trabajo para que el asistente siga sin perder contexto. Español, viñetas breves. " +
+        "Resumes conversaciones de trabajo para que el asistente siga sin perder contexto. En el idioma de la conversación, con viñetas breves. " +
         "Conserva: decisiones, datos concretos (IDs de Tasks y HU, fechas, horas, organizaciones, nombres), preferencias de la persona, " +
         "pendientes y lo que ya se registró. Nunca incluyas tokens ni contraseñas.",
       prompt: `Resumen anterior:\n${summary || "(ninguno)"}\n\nMensajes nuevos a incorporar:\n${clip(older, budget)}`,

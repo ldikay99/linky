@@ -62,6 +62,8 @@ COPY --from=build --chown=root:root /app/web/package.json /app/web/tsconfig.json
 COPY --from=build --chown=root:root /app/web/server ./web/server
 COPY --from=build --chown=root:root /app/web/shared ./web/shared
 COPY --from=build --chown=root:root /app/web/dist ./web/dist
+# Las herramientas, ya compiladas: cada llamada arranca en décimas de segundo (la imagen es de solo lectura para la app).
+RUN node node_modules/tsx/dist/cli.mjs agent/lib/mcp/precompile.ts
 USER node
 VOLUME ["/data"]
 EXPOSE 4780

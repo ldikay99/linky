@@ -71,13 +71,47 @@ export async function azureReadJson<T>(
 
 export type WorkItemFields = { id: number; rev: number; fields: Record<string, unknown> };
 
+/** Consultas simultáneas a una organización: con más, Azure empieza a rechazar. */
+export const AZURE_PARALLEL = 8;
+
+/** Aplica `fn` a todos con un máximo de consultas a la vez; el resultado conserva el orden. */
+export async function mapLimited<T, R>(items: T[], fn: (x: T) => Promise<R>, parallel = AZURE_PARALLEL): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, items.length) }, worker));
+  return out;
+}
+
+/**
+ * Datos que no cambian durante un comando (usuario de la credencial, sprints y estados del proyecto): varias partes los
+ * piden a la vez y se leen una sola vez. Por credencial, y solo con la red real.
+ */
+const steady = new Map<string, Promise<unknown>>();
+const STEADY = /^\/_apis\/connectionData|\/classificationnodes\/|\/workitemtypes\/[^/]+\/states/;
+
 /** Lecturas de una organización. `path` empieza con "/" (relativo a la organización) o es una URL completa. */
 export function createAzureReader(input: { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch }) {
   const organizationUrl = validateOrganizationUrl(input.organizationUrl).organizationUrl;
   const doFetch = input.fetchImpl ?? fetch;
   const headers = azureJsonHeaders(input.auth);
   const url = (path: string) => (/^https:\/\//i.test(path) ? path : `${organizationUrl}${path}`);
-  const get = <T>(path: string, attempts?: number) => azureReadJson<T>(doFetch, url(path), headers, undefined, attempts);
+  const read = <T>(path: string, attempts?: number) => azureReadJson<T>(doFetch, url(path), headers, undefined, attempts);
+  const get = <T>(path: string, attempts?: number): Promise<T> => {
+    if (input.fetchImpl || !STEADY.test(path)) return read<T>(path, attempts);
+    const key = `${JSON.stringify(headers)} ${url(path)}`;
+    const known = steady.get(key) as Promise<T> | undefined;
+    if (known) return known;
+    const p = read<T>(path, attempts);
+    steady.set(key, p);
+    p.catch(() => steady.delete(key)); // un error no se queda guardado
+    return p;
+  };
   const post = <T>(path: string, body: unknown) => azureReadJson<T>(doFetch, url(path), headers, body);
   return {
     organizationUrl,

@@ -24,9 +24,7 @@ export type TaskLine = { id: number; title: string; state: string; category: str
  * sus Tasks no se listan (el mensaje no afirma estados que no se verificaron).
  */
 async function taskStateCategories(az: AzureReader, projects: string[]): Promise<Map<string, Map<string, string>>> {
-  const out = new Map<string, Map<string, string>>();
-  for (const project of projects) out.set(project, await az.stateCategories(project, "Task").catch(() => new Map<string, string>()));
-  return out;
+  return new Map(await Promise.all(projects.map(async (p) => [p, await az.stateCategories(p, "Task").catch(() => new Map<string, string>())] as const)));
 }
 
 /** Tasks asignadas a la persona que siguen abiertas (Proposed / InProgress), recientes. */

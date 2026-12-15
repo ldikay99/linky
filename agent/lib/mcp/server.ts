@@ -11,11 +11,10 @@ import { fileURLToPath } from "node:url";
 import { errorOutput } from "../cli/output.js";
 import { errorLine } from "../security/redact.js";
 import { parseJsonText } from "../storage/jsonFile.js";
+import { cliEntry, COMPILE_CACHE } from "./cliEntry.js";
 import { jsonSchema, TOOLS, type ToolDef } from "./tools.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
-const TSX_CLI = path.join(ROOT, "node_modules", "tsx", "dist", "cli.mjs");
-const MAIN = path.join(ROOT, "agent", "lib", "cli", "main.ts");
 const DEFAULT_TIMEOUT = 120_000;
 const PROTOCOL = "2025-06-18";
 
@@ -49,16 +48,18 @@ function shutdown(code = 0): never {
  * Ejecuta el CLI y devuelve stdout/stderr. Mata el árbol si excede el tiempo o si se aborta.
  * `env` agrega variables al proceso hijo (p. ej. el directorio de datos de cada persona en la web).
  */
-export function runCli(
+export async function runCli(
   args: string[],
   timeoutMs = DEFAULT_TIMEOUT,
   opts: { env?: Record<string, string>; signal?: AbortSignal } = {},
 ): Promise<{ code: number | null; stdout: string; stderr: string; timedOut: boolean }> {
+  const entry = await cliEntry();
+  if (opts.signal?.aborted) return { code: null, stdout: "", stderr: "", timedOut: false };
   return new Promise((resolve) => {
-    const child = spawn(process.execPath, [TSX_CLI, MAIN, ...args], {
+    const child = spawn(process.execPath, [...entry, ...args], {
       cwd: ROOT,
       // Quién accede a los secretos (auditoría): mcp, salvo que el proceso que llama diga otra cosa (la web).
-      env: { ...process.env, LINKY_SECRET_ACTOR: process.env.LINKY_SECRET_ACTOR || "mcp", ...opts.env, NO_COLOR: "1" },
+      env: { ...process.env, LINKY_SECRET_ACTOR: process.env.LINKY_SECRET_ACTOR || "mcp", ...opts.env, NODE_COMPILE_CACHE: COMPILE_CACHE, NO_COLOR: "1" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
       detached: process.platform !== "win32",

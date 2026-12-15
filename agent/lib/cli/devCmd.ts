@@ -49,18 +49,24 @@ export async function devDay(dateYmd: string, dataDir?: string): Promise<{ commi
   const bases = [...cfg.repos.map(remoteBase).filter((b): b is string => Boolean(b)), ...azureRepos.map((r) => r.webUrl)];
   const prs: PullRequestItem[] = [];
   const reg = await loadAzureOrgs(dataDir);
-  for (const o of reg.orgs) {
-    const mine = azureRepos.filter((r) => sameOrg(r.org, o.organizationUrl));
-    const projects = azureProjectsFromBases(bases, o.organizationUrl);
-    if (!projects.length && !mine.length) continue;
-    try {
-      const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir });
-      if (mine.length) commits.push(...(await azureCommitsOn({ ...access, repos: mine, dateYmd, timeZone: tz, authorEmails: cfg.authorEmails })));
-      if (projects.length) prs.push(...(await azurePullRequestsOn({ organizationUrl: access.organizationUrl, auth: access.auth, projects, dateYmd, timeZone: tz })));
-    } catch (e) {
-      errores.push(`${o.organizationUrl}: ${errorLine(e)}`);
-    }
-  }
+  await Promise.all(
+    reg.orgs.map(async (o) => {
+      const mine = azureRepos.filter((r) => sameOrg(r.org, o.organizationUrl));
+      const projects = azureProjectsFromBases(bases, o.organizationUrl);
+      if (!projects.length && !mine.length) return;
+      try {
+        const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir });
+        const [found, opened] = await Promise.all([
+          mine.length ? azureCommitsOn({ ...access, repos: mine, dateYmd, timeZone: tz, authorEmails: cfg.authorEmails }) : [],
+          projects.length ? azurePullRequestsOn({ organizationUrl: access.organizationUrl, auth: access.auth, projects, dateYmd, timeZone: tz }) : [],
+        ]);
+        commits.push(...found);
+        prs.push(...opened);
+      } catch (e) {
+        errores.push(`${o.organizationUrl}: ${errorLine(e)}`);
+      }
+    }),
+  );
   // Un mismo commit puede venir de una copia local y de Azure: uno solo.
   const seen = new Set<string>();
   const unique = commits.filter((c) => (seen.has(c.sha) ? false : (seen.add(c.sha), true)));

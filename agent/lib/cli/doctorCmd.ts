@@ -1,13 +1,16 @@
 /**
  * `linky doctor`: estado de TODO en una llamada, con el arreglo exacto para cada problema.
  * Pensado para que la IA sepa qué falta sin probar comando por comando. No escribe nada.
+ * Las comprobaciones corren a la vez y salen siempre en el mismo orden: el total es lo que tarde la más lenta.
  */
-import { execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { checkHuCeco } from "../azure/cecoHus.js";
 import { checkSprintRules } from "../azure/sprintRules.js";
 import { todayYmd } from "../planning/dates.js";
+import { lastGoogleSession } from "../browser/googleState.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { loadIcalAddress } from "../calendar/ical.js";
@@ -33,7 +36,7 @@ async function attempt(area: string, fn: () => Promise<Omit<Check, "area">>): Pr
 }
 
 export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean }): Promise<{ ok: boolean; checks: Check[] }> {
-  const checks: Check[] = [];
+  const checks: Array<Check | Promise<Check | null>> = [];
   const major = Number(process.versions.node.split(".")[0]);
   // Node 24 sigue en mantenimiento y funciona; la versión objetivo (engines, CI y Docker) es Node 26 LTS.
   checks.push({
@@ -44,14 +47,14 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   });
 
   checks.push(
-    await attempt("navegador", async () => {
+    attempt("navegador", async () => {
       await import("playwright-core");
       return { ok: true, detail: "playwright-core instalado (solo para logins y Google)" };
     }),
   );
 
   checks.push(
-    await attempt("llavero", async () => {
+    attempt("llavero", async () => {
       const store = await resolveRiporSecretStore();
       await store.get("linky-doctor", "probe");
       return { ok: true, detail: `secretos en ${store.backend}` };
@@ -65,7 +68,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   }
   for (const o of reg.orgs) {
     checks.push(
-      await attempt(`azure ${o.organizationUrl}${reg.primary === o.organizationUrl ? " (principal)" : ""}`, async () => {
+      attempt(`azure ${o.organizationUrl}${reg.primary === o.organizationUrl ? " (principal)" : ""}`, async () => {
         const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir: opts.dataDir });
         return { ok: true, detail: `${access.method}: ${await whoAmI(access.organizationUrl, access.auth)}` };
       }).then((c) => (c.ok ? c : { ...c, fix: `npm run linky -- azure connect --org ${o.organizationUrl}` })),
@@ -87,7 +90,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   // Reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL). Informativo: no hace fallar el diagnóstico.
   if (reg.orgs.length) {
     checks.push(
-      await attempt("azure sprint", async () => {
+      attempt("azure sprint", async () => {
         const access = await resolveAzureAccess({ dataDir: opts.dataDir });
         const rp0 = await loadRiporProfile(opts.dataDir);
         const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays });
@@ -101,7 +104,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   // Regla del área: HU con código mal formado o centro de costo que no corresponde. Informativo.
   if (reg.orgs.length) {
     checks.push(
-      await attempt("azure ceco", async () => {
+      attempt("azure ceco", async () => {
         const access = await resolveAzureAccess({ dataDir: opts.dataDir });
         const found = await checkHuCeco({ organizationUrl: access.organizationUrl, auth: access.auth });
         return found.length
@@ -119,7 +122,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
       : { area: "ripor setup", ok: false, detail: "Sin setup de Ripor", fix: "npm run linky -- ripor catalog --from-date <día ya reportado> && ripor setup --answers …" },
   );
   checks.push(
-    await attempt("ripor sesión", async () => {
+    attempt("ripor sesión", async () => {
       const s = describeRiporSession(await loadRiporSession(await resolveRiporSecretStore()));
       return s.present
         ? { ok: true, detail: `sesión guardada (${s.source}); se renueva sola al usarla` }
@@ -130,24 +133,24 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
   checks.push({ area: "ripor journal", ok: !journal.blocked, detail: journal.blocked ? journal.reason! : "sin operaciones pendientes", fix: journal.blocked ? "npm run linky -- ripor reconcile" : undefined });
 
   // Procesos huérfanos (navegadores de Linky que quedaron vivos).
-  checks.push(
-    await attempt("procesos", async () => {
+  const processes = attempt("procesos", async () => {
       const orphans = findOrphanBrowsers(opts.dataDir);
       return orphans.length
         ? { ok: false, detail: `${orphans.length} navegador(es) de Linky huérfanos`, fix: "npm run linky -- cleanup" }
         : { ok: true, detail: "sin navegadores huérfanos" };
-    }),
-  );
+  });
+  checks.push(processes);
 
   // Google: Calendar por la dirección iCal (sin navegador) y la sesión del navegador (Gmail, Chat, Calendar completo).
-  const ical = await attempt("google calendar", async () => {
+  const ical = attempt("google calendar", async () => {
     const address = await loadIcalAddress(await resolveRiporSecretStore());
     return address ? { ok: true, detail: `Calendar por la dirección iCal secreta (${address.calendarId})` } : { ok: false, detail: "Sin dirección iCal" };
   });
-  if (ical.ok) checks.push(ical);
+  checks.push(ical.then((c) => (c.ok ? c : null)));
   if (!opts.skipBrowser) {
     checks.push(
-      await attempt("google", async () => {
+      attempt("google", async () => {
+        await processes; // este navegador es nuestro: no debe contarse como huérfano
         const ctx = await openSharedBrowser({ headless: true, dataDir: opts.dataDir });
         try {
           const ok = await hasGoogleSession(ctx);
@@ -156,6 +159,14 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
           await ctx.close().catch(() => undefined);
         }
       }),
+    );
+  }
+  if (opts.skipBrowser) {
+    // Sin abrir el navegador: lo último que vio un comando que sí lo abrió. Si nunca se ha visto, no se afirma nada.
+    checks.push(
+      lastGoogleSession(opts.dataDir).then((s) =>
+        s ? { area: "google", ok: s.ok, detail: s.ok ? "sesión de Google activa la última vez que se usó" : "Sin sesión de Google", ...(s.ok ? {} : { fix: "npm run linky -- google login" }) } : null,
+      ),
     );
   }
   const chat = await loadChatConfig(opts.dataDir);
@@ -173,23 +184,23 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
 
   // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
   // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
-  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...(ical.ok ? ["google"] : [])]);
-  return { ok: checks.filter((c) => !informative.has(c.area)).every((c) => c.ok), checks };
+  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...((await ical).ok ? ["google"] : [])]);
+  const done = (await Promise.all(checks)).filter((c) => c !== null);
+  return { ok: done.filter((c) => !informative.has(c.area)).every((c) => c.ok), checks: done };
 }
 
 /** ¿Hay arreglos nuevos de Linky en el repo remoto? (quien clonó no se entera solo). Solo lectura: git fetch. */
-export function linkyUpdateCheck(): Check {
+export async function linkyUpdateCheck(): Promise<Check> {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
-  const git = (args: string[], timeout = 15_000) =>
-    execFileSync("git", args, { cwd: root, encoding: "utf8", timeout, stdio: ["ignore", "pipe", "ignore"], windowsHide: true }).trim();
+  const git = async (args: string[], timeout = 15_000) => (await promisify(execFile)("git", args, { cwd: root, encoding: "utf8", timeout, windowsHide: true })).stdout.trim();
   try {
-    git(["rev-parse", "--abbrev-ref", "@{u}"], 5_000);
+    await git(["rev-parse", "--abbrev-ref", "@{u}"], 5_000);
   } catch {
     return { area: "linky", ok: true, detail: "sin rama remota que seguir (no se comprueban actualizaciones)" };
   }
   try {
-    git(["fetch", "--quiet"]);
-    const behind = Number(git(["rev-list", "--count", "HEAD..@{u}"], 5_000));
+    await git(["fetch", "--quiet"]);
+    const behind = Number(await git(["rev-list", "--count", "HEAD..@{u}"], 5_000));
     return behind > 0
       ? { area: "linky", ok: false, detail: `Hay ${behind} cambio(s) nuevo(s) de Linky (arreglos y mejoras)`, fix: "git pull && npm install (con aprobación de la persona)" }
       : { area: "linky", ok: true, detail: "Linky está al día" };

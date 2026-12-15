@@ -13,7 +13,7 @@ import { isWorkday } from "../../../agent/lib/ripor/schedule.js";
 import { dayLabel, reminderPrompt, reminderText, type PendingSource } from "../../../agent/lib/reminders/pending.js";
 import type { RemindersResult } from "../../../agent/lib/reminders/collect.js";
 import type { ReminderView } from "../../shared/protocol.js";
-import { cli, serializedFor, type Workspace } from "../linky/workspace.js";
+import { cli, type Workspace } from "../linky/workspace.js";
 import type { Store, UserRow } from "../store/db.js";
 
 export const MINUTE = 60_000;
@@ -49,13 +49,11 @@ export function localClock(at: number): { day: string; hhmm: string } {
 export const isRequiredDay = (ymd: string) => isWorkday(ymd) && !holidayName(ymd);
 
 function defaultRunCheck(workspaceFor: (user: UserRow) => Workspace): RunCheck {
-  return (user, { date, includeToday }) =>
-    // En la cola de la persona: el comando puede renovar la sesión de Ripor con su perfil de navegador.
-    serializedFor(user.id, async () => {
-      const r = await cli(workspaceFor(user), ["reminders", `--date=${date}`, ...(includeToday ? ["--include-today"] : [])], { timeoutMs: 270_000 });
-      const json = r.json as RemindersResult | null;
-      return r.ok && json && Array.isArray(json.diasPendientes) ? json : null;
-    });
+  return async (user, { date, includeToday }) => {
+    const r = await cli(workspaceFor(user), ["reminders", `--date=${date}`, ...(includeToday ? ["--include-today"] : [])], { timeoutMs: 270_000 });
+    const json = r.json as RemindersResult | null;
+    return r.ok && json && Array.isArray(json.diasPendientes) ? json : null;
+  };
 }
 
 export type Reminders = ReturnType<typeof createReminders>;

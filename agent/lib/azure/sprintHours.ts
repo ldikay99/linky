@@ -5,7 +5,7 @@
  */
 import { workTimeZone } from "../planning/schedule.js";
 import { workDayOf, type Update } from "./activity.js";
-import { createAzureReader, type AzureCredentials } from "./http.js";
+import { createAzureReader, mapLimited, type AzureCredentials } from "./http.js";
 import { projectIterations, readSprintTasks, type SprintInfo } from "./sprint.js";
 
 const COMPLETED = "Microsoft.VSTS.Scheduling.CompletedWork";
@@ -38,8 +38,7 @@ export async function readSprintHours(input: {
 }): Promise<SprintHours> {
   const timeZone = input.timeZone ?? workTimeZone();
   const az = createAzureReader(input);
-  const me = (await az.connectionData()).authenticatedUser;
-  const { sprints, avisos, projects } = await readSprintTasks(input);
+  const [{ authenticatedUser: me }, { sprints, avisos, projects }] = await Promise.all([az.connectionData(), readSprintTasks(input)]);
 
   const list: SprintListItem[] = [];
   for (const p of projects) {
@@ -63,27 +62,23 @@ export async function readSprintHours(input: {
   const tasks: SprintTaskHours[] = [];
   let outside = 0;
   for (const snap of sprints) {
-    const all = snap.tasks;
-    for (let i = 0; i < all.length; i += 6) {
-      const chunk = all.slice(i, i + 6);
-      const results = await Promise.all(chunk.map((t) => az.get<{ value: Update[] }>(`/_apis/wit/workItems/${t.id}/updates?api-version=7.1`)));
-      chunk.forEach((t, k) => {
-        let total = 0;
-        for (const u of results[k].value) {
-          const cw = u.fields?.[COMPLETED];
-          if (u.revisedBy?.id !== me.id || cw?.newValue === undefined) continue;
-          const delta = Number(cw.newValue ?? 0) - Number(cw.oldValue ?? 0);
-          const day = workDayOf(u, timeZone);
-          if (!day || !Number.isFinite(delta)) continue;
-          if (day < start || day > finish) outside += delta;
-          else {
-            azureByDay[day] = round2((azureByDay[day] ?? 0) + delta);
-            total += delta;
-          }
+    const history = await mapLimited(snap.tasks, (t) => az.get<{ value: Update[] }>(`/_apis/wit/workItems/${t.id}/updates?api-version=7.1`));
+    snap.tasks.forEach((t, k) => {
+      let total = 0;
+      for (const u of history[k].value) {
+        const cw = u.fields?.[COMPLETED];
+        if (u.revisedBy?.id !== me.id || cw?.newValue === undefined) continue;
+        const delta = Number(cw.newValue ?? 0) - Number(cw.oldValue ?? 0);
+        const day = workDayOf(u, timeZone);
+        if (!day || !Number.isFinite(delta)) continue;
+        if (day < start || day > finish) outside += delta;
+        else {
+          azureByDay[day] = round2((azureByDay[day] ?? 0) + delta);
+          total += delta;
         }
-        if (total !== 0) tasks.push({ id: t.id, title: t.title, project: t.project, state: t.state, horas: round2(total), url: t.url });
-      });
-    }
+      }
+      if (total !== 0) tasks.push({ id: t.id, title: t.title, project: t.project, state: t.state, horas: round2(total), url: t.url });
+    });
   }
   if (Math.abs(outside) > 0.004) avisos.push(`${String(round2(outside)).replace(".", ",")} h de estas Tasks se registraron fuera de las fechas del sprint (${start} a ${finish}) y no cuentan en ningún día.`);
   tasks.sort((a, b) => b.horas - a.horas || a.id - b.id);

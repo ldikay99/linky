@@ -66,6 +66,9 @@ export function trackForExit(c: { close(): Promise<unknown> }): () => void {
   return () => void openContexts.delete(c);
 }
 
+/** De qué carpeta de datos es cada navegador abierto (para anotar ahí lo que se ve en él). */
+export const contextDataDir = new WeakMap<object, { dataDir?: string }>();
+
 export function openBrowserCount(): number {
   return openContexts.size;
 }
@@ -104,6 +107,7 @@ export async function openSharedBrowser(opts: { headless: boolean; dataDir?: str
       try {
         const context = await launchShared(pw, dir, opts);
         context.on("close", release);
+        contextDataDir.set(context, { dataDir: opts.dataDir });
         return context;
       } catch (e) {
         if (!isProfileBusy(e) || Date.now() > deadline) throw e;

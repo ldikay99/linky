@@ -133,14 +133,25 @@ export function createConnectors() {
   async function status(user: UserRow, ws: Workspace, force = false): Promise<ConnectorsResponse> {
     const hit = cache.get(user.id);
     if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
-    const r = await serializedFor(user.id, () => cli(ws, ["doctor"], { timeoutMs: 180_000 }));
+    // Al abrir la interfaz no se abre el navegador: la sesión de Google es la última que vio un comando. «Revisar» sí la
+    // comprueba. Nunca va en la cola de la persona: una pregunta en el chat no espera a esta revisión.
+    const r = await cli(ws, force ? ["doctor"] : ["doctor", "--no-browser"], { timeoutMs: 180_000 });
     const checks = ((r.json as { checks?: Check[] } | null)?.checks ?? []).filter((c) => c && typeof c.area === "string");
+    if (!force && checks.length && !checks.some((c) => c.area === "google")) learnGoogle(user, ws);
     const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : cliError(r.text)], unreadable: true };
     cache.set(user.id, { at: Date.now(), value });
     return value;
   }
 
   const invalidate = (user: UserRow) => cache.delete(user.id);
+
+  /** Nunca se ha visto la sesión de Google de esta persona: se mira una vez por detrás y queda anotada. */
+  const asked = new Set<string>();
+  function learnGoogle(user: UserRow, ws: Workspace) {
+    if (asked.has(user.id)) return;
+    asked.add(user.id);
+    void serializedFor(user.id, () => cli(ws, ["google", "status"], { timeoutMs: 60_000 })).then((r) => r.ok && invalidate(user), () => undefined);
+  }
 
   async function connectAzure(user: UserRow, ws: Workspace, input: { organizationUrl: string; pat: string; primary: boolean }) {
     const args = ["azure", "connect", "--org", input.organizationUrl.trim().replace(/\/$/, "")];
@@ -151,7 +162,7 @@ export function createConnectors() {
   }
 
   async function login(user: UserRow, ws: Workspace, which: "google" | "ripor" | "chat") {
-    const r = await serializedFor(user.id, () => cli(ws, [which, "login"], { timeoutMs: 600_000 }));
+    const r = await serializedFor(user.id, () => cli(ws, [which, "login"], { timeoutMs: 600_000, waitsForPerson: true }));
     invalidate(user);
     return r;
   }
@@ -198,7 +209,7 @@ export function createConnectors() {
   }
 
   async function meetings(user: UserRow, ws: Workspace, date?: string): Promise<{ items: MeetingItem[]; error?: string }> {
-    const r = await serializedFor(user.id, () => cli(ws, ["calendar", "meetings", ...(date ? ["--date", date] : [])], { timeoutMs: 180_000 }));
+    const r = await cli(ws, ["calendar", "meetings", ...(date ? ["--date", date] : [])], { timeoutMs: 180_000 });
     if (!r.ok || !r.json) return { items: [], error: cliError(r.text) };
     const j = r.json as Record<string, unknown>;
     const titles = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as { title?: string; titulo?: string }).title ?? (x as { titulo?: string }).titulo ?? ""))).filter(Boolean) : []);
@@ -220,7 +231,7 @@ export function createConnectors() {
 
   /** Busca con el token de Azure los repos donde la persona subió cambios y los vincula. */
   async function devAzureFind(user: UserRow, ws: Workspace) {
-    const r = await serializedFor(user.id, () => cli(ws, ["dev", "azure"], { timeoutMs: 180_000 }));
+    const r = await cli(ws, ["dev", "azure"], { timeoutMs: 180_000 });
     invalidate(user);
     return r;
   }

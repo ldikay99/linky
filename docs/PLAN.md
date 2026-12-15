@@ -50,11 +50,9 @@ lo describe y se quita de aquí.
 
 ## Velocidad, tokens y memoria
 
-- [ ] Cada herramienta lanza un proceso `tsx` nuevo (`agent/lib/mcp/server.ts`): correrlas dentro del servidor y las
-  consultas independientes en paralelo.
+- [ ] Calendar con la sesión del navegador abre Chrome en cada consulta del día (3 a 5 s): guardar el día leído unos minutos.
 - [ ] Cada mensaje manda las 61 herramientas y unos 44 KB de reglas y skills: buscarlas por vectores según lo que pide
   la persona, con las reglas estrictas de la plataforma siempre presentes.
 - [ ] Preferencias que se guardan, actualizan y borran mientras se conversa. Si la persona pregunta algo de otro de sus
   chats, el asistente le dice en cuál está o lo trae al chat actual, sin mezclar nunca información de otra persona.
-- [ ] Respuestas útiles desde el primer mensaje: un saludo no corre herramientas, y si encuentra un problema propone el
-  arreglo.
+- [ ] Si el asistente encuentra un problema mientras responde, propone el arreglo.

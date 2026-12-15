@@ -117,14 +117,19 @@ const clip = (s: string, n = 60_000) => (s.length > n ? `${s.slice(0, n)}\n…(r
  * En el chat las respuestas deben llegar rápido: los avisos no abren el navegador (Calendar por iCal si está
  * conectada; la sesión de Google se ve en Conectores) y así tampoco esperan la cola del navegador.
  */
-const WEB_EXTRA_ARGS: Record<string, string[]> = { linky_alerts: ["--no-browser"] };
+const WEB_EXTRA_ARGS: Record<string, string[]> = { linky_alerts: ["--no-browser"], linky_doctor: ["--no-browser"] };
+
+/**
+ * Herramientas que usan el navegador de principio a fin: van de a una por persona. Las demás que lo necesitan para una
+ * parte (Calendar dentro del día, renovar Ripor) no esperan aquí: el núcleo da el turno del navegador solo a esa parte.
+ */
+const WHOLE_BROWSER = new Set(["chat_read", "chat_send", "chat_reconcile", "mail_day", "calendar_download", "google_status"]);
 
 async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext, more: string[] = []): Promise<ToolOutcome> {
   const extra = [...(WEB_EXTRA_ARGS[def.name] ?? []), ...more];
   const args = [...def.toArgs(input), ...extra];
-  const usesBrowser = def.browser && !extra.includes("--no-browser");
   const exec = () => cli(ctx.ws, args, { timeoutMs: def.timeoutMs, signal: ctx.signal });
-  const r = await (usesBrowser ? serializedFor(ctx.user.id, exec) : exec());
+  const r = await (WHOLE_BROWSER.has(def.name) ? serializedFor(ctx.user.id, exec) : exec());
   return { ok: r.ok, text: r.text };
 }
 

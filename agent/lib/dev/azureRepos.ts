@@ -3,7 +3,7 @@
  * así funciona igual en su equipo, en un servidor o en Docker. Los commits salen de lo que la persona subió (pushes):
  * cubren todas las ramas, no solo la principal.
  */
-import { createAzureReader, type AzureCredentials } from "../azure/http.js";
+import { createAzureReader, mapLimited, type AzureCredentials } from "../azure/http.js";
 import { zonedToUtc } from "../calendar/ics.js";
 import { DAY_MS } from "../planning/dates.js";
 import { workItemRefs, type Commit } from "./git.js";
@@ -13,22 +13,6 @@ export type AzureRepoRef = { org: string; project: string; id: string; name: str
 
 type Access = { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch };
 type RepoApi = { id: string; name: string; webUrl?: string; isDisabled?: boolean; project: { name: string } };
-
-/** Consultas simultáneas por organización: con más, Azure empieza a rechazar. */
-const PARALLEL = 6;
-
-async function mapLimited<T, R>(items: T[], fn: (x: T) => Promise<R>): Promise<R[]> {
-  const out = new Array<R>(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const i = next++;
-      out[i] = await fn(items[i]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(PARALLEL, items.length) }, worker));
-  return out;
-}
 
 const repoPath = (r: { project: string; id: string }) => `/${encodeURIComponent(r.project)}/_apis/git/repositories/${r.id}`;
 

@@ -3,7 +3,7 @@
  * programarlo con el programador de tareas del sistema o para que la web lo consulte por persona. La regla está
  * en reminders/pending.ts; los lectores de Ripor y Azure se arman aquí con la conexión de la persona.
  */
-import { readDayActivity } from "../azure/activity.js";
+import { readCompletedHours } from "../azure/activity.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { collectReminders, type HoursReader } from "../reminders/collect.js";
 import { reminderPrompt } from "../reminders/pending.js";
@@ -20,7 +20,7 @@ import { printJson } from "./output.js";
 /** Fin de jornada por defecto cuando no hay perfil de Ripor. */
 const DEFAULT_END = "18:00";
 
-/** Lee de a pocos días a la vez para no saturar a Ripor ni a Azure. */
+/** Lee de a pocos días a la vez para no saturar a Ripor. */
 async function byDay(days: string[], width: number, one: (d: string) => Promise<number>): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
   for (let i = 0; i < days.length; i += width) {
@@ -56,9 +56,7 @@ export async function runReminders(a: Argv, dataDir?: string): Promise<void> {
   const azure: HoursReader = orgs.length
     ? async (days) => {
         const accesses = await Promise.all(orgs.map((o) => resolveAzureAccess({ org: o.organizationUrl, dataDir })));
-        const perOrg = await Promise.all(
-          accesses.map((acc) => byDay(days, 3, async (d) => (await readDayActivity({ organizationUrl: acc.organizationUrl, auth: acc.auth, dateYmd: d })).completedWorkHours)),
-        );
+        const perOrg = await Promise.all(accesses.map((acc) => readCompletedHours({ organizationUrl: acc.organizationUrl, auth: acc.auth, days })));
         return Object.fromEntries(days.map((d) => [d, perOrg.reduce((s, h) => s + (h[d] ?? 0), 0)]));
       }
     : null;

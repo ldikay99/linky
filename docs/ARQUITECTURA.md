@@ -238,6 +238,23 @@ sequenceDiagram
   fuera de la vista y marca los que terminaron.
 - Los turnos viven en el proceso del servidor: si se cae, la conversación conserva lo último guardado y queda como detenida.
 
+## Velocidad con muchas personas
+
+- **Arranque.** Cada herramienta es un proceso aislado por persona. El CLI se compila una sola vez
+  (`agent/lib/mcp/cliEntry.ts`, en `node_modules/.cache/linky`) y se vuelve a compilar solo si cambia `agent/`. La imagen
+  de Docker lo trae compilado.
+- **Cupo.** `web/server/linky/slots.ts` limita los procesos a la vez en todo el servidor y reparte los turnos por persona.
+- **Navegador.** Solo hace fila quien lo usa de principio a fin (Google Chat, Gmail, descargas). En las demás consultas el
+  núcleo da el turno del navegador a la parte que lo necesita.
+- **Conexiones al abrir la interfaz.** `doctor --no-browser`: comprobaciones a la vez, sin navegador (la sesión de Google es
+  la última vista, `browser/googleState.ts`) y sin frenar el chat. **Revisar** sí la comprueba.
+- **Azure.** Consultas independientes a la vez, con un tope por organización (`AZURE_PARALLEL`). Las horas de un mes leen el
+  historial de cada item una sola vez (`readCompletedHours`).
+- **Modelo.** Las instrucciones empiezan por lo que es igual para todos y terminan con lo de cada persona: el proveedor
+  reutiliza ese comienzo. No traen preguntas de ejemplo: la intención y el idioma los entiende el modelo.
+
+`web/tests/load.test.ts` simula a muchas personas a la vez (`LINKY_LOAD_PEOPLE`).
+
 ## Módulos
 
 ### Núcleo (`agent/lib/`)
@@ -245,7 +262,7 @@ sequenceDiagram
 | Módulo | Responsabilidad |
 |---|---|
 | `cli/` | `main.ts` (entrada y comandos del día y de Ripor), un archivo por grupo (`azureCmd`, `taskCmd`, `hoursCmd`, `riporHttp`, `reportCmd`, `calendarCmd`, `mailCmd`, `chatCmd`, `devCmd`, `googleCmd`, `secretsCmd`), `day`, `doctor` y `alerts`; `commands.ts` (superficie y `CLI_ONLY`), `args.ts` (`--opcion valor` o `--opcion=valor`), `output.ts` (contrato de salida JSON) |
-| `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `tools.ts`: esquemas y traducción a argumentos del CLI |
+| `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `cliEntry.ts`: compila el CLI una vez para que cada proceso arranque sin esperar; `tools.ts`: esquemas y traducción a argumentos del CLI |
 | `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
 | `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), reglas del área sobre el sprint (`sprintRules.ts`) y al escribir una Task (`taskRules.ts`), CECO de las HU (`ceco.ts`, `cecoHus.ts`), entrega planeada en lote (`targetBatch.ts`), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), alcance de escritura según el rol de área (`scope.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |

@@ -17,6 +17,7 @@ import type { KeyRing } from "../security/crypto.js";
 import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
 import { accessEnv, type AccessStore } from "./access.js";
+import { createSlots, defaultSlots } from "./slots.js";
 
 export type Workspace = {
   /** Persona dueña del espacio (a su nombre quedan los accesos a secretos). */
@@ -77,6 +78,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
     const own = usesOwnLinky(user);
     const ws = forUser(user);
     await serializedFor(user.id, async () => {
+      await slots.idle(user.id, 30_000);
       if (!own && existsSync(path.join(ws.linkyDir, "browser-profiles"))) await cli(ws, ["cleanup"], { timeoutMs: 60_000 }).catch(() => null);
       await removeInside(path.join(config.dataDir, own ? "scratch" : "users"), user.id);
     });
@@ -85,6 +87,9 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
 
   return { forUser, wipe };
 }
+
+/** Procesos del CLI a la vez en todo el servidor (LINKY_WEB_MAX_PROCESOS; por defecto, dos por núcleo). */
+const slots = createSlots(Number(process.env.LINKY_WEB_MAX_PROCESOS) || defaultSlots());
 
 /** Cola por persona para las herramientas que usan su perfil de navegador (una a la vez). */
 const queues = new Map<string, Promise<unknown>>();
@@ -97,14 +102,16 @@ export function serializedFor<T>(userId: string, fn: () => Promise<T>): Promise<
 
 export type CliResult = { ok: boolean; text: string; json: unknown | null; timedOut: boolean };
 
-export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal } = {}): Promise<CliResult> {
+export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal; waitsForPerson?: boolean } = {}): Promise<CliResult> {
   await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
   const auditFile = path.join(ws.scratchDir, `${randomUUID()}.secretos.jsonl`);
   // Siempre se fija (vacío = sin rol de área): un LINKY_ACCESS del proceso del servidor no se hereda.
   const env = { ...ws.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
   let r: Awaited<ReturnType<typeof runCli>>;
   try {
-    r = await runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal });
+    const launch = () => runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal });
+    // Un inicio de sesión espera minutos a la persona sin gastar nada: no ocupa cupo.
+    r = await (opts.waitsForPerson ? launch() : slots.run(ws.userId, launch));
   } finally {
     await ingestSecretAccessFile(ws.userId, auditFile).catch(() => 0);
   }

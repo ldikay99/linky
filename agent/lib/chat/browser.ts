@@ -2,7 +2,8 @@
  * Google Chat vía navegador (Google no ofrece API de usuario sin proyecto Cloud/OAuth propio).
  * Usa el perfil compartido de Linky: login visible una vez; después todo headless.
  */
-import { openSharedBrowser, safeBrowserError } from "../browser/shared.js";
+import { rememberGoogleSession } from "../browser/googleState.js";
+import { contextDataDir, openSharedBrowser, safeBrowserError } from "../browser/shared.js";
 
 export const GOOGLE_SIGNIN_TO_CHAT =
   "https://accounts.google.com/ServiceLogin?continue=" + encodeURIComponent("https://mail.google.com/chat/u/0/");
@@ -15,10 +16,13 @@ export function isConversationUrl(url: string): boolean {
   );
 }
 
-/** ¿Hay sesión de Google en el perfil? (cookies de cuenta en .google.com) */
+/** ¿Hay sesión de Google en el perfil? (cookies de cuenta en .google.com). Anota lo que vio para el diagnóstico rápido. */
 export async function hasGoogleSession(context: import("playwright-core").BrowserContext): Promise<boolean> {
   const cookies = await context.cookies("https://accounts.google.com");
-  return cookies.some((c) => c.name === "SID" || c.name === "__Secure-1PSID");
+  const ok = cookies.some((c) => c.name === "SID" || c.name === "__Secure-1PSID");
+  const owner = contextDataDir.get(context);
+  if (owner) await rememberGoogleSession(ok, owner.dataDir);
+  return ok;
 }
 
 /**

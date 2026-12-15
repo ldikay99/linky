@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { tempDir } from "./support/tempDir.js";
 import path from "node:path";
-import { readDayActivity } from "../agent/lib/azure/activity.js";
+import { readCompletedHours, readDayActivity } from "../agent/lib/azure/activity.js";
 import { assertAzureAuthenticated, azureAuthHeaders, createHttpAzureClient } from "../agent/lib/azure/client.js";
 import { loadAzureOrgs, readOrgPat, registerAzureOrg, saveOrgPat, setPrimaryAzureOrg } from "../agent/lib/azure/orgs.js";
 import { evaluateRiporPolicy } from "../agent/lib/ripor/policy.js";
@@ -111,6 +111,17 @@ describe("azure activity del día", () => {
     const vie = await read("2026-11-06");
     expect(vie.completedWorkHours).toBe(0);
     expect(vie.items[0].stateChanges).toEqual(["1. En Planeacion → 3. Entregado"]);
+  });
+
+  it("las horas de varios días salen iguales que día por día y leen el historial de cada item una sola vez", async () => {
+    const { fetchImpl, calls } = fakeAzure();
+    const base = { organizationUrl: ORG, auth: { pat: "synthetic-pat-x" }, timeZone: "America/Bogota", fetchImpl };
+    const days = ["2026-11-03", "2026-11-04", "2026-11-05", "2026-11-06"];
+    const hours = await readCompletedHours({ ...base, days });
+    expect(hours).toEqual({ "2026-11-03": 0, "2026-11-04": 2.5, "2026-11-05": 0, "2026-11-06": 0 });
+    expect(calls.filter((c) => c.endsWith("/updates"))).toHaveLength(2); // dos items, no dos por cada día
+    for (const d of days) expect((await readDayActivity({ ...base, dateYmd: d })).completedWorkHours).toBe(hours[d]);
+    expect(await readCompletedHours({ ...base, days: [] })).toEqual({});
   });
 
   it("sin auth válida Azure responde 203/HTML → error claro", () => {
