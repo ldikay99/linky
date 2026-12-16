@@ -9,6 +9,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { MSG } from "../shared/messages.js";
 import fastifyStatic from "@fastify/static";
+import type { FastifyReply } from "fastify";
 import { killAllChildren } from "../../agent/lib/mcp/server.js";
 import { createAiHub } from "./ai/hub.js";
 import { loadConfig } from "./config.js";
@@ -53,12 +54,17 @@ async function main() {
   const { jobs, work, reminders } = registerRoutes(app, { config, ai, store, files, workspaces, memory, platform }, connectors);
 
   if (existsSync(DIST)) {
-    await app.register(fastifyStatic, { root: DIST, index: false, wildcard: false, maxAge: "1y", immutable: true, serveDotFiles: false });
+    await app.register(fastifyStatic, { root: DIST, index: false, maxAge: "1y", immutable: true, serveDotFiles: false });
     const indexHtml = path.join(DIST, "index.html");
+    // Se busca en disco en cada petición: si la interfaz se compila de nuevo con Linky encendida, la página y su código
+    // siguen siendo de la misma versión.
     // Rutas de la app (SPA): siempre index.html sin caché; /api desconocido responde 404 JSON.
+    const page = (reply: FastifyReply) => reply.header("Cache-Control", "no-store").sendFile("index.html", path.dirname(indexHtml), { maxAge: 0, immutable: false });
+    app.get("/", (_req, reply) => page(reply));
     app.setNotFoundHandler((req, reply) => {
-      if (req.url.startsWith("/api/") || (req.method !== "GET" && req.method !== "HEAD")) return reply.code(404).send({ error: MSG.notFound });
-      return reply.header("Cache-Control", "no-store").sendFile("index.html", path.dirname(indexHtml), { maxAge: 0, immutable: false });
+      // Un archivo que ya no existe es un 404, nunca la página: el navegador la tomaría por código y quedaría en blanco.
+      if (/^\/(api|assets)\//.test(req.url) || (req.method !== "GET" && req.method !== "HEAD")) return reply.code(404).send({ error: MSG.notFound });
+      return page(reply);
     });
   } else {
     app.get("/", async (_req, reply) => reply.type("text/plain; charset=utf-8").send("Interfaz sin compilar: ejecuta npm run build en web/ (o npm run dev)."));

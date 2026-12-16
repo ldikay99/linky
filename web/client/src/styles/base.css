@@ -186,3 +186,21 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     scroll-behavior: auto !important;
   }
 }
+
+/* Solo se ve si la aplicación no alcanzó a arrancar: nunca una pantalla vacía. */
+.slow-start {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  margin: 0;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+  opacity: 0;
+  animation: slow-start 0.2s 5s forwards;
+}
+@keyframes slow-start {
+  to {
+    opacity: 1;
+  }
+}
