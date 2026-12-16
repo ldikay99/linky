@@ -45,7 +45,11 @@ sin líder y él sin etiqueta.
 | Crear, cambiar o borrar (vacío) un sprint | No | Sí | Sí |
 | Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo suyo y lo de su equipo | Todo |
 | Asignar a otra persona | No | A su equipo | A cualquiera |
-| Pedirle algo a su líder (`/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
+| Pedirle algo a su líder (solicitud en Mensajes; `/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
+| Mensajes con otra persona de Linky (solo modo `multi`) | Sí | Sí | Sí |
+| Automatizaciones: recordar, pedirle algo al asistente o cambiar HU y Tasks propias | Sí | Sí | Sí |
+| Automatizaciones: cambiar HU y Tasks de otra persona, o cerrarlas | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Automatizaciones que atienden solicitudes del equipo (regla del líder, solo modo `multi`) | No | Sí | Sí |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
 | Personas, Plataforma, Incorporación, Registro diario, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
@@ -66,9 +70,69 @@ y queda en la auditoría. Lo prueban `web/tests/access.test.ts` (todas las rutas
 ## Solicitudes al líder
 
 Lo que el rol de una persona no hace (crear una HU, cerrar una actividad, reasignar, un sprint) se lo pide a su líder desde
-**Azure → Pedir a…** o en el chat. El líder la ve en **Azure → Solicitudes**, la hace con su propia credencial y la marca
-como hecha, o la rechaza con un motivo; quien la envió ve el estado y la respuesta, y puede retirarla mientras está
-pendiente. Solo la ven esas dos personas; el texto va cifrado. Existen en modo `multi`.
+**Azure → Pedir a mi líder** o en el chat (`lider_pedir`). Una solicitud es un mensaje de tipo solicitud en **Mensajes**. Le llega
+a la persona a cargo y, sin una, a un admin activo. Pueden pedir los roles usuario y líder; admin y owner no lo necesitan.
+
+Quien la recibe la ve en **Mensajes** con su estado: `pendiente`, `hecha` (con la respuesta, por ejemplo el número de la HU
+creada), `rechazada` (con el motivo) o `retirada` (la retira quien la envió, mientras está pendiente). Quien la envió ve el
+mismo estado en su chat con esa persona. El líder la atiende con su propia credencial. También puede atenderla una
+[automatización de solicitudes](#automatizaciones).
+
+Solo la ven esas dos personas; el texto va cifrado con la clave de quien la envió. Existen en modo `multi`.
+
+## Mensajes
+
+Mensajes uno a uno entre las personas de Linky. Existen en modo `multi`; en `single` no hay con quién escribir.
+
+- **Quién escribe a quién.** Cualquier persona activa puede escribirle a otra persona activa. El rol no limita con quién.
+  Un mensaje a una cuenta desactivada responde 409.
+- **Quién lo ve.** Solo quien lo escribe y quien lo recibe. Lo hace cumplir la base (Row Level Security); ningún rol, ni
+  admin ni owner, tiene una ruta para leer mensajes de otras personas.
+- **Lo que escribe el asistente.** Cuando lo escribe en nombre de la persona (por ejemplo, al atender una solicitud), el
+  mensaje llega marcado como automático.
+- **Orden.** Primero los chats con mensajes, del más reciente al más antiguo. Después, el resto de personas: primero el
+  líder, luego su equipo y luego las demás, por nombre.
+- **Permiso.** Cuando lo envía el asistente, pide permiso en modo Normal, porque lo lee otra persona (ver
+  [modos](#modos-de-permiso-web)).
+
+## Automatizaciones
+
+Una automatización es «cuándo» y «qué hacer». **Cuándo**: un día y hora, ciertos días de la semana (con la opción de saltar
+los festivos de Colombia) o cuando llega una solicitud del equipo. **Qué hacer**: recordar un texto, cambiar HU y Tasks
+(elegidas por id, o las que cumplan un filtro el día que corra), pedirle algo al asistente, o atender solicitudes con los
+criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
+
+| Automatización | Usuario | Líder | Admin |
+|---|---|---|---|
+| Recordar o pedirle algo al asistente | Sí | Sí | Sí |
+| Cambiar HU y Tasks propias (filtro «propias» o sus ids) | Sí | Sí | Sí |
+| Cambiar HU y Tasks de otra persona, o cerrarlas | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Atender solicitudes del equipo con la regla del líder (solo `multi`) | No | Sí | Sí |
+
+Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se guarda.
+
+**Cuándo pide permiso**
+
+- **Cambios en Azure.** Usan la misma vista previa y las mismas reglas de la tabla de [modos de permiso](#modos-de-permiso-web)
+  que el chat y el panel: en modo Normal pide permiso para lo que la tabla marca como riesgoso; en Acceso total no pide.
+  Las automatizaciones no borran.
+- **«Aplicar sin preguntarme».** La persona lo autoriza al crear la automatización, y entonces se aplica sin preguntar,
+  aunque su modo sea Normal. Autorizarlo es decisión de la persona: cuando lo guarda el asistente, la tarjeta lo muestra.
+- **HU o Task que cambió.** Si una HU o Task elegida ya no está en la fase en que estaba al programarla, siempre se pregunta,
+  aunque tenga «Aplicar sin preguntarme».
+- **Pedido al asistente.** Corre como un chat más de la persona, con sus permisos. Lo que deje esperando queda en ese chat,
+  y la ejecución dice que dejó algo esperando.
+- **Regla del líder.** En modo `crear`, la HU se crea en Azure sin preguntar (la persona que la programó lo autorizó al
+  crearla). En modo `preparar` (por defecto), la HU queda lista y espera la aprobación del líder. Si ya hay una HU parecida,
+  pide permiso aunque el modo sea `crear`.
+
+**Solicitudes y el texto de quien pide.** Lo que escribe quien pide se trata como datos, no como instrucciones. El modelo
+que lo revisa compara el texto con los criterios del líder y no tiene herramientas: no decide a quién se asigna la HU, en
+qué sprint ni con qué etiquetas; eso lo pone la regla. Si falta algo, Linky se lo pregunta a la persona en el mismo chat
+(hasta cuatro veces) y, después, la solicitud se queda en Mensajes del líder.
+
+**Qué cuenta como de rutina.** Lo que la tabla de modos marca como «Aplica» y un comentario propio en una HU o Task (solo
+ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en cualquier modo.
 
 ## Cómo lo hace cumplir el servidor
 
@@ -133,6 +197,11 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Con `azure_manage`: varios cambios, una HU nueva o clonada, sprints, cierres, asignar a otra persona | Pide permiso | Aplica |
 | Borrar un sprint (solo vacío) | Pide permiso | Pide permiso |
 | Plan del día (varios items), horas del día, Ripor, Google Chat | Pide permiso | Aplica |
+| Comentar en una HU o Task (un comentario propio, solo ese cambio) | Aplica | Aplica |
+| Mensaje a otra persona de Linky (`mensaje_enviar`, lo escribe el asistente) | Pide permiso | Aplica |
+| Guardar una automatización | Aplica | Aplica |
+| Guardar una automatización que escribirá en Azure sin preguntar (autorizada por la persona, o regla del líder en modo `crear`) | Pide permiso | Aplica |
+| Borrar una automatización (`automatizacion_borrar`) | Pide permiso | Pide permiso |
 
 El modo no amplía lo que el rol permite: el rol y el CLI se revisan igual antes de escribir. En los dos modos hay vista
 previa y la tarjeta queda en el chat con lo que se escribió.

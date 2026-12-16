@@ -446,8 +446,8 @@ describe("recordatorio del registro diario en la interfaz (navegador sin ventana
     await until("el pedido del recordatorio", () => sent.length === 1, 30_000);
     expect(sent[0]).toBe("Registra mi jornada del miércoles 4 de noviembre (2026-11-04) en Ripor y Azure: revisa lo que hice ese día y prepara el registro para que lo apruebe.");
 
-    await page.locator(".nav-btn", { hasText: "Recordatorios" }).click();
-    const panel = page.getByRole("dialog", { name: "Recordatorios" });
+    await page.locator(".nav-btn", { hasText: "Avisos" }).click();
+    const panel = page.getByRole("dialog", { name: "Avisos" });
     await panel.getByText("Días pendientes").waitFor();
     await sleep(600); // termina la animación de entrada de la hoja
     await shot(page, "recordatorio-2-panel");

@@ -1,0 +1,113 @@
+/** El editor como lo llena la persona, y su paso a lo que valida y guarda el servidor (shared/work.ts). */
+import type { Automation, AutomationDraft, WorkPhase } from "../../../../shared/work";
+import { changeWords, doWords } from "./words";
+
+export type Kind = AutomationDraft["hacer"]["tipo"];
+export type PickedItem = { id: number; titulo: string; estado: string };
+type Dated = "inicia_hoy" | "entrega_hoy" | "vencidas" | "cualquiera";
+
+export type Form = {
+  nombre: string;
+  clase: Kind | null;
+  texto: string;
+  cuando: "una_vez" | "semanal";
+  dia: string;
+  hora: string;
+  dias: number[];
+  saltarFestivos: boolean;
+  que: "filtro" | "items";
+  items: PickedItem[];
+  filtro: { tipo: "task" | "hu"; estado: WorkPhase; fecha: Dated; persona: string };
+  cambios: { estado: WorkPhase | ""; sprint: string; persona: string; etiquetas: string; comentario: string };
+  sinPreguntar: boolean;
+  desde: string;
+  hasta: string;
+  criterios: string;
+  modo: "crear" | "preparar";
+  personas: string[];
+  /** actual, siguiente o el nombre de un sprint. */
+  sprint: string;
+  etiquetas: string;
+  conTasks: boolean;
+  activa: boolean;
+};
+
+const pad = (n: number) => String(n).padStart(2, "0");
+export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const splitTags = (s: string) => s.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
+
+export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["vistas"] = []): Form {
+  const now = new Date(Date.now() + 60 * 60_000);
+  const c = a?.cuando;
+  const h = a?.hacer;
+  const f: Form = {
+    nombre: a?.nombre ?? "",
+    clase: h?.tipo ?? null,
+    texto: "",
+    cuando: c?.tipo === "una_vez" ? "una_vez" : c?.tipo === "semanal" ? "semanal" : "una_vez",
+    dia: c?.tipo === "una_vez" ? c.dia : ymd(now),
+    hora: c && c.tipo !== "solicitud" ? c.hora : `${pad(now.getHours())}:00`,
+    dias: c?.tipo === "semanal" ? [...c.dias] : [1, 2, 3, 4, 5],
+    saltarFestivos: c?.tipo === "semanal" ? (c.saltarFestivos ?? true) : true,
+    que: "filtro",
+    items: [],
+    filtro: { tipo: "task", estado: "planeado", fecha: "inicia_hoy", persona: "yo" },
+    cambios: { estado: "en_curso", sprint: "", persona: "", etiquetas: "", comentario: "" },
+    sinPreguntar: a?.sinPreguntar ?? false,
+    desde: a?.desde ?? "",
+    hasta: a?.hasta ?? "",
+    criterios: "",
+    modo: "preparar",
+    personas: [],
+    sprint: "actual",
+    etiquetas: "",
+    conTasks: false,
+    activa: a?.activa ?? true,
+  };
+  if (h?.tipo === "recordar" || h?.tipo === "pedido") f.texto = h.texto;
+  if (h?.tipo === "azure") {
+    f.cambios = { estado: h.cambios.estado ?? "", sprint: h.cambios.sprint ?? "", persona: h.cambios.persona ?? "", etiquetas: (h.cambios.etiquetas ?? []).join(", "), comentario: h.cambios.comentario ?? "" };
+    if ("items" in h.que) {
+      f.que = "items";
+      f.items = h.que.items.map((id) => vistas.find((v) => v.id === id) ?? { id, titulo: "", estado: "" });
+    } else f.filtro = { ...f.filtro, ...h.que.filtro };
+  }
+  if (h?.tipo === "solicitud") Object.assign(f, { criterios: h.criterios, modo: h.modo ?? "preparar", personas: h.personas ?? [], sprint: h.sprint ?? "actual", etiquetas: (h.etiquetas ?? []).join(", "), conTasks: h.conTasks ?? false });
+  return f;
+}
+
+/** Sin nombre escrito, lo dice lo que hace. */
+export function autoName(d: AutomationDraft): string {
+  const h = d.hacer;
+  const s = h.tipo === "azure" ? changeWords(h.cambios) : h.tipo === "solicitud" ? "Atender solicitudes de mi equipo" : h.texto;
+  return (s || doWords(h)).replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+export function toDraft(f: Form): AutomationDraft {
+  const hacer: AutomationDraft["hacer"] =
+    f.clase === "azure"
+      ? {
+          tipo: "azure",
+          que: f.que === "items" ? { items: f.items.map((i) => i.id) } : { filtro: f.filtro },
+          cambios: {
+            ...(f.cambios.estado ? { estado: f.cambios.estado } : {}),
+            ...(f.cambios.sprint.trim() ? { sprint: f.cambios.sprint.trim() } : {}),
+            ...(f.cambios.persona.trim() ? { persona: f.cambios.persona.trim() } : {}),
+            ...(splitTags(f.cambios.etiquetas).length ? { etiquetas: splitTags(f.cambios.etiquetas) } : {}),
+            ...(f.cambios.comentario.trim() ? { comentario: f.cambios.comentario.trim() } : {}),
+          },
+        }
+      : f.clase === "solicitud"
+        ? { tipo: "solicitud", criterios: f.criterios, modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks }
+        : { tipo: f.clase ?? "recordar", texto: f.texto };
+  const draft: AutomationDraft = {
+    nombre: f.nombre.trim(),
+    cuando: f.clase === "solicitud" ? { tipo: "solicitud" } : f.cuando === "una_vez" ? { tipo: "una_vez", dia: f.dia, hora: f.hora } : { tipo: "semanal", dias: f.dias, hora: f.hora, saltarFestivos: f.saltarFestivos },
+    hacer,
+    activa: f.activa,
+    sinPreguntar: f.clase === "azure" && f.sinPreguntar,
+    desde: f.desde || null,
+    hasta: f.hasta || null,
+  };
+  return draft.nombre ? draft : { ...draft, nombre: autoName(draft) };
+}

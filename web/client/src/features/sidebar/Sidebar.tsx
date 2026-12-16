@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
 import { MSG } from "../../../../shared/messages";
 import { canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { EmptyState, Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
-import { Icon } from "../../ui/icons";
+import { Icon, type IconName } from "../../ui/icons";
 import { IconButton, StatusDot, useConfirm, useToast } from "../../ui/primitives";
 
 function groupOf(ts: number) {
@@ -94,6 +94,27 @@ function Row({ c, active, working, unseen, onOpen, onRename, onDelete }: { c: Co
   );
 }
 
+/** Un módulo en la barra, con cuántas cosas esperan ahí (0: nada que mostrar). */
+function Nav({ icon, label, count = 0, counted, tipOff, onClick, children }: { icon: IconName; label: string; count?: number; counted?: string; tipOff: boolean; onClick: () => void; children?: ReactNode }) {
+  return (
+    <Tooltip text={label} side="right" disabled={tipOff}>
+      <button type="button" className="nav-btn" onClick={onClick}>
+        <span className="nav-btn__icon">
+          <Icon name={icon} size={18} />
+          {children}
+          {count > 0 && <span className="nav-btn__badge" aria-hidden="true" />}
+        </span>
+        <span className="nav-btn__label">{label}</span>
+        {count > 0 && (
+          <span className="nav-btn__count" aria-label={`${count} ${counted}`}>
+            {count > 99 ? "99+" : count}
+          </span>
+        )}
+      </button>
+    </Tooltip>
+  );
+}
+
 export function Sidebar({
   session,
   collapsed,
@@ -109,11 +130,14 @@ export function Sidebar({
   onRename,
   onDelete,
   onConnectors,
-  onReminders,
-  remindersCount,
+  onNotices,
+  noticesCount,
   onMemory,
   onAzure,
-  requestsCount,
+  onMessages,
+  messagesCount,
+  onAutomations,
+  automationsCount,
   onHours,
   onOnboarding,
   onDeleteData,
@@ -140,13 +164,17 @@ export function Sidebar({
   onRename: (id: string, t: string) => void;
   onDelete: (id: string) => void;
   onConnectors: () => void;
-  onReminders: () => void;
-  /** Días pendientes del registro diario (0: nada que mostrar). */
-  remindersCount: number;
+  onNotices: () => void;
+  /** Avisos sin leer y días por registrar. */
+  noticesCount: number;
   onMemory: () => void;
   onAzure: () => void;
-  /** Solicitudes de su equipo que esperan respuesta (0: nada que mostrar). */
-  requestsCount: number;
+  /** Mensajes (solo en el servidor del área: en el equipo de una persona no hay con quién hablar). */
+  onMessages: () => void;
+  messagesCount: number;
+  onAutomations: () => void;
+  /** Ejecuciones que esperan permiso. */
+  automationsCount: number;
   onHours: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
@@ -274,59 +302,14 @@ export function Sidebar({
               <kbd className="nav-btn__kbd">Ctrl K</kbd>
             </button>
           </Tooltip>
-          <Tooltip text="Conectores" side="right" disabled={tipOff}>
-            <button type="button" className="nav-btn" onClick={onConnectors}>
-              <span className="nav-btn__icon">
-                <Icon name="plug" size={18} />
-                <StatusDot state={connectorsState} />
-              </span>
-              <span className="nav-btn__label">Conectores</span>
-            </button>
-          </Tooltip>
-          <Tooltip text="Azure" side="right" disabled={tipOff}>
-            <button type="button" className="nav-btn" onClick={onAzure}>
-              <span className="nav-btn__icon">
-                <Icon name="boards" size={18} />
-                {requestsCount > 0 && <span className="nav-btn__badge" aria-hidden="true" />}
-              </span>
-              <span className="nav-btn__label">Azure</span>
-              {requestsCount > 0 && (
-                <span className="nav-btn__count" aria-label={`${requestsCount} solicitud${requestsCount === 1 ? "" : "es"} por responder`}>
-                  {requestsCount}
-                </span>
-              )}
-            </button>
-          </Tooltip>
-          <Tooltip text="Informe de horas" side="right" disabled={tipOff}>
-            <button type="button" className="nav-btn" onClick={onHours}>
-              <span className="nav-btn__icon">
-                <Icon name="clock" size={18} />
-              </span>
-              <span className="nav-btn__label">Informe de horas</span>
-            </button>
-          </Tooltip>
-          <Tooltip text="Recordatorios" side="right" disabled={tipOff}>
-            <button type="button" className="nav-btn" onClick={onReminders}>
-              <span className="nav-btn__icon">
-                <Icon name="bell" size={18} />
-                {remindersCount > 0 && <span className="nav-btn__badge" aria-hidden="true" />}
-              </span>
-              <span className="nav-btn__label">Recordatorios</span>
-              {remindersCount > 0 && (
-                <span className="nav-btn__count" aria-label={`${remindersCount} día${remindersCount === 1 ? "" : "s"} pendiente${remindersCount === 1 ? "" : "s"}`}>
-                  {remindersCount}
-                </span>
-              )}
-            </button>
-          </Tooltip>
-          <Tooltip text="Configuración inicial" side="right" disabled={tipOff}>
-            <button type="button" className="nav-btn" onClick={onOnboarding}>
-              <span className="nav-btn__icon">
-                <Icon name="steps" size={18} />
-              </span>
-              <span className="nav-btn__label">Configuración inicial</span>
-            </button>
-          </Tooltip>
+          <Nav icon="boards" label="Azure" tipOff={tipOff} onClick={onAzure} />
+          {multi && <Nav icon="people" label="Mensajes" count={messagesCount} counted="sin leer" tipOff={tipOff} onClick={onMessages} />}
+          <Nav icon="bolt" label="Automatizaciones" count={automationsCount} counted="por permitir" tipOff={tipOff} onClick={onAutomations} />
+          <Nav icon="clock" label="Informe de horas" tipOff={tipOff} onClick={onHours} />
+          <Nav icon="bell" label="Avisos" count={noticesCount} counted="pendientes" tipOff={tipOff} onClick={onNotices} />
+          <Nav icon="plug" label="Conectores" tipOff={tipOff} onClick={onConnectors}>
+            <StatusDot state={connectorsState} />
+          </Nav>
         </nav>
 
         <div className="sidebar__list" aria-hidden={collapsed && !mobileOpen}>

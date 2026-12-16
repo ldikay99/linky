@@ -3,6 +3,7 @@
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { UserRow } from "./store/db.js";
 import { transcribe } from "ai";
 import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
@@ -124,6 +125,9 @@ export function registerRoutes(
     return reply.code(base ? 200 : 503).send({ ok: base, base: base ? "ok" : "error" });
   });
 
+  /** La ventana de Google y Ripor se abre en el equipo donde corre Linky: solo le sirve a su dueña. */
+  const windowLogin = (u: UserRow) => config.interactiveLogin && u.role === "owner";
+
   app.get("/api/session", async (req): Promise<SessionInfo> => {
     const u = user(req);
     return {
@@ -134,7 +138,7 @@ export function registerRoutes(
       onboarded: u.onboarded,
       tenancy: config.tenancy,
       maxUploadMb: maxMb,
-      interactiveLogin: config.interactiveLogin,
+      interactiveLogin: windowLogin(u),
       googleSignIn: config.google !== null,
       version: VERSION,
     };
@@ -429,7 +433,7 @@ export function registerRoutes(
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     const who = (r.json as { user?: string | { displayName?: string } } | null)?.user;
     const name = typeof who === "string" ? who : who?.displayName;
-    if (name && config.tenancy === "single" && user(req).role === "owner") await store.updateUser(user(req).id, { name });
+    if (name && !user(req).name) await store.updateUser(user(req).id, { name });
     return { ok: true, user: name ?? null };
   });
 
@@ -475,7 +479,7 @@ export function registerRoutes(
     if (!which) return;
     const action = parse(Schemas.loginAction, req.params.action, reply);
     if (!action) return;
-    if (action === "login" && !config.interactiveLogin) return bad(reply, MSG.noInteractiveLogin, 409);
+    if (action === "login" && !windowLogin(user(req))) return bad(reply, MSG.noInteractiveLogin, 409);
     let r;
     if (action === "login") r = await connectors.login(user(req), ws(req), which);
     else r = await connectors.logout(user(req), ws(req), which);

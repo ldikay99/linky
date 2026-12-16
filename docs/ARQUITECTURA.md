@@ -23,6 +23,7 @@ flowchart TB
     aprob["Herramientas y aprobaciones<br>linky/tools.ts · linky/ripor.ts"]
     informe["Informe de horas, solo lectura<br>reports.ts · linky/hoursReport.ts"]
     recordatorios["Recordatorios del registro diario<br>reminders/ · planificador con el servidor"]
+    trabajo["Mensajes, automatizaciones y avisos<br>work/ · reloj de 15 s · /api/live"]
     proveedor["Proveedores de IA<br>AI SDK · panel del admin o LINKY_AI_PROVIDER"]
     files["Adjuntos cifrados en disco<br>files/files.ts"]
     store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
@@ -61,6 +62,11 @@ flowchart TB
   recordatorios -->|"reminders (solo lectura), proceso hijo por persona"| cli
   recordatorios --> store
   fastify --> recordatorios
+  fastify --> trabajo
+  trabajo -->|"Azure: find y manage, proceso hijo por persona"| cli
+  trabajo -->|"pedidos: turno de chat"| motor
+  trabajo --> store
+  trabajo -.->|"SSE /api/live"| cliente
   auth --> store
   motor --> store
   aprob -->|"approvals cifradas"| store
@@ -239,6 +245,65 @@ sequenceDiagram
   fuera de la vista y marca los que terminaron.
 - Los turnos viven en el proceso del servidor: si se cae, la conversación conserva lo último guardado y queda como detenida.
 
+## Mensajes, automatizaciones y avisos
+
+El módulo `web/server/work/` arma sobre el mismo almacén (`web/server/store/work.ts`) tres cosas: mensajes entre personas
+y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su historial (`automations.ts`) y avisos
+(`notices.ts`). `index.ts` crea el conjunto y registra sus rutas. Los contratos de entrada y salida están en
+`web/shared/work.ts`, el mismo esquema que valida la interfaz, el asistente y el servidor.
+
+- **Canal en vivo (`live.ts`).** `GET /api/live` es SSE, por persona. Manda `aviso` (un aviso nuevo, completo),
+  `mensaje` (un mensaje nuevo con su chat), `leido` (la otra persona leyó) y `cambio` (qué lista volver a leer:
+  `mensajes`, `automatizaciones`, `recordatorios` o `avisos`). Un latido cada 20 s; la conexión se renueva a los 30
+  minutos y se revisa el acceso otra vez; cada persona tiene hasta 20 pestañas y la más antigua cede. Vive en el
+  proceso: quien no está conectado lo encuentra después en Mensajes y en sus avisos guardados. Al cerrar sesión, cambiar
+  la contraseña o desactivar la cuenta, las conexiones de la persona se cierran; las pestañas con sesión vigente vuelven
+  a conectarse solas.
+- **Avisos.** Se guardan cifrados (tope de 200 por persona). Un mensaje nuevo entre personas solo llega en vivo y deja el
+  mensaje sin leer; una solicitud sí se guarda como aviso. Lo que cada aviso abre está en su enlace (`mensajes`,
+  `automatizacion`, `chat` o `recordatorios`).
+- **Mensajes.** Solo en modo `multi`. Cualquier persona activa puede escribirle a otra; la conversación se pide de 50 en
+  50. Una solicitud al líder es un mensaje con su `requestId`: al resolverla, el estado cambia en las dos bandejas y la
+  persona recibe el aviso. Quien lo escribe en nombre de otra persona (el asistente, al atender una solicitud) deja
+  `auto` en el mensaje.
+- **Automatizaciones (`automations.ts`).** Un reloj cada 15 s (`TICK_MS`) revisa a las personas activas, de cuatro en
+  cuatro. Cada vez que toca, `store.claimAutomation` cambia `next_run_at` con una condición (solo si todavía tiene el
+  valor que se leyó): aunque dos procesos corran el reloj, una vez se corre una sola vez. Si la vez llega con más de una
+  hora de atraso (Linky estuvo apagado), la ejecución queda `omitida`, avisa y no corre sola. Un pedido al asistente no
+  retrasa a las demás personas. Estados de una ejecución: `corriendo`, `hecha`, `espera` (pide permiso), `nada` (no había
+  qué cambiar), `fallida`, `omitida` y `descartada`.
+- **Reinicio.** Al arrancar, `recover()` pasa a `fallida` las ejecuciones que quedaron en `corriendo`, con el detalle de
+  revisar cómo quedaron. Las que esperan permiso siguen esperando. El reloj arranca al final del arranque y se detiene con el
+  servidor.
+- **Cambios en Azure (`azureWork.ts`).** Usa el CLI de la persona, con su credencial y su alcance: `azure find --ids`
+  para las HU y Tasks elegidas y `azure manage preview` para la propuesta. La propuesta se guarda en la carpeta de
+  trabajo de la persona y se aplica con `azure manage apply --approve --snapshot`, igual que el panel. Si una HU o Task
+  elegida cambió desde que se programó (otra fase), se pregunta.
+- **Solicitudes al líder (`leaderRule.ts`, `requestRule.ts`).** Cuando llega una solicitud, la regla activa del líder
+  (o la de todo su equipo) la revisa. El modelo solo devuelve datos (si pide una HU, si cumple los criterios, qué falta,
+  el título y la descripción); no tiene herramientas. El servidor decide: crea la HU o la deja lista, la asigna a quien la
+  pidió y le avisa en Mensajes. Si falta algo, pregunta a la persona en el mismo chat, hasta cuatro veces.
+- **Conexión con el motor de chat (`chat/jobs.ts`, `chat/engine.ts`).** Un pedido al asistente corre como un turno
+  más de la persona: `runChat` espera un lugar entre sus chats de trabajo (hasta 15 min, `jobs.room`) y lo lanza con
+  `jobs.start`. El turno lleva `work.scheduled = true`: no crea, cambia ni corre automatizaciones (solo puede leer las
+  suyas), pero sí escribir mensajes en modo `multi`. Lo que deja pendiente un turno de este tipo queda como permiso de su
+  chat.
+- **Herramientas del asistente (`linky/workTools.ts`).** Se suman a las del chat (ver tabla). Leer no pide permiso.
+  Las escrituras se arman en el servidor con los datos ya validados, no con lo que diga el modelo, y pasan por la
+  tarjeta **Permitir / No permitir** según [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md#automatizaciones).
+
+| Herramienta | Qué hace | Permiso |
+|---|---|---|
+| `mensajes` | Con quién puede hablar la persona, lo último de cada chat y lo que falta por leer; o la conversación con una persona | No |
+| `mensaje_enviar` | Escribe a otra persona de Linky a nombre de quien conversa | Tarjeta; en modo Acceso total, no |
+| `automatizaciones` | Las automatizaciones de la persona, su próxima vez y su historial | No |
+| `automatizacion_guardar` | Crea o cambia una automatización completa (`id` para cambiarla) | Tarjeta solo si autoriza escribir en Azure sin preguntar y su modo es Normal |
+| `automatizacion_borrar` | Borra una automatización (pausarla es guardarla con `activa` en `false`) | Tarjeta en cualquier modo |
+| `automatizacion_ejecutar` | Corre una automatización ya, sin esperar su hora | No; un cambio en Azure pide permiso como a su hora |
+
+Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una automatización no recibe
+`automatizacion_guardar`, `automatizacion_borrar` ni `automatizacion_ejecutar`.
+
 ## Velocidad con muchas personas
 
 - **Arranque.** Cada herramienta es un proceso aislado por persona. El CLI se compila una sola vez
@@ -266,7 +331,7 @@ sequenceDiagram
 | `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `cliEntry.ts`: compila el CLI una vez para que cada proceso arranque sin esperar; `tools.ts`: esquemas y traducción a argumentos del CLI |
 | `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
-| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), reglas del área sobre el sprint (`sprintRules.ts`) y al escribir una Task (`taskRules.ts`), CECO de las HU (`ceco.ts`, `cecoHus.ts`), entrega planeada en lote (`targetBatch.ts`), búsqueda, tablero, detalle, PR y commits según el rol (`explore.ts`), gestión de HU, Tasks y sprints en una aprobación (`manage.ts` propone, `manageApply.ts` escribe), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), alcance de escritura según el rol (`scope.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
+| `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), reglas del área sobre el sprint (`sprintRules.ts`) y al escribir una Task (`taskRules.ts`), CECO de las HU (`ceco.ts`, `cecoHus.ts`), entrega planeada en lote (`targetBatch.ts`), búsqueda (`--ids` para una lista de ids), tablero (con `yo`, la cuenta dueña del token), detalle, PR y commits según el rol (`explore.ts`), gestión de HU, Tasks y sprints en una aprobación (`manage.ts` propone, `manageApply.ts` escribe), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), alcance de escritura según el rol (`scope.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
 | `report/` | `hours.ts`: informe de horas por día (Azure, Ripor y jornada); `rules.ts`: estado de cada regla del área. Puros y sin red |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
 | `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), dirección secreta iCal sin navegador (`ical.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
@@ -291,16 +356,17 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/index.ts`, `http.ts`, `routes.ts`, `errors.ts` | Arranque, cabeceras, límites de peticiones, rutas y errores (solo los esperados salen con su mensaje) |
 | `server/config.ts` | Configuración por variables de entorno, validada al arrancar |
 | `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
-| `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`) |
+| `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`), mensajes, automatizaciones y avisos (`work.ts`) |
+| `server/work/` | Mensajes entre personas y solicitudes al líder (`people.ts`), automatizaciones y su reloj (`automations.ts`, `when.ts`, `azureWork.ts`), regla del líder para las solicitudes (`leaderRule.ts`, `requestRule.ts`), avisos (`notices.ts`) y canal en vivo `/api/live` (`live.ts`); `index.ts` lo arma y registra sus rutas |
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
-| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
+| `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), herramientas de mensajes y automatizaciones (`workTools.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido (`sniff.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`) |
 | `server/onboarding.ts`, `server/google.ts` | Configuración inicial: propuestas, respuestas a medias y perfil. «Continuar con Google» (OAuth con PKCE) |
-| `server/azure.ts` | Panel de Azure: tablero, detalle, cambios con vista previa y solicitudes al líder |
+| `server/azure.ts` | Panel de Azure: tablero, detalle, cambios con vista previa y solicitudes al líder (que llegan a Mensajes) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |
-| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente |
+| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones, avisos y eventos de `/api/live`) |
 | `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos, personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).

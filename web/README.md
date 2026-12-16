@@ -32,6 +32,7 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 **Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
 [Informe de horas](#informe-de-horas) · [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
 [Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso-modo-multi) ·
+[Mensajes y automatizaciones](#mensajes-automatizaciones-y-avisos) · [Área de demostración](#área-de-demostración) ·
 [Base de datos](#base-de-datos) · [Respaldos y restauración](#respaldos-y-restauración) · [Variables de entorno](#variables-de-entorno)
 
 | Capa | Tecnología |
@@ -102,6 +103,9 @@ aunque se cierre la pestaña: cortarla a mitad la dejaría incierta.
 | `azure_delete_confirm` | `azure_delete` | Enviar a la papelera de Azure |
 | `ripor_apply` | `ripor_preview` o `ripor_delete_preview` | Registrar en Ripor |
 | `chat_send` | `chat_draft` | Enviar mensaje a Google Chat |
+| `mensaje_enviar` | Los datos de la llamada (sin vista previa de Azure) | Enviar mensaje |
+| `automatizacion_guardar` | Los datos de la llamada | Guardar automatización |
+| `automatizacion_borrar` | Los datos de la llamada | Borrar automatización |
 
 Las fotos de evidencia de una Task salen de los adjuntos de la conversación (`attachment_path`); una ruta fuera de
 ellos se rechaza.
@@ -127,7 +131,7 @@ cambio se prepara, se ve y se aplica; una propuesta sirve a quien la preparó, u
 | `GET /api/azure/items/:id` | Detalle de una HU o Task |
 | `POST /api/azure/changes` | Propuesta: qué quedaría, avisos y lo que falta. No escribe |
 | `POST /api/azure/changes/apply` | Aplica la propuesta con su `snapshot` y devuelve el resultado de cada cambio |
-| `GET`, `POST /api/requests` · `POST /api/requests/:id` | [Solicitudes al líder](../docs/ROLES-Y-PERMISOS.md#solicitudes-al-líder) |
+| `GET`, `POST /api/requests` · `POST /api/requests/:id` | [Solicitudes al líder](../docs/ROLES-Y-PERMISOS.md#solicitudes-al-líder), que llegan a [Mensajes](#mensajes-automatizaciones-y-avisos) |
 
 Corre `azure board`, `azure item` y `azure manage` con la credencial de la persona; el alcance lo aplica el núcleo.
 
@@ -212,6 +216,44 @@ La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP
 - Rutas: `GET /api/reminders`, `PATCH /api/reminders/settings`, `POST /api/reminders/check` y, solo admin,
   `GET /api/admin/reminders`. Tablas `reminders` y `reminder_prefs` (migración 0008).
 
+## Mensajes, automatizaciones y avisos
+
+Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módulo y reloj en
+[ARQUITECTURA.md](../docs/ARQUITECTURA.md#mensajes-automatizaciones-y-avisos); quién puede qué, en
+[ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md#mensajes).
+
+| Ruta | Qué hace |
+| --- | --- |
+| `GET /api/live` | Canal en vivo de la persona por SSE: `aviso`, `mensaje`, `leido` y `cambio` (qué lista volver a leer) |
+| `GET /api/notices` · `POST /api/notices/read` | Avisos (hasta 50) y marcarlos como leídos: todos, o los de `ids` |
+| `GET /api/people` · `GET`, `POST /api/people/:id/messages` · `POST /api/people/:id/read` | Chats y personas; conversación de 50 en 50; enviar (solo `multi`); marcar leído |
+| `GET`, `POST /api/automations` · `PUT`, `DELETE /api/automations/:id` | Listar, crear, cambiar y borrar automatizaciones |
+| `POST /api/automations/:id/active` · `POST /api/automations/:id/run` · `GET /api/automations/:id/runs` | Pausar o reanudar, correr ahora y su historial |
+| `POST /api/automations/runs/:id` | Decidir una ejecución que espera permiso: `aplicar` o `descartar` |
+
+- **Reloj.** Revisa las automatizaciones cada 15 s y se detiene con el servidor. Una vez atrasada más de una hora queda
+  `omitida`, no corre sola y la persona decide si la ejecuta ahora.
+- **Reinicio.** Las ejecuciones que quedaron `corriendo` pasan a `fallida`; las que esperan permiso siguen esperando.
+- **Un proceso.** El canal en vivo (`/api/live`) vive en el proceso del servidor: sus eventos no llegan a las pestañas de
+  otro proceso. Los datos están en la base, así que lo que no llegó en vivo aparece al recargar.
+- **`single`.** Sin Mensajes ni solicitudes; las automatizaciones y los avisos sí.
+
+## Área de demostración
+
+`npm run web:demo` levanta un área de prueba con datos ficticios para probar mensajes, solicitudes y automatizaciones entre
+personas sin tocar nada real: Linky en modo `multi` con cuentas de admin, líder y dos personas, y un Azure ficticio que
+recuerda los cambios (`LINKY_AZURE_MODE=mock`). Compila la interfaz antes de arrancar.
+
+```bash
+npm run web:demo                 # http://127.0.0.1:4790 (también http://localhost:4790)
+npm run web:demo -- --de-cero    # borra lo hecho antes y empieza de nuevo
+```
+
+- Todo queda en `~/.linky-demo`: la clave maestra de la prueba (`clave-maestra`), el Azure ficticio (`azure.json`) y la
+  base con los espacios de cada persona (`web/`).
+- El script imprime la clave de las cuentas al arrancar. La IA es la del entorno, si hay una configurada.
+- El puerto es `LINKY_DEMO_PORT` (por defecto `4790`).
+
 ## Incorporación de las personas
 
 **Personas → Incorporación** (solo admin) resume cómo va cada persona del área, con el conteo de personas completas arriba.
@@ -284,7 +326,7 @@ publicado solo en la IP de la red interna. Diagrama y controles por capa en
 
 | Servicio | Qué hace |
 | --- | --- |
-| `proxy` | Caddy 2.11.9 compilado con Go 1.27.4 (`web/docker/caddy/`), uid 10001. Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`; HTTP responde 308 a `https://LINKY_SERVER_NAME`. Atiende solo el nombre y la IP del servidor (otro Host: 421) y solo orígenes de redes privadas (otro origen: 403). TLS 1.2 y 1.3. Cuerpo máximo de 110 MB. |
+| `proxy` | Caddy 2.11.9 compilado con Go 1.27.4 (`web/docker/caddy/`), uid 10001. Publica HTTPS (`LINKY_HTTPS_PORT`) y HTTP (`LINKY_HTTP_PORT`) solo en `LINKY_SERVER_IP`; HTTP responde 308 a `https://LINKY_SERVER_NAME`. Atiende solo el nombre y la IP del servidor (otro Host: 421) y solo orígenes de redes privadas (otro origen: 403). TLS 1.2 y 1.3. Cuerpo máximo de 110 MB. Sin búfer en las respuestas: el chat y `/api/live` (SSE) llegan al instante. |
 | `linky-web` | Modo `multi`, sin puertos publicados. URL pública `https://LINKY_SERVER_NAME` y `https://LINKY_SERVER_IP` como dirección extra (con el puerto si no es 443). La imagen no lleva npm y su build falla si `npm audit` encuentra vulnerabilidades. |
 | `postgres` | PostgreSQL 18.7 (`web/docker/postgres/`) en la red `datos`: interna, sin salida a internet ni puertos publicados. |
 

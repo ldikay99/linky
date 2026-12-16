@@ -24,9 +24,9 @@ const Env = z.object({
   /** Otras direcciones https por las que se entra (p. ej. la IP del servidor del área), separadas por coma. */
   LINKY_WEB_EXTRA_URLS: z.string().optional(),
   LINKY_WEB_DATA_DIR: z.string().optional(),
-  /** single: la persona del equipo usa su Linky actual. multi: cada usuario tiene su espacio y bóveda propios. */
-  LINKY_WEB_TENANCY: z.enum(["single", "multi"]).default("single"),
-  /** Clave maestra (32 bytes base64). Sin ella, en single se genera y guarda en el llavero del sistema. */
+  /** multi: cada persona entra con su correo y contraseña. single: sin cuentas (solo para pruebas y usos sin pantalla). */
+  LINKY_WEB_TENANCY: z.enum(["single", "multi"]).default("multi"),
+  /** Clave maestra (32 bytes base64). Sin ella, en el equipo de la persona se genera y guarda en el llavero del sistema. */
   LINKY_WEB_MASTER_KEY: z.string().optional(),
   /** Archivo con la clave maestra (secreto de Docker/Kubernetes); tiene prioridad sobre la variable. */
   LINKY_WEB_MASTER_KEY_FILE: z.string().optional(),
@@ -166,8 +166,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   for (const u of extraUrls) {
     if (!URL.canParse(u) || new URL(u).protocol !== "https:") throw new Error(`LINKY_WEB_EXTRA_URLS solo admite direcciones https: ${u}`);
   }
-  if ((e.LINKY_WEB_TENANCY === "multi" || e.LINKY_WEB_SECRET_BACKEND === "vault") && !e.LINKY_WEB_MASTER_KEY) {
-    throw new Error("En modo multi la clave maestra va por LINKY_WEB_MASTER_KEY (o el gestor de secretos del despliegue).");
+  // El equipo de la persona (solo se entra desde él) o un servidor para otras.
+  const ownMachine = !e.LINKY_WEB_PUBLIC_URL || LOOPBACK.has(new URL(e.LINKY_WEB_PUBLIC_URL).hostname);
+  if ((!ownMachine || e.LINKY_WEB_SECRET_BACKEND === "vault") && !e.LINKY_WEB_MASTER_KEY) {
+    throw new Error("En un servidor la clave maestra va por LINKY_WEB_MASTER_KEY (o el gestor de secretos del despliegue).");
   }
   const database = databaseOf(e);
   const dataDir = path.resolve(e.LINKY_WEB_DATA_DIR ?? path.join(homedir(), ".linky-web"));
@@ -192,12 +194,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     alertasChat: { webhook: e.LINKY_WEB_ALERTAS_CHAT_WEBHOOK?.trim() ? parseChatWebhook(e.LINKY_WEB_ALERTAS_CHAT_WEBHOOK) : null },
     reminders: e.LINKY_WEB_RECORDATORIOS === "1",
     tenancy: e.LINKY_WEB_TENANCY,
+    /** La cuenta owner usa su ~/.linky y sus ventanas de inicio de sesión, y la primera vez crea aquí su acceso. */
+    ownMachine,
     database,
     masterKey: e.LINKY_WEB_MASTER_KEY,
     masterKeySource,
     secretBackend: e.LINKY_WEB_SECRET_BACKEND,
-    // En multi la ventana se abriría en el servidor, no en el equipo de la persona: no hay inicio de sesión interactivo.
-    interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && e.LINKY_WEB_TENANCY === "single",
+    // En un servidor la ventana se abriría allá, no en el equipo de la persona. En su equipo, solo para owner.
+    interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && ownMachine,
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
     files: {

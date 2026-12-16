@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { assertNoRealNetwork, cleanup, runCleanup } from "./e2e/day.js";
 import { ME } from "./e2e/fakes.js";
 import { sprintWorld } from "./e2e/hours.js";
+import { choose } from "./e2e/ui.js";
 import { GOOD, ORIGIN } from "./harness.js";
 import { closeTestStores } from "./stores.js";
 
@@ -130,7 +131,7 @@ describe("informe de horas desde la interfaz (navegador sin ventana)", () => {
     await me.page.getByRole("button", { name: "Informe de horas" }).first().click();
     const panel = me.page.getByRole("dialog", { name: "Informe de horas" });
     await panel.getByLabel("Sprint").waitFor();
-    await panel.getByLabel("Sprint").selectOption({ label: "Sprint 11" });
+    await choose(panel.getByLabel("Sprint"), "Sprint 11");
     const table = panel.getByRole("table", { name: "Horas por día del sprint" });
     await panel.locator(".hours-sprint", { hasText: "Sprint 11" }).waitFor({ timeout: 120_000 });
     const row = (name: RegExp) => table.getByRole("row", { name });
@@ -156,7 +157,7 @@ describe("informe de horas desde la interfaz (navegador sin ventana)", () => {
     const apanel = admin.page.getByRole("dialog", { name: "Informe de horas" });
     await apanel.getByRole("tab", { name: "Área" }).click();
     await apanel.getByLabel("Sprint").waitFor();
-    await apanel.getByLabel("Sprint").selectOption({ label: "Sprint 11" });
+    await choose(apanel.getByLabel("Sprint"), "Sprint 11");
     const team = apanel.getByRole("table", { name: "Horas por persona y día del sprint" });
     await apanel.locator(".hours-sprint", { hasText: "Sprint 11" }).waitFor({ timeout: 180_000 });
     const mine = team.getByRole("row", { name: new RegExp(ME.displayName) });

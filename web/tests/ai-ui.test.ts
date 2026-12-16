@@ -16,6 +16,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createAiHub, type AiHub } from "../server/ai/hub.js";
 import { KEYS, fakeFactory, fakeFetch } from "./e2e/ai.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
+import { choose } from "./e2e/ui.js";
 import { GOOD, ORIGIN, addMember, bootstrapAdmin, makeApp } from "./harness.js";
 import { closeTestStores } from "./stores.js";
 
@@ -158,7 +159,7 @@ describe("inteligencia artificial desde la interfaz (navegador sin ventana)", ()
     expect(await panel.innerText()).not.toContain(KEYS.gemini);
 
     // Modelo de DeepSeek y tareas: DeepSeek conversa; Gemini lee las imágenes y hace la memoria.
-    await card("DeepSeek").getByLabel("Modelo de conversación").selectOption("deepseek-reasoner");
+    await choose(card("DeepSeek").getByLabel("Modelo de conversación"), "deepseek-reasoner");
     await panel.getByText("Ahora: DeepSeek · deepseek-reasoner").waitFor();
     expect(hub.status.model).toBe("deepseek-reasoner"); // sin reiniciar
     expect(await panel.locator(".platform__card", { hasText: "Leer imágenes y documentos" }).innerText()).toMatch(/Ahora:\s*Gemini/);
@@ -168,7 +169,7 @@ describe("inteligencia artificial desde la interfaz (navegador sin ventana)", ()
     const ana = (await a.store.userByEmail("ana@ejemplo.com"))!;
     await generateText({ model: hub.modelFor!(ana.id, "chat")!, prompt: "registra mi día" });
     await new Promise((r) => setTimeout(r, 50));
-    await panel.getByRole("combobox").last().selectOption("7");
+    await choose(panel.getByRole("combobox").last(), "Últimos 7 días");
     const usage = panel.getByRole("table");
     await usage.getByRole("row", { name: /Ana Pérez/ }).waitFor();
     expect(await usage.getByRole("row", { name: /Ana Pérez/ }).innerText()).toMatch(/1\s+10\s+5/);

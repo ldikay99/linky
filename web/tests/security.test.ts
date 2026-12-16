@@ -61,13 +61,13 @@ describe("tipo real de los adjuntos", () => {
 });
 
 describe("configuración segura", () => {
-  it("fuera de loopback exige https y en multi la clave maestra", () => {
+  it("fuera de loopback exige https y la clave maestra", () => {
     expect(() => loadConfig({ LINKY_WEB_HOST: "0.0.0.0" })).toThrow(/https/);
-    expect(() => loadConfig({ LINKY_WEB_TENANCY: "multi" })).toThrow(/MASTER_KEY/);
+    expect(() => loadConfig({ LINKY_WEB_PUBLIC_URL: "https://linky.datos.local" })).toThrow(/MASTER_KEY/);
     expect(loadConfig({}).host).toBe("127.0.0.1");
   });
   it("las direcciones extra del servidor del área solo pueden ser https y se suman a los orígenes permitidos", () => {
-    const base = { LINKY_WEB_HOST: "0.0.0.0", LINKY_WEB_PUBLIC_URL: "https://linky.datos.local" };
+    const base = { LINKY_WEB_HOST: "0.0.0.0", LINKY_WEB_PUBLIC_URL: "https://linky.datos.local", LINKY_WEB_MASTER_KEY: Buffer.alloc(32).toString("base64") };
     expect(() => loadConfig({ ...base, LINKY_WEB_EXTRA_URLS: "http://192.168.2.6" })).toThrow(/https/);
     expect(() => loadConfig({ ...base, LINKY_WEB_EXTRA_URLS: "no es una url" })).toThrow(/https/);
     const c = loadConfig({ ...base, LINKY_WEB_EXTRA_URLS: " https://192.168.2.6:443 , https://linky:8443 " });

@@ -103,6 +103,8 @@ export const Schemas = {
   meeting: z.object({ title: text(300), action: z.enum(["confirm", "ignore"]) }),
 
   login: z.object({ email, password: anyPassword }),
+  /** Primera vez en el equipo de la persona: crea su acceso. */
+  setupOwner: z.object({ name: text(LIMITS.nameChars), email, password: newPassword }),
   changePassword: z.object({ current: anyPassword, next: newPassword }),
   /** El admin crea la cuenta con una contraseña inicial que la persona cambia al entrar. */
   newUser: z.object({

@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Tooltip, type Side } from "./floating";
 import { LIMITS } from "../../../shared/limits";
 import { Icon, type IconName } from "./icons";
+import { Dropdown, type Option } from "./select";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
@@ -112,19 +113,8 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
   );
 }
 
-export function Select<T extends string>({ value, onChange, options, id }: { value: T; onChange: (v: T) => void; options: Array<{ value: T; label: string }>; id?: string }) {
-  return (
-    <div className="select">
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value as T)}>
-        {options.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
-      <Icon name="chevronDown" size={16} className="select__chevron" />
-    </div>
-  );
+export function Select<T extends string>({ value, onChange, options, id }: { value: T; onChange: (v: T) => void; options: Array<Option<T>>; id?: string }) {
+  return <Dropdown id={id} value={value} onChange={onChange} options={options} />;
 }
 
 export function StatusDot({ state }: { state: "connected" | "attention" | "disconnected" | "optional" | "busy" }) {
@@ -157,10 +147,12 @@ export function Overlay({ open, onClose, children, kind = "modal", label }: { op
       // Con un diálogo encima de otro, el teclado es del de arriba.
       if ([...document.querySelectorAll(".overlay__panel")].pop() !== panel.current) return;
       if (e.key === "Escape") {
+        // Una lista o un menú abiertos, o un campo que se edita en el sitio, atienden su propio Escape.
+        if (document.querySelector(".listbox, .menu") || (e.target as Element | null)?.closest?.("[data-escape]")) return;
         e.stopPropagation();
         onClose();
       }
-      if (e.key === "Tab" && panel.current) {
+      if (e.key === "Tab" && panel.current && !document.querySelector(".listbox")) {
         const f = panel.current.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])');
         if (!f.length) return;
         const first = f[0];

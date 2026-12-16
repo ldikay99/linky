@@ -59,6 +59,8 @@ export const MSG = {
   aiRate: "El proveedor de IA está saturado. Intenta en un momento.",
   aiFailed: "El asistente no pudo responder. Intenta de nuevo.",
 
+  setupDone: "Esta instalación ya tiene su cuenta: inicia sesión.",
+
   // archivos
   fileMissing: "No llegó ningún archivo.",
   fileType: "Formato no permitido. Usa imágenes, PDF, Word, Excel, PowerPoint o texto.",

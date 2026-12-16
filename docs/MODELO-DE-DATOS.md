@@ -1,6 +1,7 @@
 # Modelo de datos
 
-Tablas de la web de Linky: personas, sesiones, conversaciones, memoria, adjuntos, aprobaciones y auditoría. Se
+Tablas de la web de Linky: personas, sesiones, conversaciones, memoria, adjuntos, aprobaciones, solicitudes al líder,
+mensajes entre personas, automatizaciones, avisos y auditoría. Se
 describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las diferencias con SQLite están en
 [Diferencias con SQLite](#diferencias-con-sqlite). Lo marcado **pendiente** no está en las migraciones (ver
 [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#pendiente)).
@@ -12,7 +13,7 @@ describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las
 | Todo es de una persona | Cada tabla con datos de alguien lleva `user_id uuid NOT NULL` con llave a `users` y `ON DELETE CASCADE`. Borrar la fila de la persona borra todo lo suyo en una operación. |
 | Lo confidencial va cifrado por Linky | Columnas `bytea` con AES-256-GCM y la clave de la persona (ver [Cifrado](#cifrado)). La base nunca recibe la clave ni el texto: un volcado, un respaldo o un log de consultas no revelan contenido. |
 | Aislamiento también en la base | Row Level Security en las tablas de contenido: cada transacción solo ve y escribe filas de la persona fijada (ver [Aislamiento por persona](#aislamiento-por-persona)). |
-| Tiempos sin ambigüedad | `timestamptz` en todas las fechas (se guardan en UTC). La web trabaja en milisegundos y los convierte al leer y escribir. |
+| Tiempos sin ambigüedad | `timestamptz` en las tablas de 0001 a 0013 (se guardan en UTC). Las de 0014 (mensajes, automatizaciones y avisos) guardan milisegundos desde el epoch en `bigint`, igual que SQLite. La web trabaja en milisegundos y los convierte al leer y escribir. |
 | Ids sin significado | `uuid` generados por la web (`randomUUID`). No revelan orden ni cantidad, y son el dato asociado del cifrado. |
 | La base valida lo que puede | `CHECK` en roles, tipos, estados, formatos de hash y tamaños; llaves compuestas para que nada cuelgue de un registro de otra persona. |
 | Cambios versionados | Migraciones numeradas `NNNN_nombre.sql`, aplicadas al arrancar, cada una en su transacción, con su huella en `schema_migrations`. Ver `web/README.md`. |
@@ -31,6 +32,11 @@ erDiagram
   users ||--o| reminder_prefs : "elige"
   users ||--o{ reminders : "tiene días pendientes"
   users ||--o{ leader_requests : "pide o recibe"
+  users ||--o{ people_messages : "escribe o recibe"
+  users ||--o{ automations : "programa"
+  users ||--o{ automation_runs : "tiene historial"
+  users ||--o{ notices : "recibe"
+  automations ||--o{ automation_runs : "registra"
   conversations ||--o{ approvals : "pide"
   conversations ||--o{ memories : "se indexa en"
   memories ||--o{ memory_terms : "sus términos"
@@ -143,6 +149,41 @@ erDiagram
     text status
     timestamptz created_at
     timestamptz resolved_at
+  }
+  people_messages {
+    uuid id PK
+    uuid from_user FK
+    uuid to_user FK
+    bytea body "cifrado, con la clave de quien escribe"
+    integer auto "1 si lo escribió el asistente"
+    bigint created_at "epoch en ms"
+    bigint read_at "epoch en ms"
+  }
+  automations {
+    uuid id PK
+    uuid user_id FK
+    bytea body "cifrado"
+    integer active
+    bigint next_run_at "epoch en ms; null si no corre sola"
+    bigint created_at
+    bigint updated_at
+  }
+  automation_runs {
+    uuid id PK
+    uuid user_id FK
+    uuid automation_id FK
+    text status "corriendo, hecha, espera, nada, fallida, omitida o descartada"
+    bytea body "cifrado"
+    bigint created_at
+    bigint settled_at
+  }
+  notices {
+    uuid id PK
+    uuid user_id FK
+    text kind "mensaje, solicitud, recordatorio o automatizacion"
+    bytea body "cifrado"
+    bigint created_at
+    bigint read_at
   }
   reminders {
     uuid id PK
@@ -381,6 +422,76 @@ guardado.
 | `created_at`, `resolved_at` | `timestamptz` | no, sí | | no |
 
 La ven solo las dos personas (RLS por `from_user` y `to_user`). «Borrar mis datos» quita las que la persona envió.
+Cada solicitud también se guarda como mensaje en `people_messages` (con el id de la solicitud dentro de su cuerpo
+cifrado): en la interfaz, el estado de la solicitud se lee de esta tabla.
+
+### people_messages — mensajes entre personas
+
+Mensajes uno a uno entre personas de la misma instalación (modo `multi`). Los ven solo quien escribe y quien recibe.
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `from_user` | `uuid` | no | FK `users`, cascada: quien escribe; distinta de `to_user` | no |
+| `to_user` | `uuid` | no | FK `users`, cascada: quien recibe | no |
+| `body` | `bytea` | no | Texto, ids de HU y Tasks y, si es solicitud, el id de la solicitud; con la clave de quien escribe | sí |
+| `auto` | `integer` | no | `0` o `1`; `1` si lo escribió el asistente en nombre de la persona | no |
+| `created_at`, `read_at` | `bigint` | no, sí | Epoch en ms; `read_at` vacío mientras no se lea | no |
+
+Índices `people_messages_to (to_user, from_user, created_at)` y `people_messages_from (from_user, to_user, created_at)`.
+Sin tope: la conversación se pide de 50 en 50. RLS con la política `solo_las_dos_personas` (ver
+[Aislamiento por persona](#aislamiento-por-persona)). «Borrar mis datos» quita los mensajes que la persona escribió; los
+que recibió los escribió otra persona, cifrados con su clave, y se quedan.
+
+### automations — automatizaciones
+
+Lo que la persona programó: cuándo corre y qué hace. Un registro por automatización.
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `body` | `bytea` | no | Nombre, cuándo, qué hacer, vigencia y las HU y Tasks elegidas tal como estaban al guardarla | sí |
+| `active` | `integer` | no | `0` o `1`; por defecto `1` | no |
+| `next_run_at` | `bigint` | sí | Epoch en ms de la próxima vez; nulo si no corre sola (pausada, solicitudes o sin fechas futuras) | no |
+| `created_at`, `updated_at` | `bigint` | no | Epoch en ms | no |
+
+Índice `automations_next (user_id, active, next_run_at)`. El reloj toma cada vez con un `UPDATE` que solo cambia
+`next_run_at` si todavía tiene el valor que leyó: dos procesos no corren la misma vez. RLS con `solo_la_persona`.
+Tope: 60 automatizaciones por persona.
+
+### automation_runs — ejecuciones de automatizaciones
+
+Historial de cada vez que corrió (o pidió permiso) una automatización.
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `automation_id` | `uuid` | no | FK `automations`, cascada | no |
+| `status` | `text` | no | `corriendo`, `hecha`, `espera`, `nada`, `fallida`, `omitida` o `descartada` | no |
+| `body` | `bytea` | no | Qué pasó, el motivo del permiso, la conversación del asistente, la persona de una solicitud y, si espera permiso, el archivo de la vista previa y su huella | sí |
+| `created_at`, `settled_at` | `bigint` | no, sí | Epoch en ms; `settled_at` vacío mientras corre o espera | no |
+
+Índice `automation_runs_of (user_id, automation_id, created_at)`. RLS con `solo_la_persona`.
+Tope: se conservan las 60 ejecuciones más recientes de cada automatización. Las que están `corriendo` o `espera` no se
+borran al pasar de 60.
+
+### notices — avisos
+
+Lo que Linky le avisa a la persona (mensaje nuevo, solicitud, recordatorio, resultado de una automatización).
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `kind` | `text` | no | `mensaje`, `solicitud`, `recordatorio` o `automatizacion` | no |
+| `body` | `bytea` | no | Título, texto y a dónde lleva el aviso al tocarlo | sí |
+| `created_at`, `read_at` | `bigint` | no, sí | Epoch en ms; `read_at` vacío mientras no se lea | no |
+
+Índice `notices_of (user_id, created_at)`. RLS con `solo_la_persona`. Tope: 200 avisos por persona; al guardar uno
+nuevo se borran los más antiguos. Los avisos de mensajes nuevos no se guardan: solo llegan en vivo, y el mensaje queda
+sin leer en Mensajes.
 
 ### reminder_prefs y reminders — recordatorios del registro diario
 
@@ -484,18 +595,29 @@ un valor copiado a otra fila, columna o persona no se descifra.
 | `memories.vector` | `mem-vec:<id>` | JSON del embedding |
 | `memory_terms.term`, `memories.digest` | (HMAC, clave `memory-mac`) | Huella de un término o del recuerdo normalizado |
 | (disco) `files/<carpeta>/<blob>` | `file-blob:<id>` | Contenido del adjunto (clave `files`) |
+| `leader_requests.body`, `leader_requests.reply` | `leader-request:<id>`, `leader-request-reply:<id>` | Texto e ids de la solicitud y su respuesta; clave de quien la pide (`from_user`) |
+| `people_messages.body` | `people-message:<id>` | Texto, ids y solicitud del mensaje; clave de **quien lo escribe** (`from_user`) |
+| `automations.body` | `automation:<id>` | Automatización completa, con las HU y Tasks elegidas como estaban al guardarla |
+| `automation_runs.body` | `automation-run:<id>` | Resultado, motivo, conversación, persona y la vista previa que espera permiso |
+| `notices.body` | `notice:<id>` | Título, texto y enlace del aviso |
+
+Las columnas de mensajes, automatizaciones, ejecuciones y avisos usan la clave de propósito `data` de la persona dueña
+de la fila (en un mensaje, quien lo escribe); el id de la fila es el dato asociado.
 
 El cifrado ocurre en la web (`web/server/store/sealed.ts`), igual para SQLite y PostgreSQL. Por eso los datos se
 pueden copiar de un motor al otro sin descifrarlos.
 
 ## Aislamiento por persona
 
-Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs`, `reminders` y `leader_requests` tienen Row Level Security con `FORCE` (aplica también al
+Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs`, `reminders`, `automations`, `automation_runs` y `notices` tienen Row Level Security con `FORCE` (aplica también al
 dueño de las tablas) y la política `solo_la_persona`:
 
 ```sql
 USING (user_id = linky_current_user()) WITH CHECK (user_id = linky_current_user())
 ```
+
+`people_messages` (migración 0014) y `leader_requests` (0013) usan la política `solo_las_dos_personas`:
+`USING (linky_current_user() IN (from_user, to_user))`, así que lo ven quien escribe y quien recibe, y nadie más.
 
 `linky_current_user()` lee `linky.user_id` de la transacción. La web abre cada operación de una persona con
 `BEGIN` y `set_config('linky.user_id', <id>, true)` (solo dura esa transacción, así un cliente del pool no hereda a
@@ -530,7 +652,7 @@ e intentos fallidos y la de adjuntos; las demás purgas son pendientes.
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
 | Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
-| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos" (`audit` conserva su registro) |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos", igual que las solicitudes y los mensajes que la persona envió (`from_user`), y sus `automations`, `automation_runs` y `notices` (`audit` conserva su registro) |
 
 ## Diferencias con SQLite
 
@@ -539,14 +661,14 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Aspecto | SQLite (equipo de una persona) | PostgreSQL (servidor del área) |
 |---|---|---|
 | Ids | `TEXT` | `uuid` (la web devuelve "no existe" ante un id que no es UUID, sin consultar) |
-| Tiempos | `INTEGER` en milisegundos | `timestamptz` |
+| Tiempos | `INTEGER` en milisegundos | `timestamptz`; en 0014, `bigint` en milisegundos (igual que SQLite) |
 | `users.onboarded` | `INTEGER` 0 o 1 | `boolean` |
 | Contenido cifrado | `BLOB` | `bytea`, con longitud mínima y `STORAGE EXTERNAL` en lo grande |
 | Auditoría | `INTEGER AUTOINCREMENT`; `audit` se puede modificar, `secret_access` no (disparador) | `bigint` identity; un disparador impide modificarlas |
 | Validaciones | `NOT NULL`, llaves, formato de `files` y `blob` único (0003), correo único (0004), `CHECK` de `secret_access` (0005) | `CHECK` de rol, tipo, estado, formato de hashes (contraseña, CSRF, intentos), tamaños y regla recuerdo/fragmento; correo único; una sola dueña |
 | Llaves a la conversación | Simples (`file_links.file_id` sí es compuesta a `files`) | Compuestas `(conversation_id, user_id)`: misma persona |
 | Índices `audit_user` y `secret_access_user` | No existen | Parciales, donde hay `user_id` |
-| Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido y de recordatorios |
+| Aislamiento | No aplica (una persona por archivo) | Row Level Security en las tablas de contenido, recordatorios, mensajes, automatizaciones y avisos |
 | Migración 0001 | `CREATE TABLE IF NOT EXISTS`: reconoce las bases creadas antes de las migraciones | `CREATE TABLE`: no hay bases anteriores |
 | Migración 0002 | Agrega índices de cascada, aprobaciones pendientes y purga | Sin cambios (ya están en 0001); existe para que la versión signifique lo mismo en los dos |
 | Migración 0003 | Reconstruye `files` (SQLite no cambia restricciones con `ALTER TABLE`) con `blob`, `digest` y `sha256` opcional; crea `file_links` | `ALTER TABLE files`; crea `file_links` con RLS |
@@ -558,6 +680,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0009 | `area_role`, `leader_id`, `team_tag` y `must_change_password` (`INTEGER` 0 o 1) en `users`; borra `invites` | Lo mismo, con `CHECK` de que `leader_id` no sea la propia cuenta |
 | Migración 0012 | Un solo `role` con `CHECK` (reemplaza a `area_role`, que se borra) | Lo mismo |
 | Migración 0013 | `leader_requests`; la visibilidad la aplica cada consulta | `leader_requests` con su política `solo_las_dos_personas` |
+| Migración 0014 | `people_messages`, `automations`, `automation_runs` y `notices` con cuerpo cifrado, índices por persona y `CHECK` de estado y tipo de aviso; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS: `people_messages` con `solo_las_dos_personas`, las demás con `solo_la_persona` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

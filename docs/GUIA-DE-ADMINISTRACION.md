@@ -52,7 +52,7 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
 5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
    núcleo; las demás esperan turno. Con `LINKY_WEB_MEMORIA=2g` caben 10 a la vez y con `4g`, 25.
 
-Los puertos se publican solo en `LINKY_SERVER_IP` y el proxy atiende únicamente redes privadas. Tabla completa de
+Los puertos se publican solo en `LINKY_SERVER_IP` y el proxy atiende únicamente redes privadas. El proxy no guarda en búfer las respuestas: el chat y `/api/live` (avisos y mensajes en vivo, SSE) llegan al instante. Tabla completa de
 variables: [web/README.md](../web/README.md#envservidor). En Windows con Docker Desktop se usa `npm run servidor:up`
 ([pasos](../web/README.md#instalar)).
 
@@ -111,7 +111,7 @@ Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acc
 El equipo de un líder son las personas que el admin le pone «A cargo de» y, en Azure, lo que lleva su etiqueta. Detalle en
 [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
 
-Ningún rol puede leer conversaciones, memoria, adjuntos ni tokens de otra persona, ni aprobar en su nombre: están
+Ningún rol puede leer conversaciones, memoria, adjuntos, mensajes entre personas ni tokens de otra persona, ni aprobar en su nombre: están
 cifrados con claves por persona. Un admin no puede cambiar su propio rol ni desactivarse. Detalle y política de
 aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, para no depender de una sola persona.
 

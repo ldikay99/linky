@@ -5,7 +5,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Browser as Chromium, Page } from "playwright-core";
+import type { Browser as Chromium, Locator, Page } from "playwright-core";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
@@ -52,6 +52,12 @@ export async function freePort(): Promise<number> {
   const { port } = s.address() as { port: number };
   await new Promise<void>((r) => s.close(() => r()));
   return port;
+}
+
+/** Elige en una lista desplegable de Linky (ui/select.tsx), como lo haría la persona. */
+export async function choose(list: Locator, option: string | RegExp) {
+  await list.click();
+  await list.page().getByRole("option", { name: option }).first().click();
 }
 
 /** Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda la pantalla. */

@@ -17,7 +17,11 @@ import type { Notices } from "./notices.js";
 const PAGE = 50;
 const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
-const about = (text: string, items: number[]) => `${text}${items.length ? ` (${items.map((i) => `#${i}`).join(", ")})` : ""}`;
+/** El texto con las HU y Tasks que no nombra ya. */
+const about = (text: string, items: number[]) => {
+  const rest = items.filter((i) => !new RegExp(`#${i}\\b`).test(text));
+  return `${text}${rest.length ? ` (${rest.map((i) => `#${i}`).join(", ")})` : ""}`;
+};
 
 /** Lo que las automatizaciones del líder hacen con lo que llega (ver requestRule.ts). */
 export type Incoming = { request?: (leader: UserRow, from: UserRow, request: RequestRow) => void; message?: (to: UserRow, from: UserRow) => void };

@@ -1,10 +1,11 @@
 /**
  * Acceso a la web.
- * - Modo single (equipo de la persona): se entra directo, sin contraseña. La sesión de owner se crea sola. Es
- *   seguro porque el servidor solo escucha en loopback y se valida el Host (bloquea DNS rebinding).
- * - Modo multi: cada persona entra con su correo y su contraseña (argon2id, ver password.ts). Las cuentas las crea un
- *   admin con una contraseña inicial; sin enlaces de invitación ni enlaces mágicos. Mientras la persona no la cambie,
- *   solo puede ver su sesión, cambiarla y salir.
+ * - Cada persona entra con su correo y su contraseña (argon2id, ver password.ts). Las cuentas las crea un admin con una
+ *   contraseña inicial; sin enlaces de invitación ni enlaces mágicos. Mientras la persona no la cambie, solo puede ver su
+ *   sesión, cambiarla y salir.
+ * - En el equipo de la persona, mientras ninguna cuenta tenga contraseña, la primera pantalla crea el acceso de owner. En
+ *   un servidor eso no existe: la primera cuenta admin se crea con la herramienta de cuentas.
+ * - Modo single (sin cuentas): se entra directo como owner. Solo en loopback y validando el Host (bloquea DNS rebinding).
  * - Bloqueo progresivo por intentos fallidos, por cuenta y por IP (ver accounts.ts); el mensaje de error es el mismo
  *   exista o no la cuenta, y el tiempo de respuesta también.
  * - Sesión en cookie httpOnly + SameSite=Strict + Secure; en la base solo quedan el hash del id y el del CSRF. Se rota
@@ -28,7 +29,7 @@ import { PASSWORD_PARAMS, dummyHash, hashPassword, needsRehash, verifyPassword, 
 
 export const SESSION_COOKIE = "linky_sid";
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const PUBLIC = new Set(["/api/health", "/api/auth/login"]);
+const PUBLIC = new Set(["/api/health", "/api/auth/login", "/api/auth/setup"]);
 /** Lo único que se puede hacer con una contraseña puesta por el admin, antes de cambiarla. */
 const BEFORE_CHANGE = new Set(["GET /api/session", "POST /api/auth/password", "POST /api/auth/logout", "POST /api/auth/logout-all"]);
 
@@ -132,7 +133,39 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
       req.sessionHash = hash;
     });
 
-    // ---- inicio de sesión (modo multi)
+    // ---- primera vez en el equipo de la persona: crea su acceso (o le pone correo y contraseña a la cuenta owner que ya había)
+    const unclaimed = async () => {
+      if (!multi || !config.ownMachine) return false;
+      for (const id of await store.userIds()) if (await store.passwordHash(id)) return false;
+      return true;
+    };
+    app.get("/api/auth/setup", { config: { rateLimit: { max: 60, timeWindow: "1 minute" } } }, async () => {
+      const needed = await unclaimed();
+      return { needed, ownMachine: config.ownMachine, name: needed ? ((await store.owner())?.name ?? "") : "" };
+    });
+    let claiming = false;
+    app.post("/api/auth/setup", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req, reply) => {
+      if (claiming || !(await unclaimed())) return bad(reply, MSG.setupDone, 409);
+      const body = parse(Schemas.setupOwner, req.body, reply);
+      if (!body) return;
+      const problem = passwordProblem(body.password, { email: body.email, name: body.name });
+      if (problem) return bad(reply, passwordMessage(problem));
+      claiming = true;
+      try {
+        const owner = await store.owner();
+        const id = owner?.id ?? (await store.createUser(body.name, body.email, "owner")).id;
+        await store.updateUser(id, { name: body.name, email: body.email, disabledAt: null, mustChangePassword: false });
+        await store.setPassword(id, await hashPassword(body.password, params));
+        await store.deleteSessions(id);
+        const s = await startSession(reply, id, cookieHash(req));
+        await store.audit(id, "auth.setup");
+        return { ok: true, csrf: s.csrf };
+      } finally {
+        claiming = false;
+      }
+    });
+
+    // ---- inicio de sesión
     app.post("/api/auth/login", { config: { rateLimit: { max: 30, timeWindow: "1 minute" } } }, async (req, reply) => {
       if (!multi) return bad(reply, MSG.loginLocal, 409);
       const body = parse(Schemas.login, req.body, reply);

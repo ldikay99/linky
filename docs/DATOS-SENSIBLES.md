@@ -32,6 +32,8 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Conversaciones del chat | Personal confidencial | Base de la web | AES-256-GCM, clave por persona y propósito, id del registro como dato asociado |
 | Adjuntos y fotos de evidencia | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, nombre aleatorio, `0600`; tipo real verificado por contenido; cuota por persona |
 | Memoria y fragmentos de conversaciones (texto y vector) | Personal confidencial | Base de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un secreto |
+| Mensajes entre personas y solicitudes al líder | Personal confidencial | Base de la web (`people_messages`, `leader_requests`) | AES-256-GCM con la clave de quien escribe o pide, id del registro como dato asociado; solo lo ven quien escribe y quien recibe |
+| Automatizaciones, su historial y avisos | Personal confidencial | Base de la web (`automations`, `automation_runs`, `notices`) | AES-256-GCM con la clave de la persona dueña, id del registro como dato asociado. La vista previa que espera permiso va a la carpeta de trabajo de la persona y se borra al decidir |
 | Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta | La exportación ZIP o el iCal se leen en memoria; no se escriben a disco |
 | Correos del día (asunto, personas, fragmento) | Personal confidencial | Solo en memoria durante la consulta | El cuerpo completo solo se lee de los correos de Azure sobre el PAT |
 | Previews de escrituras (`last-*.json`; en la web, `preview-*.json` y `ripor-preview-*.json`) | Personal confidencial | `<datos>`; en la web, `scratch/` de la persona en `LINKY_WEB_DATA_DIR` | `0600`, escritura atómica |
@@ -168,7 +170,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 |---|---|---|
 | Borrar una conversación | La conversación, sus aprobaciones, sus fragmentos de memoria y los adjuntos que solo ella usa | Sus previews (del día y de Ripor) y las copias descifradas en `scratch` |
 | Borrar un recuerdo o todos | Los recuerdos | Los fragmentos (se van con su conversación) |
-| Borrar mis datos | Conversaciones, aprobaciones, memoria, adjuntos y, si tiene espacio propio en la web (`users/<id>`), ese espacio completo: bóveda, perfiles del navegador, previews, journals, adjuntos de reuniones y `scratch`. Antes cierra sus navegadores de Linky. La auditoría guarda los conteos | La cuenta y sus sesiones |
+| Borrar mis datos | Conversaciones, aprobaciones, memoria, adjuntos y, si tiene espacio propio en la web (`users/<id>`), ese espacio completo: bóveda, perfiles del navegador, previews, journals, adjuntos de reuniones y `scratch`. Antes cierra sus navegadores de Linky. En la base, además, recordatorios, mensajes que escribió y solicitudes que envió, automatizaciones con su historial y avisos. La auditoría guarda los conteos | La cuenta y sus sesiones; los mensajes que recibió, cifrados con la clave de quien los escribió |
 | Desconectar Azure (`azure logout --org`) | El PAT de esa organización, su cookie de sesión, la cookie de sesión anterior a las organizaciones y su registro | El PAT sin organización (cuenta `pat`) y el token en Azure, hasta que la persona lo revoque |
 | Desconectar Ripor | La sesión guardada | La sesión en ripor.co |
 | Desconectar Google | Cierra la sesión de Google en el perfil | La carpeta del perfil |

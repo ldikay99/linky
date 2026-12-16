@@ -1,13 +1,15 @@
 /**
  * Recordatorios del registro diario: franja al entrar al chat con el día pendiente y un botón que abre el chat de
- * Linky con el pedido ya escrito, y el panel donde cada persona los activa o apaga y elige la hora.
+ * Linky con el pedido ya escrito, y su parte en el panel de avisos: activarlos o apagarlos y elegir la hora.
  * El servidor revisa con los conectores de la persona; aquí solo se leen y se piden revisiones (solo lectura).
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ReminderItem, ReminderView } from "../../../../shared/protocol";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
-import { Button, IconButton, Overlay, Switch, useToast } from "../../ui/primitives";
+import { useLatest } from "../../state/useLatest";
+import { useLive } from "../../state/useLive";
+import { Button, IconButton, Switch, useToast } from "../../ui/primitives";
 
 const REFRESH_MS = 5 * 60_000;
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -19,14 +21,19 @@ export function useReminders() {
   const [view, setView] = useState<ReminderView | null>(null);
   const [checking, setChecking] = useState(false);
   const toast = useToast();
+  const latest = useLatest();
 
   const refresh = useCallback(async () => {
     try {
-      setView(await api.reminders());
+      await latest(api.reminders(), setView);
     } catch {
       /* sin conexión: se conserva lo último que se vio */
     }
-  }, []);
+  }, [latest]);
+
+  useLive((e) => {
+    if (e.tipo === "reconectado" || (e.tipo === "cambio" && e.de === "recordatorios")) void refresh();
+  });
 
   // Al entrar, al volver a la pestaña y cada pocos minutos (el servidor revisa por su cuenta a la hora elegida).
   useEffect(() => {
@@ -43,24 +50,24 @@ export function useReminders() {
   const check = useCallback(async () => {
     setChecking(true);
     try {
-      setView(await api.checkReminders());
+      await latest(api.checkReminders(), setView);
     } catch (e) {
       toast("error", (e as Error).message);
     } finally {
       setChecking(false);
     }
-  }, [toast]);
+  }, [latest, toast]);
 
   const save = useCallback(
     async (patch: { enabled?: boolean; hour?: string }) => {
       try {
-        setView(await api.setReminderSettings(patch));
+        await latest(api.setReminderSettings(patch), setView);
       } catch (e) {
         toast("error", (e as Error).message);
         await refresh();
       }
     },
-    [refresh, toast],
+    [latest, refresh, toast],
   );
 
   return { view, checking, refresh, check, save, count: view?.enabled ? view.reminders.length : 0 };
@@ -123,7 +130,7 @@ export function ReminderBanner({ state, onRegister, onOpenSettings }: { state: R
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 /** Configuración de la persona: activar o apagar, hora del aviso y los días pendientes. */
-export function ReminderPanel({ open, onClose, state, onRegister }: { open: boolean; onClose: () => void; state: RemindersState; onRegister: (prompt: string) => void }) {
+export function ReminderSettings({ state, onRegister }: { state: RemindersState; onRegister: (prompt: string) => void }) {
   const { view } = state;
   const [hour, setHour] = useState(view?.hour ?? "18:00");
   const seen = useRef(view?.hour);
@@ -134,80 +141,52 @@ export function ReminderPanel({ open, onClose, state, onRegister }: { open: bool
       setHour(view.hour);
     }
   }, [view]);
-  useEffect(() => {
-    if (open) void state.refresh();
-  }, [open]);
+  if (!view) return null;
 
   const changeHour = (v: string) => {
     setHour(v);
-    if (HHMM.test(v) && v !== view?.hour) void state.save({ hour: v });
+    if (HHMM.test(v) && v !== view.hour) void state.save({ hour: v });
   };
 
   return (
-    <Overlay open={open} onClose={onClose} kind="sheet" label="Recordatorios">
-      <div className="sheet">
-        <header className="sheet__head">
-          <div>
-            <h2>Recordatorios</h2>
-            <p className="sheet__sub">
-              <Icon name="bell" size={13} /> Linky te avisa aquí cuando te falta registrar un día laborable en Ripor o Azure.
-            </p>
-          </div>
-          <div className="sheet__actions">
-            <IconButton icon="x" label="Cerrar" side="bottom" onClick={onClose} />
-          </div>
-        </header>
-        <div className="sheet__body">
-          {!view ? null : (
-            <>
-              <section className="reminder-settings">
-                <Switch checked={view.enabled} onChange={(enabled) => void state.save({ enabled })} label="Avisarme si me falta registrar mi día" />
-                <label className="reminder-settings__hour">
-                  <span className="field__label">Hora del aviso</span>
-                  <input className="input" type="time" value={hour} disabled={!view.enabled} onChange={(e) => changeHour(e.target.value)} aria-label="Hora del aviso" />
-                </label>
-                <p className="field__hint">
-                  Se revisa a esta hora (hora de Colombia) los días laborables, con tus conexiones de Ripor y Azure. Los sábados, domingos y festivos no se exigen. Solo se lee: nada se registra sin que lo apruebes.
-                </p>
-              </section>
-              {view.enabled && (
-                <section className="reminder-list">
-                  <header className="reminder-list__head">
-                    <h3>Días pendientes</h3>
-                    <Button size="sm" icon="refresh" loading={state.checking} onClick={() => void state.check()}>
-                      Revisar ahora
-                    </Button>
-                  </header>
-                  {view.reminders.length ? (
-                    <ul className="reminder__days">
-                      {view.reminders.map((r) => (
-                        <li key={r.id}>
-                          <span className="reminder__day">{r.label}</span>
-                          <Sources item={r} />
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            icon="arrowRight"
-                            onClick={() => {
-                              onClose();
-                              onRegister(r.prompt);
-                            }}
-                          >
-                            Registrar con Linky
-                          </Button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : (
-                    <p className="muted small">{view.summary}</p>
-                  )}
-                  {view.checkedAt && <p className="muted small">Última revisión: {when(view.checkedAt)}</p>}
-                </section>
-              )}
-            </>
+    <>
+      <section className="reminder-settings" aria-label="Registro diario">
+        <h3 className="work-h3">Registro diario</h3>
+        <Switch checked={view.enabled} onChange={(enabled) => void state.save({ enabled })} label="Avisarme si me falta registrar mi día" />
+        <label className="reminder-settings__hour">
+          <span className="field__label">Hora del aviso</span>
+          <input className="input" type="time" value={hour} disabled={!view.enabled} onChange={(e) => changeHour(e.target.value)} aria-label="Hora del aviso" />
+        </label>
+        <p className="field__hint">
+          Los días laborables, a esta hora (hora de Colombia), Linky revisa Ripor y Azure y te avisa si falta algo. Sábados, domingos y festivos no se exigen. Solo se lee: nada se registra sin que lo apruebes.
+        </p>
+      </section>
+      {view.enabled && (
+        <section className="reminder-list">
+          <header className="reminder-list__head">
+            <h3>Días pendientes</h3>
+            <Button size="sm" icon="refresh" loading={state.checking} onClick={() => void state.check()}>
+              Revisar ahora
+            </Button>
+          </header>
+          {view.reminders.length ? (
+            <ul className="reminder__days">
+              {view.reminders.map((r) => (
+                <li key={r.id}>
+                  <span className="reminder__day">{r.label}</span>
+                  <Sources item={r} />
+                  <Button size="sm" variant="primary" icon="arrowRight" onClick={() => onRegister(r.prompt)}>
+                    Registrar con Linky
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted small">{view.summary}</p>
           )}
-        </div>
-      </div>
-    </Overlay>
+          {view.checkedAt && <p className="muted small">Última revisión: {when(view.checkedAt)}</p>}
+        </section>
+      )}
+    </>
   );
 }

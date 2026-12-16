@@ -25,7 +25,7 @@ afterAll(dropTestSchemas);
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
-const PUBLIC = ["GET /api/health", "POST /api/auth/login"];
+const PUBLIC = ["GET /api/health", "POST /api/auth/login", "GET /api/auth/setup", "POST /api/auth/setup"];
 
 type Route = { method: string; url: string; admin: boolean };
 

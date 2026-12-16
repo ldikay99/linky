@@ -51,7 +51,7 @@ describe("equipo de la persona (modo single)", () => {
   });
 
   it("en el servidor del área entra por el nombre y por la IP del servidor, y por nada más", async () => {
-    const server = loadConfig({ LINKY_WEB_HOST: "0.0.0.0", LINKY_WEB_PUBLIC_URL: "https://linky.datos.local", LINKY_WEB_EXTRA_URLS: "https://192.168.2.6:8443" });
+    const server = loadConfig({ LINKY_WEB_HOST: "0.0.0.0", LINKY_WEB_PUBLIC_URL: "https://linky.datos.local", LINKY_WEB_EXTRA_URLS: "https://192.168.2.6:8443", LINKY_WEB_MASTER_KEY: Buffer.alloc(32).toString("base64") });
     const a = await makeApp("sqlite", "multi", { origins: server.origins, publicUrl: server.publicUrl });
     const get = (host: string) => a.app.inject({ method: "GET", url: "/api/health", headers: { host } });
     expect((await get("linky.datos.local")).statusCode).toBe(200);
@@ -75,6 +75,54 @@ describe("equipo de la persona (modo single)", () => {
     expect((await post({ origin: ORIGIN })).statusCode).toBe(403);
     expect((await post({ origin: ORIGIN, "x-linky-csrf": "otro" })).statusCode).toBe(403);
     expect((await post({ origin: ORIGIN, "x-linky-csrf": b.csrf })).statusCode).toBe(200);
+  });
+});
+
+describe.each(BACKENDS)("primera vez en el equipo de la persona (%s)", (backend) => {
+  const access = { name: "Jonathan Contreras", email: "Jonathan@Empresa.co", password: GOOD };
+
+  it("pide crear el acceso una sola vez, conserva la cuenta que ya había y desde ahí exige iniciar sesión", async () => {
+    const a = await makeApp(backend, "multi");
+    const owner = await a.store.createUser("Jonathan", null, "owner");
+    await a.store.createConversation(owner.id, "De antes");
+    const b = new Browser(a);
+    expect((await b.session()).status).toBe(401); // nunca entra sola
+    expect((await b.req("GET", "/api/auth/setup")).body).toEqual({ needed: true, ownMachine: true, name: "Jonathan" });
+    expect((await b.req("POST", "/api/auth/setup", { ...access, password: "corta" })).status).toBe(400);
+    expect((await b.req("POST", "/api/auth/setup", access)).status).toBe(200);
+    expect((await b.session()).body.user).toMatchObject({ id: owner.id, role: "owner", email: "jonathan@empresa.co", mustChangePassword: false });
+    expect(await a.store.listConversations(owner.id)).toHaveLength(1);
+    // Ya reclamada: nadie más puede crear el acceso ni cambiarle la clave por aquí.
+    const other = new Browser(a, "203.0.113.77");
+    expect((await other.req("GET", "/api/auth/setup")).body).toMatchObject({ needed: false, name: "" });
+    expect((await other.req("POST", "/api/auth/setup", { ...access, password: "otra frase larga y distinta" })).status).toBe(409);
+    expect((await b.req("POST", "/api/auth/logout")).status).toBe(200);
+    expect((await b.session()).status).toBe(401);
+    expect((await b.login("jonathan@empresa.co", GOOD)).status).toBe(200);
+  });
+
+  it("sin cuentas crea la de owner; en un servidor no existe esa puerta", async () => {
+    const a = await makeApp(backend, "multi");
+    expect((await new Browser(a).req("POST", "/api/auth/setup", access)).status).toBe(200);
+    expect(await a.store.owner()).toMatchObject({ email: "jonathan@empresa.co" });
+    const server = await makeApp(backend, "multi", { ownMachine: false });
+    expect((await new Browser(server).req("GET", "/api/auth/setup")).body).toMatchObject({ needed: false });
+    expect((await new Browser(server).req("POST", "/api/auth/setup", access)).status).toBe(409);
+    expect(await server.store.listUsers()).toEqual([]);
+  });
+
+  it("solo owner usa su Linky de siempre y las ventanas de inicio de sesión; en un servidor, nadie", async () => {
+    const a = await makeApp(backend, "multi");
+    const owner = await a.store.createUser("Jonathan", "j@empresa.co", "owner");
+    const ana = await a.store.createUser("Ana", "ana@empresa.co", "usuario");
+    expect(a.workspaces.forUser(owner).linkyDir).not.toContain(owner.id);
+    expect(a.workspaces.forUser(ana).linkyDir).toContain(ana.id);
+    const server = await makeApp(backend, "multi", { ownMachine: false });
+    const boss = await server.store.createUser("Jefa", "jefa@empresa.co", "owner");
+    expect(server.workspaces.forUser(boss).linkyDir).toContain(boss.id);
+    expect(loadConfig({ LINKY_WEB_PUBLIC_URL: "https://linky.empresa.co", LINKY_WEB_MASTER_KEY: Buffer.alloc(32).toString("base64") })).toMatchObject({ tenancy: "multi", ownMachine: false, interactiveLogin: false });
+    expect(() => loadConfig({ LINKY_WEB_PUBLIC_URL: "https://linky.empresa.co" })).toThrow(/clave maestra/);
+    expect(loadConfig({})).toMatchObject({ tenancy: "multi", ownMachine: true, interactiveLogin: true });
   });
 });
 
@@ -385,10 +433,9 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
   });
 
   it("en el servidor del área: sin ventana de inicio de sesión ni carpetas del servidor; los repos salen de Azure", async () => {
-    const a = await makeApp(backend, "multi");
+    const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false });
     const admin = await bootstrapAdmin(a);
     const { browser: member } = await addMember(a, admin, "repos@empresa.co");
-    expect(a.config.interactiveLogin).toBe(false);
     expect((await member.session()).body).toMatchObject({ interactiveLogin: false, tenancy: "multi" });
     // Ya no existe la búsqueda en carpetas: nada de rutas del servidor.
     const devRoutes = [...new Set(a.routes.map((r) => r.url).filter((u) => u.startsWith("/api/connectors/dev/")))];

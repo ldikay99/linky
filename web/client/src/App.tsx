@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, OnboardingStepId, PermissionMode, SessionInfo } from "../../shared/protocol";
+import type { AutomationDraft, Notice, NoticeLink } from "../../shared/work";
 import { canManagePeople, isAdmin } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
 import { AiPanel } from "./features/admin/AiPanel";
@@ -13,13 +14,20 @@ import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
 import { AzurePanel } from "./features/azure/AzurePanel";
 import { HoursPanel } from "./features/reports/HoursPanel";
-import { ReminderBanner, ReminderPanel, useReminders } from "./features/reminders/Reminders";
+import { ReminderBanner, useReminders } from "./features/reminders/Reminders";
+import { AutomationsPanel } from "./features/automations/AutomationsPanel";
+import { useAutomations } from "./features/automations/useAutomations";
+import { MessagesPanel, type MessageStart } from "./features/messages/MessagesPanel";
+import { usePeople } from "./features/messages/usePeople";
+import { NoticeCard, NoticesPanel } from "./features/notices/Notices";
+import { useNotices } from "./features/notices/useNotices";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
 import { Onboarding } from "./features/onboarding/Onboarding";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { FileViewer } from "./features/viewer/FileViewer";
 import { SessionContext } from "./state/session";
 import { useChat } from "./state/useChat";
+import { useLiveConnection } from "./state/useLive";
 import { Isotype, Mascot } from "./ui/brand";
 import { Spinner, useToast } from "./ui/primitives";
 
@@ -46,23 +54,30 @@ function Locked({ message }: { message: string }) {
   );
 }
 
+/** Un panel a la vez: abrir otro cierra el que estaba. Cada uno puede abrirse con algo ya puesto. */
+type Panel =
+  | { id: "connectors" | "memory" | "hours" | "notices" | "admin" | "ai" | "azure" | "password" }
+  | { id: "messages"; start: MessageStart | null }
+  | { id: "automations"; draft?: Partial<AutomationDraft>; focus?: string };
+
 function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s: SessionInfo) => void }) {
   const toast = useToast();
   const onError = useCallback((m: string) => toast("error", m), [toast]);
   const chat = useChat(onError);
   const connectors = useConnectors();
   const reminders = useReminders();
+  const multi = session.tenancy === "multi";
+  useLiveConnection();
+  const people = usePeople(multi);
+  const automations = useAutomations();
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [panel, setPanel] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
-  const [hoursOpen, setHoursOpen] = useState(false);
-  const [remindersOpen, setRemindersOpen] = useState(false);
-  const [peopleOpen, setPeopleOpen] = useState(false);
-  const [aiOpen, setAiOpen] = useState(false);
-  const [azureOpen, setAzureOpen] = useState(false);
-  const [requestsCount, setRequestsCount] = useState(0);
-  const [passwordOpen, setPasswordOpen] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
+  const closePanel = useCallback(() => setPanel(null), []);
+  const showing = (id: Panel["id"]) => panel?.id === id;
+  /** Con quién tiene abierto el chat: de eso no se le avisa. */
+  const talking = useRef<string | null>(null);
+  const onPerson = useCallback((id: string | null) => void (talking.current = id), []);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
   const [onboardingAt, setOnboardingAt] = useState<OnboardingStepId | undefined>(undefined);
   const [viewer, setViewer] = useState<{ items: Attachment[]; index: number } | null>(null);
@@ -84,7 +99,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       .then((r) => toast("ok", `Google conectado como ${r.account}.`), (e) => toast("error", (e as Error).message))
       .finally(() => {
         void loadConnectors();
-        if (onboarded) setPanel(true);
+        if (onboarded) setPanel({ id: "connectors" });
       });
   }, [loadConnectors, toast, onboarded]);
 
@@ -115,10 +130,33 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const closeMobile = useCallback(() => setMobileOpen(false), []);
   const onOpenFile = useCallback((a: Attachment, all: Attachment[]) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) }), []);
   const onAction = useCallback((a: "open-connectors" | "open-onboarding") => {
-    if (a === "open-connectors") return setPanel(true);
+    if (a === "open-connectors") return setPanel({ id: "connectors" });
     setOnboardingAt(undefined);
     setOnboarding(true);
   }, []);
+
+  const openLink = useCallback(
+    (link: NoticeLink) => {
+      if (link.tipo === "mensajes") return setPanel({ id: "messages", start: { para: link.persona } });
+      if (link.tipo === "automatizacion") return setPanel({ id: "automations", focus: link.id });
+      if (link.tipo === "recordatorios") return setPanel({ id: "notices" });
+      setPanel(null);
+      void open(link.id);
+    },
+    [open],
+  );
+  const shown = panel?.id;
+  // Lo que ya tiene delante: ese chat, o el panel de automatizaciones (un recordatorio sale siempre).
+  const inView = useCallback((n: Notice) => (n.enlace?.tipo === "mensajes" && talking.current === n.enlace.persona) || (n.clase === "automatizacion" && n.enlace?.tipo === "automatizacion" && shown === "automations"), [shown]);
+  const notices = useNotices(openLink, inView);
+  /** Lleva un pedido al chat, desde cualquier panel. */
+  const askChat = useCallback(
+    (text: string) => {
+      setPanel(null);
+      void chat.ask(text);
+    },
+    [chat.ask],
+  );
 
   const onMode = async (mode: PermissionMode) => {
     try {
@@ -130,7 +168,14 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   };
 
   const connectorsState = connectors.aggregate;
-  const remindersCount = reminders.count;
+  const noticesCount = notices.unread + reminders.count;
+  const messagesCount = people.unread;
+  const automationsCount = automations.waiting;
+  // Cuánto falta por leer, también en el título de la pestaña.
+  const unread = messagesCount + notices.apart;
+  useEffect(() => {
+    document.title = unread ? `(${unread > 99 ? "99+" : unread}) Linky` : "Linky";
+  }, [unread]);
   // El chat abierto cuenta como trabajando desde que se envía, antes de que el servidor lo confirme.
   const working = useMemo(() => (chat.busy && activeId ? new Set([...chat.working, activeId]) : chat.working), [chat.busy, chat.working, activeId]);
   // La barra no se vuelve a dibujar con cada tanda de texto del chat.
@@ -157,25 +202,34 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         onRename={(id, t) => void rename(id, t)}
         onDelete={(id) => void remove(id)}
         onConnectors={() => {
-          setPanel(true);
+          setPanel({ id: "connectors" });
           closeMobile();
         }}
-        onReminders={() => {
-          setRemindersOpen(true);
+        onNotices={() => {
+          setPanel({ id: "notices" });
           closeMobile();
         }}
-        remindersCount={remindersCount}
+        noticesCount={noticesCount}
+        onMessages={() => {
+          setPanel({ id: "messages", start: null });
+          closeMobile();
+        }}
+        messagesCount={messagesCount}
+        onAutomations={() => {
+          setPanel({ id: "automations" });
+          closeMobile();
+        }}
+        automationsCount={automationsCount}
         onMemory={() => {
-          setMemoryOpen(true);
+          setPanel({ id: "memory" });
           closeMobile();
         }}
-        requestsCount={requestsCount}
         onAzure={() => {
-          setAzureOpen(true);
+          setPanel({ id: "azure" });
           closeMobile();
         }}
         onHours={() => {
-          setHoursOpen(true);
+          setPanel({ id: "hours" });
           closeMobile();
         }}
         onOnboarding={() => {
@@ -197,15 +251,15 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           }
         }}
         onPeople={() => {
-          setPeopleOpen(true);
+          setPanel({ id: "admin" });
           closeMobile();
         }}
         onAi={() => {
-          setAiOpen(true);
+          setPanel({ id: "ai" });
           closeMobile();
         }}
         onPassword={() => {
-          setPasswordOpen(true);
+          setPanel({ id: "password" });
           closeMobile();
         }}
         onLogout={async () => {
@@ -219,7 +273,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         onCloseMobile={closeMobile}
       />
     ),
-    [session, collapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, remindersCount, requestsCount, toggleSidebar, closeMobile, open, rename, remove, clearAll, toast, loadConnectors],
+    [session, collapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, noticesCount, messagesCount, automationsCount, toggleSidebar, closeMobile, open, rename, remove, clearAll, toast, loadConnectors],
   );
 
   const finishOnboarding = async () => {
@@ -241,21 +295,35 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       <ChatView
         chat={chat}
         onMode={(m) => void onMode(m)}
-        banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setRemindersOpen(true)} />}
+        banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setPanel({ id: "notices" })} />}
         session={session}
         sidebarCollapsed={collapsed}
         onToggleSidebar={toggleSidebar}
         onOpenFile={onOpenFile}
         onAction={onAction}
       />
-      <ReminderPanel open={remindersOpen} onClose={() => setRemindersOpen(false)} state={reminders} onRegister={(prompt) => void chat.ask(prompt)} />
-      <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
-      <AzurePanel open={azureOpen} onClose={() => setAzureOpen(false)} session={session} onAsk={(t) => void chat.ask(t)} onPending={setRequestsCount} />
-      <HoursPanel open={hoursOpen} onClose={() => setHoursOpen(false)} session={session} />
-      {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
-      {isAdmin(session.user) && <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} />}
-      {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
-      <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
+      <NoticesPanel open={showing("notices")} onClose={closePanel} notices={notices} reminders={reminders} onRegister={askChat} />
+      <MemoryPanel open={showing("memory")} onClose={closePanel} />
+      <AzurePanel open={showing("azure")} onClose={closePanel} session={session} onAsk={askChat} onSchedule={(draft: Partial<AutomationDraft>) => setPanel({ id: "automations", draft })} onMessage={(start: MessageStart) => setPanel({ id: "messages", start })} />
+      {multi && <MessagesPanel open={showing("messages")} onClose={closePanel} session={session} people={people} notices={notices} start={panel?.id === "messages" ? panel.start : null} onPerson={onPerson} onAsk={askChat} onAutomate={(draft) => setPanel({ id: "automations", draft })} />}
+      <AutomationsPanel
+        open={showing("automations")}
+        onClose={closePanel}
+        session={session}
+        automations={automations}
+        people={people}
+        notices={notices}
+        onAsk={askChat}
+        onOpenChat={(id) => openLink({ tipo: "chat", id })}
+        initial={panel?.id === "automations" ? (panel.draft ?? null) : null}
+        focusId={panel?.id === "automations" ? panel.focus : undefined}
+      />
+      <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
+      {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}
+      {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
+      {multi && <PasswordDialog open={showing("password")} onClose={closePanel} />}
+      <NoticeCard notices={notices} />
+      <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
       {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
     </div>

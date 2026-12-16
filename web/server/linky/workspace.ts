@@ -1,7 +1,7 @@
 /**
- * Espacio de Linky de cada persona. En modo single, owner usa su Linky de siempre
+ * Espacio de Linky de cada persona. En su propio equipo, owner usa su Linky de siempre
  * (~/.linky y su llavero), así todo lo que ya conectó en el CLI aparece en la web.
- * En modo multi, cada usuario tiene su directorio y su bóveda cifrada (clave derivada, nunca en disco).
+ * Las demás cuentas tienen cada una su directorio y su bóveda cifrada (clave derivada, nunca en disco).
  * Cada llamada al CLI deja sus accesos a secretos en un archivo propio que luego pasa a la auditoría de la web.
  */
 import { existsSync } from "node:fs";
@@ -43,7 +43,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
   }
 
   /** Owner usa su ~/.linky de siempre (CLI y MCP incluidos): la web no es dueña de esa carpeta. */
-  const usesOwnLinky = (user: UserRow) => config.tenancy === "single" && user.role === "owner";
+  const usesOwnLinky = (user: UserRow) => config.ownMachine && user.role === "owner";
 
   /** La aplicación de Google de la empresa: cada comando la necesita para renovar el acceso de la persona. */
   const google: Record<string, string> = config.google ? { LINKY_GOOGLE_CLIENT_ID: config.google.id, LINKY_GOOGLE_CLIENT_SECRET: config.google.secret, LINKY_GOOGLE_DOMAIN: config.google.domain ?? "" } : {};

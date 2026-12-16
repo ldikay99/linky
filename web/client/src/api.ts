@@ -109,6 +109,8 @@ export type NewPerson = { name: string; email: string; role: AssignableRole; pas
 export type PersonPatch = { role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null };
 
 export const api = {
+  setup: () => request<{ needed: boolean; ownMachine: boolean; name: string }>("GET", "/api/auth/setup"),
+  createAccess: (name: string, email: string, password: string) => authRequest<{ ok: true }>("/api/auth/setup", { name, email, password }),
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
   changePassword: (current: string, next: string) => authRequest<{ ok: true }>("/api/auth/password", { current, next }),
   logout: () => request<{ ok: true }>("POST", "/api/auth/logout", {}),
