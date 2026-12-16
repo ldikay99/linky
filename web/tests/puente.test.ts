@@ -349,7 +349,7 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
     const task = (await googleOf(a).puente.lap(who, { version: 1, entregas: [] }))!.tareas.find((t) => t.id === p.id)!;
     expect(task.tipo).toBe("hoja_aplicar"); // el script la recibió, escribió y murió antes de responder
     await g.put(SHEET, 7, "C3", 1);
-    const later = vi.spyOn(Date, "now").mockImplementation(() => performance.timeOrigin + performance.now() + 8 * 60_000);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => Math.trunc(performance.timeOrigin + performance.now()) + 8 * 60_000);
     try {
       const check = (await googleOf(a).puente.lap(who, { version: 1, entregas: [] }))!.tareas.find((t) => t.id === p.id)!;
       expect(check.tipo).toBe("hoja_revisar");
@@ -371,7 +371,7 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
     p = await prepare([{ celda: "C3", valor: 2 }]);
     const late = sheets.apply(me, p.id, p.snapshotHash);
     await vi.waitFor(async () => expect((await a.store.googleTask(user.id, p.id))!.status).toBe("pendiente"));
-    const much = vi.spyOn(Date, "now").mockImplementation(() => performance.timeOrigin + performance.now() + 16 * 60_000);
+    const much = vi.spyOn(Date, "now").mockImplementation(() => Math.trunc(performance.timeOrigin + performance.now()) + 16 * 60_000);
     expect((await googleOf(a).puente.lap(who, { version: 1, entregas: [] }))!.tareas.some((t) => t.id === p.id)).toBe(false);
     much.mockRestore();
     expect((await a.store.googleTask(user.id, p.id))!.status).toBe("vencida");

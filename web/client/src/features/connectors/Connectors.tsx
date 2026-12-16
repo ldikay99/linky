@@ -280,7 +280,7 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
       </Field>
       <div className="form__actions">
         <Button type="submit" variant="primary" icon="lock" loading={busy}>
-          {ripor ? "Conectar Ripor" : "Conectar Calendar"}
+          {ripor ? "Conectar con lo pegado" : "Conectar Calendar"}
         </Button>
       </div>
     </form>

@@ -140,8 +140,12 @@ en ripor.co con la sesión iniciada.
 
 ## Prueba real
 
-Con Linky publicada y dos cuentas (un líder y una persona de su equipo).
+Con Linky publicada (por ejemplo, `https://linky.<ip>.sslip.io`) y dos cuentas: un líder y una persona de su equipo.
 
+0. **Alcance.** Desde una red distinta a la del servidor, abrir `https://linky.<ip>.sslip.io/api/health`: debe responder
+   `{"ok":true,"base":"ok"}` sin avisos de certificado. Google llama desde internet y no acepta un certificado propio. En
+   **Personas → Plataforma → Puente de Google** no debe salir el aviso de que falta publicarla, y el código copiado debe traer esa
+   dirección en `LINKY` y en `urlFetchWhitelist`.
 1. **Puente.** Publicarlo con los pasos de arriba. Cada cuenta: **Conectar Google** y aceptar. Debe decir «Listo» y el conector,
    «Conectado», con Calendar, Gmail y Hojas de cálculo en verde. En `script.google.com → Activadores` debe haber uno, `vuelta`.
 2. **Datos.** Pedir en el chat las reuniones y los correos de hoy, y las reuniones de hace 25 días. Comparar con Google.
