@@ -4,6 +4,8 @@
  * así los parámetros viajan con el hash y se pueden subir sin invalidar las contraseñas ya guardadas.
  */
 import { argon2, randomBytes, timingSafeEqual } from "node:crypto";
+import { MSG } from "../../shared/messages.js";
+import { expected } from "../errors.js";
 
 export type Argon2Params = { memoryKiB: number; passes: number; parallelism: number };
 
@@ -18,7 +20,34 @@ const MAX = { memoryKiB: 1024 * 1024, passes: 16, parallelism: 16 };
 
 const b64 = (b: Buffer) => b.toString("base64").replace(/=+$/, "");
 
-function derive(password: string, salt: Buffer, p: Argon2Params, length: number): Promise<Buffer> {
+/**
+ * Cuántas se calculan a la vez (64 MiB cada una) y cuántas esperan. Una avalancha de intentos no agota la memoria ni los hilos
+ * del proceso: las que pasan del tope reciben «espera un momento».
+ */
+const AT_ONCE = 3;
+const WAITING_MAX = 60;
+let running = 0;
+const waiting: Array<() => void> = [];
+
+async function turn<T>(work: () => Promise<T>): Promise<T> {
+  if (running < AT_ONCE) running++;
+  else {
+    if (waiting.length >= WAITING_MAX) throw expected(MSG.tooMany, 429);
+    // Quien termina cede su lugar sin soltarlo.
+    await new Promise<void>((go) => waiting.push(go));
+  }
+  try {
+    return await work();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
+}
+
+const derive = (password: string, salt: Buffer, p: Argon2Params, length: number) => turn(() => compute(password, salt, p, length));
+
+function compute(password: string, salt: Buffer, p: Argon2Params, length: number): Promise<Buffer> {
   return new Promise((resolve, reject) =>
     argon2(
       "argon2id",

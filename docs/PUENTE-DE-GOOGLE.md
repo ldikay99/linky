@@ -140,9 +140,9 @@ en ripor.co con la sesión iniciada.
 
 ## Prueba real
 
-Con Linky publicada (por ejemplo, `https://linky.<ip>.sslip.io`) y dos cuentas: un líder y una persona de su equipo.
+Con Linky publicada (por ejemplo, `https://linky.<ip-con-guiones>.sslip.io`) y dos cuentas: un líder y una persona de su equipo.
 
-0. **Alcance.** Desde una red distinta a la del servidor, abrir `https://linky.<ip>.sslip.io/api/health`: debe responder
+0. **Alcance.** Desde una red distinta a la del servidor, abrir `https://linky.<ip-con-guiones>.sslip.io/api/health`: debe responder
    `{"ok":true,"base":"ok"}` sin avisos de certificado. Google llama desde internet y no acepta un certificado propio. En
    **Personas → Plataforma → Puente de Google** no debe salir el aviso de que falta publicarla, y el código copiado debe traer esa
    dirección en `LINKY` y en `urlFetchWhitelist`.

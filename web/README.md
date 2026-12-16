@@ -377,6 +377,17 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos: horas entre respaldos (`0` los apaga) y cuántos se conservan. |
 | `LINKY_RESPALDOS_DIR` | volumen `linky-respaldos` | Carpeta del anfitrión para los respaldos (mejor otro disco; con dueño uid 1000). |
 
+Publicada en internet (las escribe `./servidor.sh publicar`; con `LINKY_PUBLICADO=0` o sin ella, solo red interna):
+
+| Variable | Ejemplo | Uso |
+| --- | --- | --- |
+| `LINKY_PUBLICADO` | `1` | Suma `compose.publicado.yml`: un sitio más, abierto a internet. |
+| `LINKY_PUBLICO_IP`, `LINKY_PUBLICO_NOMBRE` | `203.0.113.10`, `linky.203-0-113-10.sslip.io` | IP pública y nombre que lleva a ella. |
+| `LINKY_PUBLICO_URL`, `LINKY_PUBLICO_SITIO`, `LINKY_PUBLICO_CERTIFICADO`, `LINKY_PUBLICO_SNI` | `nombre` | Con qué dirección quedó: por nombre (`nombre`) o por IP (`ip`). |
+| `LINKY_PUBLICADO_RED`, `LINKY_PUBLICADO_RANGO`, `LINKY_PUBLICADO_PROXY` | `172.31.255.240/28` | Red propia y dirección fija del proxy. Se eligen solas. |
+| `LINKY_PUBLICADO_RESPETAR` | | Más redes que siguen llegando a la otra aplicación, separadas por coma. |
+| `LINKY_ACME_DIRECTORIO` | Let's Encrypt | Otra autoridad de certificados (ACME). |
+
 `LINKY_SECRETS_DIR` (carpeta de los secretos) y `LINKY_TLS_DIR` (carpeta del certificado) cambian las rutas por
 defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del entorno de la terminal, así que van ahí.
 
@@ -386,6 +397,8 @@ defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del ento
 | --- | --- |
 | `./servidor.sh revisar` | Dice si la máquina sirve: programas, memoria, disco, red, DNS, puertos y certificado. |
 | `./servidor.sh instalar` / `actualizar` / `volver --si` / `estado` | Instala, actualiza con copia previa, vuelve a la versión anterior y muestra el estado. |
+| `./servidor.sh empacar <archivo>` y `--imagenes <archivo>` | Compila en otro equipo y lleva las imágenes al servidor: `instalar` y `actualizar` las cargan sin compilar. |
+| `./servidor.sh publicar --ip <pública>` / `despublicar` | Abre Linky a internet y la devuelve a la red interna ([guía](../docs/GUIA-DE-ADMINISTRACION.md#publicar-en-internet)). |
 | `npm run servidor:up` | Levanta o actualiza (después de `git pull`) y espera a que los tres servicios estén sanos. |
 | `npm run servidor:ps` | Estado y salud de cada servicio. |
 | `npm run servidor:down` | Detiene y quita los contenedores; los volúmenes quedan. |
@@ -451,11 +464,14 @@ cambia al entrar.
 | --- | --- |
 | Contraseña | argon2id (64 MiB, 3 pasadas, 4 carriles), sal por contraseña, comparación en tiempo constante. De 8 a 128 caracteres (mínimo 12 para owner y admin); no se aceptan las comunes ni las que contienen el correo o el nombre. |
 | Mensajes | El mismo error y el mismo tiempo de respuesta exista o no la cuenta, esté desactivada o no. |
-| Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea en Personas o con `web:cuentas`. |
+| Bloqueo | Desde el 5.º fallo de una cuenta en una misma dirección: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Igual desde el 50.º fallo de una dirección con cualquier cuenta. Intentos contra una cuenta repartidos entre muchas direcciones: 15 minutos cada 50. Vence solo; un admin desbloquea en Personas o con `web:cuentas`. |
+| Equipo conocido | El navegador donde la persona ya entró (cookie `linky_eq`) responde solo por sus propios fallos: lo que intente un tercero no lo bloquea. Entrar desde uno nuevo le deja un aviso. Cambiar la contraseña olvida los demás. |
+| Ingresos | Cada intento con su resultado, equipo y dirección, 90 días: Personas → Ingresos (`GET /api/admin/logins`). Si el correo no es de una cuenta, no se guarda cuál fue. |
+| Dirección | La que ve el proxy (`X-Forwarded-For` de un solo salto): lo que mande el cliente en esa cabecera no cuenta. En IPv6 cuenta la red /64. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. "Cerrar sesión" cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
 | Roles | `admin` gestiona cuentas (crear, roles, desactivar, desbloquear, contraseña nueva) y consulta la auditoría y los accesos a secretos. `lider` ve las horas de su equipo y quién lo etiqueta (pestaña **Mi equipo**), y le crea y cierra HU y Tasks. `usuario` solo lo suyo. El admin asigna el rol, a quién tiene a cargo cada líder y su etiqueta en Azure. Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
-| Auditoría | Inicios de sesión correctos, fallidos y bloqueados, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
+| Auditoría | Inicios de sesión correctos, bloqueos, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
 | Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico, acción, resultado y almacén; nunca el valor. Personas → Secretos (`GET /api/admin/secret-access`). |
 
 Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás del proxy, la IP que él agrega); al pasarse,
@@ -692,6 +708,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_MASTER_KEY` / `LINKY_WEB_MASTER_KEY_FILE` | llavero | Clave maestra (32 bytes en base64); el archivo tiene prioridad. Obligatoria fuera del equipo de la persona y con bóveda. |
 | `LINKY_WEB_SECRET_BACKEND` | `keyring` | `vault`: bóveda cifrada, para servidores sin llavero. |
 | `LINKY_WEB_PUBLIC_URL` | `http://127.0.0.1:4780` | Origen público; `https` obligatorio fuera de loopback, salvo `LINKY_WEB_ALLOW_HTTP=1`. |
+| `LINKY_WEB_PUBLICADO` | `0` | `1` si se entra desde internet: cookies con prefijo `__Host-`. |
 | `LINKY_WEB_EXTRA_URLS` | | Otras direcciones `https` por las que se entra, separadas por coma. |
 | `LINKY_WEB_HOST`, `LINKY_WEB_PORT` | `127.0.0.1`, `4780` | Escucha. |
 | `LINKY_WEB_ALLOW_HTTP` | `0` | `1` solo en un contenedor publicado en el loopback del anfitrión. |

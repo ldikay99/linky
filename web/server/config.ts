@@ -23,6 +23,8 @@ const Env = z.object({
   LINKY_WEB_PUBLIC_URL: z.string().url().optional(),
   /** Otras direcciones https por las que se entra (p. ej. la IP del servidor del área), separadas por coma. */
   LINKY_WEB_EXTRA_URLS: z.string().optional(),
+  /** 1 cuando se entra desde internet (compose.publicado.yml). */
+  LINKY_WEB_PUBLICADO: z.enum(["0", "1"]).default("0"),
   LINKY_WEB_DATA_DIR: z.string().optional(),
   /** multi: cada persona entra con su correo y contraseña. single: sin cuentas (solo para pruebas y usos sin pantalla). */
   LINKY_WEB_TENANCY: z.enum(["single", "multi"]).default("multi"),
@@ -187,6 +189,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     host: e.LINKY_WEB_HOST,
     port: e.LINKY_WEB_PORT,
     publicUrl,
+    published: e.LINKY_WEB_PUBLICADO === "1",
     google: googleOf(e, publicUrl),
     origins,
     dataDir,

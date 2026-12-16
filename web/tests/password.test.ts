@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { MSG } from "../shared/messages.js";
 import { passwordMessage, passwordProblem } from "../shared/password.js";
 import { Schemas } from "../shared/schemas.js";
-import { LOCKOUT, accountKey, ipKey, lockMs } from "../server/security/accounts.js";
+import { LOCKOUT, accountKey, deviceKey, deviceLabel, ipKey, lockMs, network, pairKey } from "../server/security/accounts.js";
 import { PASSWORD_PARAMS, hashPassword, needsRehash, verifyPassword } from "../server/security/password.js";
 
 describe("largo mínimo según el rol", () => {
@@ -92,5 +92,18 @@ describe("bloqueo progresivo", () => {
     expect(accountKey(" Ana@Empresa.co")).toBe(accountKey("ana@empresa.co"));
     expect(accountKey("ana@empresa.co")).not.toContain("ana");
     expect(ipKey("10.0.0.1")).toMatch(/^ip:[0-9a-f]{64}$/);
+    for (const key of [pairKey("ana@empresa.co", "10.0.0.1"), deviceKey("ana@empresa.co", "x")]) expect(key).toMatch(/^(par|equipo):[0-9a-f]{64}$/);
+  });
+  it("IPv6 cuenta por red /64 y una IPv4 envuelta es la misma IPv4", () => {
+    expect(network("2001:db8:1:2:aaaa::1")).toBe(network("2001:0db8:0001:0002:ffff:1:2:3"));
+    expect(network("2001:db8:1:2::1")).not.toBe(network("2001:db8:1:3::1"));
+    expect(network("::1")).toBe("0:0:0:0::/64");
+    expect(ipKey("::ffff:10.0.0.1")).toBe(ipKey("10.0.0.1"));
+  });
+  it("el navegador se nombra en palabras y lo desconocido no se copia", () => {
+    expect(deviceLabel("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36 Edg/140.0")).toBe("Edge en Windows");
+    expect(deviceLabel("Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605 (KHTML, like Gecko) Version/19.0 Mobile Safari/604.1")).toBe("Safari en iPhone");
+    expect(deviceLabel("<script>alert(1)</script>")).toBe("Equipo sin identificar");
+    expect(deviceLabel(undefined)).toBe("Equipo sin identificar");
   });
 });

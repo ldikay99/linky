@@ -7,6 +7,7 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 ## Contenido
 
 1. [Instalación en el servidor](#instalación-en-el-servidor)
+   · [Publicar en internet](#publicar-en-internet)
 2. [Cuentas](#cuentas)
 3. [Roles](#roles)
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
@@ -57,6 +58,40 @@ Los puertos se publican solo en `LINKY_SERVER_IP` y el proxy atiende únicamente
 variables: [web/README.md](../web/README.md#envservidor). En Windows con Docker Desktop se usa `npm run servidor:up`
 ([pasos](../web/README.md#instalar)).
 
+Si otro programa ya usa los puertos 443 u 80, instala en otros: `--puerto 8443 --puerto-http 8080`.
+
+### Publicar en internet
+
+Para que las personas entren desde cualquier lugar con su correo y contraseña, sin túneles ni instalar nada. Sirve aunque otra
+aplicación de la misma máquina ya use el 443: a ella se sigue llegando igual desde la red privada.
+
+```bash
+./servidor.sh publicar --ip <IP pública>   # dice qué va a hacer, pregunta y lo hace
+./servidor.sh despublicar                  # vuelve a la red interna y borra las reglas
+```
+
+| Necesitas | Detalle |
+|---|---|
+| Linky instalada | En la red interna, con `./servidor.sh instalar` |
+| IP pública fija | Asignada a la máquina, con el 443 abierto en el firewall de la nube. No hace falta abrir el 80 |
+| Permiso | `sudo` en la máquina, para la regla de red |
+
+- **Dirección.** `https://linky.<ip-con-guiones>.sslip.io`, sin comprar un dominio. Con uno propio que apunte a la IP:
+  `--nombre linky.empresa.com`.
+- **Certificado.** De Let's Encrypt, sin avisos en el navegador ni correo de registro. Linky lo saca y lo renueva sola por el 443.
+  Si Let's Encrypt no da más certificados para ese nombre (el límite de `sslip.io` es compartido), Linky queda en `https://<IP>`
+  con un certificado de seis días que también renueva sola. El comando termina diciendo cuál quedó.
+- **La otra aplicación.** Su contenedor y sus reglas no se tocan. Antes y después, el comando compara cómo responde (código,
+  destino y certificado); si algo cambia, deshace todo.
+- **Lo demás de la máquina.** Desde internet no se llega a los puertos que publican otros contenedores. Las redes privadas y el
+  túnel IAP siguen igual. Si tu red interna usa direcciones públicas, agrégalas en `LINKY_PUBLICADO_RESPETAR` antes de publicar.
+- **Reinicios.** La regla se pone antes de que Docker arranque y se repone sola si algo la borra.
+- **Google.** La URI de redirección pasa a ser la dirección pública (`./servidor.sh revisar` la muestra). Google no acepta
+  direcciones IP.
+
+`revisar`, `instalar`, `actualizar`, `volver` y `estado` reconocen este modo. Cómo funciona por dentro:
+[ARQUITECTURA.md](ARQUITECTURA.md#publicada-en-internet).
+
 ### Puente de Google
 
 Calendar, correos del día y hojas de cálculo de cada persona, sin costo y sin Google Cloud. Necesita que Linky esté publicada en
@@ -93,9 +128,10 @@ ellos y Linky le pide cambiarla antes de hacer cualquier otra cosa; la nueva deb
 - **Contraseña nueva** (la olvidó): en **Personas** → **Contraseña nueva**, o
   `npm run servidor:cuentas -- clave --correo <correo>` (genera una al azar y la muestra una vez). Cierra sus sesiones,
   quita el bloqueo y la persona la cambia al entrar.
-- **Desbloquear** (5 intentos fallidos por cuenta, 20 por IP): en **Personas**, o
+- **Desbloquear** a quien falló 5 veces: en **Personas**, o
   `npm run servidor:cuentas -- desbloquear --correo <correo>`. El bloqueo también vence solo (1 minuto, y se duplica
-  con cada fallo hasta 1 hora).
+  con cada fallo hasta 1 hora). Lo que intente otra persona desde otro lugar no bloquea el equipo de siempre.
+- **Quién entra y quién lo intenta**: **Personas → Ingresos**, con la hora, el equipo y la dirección.
 - **Desactivar** a quien sale del área: en **Personas** (queda como «Desactivada»; **Reactivar** la devuelve).
 - **Ver cuentas**: `npm run servidor:cuentas -- lista`.
 - **Recuperar el acceso de admin** si nadie puede entrar: `npm run servidor:cuentas -- admin --correo … --nombre …`.
@@ -154,7 +190,10 @@ Reglas:
 ./servidor.sh volver --si   # vuelve a la versión anterior y a su base
 ```
 
-- `actualizar` compila con Linky en marcha: si la versión nueva no compila, nadie lo nota. Si arranca mal, vuelve sola a
+- Sin compilar en el servidor: en otro equipo con Docker y esta misma versión, `./servidor.sh empacar linky.tar.gz`; copia el
+  archivo al servidor y corre `./servidor.sh actualizar --imagenes linky.tar.gz`. `instalar` también lo acepta. El archivo debe
+  ser de la versión a la que se actualiza; si no, no cambia nada.
+- `actualizar` prepara las imágenes con Linky en marcha: si la versión nueva no compila, nadie lo nota. Si arranca mal, vuelve sola a
   la anterior con la copia de la base que hizo justo antes.
 - `volver` descarta lo registrado en Linky desde la actualización; por eso exige `--si`. No toca Azure ni Ripor. La base
   descartada queda como `linky_descartada` hasta la siguiente actualización.
@@ -179,7 +218,7 @@ Sale con código 1 si algún paso falla y resume cada paso al final. Córrela de
 dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seguridad). Complementa con:
 
 - `npm run scan`: busca secretos en el repo (también corre en el pre-commit).
-- Revisar **Personas → Auditoría**: inicios de sesión fallidos o bloqueados, accesos denegados y acciones de admin.
+- Revisar **Personas → Ingresos** (intentos fallidos y desde dónde) y **Auditoría** (bloqueos, accesos denegados y acciones de admin).
 - Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
 
 ## Incorporación de las personas

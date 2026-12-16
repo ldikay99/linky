@@ -23,6 +23,7 @@ export const MSG = {
   loginRequired: "Inicia sesión para continuar.",
   loginFailed: "Correo o contraseña incorrectos.",
   loginLocked: (min: number) => `Demasiados intentos. Intenta de nuevo en ${min} minuto${min === 1 ? "" : "s"}.`,
+  newDevice: (device: string, ip: string) => `${device}, desde la dirección ${ip}. Si no fuiste tú, cambia tu contraseña: eso cierra las demás sesiones.`,
   loginLocal: "En este equipo se entra directo, sin contraseña.",
   passwordSame: "La contraseña nueva debe ser distinta de la actual.",
   passwordChangeRequired: "Cambia la contraseña que te dio quien administra Linky para seguir.",

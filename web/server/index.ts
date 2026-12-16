@@ -54,6 +54,7 @@ async function main() {
   if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");
   auth.register(app);
   const { jobs, work, reminders, keepRipor } = registerRoutes(app, { config, ai, store, files, workspaces, memory, platform }, connectors);
+  auth.notifyWith((userId, body) => work.notices.send(userId, "cuenta", body));
 
   if (existsSync(DIST)) {
     await app.register(fastifyStatic, { root: DIST, index: false, maxAge: "1y", immutable: true, serveDotFiles: false });

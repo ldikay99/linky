@@ -56,6 +56,8 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Mensajes de chat enviados (hash, estado, fecha y destino; el texto solo mientras el envío está incierto) | Personal confidencial | `<datos>/chat-sent.json` | `0600`; el texto se borra al conciliar |
 | Repositorios y correos de autor | Interno | `<datos>/dev.json` | `0600`; remotos sin credenciales |
 | Intentos fallidos de inicio de sesión | Interno | Base de la web | Por hash del correo y de la IP; se olvidan tras un día sin fallos |
+| Intentos de ingreso (Personas → Ingresos) | Interno | Base de la web (`login_attempts`) | Persona, resultado, dirección IP, navegador y sistema; solo los ve el admin. Si el correo no es de una cuenta, no se guarda |
+| Equipos conocidos | Interno | Base de la web (`known_devices`) | Hash de la cookie, navegador y sistema; la cookie no da acceso a nada |
 | Auditoría de acciones | Interno | Base de la web | Acción, resultado, conteos, ids de las personas afectadas y ruta de los accesos denegados; sin contenido |
 | Auditoría de accesos a secretos | Interno | Base de la web (`secret_access`); sin la web, `<datos>/secrets/access-log.jsonl` | Proceso, persona, nombre lógico del secreto, acción, resultado y almacén; nunca el valor. Archivo local `0600` |
 | Código, skills y documentación | Público | Repositorio | Escáner de secretos en el pre-commit y el CI |
@@ -103,6 +105,7 @@ Docker (Linux) aplican `0600` y `0700`.
 - Fuera de loopback la web no arranca sin `LINKY_WEB_PUBLIC_URL` en `https` (detrás de un proxy TLS), salvo
   `LINKY_WEB_ALLOW_HTTP=1` en un contenedor publicado solo en el loopback del anfitrión.
 - Con `https` se envía HSTS de un año con subdominios; la cookie de sesión siempre es `Secure`.
+- Publicada en internet, el certificado es de una autoridad pública y la sesión viaja en una cookie con prefijo `__Host-`.
 - En el servidor del área, el proxy acepta TLS 1.2 y 1.3; el tramo sin TLS queda en la red de Docker del anfitrión.
 - PostgreSQL fuera de loopback: TLS con `verify-full`; sin TLS solo con `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1`.
 - Azure DevOps (solo organizaciones `https`), Ripor y Google se consultan por `https`.
@@ -153,6 +156,8 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 |---|---|---|
 | Sesión de la web | 7 días y 12 h sin uso (configurables); purga cada hora y al cerrar sesión | Igual |
 | Intentos fallidos | Se olvidan tras un día sin fallos; purga horaria | Igual |
+| Intentos de ingreso | 90 días, hasta 50.000 filas | Igual |
+| Equipos conocidos | 400 días sin uso, o al cambiar la contraseña | Igual |
 | Conversación (con aprobaciones y fragmentos) | Sin plazo; la lista muestra las 200 más recientes | 12 meses desde su última actualización |
 | Recuerdos | Sin plazo; la persona los borra | Mientras la cuenta exista |
 | Adjuntos | 365 días desde la carga; con la conversación que los usa; 24 h si ninguna los usa. Purga al arrancar y cada hora | Igual |

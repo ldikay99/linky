@@ -1,0 +1,28 @@
+# Linky publicado en internet: se suma a compose.servidor.yml cuando .env.servidor dice LINKY_PUBLICADO=1.
+# Lo pone y lo quita ./servidor.sh (publicar, despublicar). Ver docs/GUIA-DE-ADMINISTRACION.md, "Publicar en internet".
+services:
+  proxy:
+    environment:
+      LINKY_MODO: ${LINKY_PUBLICO_CERTIFICADO:-nombre}
+      LINKY_PUBLICO_SITIO: ${LINKY_PUBLICO_SITIO:?falta LINKY_PUBLICO_SITIO en .env.servidor}
+      LINKY_DEFAULT_SNI: ${LINKY_PUBLICO_SNI:-${LINKY_SERVER_IP}}
+      LINKY_ACME_DIRECTORIO: ${LINKY_ACME_DIRECTORIO:-https://acme-v02.api.letsencrypt.org/directory}
+    networks:
+      borde:
+        # Fija: la regla de red que trae a internet apunta a ella aunque el contenedor se vuelva a crear.
+        ipv4_address: ${LINKY_PUBLICADO_PROXY:?falta LINKY_PUBLICADO_PROXY en .env.servidor}
+
+  linky-web:
+    environment:
+      LINKY_WEB_PUBLIC_URL: ${LINKY_PUBLICO_URL:?falta LINKY_PUBLICO_URL en .env.servidor}
+      LINKY_WEB_EXTRA_URLS: https://${LINKY_SERVER_NAME}:${LINKY_HTTPS_PORT:-443},https://${LINKY_SERVER_IP}:${LINKY_HTTPS_PORT:-443}
+      LINKY_WEB_PUBLICADO: "1"
+
+networks:
+  borde:
+    name: linky-servidor-publicado
+    ipam:
+      config:
+        - subnet: ${LINKY_PUBLICADO_RED:?falta LINKY_PUBLICADO_RED en .env.servidor}
+          # Las demás direcciones salen de la primera mitad: ninguna toma la del proxy.
+          ip_range: ${LINKY_PUBLICADO_RANGO:?falta LINKY_PUBLICADO_RANGO en .env.servidor}

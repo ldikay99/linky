@@ -6,7 +6,7 @@
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { passwordMessage, passwordMin, passwordProblem } from "../../../../shared/password";
-import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
+import type { AdminReminder, AdminUser, AuditEntry, LoginAttemptEntry, LoginResult, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
 import { ASSIGNABLE_ROLES, ROLE_LABEL, leadsTeam, type AssignableRole } from "../../../../shared/roles";
 import { LIMITS, Schemas, fieldErrors, firstError } from "../../../../shared/schemas";
 import { ApiError, api, type PersonPatch } from "../../api";
@@ -28,6 +28,13 @@ const SECRET: Record<string, string> = {
   "web.vault-key": "Clave de la bóveda",
   "ai.api-key": "Clave del proveedor de IA",
   "database.password": "Contraseña de la base",
+};
+const LOGIN: Record<LoginResult, string> = {
+  entro: "Entró",
+  clave: "Contraseña incorrecta",
+  desconocida: "Correo sin cuenta",
+  desactivada: "Cuenta desactivada",
+  bloqueado: "En espera por varios intentos",
 };
 const ACTION: Record<SecretAccessEntry["action"], string> = { read: "Leer", write: "Escribir", delete: "Borrar" };
 const RESULT: Record<SecretAccessEntry["result"], string> = { ok: "correcto", missing: "no existe", error: "error" };
@@ -125,9 +132,10 @@ const EMPTY_FORM = { name: "", email: "", role: "usuario" as AssignableRole, pas
 export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const [people, setPeople] = useState<AdminUser[] | null>(null);
   const [audit, setAudit] = useState<AuditEntry[] | null>(null);
+  const [logins, setLogins] = useState<LoginAttemptEntry[] | null>(null);
   const [secrets, setSecrets] = useState<SecretAccessEntry[] | null>(null);
   const [reminders, setReminders] = useState<AdminReminder[] | null>(null);
-  const [tab, setTab] = useState<"people" | "onboarding" | "daily" | "audit" | "secrets" | "platform">("people");
+  const [tab, setTab] = useState<"people" | "onboarding" | "daily" | "logins" | "audit" | "secrets" | "platform">("people");
   const [form, setForm] = useState(EMPTY_FORM);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
@@ -150,6 +158,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
     const fail = (e: Error) => toast("error", e.message);
     if (tab === "people") void load();
     if (tab === "daily") void api.adminReminders().then(setReminders, (e: Error) => (setReminders([]), fail(e)));
+    if (tab === "logins") void api.logins().then(setLogins, (e: Error) => (setLogins([]), fail(e)));
     if (tab === "audit") void api.audit().then(setAudit, (e: Error) => (setAudit([]), fail(e)));
     if (tab === "secrets") void api.secretAccess().then(setSecrets, (e: Error) => (setSecrets([]), fail(e)));
   }, [open, tab, load, toast]);
@@ -207,6 +216,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
           </button>
           <button type="button" role="tab" aria-selected={tab === "daily"} className={tab === "daily" ? "is-active" : ""} onClick={() => setTab("daily")}>
             Registro diario
+          </button>
+          <button type="button" role="tab" aria-selected={tab === "logins"} className={tab === "logins" ? "is-active" : ""} onClick={() => setTab("logins")}>
+            Ingresos
           </button>
           <button type="button" role="tab" aria-selected={tab === "audit"} className={tab === "audit" ? "is-active" : ""} onClick={() => setTab("audit")}>
             Auditoría
@@ -349,6 +361,30 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                 {!reminders.length && (
                   <li className="audit-list__empty">
                     <EmptyState compact size={44} title="Sin personas" text="Aquí ves quién tiene días laborables por registrar. Solo el conteo y los días, nunca el contenido de sus registros." />
+                  </li>
+                )}
+              </ul>
+            )
+          ) : tab === "logins" ? (
+            logins === null ? (
+              <div className="center pad">
+                <Spinner size={20} />
+              </div>
+            ) : (
+              <ul className="audit-list" aria-label="Intentos de ingreso">
+                {logins.map((a) => (
+                  <li key={a.id}>
+                    <span className="audit-list__at">{when(a.at)}</span>
+                    <span className="audit-list__action">{a.result === "entro" ? LOGIN[a.result] : <span className="tag tag--warn">{LOGIN[a.result]}</span>}</span>
+                    <span className="audit-list__who">{a.who ?? "nadie de Linky"}</span>
+                    <span className="audit-list__detail">
+                      {a.device} · {a.ip}
+                    </span>
+                  </li>
+                ))}
+                {!logins.length && (
+                  <li className="audit-list__empty">
+                    <EmptyState compact size={44} title="Sin ingresos registrados" text="Aquí aparece cada vez que alguien entra o lo intenta: quién, cuándo y desde dónde." />
                   </li>
                 )}
               </ul>

@@ -26,6 +26,7 @@ services:
       LINKY_SERVER_IP: ${LINKY_SERVER_IP}
       LINKY_PUBLIC_URL: https://${LINKY_SERVER_NAME}:${LINKY_HTTPS_PORT:-443}
       LINKY_TLS: ${LINKY_TLS:-internal}
+      LINKY_DEFAULT_SNI: ${LINKY_SERVER_IP}
     volumes:
       # CA interna, certificados emitidos y estado de Caddy.
       - proxy-data:/data

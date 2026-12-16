@@ -55,7 +55,7 @@ sin líder y él sin etiqueta.
 | Automatizaciones que atienden solicitudes del equipo (regla del líder, solo modo `multi`) | No | Sí | Sí |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
-| Personas, Plataforma, Incorporación, Registro diario, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
+| Personas, Plataforma, Incorporación, Registro diario, Ingresos, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
 | Informe de horas del área y su CSV | 403 | 403 | Sí |
 | Asignar rol, persona a cargo y etiqueta | 403 | 403 | Sí (su propio rol no) |
 | Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | Sí, salvo la suya y la de owner (409) |

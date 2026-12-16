@@ -180,7 +180,7 @@ export type PeopleView = {
 export type PeopleConversation = { persona: PersonRef; mensajes: PeopleMessage[]; hayMas: boolean; atiende?: boolean };
 
 // ---- avisos
-export type NoticeKind = "mensaje" | "solicitud" | "recordatorio" | "automatizacion";
+export type NoticeKind = "mensaje" | "solicitud" | "recordatorio" | "automatizacion" | "cuenta";
 /** A dónde lleva el aviso al tocarlo. */
 export type NoticeLink =
   | { tipo: "mensajes"; persona: string }

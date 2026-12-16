@@ -24,7 +24,7 @@ import { createMemory } from "../server/memory/memory.js";
 import type { Incorporation } from "../server/incorporacion.js";
 import type { Reminders } from "../server/reminders/reminders.js";
 import { registerRoutes } from "../server/routes.js";
-import { SESSION_COOKIE, createAuth } from "../server/security/auth.js";
+import { DEVICE_COOKIE, SESSION_COOKIE, cookieName, createAuth } from "../server/security/auth.js";
 import type { Argon2Params } from "../server/security/password.js";
 import type { OpenedStore } from "../server/store/db.js";
 import { PG, openTestStore, type Backend, type TestStore } from "./stores.js";
@@ -111,18 +111,24 @@ export const sseEvents = (raw: string): StreamEvent[] =>
 /** Navegador de prueba: guarda la cookie de sesión y el CSRF como lo hace la interfaz. */
 export class Browser {
   sid: string | null = null;
+  /** Cookie del equipo conocido y navegador que dice ser. */
+  device: string | null = null;
+  agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
   csrf = "";
   constructor(
     readonly a: App,
     readonly ip = "203.0.113.10",
   ) {}
   async req(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: unknown): Promise<Reply> {
-    const headers: Record<string, string> = { host: HOST };
-    if (this.sid) headers.cookie = `${SESSION_COOKIE}=${this.sid}`;
+    const headers: Record<string, string> = { host: HOST, "user-agent": this.agent };
+    const [sidName, deviceName] = [cookieName(this.a.config, SESSION_COOKIE), cookieName(this.a.config, DEVICE_COOKIE)];
+    const jar = [this.sid && `${sidName}=${this.sid}`, this.device && `${deviceName}=${this.device}`].filter(Boolean);
+    if (jar.length) headers.cookie = jar.join("; ");
     if (method !== "GET") Object.assign(headers, { origin: ORIGIN, "x-linky-csrf": this.csrf, "content-type": "application/json" });
     const r = await this.a.app.inject({ method, url, headers, remoteAddress: this.ip, ...(method !== "GET" ? { payload: JSON.stringify(payload ?? {}) } : {}) });
-    const set = r.cookies.find((c) => c.name === SESSION_COOKIE);
+    const set = r.cookies.find((c) => c.name === sidName);
     if (set) this.sid = set.value || null;
+    this.device = r.cookies.find((c) => c.name === deviceName)?.value ?? this.device;
     const type = String(r.headers["content-type"] ?? "");
     const sse = type.startsWith("text/event-stream");
     const body = type.startsWith("application/json") && r.body ? (JSON.parse(r.body) as Record<string, unknown>) : {};
