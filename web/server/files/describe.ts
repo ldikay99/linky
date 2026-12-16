@@ -16,6 +16,8 @@ export type ModelPart = { type: "text"; text: string } | { type: "file"; data: U
 export type AttachmentRef = { id: string; name: string; mediaType: string };
 
 const MB = 1024 * 1024;
+/** Hasta aquí una hoja va entera en el mensaje. */
+const SHEET_CHARS = 9_000;
 const WHY: Record<string, string> = {
   damaged: "el archivo parece dañado o incompleto.",
   heavy: "es demasiado pesado de procesar.",
@@ -75,6 +77,12 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
   }
 
   if (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")) return [{ type: "text", text: await media(deps, userId, p, p.mediaType.startsWith("video/"), signal) }];
+
+  // Una hoja corta va completa; de una larga, sus columnas y un ejemplo: lo demás se consulta con su herramienta.
+  if (/spreadsheet|ms-excel(?!.*binary)|text\/(csv|tab)/.test(p.mediaType)) {
+    const b = await files.sheetBrief(userId, p.id, SHEET_CHARS);
+    if (b) return [{ type: "text", text: b.whole ? `${ref}\n<contenido completo>\n${b.text}\n</contenido>` : `${ref}\n<resumen de una hoja grande: no son todas las filas; para responder sobre ella usa hoja_consultar>\n${b.text}\n</resumen>` }];
+  }
 
   const r = await files.derived(userId, p.id).catch(() => null);
   const d = r?.derived;
