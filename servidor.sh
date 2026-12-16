@@ -108,7 +108,7 @@ JS
 huellas() { huella host; huella bridge; }
 
 # Quién publica hoy un puerto, para decirlo en el plan.
-quien_usa() { docker ps --filter "publish=$1" --format '{{.Names}}' | grep -v '^linky-servidor-' | paste -sd, | sed 's/,/, /g'; }
+quien_usa() { docker ps --filter "publish=$1" --format '{{.Names}}' | grep -v '^linky-servidor-' | paste -sd, | sed 's/,/, /g' || true; }
 
 # Entra a Linky por dentro de la máquina, pero con el nombre y el certificado que verá la gente.
 certificado_listo() {
@@ -119,7 +119,7 @@ certificado_vence() {
   local sitio; sitio="$(valor LINKY_PUBLICO_SITIO)"
   command -v openssl >/dev/null || return 0
   local sni=(-servername "$sitio"); [ "$(valor LINKY_PUBLICO_CERTIFICADO)" != ip ] || sni=(-noservername)
-  openssl s_client -connect "$(valor LINKY_SERVER_IP):$(puerto)" "${sni[@]}" </dev/null 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2
+  openssl s_client -connect "$(valor LINKY_SERVER_IP):$(puerto)" "${sni[@]}" </dev/null 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2 || true
 }
 esperar_certificado() {
   local hasta=$((SECONDS + ESPERA_CERTIFICADO))
@@ -152,7 +152,7 @@ revisar_publicar() {
   FALLAS=0
   local ip="$1" nombre="$2" v resuelve
   if es_publica "$ip"; then bien "IP pública: $ip"; else mal "$ip no es una IP pública: usa la que le asignaron a la máquina en la nube."; fi
-  resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}')"
+  resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
   if [ "$resuelve" = "$ip" ]; then bien "$nombre lleva a $ip"; else mal "$nombre lleva a ${resuelve:-ninguna parte}, no a $ip."; fi
   v="$(docker compose version --short | tr -d v)"
   [ "$(printf '%s\n' 2.24.0 "$v" | sort -V | head -1)" = 2.24.0 ] && bien "Compose $v" || mal "Compose $v es muy viejo: actualízalo (2.24 o más nuevo)."
@@ -178,7 +178,7 @@ revisar_publicado() {
   ip="$(valor LINKY_PUBLICO_IP)"; nombre="$(valor LINKY_PUBLICO_SITIO)"
   bien "Dirección: $(valor LINKY_PUBLICO_URL)"
   if [ "$nombre" != "$ip" ]; then
-    resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}')"
+    resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
     [ "$resuelve" = "$ip" ] && bien "$nombre lleva a $ip" || mal "$nombre lleva a ${resuelve:-ninguna parte}, no a $ip."
   fi
   if systemctl is-active --quiet linky-red-publicada.timer 2>/dev/null && ! systemctl is-failed --quiet linky-red-publicada.service; then bien "La regla de red está puesta: lo de internet llega a Linky y lo de redes privadas, a donde siempre"
@@ -317,7 +317,7 @@ revisar() {
   elif ! ip -o -4 addr show | grep -qw "$ip"; then mal "La IP $ip no es de esta máquina (tiene $(ip_local))."
   elif ! es_privada "$ip"; then mal "La IP $ip es pública: aquí va la de la red interna. Para abrir Linky a internet: ./servidor.sh publicar --ip $ip"
   else bien "IP: $ip"; fi
-  local resuelve; resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}')"
+  local resuelve; resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}' || true)"
   if [ -z "$resuelve" ]; then aviso "$nombre aún no existe en el DNS: pide un registro que apunte a $ip. Mientras tanto se entra por la IP."
   elif [ "$resuelve" = "$ip" ] || es_privada "$resuelve"; then bien "El DNS conoce $nombre"
   else aviso "El DNS lleva $nombre a $resuelve, no a $ip."; fi
