@@ -18,6 +18,7 @@ import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs
 import path from "node:path";
 import { ARCHIVE_EXT } from "../../shared/archives.js";
 import { MSG } from "../../shared/messages.js";
+import type { GridHit } from "../../shared/fileView.js";
 import type { FileKind, FilePreview, FileVersion } from "../../shared/protocol.js";
 import { documentPreview, versionPreview } from "../documents/index.js";
 import { documentText } from "../documents/text.js";
@@ -25,15 +26,22 @@ import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { FileDoc, FileDocBody, FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
 import { isUuid } from "../store/types.js";
+import { createViews, type ViewReply } from "./views.js";
 import { createIsolate, IsolateError, type IsolateOptions } from "./isolate.js";
 import { extOf, inspect, nameFor, safeName } from "./sniff.js";
 import { parseDelimited as parseDelimitedRows, readText } from "./extract/text.js";
 import type { Converted, Derived, Failure, ImageFamily, JobResult } from "./extract/types.js";
 
+import type { Query } from "./query/run.js";
+
 export { parseDelimitedRows as parseDelimited };
 
 /** Cuánto texto leído se guarda en memoria para no volver a procesar el archivo en cada turno (bytes aproximados). */
 const DERIVED_CACHE_BYTES = 24 * 1024 * 1024;
+/** Tablas de las hojas consultadas hace poco. */
+const TABLES_CACHE_BYTES = 96 * 1024 * 1024;
+/** Lo que se puede consultar fila por fila. */
+const SHEETS = /^(xlsx|xls|ods|csv|tsv)$/;
 /** Documentos que se leen al subirlos: así la persona sabe ya si el asistente podrá verlos. */
 const EAGER: ReadonlySet<FileKind> = new Set(["word", "sheet", "slides", "doc", "email"]);
 
@@ -86,6 +94,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   const diskGraceMs = opts.diskGraceMs ?? HOUR;
   const quota = opts.quota ?? null;
   const isolate = createIsolate(opts.isolate);
+  const views = createViews(isolate);
 
   /** Carpeta de la persona: no revela su id y solo se calcula con su clave. */
   const dirOf = (userId: string) => path.join(root, keys.mac(userId, "files-mac", "carpeta-de-adjuntos"));
@@ -294,6 +303,73 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return row && bytes ? { row, bytes } : null;
   }
 
+  // ---- hojas consultadas completas: sus tablas quedan en memoria (nunca en disco) para la siguiente pregunta
+  const tables = new Map<string, Uint8Array>();
+  const keepTables = (key: string, t: Uint8Array | undefined) => {
+    if (!t || t.byteLength > TABLES_CACHE_BYTES / 2) return;
+    tables.delete(key);
+    tables.set(key, t);
+    let total = [...tables.values()].reduce((n, x) => n + x.byteLength, 0);
+    for (const [k, v] of tables) {
+      if (total <= TABLES_CACHE_BYTES || k === key) break;
+      tables.delete(k);
+      total -= v.byteLength;
+    }
+  };
+  async function sheetSource(userId: string, id: string) {
+    const row = await store.file(userId, id);
+    if (!row) throw expected(MSG.fileNotFound, 404);
+    const ext = canonicalExt(row);
+    if (!SHEETS.test(ext)) throw expected(`«${row.name}» no es una hoja de cálculo que se pueda consultar.`, 422);
+    const key = `${userId}:${id}`;
+    const hit = tables.get(key);
+    const bytes = hit ?? (await openRow(row));
+    if (!bytes) throw expected(MSG.fileNotFound, 404);
+    return { key, row, bytes: hit ? hit.slice() : bytes, ext, name: row.name, ready: Boolean(hit) };
+  }
+  type Asked = Extract<JobResult, { answer: string }>;
+  async function askSheet(userId: string, id: string, what: { query?: Query; budget?: number }, otherId?: string): Promise<Asked | { ok: false; failure: Failure | "question"; detail?: string }> {
+    const main = await sheetSource(userId, id);
+    const other = otherId && otherId !== id ? await sheetSource(userId, otherId) : undefined;
+    const plainSource = (s: typeof main) => ({ bytes: s.bytes, ext: s.ext, name: s.name, ready: s.ready });
+    try {
+      const r = await isolate.run<JobResult>({ op: "query", ...plainSource(main), ...what, ...(other ? { other: plainSource(other) } : {}) }, { timeoutMs: 60_000 });
+      if (r.ok && "answer" in r) {
+        keepTables(main.key, r.tables);
+        if (other) keepTables(other.key, r.otherTables);
+        return r;
+      }
+      return r.ok ? { ok: false, failure: "damaged" } : r;
+    } catch (e) {
+      if (e instanceof IsolateError) return { ok: false, failure: e.reason === "crash" ? "damaged" : "heavy" };
+      throw e;
+    }
+  }
+  /** Una consulta sobre todas las filas (ver query/run.ts). El texto es lo que lee el asistente. */
+  async function query(userId: string, id: string, q: Query, otherId?: string): Promise<{ ok: boolean; text: string }> {
+    const r = await askSheet(userId, id, { query: q }, otherId);
+    if (r.ok) return { ok: true, text: r.answer };
+    return { ok: false, text: r.failure === "question" ? r.detail! : r.failure === "heavy" ? "La hoja es demasiado pesada para consultarla: no se obtuvo ningún resultado. Pide una versión más pequeña o dividida." : "No se pudo leer la hoja: parece dañada o protegida con contraseña." };
+  }
+  /** De qué trata una hoja: completa si es corta; si no, sus columnas y un ejemplo. null: no se pudo leer. */
+  async function sheetBrief(userId: string, id: string, budget: number): Promise<{ text: string; whole: boolean } | null> {
+    const key = `${userId}:${id}:${budget}`;
+    const hit = briefs.get(key);
+    if (hit) return hit;
+    const r = await askSheet(userId, id, { budget }).catch(() => null);
+    if (!r?.ok) return null;
+    const brief = { text: r.answer, whole: Boolean(r.whole) };
+    if (briefs.size >= 200) briefs.delete(briefs.keys().next().value!);
+    briefs.set(key, brief);
+    return brief;
+  }
+  const briefs = new Map<string, { text: string; whole: boolean }>();
+  /** La última hoja de la conversación (la subió la persona o la armó Linky). */
+  async function lastSheet(userId: string, conversationId: string): Promise<string | null> {
+    const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((f) => store.file(userId, f)));
+    return rows.filter((r) => r !== null && SHEETS.test(canonicalExt(r))).sort((a, b) => b!.createdAt - a!.createdAt)[0]?.id ?? null;
+  }
+
   // ---- lo que se puede leer de cada adjunto (se calcula una vez y queda en memoria; nunca en disco sin cifrar)
   const cache = new Map<string, { value: Readable; size: number }>();
   const inflight = new Map<string, Promise<Readable>>();
@@ -312,7 +388,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     if (r === "heavy") return { derived: null, failure: "heavy" };
     if (r === "damaged") return { derived: null, failure: "damaged" };
     if ("derived" in r) return { derived: r.derived };
-    return { derived: null, failure: r.ok ? "damaged" : r.failure };
+    return { derived: null, failure: r.ok || r.failure === "question" ? "damaged" : r.failure };
   }
 
   /** La extensión canónica que pide el lector: la del contenido, que quedó en el nombre al guardar. */
@@ -371,6 +447,9 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
 
   const forget = (userId: string, ids: string[]) => {
     for (const id of ids) {
+      views.forget(`${userId}:${id}`);
+      tables.delete(`${userId}:${id}`);
+      for (const k of briefs.keys()) if (k.startsWith(`${userId}:${id}:`)) briefs.delete(k);
       const v = cache.get(`${userId}:${id}`);
       if (v) cached -= v.size;
       cache.delete(`${userId}:${id}`);
@@ -398,6 +477,25 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return { kind: "unsupported", reason: d.notes[0] ?? MSG.filePreview };
   }
 
+  /** Una parte de la vista fiel del archivo (ver shared/fileView.ts). null: no es suyo, no existe o no hay esa parte. */
+  async function view(userId: string, id: string, part: string): Promise<ViewReply | null> {
+    const row = await store.file(userId, id);
+    if (!row) return null;
+    return views.part(`${userId}:${id}`, part, async () => {
+      const bytes = await openRow(row);
+      return bytes ? { bytes, ext: canonicalExt(row) } : null;
+    });
+  }
+  /** Dónde está un texto en las hojas o en las líneas del archivo, también en lo que la interfaz aún no ha pedido. */
+  async function findIn(userId: string, id: string, text: string): Promise<{ hits: GridHit[]; more: boolean } | null> {
+    const row = await store.file(userId, id);
+    if (!row) return null;
+    return views.find(`${userId}:${id}`, text, async () => {
+      const bytes = await openRow(row);
+      return bytes ? { bytes, ext: canonicalExt(row) } : null;
+    });
+  }
+
   async function removeBlobs(userId: string, refs: FileRef[]) {
     for (const r of refs) await rm(r.blob ? blobPath(userId, r.blob) : legacyPath(userId, r.id), { force: true });
   }
@@ -405,6 +503,8 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   /** Borra todos los adjuntos cifrados de la persona (el registro lo borra el Store). */
   async function removeAll(userId: string) {
     forget(userId, [...cache.keys()].filter((k) => k.startsWith(`${userId}:`)).map((k) => k.slice(userId.length + 1)));
+    views.forgetAll(`${userId}:`);
+    for (const m of [tables, briefs]) for (const k of [...m.keys()]) if (k.startsWith(`${userId}:`)) m.delete(k);
     await rm(dirOf(userId), { recursive: true, force: true });
     if (isUuid(userId)) await rm(legacyDir(userId), { recursive: true, force: true });
   }
@@ -556,7 +656,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, documentOf, lastDocument, olderVersion, versions, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, documentOf, lastDocument, olderVersion, versions, read, preview, view, findIn, query, sheetBrief, lastSheet, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

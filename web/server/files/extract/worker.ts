@@ -11,6 +11,36 @@ async function run(job: Job): Promise<{ result: JobResult; transfer: ArrayBuffer
     const converted = await convertImage(job.bytes, job.family);
     return { result: { ok: true, converted }, transfer: converted.bytes.buffer instanceof ArrayBuffer ? [converted.bytes.buffer] : [] };
   }
+  if (job.op === "view") {
+    const { view } = await import("../view/view.ts");
+    view(job.bytes, job.ext, (piece) => parentPort!.postMessage({ piece }));
+    return { result: { ok: true, done: true }, transfer: [] };
+  }
+  if (job.op === "query") {
+    const { deserialize, serialize } = await import("node:v8");
+    const { readTables } = await import("../query/table.ts");
+    const { QueryError, describe, runQuery } = await import("../query/run.ts");
+    type Tables = ReturnType<typeof readTables>;
+    const load = (f: { bytes: Uint8Array; ext: string; name: string; ready: boolean }): Tables => (f.ready ? (deserialize(f.bytes) as Tables) : readTables(f.bytes, f.ext, f.name));
+    // Las tablas vuelven listas para la próxima pregunta: no hay que abrir el archivo otra vez.
+    const pack = (t: Tables) => new Uint8Array(serialize(t));
+    const raws = load(job);
+    const tables = job.ready ? undefined : pack(raws);
+    const other = job.other && load(job.other);
+    const otherTables = other && !job.other!.ready ? pack(other) : undefined;
+    const extra = { ...(tables ? { tables } : {}), ...(otherTables ? { otherTables } : {}) };
+    const transfer = [tables, otherTables].flatMap((t) => (t && t.byteLength === t.buffer.byteLength ? [t.buffer as ArrayBuffer] : []));
+    if (!job.query) {
+      const d = describe(raws, job.budget ?? 12_000);
+      return { result: { ok: true, answer: d.text, whole: d.whole, ...extra }, transfer };
+    }
+    try {
+      return { result: { ok: true, answer: JSON.stringify(runQuery(raws, job.query, other ? { raws: other, name: job.other!.name } : undefined)), ...extra }, transfer };
+    } catch (e) {
+      if (e instanceof QueryError) return { result: { ok: false, failure: "question", detail: e.message }, transfer: [] };
+      throw e;
+    }
+  }
   const { derive } = await import("./derive.ts");
   const derived = await derive(job.bytes, job.ext, job.name);
   const preview = derived.preview?.bytes.buffer;

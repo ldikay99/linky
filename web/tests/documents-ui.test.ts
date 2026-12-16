@@ -178,6 +178,9 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     // Ver: el visor muestra el documento con su tabla y sus cinco gráficas (SVG, con texto alternativo).
     await card.getByRole("button", { name: "Ver" }).click();
     const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
+    // Abre con el archivo real (eso se prueba en visor-ui.test.ts); su contenido está a un clic.
+    const content = (v = viewer) => v.getByRole("button", { name: "Contenido" }).click();
+    await content();
     await viewer.locator(".dv-page").waitFor();
     expect(await viewer.locator(".dv-page h1").innerText()).toBe("Informe de ventas del primer trimestre");
     expect(await viewer.locator(".dv-table table").first().innerText()).toContain("$12.500.000");
@@ -185,7 +188,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de columnas: Ventas por región y mes\./);
     await shot(page, "vista-previa-documento");
     await viewer.locator(".dv-table").first().scrollIntoViewIfNeeded();
-    await viewer.locator("table").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await viewer.locator(".dv-table table").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
     await sleep(150);
     await shot(page, "vista-previa-tabla-y-grafica");
     await viewer.locator(".dv-chart").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -202,10 +205,12 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(1).scrollIntoViewIfNeeded();
     await shot(page, "tarjetas-dos-versiones");
     await cards.nth(0).getByRole("button", { name: "Ver" }).click();
+    await content();
     await viewer.locator(".dv-page").waitFor();
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Resultados por región y producto");
     await page.keyboard.press("Escape");
     await cards.nth(1).getByRole("button", { name: "Ver" }).click();
+    await content();
     await viewer.locator(".dv-page").waitFor();
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Corregido");
     expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de dona: Ventas por región y mes\./);
@@ -219,6 +224,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(2).waitFor();
     expect(await cards.nth(2).innerText()).toMatch(/Informe de ventas del primer trimestre\.xlsx\s+Excel/);
     await cards.nth(2).getByRole("button", { name: "Ver" }).click();
+    await content();
     await viewer.locator(".dv-sheet > .dv-table table").waitFor();
     expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("$60.600.000");
     expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("=cmd|' /C calc'!A0");
@@ -230,6 +236,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await ask("Y una presentación", sample("pptx"), "Listo: la presentación tiene tres diapositivas y la portada.");
     await cards.nth(3).waitFor();
     await cards.nth(3).getByRole("button", { name: "Ver" }).click();
+    await content();
     await viewer.locator(".dv-slide").first().waitFor();
     expect(await viewer.locator(".dv-slide").count()).toBe(4);
     expect(await viewer.locator(".dv-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
@@ -262,6 +269,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await p2.locator(".doc-card").first().waitFor();
     expect(await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await p2.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
+    await content(p2.getByRole("dialog", { name: "Visor de archivos" }));
     await p2.locator(".dv-page").waitFor();
     await shot(p2, "telefono-vista-previa");
 

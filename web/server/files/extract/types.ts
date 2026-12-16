@@ -4,6 +4,8 @@
  * archivos con la extensión `.ts`, y usa únicamente sintaxis de TypeScript que se borra al cargar.
  */
 
+import type { Query } from "../query/run.ts";
+
 /** Formatos de imagen que el servidor convierte a JPEG o PNG antes de guardar. */
 export type ImageFamily = "heic" | "avif" | "tiff" | "bmp" | "ico" | "raw";
 
@@ -27,12 +29,16 @@ export type Converted = { bytes: Uint8Array; mediaType: "image/jpeg" | "image/pn
 
 export type Job =
   | { op: "convert"; bytes: Uint8Array; family: ImageFamily; fromExt: string }
-  | { op: "derive"; bytes: Uint8Array; ext: string; mediaType: string; name: string };
+  | { op: "derive"; bytes: Uint8Array; ext: string; mediaType: string; name: string }
+  /** Vista fiel por partes: manda cada una apenas está (view/view.ts) y al final `{ ok: true, done: true }`. */
+  | { op: "view"; bytes: Uint8Array; ext: string }
+  /** Consulta de una hoja (query/) o, sin `query`, de qué trata. `bytes`: el archivo o, si `ready`, sus tablas ya leídas. */
+  | { op: "query"; bytes: Uint8Array; ext: string; name: string; ready: boolean; query?: Query; budget?: number; other?: { bytes: Uint8Array; ext: string; name: string; ready: boolean } };
 
 /** damaged: ilegible o corrupto. heavy: pasa de los límites de tamaño o píxeles. unsupported: formato que no se sabe leer. */
 export type Failure = "damaged" | "heavy" | "unsupported";
 
-export type JobResult = { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: false; failure: Failure; detail?: string };
+export type JobResult = { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: true; done: true } | { ok: true; answer: string; whole?: boolean; tables?: Uint8Array; otherTables?: Uint8Array } | { ok: false; failure: "question"; detail: string } | { ok: false; failure: Failure; detail?: string };
 
 /** Error con motivo: los lectores lo lanzan y el hilo lo traduce a un `Failure`. */
 export class Rejected extends Error {
@@ -50,4 +56,8 @@ export const MAX_TEXT_CHARS = 400_000;
 export const MAX_ROWS = 2000;
 export const MAX_COLS = 60;
 export const MAX_SHEETS = 30;
+/** Cuánto se lee de cada hoja: para el asistente basta el comienzo; la vista y las consultas leen todas las filas. */
+export type Limits = { rows: number; cols: number };
+export const BRIEF: Limits = { rows: MAX_ROWS, cols: MAX_COLS };
+export const EVERY: Limits = { rows: 1_048_576, cols: 16_384 };
 export const MAX_XML_PART = 64 * 1024 * 1024;
