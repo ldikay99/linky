@@ -24,7 +24,9 @@ export function adapt(d: DocIR): DocIR {
 /** Tablas anchas: la página se acuesta si la persona no dijo otra cosa, y lo que aun así no cabe se reparte por columnas. */
 const WIDE = 7;
 const MAX_COLS = 14;
-function fitPage(d: DocIR): DocIR {
+function fitPage(doc: DocIR): DocIR {
+  // Una figura que se llama como el documento no repite su título justo debajo.
+  const d: DocIR = { ...doc, secciones: doc.secciones.map((s) => ({ ...s, bloques: s.bloques.map((b) => ("titulo" in b && b.titulo === doc.titulo && b.tipo !== "tabla" ? { ...b, titulo: undefined } : b)) })) };
   const tables = d.secciones.flatMap((s) => s.bloques.filter((b) => b.tipo === "tabla"));
   const widest = Math.max(0, ...tables.map((t) => t.columnas.length));
   const ir: DocIR = widest > WIDE && !d.orientacionPedida ? { ...d, orientacion: "horizontal" } : d;
@@ -51,7 +53,7 @@ const valueOf = (c: SheetCellIR): Scalar => (c !== null && typeof c === "object"
 
 function sheetToSection(s: SheetIR): SectionIR {
   const table: BlockIR = { tipo: "tabla", columnas: s.columnas, filas: s.filas.map((r) => r.map(valueOf)), totales: s.totales };
-  return { titulo: s.nombre, bloques: [...(s.filas.length ? [table] : []), ...s.graficas.map(({ rango: _r, ancla: _a, aparte: _p, ancho: _w, alto: _h, ...c }): BlockIR => ({ tipo: "grafica", ...c }))] };
+  return { titulo: s.nombre, bloques: [...(s.filas.length ? [table] : []), ...(s.dibujos ?? []).map(({ ancla: _a, ...d }): BlockIR => d), ...s.graficas.map(({ rango: _r, ancla: _a, aparte: _p, ancho: _w, alto: _h, ...c }): BlockIR => ({ tipo: "grafica", ...c }))] };
 }
 
 function slidesToSections(d: DocIR): SectionIR[] {
@@ -63,6 +65,8 @@ function slidesToSections(d: DocIR): SectionIR[] {
     if (s.puntos.length) bloques.push({ tipo: "lista", items: s.puntos, ordenada: false });
     if (s.tabla) bloques.push({ tipo: "tabla", ...s.tabla });
     if (s.grafica) bloques.push({ tipo: "grafica", ...s.grafica });
+    if (s.diagrama) bloques.push({ tipo: "diagrama", ...s.diagrama });
+    if (s.imagen) bloques.push({ tipo: "imagen", ...s.imagen });
     return [{ titulo: s.titulo, bloques }];
   });
 }
@@ -93,6 +97,8 @@ function sectionsToSheets(sections: SectionIR[], d: DocIR): SheetIR[] {
       else if (b.tipo === "lista") b.items.forEach((it, i) => texts.push([s.titulo, b.ordenada ? `${i + 1}. ${plain(it)}` : `• ${plain(it)}`]));
       else if (b.tipo === "tabla") data.push({ title: b.titulo ?? s.titulo, sheet: { columnas: b.columnas, filas: b.filas, totales: b.totales, graficas: [] } });
       else if (b.tipo === "grafica") data.push({ title: b.titulo ?? s.titulo, sheet: chartSheet(b, es) });
+      else if (b.tipo === "diagrama" || b.tipo === "imagen") data.push({ title: (b.tipo === "diagrama" ? b.titulo : b.pie) ?? (s.titulo || (es ? "Dibujo" : "Drawing")), sheet: { columnas: [], filas: [], totales: false, graficas: [], dibujos: [{ ...b, ancla: { col: 2, fila: 2 } }] } });
+      else if (b.tipo === "firmas") for (const f of b.firmantes) texts.push([es ? "Firma" : "Signature", [f.nombre, f.cargo, f.fecha].filter(Boolean).join(" · ")]);
     }
   }
   // Un documento que es una sola tabla es una sola hoja; si trae texto, va primero con su sección.
@@ -156,7 +162,18 @@ function sectionsToSlides(sections: SectionIR[], d: DocIR): SlideIR[] {
         flush();
         const { tipo: _t, ...g } = b;
         out.push({ diseno: "contenido", titulo: b.titulo ?? title, puntos: [], grafica: g });
-      }
+      } else if (b.tipo === "diagrama") {
+        flush();
+        const { tipo: _t, ancho: _w, alto: _h, ...g } = b;
+        out.push({ diseno: "contenido", titulo: b.titulo ?? title, puntos: [], diagrama: g });
+      } else if (b.tipo === "imagen") {
+        // La imagen acompaña a lo que se venía diciendo; si hay mucho texto, va en su propia lámina.
+        const { tipo: _t, ancho: _w, alto: _h, ...g } = b;
+        const near = points.length > 0 && points.length <= 5 && points.join("").length < 320;
+        if (!near) flush();
+        out.push({ diseno: "contenido", titulo: title, puntos: near ? points : [], imagen: g });
+        if (near) points = [];
+      } else if (b.tipo === "firmas") points.push(...b.firmantes.map((f) => [f.nombre, f.cargo].filter(Boolean).join(", ")).filter(Boolean));
     }
     flush();
   }

@@ -8,6 +8,7 @@ import {
   colLetter,
   excelSerial,
   formatValue,
+  imageBox,
   type ChartIR,
   type ColIR,
   type DocIR,
@@ -18,6 +19,9 @@ import {
   type SheetIR,
   type Theme,
 } from "../../shared/documents.js";
+import { diagramAlt, diagramName, fitDiagram } from "../../shared/diagram/index.js";
+import { assetKey, type Assets } from "./images/index.js";
+import { diagramGroup, pictureFill } from "./officeShapes.js";
 import { absRange, chartData, chartXml, valueColumns, type ChartRefs } from "./chartXml.js";
 import { CT, NS, REL, XML, contentTypesXml, corePropsXml, embedSpec, esc, numFmtCode, relsXml, zip, zipAsync, type Files, type Rel } from "./ooxml.js";
 
@@ -44,7 +48,7 @@ class Styles {
     }
     return id;
   }
-  xf(o: { font: number; fill: number; border: number; fmt: string; align: "izquierda" | "centro" | "derecha"; wrap?: boolean; quote?: boolean; valign?: "center" }): number {
+  xf(o: { font: number; fill: number; border: number; fmt: string; align: "izquierda" | "centro" | "derecha"; wrap?: boolean; quote?: boolean; valign?: "center" | "top" }): number {
     const key = `${o.font},${o.fill},${o.border},${o.fmt},${o.align},${o.wrap ? 1 : 0},${o.quote ? 1 : 0},${o.valign ?? ""}`;
     const known = this.index.get(key);
     if (known !== undefined) return known;
@@ -146,7 +150,9 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
           const s = styles.xf({ ...base, fmt: numFmtCode("fecha", 0, lang) });
           return `<c r="${ref}" s="${s}"><v>${excelSerial(v)}</v></c>`;
         }
-        const s = styles.xf({ ...base, fmt: "General", quote });
+        // Un texto largo se parte dentro de su celda; si no, se sale por encima de las de al lado.
+        const long = typeof v === "string" && (v.includes("\n") || textWidth(v) + 2 > widths[j]);
+        const s = styles.xf({ ...base, fmt: "General", quote, ...(long ? { wrap: true, valign: "top" as const } : {}) });
         if (formula) return `<c r="${ref}" s="${s}" t="str"><f>${esc(formula.f)}</f><v>${esc(String(v))}</v></c>`;
         return `<c r="${ref}" s="${s}" t="s"><v>${str(String(v))}</v></c>`;
       })
@@ -174,8 +180,25 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
 /** Tamaño por defecto de una gráfica en una hoja (cm). */
 export const SHEET_CHART = { ancho: 15.5, alto: 9.5 };
 
-function drawingXml(charts: SheetChartIR[], lang: Lang): string {
+/** Las gráficas de una hoja y, después, sus imágenes y diagramas, cada cosa con su esquina en su celda. */
+function drawingXml(sheet: SheetIR, o: { lang: Lang; theme: Theme; assets: Assets; rid: (file: string) => string }): string {
+  const { lang } = o;
+  const charts = sheet.graficas;
   const cm = (n: number) => Math.round(n * 360_000);
+  let ids = charts.length + 1;
+  const pt = (n: number) => Math.round(n * 12_700);
+  const own = (sheet.dibujos ?? []).map((d) => {
+    const at = `<xdr:from><xdr:col>${d.ancla.col - 1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${d.ancla.fila - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>`;
+    const wrap = (w: number, h: number, inner: string) => `<xdr:oneCellAnchor>${at}<xdr:ext cx="${pt(w)}" cy="${pt(h)}"/>${inner}<xdr:clientData/></xdr:oneCellAnchor>`;
+    if (d.tipo === "diagrama") {
+      const { laid, w, h } = fitDiagram(d, { w: 620, h: 520 }, { theme: o.theme, lang });
+      return wrap(w, h, diagramGroup(laid, { w, h }, { x: 0, y: 0 }, diagramName(d.clase, lang), diagramAlt(d, lang), { host: "xdr", next: () => ++ids, theme: o.theme, lang }));
+    }
+    const a = o.assets.get(assetKey(d.archivo));
+    if (!a) return "";
+    const box = imageBox(d, 420, 420);
+    return wrap(box.w, box.h, `<xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${++ids}" name="${lang === "es" ? "Imagen" : "Picture"} ${ids}" descr="${esc(d.alt ?? d.pie ?? "")}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr>${pictureFill("xdr", o.rid(d.archivo), a, { x: 0, y: 0, ...box }, d.recorte === "circulo")}</xdr:pic>`);
+  });
   const anchors = charts
     .map(
       (c, i) =>
@@ -185,7 +208,7 @@ function drawingXml(charts: SheetChartIR[], lang: Lang): string {
         `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS.c}"><c:chart xmlns:c="${NS.c}" xmlns:r="${NS.r}" r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`,
     )
     .join("");
-  return `${XML}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="${NS.a}">${anchors}</xdr:wsDr>`;
+  return `${XML}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="${NS.a}">${anchors}${own.join("")}</xdr:wsDr>`;
 }
 
 /** Los datos de una gráfica como columnas de una hoja, para que sus referencias apunten a celdas de verdad. */
@@ -223,7 +246,7 @@ function uniqueName(base: string, sheets: SheetIR[]): string {
 const sheetRef = (name: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
 
 /** Las partes del libro (sin la copia del pedido). Sirve para el .xlsx de la persona y para el libro pequeño de las gráficas de Word y PowerPoint. */
-function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang: Lang; created: Date; theme: Theme }): { files: Files; rels: Rel[] } {
+function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang: Lang; created: Date; theme: Theme; assets?: Assets }): { files: Files; rels: Rel[] } {
   // Lo que una gráfica ordena o agrupa no está en la hoja tal cual: sus datos van en una hoja aparte, que se puede revisar y cambiar.
   const extra = new Map<SheetChartIR, ChartRefs>();
   const helper: SheetIR = { nombre: uniqueName(o.lang === "es" ? "Datos de gráficas" : "Chart data", own), columnas: [], filas: [], totales: false, graficas: [] };
@@ -240,6 +263,7 @@ function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang:
     });
   }
   const sheets = helper.columnas.length ? [...own, helper] : own;
+  const assets = o.assets ?? new Map();
   const styles = new Styles(o.theme);
   const strings: string[] = [];
   const stringIndex = new Map<string, number>();
@@ -255,7 +279,7 @@ function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang:
   const names: string[] = [];
   sheets.forEach((s, i) => {
     const n = i + 1;
-    const hasCharts = s.graficas.length > 0;
+    const hasCharts = s.graficas.length > 0 || Boolean(s.dibujos?.length);
     files[`xl/worksheets/sheet${n}.xml`] = sheetXml(s, { styles, strings, stringIndex, lang: o.lang, first: i === 0, drawing: hasCharts });
     overrides.push([`/xl/worksheets/sheet${n}.xml`, CT.worksheet]);
     rels.push({ id: `rId${n}`, type: REL.worksheet, target: `worksheets/sheet${n}.xml` });
@@ -266,7 +290,6 @@ function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang:
     );
     if (hasCharts) {
       files[`xl/worksheets/_rels/sheet${n}.xml.rels`] = relsXml([{ id: "rId1", type: REL.drawing, target: `../drawings/drawing${n}.xml` }]);
-      files[`xl/drawings/drawing${n}.xml`] = drawingXml(s.graficas, o.lang);
       overrides.push([`/xl/drawings/drawing${n}.xml`, CT.drawing]);
       const drels: Rel[] = [];
       s.graficas.forEach((g, k) => {
@@ -279,6 +302,16 @@ function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang:
         overrides.push([`/xl/charts/chart${chartNo}.xml`, CT.chart]);
         drels.push({ id: `rId${k + 1}`, type: REL.chart, target: `../charts/chart${chartNo}.xml` });
       });
+      const rid = (file: string) => {
+        const a = assets.get(assetKey(file))!;
+        const target = `image${[...assets.keys()].indexOf(assetKey(file)) + 1}.${a.type}`;
+        files[`xl/media/${target}`] = a.bytes;
+        const known = drels.find((r) => r.target === `../media/${target}`);
+        if (known) return known.id;
+        drels.push({ id: `rId${drels.length + 1}`, type: REL.image, target: `../media/${target}` });
+        return `rId${drels.length}`;
+      };
+      files[`xl/drawings/drawing${n}.xml`] = drawingXml(s, { lang: o.lang, theme: o.theme, assets, rid });
       files[`xl/drawings/_rels/drawing${n}.xml.rels`] = relsXml(drels);
     }
   });
@@ -298,6 +331,8 @@ function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang:
     [
       ["rels", CT.rels],
       ["xml", CT.xml],
+      ["png", "image/png"],
+      ["jpeg", "image/jpeg"],
     ],
     overrides,
   );
@@ -305,8 +340,8 @@ function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang:
 }
 
 /** El libro de la persona: una hoja por tabla, con la copia del pedido para la vista previa. */
-export async function buildXlsx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
-  const { files, rels } = workbookFiles(doc.hojas, { title: doc.titulo, author: doc.autor, lang: doc.idioma, created, theme: doc.tema });
+export async function buildXlsx(doc: DocIR, payload: unknown, created: Date, assets?: Assets): Promise<Buffer> {
+  const { files, rels } = workbookFiles(doc.hojas, { title: doc.titulo, author: doc.autor, lang: doc.idioma, created, theme: doc.tema, assets });
   return zipAsync(embedSpec("xlsx", files, payload, { relsPath: "xl/_rels/workbook.xml.rels", rels }));
 }
 

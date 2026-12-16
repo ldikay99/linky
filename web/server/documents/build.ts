@@ -5,7 +5,9 @@
  */
 import { DOC_LIMITS, type DocFormat, type DocIR } from "../../shared/documents.js";
 import { expected } from "../errors.js";
+import { diagramLetter, fitDiagram } from "../../shared/diagram/index.js";
 import { adapt } from "./adapt.js";
+import { figureRoom, pageOf } from "./layout.js";
 import { buildCsv } from "./csv.js";
 import { buildXlsx } from "./excel.js";
 import { buildMarkdown } from "./markdown.js";
@@ -14,14 +16,16 @@ import { wordPages } from "./pages.js";
 import { buildPdf } from "./pdf.js";
 import { buildHtml, buildJson, buildRtf, buildTxt, buildXml } from "./plain.js";
 import { buildPptx } from "./powerpoint.js";
-import { SpecError, resolveDoc } from "./resolve.js";
+import { SpecError, resolveDoc, type Sizes } from "./resolve.js";
+import { figurePng, figureSvg, figuresOf } from "./figures.js";
+import { loadAssets, type Assets, type ReadImage } from "./images/index.js";
 import { describeIssues, docSpec, type DocSpec } from "./spec.js";
 import { buildDocx } from "./word.js";
 
 /** Cuánto ocupa el documento: páginas, láminas u hojas. */
 export type Measure = { unidad: "página" | "diapositiva" | "hoja"; n: number };
 export type BuiltFile = { bytes: Buffer; /** Parte de un documento que sale en varios archivos (las hojas de un libro, en CSV). */ part?: string };
-export type Built = { bytes: Buffer; files: BuiltFile[]; ir: DocIR; format: DocFormat; measure: Measure | null; spec: DocSpec; notes: string[] };
+export type Built = { /** Tamaño de cada imagen usada. */ sizes: Record<string, { width: number; height: number }>; bytes: Buffer; files: BuiltFile[]; ir: DocIR; format: DocFormat; measure: Measure | null; spec: DocSpec; notes: string[] };
 
 /** Armados a la vez: lo pesado hace fila en vez de apilarse y frenar al servidor. */
 function createGate(max: number) {
@@ -51,21 +55,37 @@ export function parseSpec(input: unknown): DocSpec {
 }
 
 /** El contenido final en la forma de su formato: lo que se arma y lo que se muestra. */
-export function contentOf(spec: DocSpec, who: { author: string; today: string }): DocIR {
+export function contentOf(spec: DocSpec, who: { author: string; today: string; sizes?: Sizes }): DocIR {
   return adapt(resolveDoc(spec, who));
+}
+
+/** Las hojas con datos: una solo con dibujos no tiene nada que guardar como tabla. */
+const tables = (d: DocIR) => d.hojas.filter((h) => h.columnas.length);
+
+/** Un diagrama que solo cabe con la letra muy chica: se avisa para dividirlo o darle más lugar. */
+function tooSmall(d: DocIR, format: DocFormat): string[] {
+  const slide = format === "pptx";
+  if (!slide && format !== "docx" && format !== "pdf") return [];
+  const room = slide ? { w: 873, h: 356 } : figureRoom(pageOf(d));
+  const all = slide ? d.diapositivas.flatMap((s, i) => (s.diagrama ? [{ d: s.diagrama, at: `la diapositiva ${i + 1}` }] : [])) : d.secciones.flatMap((s) => s.bloques.flatMap((b) => (b.tipo === "diagrama" ? [{ d: b, at: b.titulo ? `«${b.titulo}»` : `la sección «${s.titulo || d.titulo}»` }] : [])));
+  return all.flatMap(({ d: g, at }) => {
+    const pt = diagramLetter(fitDiagram(g, room, { theme: d.tema, lang: d.idioma, grow: 2 }));
+    return pt < (slide ? 8 : 6.5) ? [`El diagrama de ${at} queda con la letra muy chica (${Math.round(pt)} pt): conviene dividirlo${slide ? "" : " o poner la página horizontal"}.`] : [];
+  });
 }
 
 /** De la letra normal a la más chica que se sigue leyendo bien. */
 const SCALES = [1, 0.95, 0.9, 0.86, 0.82, 0.78];
 
 /** Valida, resuelve y arma el archivo. Lanza un error esperado (con la frase para corregir) si el contenido no sirve. */
-export async function buildDocument(input: unknown, who: { author: string; today?: string }): Promise<Built> {
+export async function buildDocument(input: unknown, who: { author: string; today?: string; image?: ReadImage }): Promise<Built> {
   const spec = parseSpec(input);
+  const assets: Assets = await loadAssets(spec, who.image);
   return gate(async () => {
     const deadline = Date.now() + DOC_LIMITS.buildMs;
     let ir: DocIR;
     try {
-      ir = contentOf(spec, { author: who.author, today: who.today ?? today() });
+      ir = contentOf(spec, { author: who.author, today: who.today ?? today(), sizes: assets });
     } catch (e) {
       if (e instanceof SpecError) throw expected(e.message, 422);
       throw e;
@@ -87,15 +107,15 @@ export async function buildDocument(input: unknown, who: { author: string; today
           const scale = scales.find((k) => wordPages(ir, k) <= (ir.paginasMax ?? Infinity)) ?? scales.at(-1)!;
           const n = wordPages(ir, scale);
           missed(n);
-          files = [{ bytes: await buildDocx(ir, payload, created, { scale, pages: n }) }];
+          files = [{ bytes: await buildDocx(ir, payload, created, { scale, pages: n, assets }) }];
           measure = pages(n);
           break;
         }
         case "pdf": {
-          let out = await buildPdf(ir, created, deadline);
+          let out = await buildPdf(ir, created, deadline, 1, assets);
           for (const k of SCALES.slice(1)) {
             if (!ir.paginasMax || out.pages <= ir.paginasMax) break;
-            out = await buildPdf(ir, created, deadline, k);
+            out = await buildPdf(ir, created, deadline, k, assets);
           }
           missed(out.pages);
           files = [{ bytes: out.bytes }];
@@ -103,27 +123,42 @@ export async function buildDocument(input: unknown, who: { author: string; today
           break;
         }
         case "xlsx":
-          files = [{ bytes: await buildXlsx(ir, payload, created) }];
+          files = [{ bytes: await buildXlsx(ir, payload, created, assets) }];
           measure = { unidad: "hoja", n: ir.hojas.length };
           break;
         case "pptx":
-          files = [{ bytes: await buildPptx(ir, payload, created) }];
+          files = [{ bytes: await buildPptx(ir, payload, created, assets) }];
           measure = { unidad: "diapositiva", n: ir.diapositivas.length };
           break;
         case "csv":
           // Un CSV es una sola tabla: un libro de varias hojas sale en un archivo por hoja, sin perder ninguna.
-          files = ir.hojas.map((h, i) => ({ bytes: buildCsv(ir, spec.separador ?? ",", i), ...(ir.hojas.length > 1 ? { part: h.nombre } : {}) }));
+          files = tables(ir).map((h, _i, all) => ({ bytes: buildCsv(ir, spec.separador ?? ",", ir.hojas.indexOf(h)), ...(all.length > 1 ? { part: h.nombre } : {}) }));
+          if (!files.length) throw expected("No hay ninguna tabla que guardar como CSV.", 422);
+          break;
+        case "png":
+        case "svg": {
+          const figures = figuresOf(ir);
+          if (!figures.length) throw expected("No hay una gráfica, tabla o diagrama que sacar como imagen. Para ver las páginas completas sirve el PDF.", 422);
+          files = figures.map((f) => {
+            const png = spec.formato === "png" ? figurePng(f) : null;
+            return { bytes: png?.bytes ?? figureSvg(f), ...(figures.length > 1 ? { part: f.name } : {}) };
+          });
+          break;
+        }
+        case "html":
+          files = [{ bytes: buildHtml(ir, assets) }];
           break;
         default:
-          files = [{ bytes: { md: buildMarkdown, txt: buildTxt, html: buildHtml, rtf: buildRtf, json: buildJson, xml: buildXml }[spec.formato](ir) }];
+          files = [{ bytes: { md: buildMarkdown, txt: buildTxt, rtf: buildRtf, json: buildJson, xml: buildXml }[spec.formato](ir) }];
       }
     } catch (e) {
       if (e instanceof Error && e.message === "tiempo") throw expected("El documento tardó demasiado en armarse. Hazlo más corto o divídelo en varios.", 422);
       if (e instanceof Error && e.message === "demasiadas páginas") throw expected("El documento pasa de 400 páginas. Divídelo en varios.", 422);
       throw e;
     }
+    notes.push(...tooSmall(ir, spec.formato));
     if (Date.now() > deadline) throw expected("El documento tardó demasiado en armarse. Hazlo más corto o divídelo en varios.", 422);
     for (const f of files) if (f.bytes.length > DOC_LIMITS.outputBytes) throw expected(`El archivo pesa más de ${Math.round(DOC_LIMITS.outputBytes / 1024 / 1024)} MB. Hazlo más corto o divídelo en varios.`, 422);
-    return { bytes: files[0].bytes, files, ir, format: spec.formato, measure, spec, notes };
+    return { bytes: files[0].bytes, files, sizes: Object.fromEntries([...assets].map(([k, a]) => [k, { width: a.width, height: a.height }])), ir, format: spec.formato, measure, spec, notes };
   });
 }

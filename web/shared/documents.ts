@@ -6,10 +6,12 @@
 
 import { PALETTES, inkOn, mix, readable } from "./colors.js";
 
-export const DOC_FORMATS = ["docx", "xlsx", "pptx", "pdf", "csv", "md", "txt", "html", "rtf", "json", "xml"] as const;
+import type { DiagramIR } from "./diagram/index.js";
+
+export const DOC_FORMATS = ["docx", "xlsx", "pptx", "pdf", "csv", "md", "txt", "html", "rtf", "json", "xml", "png", "svg"] as const;
 export type DocFormat = (typeof DOC_FORMATS)[number];
 /** Cómo se llama cada formato para la persona. */
-export const FORMAT_LABEL: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", csv: "CSV", md: "Markdown", txt: "Texto", html: "Página web", rtf: "Texto enriquecido", json: "JSON", xml: "XML" };
+export const FORMAT_LABEL: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", csv: "CSV", md: "Markdown", txt: "Texto", html: "Página web", rtf: "Texto enriquecido", json: "JSON", xml: "XML", png: "Imagen PNG", svg: "Imagen SVG" };
 
 /** Cada límite acota tamaño, tiempo de armado o legibilidad: un documento fuera de ellos se rechaza antes de generarlo. */
 export const DOC_LIMITS = {
@@ -41,6 +43,8 @@ export const DOC_LIMITS = {
   /** Datos sueltos de una dispersión o de un histograma. */
   chartRaw: 5_000,
   pieSlices: 24,
+  diagramNodes: 120,
+  images: 60,
   nameChars: 80,
   sheetNameChars: 31,
   /** Tiempo máximo de armado; pasado esto se corta y se avisa. */
@@ -117,7 +121,37 @@ export const legendOf = (c: ChartIR): NonNullable<ChartIR["leyenda"]> => c.leyen
 export const seriesKind = (c: ChartIR, i: number): SeriesKind =>
   c.grafica === "combinada" ? (c.series[i].tipo ?? (i === c.series.length - 1 && i > 0 ? "lineas" : "columnas")) : c.grafica === "lineas" ? "lineas" : c.grafica === "areas" ? "areas" : "columnas";
 
+/** Una imagen que la persona subió, por el id de su adjunto. */
+export const CROPS = { cuadrado: 1, circulo: 1, "4:3": 4 / 3, "3:4": 3 / 4, "16:9": 16 / 9, "3:2": 3 / 2 } as const;
+export type ImageIR = {
+  archivo: string;
+  /** Tamaño real en pixeles (1 × 1 mientras no se sabe). */
+  px: { w: number; h: number };
+  ancho?: number;
+  alto?: number;
+  alinear?: Align;
+  /** El texto corre al lado. */
+  alrededor?: boolean;
+  recorte?: keyof typeof CROPS;
+  pie?: string;
+  alt?: string;
+};
+/** Ancho y alto de una imagen en puntos dentro de un espacio dado: lo pedido si cabe, sin estirarla nunca más de lo que da. */
+export function imageBox(i: ImageIR, room: number, maxH = Infinity): { w: number; h: number } {
+  const cm = 72 / 2.54;
+  const ratio = i.recorte ? CROPS[i.recorte] : i.ancho && i.alto ? i.ancho / i.alto : i.px.w / i.px.h;
+  const w0 = i.ancho ? i.ancho * cm : i.alto ? i.alto * cm * ratio : Math.min(i.px.w * 0.6, room * (i.alrededor ? 0.42 : 0.8));
+  const w = Math.min(room, w0, maxH * ratio);
+  return { w, h: w / ratio };
+}
+export type SignerIR = { nombre?: string; cargo?: string; fecha?: string; /** La imagen de su firma, la que la persona entregó. */ firma?: string; px?: { w: number; h: number } };
+/** Alto del espacio donde va cada firma, y de los renglones de debajo de la línea (puntos). */
+export const SIGN = { space: 46, line: 13 } as const;
+
 export type BlockIR =
+  | ({ tipo: "imagen" } & ImageIR)
+  | ({ tipo: "diagrama" } & DiagramIR)
+  | { tipo: "firmas"; firmantes: SignerIR[] }
   | { tipo: "parrafo"; texto: string; estilo: "normal" | "destacado" | "nota"; alinear?: Align | "justificado" }
   | { tipo: "subtitulo"; texto: string }
   | { tipo: "lista"; items: string[]; ordenada: boolean }
@@ -136,9 +170,9 @@ export type SheetChartIR = ChartIR & {
   /** Esquina superior izquierda de la gráfica (columna y fila, desde 1). */
   ancla: { col: number; fila: number };
 };
-export type SheetIR = { nombre: string; columnas: ColIR[]; filas: SheetCellIR[][]; totales: boolean; graficas: SheetChartIR[] };
+export type SheetIR = { nombre: string; columnas: ColIR[]; filas: SheetCellIR[][]; totales: boolean; graficas: SheetChartIR[]; dibujos?: Array<(({ tipo: "imagen" } & ImageIR) | ({ tipo: "diagrama" } & DiagramIR)) & { ancla: { col: number; fila: number } }> };
 
-export type SlideIR = { diseno: "portada" | "seccion" | "contenido"; titulo: string; subtitulo?: string; puntos: string[]; tabla?: TableIR; grafica?: ChartIR };
+export type SlideIR = { diseno: "portada" | "seccion" | "contenido"; titulo: string; subtitulo?: string; puntos: string[]; tabla?: TableIR; grafica?: ChartIR; diagrama?: DiagramIR; imagen?: ImageIR };
 
 export type DocIR = {
   v: 1;

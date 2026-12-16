@@ -3,8 +3,11 @@
  * página web (.html, sola y sin scripts, con las gráficas dibujadas), texto enriquecido (.rtf, para procesadores antiguos) y datos
  * (.json y .xml). Los números de los datos van crudos; los que lee una persona, con los separadores de su idioma.
  */
-import { DOC_TEXT, chartAlt, chartName, formatValue, parseInline, plain, type BlockIR, type ChartIR, type DocIR, type Lang, type Scalar, type TableIR } from "../../shared/documents.js";
+import { diagramAlt, diagramName, diagramText, fitDiagram } from "../../shared/diagram/index.js";
+import { diagramScene } from "../../shared/diagram/scene.js";
+import { DOC_TEXT, chartAlt, chartName, formatValue, imageBox, parseInline, plain, type BlockIR, type ChartIR, type DocIR, type Lang, type Scalar, type TableIR } from "../../shared/documents.js";
 import { chartScene, sceneToSvg } from "../../shared/chartScene.js";
+import { assetKey, type Assets } from "./images/index.js";
 import { esc } from "./ooxml.js";
 
 type ChartBlock = Extract<BlockIR, { tipo: "grafica" }>;
@@ -22,6 +25,14 @@ export function chartTable(c: ChartIR, lang: Lang): TableIR {
     };
   }
   return { columnas: [txt(c.ejeX ?? ""), ...c.series.map((s) => num(s.nombre, s.eje2))], filas: c.categorias.map((k, i): Scalar[] => [k, ...c.series.map((s) => s.valores[i] ?? null)]), totales: false };
+}
+
+/** Lo que queda en palabras de un diagrama, una imagen o unas firmas donde no se dibujan. */
+export function figureText(b: BlockIR, lang: Lang): string[] | null {
+  if (b.tipo === "diagrama") return [`${diagramName(b.clase, lang)}${b.titulo ? `: ${b.titulo}` : ""}`, ...diagramText(b, lang)];
+  if (b.tipo === "imagen") return [`[${lang === "es" ? "Imagen" : "Picture"}${b.pie || b.alt ? `: ${b.pie ?? b.alt}` : ""}]`];
+  if (b.tipo === "firmas") return b.firmantes.flatMap((s) => ["", "______________________________", ...[s.nombre, s.cargo, s.fecha].filter((x): x is string => !!x)]);
+  return null;
 }
 
 const cells = (t: TableIR, lang: Lang) => t.filas.map((r) => t.columnas.map((c, j) => plain(formatValue(r[j] ?? null, c.formato, c.decimales, lang))));
@@ -76,6 +87,9 @@ export function buildTxt(doc: DocIR): Buffer {
       else if (b.tipo === "tabla" || b.tipo === "grafica") {
         const title = b.tipo === "grafica" ? `${b.titulo ?? ""}${b.titulo ? " " : ""}(${chartName(b.grafica, lang).toLowerCase()})` : b.titulo;
         out.push([...(title ? [title] : []), textTable(b.tipo === "tabla" ? b : chartTable(b, lang), lang), ...(b.fuente ? [`${t.source}: ${b.fuente}`] : [])].join("\r\n"));
+      } else {
+        const lines = figureText(b, lang);
+        if (lines) out.push(lines.map((x, i) => wrapText(b.tipo === "diagrama" && i ? `- ${x}` : x, WIDTH, "  ")).join("\r\n"));
       }
     }
   }
@@ -83,7 +97,7 @@ export function buildTxt(doc: DocIR): Buffer {
 }
 
 // ---- página web
-export function buildHtml(doc: DocIR): Buffer {
+export function buildHtml(doc: DocIR, assets: Assets = new Map()): Buffer {
   const lang = doc.idioma;
   const t = DOC_TEXT[lang];
   const th = doc.tema;
@@ -116,12 +130,31 @@ export function buildHtml(doc: DocIR): Buffer {
         return `<figure>${b.titulo ? `<figcaption>${inline(b.titulo)}</figcaption>` : ""}${table(b)}${source(b.fuente)}</figure>`;
       case "grafica":
         return `<figure>${b.titulo ? `<figcaption>${inline(b.titulo)}</figcaption>` : ""}${chart(b)}${source(b.fuente)}</figure>`;
+      case "diagrama": {
+        const { laid, w } = fitDiagram(b, { w: 760, h: 900 }, { theme: th, lang });
+        const svg = sceneToSvg(diagramScene(laid), diagramAlt(b, lang)).replace(/ width="[^"]*" height="[^"]*"/, ` style="max-width:${Math.round(w * 1.15)}px;display:block;margin:0 auto"`);
+        return `<figure>${b.titulo ? `<figcaption>${inline(b.titulo)}</figcaption>` : ""}${svg}${source(b.fuente)}</figure>`;
+      }
+      case "imagen": {
+        const a = assets.get(assetKey(b.archivo));
+        if (!a) return "";
+        const box = imageBox(b, 570);
+        const side = b.alrededor ? (b.alinear === "izquierda" ? "float:left;margin:.3rem 1.2rem .8rem 0" : "float:right;margin:.3rem 0 .8rem 1.2rem") : `margin:1.5rem ${b.alinear === "derecha" ? "0 1.5rem auto" : b.alinear === "izquierda" ? "auto 1.5rem 0" : "auto"}`;
+        return `<figure style="width:${Math.round((box.w * 4) / 3)}px;max-width:100%;${side}"><img src="data:image/${a.type};base64,${a.bytes.toString("base64")}" alt="${esc(b.alt ?? b.pie ?? "")}" style="width:100%;aspect-ratio:${box.w.toFixed(1)}/${box.h.toFixed(1)};object-fit:cover${b.recorte === "circulo" ? ";border-radius:50%" : ""}">${b.pie ? `<p class="fuente c">${inline(b.pie)}</p>` : ""}</figure>`;
+      }
+      case "firmas":
+        return `<div class="firmas">${b.firmantes
+          .map((s) => {
+            const a = s.firma ? assets.get(assetKey(s.firma, true)) : undefined;
+            return `<div><div class="trazo">${a ? `<img src="data:image/png;base64,${a.bytes.toString("base64")}" alt="Firma${s.nombre ? ` de ${esc(s.nombre)}` : ""}">` : ""}</div>${s.nombre ? `<strong>${esc(s.nombre)}</strong>` : ""}${[s.cargo, s.fecha].filter(Boolean).map((x) => `<span>${esc(x!)}</span>`).join("")}</div>`;
+          })
+          .join("")}</div>`;
       case "salto":
         return '<hr class="salto">';
     }
   };
   const c = (x: string) => `#${x}`;
-  const css = `body{margin:0;background:#fff;color:${c(th.ink)};font:16px/1.6 "${th.font}",Calibri,"Segoe UI",Arial,sans-serif}main{max-width:50rem;margin:0 auto;padding:2.5rem 1.25rem}h1{color:${c(th.title)};font-size:2rem;line-height:1.2;margin:0 0 .5rem}h2{color:${c(th.title)};font-size:1.4rem;border-bottom:1px solid ${c(th.line)};padding-bottom:.3rem;margin:2.2rem 0 .8rem}h3{font-size:1.1rem;margin:1.5rem 0 .5rem}.sub{font-size:1.15rem;color:${c(th.muted)};margin:0 0 .5rem}.autor,.fuente{color:${c(th.muted)};font-size:.85rem}figure{margin:1.5rem 0}figcaption{font-weight:700;margin-bottom:.5rem}svg{width:100%;height:auto}.tabla{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.95rem}th{background:${c(th.head)};color:${c(th.headInk)};text-align:left}th,td{padding:.45rem .65rem;border-bottom:1px solid ${c(th.lineSoft)}}tbody tr:nth-child(even){background:${c(th.zebra)}}.total td{font-weight:700;border-top:2px solid ${c(th.ink)}}.r{text-align:right}.c{text-align:center}.j{text-align:justify}.destacado,.nota{border-left:4px solid ${c(th.accent)};background:${c(th.callout)};padding:.75rem 1rem}.nota{background:${c(th.note)};border-color:#B8A21E;color:${c(th.muted)}}a{color:${c(th.accent)}}.salto{border:0;break-after:page}@media print{main{padding:0}}`;
+  const css = `body{margin:0;background:#fff;color:${c(th.ink)};font:16px/1.6 "${th.font}",Calibri,"Segoe UI",Arial,sans-serif}main{max-width:50rem;margin:0 auto;padding:2.5rem 1.25rem}h1{color:${c(th.title)};font-size:2rem;line-height:1.2;margin:0 0 .5rem}h2{color:${c(th.title)};font-size:1.4rem;border-bottom:1px solid ${c(th.line)};padding-bottom:.3rem;margin:2.2rem 0 .8rem}h3{font-size:1.1rem;margin:1.5rem 0 .5rem}.sub{font-size:1.15rem;color:${c(th.muted)};margin:0 0 .5rem}.autor,.fuente{color:${c(th.muted)};font-size:.85rem}figure{margin:1.5rem 0}figcaption{font-weight:700;margin-bottom:.5rem}svg{width:100%;height:auto}.tabla{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.95rem}th{background:${c(th.head)};color:${c(th.headInk)};text-align:left}th,td{padding:.45rem .65rem;border-bottom:1px solid ${c(th.lineSoft)}}tbody tr:nth-child(even){background:${c(th.zebra)}}.total td{font-weight:700;border-top:2px solid ${c(th.ink)}}.r{text-align:right}.c{text-align:center}.j{text-align:justify}.destacado,.nota{border-left:4px solid ${c(th.accent)};background:${c(th.callout)};padding:.75rem 1rem}.nota{background:${c(th.note)};border-color:#B8A21E;color:${c(th.muted)}}a{color:${c(th.accent)}}.firmas{display:flex;flex-wrap:wrap;gap:2rem;clear:both;margin:2rem 0}.firmas>div{flex:1 1 11rem;max-width:16rem;display:flex;flex-direction:column}.firmas span{color:${c(th.muted)};font-size:.9rem}.trazo{height:4.2rem;display:flex;align-items:flex-end;border-bottom:1px solid ${c(th.ink)};margin-bottom:.3rem}.trazo img{max-height:4rem;max-width:90%}h2{clear:both}.salto{border:0;break-after:page}@media print{main{padding:0}}`;
   const body = [
     `<h1>${inline(doc.titulo)}</h1>`,
     doc.subtitulo ? `<p class="sub">${inline(doc.subtitulo)}</p>` : "",
@@ -190,6 +223,7 @@ export function buildRtf(doc: DocIR): Buffer {
         out.push(table(b.tipo === "tabla" ? b : chartTable(b, lang)));
         if (b.fuente) out.push(p("\\sa200\\cf3\\fs18\\i", rtf(`${t.source}: ${b.fuente}`)));
       } else if (b.tipo === "salto") out.push("\\page\n");
+      else for (const [i, x] of (figureText(b, lang) ?? []).entries()) out.push(p(`\\sa40\\cf1\\fs22${i || b.tipo !== "diagrama" ? "" : "\\b"}`, `${b.tipo === "diagrama" && i ? "\\bullet  " : ""}${rtf(x)}`));
     }
   }
   const color = (x: string) => `\\red${parseInt(x.slice(0, 2), 16)}\\green${parseInt(x.slice(2, 4), 16)}\\blue${parseInt(x.slice(4), 16)};`;
@@ -223,6 +257,9 @@ export function buildJson(doc: DocIR): Buffer {
     if (b.tipo === "tabla") return { tipo: "tabla", ...(b.titulo ? { titulo: b.titulo } : {}), filas: rowsOf(b), ...(b.fuente ? { fuente: b.fuente } : {}) };
     if (b.tipo === "grafica") return { tipo: "grafica", clase: b.grafica, ...(b.titulo ? { titulo: b.titulo } : {}), datos: chartRows(b, lang), ...(b.fuente ? { fuente: b.fuente } : {}) };
     if (b.tipo === "lista") return { tipo: "lista", items: b.items.map(plain) };
+    if (b.tipo === "diagrama") return { tipo: "diagrama", clase: b.clase, ...(b.titulo ? { titulo: b.titulo } : {}), nodos: b.nodos, enlaces: b.enlaces };
+    if (b.tipo === "imagen") return { tipo: "imagen", ...(b.pie ? { pie: b.pie } : {}) };
+    if (b.tipo === "firmas") return { tipo: "firmas", firmantes: b.firmantes.map(({ firma: _f, px: _p, ...s }) => s) };
     return b.tipo === "salto" ? null : { tipo: b.tipo, texto: plain(b.texto) };
   };
   let value: unknown;
@@ -249,6 +286,9 @@ export function buildXml(doc: DocIR): Buffer {
       if (b.tipo === "tabla") out.push(table("tabla", at("titulo", b.titulo) + at("fuente", b.fuente), rowsOf(b), "    "));
       else if (b.tipo === "grafica") out.push(table("grafica", at("clase", b.grafica) + at("titulo", b.titulo) + at("fuente", b.fuente), chartRows(b, lang), "    "));
       else if (b.tipo === "lista") out.push("    <lista>", ...b.items.map((x) => `      <item>${esc(plain(x))}</item>`), "    </lista>");
+      else if (b.tipo === "diagrama") out.push(`    <diagrama${at("clase", b.clase)}${at("titulo", b.titulo)}>`, ...b.nodos.map((n) => `      <nodo${at("id", n.id)}>${esc(n.texto)}</nodo>`), ...b.enlaces.map((e) => `      <enlace${at("de", e.de)}${at("a", e.a)}>${esc(e.texto ?? "")}</enlace>`), "    </diagrama>");
+      else if (b.tipo === "imagen") out.push(`    <imagen>${esc(b.pie ?? b.alt ?? "")}</imagen>`);
+      else if (b.tipo === "firmas") out.push("    <firmas>", ...b.firmantes.map((s) => `      <firmante${at("cargo", s.cargo)}${at("fecha", s.fecha)}>${esc(s.nombre ?? "")}</firmante>`), "    </firmas>");
       else if (b.tipo !== "salto") out.push(`    <${b.tipo}>${esc(plain(b.texto))}</${b.tipo}>`);
     }
     out.push("  </seccion>");

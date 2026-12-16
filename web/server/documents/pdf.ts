@@ -4,9 +4,12 @@
  * geometría que la vista previa (shared/chartScene.ts). Letra Helvetica (viene con el PDF, no se incrusta nada).
  */
 import PDFDocument from "pdfkit";
-import { DOC_TEXT, formatValue, parseInline, type BlockIR, type DocIR, type Lang, type Run, type TableIR } from "../../shared/documents.js";
-import { chartScene } from "../../shared/chartScene.js";
-import { chartBox, columnShares, pageOf, tableSize } from "./layout.js";
+import { DOC_TEXT, SIGN, formatValue, imageBox, parseInline, type BlockIR, type DocIR, type ImageIR, type Lang, type Run, type SignerIR, type TableIR } from "../../shared/documents.js";
+import { chartScene, type Scene } from "../../shared/chartScene.js";
+import { fitDiagram, type DiagramIR } from "../../shared/diagram/index.js";
+import { diagramScene } from "../../shared/diagram/scene.js";
+import { assetKey, type Asset, type Assets } from "./images/index.js";
+import { chartBox, columnShares, figureRoom, pageOf, signRows, tableSize } from "./layout.js";
 
 const hex = (rgb: string) => `#${rgb}`;
 
@@ -36,8 +39,8 @@ type Line = { pieces: Piece[]; width: number };
 
 const fontName = (b: boolean, i: boolean) => (b ? (i ? "Helvetica-BoldOblique" : "Helvetica-Bold") : i ? "Helvetica-Oblique" : "Helvetica");
 
-/** Parte un texto con negrita y cursiva en líneas del ancho dado, palabra por palabra. */
-function wrap(doc: Doc, runs: Run[], size: number, width: number, baseBold = false): Line[] {
+/** Parte un texto con negrita y cursiva en líneas, palabra por palabra. El ancho puede cambiar por renglón (al lado de una imagen). */
+function wrap(doc: Doc, runs: Run[], size: number, room: number | ((line: number) => number), baseBold = false): Line[] {
   const words: Array<{ t: string; b: boolean; i: boolean; l?: string }> = [];
   for (const r of runs) {
     for (const part of pdfText(r.t).split(/(\n|[ \t]+)/)) {
@@ -45,11 +48,14 @@ function wrap(doc: Doc, runs: Run[], size: number, width: number, baseBold = fal
     }
   }
   const lines: Line[] = [{ pieces: [], width: 0 }];
+  let width = typeof room === "number" ? room : room(0);
+  const measureLine = () => void (width = typeof room === "number" ? room : room(lines.length - 1));
   const w = (t: string, b: boolean, i: boolean) => doc.font(fontName(b, i)).fontSize(size).widthOfString(t);
   for (const word of words) {
     let line = lines[lines.length - 1];
     if (word.t === "\n") {
       lines.push({ pieces: [], width: 0 });
+      measureLine();
       continue;
     }
     const space = /^[ \t]+$/.test(word.t);
@@ -67,6 +73,7 @@ function wrap(doc: Doc, runs: Run[], size: number, width: number, baseBold = fal
       while (line.pieces.length && line.pieces[line.pieces.length - 1].t === " ") line.width -= w(" ", false, false), line.pieces.pop();
       line = { pieces: [], width: 0 };
       lines.push(line);
+      measureLine();
     }
     // Palabra más larga que la línea: se corta
     if (ww > width) {
@@ -80,6 +87,7 @@ function wrap(doc: Doc, runs: Run[], size: number, width: number, baseBold = fal
         if (rest) {
           line = { pieces: [], width: 0 };
           lines.push(line);
+          measureLine();
         }
       }
       continue;
@@ -91,7 +99,7 @@ function wrap(doc: Doc, runs: Run[], size: number, width: number, baseBold = fal
 }
 
 /** El archivo y sus páginas. `scale` encoge letra y espacios para que quepa en las páginas pedidas. */
-export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1): Promise<{ bytes: Buffer; pages: number }> {
+export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, assets: Assets = new Map()): Promise<{ bytes: Buffer; pages: number }> {
   const PALETTE = doc.tema;
   const PAGE = pageOf(doc, k < 0.9 ? 54 : 64, k < 0.9 ? 50 : 64, k < 0.9 ? 60 : 70);
   const M = { left: PAGE.side, right: PAGE.side, top: PAGE.top, bottom: PAGE.bottom };
@@ -130,9 +138,17 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
       lastBreath = Date.now();
     }
   };
+  /** Imagen con el texto al lado: mientras dure su alto, los renglones son más angostos (y empiezan después de ella si va a la izquierda). */
+  let float: { left: number; take: number; bottom: number } | null = null;
+  const beside = (top: number, lead: number) => (float && top < float.bottom && top + lead > 0 ? float : null);
+  const clearFloat = () => {
+    if (float && y < float.bottom) y = float.bottom;
+    float = null;
+  };
   const newPage = () => {
     pdf.addPage();
     y = M.top;
+    float = null;
   };
   const need = (h: number) => {
     if (y + h > limit) newPage();
@@ -153,11 +169,19 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
     const size = o.size ?? BODY;
     const width = o.width ?? CW;
     const lead = o.lead ?? size * 1.45;
-    const lines = wrap(pdf, parseInline(text), size, width, o.bold);
+    const flow = () => {
+      const start = y;
+      return wrap(pdf, parseInline(text), size, float ? (i) => width - (beside(start + i * lead, lead)?.take ?? 0) : width, o.bold);
+    };
+    let lines = flow();
+    const page = pdf.bufferedPageRange().count;
     need(Math.min(lines.length, 2) * lead + (o.keep ?? 0));
+    // Si pasó a otra página, ya no está al lado de la imagen.
+    if (pdf.bufferedPageRange().count !== page) lines = flow();
     for (const line of lines) {
       need(lead);
-      drawLines([line], o.x ?? M.left, size, o.color ?? hex(PALETTE.ink), lead, o.align ?? "left", width);
+      const f = beside(y, lead);
+      drawLines([line], (o.x ?? M.left) + (f?.left ?? 0), size, o.color ?? hex(PALETTE.ink), lead, o.align ?? "left", width - (f?.take ?? 0));
     }
     y += gap(o.after ?? 6);
   };
@@ -167,7 +191,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
     const lead = size * 1.25;
     const lines = wrap(pdf, parseInline(text), size, CW, true);
     // El título no se queda solo al pie: va con el comienzo de lo que sigue (una gráfica entera, o unas líneas).
-    const reserve = ([b, ...rest]: BlockIR[]): number => (b?.tipo === "grafica" ? chartBox(b, PAGE, k).h + 60 * k : b?.tipo === "tabla" ? 92 * k : b?.tipo === "subtitulo" ? 34 * k + reserve(rest) : 52 * k);
+    const reserve = ([b, ...rest]: BlockIR[]): number => (b?.tipo === "grafica" ? chartBox(b, PAGE, k).h + 60 * k : b?.tipo === "tabla" ? 92 * k : b?.tipo === "diagrama" ? fitDiagram(b, figureRoom(PAGE), { theme: PALETTE, lang }).h + 60 : b?.tipo === "imagen" ? imageBox(b, CW, figureRoom(PAGE).h).h + 24 : b?.tipo === "subtitulo" ? 34 * k + reserve(rest) : 52 * k);
     const after = reserve(next);
     need(lines.length * lead + after);
     y += gap(level === 1 ? 14 : 8);
@@ -192,13 +216,15 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
     items.forEach((it, n) => {
       const size = BODY;
       const lead = size * 1.45;
-      const lines = wrap(pdf, parseInline(it), size, CW - 22);
+      need(lead);
+      const start = y;
+      const lines = wrap(pdf, parseInline(it), size, float ? (i) => CW - 22 - (beside(start + i * lead, lead)?.take ?? 0) : CW - 22);
       need(Math.min(lines.length, 2) * lead);
       const marker = ordered ? `${n + 1}.` : "•";
-      pdf.font("Helvetica-Bold").fontSize(size).fillColor(hex(ordered ? PALETTE.title : PALETTE.accent)).text(marker, M.left + (ordered ? 2 : 6), y + (lead - size) / 2, { lineBreak: false });
+      pdf.font("Helvetica-Bold").fontSize(size).fillColor(hex(ordered ? PALETTE.title : PALETTE.accent)).text(marker, M.left + (beside(y, lead)?.left ?? 0) + (ordered ? 2 : 6), y + (lead - size) / 2, { lineBreak: false });
       for (const line of lines) {
         need(lead);
-        drawLines([line], M.left + 22, size, hex(PALETTE.ink), lead, "left", CW - 22);
+        drawLines([line], M.left + 22 + (beside(y, lead)?.left ?? 0), size, hex(PALETTE.ink), lead, "left", CW - 22);
       }
       y += gap(2);
     });
@@ -245,7 +271,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
     }
     const all = headH + rows.reduce((n, r) => n + r.h, 0);
     // Una tabla que cabe en una página se queda entera; si no, arranca con su encabezado y al menos dos filas.
-    const capH = title ? 24 : 0;
+    const capH = (title ? 24 * k : 0) + (tb.fuente ? 18 * k : 0);
     if (all + capH <= limit - M.top) need(all + capH);
     else need(headH + (rows[0]?.h ?? 0) + (rows[1]?.h ?? 0) + capH);
     caption(title, 0);
@@ -285,13 +311,12 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
     y += 6;
   };
 
-  const chart = (b: Extract<BlockIR, { tipo: "grafica" }>) => {
-    const { w: cw, h } = chartBox(b, PAGE, k);
-    need(h + (b.fuente ? 26 : 8) + (b.titulo ? 24 : 0));
-    caption(b.titulo, 0);
-    const scene = chartScene(b, cw, h, lang, measure);
+  const aligned = (a: string | undefined, w: number) => M.left + (a === "izquierda" ? 0 : a === "derecha" ? CW - w : (CW - w) / 2);
+  /** Dibuja una escena (gráfica o diagrama) con su esquina en un punto. */
+  const paint = (scene: Scene, x0: number, y0: number, scale = 1) => {
     pdf.save();
-    pdf.translate(M.left + (b.alinear === "izquierda" ? 0 : b.alinear === "derecha" ? CW - cw : (CW - cw) / 2), y);
+    pdf.translate(x0, y0);
+    if (scale !== 1) pdf.scale(scale);
     for (const p of scene.items) {
       if (p.k === "rect") pdf.rect(p.x, p.y, p.w, p.h).fillColor(p.fill).fillOpacity(p.opacity ?? 1).fill().fillOpacity(1);
       else if (p.k === "line") pdf.moveTo(p.x1, p.y1).lineTo(p.x2, p.y2).lineWidth(p.w).strokeColor(p.stroke).stroke();
@@ -300,11 +325,13 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
         if (p.stroke) pdf.lineWidth(p.w ?? 1).fillAndStroke(p.fill, p.stroke);
         else pdf.fillColor(p.fill).fill();
       } else if (p.k === "path") {
+        if (p.dash) pdf.dash(p.dash[0], { space: p.dash[1] ?? p.dash[0] });
         pdf.path(p.d);
         pdf.lineJoin("round");
         if (p.fill && p.stroke) pdf.lineWidth(p.w ?? 1).fillAndStroke(p.fill, p.stroke);
         else if (p.fill) pdf.fillColor(p.fill).fillOpacity(p.opacity ?? 1).fill().fillOpacity(1);
         else pdf.lineWidth(p.w ?? 1).strokeColor(p.stroke ?? "#000000").stroke();
+        if (p.dash) pdf.undash();
       } else {
         const text = pdfText(p.text);
         pdf.font(p.bold ? "Helvetica-Bold" : "Helvetica").fontSize(p.size);
@@ -314,6 +341,83 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
       }
     }
     pdf.restore();
+  };
+
+  const diagram = (d: DiagramIR) => {
+    const { laid, w, h } = fitDiagram(d, figureRoom(PAGE), { theme: PALETTE, lang });
+    need(h + (d.fuente ? 26 : 8) + (d.titulo ? 24 : 0));
+    caption(d.titulo, 0);
+    paint(diagramScene(laid, PALETTE.paper), aligned(d.alinear, w), y, w / laid.width);
+    y += h + 4;
+  };
+
+  /** Una imagen en su caja, recortada por los lados que sobren o en círculo. */
+  const picture = (a: Asset, x: number, top: number, w: number, h: number, round = false) => {
+    const k = Math.max(w / a.width, h / a.height);
+    pdf.save();
+    if (round) pdf.circle(x + w / 2, top + h / 2, Math.min(w, h) / 2).clip();
+    else pdf.rect(x, top, w, h).clip();
+    pdf.image(a.bytes, x + (w - a.width * k) / 2, top + (h - a.height * k) / 2, { width: a.width * k, height: a.height * k });
+    pdf.restore();
+  };
+
+  const image = (i: ImageIR) => {
+    const a = assets.get(assetKey(i.archivo));
+    if (!a) return;
+    const room = figureRoom(PAGE);
+    const { w, h } = imageBox(i, room.w, room.h);
+    if (i.alrededor && w < CW * 0.75) {
+      clearFloat();
+      need(h + 8);
+      const left = i.alinear === "izquierda";
+      picture(a, left ? M.left : M.left + CW - w, y + 2, w, h, i.recorte === "circulo");
+      float = { left: left ? w + 14 : 0, take: w + 14, bottom: y + h + 10 };
+      return;
+    }
+    need(h + (i.pie ? 22 : 8) + 6);
+    y += gap(6);
+    picture(a, aligned(i.alinear, w), y, w, h, i.recorte === "circulo");
+    y += h + 5;
+    if (i.pie) paragraph(i.pie, { size: Math.max(7, 8.5 * k), color: hex(PALETTE.muted), after: 12, align: i.alinear === "izquierda" ? "left" : i.alinear === "derecha" ? "right" : "center" });
+    else y += gap(8);
+  };
+
+  const signatures = (list: SignerIR[]) => {
+    for (const row of signRows(list, PAGE)) {
+      const text = (s: SignerIR) => [s.nombre, s.cargo, s.fecha].filter((x): x is string => !!x);
+      const per = signRows(list, PAGE)[0].length;
+      const col = Math.min(215, CW / per);
+      const h = SIGN.space + 10 + Math.max(1, ...row.map((s) => text(s).length)) * SIGN.line;
+      need(h + 14);
+      y += 12;
+      const line = y + SIGN.space;
+      row.forEach((s, i) => {
+        const x = M.left + i * col;
+        const w = col - 18;
+        const a = s.firma ? assets.get(assetKey(s.firma, true)) : undefined;
+        if (a) {
+          const z = Math.min(SIGN.space / a.height, (w - 12) / a.width);
+          pdf.image(a.bytes, x + 6, line - a.height * z + 2, { width: a.width * z, height: a.height * z });
+        }
+        pdf.moveTo(x, line + 2).lineTo(x + w, line + 2).lineWidth(0.8).strokeColor(hex(PALETTE.ink)).stroke();
+        const saved = y;
+        y = line + 6;
+        text(s).forEach((t, n) => {
+          const bold = n === 0 && t === s.nombre;
+          drawLines(wrap(pdf, [{ t }], bold ? 10 : 9, w, bold).slice(0, 2), x, bold ? 10 : 9, hex(bold ? PALETTE.ink : PALETTE.muted), SIGN.line);
+        });
+        y = saved;
+      });
+      y = line + (h - SIGN.space) + 2;
+    }
+    y += gap(8);
+  };
+
+  const chart = (b: Extract<BlockIR, { tipo: "grafica" }>) => {
+    const { w: cw, h } = chartBox(b, PAGE, k);
+    need(h + (b.fuente ? 26 : 8) + (b.titulo ? 24 : 0));
+    caption(b.titulo, 0);
+    paint(chartScene(b, cw, h, lang, measure), aligned(b.alinear, cw), y);
     y += h + 4;
   };
 
@@ -346,9 +450,12 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
 
   for (const s of doc.secciones) {
     await tick();
+    clearFloat();
     if (s.titulo) heading(s.titulo, 1, s.bloques);
     for (const [i, b] of s.bloques.entries()) {
       await tick();
+      // Solo el texto corrido va al lado de una imagen; lo demás empieza debajo de ella.
+      if (b.tipo !== "lista" && !(b.tipo === "parrafo" && b.estilo === "normal")) clearFloat();
       switch (b.tipo) {
         case "parrafo":
           if (b.estilo === "normal") paragraph(b.texto, { align: b.alinear === "centro" ? "center" : b.alinear === "derecha" ? "right" : "left" });
@@ -367,6 +474,16 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1):
         case "grafica":
           chart(b);
           source(b.fuente);
+          break;
+        case "diagrama":
+          diagram(b);
+          source(b.fuente);
+          break;
+        case "imagen":
+          image(b);
+          break;
+        case "firmas":
+          signatures(b.firmantes);
           break;
         case "salto":
           newPage();

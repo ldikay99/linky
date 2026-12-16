@@ -11,12 +11,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Browser as Chromium, Page } from "playwright-core";
+import type { Browser as Chromium, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { steppedAi } from "./e2e/turns.js";
 import { closeTestStores } from "./stores.js";
+import { SAMPLES } from "./diagramas-ejemplos.js";
 import { sample } from "./documents-sample.js";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,6 +105,14 @@ async function shot(page: Page, name: string, o: { full?: boolean } = {}) {
   await page.screenshot({ path: path.join(SHOTS, `linky-docs-17-${name}.png`), fullPage: o.full ?? false });
 }
 
+/** La vista desde el contenido del documento: si el visor abre primero el archivo real, está a un clic en «Contenido». */
+async function content(viewer: Locator, selector: string) {
+  const tab = viewer.getByRole("button", { name: "Contenido" }).or(viewer.getByRole("tab", { name: "Contenido" }));
+  await tab.or(viewer.locator(selector)).first().waitFor();
+  if (await tab.count()) await tab.first().click();
+  await viewer.locator(selector).first().waitFor();
+}
+
 describe("documentos desde la interfaz (navegador sin ventana)", () => {
   it("tarjeta en el chat con Ver y Descargar, vista previa con tabla y gráficas, descarga y nueva versión al corregir", async (ctx) => {
     if (!browser) {
@@ -178,7 +187,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     // Ver: el visor muestra el documento con su tabla y sus cinco gráficas (SVG, con texto alternativo).
     await card.getByRole("button", { name: "Ver" }).click();
     const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
-    await viewer.locator(".dv-page").waitFor();
+    await content(viewer, ".dv-page");
     expect(await viewer.locator(".dv-page h1").innerText()).toBe("Informe de ventas del primer trimestre");
     expect(await viewer.locator(".dv-table table").first().innerText()).toContain("$12.500.000");
     expect(await viewer.locator(".dv-chart svg[role=img]").count()).toBe(5);
@@ -202,11 +211,11 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(1).scrollIntoViewIfNeeded();
     await shot(page, "tarjetas-dos-versiones");
     await cards.nth(0).getByRole("button", { name: "Ver" }).click();
-    await viewer.locator(".dv-page").waitFor();
+    await content(viewer, ".dv-page");
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Resultados por región y producto");
     await page.keyboard.press("Escape");
     await cards.nth(1).getByRole("button", { name: "Ver" }).click();
-    await viewer.locator(".dv-page").waitFor();
+    await content(viewer, ".dv-page");
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Corregido");
     expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de dona: Ventas por región y mes\./);
     await viewer.locator(".dv-chart").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -219,7 +228,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(2).waitFor();
     expect(await cards.nth(2).innerText()).toMatch(/Informe de ventas del primer trimestre\.xlsx\s+Excel/);
     await cards.nth(2).getByRole("button", { name: "Ver" }).click();
-    await viewer.locator(".dv-sheet > .dv-table table").waitFor();
+    await content(viewer, ".dv-sheet > .dv-table table");
     expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("$60.600.000");
     expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("=cmd|' /C calc'!A0");
     expect(await viewer.locator(".dv-sheet svg[role=img]").count()).toBe(1);
@@ -230,7 +239,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await ask("Y una presentación", sample("pptx"), "Listo: la presentación tiene tres diapositivas y la portada.");
     await cards.nth(3).waitFor();
     await cards.nth(3).getByRole("button", { name: "Ver" }).click();
-    await viewer.locator(".dv-slide").first().waitFor();
+    await content(viewer, ".dv-slide");
     expect(await viewer.locator(".dv-slide").count()).toBe(4);
     expect(await viewer.locator(".dv-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
     await shot(page, "powerpoint-vista-previa");
@@ -245,6 +254,24 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await until("las primeras páginas del PDF", async () => (await viewer.locator(".v-pdf__page canvas").evaluateAll((c) => c.slice(0, 2).every((x) => (x as HTMLCanvasElement).width > 300))) === true);
     await sleep(1500);
     await shot(page, "pdf-vista-previa");
+    await page.keyboard.press("Escape");
+
+    // Un diagrama se ve en el propio chat, se amplía y se descarga como PNG, SVG o PDF.
+    await ask("Hazme un diagrama de flujo de la aprobación", { ...SAMPLES.flujo, grupos: undefined, titulo: "Aprobación de solicitudes" }, "Listo: el diagrama tiene diez nodos.", "diagrama_crear");
+    await cards.nth(5).waitFor();
+    const picture = cards.nth(5).locator(".doc-card__figure img");
+    await until("el diagrama en el chat", () => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth > 400));
+    await cards.nth(5).scrollIntoViewIfNeeded();
+    await shot(page, "diagrama-en-el-chat");
+    for (const [f, type] of [["PNG", "image/png"], ["SVG", "image/svg+xml"], ["PDF", "application/pdf"]]) {
+      const link = (await cards.nth(5).getByRole("link", { name: `Descargar como ${f}` }).getAttribute("href"))!;
+      const got = await context.request.get(`${origin}${link}`);
+      expect(got.status(), f).toBe(200);
+      expect(got.headers()["content-type"], f).toContain(type);
+      expect(got.headers()["content-disposition"], f).toContain("attachment");
+    }
+    await cards.nth(5).getByRole("button", { name: /más grande/ }).click();
+    await viewer.locator("img").first().waitFor();
     await page.keyboard.press("Escape");
 
     // En un teléfono la tarjeta cabe y la vista previa no desborda.
@@ -262,7 +289,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await p2.locator(".doc-card").first().waitFor();
     expect(await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await p2.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
-    await p2.locator(".dv-page").waitFor();
+    await content(p2.getByRole("dialog", { name: "Visor de archivos" }), ".dv-page");
     await shot(p2, "telefono-vista-previa");
 
     expect(pageErrors).toEqual([]);

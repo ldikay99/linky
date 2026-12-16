@@ -326,7 +326,7 @@ describe("pasar de un formato a otro", () => {
   const MUST = { secciones: ["Norte lidera con 38", "Sur crece", "Oriente"], hojas: ["Norte", "Sur", "Enero"], diapositivas: ["Norte lidera", "Oriente cae por inventario", "Tabla de ventas"] };
 
   it.each(Object.keys(shapes) as Array<keyof typeof shapes>)("desde %s a todos los formatos, sin perder el contenido", async (shape) => {
-    for (const formato of DOC_FORMATS) {
+    for (const formato of DOC_FORMATS.filter((f) => f !== "png" && f !== "svg")) {
       const b = await buildDocument({ ...shapes[shape](), formato }, who);
       let text: string;
       if (formato === "docx" || formato === "pptx" || formato === "xlsx") {
@@ -338,6 +338,16 @@ describe("pasar de un formato a otro", () => {
       for (const m of MUST[shape]) expect(flat(text), `${shape} → ${formato}: ${m}`).toContain(flat(m));
       expect(text, formato).not.toMatch(/linky/i);
     }
+  });
+
+  it("como imagen salen sus gráficas, una por archivo; sin gráficas, su tabla; un texto solo se explica", async () => {
+    const many = await buildDocument({ ...shapes.secciones(), formato: "svg" }, who);
+    expect(many.files.map((f) => f.part)).toEqual(["Ventas por región y mes", "Ventas totales", "Participación", "Pedidos", "Acumulado"]);
+    for (const f of many.files) new DOMParser().parseFromString(f.bytes.toString("utf8"), "text/xml");
+    const table = await buildDocument({ formato: "svg", titulo: "T", secciones: [{ titulo: "S", bloques: [EXPECTED.table] }] }, who);
+    expect(table.files).toHaveLength(1);
+    expect(table.bytes.toString("utf8")).toContain("$12.500.000");
+    await expect(buildDocument({ formato: "png", titulo: "T", secciones: [{ titulo: "S", bloques: [{ tipo: "parrafo", texto: "Hola" }] }] }, who)).rejects.toThrow(/No hay una gráfica, tabla o diagrama/);
   });
 
   it("de Excel a PDF y de vuelta: las fórmulas siguen ahí", async () => {
@@ -520,6 +530,6 @@ describe.each(BACKENDS)("versiones en %s", (backend) => {
       seen[formato] = p.kind;
       if (p.kind === "document" && formato === "rtf") expect(p.doc.secciones.flatMap((s) => s.bloques).some((b) => b.tipo === "grafica")).toBe(false);
     }
-    expect(seen).toEqual({ docx: "document", xlsx: "document", pptx: "document", html: "document", rtf: "document", pdf: "unsupported", csv: "sheet", md: "text", txt: "text", json: "text", xml: "text" });
+    expect(seen).toEqual({ docx: "document", xlsx: "document", pptx: "document", html: "document", rtf: "document", pdf: "unsupported", csv: "sheet", md: "text", txt: "text", json: "text", xml: "text", png: "unsupported", svg: "unsupported" });
   });
 });

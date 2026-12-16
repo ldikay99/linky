@@ -1,0 +1,107 @@
+/* Diagramas, imágenes y firmas dentro de la vista de un documento, y la figura que muestra la tarjeta del chat. */
+.dx-figure,
+.dx-image {
+  margin: 1rem 0 0;
+}
+.dx-figure figcaption {
+  margin-bottom: 0.35rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.dx-figure svg {
+  display: block;
+  height: auto;
+  max-width: 100%;
+  margin: 0 auto;
+  font-family: Helvetica, Arial, sans-serif;
+}
+.dx-figure.dx-izquierda svg {
+  margin-left: 0;
+}
+.dx-figure.dx-derecha svg {
+  margin-right: 0;
+}
+.dx-image {
+  max-width: 100%;
+}
+.dx-image img {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+.dx-image img.is-round {
+  border-radius: 50%;
+}
+.dx-image.dx-centro {
+  margin-inline: auto;
+}
+.dx-image.dx-centro .dv-source {
+  text-align: center;
+}
+.dx-image.dx-derecha {
+  margin-left: auto;
+}
+.dx-image.dx-right {
+  float: right;
+  margin: 0.25rem 0 0.5rem 1rem;
+}
+.dx-image.dx-left {
+  float: left;
+  margin: 0.25rem 1rem 0.5rem 0;
+}
+.dv-page section > h2 {
+  clear: both;
+}
+.dx-signs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.75rem;
+  clear: both;
+  padding-top: 1rem;
+  font-size: 0.8125rem;
+}
+.dx-signs > div {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-direction: column;
+  max-width: 15rem;
+}
+.dx-signs span {
+  color: #5b6572;
+}
+.dx-signs__line {
+  display: flex;
+  align-items: flex-end;
+  height: 4rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid #1b2430;
+}
+.dx-signs__line img {
+  max-width: 90%;
+  max-height: 3.75rem;
+  mix-blend-mode: multiply;
+}
+
+/* ---- la figura en la tarjeta del chat */
+.doc-card__figure {
+  flex-basis: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: #fff;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.doc-card__figure:focus-visible {
+  box-shadow: var(--ring);
+}
+.doc-card__figure img {
+  display: block;
+  max-width: 100%;
+  max-height: 26rem;
+  margin: 0 auto;
+}
+.doc-card__formats {
+  display: flex;
+  gap: 0.25rem;
+}

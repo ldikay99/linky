@@ -268,7 +268,7 @@ describe("PowerPoint (.pptx)", () => {
 
   it("una diapositiva no mezcla tabla y gráfica ni lleva tablas que no caben", async () => {
     const both = { formato: "pptx", titulo: "X", diapositivas: [{ titulo: "A", tabla: EXPECTED.slides[2].tabla, grafica: EXPECTED.slides[0].grafica }] };
-    await expect(buildDocument(both, who)).rejects.toThrow(/una tabla o una gráfica/);
+    await expect(buildDocument(both, who)).rejects.toThrow(/una tabla, una gráfica, un diagrama o una imagen/);
     const wide = { formato: "pptx", titulo: "X", diapositivas: [{ titulo: "A", tabla: { columnas: Array.from({ length: 9 }, (_, i) => ({ titulo: `C${i}` })), filas: [] } }] };
     await expect(buildDocument(wide, who)).rejects.toThrow(/caben 8 columnas/);
   });
@@ -557,7 +557,11 @@ describe("validación de lo que manda el asistente", () => {
     same(model.series, SPEC_KEYS.series);
     same(model.section, SPEC_KEYS.section);
     // El bloque del modelo junta los campos de todos los tipos de bloque.
-    same(model.block, ["tipo", "texto", "estilo", "items", "ordenada", ...SPEC_KEYS.table, ...SPEC_KEYS.chart].filter((k, i, a) => a.indexOf(k) === i));
+    same(model.diagram, SPEC_KEYS.diagram);
+    same(model.node, SPEC_KEYS.node);
+    same(model.link, SPEC_KEYS.link);
+    same(model.image, SPEC_KEYS.image);
+    same(model.block.filter((k) => k !== "de"), ["tipo", "texto", "estilo", "items", "ordenada", "firmantes", ...SPEC_KEYS.table, ...SPEC_KEYS.chart, ...SPEC_KEYS.diagram, ...SPEC_KEYS.image].filter((k, i, a) => a.indexOf(k) === i));
   });
 
   it("la herramienta le dice al asistente que no invente cifras y que cite la fuente", () => {

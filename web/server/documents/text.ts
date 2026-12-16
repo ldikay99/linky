@@ -1,6 +1,6 @@
 /** El contenido de un documento de Linky como texto plano: lo que lee el modelo cuando la persona lo adjunta de nuevo. */
 import { formatValue, plain, type DocIR, type TableIR } from "../../shared/documents.js";
-import { chartTable } from "./plain.js";
+import { chartTable, figureText } from "./plain.js";
 
 const row = (cells: string[]) => cells.join("\t");
 
@@ -19,6 +19,7 @@ export function documentText(d: DocIR): string {
       else if (b.tipo === "lista") out.push(b.items.map((it, i) => `${b.ordenada ? `${i + 1}.` : "-"} ${plain(it)}`).join("\n"));
       else if (b.tipo === "tabla") out.push(`${b.titulo ? `${b.titulo}\n` : ""}${table(b, d.idioma)}`);
       else if (b.tipo === "grafica") out.push(chart(b));
+      else out.push((figureText(b, d.idioma) ?? []).join("\n"));
     }
   }
   for (const h of d.hojas) {
@@ -28,6 +29,7 @@ export function documentText(d: DocIR): string {
   d.diapositivas.forEach((s, i) => {
     out.push(`# Diapositiva ${i + 1}: ${s.titulo}`, ...(s.subtitulo ? [s.subtitulo] : []), ...s.puntos.map((p) => `- ${plain(p)}`));
     if (s.tabla) out.push(table(s.tabla, d.idioma));
+    if (s.diagrama) out.push((figureText({ tipo: "diagrama", ...s.diagrama }, d.idioma) ?? []).join("\n"));
     if (s.grafica) out.push(chart({ tipo: "grafica", ...s.grafica }));
   });
   return out.join("\n\n");

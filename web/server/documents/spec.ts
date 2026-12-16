@@ -4,7 +4,8 @@
  */
 import { z } from "zod";
 import { PALETTE_NAMES, parseColor } from "../../shared/colors.js";
-import { CHART_KINDS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
+import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
+import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, parseIsoDate } from "../../shared/documents.js";
 
 const text = (max: number) => z.string({ error: "debe ser texto" }).trim().min(1, { error: "no puede estar vacío" }).max(max, { error: `máximo ${max} caracteres` });
 const bool = z.boolean({ error: "debe ser verdadero o falso" });
@@ -111,6 +112,58 @@ const chartRules = (c: { grafica: string; categorias?: string[]; series: Array<{
 };
 const chart = z.object(chartShape).strict().superRefine(chartRules);
 
+// ---- imágenes, diagramas y firmas
+const fileId = z.uuid({ error: "debe ser el id de un adjunto de la conversación" });
+const imageShape = {
+  archivo: fileId,
+  ancho: cm(0.5, 60).optional(),
+  alto: cm(0.5, 40).optional(),
+  alinear: align.optional(),
+  alrededor: bool.optional(),
+  recorte: z.enum(Object.keys(CROPS) as [keyof typeof CROPS, ...Array<keyof typeof CROPS>], { error: `debe ser ${Object.keys(CROPS).join(", ")}` }).optional(),
+  pie: text(300).optional(),
+  alt: text(300).optional(),
+};
+const ref = z.string({ error: "falta el id" }).trim().min(1, { error: "falta el id" }).max(60);
+const node = z
+  .object({ id: ref, texto: text(300), forma: z.enum(NODE_SHAPES, { error: `debe ser ${NODE_SHAPES.join(", ")}` }).optional(), detalle: text(300).optional(), grupo: z.string().trim().max(80).optional(), color: color.optional(), campos: z.array(text(80)).max(40).optional(), inicio: text(40).optional(), fin: text(40).optional(), avance: z.number().min(0).max(100).optional() })
+  .strict();
+const link = z
+  .object({ de: ref, a: ref, texto: z.string().trim().max(200).optional(), punteada: bool.optional(), deCard: z.string().trim().max(10).optional(), aCard: z.string().trim().max(10).optional(), sinFlecha: bool.optional(), color: color.optional() })
+  .strict();
+const diagramShape = {
+  clase: z.enum(DIAGRAM_KINDS, { error: `debe ser ${DIAGRAM_KINDS.join(", ")}` }),
+  titulo: text(L.titleChars).optional(),
+  direccion: z.enum(["abajo", "derecha"], { error: "debe ser abajo o derecha" }).optional(),
+  nodos: z.array(node).min(1, { error: "faltan los nodos" }).max(L.diagramNodes, { error: `máximo ${L.diagramNodes} nodos: divídelo en varios diagramas` }),
+  enlaces: z.array(link).max(L.diagramNodes * 3).optional(),
+  grupos: z.array(z.object({ id: ref, texto: text(80), color: color.optional() }).strict()).max(20).optional(),
+  ancho: cm(4, 60).optional(),
+  alto: cm(3, 40).optional(),
+  alinear: align.optional(),
+  fuente: text(300).optional(),
+};
+const DATED = new Set(["linea_de_tiempo", "gantt"]);
+const diagramRules = (d: { clase: string; nodos: Array<{ id: string; inicio?: string; fin?: string }>; enlaces?: Array<{ de: string; a: string }> }, ctx: z.RefinementCtx) => {
+  const bad = (path: PropertyKey[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  const ids = new Set<string>();
+  d.nodos.forEach((n, i) => {
+    if (ids.has(n.id)) bad(["nodos", i, "id"], `el id «${n.id}» está repetido`);
+    ids.add(n.id);
+    if (d.clase === "gantt") {
+      if (!n.inicio || !parseIsoDate(n.inicio)) bad(["nodos", i, "inicio"], "en un Gantt cada tarea lleva su fecha de inicio AAAA-MM-DD");
+      else if (n.fin && (!parseIsoDate(n.fin) || n.fin < n.inicio)) bad(["nodos", i, "fin"], "debe ser una fecha AAAA-MM-DD igual o posterior al inicio");
+    }
+  });
+  (d.enlaces ?? []).forEach((e, i) => {
+    for (const k of ["de", "a"] as const) if (!ids.has(e[k])) bad(["enlaces", i, k], `no hay un nodo con id «${e[k]}»`);
+  });
+  if (!DATED.has(d.clase) && d.nodos.length > 1 && !d.enlaces?.length) bad(["enlaces"], "faltan los enlaces entre los nodos");
+};
+const diagram = z.object(diagramShape).strict().superRefine(diagramRules);
+const image = z.object(imageShape).strict();
+const signers = z.array(z.object({ nombre: text(120).optional(), cargo: text(120).optional(), fecha: text(40).optional(), firma: fileId.optional() }).strict()).min(1, { error: "falta al menos un firmante" }).max(12);
+
 const block = z.discriminatedUnion(
   "tipo",
   [
@@ -120,15 +173,19 @@ const block = z.discriminatedUnion(
     z.object({ tipo: z.literal("tabla"), ...tableShape }).strict(),
     z.object({ tipo: z.literal("grafica"), ...chartShape }).strict().superRefine(chartRules),
     z.object({ tipo: z.literal("salto") }).strict(),
+    z.object({ tipo: z.literal("imagen"), ...imageShape }).strict(),
+    z.object({ tipo: z.literal("diagrama"), ...diagramShape }).strict().superRefine(diagramRules),
+    z.object({ tipo: z.literal("firmas"), firmantes: signers }).strict(),
   ],
-  { error: "el tipo del bloque debe ser parrafo, subtitulo, lista, tabla, grafica o salto" },
+  { error: "el tipo del bloque debe ser parrafo, subtitulo, lista, tabla, grafica, diagrama, imagen, firmas o salto" },
 );
 
-const section = z.object({ titulo: text(L.titleChars), bloques: z.array(block).max(100, { error: "máximo 100 bloques por sección" }) }).strict();
+const section = z.object({ titulo: z.string({ error: "debe ser texto" }).trim().max(L.titleChars).default(""), bloques: z.array(block).max(100, { error: "máximo 100 bloques por sección" }) }).strict();
 
 const A1 = /^[A-Z]{1,3}[1-9]\d{0,6}$/;
 const colLetters = z.string().regex(/^[A-Z]{1,3}$/, { error: "debe ser la letra de la columna, por ejemplo A" });
 
+const anchor = z.string().regex(A1, { error: "debe ser una celda, por ejemplo H2" }).optional();
 const sheetChart = z
   .object({
     ...chartLook,
@@ -139,7 +196,7 @@ const sheetChart = z
     hoja: text(L.sheetNameChars).optional(),
     desde: z.int().min(2).max(L.sheetRows + 1).optional(),
     hasta: z.int().min(2).max(L.sheetRows + 1).optional(),
-    ubicacion: z.string().regex(A1, { error: "debe ser una celda, por ejemplo H2" }).optional(),
+    ubicacion: anchor,
   })
   .strict();
 
@@ -154,6 +211,10 @@ const sheet = z
     totales: bool.optional(),
     formulas: z.array(z.object({ celda: z.string().regex(A1, { error: "debe ser una celda, por ejemplo B7" }), formula: text(300) }).strict()).max(2_000, { error: "máximo 2000 fórmulas" }).optional(),
     graficas: z.array(sheetChart).max(6, { error: "máximo 6 gráficas por hoja" }).optional(),
+    dibujos: z
+      .array(z.discriminatedUnion("tipo", [z.object({ tipo: z.literal("imagen"), ...imageShape, ubicacion: anchor }).strict(), z.object({ tipo: z.literal("diagrama"), ...diagramShape, ubicacion: anchor }).strict().superRefine(diagramRules)], { error: "el tipo debe ser imagen o diagrama" }))
+      .max(12, { error: "máximo 12 imágenes o diagramas por hoja" })
+      .optional(),
   })
   .strict();
 
@@ -165,18 +226,21 @@ const slide = z
     puntos: z.array(text(300)).max(L.slideBullets, { error: `máximo ${L.slideBullets} puntos por diapositiva` }).optional(),
     tabla: table.optional(),
     grafica: chart.optional(),
+    diagrama: diagram.optional(),
+    imagen: image.optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
-    if (s.tabla && s.grafica) ctx.addIssue({ code: "custom", message: "una diapositiva lleva una tabla o una gráfica, no las dos: usa otra diapositiva" });
-    if ((s.diseno === "portada" || s.diseno === "seccion") && (s.puntos?.length || s.tabla || s.grafica)) ctx.addIssue({ code: "custom", message: "las diapositivas de portada y de sección solo llevan título y subtítulo" });
+    const visuals = [s.tabla, s.grafica, s.diagrama, s.imagen].filter(Boolean).length;
+    if (visuals > 1) ctx.addIssue({ code: "custom", message: "una diapositiva lleva una tabla, una gráfica, un diagrama o una imagen, no varias: usa otra diapositiva" });
+    if ((s.diseno === "portada" || s.diseno === "seccion") && (s.puntos?.length || visuals)) ctx.addIssue({ code: "custom", message: "las diapositivas de portada y de sección solo llevan título y subtítulo" });
     if (s.tabla && s.tabla.columnas.length > L.slideTableCols) ctx.addIssue({ code: "custom", path: ["tabla", "columnas"], message: `en una diapositiva caben ${L.slideTableCols} columnas` });
     if (s.tabla && s.tabla.filas.length > L.slideTableRows) ctx.addIssue({ code: "custom", path: ["tabla", "filas"], message: `en una diapositiva caben ${L.slideTableRows} filas: reparte la tabla en varias diapositivas` });
   });
 
 export const docSpec = z
   .object({
-    formato: z.enum(DOC_FORMATS, { error: "formato no válido (docx, xlsx, pptx, pdf, csv, md, txt, html, rtf, json o xml)" }),
+    formato: z.enum(DOC_FORMATS, { error: "formato no válido (docx, xlsx, pptx, pdf, csv, md, txt, html, rtf, json, xml, png o svg)" }),
     titulo: text(L.titleChars),
     nombre: text(L.nameChars).optional(),
     subtitulo: text(200).optional(),
@@ -209,6 +273,8 @@ export type SlideSpec = z.infer<typeof slide>;
 export type ChartSpec = z.infer<typeof chart>;
 export type TableSpec = z.infer<typeof table>;
 export type BlockSpec = z.infer<typeof block>;
+export type DiagramSpec = z.infer<typeof diagram>;
+export type ImageSpec = z.infer<typeof image>;
 
 /** Nombres de los campos de cada objeto, para comprobar que el esquema que lee el modelo los describe todos. */
 export const SPEC_KEYS = {
@@ -218,6 +284,10 @@ export const SPEC_KEYS = {
   look: Object.keys(chartLook),
   chart: Object.keys(chartShape),
   series: Object.keys(chartShape.series.element.shape),
+  diagram: Object.keys(diagramShape),
+  node: Object.keys(node.shape),
+  link: Object.keys(link.shape),
+  image: Object.keys(imageShape),
   sheet: Object.keys(sheet.shape),
   sheetChart: Object.keys(sheetChart.shape),
   slide: Object.keys(slide.shape),

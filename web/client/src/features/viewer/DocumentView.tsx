@@ -1,6 +1,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from "react";
 import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR, type Theme } from "../../../../shared/documents";
 import { chartScene, chartSize } from "../../../../shared/chartScene";
+import { ExtraBlock } from "../documents/ExtraBlocks";
 import "../../styles/documents.css";
 
 /** **Negrita** y *cursiva* de un texto. */
@@ -152,6 +153,8 @@ function Block({ b, lang }: { b: BlockIR; lang: Lang }) {
       return <ChartView chart={b} lang={lang} />;
     case "salto":
       return <hr className="dv-break" />;
+    default:
+      return <ExtraBlock b={b} lang={lang} />;
   }
 }
 

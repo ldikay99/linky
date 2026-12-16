@@ -3,8 +3,11 @@
  * Los títulos son marcadores de título de verdad (el esquema y los lectores de pantalla los leen) y todo usa los mismos
  * colores y la misma letra que los demás formatos.
  */
-import { DOC_TEXT, chartAlt, formatValue, parseInline, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR, type Theme } from "../../shared/documents.js";
+import { diagramAlt, diagramName, fitDiagram } from "../../shared/diagram/index.js";
+import { DOC_TEXT, chartAlt, formatValue, imageBox, parseInline, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR, type Theme } from "../../shared/documents.js";
 import { mix } from "../../shared/colors.js";
+import { assetKey, type Assets } from "./images/index.js";
+import { diagramGroup, pictureFill } from "./officeShapes.js";
 import { chartXml } from "./chartXml.js";
 import { chartWorkbook } from "./excel.js";
 import { CT, NS, REL, XML, contentTypesXml, corePropsXml, breathe, embedSpec, emu, esc, relsXml, zipAsync, type Files, type Rel } from "./ooxml.js";
@@ -26,10 +29,10 @@ class Ids {
   next = () => ++this.n;
 }
 
-type Built = { xml: string; chart?: { n: number; chart: ChartIR } };
+type Built = { xml: string; chart?: { n: number; chart: ChartIR }; image?: string };
 
 /** Las piezas de una presentación con los colores y la letra del documento. */
-function kit(PALETTE: Theme) {
+function kit(PALETTE: Theme, assets: Assets) {
   const FONT = PALETTE.font;
   /** Texto secundario sobre el fondo de una portada. */
   const SOFT = mix(PALETTE.headInk, PALETTE.head, 0.2);
@@ -131,7 +134,7 @@ function kit(PALETTE: Theme) {
       return { xml: slideBody(shapes, PALETTE.head) };
     }
 
-    const visual = s.tabla ?? s.grafica;
+    const visual = s.tabla ?? s.grafica ?? s.diagrama ?? s.imagen;
     const area: Box = { x: 0.6, y: 1.75, w: 12.13, h: 4.95 };
     let shapes = titleSp(ids, s.titulo, l, { box: { x: 0.6, y: 0.4, w: 12.13, h: 0.95 }, anchor: "b" });
     shapes += rect(ids, "Acento", { x: 0.6, y: 1.42, w: 0.9, h: 0.045 }, PALETTE.accent);
@@ -142,7 +145,8 @@ function kit(PALETTE: Theme) {
     let chart: Built["chart"];
     if (withText) shapes += bullets(ids, s.puntos, visual ? { ...box, w: 4.6 } : box, l);
     const vbox: Box = withText ? { x: 5.5, y: box.y, w: 7.23, h: box.h } : box;
-    const note = s.tabla?.fuente ?? s.grafica?.fuente;
+    const note = s.tabla?.fuente ?? s.grafica?.fuente ?? s.diagrama?.fuente;
+    let image: string | undefined;
     const vh = note ? vbox.h - 0.35 : vbox.h;
     let noteY = vbox.y + vh + 0.1;
     if (s.tabla) {
@@ -154,9 +158,24 @@ function kit(PALETTE: Theme) {
       chart = { n: chartNo, chart: s.grafica };
       shapes += chartFrame(ids, s.grafica, "rId2", { ...vbox, h: vh }, l);
     }
+    if (s.diagrama) {
+      const { laid, w, h } = fitDiagram(s.diagrama, { w: vbox.w * 72, h: vh * 72 }, { theme: PALETTE, lang: l, grow: 1.9 });
+      const at = { x: vbox.x * 72 + (vbox.w * 72 - w) / 2, y: vbox.y * 72 + (vh * 72 - h) / 2 };
+      shapes += diagramGroup(laid, { w, h }, at, diagramName(s.diagrama.clase, l), diagramAlt(s.diagrama, l), { host: "p", next: ids.next, theme: PALETTE, lang: l });
+    }
+    const asset = s.imagen && assets.get(assetKey(s.imagen.archivo));
+    if (s.imagen && asset) {
+      const cap = s.imagen.pie ? 0.4 : 0;
+      const b = imageBox({ ...s.imagen, px: { w: asset.width * 4, h: asset.height * 4 } }, vbox.w * 72, (vh - cap) * 72);
+      // Sin tamaño pedido, llena el espacio que tiene.
+      const at = { x: vbox.x * 72 + (vbox.w * 72 - b.w) / 2, y: vbox.y * 72 + ((vh - cap) * 72 - b.h) / 2 };
+      image = s.imagen.archivo;
+      shapes += `<p:pic><p:nvPicPr><p:cNvPr id="${ids.next()}" name="Imagen" descr="${esc(s.imagen.alt ?? s.imagen.pie ?? "")}"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr>${pictureFill("p", "rId2", asset, { ...at, w: b.w, h: b.h }, s.imagen.recorte === "circulo")}</p:pic>`;
+      if (s.imagen.pie) shapes += textSp(ids, "Pie de imagen", { x: vbox.x, y: (at.y + b.h) / 72 + 0.08, w: vbox.w, h: 0.3 }, `<a:p><a:pPr algn="ctr"/>${runs(s.imagen.pie, { sz: 1200, color: PALETTE.muted, i: true }, l)}</a:p>`);
+    }
     if (note) shapes += textSp(ids, "Fuente", { x: vbox.x, y: noteY, w: vbox.w, h: 0.25 }, `<a:p>${runs(`${DOC_TEXT[l].source}: ${note}`, { sz: 1000, color: PALETTE.muted, i: true }, l)}</a:p>`);
     shapes += footer(ids, doc, index + 1);
-    return { xml: slideBody(shapes), chart };
+    return { xml: slideBody(shapes), chart, image };
   }
 
   const THEME = `${XML}<a:theme xmlns:a="${NS.a}" name="Documento"><a:themeElements><a:clrScheme name="Documento"><a:dk1><a:srgbClr val="${PALETTE.ink}"/></a:dk1><a:lt1><a:srgbClr val="FFFFFF"/></a:lt1><a:dk2><a:srgbClr val="${PALETTE.head}"/></a:dk2><a:lt2><a:srgbClr val="${PALETTE.zebra}"/></a:lt2>${PALETTE.series.slice(0, 6).map((c, i) => `<a:accent${i + 1}><a:srgbClr val="${c}"/></a:accent${i + 1}>`).join("")}<a:hlink><a:srgbClr val="${PALETTE.accent}"/></a:hlink><a:folHlink><a:srgbClr val="${PALETTE.series[3]}"/></a:folHlink></a:clrScheme><a:fontScheme name="Documento"><a:majorFont><a:latin typeface="${FONT}"/><a:ea typeface=""/><a:cs typeface=""/></a:majorFont><a:minorFont><a:latin typeface="${FONT}"/><a:ea typeface=""/><a:cs typeface=""/></a:minorFont></a:fontScheme><a:fmtScheme name="Documento"><a:fillStyleLst>${'<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${'<a:ln w="9525" cap="flat" cmpd="sng" algn="ctr"><a:solidFill><a:schemeClr val="phClr"/></a:solidFill><a:prstDash val="solid"/></a:ln>'.repeat(3)}</a:lnStyleLst><a:effectStyleLst>${"<a:effectStyle><a:effectLst/></a:effectStyle>".repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${'<a:solidFill><a:schemeClr val="phClr"/></a:solidFill>'.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>`;
@@ -180,9 +199,9 @@ function kit(PALETTE: Theme) {
   return { slideXml, masterXml, THEME, LAYOUT };
 }
 
-export async function buildPptx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
+export async function buildPptx(doc: DocIR, payload: unknown, created: Date, assets: Assets = new Map()): Promise<Buffer> {
   const files: Files = {};
-  const { slideXml, masterXml, THEME, LAYOUT } = kit(doc.tema);
+  const { slideXml, masterXml, THEME, LAYOUT } = kit(doc.tema, assets);
   const overrides: Array<[string, string]> = [
     ["/ppt/presentation.xml", CT.pptx],
     ["/ppt/slideMasters/slideMaster1.xml", "application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"],
@@ -214,6 +233,12 @@ export async function buildPptx(doc: DocIR, payload: unknown, created: Date): Pr
       overrides.push([`/ppt/charts/chart${chartNo}.xml`, CT.chart]);
       srels.push({ id: "rId2", type: REL.chart, target: `../charts/chart${chartNo}.xml` });
     }
+    if (built.image) {
+      const a = assets.get(assetKey(built.image))!;
+      const file = `image${[...assets.keys()].indexOf(assetKey(built.image)) + 1}.${a.type}`;
+      files[`ppt/media/${file}`] = a.bytes;
+      srels.push({ id: "rId2", type: REL.image, target: `../media/${file}` });
+    }
     files[`ppt/slides/_rels/slide${n}.xml.rels`] = relsXml(srels);
     overrides.push([`/ppt/slides/slide${n}.xml`, "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"]);
     rels.push({ id: `rId${n + 1}`, type: REL.slide, target: `slides/slide${n}.xml` });
@@ -243,6 +268,8 @@ export async function buildPptx(doc: DocIR, payload: unknown, created: Date): Pr
       ["rels", CT.rels],
       ["xml", CT.xml],
       ["xlsx", CT.embeddedXlsx],
+      ["png", "image/png"],
+      ["jpeg", "image/jpeg"],
     ],
     overrides,
   );

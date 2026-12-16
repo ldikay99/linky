@@ -12,10 +12,10 @@ import type { FileDoc, FileDocBody, UserRow } from "../store/db.js";
 import { buildDocument, contentOf, parseSpec, type Built } from "./build.js";
 import { ACTIONS, applyChanges, type Change } from "./change.js";
 import { readEmbedded } from "./ooxml.js";
-import { outline, readPieces } from "./pieces.js";
+import { outline, pieces, readPieces, same, titleOf } from "./pieces.js";
 import { chartTable } from "./plain.js";
-import { SpecError } from "./resolve.js";
-import { SPEC_KEYS, docSpec, type DocSpec } from "./spec.js";
+import { SpecError, resolveDoc } from "./resolve.js";
+import { SPEC_KEYS, docSpec, type BlockSpec, type DocSpec } from "./spec.js";
 import { DOCUMENT_TOOLS, MODEL_KEYS } from "./tools.js";
 import { ensureAllTotals } from "./totals.js";
 
@@ -32,6 +32,7 @@ export const DOCUMENT_LABELS: Record<string, string> = {
   documento_crear: "Armando el documento",
   hoja_crear: "Armando la hoja de cálculo",
   presentacion_crear: "Armando la presentación",
+  diagrama_crear: "Dibujando el diagrama",
   documento_cambiar: "Cambiando el documento",
   documento_leer: "Leyendo el documento",
 };
@@ -48,6 +49,8 @@ const MEDIA: Record<DocFormat, { mediaType: string; kind: FileKind }> = {
   rtf: { mediaType: "application/rtf", kind: "doc" },
   json: { mediaType: "application/json", kind: "text" },
   xml: { mediaType: "application/xml", kind: "text" },
+  png: { mediaType: "image/png", kind: "image" },
+  svg: { mediaType: "image/svg+xml", kind: "image" },
 };
 export { MEDIA as DOCUMENT_MEDIA };
 
@@ -55,7 +58,7 @@ const NAMES = new Set(DOCUMENT_TOOLS.map((t) => t.name));
 export const isDocumentTool = (name: string) => NAMES.has(name);
 const EXTENSION = new RegExp(`\\.(${DOC_FORMATS.join("|")})$`, "i");
 /** El formato de cada herramienta de crear, si el asistente no lo dice. */
-const DEFAULT: Record<string, DocFormat> = { documento_crear: "docx", hoja_crear: "xlsx", presentacion_crear: "pptx" };
+const DEFAULT: Record<string, DocFormat> = { documento_crear: "docx", hoja_crear: "xlsx", presentacion_crear: "pptx", diagrama_crear: "png" };
 
 const authorOf = (u: Pick<UserRow, "name" | "email">) => u.name.trim() || u.email?.split("@")[0] || "Autor";
 
@@ -66,12 +69,25 @@ function withCover(spec: unknown): unknown {
   return { ...s, diapositivas: [{ diseno: "portada", titulo: s.titulo.slice(0, 120), ...(typeof s.subtitulo === "string" && s.subtitulo ? { subtitulo: s.subtitulo } : {}) }, ...s.diapositivas] };
 }
 
+/** Las imágenes de un documento salen de los adjuntos de la misma persona. */
+const imagesOf = (files: Files, userId: string) => async (id: string) => {
+  const f = await files.read(userId, id);
+  return f && { name: f.row.name, mediaType: f.row.mediaType, bytes: f.bytes };
+};
+
+/** Un diagrama solo es un documento de una pieza: así se cambia, se versiona y se pasa a otro formato como los demás. */
+function diagramDoc(input: Input): Input {
+  const { formato, nombre, colorPrincipal, letra, idioma, ...d } = input;
+  const look = Object.fromEntries(Object.entries({ nombre, colorPrincipal, letra, idioma }).filter(([, v]) => v !== undefined));
+  return { formato, titulo: d.titulo, autoria: false, ...look, secciones: [{ titulo: "", bloques: [{ tipo: "diagrama", ...d }] }] };
+}
+
 /** Guarda lo armado como versión del documento, muestra su tarjeta y le cuenta al asistente qué quedó. */
 async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: FileDoc | null; changes: string[] }): Promise<DocOutcome> {
   const base = fileBase((o.name ?? b.spec.nombre ?? b.spec.titulo).replace(EXTENSION, ""));
   const ids: Array<{ id: string; nombre: string; version: number }> = [];
   for (const f of b.files) {
-    const body: FileDocBody = { v: 1, spec: b.spec, autor: b.ir.autor, fecha: b.ir.fecha, formato: b.format, cambios: o.changes, ...(b.measure ? { medida: b.measure } : {}) };
+    const body: FileDocBody = { v: 1, spec: b.spec, autor: b.ir.autor, fecha: b.ir.fecha, formato: b.format, cambios: o.changes, ...(b.measure ? { medida: b.measure } : {}), ...(Object.keys(b.sizes).length ? { imagenes: b.sizes } : {}) };
     const { row, version } = await ctx.files.saveGenerated(ctx.user.id, ctx.conversationId, f.part ? fileBase(`${base} - ${f.part}`) : base, b.format, f.bytes, { from: o.from ?? null, body });
     const file: Attachment = { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size };
     ctx.deliver?.({ file, version, format: b.format, ...(b.measure ? { size: b.measure } : {}), ...(o.changes.length ? { changes: o.changes.slice(0, 12) } : {}) });
@@ -80,7 +96,7 @@ async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: Fil
   const unit = b.measure && `${b.measure.n} ${b.measure.n === 1 ? b.measure.unidad : `${b.measure.unidad}s`}`;
   return {
     ok: true,
-    text: JSON.stringify({ ...ids[0], ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? "sin páginas (es un archivo de texto)", ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
+    text: JSON.stringify({ ...ids[0], ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? (b.format === "png" || b.format === "svg" ? "una imagen" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
   };
 }
 
@@ -106,6 +122,43 @@ const WHOLE = new Set(SPEC_KEYS.doc.filter((k) => !["formato", "nombre", "seccio
 /** El nombre del documento sin la versión ni la extensión. */
 const plainName = (name: string) => name.replace(EXTENSION, "").replace(/ v\d+$/, "");
 
+/** Una pieza como bloque suelto, con sus datos dentro: sirve en otro documento o como imagen. */
+function standalone(spec: DocSpec, ref: string, who: { author: string; today?: string }): BlockSpec {
+  const all = pieces(spec);
+  const p = all.get(ref.trim().toLowerCase()) ?? [...all.values()].find((x) => titleOf(x) && same(titleOf(x)!, ref));
+  if (!p || p.kind === "doc" || p.kind === "seccion" || p.kind === "diapositiva") throw expected(`«${ref}» no es una gráfica, tabla, diagrama o imagen de ese documento.`, 422);
+  if (p.kind === "bloque") return p.node;
+  if (p.kind === "parte") return { tipo: p.slot, ...p.node } as BlockSpec;
+  if (p.kind === "nodo") return { tipo: "diagrama", ...p.diagram };
+  if (p.kind === "dibujo") {
+    const { ubicacion: _u, ...d } = p.node;
+    return d as BlockSpec;
+  }
+  const ir = resolveDoc(spec, { author: who.author, today: who.today ?? "2000-01-01" });
+  const sheet = p.kind === "hoja" ? p.node : p.sheet;
+  const h = ir.hojas[spec.hojas!.indexOf(sheet)];
+  if (p.kind === "hoja") return { tipo: "tabla", titulo: h.nombre, columnas: h.columnas, filas: h.filas.map((r) => r.map((c) => (c !== null && typeof c === "object" ? c.v : c))), totales: h.totales };
+  const { rango: _r, ancla: _a, aparte: _p, porPunto: _c, formato2: _f, etiqueta, etiquetas, totales, ...g } = h.graficas[sheet.graficas!.indexOf(p.node)];
+  return { tipo: "grafica", ...g, ...(g.grafica === "histograma" ? { grafica: "columnas" as const } : {}), etiquetas: etiquetas ? (etiqueta ?? true) : false, ...(totales ? { totales: g.categorias.filter((_, i) => totales[i]) } : {}) };
+}
+
+/** Trae una pieza de otro documento de la persona (la que se diga, o su primera figura), con lo que se quiera cambiar encima. */
+async function borrow(v: Record<string, unknown>, ctx: DocContext): Promise<Record<string, unknown>> {
+  const { de, tipo: _t, ...over } = v;
+  const source = de && typeof de === "object" ? (de as { id?: unknown; en?: unknown }) : { id: de, en: undefined };
+  const id = String(source.id ?? "");
+  const f = await ctx.files.read(ctx.user.id, id);
+  if (!f) throw expected(`No hay un documento con id ${id} en esta cuenta.`, 404);
+  const made = await ctx.files.documentOf(ctx.user.id, id);
+  // Una imagen que subió la persona entra como imagen.
+  if (!made && f.row.kind === "image") return { tipo: "imagen", archivo: id, ...over };
+  const from = await open(ctx, id);
+  const first = [...pieces(from.spec)].find(([, p]) => p.kind === "graficaHoja" || p.kind === "dibujo" || (p.kind === "parte" && p.slot !== "tabla") || (p.kind === "bloque" && (p.node.tipo === "diagrama" || p.node.tipo === "grafica" || p.node.tipo === "imagen"))) ?? [...pieces(from.spec)].find(([, p]) => p.kind === "hoja" || (p.kind === "bloque" && p.node.tipo === "tabla") || p.kind === "parte");
+  const ref = typeof source.en === "string" && source.en.trim() ? source.en : first?.[0];
+  if (!ref) throw expected(`«${f.row.name}» no tiene una figura o tabla que traer: di cuál con {"de": {"id", "en"}}.`, 422);
+  return { ...(structuredClone(standalone(from.spec, ref, from.who)) as Record<string, unknown>), ...over };
+}
+
 async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const from = await open(ctx, input.id);
   const changes = [...(Array.isArray(input.cambios) ? input.cambios : [])] as Change[];
@@ -127,6 +180,7 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
     done.push(`Se volvió a la versión ${old.version}`);
   }
   if (changes.length) {
+    for (const c of changes) if (c.accion === "agregar" && c.valores?.de && !c.valores.nodo) c.valores = await borrow(c.valores, ctx);
     const r = applyChanges(spec, changes);
     spec = r.spec;
     done.push(...r.done);
@@ -137,10 +191,17 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
     spec = { ...spec, formato: format };
     if (format !== "csv") delete spec.separador;
   }
+  if (typeof input.solo === "string" && input.solo.trim()) {
+    const piece = standalone(spec, input.solo, from.who);
+    const title = (piece as { titulo?: string }).titulo;
+    done.push(`Solo ${title ? `«${title}»` : input.solo.trim()}`);
+    spec = { ...spec, formato: format, titulo: title ?? spec.titulo, autoria: false, secciones: [{ titulo: "", bloques: [piece] }] };
+    for (const k of ["hojas", "diapositivas", "portada", "subtitulo", "separador"] as const) delete spec[k];
+  }
   if (!done.length && !input.nombre) throw expected("Di qué cambia: «cambios», «formato», «volver» o «nombre».", 422);
   const name = typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : plainName(from.name);
   if (input.nombre) spec = { ...spec, nombre: fileBase(name) };
-  const b = await buildDocument(spec, from.who);
+  const b = await buildDocument(spec, { ...from.who, image: imagesOf(ctx.files, ctx.user.id) });
   return deliver(b, ctx, { name, from: back > 0 && source ? { ...source, fileId: source.fromId ?? source.fileId } : (from.doc ?? null), changes: done });
 }
 
@@ -167,8 +228,10 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
   try {
     if (name === "documento_cambiar") return await change(input, ctx);
     if (name === "documento_leer") return await read(input, ctx);
-    const spec = ensureAllTotals(parseSpec(withCover({ ...input, formato: input.formato ?? DEFAULT[name] })));
-    const b = await buildDocument(spec, { author: authorOf(ctx.user) });
+    const asked = { ...input, formato: input.formato ?? DEFAULT[name] };
+    if (Array.isArray(input.secciones)) for (const s of input.secciones as Array<{ bloques?: unknown }>) if (Array.isArray(s?.bloques)) s.bloques = await Promise.all(s.bloques.map((b: Record<string, unknown>) => (b?.de ? borrow(b, ctx) : b)));
+    const spec = ensureAllTotals(parseSpec(name === "diagrama_crear" ? diagramDoc(asked) : withCover(asked)));
+    const b = await buildDocument(spec, { image: imagesOf(ctx.files, ctx.user.id), author: authorOf(ctx.user) });
     return await deliver(b, ctx, { changes: [] });
   } catch (e) {
     if (isExpected(e)) return { ok: false, text: e.message };
@@ -205,7 +268,7 @@ export function versionPreview(d: FileDoc): DocIR | null {
   const p = docSpec.safeParse(d.body.spec);
   if (!p.success || !SHOWN.has(p.data.formato)) return null;
   try {
-    const ir = contentOf(p.data, { author: d.body.autor ?? "", today: d.body.fecha ?? "" });
+    const ir = contentOf(p.data, { author: d.body.autor ?? "", today: d.body.fecha ?? "", sizes: new Map(Object.entries(d.body.imagenes ?? {})) });
     // Un RTF lleva las gráficas como la tabla de sus datos: se muestra lo que tiene.
     if (p.data.formato !== "rtf") return ir;
     const plain = (b: BlockIR): BlockIR => (b.tipo === "grafica" ? { tipo: "tabla", ...(b.titulo ? { titulo: b.titulo } : {}), ...chartTable(b, ir.idioma), ...(b.fuente ? { fuente: b.fuente } : {}) } : b);
@@ -213,4 +276,13 @@ export function versionPreview(d: FileDoc): DocIR | null {
   } catch {
     return null;
   }
+}
+
+/** El mismo documento en otro formato para descargarlo una vez, sin crear otra versión. null: no es de la persona o no lo armó Linky. */
+export async function exportDocument(files: Files, user: Pick<UserRow, "id" | "name" | "email">, id: string, format: DocFormat): Promise<{ name: string; mediaType: string; bytes: Buffer } | null> {
+  const [f, d] = await Promise.all([files.read(user.id, id), files.documentOf(user.id, id)]);
+  const p = docSpec.safeParse(d?.body.spec);
+  if (!f || !d || !p.success) return null;
+  const b = await buildDocument({ ...p.data, formato: format, ...(format === "csv" ? {} : { separador: undefined }) }, { author: d.body.autor ?? authorOf(user), today: d.body.fecha, image: imagesOf(files, user.id) });
+  return { name: `${plainName(f.row.name)}.${format}`, mediaType: MEDIA[format].mediaType, bytes: b.bytes };
 }

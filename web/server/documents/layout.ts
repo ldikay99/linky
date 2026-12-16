@@ -13,6 +13,14 @@ export function pageOf(doc: Pick<DocIR, "orientacion">, side = 72, top = 72, bot
 /** Ancho y alto de una gráfica en puntos, en esa página. */
 export const chartBox = (c: ChartIR, page: PageSize, scale = 1) => chartSize(c, page.textW, { max: page.landscape ? 560 : undefined, maxH: page.h - page.top - page.bottom - 60, scale });
 
+/** Lo que se deja libre de alto para un diagrama o una imagen: su título, su pie y un poco de aire. */
+export const figureRoom = (page: PageSize) => ({ w: page.textW, h: page.h - page.top - page.bottom - 70 });
+/** Firmantes por fila según el ancho: tres caben bien en una hoja vertical. */
+export const signRows = <T>(list: T[], page: PageSize): T[][] => {
+  const per = list.length === 4 ? 2 : page.landscape ? 4 : 3;
+  return Array.from({ length: Math.ceil(list.length / per) }, (_, i) => list.slice(i * per, (i + 1) * per));
+};
+
 /** Tamaño de letra de una tabla (puntos): con muchas columnas se achica para que ninguna palabra se parta. */
 export const tableSize = (t: Pick<TableIR, "columnas">) => (t.columnas.length > 12 ? 7 : t.columnas.length > 9 ? 8 : t.columnas.length > 7 ? 9 : 10);
 

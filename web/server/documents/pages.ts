@@ -3,8 +3,9 @@
  * cuenta (los mismos tamaños, espacios y anchos de letra que escribe word.ts) para decirle a la persona un número que coincide con
  * el que verá, y para saber cuánto compactar si pidió un máximo.
  */
-import { formatValue, parseInline, type BlockIR, type DocIR, type TableIR } from "../../shared/documents.js";
-import { chartBox, columnShares, pageOf, tableSize } from "./layout.js";
+import { fitDiagram } from "../../shared/diagram/index.js";
+import { SIGN, formatValue, imageBox, parseInline, type BlockIR, type DocIR, type TableIR } from "../../shared/documents.js";
+import { chartBox, columnShares, figureRoom, pageOf, signRows, tableSize } from "./layout.js";
 
 /** Anchos de avance de Calibri (milésimas) del 32 al 126 y del 160 al 255, normal y negrita. */
 const REG = "226 326 401 498 507 715 682 221 303 303 498 498 250 306 252 386 507 507 507 507 507 507 507 507 507 507 268 268 498 498 498 463 894 579 544 533 615 488 459 631 623 252 319 520 420 855 646 662 517 673 543 459 487 642 567 890 519 487 468 307 386 307 498 498 291 479 525 423 525 498 305 471 525 229 239 455 229 799 525 527 525 525 349 391 335 525 452 715 433 453 395 314 460 314 498 226 326 498 507 498 507 498 498 393 834 402 512 498 306 507 394 339 498 336 334 292 550 586 252 307 246 422 512 636 671 675 463 579 579 579 579 579 579 763 533 488 488 488 488 252 252 252 252 625 646 662 662 662 662 662 498 664 642 642 642 642 487 517 527 479 479 479 479 479 479 773 423 498 498 498 498 229 229 229 229 525 525 527 527 527 527 527 498 529 525 525 525 525 453 525 453".split(" ").map(Number);
@@ -65,10 +66,13 @@ export function wordPages(doc: DocIR, k = 1): number {
   let forced = false;
   const jump = (hard = false) => {
     pages++;
+    beside = null;
     y = 0;
     after = 0;
     forced = hard;
   };
+  /** Una imagen con el texto al lado: hasta su pie, los renglones son más angostos. */
+  let beside: { take: number; bottom: number } | null = null;
   /** Un párrafo: espacio antes (no al comienzo de la página), sus líneas (de a dos como mínimo) y lo que va pegado a él. */
   const para = (n: number, lh: number, before: number, next: number, o: { whole?: boolean; keep?: number } = {}) => {
     const gap = y === 0 ? (forced ? before : 0) : Math.max(after, before);
@@ -101,6 +105,8 @@ export function wordPages(doc: DocIR, k = 1): number {
   const attached = ([b, ...rest]: BlockIR[]): number => {
     if (!b) return 0;
     if (b.tipo === "grafica") return captionH(b.titulo) + chartBox(b, page, k).h;
+    if (b.tipo === "diagrama") return captionH(b.titulo) + fitDiagram(b, figureRoom(page), { theme: doc.tema, lang: doc.idioma }).h;
+    if (b.tipo === "imagen") return b.alrededor ? 30 : imageBox(b, page.textW, figureRoom(page).h).h + sp(120);
     if (b.tipo === "tabla") {
       const t = rowsOf(b);
       return captionH(b.titulo) + t.head + (b.filas.length <= 14 ? t.rows.reduce((n, h) => n + h, 0) : (t.rows[0] ?? 0) + (t.rows[1] ?? 0));
@@ -113,7 +119,12 @@ export function wordPages(doc: DocIR, k = 1): number {
     switch (b.tipo) {
       case "parrafo": {
         const boxed = b.estilo !== "normal";
-        para(lines(b.texto, body, page.textW - (boxed ? 15 : 0)), line(body, leading), boxed ? sp(160) : 0, boxed ? sp(160) : sp(120), { whole: boxed });
+        // Al lado de una imagen, la parte de arriba del párrafo va más angosta.
+        const near = beside && y < beside.bottom ? beside : null;
+        const full = lines(b.texto, body, page.textW - (boxed ? 15 : 0));
+        const tight = near ? lines(b.texto, body, page.textW - near.take) : full;
+        const part = near ? Math.min(1, Math.max(0, near.bottom - y) / (tight * line(body, leading))) : 0;
+        para(Math.round(full + (tight - full) * part), line(body, leading), boxed ? sp(160) : 0, boxed ? sp(160) : sp(120), { whole: boxed });
         break;
       }
       case "subtitulo":
@@ -150,6 +161,28 @@ export function wordPages(doc: DocIR, k = 1): number {
         end(b.fuente);
         break;
       }
+      case "diagrama": {
+        const h = fitDiagram(b, figureRoom(page), { theme: doc.tema, lang: doc.idioma }).h;
+        if (b.titulo) para(lines(b.titulo, pt(21), page.textW, true), line(pt(21)), sp(240), sp(100), { keep: h });
+        para(1, h + 2, 0, 3, { whole: true });
+        end(b.fuente);
+        break;
+      }
+      case "imagen": {
+        const box = imageBox(b, page.textW, figureRoom(page).h);
+        if (b.alrededor) {
+          if (y + box.h > room) jump();
+          beside = { take: box.w + 11, bottom: y + box.h + 7 };
+          break;
+        }
+        para(1, box.h + 2, sp(120), sp(b.pie ? 40 : 160), { whole: true, keep: b.pie ? 16 : 0 });
+        if (b.pie) para(lines(b.pie, pt(18), page.textW), line(pt(18)), sp(80), sp(240));
+        break;
+      }
+      case "firmas":
+        for (const row of signRows(b.firmantes, page)) para(1, line(body) + SIGN.space + 8 + Math.max(1, ...row.map((s) => [s.nombre, s.cargo, s.fecha].filter(Boolean).length)) * 12.6, 0, 0, { whole: true });
+        para(1, 6, 0, sp(120));
+        break;
       case "salto":
         jump(true);
         break;

@@ -328,10 +328,22 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 | Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
 | Página web (html) | Un solo archivo que abre en cualquier navegador, con las gráficas dibujadas |
 | CSV, JSON y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un CSV por hoja |
+| Imagen (PNG y SVG) | Una gráfica, una tabla o un diagrama solos, con su título. Si el documento tiene varios, uno por archivo |
 
 **Gráficas:** columnas, barras horizontales, líneas, áreas, torta, dona, combinada con segundo eje, dispersión, histograma y
 cascada; apiladas o al 100 %. Puedes pedir colores por nombre o código (por serie o por punto), el orden, las etiquetas, los
 porcentajes, la leyenda, los nombres de los ejes y el tamaño.
+
+**Diagramas:** de flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental y
+arquitectura. Di los pasos con tus palabras: Linky los acomoda, los muestra en el chat y los descargas como PNG, SVG o PDF. En
+Word, Excel y PowerPoint entran como formas que puedes mover, escribir y colorear.
+
+**Imágenes:** las que subes al chat (JPEG, PNG, GIF o WebP), en el lugar que digas: a un lado con el texto corriendo junto a ella,
+con su tamaño, su pie y recortada en cuadrado, en círculo o a otra proporción. Linky no genera fotos ni ilustraciones.
+
+**Firmas:** sube una foto o imagen de tu firma y di dónde va. Linky le quita el fondo y la pone sobre la línea con el nombre, el
+cargo y la fecha. Para los demás firmantes deja la línea. Es la imagen de tu firma, no una firma digital certificada, y Linky nunca
+inventa ni imita una.
 
 **Cambiar algo:** dilo como se lo dirías a una persona. Cambia solo eso, crea otra versión y la tarjeta muestra qué cambió.
 
@@ -340,6 +352,9 @@ porcentajes, la leyenda, los nombres de los ejes y el tamaño.
 | «No, una dona», «mejor horizontales», «verde y gris», «sin colores», «más grande» | Cambia la gráfica; los datos siguen igual |
 | «Quita la tabla», «cámbiale el título», «ponla en la segunda hoja» | Cambia esa pieza y deja las demás |
 | «Agrega a Centro con 60 y ordénalo de mayor a menor» | Cambia las filas; los totales, las fórmulas y la gráfica siguen cuadrando |
+| «Agrega un paso antes de aprobar», «en horizontal», «ese en verde», «quita el tercero» | Cambia el diagrama y vuelve a unir las flechas |
+| «Mete este diagrama en el Word», «pon esta foto a la derecha», «fírmalo aquí» | Agrega la pieza donde dices |
+| «Dame solo el diagrama en imagen» | Saca esa pieza aparte |
 | «Pásalo a PDF», «ahora en Excel», «en txt» | El mismo contenido en otro formato. Al volver a Excel, las fórmulas siguen ahí |
 | «Que quepa en una página» | Ajusta la letra y los espacios hasta donde se lee bien; si no cabe, te dice en cuántas quedó |
 | «Vuelve a la anterior» | Recupera la versión anterior como una nueva |

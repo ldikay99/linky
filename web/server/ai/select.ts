@@ -25,7 +25,7 @@ export const BASE_TOOLS = [
 /** Cuántas se traen en el primer mensaje y en los siguientes; y hasta cuántas en total (al pasar, quedan las de este mensaje). */
 const FIRST = 6, NEXT = 4, MAX_TOOLS = 34;
 /** Una herramienta cuyo esquema pesa más que esto no entra por parecido: el modelo la pide por su nombre. */
-const HEAVY_CHARS = 6_000;
+const HEAVY_CHARS = 8_000;
 /** Secciones por mensaje y lo que pueden ocupar; una que apenas se parece no se manda. */
 const RULES = 2, RULE_CHARS = 4_500, RULE_FLOOR = 0.15;
 /** Un mensaje corto se entiende con lo último que dijo el asistente. */
