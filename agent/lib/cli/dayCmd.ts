@@ -8,6 +8,8 @@
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { googleFailureMessage, GoogleReadError } from "../browser/googleRead.js";
+import { loadBridge } from "../google/bridge.js";
+import { browserForbidden } from "../browser/shared.js";
 import { readCalendarDay, type CalendarDay } from "../calendar/export.js";
 import { gmailDay, type MailItem } from "../mail/gmail.js";
 import { holidayName } from "../ripor/holidays.js";
@@ -85,7 +87,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
       }
     }
     if (a.has("--mail")) {
-      if (googleSessionExpired) {
+      if (googleSessionExpired && !(await loadBridge())) {
         // Misma sesión de Google: no gastar otra espera para saber lo mismo.
         errores.correos = googleFailureMessage("sesion", "Gmail");
         mail = null;
@@ -131,7 +133,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
     .map(([k]) => k);
 
   const pasos: string[] = [];
-  if (googleSessionExpired) pasos.push("Google: la sesión venció. Ejecuta `npm run linky -- google login` y vuelve a pedir el día.");
+  if (googleSessionExpired) pasos.push(browserForbidden() ? "Google: conéctalo otra vez en Conectores › Google y vuelve a pedir el día." : "Google: la sesión venció. Ejecuta `npm run linky -- google login` y vuelve a pedir el día.");
   if (faltaron.length) pasos.push(`Día parcial: falta ${faltaron.join(", ")} (detalle en errores). Lo demás sí cargó.`);
   if (calendar?.aviso) pasos.push(calendar.aviso);
   if (!reg.orgs.length || !riporProfile?.setupComplete) {

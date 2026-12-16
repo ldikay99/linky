@@ -12,12 +12,14 @@ import { checkHuCeco } from "../azure/cecoHus.js";
 import { checkSprintRules } from "../azure/sprintRules.js";
 import { todayYmd } from "../planning/dates.js";
 import { lastGoogleSession, rememberGoogleSession } from "../browser/googleState.js";
-import { openSharedBrowser } from "../browser/shared.js";
+import { browserForbidden, openSharedBrowser } from "../browser/shared.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { loadIcalAddress, probeIcal } from "../calendar/ical.js";
 import { googleAccount, hasGoogleSession } from "../chat/browser.js";
 import { loadChatConfig } from "../chat/config.js";
+import { chatWebhook } from "../chat/webhook.js";
 import { googleLink } from "../google/api.js";
+import { bridgeNotice, loadBridge } from "../google/bridge.js";
 import { googleAccessToken, GoogleAuthError } from "../google/oauth.js";
 import { listAzureRepos } from "../dev/azureRepos.js";
 import { loadDevConfig } from "../dev/git.js";
@@ -107,12 +109,14 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
       detail: major >= 26 ? `Node ${process.versions.node}` : `Node ${process.versions.node} (recomendado: Node 26 LTS)`,
       fix: major >= 24 ? undefined : "Instala Node.js 26 (LTS)",
     });
-    checks.push(
-      attempt("navegador", async () => {
-        await import("playwright-core");
-        return { ok: true, detail: "playwright-core instalado (solo para logins y Google)" };
-      }),
-    );
+    if (!browserForbidden()) {
+      checks.push(
+        attempt("navegador", async () => {
+          await import("playwright-core");
+          return { ok: true, detail: "playwright-core instalado (solo para logins y Google)" };
+        }),
+      );
+    }
     checks.push(
       attempt("llavero", async () => {
         const store = await resolveRiporSecretStore();
@@ -214,6 +218,18 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
         }).then((c) => ({ ...c, cuenta: link.account.email })),
       );
     }
+    // Puente de Linky: lo último que reportó. Si dejó de hacerlo o Google no dio un permiso, no está bien.
+    const bridge = link ? null : await loadBridge();
+    if (bridge) {
+      const denied = bridge.problemas;
+      checks.push({
+        area: "google puente",
+        ok: !bridge.atrasado && !denied.length,
+        detail: bridgeNotice(bridge) ?? (denied.length ? `Google no dio permiso para ${denied.join(", ")}` : "Calendar, Gmail y Hojas de cálculo por el Puente de Linky"),
+        cuenta: bridge.cuenta,
+        ...(bridge.atrasado ? { fallo: "vencida" as const } : denied.length ? { fallo: "revisar" as const } : {}),
+      });
+    }
     const address = await resolveRiporSecretStore().then(loadIcalAddress, () => null);
     if (address) {
       const read = await attempt("google calendar", async () => {
@@ -223,8 +239,8 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
       ical = read;
       checks.push(read);
     }
-    if (link) {
-      // Con la cuenta conectada, el navegador de Linky no hace falta.
+    if (link || bridge || browserForbidden()) {
+      // Con la cuenta conectada el navegador no hace falta; en un servidor para otras personas, nunca se abre.
     } else if (!opts.skipBrowser) {
       checks.push(
         attempt("google", async () => {
@@ -255,10 +271,13 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
   }
 
   if (want("chat")) {
-    const chat = await loadChatConfig(opts.dataDir);
+    const space = chatWebhook();
+    const chat = space || browserForbidden() ? null : await loadChatConfig(opts.dataDir);
     const noGoogle = chat && (await lastGoogleSession(opts.dataDir))?.ok === false;
     checks.push(
-      !chat
+      space
+        ? { area: "chat", ok: true, detail: `${space.title} (enlace del espacio)`, cuenta: space.title }
+        : !chat
         ? { area: "chat", ok: false, detail: "Sin chat de reporte (opcional)", fix: "npm run linky -- chat login", fallo: "falta" }
         : {
             area: "chat",
