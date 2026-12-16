@@ -29,6 +29,7 @@
     "web:dev": "npm --prefix web run dev",
     "web:test": "npm --prefix web test",
     "web:test:pg": "node web/scripts/test-postgres.mjs",
+    "web:demo": "npm --prefix web run build && npm --prefix web run demo --",
     "web:cuentas": "npm --prefix web run cuentas --",
     "web:respaldos": "npm --prefix web run respaldos --",
     "docker:init": "node web/scripts/docker-init.mjs",

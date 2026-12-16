@@ -32,6 +32,10 @@ export type RemindersDeps = {
   /** Espacio de Linky de la persona (sus conectores); solo se usa con el revisor por defecto. */
   workspaceFor?: (user: UserRow) => Workspace;
   runCheck?: RunCheck;
+  /** Llegó la hora y falta registrar algo: se avisa una vez al día. */
+  onPending?: (user: UserRow, text: string) => Promise<void>;
+  /** Cambió lo pendiente de la persona. */
+  onChange?: (user: UserRow) => void;
   now?: () => number;
   /** Cada cuánto despierta el planificador. */
   tickMs?: number;
@@ -89,13 +93,17 @@ export function createReminders(deps: RemindersDeps) {
         await store.syncReminders(user.id, { pending: [], resolve: false, runDay, checkedAt: t });
         return true;
       }
-      await store.syncReminders(user.id, {
+      const { created, resolved } = await store.syncReminders(user.id, {
         pending: r.diasPendientes.map((d) => ({ day: d.fecha, reasons: d.motivos as PendingSource[] })),
         // Si una fuente falló, lo que se ve es parcial: se agregan días pero no se da ninguno por resuelto.
         resolve: !failed,
         runDay,
         checkedAt: t,
       });
+      if (created || resolved) deps.onChange?.(user);
+      // El aviso sale con la revisión de la hora elegida; si una fuente falló, apenas aparezca el pendiente.
+      const first = runDay ? prefs.lastRunDay !== runDay : created > 0 && clock.hhmm >= prefs.hour;
+      if (first && r.diasPendientes.length) await deps.onPending?.(user, reminderText(r.diasPendientes.map((d) => ({ fecha: d.fecha, motivos: d.motivos as PendingSource[] }))));
       return true;
     } finally {
       running.delete(user.id);
@@ -110,7 +118,12 @@ export function createReminders(deps: RemindersDeps) {
     const t = now();
     const clock = localClock(t);
     const sinceLast = prefs.lastCheckedAt === null ? Infinity : t - prefs.lastCheckedAt;
-    if (isRequiredDay(clock.day) && clock.hhmm >= prefs.hour && prefs.lastRunDay !== clock.day) return sinceLast >= RETRY_MS;
+    if (isRequiredDay(clock.day) && clock.hhmm >= prefs.hour && prefs.lastRunDay !== clock.day) {
+      // La revisión de la hora elegida no espera: el plazo entre intentos cuenta solo desde uno hecho después de esa hora.
+      const last = prefs.lastCheckedAt === null ? null : localClock(prefs.lastCheckedAt);
+      const tried = last !== null && last.day === clock.day && last.hhmm >= prefs.hour;
+      return !tried || sinceLast >= RETRY_MS;
+    }
     if (sinceLast >= REFRESH_MS && (await store.reminders(user.id)).length) return true;
     return false;
   }

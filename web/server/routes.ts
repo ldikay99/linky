@@ -21,11 +21,12 @@ import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
 import { registerAzureRoutes } from "./azure.js";
-import { createRequests } from "./linky/requests.js";
 import { registerGoogleRoutes } from "./google.js";
 import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
+import type { AutomationDeps } from "./work/automations.js";
+import { createWork, registerWorkRoutes, type Work } from "./work/index.js";
 import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 import type { Argon2Params } from "./security/password.js";
@@ -69,7 +70,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: { now?: () => number; judge?: AutomationDeps["judge"] } },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -79,10 +80,40 @@ export function registerRoutes(
   const platform = deps.platform ?? createPlatform(config, store);
   const hours = deps.hours ?? createHoursReports();
   watchServerErrors(app, platform);
-  const reminders = deps.reminders ?? createReminders({ store, workspaceFor: (u) => workspaces.forUser(u) });
   const jobs = createJobs();
+  // Mensajes, automatizaciones y avisos. Un pedido programado corre como un chat más de la persona.
+  const work: Work = createWork({
+    store,
+    tenancy: config.tenancy,
+    ai,
+    workspaceFor: (u) => workspaces.forUser(u),
+    log: app.log,
+    ...deps.workOptions,
+    async runChat(u, conversationId, text) {
+      await jobs.room(u.id);
+      let said = "";
+      await jobs.start(
+        u.id,
+        conversationId,
+        async (emit, signal, live) => {
+          try {
+            await runTurn({ ...deps, hours, work: { ...work, scheduled: true } }, (await store.userById(u.id)) ?? u, conversationId, { kind: "message", text, attachments: [] }, emit, signal, live);
+          } catch (e) {
+            if (!isExpected(e)) app.log.error(e);
+            emit({ type: "done" });
+          }
+        },
+        (e) => void (e.type === "text" && (said += e.delta)),
+      ).ended;
+      return { said, waiting: (await store.pendingApprovals(u.id, conversationId)).length };
+    },
+  });
+  const reminders = deps.reminders ?? createReminders({ store, workspaceFor: (u) => workspaces.forUser(u), onPending: (u, text) => work.notices.send(u.id, "recordatorio", { title: "Te falta registrar tu día", text, link: { tipo: "recordatorios" } }), onChange: (u) => work.live.publish(u.id, { tipo: "cambio", de: "recordatorios" }) });
   // Antes de cerrar las conexiones: cada turno se corta, guarda lo que lleva y avisa.
-  app.addHook("preClose", () => jobs.shutdown());
+  app.addHook("preClose", async () => {
+    work.automations.stop();
+    await jobs.shutdown();
+  });
   const user = (req: FastifyRequest) => req.user!;
   const ws = (req: FastifyRequest) => workspaces.forUser(user(req));
   const maxMb = Math.round(config.maxUploadBytes / 1024 / 1024);
@@ -289,7 +320,7 @@ export function registerRoutes(
         id,
         async (emit, signal, live) => {
           try {
-            await runTurn({ ...deps, hours }, u, id, turn, emit, signal, live);
+            await runTurn({ ...deps, hours, work }, u, id, turn, emit, signal, live);
             // Una escritura aprobada (Ripor o Azure) puede dejar el día al día: el recordatorio se revisa ya.
             if (turn.kind === "approval" && turn.approve) void reminders.check(u).catch(() => undefined);
           } catch (e) {
@@ -504,11 +535,12 @@ export function registerRoutes(
   registerReminderRoutes(app, { store, reminders });
 
   // ---- personas (solo admin)
-  registerAdminRoutes(app, { store, passwordParams: deps.passwordParams, onDisabled: (id) => jobs.stopAll(id, "stop") });
-  registerAzureRoutes(app, { store, workspaces, requests: createRequests(store, config.tenancy) });
+  registerAdminRoutes(app, { store, passwordParams: deps.passwordParams, onDisabled: (id) => (work.live.drop(id), jobs.stopAll(id, "stop")) });
+  registerWorkRoutes(app, work);
+  registerAzureRoutes(app, { store, workspaces, requests: work.people.requests });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });
-  return { jobs };
+  return { jobs, work, reminders };
 }

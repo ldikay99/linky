@@ -53,6 +53,9 @@ export type AppExtras = {
   hours?: HoursReports;
   /** Incorporación del área (p. ej. con las herramientas simuladas); por defecto, el diagnóstico de cada persona. */
   incorporation?: Incorporation;
+  /** Reloj y revisor de solicitudes simulados, y lo que arman las rutas (mensajes, automatizaciones). */
+  workOptions?: Parameters<typeof registerRoutes>[1]["workOptions"];
+  onRoutes?: (r: ReturnType<typeof registerRoutes>) => void;
   /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
   staticDir?: string;
 };
@@ -80,7 +83,8 @@ export async function makeApp(
   const base = createWorkspaces(config, t.keys, t.store);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  registerRoutes(app, { config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
+  const built = registerRoutes(app, { workOptions: extras.workOptions, config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
+  extras.onRoutes?.(built);
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {
     await app.register(fastifyStatic, { root: extras.staticDir, index: false, wildcard: false, serveDotFiles: false });
@@ -110,7 +114,7 @@ export class Browser {
     readonly a: App,
     readonly ip = "203.0.113.10",
   ) {}
-  async req(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: unknown): Promise<Reply> {
+  async req(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: unknown): Promise<Reply> {
     const headers: Record<string, string> = { host: HOST };
     if (this.sid) headers.cookie = `${SESSION_COOKIE}=${this.sid}`;
     if (method !== "GET") Object.assign(headers, { origin: ORIGIN, "x-linky-csrf": this.csrf, "content-type": "application/json" });

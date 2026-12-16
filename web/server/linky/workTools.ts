@@ -1,0 +1,167 @@
+/**
+ * Mensajes y automatizaciones para el asistente. Leer no pide nada; enviar un mensaje, guardar y borrar una automatización
+ * pasan por la tarjeta de permiso, que la arma el servidor con los datos ya validados (no con lo que diga el modelo).
+ */
+import { z } from "zod";
+import type { ApprovalCard } from "../../shared/protocol.js";
+import { firstError } from "../../shared/schemas.js";
+import { WorkSchemas, automationSchema } from "../../shared/work.js";
+import { isExpected } from "../errors.js";
+import type { UserRow } from "../store/db.js";
+import type { Work } from "../work/index.js";
+import { describe, whenText } from "../work/when.js";
+
+type Ctx = { user: UserRow; work?: Work };
+type Input = Record<string, unknown>;
+type Outcome = { ok: boolean; text: string; outcome?: string[] };
+/** `ask`: por qué se pregunta en modo Normal (null: es de rutina). `always`: también en Acceso total. */
+export type WorkCard = ApprovalCard & { key: string; backing: { ask: string | null; always?: boolean } };
+
+const str = (description: string) => ({ type: "string", description });
+const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+const automationJson = (() => {
+  const { $schema: _s, ...json } = z.toJSONSchema(automationSchema, { io: "input", unrepresentable: "any" }) as Record<string, unknown> & { properties: Record<string, unknown> };
+  return { ...json, properties: { id: str("ID de la que se cambia (vacío = una nueva). Al cambiarla, manda la automatización completa."), ...json.properties } };
+})();
+
+export const WORK_LABELS: Record<string, string> = {
+  mensajes: "Leyendo tus mensajes",
+  mensaje_enviar: "Enviando un mensaje",
+  automatizaciones: "Revisando tus automatizaciones",
+  automatizacion_guardar: "Guardando la automatización",
+  automatizacion_borrar: "Borrando la automatización",
+  automatizacion_ejecutar: "Ejecutando la automatización",
+};
+
+export const WORK_APPROVALS: Record<string, string> = {
+  mensaje_enviar: "Enviar mensaje",
+  automatizacion_guardar: "Guardar automatización",
+  automatizacion_borrar: "Borrar automatización",
+};
+
+export const WORK_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
+  {
+    name: "mensajes",
+    description: "Mensajes de la persona con otras personas de Linky (su líder, su equipo, compañeros). Sin persona: con quién puede hablar, lo último de cada chat y lo que falta por leer. Solo lectura.",
+    schema: object({ persona: str("Nombre, correo o «mi líder». Vacío = todos los chats.") }),
+  },
+  {
+    name: "mensaje_enviar",
+    description: "Le escribe a otra persona de Linky a nombre de quien conversa, solo cuando lo pide. Para pedirle al líder una HU o un cambio que su rol no hace, lider_pedir.",
+    schema: object({ persona: str("Nombre, correo o «mi líder»."), texto: str("El mensaje, listo para enviar."), items: { type: "array", items: { type: "number" }, description: "HU o Tasks de las que habla." } }, ["persona", "texto"]),
+  },
+  {
+    name: "automatizaciones",
+    description: "Automatizaciones de la persona: qué hace cada una, cuándo, su próxima vez y lo último que pasó. Con id, también su historial. Solo lectura.",
+    schema: object({ id: str("ID de una automatización.") }),
+  },
+  {
+    name: "automatizacion_guardar",
+    description:
+      "Crea o cambia una automatización: algo que Linky hace solo, en un día y hora, ciertos días de la semana o cuando llega una solicitud del equipo (líder). " +
+      "Puede recordar algo, cambiar HU y Tasks (elegidas por id, o las que cumplan un filtro el día que corra), correr un pedido al asistente o convertir solicitudes en HU con los criterios del líder. " +
+      "sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle.",
+    schema: automationJson,
+  },
+  { name: "automatizacion_borrar", description: "Borra una automatización de la persona. Para pausarla, automatizacion_guardar con activa en false.", schema: object({ id: str("ID de la automatización.") }, ["id"]) },
+  { name: "automatizacion_ejecutar", description: "Corre ahora una automatización de la persona, sin esperar su hora. Un cambio en Azure pide permiso igual que a su hora.", schema: object({ id: str("ID de la automatización.") }, ["id"]) },
+];
+const NAMES = new Set(WORK_TOOLS.map((t) => t.name));
+export const isWorkTool = (name: string) => NAMES.has(name);
+/** Sin otras personas (modo single) no hay mensajes; un turno lanzado por una automatización no maneja automatizaciones. */
+export function workToolAllowed(name: string, work: Work | undefined, multi: boolean): boolean {
+  if (!work) return false;
+  return name.startsWith("mensaje") ? multi : !work.scheduled || name === "automatizaciones";
+}
+
+const OFF: Outcome = { ok: false, text: "Esta herramienta no está disponible aquí." };
+const message = (e: unknown) => {
+  if (isExpected(e)) return (e as Error).message;
+  throw e;
+};
+
+export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise<Outcome> {
+  const { work, user } = ctx;
+  if (!work) return OFF;
+  try {
+    if (name === "mensajes") {
+      const who = typeof input.persona === "string" ? input.persona.trim() : "";
+      const day = (ms: number) => new Date(ms).toISOString().slice(0, 16).replace("T", " ");
+      if (!who) {
+        const t = await work.people.threads(user);
+        return { ok: true, text: JSON.stringify({ sinLeer: t.sinLeer, personas: t.hilos.map((h) => ({ nombre: h.persona.nombre, correo: h.persona.correo, rol: h.persona.rol, ...(h.persona.miLider ? { esTuLider: true } : {}), ...(h.persona.miEquipo ? { esDeTuEquipo: true } : {}), sinLeer: h.sinLeer, ...(h.ultimo ? { ultimo: { texto: h.ultimo.texto.slice(0, 200), utc: day(h.ultimo.creado) } } : {}) })) }) };
+      }
+      const other = await work.people.find(user, who);
+      const c = await work.people.conversation(user, other.id);
+      return { ok: true, text: JSON.stringify({ con: c.persona.nombre, mensajes: c.mensajes.slice(-30).map((m) => ({ de: m.de === user.id ? "la persona" : c.persona.nombre, texto: m.texto, utc: day(m.creado), ...(m.items.length ? { items: m.items } : {}), ...(m.solicitud ? { solicitud: m.solicitud } : {}), ...(m.automatico ? { automatico: true } : {}) })) }) };
+    }
+    if (name === "automatizaciones") {
+      const id = typeof input.id === "string" ? input.id.trim() : "";
+      const all = await work.automations.list(user);
+      const list = id ? all.automatizaciones.filter((a) => a.id === id) : all.automatizaciones;
+      const historial = id && list.length ? await work.automations.runs(user, id) : undefined;
+      return { ok: true, text: JSON.stringify({ zona: all.zona, automatizaciones: list.map(({ vistas, ...a }) => ({ ...a, cuandoEnPalabras: whenText(a.cuando), proxima: a.proxima ? new Date(a.proxima).toISOString() : null, items: vistas })), ...(historial ? { historial } : {}) }) };
+    }
+    if (name === "automatizacion_ejecutar") {
+      const r = await work.automations.runNow(user, String(input.id ?? ""));
+      return { ok: r.estado !== "fallida", text: JSON.stringify(r) };
+    }
+  } catch (e) {
+    return { ok: false, text: message(e) };
+  }
+  return { ok: false, text: "Esta escritura requiere la aprobación de la persona." };
+}
+
+/** La tarjeta de permiso, con los datos validados. `blocked` lo lee el modelo y corrige. */
+export async function workCard(name: string, input: Input, ctx: Ctx): Promise<WorkCard> {
+  const title = WORK_APPROVALS[name];
+  const blocked = (why: string): WorkCard => ({ title, summary: [], blocked: why, key: name, backing: { ask: null } });
+  const { work, user } = ctx;
+  if (!work) return blocked(OFF.text);
+  try {
+    if (name === "mensaje_enviar") {
+      const p = WorkSchemas.message.safeParse({ texto: input.texto, items: input.items ?? [] });
+      if (!p.success) return blocked(firstError(p.error));
+      const to = await work.people.find(user, String(input.persona ?? ""));
+      return { title, summary: [p.data.texto], fields: [{ label: "Para", value: `${to.name || to.email}` }, ...(p.data.items.length ? [{ label: "Sobre", value: p.data.items.map((i) => `#${i}`).join(", ") }] : [])], key: `${name}:${to.id}`, backing: { ask: "Lo lee otra persona." } };
+    }
+    if (name === "automatizacion_borrar") {
+      const a = await work.automations.one(user, String(input.id ?? ""));
+      return { title, summary: describe(a), key: `automatizacion:${a.id}`, backing: { ask: "Es un borrado.", always: true } };
+    }
+    const { id, ...rest } = input;
+    const p = automationSchema.safeParse(rest);
+    if (!p.success) return blocked(`${p.error.issues[0].path.join(".")}: ${firstError(p.error)}`);
+    if (id) await work.automations.one(user, String(id));
+    return { title: id ? "Cambiar automatización" : title, summary: describe(p.data, await work.automations.names()), key: `automatizacion:${String(id || p.data.nombre.toLowerCase())}`, backing: { ask: work.automations.unattended(p.data) ? "Después escribirá en Azure sin volver a preguntarte." : null } };
+  } catch (e) {
+    return blocked(message(e));
+  }
+}
+
+/** Aplica lo que la persona permitió. */
+export async function applyWork(name: string, input: Input, ctx: Ctx): Promise<Outcome> {
+  const { work, user } = ctx;
+  if (!work) return OFF;
+  try {
+    if (name === "mensaje_enviar") {
+      const p = WorkSchemas.message.safeParse({ texto: input.texto, items: input.items ?? [] });
+      if (!p.success) return { ok: false, text: firstError(p.error) };
+      const to = await work.people.find(user, String(input.persona ?? ""));
+      await work.people.send(user, to.id, p.data.texto, p.data.items);
+      return { ok: true, text: `Mensaje enviado a ${to.name || to.email}.`, outcome: [`Enviado a ${to.name || to.email}`] };
+    }
+    if (name === "automatizacion_borrar") {
+      await work.automations.remove(user, String(input.id ?? ""));
+      return { ok: true, text: "Automatización borrada.", outcome: ["Borrada"] };
+    }
+    const { id, ...rest } = input;
+    const p = automationSchema.safeParse(rest);
+    if (!p.success) return { ok: false, text: firstError(p.error) };
+    const a = await work.automations.save(user, p.data, id ? String(id) : undefined);
+    const next = a.proxima ? `Próxima vez: ${new Intl.DateTimeFormat("es-CO", { timeZone: (await work.automations.list(user)).zona, dateStyle: "full", timeStyle: "short" }).format(a.proxima)}` : a.cuando.tipo === "solicitud" ? "Activa: corre cuando llegue una solicitud" : "Pausada";
+    return { ok: true, text: JSON.stringify({ id: a.id, nombre: a.nombre, siguiente: next }), outcome: ["Guardada", next] };
+  } catch (e) {
+    return { ok: false, text: message(e) };
+  }
+}

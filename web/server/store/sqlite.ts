@@ -565,7 +565,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     async setReminderPrefs(userId, patch) {
       const cur = reminderPrefs(userId);
       db.prepare(
-        "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_run_day = CASE WHEN hour = excluded.hour THEN last_run_day END, enabled = excluded.enabled, hour = excluded.hour",
+        "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_run_day = CASE WHEN hour = excluded.hour THEN last_run_day END, last_checked_at = CASE WHEN hour = excluded.hour THEN last_checked_at END, enabled = excluded.enabled, hour = excluded.hour",
       ).run(userId, (patch.enabled ?? cur.enabled) ? 1 : 0, patch.hour ?? cur.hour);
       return reminderPrefs(userId);
     },

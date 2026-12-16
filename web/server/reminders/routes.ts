@@ -23,6 +23,8 @@ export function registerReminderRoutes(app: FastifyInstance, { store, reminders 
     // Apagados, no queda ninguno a la vista; al volver a activarlos se revisa de nuevo.
     if (body.enabled === false && prefs.enabled) await store.clearReminders(u.id);
     await store.audit(u.id, "reminders.settings", [body.enabled === undefined ? null : body.enabled ? "activados" : "apagados", body.hour ? `hora ${body.hour}` : null].filter(Boolean).join(", "));
+    // Con una hora que ya pasó, el aviso de hoy sale de una vez en lugar de esperar la siguiente pasada.
+    if (body.hour && body.hour !== prefs.hour) void reminders.due(u).then((d) => d && reminders.check(u)).catch(() => undefined);
     return reminders.view(u);
   });
 

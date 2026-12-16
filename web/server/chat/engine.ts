@@ -14,13 +14,14 @@ import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
-import { APPROVALS, LABELS, approvalCard, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
+import { APPROVALS, LABELS, buildToolSet, cardFor, runApproved, runTool, type ToolContext } from "../linky/tools.js";
 import { teamOf } from "../linky/access.js";
 import { createRequests } from "../linky/requests.js";
 import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { roleCan } from "../../shared/roles.js";
 import { askReason } from "../linky/permissions.js";
 import type { createWorkspaces } from "../linky/workspace.js";
+import type { Work } from "../work/index.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
 import { planLocal, summarizeLocal, todayIn } from "./local.js";
@@ -29,7 +30,7 @@ import { answered, fillMissingResults } from "./pending.js";
 export type Emit = (e: StreamEvent) => void;
 
 /** hours: informe de horas (para la herramienta del equipo); sin él, uno nuevo. */
-export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports };
+export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work };
 
 type StoredUserPart = { type: "text"; text: string } | { type: "attachment"; id: string; name: string; mediaType: string };
 
@@ -135,13 +136,15 @@ export type TurnInput =
  * Las horas del equipo para las herramientas (modo multi): de un líder, las personas que el admin puso a su cargo; de
  * admin, todas (ver linky/access.ts). Un usuario no las recibe.
  */
-function teamContext(deps: Deps, user: UserRow): Pick<ToolContext, "teamHours" | "requests"> {
-  if (deps.config.tenancy !== "multi") return {};
-  const requests = createRequests(deps.store, deps.config.tenancy);
-  if (!roleCan(user.role).teamView) return { requests };
+function teamContext(deps: Deps, user: UserRow): Pick<ToolContext, "teamHours" | "requests" | "work"> {
+  const { work } = deps;
+  if (deps.config.tenancy !== "multi") return { work };
+  const requests = work?.people.requests ?? createRequests(deps.store, deps.config.tenancy);
+  if (!roleCan(user.role).teamView) return { requests, work };
   const hours = deps.hours ?? createHoursReports();
   return {
     requests,
+    work,
     teamHours: async (sprint) => hours.team(await teamOf(deps.store, user), (u) => deps.workspaces.forUser(u), { sprint }),
   };
 }
@@ -410,7 +413,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     if (signal.aborted) return false;
     const id = randomUUID();
     // El permiso queda atado al preview que muestra la tarjeta (shownPreview), no al que haya al hacer clic.
-    const { shown, key, backing, ...card } = approvalCard(call.toolName, history, call.input);
+    const { shown, key, backing, ...card } = await cardFor(call.toolName, ctx, call.input);
     if (card.blocked) {
       // Sin vista previa vigente no hay nada que permitir: el asistente la prepara y vuelve a pedirlo.
       answer(call, `ERROR: ${card.blocked}`);

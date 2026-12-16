@@ -22,6 +22,7 @@ type Job = { userId: string; abort: AbortController; listeners: Set<Listener>; t
 export type Watch = { ended: Promise<void>; leave: () => void };
 
 const STOP_WAIT_MS = 5_000;
+const ROOM_WAIT_MS = 15 * 60_000;
 
 export function createJobs(max: number = LIMITS.workingChats) {
   const jobs = new Map<string, Job>();
@@ -51,6 +52,15 @@ export function createJobs(max: number = LIMITS.workingChats) {
     assertRoom(userId: string, conversationId?: string) {
       if (conversationId && jobs.has(key(userId, conversationId))) throw expected(MSG.busyConversation, 409);
       if (working(userId).length >= max) throw expected(MSG.tooManyWorking(max), 409);
+    },
+
+    /** Espera un lugar entre los chats que la persona tiene trabajando (para lo que Linky lanza por su cuenta). */
+    async room(userId: string, maxMs = ROOM_WAIT_MS): Promise<void> {
+      const until = Date.now() + maxMs;
+      while (working(userId).length >= max) {
+        if (Date.now() > until) throw expected("Tenías todos tus chats ocupados y no alcanzó a correr.", 409);
+        await new Promise((r) => setTimeout(r, 1_000));
+      }
     },
 
     start(userId: string, conversationId: string, run: RunJob, on: Listener): Watch {

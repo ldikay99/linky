@@ -19,8 +19,10 @@ import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, TaskCard, UserRow } from "../store/db.js";
 import type { Backing } from "./permissions.js";
+import type { Work } from "../work/index.js";
 import type { Requests } from "./requests.js";
 import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
+import { WORK_APPROVALS, WORK_LABELS, WORK_TOOLS, applyWork, isWorkTool, runWorkTool, workCard, workToolAllowed } from "./workTools.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
 export const LABELS: Record<string, string> = {
@@ -84,6 +86,7 @@ export const LABELS: Record<string, string> = {
   memoria_guardar: "Guardando en la memoria",
   memoria_buscar: "Buscando en la memoria",
   permiso_retirar: "Retirando un permiso pendiente",
+  ...WORK_LABELS,
 };
 
 /** Escrituras que esperan aprobación y el preview que la persona debe haber visto. */
@@ -96,6 +99,8 @@ export const APPROVALS: Record<string, { previews: string[]; title: string }> = 
   azure_day_apply: { previews: ["azure_day_preview"], title: "Crear y actualizar en Azure" },
   azure_delete_confirm: { previews: ["azure_delete"], title: "Enviar a la papelera de Azure" },
   chat_send: { previews: ["chat_draft"], title: "Enviar mensaje a Google Chat" },
+  // Sin vista previa aparte: la tarjeta sale de los datos de la propia llamada (workTools.ts).
+  ...Object.fromEntries(Object.entries(WORK_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
 };
 
 const PREVIEW_TOOLS = new Set(Object.values(APPROVALS).flatMap((a) => a.previews));
@@ -108,6 +113,8 @@ export type ToolContext = {
   teamHours?: (sprint?: string) => Promise<unknown>;
   /** Solicitudes entre una persona y su líder (modo multi). */
   requests?: Requests;
+  /** Mensajes y automatizaciones de la persona. */
+  work?: Work;
   conversationId: string;
   ws: Workspace;
   files: Files;
@@ -197,6 +204,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   let out: ToolOutcome;
   const { role } = ctx.user;
   if (!toolAllowed(name, role)) return { ok: false, text: "Esta herramienta no está disponible con tu rol." };
+  if (isWorkTool(name)) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? runWorkTool(name, input, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (name === "azure_day_preview") {
     // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
     try {
@@ -333,6 +341,9 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
   return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined, ...base };
 }
 
+/** La tarjeta de cualquier escritura que pide el modelo. */
+export const cardFor = async (name: string, ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> => (WORK_APPROVALS[name] ? workCard(name, input, ctx) : approvalCard(name, ctx.history, input));
+
 /**
  * Ejecuta una escritura YA permitida por la persona (clic en Permitir, o su modo de permiso). Corre hasta el final aunque se cierre la
  * pestaña: cortarla a mitad dejaría la escritura incierta (hecha en Azure o Ripor pero sin confirmar en Linky).
@@ -342,6 +353,7 @@ export async function runApproved(name: string, approval: Record<string, unknown
   // El rol se revisa otra vez antes de escribir (además, el CLI lo exige con LINKY_ACCESS).
   const denied = await roleDenies(name, ctx, approval);
   if (denied) return { ok: false, text: `No se escribió nada: ${denied}` };
+  if (WORK_APPROVALS[name]) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? applyWork(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
   const { shownPreview, ...input } = approval;
   if (CARDS[name] && typeof shownPreview === "string" && ctx.history.taskCards) return applyCard(name, shownPreview, input, ctx);
@@ -577,5 +589,6 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   const { role } = ctx.user;
   for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
   for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
+  for (const w of WORK_TOOLS) if (workToolAllowed(w.name, ctx.work, Boolean(ctx.requests))) add(w.name, w.description, w.schema);
   return set;
 }

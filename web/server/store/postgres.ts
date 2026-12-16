@@ -730,7 +730,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       asUser(userId, async (db) => {
         const cur = await readReminderPrefs(db, userId);
         await db.query(
-          "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET last_run_day = CASE WHEN reminder_prefs.hour = excluded.hour THEN reminder_prefs.last_run_day END, enabled = excluded.enabled, hour = excluded.hour",
+          "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET last_run_day = CASE WHEN reminder_prefs.hour = excluded.hour THEN reminder_prefs.last_run_day END, last_checked_at = CASE WHEN reminder_prefs.hour = excluded.hour THEN reminder_prefs.last_checked_at END, enabled = excluded.enabled, hour = excluded.hour",
           [userId, patch.enabled ?? cur.enabled, patch.hour ?? cur.hour],
         );
         return readReminderPrefs(db, userId);

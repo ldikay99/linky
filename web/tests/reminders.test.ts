@@ -131,6 +131,30 @@ describe.each(BACKENDS)("planificador de recordatorios (%s)", (backend) => {
     expect(view.reminders[1].text).not.toMatch(/\bIA\b|inteligencia|Claude/i);
   });
 
+  it("avisa una vez al día a la hora elegida, sin esperar por una revisión anterior; con otra hora vuelve a avisar", async () => {
+    const { store, ana, f } = await setup("2026-11-04 17:50");
+    const said: string[] = [];
+    const reminders = createReminders({ store, runCheck: f.runCheck, now: f.now, onPending: async (_u, text) => void said.push(text) });
+    f.box.next = result([["2026-11-04", ["ripor"]]]);
+    await store.syncReminders(ana.id, { pending: [], resolve: true, runDay: null, checkedAt: f.clock.t }); // revisada a las 17:50
+    f.clock.t = at("2026-11-04", "18:00");
+    expect(await reminders.tick()).toBe(1);
+    expect(said).toEqual([expect.stringContaining("miércoles 4 de noviembre")]);
+    f.clock.t = at("2026-11-04", "18:20");
+    await reminders.tick();
+    expect(said).toHaveLength(1);
+    await store.setReminderPrefs(ana.id, { hour: "18:21" });
+    f.clock.t = at("2026-11-04", "18:21");
+    expect(await reminders.tick()).toBe(1);
+    expect(said).toHaveLength(2);
+    // Con todo registrado no hay aviso.
+    f.box.next = result([]);
+    await store.setReminderPrefs(ana.id, { hour: "18:30" });
+    f.clock.t = at("2026-11-04", "18:30");
+    await reminders.tick();
+    expect(said).toHaveLength(2);
+  });
+
   it("desaparece solo cuando el día queda completo, en la siguiente revisión", async () => {
     const { store, ana, f, reminders } = await setup("2026-11-04 18:00");
     f.box.next = result([["2026-11-04", ["ripor"]]]);

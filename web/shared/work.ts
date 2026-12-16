@@ -71,7 +71,8 @@ export const doSchema = z.discriminatedUnion("tipo", [
     modo: z.enum(["crear", "preparar"]).default("preparar"),
     /** De quién (vacío: todo su equipo). */
     personas: z.array(id).max(200).default([]),
-    sprint: z.enum(["actual", "siguiente"]).default("actual"),
+    /** actual, siguiente o el nombre de un sprint. */
+    sprint: text(120).default("actual"),
     etiquetas: z.array(tag).max(10).default([]),
     /** Crear también las Tasks que la solicitud describa. */
     conTasks: z.boolean().default(false),

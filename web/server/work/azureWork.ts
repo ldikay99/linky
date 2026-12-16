@@ -1,0 +1,52 @@
+/**
+ * Azure para las automatizaciones: buscar, vista previa y aplicar, con el mismo CLI, la credencial y el alcance de su
+ * dueña. Aplicar exige la huella de la vista previa, como en el panel.
+ */
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import type { AzureApplied, AzureRow } from "../../shared/protocol.js";
+import { expected } from "../errors.js";
+import { cliError } from "../linky/cliError.js";
+import { cli, type Workspace } from "../linky/workspace.js";
+import type { Store, UserRow } from "../store/db.js";
+
+export type Plan = { file: string; snapshot: string; lines: string[]; avisos: string[] };
+export type WorkAction = Record<string, unknown>;
+
+export const dropPlan = (file: string) => rm(file, { force: true }).catch(() => undefined);
+
+export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace) {
+  return {
+    async find(user: UserRow, args: string[]): Promise<AzureRow[]> {
+      const r = await cli(workspaceFor(user), ["azure", "find", "--limit=200", ...args], { timeoutMs: 120_000 });
+      const items = (r.json as { items?: AzureRow[] } | null)?.items;
+      if (!r.ok || !items) throw expected(cliError(r.text), 422);
+      return items;
+    },
+    /** Vista previa de unos cambios. `blocked`: por qué no se pueden hacer; sin plan ni bloqueos, no hay nada que cambiar. */
+    async preview(user: UserRow, actions: WorkAction[]): Promise<{ plan: Plan | null; blocked: string[] }> {
+      const ws = workspaceFor(user);
+      const file = path.join(ws.scratchDir, `automatizacion-${randomUUID()}.json`);
+      const r = await cli(ws, ["azure", "manage", "preview", `--actions=${JSON.stringify(actions)}`, `--out=${file}`], { timeoutMs: 180_000 });
+      const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[]; avisos?: string[]; blockers?: string[] } | null;
+      if (!j?.snapshotHash) throw expected(cliError(r.text), 422);
+      if (j.blockers?.length || !j.mostrarAlUsuario?.length) {
+        await dropPlan(file);
+        return { plan: null, blocked: j.blockers ?? [] };
+      }
+      return { plan: { file, snapshot: j.snapshotHash, lines: j.mostrarAlUsuario, avisos: j.avisos ?? [] }, blocked: [] };
+    },
+    async apply(user: UserRow, file: string, snapshot: string): Promise<AzureApplied> {
+      const r = await cli(workspaceFor(user), ["azure", "manage", "apply", "--approve", `--snapshot=${snapshot}`, `--preview=${file}`], { timeoutMs: 300_000 });
+      await dropPlan(file);
+      const j = r.json as AzureApplied | null;
+      if (!j?.resultados) throw expected(cliError(r.text), 422);
+      await store.audit(user.id, "automation.azure", `${j.resultados.filter((x) => x.ok).length} de ${j.resultados.length} cambios`);
+      return j;
+    },
+  };
+}
+
+/** Lo que quedó, una línea por cambio. */
+export const outcomeOf = (r: AzureApplied) => r.resultados.map((x) => `${x.ok ? "" : "No quedó: "}${x.id && !x.detalle.includes(`#${x.id}`) ? `#${x.id} ` : ""}${x.detalle}`);

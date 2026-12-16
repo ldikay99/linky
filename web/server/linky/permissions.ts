@@ -11,7 +11,8 @@ import type { PermissionMode } from "../../shared/roles.js";
 import type { StoredHistory } from "../store/db.js";
 
 /** Lo que se guarda de la tarjeta para decidir y aplicar (ver taskCards en tools.ts). */
-export type Backing = { file?: string; assigned?: boolean };
+/** `ask` y `always`: ya se sabe si se pregunta (mensajes y automatizaciones, ver workTools.ts). */
+export type Backing = { file?: string; assigned?: boolean; ask?: string | null; always?: boolean };
 
 /** Estados a los que se avanza sin riesgo. Entregar, cerrar o cualquier otro se pregunta. */
 const SAFE_STATE = /^(?:\S{1,2}\s*[.)-]\s*)?(?:en\s+)?(?:planead[oa]|planeaci[oó]n|curso|progreso|new|to do|nuevo|por hacer|active|activ[oa]|doing|in progress)$/i;
@@ -75,7 +76,7 @@ async function manageRisk(b: Backing): Promise<{ borra?: boolean; why: string } 
   const fields = Object.keys(s.fields ?? {});
   const state = String(s.fields?.["System.State"] ?? "").trim();
   if (state && !SAFE_STATE.test(state)) return { why: `Cambia el estado a «${state}».` };
-  if (fields.some((f) => !SAFE_FIELDS.has(f) && f !== "System.IterationPath") || s.parentId) return { why: "Cambia campos que no son de rutina." };
+  if (fields.some((f) => !SAFE_FIELDS.has(f) && f !== "System.IterationPath" && f !== "System.History") || s.parentId) return { why: "Cambia campos que no son de rutina." };
   return avisos.length ? { why: String(avisos[0]).slice(0, 200) } : null;
 }
 
@@ -97,6 +98,7 @@ const RISK: Record<string, string> = {
 
 /** Por qué hay que pedir permiso para esta escritura, o null si se aplica sin preguntar. */
 export async function askReason(mode: PermissionMode, tool: string, history: StoredHistory, backing: Backing): Promise<string | null> {
+  if (backing.ask !== undefined) return mode === "total" && !backing.always ? null : backing.ask;
   if (deletes(tool, history)) return "Es un borrado.";
   if (tool === "azure_manage_apply") {
     const risk = await manageRisk(backing);
