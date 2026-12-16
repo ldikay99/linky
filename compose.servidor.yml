@@ -1,6 +1,6 @@
 # Linky en el servidor del área de Datos: modo multi (cuentas con contraseña), PostgreSQL y proxy TLS (Caddy)
 # publicado solo en la IP de la red interna. Configuración en .env.servidor (copia de .env.servidor.example).
-# Levantar: `npm run servidor:up`. Ver web/README.md, sección "Servidor del área".
+# Instalar y actualizar: `./servidor.sh` (Linux) o `npm run servidor:up`. Ver web/README.md, sección "Servidor del área".
 name: linky-servidor
 
 x-endurecido: &endurecido
@@ -68,6 +68,8 @@ services:
       LINKY_WEB_RESPALDO_RETENER: ${LINKY_WEB_RESPALDO_RETENER:-7}
       # Avisos de las alertas de la plataforma a Google Chat (vacío: solo el panel); ver web/README.md.
       LINKY_WEB_ALERTAS_CHAT_WEBHOOK: ${LINKY_WEB_ALERTAS_CHAT_WEBHOOK:-}
+      # Procesos de herramientas a la vez (vacío: según los núcleos y la memoria).
+      LINKY_WEB_MAX_PROCESOS: ${LINKY_WEB_MAX_PROCESOS:-}
       # Revisión programada de los recordatorios del registro diario (0 la apaga); ver web/README.md.
       LINKY_WEB_RECORDATORIOS: ${LINKY_WEB_RECORDATORIOS:-1}
     secrets:
@@ -86,8 +88,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    pids_limit: 256
-    mem_limit: 1g
+    # Cada herramienta que usa una persona es un proceso aparte: el servidor calcula cuántos caben en esta memoria.
+    pids_limit: 2048
+    mem_limit: ${LINKY_WEB_MEMORIA:-2g}
 
   postgres:
     <<: *endurecido

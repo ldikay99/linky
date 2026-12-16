@@ -3,11 +3,21 @@
  * preguntando a la vez dejaría el servidor sin memoria y todos esperarían más. Cuando se libera un puesto pasa primero
  * quien menos procesos tiene corriendo: una persona con varios chats no deja esperando a las demás.
  */
-import { availableParallelism } from "node:os";
+import { availableParallelism, totalmem } from "node:os";
 
 export type Slots = { run<T>(userId: string, fn: () => Promise<T>): Promise<T>; idle(userId: string, ms: number): Promise<void>; active(): number; waiting(): number };
 
-export const defaultSlots = () => Math.max(6, availableParallelism() * 2);
+const MB = 1024 * 1024;
+/** Lo que ocupa la web y lo que llega a ocupar cada proceso del CLI. */
+const BASE_MB = 512, EACH_MB = 130;
+
+/** Dos por núcleo y nunca más de los que caben en la memoria del contenedor: pasarse de ella lo mata con todos adentro. */
+export function defaultSlots(cores = availableParallelism(), limitBytes = process.constrainedMemory(), total = totalmem()): number {
+  const byCpu = Math.max(6, cores * 2);
+  // Sin límite, el sistema devuelve 0, nada o un número mayor que la memoria de la máquina.
+  if (!limitBytes || limitBytes >= total) return byCpu;
+  return Math.max(2, Math.min(byCpu, Math.floor((limitBytes / MB - BASE_MB) / EACH_MB)));
+}
 
 export function createSlots(max: number = defaultSlots()): Slots {
   const running = new Map<string, number>();

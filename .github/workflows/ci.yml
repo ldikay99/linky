@@ -73,8 +73,73 @@ jobs:
       - run: npm ci --prefix web
       - run: npm run web:test:pg
 
-  docker:
+  # El servidor del área de punta a punta en un Ubuntu limpio, con los mismos comandos de la guía: instalar, entrar con
+  # cada rol, reiniciar, actualizar, una actualización dañada que vuelve sola, y restaurar en una máquina sin datos.
+  servidor:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      URL: https://linky.ensayo.local
+      NODE_EXTRA_CA_CERTS: /tmp/linky/linky-ca.crt
     steps:
       - uses: actions/checkout@v7
-      - run: docker build -t linky-web:ci .
+        with: { fetch-depth: 0 }
+      - uses: actions/setup-node@v7
+        with: { node-version: "26" }
+      - name: Repositorio de prueba (para poder publicar versiones)
+        run: |
+          git config --global user.name ensayo && git config --global user.email ensayo@ensayo.local
+          git checkout -q -B ensayo
+          git clone -q --bare . /tmp/origen.git
+          git clone -q -b ensayo /tmp/origen.git /tmp/linky
+          git clone -q -b ensayo /tmp/origen.git /tmp/cambios
+          echo "$(ip -4 route get 1.1.1.1 | sed -n 's/.* src \([0-9.]*\).*/\1/p') linky.ensayo.local" | sudo tee -a /etc/hosts
+      - name: Instalar
+        working-directory: /tmp/linky
+        run: ./servidor.sh instalar --servidor linky.ensayo.local --correo admin@ensayo.local --nombre "Admin Ensayo" | tee /tmp/instalar.log
+      - name: Entrar con cada rol
+        working-directory: /tmp/linky
+        run: |
+          clave="$(sed -n 's/^Contraseña inicial[^:]*: //p' /tmp/instalar.log)"; rm /tmp/instalar.log
+          node web/scripts/ensayo-servidor.mjs crear "$URL" /tmp/estado.json admin@ensayo.local "$clave"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://linky.ensayo.local/)" = 308
+          test "$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: otro.ejemplo' https://linky.ensayo.local/)" = 421
+          docker stats --no-stream
+      - name: Reiniciar como si se apagara la máquina
+        working-directory: /tmp/linky
+        run: |
+          sudo systemctl restart docker
+          for i in $(seq 60); do curl -sf --cacert linky-ca.crt "$URL/api/health" && break; sleep 2; done
+          node web/scripts/ensayo-servidor.mjs revisar "$URL" /tmp/estado.json
+      - name: Actualizar a una versión nueva
+        run: |
+          cd /tmp/cambios && echo "" >> README.md && git commit -qam "version nueva" && git push -q
+          cd /tmp/linky && ./servidor.sh actualizar
+          test "$(git log -1 --format=%s)" = "version nueva"
+          node web/scripts/ensayo-servidor.mjs revisar "$URL" /tmp/estado.json
+      - name: Una versión dañada vuelve sola, con su base
+        run: |
+          cd /tmp/cambios
+          ultima="$(ls web/server/store/migrations/postgres | tail -1 | cut -c1-4)"
+          echo "CREATE TABLE ensayo_danado (id int);" > "web/server/store/migrations/postgres/$(printf '%04d' $((10#$ultima + 1)))_ensayo.sql"
+          echo "setTimeout(() => process.exit(1), 2000);" >> web/server/index.ts
+          git add -A && git commit -qm "version dañada" && git push -q
+          cd /tmp/linky
+          if ./servidor.sh actualizar; then echo "debía fallar" && exit 1; fi
+          test "$(git log -1 --format=%s)" = "version nueva"
+          ./servidor.sh estado
+          node web/scripts/ensayo-servidor.mjs revisar "$URL" /tmp/estado.json
+      - name: Restaurar el respaldo en una máquina sin datos
+        working-directory: /tmp/linky
+        run: |
+          c="docker compose --env-file .env.servidor -f compose.servidor.yml"
+          $c exec -T linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts ahora
+          respaldo="$($c exec -T linky-web sh -c 'ls -1 /respaldos' | grep '^respaldo-' | sort | tail -1)"
+          $c down && docker volume rm linky-servidor_linky-data linky-servidor_linky-pg-data
+          $c up -d --wait postgres
+          $c run --rm --no-deps linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts restaurar --desde "$respaldo" --destino /data/web
+          $c up -d --wait
+          node web/scripts/ensayo-servidor.mjs revisar "$URL" /tmp/estado.json
+      - if: failure()
+        working-directory: /tmp/linky
+        run: docker compose --env-file .env.servidor -f compose.servidor.yml logs --tail 80

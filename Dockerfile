@@ -15,7 +15,9 @@ RUN npm ci --ignore-scripts
 COPY web/package.json web/package-lock.json web/
 RUN npm ci --ignore-scripts --prefix web
 COPY . .
-RUN npm --prefix web run build \
+# Legible para el usuario del contenedor aunque quien clonó use permisos más cerrados.
+RUN chmod -R a+rX agent skills web/server web/shared web/package.json web/tsconfig.json package.json AGENTS.md \
+ && npm --prefix web run build \
  && npm audit --audit-level=low \
  && npm --prefix web audit --audit-level=low
 

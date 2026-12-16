@@ -29,6 +29,8 @@ private-ripor/
 
 # Web: clave maestra de Docker y recursos copiados de pdf.js en cada build
 .secrets/
+# Copias que hace servidor.sh antes de actualizar
+.copias-servidor/
 # Raíz de la CA del proxy del servidor del área (npm run servidor:ca)
 linky-ca.crt
 web/client/public/pdfjs/
