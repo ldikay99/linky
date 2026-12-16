@@ -1,14 +1,28 @@
-/** Medidas compartidas por los formatos de página (Word y PDF): cuánto ancho le toca a cada columna de una tabla. */
-import { formatValue, type Lang, type TableIR } from "../../shared/documents.js";
+/** Medidas compartidas por los formatos de página (Word y PDF): la hoja, el tamaño de una gráfica y el ancho de cada columna de una tabla. */
+import { chartSize } from "../../shared/chartScene.js";
+import { formatValue, type ChartIR, type DocIR, type Lang, type TableIR } from "../../shared/documents.js";
 
-/** Ancho total de una tabla en «caracteres» (solo importa la proporción). */
-const TOTAL = 88;
+/** Una página Carta en puntos, con sus márgenes; las dos orientaciones. */
+export type PageSize = { w: number; h: number; side: number; top: number; bottom: number; textW: number; textTwips: number; landscape: boolean };
+export function pageOf(doc: Pick<DocIR, "orientacion">, side = 72, top = 72, bottom = 65): PageSize {
+  const landscape = doc.orientacion === "horizontal";
+  const [w, h] = landscape ? [792, 612] : [612, 792];
+  return { w, h, side, top, bottom, textW: w - side * 2, textTwips: (w - side * 2) * 20, landscape };
+}
+
+/** Ancho y alto de una gráfica en puntos, en esa página. */
+export const chartBox = (c: ChartIR, page: PageSize, scale = 1) => chartSize(c, page.textW, { max: page.landscape ? 560 : undefined, maxH: page.h - page.top - page.bottom - 60, scale });
+
+/** Tamaño de letra de una tabla (puntos): con muchas columnas se achica para que ninguna palabra se parta. */
+export const tableSize = (t: Pick<TableIR, "columnas">) => (t.columnas.length > 12 ? 7 : t.columnas.length > 9 ? 8 : t.columnas.length > 7 ? 9 : 10);
 
 /**
  * Fracción del ancho para cada columna (suman 1). Primero cada columna recibe lo mínimo para que su encabezado y su palabra más
  * larga no se partan; lo demás se reparte según lo que cada una pide por encima de ese mínimo (texto largo pide más, un número poco).
  */
-export function columnShares(t: TableIR, lang: Lang): number[] {
+export function columnShares(t: TableIR, lang: Lang, textW = 468): number[] {
+  // Caracteres que caben a lo ancho con la letra de esta tabla.
+  const TOTAL = Math.round(textW / (tableSize(t) * 0.53));
   const cols = t.columnas.map((c, j) => {
     const cells = t.filas.slice(0, 80).map((r) => formatValue(r[j] ?? null, c.formato, c.decimales, lang));
     const longest = Math.max(0, ...cells.map((s) => s.length));

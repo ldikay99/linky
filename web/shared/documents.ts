@@ -1,11 +1,15 @@
 /**
- * Documentos de ofimática que arma el servidor (Word, Excel, PowerPoint, PDF, CSV y Markdown). Este archivo no depende de
+ * Documentos de ofimática que arma el servidor (Word, Excel, PowerPoint, PDF y los de texto: ver DOC_FORMATS). Este archivo no depende de
  * nada del servidor ni del navegador: lo comparten los generadores, la vista previa y las pruebas. Aquí viven el contenido
  * ya resuelto de un documento (DocIR), los límites, los colores y cómo se escriben los números y las fechas.
  */
 
-export const DOC_FORMATS = ["docx", "xlsx", "pptx", "pdf", "csv", "md"] as const;
+import { PALETTES, inkOn, mix, readable } from "./colors.js";
+
+export const DOC_FORMATS = ["docx", "xlsx", "pptx", "pdf", "csv", "md", "txt", "html", "rtf", "json", "xml"] as const;
 export type DocFormat = (typeof DOC_FORMATS)[number];
+/** Cómo se llama cada formato para la persona. */
+export const FORMAT_LABEL: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", csv: "CSV", md: "Markdown", txt: "Texto", html: "Página web", rtf: "Texto enriquecido", json: "JSON", xml: "XML" };
 
 /** Cada límite acota tamaño, tiempo de armado o legibilidad: un documento fuera de ellos se rechaza antes de generarlo. */
 export const DOC_LIMITS = {
@@ -34,6 +38,8 @@ export const DOC_LIMITS = {
   chartSeries: 10,
   /** Puntos (categorías) por serie. */
   chartPoints: 120,
+  /** Datos sueltos de una dispersión o de un histograma. */
+  chartRaw: 5_000,
   pieSlices: 24,
   nameChars: 80,
   sheetNameChars: 31,
@@ -53,24 +59,66 @@ export type Scalar = string | number | null;
 export type ColIR = { titulo: string; formato: Fmt; decimales: number; alinear: Align };
 export type TableIR = { titulo?: string; columnas: ColIR[]; filas: Scalar[][]; totales: boolean; fuente?: string };
 
-export type ChartKind = "columnas" | "barras" | "lineas" | "areas" | "torta";
-export type SeriesIR = { nombre: string; valores: Array<number | null> };
+export const CHART_KINDS = ["columnas", "barras", "lineas", "areas", "torta", "dona", "combinada", "dispersion", "histograma", "cascada"] as const;
+export type ChartKind = (typeof CHART_KINDS)[number];
+export type SeriesKind = "columnas" | "lineas" | "areas";
+export type SeriesIR = {
+  nombre: string;
+  valores: Array<number | null>;
+  /** Combinada: cómo se dibuja esta serie y si va en el segundo eje. */
+  tipo?: SeriesKind;
+  eje2?: boolean;
+  /** Dispersión: la coordenada X de cada punto. */
+  x?: number[];
+};
+export const LEGENDS = ["abajo", "arriba", "derecha", "izquierda", "no"] as const;
+export const LABEL_KINDS = ["valor", "porcentaje", "nombre"] as const;
 export type ChartIR = {
   grafica: ChartKind;
   titulo?: string;
   categorias: string[];
   series: SeriesIR[];
   apilada: boolean;
+  /** Apilada al 100 %: cada categoría suma el todo. */
+  porcentual?: boolean;
   formato: Fmt;
   decimales: number;
   etiquetas: boolean;
+  /** Qué dice cada etiqueta (valor por defecto; en torta y dona, porcentaje). */
+  etiqueta?: (typeof LABEL_KINDS)[number];
+  leyenda?: (typeof LEGENDS)[number];
+  /** Colores ya resueltos (RRGGBB). `porPunto`: uno por categoría en vez de uno por serie. */
+  colores: string[];
+  porPunto?: boolean;
   ejeX?: string;
   ejeY?: string;
+  /** Segundo eje de una combinada: nombre y formato propios. */
+  ejeY2?: string;
+  formato2?: { formato: Fmt; decimales: number };
+  minimo?: number;
+  maximo?: number;
+  cuadricula?: boolean;
+  /** Cascada: qué categorías son un total (parten de cero). */
+  totales?: boolean[];
+  /** Tamaño en centímetros; sin ellos, el de cada formato. */
+  ancho?: number;
+  alto?: number;
+  alinear?: Align;
   fuente?: string;
 };
 
+/** Una porción por categoría. */
+export const isRound = (k: ChartKind) => k === "torta" || k === "dona";
+/** El color de una serie o de uno de sus puntos. */
+export const chartColor = (c: Pick<ChartIR, "colores" | "porPunto" | "grafica">, serie: number, punto = 0) => c.colores[(c.porPunto || isRound(c.grafica) ? punto : serie) % c.colores.length];
+/** Dónde va la leyenda: la pedida o la que sirve (al lado en torta y dona, abajo con varias series, ninguna con una sola). */
+export const legendOf = (c: ChartIR): NonNullable<ChartIR["leyenda"]> => c.leyenda ?? (isRound(c.grafica) ? "derecha" : c.series.length > 1 ? "abajo" : "no");
+/** Cómo se dibuja cada serie. */
+export const seriesKind = (c: ChartIR, i: number): SeriesKind =>
+  c.grafica === "combinada" ? (c.series[i].tipo ?? (i === c.series.length - 1 && i > 0 ? "lineas" : "columnas")) : c.grafica === "lineas" ? "lineas" : c.grafica === "areas" ? "areas" : "columnas";
+
 export type BlockIR =
-  | { tipo: "parrafo"; texto: string; estilo: "normal" | "destacado" | "nota" }
+  | { tipo: "parrafo"; texto: string; estilo: "normal" | "destacado" | "nota"; alinear?: Align | "justificado" }
   | { tipo: "subtitulo"; texto: string }
   | { tipo: "lista"; items: string[]; ordenada: boolean }
   | ({ tipo: "tabla" } & TableIR)
@@ -82,7 +130,9 @@ export type SectionIR = { titulo: string; bloques: BlockIR[] };
 export type SheetCellIR = Scalar | { f: string; v: number | string | null };
 export type SheetChartIR = ChartIR & {
   /** Dónde están los datos en la hoja: columna de categorías, columnas de series y filas (1 = encabezado). */
-  rango: { categorias: string; series: string[]; desde: number; hasta: number };
+  rango: { categorias: string; series: string[]; desde: number; hasta: number; /** La hoja de los datos, si no es donde se ve. */ hoja?: string; /** Columna de X de cada serie (dispersión con varias). */ x?: string[] };
+  /** Lo que se grafica no está tal cual en la hoja (ordenado, agrupado en intervalos): sus datos van en una hoja aparte. */
+  aparte?: boolean;
   /** Esquina superior izquierda de la gráfica (columna y fila, desde 1). */
   ancla: { col: number; fila: number };
 };
@@ -101,29 +151,68 @@ export type DocIR = {
   /** Día de creación, AAAA-MM-DD. */
   fecha: string;
   portada: { detalle: string[] } | null;
+  tema: Theme;
+  /** Muestra «Elaborado por» y la fecha. */
+  autoria: boolean;
+  orientacion: "vertical" | "horizontal";
+  /** La persona eligió la orientación: no se cambia aunque una tabla sea ancha. */
+  orientacionPedida?: boolean;
+  /** Tope de páginas pedido: la letra y los espacios se ajustan hasta donde se siga leyendo bien. */
+  paginasMax?: number;
   secciones: SectionIR[];
   hojas: SheetIR[];
   diapositivas: SlideIR[];
 };
 
 /** Colores accesibles y sobrios, los mismos en todos los formatos (contraste de al menos 3:1 sobre blanco en las series). */
-export const PALETTE = {
-  series: ["1F5FA8", "D9822B", "2E9E83", "8E5BB5", "C2445B", "6B7280", "B8A21E", "3FA7C9", "7A9A2E", "A0527C"],
+export type Theme = {
+  series: string[];
+  /** Encabezados de tabla, títulos y portadas, con la tinta que se lee encima. */
+  head: string;
+  headInk: string;
+  /** Títulos sobre papel. */
+  title: string;
+  accent: string;
+  ink: string;
+  muted: string;
+  line: string;
+  lineSoft: string;
+  zebra: string;
+  callout: string;
+  note: string;
+  paper: string;
+  font: string;
+};
+
+export const FONT = "Calibri";
+export const FONTS = ["Calibri", "Arial", "Times New Roman", "Georgia", "Verdana", "Cambria", "Segoe UI", "Courier New"] as const;
+
+const BASE: Theme = {
+  series: [...PALETTES.sobria],
+  head: "1F3A5F",
+  headInk: "FFFFFF",
+  title: "1F3A5F",
+  accent: "1F5FA8",
   ink: "1B2430",
   muted: "5B6572",
   line: "D5DAE1",
   lineSoft: "E8EBF0",
-  head: "1F3A5F",
-  headInk: "FFFFFF",
   zebra: "F4F6F9",
   callout: "EAF1FA",
   note: "F6F3E8",
   paper: "FFFFFF",
-} as const;
+  font: FONT,
+};
 
-export const FONT = "Calibri";
-
-export const seriesColor = (i: number) => PALETTE.series[i % PALETTE.series.length];
+/** Los colores del documento a partir de lo que se pidió: un color principal, unos colores para las gráficas y una letra. */
+export function makeTheme(o: { principal?: string; colores?: string[]; letra?: string } = {}): Theme {
+  const t: Theme = { ...BASE, series: o.colores?.length ? o.colores : [...BASE.series], font: o.letra ?? FONT };
+  if (!o.principal) return t;
+  const p = o.principal;
+  const title = readable(p);
+  return { ...t, head: p, headInk: inkOn(p), title, accent: readable(p, "FFFFFF", 3), zebra: mix(p, "FFFFFF", 0.94), callout: mix(p, "FFFFFF", 0.9), series: o.colores?.length ? o.colores : [p, ...PALETTES.sobria.filter((c) => c !== p)].slice(0, 10) };
+}
+export const PALETTE = BASE;
 
 const LOCALE: Record<Lang, string> = { es: "es-CO", en: "en-US" };
 
@@ -180,24 +269,24 @@ export function formatChartValue(n: number, c: Pick<ChartIR, "formato" | "decima
   return formatValue(n, c.formato === "texto" || c.formato === "fecha" ? "decimal" : c.formato, c.decimales, lang);
 }
 
-export type Run = { t: string; b?: boolean; i?: boolean };
+export type Run = { t: string; b?: boolean; i?: boolean; /** Enlace (http, https o mailto). */ l?: string };
 
-const INLINE = /\*\*(.+?)\*\*|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])/gs;
+const INLINE = /\[([^\]\n]+)\]\(((?:https?:\/\/|mailto:)[^\s)]+)\)|\*\*(.+?)\*\*|(?<![\w*])\*(?![\s*])(.+?)(?<![\s*])\*(?![\w*])/gs;
 
-/** **negrita** y *cursiva* dentro de un texto; todo lo demás es texto tal cual. */
+/** **negrita**, *cursiva* y [enlaces](https://…) dentro de un texto; todo lo demás es texto tal cual. */
 export function parseInline(text: string): Run[] {
   const out: Run[] = [];
   let at = 0;
   for (const m of text.matchAll(INLINE)) {
     if (m.index > at) out.push({ t: text.slice(at, m.index) });
-    out.push(m[1] !== undefined ? { t: m[1], b: true } : { t: m[2], i: true });
+    out.push(m[1] !== undefined ? { t: m[1], l: m[2] } : m[3] !== undefined ? { t: m[3], b: true } : { t: m[4], i: true });
     at = m.index + m[0].length;
   }
   if (at < text.length) out.push({ t: text.slice(at) });
   return out.length ? out : [{ t: text }];
 }
 
-/** El texto sin las marcas de negrita y cursiva. */
+/** El texto sin las marcas de negrita, cursiva y enlace. */
 export const plain = (text: string) => parseInline(text).map((r) => r.t).join("");
 
 /** Letras de columna de Excel: 1 → A, 27 → AA. */
@@ -231,13 +320,16 @@ export const DOC_TEXT: Record<Lang, { page: string; of: string; source: string; 
   en: { page: "Page", of: "of", source: "Source", chart: "Chart", table: "Table", sheet: "Sheet", slide: "Slide", by: "Prepared by" },
 };
 
+const CHART_NAME: Record<Lang, Record<ChartKind, string>> = {
+  es: { columnas: "Gráfica de columnas", barras: "Gráfica de barras", lineas: "Gráfica de líneas", areas: "Gráfica de áreas", torta: "Gráfica de torta", dona: "Gráfica de dona", combinada: "Gráfica combinada", dispersion: "Gráfica de dispersión", histograma: "Histograma", cascada: "Gráfica de cascada" },
+  en: { columnas: "Column chart", barras: "Bar chart", lineas: "Line chart", areas: "Area chart", torta: "Pie chart", dona: "Doughnut chart", combinada: "Combo chart", dispersion: "Scatter chart", histograma: "Histogram", cascada: "Waterfall chart" },
+};
+export const chartName = (k: ChartKind, lang: Lang) => CHART_NAME[lang][k];
+
 /** Texto alternativo de una gráfica para lectores de pantalla: qué es y sus datos. */
 export function chartAlt(c: ChartIR, lang: Lang): string {
-  const kind: Record<Lang, Record<ChartKind, string>> = {
-    es: { columnas: "Gráfica de columnas", barras: "Gráfica de barras", lineas: "Gráfica de líneas", areas: "Gráfica de áreas", torta: "Gráfica de torta" },
-    en: { columnas: "Column chart", barras: "Bar chart", lineas: "Line chart", areas: "Area chart", torta: "Pie chart" },
-  };
-  const head = `${kind[lang][c.grafica]}${c.titulo ? `: ${c.titulo}` : ""}.`;
+  const head = `${chartName(c.grafica, lang)}${c.titulo ? `: ${c.titulo}` : ""}.`;
+  if (c.grafica === "dispersion") return `${head} ${c.series.map((s) => `${s.nombre}: ${s.valores.length}`).join("; ")}`.slice(0, 600);
   const rows = c.categorias.slice(0, 12).map((cat, i) => `${cat}: ${c.series.map((s) => `${c.series.length > 1 ? `${s.nombre} ` : ""}${s.valores[i] == null ? "-" : formatChartValue(s.valores[i] as number, c, lang)}`).join(", ")}`);
   return `${head} ${rows.join("; ")}${c.categorias.length > 12 ? "…" : ""}`.slice(0, 600);
 }

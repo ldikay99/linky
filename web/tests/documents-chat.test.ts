@@ -108,11 +108,10 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
       expect(raw.toString("latin1")).not.toContain("word/document.xml");
       expect(raw.toString("latin1")).not.toContain("Informe de ventas");
     }
-    // Su esquema pesa: entra desde que el modelo la usa o la pide por su nombre, que siempre tiene en las instrucciones.
-    expect(JSON.stringify(model.doStreamCalls[0].prompt)).toMatch(/Herramientas que existen:[^"]*documento_crear, documento_leer/);
-    const tools = (model.doStreamCalls[1] as { tools?: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> }).tools ?? [];
+    // Cada herramienta es chica: está a la vista desde que la persona pide el documento, sin gastar otra vuelta.
+    const tools = (model.doStreamCalls[0] as { tools?: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> }).tools ?? [];
     expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(["documento_crear"]));
-    expect(Object.keys(tools.find((x) => x.name === "documento_crear")!.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["formato", "titulo", "secciones", "hojas", "diapositivas"]));
+    expect(Object.keys(tools.find((x) => x.name === "documento_crear")!.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["formato", "titulo", "secciones"]));
   });
 
   it("corregir crea otra versión y no pierde la anterior; el mismo nombre en otro formato empieza de nuevo; dos pedidos a la vez toman versiones distintas", async () => {
@@ -209,16 +208,18 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
     expect(diskFiles(path.join(t.dir, "files"))).toHaveLength(0);
   });
 
-  it("documento_leer devuelve el pedido original de un documento de Linky; uno editado o ajeno no se lee", async () => {
+  it("documento_leer devuelve el esquema y, si se pide, el contenido de un documento de Linky; uno editado o ajeno no se lee", async () => {
     const { deps, store, files, user } = await setup(backend, [[call("d1", sample("pptx")), finish("tool-calls")], [...say("a", "Listo."), finish("stop")], [call("d2", sample("docx")), finish("tool-calls")], [...say("b", "Listo."), finish("stop")]]);
     const conv = await store.createConversation(user.id, "Nueva conversación");
     const card = fileParts(await turn(deps, user, conv, "presentación"))[0];
     const ctx: ToolContext = { user, conversationId: conv, ws: deps.workspaces.forUser(user), files, memory: deps.memory, history: { messages: [], previews: {} } as never };
     const r = await runTool("documento_leer", { id: card.file.id }, ctx);
     expect(r.ok).toBe(true);
-    const spec = JSON.parse(r.text);
-    expect(spec.formato).toBe("pptx");
-    expect(spec.diapositivas).toHaveLength(3);
+    // La portada que abre la presentación cuenta como la primera lámina, igual que la ve la persona.
+    expect(JSON.parse(r.text)).toMatchObject({ id: card.file.id, tamano: { unidad: "diapositiva", n: 4 }, esquema: expect.arrayContaining(["d1 portada «Informe de ventas del primer trimestre»", "d2.grafica gráfica columnas «Ventas por región» (Marzo)"]) });
+    const full = JSON.parse((await runTool("documento_leer", { id: card.file.id, en: ["d4.tabla", "d9"] }, ctx)).text);
+    expect(full.contenido["d4.tabla"].filas).toEqual([["Norte", 14.8], ["Sur", 12.1]]);
+    expect(full.contenido.d9).toBe("no existe");
     // Un archivo cualquiera que la persona subió: no es de Linky.
     const upload = await files.save(user.id, "nota.pdf", Buffer.from("%PDF-1.4\n%%EOF"));
     expect((await runTool("documento_leer", { id: upload.id }, ctx)).ok).toBe(false);

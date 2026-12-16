@@ -23,6 +23,7 @@ import {
   isUuid,
   type DatabaseConfig,
   type FileRow,
+  type FileDoc,
   type FileUsage,
   type MemoryCandidate,
   type MemoryKind,
@@ -219,6 +220,16 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     digest: r.digest ? String(r.digest) : null,
     createdAt: ms(r.created_at),
   });
+  const toDoc = (userId: string, r: Row): FileDoc => ({
+    fileId: String(r.file_id),
+    userId,
+    rootId: String(r.root_id),
+    fromId: r.from_id === null ? null : String(r.from_id),
+    version: Number(r.version),
+    body: sealed.fileDoc.open(userId, String(r.file_id), buf(r.body)),
+    createdAt: Number(r.created_at),
+  });
+
   async function fileUsage(db: Db, userId: string): Promise<FileUsage> {
     const r = (await db.query("SELECT COALESCE(sum(size), 0)::bigint AS bytes, count(*)::int AS n FROM files WHERE user_id = $1", [userId])).rows[0] as Row;
     return { bytes: Number(r.bytes), files: Number(r.n) };
@@ -532,6 +543,22 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       return asUser(userId, async (db) =>
         ((await db.query("SELECT file_id FROM file_links WHERE user_id = $1 AND conversation_id = $2", [userId, conversationId])).rows as Row[]).map((r) => String(r.file_id)),
       );
+    },
+    async addFileDoc(d) {
+      await asUser(d.userId, (db) =>
+        db.query("INSERT INTO file_docs (file_id, user_id, root_id, from_id, version, body, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [d.fileId, d.userId, d.rootId, d.fromId, d.version, sealed.fileDoc.seal(d.userId, d.fileId, d.body), d.createdAt]),
+      );
+    },
+    async fileDoc(userId, fileId) {
+      if (!isUuid(fileId)) return null;
+      return asUser(userId, async (db) => {
+        const r = (await db.query("SELECT * FROM file_docs WHERE user_id = $1 AND file_id = $2", [userId, fileId])).rows[0] as Row | undefined;
+        return r ? toDoc(userId, r) : null;
+      });
+    },
+    async fileVersions(userId, rootId) {
+      if (!isUuid(rootId)) return [];
+      return asUser(userId, async (db) => ((await db.query("SELECT * FROM file_docs WHERE user_id = $1 AND root_id = $2 ORDER BY created_at, version", [userId, rootId])).rows as Row[]).map((r) => toDoc(userId, r)));
     },
     async purgeFiles(userId, rule) {
       const only = rule.only ? uuids(rule.only) : null;

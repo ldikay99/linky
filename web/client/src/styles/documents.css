@@ -6,6 +6,7 @@
 /* ---- tarjeta en el chat */
 .doc-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.75rem;
   max-width: 40rem;
@@ -17,7 +18,7 @@
 .doc-card__meta {
   display: grid;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 8rem;
 }
 .doc-card__name {
   margin: 0;
@@ -30,7 +31,18 @@
 .doc-card__sub {
   margin: 0;
   font-size: var(--fs-xs);
-  color: var(--text-4);
+  color: var(--text-3);
+}
+/* Qué cambió frente a la versión anterior: antes y después, en una línea cada cosa. */
+.doc-card__changes {
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0.5rem 0.125rem 0 1.25rem;
+  border-top: 1px solid var(--line-1);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 .doc-card__actions {
   display: flex;
@@ -39,9 +51,6 @@
   flex: none;
 }
 @media (max-width: 32.5em) {
-  .doc-card {
-    flex-wrap: wrap;
-  }
   .doc-card__actions {
     width: 100%;
     justify-content: flex-end;
@@ -49,7 +58,15 @@
 }
 
 /* ---- vista previa */
+/* Los colores y la letra del documento los pone su contenido (DocumentView); aquí, los de uno sin estilo propio. */
 .dv {
+  --dv-head: #1f3a5f;
+  --dv-head-ink: #fff;
+  --dv-title: #1f3a5f;
+  --dv-accent: #1f5fa8;
+  --dv-zebra: #f4f6f9;
+  --dv-callout: #eaf1fa;
+  --dv-font: inherit;
   position: absolute;
   inset: 0;
   overflow: auto;
@@ -69,8 +86,25 @@
   color: #1b2430;
   border-radius: 0.25rem;
   box-shadow: var(--shadow-3);
+  font-family: var(--dv-font);
   font-size: 0.9375rem;
   line-height: 1.6;
+  overflow-wrap: break-word;
+}
+.dv-page--wide {
+  width: min(66rem, 100%);
+}
+.dv-page a {
+  color: var(--dv-accent);
+}
+.dv-page .is-center {
+  text-align: center;
+}
+.dv-page .is-right {
+  text-align: right;
+}
+.dv-page .is-justified {
+  text-align: justify;
 }
 .dv-page p,
 .dv-page li,
@@ -88,13 +122,13 @@
 .dv-page h1 {
   font-size: 1.9rem;
   line-height: 1.15;
-  color: #1f3a5f;
+  color: var(--dv-title);
 }
 .dv-page section > h2 {
   margin: 1.6em 0 0.5em;
   padding-bottom: 0.375rem;
   font-size: 1.2rem;
-  color: #1f3a5f;
+  color: var(--dv-title);
   border-bottom: 1px solid #d5dae1;
 }
 .dv-page section > h3 {
@@ -111,7 +145,7 @@
   flex-direction: column;
   justify-content: center;
   gap: 0.5rem;
-  border-top: 5px solid #1f5fa8;
+  border-top: 5px solid var(--dv-accent);
   padding: 3rem 0 1.5rem;
   margin-bottom: 1.5rem;
 }
@@ -144,12 +178,12 @@
   margin-top: 0.25em;
 }
 .dv-page li::marker {
-  color: #1f5fa8;
+  color: var(--dv-accent);
 }
 .dv-callout {
   padding: 0.625rem 0.875rem;
-  border-left: 4px solid #1f5fa8;
-  background: #eaf1fa;
+  border-left: 4px solid var(--dv-accent);
+  background: var(--dv-callout);
   border-radius: 0 0.25rem 0.25rem 0;
 }
 .dv-callout--nota {
@@ -186,8 +220,8 @@
 }
 .dv-table th {
   padding: 0.4375rem 0.625rem;
-  background: #1f3a5f;
-  color: #fff;
+  background: var(--dv-head);
+  color: var(--dv-head-ink);
   font-weight: 650;
   white-space: nowrap;
 }
@@ -196,15 +230,15 @@
   border-bottom: 1px solid #e8ebf0;
 }
 .dv-table tbody tr:nth-child(even) td {
-  background: #f4f6f9;
+  background: var(--dv-zebra);
 }
 .dv-table tr.is-total td {
   font-weight: 650;
   border-top: 1.5px solid #1b2430;
-  background: #f4f6f9;
+  background: var(--dv-zebra);
 }
 .dv-table tbody tr:last-child td {
-  border-bottom: 1.5px solid #1f3a5f;
+  border-bottom: 1.5px solid var(--dv-head);
 }
 .dv-table .is-left {
   text-align: left;
@@ -227,8 +261,15 @@
 .dv-chart svg {
   display: block;
   width: 100%;
+  margin: 0 auto;
   height: auto;
   font-family: inherit;
+}
+.dv-chart.is-left svg {
+  margin-left: 0;
+}
+.dv-chart.is-right svg {
+  margin-right: 0;
 }
 .dv-data {
   margin-top: 0.25rem;
@@ -256,10 +297,14 @@
   padding: 1.25rem 1rem 1.5rem;
   background: #fff;
   color: #1b2430;
+  font-family: var(--dv-font);
 }
 .dv-sheet .dv-chart {
   max-width: 47.5rem;
   margin-top: 1.5rem;
+}
+.dv-sheet .dv-chart svg {
+  margin-left: 0;
 }
 .dv--sheet .v-sheet__tabs {
   background: var(--bg-2);
@@ -284,6 +329,7 @@
   padding: 4.6cqw 5cqw 3cqw;
   background: #fff;
   color: #1b2430;
+  font-family: var(--dv-font);
   border-radius: 0.25rem;
   box-shadow: var(--shadow-3);
   overflow: hidden;
@@ -298,7 +344,7 @@
   margin: 0;
   font-size: 3cqw;
   line-height: 1.12;
-  color: #1f3a5f;
+  color: var(--dv-title);
 }
 .dv-slide h2::after {
   content: "";
@@ -306,7 +352,7 @@
   width: 7cqw;
   height: 0.5cqw;
   margin-top: 1.1cqw;
-  background: #1f5fa8;
+  background: var(--dv-accent);
 }
 .dv-slide__sub {
   margin: 0.8cqw 0 0;
@@ -334,7 +380,7 @@
   margin-top: 0.9cqw;
 }
 .dv-slide li::marker {
-  color: #1f5fa8;
+  color: var(--dv-accent);
 }
 .dv-slide .dv-table table {
   font-size: 1.45cqw;
@@ -346,8 +392,8 @@
   color: #5b6572;
 }
 .dv-slide--dark {
-  background: #1f3a5f;
-  color: #fff;
+  background: var(--dv-head);
+  color: var(--dv-head-ink);
   justify-content: center;
 }
 .dv-slide--dark .dv-slide__body {
@@ -355,14 +401,14 @@
   justify-content: center;
 }
 .dv-slide--dark h2 {
-  color: #fff;
+  color: inherit;
   font-size: 5cqw;
 }
 .dv-slide--seccion h2 {
   font-size: 4.2cqw;
 }
 .dv-slide--dark .dv-slide__sub {
-  color: #c9d3e0;
+  opacity: 0.82;
   font-size: 2.2cqw;
 }
 .dv-slide__by {
@@ -370,5 +416,5 @@
   font-size: 1.5cqw;
 }
 .dv-slide__by span {
-  color: #c9d3e0;
+  opacity: 0.82;
 }

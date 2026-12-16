@@ -21,7 +21,5 @@ lo describe y se quita de aquí.
 - [ ] Calendar con la sesión del navegador abre Chrome en cada consulta del día (3 a 5 s): guardar el día leído unos minutos.
 - [ ] Si llegan a la vez más personas de las que tienen un proceso caliente, las demás esperan a que arranque el suyo: medir en el
   servidor del área cuántos de repuesto convienen.
-- [ ] Pedir un documento cuesta una vuelta más del modelo (el esquema de `documento_crear` es el más largo y no entra por
-  parecido): partirlo por formato.
 - [ ] Comprobar con cada proveedor conectado que el asistente trae con `herramientas_buscar` lo que no tiene a la vista y cambia un
   recuerdo en vez de duplicarlo.

@@ -1,5 +1,6 @@
 /** El contenido de un documento de Linky como texto plano: lo que lee el modelo cuando la persona lo adjunta de nuevo. */
-import { formatChartValue, formatValue, plain, type DocIR, type TableIR } from "../../shared/documents.js";
+import { formatValue, plain, type DocIR, type TableIR } from "../../shared/documents.js";
+import { chartTable } from "./plain.js";
 
 const row = (cells: string[]) => cells.join("\t");
 
@@ -10,7 +11,7 @@ function table(t: TableIR, lang: DocIR["idioma"]): string {
 export function documentText(d: DocIR): string {
   const out: string[] = [d.titulo, ...(d.subtitulo ? [d.subtitulo] : [])];
   const chart = (b: Extract<DocIR["secciones"][number]["bloques"][number], { tipo: "grafica" }>) =>
-    `Gráfica ${b.grafica}${b.titulo ? `: ${b.titulo}` : ""}\n${row(["", ...b.series.map((s) => s.nombre)])}\n${b.categorias.map((c, i) => row([c, ...b.series.map((s) => (s.valores[i] == null ? "" : formatChartValue(s.valores[i] as number, b, d.idioma)))])).join("\n")}`;
+    `Gráfica ${b.grafica}${b.titulo ? `: ${b.titulo}` : ""}\n${table(chartTable(b, d.idioma), d.idioma)}`;
   for (const s of d.secciones) {
     out.push(`# ${s.titulo}`);
     for (const b of s.bloques) {

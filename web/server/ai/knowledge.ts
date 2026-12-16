@@ -111,11 +111,12 @@ reales, dile en una línea qué hará y cuándo, y no la dejes escribir sin preg
   {
     id: "web-documentos",
     title: "Documentos",
-    tools: ["documento_crear"],
-    text: `Un Word, Excel, PowerPoint, PDF, CSV o Markdown se arma con documento_crear y los datos reales que la persona dio o que leíste con las
-herramientas: nunca inventes cifras, pregunta lo que falte y di la fuente. La interfaz muestra la tarjeta con Ver y
-Descargar: no pegues el contenido en el chat. Un cambio es el documento corregido completo (otra versión; la anterior se
-conserva).`,
+    tools: ["documento_crear", "hoja_crear", "presentacion_crear", "documento_cambiar"],
+    text: `Un archivo nuevo: documento_crear (texto), hoja_crear (Excel y datos) o presentacion_crear, con los datos reales que la persona dio o que
+leíste con las herramientas: nunca inventes cifras, pregunta lo que falte y di la fuente. Todo lo que pida sobre uno que ya está
+en la conversación (otra gráfica, otro color, quitar, mover, corregir, otro formato, deshacer) es documento_cambiar, solo con
+lo que cambia. Hazlo sin pedir confirmación: cada cambio es una versión y se puede volver atrás. Di el tamaño que devolvió la
+herramienta, no otro, y no pegues el contenido en el chat.`,
   },
   {
     id: "web-hojas",

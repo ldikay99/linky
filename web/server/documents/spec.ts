@@ -3,19 +3,32 @@
  * aquí (tipos, largos, rangos) antes de armar nada; lo que no encaja se rechaza con una frase que el asistente corrige.
  */
 import { z } from "zod";
-import { DOC_FORMATS, DOC_LIMITS as L } from "../../shared/documents.js";
+import { PALETTE_NAMES, parseColor } from "../../shared/colors.js";
+import { CHART_KINDS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
 
 const text = (max: number) => z.string({ error: "debe ser texto" }).trim().min(1, { error: "no puede estar vacío" }).max(max, { error: `máximo ${max} caracteres` });
 const bool = z.boolean({ error: "debe ser verdadero o falso" });
 const fmt = z.enum(["texto", "entero", "decimal", "moneda", "porcentaje", "fecha"], { error: "formato no válido (texto, entero, decimal, moneda, porcentaje o fecha)" });
 const decimals = z.int({ error: "debe ser un entero" }).min(0).max(6);
 
+const align = z.enum(["izquierda", "centro", "derecha"], { error: "debe ser izquierda, centro o derecha" });
+/** Un color por nombre («verde», «gris claro») o por código (#RRGGBB): queda como RRGGBB. */
+const color = z.string({ error: "debe ser un color" }).max(40).transform((raw, ctx) => {
+  const c = parseColor(raw);
+  if (c) return c;
+  ctx.addIssue({ code: "custom", message: `no se reconoce el color «${raw}»: usa su código, por ejemplo #2E8B57` });
+  return z.NEVER;
+});
+const colors = z.array(color).min(1, { error: "falta al menos un color" }).max(24, { error: "máximo 24 colores" });
+const palette = z.enum(PALETTE_NAMES as [string, ...string[]], { error: `debe ser ${PALETTE_NAMES.join(", ")}` });
+const cm = (min: number, max: number) => z.number({ error: "debe ser un número (centímetros)" }).min(min, { error: `mínimo ${min} cm` }).max(max, { error: `máximo ${max} cm` });
+
 const column = z
   .object({
     titulo: text(80),
     formato: fmt.optional(),
     decimales: decimals.optional(),
-    alinear: z.enum(["izquierda", "centro", "derecha"]).optional(),
+    alinear: align.optional(),
   })
   .strict();
 
@@ -32,39 +45,76 @@ const table = z.object(tableShape).strict();
 
 const category = z.union([z.string(), z.number()]).transform(String).pipe(text(80));
 
-const chartShape = {
-  grafica: z.enum(["columnas", "barras", "lineas", "areas", "torta"], { error: "debe ser columnas, barras, lineas, areas o torta" }),
+const number = z.number({ error: "los valores deben ser números" }).finite();
+/** Lo que se puede decidir de una gráfica, igual en un documento, una diapositiva o una hoja. */
+const chartLook = {
+  grafica: z.enum(CHART_KINDS, { error: `debe ser ${CHART_KINDS.join(", ")}` }),
   titulo: text(L.titleChars).optional(),
-  categorias: z.array(category).min(1, { error: "faltan las categorías" }).max(L.chartPoints, { error: `máximo ${L.chartPoints} categorías` }),
-  series: z
-    .array(z.object({ nombre: text(80), valores: z.array(z.number({ error: "los valores deben ser números" }).finite().nullable()).max(L.chartPoints) }).strict())
-    .min(1, { error: "falta al menos una serie" })
-    .max(L.chartSeries, { error: `máximo ${L.chartSeries} series` }),
   apilada: bool.optional(),
+  porcentual: bool.optional(),
+  orden: z.enum(["mayor", "menor", "nombre", "original"], { error: "debe ser mayor, menor, nombre u original" }).optional(),
+  colores: colors.optional(),
+  paleta: palette.optional(),
+  leyenda: z.enum(LEGENDS, { error: `debe ser ${LEGENDS.join(", ")}` }).optional(),
+  etiquetas: z.union([bool, z.enum([...LABEL_KINDS, "no"])], { error: `debe ser ${LABEL_KINDS.join(", ")} o no` }).optional(),
   formato: fmt.optional(),
   decimales: decimals.optional(),
-  etiquetas: bool.optional(),
   ejeX: text(80).optional(),
   ejeY: text(80).optional(),
+  ejeY2: text(80).optional(),
+  minimo: number.optional(),
+  maximo: number.optional(),
+  cuadricula: bool.optional(),
+  intervalos: z.int().min(2).max(60).optional(),
+  totales: z.array(category).max(L.chartPoints).optional(),
+  ancho: cm(4, 60).optional(),
+  alto: cm(3, 40).optional(),
+  alinear: align.optional(),
   fuente: text(300).optional(),
 };
-/** Lo que une los datos de una gráfica: un valor por categoría y las reglas de la torta. */
-const chartRules = (c: { grafica: string; categorias: string[]; series: Array<{ nombre: string; valores: Array<number | null> }> }, ctx: z.RefinementCtx) => {
+const seriesKinds = z.enum(["columnas", "lineas", "areas"], { error: "debe ser columnas, lineas o areas" });
+
+const chartShape = {
+  ...chartLook,
+  categorias: z.array(category).max(L.chartRaw, { error: `máximo ${L.chartPoints} categorías` }).optional(),
+  series: z
+    .array(z.object({ nombre: text(80), valores: z.array(number.nullable()).min(1).max(L.chartRaw), x: z.array(number).max(L.chartRaw).optional(), tipo: seriesKinds.optional(), eje2: bool.optional(), color: color.optional() }).strict())
+    .min(1, { error: "falta al menos una serie" })
+    .max(L.chartSeries, { error: `máximo ${L.chartSeries} series` }),
+};
+/** Lo que une los datos de una gráfica: un valor por categoría y lo que pide cada tipo. */
+const chartRules = (c: { grafica: string; categorias?: string[]; series: Array<{ nombre: string; valores: Array<number | null>; x?: number[] }> }, ctx: z.RefinementCtx) => {
+  const bad = (path: PropertyKey[], message: string) => ctx.addIssue({ code: "custom", path, message });
+  if (c.grafica === "dispersion") {
     c.series.forEach((s, i) => {
-      if (s.valores.length !== c.categorias.length) ctx.addIssue({ code: "custom", path: ["series", i, "valores"], message: `la serie «${s.nombre}» tiene ${s.valores.length} valores y hay ${c.categorias.length} categorías: deben coincidir` });
+      if (!s.x) bad(["series", i, "x"], `la serie «${s.nombre}» necesita «x»: un número por cada valor`);
+      else if (s.x.length !== s.valores.length) bad(["series", i, "x"], `la serie «${s.nombre}» tiene ${s.x.length} valores de x y ${s.valores.length} de y: deben coincidir`);
     });
-    if (c.grafica === "torta") {
-      if (c.series.length !== 1) ctx.addIssue({ code: "custom", path: ["series"], message: "la torta lleva una sola serie" });
-      if (c.categorias.length > L.pieSlices) ctx.addIssue({ code: "custom", path: ["categorias"], message: `la torta admite hasta ${L.pieSlices} porciones: agrupa las menores en «Otros»` });
-      if (c.series[0]?.valores.some((v) => v !== null && v < 0)) ctx.addIssue({ code: "custom", path: ["series", 0, "valores"], message: "la torta no admite valores negativos" });
-    }
+    return;
+  }
+  if (c.grafica === "histograma") {
+    if (c.series.length !== 1) bad(["series"], "el histograma lleva una sola serie con los datos sueltos");
+    return;
+  }
+  const n = c.categorias?.length ?? 0;
+  if (!n) bad(["categorias"], "faltan las categorías");
+  if (n > L.chartPoints) bad(["categorias"], `máximo ${L.chartPoints} categorías`);
+  c.series.forEach((s, i) => {
+    if (n && s.valores.length !== n) bad(["series", i, "valores"], `la serie «${s.nombre}» tiene ${s.valores.length} valores y hay ${n} categorías: deben coincidir`);
+  });
+  if (c.grafica === "cascada" && c.series.length !== 1) bad(["series"], "la cascada lleva una sola serie: lo que suma o resta cada categoría");
+  if (c.grafica === "torta" || c.grafica === "dona") {
+    if (c.series.length !== 1) bad(["series"], `la ${c.grafica} lleva una sola serie`);
+    if (n > L.pieSlices) bad(["categorias"], `la ${c.grafica} admite hasta ${L.pieSlices} porciones: agrupa las menores en «Otros»`);
+    if (c.series[0]?.valores.some((v) => v !== null && v < 0)) bad(["series", 0, "valores"], `la ${c.grafica} no admite valores negativos`);
+  }
 };
 const chart = z.object(chartShape).strict().superRefine(chartRules);
 
 const block = z.discriminatedUnion(
   "tipo",
   [
-    z.object({ tipo: z.literal("parrafo"), texto: text(L.textChars), estilo: z.enum(["normal", "destacado", "nota"]).optional() }).strict(),
+    z.object({ tipo: z.literal("parrafo"), texto: text(L.textChars), estilo: z.enum(["normal", "destacado", "nota"]).optional(), alinear: z.enum(["izquierda", "centro", "derecha", "justificado"]).optional() }).strict(),
     z.object({ tipo: z.literal("subtitulo"), texto: text(L.titleChars) }).strict(),
     z.object({ tipo: z.literal("lista"), items: z.array(text(1_000)).min(1).max(L.listItems, { error: `máximo ${L.listItems} elementos` }), ordenada: bool.optional() }).strict(),
     z.object({ tipo: z.literal("tabla"), ...tableShape }).strict(),
@@ -81,20 +131,15 @@ const colLetters = z.string().regex(/^[A-Z]{1,3}$/, { error: "debe ser la letra 
 
 const sheetChart = z
   .object({
-    grafica: chartShape.grafica,
-    titulo: text(L.titleChars).optional(),
+    ...chartLook,
     categorias: colLetters,
     series: z.array(colLetters).min(1).max(L.chartSeries),
+    lineas: z.array(colLetters).max(L.chartSeries).optional(),
+    segundoEje: z.array(colLetters).max(L.chartSeries).optional(),
+    hoja: text(L.sheetNameChars).optional(),
     desde: z.int().min(2).max(L.sheetRows + 1).optional(),
     hasta: z.int().min(2).max(L.sheetRows + 1).optional(),
     ubicacion: z.string().regex(A1, { error: "debe ser una celda, por ejemplo H2" }).optional(),
-    apilada: bool.optional(),
-    formato: fmt.optional(),
-    decimales: decimals.optional(),
-    etiquetas: bool.optional(),
-    ejeX: text(80).optional(),
-    ejeY: text(80).optional(),
-    fuente: text(300).optional(),
   })
   .strict();
 
@@ -103,7 +148,8 @@ const sheetName = text(L.sheetNameChars).refine((n) => !/[[\]:*?/\\]/.test(n) &&
 const sheet = z
   .object({
     nombre: sheetName,
-    columnas: z.array(column).min(1, { error: "falta al menos una columna" }).max(L.sheetCols, { error: `máximo ${L.sheetCols} columnas` }),
+    // Una hoja sin columnas sirve para poner solo gráficas (con los datos de otra).
+    columnas: z.array(column).max(L.sheetCols, { error: `máximo ${L.sheetCols} columnas` }),
     filas: z.array(z.array(cell).max(L.sheetCols)).max(L.sheetRows, { error: `máximo ${L.sheetRows} filas` }),
     totales: bool.optional(),
     formulas: z.array(z.object({ celda: z.string().regex(A1, { error: "debe ser una celda, por ejemplo B7" }), formula: text(300) }).strict()).max(2_000, { error: "máximo 2000 fórmulas" }).optional(),
@@ -130,11 +176,18 @@ const slide = z
 
 export const docSpec = z
   .object({
-    formato: z.enum(DOC_FORMATS, { error: "formato no válido (docx, xlsx, pptx, pdf, csv o md)" }),
+    formato: z.enum(DOC_FORMATS, { error: "formato no válido (docx, xlsx, pptx, pdf, csv, md, txt, html, rtf, json o xml)" }),
     titulo: text(L.titleChars),
     nombre: text(L.nameChars).optional(),
     subtitulo: text(200).optional(),
     idioma: z.enum(["es", "en"]).optional(),
+    colorPrincipal: color.optional(),
+    colores: colors.optional(),
+    paleta: palette.optional(),
+    letra: z.enum(FONTS, { error: `debe ser ${FONTS.join(", ")}` }).optional(),
+    autoria: bool.optional(),
+    orientacion: z.enum(["vertical", "horizontal"], { error: "debe ser vertical u horizontal" }).optional(),
+    paginasMax: z.int().min(1).max(400).optional(),
     portada: z.union([z.literal(true), z.object({ detalle: z.array(text(200)).max(6).optional() }).strict()]).optional(),
     secciones: z.array(section).max(L.sections, { error: `máximo ${L.sections} secciones` }).optional(),
     hojas: z.array(sheet).max(L.sheets, { error: `máximo ${L.sheets} hojas` }).optional(),
@@ -143,28 +196,10 @@ export const docSpec = z
   })
   .strict()
   .superRefine((d, ctx) => {
-    const need = (key: "secciones" | "hojas" | "diapositivas", why: string) => {
-      if (!d[key]?.length) ctx.addIssue({ code: "custom", path: [key], message: `${why} necesita «${key}»` });
-    };
-    const forbid = (key: "secciones" | "hojas" | "diapositivas", why: string) => {
-      if (d[key]?.length) ctx.addIssue({ code: "custom", path: [key], message: `${why} no lleva «${key}»` });
-    };
-    const text = d.formato === "docx" || d.formato === "pdf" || d.formato === "md";
-    const label = d.formato === "docx" ? "Word" : d.formato === "pdf" ? "PDF" : d.formato === "md" ? "Markdown" : d.formato === "xlsx" ? "Excel" : d.formato === "csv" ? "CSV" : "PowerPoint";
-    if (text) {
-      need("secciones", label);
-      forbid("hojas", label);
-      forbid("diapositivas", label);
-    } else if (d.formato === "xlsx" || d.formato === "csv") {
-      need("hojas", label);
-      forbid("secciones", label);
-      forbid("diapositivas", label);
-      if (d.formato === "csv" && (d.hojas?.length ?? 0) > 1) ctx.addIssue({ code: "custom", path: ["hojas"], message: "un CSV es una sola tabla: manda una hoja o pide Excel" });
-    } else {
-      need("diapositivas", label);
-      forbid("secciones", label);
-      forbid("hojas", label);
-    }
+    // El contenido se describe una vez (secciones, hojas o diapositivas) y sirve para cualquier formato.
+    const kinds = (["secciones", "hojas", "diapositivas"] as const).filter((k) => d[k]?.length);
+    if (kinds.length > 1) ctx.addIssue({ code: "custom", path: [kinds[1]], message: `el contenido va de una sola forma: «${kinds[0]}» o «${kinds[1]}», no las dos` });
+    if (!kinds.length) ctx.addIssue({ code: "custom", path: [d.formato === "pptx" ? "diapositivas" : d.formato === "xlsx" || d.formato === "csv" ? "hojas" : "secciones"], message: "falta el contenido: secciones, hojas o diapositivas" });
     if (d.separador && d.formato !== "csv") ctx.addIssue({ code: "custom", path: ["separador"], message: "el separador es solo para CSV" });
   });
 
@@ -180,7 +215,9 @@ export const SPEC_KEYS = {
   doc: Object.keys(docSpec.shape),
   column: Object.keys(column.shape),
   table: Object.keys(tableShape),
+  look: Object.keys(chartLook),
   chart: Object.keys(chartShape),
+  series: Object.keys(chartShape.series.element.shape),
   sheet: Object.keys(sheet.shape),
   sheetChart: Object.keys(sheetChart.shape),
   slide: Object.keys(slide.shape),

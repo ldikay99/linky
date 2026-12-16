@@ -350,10 +350,11 @@ describe("CSV y Markdown", () => {
     expect(parseDelimited(n.bytes.toString("utf8").slice(1), ",", "x").rows.slice(1)).toEqual([["-5"], ["3.25"]]);
   });
 
-  it("CSV: el separador se puede elegir y una sola hoja", async () => {
-    const semi = await buildDocument({ ...sample("csv"), separador: ";" }, who);
-    expect(semi.bytes.toString("utf8")).toContain("Región;Enero;Febrero;Total;Cierre");
-    await expect(buildDocument({ formato: "csv", titulo: "t", hojas: [EXPECTED.sheet, { ...EXPECTED.sheet, nombre: "Otra" }] }, who)).rejects.toThrow(/una sola tabla/);
+  it("CSV: el separador se puede elegir; un libro de varias hojas sale en un archivo por hoja, sin perder ninguna", async () => {
+    const b = await build("csv", { separador: ";" });
+    expect(b.bytes.toString("utf8").split("\r\n")[0]).toBe("\ufeffRegión;Enero;Febrero;Total;Cierre");
+    const two = await buildDocument({ formato: "csv", titulo: "x", hojas: [EXPECTED.sheet, { ...EXPECTED.sheet, nombre: "Otra" }] }, who);
+    expect(two.files.map((f) => f.part)).toEqual(["Ventas", "Otra"]);
   });
 
   it("Markdown: títulos, formato en línea, listas, tablas con alineación y gráficas como su tabla de datos; el HTML se escapa", async () => {
@@ -367,7 +368,7 @@ describe("CSV y Markdown", () => {
     expect(md).toContain("| Región | Enero | Febrero | Marzo | Variación |");
     expect(md).toContain("| --- | ---: | ---: | ---: | ---: |");
     expect(md).toContain("| Norte | $12.500.000 |");
-    expect(md).toContain("**Gráfica (columnas): Ventas por región y mes**");
+    expect(md).toContain("**Gráfica de columnas: Ventas por región y mes**");
     expect(md).toContain("| Norte | 12,5 | 13,2 | 14,8 |");
     expect(md).not.toContain("<script>");
   });
@@ -406,7 +407,7 @@ describe("la copia del pedido dentro del archivo", () => {
     expect(documentPreview(edited, mt)).toBeNull();
     // Una parte de la copia que declara un tamaño enorme no se descomprime: se descarta sin leerla.
     const big = unzipSync(b.bytes);
-    big["customXml/linky-documento.xml"] = new TextEncoder().encode("x".repeat(5 * 1024 * 1024));
+    big["customXml/contenido.xml"] = new TextEncoder().encode("x".repeat(5 * 1024 * 1024));
     expect(readEmbedded(zipSync(big), "docx")).toBeNull();
     // Un archivo de otra herramienta (sin la copia) tampoco.
     expect(documentPreview(Buffer.from("no es un zip"), mt)).toBeNull();
@@ -478,9 +479,9 @@ describe("validación de lo que manda el asistente", () => {
   });
 
   it("formato y contenido que no van juntos", async () => {
-    await bad({ ...base, hojas: [EXPECTED.sheet] }, /Word no lleva «hojas»/);
-    await bad({ formato: "xlsx", titulo: "T", secciones: base.secciones }, /Excel necesita «hojas»/);
-    await bad({ formato: "pptx", titulo: "T" }, /PowerPoint necesita «diapositivas»/);
+    await bad({ ...base, hojas: [EXPECTED.sheet] }, /de una sola forma: «secciones» o «hojas»/);
+    await bad({ formato: "xlsx", titulo: "T" }, /hojas: falta el contenido/);
+    await bad({ formato: "pptx", titulo: "T" }, /diapositivas: falta el contenido/);
     await bad({ ...base, separador: ";" }, /separador es solo para CSV/);
     await bad({ ...base, campoInventado: 1 }, /Unrecognized key/);
     await bad({ formato: "docx" }, /titulo/);
@@ -513,7 +514,7 @@ describe("validación de lo que manda el asistente", () => {
     await bad(chart({ ...ok, grafica: "torta", series: [{ nombre: "a", valores: [1, 2] }, { nombre: "b", valores: [1, 2] }] }), /una sola serie/);
     await bad(chart({ ...ok, grafica: "torta", series: [{ nombre: "a", valores: [1, -2] }] }), /negativos/);
     await bad(chart({ ...ok, grafica: "torta", series: [{ nombre: "a", valores: [0, 0] }] }), /mayores que cero/);
-    await bad(chart({ ...ok, grafica: "espiral" }), /columnas, barras, lineas, areas o torta/);
+    await bad(chart({ ...ok, grafica: "espiral" }), /columnas, barras, lineas, areas, torta, dona/);
     await bad(chart({ ...ok, categorias: Array.from({ length: 121 }, (_, i) => String(i)), series: [{ nombre: "s", valores: Array(121).fill(1) }] }), /máximo 120 categorías/);
     await bad(chart({ ...ok, series: Array.from({ length: 11 }, (_, i) => ({ nombre: `s${i}`, valores: [1, 2] })) }), /máximo 10 series/);
     await bad(chart({ ...ok, series: [{ nombre: "s", valores: ["1", "2"] }] }), /números/);
@@ -553,6 +554,7 @@ describe("validación de lo que manda el asistente", () => {
     same(model.sheet, SPEC_KEYS.sheet);
     same(model.sheetChart, SPEC_KEYS.sheetChart);
     same(model.slide, SPEC_KEYS.slide);
+    same(model.series, SPEC_KEYS.series);
     same(model.section, SPEC_KEYS.section);
     // El bloque del modelo junta los campos de todos los tipos de bloque.
     same(model.block, ["tipo", "texto", "estilo", "items", "ordenada", ...SPEC_KEYS.table, ...SPEC_KEYS.chart].filter((k, i, a) => a.indexOf(k) === i));
@@ -562,8 +564,8 @@ describe("validación de lo que manda el asistente", () => {
     const d = DOCUMENT_TOOLS.find((t) => t.name === "documento_crear")!.description;
     expect(d).toMatch(/no inventes cifras/i);
     expect(d).toMatch(/fuente/i);
-    expect(d).toMatch(/nunca escribas código ni HTML/i);
-    expect(d).toMatch(/otra versión/i);
+    expect(d).toMatch(/usa documento_cambiar/);
+    expect(DOCUMENT_TOOLS.find((t) => t.name === "documento_cambiar")!.description).toMatch(/versión nueva y conserva la anterior/i);
   });
 });
 

@@ -67,6 +67,13 @@ export type NewSecretAccess = Omit<SecretAccessRow, "id">;
  */
 export type FileRow = { id: string; userId: string; name: string; mediaType: string; kind: string; size: number; blob: string | null; digest: string | null; createdAt: number };
 export type FileQuota = { maxBytes: number; maxFiles: number };
+/**
+ * Un archivo que armó el asistente, como una versión de su documento. `body` va cifrado: el contenido con el que se arma (para
+ * cambiarlo sin volver a escribirlo) y qué cambió frente a la versión de la que salió.
+ */
+export type FileDocBody = { v: 1; spec?: unknown; autor?: string; fecha?: string; formato: string; cambios: string[]; medida?: { unidad: string; n: number } };
+export type FileDoc = { fileId: string; userId: string; rootId: string; fromId: string | null; version: number; body: FileDocBody; createdAt: number };
+
 export type FileUsage = { bytes: number; files: number };
 export type AddFileResult = { ok: true } | { ok: false; exceeded: "bytes" | "files"; usage: FileUsage };
 /** Lo necesario para borrar el contenido en disco de un adjunto. */
@@ -227,6 +234,11 @@ export interface Store extends AiStore, WorkStore, PuenteStore {
   /** Marca que una conversación usa esos adjuntos (ignora ids ajenos o inexistentes). Devuelve cuántos enlazó. */
   linkFiles(userId: string, conversationId: string, fileIds: string[]): Promise<number>;
   conversationFiles(userId: string, conversationId: string): Promise<string[]>;
+  /** Anota el archivo como versión de un documento (ver FileDoc). Se borra con su archivo. */
+  addFileDoc(d: FileDoc): Promise<void>;
+  fileDoc(userId: string, fileId: string): Promise<FileDoc | null>;
+  /** Todas las versiones de un documento, de la primera a la última. */
+  fileVersions(userId: string, rootId: string): Promise<FileDoc[]>;
   /** Borra los registros que cumplen la regla de purga y devuelve qué borrar en disco. */
   purgeFiles(userId: string, rule: FilePurge): Promise<FileRef[]>;
   /** Adjuntos del formato anterior, pendientes de recifrar. */

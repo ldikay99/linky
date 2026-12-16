@@ -414,7 +414,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   const links: Array<{ id: string; title: string }> = [];
   ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
-  ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version });
+  ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}) });
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
     model: showOnly(deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!, selection.tools),

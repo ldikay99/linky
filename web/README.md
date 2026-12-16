@@ -3,7 +3,7 @@
 <img src="../docs/assets/linky-mascota.svg" alt="Linky, la mascota de LinkTIC" width="96" align="right">
 
 La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
-adjuntos de cualquier formato con visor (imágenes, PDF, documentos, hojas, correos, audio y video; los comprimidos se rechazan), documentos de Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas que el asistente arma y entrega con Ver y Descargar, dictado por voz, memoria por persona y aprobación de escrituras con
+adjuntos de cualquier formato con visor (imágenes, PDF, documentos, hojas, correos, audio y video; los comprimidos se rechazan), documentos de Word, Excel, PowerPoint, PDF, texto y datos con tablas y gráficas que el asistente arma, cambia de a una cosa y entrega con Ver y Descargar, dictado por voz, memoria por persona y aprobación de escrituras con
 la tarjeta **Permitir / No permitir** y modos de permiso. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
 vacíos (`client/src/ui/brand.tsx`; la misma figura en [docs/assets/linky-mascota.svg](../docs/assets/linky-mascota.svg)).
 Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
@@ -95,7 +95,8 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `memoria_guardar`, `memoria_borrar`, `memoria_buscar` | Memoria de la persona: guarda o cambia un recuerdo (`reemplaza`), lo olvida, y busca en recuerdos y en sus otros chats |
 | `otro_chat` | Trae lo que se habló en otro chat de la misma persona y le muestra el enlace |
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
-| `documento_crear`, `documento_leer` | Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, como adjunto cifrado de la conversación (una versión nueva por cada corrección); no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos-word-excel-powerpoint-pdf-csv-y-markdown) |
+| `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, txt, Markdown, html, rtf), de datos (Excel, CSV, JSON, XML) o una presentación, con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
+| `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno ya creado, lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el paso y el servidor decide según el
