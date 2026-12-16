@@ -402,6 +402,12 @@ export function registerRoutes(
     return p;
   });
 
+  app.get<{ Params: { id: string } }>("/api/files/:id/versions", async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    return { versions: await files.versions(user(req).id, id) };
+  });
+
   // ---- dictado
   /**
    * Un trozo de dictado por petición (la interfaz corta el audio en las pausas). El audio vive solo en memoria y no se

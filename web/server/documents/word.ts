@@ -1,179 +1,249 @@
 /**
- * Word (.docx): portada opcional, títulos, párrafos con negrita y cursiva, listas, tablas legibles y gráficas nativas
- * (editables con «Editar datos»). Letra Calibri, colores sobrios y los mismos de los demás formatos. Las tablas repiten su
- * encabezado en cada página, no parten una fila entre dos páginas y, si caben, se quedan juntas.
+ * Word (.docx): portada opcional, títulos, párrafos con negrita, cursiva y enlaces, listas, tablas legibles y gráficas nativas
+ * (editables con «Editar datos»). Los colores y la letra son los del documento (DocIR.tema). Las tablas repiten su encabezado
+ * en cada página, no parten una fila entre dos páginas y, si caben, se quedan juntas.
+ * `scale` encoge letra y espacios para que el contenido quepa en las páginas pedidas (ver pages.ts).
  */
-import {
-  DOC_TEXT,
-  FONT,
-  PALETTE,
-  chartAlt,
-  formatValue,
-  parseInline,
-  type BlockIR,
-  type ChartIR,
-  type DocIR,
-  type Lang,
-  type TableIR,
-} from "../../shared/documents.js";
+import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type TableIR, type Theme } from "../../shared/documents.js";
 import { chartXml } from "./chartXml.js";
 import { chartWorkbook } from "./excel.js";
-import { columnShares } from "./layout.js";
-import { CT, NS, REL, XML, contentTypesXml, corePropsXml, breathe, embedSpec, emu, esc, relsXml, zipAsync, type Files, type Rel } from "./ooxml.js";
+import { chartBox, columnShares, pageOf, tableSize } from "./layout.js";
+import { CT, NS, REL, XML, appPropsXml, breathe, contentTypesXml, corePropsXml, embedSpec, emu, esc, relsXml, zipAsync, type Files, type Rel } from "./ooxml.js";
 
 const W = `xmlns:w="${NS.w}" xmlns:r="${NS.r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="${NS.a}" xmlns:c="${NS.c}"`;
-/** Ancho del texto en una página Carta con márgenes de 1 pulgada (twips). */
-const TEXT_W = 9360;
 const BREAK = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 
 type RunOpts = { b?: boolean; i?: boolean; color?: string; sz?: number };
 
 /** Las propiedades de un texto, en el orden que el esquema pide. */
-const rPr = (o: RunOpts) => {
-  const x = `${o.b ? "<w:b/><w:bCs/>" : ""}${o.i ? "<w:i/><w:iCs/>" : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}`;
+const rPr = (o: RunOpts & { link?: boolean }) => {
+  const x = `${o.b ? "<w:b/><w:bCs/>" : ""}${o.i ? "<w:i/><w:iCs/>" : ""}${o.color ? `<w:color w:val="${o.color}"/>` : ""}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ""}${o.link ? '<w:u w:val="single"/>' : ""}`;
   return x ? `<w:rPr>${x}</w:rPr>` : "";
 };
 
-/** Un texto en pedazos con su formato; los saltos de línea del texto pasan a saltos de Word. */
-function runs(text: string, base: RunOpts = {}): string {
-  return parseInline(text)
-    .map((r) => {
-      const props = rPr({ ...base, b: base.b || r.b, i: base.i || r.i });
-      return r.t
-        .split("\n")
-        .map((line, k) => `<w:r>${props}${k ? "<w:br/>" : ""}<w:t xml:space="preserve">${esc(line)}</w:t></w:r>`)
-        .join("");
-    })
-    .join("");
-}
-
 const para = (style: string | null, inner: string, ppr = "") => `<w:p><w:pPr>${style ? `<w:pStyle w:val="${style}"/>` : ""}${ppr}</w:pPr>${inner}</w:p>`;
+const JC = { izquierda: "left", centro: "center", derecha: "right", justificado: "both" } as const;
 
-function colWidths(t: TableIR, lang: Lang): number[] {
-  const w = columnShares(t, lang).map((x) => Math.round(TEXT_W * x));
-  w[w.length - 1] += TEXT_W - w.reduce((a, b) => a + b, 0);
-  return w;
+/** Un salto de página va en el párrafo que sigue: un párrafo solo con el salto dejaría un renglón vacío arriba de la página. */
+function joinBreaks(body: string[]): string {
+  let out = "";
+  let pending = false;
+  for (const x of body) {
+    if (x === BREAK) {
+      if (pending) out += BREAK;
+      pending = true;
+      continue;
+    }
+    if (!x) continue;
+    const at = pending ? /^<w:p><w:pPr>(?:<w:pStyle [^>]*\/>)?(?:<w:keepNext\/>)?(?:<w:keepLines\/>)?/.exec(x)?.[0] : "";
+    out += !pending ? x : at ? `${at}<w:pageBreakBefore/>${x.slice(at.length)}` : BREAK + x;
+    pending = false;
+  }
+  return pending ? out + BREAK : out;
 }
 
-function tableXml(t: TableIR, lang: Lang): string {
-  const widths = colWidths(t, lang);
-  const compact = t.filas.length <= 14;
-  const jc = (a: string) => (a === "derecha" ? "right" : a === "centro" ? "center" : "left");
-  const cell = (text: string, j: number, o: { head?: boolean; fill?: string; bold?: boolean; top?: boolean; keep: boolean }) => {
-    const col = t.columnas[j];
-    const shade = o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : "";
-    const borders = o.top ? `<w:tcBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="${PALETTE.ink}"/></w:tcBorders>` : "";
-    return (
-      `<w:tc><w:tcPr><w:tcW w:w="${widths[j]}" w:type="dxa"/>${borders}${shade}<w:vAlign w:val="center"/></w:tcPr>` +
-      para("TableText", runs(text, { b: o.head || o.bold, color: o.head ? PALETTE.headInk : undefined }), `${o.keep ? "<w:keepNext/>" : ""}<w:jc w:val="${jc(col.alinear)}"/>`) +
-      "</w:tc>"
-    );
-  };
-  const head = `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${t.columnas.map((c, j) => cell(c.titulo, j, { head: true, fill: PALETTE.head, keep: true })).join("")}</w:tr>`;
-  const body = t.filas
-    .map((r, i) => {
-      const total = t.totales && i === t.filas.length - 1;
-      const keep = compact ? i < t.filas.length - 1 : i < 1;
-      const fill = total ? PALETTE.zebra : i % 2 === 1 ? PALETTE.zebra : undefined;
-      return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${t.columnas.map((c, j) => cell(formatValue(r[j] ?? null, c.formato, c.decimales, lang), j, { fill, bold: total, top: total, keep })).join("")}</w:tr>`;
-    })
-    .join("");
-  const line = (name: string, color: string, sz: number) => `<w:${name} w:val="single" w:sz="${sz}" w:space="0" w:color="${color}"/>`;
-  return (
-    `<w:tbl><w:tblPr><w:tblW w:w="${TEXT_W}" w:type="dxa"/><w:tblBorders>${line("top", PALETTE.head, 8)}${line("bottom", PALETTE.head, 8)}${line("insideH", PALETTE.lineSoft, 4)}</w:tblBorders>` +
-    `<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="55" w:type="dxa"/><w:left w:w="100" w:type="dxa"/><w:bottom w:w="55" w:type="dxa"/><w:right w:w="100" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0420" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr>` +
-    `<w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>${head}${body}</w:tbl>`
-  );
-}
-
-type Chart = { n: number; chart: ChartIR };
-
-function drawingXml(chart: ChartIR, id: number, rid: string, lang: Lang): string {
-  const w = emu(6.5);
-  const h = emu(chart.grafica === "torta" ? 3.7 : 3.5);
-  const name = `${DOC_TEXT[lang].chart} ${id}`;
-  return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${w}" cy="${h}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${esc(name)}" descr="${esc(chartAlt(chart, lang))}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${NS.c}"><c:chart r:id="${rid}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
-}
-
-function stylesXml(lang: Lang): string {
-  const locale = lang === "es" ? "es-CO" : "en-US";
-  const font = `<w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:eastAsia="${FONT}" w:cs="${FONT}"/>`;
-  const style = (id: string, name: string, o: { based?: string; next?: string; ppr?: string; rpr?: string; q?: boolean }) =>
-    `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>${o.based ? `<w:basedOn w:val="${o.based}"/>` : ""}${o.next ? `<w:next w:val="${o.next}"/>` : ""}${o.q ? "<w:qFormat/>" : ""}${o.ppr ? `<w:pPr>${o.ppr}</w:pPr>` : ""}${o.rpr ? `<w:rPr>${o.rpr}</w:rPr>` : ""}</w:style>`;
-  const sz = (n: number) => `<w:sz w:val="${n}"/><w:szCs w:val="${n}"/>`;
-  const color = (c: string) => `<w:color w:val="${c}"/>`;
-  return (
-    `${XML}<w:styles xmlns:w="${NS.w}"><w:docDefaults><w:rPrDefault><w:rPr>${font}${sz(22)}<w:lang w:val="${locale}" w:eastAsia="${locale}" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="120" w:line="288" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
-    `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:rPr>${color(PALETTE.ink)}</w:rPr></w:style>` +
-    style("Title", "Title", { based: "Normal", next: "Normal", q: true, ppr: '<w:keepNext/><w:spacing w:before="0" w:after="120" w:line="240" w:lineRule="auto"/>', rpr: `<w:b/><w:bCs/>${color(PALETTE.head)}${sz(60)}` }) +
-    style("Subtitle", "Subtitle", { based: "Normal", next: "Normal", q: true, ppr: '<w:spacing w:before="0" w:after="200"/>', rpr: `${color(PALETTE.muted)}${sz(30)}` }) +
-    style("Heading1", "heading 1", { based: "Normal", next: "Normal", q: true, ppr: `<w:keepNext/><w:keepLines/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="3" w:color="${PALETTE.line}"/></w:pBdr><w:spacing w:before="400" w:after="160" w:line="240" w:lineRule="auto"/><w:outlineLvl w:val="0"/>`, rpr: `<w:b/><w:bCs/>${color(PALETTE.head)}${sz(34)}` }) +
-    style("Heading2", "heading 2", { based: "Normal", next: "Normal", q: true, ppr: '<w:keepNext/><w:keepLines/><w:spacing w:before="280" w:after="100" w:line="240" w:lineRule="auto"/><w:outlineLvl w:val="1"/>', rpr: `<w:b/><w:bCs/>${color(PALETTE.ink)}${sz(26)}` }) +
-    style("Caption", "caption", { based: "Normal", next: "Normal", q: true, ppr: '<w:keepNext/><w:keepLines/><w:spacing w:before="240" w:after="100" w:line="240" w:lineRule="auto"/>', rpr: `<w:b/><w:bCs/>${color(PALETTE.ink)}${sz(21)}` }) +
-    style("Source", "Source", { based: "Normal", next: "Normal", ppr: '<w:spacing w:before="80" w:after="240" w:line="240" w:lineRule="auto"/>', rpr: `<w:i/><w:iCs/>${color(PALETTE.muted)}${sz(18)}` }) +
-    style("ListParagraph", "List Paragraph", { based: "Normal", q: true, ppr: '<w:spacing w:after="60"/><w:ind w:left="720"/><w:contextualSpacing/>' }) +
-    style("Callout", "Callout", { based: "Normal", ppr: `<w:keepLines/><w:pBdr><w:left w:val="single" w:sz="24" w:space="8" w:color="${PALETTE.series[0]}"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${PALETTE.callout}"/><w:spacing w:before="160" w:after="160"/><w:ind w:left="200" w:right="100"/>` }) +
-    style("Note", "Note", { based: "Normal", ppr: `<w:keepLines/><w:pBdr><w:left w:val="single" w:sz="24" w:space="8" w:color="${PALETTE.series[6]}"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${PALETTE.note}"/><w:spacing w:before="160" w:after="160"/><w:ind w:left="200" w:right="100"/>`, rpr: color(PALETTE.muted) }) +
-    style("TableText", "Table Text", { based: "Normal", ppr: '<w:spacing w:before="0" w:after="0" w:line="252" w:lineRule="auto"/>', rpr: sz(20) }) +
-    style("Footer", "footer", { based: "Normal", ppr: `<w:pBdr><w:top w:val="single" w:sz="4" w:space="6" w:color="${PALETTE.line}"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="${TEXT_W}"/></w:tabs><w:spacing w:before="0" w:after="0"/>`, rpr: `${color(PALETTE.muted)}${sz(18)}` }) +
-    `</w:styles>`
-  );
-}
-
-function numberingXml(ordered: number): string {
-  const lvl = (fmt: string, text: string, rpr: string) =>
-    `<w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="720" w:hanging="360"/></w:pPr>${rpr}</w:lvl>`;
-  const nums = ['<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>'];
-  for (let n = 0; n < ordered; n++) nums.push(`<w:num w:numId="${n + 2}"><w:abstractNumId w:val="2"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`);
-  return (
-    `${XML}<w:numbering xmlns:w="${NS.w}">` +
-    `<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="singleLevel"/>${lvl("bullet", "•", `<w:rPr><w:rFonts w:ascii="${FONT}" w:hAnsi="${FONT}" w:hint="default"/>${`<w:color w:val="${PALETTE.series[0]}"/>`}</w:rPr>`)}</w:abstractNum>` +
-    `<w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="singleLevel"/>${lvl("decimal", "%1.", `<w:rPr><w:b/><w:color w:val="${PALETTE.head}"/></w:rPr>`)}</w:abstractNum>` +
-    `${nums.join("")}</w:numbering>`
-  );
-}
-
-function footerXml(doc: DocIR): string {
-  const t = DOC_TEXT[doc.idioma];
-  const field = (code: string) => `<w:fldSimple w:instr=" ${code} "><w:r><w:t>1</w:t></w:r></w:fldSimple>`;
-  const short = doc.titulo.length > 70 ? `${doc.titulo.slice(0, 69)}…` : doc.titulo;
-  return `${XML}<w:ftr xmlns:w="${NS.w}" xmlns:r="${NS.r}">${para("Footer", `<w:r><w:t xml:space="preserve">${esc(short)}</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t xml:space="preserve">${t.page} </w:t></w:r>${field("PAGE")}<w:r><w:t xml:space="preserve"> ${t.of} </w:t></w:r>${field("NUMPAGES")}`)}</w:ftr>`;
-}
-
-function dateText(iso: string, lang: Lang): string {
-  return formatValue(iso, "fecha", 0, lang);
-}
-
-function coverXml(doc: DocIR): string {
-  const t = DOC_TEXT[doc.idioma];
-  const out: string[] = [];
-  out.push(para("Normal", "", '<w:spacing w:before="2600" w:after="0"/>'));
-  out.push(para("Normal", "", `<w:pBdr><w:top w:val="single" w:sz="36" w:space="1" w:color="${PALETTE.series[0]}"/></w:pBdr><w:spacing w:before="0" w:after="240"/>`));
-  out.push(para("Title", runs(doc.titulo, { sz: 72 })));
-  if (doc.subtitulo) out.push(para("Subtitle", runs(doc.subtitulo)));
-  for (const d of doc.portada?.detalle ?? []) out.push(para("Normal", runs(d, { color: PALETTE.muted, sz: 24 }), '<w:spacing w:before="0" w:after="60"/>'));
-  out.push(para("Normal", runs(`${t.by} ${doc.autor}`, { color: PALETTE.ink, sz: 24 }) + `<w:r><w:br/></w:r>` + runs(dateText(doc.fecha, doc.idioma), { color: PALETTE.muted, sz: 22 }), '<w:spacing w:before="3600" w:after="0"/>'));
-  out.push(BREAK);
-  return out.join("");
-}
-
-function headXml(doc: DocIR): string {
-  const t = DOC_TEXT[doc.idioma];
-  const out = [para("Title", runs(doc.titulo))];
-  if (doc.subtitulo) out.push(para("Subtitle", runs(doc.subtitulo)));
-  out.push(para("Normal", runs(`${t.by} ${doc.autor} · ${dateText(doc.fecha, doc.idioma)}`, { color: PALETTE.muted, sz: 20 }), `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="6" w:color="${PALETTE.line}"/></w:pBdr><w:spacing w:before="0" w:after="200"/>`));
-  return out.join("");
-}
-
-export async function buildDocx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
-  const lang = doc.idioma;
-  const files: Files = {};
-  const rels: Rel[] = [
+/** El armado de un documento: sus colores, su escala y las partes que va sumando (relaciones, gráficas, listas numeradas). */
+class Writer {
+  readonly lang: Lang;
+  readonly theme: Theme;
+  readonly page: ReturnType<typeof pageOf>;
+  readonly rels: Rel[] = [
     { id: "rIdStyles", type: REL.styles, target: "styles.xml" },
     { id: "rIdNumbering", type: REL.numbering, target: "numbering.xml" },
     { id: "rIdSettings", type: REL.settings, target: "settings.xml" },
     { id: "rIdFooter", type: REL.footer, target: "footer1.xml" },
   ];
+  readonly charts: ChartIR[] = [];
+  private links = new Map<string, string>();
+  private ids = 0;
+  ordered = 0;
+
+  constructor(
+    readonly doc: DocIR,
+    readonly scale: number,
+  ) {
+    this.lang = doc.idioma;
+    this.theme = doc.tema;
+    this.page = pageOf(doc);
+  }
+
+  /** Medias unidades de punto a la escala del documento. */
+  sz = (n: number) => Math.round(n * this.scale);
+  /** Espacios (veintavos de punto): se encogen un poco más que la letra. */
+  sp = (n: number) => Math.round(n * this.scale ** 1.6);
+
+  private link(url: string): string {
+    let id = this.links.get(url);
+    if (!id) {
+      id = `rIdLink${this.links.size + 1}`;
+      this.links.set(url, id);
+      this.rels.push({ id, type: REL.hyperlink, target: url, external: true });
+    }
+    return id;
+  }
+
+  /** Un texto en pedazos con su formato; los saltos de línea del texto pasan a saltos de Word. */
+  runs(text: string, base: RunOpts = {}): string {
+    return parseInline(text)
+      .map((r) => {
+        const props = rPr({ ...base, b: base.b || r.b, i: base.i || r.i, ...(r.l ? { color: this.theme.accent, link: true } : {}) });
+        const body = r.t
+          .split("\n")
+          .map((line, k) => `<w:r>${props}${k ? "<w:br/>" : ""}<w:t xml:space="preserve">${esc(line)}</w:t></w:r>`)
+          .join("");
+        return r.l ? `<w:hyperlink r:id="${this.link(r.l)}">${body}</w:hyperlink>` : body;
+      })
+      .join("");
+  }
+
+  table(t: TableIR): string {
+    const { theme, lang } = this;
+    const total = this.page.textTwips;
+    const widths = columnShares(t, lang, this.page.textW).map((x) => Math.round(total * x));
+    widths[widths.length - 1] += total - widths.reduce((a, b) => a + b, 0);
+    const size = tableSize(t);
+    const sz = size === 10 ? undefined : this.sz(size * 2);
+    const compact = t.filas.length <= 14;
+    const jc = (a: string) => (a === "derecha" ? "right" : a === "centro" ? "center" : "left");
+    const cell = (text: string, j: number, o: { head?: boolean; fill?: string; bold?: boolean; top?: boolean; keep: boolean }) => {
+      const shade = o.fill ? `<w:shd w:val="clear" w:color="auto" w:fill="${o.fill}"/>` : "";
+      const borders = o.top ? `<w:tcBorders><w:top w:val="single" w:sz="8" w:space="0" w:color="${theme.ink}"/></w:tcBorders>` : "";
+      return (
+        `<w:tc><w:tcPr><w:tcW w:w="${widths[j]}" w:type="dxa"/>${borders}${shade}<w:vAlign w:val="center"/></w:tcPr>` +
+        para("TableText", this.runs(text, { b: o.head || o.bold, color: o.head ? theme.headInk : undefined, sz }), `${o.keep ? "<w:keepNext/>" : ""}<w:jc w:val="${jc(t.columnas[j].alinear)}"/>`) +
+        "</w:tc>"
+      );
+    };
+    const head = `<w:tr><w:trPr><w:cantSplit/><w:tblHeader/></w:trPr>${t.columnas.map((c, j) => cell(c.titulo, j, { head: true, fill: theme.head, keep: true })).join("")}</w:tr>`;
+    const body = t.filas
+      .map((r, i) => {
+        const sum = t.totales && i === t.filas.length - 1;
+        const keep = compact ? i < t.filas.length - 1 : i < 1;
+        const fill = sum || i % 2 === 1 ? theme.zebra : undefined;
+        return `<w:tr><w:trPr><w:cantSplit/></w:trPr>${t.columnas.map((c, j) => cell(formatValue(r[j] ?? null, c.formato, c.decimales, lang), j, { fill, bold: sum, top: sum, keep })).join("")}</w:tr>`;
+      })
+      .join("");
+    const line = (name: string, color: string, w: number) => `<w:${name} w:val="single" w:sz="${w}" w:space="0" w:color="${color}"/>`;
+    const [v, h] = [this.sp(55), size < 9 ? 60 : 100];
+    return (
+      `<w:tbl><w:tblPr><w:tblW w:w="${total}" w:type="dxa"/><w:tblBorders>${line("top", theme.head, 8)}${line("bottom", theme.head, 8)}${line("insideH", theme.lineSoft, 4)}</w:tblBorders>` +
+      `<w:tblLayout w:type="fixed"/><w:tblCellMar><w:top w:w="${v}" w:type="dxa"/><w:left w:w="${h}" w:type="dxa"/><w:bottom w:w="${v}" w:type="dxa"/><w:right w:w="${h}" w:type="dxa"/></w:tblCellMar><w:tblLook w:val="0420" w:firstRow="1" w:lastRow="0" w:firstColumn="0" w:lastColumn="0" w:noHBand="0" w:noVBand="1"/></w:tblPr>` +
+      `<w:tblGrid>${widths.map((w) => `<w:gridCol w:w="${w}"/>`).join("")}</w:tblGrid>${head}${body}</w:tbl>`
+    );
+  }
+
+  chart(c: ChartIR): string {
+    this.charts.push(c);
+    const id = ++this.ids;
+    const box = chartBox(c, this.page, this.scale);
+    const name = `${DOC_TEXT[this.lang].chart} ${id}`;
+    return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(box.w / 72)}" cy="${emu(box.h / 72)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${esc(name)}" descr="${esc(chartAlt(c, this.lang))}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${NS.c}"><c:chart r:id="rIdChart${this.charts.length}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  }
+
+  styles(): string {
+    const { theme, sz: scaled, sp } = this;
+    const locale = this.lang === "es" ? "es-CO" : "en-US";
+    const font = `<w:rFonts w:ascii="${theme.font}" w:hAnsi="${theme.font}" w:eastAsia="${theme.font}" w:cs="${theme.font}"/>`;
+    const style = (id: string, name: string, o: { based?: string; next?: string; ppr?: string; rpr?: string; q?: boolean }) =>
+      `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${name}"/>${o.based ? `<w:basedOn w:val="${o.based}"/>` : ""}${o.next ? `<w:next w:val="${o.next}"/>` : ""}${o.q ? "<w:qFormat/>" : ""}${o.ppr ? `<w:pPr>${o.ppr}</w:pPr>` : ""}${o.rpr ? `<w:rPr>${o.rpr}</w:rPr>` : ""}</w:style>`;
+    const sz = (n: number) => `<w:sz w:val="${scaled(n)}"/><w:szCs w:val="${scaled(n)}"/>`;
+    const color = (c: string) => `<w:color w:val="${c}"/>`;
+    const space = (before: number, after: number, one = true) => `<w:spacing w:before="${sp(before)}" w:after="${sp(after)}"${one ? ' w:line="240" w:lineRule="auto"' : ""}/>`;
+    const box = (bar: string, fill: string) => `<w:keepLines/><w:pBdr><w:left w:val="single" w:sz="24" w:space="8" w:color="${bar}"/></w:pBdr><w:shd w:val="clear" w:color="auto" w:fill="${fill}"/>${space(160, 160, false)}<w:ind w:left="200" w:right="100"/>`;
+    return (
+      `${XML}<w:styles xmlns:w="${NS.w}"><w:docDefaults><w:rPrDefault><w:rPr>${font}${sz(22)}<w:lang w:val="${locale}" w:eastAsia="${locale}" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr><w:spacing w:after="${sp(120)}" w:line="${this.scale < 0.95 ? 259 : 288}" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>` +
+      `<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/><w:rPr>${color(theme.ink)}</w:rPr></w:style>` +
+      style("Title", "Title", { based: "Normal", next: "Normal", q: true, ppr: `<w:keepNext/>${space(0, 120)}`, rpr: `<w:b/><w:bCs/>${color(theme.title)}${sz(60)}` }) +
+      style("Subtitle", "Subtitle", { based: "Normal", next: "Normal", q: true, ppr: space(0, 200, false), rpr: `${color(theme.muted)}${sz(30)}` }) +
+      style("Heading1", "heading 1", { based: "Normal", next: "Normal", q: true, ppr: `<w:keepNext/><w:keepLines/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="3" w:color="${theme.line}"/></w:pBdr>${space(400, 160)}<w:outlineLvl w:val="0"/>`, rpr: `<w:b/><w:bCs/>${color(theme.title)}${sz(34)}` }) +
+      style("Heading2", "heading 2", { based: "Normal", next: "Normal", q: true, ppr: `<w:keepNext/><w:keepLines/>${space(280, 100)}<w:outlineLvl w:val="1"/>`, rpr: `<w:b/><w:bCs/>${color(theme.ink)}${sz(26)}` }) +
+      style("Caption", "caption", { based: "Normal", next: "Normal", q: true, ppr: `<w:keepNext/><w:keepLines/>${space(240, 100)}`, rpr: `<w:b/><w:bCs/>${color(theme.ink)}${sz(21)}` }) +
+      style("Source", "Source", { based: "Normal", next: "Normal", ppr: space(80, 240), rpr: `<w:i/><w:iCs/>${color(theme.muted)}${sz(18)}` }) +
+      style("ListParagraph", "List Paragraph", { based: "Normal", q: true, ppr: `<w:spacing w:after="${sp(60)}"/><w:ind w:left="720"/><w:contextualSpacing/>` }) +
+      style("Callout", "Callout", { based: "Normal", ppr: box(theme.accent, theme.callout) }) +
+      style("Note", "Note", { based: "Normal", ppr: box("B8A21E", theme.note), rpr: color(theme.muted) }) +
+      style("TableText", "Table Text", { based: "Normal", ppr: '<w:spacing w:before="0" w:after="0" w:line="252" w:lineRule="auto"/>', rpr: sz(20) }) +
+      style("Footer", "footer", { based: "Normal", ppr: `<w:pBdr><w:top w:val="single" w:sz="4" w:space="6" w:color="${theme.line}"/></w:pBdr><w:tabs><w:tab w:val="right" w:pos="${this.page.textTwips}"/></w:tabs><w:spacing w:before="0" w:after="0"/>`, rpr: `${color(theme.muted)}<w:sz w:val="18"/><w:szCs w:val="18"/>` }) +
+      `</w:styles>`
+    );
+  }
+
+  numbering(): string {
+    const { theme } = this;
+    const lvl = (n: number, fmt: string, text: string, rpr: string) =>
+      `<w:lvl w:ilvl="${n}"><w:start w:val="1"/><w:numFmt w:val="${fmt}"/><w:lvlText w:val="${text}"/><w:lvlJc w:val="left"/><w:pPr><w:ind w:left="${720 + n * 400}" w:hanging="360"/></w:pPr>${rpr}</w:lvl>`;
+    const face = `<w:rFonts w:ascii="${theme.font}" w:hAnsi="${theme.font}" w:hint="default"/>`;
+    const nums = ['<w:num w:numId="1"><w:abstractNumId w:val="1"/></w:num>'];
+    for (let n = 0; n < this.ordered; n++) nums.push(`<w:num w:numId="${n + 2}"><w:abstractNumId w:val="2"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>`);
+    return (
+      `${XML}<w:numbering xmlns:w="${NS.w}">` +
+      `<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>${["•", "–", "·"].map((m, n) => lvl(n, "bullet", m, `<w:rPr>${face}<w:color w:val="${theme.accent}"/></w:rPr>`)).join("")}</w:abstractNum>` +
+      `<w:abstractNum w:abstractNumId="2"><w:multiLevelType w:val="hybridMultilevel"/>${["decimal", "lowerLetter", "lowerRoman"].map((f, n) => lvl(n, f, `%${n + 1}.`, `<w:rPr><w:b/><w:color w:val="${theme.title}"/></w:rPr>`)).join("")}</w:abstractNum>` +
+      `${nums.join("")}</w:numbering>`
+    );
+  }
+
+  footer(): string {
+    const t = DOC_TEXT[this.lang];
+    const field = (code: string) => `<w:fldSimple w:instr=" ${code} "><w:r><w:t>1</w:t></w:r></w:fldSimple>`;
+    const { titulo } = this.doc;
+    const short = titulo.length > 70 ? `${titulo.slice(0, 69)}…` : titulo;
+    return `${XML}<w:ftr xmlns:w="${NS.w}" xmlns:r="${NS.r}">${para("Footer", `<w:r><w:t xml:space="preserve">${esc(short)}</w:t></w:r><w:r><w:tab/></w:r><w:r><w:t xml:space="preserve">${t.page} </w:t></w:r>${field("PAGE")}<w:r><w:t xml:space="preserve"> ${t.of} </w:t></w:r>${field("NUMPAGES")}`)}</w:ftr>`;
+  }
+
+  cover(): string {
+    const { doc, theme } = this;
+    const t = DOC_TEXT[this.lang];
+    const gap = this.page.landscape ? 1200 : 2600;
+    const out = [
+      para("Normal", "", `<w:spacing w:before="${gap}" w:after="0"/>`),
+      para("Normal", "", `<w:pBdr><w:top w:val="single" w:sz="36" w:space="1" w:color="${theme.accent}"/></w:pBdr><w:spacing w:before="0" w:after="240"/>`),
+      para("Title", this.runs(doc.titulo, { sz: 72 })),
+    ];
+    if (doc.subtitulo) out.push(para("Subtitle", this.runs(doc.subtitulo)));
+    for (const d of doc.portada?.detalle ?? []) out.push(para("Normal", this.runs(d, { color: theme.muted, sz: 24 }), '<w:spacing w:before="0" w:after="60"/>'));
+    if (doc.autoria) out.push(para("Normal", `${this.runs(`${t.by} ${doc.autor}`, { color: theme.ink, sz: 24 })}<w:r><w:br/></w:r>${this.runs(formatValue(doc.fecha, "fecha", 0, this.lang), { color: theme.muted, sz: 22 })}`, `<w:spacing w:before="${gap + 1000}" w:after="0"/>`));
+    return out.join("");
+  }
+
+  head(): string {
+    const { doc, theme } = this;
+    const t = DOC_TEXT[this.lang];
+    const out = [para("Title", this.runs(doc.titulo))];
+    if (doc.subtitulo) out.push(para("Subtitle", this.runs(doc.subtitulo)));
+    if (doc.autoria)
+      out.push(para("Normal", this.runs(`${t.by} ${doc.autor} · ${formatValue(doc.fecha, "fecha", 0, this.lang)}`, { color: theme.muted, sz: this.sz(20) }), `<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="6" w:color="${theme.line}"/></w:pBdr><w:spacing w:before="0" w:after="${this.sp(200)}"/>`));
+    return out.join("");
+  }
+
+  block(b: BlockIR): string {
+    const caption = (text?: string) => (text ? para("Caption", this.runs(text)) : "");
+    const end = (fuente?: string) => (fuente ? para("Source", this.runs(`${DOC_TEXT[this.lang].source}: ${fuente}`)) : para("Normal", "", `<w:spacing w:before="0" w:after="${this.sp(120)}" w:line="120" w:lineRule="exact"/>`));
+    switch (b.tipo) {
+      case "parrafo":
+        return para(b.estilo === "destacado" ? "Callout" : b.estilo === "nota" ? "Note" : null, this.runs(b.texto), b.alinear ? `<w:jc w:val="${JC[b.alinear]}"/>` : "");
+      case "subtitulo":
+        return para("Heading2", this.runs(b.texto));
+      case "lista": {
+        const numId = b.ordenada ? ++this.ordered + 1 : 1;
+        return b.items.map((it) => para("ListParagraph", this.runs(it), `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`)).join("");
+      }
+      case "tabla":
+        return caption(b.titulo) + this.table(b) + end(b.fuente);
+      case "grafica":
+        return caption(b.titulo) + para("Normal", this.chart(b), `<w:keepLines/><w:spacing w:before="0" w:after="60" w:line="240" w:lineRule="auto"/><w:jc w:val="${JC[b.alinear ?? "centro"]}"/>`) + end(b.fuente);
+      case "salto":
+        return BREAK;
+    }
+  }
+}
+
+export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: { scale?: number; pages?: number } = {}): Promise<Buffer> {
+  const lang = doc.idioma;
+  const files: Files = {};
+  const w = new Writer(doc, o.scale ?? 1);
+  const body = [...(doc.portada ? [w.cover(), BREAK] : [w.head()]), ...doc.secciones.flatMap((s) => [...(s.titulo ? [para("Heading1", w.runs(s.titulo))] : []), ...s.bloques.map((b) => w.block(b))])];
+
   const overrides: Array<[string, string]> = [
     ["/word/document.xml", CT.docx],
     ["/word/styles.xml", CT.styles],
@@ -181,70 +251,34 @@ export async function buildDocx(doc: DocIR, payload: unknown, created: Date): Pr
     ["/word/settings.xml", CT.settings],
     ["/word/footer1.xml", CT.footer],
     ["/docProps/core.xml", CT.core],
+    ["/docProps/app.xml", CT.app],
     ["/customXml/itemProps1.xml", CT.customXmlProps],
   ];
-  const charts: Chart[] = [];
-  let ordered = 0;
-  let docPrId = 0;
-
-  const body: string[] = [];
-  body.push(doc.portada ? coverXml(doc) : headXml(doc));
-
-  const caption = (text?: string) => (text ? para("Caption", runs(text)) : "");
-  const source = (text?: string) => (text ? para("Source", runs(`${DOC_TEXT[lang].source}: ${text}`)) : "");
-
-  const block = (b: BlockIR) => {
-    switch (b.tipo) {
-      case "parrafo":
-        body.push(para(b.estilo === "destacado" ? "Callout" : b.estilo === "nota" ? "Note" : null, runs(b.texto)));
-        break;
-      case "subtitulo":
-        body.push(para("Heading2", runs(b.texto)));
-        break;
-      case "lista": {
-        const numId = b.ordenada ? ++ordered + 1 : 1;
-        for (const it of b.items) body.push(para("ListParagraph", runs(it), `<w:numPr><w:ilvl w:val="0"/><w:numId w:val="${numId}"/></w:numPr>`));
-        break;
-      }
-      case "tabla":
-        body.push(caption(b.titulo), tableXml(b, lang), source(b.fuente) || para("Normal", "", '<w:spacing w:before="0" w:after="120"/>'));
-        break;
-      case "grafica": {
-        const n = charts.length + 1;
-        charts.push({ n, chart: b });
-        body.push(caption(b.titulo), para("Normal", drawingXml(b, ++docPrId, `rIdChart${n}`, lang), '<w:keepNext/><w:keepLines/><w:spacing w:before="0" w:after="60"/><w:jc w:val="center"/>'), source(b.fuente) || para("Normal", "", '<w:spacing w:before="0" w:after="120"/>'));
-        break;
-      }
-      case "salto":
-        body.push(BREAK);
-        break;
-    }
-  };
-  for (const s of doc.secciones) {
-    body.push(para("Heading1", runs(s.titulo)));
-    s.bloques.forEach(block);
-  }
-
-  for (const { n, chart } of charts) {
+  for (const [i, chart] of w.charts.entries()) {
+    const n = i + 1;
     await breathe();
-    const wb = chartWorkbook(chart, { lang, author: doc.autor, created });
+    const wb = chartWorkbook(chart, { lang, author: doc.autor, created, theme: doc.tema });
     files[`word/embeddings/Microsoft_Excel_Sheet${n}.xlsx`] = wb.bytes;
-    files[`word/charts/chart${n}.xml`] = chartXml(chart, wb.refs, { lang, showTitle: false, external: "rId1" });
+    files[`word/charts/chart${n}.xml`] = chartXml(chart, wb.refs, { lang, theme: doc.tema, showTitle: false, external: "rId1" });
     files[`word/charts/_rels/chart${n}.xml.rels`] = relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${n}.xlsx` }]);
     overrides.push([`/word/charts/chart${n}.xml`, CT.chart]);
-    rels.push({ id: `rIdChart${n}`, type: REL.chart, target: `charts/chart${n}.xml` });
+    w.rels.push({ id: `rIdChart${n}`, type: REL.chart, target: `charts/chart${n}.xml` });
   }
 
-  const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1300" w:left="1440" w:header="708" w:footer="600" w:gutter="0"/>${doc.portada ? "<w:titlePg/>" : ""}</w:sectPr>`;
-  files["word/document.xml"] = `${XML}<w:document ${W}><w:body>${body.join("")}${sect}</w:body></w:document>`;
-  files["word/styles.xml"] = stylesXml(lang);
-  files["word/numbering.xml"] = numberingXml(ordered);
+  const p = w.page;
+  const tw = (pt: number) => Math.round(pt * 20);
+  const sect = `<w:sectPr><w:footerReference w:type="default" r:id="rIdFooter"/><w:pgSz w:w="${tw(p.w)}" w:h="${tw(p.h)}"${p.landscape ? ' w:orient="landscape"' : ""}/><w:pgMar w:top="${tw(p.top)}" w:right="${tw(p.side)}" w:bottom="${tw(p.bottom)}" w:left="${tw(p.side)}" w:header="708" w:footer="600" w:gutter="0"/>${doc.portada ? "<w:titlePg/>" : ""}</w:sectPr>`;
+  files["word/document.xml"] = `${XML}<w:document ${W}><w:body>${joinBreaks(body)}${sect}</w:body></w:document>`;
+  files["word/styles.xml"] = w.styles();
+  files["word/numbering.xml"] = w.numbering();
   files["word/settings.xml"] = `${XML}<w:settings xmlns:w="${NS.w}"><w:zoom w:percent="100"/><w:defaultTabStop w:val="720"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="15"/></w:compat><w:themeFontLang w:val="${lang === "es" ? "es-CO" : "en-US"}"/></w:settings>`;
-  files["word/footer1.xml"] = footerXml(doc);
+  files["word/footer1.xml"] = w.footer();
   files["docProps/core.xml"] = corePropsXml(doc.titulo, doc.autor, created);
+  files["docProps/app.xml"] = appPropsXml({ ...(o.pages ? { Pages: o.pages } : {}) });
   files["_rels/.rels"] = relsXml([
     { id: "rId1", type: REL.officeDocument, target: "word/document.xml" },
     { id: "rId2", type: REL.coreProps, target: "docProps/core.xml" },
+    { id: "rId3", type: REL.appProps, target: "docProps/app.xml" },
   ]);
   files["[Content_Types].xml"] = contentTypesXml(
     [
@@ -254,5 +288,5 @@ export async function buildDocx(doc: DocIR, payload: unknown, created: Date): Pr
     ],
     overrides,
   );
-  return zipAsync(embedSpec("docx", files, payload, { relsPath: "word/_rels/document.xml.rels", rels }));
+  return zipAsync(embedSpec("docx", files, payload, { relsPath: "word/_rels/document.xml.rels", rels: w.rels }));
 }

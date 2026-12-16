@@ -2,7 +2,8 @@
  * Markdown: el mismo contenido en texto plano. Las gráficas van como su tabla de datos (el formato no dibuja). Los «<» del texto
  * se escapan para que ningún lector lo tome por HTML.
  */
-import { DOC_TEXT, formatChartValue, formatValue, type BlockIR, type DocIR, type TableIR } from "../../shared/documents.js";
+import { DOC_TEXT, chartName, formatValue, type BlockIR, type DocIR, type TableIR } from "../../shared/documents.js";
+import { chartTable } from "./plain.js";
 
 const esc = (s: string) => s.replace(/</g, "&lt;");
 const cell = (s: string) => esc(s).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
@@ -20,10 +21,9 @@ function table(t: TableIR, lang: DocIR["idioma"]): string {
 export function buildMarkdown(doc: DocIR): Buffer {
   const lang = doc.idioma;
   const t = DOC_TEXT[lang];
-  const kind = { columnas: "columnas", barras: "barras", lineas: lang === "es" ? "líneas" : "line", areas: lang === "es" ? "áreas" : "area", torta: lang === "es" ? "torta" : "pie" } as const;
   const out: string[] = [`# ${esc(doc.titulo)}`];
   if (doc.subtitulo) out.push(`_${esc(doc.subtitulo)}_`);
-  out.push(`${t.by} ${esc(doc.autor)} · ${formatValue(doc.fecha, "fecha", 0, lang)}`);
+  if (doc.autoria) out.push(`${t.by} ${esc(doc.autor)} · ${formatValue(doc.fecha, "fecha", 0, lang)}`);
   if (doc.portada?.detalle.length) out.push(doc.portada.detalle.map((d) => `- ${esc(d)}`).join("\n"));
   const block = (b: BlockIR) => {
     switch (b.tipo) {
@@ -41,20 +41,17 @@ export function buildMarkdown(doc: DocIR): Buffer {
         out.push(table(b, lang));
         if (b.fuente) out.push(`_${t.source}: ${esc(b.fuente)}_`);
         break;
-      case "grafica": {
-        out.push(`**${t.chart} (${kind[b.grafica]})${b.titulo ? `: ${esc(b.titulo)}` : ""}**`);
-        const head = `| ${[b.ejeX ?? "", ...b.series.map((s) => s.nombre)].map(cell).join(" | ")} |\n| --- | ${b.series.map(() => "---:").join(" | ")} |`;
-        const rows = b.categorias.map((c, i) => `| ${cell(c)} | ${b.series.map((s) => (s.valores[i] == null ? "" : formatChartValue(s.valores[i] as number, b, lang))).join(" | ")} |`);
-        out.push([head, ...rows].join("\n"));
+      case "grafica":
+        out.push(`**${chartName(b.grafica, lang)}${b.titulo ? `: ${esc(b.titulo)}` : ""}**`);
+        out.push(table(chartTable(b, lang), lang));
         if (b.fuente) out.push(`_${t.source}: ${esc(b.fuente)}_`);
         break;
-      }
       case "salto":
         break;
     }
   };
   for (const s of doc.secciones) {
-    out.push(`## ${esc(s.titulo)}`);
+    if (s.titulo) out.push(`## ${esc(s.titulo)}`);
     s.bloques.forEach(block);
   }
   return Buffer.from(`${out.join("\n\n")}\n`, "utf8");

@@ -31,7 +31,11 @@ export const NS = {
 export const REL = {
   officeDocument: `${NS.r}/officeDocument`,
   coreProps: "http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties",
+  appProps: `${NS.r}/extended-properties`,
   chart: `${NS.r}/chart`,
+  hyperlink: `${NS.r}/hyperlink`,
+  header: `${NS.r}/header`,
+  image: `${NS.r}/image`,
   package: `${NS.r}/package`,
   customXml: `${NS.r}/customXml`,
   styles: `${NS.r}/styles`,
@@ -52,6 +56,7 @@ export const REL = {
 } as const;
 
 export const CT = {
+  app: "application/vnd.openxmlformats-officedocument.extended-properties+xml",
   rels: "application/vnd.openxmlformats-package.relationships+xml",
   xml: "application/xml",
   core: "application/vnd.openxmlformats-package.core-properties+xml",
@@ -62,6 +67,7 @@ export const CT = {
   numbering: "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml",
   settings: "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml",
   footer: "application/vnd.openxmlformats-officedocument.wordprocessingml.footer+xml",
+  header: "application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml",
   chart: "application/vnd.openxmlformats-officedocument.drawingml.chart+xml",
   embeddedXlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   theme: "application/vnd.openxmlformats-officedocument.theme+xml",
@@ -87,6 +93,10 @@ export function corePropsXml(title: string, author: string, created: Date): stri
   const when = created.toISOString().replace(/\.\d+Z$/, "Z");
   return `${XML}<cp:coreProperties xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:dcmitype="http://purl.org/dc/dcmitype/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dc:title>${esc(title)}</dc:title><dc:creator>${esc(author)}</dc:creator><cp:lastModifiedBy>${esc(author)}</cp:lastModifiedBy><dcterms:created xsi:type="dcterms:W3CDTF">${when}</dcterms:created><dcterms:modified xsi:type="dcterms:W3CDTF">${when}</dcterms:modified></cp:coreProperties>`;
 }
+
+/** Datos del archivo que muestra el explorador: cuántas páginas, láminas u hojas tiene. */
+export const appPropsXml = (counts: Record<string, number>) =>
+  `${XML}<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties">${Object.entries(counts).map(([k, v]) => `<${k}>${v}</${k}>`).join("")}</Properties>`;
 
 export type Files = Record<string, Uint8Array | string>;
 
@@ -128,8 +138,10 @@ export function unzip(bytes: Uint8Array): Record<string, Uint8Array> {
 
 // ---- el contenido viaja dentro del archivo, para la vista previa y para corregirlo después
 
-export const SPEC_PART = "customXml/linky-documento.xml";
-const SPEC_NS = "urn:linky:documento:1";
+export const SPEC_PART = "customXml/contenido.xml";
+/** Nombre que usaban los documentos anteriores: se siguen leyendo. */
+const OLD_PART = "customXml/linky-documento.xml";
+const SPEC_NS = "urn:documento:contenido:1";
 const MAX_EMBED = 4 * 1024 * 1024;
 /** Lo que se lee del contenido de un archivo para comprobar su huella: lo que arma Linky cabe de sobra. */
 const MAX_CONTENT = 48 * 1024 * 1024;
@@ -165,8 +177,8 @@ export function embedSpec(format: "docx" | "xlsx" | "pptx", files: Files, payloa
     ...files,
     [SPEC_PART]: body,
     [propsPath]: `${XML}<ds:datastoreItem ds:itemID="${itemId}" xmlns:ds="http://schemas.openxmlformats.org/officeDocument/2006/customXml"><ds:schemaRefs><ds:schemaRef ds:uri="${SPEC_NS}"/></ds:schemaRefs></ds:datastoreItem>`,
-    "customXml/_rels/linky-documento.xml.rels": relsXml([{ id: "rId1", type: REL.customXmlProps, target: "itemProps1.xml" }]),
-    [host.relsPath]: relsXml([...host.rels, { id: "rIdLinky", type: REL.customXml, target: `/${SPEC_PART}` }]),
+    "customXml/_rels/contenido.xml.rels": relsXml([{ id: "rId1", type: REL.customXmlProps, target: "itemProps1.xml" }]),
+    [host.relsPath]: relsXml([...host.rels, { id: "rIdContenido", type: REL.customXml, target: `/${SPEC_PART}` }]),
   };
 }
 
@@ -175,19 +187,21 @@ export type Embedded<T> = { format: DocFormat; payload: T };
 /** La copia embebida del pedido, solo si el archivo sigue siendo el que armó Linky (misma huella). null: no la hay o ya no vale. */
 export function readEmbedded(bytes: Uint8Array, expect: DocFormat): Embedded<unknown> | null {
   let files: Record<string, Uint8Array>;
+  let name: string;
   try {
     // Primero solo el índice del zip: un archivo subido por alguien puede declarar partes enormes (bomba de compresión) y
     // no se descomprime nada si la copia no está o si lo que habría que leer pasa de lo razonable.
     const index: Array<{ name: string; originalSize: number }> = [];
     unzipSync(bytes, { filter: (f) => (index.push({ name: f.name, originalSize: f.originalSize }), false) });
-    const spec = index.find((f) => f.name === SPEC_PART);
+    const spec = index.find((f) => f.name === SPEC_PART || f.name === OLD_PART);
     const content = index.filter((f) => contentParts(expect, { [f.name]: new Uint8Array() }).length > 0);
     if (!spec || spec.originalSize > MAX_EMBED || content.reduce((n, f) => n + f.originalSize, 0) > MAX_CONTENT) return null;
-    files = unzipSync(bytes, { filter: (f) => f.name === SPEC_PART || content.some((c) => c.name === f.name) });
+    name = spec.name;
+    files = unzipSync(bytes, { filter: (f) => f.name === spec.name || content.some((c) => c.name === f.name) });
   } catch {
     return null;
   }
-  const part = files[SPEC_PART];
+  const part = files[name];
   if (!part || part.length > MAX_EMBED) return null;
   const xml = strFromU8(part);
   const m = /^[\s\S]*?<documento [^>]*formato="(docx|xlsx|pptx)" huella="([0-9a-f]{64})"[^>]*>([\s\S]*)<\/documento>\s*$/.exec(xml);

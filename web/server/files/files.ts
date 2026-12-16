@@ -18,12 +18,12 @@ import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs
 import path from "node:path";
 import { ARCHIVE_EXT } from "../../shared/archives.js";
 import { MSG } from "../../shared/messages.js";
-import type { FileKind, FilePreview } from "../../shared/protocol.js";
-import { documentPreview } from "../documents/index.js";
+import type { FileKind, FilePreview, FileVersion } from "../../shared/protocol.js";
+import { documentPreview, versionPreview } from "../documents/index.js";
 import { documentText } from "../documents/text.js";
 import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
-import type { FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
+import type { FileDoc, FileDocBody, FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
 import { isUuid } from "../store/types.js";
 import { createIsolate, IsolateError, type IsolateOptions } from "./isolate.js";
 import { extOf, inspect, nameFor, safeName } from "./sniff.js";
@@ -218,12 +218,18 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
    * Guarda un documento creado por Linky como adjunto de la conversación (mismo cifrado, cuota y borrado que los demás). Si ya
    * hay uno con ese nombre, queda como la versión siguiente y el anterior no se toca.
    */
-  async function saveGenerated(userId: string, conversationId: string, base: string, ext: string, bytes: Buffer): Promise<{ row: FileRow; version: number }> {
+  async function saveGenerated(userId: string, conversationId: string, base: string, ext: string, bytes: Buffer, doc?: { from: Pick<FileDoc, "fileId" | "rootId"> | null; body: FileDocBody }): Promise<{ row: FileRow; version: number }> {
     const run = async () => {
       const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((id) => store.file(userId, id)));
-      const version = Math.max(0, ...rows.flatMap((r) => (r ? [versionOf(r.name, base, ext) ?? 0] : []))) + 1;
+      const alike = rows.flatMap((r) => (r ? [{ id: r.id, n: versionOf(r.name, base, ext) ?? 0 }] : [])).sort((a, b) => b.n - a.n);
+      const version = (alike[0]?.n ?? 0) + 1;
       const row = await save(userId, version === 1 ? `${base}.${ext}` : `${base} v${version}.${ext}`, bytes);
       await store.linkFiles(userId, conversationId, [row.id]);
+      if (doc) {
+        // Uno nuevo con el nombre de otro de la conversación sigue su historia, aunque se haya escrito de nuevo.
+        const from = doc.from ?? (alike[0]?.n ? await store.fileDoc(userId, alike[0].id) : null);
+        await store.addFileDoc({ fileId: row.id, userId, rootId: from?.rootId ?? row.id, fromId: from?.fileId ?? null, version, body: doc.body, createdAt: now() });
+      }
       return { row, version };
     };
     // Dos documentos del mismo nombre pedidos a la vez toman versiones distintas, no la misma.
@@ -235,6 +241,34 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     } finally {
       if (generating.get(key) === next) generating.delete(key);
     }
+  }
+
+  /** El archivo como versión de un documento (null: lo subió la persona). */
+  const documentOf = (userId: string, id: string) => store.fileDoc(userId, id);
+
+  /** El último documento que se armó en la conversación. */
+  async function lastDocument(userId: string, conversationId: string): Promise<string | null> {
+    const docs = await Promise.all((await store.conversationFiles(userId, conversationId)).map((id) => store.fileDoc(userId, id)));
+    return docs.filter((d) => d !== null).sort((a, b) => b.createdAt - a.createdAt || b.version - a.version)[0]?.fileId ?? null;
+  }
+
+  /** La versión de `steps` pasos atrás, siguiendo de cuál salió cada una. */
+  async function olderVersion(userId: string, id: string, steps: number): Promise<FileDoc | null> {
+    let d = await store.fileDoc(userId, id);
+    for (let i = 0; i < steps && d; i++) d = d.fromId ? await store.fileDoc(userId, d.fromId) : null;
+    return d;
+  }
+
+  /** Las versiones del documento de un archivo, de la primera a la última, con lo que cambió en cada una. */
+  async function versions(userId: string, id: string): Promise<FileVersion[]> {
+    const d = await store.fileDoc(userId, id);
+    if (!d) return [];
+    const all = await store.fileVersions(userId, d.rootId);
+    const rows = await Promise.all(all.map((v) => store.file(userId, v.fileId)));
+    return all.flatMap((v, i) => {
+      const row = rows[i];
+      return row ? [{ id: v.fileId, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size, version: v.version, at: v.createdAt, changes: v.body.cambios, ...(v.body.medida ? { pages: v.body.medida } : {}) }] : [];
+    });
   }
 
   async function openRow(row: FileRow): Promise<Buffer | null> {
@@ -349,7 +383,8 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     const bytes = await openRow(row);
     if (!bytes) return null;
     // Un documento que armó Linky se muestra con su contenido real (tablas y gráficas), no convertido desde el archivo.
-    const made = documentPreview(bytes, row.mediaType);
+    const own = await store.fileDoc(userId, id);
+    const made = (own && versionPreview(own)) ?? documentPreview(bytes, row.mediaType);
     if (made) return { kind: "document", doc: made };
     if (row.kind === "image" || row.kind === "pdf") return { kind: "unsupported", reason: MSG.filePreview };
     if (row.kind === "audio" || row.kind === "video") return { kind: "unsupported", reason: MSG.filePreview };
@@ -521,7 +556,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, documentOf, lastDocument, olderVersion, versions, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

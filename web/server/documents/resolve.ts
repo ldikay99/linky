@@ -9,6 +9,8 @@ import {
   colNumber,
   defaultDecimals,
   formatValue,
+  isRound,
+  makeTheme,
   parseIsoDate,
   type Align,
   type BlockIR,
@@ -23,7 +25,9 @@ import {
   type SheetIR,
   type SlideIR,
   type TableIR,
+  type Theme,
 } from "../../shared/documents.js";
+import { PALETTES, type PaletteName } from "../../shared/colors.js";
 import { FormulaError, evaluate, parseFormula, refsOf, type Grid, type Parsed, type Value } from "./formula.js";
 import type { ChartSpec, DocSpec, SheetSpec, TableSpec } from "./spec.js";
 
@@ -75,21 +79,81 @@ function chartFormat(values: Array<number | null>, given?: Fmt, decimals?: numbe
   return { formato, decimales };
 }
 
-export function resolveChart(c: ChartSpec, where: string): ChartIR {
+/** Los intervalos de un histograma: límites redondos que cubren todos los datos. */
+function bins(values: number[], wanted: number | undefined, lang: Lang): { labels: string[]; counts: number[] } {
+  const [lo, hi] = [Math.min(...values), Math.max(...values)];
+  const n = wanted ?? Math.min(20, Math.max(4, Math.ceil(Math.log2(values.length) + 1)));
+  const raw = (hi - lo || 1) / n;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  const step = wanted ? raw : [1, 2, 2.5, 5, 10].map((k) => k * mag).find((k) => k >= raw - 1e-12)!;
+  const start = wanted ? lo : Math.floor(lo / step) * step;
+  const count = wanted ?? Math.max(1, Math.ceil((hi - start) / step - 1e-9));
+  const counts = Array.from({ length: count }, () => 0);
+  for (const v of values) counts[Math.min(count - 1, Math.max(0, Math.floor((v - start) / step + 1e-9)))]++;
+  const d = Math.min(2, Math.max(places(Number(step.toPrecision(6))), places(Number(start.toPrecision(6)))));
+  const fmt = (v: number) => formatValue(Number(v.toPrecision(12)), "decimal", d, lang);
+  return { labels: counts.map((_, i) => `${fmt(start + i * step)} – ${fmt(start + (i + 1) * step)}`), counts };
+}
+
+type Look = { theme: Theme; lang: Lang };
+
+/** Los colores de una gráfica: los pedidos, los de su paleta o los del documento. Con una sola serie y varios colores, uno por punto. */
+function chartColors(c: ChartSpec, theme: Theme): Pick<ChartIR, "colores" | "porPunto"> {
+  const own = c.colores ?? (c.paleta ? [...PALETTES[c.paleta as PaletteName]] : undefined);
+  const fallback = c.grafica === "cascada" ? ["2E9E83", "C2445B", theme.series[0]] : theme.series;
+  const base = own ?? fallback;
+  const bars = c.grafica === "columnas" || c.grafica === "barras";
+  const porPunto = bars && c.series.length === 1 && (c.colores?.length ?? 0) > 1;
+  if (!c.series.some((s) => s.color)) return { colores: base, ...(porPunto ? { porPunto } : {}) };
+  return { colores: c.series.map((s, i) => s.color ?? base[i % base.length]) };
+}
+
+export function resolveChart(c: ChartSpec, where: string, look: Look): ChartIR {
   const all = c.series.flatMap((s) => s.valores);
-  if (c.grafica === "torta" && all.filter(isNum).every((v) => v === 0)) throw new SpecError(`${where}: la torta no tiene valores mayores que cero.`);
+  if (isRound(c.grafica) && all.filter(isNum).every((v) => v === 0)) throw new SpecError(`${where}: la ${c.grafica} no tiene valores mayores que cero.`);
+  if (!all.some(isNum)) throw new SpecError(`${where}: la gráfica no tiene ningún valor.`);
+  let categorias = c.categorias ?? [];
+  let series: ChartIR["series"] = c.series.map((s) => ({ nombre: s.nombre, valores: s.valores, ...(s.tipo && c.grafica === "combinada" ? { tipo: s.tipo } : {}), ...(s.eje2 ? { eje2: true } : {}), ...(s.x && c.grafica === "dispersion" ? { x: s.x } : {}) }));
+  let formatOf = all;
+  if (c.grafica === "histograma") {
+    const h = bins(all.filter(isNum), c.intervalos, look.lang);
+    categorias = h.labels;
+    series = [{ nombre: c.series[0].nombre, valores: h.counts }];
+    formatOf = h.counts;
+  }
+  const totales = c.grafica === "cascada" ? categorias.map((k) => (c.totales ?? []).includes(k)) : undefined;
+  const lost = (c.totales ?? []).find((t) => !categorias.includes(t));
+  if (c.grafica === "cascada" && lost) throw new SpecError(`${where}: «totales» nombra «${lost}», que no está en las categorías.`);
+  if (c.orden && c.orden !== "original" && !["dispersion", "histograma", "cascada"].includes(c.grafica)) {
+    const sum = (i: number) => series.reduce((n, s) => n + (s.valores[i] ?? 0), 0);
+    const order = categorias.map((_, i) => i).sort((a, b) => (c.orden === "nombre" ? categorias[a].localeCompare(categorias[b], look.lang, { numeric: true }) : c.orden === "mayor" ? sum(b) - sum(a) : sum(a) - sum(b)));
+    categorias = order.map((i) => categorias[i]);
+    series = series.map((s) => ({ ...s, valores: order.map((i) => s.valores[i]) }));
+  }
+  const second = series.filter((s) => s.eje2);
+  const labels = c.etiquetas === undefined ? isRound(c.grafica) : c.etiquetas !== "no" && c.etiquetas !== false;
+  const kind = typeof c.etiquetas === "string" && c.etiquetas !== "no" ? c.etiquetas : undefined;
+  if (c.minimo !== undefined && c.maximo !== undefined && c.maximo <= c.minimo) throw new SpecError(`${where}: «maximo» debe ser mayor que «minimo».`);
   return {
     grafica: c.grafica,
     ...(c.titulo ? { titulo: c.titulo } : {}),
-    categorias: c.categorias,
-    series: c.series.map((s) => ({ nombre: s.nombre, valores: s.valores })),
-    apilada: c.apilada ?? false,
-    ...chartFormat(all, c.formato, c.decimales),
-    etiquetas: c.etiquetas ?? c.grafica === "torta",
-    ...(c.ejeX ? { ejeX: c.ejeX } : {}),
-    ...(c.ejeY ? { ejeY: c.ejeY } : {}),
-    ...(c.fuente ? { fuente: c.fuente } : {}),
+    categorias,
+    series,
+    apilada: (c.apilada ?? false) || (c.porcentual ?? false),
+    ...(c.porcentual ? { porcentual: true } : {}),
+    ...chartFormat(second.length && second.length < series.length ? series.filter((s) => !s.eje2).flatMap((s) => s.valores) : formatOf, c.grafica === "histograma" ? undefined : c.formato, c.decimales),
+    ...(second.length ? { formato2: chartFormat(second.flatMap((s) => s.valores), second.every((s) => s.valores.every((v) => v === null || (Math.abs(v) <= 1 && !Number.isInteger(v)))) ? "porcentaje" : undefined) } : {}),
+    etiquetas: labels,
+    ...(kind ? { etiqueta: kind } : {}),
+    ...(c.leyenda ? { leyenda: c.leyenda } : {}),
+    ...chartColors(c, look.theme),
+    ...(totales ? { totales } : {}),
+    ...pick(c, ["ejeX", "ejeY", "ejeY2", "minimo", "maximo", "cuadricula", "ancho", "alto", "alinear", "fuente"]),
   };
+}
+
+function pick<T extends object, K extends keyof T>(o: T, keys: K[]): Pick<T, K> {
+  return Object.fromEntries(keys.filter((k) => o[k] !== undefined).map((k) => [k, o[k]])) as Pick<T, K>;
 }
 
 /** Referencia A1 → columna y fila (desde 1). */
@@ -98,7 +162,7 @@ function a1(ref: string): { col: number; row: number } {
   return { col: colNumber(m[1]), row: Number(m[2]) };
 }
 
-function resolveSheets(specs: SheetSpec[], lang: Lang): SheetIR[] {
+function resolveSheets(specs: SheetSpec[], look: Look): SheetIR[] {
   const names = new Set<string>();
   for (const s of specs) {
     const k = s.nombre.toLowerCase();
@@ -135,7 +199,7 @@ function resolveSheets(specs: SheetSpec[], lang: Lang): SheetIR[] {
   const draftOf = (name: string | null, self: Draft) => (name === null ? self : byName.get(name.toLowerCase())!);
 
   const memo = new Map<string, Value>();
-  return drafts.map((d) => {
+  const sheets = drafts.map((d) => {
     const columnas = resolveColumns(d.spec.columnas, d.filas.map((r, i) => r.map((v, j) => (d.formulas.has(`${j + 1},${i + 2}`) ? null : v))), `Hoja «${d.spec.nombre}»`);
     const grid: Grid = {
       value: (sheet, col, row) => {
@@ -171,16 +235,28 @@ function resolveSheets(specs: SheetSpec[], lang: Lang): SheetIR[] {
       return { ...c, formato: fmt, alinear: align, decimales: d.spec.columnas[j].decimales ?? (fmt === "decimal" ? 2 : defaultDecimals(fmt)) };
     });
     const sheet: SheetIR = { nombre: d.spec.nombre, columnas: fixed, filas, totales: d.spec.totales ?? false, graficas: [] };
-    sheet.graficas = (d.spec.graficas ?? []).map((g, k) => sheetChart(sheet, g, k, lang));
+    return sheet;
+  });
+  // Las gráficas, cuando ya están todas las hojas: una puede tomar sus datos de otra.
+  return sheets.map((sheet, i) => {
+    const specs = drafts[i].spec.graficas ?? [];
+    if (!sheet.columnas.length && !specs.length) throw new SpecError(`Hoja «${sheet.nombre}»: no tiene columnas ni gráficas.`);
+    sheet.graficas = specs.map((g, k) => {
+      const from = g.hoja ? sheets.find((s) => s.nombre.toLowerCase() === g.hoja!.toLowerCase()) : sheet;
+      if (!from) throw new SpecError(`Hoja «${sheet.nombre}», gráfica ${k + 1}: la hoja «${g.hoja}» no existe.`);
+      return sheetChart(from, g, k, look, sheet);
+    });
+    placeCharts(sheet, (k) => Boolean(specs[k].ubicacion));
     return sheet;
   });
 }
 
-function sheetChart(sheet: SheetIR, g: NonNullable<SheetSpec["graficas"]>[number], index: number, lang: Lang): SheetChartIR {
-  const where = `Hoja «${sheet.nombre}», gráfica ${index + 1}`;
+function sheetChart(sheet: SheetIR, g: NonNullable<SheetSpec["graficas"]>[number], index: number, look: Look, seen: SheetIR): SheetChartIR {
+  const where = `Hoja «${seen.nombre}», gráfica ${index + 1}`;
   const width = sheet.columnas.length;
-  const letters = [g.categorias, ...g.series];
-  for (const l of letters) if (colNumber(l) < 1 || colNumber(l) > width) throw new SpecError(`${where}: la columna ${l} no existe (la hoja tiene ${width}, hasta ${colLetter(width)}).`);
+  const scatter = g.grafica === "dispersion";
+  for (const l of [g.categorias, ...g.series]) if (colNumber(l) < 1 || colNumber(l) > width) throw new SpecError(`${where}: la columna ${l} no existe (la hoja tiene ${width}, hasta ${colLetter(width)}).`);
+  for (const l of [...(g.lineas ?? []), ...(g.segundoEje ?? [])]) if (!g.series.includes(l)) throw new SpecError(`${where}: la columna ${l} de «lineas» o «segundoEje» no está en «series».`);
   const last = sheet.filas.length + 1 - (sheet.totales ? 1 : 0);
   const desde = g.desde ?? 2;
   const hasta = g.hasta ?? last;
@@ -190,29 +266,67 @@ function sheetChart(sheet: SheetIR, g: NonNullable<SheetSpec["graficas"]>[number
     const x = sheet.filas[row - 2]?.[c - 1] ?? null;
     return x !== null && typeof x === "object" ? x.v : x;
   };
+  const rows = Array.from({ length: hasta - desde + 1 }, (_, i) => desde + i);
+  const numbers = (l: string) => {
+    const c = colNumber(l);
+    return rows.map((row) => {
+      const v = value(c, row);
+      if (v !== null && v !== "" && !isNum(v)) throw new SpecError(`${where}: la columna ${l} (${sheet.columnas[c - 1].titulo}) tiene texto en la fila ${row}; las series deben ser números.`);
+      return v === "" ? null : (v as number | null);
+    });
+  };
   const catCol = colNumber(g.categorias);
   const cat = sheet.columnas[catCol - 1];
-  const categorias = Array.from({ length: hasta - desde + 1 }, (_, i) => {
-    const v = value(catCol, desde + i);
-    return v === null ? "" : formatValue(v, cat.formato === "fecha" ? "fecha" : "texto", 0, lang);
+  const categorias = rows.map((row) => {
+    const v = value(catCol, row);
+    return v === null ? "" : formatValue(v, cat.formato === "fecha" ? "fecha" : "texto", 0, look.lang);
   });
-  const series = g.series.map((l) => {
-    const c = colNumber(l);
-    return {
-      nombre: sheet.columnas[c - 1].titulo,
-      valores: Array.from({ length: hasta - desde + 1 }, (_, i) => {
-        const v = value(c, desde + i);
-        if (v !== null && v !== "" && !isNum(v)) throw new SpecError(`${where}: la columna ${l} (${sheet.columnas[c - 1].titulo}) tiene texto en la fila ${desde + i}; las series deben ser números.`);
-        return v === "" ? null : (v as number | null);
-      }),
-    };
-  });
-  if (categorias.length > L.chartPoints) throw new SpecError(`${where}: tiene ${categorias.length} puntos (máximo ${L.chartPoints}). Acota con «desde» y «hasta».`);
-  if (g.grafica === "torta" && (g.series.length !== 1 || categorias.length > L.pieSlices)) throw new SpecError(`${where}: la torta lleva una sola serie y hasta ${L.pieSlices} porciones.`);
+  const xs = scatter ? numbers(g.categorias) : undefined;
+  const x = xs?.map((v) => v ?? 0);
+  const series = g.series.map((l) => ({
+    nombre: sheet.columnas[colNumber(l) - 1].titulo,
+    // Un punto sin su X no se puede ubicar.
+    valores: numbers(l).map((v, i) => (xs && xs[i] === null ? null : v)),
+    ...(x ? { x } : {}),
+    ...(g.lineas?.includes(l) ? { tipo: "lineas" as const } : {}),
+    ...(g.segundoEje?.includes(l) ? { eje2: true } : {}),
+  }));
+  const free = scatter || g.grafica === "histograma";
+  if (categorias.length > (free ? L.chartRaw : L.chartPoints)) throw new SpecError(`${where}: tiene ${categorias.length} puntos (máximo ${free ? L.chartRaw : L.chartPoints}). Acota con «desde» y «hasta».`);
+  if (isRound(g.grafica) && (g.series.length !== 1 || categorias.length > L.pieSlices)) throw new SpecError(`${where}: la ${g.grafica} lleva una sola serie y hasta ${L.pieSlices} porciones.`);
+  if ((g.grafica === "histograma" || g.grafica === "cascada") && g.series.length !== 1) throw new SpecError(`${where}: el tipo ${g.grafica} lleva una sola serie.`);
   const first = sheet.columnas[colNumber(g.series[0]) - 1];
-  const base = resolveChart({ grafica: g.grafica, ...(g.titulo ? { titulo: g.titulo } : {}), categorias, series, apilada: g.apilada, formato: g.formato ?? (NUMERIC.includes(first.formato) ? first.formato : undefined), decimales: g.decimales ?? (g.formato || !NUMERIC.includes(first.formato) ? undefined : first.decimales), etiquetas: g.etiquetas, ejeX: g.ejeX, ejeY: g.ejeY, fuente: g.fuente }, where);
-  const at = g.ubicacion ? a1(g.ubicacion) : { col: width + 2, row: 2 + index * 19 };
-  return { ...base, rango: { categorias: g.categorias, series: g.series, desde, hasta }, ancla: { col: at.col, fila: at.row } };
+  const { hoja: _o, lineas: _l, segundoEje: _s, desde: _d, hasta: _h, ubicacion, ...own } = g;
+  const numeric = NUMERIC.includes(first.formato);
+  const base = resolveChart(
+    { ...own, categorias, series, formato: g.formato ?? (numeric ? first.formato : undefined), decimales: g.decimales ?? (g.formato || !numeric ? undefined : first.decimales) },
+    where,
+    look,
+  );
+  if (g.segundoEje?.length) {
+    const c2 = sheet.columnas[colNumber(g.segundoEje[0]) - 1];
+    if (NUMERIC.includes(c2.formato)) base.formato2 = { formato: c2.formato, decimales: c2.decimales };
+  }
+  // Sin nombre propio, los ejes de una dispersión son los de sus columnas: sin ellos no se entiende.
+  if (scatter) {
+    base.ejeX ??= cat.titulo;
+    if (g.series.length === 1) base.ejeY ??= first.titulo;
+  }
+  const at = ubicacion ? a1(ubicacion) : { col: width + 2, row: 2 };
+  const aparte = g.grafica === "histograma" || g.grafica === "cascada" || (g.orden !== undefined && g.orden !== "original" && !scatter);
+  return { ...base, rango: { categorias: g.categorias, series: g.series, desde, hasta, ...(sheet !== seen ? { hoja: sheet.nombre } : {}) }, ancla: { col: at.col, fila: at.row }, ...(aparte ? { aparte } : {}) };
+}
+
+/** Una fila normal de Excel mide 0,53 cm. */
+const ROW_CM = 0.53;
+/** Las gráficas sin lugar propio van a la derecha de la tabla, una debajo de otra, sin encimarse. */
+export function placeCharts(sheet: SheetIR, fixed: (k: number) => boolean) {
+  let row = 2;
+  sheet.graficas.forEach((g, k) => {
+    if (fixed(k)) return;
+    g.ancla = { col: sheet.columnas.length ? sheet.columnas.length + 2 : 2, fila: row };
+    row += Math.ceil((g.alto ?? 9.5) / ROW_CM) + 2;
+  });
 }
 
 const sumChars = (v: unknown): number => (typeof v === "string" ? v.length : Array.isArray(v) ? v.reduce<number>((n, x) => n + sumChars(x), 0) : v && typeof v === "object" ? Object.values(v).reduce<number>((n, x) => n + sumChars(x), 0) : 0);
@@ -221,7 +335,9 @@ const sumChars = (v: unknown): number => (typeof v === "string" ? v.length : Arr
 export function resolveDoc(spec: DocSpec, who: { author: string; today: string }): DocIR {
   const idioma: Lang = spec.idioma ?? "es";
   const cover = spec.portada ? { detalle: spec.portada === true ? [] : (spec.portada.detalle ?? []) } : null;
-  const ir: DocIR = { v: 1, formato: spec.formato, titulo: spec.titulo, ...(spec.subtitulo ? { subtitulo: spec.subtitulo } : {}), autor: who.author, idioma, fecha: who.today, portada: cover, secciones: [], hojas: [], diapositivas: [] };
+  const theme = makeTheme({ principal: spec.colorPrincipal, colores: spec.colores ?? (spec.paleta ? [...PALETTES[spec.paleta as PaletteName]] : undefined), letra: spec.letra });
+  const look: Look = { theme, lang: idioma };
+  const ir: DocIR = { v: 1, formato: spec.formato, titulo: spec.titulo, ...(spec.subtitulo ? { subtitulo: spec.subtitulo } : {}), autor: who.author, idioma, fecha: who.today, portada: cover, tema: theme, autoria: spec.autoria ?? true, orientacion: spec.orientacion ?? "vertical", ...(spec.orientacion ? { orientacionPedida: true } : {}), ...(spec.paginasMax ? { paginasMax: spec.paginasMax } : {}), secciones: [], hojas: [], diapositivas: [] };
   let charts = 0;
   const chartLimit = () => {
     if (++charts > L.charts) throw new SpecError(`máximo ${L.charts} gráficas por documento.`);
@@ -236,7 +352,7 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
         const where = `Sección ${i + 1} «${s.titulo}», bloque ${j + 1}`;
         switch (b.tipo) {
           case "parrafo":
-            return { tipo: "parrafo", texto: b.texto, estilo: b.estilo ?? "normal" };
+            return { tipo: "parrafo", texto: b.texto, estilo: b.estilo ?? "normal", ...(b.alinear ? { alinear: b.alinear } : {}) };
           case "subtitulo":
             return { tipo: "subtitulo", texto: b.texto };
           case "lista":
@@ -248,7 +364,7 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
           case "grafica": {
             chartLimit();
             const { tipo: _t, ...c } = b;
-            return { tipo: "grafica", ...resolveChart(c, where) };
+            return { tipo: "grafica", ...resolveChart(c, where, look) };
           }
           case "salto":
             return { tipo: "salto" };
@@ -258,7 +374,7 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
   }
 
   if (spec.hojas) {
-    ir.hojas = resolveSheets(spec.hojas, idioma);
+    ir.hojas = resolveSheets(spec.hojas, look);
     for (const s of ir.hojas) s.graficas.forEach(chartLimit);
     const cells = ir.hojas.reduce((n, s) => n + s.filas.length * s.columnas.length, 0);
     if (cells > L.totalCells) throw new SpecError(`el libro tiene ${cells} celdas (máximo ${L.totalCells}).`);
@@ -274,7 +390,7 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
         ...(s.subtitulo ? { subtitulo: s.subtitulo } : {}),
         puntos: s.puntos ?? [],
         ...(s.tabla ? { tabla: resolveTable(s.tabla, where) } : {}),
-        ...(s.grafica ? { grafica: resolveChart(s.grafica, where) } : {}),
+        ...(s.grafica ? { grafica: resolveChart(s.grafica, where, look) } : {}),
       };
     });
     // Sin una portada propia, la presentación abre con el título del documento.

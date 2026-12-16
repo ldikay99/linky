@@ -15,8 +15,8 @@ const field = (s: string, sep: string) => (new RegExp(`[${sep === "\t" ? "\\t" :
 
 const value = (c: SheetCellIR): Scalar => (c !== null && typeof c === "object" ? c.v : c);
 
-export function buildCsv(doc: DocIR, separator: "," | ";" | "\t" = ","): Buffer {
-  const sheet = doc.hojas[0];
+export function buildCsv(doc: DocIR, separator: "," | ";" | "\t" = ",", index = 0): Buffer {
+  const sheet = doc.hojas[index];
   const text = (v: Scalar) => (v === null ? "" : typeof v === "number" ? String(v) : safeCell(v));
   const lines = [sheet.columnas.map((c) => field(safeCell(c.titulo), separator)).join(separator)];
   for (const row of sheet.filas) lines.push(sheet.columnas.map((_, j) => field(text(value(row[j] ?? null)), separator)).join(separator));

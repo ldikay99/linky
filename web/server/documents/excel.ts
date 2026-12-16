@@ -4,8 +4,6 @@
  * se escribe como fórmula, así que un valor como «=CMD(...)» queda como texto en la celda.
  */
 import {
-  FONT,
-  PALETTE,
   chartAlt,
   colLetter,
   excelSerial,
@@ -18,8 +16,9 @@ import {
   type SheetCellIR,
   type SheetChartIR,
   type SheetIR,
+  type Theme,
 } from "../../shared/documents.js";
-import { absRange, chartXml } from "./chartXml.js";
+import { absRange, chartData, chartXml, valueColumns, type ChartRefs } from "./chartXml.js";
 import { CT, NS, REL, XML, contentTypesXml, corePropsXml, embedSpec, esc, numFmtCode, relsXml, zip, zipAsync, type Files, type Rel } from "./ooxml.js";
 
 const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
@@ -30,7 +29,7 @@ class Styles {
   private numFmts = new Map<string, number>();
   private xfs: string[] = [];
   private index = new Map<string, number>();
-  constructor() {
+  constructor(private theme: Theme) {
     this.xf({ font: 0, fill: 0, border: 0, fmt: "General", align: "izquierda" });
   }
   private fmtId(code: string): number {
@@ -57,6 +56,8 @@ class Styles {
     return this.xfs.length - 1;
   }
   xml(): string {
+    const PALETTE = this.theme;
+    const FONT = this.theme.font;
     const fonts = [
       { b: false, c: PALETTE.ink },
       { b: true, c: PALETTE.ink },
@@ -153,6 +154,11 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
     data += `<row r="${rowNo}">${cells}</row>`;
   });
 
+  // Al imprimir, una tabla corta y sus gráficas van en una sola página: una gráfica partida no se lee.
+  const margins = '<pageMargins left="0.6" right="0.6" top="0.75" bottom="0.75" header="0.3" footer="0.3"/><pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="' + (o.drawing && rows.length <= 45 ? 1 : 0) + '"/>';
+  // Una hoja solo con gráficas.
+  if (!cols.length)
+    return `${XML}<worksheet ${SPREADSHEET}><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1"/><sheetViews><sheetView${o.first ? ' tabSelected="1"' : ""} showGridLines="0" workbookViewId="0"/></sheetViews><sheetFormatPr defaultRowHeight="15"/><sheetData/>${margins}${o.drawing ? '<drawing r:id="rId1"/>' : ""}</worksheet>`;
   const lastCol = colLetter(cols.length);
   const lastRow = rows.length + 1;
   const filterEnd = sheet.totales && rows.length > 1 ? lastRow - 1 : lastRow;
@@ -161,34 +167,80 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
     `${XML}<worksheet ${SPREADSHEET}><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><dimension ref="A1:${lastCol}${lastRow}"/>` +
     `<sheetViews><sheetView${o.first ? ' tabSelected="1"' : ""} showGridLines="0" workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/><selection pane="bottomLeft" activeCell="A2" sqref="A2"/></sheetView></sheetViews>` +
     `<sheetFormatPr defaultRowHeight="15"/><cols>${widths.map((w, j) => `<col min="${j + 1}" max="${j + 1}" width="${w}" customWidth="1"/>`).join("")}</cols>` +
-    `<sheetData>${data}</sheetData>${filter}<pageMargins left="0.6" right="0.6" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>` +
-    `<pageSetup paperSize="1" orientation="landscape" fitToWidth="1" fitToHeight="0"/>${o.drawing ? '<drawing r:id="rId1"/>' : ""}</worksheet>`
+    `<sheetData>${data}</sheetData>${filter}${margins}${o.drawing ? '<drawing r:id="rId1"/>' : ""}</worksheet>`
   );
 }
 
-const CHART_COLS = 9;
-const CHART_ROWS = 19;
+/** Tamaño por defecto de una gráfica en una hoja (cm). */
+export const SHEET_CHART = { ancho: 15.5, alto: 9.5 };
 
 function drawingXml(charts: SheetChartIR[], lang: Lang): string {
+  const cm = (n: number) => Math.round(n * 360_000);
   const anchors = charts
-    .map((c, i) => {
-      const from = { col: c.ancla.col - 1, row: c.ancla.fila - 1 };
-      return (
-        `<xdr:twoCellAnchor><xdr:from><xdr:col>${from.col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${from.row}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
-        `<xdr:to><xdr:col>${from.col + CHART_COLS}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${from.row + CHART_ROWS}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to>` +
+    .map(
+      (c, i) =>
+        `<xdr:oneCellAnchor><xdr:from><xdr:col>${c.ancla.col - 1}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${c.ancla.fila - 1}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from>` +
+        `<xdr:ext cx="${cm(c.ancho ?? SHEET_CHART.ancho)}" cy="${cm(c.alto ?? SHEET_CHART.alto)}"/>` +
         `<xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${i + 2}" name="${lang === "es" ? "Gráfica" : "Chart"} ${i + 1}" descr="${esc(chartAlt(c, lang))}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr>` +
-        `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS.c}"><c:chart xmlns:c="${NS.c}" xmlns:r="${NS.r}" r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>`
-      );
-    })
+        `<xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS.c}"><c:chart xmlns:c="${NS.c}" xmlns:r="${NS.r}" r:id="rId${i + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`,
+    )
     .join("");
   return `${XML}<xdr:wsDr xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing" xmlns:a="${NS.a}">${anchors}</xdr:wsDr>`;
+}
+
+/** Los datos de una gráfica como columnas de una hoja, para que sus referencias apunten a celdas de verdad. */
+function dataColumns(c: ChartIR, lang: Lang): { columnas: ColIR[]; filas: SheetCellIR[][]; refs: (sheet: string, offset: number) => ChartRefs } {
+  const d = chartData(c, lang);
+  const cats = d.categorias;
+  const n = Math.max(cats?.length ?? 0, ...d.columnas.map((x) => x.valores.length));
+  const columnas: ColIR[] = [
+    ...(cats ? [{ titulo: c.ejeX ?? (lang === "es" ? "Categoría" : "Category"), formato: "texto", decimales: 0, alinear: "izquierda" } satisfies ColIR] : []),
+    ...d.columnas.map((x) => ({ titulo: x.nombre, formato: x.formato, decimales: x.decimales, alinear: "derecha" as const })),
+  ];
+  const filas = Array.from({ length: n }, (_, i): SheetCellIR[] => [...(cats ? [cats[i] ?? null] : []), ...d.columnas.map((x) => x.valores[i] ?? null)]);
+  const first = cats ? 1 : 0;
+  return {
+    columnas,
+    filas,
+    refs: (sheet, offset) => {
+      const col = (i: number) => colLetter(offset + first + i + 1);
+      const to = (i: number) => d.columnas[i].valores.length + 1;
+      return {
+        cats: cats ? absRange(sheet, colLetter(offset + 1), 2, cats.length + 1) : absRange(sheet, col(0), 2, to(0)),
+        series: valueColumns(d).map((i, k) => ({ name: absRange(sheet, col(i), 1, 1), values: absRange(sheet, col(i), 2, to(i)), ...(d.x ? { x: absRange(sheet, col(d.x[k]), 2, to(d.x[k])) } : {}) })),
+      };
+    },
+  };
+}
+
+function uniqueName(base: string, sheets: SheetIR[]): string {
+  const taken = new Set(sheets.map((s) => s.nombre.toLowerCase()));
+  let name = base;
+  for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} ${i}`;
+  return name;
 }
 
 const sheetRef = (name: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : `'${name.replace(/'/g, "''")}'`);
 
 /** Las partes del libro (sin la copia del pedido). Sirve para el .xlsx de la persona y para el libro pequeño de las gráficas de Word y PowerPoint. */
-function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; lang: Lang; created: Date }): { files: Files; rels: Rel[] } {
-  const styles = new Styles();
+function workbookFiles(own: SheetIR[], o: { title: string; author: string; lang: Lang; created: Date; theme: Theme }): { files: Files; rels: Rel[] } {
+  // Lo que una gráfica ordena o agrupa no está en la hoja tal cual: sus datos van en una hoja aparte, que se puede revisar y cambiar.
+  const extra = new Map<SheetChartIR, ChartRefs>();
+  const helper: SheetIR = { nombre: uniqueName(o.lang === "es" ? "Datos de gráficas" : "Chart data", own), columnas: [], filas: [], totales: false, graficas: [] };
+  for (const g of own.flatMap((s) => s.graficas)) {
+    if (!g.aparte) continue;
+    const d = dataColumns(g, o.lang);
+    const offset = helper.columnas.length;
+    extra.set(g, d.refs(helper.nombre, offset));
+    helper.columnas.push(...d.columnas);
+    d.filas.forEach((r, i) => {
+      const row = (helper.filas[i] ??= []);
+      while (row.length < offset) row.push(null);
+      row.push(...r);
+    });
+  }
+  const sheets = helper.columnas.length ? [...own, helper] : own;
+  const styles = new Styles(o.theme);
   const strings: string[] = [];
   const stringIndex = new Map<string, number>();
   const files: Files = {};
@@ -197,8 +249,7 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
     ["/xl/styles.xml", CT.sheetStyles],
     ["/xl/sharedStrings.xml", CT.sharedStrings],
     ["/docProps/core.xml", CT.core],
-    ["/customXml/itemProps1.xml", CT.customXmlProps],
-  ];
+      ];
   const rels: Rel[] = [];
   let chartNo = 0;
   const names: string[] = [];
@@ -209,7 +260,7 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
     overrides.push([`/xl/worksheets/sheet${n}.xml`, CT.worksheet]);
     rels.push({ id: `rId${n}`, type: REL.worksheet, target: `worksheets/sheet${n}.xml` });
     const last = s.filas.length + 1;
-    names.push(
+    if (s.columnas.length) names.push(
       `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(sheetRef(s.nombre))}!$A$1:$${colLetter(s.columnas.length)}$${s.totales && s.filas.length > 1 ? last - 1 : last}</definedName>`,
       `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${esc(sheetRef(s.nombre))}!$1:$1</definedName>`,
     );
@@ -221,8 +272,10 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
       s.graficas.forEach((g, k) => {
         chartNo++;
         const r = g.rango;
-        const refs = { cats: absRange(s.nombre, r.categorias, r.desde, r.hasta), series: r.series.map((l) => ({ name: absRange(s.nombre, l, 1, 1), values: absRange(s.nombre, l, r.desde, r.hasta) })) };
-        files[`xl/charts/chart${chartNo}.xml`] = chartXml(g, refs, { lang: o.lang, showTitle: true });
+        const from = r.hoja ?? s.nombre;
+        const cats = absRange(from, r.categorias, r.desde, r.hasta);
+        const refs = extra.get(g) ?? { cats, series: r.series.map((l, i) => ({ name: absRange(from, l, 1, 1), values: absRange(from, l, r.desde, r.hasta), x: r.x ? absRange(from, r.x[i], r.desde, r.hasta) : cats })) };
+        files[`xl/charts/chart${chartNo}.xml`] = chartXml(g, refs, { lang: o.lang, theme: o.theme, showTitle: true });
         overrides.push([`/xl/charts/chart${chartNo}.xml`, CT.chart]);
         drels.push({ id: `rId${k + 1}`, type: REL.chart, target: `../charts/chart${chartNo}.xml` });
       });
@@ -233,7 +286,7 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
   rels.push({ id: `rId${count + 1}`, type: REL.styles, target: "styles.xml" }, { id: `rId${count + 2}`, type: REL.sharedStrings, target: "sharedStrings.xml" });
   files["xl/workbook.xml"] =
     `${XML}<workbook ${SPREADSHEET}><bookViews><workbookView xWindow="0" yWindow="0" windowWidth="24000" windowHeight="12000"/></bookViews>` +
-    `<sheets>${sheets.map((s, i) => `<sheet name="${esc(s.nombre)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets><definedNames>${names.join("")}</definedNames><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
+    `<sheets>${sheets.map((s, i) => `<sheet name="${esc(s.nombre)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join("")}</sheets>${names.length ? `<definedNames>${names.join("")}</definedNames>` : ""}<calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`;
   files["xl/styles.xml"] = styles.xml();
   files["xl/sharedStrings.xml"] = `${XML}<sst ${SPREADSHEET} count="${strings.length}" uniqueCount="${strings.length}">${strings.map((s) => `<si><t xml:space="preserve">${esc(s)}</t></si>`).join("")}</sst>`;
   files["docProps/core.xml"] = corePropsXml(o.title, o.author, o.created);
@@ -253,24 +306,18 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
 
 /** El libro de la persona: una hoja por tabla, con la copia del pedido para la vista previa. */
 export async function buildXlsx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
-  const { files, rels } = workbookFiles(doc.hojas, { title: doc.titulo, author: doc.autor, lang: doc.idioma, created });
+  const { files, rels } = workbookFiles(doc.hojas, { title: doc.titulo, author: doc.autor, lang: doc.idioma, created, theme: doc.tema });
   return zipAsync(embedSpec("xlsx", files, payload, { relsPath: "xl/_rels/workbook.xml.rels", rels }));
 }
 
 /** El libro mínimo con los datos de una gráfica: va incrustado en Word y PowerPoint para que «Editar datos» funcione. */
-export function chartWorkbook(c: ChartIR, o: { lang: Lang; author: string; created: Date }): { bytes: Buffer; refs: { cats: string; series: Array<{ name: string; values: string }> } } {
+export function chartWorkbook(c: ChartIR, o: { lang: Lang; author: string; created: Date; theme: Theme }): { bytes: Buffer; refs: ChartRefs } {
   const name = o.lang === "es" ? "Datos" : "Data";
-  const n = c.categorias.length;
-  const columnas: ColIR[] = [
-    { titulo: o.lang === "es" ? "Categoría" : "Category", formato: "texto", decimales: 0, alinear: "izquierda" },
-    ...c.series.map((s) => ({ titulo: s.nombre, formato: c.formato, decimales: c.decimales, alinear: "derecha" as const })),
-  ];
-  const filas: SheetCellIR[][] = c.categorias.map((cat, i) => [cat, ...c.series.map((s) => s.valores[i])]);
-  const sheet: SheetIR = { nombre: name, columnas, filas, totales: false, graficas: [] };
-  const { files, rels } = workbookFiles([sheet], { title: c.titulo ?? name, author: o.author, lang: o.lang, created: o.created });
+  const d = dataColumns(c, o.lang);
+  const sheet: SheetIR = { nombre: name, columnas: d.columnas, filas: d.filas, totales: false, graficas: [] };
+  const { files, rels } = workbookFiles([sheet], { title: c.titulo ?? name, author: o.author, lang: o.lang, created: o.created, theme: o.theme });
   // Sin copia del pedido: no es un documento aparte. Las relaciones del libro se escriben aquí.
   files["xl/_rels/workbook.xml.rels"] = relsXml(rels);
-  delete files["[Content_Types].xml"];
   files["[Content_Types].xml"] = contentTypesXml(
     [
       ["rels", CT.rels],
@@ -284,7 +331,5 @@ export function chartWorkbook(c: ChartIR, o: { lang: Lang; author: string; creat
       ["/docProps/core.xml", CT.core],
     ],
   );
-  const cats = absRange(name, "A", 2, n + 1);
-  const series = c.series.map((_, i) => ({ name: absRange(name, colLetter(i + 2), 1, 1), values: absRange(name, colLetter(i + 2), 2, n + 1) }));
-  return { bytes: zip(files), refs: { cats, series } };
+  return { bytes: zip(files), refs: d.refs(name, 0) };
 }

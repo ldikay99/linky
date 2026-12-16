@@ -1,14 +1,17 @@
 import "../../styles/documents.css";
+import { FORMAT_LABEL } from "../../../../shared/documents";
 import type { Attachment, FilePart } from "../../../../shared/protocol";
 import { api } from "../../api";
 import { Icon, kindIcon } from "../../ui/icons";
 import { Button, formatBytes } from "../../ui/primitives";
 
-const FORMAT_LABEL: Record<FilePart["format"], string> = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", csv: "CSV", md: "Markdown" };
+/** «3 páginas», «1 hoja»: lo que de verdad ocupa el documento. */
+export const pagesText = (p: { unidad: string; n: number }) => `${p.n} ${p.n === 1 ? p.unidad : `${p.unidad}s`}`;
 
-/** Un documento que Linky armó: nombre, tamaño, Ver (visor) y Descargar. Otra versión del mismo documento es otra tarjeta. */
+/** Un documento que Linky armó: nombre, tamaño, Ver (visor) y Descargar. Otra versión es otra tarjeta, con lo que cambió. */
 export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Attachment) => void }) {
-  const { file, format, version } = part;
+  const { file, format, version, pages, changes } = part;
+  const facts = [FORMAT_LABEL[format], ...(pages ? [pagesText(pages)] : []), formatBytes(file.size), ...(version > 1 ? [`Versión ${version}`] : [])];
   return (
     <section className="doc-card" aria-label={`Documento ${file.name}`}>
       <span className={`att__icon att__icon--${file.kind}`}>
@@ -18,10 +21,7 @@ export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Att
         <p className="doc-card__name" title={file.name}>
           {file.name}
         </p>
-        <p className="doc-card__sub">
-          {FORMAT_LABEL[format]} · {formatBytes(file.size)}
-          {version > 1 ? ` · Versión ${version}` : ""}
-        </p>
+        <p className="doc-card__sub">{facts.join(" · ")}</p>
       </div>
       <div className="doc-card__actions">
         <Button variant="secondary" size="sm" icon="eye" onClick={() => onOpen(file)}>
@@ -32,6 +32,13 @@ export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Att
           <span>Descargar</span>
         </a>
       </div>
+      {changes && changes.length > 0 && (
+        <ul className="doc-card__changes" aria-label="Qué cambió">
+          {changes.map((c, i) => (
+            <li key={i}>{c}</li>
+          ))}
+        </ul>
+      )}
     </section>
   );
 }
