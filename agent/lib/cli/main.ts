@@ -465,7 +465,7 @@ const RIPOR_COMMANDS: Record<string, () => Promise<void>> = {
 
 const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   (${RIPOR_PUBLIC_URL}; HTTP con la sesión de la persona)
   login [--paste] [--channel chrome|msedge]        inicia sesión (navegador visible una vez; --paste: header cookie oculto)
-  logout | session [--check] | status             cerrar sesión local, estado de la sesión, estado del perfil y journal
+  logout | session [--check | --renew] | status   cerrar sesión local, estado de la sesión, estado del perfil y journal
   catalog [--from-date YYYY-MM-DD | --recent] [--raw-out f]   proyectos, tareas y transportes (con un día ya reportado: IDs exactos; --recent busca el último)
   setup --answers <json> [--project …] [--task …] [--transporte …]   guarda el proyecto de ÁREA y los valores por defecto
   list [--date]                                    reportes de un día

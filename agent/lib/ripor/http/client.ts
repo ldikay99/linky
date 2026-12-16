@@ -26,6 +26,9 @@ export type RiporSessionHandle = {
   cookies(): RiporCookieJar;
   /** Persistir cookies refrescadas por el servidor (Set-Cookie). */
   onRefresh(jar: RiporCookieJar): Promise<void>;
+  /** La petición puede cambiar los tokens: va de a una entre todos los procesos (ver session.ts). */
+  renewing?(): boolean;
+  exclusive?<T>(send: () => Promise<T>): Promise<T>;
 };
 
 export type RiporHttpClient = {
@@ -42,7 +45,10 @@ export function createRiporHttpClient(
 ): RiporHttpClient {
   const base = RIPOR_PUBLIC_URL; // https://ripor.co/u/horas
 
-  async function request(url: string, init: { method?: string; body?: string; action?: boolean }): Promise<Response> {
+  type Init = { method?: string; body?: string; action?: boolean };
+  const request = (url: string, init: Init): Promise<Response> => (session.exclusive && session.renewing?.() ? session.exclusive(() => send(url, init)) : send(url, init));
+
+  async function send(url: string, init: Init): Promise<Response> {
     const headers: Record<string, string> = {
       accept: init.action ? "application/json" : "*/*",
       cookie: cookieHeader(session.cookies()),
