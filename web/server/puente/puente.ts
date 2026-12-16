@@ -85,11 +85,11 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
   const wake = (userId: string) => waiting.get(userId)?.forEach((f) => f());
   /** Repite `check` cada vez que llega algo del puente, hasta que dé un valor o se acabe el tiempo. */
   async function until<T>(userId: string, check: () => Promise<T | null>, ms = waitMs, signal?: AbortSignal): Promise<T | null> {
-    const end = Date.now() + ms;
+    const end = performance.now() + ms; // un ajuste del reloj del equipo no corta la espera
     for (;;) {
       const v = await check();
       if (v !== null) return v;
-      const left = end - Date.now();
+      const left = end - performance.now();
       if (left <= 0 || signal?.aborted) return null;
       await new Promise<void>((resolve) => {
         const set = of(waiting, userId, () => new Set());
