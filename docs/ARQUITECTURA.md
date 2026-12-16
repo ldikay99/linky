@@ -504,7 +504,7 @@ flowchart LR
 | El contenedor se recrea | La red del proxy es una /28 propia con su IP fija (`LINKY_PUBLICADO_RED`, `LINKY_PUBLICADO_PROXY`), libre en la máquina |
 | Cerrar lo demás | La misma cadena en `filter`, desde `DOCKER-USER`: una conexión nueva de origen público hacia un puerto publicado que no sea el de Linky se descarta. Máximo 400 conexiones a la vez por dirección |
 | Reinicios | `linky-red-publicada.service` la pone antes de que Docker arranque; un temporizador la repone cada minuto si falta. Corren una copia de root en `/usr/local/lib/linky/` |
-| Certificado | Caddy por ACME con TLS-ALPN, en un sitio aparte (`web/docker/caddy/modo/`). Los sitios internos siguen respondiendo 403 a orígenes públicos |
+| Certificado | Caddy por ACME con TLS-ALPN, en un sitio aparte (`web/docker/caddy/modo-*.caddy`). Los sitios internos siguen respondiendo 403 a orígenes públicos |
 | Cookies | Con el prefijo `__Host-`: otro sitio de un dominio compartido como `sslip.io` no puede ponerlas |
 
 Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin

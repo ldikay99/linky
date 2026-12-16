@@ -389,6 +389,7 @@ defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del ento
 | --- | --- |
 | `./servidor.sh revisar` | Dice si la máquina sirve: programas, memoria, disco, red, DNS, puertos y certificado. |
 | `./servidor.sh instalar` / `actualizar` / `volver --si` / `estado` | Instala, actualiza con copia previa, vuelve a la versión anterior y muestra el estado. |
+| `./servidor.sh empacar <archivo>` y `--imagenes <archivo>` | Compila en otro equipo y lleva las imágenes al servidor: `instalar` y `actualizar` las cargan sin compilar. |
 | `./servidor.sh publicar --ip <pública>` / `despublicar` | Abre Linky a internet y la devuelve a la red interna ([guía](../docs/GUIA-DE-ADMINISTRACION.md#publicar-en-internet)). |
 | `npm run servidor:up` | Levanta o actualiza (después de `git pull`) y espera a que los tres servicios estén sanos. |
 | `npm run servidor:ps` | Estado y salud de cada servicio. |

@@ -1,5 +1,5 @@
 /**
- * Acceso a las cuentas en la base (migración 0015): equipos conocidos de cada persona y registro de intentos de ingreso. El
+ * Acceso a las cuentas en la base (migración 0016): equipos conocidos de cada persona y registro de intentos de ingreso. El
  * mismo SQL sirve en los dos motores; las fechas van como epoch en ms. Se consulta antes de saber quién es la persona, así
  * que, como `users` y `sessions`, no lleva Row Level Security ni contenido.
  */

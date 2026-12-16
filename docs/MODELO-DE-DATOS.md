@@ -289,7 +289,7 @@ Los parámetros van en el hash: subirlos no invalida lo guardado, y el hash se r
 |---|---|---|---|---|
 | `id` | `uuid` | no | PK | no |
 | `user_id` | `uuid` | sí | FK `users`, cascada; nulo si el correo no es de una cuenta | no |
-| `result` | `text` | no | `entro`, `clave`, `desconocida`, `desactivada`, `bloqueado` o `codigo` | no |
+| `result` | `text` | no | `entro`, `clave`, `desconocida`, `desactivada` o `bloqueado` | no |
 | `ip`, `device` | `text` | no | dirección real, y navegador y sistema en palabras | no |
 | `at` | `bigint` | no | milisegundos; se borra a los 90 días, con tope de 50.000 filas | no |
 
@@ -699,7 +699,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0012 | Un solo `role` con `CHECK` (reemplaza a `area_role`, que se borra) | Lo mismo |
 | Migración 0013 | `leader_requests`; la visibilidad la aplica cada consulta | `leader_requests` con su política `solo_las_dos_personas` |
 | Migración 0014 | `people_messages`, `automations`, `automation_runs` y `notices` con cuerpo cifrado, índices por persona y `CHECK` de estado y tipo de aviso; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS: `people_messages` con `solo_las_dos_personas`, las demás con `solo_la_persona` |
-| Migración 0015 | `known_devices`, `login_attempts` y avisos de clase `cuenta` (rehace `notices`) | Lo mismo; amplía los `CHECK` de `auth_throttle.key` y `notices.kind` |
+| Migración 0016 | `known_devices`, `login_attempts` y avisos de clase `cuenta` (rehace `notices`) | Lo mismo; amplía los `CHECK` de `auth_throttle.key` y `notices.kind` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

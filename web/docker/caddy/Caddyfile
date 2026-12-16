@@ -4,7 +4,7 @@
 # - Certificado: LINKY_TLS=internal (CA propia de Caddy, guardada en el volumen /data) o
 #   "/certs/linky.crt /certs/linky.key" (certificado del área, montado de solo lectura).
 # - Publicado en internet (LINKY_MODO=nombre o ip, ver compose.publicado.yml): un sitio más, abierto a cualquier origen y con
-#   certificado público (modo/). Los demás sitios siguen atendiendo solo redes privadas.
+#   certificado público (modo-*.caddy). Los demás sitios siguen atendiendo solo redes privadas.
 # Variables: LINKY_SERVER_NAME, LINKY_SERVER_IP, LINKY_PUBLIC_URL, LINKY_TLS, LINKY_MODO, LINKY_DEFAULT_SNI.
 {
 	admin off
@@ -62,7 +62,7 @@
 	}
 }
 
-# El sitio de internet (modo/nombre.caddy, modo/ip.caddy).
+# El sitio de internet (modo-nombre.caddy, modo-ip.caddy).
 (publicado) {
 	import cabeceras
 	header >Strict-Transport-Security "max-age=31536000; includeSubDomains"
@@ -77,7 +77,7 @@
 	}
 }
 
-import modo/{$LINKY_MODO:interno}.caddy
+import modo-{$LINKY_MODO:interno}.caddy
 
 {$LINKY_SERVER_NAME}, {$LINKY_SERVER_IP} {
 	tls {$LINKY_TLS:internal} {

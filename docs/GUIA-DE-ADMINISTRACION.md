@@ -183,7 +183,10 @@ Reglas:
 ./servidor.sh volver --si   # vuelve a la versión anterior y a su base
 ```
 
-- `actualizar` compila con Linky en marcha: si la versión nueva no compila, nadie lo nota. Si arranca mal, vuelve sola a
+- Sin compilar en el servidor: en otro equipo con Docker y esta misma versión, `./servidor.sh empacar linky.tar.gz`; copia el
+  archivo al servidor y corre `./servidor.sh actualizar --imagenes linky.tar.gz`. `instalar` también lo acepta. El archivo debe
+  ser de la versión a la que se actualiza; si no, no cambia nada.
+- `actualizar` prepara las imágenes con Linky en marcha: si la versión nueva no compila, nadie lo nota. Si arranca mal, vuelve sola a
   la anterior con la copia de la base que hizo justo antes.
 - `volver` descarta lo registrado en Linky desde la actualización; por eso exige `--si`. No toca Azure ni Ripor. La base
   descartada queda como `linky_descartada` hasta la siguiente actualización.

@@ -32,7 +32,6 @@ const LOGIN: Record<LoginResult, string> = {
   desconocida: "Correo sin cuenta",
   desactivada: "Cuenta desactivada",
   bloqueado: "En espera por varios intentos",
-  codigo: "Código incorrecto",
 };
 const ACTION: Record<SecretAccessEntry["action"], string> = { read: "Leer", write: "Escribir", delete: "Borrar" };
 const RESULT: Record<SecretAccessEntry["result"], string> = { ok: "correcto", missing: "no existe", error: "error" };

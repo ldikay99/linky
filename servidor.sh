@@ -3,12 +3,13 @@
 # Solo necesita Docker con Compose y git. Guía: docs/GUIA-DE-ADMINISTRACION.md
 #
 #   ./servidor.sh revisar
-#   ./servidor.sh instalar [--servidor <nombre>] [--ip <ip>] [--puerto <n>] [--puerto-http <n>] [--correo <correo> --nombre "<nombre>"]
-#   ./servidor.sh actualizar [--forzar]
+#   ./servidor.sh instalar [--servidor <nombre>] [--ip <ip>] [--puerto <n>] [--puerto-http <n>] [--correo <correo> --nombre "<nombre>"] [--imagenes <archivo>]
+#   ./servidor.sh actualizar [--forzar] [--imagenes <archivo>]
 #   ./servidor.sh volver --si
 #   ./servidor.sh estado
 #   ./servidor.sh publicar --ip <pública> [--nombre <nombre>] [--si]
 #   ./servidor.sh despublicar
+#   ./servidor.sh empacar <archivo>      (en otro equipo: compila esta versión y la guarda para --imagenes)
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -21,6 +22,8 @@ MIN_RAM_MB=3500
 
 if [ -t 1 ]; then V=$'\e[32m' R=$'\e[31m' A=$'\e[33m' N=$'\e[0m'; else V='' R='' A='' N=''; fi
 FALLAS=0
+# Con --imagenes, el archivo que trae las imágenes ya compiladas: el servidor no compila ni baja nada de Docker Hub o npm.
+IMAGENES=''
 bien() { printf '%s\n' "  ${V}✔${N} $*"; }
 aviso() { printf '%s\n' "  ${A}!${N} $*"; }
 mal() { printf '%s\n' "  ${R}✖${N} $*"; FALLAS=$((FALLAS + 1)); }
@@ -211,6 +214,7 @@ publicar() {
 
   paso "Revisión para publicar"
   revisar_publicar "$ip" "$nombre" || fin "Corrige lo marcado con ✖ y vuelve a intentarlo. No se cambió nada."
+  docker run --rm --network none --entrypoint test linky-servidor-proxy:latest -f /etc/caddy/modo-nombre.caddy || fin "La versión instalada no sabe publicarse: primero ./servidor.sh actualizar"
   elegir_red
   p="$(puerto)"; usa="$(quien_usa 443)"
   paso "Qué va a pasar"
@@ -230,11 +234,10 @@ EOF
   paso "Publicación"
   antes="$(huellas)"
   poner LINKY_PUBLICO_IP "$ip"; poner LINKY_PUBLICO_NOMBRE "$nombre"; direccion_publica nombre
-  compose build --quiet proxy
   poner LINKY_PUBLICADO 1
   # Primero la regla y luego Linky: así el primer intento del certificado ya encuentra el camino abierto.
   if ! { red instalar && red comprobar; }; then retirar_publicacion; fin "No se pudo poner la regla de red: todo quedó como estaba."; fi
-  if ! compose up -d --wait --wait-timeout 300; then compose logs --tail 40; retirar_publicacion; fin "Linky no arrancó publicado: volvió a la red interna."; fi
+  if ! compose up -d --no-build --wait --wait-timeout 300; then compose logs --tail 40; retirar_publicacion; fin "Linky no arrancó publicado: volvió a la red interna."; fi
   docker network rm linky-servidor_borde >/dev/null 2>&1 || true
   bien "La regla de red está puesta"
   despues="$(huellas)"
@@ -250,7 +253,7 @@ EOF
     [ "$(motivo_certificado)" = negado ] || fin "Linky está publicado, pero sin certificado: $(explicar_certificado)"
     aviso "La autoridad no da certificados para $nombre por ahora: Linky queda con la dirección IP."
     tipo=ip; direccion_publica ip
-    compose up -d --wait --wait-timeout 300
+    compose up -d --no-build --wait --wait-timeout 300
     esperar_certificado || fin "Linky está publicado, pero sin certificado: $(explicar_certificado)"
   fi
   if [ "$tipo" = ip ]; then bien "Certificado de corta duración para la IP; se renueva solo cada pocos días"; else bien "Certificado para $nombre; se renueva solo"; fi
@@ -262,7 +265,7 @@ red_plan() { local e; mapfile -t e < <(red_entorno); env "${e[@]}" bash "$RED_SC
 retirar_publicacion() {
   red quitar || aviso "No se pudo quitar la regla de red: sudo bash $RED_SCRIPT quitar"
   poner LINKY_PUBLICADO 0
-  compose up -d --wait --wait-timeout 300
+  compose up -d --no-build --wait --wait-timeout 300
   docker network rm "$RED_DOCKER" >/dev/null 2>&1 || true
 }
 despublicar() {
@@ -299,7 +302,9 @@ revisar() {
 
   paso "Salida a internet"
   local sitio
-  for sitio in https://dev.azure.com https://ripor.co https://calendar.google.com https://registry-1.docker.io https://registry.npmjs.org https://proxy.golang.org; do
+  local sitios=(https://dev.azure.com https://ripor.co https://calendar.google.com)
+  [ -n "$IMAGENES" ] || sitios+=(https://registry-1.docker.io https://registry.npmjs.org https://proxy.golang.org)
+  for sitio in "${sitios[@]}"; do
     curl -sS -m 15 -o /dev/null "$sitio" 2>/dev/null && bien "${sitio#https://}" || mal "Sin salida a ${sitio#https://}: pide que la abran en el firewall."
   done
 
@@ -346,11 +351,35 @@ revisar_certificado() {
 
 # Crea los secretos que falten (nunca cambia los que existen) y los deja legibles para el usuario de cada contenedor.
 crear_secretos() {
-  local dir imagen; dir="$(secretos)"; imagen="$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
+  local dir imagen; dir="$(secretos)"; imagen=linky-servidor-linky-web:latest
+  docker image inspect "$imagen" >/dev/null 2>&1 || imagen="$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
   mkdir -p "$dir/tls"; chmod 700 "$dir"
-  docker run --rm --network none -v "$dir:/s" -v "$PWD/web/scripts/docker-init.mjs:/docker-init.mjs:ro" -e LINKY_SECRETS_DIR=/s "$imagen" \
-    sh -c 'node /docker-init.mjs >/dev/null && chown 1000:1000 /s/master.key /s/ai.key /s/google.secret && if [ -f /s/tls/linky.key ]; then chown 10001:10001 /s/tls /s/tls/linky.*; fi'
+  docker run --rm --network none --user 0 --entrypoint sh -v "$dir:/s" -v "$PWD/web/scripts/docker-init.mjs:/docker-init.mjs:ro" -e LINKY_SECRETS_DIR=/s "$imagen" \
+    -c 'node /docker-init.mjs >/dev/null && chown 1000:1000 /s/master.key /s/ai.key /s/google.secret && if [ -f /s/tls/linky.key ]; then chown 10001:10001 /s/tls /s/tls/linky.*; fi'
   bien "Secretos en $dir. Guarda aparte una copia de master.key: sin ella no se abren los datos ni los respaldos."
+}
+
+# Deja listas las imágenes de la versión $1 (un commit): las del archivo de --imagenes o, sin él, compiladas aquí.
+preparar_imagenes() {
+  if [ -z "$IMAGENES" ]; then compose build; return; fi
+  local s v="${1:0:12}" arq
+  docker load --quiet --input "$IMAGENES" || return 1
+  arq="$(docker version --format '{{.Server.Arch}}')"
+  for s in $SERVICIOS; do
+    if [ -z "$(docker image inspect --format '{{.Id}}' "linky-servidor-$s:$v" 2>/dev/null || true)" ]; then mal "El archivo no trae la versión $v de $s: empácala de nuevo con ./servidor.sh empacar."; return 1; fi
+    [ "$(docker image inspect --format '{{.Architecture}}' "linky-servidor-$s:$v")" = "$arq" ] || { mal "Las imágenes del archivo no son para esta máquina ($arq)."; return 1; }
+    docker tag "linky-servidor-$s:$v" "linky-servidor-$s:latest" && docker rmi "linky-servidor-$s:$v" >/dev/null
+  done
+  bien "Imágenes de la versión $v cargadas"
+}
+
+empacar() {
+  local archivo="${1:?falta el archivo, por ejemplo linky.tar.gz}" s v; v="$(git rev-parse HEAD | cut -c1-12)"
+  [ -z "$(git status --porcelain --untracked-files=no)" ] || fin "Hay cambios sin guardar en el código: solo se empaca una versión guardada en git."
+  docker compose --env-file .env.servidor.example -f compose.servidor.yml build
+  local lista=(); for s in $SERVICIOS; do docker tag "linky-servidor-$s:latest" "linky-servidor-$s:$v"; lista+=("linky-servidor-$s:$v"); done
+  docker save "${lista[@]}" | gzip >"$archivo"
+  bien "Versión $v en $archivo. En el servidor: ./servidor.sh actualizar --imagenes $(basename "$archivo")"
 }
 
 configurar() {
@@ -379,17 +408,19 @@ instalar() {
       --puerto-http) http="${2:?falta el puerto}"; shift 2 ;;
       --correo) correo="${2:?falta el correo}"; shift 2 ;;
       --nombre) persona="${2:?falta el nombre}"; shift 2 ;;
+      --imagenes) IMAGENES="${2:?falta el archivo}"; shift 2 ;;
       *) fin "Opción desconocida: $1" ;;
     esac
   done
+  [ -z "$IMAGENES" ] || [ -f "$IMAGENES" ] || fin "No existe el archivo $IMAGENES"
   configurar "$nombre" "$ip"
   [ -z "$https" ] || poner LINKY_HTTPS_PORT "$https"
   [ -z "$http" ] || poner LINKY_HTTP_PORT "$http"
   revisar || fin "Corrige lo marcado con ✖ y vuelve a correr ./servidor.sh instalar"
   paso "Instalación"
+  preparar_imagenes "$(git rev-parse HEAD)" || fin "No se pudieron preparar las imágenes."
   crear_secretos
-  compose build
-  compose up -d --wait --wait-timeout 300 || { compose logs --tail 40; fin "Linky no arrancó: arriba están los últimos registros."; }
+  compose up -d --no-build --wait --wait-timeout 300 || { compose logs --tail 40; fin "Linky no arrancó: arriba están los últimos registros."; }
   salud || fin "Linky arrancó pero no responde: ./servidor.sh estado"
   bien "Los tres servicios están sanos"
   local tls; tls="$(valor LINKY_TLS)"
@@ -450,8 +481,15 @@ renovar_red() {
 }
 
 actualizar() {
-  local forzar='' antes despues
-  [ "${1:-}" != --forzar ] || forzar=1
+  local forzar='' antes despues s
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --forzar) forzar=1; shift ;;
+      --imagenes) IMAGENES="${2:?falta el archivo}"; shift 2 ;;
+      *) fin "Opción desconocida: $1" ;;
+    esac
+  done
+  [ -z "$IMAGENES" ] || [ -f "$IMAGENES" ] || fin "No existe el archivo $IMAGENES"
   [ -f "$ENV_FILE" ] || fin "Linky no está instalado aquí: ./servidor.sh instalar"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || fin "Hay cambios sin guardar en el código de esta carpeta: revísalos con git status."
   paso "Actualización"
@@ -462,12 +500,13 @@ actualizar() {
   respaldos ahora || fin "El respaldo falló: no se actualiza nada."
   guardar_version
   git merge --ff-only --quiet "$despues" || fin "El código de esta carpeta se separó del repositorio: no se actualiza nada."
-  # Se compila con la versión actual en marcha: si no compila, nadie se entera.
-  if ! (crear_secretos && compose build); then
+  # Las imágenes se preparan con la versión actual en marcha: si algo falla, nadie se entera.
+  if ! (preparar_imagenes "$despues" && crear_secretos); then
+    for s in $SERVICIOS; do docker tag "linky-servidor-$s:anterior" "linky-servidor-$s:latest"; done
     git reset --quiet --keep "$antes"
-    fin "La versión nueva no compila: sigue funcionando la anterior."
+    fin "La versión nueva no se pudo preparar: sigue funcionando la anterior."
   fi
-  if compose up -d --wait --wait-timeout 180 && salud; then
+  if compose up -d --no-build --wait --wait-timeout 180 && salud; then
     bd 'DROP DATABASE IF EXISTS linky_descartada WITH (FORCE)'
     renovar_red
     bien "Actualizado: $(git log -1 --format='%h %s')"
@@ -507,5 +546,6 @@ case "$orden" in
   estado) estado ;;
   publicar) publicar "$@" ;;
   despublicar) despublicar ;;
-  *) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; [ -z "$orden" ] || exit 1 ;;
+  empacar) empacar "$@" ;;
+  *) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; [ -z "$orden" ] || exit 1 ;;
 esac

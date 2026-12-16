@@ -1,4 +1,4 @@
--- 0015 · Equipos conocidos, registro de intentos de ingreso y aviso de ingreso desde un equipo nuevo.
+-- 0016 · Equipos conocidos, registro de intentos de ingreso y aviso de ingreso desde un equipo nuevo.
 -- Fechas como epoch en ms.
 CREATE TABLE known_devices (
   user_id     TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
@@ -13,7 +13,7 @@ CREATE TABLE known_devices (
 CREATE TABLE login_attempts (
   id       TEXT PRIMARY KEY,
   user_id  TEXT REFERENCES users (id) ON DELETE CASCADE,
-  result   TEXT NOT NULL CHECK (result IN ('entro', 'clave', 'desconocida', 'desactivada', 'bloqueado', 'codigo')),
+  result   TEXT NOT NULL CHECK (result IN ('entro', 'clave', 'desconocida', 'desactivada', 'bloqueado')),
   ip       TEXT NOT NULL,
   device   TEXT NOT NULL,
   at       INTEGER NOT NULL

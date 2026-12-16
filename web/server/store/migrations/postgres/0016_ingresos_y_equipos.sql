@@ -1,4 +1,4 @@
--- 0015 · Equipos conocidos, registro de intentos de ingreso y aviso de ingreso desde un equipo nuevo.
+-- 0016 · Equipos conocidos, registro de intentos de ingreso y aviso de ingreso desde un equipo nuevo.
 -- known_devices y login_attempts van sin Row Level Security: se usan antes de saber quién es la persona y no tienen
 -- contenido (como users y sessions). Fechas como epoch en ms.
 CREATE TABLE known_devices (
@@ -14,7 +14,7 @@ CREATE TABLE known_devices (
 CREATE TABLE login_attempts (
   id       uuid PRIMARY KEY,
   user_id  uuid REFERENCES users (id) ON DELETE CASCADE,
-  result   text NOT NULL CHECK (result IN ('entro', 'clave', 'desconocida', 'desactivada', 'bloqueado', 'codigo')),
+  result   text NOT NULL CHECK (result IN ('entro', 'clave', 'desconocida', 'desactivada', 'bloqueado')),
   ip       text NOT NULL CHECK (length(ip) <= 64),
   device   text NOT NULL CHECK (length(device) <= 80),
   at       bigint NOT NULL
