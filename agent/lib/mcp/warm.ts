@@ -21,7 +21,7 @@ const DRAIN_MS = 15_000;
 
 export type CliOutput = { code: number | null; stdout: string; stderr: string; timedOut: boolean };
 type Reply = { type: "ready" } | { type: "started"; id: number } | { type: "refused"; id: number } | { type: "done"; id: number; code: number; stdout: string; stderr: string; reusable: boolean };
-type Host = { child: ChildProcess; kind: string; owner: string | null; busy: boolean; uses: number; since: number; out: string; err: string; on?: (m: Reply) => void; idle?: NodeJS.Timeout };
+type Host = { /** Único aunque el sistema repita el pid. */ serial: number; child: ChildProcess; kind: string; owner: string | null; busy: boolean; uses: number; since: number; out: string; err: string; on?: (m: Reply) => void; idle?: NodeJS.Timeout };
 export type WarmStats = { busy: number; idle: number; spare: number; started: number; reused: number };
 
 /** Variables que Node lee solo al arrancar: un proceso sirve para una llamada si arrancó con las mismas. */
@@ -51,7 +51,7 @@ export function createWarm(opts: { kill: (c: ChildProcess) => void; max?: number
 
   function start(entry: string, env: NodeJS.ProcessEnv, owner: string | null): Host {
     const child = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", HOST, entry], { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe", "ipc"], windowsHide: true, detached: process.platform !== "win32" });
-    const h: Host = { child, kind: kindOf(entry, env), owner, busy: false, uses: 0, since: Date.now(), out: "", err: "" };
+    const h: Host = { serial: count.started, child, kind: kindOf(entry, env), owner, busy: false, uses: 0, since: Date.now(), out: "", err: "" };
     hosts.add(h);
     count.started++;
     child.stdout!.on("data", (d) => (h.out += d));
@@ -197,7 +197,7 @@ export function createWarm(opts: { kill: (c: ChildProcess) => void; max?: number
       return { busy: all.filter((h) => h.busy).length, idle: all.filter((h) => !h.busy && h.owner !== null).length, spare: all.filter((h) => !h.busy && h.owner === null).length, ...count };
     },
     /** Procesos vivos (pruebas). */
-    pids: () => [...hosts].map((h) => ({ pid: h.child.pid!, owner: h.owner, busy: h.busy })),
+    pids: () => [...hosts].map((h) => ({ serial: h.serial, pid: h.child.pid!, owner: h.owner, busy: h.busy })),
   };
 }
 

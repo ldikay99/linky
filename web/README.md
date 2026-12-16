@@ -85,7 +85,9 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` (mismo id y su `snapshot`) |
 | `permiso_retirar` | Retira un permiso pendiente que ya no aplica (no escribe nada) |
 | `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
-| `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
+| `memoria_guardar`, `memoria_borrar`, `memoria_buscar` | Memoria de la persona: guarda o cambia un recuerdo (`reemplaza`), lo olvida, y busca en recuerdos y en sus otros chats |
+| `otro_chat` | Trae lo que se habló en otro chat de la misma persona y le muestra el enlace |
+| `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
 | `documento_crear`, `documento_leer` | Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, como adjunto cifrado de la conversación (una versión nueva por cada corrección); no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos-word-excel-powerpoint-pdf-csv-y-markdown) |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
@@ -191,8 +193,11 @@ Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exi
 
 - **Conversación:** el historial completo se guarda cifrado. Al modelo va lo reciente dentro de
   `LINKY_AI_CONTEXT_CHARS`; lo anterior viaja como un resumen que se actualiza solo.
-- **Recuerdos:** lo estable sobre cómo trabaja la persona (etiquetas, a quién mencionar, formatos). La persona los ve,
-  agrega y borra en *Memoria*.
+- **Recuerdos:** lo estable sobre cómo trabaja la persona (etiquetas, a quién mencionar, formatos). El asistente los guarda,
+  los cambia y los borra mientras conversan, y dice qué hizo; la persona los ve, agrega y borra en *Memoria*.
+- **Otros chats:** si la persona pregunta por algo que habló en otro chat suyo, el asistente dice en cuál está, con un enlace para
+  abrirlo, y trae lo necesario al actual. Solo busca en los chats de quien pregunta: el de otra persona no existe para él, aunque
+  tenga su id.
 - **Conversaciones anteriores:** con un proveedor de IA configurado, cada turno se indexa en fragmentos. La búsqueda
   combina significado (70 %) y palabras (BM25, 30 %) si hay embeddings; sin ellos, solo palabras.
 - **Búsqueda en la base:** SQLite o PostgreSQL puntúan con BM25 sobre un índice de términos guardados como huellas
@@ -688,7 +693,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
-| `LINKY_WEB_MAX_PROCESOS` | dos por núcleo, mínimo 6, y los que quepan en la memoria del contenedor | Herramientas corriendo a la vez en todo el servidor. Al llegar al tope esperan turno y pasa primero quien menos tiene corriendo |
+| `LINKY_WEB_MAX_PROCESOS` | dos por núcleo, mínimo 6, y los que quepan en la memoria del contenedor | Herramientas corriendo a la vez en todo el servidor. Al llegar al tope esperan turno y pasa primero quien menos tiene corriendo. Los [procesos calientes](../docs/ARQUITECTURA.md#procesos-calientes) que esperan caben en la misma memoria |
 | `LINKY_WEB_RECORDATORIOS` | `1` | `0` apaga la revisión programada de los recordatorios del registro diario (**Revisar ahora** sigue disponible). |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |

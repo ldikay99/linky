@@ -65,7 +65,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
-| Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria y de los fragmentos de conversación |
+| Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
 
 ## Cifrado
@@ -107,7 +107,8 @@ Docker (Linux) aplican `0600` y `0700`.
   la persona, por el llavero del sistema (se crea la primera vez).
 - En modo `multi` o con bóveda, la web no arranca sin clave maestra por entorno.
 - `docker:init` la crea una sola vez con `0600`, no la imprime y no la reemplaza: cambiarla deja ilegibles los datos.
-- Las claves derivadas viven en la memoria del proceso; la de la bóveda pasa al CLI por `LINKY_VAULT_KEY`.
+- Las claves derivadas viven en la memoria del proceso; la de la bóveda pasa al CLI por `LINKY_VAULT_KEY` en cada
+  llamada. Un proceso caliente del CLI es de una sola persona y borra su entorno al terminar cada una.
 
 ### Acceso a secretos
 

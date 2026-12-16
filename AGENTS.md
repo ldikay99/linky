@@ -99,7 +99,7 @@ En este orden; pregunta solo lo que falte.
 ## Interfaz web
 
 `web/` es la misma Linky con interfaz de chat ([web/README.md](web/README.md)). Usa estas mismas reglas (su asistente
-las lee desde la sección "Uso diario" de este archivo y desde las skills) y las mismas herramientas; las escrituras se
+lleva siempre "Reglas que no se rompen" y busca el resto de este archivo y de las skills según lo que se pide) y las mismas herramientas; las escrituras se
 permiten con la tarjeta **Permitir / No permitir** según el modo de la persona y los proveedores de IA los conecta el admin en el panel **Inteligencia artificial** (o quien despliega, por entorno).
 
 ## Contribuir

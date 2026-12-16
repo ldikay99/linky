@@ -1,7 +1,8 @@
 # Arquitectura de Linky
 
 Todo pasa por el CLI de Linky (`agent/lib/cli/main.ts`). El servidor MCP y la web no hablan con Azure, Ripor ni
-Google: ejecutan el CLI en un proceso hijo con tiempo máximo y matan su árbol de procesos al terminar o al vencer.
+Google: ejecutan el CLI en procesos hijos ya calientes, con tiempo máximo, y matan su árbol de procesos si se vence o se cancela
+([cómo](#procesos-calientes)).
 
 ## Componentes
 
@@ -94,7 +95,8 @@ flowchart TB
   parámetros contra el esquema de cada herramienta, los pasa como `--opcion=valor` y ejecuta de a una las
   herramientas que usan el navegador.
 - **La web** usa las mismas herramientas del MCP más las suyas (`web/server/linky/tools.ts`) y arma las
-  instrucciones del modelo con `AGENTS.md` (desde "Uso diario") y las skills (`web/server/ai/system.ts`).
+  instrucciones del modelo con las reglas estrictas de `AGENTS.md` (`web/server/ai/system.ts`) y, según lo que pide la persona, las
+  secciones de `AGENTS.md` y de las skills que hacen falta (`web/server/ai/select.ts`).
 - **El informe de horas** (`report hours`) lee, para un sprint, las horas completadas en Azure por día (historial de
   cambios de las Tasks de la persona), las reportadas en Ripor y la jornada, y marca los días que faltan o no cuadran.
   En la web cada persona lo corre con su propio espacio; para el área, el servidor lo corre una vez por persona activa
@@ -306,8 +308,8 @@ Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una au
 
 ## Velocidad con muchas personas
 
-- **Arranque.** Cada herramienta es un proceso aislado por persona. El CLI se compila una sola vez
-  (`agent/lib/mcp/cliEntry.ts`, en `node_modules/.cache/linky`) y se vuelve a compilar solo si cambia `agent/`. La imagen
+- **Arranque.** Cada herramienta corre en un [proceso caliente](#procesos-calientes) de la persona. El CLI se compila una sola
+  vez (`agent/lib/mcp/cliEntry.ts`, en `node_modules/.cache/linky`) y se vuelve a compilar solo si cambia `agent/`. La imagen
   de Docker lo trae compilado.
 - **Cupo.** `web/server/linky/slots.ts` limita los procesos a la vez en todo el servidor y reparte los turnos por persona.
 - **Navegador.** Solo hace fila quien lo usa de principio a fin (Google Chat, Gmail, descargas). En las demás consultas el
@@ -317,9 +319,44 @@ Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una au
 - **Azure.** Consultas independientes a la vez, con un tope por organización (`AZURE_PARALLEL`). Las horas de un mes leen el
   historial de cada item una sola vez (`readCompletedHours`).
 - **Modelo.** Las instrucciones empiezan por lo que es igual para todos y terminan con lo de cada persona: el proveedor
-  reutiliza ese comienzo. No traen preguntas de ejemplo: la intención y el idioma los entiende el modelo.
+  reutiliza ese comienzo. No traen preguntas de ejemplo: la intención y el idioma los entiende el modelo. Los recuerdos,
+  permisos pendientes y el vector del mensaje se leen a la vez, y el JSON de las herramientas viaja sin sangrías. Cuando la
+  conversación crece, los resultados de herramientas anteriores a los tres últimos mensajes van recortados (el historial
+  guardado queda completo).
 
-`web/tests/load.test.ts` simula a muchas personas a la vez (`LINKY_LOAD_PEOPLE`).
+`web/tests/load.test.ts` simula a muchas personas a la vez (`LINKY_LOAD_PEOPLE`). `web/tests/medida.test.ts` mide el tiempo por
+herramienta y lo que recibe el modelo en cada mensaje: `LINKY_MEDIDA=<carpeta> npx vitest run medida` en `web/`.
+
+### Procesos calientes
+
+`agent/lib/mcp/warm.ts` mantiene procesos de Node con el CLI cargado (`warmHost.ts`); una llamada los usa en milisegundos.
+
+| Garantía | Cómo |
+|---|---|
+| Nunca se mezclan dos personas | Un proceso queda ligado a la persona de su primera llamada y atiende una a la vez. Lo revisan quien lo asigna y el propio proceso |
+| Una llamada no ve nada de la anterior | El CLI se evalúa de nuevo en cada llamada (todo el estado de sus módulos es nuevo); el entorno, los argumentos y el código de salida se ponen desde cero y se borran al terminar. El rol (`LINKY_ACCESS`) se lee en cada llamada |
+| Uno que falla no afecta a nadie | Si se cae, se cuelga o se cancela, se mata con su árbol y la siguiente llamada usa otro. Si no alcanzó a empezar, se repite en otro; si ya había empezado, nunca se repite |
+| Uno que dejó algo abierto no se reutiliza | Con un navegador, un proceso hijo o un temporizador pendiente, termina solo y la respuesta espera ese final |
+| No quedan procesos huérfanos | Al apagarse el servidor se cierran todos. Si el servidor se cae, cada uno lo nota y se cierra (termina antes la escritura que tuviera a medias) |
+
+Siempre hay uno o varios de repuesto sin dueño. Uno sin uso se cierra a los dos minutos y uno con cien llamadas se cambia. Cuántos
+caben sale de la memoria (`slots.ts`); al llegar al tope sale el que lleva más tiempo sin uso. Los inicios de sesión que esperan a la
+persona, y una instalación sin el CLI compilado, usan un proceso nuevo. Lo prueba `tests/warm.test.ts`.
+
+### Herramientas y reglas según lo que se pide
+
+| Va siempre | Se busca por vectores con el mensaje de la persona |
+|---|---|
+| Cómo funciona la interfaz, la memoria y las reglas que nunca se rompen (`AGENTS.md`) | Secciones de las skills y de `AGENTS.md`, y las notas de la interfaz (`ai/knowledge.ts`) |
+| Herramientas de registrar y revisar el día, y de la memoria | Las demás de su rol, cada vista previa con su escritura |
+| Los nombres de todas las de su rol y `herramientas_buscar` | Lo que el modelo pida por nombre o por lo que necesita |
+
+Los vectores propios (`ai/vectors.ts`: palabras y trozos de palabra con peso por rareza) no necesitan proveedor y tardan menos de
+un milisegundo. Con un proveedor de vectores conectado se combinan con los suyos. Un mensaje muy corto se busca junto con lo
+último que dijo el asistente.
+
+Lo que se trajo sigue a la vista y lo nuevo se agrega al final; las reglas viajan en el mensaje que las necesitó. Así el comienzo
+no cambia y el proveedor lo reutiliza. Esto no da permisos: el rol y la aprobación se revisan al ejecutar.
 
 ## Módulos
 
@@ -328,7 +365,7 @@ Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una au
 | Módulo | Responsabilidad |
 |---|---|
 | `cli/` | `main.ts` (entrada y comandos del día y de Ripor), un archivo por grupo (`azureCmd`, `taskCmd`, `hoursCmd`, `riporHttp`, `reportCmd`, `calendarCmd`, `mailCmd`, `chatCmd`, `devCmd`, `googleCmd`, `secretsCmd`), `day`, `doctor` y `alerts`; `commands.ts` (superficie y `CLI_ONLY`), `args.ts` (`--opcion valor` o `--opcion=valor`), `output.ts` (contrato de salida JSON) |
-| `mcp/` | `server.ts`: JSON-RPC por stdio, proceso hijo por herramienta con tiempo máximo, cola para el navegador; `cliEntry.ts`: compila el CLI una vez para que cada proceso arranque sin esperar; `tools.ts`: esquemas y traducción a argumentos del CLI |
+| `mcp/` | `server.ts`: JSON-RPC por stdio, herramientas con tiempo máximo, cola para el navegador; `cliEntry.ts`: compila el CLI una vez; `warm.ts` y `warmHost.ts`: procesos calientes, cada uno de una persona; `tools.ts`: esquemas y traducción a argumentos del CLI |
 | `planning/` | JSON del día y cobertura de la jornada, horario y zona (`LINKY_TZ`), fechas, regla "sin fechas en descripciones", márgenes de estimación |
 | `apply/` | Preview y apply del día con `snapshotHash`, revalidación y política de cierre (`policy.ts`), registro de operaciones (`idempotency.ts`) |
 | `azure/` | Cliente REST con tiempo máximo y reintentos solo en lecturas (`http.ts`, `client.ts`), organizaciones y credenciales por organización (`orgs.ts`, `access.ts`), actividad, sprints y sus Tasks (`sprint.ts`), horas por día de un sprint (`sprintHours.ts`), reglas del área sobre el sprint (`sprintRules.ts`) y al escribir una Task (`taskRules.ts`), CECO de las HU (`ceco.ts`, `cecoHus.ts`), entrega planeada en lote (`targetBatch.ts`), búsqueda (`--ids` para una lista de ids), tablero (con `yo`, la cuenta dueña del token), detalle, PR y commits según el rol (`explore.ts`), gestión de HU, Tasks y sprints en una aprobación (`manage.ts` propone, `manageApply.ts` escribe), HU, campos, estilo, Tasks (`tasks.ts`), horas, estados, papelera con huella (`recycle.ts`), adjuntos, vencimiento del PAT desde Gmail (`patMail.ts`), sesión web (`webSession.ts`), alcance de escritura según el rol (`scope.ts`), doble HTTP para pruebas (`fakeHttp.ts`) |
@@ -359,7 +396,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`), mensajes, automatizaciones y avisos (`work.ts`) |
 | `server/work/` | Mensajes entre personas y solicitudes al líder (`people.ts`), automatizaciones y su reloj (`automations.ts`, `when.ts`, `azureWork.ts`), regla del líder para las solicitudes (`leaderRule.ts`, `requestRule.ts`), avisos (`notices.ts`) y canal en vivo `/api/live` (`live.ts`); `index.ts` lo arma y registra sus rutas |
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
-| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
+| `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA, instrucciones del modelo (`system.ts`, `knowledge.ts`) y qué herramientas y reglas lleva cada mensaje (`select.ts`, `vectors.ts`), memoria por persona (`memory.ts`) y lo hablado en sus otros chats (`otherChats.ts`) |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), herramientas de mensajes y automatizaciones (`workTools.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones |
 | `server/documents/` | Documentos de ofimática del asistente (`documento_crear`, `documento_leer`): pedido validado con zod (`spec.ts`), contenido resuelto con formatos y fórmulas (`resolve.ts`, `formula.ts`) y un generador por formato: Word (`word.ts`), Excel (`excel.ts`), PowerPoint (`powerpoint.ts`), PDF (`pdf.ts`), CSV y Markdown. Word, Excel y PowerPoint se escriben como paquetes OOXML con gráficas nativas (`chartXml.ts`) y llevan dentro la copia del pedido (`ooxml.ts`) para la vista previa y para corregirlos |

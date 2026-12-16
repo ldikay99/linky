@@ -38,9 +38,10 @@ async function main() {
   if (cmd === "crash" || cmd === "hang") return new Promise(() => setInterval(() => undefined, 1000));
   if (cmd === "late") setTimeout(() => console.log("tarde"), 200);
   if (cmd === "exit") process.exitCode = 3;
+  globalThis.boot ??= Math.random();
   globalThis.seen = [...(globalThis.seen ?? []), process.env.SECRET];
   console.error("aviso");
-  console.log(JSON.stringify({ calls: ++calls, role: currentRole(), secret: process.env.SECRET ?? null, argv: process.argv.slice(2), pid: process.pid, seen: globalThis.seen }));
+  console.log(JSON.stringify({ calls: ++calls, role: currentRole(), secret: process.env.SECRET ?? null, argv: process.argv.slice(2), pid: process.pid, boot: globalThis.boot, seen: globalThis.seen }));
 }
 exports.done = main();
 `;
@@ -56,7 +57,7 @@ describe("proceso caliente", { timeout: 60_000 }, () => {
     const shared = { ...process.env };
     const run = (owner: string, args: string[] = [], env: Record<string, string> = {}, o: { timeoutMs?: number; signal?: AbortSignal } = {}) =>
       warm.run(entry, args, { ...shared, ...env }, { owner, timeoutMs: o.timeoutMs ?? 20_000, signal: o.signal, shared });
-    const json = async (...a: Parameters<typeof run>) => JSON.parse((await run(...a))!.stdout) as { calls: number; role?: string; secret: string | null; argv: string[]; pid: number; seen: unknown[] };
+    const json = async (...a: Parameters<typeof run>) => JSON.parse((await run(...a))!.stdout) as { calls: number; role?: string; secret: string | null; argv: string[]; pid: number; boot: number; seen: unknown[] };
     return { warm, run, json };
   }
 
@@ -75,12 +76,28 @@ describe("proceso caliente", { timeout: 60_000 }, () => {
     for (let round = 0; round < 4; round++) {
       for (const who of ["ana", "luis", "sara"]) {
         const r = await json(who, [], { SECRET: who });
-        expect(of.get(r.pid) ?? who).toBe(who);
-        of.set(r.pid, who);
+        expect(of.get(r.boot) ?? who).toBe(who);
+        of.set(r.boot, who);
         expect(new Set(r.seen)).toEqual(new Set([who])); // ni siquiera lo global del proceso es de otra persona
         expect(warm.pids().length).toBeLessThanOrEqual(2);
       }
     }
+  });
+
+  it("el propio proceso se niega a atender a otra persona, aunque se lo pidan", async () => {
+    const entry = path.join(await tempDir("linky-caliente-"), "cli.cjs");
+    await writeFile(entry, FAKE);
+    const child = spawn(process.execPath, [path.join(ROOT, "agent", "lib", "mcp", "warmHost.ts"), entry], { stdio: ["ignore", "ignore", "ignore", "ipc"] });
+    const replies: Array<{ type: string; id?: number }> = [];
+    child.on("message", (m) => replies.push(m as { type: string; id?: number }));
+    const ask = async (id: number, owner: string) => {
+      child.send({ type: "run", id, owner, args: [], env: {}, timeoutMs: 10_000 });
+      await until(() => replies.some((r) => r.id === id && r.type !== "started"));
+      return replies.filter((r) => r.id === id).pop()!.type;
+    };
+    expect([await ask(1, "ana"), await ask(2, "luis"), await ask(3, "ana")]).toEqual(["done", "refused", "done"]);
+    child.disconnect();
+    await until(() => child.exitCode !== null);
   });
 
   it("si se cae, se cuelga o se cancela, la llamada lo dice y la siguiente sale bien con otro proceso", async () => {
@@ -141,9 +158,16 @@ describe("el CLI real en procesos calientes", () => {
       })),
     );
     const hu = (id: string) => ["azure", "manage", "preview", `--actions=${JSON.stringify([{ accion: "crear_hu", sprint: "Sprint 12", titulo: `HU de ${id}`, descripcion: `Trabajo de ${id}` }])}`];
+    // Por su número de orden, no por el pid: Windows vuelve a usar el pid de un proceso que ya se cerró.
     const owners = new Map<number, string>();
+    const mixed: string[] = [];
     const seen = setInterval(() => {
-      for (const p of warmPids()) if (p.owner) expect(owners.set(p.pid, owners.get(p.pid) ?? p.owner).get(p.pid)).toBe(p.owner);
+      for (const { serial, owner } of warmPids()) {
+        if (!owner) continue;
+        const was = owners.get(serial) ?? owner;
+        owners.set(serial, was);
+        if (was !== owner) mixed.push(`${serial}: ${was} → ${owner}`);
+      }
     }, 5);
     const before = warmStats();
     try {
@@ -172,6 +196,7 @@ describe("el CLI real en procesos calientes", () => {
     } finally {
       clearInterval(seen);
     }
+    expect(mixed).toEqual([]);
     expect(owners.size).toBeGreaterThan(1);
     if (max > 2 * people.length) expect(warmStats().reused - before.reused).toBeGreaterThanOrEqual(people.length);
     for (const p of people) forgetWarm(p.id);

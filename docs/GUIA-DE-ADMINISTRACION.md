@@ -50,7 +50,8 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
    clave en `.secrets/ai.key`. El panel manda sobre el archivo.
 4. **Continuar con Google** (opcional): [cómo activarlo](#continuar-con-google).
 5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
-   núcleo; las demás esperan turno. Con `LINKY_WEB_MEMORIA=2g` caben 10 a la vez y con `4g`, 25.
+   núcleo; las demás esperan turno. Los procesos quedan listos un par de minutos para la misma persona (unos 80 MB cada uno) y salen
+   si otra necesita el lugar. Con `LINKY_WEB_MEMORIA=2g` caben 10 a la vez y con `4g`, 25.
 
 Los puertos se publican solo en `LINKY_SERVER_IP` y el proxy atiende únicamente redes privadas. El proxy no guarda en búfer las respuestas: el chat y `/api/live` (avisos y mensajes en vivo, SSE) llegan al instante. Tabla completa de
 variables: [web/README.md](../web/README.md#envservidor). En Windows con Docker Desktop se usa `npm run servidor:up`
