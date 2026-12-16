@@ -15,7 +15,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 const [accion, url, archivo, correoAdmin, inicial] = process.argv.slice(2);
 if (!["crear", "revisar"].includes(accion) || !url || !archivo) throw new Error("uso: ensayo-servidor.mjs crear|revisar <url> <estado.json> …");
 const ok = (texto) => console.log(`  ✔ ${texto}`);
-const clave = () => `ensayo ${randomBytes(12).toString("hex")}`;
+const clave = () => `una frase larga ${randomBytes(12).toString("hex")}`;
 
 class Persona {
   cookies = new Map();

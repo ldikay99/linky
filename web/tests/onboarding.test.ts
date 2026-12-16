@@ -5,77 +5,38 @@
  * Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
 import { randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
-import { createServer } from "node:net";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Browser as Chromium, Page } from "playwright-core";
+import type { Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadProfile } from "../../agent/lib/profile/store.js";
 import { loadRiporProfile } from "../../agent/lib/ripor/profileStore.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { ME, ORG, PROJECT, RIPOR_AREA, RIPOR_AUTH_COOKIE, RIPOR_TRANSPORT, riporCookieValue, riporRawReport, startFakeAzure, startFakeCalendar, startFakeRipor } from "./e2e/fakes.js";
+import { freePort, openUi, shot, type Ui } from "./e2e/ui.js";
 import { GOOD, ORIGIN, addMember, bootstrapAdmin, makeApp } from "./harness.js";
 import { closeTestStores } from "./stores.js";
 
-const HERE = path.dirname(fileURLToPath(import.meta.url));
-const WEB = path.resolve(HERE, "..");
-const GUARD = pathToFileURL(path.join(HERE, "e2e", "net-guard.mjs")).href;
-const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
+const GUARD = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "e2e", "net-guard.mjs")).href;
 const ymd = (daysAgo: number) => new Date(Date.now() - daysAgo * 86_400_000).toISOString().slice(0, 10);
 
-let browser: Chromium | null = null;
-let dist = "";
-let builtDir: string | null = null;
-let skipReason = "";
-
-const newest = (dir: string): number =>
-  readdirSync(dir).reduce((m, n) => {
-    const s = statSync(path.join(dir, n));
-    return Math.max(m, s.isDirectory() ? newest(path.join(dir, n)) : s.mtimeMs);
-  }, 0);
-
-async function compiledUi(): Promise<string> {
-  const own = path.join(WEB, "dist");
-  const sources = Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")), statSync(path.join(WEB, "client", "index.html")).mtimeMs);
-  if (existsSync(path.join(own, "index.html")) && statSync(path.join(own, "index.html")).mtimeMs > sources) return own;
-  builtDir = await mkdtemp(path.join(tmpdir(), "linky-ui-"));
-  const { build } = await import("vite");
-  await build({ configFile: path.join(WEB, "vite.config.ts"), logLevel: "warn", build: { outDir: builtDir, emptyOutDir: true } });
-  return builtDir;
-}
-
+let ui: Ui | null = null;
 beforeAll(async () => {
-  const pw = await import("playwright-core").catch(() => null);
-  for (const channel of pw ? ["chrome", "msedge"] : []) {
-    browser = await pw!.chromium.launch({ channel, headless: true }).catch(() => null);
-    if (browser) break;
-  }
-  if (!browser) skipReason = "no hay Chrome ni Edge en este equipo";
-  else dist = await compiledUi();
+  ui = await openUi();
 }, 300_000);
 afterEach(async () => {
   await runCleanup();
   await closeTestStores();
 });
-afterAll(async () => {
-  await browser?.close();
-  if (builtDir) await rm(builtDir, { recursive: true, force: true });
-}, 120_000);
-
-const shot = async (page: Page, name: string) => {
-  if (!SHOTS) return;
-  await mkdir(SHOTS, { recursive: true });
-  await page.waitForTimeout(500);
-  await page.screenshot({ path: path.join(SHOTS, `${name}.png`) });
-};
+afterAll(() => ui?.close(), 120_000);
 
 describe("configuración inicial conversada (navegador sin ventana)", () => {
   it("deduce de Azure, Ripor y Calendar, se retoma a la mitad y deja todo listo para registrar el día", async (ctx) => {
-    if (!browser) {
-      process.stdout.write(`\n  Configuración inicial: prueba saltada (${skipReason}).\n`);
+    if (!ui) {
+      process.stdout.write(`\n  Configuración inicial: prueba saltada (no hay Chrome ni Edge en este equipo).\n`);
       ctx.skip();
     }
     const pat = `e2e${randomBytes(36).toString("base64url")}`;
@@ -96,13 +57,10 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
     const netLog = path.join(logs, "red.jsonl");
     const net = { LINKY_TEST_NET_MAP: JSON.stringify({ "https://dev.azure.com": azure.url, "https://ripor.co": ripor.url, "https://calendar.google.com": cal.url }), LINKY_TEST_NET_LOG: netLog, NODE_OPTIONS: `--import=${GUARD}` };
 
-    const free = createServer();
-    await new Promise<void>((r) => free.listen(0, "127.0.0.1", r));
-    const { port } = free.address() as { port: number };
-    await new Promise<void>((r) => free.close(() => r()));
+    const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
     const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, undefined, true, {
-      staticDir: dist,
+      staticDir: ui!.dist,
       workspaces: (base) => ({
         ...base,
         forUser(u) {
@@ -120,7 +78,7 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
 
     const errors: string[] = [];
     const enter = async (viewport = { width: 1280, height: 860 }) => {
-      const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport });
+      const context = await ui!.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport });
       cleanup.push(() => context.close());
       const page = await context.newPage();
       page.setDefaultTimeout(60_000);

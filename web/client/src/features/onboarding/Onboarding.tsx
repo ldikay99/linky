@@ -241,7 +241,7 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
           }
         >
           {items.google?.error && <Failed text={items.google.error} />}
-          <p>{session.interactiveLogin ? "Tus reuniones y correos sirven de evidencia, y con la misma cuenta entro a Ripor." : "Así tus reuniones sirven de evidencia de tu día."}</p>
+          <p>{session.interactiveLogin ? "Tus reuniones y correos sirven de evidencia, y con la misma cuenta entro a Ripor." : session.googleSignIn ? "Tus reuniones y correos sirven de evidencia de tu día." : "Así tus reuniones sirven de evidencia de tu día."}</p>
           <LoginAction which="google" label="Iniciar sesión con Google" onDone={() => void refresh(["google", "ripor"], false).then(() => setEditing(null))} />
         </Ask>
       );

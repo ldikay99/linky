@@ -26,7 +26,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   mail: ["day"],
   chat: ["login", "disconnect", "status", "read", "template", "draft", "send", "reconcile"],
   dev: ["azure", "add", "scan", "repos", "remove", "day"],
-  google: ["login", "logout", "status"],
+  google: ["connect", "disconnect", "login", "logout", "status"],
   secrets: ["audit"],
   report: ["hours", "rules"],
 };
@@ -55,6 +55,8 @@ export const CLI_ONLY: Record<string, string> = {
   "azure logout": "Configuración: borra credenciales locales; lo decide la persona.",
   "ripor logout": "Configuración: borra la sesión local de Ripor; lo decide la persona.",
   "calendar disconnect": "Configuración: borra la dirección iCal guardada; lo decide la persona.",
+  "google connect": "Login: termina «Continuar con Google» con el código de un solo uso que recibe la web.",
+  "google disconnect": "Configuración: quita el permiso de la cuenta de Google conectada; lo decide la persona.",
   "google logout": "Configuración: cierra la sesión de Google del navegador de Linky; lo decide la persona.",
   browser: "Configuración: genera la configuración local de un MCP de navegador externo.",
   mcp: "Configuración: inicia el propio servidor MCP.",

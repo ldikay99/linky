@@ -105,6 +105,9 @@ export const MSG = {
   noInteractiveLogin: "Este servidor no puede abrir el inicio de sesión de Google o Ripor.",
   riporSession: "Pega la sesión de Ripor: la cabecera Cookie o la petición copiada como cURL.",
   icalUrl: "Pega la dirección secreta en formato iCal de tu Google Calendar.",
+  googleNotReady: "«Continuar con Google» no está configurado en este servidor.",
+  googleExpired: "Ese intento de conectar Google ya no es válido: empieza de nuevo.",
+  googleDenied: "No conectaste Google: cerraste o rechazaste el permiso.",
   googleLocalOnly: "Gmail y Google Chat funcionan solo desde Linky en tu equipo.",
   chatLocalOnly: "Google Chat se conecta solo desde Linky en tu equipo.",
 

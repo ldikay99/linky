@@ -102,6 +102,8 @@ export type SessionInfo = {
   maxUploadMb: number;
   /** false en modo multi y en servidores sin pantalla: la ventana de inicio de sesión de Google y Ripor no se abre. */
   interactiveLogin: boolean;
+  /** Está configurado «Continuar con Google» (la aplicación OAuth de la empresa). */
+  googleSignIn: boolean;
   version: string;
 };
 
@@ -267,6 +269,8 @@ export type Connector = {
   riporSession?: boolean;
   /** Solo Google: la sesión del navegador de Linky está activa. */
   googleSession?: boolean;
+  /** Solo Google: hay una cuenta conectada con «Continuar con Google». */
+  googleAccount?: boolean;
   /** Cuenta conectada (nombre, correo o chat). */
   account?: string;
   /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */

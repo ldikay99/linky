@@ -92,6 +92,7 @@ export const Schemas = {
     address: z.string({ error: MSG.icalUrl }).trim().max(LIMITS.icalChars, { error: MSG.icalUrl }).refine(isIcalAddress, { error: MSG.icalUrl }),
   }),
 
+  googleFinish: z.object({ code: z.string().min(10, { error: MSG.invalid }).max(2048, { error: MSG.invalid }), state: z.string().regex(/^[\w-]{43}$/, { error: MSG.invalid }) }),
   connectorId: z.enum(["azure", "google", "ripor", "chat", "dev"], { error: MSG.notFound }),
   loginTarget: z.enum(["google", "ripor", "chat"], { error: MSG.notFound }),
   loginAction: z.enum(["login", "logout"], { error: MSG.notFound }),

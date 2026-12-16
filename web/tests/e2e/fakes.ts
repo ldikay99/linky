@@ -301,3 +301,52 @@ export async function startFakeCalendar(opts: { key: string; calendarId: string;
   });
   return { ...server, address: `https://calendar.google.com/calendar/ical/${encodeURIComponent(opts.calendarId)}/private-${opts.key}/basic.ics` };
 }
+
+// ------------------------------------------------------------------------------------ Google (OAuth, Calendar, Gmail)
+
+export type FakeGoogle = Server & {
+  /** Orígenes reales que atiende, para el mapa de red de la prueba. */
+  map: Record<string, string>;
+  /** La persona quitó el permiso, o Google no responde. */
+  down?: "revocado" | "caido";
+  /** Permisos que concede al aceptar (por defecto, todos los pedidos). */
+  grant?: string;
+  email: string;
+};
+
+/** Google con una cuenta: cambia un código por permisos (exige el PKCE y el secreto) y entrega calendario y correos. */
+export async function startFakeGoogle(opts: { clientId: string; secret: string; email: string; events: unknown[]; messages: Array<{ id: string; threadId: string; subject: string; to: string; at: string; body?: string }> }): Promise<FakeGoogle> {
+  const SCOPES = "openid email https://www.googleapis.com/auth/calendar.events.readonly https://www.googleapis.com/auth/gmail.readonly";
+  const refresh = "permiso-" + opts.clientId;
+  const fake = { down: undefined, grant: undefined, email: opts.email } as Pick<FakeGoogle, "down" | "grant" | "email">;
+  const server = await serve((hit, res) => {
+    if (fake.down === "caido") return void res.socket?.destroy();
+    const form = new URLSearchParams(hit.body);
+    if (hit.path === "/token") {
+      if (form.get("client_id") !== opts.clientId || form.get("client_secret") !== opts.secret) return send(res, { error: "invalid_client" }, 401);
+      if (form.get("grant_type") === "refresh_token") return form.get("refresh_token") === refresh && fake.down !== "revocado" ? send(res, { access_token: "acceso", expires_in: 3600 }) : send(res, { error: "invalid_grant" }, 400);
+      if (form.get("code") !== "codigo-de-google" || !form.get("code_verifier")) return send(res, { error: "invalid_grant" }, 400);
+      const idToken = `x.${Buffer.from(JSON.stringify({ email: fake.email, email_verified: true })).toString("base64url")}.x`;
+      return send(res, { access_token: "acceso", refresh_token: refresh, id_token: idToken, scope: fake.grant ?? SCOPES });
+    }
+    if (hit.path === "/revoke") {
+      fake.down = "revocado";
+      return send(res, {});
+    }
+    if (hit.headers.authorization !== "Bearer acceso") return send(res, { error: { message: "sin permiso" } }, 401);
+    if (hit.path === "/calendar/v3/calendars/primary/events") return send(res, { items: opts.events });
+    if (hit.path === "/gmail/v1/users/me/messages") return send(res, { messages: opts.messages.map((m) => ({ id: m.id })) });
+    const m = opts.messages.find((x) => hit.path === `/gmail/v1/users/me/messages/${x.id}`);
+    if (m) {
+      return send(res, {
+        id: m.id,
+        threadId: m.threadId,
+        internalDate: String(Date.parse(m.at)),
+        snippet: "Adjunto el avance &amp; los pendientes",
+        payload: { mimeType: "multipart/alternative", headers: [{ name: "Subject", value: m.subject }, { name: "To", value: m.to }], parts: [{ mimeType: "text/plain", body: { data: Buffer.from(m.body ?? "").toString("base64url") } }] },
+      });
+    }
+    return send(res, { error: { message: "no encontrado" } }, 404);
+  });
+  return Object.assign(fake, { ...server, map: { "https://oauth2.googleapis.com": server.url, "https://www.googleapis.com": server.url, "https://gmail.googleapis.com": server.url } });
+}

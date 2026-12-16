@@ -7,7 +7,7 @@ import { checkHuCeco, type HuCecoFinding } from "../azure/cecoHus.js";
 import { checkSprintRules, type SprintFinding } from "../azure/sprintRules.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { openSharedBrowser } from "../browser/shared.js";
-import { readCalendarDay, readCalendarDayIcal } from "../calendar/export.js";
+import { readCalendarDay, readCalendarDayNoBrowser } from "../calendar/export.js";
 import { loadIcalAddress } from "../calendar/ical.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { hasGoogleSession } from "../chat/browser.js";
@@ -121,7 +121,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     // Sin navegador (el chat de la web, que debe responder rápido): Calendar solo por iCal, si está conectada.
     if (a.has("--no-browser")) {
       try {
-        const cal = await readCalendarDayIcal({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
+        const cal = await readCalendarDayNoBrowser({ dateYmd: today, dataDir, rules: await loadMeetingRules(dataDir) });
         if (cal) sinClasificar = cal.events.filter((e) => e.reunion === null && !e.allDay).length;
       } catch (e) {
         errores.calendar = errorLine(e, 160);

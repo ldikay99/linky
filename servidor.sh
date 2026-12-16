@@ -81,6 +81,9 @@ revisar() {
   if [ -z "$resuelve" ]; then aviso "$nombre aún no existe en el DNS: pide un registro que apunte a $ip. Mientras tanto se entra por la IP."
   elif [ "$resuelve" = "$ip" ] || es_privada "$resuelve"; then bien "El DNS conoce $nombre"
   else aviso "El DNS lleva $nombre a $resuelve, no a $ip."; fi
+  if [ -n "$(valor LINKY_GOOGLE_CLIENT_ID)" ]; then
+    [[ "$nombre" =~ \.(local|lan|internal|intranet|home|corp)$ ]] || [[ "$nombre" != *.* ]] && mal "Google no acepta el nombre $nombre: usa un dominio real, por ejemplo linky.empresa.com." || bien "Google: registra como URI de redirección https://$nombre$([ "$(puerto)" = 443 ] || echo ":$(puerto)")/"
+  fi
   for p in "$(puerto)" "$(v="$(valor LINKY_HTTP_PORT)"; echo "${v:-80}")"; do
     if [ -n "$(compose ps -q proxy 2>/dev/null || true)" ]; then bien "Puerto $p: lo usa Linky"
     elif command -v ss >/dev/null && ss -Hltn "sport = :$p" 2>/dev/null | grep -Eq "(^|[[:space:]])(0\.0\.0\.0|\*|\[::\]|$ip):$p"; then mal "El puerto $p ya lo usa otro programa."
@@ -107,7 +110,7 @@ crear_secretos() {
   local dir imagen; dir="$(secretos)"; imagen="$(sed -n 's/^ARG NODE_IMAGE=//p' Dockerfile)"
   mkdir -p "$dir/tls"; chmod 700 "$dir"
   docker run --rm --network none -v "$dir:/s" -v "$PWD/web/scripts/docker-init.mjs:/docker-init.mjs:ro" -e LINKY_SECRETS_DIR=/s "$imagen" \
-    sh -c 'node /docker-init.mjs >/dev/null && chown 1000:1000 /s/master.key /s/ai.key && if [ -f /s/tls/linky.key ]; then chown 10001:10001 /s/tls /s/tls/linky.*; fi'
+    sh -c 'node /docker-init.mjs >/dev/null && chown 1000:1000 /s/master.key /s/ai.key /s/google.secret && if [ -f /s/tls/linky.key ]; then chown 10001:10001 /s/tls /s/tls/linky.*; fi'
   bien "Secretos en $dir. Guarda aparte una copia de master.key: sin ella no se abren los datos ni los respaldos."
 }
 

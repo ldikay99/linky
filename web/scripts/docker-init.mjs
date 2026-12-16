@@ -3,6 +3,7 @@
  * LINKY_SECRETS_DIR:
  * - master.key: clave maestra de la web (32 bytes aleatorios), permisos solo para la persona.
  * - ai.key: clave del proveedor de IA elegido (LINKY_AI_PROVIDER). Se crea vacía; la persona pega ahí su clave.
+ * - google.secret: secreto de la aplicación de Google («Continuar con Google»). Se crea vacío, como ai.key.
  * - postgres-admin.password y postgres.password: contraseñas del administrador de PostgreSQL y del rol de la web.
  *   Van con permisos 0644 dentro de la carpeta 0700: en el anfitrión nadie más entra a la carpeta, y dentro del
  *   contenedor el usuario postgres (uid 999, distinto del de la persona) puede leer el archivo montado.
@@ -32,6 +33,12 @@ const secrets = [
     mode: 0o600,
     value: () => "",
     created: "Archivo para la clave del proveedor de IA creado en %s (vacío: pega ahí la clave del proveedor elegido).",
+  },
+  {
+    file: "google.secret",
+    mode: 0o600,
+    value: () => "",
+    created: "Archivo para el secreto de la aplicación de Google creado en %s (vacío: solo hace falta para «Continuar con Google»).",
   },
   {
     file: "postgres-admin.password",

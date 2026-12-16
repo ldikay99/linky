@@ -22,6 +22,7 @@ import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
 import { registerAzureRoutes } from "./azure.js";
 import { createRequests } from "./linky/requests.js";
+import { registerGoogleRoutes } from "./google.js";
 import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
@@ -103,6 +104,7 @@ export function registerRoutes(
       tenancy: config.tenancy,
       maxUploadMb: maxMb,
       interactiveLogin: config.interactiveLogin,
+      googleSignIn: config.google !== null,
       version: VERSION,
     };
   });
@@ -492,6 +494,8 @@ export function registerRoutes(
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true };
   });
+
+  registerGoogleRoutes(app, { config, store, workspaces, connectors });
 
   // ---- configuración inicial
   registerOnboardingRoutes(app, { store, workspaces, connectors });

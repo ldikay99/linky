@@ -45,6 +45,9 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
   /** Owner usa su ~/.linky de siempre (CLI y MCP incluidos): la web no es dueña de esa carpeta. */
   const usesOwnLinky = (user: UserRow) => config.tenancy === "single" && user.role === "owner";
 
+  /** La aplicación de Google de la empresa: cada comando la necesita para renovar el acceso de la persona. */
+  const google: Record<string, string> = config.google ? { LINKY_GOOGLE_CLIENT_ID: config.google.id, LINKY_GOOGLE_CLIENT_SECRET: config.google.secret, LINKY_GOOGLE_DOMAIN: config.google.domain ?? "" } : {};
+
   function forUser(user: UserRow): Workspace {
     let ws = cache.get(user.id);
     if (ws) return ws;
@@ -52,7 +55,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
       const linkyDir = process.env.LINKY_DATA_DIR ? path.resolve(process.env.LINKY_DATA_DIR) : path.join(homedir(), ".linky");
       // Sin llavero del sistema (Docker, servidores): bóveda cifrada con clave derivada de la maestra.
       const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) } : {};
-      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env, access: access(user.id) };
+      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env: { ...env, ...google }, access: access(user.id) };
     } else {
       const base = path.join(config.dataDir, "users", user.id);
       ws = {
@@ -60,7 +63,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
         linkyDir: path.join(base, "linky"),
         scratchDir: path.join(base, "scratch"),
         // La bóveda de la persona siempre: un LINKY_SECRET_BACKEND heredado del servidor no la reemplaza.
-        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) },
+        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id), ...google },
         access: access(user.id),
       };
     }

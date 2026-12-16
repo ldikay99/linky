@@ -160,6 +160,24 @@ function azureConnector(checks: Check[]): Connector {
 function googleConnector(checks: Check[]): Connector {
   const base = connector("google", checks);
   const ical = checks.find((c) => c.area === "google calendar");
+  const account = checks.find((c) => c.area === "google cuenta");
+  if (account) {
+    const text = account.ok ? "Con tu cuenta de Google" : account.fallo === "vencida" ? "Tu permiso de Google venció o lo quitaste: vuelve a conectar tu cuenta." : noAnswer("Google");
+    const state = account.ok ? ("connected" as const) : ("attention" as const);
+    return {
+      ...base,
+      state,
+      details: [account.ok ? "Conectado: Linky lee tu Calendar y tu Gmail." : text],
+      parts: ["Calendar", "Gmail"].map((name) => ({ name, state, text: account.ok ? text : account.fallo === "vencida" ? "Sin permiso" : "Sin respuesta" })),
+      fix: undefined,
+      issues: account.ok ? [] : [text],
+      calendarIcal: Boolean(ical),
+      googleSession: false,
+      googleAccount: true,
+      ...(account.cuenta ? { account: account.cuenta } : {}),
+      ...(account.ok ? { error: undefined, label: undefined } : { error: text, label: account.fallo === "vencida" ? "Permiso vencido" : "Sin respuesta" }),
+    };
+  }
   const session = checks.some((c) => c.area === "google" && c.ok);
   const calendar = session || ical?.ok === true;
   const icalText = ical && !ical.ok ? (ical.fallo === "vencida" ? "La dirección de Calendar ya no funciona (se restableció o se borró): copia la nueva y conéctala." : noAnswer("Google Calendar")) : undefined;
@@ -233,7 +251,7 @@ export function createConnectors() {
         const error = `No se pudo revisar ahora (${r.error.replace(/\.$/, "")}).`;
         return before ? { ...before, error } : { ...mapConnector(id, []), state: "attention", label: "Sin respuesta", details: [error], issues: [error], error };
       }
-      if (id === "google" && !force && !r.checks.some((c) => c.area === "google")) learnGoogle(user, ws);
+      if (id === "google" && !force && !r.checks.some((c) => c.area === "google" || c.area === "google cuenta")) learnGoogle(user, ws);
       const value = mapConnector(id, r.checks);
       of(user).set(id, value);
       stale.delete(key);
@@ -268,7 +286,7 @@ export function createConnectors() {
         unreadable: true,
       };
     }
-    if (!force && !r.checks.some((c) => c.area === "google")) learnGoogle(user, ws);
+    if (!force && !r.checks.some((c) => c.area === "google" || c.area === "google cuenta")) learnGoogle(user, ws);
     const value = mapDoctor(r.checks);
     for (const c of value.connectors) {
       own.set(c.id, c);

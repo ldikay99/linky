@@ -61,6 +61,10 @@ const Env = z.object({
   LINKY_EMBED_MODEL: z.string().optional(),
   LINKY_STT_PROVIDER: z.enum(["browser", "openai"]).default("browser"),
   LINKY_STT_MODEL: z.string().optional(),
+  /** «Continuar con Google»: aplicación OAuth de la empresa (id, archivo con el secreto) y dominio de las cuentas admitidas. */
+  LINKY_GOOGLE_CLIENT_ID: z.string().optional(),
+  LINKY_GOOGLE_CLIENT_SECRET_FILE: z.string().optional(),
+  LINKY_GOOGLE_DOMAIN: z.string().optional(),
   /** PostgreSQL (servidor del área). Sin ella, SQLite en el directorio de datos. Mejor sin contraseña en la URL. */
   DATABASE_URL: z.string().optional(),
   /** Archivo con la contraseña de la base (secreto de Docker/Kubernetes); tiene prioridad sobre la de la URL. */
@@ -97,6 +101,16 @@ function databaseOf(e: Pick<EnvVars, "DATABASE_URL" | "LINKY_WEB_DATABASE_PASSWO
         allowPlaintext: e.LINKY_WEB_DATABASE_ALLOW_PLAINTEXT === "1",
       }
     : null;
+}
+
+/** Aplicación de Google para «Continuar con Google»; null si no está completa (queda la dirección iCal). */
+function googleOf(e: Pick<EnvVars, "LINKY_GOOGLE_CLIENT_ID" | "LINKY_GOOGLE_CLIENT_SECRET_FILE" | "LINKY_GOOGLE_DOMAIN">, publicUrl: string) {
+  const id = e.LINKY_GOOGLE_CLIENT_ID?.trim(), file = e.LINKY_GOOGLE_CLIENT_SECRET_FILE?.trim();
+  if (!id) return null;
+  const secret = file && existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  if (!secret) throw new Error("LINKY_GOOGLE_CLIENT_ID necesita el secreto de la aplicación en el archivo de LINKY_GOOGLE_CLIENT_SECRET_FILE.");
+  // Google devuelve a la persona a la página principal; esta dirección exacta se registra en su consola.
+  return { id, secret, domain: e.LINKY_GOOGLE_DOMAIN?.trim().toLowerCase() || null, redirectUri: `${publicUrl}/` };
 }
 
 function respaldoOf(e: Pick<EnvVars, "LINKY_WEB_RESPALDO_CADA_H" | "LINKY_WEB_RESPALDO_RETENER" | "LINKY_WEB_RESPALDO_DIR" | "LINKY_WEB_DISCO_ALERTA_PCT">, dataDir: string) {
@@ -164,12 +178,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   for (const u of extraUrls) origins.add(new URL(u).origin);
   // Servidor de desarrollo de Vite (proxy hacia este servidor).
   if (e.NODE_ENV === "development") origins.add("http://localhost:5173").add("http://127.0.0.1:5173");
+  // Normalizada: sin el puerto por defecto (https://x:443 → https://x) ni barra final.
+  const publicUrl = e.LINKY_WEB_PUBLIC_URL ? new URL(e.LINKY_WEB_PUBLIC_URL).href.replace(/\/$/, "") : localOrigin;
   return {
     dev: e.NODE_ENV === "development",
     host: e.LINKY_WEB_HOST,
     port: e.LINKY_WEB_PORT,
-    // Normalizada: sin el puerto por defecto (https://x:443 → https://x) ni barra final.
-    publicUrl: e.LINKY_WEB_PUBLIC_URL ? new URL(e.LINKY_WEB_PUBLIC_URL).href.replace(/\/$/, "") : localOrigin,
+    publicUrl,
+    google: googleOf(e, publicUrl),
     origins,
     dataDir,
     respaldo: respaldoOf(e, dataDir),

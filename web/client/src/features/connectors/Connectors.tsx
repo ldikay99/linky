@@ -263,12 +263,44 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
   );
 }
 
+/** Va a Google y vuelve a esta misma página ya conectado (ver googleReturn.ts). */
+function GoogleSignIn({ again }: { again?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  return (
+    <Button
+      variant="primary"
+      icon="external"
+      loading={busy}
+      onClick={async () => {
+        setBusy(true);
+        try {
+          window.location.assign((await api.googleStart()).url);
+        } catch (e) {
+          toast("error", (e as Error).message);
+          setBusy(false);
+        }
+      }}
+    >
+      {again ? "Volver a conectar Google" : "Continuar con Google"}
+    </Button>
+  );
+}
+
 export function LoginAction({ which, label, onDone }: { which: "google" | "ripor" | "chat"; label: string; onDone?: () => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   const session = useSession();
   if (session && !session.interactiveLogin) {
     if (which === "chat") return <LocalOnly text={MSG.chatLocalOnly} />;
+    if (which === "google" && session.googleSignIn) {
+      return (
+        <div className="login-action">
+          <GoogleSignIn />
+          <p className="login-action__hint">Linky solo puede leer tu Calendar y tu Gmail. Lo desconectas cuando quieras.</p>
+        </div>
+      );
+    }
     return (
       <>
         <PasteConnect which={which} onDone={onDone} />
@@ -519,7 +551,9 @@ function Reveal({ label, hidden, children }: { label: string; hidden: boolean; c
 
 function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: boolean; onChanged: (ids: ConnectorId[]) => void; onProfile: (at?: OnboardingStepId) => void }) {
   const [open, setOpen] = useState(c.state !== "connected" && !c.optional);
-  const interactive = useSession()?.interactiveLogin !== false;
+  const session = useSession();
+  const interactive = session?.interactiveLogin !== false;
+  const signIn = !interactive && session?.googleSignIn === true;
   const changed = () => onChanged([c.id]);
   const connected = c.state !== "disconnected" && c.state !== "optional";
   const logout = (which: "google" | "ripor" | "chat") => <Disconnect {...LOGOUT[which]} run={() => api.logoutConnector(which)} onDone={() => onChanged(which === "google" ? ["google", "ripor", "chat"] : [which])} />;
@@ -593,10 +627,16 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                 <div className="conn__row">
                   <LoginAction which="google" label={c.googleSession ? "Volver a iniciar sesión" : "Iniciar sesión con Google"} onDone={() => onChanged(["google", "ripor", "chat"])} />
                 </div>
+              ) : signIn ? (
+                (!c.googleAccount || c.error) && (
+                  <div className="conn__row">
+                    <GoogleSignIn again={c.googleAccount} />
+                  </div>
+                )
               ) : (
                 (!c.calendarIcal || c.error) && <PasteConnect which="google" onDone={changed} />
               )}
-              {!interactive && <LocalOnly text={MSG.googleLocalOnly} />}
+              {!interactive && !signIn && <LocalOnly text={MSG.googleLocalOnly} />}
             </>
           )}
           {c.id === "ripor" && !interactive && (
@@ -623,9 +663,10 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                 Revisar
               </Button>
               {c.id === "google" && c.googleSession && logout("google")}
+              {c.id === "google" && c.googleAccount && <Disconnect {...LOGOUT.google} run={api.googleDisconnect} onDone={changed} />}
               {c.id === "google" && c.calendarIcal && (
                 <Disconnect
-                  label={c.googleSession ? "Desconectar dirección iCal" : "Desconectar"}
+                  label={c.googleSession || c.googleAccount ? "Desconectar dirección iCal" : "Desconectar"}
                   title="Desconectar Calendar"
                   message="Linky borra tu dirección iCal y deja de leer tu Calendar con ella. Para invalidarla del todo, restablécela en Google Calendar."
                   done="Calendar desconectado."

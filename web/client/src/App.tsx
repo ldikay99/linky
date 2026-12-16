@@ -6,7 +6,9 @@ import { AiPanel } from "./features/admin/AiPanel";
 import { PeoplePanel } from "./features/admin/PeoplePanel";
 import { FirstPasswordScreen, LoginScreen } from "./features/auth/AuthScreens";
 import { PasswordDialog } from "./features/auth/PasswordDialog";
+import { MSG } from "../../shared/messages";
 import { clearFileCache } from "./fileCache";
+import { takeGoogleReturn } from "./googleReturn";
 import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
 import { AzurePanel } from "./features/azure/AzurePanel";
@@ -68,9 +70,23 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
 
   const { conversations, activeId, unseen, open, rename, remove, clearAll } = chat;
   const loadConnectors = connectors.load;
+  const onboarded = session.onboarded;
   useEffect(() => {
-    void loadConnectors();
-  }, [loadConnectors]);
+    const back = takeGoogleReturn();
+    if (!back) return void loadConnectors();
+    if ("denied" in back) {
+      toast("error", MSG.googleDenied);
+      return void loadConnectors();
+    }
+    // Vuelve de Google: se termina de conectar antes de leer el estado, para mostrarlo ya conectado.
+    void api
+      .googleFinish(back.code, back.state)
+      .then((r) => toast("ok", `Google conectado como ${r.account}.`), (e) => toast("error", (e as Error).message))
+      .finally(() => {
+        void loadConnectors();
+        if (onboarded) setPanel(true);
+      });
+  }, [loadConnectors, toast, onboarded]);
 
   useEffect(() => {
     try {

@@ -6,7 +6,9 @@ import { openSharedBrowser } from "../browser/shared.js";
 import { waitForLogin } from "../browser/launch.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import type { Argv } from "./args.js";
-import { printJson, printUsage } from "./output.js";
+import { connectGoogle, disconnectGoogle, GOOGLE_CODE_INPUT_ENV, googleClient, saveGoogleAccount } from "../google/oauth.js";
+import { openSecretStore } from "../security/secretStore.js";
+import { LinkyError, printJson, printUsage } from "./output.js";
 import { isSignedOutUrl } from "../browser/googleRead.js";
 
 const GOOGLE_LOGIN_TARGET = "https://calendar.google.com/calendar/u/0/r";
@@ -24,6 +26,24 @@ export function isServiceLoaded(url: string): boolean {
 }
 
 export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
+  if (sub === "connect") {
+    const raw = process.env[GOOGLE_CODE_INPUT_ENV]?.trim();
+    delete process.env[GOOGLE_CODE_INPUT_ENV];
+    const client = googleClient();
+    if (!client) throw new LinkyError("«Continuar con Google» no está configurado en esta instalación de Linky.");
+    if (!raw) throw new LinkyError("La cuenta de Google se conecta desde la web de Linky: Conectores → Google → Continuar con Google.");
+    const account = await connectGoogle(JSON.parse(raw) as Parameters<typeof connectGoogle>[0], client, { domain: process.env.LINKY_GOOGLE_DOMAIN?.trim() || undefined });
+    await saveGoogleAccount(await openSecretStore(), account);
+    printJson({ ok: true, cuenta: account.email });
+    return;
+  }
+
+  if (sub === "disconnect") {
+    const { revoked } = await disconnectGoogle(await openSecretStore());
+    printJson({ ok: true, mensaje: revoked ? "Cuenta de Google desconectada: Linky ya no puede leerla." : "Cuenta de Google borrada de Linky. Google no respondió: quita el permiso en myaccount.google.com/permissions." });
+    return;
+  }
+
   if (sub === "status") {
     const ctx = await openSharedBrowser({ headless: true, dataDir });
     try {
@@ -73,7 +93,9 @@ export async function runGoogleCommand(sub: string | undefined, a: Argv, dataDir
     return;
   }
 
-  printUsage(`linky google <login|logout|status>
+  printUsage(`linky google <connect|disconnect|login|logout|status>
+  connect     termina «Continuar con Google» (lo usa la web; el código llega en ${GOOGLE_CODE_INPUT_ENV})
+  disconnect  quita el permiso de la cuenta conectada así
   login    navegador visible: inicias sesión en Google una vez (Chat, Calendar y Ripor con Google)
   logout   cierra e invalida la sesión de Google del perfil de Linky (rotación)
   status   ¿hay sesión de Google en el perfil de Linky?`, sub);

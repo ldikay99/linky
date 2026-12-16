@@ -1,6 +1,6 @@
 /**
- * Correos del día como evidencia (enviados por la persona; opcional recibidos), con la sesión de Google del
- * perfil de Linky en headless. Solo lectura: asunto, personas, hora, fragmento y enlace al hilo.
+ * Correos del día como evidencia (enviados por la persona; opcional recibidos), por la API de Google si conectó su cuenta
+ * así y, si no, con la sesión de Google del perfil de Linky en headless. Solo lectura: asunto, personas, hora, fragmento y enlace al hilo.
  * Cada paso tiene su tiempo; las cargas lentas se reintentan con espera creciente y la sesión vencida o un cambio
  * de la página se informan sin reintentar. El navegador se cierra siempre.
  */
@@ -17,6 +17,7 @@ import {
 } from "../browser/googleRead.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { zonedToUtc } from "../calendar/ics.js";
+import { googleLink, googleMailDay, googleMailSearch } from "../google/api.js";
 import { workTimeZone } from "../planning/schedule.js";
 
 type Ctx = import("playwright-core").BrowserContext;
@@ -189,6 +190,8 @@ async function withGmail<T>(dataDir: string | undefined, deps: BrowserDeps, work
 export async function gmailDay(input: { dateYmd: string; box?: MailBox; timeZone?: string; dataDir?: string; deps?: BrowserDeps }): Promise<MailItem[]> {
   const tz = input.timeZone ?? workTimeZone();
   const query = gmailDayQuery(input.dateYmd, input.box ?? "sent", tz);
+  const link = input.deps ? null : await googleLink();
+  if (link) return googleMailDay(link, query, (input.box ?? "sent") === "sent", tz);
   return withGmail(input.dataDir, input.deps ?? {}, async (page, attempt, remaining) => {
     const until = Date.now() + remaining;
     await openGmailSearch(page, query, Math.min(GMAIL_TIMEOUTS.loadAttemptMs[attempt - 1], remaining), until);
@@ -206,6 +209,8 @@ export async function gmailSearchMessages(input: {
   dataDir?: string;
   deps?: BrowserDeps;
 }): Promise<Array<{ subject: string; received?: string; body: string }>> {
+  const link = input.deps ? null : await googleLink();
+  if (link) return googleMailSearch(link, input.query, input.max ?? 10, workTimeZone());
   return withGmail(input.dataDir, input.deps ?? {}, async (page, attempt, remaining) => {
     await openGmailSearch(page, input.query, Math.min(GMAIL_TIMEOUTS.loadAttemptMs[attempt - 1], remaining), Date.now() + remaining);
     const rows = page.locator('[role="main"] tr.zA:visible');

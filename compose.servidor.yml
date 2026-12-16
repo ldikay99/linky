@@ -58,6 +58,10 @@ services:
       LINKY_AI_API_KEY_FILE: /run/secrets/linky_ai_key
       GOOGLE_VERTEX_PROJECT: ${GOOGLE_VERTEX_PROJECT:-}
       GOOGLE_VERTEX_LOCATION: ${GOOGLE_VERTEX_LOCATION:-}
+      # «Continuar con Google»: aplicación OAuth de la empresa (vacío: cada persona pega la dirección iCal de su Calendar).
+      LINKY_GOOGLE_CLIENT_ID: ${LINKY_GOOGLE_CLIENT_ID:-}
+      LINKY_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/linky_google_secret
+      LINKY_GOOGLE_DOMAIN: ${LINKY_GOOGLE_DOMAIN:-}
       # La red "datos" es interna (sin salida) y no sale del anfitrión.
       DATABASE_URL: postgres://linky@postgres:5432/linky?sslmode=disable
       LINKY_WEB_DATABASE_PASSWORD_FILE: /run/secrets/linky_db_password
@@ -75,6 +79,7 @@ services:
     secrets:
       - linky_master_key
       - linky_ai_key
+      - linky_google_secret
       - linky_db_password
     volumes:
       - linky-data:/data
@@ -139,6 +144,8 @@ secrets:
     file: ${LINKY_SECRETS_DIR:-./.secrets}/master.key
   linky_ai_key:
     file: ${LINKY_SECRETS_DIR:-./.secrets}/ai.key
+  linky_google_secret:
+    file: ${LINKY_SECRETS_DIR:-./.secrets}/google.secret
   postgres_admin_password:
     file: ${LINKY_SECRETS_DIR:-./.secrets}/postgres-admin.password
   linky_db_password:

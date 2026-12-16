@@ -17,6 +17,8 @@ import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { loadIcalAddress, probeIcal } from "../calendar/ical.js";
 import { googleAccount, hasGoogleSession } from "../chat/browser.js";
 import { loadChatConfig } from "../chat/config.js";
+import { googleLink } from "../google/api.js";
+import { googleAccessToken, GoogleAuthError } from "../google/oauth.js";
 import { listAzureRepos } from "../dev/azureRepos.js";
 import { loadDevConfig } from "../dev/git.js";
 import { loadProfile } from "../profile/store.js";
@@ -53,6 +55,7 @@ export type DoctorPart = (typeof DOCTOR_PARTS)[number];
 /** La credencial no sirve, o el servicio no contestó: lo segundo no significa que la persona esté desconectada. */
 function falloDe(e: unknown): Fallo {
   if (e instanceof AzureSessionExpiredError || e instanceof RiporSessionExpiredError) return "vencida";
+  if (e instanceof GoogleAuthError) return e.kind;
   const text = String((e as Error)?.message ?? e);
   if (/credencial no válida|ya no funciona|HTTP 40[13]/i.test(text)) return "vencida";
   return "sin_respuesta";
@@ -201,6 +204,16 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
   // Google: Calendar por la dirección iCal (sin navegador) y la sesión del navegador (Gmail, Chat, Calendar completo).
   let ical: Check | undefined;
   if (want("google")) {
+    // Cuenta conectada con «Continuar con Google»: lee Calendar y Gmail sin navegador.
+    const link = await googleLink();
+    if (link) {
+      checks.push(
+        attempt("google cuenta", async () => {
+          await googleAccessToken(link.account, link.client);
+          return { ok: true, detail: "Calendar y Gmail con la cuenta conectada" };
+        }).then((c) => ({ ...c, cuenta: link.account.email })),
+      );
+    }
     const address = await resolveRiporSecretStore().then(loadIcalAddress, () => null);
     if (address) {
       const read = await attempt("google calendar", async () => {
@@ -210,7 +223,9 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
       ical = read;
       checks.push(read);
     }
-    if (!opts.skipBrowser) {
+    if (link) {
+      // Con la cuenta conectada, el navegador de Linky no hace falta.
+    } else if (!opts.skipBrowser) {
       checks.push(
         attempt("google", async () => {
           await processes; // este navegador es nuestro: no debe contarse como huérfano

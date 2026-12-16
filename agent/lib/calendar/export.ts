@@ -6,6 +6,7 @@
  * 2. Si la exportación no llega, la vista del día de Calendar: hora, título y respuesta, sin adjuntos ni Meet.
  * Sesión vencida corta todo de inmediato (no se reintenta). El navegador se cierra siempre.
  * Sin navegador o sin sesión de Google, la dirección secreta iCal de la persona si la conectó (ical.ts).
+ * Con la cuenta conectada por «Continuar con Google», se usa su API y nada de lo anterior hace falta.
  */
 import { openSharedBrowser } from "../browser/shared.js";
 import {
@@ -25,6 +26,7 @@ import { classifyEvent, type MeetingRules } from "./meetings.js";
 import { openDayView, readDayViewEvents } from "./agenda.js";
 import { holidayName } from "../ripor/holidays.js";
 import { workTimeZone } from "../planning/schedule.js";
+import { googleCalendarDays, googleLink, type GoogleLink } from "../google/api.js";
 import { openSecretStore } from "../security/secretStore.js";
 import { fetchIcal, loadIcalAddress, type IcalAddress } from "./ical.js";
 
@@ -126,7 +128,7 @@ export type CalendarDay = {
   holidays: string[];
   calendars: string[];
   /** De dónde salió: exportación completa, dirección iCal o vista del día (sin adjuntos, Meet ni enlaces). */
-  fuente?: "exportacion" | "ical" | "vista del día";
+  fuente?: "google" | "exportacion" | "ical" | "vista del día";
   /** Qué faltó y por qué, cuando no se usó la exportación. */
   aviso?: string;
   /** Los demás días pedidos (`otherDays`): salen de la misma lectura; la vista del día no los trae. */
@@ -173,6 +175,8 @@ export type CalendarDeps = BrowserDeps & {
   /** Dirección iCal guardada (por defecto, la del almacén de secretos de la persona). */
   icalAddress?: () => Promise<IcalAddress | null>;
   fetch?: typeof fetch;
+  /** Cuenta conectada por OAuth (por defecto, la de la persona; con otras dependencias simuladas, ninguna). */
+  google?: () => Promise<GoogleLink | null>;
 };
 
 type ReadInput = {
@@ -194,6 +198,8 @@ type ReadInput = {
  */
 export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
   const deps = input.deps ?? {};
+  const api = await readByApi(input);
+  if (api) return api;
   let context: Ctx;
   try {
     context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir });
@@ -213,8 +219,24 @@ function icalDays(ics: string, address: IcalAddress, input: ReadInput): Calendar
   return withOthers(read(input.dateYmd), input, read);
 }
 
-/** El día solo con la dirección iCal (sin navegador); null si la persona no la conectó. */
-export async function readCalendarDayIcal(input: ReadInput): Promise<CalendarDay | null> {
+/** El día con la API de Google; null si la persona no conectó su cuenta así. */
+async function readByApi(input: ReadInput): Promise<CalendarDay | null> {
+  const link = await (input.deps ? (input.deps.google?.() ?? null) : googleLink());
+  if (!link) return null;
+  const timeZone = input.timeZone ?? workTimeZone();
+  const days = await googleCalendarDays(link, [input.dateYmd, ...(input.otherDays ?? [])], timeZone);
+  const read = (d: string): CalendarDay => {
+    const holiday = holidayName(d);
+    const events = (days.get(d) ?? []).map((e) => ({ ...e, calendar: link.account.email, reunion: input.rules ? classifyEvent(e.title, input.rules) : null }));
+    return { dateYmd: d, timeZone, account: link.account.email, events, holidays: holiday ? [holiday] : [], calendars: [link.account.email], fuente: "google" };
+  };
+  return withOthers(read(input.dateYmd), input, read);
+}
+
+/** El día sin abrir el navegador (API de Google o dirección iCal); null si la persona no conectó ninguna. */
+export async function readCalendarDayNoBrowser(input: ReadInput): Promise<CalendarDay | null> {
+  const api = await readByApi(input);
+  if (api) return api;
   const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
   const address = await load().catch(() => null);
   if (!address) return null;
