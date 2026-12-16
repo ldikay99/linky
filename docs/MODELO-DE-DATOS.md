@@ -248,8 +248,8 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 Índices: `users_email_unique` (único, `lower(email)` donde hay correo), `users_single_owner` (único: una sola
 `owner`) y `users_leader`.
 
-Roles: los de [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md), uno por cuenta. `owner` es quien instaló Linky en su propio equipo
-(modo `single`); en el servidor del área (modo `multi`) no se usa. El equipo de un líder son las cuentas con su
+Roles: los de [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md), uno por cuenta. `owner` es la cuenta de quien usa Linky en su propio
+equipo (la que crea «Crea tu acceso», o la de `single`); en el servidor del área no se crea. El equipo de un líder son las cuentas con su
 `leader_id`; su `team_tag` es la etiqueta que su equipo pone en Azure.
 
 El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones.

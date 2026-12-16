@@ -31,8 +31,8 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 
 **Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
 [Informe de horas](#informe-de-horas) · [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
-[Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso-modo-multi) ·
-[Mensajes y automatizaciones](#mensajes-automatizaciones-y-avisos) · [Área de demostración](#área-de-demostración) ·
+[Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso) ·
+[Mensajes y automatizaciones](#mensajes-automatizaciones-y-avisos) ·
 [Base de datos](#base-de-datos) · [Respaldos y restauración](#respaldos-y-restauración) · [Variables de entorno](#variables-de-entorno)
 
 | Capa | Tecnología |
@@ -48,10 +48,12 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 
 | Modo | `LINKY_WEB_TENANCY` | Acceso | Espacio de Linky |
 | --- | --- | --- | --- |
-| `single` (por defecto) | `single` | Directo, sin contraseña, solo desde la dirección local | El `~/.linky` y el llavero de owner: lo conectado en el CLI aparece conectado |
-| `multi` | `multi` | Correo y contraseña, roles `admin`, `lider` y `usuario` | `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
+| `multi` (por defecto) | `multi` | Correo y contraseña. Roles `owner`, `admin`, `lider` y `usuario` | Owner en el equipo de la persona: su `~/.linky`, lo conectado en el CLI aparece conectado. Las demás cuentas, `users/<id>/linky` en `LINKY_WEB_DATA_DIR`, con bóveda cifrada por persona |
+| `single` | `single` | Entrada directa como owner, sin contraseña | Solo para pruebas y usos sin pantalla: el `~/.linky` y el llavero de owner |
 
-En `multi` no hay inicio de sesión con ventana: se abriría en el servidor. En **Conectores** la persona pega cada
+El acceso de cada cuenta se describe en [Cuentas y acceso](#cuentas-y-acceso).
+
+En un servidor no hay ventana de inicio de sesión (se abriría en el servidor). En **Conectores** la persona pega cada
 credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 
 | Servicio | Qué se pega |
@@ -144,7 +146,7 @@ sin Azure o descuadrados salen resaltados. Es el comando `report hours` del CLI,
 | Quién | Qué ve | Ruta |
 | --- | --- | --- |
 | Cada persona | Su informe, con las Tasks que sumaron horas | `GET /api/reports/hours` |
-| Admin (y owner en `single`) | Pestaña **Área**: una fila por persona activa y una columna por día, con totales y descuadres resaltados | `GET /api/admin/reports/hours` |
+| Admin (y owner) | Pestaña **Área**: una fila por persona activa y una columna por día, con totales y descuadres resaltados | `GET /api/admin/reports/hours` |
 | Admin | Exportar CSV (`;` y coma decimal, para Excel en español): una fila por persona y día, más su total | `GET /api/admin/reports/hours.csv` |
 
 Los tres aceptan `?sprint=<nombre>` y `force=1` (leer de nuevo). El servidor corre el CLI con el espacio de cada
@@ -153,7 +155,7 @@ error de una persona no tumba el de las demás. Consultas y exportaciones del á
 
 ## Proveedores de IA
 
-**Inteligencia artificial** (menú de la cuenta, solo admin; en `single`, owner) conecta OpenAI, Anthropic, Gemini,
+**Inteligencia artificial** (menú de la cuenta, solo admin y owner) conecta OpenAI, Anthropic, Gemini,
 Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exige el rol admin.
 
 - **Llaves:** se prueban al guardarlas pidiendo la lista de modelos (sin gastar tokens); si el proveedor las rechaza, no
@@ -210,7 +212,7 @@ La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP
   Una fuente que no responde no borra ni inventa recordatorios. El planificador se detiene con el servidor.
 - **Recordatorio.** Uno por persona y día. Al entrar, la franja sobre el chat muestra el día pendiente y **Registrar con
   Linky** abre una conversación con el pedido ya escrito; registrar sigue pasando por preview y aprobación.
-  **Recordatorios**, en la barra lateral, activa o apaga el aviso, cambia la hora y permite **Revisar ahora**.
+  **Avisos**, en la barra lateral, activa o apaga el aviso, cambia la hora y permite **Revisar ahora**.
 - **Administración.** **Personas → Registro diario** muestra por persona cuántos días tiene pendientes y cuáles (sin
   el contenido de sus registros). Solo lectura: nada escribe en Azure ni en Ripor ni se envía fuera de la web.
 - Rutas: `GET /api/reminders`, `PATCH /api/reminders/settings`, `POST /api/reminders/check` y, solo admin,
@@ -237,22 +239,6 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 - **Un proceso.** El canal en vivo (`/api/live`) vive en el proceso del servidor: sus eventos no llegan a las pestañas de
   otro proceso. Los datos están en la base, así que lo que no llegó en vivo aparece al recargar.
 - **`single`.** Sin Mensajes ni solicitudes; las automatizaciones y los avisos sí.
-
-## Área de demostración
-
-`npm run web:demo` levanta un área de prueba con datos ficticios para probar mensajes, solicitudes y automatizaciones entre
-personas sin tocar nada real: Linky en modo `multi` con cuentas de admin, líder y dos personas, y un Azure ficticio que
-recuerda los cambios (`LINKY_AZURE_MODE=mock`). Compila la interfaz antes de arrancar.
-
-```bash
-npm run web:demo                 # http://127.0.0.1:4790 (también http://localhost:4790)
-npm run web:demo -- --de-cero    # borra lo hecho antes y empieza de nuevo
-```
-
-- Todo queda en `~/.linky-demo`: la clave maestra de la prueba (`clave-maestra`), el Azure ficticio (`azure.json`) y la
-  base con los espacios de cada persona (`web/`).
-- El script imprime la clave de las cuentas al arrancar. La IA es la del entorno, si hay una configurada.
-- El puerto es `LINKY_DEMO_PORT` (por defecto `4790`).
 
 ## Incorporación de las personas
 
@@ -313,10 +299,11 @@ Los proveedores de IA se conectan en el panel **Inteligencia artificial**. Sin n
 `docker-compose.yml` (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`) con la clave en `.secrets/ai.key`. Al contenedor solo llegan las variables que declara `docker-compose.yml`; las demás
 toman su valor por defecto.
 
-La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `single` con bóveda
-(`LINKY_WEB_SECRET_BACKEND=vault`). El contenedor corre sin root, con sistema de archivos de solo lectura y sin
-capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), los conectores
-son los de [`multi`](#modos): Azure, Ripor y Calendar se conectan pegando la credencial.
+La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `multi` (por defecto) con
+bóveda (`LINKY_WEB_SECRET_BACKEND=vault`). La primera vez pide «Crea tu acceso» ([Cuentas y acceso](#cuentas-y-acceso)).
+El contenedor corre sin root, con sistema de archivos de solo lectura y sin
+capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), Azure, Ripor y
+Calendar se conectan pegando la credencial.
 
 ## Servidor del área
 
@@ -406,22 +393,38 @@ Revisión de vulnerabilidades de las imágenes (`linky-servidor-proxy`, `linky-s
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.2 image --scanners vuln --ignore-unfixed linky-servidor-proxy
 ```
 
-## Cuentas y acceso (modo multi)
+## Cuentas y acceso
 
-El admin crea cada cuenta en **Personas** con correo (el usuario) y una contraseña inicial. La persona entra con ellos y
-Linky le pide cambiarla antes de seguir: hasta entonces cualquier ruta salvo `GET /api/session`,
-`POST /api/auth/password` y cerrar sesión responde 403 `password-change`, y la nueva debe ser distinta de la inicial. La
-primera cuenta admin se crea con la herramienta de cuentas, con la misma configuración del servidor (variables de
-entorno y base):
+Linky pide iniciar sesión con correo y contraseña en todas partes. La única excepción es el modo `single`, sin cuentas,
+solo para pruebas y usos sin pantalla ([Modos](#modos)).
+
+**En el equipo de la persona.** Mientras ninguna cuenta tenga contraseña, la primera pantalla es **Crea tu acceso**:
+nombre, correo y contraseña (de 12 a 128 caracteres). La cuenta owner que ya existe (por ejemplo, la de una instalación
+`single`) recibe ese correo y esa contraseña y conserva sus conexiones de `~/.linky` y sus conversaciones; si no hay
+ninguna, se crea. Después entra con **Inicia sesión**. **Cerrar sesión** está en el menú de la persona, junto a
+**Cerrar sesión en todos los equipos**.
+
+Si olvida la contraseña, quien tiene acceso a ese equipo genera una inicial nueva con la herramienta de cuentas. Se
+muestra una vez y la persona debe cambiarla al entrar:
+
+```bash
+npm run web:cuentas -- clave --correo tu-correo@empresa.com
+```
+
+**En un servidor** no existe la pantalla **Crea tu acceso**: la primera cuenta admin se crea con la herramienta de
+cuentas, con la misma configuración del servidor (variables de entorno y base):
 
 ```bash
 npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
 ```
 
 En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**
-(nombre, correo, contraseña inicial, rol, «A cargo de» y etiqueta en Azure). Si alguien olvida su
-contraseña, el admin le pone una nueva en **Personas → Contraseña nueva** (`POST /api/admin/users/:id/password`): cierra
-sus sesiones y la persona la cambia al entrar.
+(nombre, correo, contraseña inicial, rol, «A cargo de» y etiqueta en Azure). El admin crea cada cuenta con un correo
+(el usuario) y una contraseña inicial. La persona entra con ellos y Linky le pide cambiarla antes de seguir: hasta
+entonces cualquier ruta salvo `GET /api/session`, `POST /api/auth/password` y cerrar sesión responde 403
+`password-change`, y la nueva debe ser distinta de la inicial. Si alguien olvida su contraseña, el admin le pone una
+nueva en **Personas → Contraseña nueva** (`POST /api/admin/users/:id/password`): cierra sus sesiones y la persona la
+cambia al entrar.
 
 <p align="center">
   <img src="../docs/assets/web-personas.png" alt="Panel Personas: cuentas, roles, auditoría y accesos a secretos" width="760"><br>
@@ -433,7 +436,7 @@ sus sesiones y la persona la cambia al entrar.
 | `admin --correo … --nombre …` | Crea una cuenta admin con una contraseña inicial al azar, que se muestra una sola vez en la terminal; debe cambiarla al entrar. |
 | `clave --correo …` | Contraseña inicial nueva al azar; quita el bloqueo y cierra las sesiones de esa cuenta. |
 | `desbloquear --correo …` | Quita el bloqueo por intentos fallidos. |
-| `owner --correo …` | Pone correo y contraseña inicial a la cuenta owner de una instalación `single`, la reactiva, para que entre en `multi` con sus conversaciones. Sus conexiones del CLI no pasan: en `multi` tiene su propio espacio. |
+| `owner --correo …` | Pone correo y contraseña inicial a la cuenta owner que ya existe y la reactiva. Owner en el equipo conserva su `~/.linky` y sus conversaciones. |
 | `lista` | Cuentas con correo, nombre, rol y estado. |
 
 | Tema | Regla |
@@ -677,15 +680,15 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_EMBED_MODEL` | según proveedor | `text-embedding-3-small`, `gemini-embedding-001`, `text-embedding-005` o `mistral-embed`. |
 | `LINKY_STT_PROVIDER` | `browser` | `openai` transcribe en el servidor (requiere `OPENAI_API_KEY`); `browser`, el dictado del navegador. |
 | `LINKY_STT_MODEL` | `gpt-4o-mini-transcribe` | Modelo de transcripción con `openai`. |
-| `LINKY_WEB_TENANCY` | `single` | `multi`: cuentas con contraseña y un espacio por persona. |
-| `LINKY_WEB_MASTER_KEY` / `LINKY_WEB_MASTER_KEY_FILE` | llavero | Clave maestra (32 bytes en base64); el archivo tiene prioridad. Obligatoria por entorno en `multi` y con bóveda. |
+| `LINKY_WEB_TENANCY` | `multi` | `multi`: cuentas con correo y contraseña y un espacio por persona. `single`: sin cuentas, entrada directa como owner; solo para pruebas y usos sin pantalla. |
+| `LINKY_WEB_MASTER_KEY` / `LINKY_WEB_MASTER_KEY_FILE` | llavero | Clave maestra (32 bytes en base64); el archivo tiene prioridad. Obligatoria fuera del equipo de la persona y con bóveda. |
 | `LINKY_WEB_SECRET_BACKEND` | `keyring` | `vault`: bóveda cifrada, para servidores sin llavero. |
 | `LINKY_WEB_PUBLIC_URL` | `http://127.0.0.1:4780` | Origen público; `https` obligatorio fuera de loopback, salvo `LINKY_WEB_ALLOW_HTTP=1`. |
 | `LINKY_WEB_EXTRA_URLS` | | Otras direcciones `https` por las que se entra, separadas por coma. |
 | `LINKY_WEB_HOST`, `LINKY_WEB_PORT` | `127.0.0.1`, `4780` | Escucha. |
 | `LINKY_WEB_ALLOW_HTTP` | `0` | `1` solo en un contenedor publicado en el loopback del anfitrión. |
 | `LINKY_WEB_DATA_DIR` | `~/.linky-web` | Base SQLite, adjuntos, espacios de cada persona y temporales. |
-| `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión. En `multi` siempre es `0`. |
+| `LINKY_WEB_INTERACTIVE_LOGIN` | `1` | `0` donde no hay pantalla para la ventana de inicio de sesión. Fuera del equipo de la persona (servidor) es siempre `0`. |
 | `LINKY_WEB_OPEN_BROWSER` | `1` | Abre la web al arrancar (solo en loopback). |
 | `LINKY_WEB_OWNER_NAME` | usuario del sistema | Nombre de owner en modo `single`. |
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
@@ -707,7 +710,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL. |
 | `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT` | `0` | `1` permite `sslmode=disable` fuera de loopback. |
 | `LINKY_TZ` | `America/Bogota` | Zona de la jornada. |
-| `LINKY_DATA_DIR` | `~/.linky` | Directorio de Linky de owner en modo `single`. |
+| `LINKY_DATA_DIR` | `~/.linky` | Directorio de Linky de la cuenta owner en el equipo de la persona. |
 | `LINKY_PG_PORT` | `5478` | Puerto del anfitrión para el PostgreSQL de `docker-compose.yml`. |
 | `LINKY_SECRETS_DIR` | `.secrets` | Carpeta de los secretos de Docker. |
 

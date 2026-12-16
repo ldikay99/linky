@@ -94,7 +94,7 @@ ellos y Linky le pide cambiarla antes de hacer cualquier otra cosa; la nueva deb
 - **Ver cuentas**: `npm run servidor:cuentas -- lista`.
 - **Recuperar el acceso de admin** si nadie puede entrar: `npm run servidor:cuentas -- admin --correo … --nombre …`.
 
-Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi).
+Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acceso).
 
 <p align="center">
   <img src="assets/web-personas.png" alt="Panel Personas" width="720">
@@ -235,7 +235,7 @@ La clave maestra se respalda aparte y nunca junto con los datos.
 | Uso de la plataforma | **Personas → Auditoría** y **Secretos** |
 | Incorporación de cada persona | **Personas → Incorporación** |
 | Registro al día del área | **Personas → Registro diario** (días pendientes) e **Informe de horas → Área** (horas por día) |
-| Respuestas 429 | Una persona o IP superó el límite de peticiones ([límites](../web/README.md#cuentas-y-acceso-modo-multi)) |
+| Respuestas 429 | Una persona o IP superó el límite de peticiones ([límites](../web/README.md#cuentas-y-acceso)) |
 
 **Personas → Plataforma** alerta cuando la base no responde, un respaldo o su prueba de restauración falla, el disco
 pasa de `LINKY_WEB_DISCO_ALERTA_PCT` (85 %) o del 95 %, el respaldo se atrasa o hay errores repetidos. Las alertas se ven

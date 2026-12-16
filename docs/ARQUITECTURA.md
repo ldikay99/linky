@@ -399,7 +399,7 @@ Los Host y Origin permitidos son `LINKY_WEB_PUBLIC_URL`, `LINKY_WEB_EXTRA_URLS` 
 (`http://<LINKY_WEB_HOST>:<puerto>`, `http://localhost:<puerto>`, `http://127.0.0.1:<puerto>`). El servidor HTTP
 (`web/server/http.ts`) es el mismo en el arranque y en las pruebas.
 
-Reglas de contraseña, bloqueo y sesión en [web/README.md](../web/README.md#cuentas-y-acceso-modo-multi); roles en
+Reglas de contraseña, bloqueo y sesión en [web/README.md](../web/README.md#cuentas-y-acceso); roles en
 [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
 
 ## Despliegue en el servidor del área

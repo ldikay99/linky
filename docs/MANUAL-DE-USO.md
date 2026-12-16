@@ -14,11 +14,13 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 7. [Ripor del mes](#ripor-del-mes)
 8. [Gestionar Azure](#gestionar-azure)
 9. [Informe de horas del sprint](#informe-de-horas-del-sprint)
-10. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
-11. [Alertas](#alertas)
-12. [Reglas del área en Azure](#reglas-del-área-en-azure)
-13. [Reglas de la jornada](#reglas-de-la-jornada)
-14. [Preguntas frecuentes](#preguntas-frecuentes)
+10. [Mensajes](#mensajes)
+11. [Automatizaciones](#automatizaciones)
+12. [Avisos](#avisos)
+13. [Alertas](#alertas)
+14. [Reglas del área en Azure](#reglas-del-área-en-azure)
+15. [Reglas de la jornada](#reglas-de-la-jornada)
+16. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -41,11 +43,12 @@ Se usa de tres formas, con las mismas reglas:
 
 Usa la web de Linky.
 
-1. Tu administrador te da tu correo (es tu usuario) y una contraseña inicial.
-2. Entra con ellos: Linky te pide cambiarla antes de seguir. La nueva, distinta de la inicial, tiene de 12 a 128
-   caracteres, sin ser una contraseña común ni contener tu correo o nombre.
-3. Después entras con tu correo y tu contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
-4. Linky mira primero en tu Azure, tu Ripor y tu calendario, y te pregunta una cosa a la vez. Casi todo es confirmar:
+1. **En tu equipo**, la primera vez aparece **Crea tu acceso**: nombre, correo y contraseña. La contraseña tiene de 12 a
+   128 caracteres y no puede ser común ni contener tu correo o tu nombre. Lo que ya tenías conectado y tus conversaciones
+   se conservan. **En el servidor del área**, tu administrador te da tu correo y una contraseña inicial; Linky te pide
+   cambiarla antes de seguir, con las mismas reglas.
+2. Después entras con **Inicia sesión** usando tu correo y tu contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
+3. Linky mira primero en tu Azure, tu Ripor y tu calendario, y te pregunta una cosa a la vez. Casi todo es confirmar:
 
 | Pregunta | De dónde sale la propuesta |
 |---|---|
@@ -209,18 +212,35 @@ domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para es
 ## Gestionar Azure
 
 En la web, **Azure** (barra lateral) muestra el sprint con sus HU y Tasks: las tuyas, las de tu equipo si eres líder o las de
-todas las personas si eres admin. Filtra por persona, estado o texto y elige otro sprint arriba.
+todas las personas si eres admin. Elige otro sprint arriba y cambia entre **Lista** y **Tablero** (una columna por estado).
 
-- **Elige uno o varios items** y abajo salen las acciones: editar, cambiar de estado, mover de sprint, clonar y, si eres
-  líder o admin, asignar y cerrar.
-- **Task**, **HU** y **Sprints**, arriba, crean lo nuevo. En Sprints también se cambian fechas, se pasa lo pendiente a otro
-  sprint y se borra uno vacío. HU y sprints son de líder y admin.
-- Siempre ves cómo quedaría antes de aplicar, y al final qué quedó y qué no, con su enlace.
-- Si algo le corresponde a tu líder, **Pedir a…** le envía la solicitud. La respuesta llega a la pestaña **Solicitudes**, donde
-  un líder ve lo que le pide su equipo.
+- **Filtra** con **Persona** (**Yo**, **Todas las personas** o **Todo**), con el buscador (título, número o etiqueta) y con
+  **Filtros** (**Estados**, **Etiquetas**, **Agrupar** y **Ordenar**). **Atrasadas** deja solo las Tasks con la entrega
+  vencida; al tocar una cifra del resumen de estados también se filtra. **Limpiar** quita los filtros.
+- **Plegar y desplegar.** Cada HU tiene su flecha y muestra cuántas Tasks van entregadas y sus horas. Con la vista en
+  **Lista**, **Plegar todo** y **Desplegar todo** están dentro de **Filtros**.
+- **Cambia en el sitio** el estado, la persona, el día y las horas de cualquier fila. En el **Tablero**, arrastra una Task
+  a otra columna para cambiar su estado. Lo de rutina se aplica de una vez; los cambios de estado, persona y día muestran
+  **Deshacer** por unos segundos. Entregar, cerrar, registrar horas o asignar a otra persona muestra antes la vista previa.
+- **Detalle.** Toca una HU o Task para ver su descripción, sus Tasks, comentarios, código, adjuntos y campos. Con
+  **Editar título y descripción** cambias el texto.
+- **Elige uno o varios** con la casilla de cada fila. Aparece la barra de acciones: **Cambiar estado**, **Mover**,
+  **Asignar** (líder y admin), **Etiquetar**, **Clonar**, **Editar** (solo con uno), **Programar** y **Pedir a mi líder**
+  (si eres usuario o líder). **Quitar selección** las deja.
+- **Pedir a mi líder** envía la solicitud con los números elegidos a **Mensajes** (ver [Mensajes](#mensajes)).
+- **Con Linky.** La barra de elegidos y el detalle piden al asistente: **Refinarlas**, **Qué falta para entregarlas**,
+  **Resumirlas**, **Preparar la entrega** o **Proponer sus Tasks**. **Pedirle a Linky**, en el encabezado, trae pedidos
+  del sprint: **Resumir el sprint**, **Organizar mis Tasks por día**, **Resolver lo atrasado**, **Revisar las reglas del
+  área** y, si eres líder, **Ver cómo va mi equipo**.
+- **Programar** abre una automatización con ese cambio para la fecha y hora que elijas
+  (ver [Automatizaciones](#automatizaciones)). **Escribirle a …** en el detalle abre un mensaje a esa persona.
+- **Task**, **HU** (si tu rol la crea) y **Sprints** (líder y admin), arriba, crean lo nuevo. En **Sprints** están
+  **Crear uno**, **Cambiar nombre o fechas** y **Borrar uno vacío**. **Mover de sprint** pasa una HU o Task a otro sprint,
+  con sus Tasks pendientes si lo pides.
+- Siempre ves cómo quedaría (**Ver cómo quedaría** y luego **Aplicar en Azure**), y al final qué quedó y qué no, con su enlace.
 
 <p align="center">
-  <img src="assets/web-azure.png" alt="Panel de Azure con el sprint y dos Tasks elegidas" width="720">
+  <img src="assets/web-azure.png" alt="Módulo de Azure con las HU del sprint, sus Tasks, personas, días y estados" width="720">
 </p>
 
 En el chat pides lo mismo con tus palabras, y varias cosas a la vez: «clona esta HU al siguiente sprint con sus Tasks»,
@@ -245,17 +265,106 @@ npm run linky -- report hours [--sprint "Sprint 12"]
 El informe solo lee: para corregir un día usa `azure hours` o `ripor preview --auto --date <día>`. Si eres admin,
 la pestaña **Área** muestra a todas las personas por día y exporta un CSV para Excel.
 
-## Recordatorios del registro diario
+## Mensajes
 
-Un día está pendiente cuando es laborable y del mes en curso (sábados, domingos y festivos de Colombia no cuentan) y su
-registro en Ripor está incompleto o las horas completadas en Azure no llegan a la jornada (8,5 h de lunes a jueves, 8 h el viernes).
+<p align="center">
+  <img src="assets/web-mensajes.png" alt="Mensajes: una solicitud recibida por el líder con sus opciones" width="720">
+</p>
 
-- **En la web.** A la hora que elijas (por defecto 18:00, hora de Colombia, solo días laborables) Linky revisa tu día con
-  tus conexiones. Si falta algo, al entrar ves una franja con el día pendiente y el botón **Registrar con Linky**, que abre
-  el chat con el pedido ya escrito; lo registrado sigue pidiendo tu aprobación. La franja desaparece sola cuando el día
-  queda completo. En **Recordatorios** (barra lateral) los activas, los apagas y cambias la hora.
-- **En tu equipo (CLI o MCP).** `npm run linky -- reminders` (`linky_reminders`) devuelve los días pendientes y el texto
-  del recordatorio. Solo lee. Para recibir el aviso cada tarde, programa esta orden desde la carpeta de Linky:
+**Mensajes** (barra lateral) es la conversación uno a uno entre personas de Linky. Aparece en las instalaciones con
+cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
+
+- **Personas** agrupa a **Tu líder**, **Tu equipo** y **Otras personas**. Cada una muestra el último mensaje y cuántos no
+  has leído. **Buscar persona** filtra la lista.
+- Escribe y pulsa **Enviar** (o Enter; Shift + Enter hace un salto de línea). Escribe `#123` para mencionar una HU o Task:
+  al tocarla se ve su resumen sin salir del chat.
+- Si llegas desde Azure con **Pedir a mi líder** o **Escribirle a …**, los números aparecen en **Sobre**. Cada uno tiene su
+  **x** para quitarlo.
+- **Solicitud a tu líder.** Si escribes a tu líder, puedes elegir **Mensaje** o **Solicitud**. Una solicitud queda
+  **Pendiente** hasta que tu líder la resuelva; se envía con **Enviar solicitud**. Mientras esté pendiente, puedes
+  **Retirar** la tuya.
+- **Cómo la atiende el líder.** La tarjeta de la solicitud tiene:
+  - **Hacerlo con Linky**: el asistente abre con el pedido escrito. Cuando quede en Azure, se marca como hecha.
+  - **Automatizar**: abre el editor de una automatización **Atender solicitudes de mi equipo** con criterios de ejemplo
+    (ver [Automatizaciones](#automatizaciones)).
+  - **Rechazar** y **Marcar hecha**, con una **Respuesta (opcional)**.
+
+  Los estados son **Pendiente**, **Hecha**, **No aprobada** y **Retirada**. Si la persona no tiene líder, la solicitud
+  llega a un admin.
+
+## Automatizaciones
+
+<p align="center">
+  <img src="assets/web-automatizaciones.png" alt="Automatizaciones con su próxima vez y su historial" width="720">
+</p>
+
+Una automatización hace algo a una hora que eliges, o cuando llega una solicitud. Está en **Automatizaciones** (barra
+lateral): arriba **Esperan tu permiso**, luego **Las tuyas** y **Para empezar**, con puntos de partida de un toque que
+se abren en el editor para revisarlos. **Para empezar** no repite las que ya creaste, y las que usan IA aparecen solo con
+un proveedor conectado.
+
+| Tipo | Qué hace | Ejemplo |
+|---|---|---|
+| **Recordarme algo** | Un aviso con el texto que escribes | Revisar las Tasks con entrega hoy |
+| **Mover o cambiar HU y Tasks** | Cambia estado, sprint, persona, etiquetas o agrega un comentario a las HU o Tasks que cumplan lo que eliges | Pasar a En curso las Tasks que empiezan hoy |
+| **Pedirle algo a Linky** | Corre como un chat más, con tus mismos permisos | Un resumen del sprint los lunes |
+| **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios | Crear la HU si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
+
+**Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora y, si quieres, **Saltar los festivos de
+Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Las de solicitud corren cuando llega una.
+
+**Permisos.**
+
+- Los cambios en Azure se aplican sin preguntar cuando son de rutina para tu modo de permiso. Lo demás espera en
+  **Esperan tu permiso**, con **Permitir** o **No permitir**.
+- Con **Aplicar sin preguntarme** autorizas ese cambio exacto: a esa hora se aplica y Linky te avisa qué quedó. Si una HU
+  o Task ya no está como estaba al programarla, no la toca y te pregunta.
+- Nada se borra solo.
+
+**Solicitudes (la regla del líder).** En **Tus criterios** escribes lo que debe traer una solicitud. Si cumple, en
+**Cuando cumpla** eliges **Dejarla lista para que yo apruebe** (la aprueba con un clic) o **Crearla en Azure**. Si falta
+algo, Linky se lo pregunta a la persona en el mismo chat y vuelve a revisar cuando responde. En **De quién** marcas las
+personas; sin ninguna, atiende a todo tu equipo. Necesita un proveedor de IA conectado; sin él, las solicitudes llegan
+para hacerlas a mano. Lo que no es una HU, o no se pudo resolver, le queda al líder en **Mensajes**.
+
+**Editor.** Después de elegir el tipo, **Antes de guardar** pide un **Nombre** (opcional) y termina con **Guardar y
+activar** o **Guardar cambios**. Si hay un proveedor de IA conectado, en la parte baja de la lista puedes describirla en
+una frase y pulsar **Que Linky la cree**.
+
+**Cada automatización.**
+
+- El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las de solicitud).
+- **Más acciones**: **Editar**, **Duplicar**, **Ver historial** y **Borrar** (pide confirmación).
+- Cada ejecución queda con su estado: **En curso**, **Hecha**, **Espera tu permiso**, **Nada que cambiar**, **No se pudo**,
+  **No corrió** o **No permitida**. **Abrir el chat** lleva a la conversación donde Linky la hizo.
+- Si Linky estuvo apagado más de una hora a la hora de una automatización, no corre sola: queda en **No corrió** y decides
+  si la ejecutas con **Ejecutar ahora**.
+
+## Avisos
+
+**Avisos** (barra lateral) reúne lo que llega a tu nombre: mensajes, solicitudes, recordatorios y lo que hicieron tus
+automatizaciones. **Recientes** los lista; **Marcar todo como leído** los deja leídos. Cuando llega uno mientras usas
+Linky, aparece una tarjeta. Un recordatorio se queda hasta que lo atiendas o lo cierres.
+
+**Cómo te avisa Linky**
+
+- **Activar notificaciones**: el navegador te pide permiso. Con las notificaciones activas, el aviso llega aunque estés
+  en otra ventana, pero Linky tiene que estar abierta en alguna pestaña. Si el navegador las bloqueó, la misma sección
+  explica cómo abrirlas; luego pulsa **Ya las permití**.
+- **Notificaciones del navegador** y **Sonido** son interruptores de este navegador. **Probar aviso** manda uno de prueba.
+- Si no ves la notificación, revisa que tu sistema no esté en modo «No molestar».
+
+**Registro diario**
+
+- **Avisarme si me falta registrar mi día** activa el aviso, y **Hora del aviso** (por defecto 18:00, hora de Colombia)
+  elige cuándo. Los días laborables, a esa hora, Linky revisa Ripor y Azure y te avisa si falta algo. Sábados, domingos
+  y festivos no se exigen. Solo lee: nada se registra sin tu aprobación.
+- **Días pendientes** muestra cada día con **Registrar con Linky**, que abre el chat con el pedido escrito. **Revisar
+  ahora** vuelve a mirar Ripor y Azure.
+- Al entrar al chat también aparece una franja con el día pendiente.
+
+**En tu equipo (CLI o MCP).** `npm run linky -- reminders` (`linky_reminders`) devuelve los días pendientes y el texto
+del recordatorio. Solo lee. Para recibir el aviso cada tarde, programa esta orden desde la carpeta de Linky:
 
 ```powershell
 # Windows (PowerShell, Pro o Enterprise; usa msg)
@@ -338,8 +447,12 @@ complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
 **Calendar dice que la dirección iCal ya no funciona.** Se restableció en Google Calendar: copia la nueva y
 conéctala otra vez.
 
-**Olvidé mi contraseña o mi cuenta quedó bloqueada.** Pide a tu administrador una contraseña nueva o que desbloquee
-tu cuenta; con la nueva entras y Linky te pide cambiarla. El bloqueo también vence solo.
+**¿Cómo cierro sesión o cambio mi contraseña?** En el menú de tu cuenta: **Cambiar contraseña**, **Cerrar sesión** o
+**Cerrar sesión en todos los equipos**.
+
+**Olvidé mi contraseña o mi cuenta quedó bloqueada.** En el servidor del área, pide a tu administrador una contraseña
+nueva o que desbloquee tu cuenta; con la nueva entras y Linky te pide cambiarla. En tu equipo, quien lo administra genera
+una inicial con `npm run web:cuentas -- clave --correo <tu correo>`. El bloqueo también vence solo.
 
 **¿Puedo registrar un fin de semana o festivo?** Sí, si lo pides para esa fecha.
 

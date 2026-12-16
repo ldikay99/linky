@@ -18,14 +18,6 @@ lo describe y se quita de aquí.
 - [ ] Generar Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, con vista previa y descarga en el
   chat.
 
-## Tareas programadas
-
-- [ ] Recordatorios y acciones en un día y hora: pasar una o muchas Tasks o HU a otro estado o entregarlas. Entiende
-  HU, Tasks, sprint y estados, y solo toca los items de la persona o de su equipo según su rol.
-- [ ] Un panel al lado para verlas, editarlas y borrarlas a mano; el asistente también las crea, edita y borra desde el
-  chat.
-- [ ] Antes de ejecutar revisa que nada haya cambiado y pide permiso según el modo de la persona.
-
 ## Proveedores de IA
 
 - [ ] Plan B interno más completo para adjuntos cuando ningún proveedor conectado tiene visión: texto de los PDF y

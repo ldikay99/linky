@@ -67,8 +67,7 @@ flujo de datos y módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 La misma Linky como chat: conectores cifrados, adjuntos con visor, dictado por voz, memoria por persona, mensajes y
 automatizaciones entre personas, y aprobación de cada escritura con una tarjeta. La mascota de LinkTIC acompaña la
 bienvenida y los estados vacíos. Corre en el equipo de la persona (`npm run web:install && npm run web`), en Docker
-(`npm run docker:up`) o en el servidor del área (`./servidor.sh instalar`). Para probarla con datos ficticios:
-`npm run web:demo`. Instalación y operación: [guía de administración](docs/GUIA-DE-ADMINISTRACION.md).
+(`npm run docker:up`) o en el servidor del área (`./servidor.sh instalar`). Instalación y operación: [guía de administración](docs/GUIA-DE-ADMINISTRACION.md).
 
 <table>
   <tr>
