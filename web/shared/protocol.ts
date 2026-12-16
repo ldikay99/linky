@@ -286,6 +286,10 @@ export type IncorporationReport = {
 
 export type AuditEntry = { id: number; userId: string | null; who: string | null; action: string; detail: string | null; at: number };
 
+/** Cómo terminó un intento de ingreso. */
+export type LoginResult = "entro" | "clave" | "desconocida" | "desactivada" | "bloqueado";
+export type LoginAttemptEntry = { id: string; userId: string | null; who: string | null; result: LoginResult; ip: string; device: string; at: number };
+
 /** Acceso a un secreto (nombre lógico, nunca el valor). userId null: secreto del equipo (clave maestra, clave de la IA). */
 export type SecretAccessEntry = {
   id: number;

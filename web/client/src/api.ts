@@ -8,7 +8,7 @@ import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, 
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
-import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, LoginAttemptEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -125,6 +125,7 @@ export const api = {
   unlockPerson: (id: string) => request<AdminUser>("POST", `/api/admin/users/${id}/unlock`, {}),
   resetPassword: (id: string, password: string) => request<AdminUser>("POST", `/api/admin/users/${id}/password`, { password }),
   audit: () => request<AuditEntry[]>("GET", "/api/admin/audit"),
+  logins: () => request<LoginAttemptEntry[]>("GET", "/api/admin/logins"),
   secretAccess: () => request<SecretAccessEntry[]>("GET", "/api/admin/secret-access"),
   incorporation: (force = false) => request<IncorporationReport>("GET", `/api/admin/incorporacion${force ? "?force=1" : ""}`),
   adminReminders: () => request<AdminReminder[]>("GET", "/api/admin/reminders"),

@@ -10,7 +10,7 @@ import { Button, IconButton, Overlay, Switch } from "../../ui/primitives";
 import { ReminderSettings, type RemindersState } from "../reminders/Reminders";
 import { saying, type Notices } from "./useNotices";
 
-const ICON: Record<NoticeKind, IconName> = { mensaje: "chat", solicitud: "inbox", recordatorio: "bell", automatizacion: "bolt" };
+const ICON: Record<NoticeKind, IconName> = { mensaje: "chat", solicitud: "inbox", recordatorio: "bell", automatizacion: "bolt", cuenta: "shield" };
 
 export function ago(ms: number): string {
   const min = Math.round((Date.now() - ms) / 60_000);

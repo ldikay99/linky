@@ -8,12 +8,12 @@
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { MSG } from "../../shared/messages.js";
 import { passwordMessage, passwordProblem } from "../../shared/password.js";
-import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
+import type { AdminReminder, AdminUser, AuditEntry, LoginAttemptEntry, SecretAccessEntry } from "../../shared/protocol.js";
 import { leadsTeam, isAdmin } from "../../shared/roles.js";
 import { Schemas } from "../../shared/schemas.js";
 import { bad, parse } from "../http.js";
 import type { Store, UserPatch, UserRow } from "../store/db.js";
-import { accountKey } from "./accounts.js";
+import { accountHash } from "./accounts.js";
 import { PASSWORD_PARAMS, hashPassword, type Argon2Params } from "./password.js";
 
 const ADMIN = { config: { role: "admin" as const } };
@@ -23,7 +23,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
   const params = passwordParams ?? PASSWORD_PARAMS;
 
   async function view(u: UserRow): Promise<AdminUser> {
-    const t = u.email ? await store.throttle(accountKey(u.email)) : null;
+    const t = u.email ? await store.accountThrottle(accountHash(u.email)) : null;
     const lockedUntil = t?.lockedUntil && t.lockedUntil > Date.now() ? t.lockedUntil : null;
     return {
       id: u.id,
@@ -145,7 +145,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
   app.post<{ Params: { id: string } }>("/api/admin/users/:id/unlock", ADMIN, async (req, reply) => {
     const u = await target(req.params.id, reply, req.user!.id, false);
     if (!u) return;
-    if (u.email) await store.clearThrottle(accountKey(u.email));
+    if (u.email) await store.clearAccountThrottle(accountHash(u.email));
     await store.audit(req.user!.id, "admin.user.unlocked", `persona ${u.id}`);
     return view(u);
   });
@@ -161,7 +161,8 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     if (!u.email) return bad(reply, MSG.emailInvalid, 409);
     if (!(await setInitialPassword(u, body.password, reply))) return;
     const n = await store.deleteSessions(u.id);
-    await store.clearThrottle(accountKey(u.email));
+    await store.forgetDevices(u.id);
+    await store.clearAccountThrottle(accountHash(u.email));
     await store.audit(req.user!.id, "admin.user.password", `persona ${u.id}, ${n} sesiones cerradas`);
     return view((await store.userById(u.id))!);
   });
@@ -183,6 +184,12 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
   app.get("/api/admin/audit", ADMIN, async (): Promise<AuditEntry[]> => {
     const who = await names();
     return (await store.auditEntries(200)).map((a) => ({ ...a, who: a.userId ? (who.get(a.userId) ?? null) : null }));
+  });
+
+  // Quién intentó entrar, desde dónde y cómo terminó. Nunca el correo que se escribió si no es de una cuenta.
+  app.get("/api/admin/logins", ADMIN, async (): Promise<LoginAttemptEntry[]> => {
+    const who = await names();
+    return (await store.loginAttempts(300)).map((a) => ({ ...a, who: a.userId ? (who.get(a.userId) ?? null) : null }));
   });
 
   app.get("/api/admin/secret-access", ADMIN, async (): Promise<SecretAccessEntry[]> => {

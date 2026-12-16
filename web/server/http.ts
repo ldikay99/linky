@@ -57,6 +57,8 @@ export async function createHttp(config: Config, opts: { logger?: boolean; logSt
   const app = Fastify({
     logger: opts.logger === false ? false : { level: config.dev ? "info" : "warn", redact: LOG_REDACT, ...(opts.logStream ? { stream: opts.logStream } : {}) },
     bodyLimit: 1024 * 1024,
+    // Recibir una petición completa (un adjunto grande por una red lenta cabe); la respuesta no tiene tope: el chat va en vivo.
+    requestTimeout: 10 * 60_000,
     // Detrás del proxy TLS (un salto): la IP es la que él agrega, no la que el cliente ponga en X-Forwarded-For.
     trustProxy: https ? (_addr: string, hop: number) => hop < 1 : false,
   });
@@ -95,6 +97,8 @@ export async function createHttp(config: Config, opts: { logger?: boolean; logSt
     max: 600,
     timeWindow: "1 minute",
     keyGenerator: rateLimitKey,
+    // La interfaz son varios archivos por persona y una oficina entera llega desde una sola dirección.
+    allowList: (req) => req.method === "GET" && req.url.startsWith("/assets/"),
     errorResponseBuilder: (_req, ctx) => ({ statusCode: ctx.statusCode, error: MSG.tooMany }),
   });
   await app.register(cookie);

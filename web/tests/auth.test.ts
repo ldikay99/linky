@@ -14,7 +14,7 @@ import type { AdminUser, SecretAccessEntry } from "../shared/protocol.js";
 import { loadConfig } from "../server/config.js";
 import { runCuentas } from "../server/cuentas.js";
 import { cli, createWorkspaces } from "../server/linky/workspace.js";
-import { LOCKOUT, accountKey, ipKey } from "../server/security/accounts.js";
+import { LOCKOUT, accountHash, accountKey, ipKey, pairKey } from "../server/security/accounts.js";
 import { SESSION_COOKIE, createAuth, csrfFor } from "../server/security/auth.js";
 import { sha256 } from "../server/security/crypto.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "../server/security/secretAccess.js";
@@ -163,7 +163,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const s = await b.session();
     expect(s.body.user).toMatchObject({ email: "admin@empresa.co", role: "admin" });
     const actions = (await a.store.auditEntries(50)).map((e) => e.action);
-    expect(actions).toEqual(expect.arrayContaining(["auth.login.ok", "auth.login.failed", "auth.password.changed", "cuentas.admin.created"]));
+    expect(actions).toEqual(expect.arrayContaining(["auth.login.ok", "auth.password.changed", "cuentas.admin.created"]));
     // La auditoría no guarda contraseñas ni correos.
     expect(JSON.stringify(await a.store.auditEntries(50))).not.toMatch(/frase|@empresa/);
   });
@@ -231,11 +231,11 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const other = new Browser(a, "192.0.2.51");
     for (let i = 0; i < LOCKOUT.account; i++) await other.login("bea@empresa.co", `otro intento ${i} xx`);
     expect((await other.login("bea@empresa.co", GOOD)).status).toBe(429);
-    await a.store.lockThrottle(accountKey("bea@empresa.co"), Date.now() + 30);
+    await a.store.lockThrottle(pairKey("bea@empresa.co", other.ip), Date.now() + 30);
     await sleep(60);
     expect((await other.login("bea@empresa.co", GOOD)).status).toBe(200);
     const actions = (await a.store.auditEntries(200)).map((e) => e.action);
-    expect(actions).toEqual(expect.arrayContaining(["auth.login.blocked", "admin.user.unlocked"]));
+    expect(actions).toEqual(expect.arrayContaining(["auth.login.locked", "admin.user.unlocked"]));
   });
 
   it("bloqueo por IP: muchos fallos desde una IP la bloquean para cualquier cuenta; otra IP sigue entrando", async () => {
@@ -462,9 +462,9 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
 
   it("límites de peticiones por sesión validada o por IP: una cookie inventada en cada intento no abre un cupo nuevo", async () => {
     const a = await makeApp(backend, "multi", {}, FAST, true);
-    // /api/auth/login: 30 por minuto. Cada intento con una cookie distinta y la misma IP.
+    // /api/auth/login: 60 por minuto. Cada intento con una cookie distinta y la misma IP.
     const statuses: number[] = [];
-    for (let i = 0; i < 31; i++) {
+    for (let i = 0; i < 61; i++) {
       const r = await a.app.inject({
         method: "POST",
         url: "/api/auth/login",
@@ -473,10 +473,10 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
         payload: JSON.stringify({ email: "no-es-correo", password: GOOD }),
       });
       statuses.push(r.statusCode);
-      if (i === 30) expect(r.json()).toEqual({ error: MSG.tooMany });
+      if (i === 60) expect(r.json()).toEqual({ error: MSG.tooMany });
     }
-    expect(statuses.slice(0, 30).every((s) => s === 400)).toBe(true);
-    expect(statuses[30]).toBe(429);
+    expect(statuses.slice(0, 60).every((s) => s === 400)).toBe(true);
+    expect(statuses[60]).toBe(429);
     // Con sesión, el cupo es de cada persona aunque compartan IP (la salida de una oficina).
     const admin = await bootstrapAdmin(a);
     const { browser: ana } = await addMember(a, admin, "ana.cupo@empresa.co", "Ana Cupo", "203.0.113.90");

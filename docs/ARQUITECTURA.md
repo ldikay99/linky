@@ -483,6 +483,30 @@ flowchart LR
 | `postgres` | Solo en la red `datos`, sin puertos publicados. La web entra con el rol `linky` (sin superusuario ni `BYPASSRLS`). |
 | Respaldos | `linky-web` respalda la base y los adjuntos cifrados en el volumen `linky-respaldos` (manifiesto con SHA-256, verificación, retención y prueba de restauración tras cada respaldo, sin la clave maestra). El estado y las alertas los ve el admin en **Personas → Plataforma** ([web/README.md](../web/README.md#respaldos-y-restauración)). |
 
+### Publicada en internet
+
+`./servidor.sh publicar` suma `compose.publicado.yml` y una regla de red (`web/scripts/red-publicada.sh`). Es para una máquina donde
+otra aplicación ya ocupa el 443.
+
+```mermaid
+flowchart LR
+  internet(["Internet"]) --> nat{"¿De dónde viene?<br>iptables · LINKY-PUBLICO"}
+  privada(["Red privada<br>túnel IAP"]) --> nat
+  nat -->|"pública, al 443"| proxy["proxy de Linky<br>IP fija · 8443"]
+  nat -->|privada| docker["Reglas de Docker<br>sin cambios"] --> otra["Otra aplicación<br>80 y 443"]
+  nat -.->|"pública, a otro contenedor"| nada["Sin respuesta"]
+```
+
+| Pieza | Cómo |
+|---|---|
+| Llevar el 443 a Linky | Cadena propia en `nat`, con el salto de primero en `PREROUTING`: las redes privadas vuelven al camino de siempre y lo demás va (DNAT) al proxy. Docker agrega su salto al final, así que el de Linky se evalúa antes |
+| Dirección real | El DNAT va directo al contenedor, sin pasar por el puerto del anfitrión: Caddy ve la IP de la persona y la web cuenta los intentos con ella |
+| El contenedor se recrea | La red del proxy es una /28 propia con su IP fija (`LINKY_PUBLICADO_RED`, `LINKY_PUBLICADO_PROXY`), libre en la máquina |
+| Cerrar lo demás | La misma cadena en `filter`, desde `DOCKER-USER`: una conexión nueva de origen público hacia un puerto publicado que no sea el de Linky se descarta. Máximo 400 conexiones a la vez por dirección |
+| Reinicios | `linky-red-publicada.service` la pone antes de que Docker arranque; un temporizador la repone cada minuto si falta. Corren una copia de root en `/usr/local/lib/linky/` |
+| Certificado | Caddy por ACME con TLS-ALPN, en un sitio aparte (`web/docker/caddy/modo-*.caddy`). Los sitios internos siguen respondiendo 403 a orígenes públicos |
+| Cookies | Con el prefijo `__Host-`: otro sitio de un dominio compartido como `sslip.io` no puede ponerlas |
+
 Los tres servicios: imagen base fijada por digest, healthcheck, sin root, sistema de archivos de solo lectura, sin
 capacidades y `no-new-privileges`.
 

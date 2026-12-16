@@ -6,6 +6,7 @@
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 import type { PermissionMode, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
+import type { AccessStore } from "./access.js";
 import type { AiStore } from "./ai.js";
 import type { WorkStore } from "./work.js";
 
@@ -41,7 +42,7 @@ export type UserPatch = {
 };
 /** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
 export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; lastSeen: number };
-/** Intentos fallidos de inicio de sesión por llave ("cuenta:<hash del correo>" o "ip:<hash de la IP>"). */
+/** Intentos fallidos de inicio de sesión por llave (ver security/accounts.ts): cuenta, dirección, cuenta desde una dirección o equipo conocido. */
 export type ThrottleRow = { failures: number; lastFailureAt: number; lockedUntil: number | null };
 export type AuditRow = { id: number; userId: string | null; action: string; detail: string | null; at: number };
 /**
@@ -164,7 +165,7 @@ export type DatabaseConfig = {
 };
 
 /** Incluye los proveedores de IA de la plataforma y el consumo por persona (ver ai.ts). */
-export interface Store extends AiStore, WorkStore {
+export interface Store extends AccessStore, AiStore, WorkStore {
   readonly backend: "sqlite" | "postgres";
   close(): Promise<void>;
 
@@ -199,6 +200,9 @@ export interface Store extends AiStore, WorkStore {
   addFailure(key: string, resetMs: number): Promise<number>;
   lockThrottle(key: string, until: number): Promise<void>;
   clearThrottle(key: string): Promise<void>;
+  /** Lo de una cuenta en todas sus llaves: fallos sumados y el bloqueo que vence de último. `hash`: la huella del correo. */
+  accountThrottle(hash: string): Promise<ThrottleRow | null>;
+  clearAccountThrottle(hash: string): Promise<void>;
 
   // ---- sesiones (solo hashes: un volcado de la base no da acceso)
   createSession(idHash: string, userId: string, csrfHash: string, ttlMs: number): Promise<void>;
@@ -301,6 +305,8 @@ export const MEMORY_SEARCH_MAX = 500;
 
 /** Los intentos fallidos se olvidan tras un día sin fallos (y la purga borra esas filas). */
 export const THROTTLE_KEEP_MS = 24 * 3600_000;
+/** Llaves de los intentos de una cuenta, para SQL: la suya y los comienzos de las que la combinan con una dirección o un equipo. */
+export const accountKeys = (hash: string): [string, string, string] => [`cuenta:${hash}`, `par:${hash.slice(0, 32)}%`, `equipo:${hash.slice(0, 32)}%`];
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Los ids de Linky son UUID; uno que no lo es no existe (en PostgreSQL, además, la columna lo rechazaría con error). */
