@@ -60,6 +60,7 @@ COPY --from=deps --chown=root:root /app/web/node_modules ./web/node_modules
 COPY --from=build --chown=root:root /app/package.json /app/AGENTS.md ./
 COPY --from=build --chown=root:root /app/agent ./agent
 COPY --from=build --chown=root:root /app/skills ./skills
+COPY --from=build --chown=root:root /app/google ./google
 COPY --from=build --chown=root:root /app/web/package.json /app/web/tsconfig.json ./web/
 COPY --from=build --chown=root:root /app/web/server ./web/server
 COPY --from=build --chown=root:root /app/web/shared ./web/shared

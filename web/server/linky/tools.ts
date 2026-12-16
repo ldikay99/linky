@@ -23,9 +23,11 @@ import { readOtherChat, searchEverywhere } from "../memory/otherChats.js";
 import type { EvidenceRef, Store, StoredHistory, TaskCard, UserRow } from "../store/db.js";
 import { evidenceRoot as rootOf, materialize, refsOf, restore } from "./evidence.js";
 import type { Backing } from "./permissions.js";
+import type { Sheets } from "../puente/sheets.js";
 import type { Work } from "../work/index.js";
 import type { Requests } from "./requests.js";
 import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
+import { SHEET_APPLY, SHEET_LABELS, SHEET_PREVIEW, SHEET_TOOLS, applySheet, isSheetTool, runSheetTool } from "./sheetTools.js";
 import { WORK_APPROVALS, WORK_LABELS, WORK_TOOLS, applyWork, isWorkTool, runWorkTool, workCard, workToolAllowed } from "./workTools.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
@@ -106,6 +108,7 @@ export const LABELS: Record<string, string> = {
   otro_chat: "Leyendo otro de tus chats",
   herramientas_buscar: "Buscando cómo hacerlo",
   permiso_retirar: "Retirando un permiso pendiente",
+  ...SHEET_LABELS,
   ...WORK_LABELS,
   ...DOCUMENT_LABELS,
 };
@@ -120,6 +123,7 @@ export const APPROVALS: Record<string, { previews: string[]; title: string }> = 
   azure_day_apply: { previews: ["azure_day_preview"], title: "Crear y actualizar en Azure" },
   azure_delete_confirm: { previews: ["azure_delete"], title: "Enviar a la papelera de Azure" },
   chat_send: { previews: ["chat_draft"], title: "Enviar mensaje a Google Chat" },
+  [SHEET_APPLY]: { previews: [SHEET_PREVIEW], title: "Escribir en la hoja de cálculo" },
   // Sin vista previa aparte: la tarjeta sale de los datos de la propia llamada (workTools.ts).
   ...Object.fromEntries(Object.entries(WORK_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
 };
@@ -136,6 +140,8 @@ export type ToolContext = {
   requests?: Requests;
   /** Mensajes y automatizaciones de la persona. */
   work?: Work;
+  /** Hojas de cálculo de Google (por el puente). */
+  sheets?: Sheets;
   conversationId: string;
   ws: Workspace;
   files: Files;
@@ -283,7 +289,8 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (!toolAllowed(name, role)) return { ok: false, text: "Esta herramienta no está disponible con tu rol." };
   if (isDocumentTool(name)) return runDocumentTool(name, input, ctx);
   if (isWorkTool(name)) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? runWorkTool(name, input, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
-  if (name === "azure_day_preview") {
+  if (isSheetTool(name)) out = await runSheetTool(name, input, ctx);
+  else if (name === "azure_day_preview") {
     // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
     try {
       rejectCloseIntents(input.intents, roleCan(role).close);
@@ -504,6 +511,12 @@ export async function runApproved(name: string, approval: Record<string, unknown
     return { ok: false, text: "El snapshot no coincide con el preview mostrado; se canceló por seguridad." };
   }
   const snapshot = String(input.snapshot ?? expected ?? "");
+  if (name === SHEET_APPLY) {
+    const r = await applySheet(preview, snapshot, ctx);
+    // Aplicada, rechazada o en la cola: esa propuesta no se usa dos veces.
+    delete ctx.history.previews[SHEET_PREVIEW];
+    return r;
+  }
   const by = ctx.user.name;
   if (name === "azure_day_apply") {
     if (!ctx.history.dayPreviewFile) return { ok: false, text: "Falta el preview de Azure." };
@@ -771,6 +784,7 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
   for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
   for (const w of DOCUMENT_TOOLS) add(w.name, w.description, w.schema);
+  if (ctx.sheets) for (const w of SHEET_TOOLS) add(w.name, w.description, w.schema);
   for (const w of WORK_TOOLS) if (workToolAllowed(w.name, ctx.work, Boolean(ctx.requests))) add(w.name, w.description, w.schema);
   return set;
 }

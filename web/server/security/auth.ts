@@ -88,6 +88,8 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
       // La ruta que respondió (no la URL tal como llegó): /%61pi/… o /api//… no esquivan la sesión.
       const route = req.routeOptions.url ?? req.url.split("?")[0];
       if (!route.startsWith("/api/") && !req.url.startsWith("/api/")) return;
+      // El puente de Google y el botón de Ripor no traen sesión: su ruta revisa una llave o un código de un solo uso.
+      if (req.routeOptions.config?.ownKey) return;
       if (UNSAFE.has(req.method)) {
         const origin = req.headers.origin;
         if (!origin || !config.origins.has(origin)) return bad(reply, MSG.origin, 403, { code: "origin" });

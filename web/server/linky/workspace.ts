@@ -29,12 +29,18 @@ export type Workspace = {
   env: Record<string, string>;
   /** Alcance del rol para el CLI (LINKY_ACCESS), leído en cada llamada: si el admin lo cambia, rige ya. */
   access?: () => Promise<string>;
+  /** Lo que trajo el puente de Google, para los comandos que lo usan (ver puente/puente.ts). */
+  google?: (args: string[]) => Promise<{ env: Record<string, string>; done: () => Promise<void> } | null>;
 };
 
 /** `store`: para leer el rol en cada llamada al CLI (modo multi). Sin él, en multi rige el rol más estrecho. */
 export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessStore) {
   const cache = new Map<string, Workspace>();
   const access = (userId: string) => () => accessEnv(store, userId);
+  /** Lo completa puente/index.ts al registrar sus rutas. */
+  const extra: { google?: (ws: Workspace, args: string[]) => ReturnType<NonNullable<Workspace["google"]>> } = {};
+  /** En un servidor para otras personas ningún comando abre un navegador. */
+  const noBrowser: Record<string, string> = config.ownMachine ? {} : { LINKY_NO_BROWSER: "1" };
 
   /** Clave de la bóveda de la persona, derivada de la maestra (una vez por proceso: el espacio queda en caché). */
   function vaultKey(userId: string): string {
@@ -55,7 +61,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
       const linkyDir = process.env.LINKY_DATA_DIR ? path.resolve(process.env.LINKY_DATA_DIR) : path.join(homedir(), ".linky");
       // Sin llavero del sistema (Docker, servidores): bóveda cifrada con clave derivada de la maestra.
       const env: Record<string, string> = config.secretBackend === "vault" ? { LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id) } : {};
-      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env: { ...env, ...google }, access: access(user.id) };
+      ws = { userId: user.id, linkyDir, scratchDir: path.join(config.dataDir, "scratch", user.id), env: { ...env, ...google, ...noBrowser }, access: access(user.id) };
     } else {
       const base = path.join(config.dataDir, "users", user.id);
       ws = {
@@ -63,10 +69,12 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
         linkyDir: path.join(base, "linky"),
         scratchDir: path.join(base, "scratch"),
         // La bóveda de la persona siempre: un LINKY_SECRET_BACKEND heredado del servidor no la reemplaza.
-        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id), ...google },
+        env: { LINKY_DATA_DIR: path.join(base, "linky"), LINKY_SECRET_BACKEND: "vault", LINKY_VAULT_KEY: vaultKey(user.id), ...google, ...noBrowser },
         access: access(user.id),
       };
     }
+    const mine = ws;
+    mine.google = async (args) => (await extra.google?.(mine, args)) ?? null;
     cache.set(user.id, ws);
     return ws;
   }
@@ -89,7 +97,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
     return own ? "scratch" : "space";
   }
 
-  return { forUser, wipe };
+  return { forUser, wipe, extra };
 }
 
 /** Procesos del CLI a la vez en todo el servidor (LINKY_WEB_MAX_PROCESOS; por defecto, dos por núcleo). */
@@ -112,13 +120,15 @@ export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: num
   await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
   const auditFile = path.join(ws.scratchDir, `${randomUUID()}.secretos.jsonl`);
   // Siempre se fija (vacío = sin rol): un LINKY_ACCESS del proceso del servidor no se hereda.
-  const env = { ...ws.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
+  const google = (await ws.google?.(args)) ?? null;
+  const env = { ...ws.env, ...google?.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
   let r: Awaited<ReturnType<typeof runCli>>;
   try {
     const launch = () => runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal, ...(opts.waitsForPerson ? {} : { owner: ws.userId }) });
     // Un inicio de sesión espera minutos a la persona sin gastar nada: no ocupa cupo ni un proceso caliente.
     r = await (opts.waitsForPerson ? launch() : slots.run(ws.userId, launch));
   } finally {
+    await google?.done();
     await ingestSecretAccessFile(ws.userId, auditFile).catch(() => 0);
   }
   const text = (r.stdout.trim() || r.stderr.trim() || "(sin salida)").slice(0, 200_000);
