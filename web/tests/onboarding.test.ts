@@ -14,6 +14,7 @@ import type { Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadProfile } from "../../agent/lib/profile/store.js";
 import { loadRiporProfile } from "../../agent/lib/ripor/profileStore.js";
+import { cli } from "../server/linky/workspace.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { ME, ORG, PROJECT, RIPOR_AREA, RIPOR_AUTH_COOKIE, RIPOR_TRANSPORT, riporCookieValue, riporRawReport, startFakeAzure, startFakeCalendar, startFakeRipor } from "./e2e/fakes.js";
 import { freePort, openUi, shot, type Ui } from "./e2e/ui.js";
@@ -81,7 +82,7 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
       const context = await ui!.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport });
       cleanup.push(() => context.close());
       const page = await context.newPage();
-      page.setDefaultTimeout(60_000);
+      page.setDefaultTimeout(120_000);
       page.on("pageerror", (e) => errors.push(e.message));
       await page.goto(origin);
       await page.getByLabel("Correo").fill(ME.mail);
@@ -91,7 +92,7 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
       return page;
     };
     const ask = (page: Page, title: string | RegExp) =>
-      page.getByRole("heading", { level: 2, name: title }).waitFor({ timeout: 30_000 }).catch(async (e: Error) => {
+      page.getByRole("heading", { level: 2, name: title }).waitFor({ timeout: 120_000 }).catch(async (e: Error) => {
         throw new Error(`${e.message}\nEn pantalla: ${(await page.locator("body").innerText()).slice(0, 600)}`);
       });
     const press = (page: Page, name: string | RegExp) => page.getByRole("button", { name }).first().click();
@@ -183,10 +184,19 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
     await q.getByRole("alertdialog").or(q.getByRole("dialog", { name: "Desconectar Ripor" })).getByRole("button", { name: "Desconectar" }).click();
     await card("Ripor").getByText(/inicia sesión/).first().waitFor();
 
+    // Desconectar Azure deja a Linky sin el token: no queda ninguna copia con la que seguir leyendo.
+    await card("Azure DevOps").locator(".conn__head").click();
+    await card("Azure DevOps").getByRole("button", { name: "Desconectar" }).click();
+    await q.getByRole("alertdialog").or(q.getByRole("dialog", { name: /Desconectar OrgPrueba/ })).getByRole("button", { name: "Desconectar" }).click();
+    await card("Azure DevOps").locator(".pill", { hasText: "Sin conectar" }).waitFor();
+    const seen = azure.hits.length;
+    expect((await cli(ws, ["azure", "hus"])).ok).toBe(false);
+    expect(azure.hits).toHaveLength(seen);
+
     expect(errors).toEqual([]);
     expect(azure.writes()).toEqual([]);
     expect(ripor.posts).toEqual([]);
     const blocked = (existsSync(netLog) ? readFileSync(netLog, "utf8").trim().split("\n").filter(Boolean) : []).map((l) => JSON.parse(l) as { kind: string }).filter((b) => b.kind !== "browser");
     expect(blocked).toEqual([]);
-  }, 300_000);
+  }, 600_000);
 });

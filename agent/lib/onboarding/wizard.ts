@@ -108,6 +108,8 @@ export async function runOnboarding(
     workItemTypes?: string[];
     secretStore?: SecretStore;
     secretFallbackBackend?: "env" | "session";
+    /** El PAT ya está guardado para su organización (`azure connect`), en este almacén: no se guarda otra copia. */
+    patStoredIn?: SecretStore["backend"];
     clock?: Clock;
     nowMs?: number;
   },
@@ -163,11 +165,13 @@ export async function runOnboarding(
   });
   if (!life.ok) throw new Error(life.errors.join(" | "));
 
-  const saved = await saveAzurePat(answers.pat, {
-    store: deps.secretStore,
-    fallbackBackend: deps.secretFallbackBackend,
-    dataDir: deps.dataDir,
-  });
+  const saved = deps.patStoredIn
+    ? { backend: deps.patStoredIn }
+    : await saveAzurePat(answers.pat, {
+        store: deps.secretStore,
+        fallbackBackend: deps.secretFallbackBackend,
+        dataDir: deps.dataDir,
+      });
 
   const client = deps.createClient(org.organizationUrl, answers.project, answers.pat);
   const probe = await client.probePermissions();

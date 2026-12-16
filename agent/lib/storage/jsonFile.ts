@@ -14,7 +14,7 @@ import path from "node:path";
 const BOM = /^﻿/;
 /** Windows: el antivirus o un lector pueden tener el destino abierto un instante. */
 const RENAME_RETRYABLE = new Set(["EPERM", "EACCES", "EBUSY"]);
-const RENAME_ATTEMPTS = 20;
+const RENAME_ATTEMPTS = 40;
 
 const errCode = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 

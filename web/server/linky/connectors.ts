@@ -141,7 +141,7 @@ function azureConnector(checks: Check[]): Connector {
   const first = orgs.find((o) => o.primary) ?? orgs[0];
   return {
     ...base,
-    state: broken ? "attention" : base.state,
+    state: !orgs.length ? "disconnected" : broken ? "attention" : base.state,
     details: [capital(parts.join(" · "))],
     hasOrg: good.length + silent.length > 0,
     profileDone,

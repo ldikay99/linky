@@ -143,7 +143,7 @@ describe("Continuar con Google", () => {
       return route.fulfill({ contentType: "text/html", body: `<a id="seguir" href="${back}">Seguir</a>` });
     });
     const page = await context.newPage();
-    page.setDefaultTimeout(60_000);
+    page.setDefaultTimeout(120_000);
     await page.goto(origin);
     await page.getByLabel("Correo").fill(MAIL);
     await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);

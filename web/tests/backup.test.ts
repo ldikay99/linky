@@ -364,7 +364,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
     expect(r.status).toBe(202);
     const h = await until(b, (x) => !x.respaldos.enCurso && x.respaldos.guardados.length === 1 && x.prueba !== null);
     expect(h.respaldos.ultimo).toMatchObject({ ok: true });
-    expect(h.prueba).toMatchObject({ ok: true });
+    expect(h.prueba, JSON.stringify(h.prueba)).toMatchObject({ ok: true });
     expect(h.respaldos.guardados[0].filas.usuarios).toBe(1);
     const audit = (await b.req("GET", "/api/admin/audit")).raw;
     expect(audit).toContain("platform.backup");

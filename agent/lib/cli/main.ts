@@ -27,7 +27,8 @@ import { planLocalOsReminder } from "../security/localReminder.js";
 import { patReminderFor } from "../security/patLifecycle.js";
 import { linkyDataDir } from "../security/paths.js";
 import { patStatusLabel, readAzurePat } from "../security/secrets.js";
-import { createSessionSecretStore } from "../security/secretStore.js";
+import { createSessionSecretStore, type SecretStore } from "../security/secretStore.js";
+import { readOrgPat } from "../azure/orgs.js";
 import { parseVaultKey } from "../security/vaultStore.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview } from "../types.js";
@@ -131,15 +132,19 @@ async function cmdOnboarding() {
   // Bienvenida por stderr: stdout queda como JSON para la IA.
   process.stderr.write(`${renderBanner({ color: Boolean(process.stderr.isTTY) && !process.env.NO_COLOR })}\n`);
   // Sin "pat" en el JSON: usar el que `azure connect` ya guardó en el llavero (nunca escribir el token a archivos).
+  let patStoredIn: SecretStore["backend"] | undefined;
   if (!answers.pat?.trim() && !useMock) {
     const access = await resolveAzureAccess({ org: answers.organizationUrl, dataDir });
     if (!access.auth.pat) throw new Error("Falta PAT: ejecuta primero npm run linky -- azure connect --org <url>.");
     answers.pat = access.auth.pat;
+    const store = await resolveRiporSecretStore();
+    if (await readOrgPat(store, access.organizationUrl)) patStoredIn = store.backend;
   }
   const fallback = secretBackendArg();
   const result = await runOnboarding(answers, {
     dataDir,
     secretFallbackBackend: fallback ?? (useMock ? "session" : undefined),
+    patStoredIn,
     secretStore: useMock && !fallback ? createSessionSecretStore() : undefined,
     createClient: (org, project, pat) => (useMock ? createMockAzureClient().client : createHttpAzureClient({ organizationUrl: org, project, pat })),
   });

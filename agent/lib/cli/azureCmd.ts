@@ -10,6 +10,7 @@ import {
   deleteOrgPat,
   loadAzureOrgs,
   orgKey,
+  readOrgPat,
   registerAzureOrg,
   saveOrgPat,
   setPrimaryAzureOrg,
@@ -20,6 +21,7 @@ import { loadProfile } from "../profile/store.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { errorLine, safeErrorText } from "../security/redact.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
+import { LINKY_SECRET_ACCOUNT, LINKY_SECRET_SERVICE } from "../security/secrets.js";
 import { resolveRiporSecretStore } from "../ripor/http/session.js";
 import { dateArg, type Argv } from "./args.js";
 import { LinkyError, printJson, printUsage } from "./output.js";
@@ -131,7 +133,12 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
 
   if (sub === "logout") {
     await clearAzureWebSession(store, orgArg);
-    if (orgArg) await deleteOrgPat(store, orgArg);
+    if (orgArg) {
+      // Versiones anteriores dejaban otra copia del mismo token, sin organización: desconectar borra las dos.
+      const own = await readOrgPat(store, orgArg);
+      if (own && (await store.get(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT)) === own) await store.delete?.(LINKY_SECRET_SERVICE, LINKY_SECRET_ACCOUNT);
+      await deleteOrgPat(store, orgArg);
+    }
     // Sin credenciales la organización ya no sirve: se quita del registro para que no aparezca como error.
     const reg = orgArg ? await unregisterAzureOrg(orgArg, dataDir) : null;
     printJson({ ok: true, primary: reg?.primary ?? null, mensaje: `Credenciales locales eliminadas${orgArg ? ` para ${orgArg}` : " (sesión web)"}.` });
