@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { MSG } from "../shared/messages.js";
 import fastifyStatic from "@fastify/static";
 import type { FastifyReply } from "fastify";
-import { killAllChildren } from "../../agent/lib/mcp/server.js";
+import { killAllChildren, warmUp } from "../../agent/lib/mcp/server.js";
 import { createAiHub } from "./ai/hub.js";
 import { loadConfig } from "./config.js";
 import { createFiles } from "./files/files.js";
@@ -95,6 +95,8 @@ async function main() {
   setInterval(() => void maintainFiles(), 3600_000).unref();
 
   await app.listen({ host: config.host, port: config.port });
+  // Las herramientas quedan listas antes de la primera pregunta.
+  void warmUp().catch(() => undefined);
   platform.start(app.log);
   if (config.reminders) reminders.start();
   work.automations.start();

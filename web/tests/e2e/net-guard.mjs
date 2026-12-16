@@ -10,11 +10,12 @@
 import { appendFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 
-const map = JSON.parse(process.env.LINKY_TEST_NET_MAP || "{}");
-const log = process.env.LINKY_TEST_NET_LOG;
+// Se leen en cada petición: un proceso caliente recibe las variables con cada llamada, no al arrancar.
+const map = () => JSON.parse(process.env.LINKY_TEST_NET_MAP || "{}");
 const LOCAL = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 function note(kind, target) {
+  const log = process.env.LINKY_TEST_NET_LOG;
   if (log) appendFileSync(log, `${JSON.stringify({ kind, target })}\n`);
 }
 
@@ -22,7 +23,7 @@ const realFetch = globalThis.fetch;
 globalThis.fetch = async function guardedFetch(input, init) {
   const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const url = new URL(href);
-  const base = map[url.origin];
+  const base = map()[url.origin];
   if (base) {
     const next = `${base}${url.pathname}${url.search}`;
     return realFetch(input instanceof Request ? new Request(next, input) : next, init);

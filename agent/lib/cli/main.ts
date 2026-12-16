@@ -580,7 +580,8 @@ async function main() {
   }
 }
 
-main().catch((e) => {
+/** Fin de la llamada (lo espera el proceso caliente, ver mcp/warmHost.ts). */
+export const done = main().catch((e) => {
   // JSON en stdout, sin cookies ni cabeceras de autenticación; exitCode (no process.exit): en Windows salir con
   // handles de red abiertos dispara una aserción de libuv.
   printError(e);

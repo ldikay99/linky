@@ -1,7 +1,7 @@
 /**
  * Cómo arranca el CLI cuando lo lanzan el MCP y la web. Con tsx, cada llamada vuelve a compilar todo el TypeScript
  * antes de empezar. Aquí se compila una sola vez a un archivo (esbuild, el mismo que usa tsx) y cada llamada lo abre
- * directo: mismo proceso aislado por persona, sin esa espera.
+ * directo, en un proceso nuevo o en uno ya caliente (warm.ts).
  * Si algún archivo de agent/ cambia, se compila de nuevo; si no se puede compilar o escribir, se usa tsx como siempre.
  */
 import { createHash } from "node:crypto";
@@ -36,7 +36,7 @@ async function compile(out: string): Promise<void> {
     bundle: true,
     write: false,
     platform: "node",
-    format: "esm",
+    format: "cjs", // un proceso caliente lo vuelve a evaluar en cada llamada (warmHost.ts)
     target: "node24",
     packages: "external",
     logLevel: "silent",
@@ -58,21 +58,27 @@ async function compile(out: string): Promise<void> {
   const temp = `${out}.${process.pid}.tmp`;
   await writeFile(temp, r.outputFiles[0].contents);
   await rename(temp, out);
-  for (const old of await readdir(CACHE)) if (/^cli-.*\.mjs$/.test(old) && path.join(CACHE, old) !== out) await rm(path.join(CACHE, old), { force: true }).catch(() => undefined);
+  for (const old of await readdir(CACHE)) if (/^cli-.*\.[cm]js$/.test(old) && path.join(CACHE, old) !== out) await rm(path.join(CACHE, old), { force: true }).catch(() => undefined);
 }
 
-let ready: { key: string; args: Promise<string[]> } | null = null;
+let ready: { key: string; at: number; args: Promise<string[]> } | null = null;
+/** Revisar las fuentes cuesta unos milisegundos con el servidor detenido: no se repite en cada llamada. */
+const RECHECK_MS = 2_000;
 
 /** Argumentos de node para arrancar el CLI (antes de los del comando). */
 export function cliEntry(): Promise<string[]> {
+  if (ready && Date.now() - ready.at < RECHECK_MS) return ready.args;
   let key: string;
   try {
     key = fingerprint();
   } catch {
     return Promise.resolve(viaTsx);
   }
-  if (ready?.key === key) return ready.args;
-  const out = path.join(CACHE, `cli-${key}.mjs`);
+  if (ready?.key === key) {
+    ready.at = Date.now();
+    return ready.args;
+  }
+  const out = path.join(CACHE, `cli-${key}.cjs`);
   const args = (async () => {
     try {
       if (!statSync(out, { throwIfNoEntry: false })) await compile(out);
@@ -82,7 +88,7 @@ export function cliEntry(): Promise<string[]> {
       return viaTsx;
     }
   })();
-  ready = { key, args };
+  ready = { key, at: Date.now(), args };
   return args;
 }
 

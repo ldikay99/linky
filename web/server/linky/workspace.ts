@@ -9,7 +9,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { runCli } from "../../../agent/lib/mcp/server.js";
+import { forgetWarm, runCli, warmLimits } from "../../../agent/lib/mcp/server.js";
 import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import type { Config } from "../config.js";
 import { removeInside } from "../files/safeRemove.js";
@@ -17,7 +17,7 @@ import type { KeyRing } from "../security/crypto.js";
 import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
 import { accessEnv, type AccessStore } from "./access.js";
-import { createSlots, defaultSlots } from "./slots.js";
+import { createSlots, defaultHosts, defaultSlots } from "./slots.js";
 
 export type Workspace = {
   /** Persona dueña del espacio (a su nombre quedan los accesos a secretos). */
@@ -83,6 +83,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
     await serializedFor(user.id, async () => {
       await slots.idle(user.id, 30_000);
       if (!own && existsSync(path.join(ws.linkyDir, "browser-profiles"))) await cli(ws, ["cleanup"], { timeoutMs: 60_000 }).catch(() => null);
+      forgetWarm(user.id);
       await removeInside(path.join(config.dataDir, own ? "scratch" : "users"), user.id);
     });
     return own ? "scratch" : "space";
@@ -92,7 +93,9 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
 }
 
 /** Procesos del CLI a la vez en todo el servidor (LINKY_WEB_MAX_PROCESOS; por defecto, dos por núcleo). */
-const slots = createSlots(Number(process.env.LINKY_WEB_MAX_PROCESOS) || defaultSlots());
+const MAX_PROCESSES = Number(process.env.LINKY_WEB_MAX_PROCESOS) || defaultSlots();
+const slots = createSlots(MAX_PROCESSES);
+warmLimits({ max: defaultHosts(MAX_PROCESSES), spares: Math.max(1, Math.min(4, MAX_PROCESSES >> 2)) });
 
 /** Cola por persona para las herramientas que usan su perfil de navegador (una a la vez). */
 const queues = new Map<string, Promise<unknown>>();
@@ -112,8 +115,8 @@ export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: num
   const env = { ...ws.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
   let r: Awaited<ReturnType<typeof runCli>>;
   try {
-    const launch = () => runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal });
-    // Un inicio de sesión espera minutos a la persona sin gastar nada: no ocupa cupo.
+    const launch = () => runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal, ...(opts.waitsForPerson ? {} : { owner: ws.userId }) });
+    // Un inicio de sesión espera minutos a la persona sin gastar nada: no ocupa cupo ni un proceso caliente.
     r = await (opts.waitsForPerson ? launch() : slots.run(ws.userId, launch));
   } finally {
     await ingestSecretAccessFile(ws.userId, auditFile).catch(() => 0);

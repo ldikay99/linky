@@ -19,6 +19,15 @@ export function defaultSlots(cores = availableParallelism(), limitBytes = proces
   return Math.max(2, Math.min(byCpu, Math.floor((limitBytes / MB - BASE_MB) / EACH_MB)));
 }
 
+/**
+ * Procesos calientes a la vez, con los que esperan (ver agent/lib/mcp/warm.ts): los que esperan solo ocupan memoria. Caben los
+ * que el contenedor aguante o, sin límite, hasta un cuarto de la memoria de la máquina; nunca menos que el cupo.
+ */
+export function defaultHosts(slots: number, limitBytes = process.constrainedMemory(), total = totalmem()): number {
+  const fit = !limitBytes || limitBytes >= total ? total / 4 / MB / EACH_MB : (limitBytes / MB - BASE_MB) / EACH_MB;
+  return Math.max(slots, Math.min(64, Math.floor(fit)));
+}
+
 export function createSlots(max: number = defaultSlots()): Slots {
   const running = new Map<string, number>();
   const queue: Array<{ userId: string; go: () => void }> = [];

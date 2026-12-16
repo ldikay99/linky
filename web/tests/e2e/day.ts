@@ -99,7 +99,7 @@ export function scriptedAi(): Ai {
 
 export type World = { a: App; person: Browser; azure: FakeAzure; ripor: FakeRipor; pat: string; cookie: string; netLog: string; day: string };
 
-export async function world(day: string, previousDay: string, opts: { overrides?: Partial<Config>; staticDir?: string; sprints?: Array<{ name: string; start: string; finish: string }> } = {}): Promise<World> {
+export async function world(day: string, previousDay: string, opts: { overrides?: Partial<Config>; staticDir?: string; sprints?: Array<{ name: string; start: string; finish: string }>; ai?: Ai } = {}): Promise<World> {
   const pat = `e2e${randomBytes(36).toString("base64url")}`;
   const cookie = riporCookieValue(randomBytes(8).toString("hex"));
   const azure = await startFakeAzure({ day, previousDay, pat, sprints: opts.sprints });
@@ -111,7 +111,7 @@ export async function world(day: string, previousDay: string, opts: { overrides?
   const net = { LINKY_TEST_NET_MAP: JSON.stringify({ "https://dev.azure.com": azure.url, "https://ripor.co": ripor.url }), LINKY_TEST_NET_LOG: netLog, NODE_OPTIONS: `--import=${GUARD}` };
   const a = await makeApp("sqlite", "multi", opts.overrides ?? {}, undefined, true, {
     staticDir: opts.staticDir,
-    ai: scriptedAi(),
+    ai: opts.ai ?? scriptedAi(),
     workspaces: (base) => ({
       ...base,
       forUser(u) {

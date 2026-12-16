@@ -12,7 +12,7 @@ describe("arranque del CLI para el MCP y la web", () => {
   it("se compila una vez, se reutiliza y responde igual que con tsx", async () => {
     const [file, ...rest] = await cliEntry();
     expect(rest).toEqual([]); // sin tsx ni compilación en cada llamada
-    expect(file).toMatch(/cli-[0-9a-f]{16}\.mjs$/);
+    expect(file).toMatch(/cli-[0-9a-f]{16}\.cjs$/);
     const built = statSync(file).mtimeMs;
     expect(await cliEntry()).toEqual([file]);
     const env = { LINKY_DATA_DIR: await mkdtemp(path.join(tmpdir(), "linky-entrada-")), LINKY_SECRET_BACKEND: "vault" };
