@@ -3,6 +3,7 @@
  * las rutas, el chat y la memoria solo conocen esta interfaz.
  * Todo el contenido de la persona entra y sale en claro por aquí y se guarda cifrado (ver sealed.ts).
  */
+import type { PuenteStore } from "./puente.js";
 import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 import type { PermissionMode, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
@@ -156,8 +157,8 @@ export type DatabaseConfig = {
   schema?: string;
 };
 
-/** Incluye los proveedores de IA de la plataforma y el consumo por persona (ver ai.ts). */
-export interface Store extends AiStore, WorkStore {
+/** Incluye los proveedores de IA y el consumo por persona (ai.ts), el trabajo entre personas (work.ts) y lo de Google (puente.ts). */
+export interface Store extends AiStore, WorkStore, PuenteStore {
   readonly backend: "sqlite" | "postgres";
   close(): Promise<void>;
 
