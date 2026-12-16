@@ -3,7 +3,7 @@
  * servidor: la interfaz solo lo mira. Cambiar de chat o recargar deja de mirar uno; al volver se engancha donde va.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, ConversationSummary, StreamEvent, UiMessage } from "../../../shared/protocol";
+import type { Attachment, ConversationSummary, EvidenceEdit, StreamEvent, UiMessage } from "../../../shared/protocol";
 import { MSG } from "../../../shared/messages";
 import { ApiError, api, followChat, stream } from "../api";
 import { applyEvent } from "./chatEvents";
@@ -259,6 +259,19 @@ export function useChat(onError: (message: string) => void) {
     [onError, view],
   );
 
+  /** Cambia una foto de evidencia en la tarjeta de permiso de una Task; lo que cambió reemplaza a esas tarjetas. */
+  const editEvidence = useCallback(
+    async (approvalId: string, change: EvidenceEdit) => {
+      try {
+        const { parts } = await api.editEvidence(approvalId, change);
+        setMessages((ms) => ms.map((m) => (m.parts ? { ...m, parts: m.parts.map((p) => (p.type === "approval" ? (parts.find((x) => x.id === p.id) ?? p) : p)) } : m)));
+      } catch (e) {
+        onError(e instanceof ApiError ? e.message : MSG.network);
+      }
+    },
+    [onError],
+  );
+
   const stop = useCallback(() => {
     const v = viewing.current;
     if (!v) return;
@@ -301,7 +314,7 @@ export function useChat(onError: (message: string) => void) {
   }, [activate, leave, refreshList]);
 
   return useMemo(
-    () => ({ conversations, activeId, messages, busy, loading, working, unseen, open, send, ask, decide, stop, rename, remove, clearAll }),
-    [conversations, activeId, messages, busy, loading, working, unseen, open, send, ask, decide, stop, rename, remove, clearAll],
+    () => ({ conversations, activeId, messages, busy, loading, working, unseen, open, send, ask, decide, editEvidence, stop, rename, remove, clearAll }),
+    [conversations, activeId, messages, busy, loading, working, unseen, open, send, ask, decide, editEvidence, stop, rename, remove, clearAll],
   );
 }

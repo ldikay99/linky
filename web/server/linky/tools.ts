@@ -215,11 +215,12 @@ async function restoreEvidence(ctx: ToolContext, refs: EvidenceRef[]): Promise<T
 function cardLabel(previewText: string): string | undefined {
   try {
     const j = JSON.parse(previewText) as Record<string, unknown>;
-    const p = (j.preview ?? j) as { kind?: string; parentId?: number; mostrarAlUsuario?: unknown };
+    const p = (j.preview ?? j) as { kind?: string; mostrarAlUsuario?: unknown };
     const lines = Array.isArray(p.mostrarAlUsuario) ? p.mostrarAlUsuario.map(String) : [];
     if (p.kind === "update") return /^Actualizar ([^()]*?) \(/.exec(lines[0] ?? "")?.[1]?.trim();
     const title = /^Título: (.*)$/.exec(lines.find((l) => l.startsWith("Título: ")) ?? "")?.[1];
-    return title ? `Task nueva «${title}»${p.parentId ? ` bajo la HU #${p.parentId}` : ""}` : undefined;
+    const parent = /^Crear Task bajo la HU #(\d+)/.exec(lines[0] ?? "")?.[1];
+    return title ? `Task nueva «${title}»${parent ? ` bajo la HU #${parent}` : ""}` : undefined;
   } catch {
     return undefined;
   }
@@ -239,7 +240,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       return { ok: false, text: JSON.stringify(errorOutput(e)) };
     }
     assertEvidenceInside(input.day, evidenceRoot(ctx));
-    const dayRefs = refsOf(ctx.ws, ((input.day as { activities?: Array<{ evidenceImages?: unknown[] }> })?.activities ?? []).flatMap((a) => (Array.isArray(a.evidenceImages) ? a.evidenceImages : [])));
+    // Cada foto del plan, ligada a la actividad (Task u HU) de la que es evidencia.
+    const dayRefs = ((input.day as { activities?: Array<{ title?: string; workItemId?: number; workItemType?: string; evidenceImages?: unknown[] }> })?.activities ?? []).flatMap((a) =>
+      refsOf(ctx.ws, Array.isArray(a.evidenceImages) ? a.evidenceImages : []).map((r) => ({ ...r, to: a.workItemId ? `${a.workItemType ?? "Task"} #${a.workItemId} «${a.title ?? ""}»` : `Actividad «${a.title ?? ""}»` })),
+    );
     const gone = await restoreEvidence(ctx, dayRefs);
     if (gone) return gone;
     const outFile = path.join(ctx.ws.scratchDir, `preview-${randomUUID()}.json`);
@@ -403,7 +407,9 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
   }
   const preview = approvalPreview(name, history);
   if (!preview) return { title, summary: [], blocked: "No hay una vista previa vigente de esta escritura. Pide una nueva antes de permitirla.", ...base };
-  return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined, ...base };
+  // El plan del día: cada foto con la actividad (Task u HU) a la que va. Se ven en la tarjeta; para cambiarlas se pide otro plan.
+  const day = name === "azure_day_apply" && history.dayEvidence?.length ? { evidenceLocked: true, evidence: history.dayEvidence.map((e) => ({ id: e.id, name: e.name, mediaType: imageType(e.name), ...(e.to ? { to: e.to } : {}) })) } : {};
+  return { title, summary: summaryLines(preview), shown: snapshotOf(preview) ?? undefined, ...day, ...base };
 }
 
 /** La tarjeta de cualquier escritura que pide el modelo. */

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApprovalPart, Attachment, NoticePart, PermissionMode, SessionInfo } from "../../../../shared/protocol";
 import type { ChatState } from "../../state/useChat";
 import { HelloMascot, Mascot } from "../../ui/brand";
@@ -54,6 +54,13 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
   const about = (p: ApprovalPart) => p.summary.find((l) => l.startsWith("Título: "))?.slice(8) ?? p.fields?.[0]?.value ?? p.summary[0] ?? "";
   const showWaiting = () => document.getElementById(`permiso-${waiting[0]?.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const lastId = chat.messages[chat.messages.length - 1]?.id;
+  // Para las tarjetas de Tasks: las fotos de la conversación y las demás tarjetas que esperan permiso (a donde se puede pasar una foto).
+  const evidence = useMemo(() => {
+    const seen = new Set<string>();
+    const photos = chat.messages.flatMap((m) => m.attachments ?? []).filter((a) => a.kind === "image" && !seen.has(a.id) && seen.add(a.id));
+    const cards = chat.messages.flatMap((m) => (m.parts ?? []).filter((p): p is ApprovalPart => p.type === "approval" && p.status === "pending" && p.evidence !== undefined));
+    return { photos, cards };
+  }, [chat.messages]);
 
   return (
     <main
@@ -117,7 +124,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         ) : (
           <div className="thread">
             {chat.messages.map((m) => (
-              <Message key={m.id} m={m} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={onOpenFile} onAction={onAction} />
+              <Message key={m.id} m={m} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={onOpenFile} onAction={onAction} evidence={evidence} onEvidence={chat.editEvidence} />
             ))}
             {chat.busy && chat.messages[chat.messages.length - 1]?.role === "user" && (
               <div className="msg msg--assistant">
@@ -154,7 +161,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         <div className="dropzone__card">
           <Icon name="paperclip" size={26} />
           <p>Suelta tus evidencias aquí</p>
-          <span>Imágenes, PDF, Word, Excel, PowerPoint y texto</span>
+          <span>Fotos, documentos, hojas, correos, audio y video</span>
         </div>
       </div>
     </main>

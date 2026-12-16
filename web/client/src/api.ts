@@ -8,7 +8,7 @@ import type { AzureApplied, AzureBoard, AzureDetail, AzureProposal, LeaderReques
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
-import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -216,6 +216,8 @@ export const api = {
   checkReminders: () => request<ReminderView>("POST", "/api/reminders/check", {}),
 
   preview: (id: string) => request<FilePreview>("GET", `/api/files/${id}/preview`),
+  /** Una foto de evidencia en la tarjeta de permiso de una Task: pasarla a otra, quitarla o agregarla. Devuelve las tarjetas que cambiaron. */
+  editEvidence: (approvalId: string, change: EvidenceEdit) => request<{ parts: ApprovalPart[] }>("POST", `/api/approvals/${approvalId}/evidence`, change),
   fileUrl: (id: string, download = false) => `/api/files/${id}${download ? "?download=1" : ""}`,
 };
 

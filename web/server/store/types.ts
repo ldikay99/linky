@@ -97,7 +97,7 @@ export const DEFAULT_REMINDER_HOUR = "18:00";
  * `summary` resume lo anterior a `summarizedUpTo` (el historial completo nunca se borra; solo deja de enviarse).
  */
 /** Una foto de evidencia: el adjunto cifrado y su copia descifrada del turno (ver linky/evidence.ts). */
-export type EvidenceRef = { id: string; name: string; path: string };
+export type EvidenceRef = { id: string; name: string; path: string; /** Solo en el plan del día: la actividad a la que va. */ to?: string };
 
 /**
  * Vista previa de una Task. `evidence`: las fotos ligadas a ella (visibles y editables en la tarjeta); `input`: lo que se

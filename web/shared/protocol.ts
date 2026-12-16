@@ -40,10 +40,12 @@ export type ApprovalCard = {
   target?: string;
   /** Fotos de evidencia ligadas a esa Task o HU; visibles y editables antes de permitir. Solo en las tarjetas de Tasks. */
   evidence?: EvidencePhoto[];
+  /** Las fotos se ven pero no se cambian aquí (el plan del día): para cambiarlas se pide otro plan. */
+  evidenceLocked?: boolean;
 };
 
 /** Una foto de evidencia en la tarjeta de permiso: es un adjunto de la conversación. */
-export type EvidencePhoto = { id: string; name: string; mediaType: string };
+export type EvidencePhoto = { id: string; name: string; mediaType: string; /** A qué actividad va (plan del día). */ to?: string };
 
 /** Cambio de una foto de evidencia: pasarla a otra tarjeta (`to`: id de su permiso), quitarla (null) o agregarla a esta. */
 export type EvidenceEdit = { attachmentId: string; to: string | null };

@@ -142,6 +142,17 @@ const P = {
       <path d="m4 17 4.6-4.4a1.6 1.6 0 0 1 2.2 0L16 17.5M14 15.4l1.6-1.5a1.6 1.6 0 0 1 2.2 0l2.2 2" />
     </>
   ),
+  audio: (
+    <>
+      <path d="M4.5 10v4M8.5 7v10M12.5 4.5v15M16.5 8v8M20 10.5v3" />
+    </>
+  ),
+  video: (
+    <>
+      <rect x="3.5" y="5.5" width="17" height="13" rx="3" />
+      <path d="m10.5 9.4 4.2 2.6-4.2 2.6V9.4Z" />
+    </>
+  ),
   code: <path d="M8.5 7.5 4 12l4.5 4.5M15.5 7.5 20 12l-4.5 4.5M13.2 5.5l-2.4 13" />,
   mail: (
     <>
@@ -287,6 +298,14 @@ export function kindIcon(kind: string): IconName {
       return "slides";
     case "text":
       return "code";
+    case "audio":
+      return "audio";
+    case "video":
+      return "video";
+    case "email":
+      return "mail";
+    case "doc":
+      return "fileText";
     default:
       return "file";
   }

@@ -3,18 +3,16 @@ import { composeDictation } from "../../../../shared/dictation";
 import { formatCount } from "../../../../shared/limits";
 import { MSG } from "../../../../shared/messages";
 import type { Attachment, PermissionMode } from "../../../../shared/protocol";
-import { ACCEPTED_EXT, LIMITS, extOf } from "../../../../shared/schemas";
+import { LIMITS } from "../../../../shared/schemas";
+import { ARCHIVE_EXT, archiveKind } from "../../../../shared/archives";
 import { ApiError, uploadFile } from "../../api";
-import { seedFile } from "../../fileCache";
+import { getFile, seedFile } from "../../fileCache";
 import { Tooltip } from "../../ui/floating";
 import { Icon, kindIcon } from "../../ui/icons";
 import { IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
 import { optimizeImage } from "./optimize";
 import { PermissionPicker } from "./PermissionPicker";
 import { useVoice } from "./useVoice";
-
-export const ACCEPT = ACCEPTED_EXT.map((e) => `.${e}`).join(",");
-const ACCEPTED = new Set<string>(ACCEPTED_EXT);
 
 type Pending = {
   key: string;
@@ -24,7 +22,11 @@ type Pending = {
   optimized?: boolean;
   att?: Attachment;
   error?: string;
+  /** false: reintentar no cambia nada (formato rechazado); no se ofrece. */
+  retryable?: boolean;
   thumb?: string;
+  /** Copia que guardó el servidor cuando convirtió la imagen (HEIC, TIFF…): es de la caché, no se libera aquí. */
+  convertedUrl?: string;
   ctrl: AbortController;
 };
 
@@ -167,7 +169,17 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   /** Optimiza (si es imagen grande) y sube; si se detiene o se cae la red, reintenta una vez sola. */
   const upload = useCallback(
     async (key: string, original: File, ctrl: AbortController) => {
-      patch(key, { status: "preparing", progress: 0, error: undefined });
+      patch(key, { status: "preparing", progress: 0, error: undefined, retryable: undefined });
+      // Un comprimido (rar, 7z, gzip, tar…) se reconoce por sus primeros bytes y no llega a subirse. El ZIP lo decide el
+      // servidor: Word, Excel y las apps de Apple son ZIP por dentro.
+      const arch = archiveKind(new Uint8Array(await original.slice(0, 512).arrayBuffer()));
+      if (arch) {
+        const ext = /\.([a-z0-9]{1,8})$/i.exec(original.name)?.[1].toLowerCase();
+        const message = MSG.fileArchive(original.name, arch, ext && !(ARCHIVE_EXT as readonly string[]).includes(ext) ? ext : undefined);
+        patch(key, { status: "error", error: message, retryable: false });
+        toast("error", message);
+        return;
+      }
       const { file, optimized } = await optimizeImage(original).catch(() => ({ file: original, optimized: false }));
       if (ctrl.signal.aborted) return;
       if (file.size > maxUploadMb * 1024 * 1024) {
@@ -178,7 +190,9 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           const att = await uploadFile(file, (r) => patch(key, { progress: r }), ctrl.signal);
-          seedFile(att.id, file); // el visor abre al instante, sin volver a descargar
+          // Si el servidor convirtió la imagen (HEIC, TIFF…), lo guardado ya no es este archivo: se pide ya convertido.
+          if (att.note) void getFile(att.id).then((e) => patch(key, { convertedUrl: e.url }), () => undefined);
+          else seedFile(att.id, file); // el visor abre al instante, sin volver a descargar
           patch(key, { status: "done", att, progress: 1 });
           return;
         } catch (e) {
@@ -188,8 +202,9 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
             patch(key, { progress: 0 });
             continue;
           }
-          patch(key, { status: "error", error: (e as Error).message });
-          toast("error", `${original.name}: ${(e as Error).message}`);
+          patch(key, { status: "error", error: (e as Error).message, retryable: !(e instanceof ApiError) || e.status === 0 || e.status >= 500 });
+          // Los mensajes de archivo ya dicen cuál es («nombre»): no se repite.
+          toast("error", (e as Error).message.includes(original.name) ? (e as Error).message : `${original.name}: ${(e as Error).message}`);
           return;
         }
       }
@@ -203,14 +218,6 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       let room = LIMITS.attachments - pendingRef.current.filter((p) => p.status !== "error").length;
       const added: Pending[] = [];
       for (const file of files) {
-        if (file.type.startsWith("video/") || file.type.startsWith("audio/")) {
-          toast("error", `${file.name}: ${MSG.fileVideo}`);
-          continue;
-        }
-        if (!ACCEPTED.has(extOf(file.name))) {
-          toast("error", `${file.name}: ${MSG.fileType}`);
-          continue;
-        }
         // Las imágenes grandes se reducen antes de subir; el resto debe caber tal cual.
         if (file.size > max && !/^image\/(jpeg|png|webp|bmp|avif)$/.test(file.type)) {
           toast("error", `${file.name}: ${MSG.fileTooBig(maxUploadMb)}`);
@@ -294,7 +301,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
     if (p.status === "error") return p.error ?? MSG.internal;
     if (p.status === "preparing") return "Preparando…";
     if (p.status === "uploading") return `Subiendo ${Math.round(p.progress * 100)}%`;
-    return `${formatBytes(p.att?.size ?? p.file.size)}${p.optimized ? " · optimizada" : ""}`;
+    return `${formatBytes(p.att?.size ?? p.file.size)}${p.optimized ? " · optimizada" : ""}${p.att?.note ? ` · ${p.att.note}` : ""}`;
   };
 
   return (
@@ -323,20 +330,20 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
           {pending.map((p) => (
             <div key={p.key} className={`chip chip--${p.status}`}>
               <button type="button" className="chip__body" onClick={() => p.att && onOpen(p.att)} disabled={!p.att} title={p.error ?? p.file.name}>
-                {p.thumb ? (
-                  <img src={p.thumb} alt="" className="chip__thumb" decoding="async" />
+                {p.thumb || p.convertedUrl ? (
+                  <img src={p.convertedUrl ?? p.thumb} alt="" className="chip__thumb" decoding="async" />
                 ) : (
                   <span className="chip__icon">
                     <Icon name={kindIcon(p.att?.kind ?? "file")} size={18} />
                   </span>
                 )}
                 <span className="chip__meta">
-                  <span className="chip__name">{p.file.name}</span>
+                  <span className="chip__name">{p.att?.name ?? p.file.name}</span>
                   <span className="chip__sub">{status(p)}</span>
                 </span>
               </button>
               {(p.status === "uploading" || p.status === "preparing") && <span className={`chip__bar ${p.status === "preparing" ? "is-indeterminate" : ""}`} style={p.status === "uploading" ? { transform: `scaleX(${Math.max(0.02, p.progress)})` } : undefined} />}
-              {p.status === "error" && (
+              {p.status === "error" && p.retryable !== false && (
                 <button type="button" className="chip__retry" onClick={() => retry(p)}>
                   <Icon name="refresh" size={12} /> {MSG.uploadRetry}
                 </button>
@@ -354,7 +361,6 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
           ref={fileInput}
           type="file"
           multiple
-          accept={ACCEPT}
           hidden
           onChange={(e) => {
             addFiles(Array.from(e.target.files ?? []));

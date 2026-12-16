@@ -70,7 +70,7 @@ export async function editEvidence(deps: EvidenceDeps, user: UserRow, approvalId
     const parts: ApprovalPart[] = [];
     for (const { row: r, hash } of built) {
       const { shown: _s, key: _k, backing: _b, ...card } = approvalCard(TOOL, history, { snapshot: hash });
-      await store.updateApproval(user.id, r.id, { ...r.input, shownPreview: hash, summary: card.summary[0] ?? "" });
+      await store.updateApproval(user.id, r.id, { ...r.input, shownPreview: hash, ...(r.input.snapshot !== undefined ? { snapshot: hash } : {}), summary: card.summary[0] ?? "" });
       const part = transcript.flatMap((m) => m.parts ?? []).find((p): p is ApprovalPart => p.type === "approval" && p.id === r.id);
       if (part) {
         Object.assign(part, card);

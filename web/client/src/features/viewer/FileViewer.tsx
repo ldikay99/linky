@@ -182,6 +182,27 @@ function PdfView({ att }: { att: Attachment }) {
   );
 }
 
+/** Audio y video: se reproducen con los controles del navegador, desde la copia que ya se descargó. */
+function MediaView({ att }: { att: Attachment }) {
+  const [src, setSrc] = useState<string | null>(() => cachedUrl(att.id));
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void getFile(att.id).then((e) => alive && setSrc(e.url), (e) => alive && setError(openError(e)));
+    return () => {
+      alive = false;
+    };
+  }, [att]);
+  if (error) return <p className="muted pad">{error}</p>;
+  if (!src) return <div className="center pad"><Spinner size={26} /></div>;
+  return (
+    <div className="v-media">
+      {att.kind === "video" ? <video src={src} controls preload="metadata" playsInline aria-label={att.name} /> : <audio src={src} controls preload="metadata" aria-label={att.name} />}
+      <p className="muted small">Si no suena o no se ve, descárgalo: tu navegador puede no reconocer este formato.</p>
+    </div>
+  );
+}
+
 function colName(i: number) {
   let s = "";
   for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
@@ -199,6 +220,15 @@ function PreviewView({ att }: { att: Attachment }) {
     };
   }, [att]);
   if (!p) return <div className="center pad"><Spinner size={26} /></div>;
+  if (p.kind === "image") {
+    // La vista previa que trae el paquete (Pages, Numbers, Keynote): una imagen sola, con lo que no se pudo leer.
+    return (
+      <div className="v-preview">
+        <img src={`data:${p.mediaType};base64,${p.base64}`} alt={att.name} />
+        {p.note && <p className="muted small pad">{p.note}</p>}
+      </div>
+    );
+  }
   if (p.kind === "html") return <article className="v-doc" dangerouslySetInnerHTML={{ __html: sanitize(p.html, { allowImages: true }) }} />;
   if (p.kind === "text") {
     const lines = p.text.split("\n");
@@ -312,7 +342,7 @@ export function FileViewer({ items, index, onClose, onIndex }: { items: Attachme
             </div>
           </header>
           <div className="viewer__body" key={att.id}>
-            {att.kind === "image" ? <ImageView att={att} /> : att.kind === "pdf" ? <PdfView att={att} /> : <PreviewView att={att} />}
+            {att.kind === "image" ? <ImageView att={att} /> : att.kind === "pdf" ? <PdfView att={att} /> : att.kind === "audio" || att.kind === "video" ? <MediaView att={att} /> : <PreviewView att={att} />}
           </div>
         </div>
       )}

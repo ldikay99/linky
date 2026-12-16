@@ -9,16 +9,17 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 2. [Primer ingreso](#primer-ingreso)
 3. [Conectar Azure, Google y Ripor](#conectar-azure-google-y-ripor)
 4. [Registrar tu día por chat](#registrar-tu-día-por-chat)
-5. [Registrar tu día por CLI o MCP](#registrar-tu-día-por-cli-o-mcp)
-6. [Aprobar](#aprobar)
-7. [Ripor del mes](#ripor-del-mes)
-8. [Gestionar Azure](#gestionar-azure)
-9. [Informe de horas del sprint](#informe-de-horas-del-sprint)
-10. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
-11. [Alertas](#alertas)
-12. [Reglas del área en Azure](#reglas-del-área-en-azure)
-13. [Reglas de la jornada](#reglas-de-la-jornada)
-14. [Preguntas frecuentes](#preguntas-frecuentes)
+5. [Adjuntar archivos](#adjuntar-archivos)
+6. [Registrar tu día por CLI o MCP](#registrar-tu-día-por-cli-o-mcp)
+7. [Aprobar](#aprobar)
+8. [Ripor del mes](#ripor-del-mes)
+9. [Gestionar Azure](#gestionar-azure)
+10. [Informe de horas del sprint](#informe-de-horas-del-sprint)
+11. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+12. [Alertas](#alertas)
+13. [Reglas del área en Azure](#reglas-del-área-en-azure)
+14. [Reglas de la jornada](#reglas-de-la-jornada)
+15. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -139,10 +140,46 @@ Escribe o dicta (micrófono del cuadro de mensaje, o `Ctrl`/`⌘` + `Shift` + `E
 | «¿Qué me falta en Ripor este mes?» | Lista los días pendientes |
 | «Estado» | Revisa tus conexiones (`doctor`) |
 
-Puedes adjuntar fotos y archivos como evidencia.
+Puedes adjuntar fotos y archivos como evidencia ([Adjuntar archivos](#adjuntar-archivos)).
 
 <p align="center">
   <img src="assets/web-dia.png" alt="El asistente resume el día" width="720">
+</p>
+
+## Adjuntar archivos
+
+Con el clip, arrastrando o pegando. Linky mira el contenido de cada archivo, no su nombre: un archivo con la extensión
+equivocada se acepta o se rechaza por lo que realmente es. Hasta 12 por mensaje y 25 MB cada uno (el límite lo fija tu
+administrador).
+
+| Tipo | Qué pasa |
+|---|---|
+| **Imágenes**: JPEG, PNG, GIF, WebP, HEIC y HEIF (iPhone), AVIF, TIFF, BMP, ICO | Las que la IA y Azure no leen (HEIC, AVIF, TIFF, BMP, ICO) se guardan convertidas a JPEG o PNG, y el chip lo dice. Las muy grandes se reducen a 2560 px por lado |
+| **Fotos RAW de cámara** (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF…) | Se guarda la vista previa JPEG que trae el archivo; los datos del sensor no se leen. Si no trae vista previa, se rechaza |
+| **SVG** | Se guarda tal cual y el asistente lo lee como texto (no lo dibuja) |
+| **PDF**, **Word** (.docx, .doc), **Excel** (.xlsx, .xls), **PowerPoint** (.pptx, .ppt) | El asistente lee el texto, las hojas (hasta 2000 filas y 60 columnas por hoja) y las diapositivas con sus notas. Las imágenes y gráficos dentro de los documentos no se leen |
+| **OpenDocument** (.odt, .ods, .odp) y **RTF** | Igual: se lee el texto |
+| **Pages, Numbers y Keynote** | Su texto está en un formato que Linky no lee; sí se ve la vista previa que trae el paquete, y el asistente la recibe si su modelo lee imágenes |
+| **Texto, CSV, JSON, Markdown y código** | Se leen completos (hasta 400 000 caracteres). Los CSV de Excel en español (con «;» y tildes) también |
+| **Correos** (.eml, .msg) | Se leen el remitente, los destinatarios, la fecha, el asunto y el cuerpo; de los adjuntos del correo se lista el nombre y no se abren |
+| **Audio y video** | Se guardan, se pueden reproducir y adjuntar. Si el servidor tiene transcripción, el asistente recibe lo que se dice (hasta 12 MB); si no, o si no se pudo, recibe ese hecho y no inventa el contenido. Del video solo se transcribe el audio |
+
+**Comprimidos** (zip, rar, 7z, gz, tar, bz2, xz, iso…) no se adjuntan: Linky responde con un mensaje claro, también si
+el archivo se llama `.pdf` o `.jpg`. Los documentos de Word, Excel, PowerPoint, OpenDocument y las apps de Apple son ZIP por dentro y sí se
+aceptan. Abre el comprimido y adjunta cada archivo por separado.
+
+Un archivo dañado, protegido con contraseña o demasiado pesado de procesar no tumba nada: si es una imagen se rechaza con
+el motivo; si es un documento se guarda y el chip avisa «No se pudo leer su contenido: el asistente no lo verá». Lo
+que el asistente no pudo leer de un archivo se lo dice Linky tal cual, para que no lo adivine.
+
+### Fotos de evidencia en una Task
+
+Cuando Linky prepara una Task con fotos, la tarjeta de permiso muestra **cada foto** (miniatura y nombre) y **a qué Task
+o HU va**. Antes de permitir puedes **quitar** una foto, **pasarla a otra Task** que también espera permiso o **agregar**
+una foto de la conversación; la vista previa se rehace con ese cambio y **Permitir** escribe exactamente lo que ves.
+
+<p align="center">
+  <img src="assets/web-evidencia-tarjeta.png" alt="Tarjeta de permiso de dos Tasks con sus fotos de evidencia" width="720">
 </p>
 
 ## Registrar tu día por CLI o MCP
