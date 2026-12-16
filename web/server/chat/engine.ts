@@ -409,7 +409,9 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     embedder: deps.ai.embedder,
     onUsage: (n) => deps.ai.embedUsed?.(user.id, n),
   }));
-  ctx.linkChat = (c) => sink.pushPart({ type: "notice", tone: "info", text: `De otro chat: «${c.title}»`, action: "open-chat", chatId: c.id });
+  // El enlace a otro chat sale debajo de la herramienta que lo leyó, cuando termina.
+  const links: Array<{ id: string; title: string }> = [];
+  ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version });
   const result = streamText({
@@ -443,6 +445,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
         if (!started.has(part.toolCallId)) break;
         const out = typeof part.output === "string" ? part.output : JSON.stringify(part.output);
         sink.patchTool(part.toolCallId, { status: out.startsWith("ERROR:") ? "error" : "done", output: clip(out, 20_000), ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
+        for (const c of links.splice(0)) sink.pushPart({ type: "notice", tone: "info", text: `De otro chat: «${c.title}»`, action: "open-chat", chatId: c.id });
         break;
       }
       case "tool-error":
