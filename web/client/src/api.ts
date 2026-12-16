@@ -7,6 +7,7 @@ import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
+import type { BridgeSetup, BridgeStatus, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit } from "../../shared/protocol";
 
@@ -163,6 +164,23 @@ export const api = {
   googleStart: () => request<{ url: string }>("POST", "/api/connectors/google/oauth/start", {}),
   googleFinish: (code: string, state: string) => request<{ ok: true; account: string }>("POST", "/api/connectors/google/oauth/finish", { code, state }),
   googleDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/oauth/disconnect", {}),
+  bridgeStart: () => request<{ url: string }>("POST", "/api/connectors/google/puente/start", {}),
+  bridgeStatus: () => request<BridgeStatus>("GET", "/api/connectors/google/puente"),
+  bridgeDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/puente/disconnect", {}),
+  bridgeSetup: () => request<BridgeSetup>("GET", "/api/admin/google/bridge"),
+  saveBridge: (url: string) => request<{ ok: true }>("PUT", "/api/admin/google/bridge", { url }),
+  sheets: () => request<SheetsView>("GET", "/api/sheets"),
+  linkSheet: (enlace: string) => request<SheetView>("POST", "/api/sheets", { enlace }),
+  unlinkSheet: (id: string) => request<{ ok: true }>("DELETE", `/api/sheets/${id}`),
+  shareSheet: (id: string, body: { personas: Array<{ persona: string; gid: number; encabezado: number; limite: SheetLimit }> }) => request<SheetsView>("PUT", `/api/sheets/${id}/shares`, body),
+  undoSheetChange: (id: string) => request<SheetPreview>("POST", `/api/sheets/changes/${id}/undo`, {}),
+  applySheetChange: (id: string, snapshot: string) => request<{ ok: true }>("POST", `/api/sheets/changes/${id}/apply`, { snapshot }),
+  confirmSheetChange: (id: string, quedo: boolean) => request<{ ok: true }>("POST", `/api/sheets/changes/${id}/confirm`, { quedo }),
+  chatSpace: () => request<{ espacio: { nombre: string; propio: boolean; equipo: boolean } | null; puedeCompartir: boolean }>("GET", "/api/connectors/chat/space"),
+  setChatSpace: (body: { enlace: string; nombre: string; equipo: boolean }) => request<{ ok: true }>("PUT", "/api/connectors/chat/space", body),
+  removeChatSpace: () => request<{ ok: true }>("DELETE", "/api/connectors/chat/space"),
+  riporButton: () => request<{ boton: string; minutos: number; desde: number }>("POST", "/api/connectors/ripor/button", {}),
+  riporButtonUsed: (desde: number) => request<{ conectado: boolean }>("GET", `/api/connectors/ripor/button?desde=${desde}`),
   connectRipor: (session: string) => request<{ ok: true }>("POST", "/api/connectors/ripor/session", { session }),
   connectCalendar: (address: string) => request<{ ok: true }>("POST", "/api/connectors/calendar", { address }),
   disconnectCalendar: () => request<{ ok: true }>("POST", "/api/connectors/calendar/disconnect", {}),

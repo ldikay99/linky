@@ -9,6 +9,7 @@ import "./styles/hours.css";
 import "./styles/azure.css";
 import "./styles/ai.css";
 import "./styles/work.css";
+import "./styles/connectors.css";
 import "./styles/forms.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
