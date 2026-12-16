@@ -131,6 +131,18 @@ describe("Word (.docx)", () => {
     expect(Object.keys(files).some((n) => /\.(png|jpe?g|emf)$/.test(n))).toBe(false);
   });
 
+  it("las barras y las áreas parten de cero: recortar el eje exagera las diferencias; una línea sí puede acercarse", async () => {
+    const axis = async (tipo: string, valores: number[]) => {
+      const b = await buildDocument({ formato: "docx", titulo: "Horas", secciones: [{ titulo: "Semanas", bloques: [{ tipo: "grafica", grafica: tipo, categorias: ["Semana 1", "Semana 2"], series: [{ nombre: "Horas", valores }] }] }] }, who);
+      const files = unzipSync(b.bytes);
+      return /<c:valAx>.*?<c:scaling>(.*?)<\/c:scaling>/.exec(strFromU8(files[Object.keys(files).find((n) => /charts\/chart\d+\.xml$/.test(n))!]))![1];
+    };
+    for (const t of ["columnas", "barras", "areas"]) expect(await axis(t, [48, 52]), t).toContain('<c:min val="0"/>');
+    expect(await axis("columnas", [-3, -1])).toContain('<c:max val="0"/>');
+    expect(await axis("columnas", [-3, 4])).not.toMatch(/c:(min|max) /);
+    expect(await axis("lineas", [48, 52])).not.toMatch(/c:(min|max) /);
+  });
+
   it("«Editar datos»: cada gráfica lleva su libro incrustado, que Excel (y read-excel-file) abren con los mismos datos", async () => {
     const b = await build("docx");
     const files = unzipSync(b.bytes);
