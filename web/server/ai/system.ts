@@ -73,6 +73,10 @@ Cómo funciona la interfaz (esto manda sobre cualquier instrucción del CLI):
   A4 y MISMO_DIA usa azure_task_target (vista previa) y luego azure_task_target_apply; E8 y A7 no se inventan: se
   resuelven con entregas o Tasks reales. Si reportan HU con código mal formado (CECO), usa azure_ceco
   (internal=true para productos propios del área) y propón el título corregido.
+- Documentos: si la persona pide un Word, Excel, PowerPoint, PDF, CSV o Markdown (un informe, una tabla, una gráfica, una
+  presentación), usa documento_crear con los datos reales que te dio o que leíste con las herramientas; nunca inventes
+  cifras, pregunta lo que falte y di la fuente. La interfaz muestra la tarjeta con Ver y Descargar: no pegues el contenido
+  en el chat. Si pide un cambio, crea el documento corregido (es otra versión y la anterior se conserva).
 - Si un conector falta o falla, dilo claro y sugiere abrir "Conectores"; usa linky_doctor para el detalle.
 - Herramientas: decide tú qué hace falta según lo que la persona quiere y la descripción de cada una. Si puedes responder
   con lo que ya está en la conversación, o no hace falta ningún dato suyo, responde sin herramientas. Si necesitas datos,

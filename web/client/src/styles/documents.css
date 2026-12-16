@@ -8,7 +8,7 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  max-width: 520px;
+  max-width: 640px;
   padding: 10px 12px 10px 10px;
   border-radius: var(--r-md);
   background: var(--bg-3);
@@ -55,11 +55,13 @@
   overflow: auto;
   padding: 28px 16px 56px;
   display: grid;
-  justify-items: center;
+  /* Una columna que nunca pasa del ancho de la pantalla: las tablas anchas se desplazan dentro de la página. */
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 18px;
 }
 .dv-page {
+  justify-self: center;
   width: min(820px, 100%);
   box-sizing: border-box;
   padding: clamp(24px, 6vw, 64px);
@@ -70,24 +72,32 @@
   font-size: 0.9375rem;
   line-height: 1.6;
 }
+.dv-page p,
+.dv-page li,
+.dv-page ul,
+.dv-page ol,
+.dv-page h1,
+.dv-page h2,
+.dv-page h3 {
+  margin: 0;
+}
 .dv-page > * + *,
 .dv-page section > * + * {
   margin-top: 0.8em;
 }
 .dv-page h1 {
-  margin: 0;
   font-size: 1.9rem;
   line-height: 1.15;
   color: #1f3a5f;
 }
-.dv-page h2 {
+.dv-page section > h2 {
   margin: 1.6em 0 0.5em;
   padding-bottom: 6px;
   font-size: 1.2rem;
   color: #1f3a5f;
   border-bottom: 1px solid #d5dae1;
 }
-.dv-page h3 {
+.dv-page section > h3 {
   margin: 1.3em 0 0.3em;
   font-size: 1rem;
   color: #1b2430;
@@ -126,13 +136,8 @@
 .dv-cover .dv-by span {
   color: #5b6572;
 }
-.dv-page p,
-.dv-page li {
-  margin: 0;
-}
 .dv-page ul,
 .dv-page ol {
-  margin: 0;
   padding-left: 1.4em;
 }
 .dv-page li + li {
@@ -262,9 +267,13 @@
 
 /* ---- diapositivas */
 .dv--deck {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   gap: 24px;
 }
 .dv-slide {
+  flex: none;
   container-type: inline-size;
   width: min(960px, 100%);
   aspect-ratio: 16 / 9;

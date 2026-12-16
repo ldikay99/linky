@@ -96,7 +96,7 @@ function ImageView({ att }: { att: Attachment }) {
   );
 }
 
-type PdfDoc = { numPages: number; getPage(n: number): Promise<{ getViewport(o: { scale: number }): { width: number; height: number }; render(o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas?: HTMLCanvasElement }): { promise: Promise<void>; cancel(): void } }>; destroy(): Promise<void> };
+type PdfDoc = { numPages: number; getPage(n: number): Promise<{ getViewport(o: { scale: number }): { width: number; height: number }; render(o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas?: HTMLCanvasElement }): { promise: Promise<void>; cancel(): void } }> };
 
 function PdfPage({ doc, n, scale }: { doc: PdfDoc; n: number; scale: number }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -144,7 +144,7 @@ function PdfView({ att }: { att: Attachment }) {
   const [scale, setScale] = useState(1.1);
   useEffect(() => {
     let alive = true;
-    let loaded: PdfDoc | null = null;
+    let task: { destroy(): Promise<void> } | null = null;
     (async () => {
       try {
         const pdfjs = await import("pdfjs-dist");
@@ -152,7 +152,9 @@ function PdfView({ att }: { att: Attachment }) {
         pdfjs.GlobalWorkerOptions.workerSrc = worker;
         // Copia de los bytes: pdf.js transfiere el buffer a su worker y la caché debe seguir intacta.
         const data = new Uint8Array(await (await getFile(att.id)).blob.arrayBuffer());
-        loaded = (await pdfjs.getDocument({ data, enableXfa: false, cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/", wasmUrl: "/pdfjs/wasm/" }).promise) as unknown as PdfDoc;
+        const opened = pdfjs.getDocument({ data, enableXfa: false, cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/", wasmUrl: "/pdfjs/wasm/" });
+        task = opened;
+        const loaded = (await opened.promise) as unknown as PdfDoc;
         if (alive) setDoc(loaded);
       } catch (e) {
         if (alive) setError(openError(e));
@@ -160,7 +162,8 @@ function PdfView({ att }: { att: Attachment }) {
     })();
     return () => {
       alive = false;
-      loaded?.destroy().catch(() => undefined);
+      // La tarea de carga es la que libera el documento y su lector (el documento mismo no se destruye).
+      void task?.destroy().catch(() => undefined);
     };
   }, [att]);
   if (error) return <p className="muted pad">{error}</p>;
