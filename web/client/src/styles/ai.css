@@ -37,6 +37,12 @@
   justify-content: space-between;
   gap: 10px;
 }
+.ai-provider__head > :first-child {
+  min-width: 0;
+}
+.ai-provider__head .btn {
+  flex: none;
+}
 .ai-provider__head strong {
   margin-right: 6px;
 }
@@ -71,12 +77,12 @@
   gap: 8px;
 }
 .ai-providers {
-  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
   align-items: start;
 }
 .ai-tasks {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));
   gap: 10px;
 }
 .ai-tasks .platform__card {

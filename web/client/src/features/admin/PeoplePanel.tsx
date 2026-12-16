@@ -177,7 +177,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
 
   return (
     <Overlay open={open} onClose={onClose} kind="sheet" label="Personas">
-      <div className="sheet">
+      <div className="sheet people-sheet">
         <header className="sheet__head">
           <div>
             <h2>Personas</h2>

@@ -92,7 +92,8 @@ export function Tooltip({ text, side = "top", disabled, children }: { text: stri
       (children.props.onMouseLeave as ((e: unknown) => void) | undefined)?.(e);
     },
     onFocus: (e: unknown) => {
-      show();
+      // Solo con el teclado: al abrir un panel el foco llega solo a un botón y su etiqueta no debe taparlo.
+      if (anchor.current?.matches(":focus-visible")) show();
       (children.props.onFocus as ((e: unknown) => void) | undefined)?.(e);
     },
     onBlur: (e: unknown) => {

@@ -848,3 +848,10 @@
     display: inline-grid;
   }
 }
+
+/* En celular toda hoja ocupa el ancho completo, también las que en escritorio son más anchas que las demás. */
+@media (max-width: 640px) {
+  .overlay__panel--sheet:has(.sheet) {
+    width: 100%;
+  }
+}

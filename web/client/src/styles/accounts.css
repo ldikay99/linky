@@ -1,18 +1,23 @@
 /* ---------- Acceso: iniciar sesión y crear contraseña ---------- */
+/* La página no se desplaza (la app ocupa la ventana): aquí lo hace la pantalla de acceso, y el margen automático la centra
+   sin cortar la parte de arriba cuando no cabe. */
 .auth {
-  min-height: 100%;
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 18px;
-  padding: 24px;
+  height: 100dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(10px, 2dvh, 18px);
+  padding: clamp(12px, 3dvh, 24px) max(16px, env(safe-area-inset-right)) max(clamp(12px, 3dvh, 24px), env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
   background: radial-gradient(1200px 600px at 50% -10%, #1c1c20 0%, var(--bg-1) 60%);
 }
 .auth__card {
-  width: min(400px, calc(100vw - 32px));
+  width: 100%;
+  max-width: 400px;
+  margin-top: auto;
   display: grid;
   gap: 6px;
-  padding: 28px 26px 24px;
+  padding: clamp(16px, 3.4dvh, 28px) clamp(16px, 6vw, 26px) clamp(16px, 3dvh, 24px);
   border-radius: var(--r-xl);
   background: var(--bg-2);
   box-shadow: var(--shadow-3), 0 0 0 1px var(--line-2) inset;
@@ -68,8 +73,28 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  margin-bottom: auto;
   color: var(--text-4);
   font-size: var(--fs-xs);
+}
+/* Ventanas bajas (portátiles con zoom, celular acostado): la marca pasa a una línea para que el formulario quepa. */
+@media (max-height: 700px) {
+  .auth__brand {
+    grid-auto-flow: column;
+    justify-content: center;
+    align-items: center;
+    margin-bottom: 2px;
+  }
+  .auth__brand > :first-child {
+    width: 40px;
+    height: 40px;
+  }
+  .auth__sub {
+    margin-bottom: 6px;
+  }
+  .auth__form {
+    gap: 10px;
+  }
 }
 
 /* ---------- Diálogo simple (cambiar contraseña) ---------- */
@@ -94,6 +119,9 @@
 }
 
 /* ---------- Personas (admin) ---------- */
+.overlay__panel--sheet:has(.people-sheet) {
+  width: min(760px, calc(100vw - 20px));
+}
 .people-tabs {
   display: flex;
   gap: 2px;
@@ -382,10 +410,13 @@
 
 @media (max-width: 860px) {
   .people-add {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .overlay__panel--sheet:has(.people-sheet) {
+    width: 100%;
   }
   .person {
-    flex-direction: column;
+    flex-flow: column nowrap;
     align-items: stretch;
   }
   .person__actions {
@@ -393,7 +424,8 @@
   }
   .person__area,
   .person__reset {
-    grid-template-columns: 1fr;
+    flex-basis: auto;
+    grid-template-columns: minmax(0, 1fr);
   }
   .audit-list li {
     grid-template-columns: 1fr;

@@ -169,6 +169,9 @@
 }
 
 /* ---------- Botones ---------- */
+.btn > svg {
+  flex: none;
+}
 .btn {
   --h: 38px;
   display: inline-flex;
