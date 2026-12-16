@@ -137,13 +137,13 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await box.waitFor();
 
     /** La persona pide algo; el modelo simulado arma el documento (o solo responde) y cierra con `closing`. */
-    async function ask(text: string, spec: unknown, closing: string) {
+    async function ask(text: string, spec: unknown, closing: string, tool = "documento_crear") {
       const base = turns.length;
       await box.fill(text);
       await page.getByRole("button", { name: "Enviar" }).click();
       await until("el turno del modelo", () => turns.length > base);
       turns[base].say("Lo armo. ");
-      turns[base].call("documento_crear", spec);
+      turns[base].call(tool, spec);
       turns[base].end();
       await until("la respuesta final", () => turns.length > base + 1);
       turns[base + 1].say(closing);
@@ -157,7 +157,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.first().waitFor();
     expect(await cards.count()).toBe(1);
     const card = cards.first();
-    expect(await card.innerText()).toMatch(/Informe de ventas del primer trimestre\.docx\s+Word · \d+(,\d)? KB/);
+    expect(await card.innerText()).toMatch(/Informe de ventas del primer trimestre\.docx\s+Word · \d páginas · \d+(,\d)? KB/);
     expect(await card.innerText()).not.toContain("Versión");
     const download = card.getByRole("link", { name: "Descargar" });
     const href = (await download.getAttribute("href"))!;
@@ -193,11 +193,12 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await shot(page, "vista-previa-grafica");
     await page.keyboard.press("Escape");
 
-    // Corregir: otra tarjeta, «Versión 2», y la primera sigue ahí.
-    await ask("Cambia el subtítulo por «Corregido»", sample("docx", { subtitulo: "Corregido" }), "Listo: corregí el subtítulo.");
+    // Corregir: solo lo que cambia. Otra tarjeta, «Versión 2», con lo que cambió; la primera sigue ahí.
+    await ask("No, una dona, y el subtítulo «Corregido»", { cambios: [{ accion: "poner", en: "s1.b6", valores: { grafica: "dona", series: [{ nombre: "Marzo", valores: [14.8, 12.1, 6.9, 9.4] }], colores: ["verde", "gris", "verde claro", "gris oscuro"] } }], subtitulo: "Corregido" }, "Listo: quedó como dona, con el subtítulo corregido.", "documento_cambiar");
     await page.locator(".doc-card").nth(1).waitFor();
     expect(await cards.count()).toBe(2);
-    expect(await cards.nth(1).innerText()).toMatch(/Informe de ventas del primer trimestre v2\.docx\s+Word · [\d,]+ KB · Versión 2/);
+    expect(await cards.nth(1).innerText()).toMatch(/Informe de ventas del primer trimestre v2\.docx\s+Word · \d páginas · [\d,]+ KB · Versión 2/);
+    expect(await cards.nth(1).getByRole("list", { name: "Qué cambió" }).innerText()).toContain("Gráfica «Ventas por región y mes»: tipo, de columnas a dona");
     await cards.nth(1).scrollIntoViewIfNeeded();
     await shot(page, "tarjetas-dos-versiones");
     await cards.nth(0).getByRole("button", { name: "Ver" }).click();
@@ -207,6 +208,10 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(1).getByRole("button", { name: "Ver" }).click();
     await viewer.locator(".dv-page").waitFor();
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Corregido");
+    expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de dona: Ventas por región y mes\./);
+    await viewer.locator(".dv-chart").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await sleep(150);
+    await shot(page, "dona-en-la-version-2");
     await page.keyboard.press("Escape");
 
     // Excel: hojas con fórmulas ya calculadas y la gráfica de la hoja.

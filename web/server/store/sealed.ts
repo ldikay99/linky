@@ -6,7 +6,7 @@
 import type { KeyRing } from "../security/crypto.js";
 import type { UiMessage } from "../../shared/protocol.js";
 import { normalized, termCounts, tokens } from "../memory/terms.js";
-import type { MemoryKind, RequestBody, StoredHistory } from "./types.js";
+import type { FileDocBody, MemoryKind, RequestBody, StoredHistory } from "./types.js";
 
 /** Entrada del índice de la memoria de una fila: huellas de sus términos con su frecuencia, largo y huella de recuerdo. */
 export type MemoryIndex = { terms: Buffer[]; tf: number[]; length: number; digest: Buffer | null };
@@ -25,6 +25,7 @@ export function sealer(keys: KeyRing) {
     transcript: json<UiMessage[]>("conv-transcript"),
     history: json<StoredHistory>("conv-history"),
     fileName: text("file-name"),
+    fileDoc: json<FileDocBody>("file-doc"),
     memoryText: text("mem"),
     memoryVector: json<number[]>("mem-vec"),
     /** Con la clave de quien pide: quien la recibe la lee porque el servidor la abre con ese id. */

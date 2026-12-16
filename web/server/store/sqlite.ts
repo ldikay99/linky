@@ -20,6 +20,7 @@ import {
   accountKeys,
   DEFAULT_REMINDER_HOUR,
   type FileRow,
+  type FileDoc,
   type FileUsage,
   type MemoryCandidate,
   type MemoryKind,
@@ -102,6 +103,16 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     digest: r.digest ? String(r.digest) : null,
     createdAt: Number(r.created_at),
   });
+  const toDoc = (userId: string, r: Row): FileDoc => ({
+    fileId: String(r.file_id),
+    userId,
+    rootId: String(r.root_id),
+    fromId: r.from_id === null ? null : String(r.from_id),
+    version: Number(r.version),
+    body: sealed.fileDoc.open(userId, String(r.file_id), buf(r.body)),
+    createdAt: Number(r.created_at),
+  });
+
   function fileUsage(userId: string): FileUsage {
     const r = db.prepare("SELECT COALESCE(SUM(size), 0) AS bytes, COUNT(*) AS n FROM files WHERE user_id = ?").get(userId) as Row;
     return { bytes: Number(r.bytes), files: Number(r.n) };
@@ -414,6 +425,14 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     conversationFiles: async (userId, conversationId) =>
       (db.prepare("SELECT file_id FROM file_links WHERE user_id = ? AND conversation_id = ?").all(userId, conversationId) as Row[]).map((r) => String(r.file_id)),
+    async addFileDoc(d) {
+      db.prepare("INSERT INTO file_docs (file_id, user_id, root_id, from_id, version, body, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)").run(d.fileId, d.userId, d.rootId, d.fromId, d.version, sealed.fileDoc.seal(d.userId, d.fileId, d.body), d.createdAt);
+    },
+    async fileDoc(userId, fileId) {
+      const r = db.prepare("SELECT * FROM file_docs WHERE user_id = ? AND file_id = ?").get(userId, fileId) as Row | undefined;
+      return r ? toDoc(userId, r) : null;
+    },
+    fileVersions: async (userId, rootId) => (db.prepare("SELECT * FROM file_docs WHERE user_id = ? AND root_id = ? ORDER BY created_at, version").all(userId, rootId) as Row[]).map((r) => toDoc(userId, r)),
     async purgeFiles(userId, rule) {
       const only = rule.only ? " AND id IN (SELECT value FROM json_each(?))" : "";
       const params: Array<string | number> = [userId, rule.expireBefore, rule.orphanBefore];

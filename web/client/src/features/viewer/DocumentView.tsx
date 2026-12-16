@@ -1,13 +1,17 @@
-import { Fragment, useMemo, useState } from "react";
-import { DOC_TEXT, chartAlt, formatChartValue, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR } from "../../../../shared/documents";
-import { chartScene } from "../../../../shared/chartScene";
+import { Fragment, useMemo, useState, type CSSProperties } from "react";
+import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR, type Theme } from "../../../../shared/documents";
+import { chartScene, chartSize } from "../../../../shared/chartScene";
 import "../../styles/documents.css";
 
 /** **Negrita** y *cursiva* de un texto. */
 function Inline({ text }: { text: string }) {
   return (
     <>
-      {parseInline(text).map((r, i) => (r.b ? <strong key={i}>{r.t}</strong> : r.i ? <em key={i}>{r.t}</em> : <Fragment key={i}>{r.t}</Fragment>))}
+      {parseInline(text).map((r, i) => (r.l ? (
+          <a key={i} href={r.l} target="_blank" rel="noopener noreferrer">
+            {r.t}
+          </a>
+        ) : r.b ? <strong key={i}>{r.t}</strong> : r.i ? <em key={i}>{r.t}</em> : <Fragment key={i}>{r.t}</Fragment>))}
     </>
   );
 }
@@ -43,16 +47,32 @@ function DataTable({ t, lang, cell }: { t: TableIR; lang: Lang; cell?: (r: numbe
   );
 }
 
+/** Los colores y la letra del documento, para que la hoja los use. */
+const themeVars = (t: Theme) =>
+  ({
+    "--dv-head": `#${t.head}`,
+    "--dv-head-ink": `#${t.headInk}`,
+    "--dv-title": `#${t.title}`,
+    "--dv-accent": `#${t.accent}`,
+    "--dv-zebra": `#${t.zebra}`,
+    "--dv-callout": `#${t.callout}`,
+    "--dv-font": `"${t.font}", Calibri, Carlito, "Segoe UI", Arial, sans-serif`,
+  }) as CSSProperties;
+
+/** Ancho del texto de una página Carta en puntos: con él, la gráfica sale del mismo tamaño que en el archivo. */
+const TEXT_W = 468;
+
 /** La gráfica como SVG (la misma geometría del PDF), con su texto alternativo y sus datos en una tabla. */
-function ChartView({ chart, lang, compact = false }: { chart: ChartIR; lang: Lang; compact?: boolean }) {
-  const w = 720;
-  const h = chart.grafica === "torta" ? 400 : compact ? 300 : 360;
-  const scene = useMemo(() => chartScene(chart, w, h, lang), [chart, h, lang]);
+function ChartView({ chart, lang, compact = false, room = TEXT_W }: { chart: ChartIR; lang: Lang; compact?: boolean; room?: number }) {
+  const { w, h } = useMemo(() => (compact ? { w: 720, h: 400 } : chartSize(chart, room)), [chart, compact, room]);
+  const scene = useMemo(() => chartScene(chart, w, h, lang), [chart, w, h, lang]);
+  const data = useMemo(() => (compact ? null : dataOf(chart)), [chart, compact]);
   const t = DOC_TEXT[lang];
+  const size = compact ? undefined : { width: `${Math.round((w / room) * 1000) / 10}%` };
   return (
-    <figure className="dv-chart">
+    <figure className={`dv-chart ${chart.alinear ? ALIGN[chart.alinear] : ""}`}>
       {chart.titulo && !compact && <figcaption>{chart.titulo}</figcaption>}
-      <svg viewBox={`0 0 ${scene.width} ${scene.height}`} role="img" aria-label={chartAlt(chart, lang)}>
+      <svg viewBox={`0 0 ${scene.width} ${scene.height}`} role="img" aria-label={chartAlt(chart, lang)} style={size}>
         {scene.items.map((p, i) => {
           if (p.k === "rect") return <rect key={i} x={p.x} y={p.y} width={p.w} height={p.h} fill={p.fill} fillOpacity={p.opacity} />;
           if (p.k === "line") return <line key={i} x1={p.x1} y1={p.y1} x2={p.x2} y2={p.y2} stroke={p.stroke} strokeWidth={p.w} />;
@@ -65,37 +85,10 @@ function ChartView({ chart, lang, compact = false }: { chart: ChartIR; lang: Lan
           );
         })}
       </svg>
-      {!compact && (
+      {data && (
         <details className="dv-data">
           <summary>Ver datos</summary>
-          <div className="dv-table">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col" className="is-left">
-                    {chart.ejeX ?? ""}
-                  </th>
-                  {chart.series.map((s, i) => (
-                    <th key={i} scope="col" className="is-right">
-                      {s.nombre}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {chart.categorias.map((c, i) => (
-                  <tr key={i}>
-                    <td className="is-left">{c}</td>
-                    {chart.series.map((s, j) => (
-                      <td key={j} className="is-right">
-                        {s.valores[i] == null ? "" : formatChartValue(s.valores[i] as number, chart, lang)}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable t={data} lang={lang} />
         </details>
       )}
       {chart.fuente && !compact && (
@@ -107,17 +100,30 @@ function ChartView({ chart, lang, compact = false }: { chart: ChartIR; lang: Lan
   );
 }
 
+/** Los datos de una gráfica como tabla. */
+function dataOf(c: ChartIR): TableIR {
+  const fmt = (eje2?: boolean) => (eje2 && c.formato2 ? c.formato2 : { formato: c.formato === "texto" ? ("decimal" as const) : c.formato, decimales: c.decimales });
+  const text = (titulo: string) => ({ titulo, formato: "texto" as const, decimales: 0, alinear: "izquierda" as const });
+  const num = (titulo: string, eje2?: boolean) => ({ titulo, ...fmt(eje2), alinear: "derecha" as const });
+  if (c.grafica === "dispersion") return { columnas: [text("Serie"), { ...text(c.ejeX ?? "X"), alinear: "derecha" }, num(c.ejeY ?? "Y")], filas: c.series.flatMap((s) => s.valores.map((v, i) => [s.nombre, s.x?.[i] ?? null, v])), totales: false };
+  return { columnas: [text(c.ejeX ?? ""), ...c.series.map((s) => num(s.nombre, s.eje2))], filas: c.categorias.map((k, i) => [k, ...c.series.map((s) => s.valores[i] ?? null)]), totales: false };
+}
+
 function Block({ b, lang }: { b: BlockIR; lang: Lang }) {
   const t = DOC_TEXT[lang];
   switch (b.tipo) {
     case "parrafo":
       return (
-        <p className={b.estilo === "normal" ? undefined : `dv-callout dv-callout--${b.estilo}`}>
+        <p className={b.estilo !== "normal" ? `dv-callout dv-callout--${b.estilo}` : b.alinear ? (b.alinear === "justificado" ? "is-justified" : ALIGN[b.alinear]) : undefined}>
           <Inline text={b.texto} />
         </p>
       );
     case "subtitulo":
-      return <h3>{b.texto}</h3>;
+      return (
+        <h3>
+          <Inline text={b.texto} />
+        </h3>
+      );
     case "lista": {
       const L = b.ordenada ? "ol" : "ul";
       return (
@@ -152,7 +158,7 @@ function Block({ b, lang }: { b: BlockIR; lang: Lang }) {
 function Pages({ doc }: { doc: DocIR }) {
   const t = DOC_TEXT[doc.idioma];
   return (
-    <article className="dv-page" lang={doc.idioma}>
+    <article className={`dv-page ${doc.orientacion === "horizontal" ? "dv-page--wide" : ""}`} lang={doc.idioma} style={themeVars(doc.tema)}>
       {doc.portada ? (
         <header className="dv-cover">
           <h1>{doc.titulo}</h1>
@@ -162,24 +168,28 @@ function Pages({ doc }: { doc: DocIR }) {
               {d}
             </p>
           ))}
-          <p className="dv-by">
-            {t.by} {doc.autor}
-            <br />
-            <span>{formatValue(doc.fecha, "fecha", 0, doc.idioma)}</span>
-          </p>
+          {doc.autoria && (
+            <p className="dv-by">
+              {t.by} {doc.autor}
+              <br />
+              <span>{formatValue(doc.fecha, "fecha", 0, doc.idioma)}</span>
+            </p>
+          )}
         </header>
       ) : (
         <header className="dv-head">
           <h1>{doc.titulo}</h1>
           {doc.subtitulo && <p className="dv-sub">{doc.subtitulo}</p>}
-          <p className="dv-by">
-            {t.by} {doc.autor} · {formatValue(doc.fecha, "fecha", 0, doc.idioma)}
-          </p>
+          {doc.autoria && (
+            <p className="dv-by">
+              {t.by} {doc.autor} · {formatValue(doc.fecha, "fecha", 0, doc.idioma)}
+            </p>
+          )}
         </header>
       )}
       {doc.secciones.map((s, i) => (
         <section key={i}>
-          <h2>{s.titulo}</h2>
+          {s.titulo && <h2>{s.titulo}</h2>}
           {s.bloques.map((b, j) => (
             <Block key={j} b={b} lang={doc.idioma} />
           ))}
@@ -198,11 +208,11 @@ function Workbook({ doc }: { doc: DocIR }) {
   };
   const table: TableIR = { columnas: sheet.columnas, filas: sheet.filas.map((r) => r.map((v) => (v !== null && typeof v === "object" ? v.v : v))), totales: sheet.totales };
   return (
-    <div className="dv dv--sheet">
+    <div className="dv dv--sheet" style={themeVars(doc.tema)}>
       <div className="dv-sheet">
-        <DataTable t={table} lang={doc.idioma} cell={cell} />
+        {table.columnas.length > 0 && <DataTable t={table} lang={doc.idioma} cell={cell} />}
         {sheet.graficas.map((g, i) => (
-          <ChartView key={i} chart={g} lang={doc.idioma} />
+          <ChartView key={i} chart={{ ancho: 15.5, alto: 9.5, ...g }} lang={doc.idioma} room={560} />
         ))}
       </div>
       {doc.hojas.length > 1 && (
@@ -228,7 +238,7 @@ function Slide({ s, i, doc }: { s: SlideIR; i: number; doc: DocIR }) {
       <div className="dv-slide__body">
         <h2>{s.titulo}</h2>
         {s.subtitulo && <p className="dv-slide__sub">{s.subtitulo}</p>}
-        {s.diseno === "portada" && (
+        {s.diseno === "portada" && doc.autoria && (
           <p className="dv-slide__by">
             {t.by} {doc.autor}
             <br />
@@ -263,7 +273,7 @@ function Slide({ s, i, doc }: { s: SlideIR; i: number; doc: DocIR }) {
 
 function Deck({ doc }: { doc: DocIR }) {
   return (
-    <div className="dv dv--deck">
+    <div className="dv dv--deck" style={themeVars(doc.tema)}>
       {doc.diapositivas.map((s, i) => (
         <Slide key={i} s={s} i={i} doc={doc} />
       ))}

@@ -1,0 +1,200 @@
+/**
+ * Lo que lee el modelo para trabajar con documentos: una herramienta por clase de contenido (texto, hojas, presentaciones), una para
+ * cambiar lo ya hecho y otra para leerlo. Esquemas a mano, planos y sin uniones, para que cualquier proveedor los entienda, y
+ * cortos: cada palabra viaja en cada mensaje que los lleva. La validación de verdad está en spec.ts.
+ */
+import { PALETTE_NAMES } from "../../shared/colors.js";
+import { CHART_KINDS, FONTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
+import { ACTIONS } from "./change.js";
+import { SPEC_KEYS } from "./spec.js";
+
+const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
+const int = (description: string) => ({ type: "integer", description });
+const num = (description: string) => ({ type: "number", description });
+const bool = (description: string) => ({ type: "boolean", description });
+const pick = (values: readonly string[], description?: string) => ({ type: "string", enum: [...values], ...(description ? { description } : {}) });
+const list = (items: unknown, description?: string) => ({ type: "array", items, ...(description ? { description } : {}) });
+const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
+
+const FORMAT = ["texto", "entero", "decimal", "moneda", "porcentaje", "fecha"];
+const ALIGN = ["izquierda", "centro", "derecha"];
+const color = { type: "string" };
+
+const column = object({ titulo: str(), formato: pick(FORMAT, "porcentaje: fracción (0,153 = 15,3 %); fecha: AAAA-MM-DD. Si falta, se deduce."), decimales: int("0 a 6."), alinear: pick(ALIGN) }, ["titulo"]);
+const cell = { anyOf: [{ type: "string" }, { type: "number" }] };
+const rows = list(list(cell), "Una celda por columna, en orden; los números como número.");
+const tableProps = {
+  titulo: str("Título corto."),
+  columnas: list(column),
+  filas: rows,
+  totales: bool("Con fila de totales al final; si no la mandas en filas, se agrega con sus sumas."),
+  fuente: str("De dónde salen los datos."),
+};
+
+/** Cómo se ve una gráfica (igual en documentos, diapositivas y hojas). */
+const look = {
+  grafica: pick(CHART_KINDS, "columnas: verticales; barras: horizontales; combinada: columnas con líneas; cascada: aumentos y disminuciones; histograma: datos sueltos en una serie; dispersion: pares x, valores."),
+  titulo: str("Título corto."),
+  apilada: bool("Series apiladas."),
+  porcentual: bool("Apiladas al 100 %."),
+  orden: pick(["mayor", "menor", "nombre", "original"], "Orden de las categorías."),
+  colores: list(color, "Por nombre o #RRGGBB: uno por serie, o uno por punto si hay una serie."),
+  paleta: pick(PALETTE_NAMES, "Juego de colores; grises: sin colores."),
+  leyenda: pick(LEGENDS),
+  etiquetas: pick([...LABEL_KINDS, "no"], "Qué se escribe sobre cada punto."),
+  formato: pick(FORMAT, "De los valores."),
+  decimales: int("0 a 6."),
+  ejeX: str("Nombre del eje."),
+  ejeY: str("Nombre del eje, con su unidad."),
+  ejeY2: str("Nombre del segundo eje."),
+  minimo: num("Del eje de valores."),
+  maximo: num("Del eje de valores."),
+  cuadricula: bool("false: sin líneas de fondo."),
+  intervalos: int("Cuántos, en un histograma."),
+  totales: list({ type: "string" }, "Cascada: categorías que son un total."),
+  ancho: num("Centímetros."),
+  alto: num("Centímetros."),
+  alinear: pick(ALIGN),
+  fuente: str("De dónde salen los datos."),
+};
+const series = object({ nombre: str(), valores: list({ type: "number" }, "Uno por categoría."), x: list({ type: "number" }, "Dispersión: la x de cada valor."), tipo: pick(["columnas", "lineas", "areas"], "En una combinada."), eje2: bool("Usa el segundo eje."), color }, ["nombre", "valores"]);
+const chartProps = { ...look, categorias: list({ type: "string" }), series: list(series) };
+const sheetChart = object(
+  {
+    ...look,
+    categorias: str("Letra de su columna, por ejemplo A (en una dispersión, la x)."),
+    series: list({ type: "string" }, "Letras de las columnas con valores."),
+    lineas: list({ type: "string" }, "Combinada: cuáles van como línea."),
+    segundoEje: list({ type: "string" }, "Combinada: cuáles usan el segundo eje."),
+    hoja: str("Nombre de la hoja de los datos, si es otra."),
+    desde: int("Primera fila de datos (por defecto 2)."),
+    hasta: int("Última (por defecto la última sin totales)."),
+    ubicacion: str("Celda de la esquina, por ejemplo H2 (por defecto, junto a la tabla)."),
+  },
+  ["grafica", "categorias", "series"],
+);
+
+/** Lo que es de todo el documento. */
+const common = {
+  titulo: str("Título del documento."),
+  nombre: str("Nombre del archivo, con espacios y tildes (por defecto, el título)."),
+  subtitulo: str(),
+  idioma: pick(["es", "en"], "De sus rótulos (autor, página, fuente), números y fechas: el del contenido."),
+  colorPrincipal: str("De títulos y encabezados, por nombre o #RRGGBB."),
+  colores: list(color, "De las gráficas."),
+  paleta: pick(PALETTE_NAMES, "Colores de las gráficas."),
+  letra: pick(FONTS),
+  autoria: bool("false: sin autor ni fecha."),
+};
+const page = { orientacion: pick(["vertical", "horizontal"]), paginasMax: int("Páginas como máximo, si lo pide: la letra y los espacios se ajustan.") };
+
+const block = object(
+  {
+    tipo: pick(["parrafo", "subtitulo", "lista", "tabla", "grafica", "salto"], "salto: de página."),
+    texto: str("De un párrafo o subtítulo. Admite **negrita**, *cursiva* y [enlace](https://…)."),
+    estilo: pick(["normal", "destacado", "nota"], "De un párrafo: destacado y nota van en recuadro."),
+    items: list({ type: "string" }, "De la lista."),
+    ordenada: bool("Lista numerada."),
+    ...chartProps,
+    ...tableProps,
+    // Comparten nombre en la tabla (¿la última fila suma?) y en la cascada (qué categorías son total).
+    totales: { description: "Tabla: true para una fila de totales al final (si no la mandas, se agrega con sus sumas). Cascada: lista de las categorías que son un total.", anyOf: [{ type: "boolean" }, { type: "array", items: { type: "string" } }] },
+    alinear: pick([...ALIGN, "justificado"]),
+  },
+  ["tipo"],
+);
+const sections = list(object({ titulo: str(), bloques: list(block) }, ["titulo", "bloques"]));
+const sheet = object(
+  {
+    nombre: str("Hasta 31 caracteres."),
+    columnas: list(column, "Forman la fila 1."),
+    filas: rows,
+    totales: tableProps.totales,
+    formulas: list(object({ celda: str("Por ejemplo B7 (los datos empiezan en la fila 2)."), formula: str("Como SUM(B2:B6) o B2*C2. Funciones: SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF.") }, ["celda", "formula"])),
+    graficas: list(sheetChart, "Gráficas de Excel con los datos de la hoja."),
+  },
+  ["nombre", "columnas", "filas"],
+);
+const slide = object(
+  {
+    diseno: pick(["portada", "seccion", "contenido"], "Por defecto contenido. La primera es la portada."),
+    titulo: str("Una idea por diapositiva."),
+    subtitulo: str(),
+    puntos: list({ type: "string" }, "Cortos, hasta 10."),
+    tabla: object(tableProps, ["columnas", "filas"]),
+    grafica: object(chartProps, ["grafica", "series"]),
+  },
+  ["titulo"],
+);
+
+const RULES =
+  "Los datos salen de la persona o de las herramientas: no inventes cifras ni rellenes huecos; si falta uno, pregúntalo, y pon la fuente cuando aplique. " +
+  "La interfaz muestra la tarjeta con Ver y Descargar: no repitas el contenido en el chat; di en una o dos líneas qué incluye, con el tamaño que devuelve la herramienta.";
+
+export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
+  {
+    name: "documento_crear",
+    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html) o RTF, con tablas y gráficas. Para uno que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    schema: object({ formato: pick(["docx", "pdf", "txt", "md", "html", "rtf"], "El que pida; si no dice, docx."), ...common, ...page, portada: object({ detalle: list({ type: "string" }, "Líneas bajo el título: para quién, periodo…") }), secciones: sections }, ["formato", "titulo", "secciones"]),
+  },
+  {
+    name: "hoja_crear",
+    description: `Crea una hoja de cálculo o unos datos: Excel (xlsx) con formatos, fórmulas y gráficas, o CSV, JSON y XML. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    schema: object({ formato: pick(["xlsx", "csv", "json", "xml"], "El que pida; si no dice, xlsx."), ...common, hojas: list(sheet), separador: pick([",", ";", "\t"], "Solo csv.") }, ["formato", "titulo", "hojas"]),
+  },
+  {
+    name: "presentacion_crear",
+    description: `Crea una presentación en PowerPoint (pptx) con portada, secciones, puntos, tablas y gráficas. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    schema: object({ formato: pick(["pptx", "pdf"], "Si no dice, pptx."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
+  },
+  {
+    name: "documento_cambiar",
+    description:
+      "Cambia un documento ya creado en la conversación sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato») y para volver a una versión anterior (con «volver»). " +
+      "Cada llamada crea una versión nueva y conserva la anterior; junta en una sola todos los cambios del pedido. Las piezas se nombran con la referencia del «esquema» que devuelven estas herramientas (doc, s2, s2.b3, h1, h1.g1, d4, d4.grafica) o con su título.",
+    schema: object({
+      id: str("Id del documento; sin él, el último de la conversación."),
+      cambios: list(
+        object(
+          {
+            accion: pick(ACTIONS, "poner: cambia campos de una pieza. quitar. agregar. mover. reemplazar: un texto por otro. celdas: valores sueltos. ordenar: las filas."),
+            en: str("La pieza; sin ella, todo el documento. En agregar: dentro de qué o junto a qué."),
+            valores: {
+              type: "object",
+              additionalProperties: true,
+              description: `Según la acción. poner: los campos que cambian, con los nombres de las herramientas de crear (null quita uno). De una gráfica: ${SPEC_KEYS.look.filter((k) => k !== "fuente").join(", ")}; grafica es una de ${CHART_KINDS.join(", ")}; paleta, una de ${PALETTE_NAMES.join(", ")}; ancho y alto en cm. De doc: titulo, idioma (cámbialo si traduces el contenido), colorPrincipal, paleta, letra, orientacion, paginasMax, autoria. agregar: la pieza nueva completa (una hoja para llevarle una gráfica es solo {\"nombre\"}), o {"filas": [[…]], "lugar": fila}, o {"columna": {"titulo"}, "datos": […] o "formula": la de la fila 2, "lugar": letra}. quitar: nada, o {"filas": [3]}, o {"columnas": ["C"]}. celdas: {"B3": 25, "C3": "=A3*2"}. ordenar: {"columna": "B", "orden": "mayor"}.`,
+            },
+            a: str("En mover: junto a qué pieza o dentro de cuál."),
+            antes: bool("En agregar y mover: antes de esa pieza, no después."),
+            buscar: str("En reemplazar."),
+            reemplazo: str("En reemplazar."),
+          },
+          ["accion"],
+        ),
+      ),
+      formato: pick(["docx", "pdf", "xlsx", "pptx", "csv", "txt", "md", "html", "rtf", "json", "xml"], "Entrega el documento en este formato."),
+      volver: int("Cuántas versiones atrás: 1 es la anterior."),
+      nombre: str("Nombre nuevo del archivo."),
+    }),
+  },
+  {
+    name: "documento_leer",
+    description: "Lee un documento creado en la conversación para seguirlo o corregirlo: su esquema (las referencias que usa documento_cambiar), sus versiones y, con «en», el contenido completo de unas piezas.",
+    schema: object({ id: str("Id del documento; sin él, el último de la conversación."), en: list({ type: "string" }, "Referencias a leer completas, por ejemplo s1.b2 o h1; doc: todo.") }),
+  },
+];
+
+const props = (o: { properties: Record<string, unknown> }) => Object.keys(o.properties);
+/** Los campos que describe el esquema del modelo, por nivel, para comprobar que no se desfasa de la validación. */
+export const MODEL_KEYS = {
+  doc: [...new Set(DOCUMENT_TOOLS.slice(0, 3).flatMap((t) => props(t.schema as { properties: Record<string, unknown> })))],
+  column: props(column),
+  table: Object.keys(tableProps),
+  chart: Object.keys(chartProps),
+  series: props(series),
+  sheet: props(sheet),
+  sheetChart: props(sheetChart),
+  slide: props(slide),
+  section: ["titulo", "bloques"],
+  block: props(block),
+};

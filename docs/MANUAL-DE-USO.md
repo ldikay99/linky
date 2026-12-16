@@ -15,7 +15,7 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 8. [Ripor del mes](#ripor-del-mes)
 9. [Gestionar Azure](#gestionar-azure)
 10. [Informe de horas del sprint](#informe-de-horas-del-sprint)
-11. [Documentos: Word, Excel, PowerPoint, PDF, CSV y Markdown](#documentos-word-excel-powerpoint-pdf-csv-y-markdown)
+11. [Documentos](#documentos)
 12. [Mensajes](#mensajes)
 13. [Automatizaciones](#automatizaciones)
 14. [Avisos](#avisos)
@@ -313,27 +313,40 @@ npm run linky -- report hours [--sprint "Sprint 12"]
 El informe solo lee: para corregir un día usa `azure hours` o `ripor preview --auto --date <día>`. Si eres admin,
 la pestaña **Área** muestra a todas las personas por día y exporta un CSV para Excel.
 
-## Documentos: Word, Excel, PowerPoint, PDF, CSV y Markdown
+## Documentos
 
 Pídelos en el chat con lo que necesitas: «Hazme un informe del sprint en Word con una tabla de horas por persona y una
-gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, el tamaño, **Ver** y **Descargar**. **Ver**
-abre el documento con sus tablas y gráficas; **Descargar** entrega el archivo.
+gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cuántas páginas, hojas o diapositivas tiene, **Ver** y
+**Descargar**.
 
 | Formato | Qué lleva |
 |---|---|
-| Word | Portada opcional, títulos, párrafos con **negrita** y *cursiva*, listas, recuadros destacados, tablas y gráficas. Las tablas repiten su encabezado en cada página y no se parten entre dos; las gráficas son de Word: clic derecho, **Editar datos** |
-| Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel |
+| Word | Portada opcional, títulos, párrafos con **negrita**, *cursiva* y enlaces, listas, recuadros destacados, tablas y gráficas. Las tablas repiten su encabezado en cada página; las gráficas son de Word: clic derecho, **Editar datos** |
+| Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel ligadas a sus celdas |
 | PowerPoint | Portada, secciones y diapositivas con puntos, una tabla o una gráfica editable |
 | PDF | El mismo contenido de Word, con gráficas vectoriales y números de página |
-| CSV | Una tabla en UTF-8 con tildes; separador coma, punto y coma o tabulación |
-| Markdown | Texto con tablas; las gráficas van como su tabla de datos |
+| Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
+| Página web (html) | Un solo archivo que abre en cualquier navegador, con las gráficas dibujadas |
+| CSV, JSON y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un CSV por hoja |
 
-Las gráficas pueden ser de columnas, barras, líneas, áreas o torta, con varias series, y se ven con los mismos colores en
-todos los formatos.
+**Gráficas:** columnas, barras horizontales, líneas, áreas, torta, dona, combinada con segundo eje, dispersión, histograma y
+cascada; apiladas o al 100 %. Puedes pedir colores por nombre o código (por serie o por punto), el orden, las etiquetas, los
+porcentajes, la leyenda, los nombres de los ejes y el tamaño.
+
+**Cambiar algo:** dilo como se lo dirías a una persona. Cambia solo eso, crea otra versión y la tarjeta muestra qué cambió.
+
+| Pides | Qué pasa |
+|---|---|
+| «No, una dona», «mejor horizontales», «verde y gris», «sin colores», «más grande» | Cambia la gráfica; los datos siguen igual |
+| «Quita la tabla», «cámbiale el título», «ponla en la segunda hoja» | Cambia esa pieza y deja las demás |
+| «Agrega a Centro con 60 y ordénalo de mayor a menor» | Cambia las filas; los totales, las fórmulas y la gráfica siguen cuadrando |
+| «Pásalo a PDF», «ahora en Excel», «en txt» | El mismo contenido en otro formato. Al volver a Excel, las fórmulas siguen ahí |
+| «Que quepa en una página» | Ajusta la letra y los espacios hasta donde se lee bien; si no cabe, te dice en cuántas quedó |
+| «Vuelve a la anterior» | Recupera la versión anterior como una nueva |
 
 - **Los datos son tuyos o de tus herramientas.** Linky no inventa cifras: usa lo que le diste o lo que leyó en Azure,
   Ripor y demás; si falta algo te lo pregunta y pone la fuente en cada tabla o gráfica.
-- **Corregir crea otra versión.** Pide el cambio en el chat: aparece «Informe v2.docx» con su tarjeta y la primera sigue ahí.
+- **Las versiones se conservan.** Aparece «Informe v2.docx» con su tarjeta y la primera sigue ahí.
 - **Queda en tu chat.** Es un adjunto cifrado tuyo: cuenta en tu espacio y se borra con la conversación. Nadie más lo ve.
 - **El autor eres tú.** Tu nombre va en las propiedades del archivo.
 - **Texto que parece fórmula.** Un valor que empieza con `=`, `+`, `-` o `@` queda como texto: en Excel nunca se

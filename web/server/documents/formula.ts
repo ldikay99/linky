@@ -395,3 +395,79 @@ export function refsOf(f: Parsed): Ref[] {
   walk(f.node);
   return out;
 }
+
+/**
+ * La fórmula después de insertar o quitar filas o columnas: las referencias que quedan más allá se corren, y el rango de filas de un
+ * total que termina justo donde se insertan otras las incluye (sigue sumando todo). null: apunta a una celda que se quitó.
+ * `own`: la fórmula está en la hoja que cambia (`row`: en qué fila); si no, solo se tocan sus referencias a esa hoja.
+ */
+export function shiftFormula(text: string, o: { sheet: string; own: boolean; axis: "row" | "col"; at: number; n: number; row?: number }): string | null {
+  const f = parseFormula(text);
+  const hits = (r: Ref) => (r.sheet === null ? o.own : r.sheet.toLowerCase() === o.sheet.toLowerCase());
+  const removed = (v: number) => o.n < 0 && v >= o.at && v < o.at - o.n;
+  let lost = false;
+  const move = (r: Ref): Ref => {
+    if (!hits(r)) return r;
+    const v = r[o.axis];
+    if (removed(v)) lost = true;
+    return v >= o.at ? { ...r, [o.axis]: Math.max(1, v + o.n) } : r;
+  };
+  const walk = (n: Node): Node => {
+    switch (n.t) {
+      case "ref":
+        return { ...n, r: move(n.r) };
+      case "range": {
+        const sheet = n.a.sheet;
+        if (!hits({ ...n.a, sheet })) return n;
+        const [lo, hi] = [Math.min(n.a[o.axis], n.b[o.axis]), Math.max(n.a[o.axis], n.b[o.axis])];
+        if (o.n > 0) {
+          const grows = o.axis === "row" && hi === o.at - 1 && (lo < hi || o.row === o.at);
+          const to = hi >= o.at || grows ? hi + o.n : hi;
+          return { ...n, a: { ...n.a, [o.axis]: lo >= o.at ? lo + o.n : lo }, b: { ...n.b, [o.axis]: to } };
+        }
+        const gone = -o.n;
+        const end = o.at + gone - 1;
+        if (lo >= o.at && hi <= end) lost = true;
+        const from = lo > end ? lo - gone : Math.min(lo, o.at);
+        const to = hi > end ? hi - gone : hi >= o.at ? o.at - 1 : hi;
+        return { ...n, a: { ...n.a, [o.axis]: Math.max(1, from) }, b: { ...n.b, [o.axis]: Math.max(1, to) } };
+      }
+      case "neg":
+      case "pct":
+        return { ...n, x: walk(n.x) };
+      case "bin":
+        return { ...n, a: walk(n.a), b: walk(n.b) };
+      case "fn":
+        return { ...n, args: n.args.map(walk) };
+      default:
+        return n;
+    }
+  };
+  const node = walk(f.node);
+  return lost ? null : print(node);
+}
+
+/** La fórmula copiada `rows` filas más abajo, como al arrastrarla. `only`: solo se corren las referencias a esa fila. */
+export function fillFormula(text: string, rows: number, only?: number): string {
+  if (!rows) return text.replace(/^=/, "");
+  const f = parseFormula(text);
+  const move = (r: Ref): Ref => (only === undefined || (r.sheet === null && r.row === only) ? { ...r, row: Math.max(1, r.row + rows) } : r);
+  const walk = (n: Node): Node => {
+    switch (n.t) {
+      case "ref":
+        return { ...n, r: move(n.r) };
+      case "range":
+        return { ...n, a: move(n.a), b: move(n.b) };
+      case "neg":
+      case "pct":
+        return { ...n, x: walk(n.x) };
+      case "bin":
+        return { ...n, a: walk(n.a), b: walk(n.b) };
+      case "fn":
+        return { ...n, args: n.args.map(walk) };
+      default:
+        return n;
+    }
+  };
+  return print(walk(f.node));
+}

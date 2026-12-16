@@ -167,6 +167,20 @@ describe.each(BACKENDS)("adjuntos en %s", (backend) => {
     }
   });
 
+  it("la base recibe todos los tipos de adjunto que la web reconoce", async () => {
+    const { t, files, a } = await setup(backend);
+    const samples: Array<[string, Buffer, string]> = [
+      ["nota.rtf", Buffer.from("{\\rtf1\\ansi hola}"), "doc"],
+      ["correo.eml", Buffer.from("From: a@ejemplo.com\r\nTo: b@ejemplo.com\r\nSubject: Hola\r\n\r\nTexto"), "email"],
+      ["voz.wav", Buffer.concat([Buffer.from("RIFF\0\0\0\0WAVEfmt "), Buffer.alloc(64)]), "audio"],
+      ["clip.avi", Buffer.concat([Buffer.from("RIFF\0\0\0\0AVI LIST"), Buffer.alloc(64)]), "video"],
+    ];
+    for (const [name, bytes, kind] of samples) {
+      const saved = await files.save(a.id, name, bytes);
+      expect((await t.store.file(a.id, saved.id))?.kind, name).toBe(kind);
+    }
+  });
+
   it("cuota por persona: espacio total y número de archivos, con error claro y sin dejar rastro en disco", async () => {
     const { t, files, a, b } = await setup(backend, { quota: { maxBytes: 100, maxFiles: 2 }, maxUploadBytes: 80 });
     const sixty = Buffer.from("x".repeat(60));

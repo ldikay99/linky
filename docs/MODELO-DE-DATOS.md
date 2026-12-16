@@ -13,7 +13,7 @@ describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las
 | Todo es de una persona | Cada tabla con datos de alguien lleva `user_id uuid NOT NULL` con llave a `users` y `ON DELETE CASCADE`. Borrar la fila de la persona borra todo lo suyo en una operación. |
 | Lo confidencial va cifrado por Linky | Columnas `bytea` con AES-256-GCM y la clave de la persona (ver [Cifrado](#cifrado)). La base nunca recibe la clave ni el texto: un volcado, un respaldo o un log de consultas no revelan contenido. |
 | Aislamiento también en la base | Row Level Security en las tablas de contenido: cada transacción solo ve y escribe filas de la persona fijada (ver [Aislamiento por persona](#aislamiento-por-persona)). |
-| Tiempos sin ambigüedad | `timestamptz` en las tablas de 0001 a 0013 (se guardan en UTC). Las de 0014 (mensajes, automatizaciones y avisos) guardan milisegundos desde el epoch en `bigint`, igual que SQLite. La web trabaja en milisegundos y los convierte al leer y escribir. |
+| Tiempos sin ambigüedad | `timestamptz` en las tablas de 0001 a 0013 (se guardan en UTC). Las de 0014 (mensajes, automatizaciones y avisos) y 0015 (versiones de documentos) guardan milisegundos desde el epoch en `bigint`, igual que SQLite. La web trabaja en milisegundos y los convierte al leer y escribir. |
 | Ids sin significado | `uuid` generados por la web (`randomUUID`). No revelan orden ni cantidad, y son el dato asociado del cifrado. |
 | La base valida lo que puede | `CHECK` en roles, tipos, estados, formatos de hash y tamaños; llaves compuestas para que nada cuelgue de un registro de otra persona. |
 | Cambios versionados | Migraciones numeradas `NNNN_nombre.sql`, aplicadas al arrancar, cada una en su transacción, con su huella en `schema_migrations`. Ver `web/README.md`. |
@@ -41,6 +41,7 @@ erDiagram
   conversations ||--o{ memories : "se indexa en"
   memories ||--o{ memory_terms : "sus términos"
   files ||--o{ file_links : "se usa en"
+  files ||--o| file_docs : "es versión de un documento"
   conversations ||--o{ file_links : "usa"
   users ||..o{ audit : "deja rastro (sin llave)"
   users ||..o{ secret_access : "sus secretos (sin llave)"
@@ -105,6 +106,15 @@ erDiagram
     uuid conversation_id FK
     uuid user_id FK
     timestamptz created_at
+  }
+  file_docs {
+    uuid file_id PK,FK
+    uuid user_id FK
+    uuid root_id "el documento"
+    uuid from_id "versión de la que salió"
+    integer version
+    bytea body "cifrado"
+    bigint created_at
   }
   approvals {
     uuid id PK
@@ -334,7 +344,7 @@ es un HMAC con la clave `files-mac` de la persona y el blob es aleatorio. La tab
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
 | `name` | `bytea` | no | nombre original | sí |
 | `media_type` | `text` | no | tipo real verificado por contenido; hasta 255 | no |
-| `kind` | `text` | no | `image`, `pdf`, `word`, `sheet`, `slides` o `text` | no |
+| `kind` | `text` | no | `image`, `pdf`, `word`, `sheet`, `slides`, `text`, `email`, `audio`, `video` o `doc` (OpenDocument, RTF y Apple) | no |
 | `size` | `bigint` | no | mayor que 0 | no |
 | `blob` | `text` | sí | nombre del archivo en disco: 64 caracteres hexadecimales aleatorios; único | no |
 | `digest` | `text` | sí | huella: HMAC-SHA256 del contenido con la clave `files-mac` de la persona | HMAC |
@@ -356,6 +366,20 @@ es un HMAC con la clave `files-mac` de la persona y el blob es aleatorio. La tab
 
 PK `(file_id, conversation_id)`; índice `file_links_conversation`. Se crea al enviar un mensaje con adjuntos. Un adjunto
 sin enlaces es huérfano: se purga a las 24 h de cargado o al borrar la última conversación que lo usaba.
+
+### file_docs — versiones de los documentos que arma el asistente
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `file_id` | `uuid` | no | PK; FK compuesta `(file_id, user_id)` a `files`, cascada | no |
+| `user_id` | `uuid` | no | | no |
+| `root_id` | `uuid` | no | Archivo de la primera versión (sin llave: puede haberse borrado) | no |
+| `from_id` | `uuid` | sí | Versión de la que salió; con ella se vuelve atrás | no |
+| `version` | `integer` | no | La del nombre del archivo («Informe v2») | no |
+| `body` | `bytea` | no | | sí: el contenido con el que se arma, qué cambió y cuántas páginas tiene |
+| `created_at` | `bigint` | no | | no |
+
+Índice `file_docs_root (user_id, root_id, version)`. RLS con `solo_la_persona`. Se borra con su archivo.
 
 ### approvals — aprobaciones de escrituras
 
@@ -608,6 +632,7 @@ un valor copiado a otra fila, columna o persona no se descifra.
 | `conversations.transcript` | `conv-transcript:<id>` | JSON de los mensajes que ve la persona |
 | `conversations.history` | `conv-history:<id>` | JSON del historial del modelo, resumen, previews y la vista previa de Ripor vigente |
 | `files.name` | `file-name:<id>` | Nombre original del adjunto |
+| `file_docs.body` | `file-doc:<id del archivo>` | JSON con el contenido de un documento del asistente y lo que cambió |
 | `approvals.input` | `approval:<id>` | JSON de la entrada de la herramienta |
 | `memories.text` | `mem:<id>` | Texto del recuerdo o fragmento |
 | `memories.vector` | `mem-vec:<id>` | JSON del embedding |
@@ -679,7 +704,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Aspecto | SQLite (equipo de una persona) | PostgreSQL (servidor del área) |
 |---|---|---|
 | Ids | `TEXT` | `uuid` (la web devuelve "no existe" ante un id que no es UUID, sin consultar) |
-| Tiempos | `INTEGER` en milisegundos | `timestamptz`; en 0014, `bigint` en milisegundos (igual que SQLite) |
+| Tiempos | `INTEGER` en milisegundos | `timestamptz`; en 0014 y 0015, `bigint` en milisegundos (igual que SQLite) |
 | `users.onboarded` | `INTEGER` 0 o 1 | `boolean` |
 | Contenido cifrado | `BLOB` | `bytea`, con longitud mínima y `STORAGE EXTERNAL` en lo grande |
 | Auditoría | `INTEGER AUTOINCREMENT`; `audit` se puede modificar, `secret_access` no (disparador) | `bigint` identity; un disparador impide modificarlas |
@@ -700,6 +725,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0013 | `leader_requests`; la visibilidad la aplica cada consulta | `leader_requests` con su política `solo_las_dos_personas` |
 | Migración 0014 | `people_messages`, `automations`, `automation_runs` y `notices` con cuerpo cifrado, índices por persona y `CHECK` de estado y tipo de aviso; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS: `people_messages` con `solo_las_dos_personas`, las demás con `solo_la_persona` |
 | Migración 0016 | `known_devices`, `login_attempts` y avisos de clase `cuenta` (rehace `notices`) | Lo mismo; amplía los `CHECK` de `auth_throttle.key` y `notices.kind` |
+| Migración 0015 | `file_docs` con cuerpo cifrado y llave compuesta a `files` | Lo mismo, con RLS, y los tipos de adjunto que faltaban en el `CHECK` de `files.kind` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |
