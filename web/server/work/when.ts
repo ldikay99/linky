@@ -68,6 +68,7 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
   else if (h.tipo === "solicitud") {
     out.push(`Si la solicitud cumple los criterios, ${h.modo === "crear" ? "crear la HU en Azure" : "dejar lista la HU para que la apruebes"}${h.conTasks ? " con sus Tasks" : ""} en el sprint ${h.sprint}. Si falta algo, preguntárselo a la persona.`);
     out.push(`Criterios: ${h.criterios}`);
+    out.push(h.criteriosTask ? `Para una Task en una HU que ya existe: ${h.criteriosTask}` : "Una Task en una HU que ya existe la sigue atendiendo el líder");
     if (h.personas.length) out.push(`Solo de: ${join(h.personas.map((p) => nameOf(p) ?? "una persona"))}`);
   } else {
     const c = h.cambios;

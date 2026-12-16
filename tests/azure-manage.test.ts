@@ -3,8 +3,8 @@
  * escriba exactamente lo aprobado. Todo contra el doble HTTP: ninguna prueba llama a Azure.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { findItems, itemDetail, sprintBoard } from "../agent/lib/azure/explore.js";
-import { createFakeAzure, DEMO_ORG, DEMO_PROJECT } from "../agent/lib/azure/fakeHttp.js";
+import { findItems, itemDetail, orgProjects, sprintBoard } from "../agent/lib/azure/explore.js";
+import { createFakeAzure, DEMO_ORG, DEMO_OTHER, DEMO_PROJECT } from "../agent/lib/azure/fakeHttp.js";
 import { previewManage, sameDayIn, type Action, type ManagePreview } from "../agent/lib/azure/manage.js";
 import { applyManage } from "../agent/lib/azure/manageApply.js";
 import { setWriteScope, type WriteScope } from "../agent/lib/azure/scope.js";
@@ -74,6 +74,39 @@ describe("lo que ve cada rol", () => {
     expect(b.hus.map((h) => [h.id, h.tasks.length])).toEqual([[4100, 3]]);
     expect(b.personas[0]).toMatchObject({ tasks: 3, abiertas: 2, estimado: 13, hechas: 7 });
     expect(b.sprints.map((s) => s.nombre)).toEqual(["Sprint 12", "Sprint 13"]);
+  });
+});
+
+describe("varios proyectos", () => {
+  const YO = { displayName: "Persona Demo", uniqueName: "persona.demo@ejemplo.com" };
+  const add = (az: ReturnType<typeof createFakeAzure>, id: number, fields: Record<string, unknown>) =>
+    az.items.set(id, { id, rev: 1, relations: [], fields: { "System.TeamProject": DEMO_OTHER, "System.IterationPath": DEMO_OTHER, "System.AreaPath": DEMO_OTHER, "System.AssignedTo": YO, ...fields } });
+
+  it("lista los proyectos con lo que la persona tiene en cada uno, y lo que le falta entregar por fecha", async () => {
+    const { az, base } = await setup(USUARIO);
+    add(az, 4500, { "System.WorkItemType": "Task", "System.Title": "Revisar el anexo", "System.State": "En Curso", [TARGET]: "2026-11-20T12:00:00Z" });
+    add(az, 4501, { "System.WorkItemType": "Task", "System.Title": "De otra persona", "System.State": "En Curso", "System.AssignedTo": AJENA });
+    add(az, 4502, { "System.WorkItemType": "Test Case", "System.Title": "Caso de prueba", "System.State": "En Curso" });
+    const r = await orgProjects(base);
+    expect(r.proyectos.find((p) => p.proyecto === DEMO_OTHER)).toEqual({ proyecto: DEMO_OTHER, abiertas: 1, atrasadas: 1, total: 1 });
+    expect(r.proyectos.find((p) => p.proyecto === DEMO_PROJECT)).toMatchObject({ total: 4 });
+    expect(r.pendientes[0].id).toBe(4500);
+    expect(r.pendientes.map((x) => x.id)).not.toContain(4501);
+  });
+
+  it("un proyecto sin sprint en curso muestra todo lo que el rol puede ver, y ahí también se crea", async () => {
+    const { az, base } = await setup(LIDER);
+    add(az, 4500, { "System.WorkItemType": "Task", "System.Title": "Revisar el anexo", "System.State": "Cerrado" });
+    add(az, 4501, { "System.WorkItemType": "Task", "System.Title": "De otra persona", "System.State": "En Curso", "System.AssignedTo": AJENA });
+    const b = await sprintBoard({ ...base, project: DEMO_OTHER });
+    expect(b).toMatchObject({ completo: true, sprint: null, sprints: [], proyecto: DEMO_OTHER });
+    expect(b.sueltas.map((t) => t.id)).toEqual([4500]);
+    const p = await previewManage([{ accion: "crear_hu", titulo: "Historia del anexo", descripcion: "Qué se necesita." }], { ...base, project: DEMO_OTHER });
+    expect(p.blockers).toEqual([]);
+    expect(p.steps[0]).toMatchObject({ kind: "create", project: DEMO_OTHER, fields: { "System.IterationPath": DEMO_OTHER } });
+    // El mismo tablero, pedido completo en un proyecto que sí tiene sprint.
+    expect(await sprintBoard({ ...base, project: DEMO_PROJECT, sprint: "todos" })).toMatchObject({ completo: true, sprint: null });
+    expect((await sprintBoard({ ...base, project: DEMO_PROJECT })).completo).toBe(false);
   });
 });
 

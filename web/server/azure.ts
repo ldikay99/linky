@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { AzureApplied, AzureBoard, AzureProposal } from "../shared/protocol.js";
+import type { AzureApplied, AzureBoard, AzureProjects, AzureProposal } from "../shared/protocol.js";
 import { Schemas } from "../shared/schemas.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
@@ -25,18 +25,26 @@ export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; 
   const { store, workspaces, requests } = deps;
   const run = (req: FastifyRequest, args: string[], timeoutMs = 120_000) => cli(workspaces.forUser(req.user!), ["azure", ...args], { timeoutMs });
   const failed = (r: CliResult) => cliError(r.text);
+  /** Organización y proyecto pedidos; sin ellos, el CLI usa los del perfil. Con qué credencial entra también lo decide él. */
+  const placeArgs = (p: { org?: string; proyecto?: string }) => [...(p.org ? [`--org=${p.org}`] : []), ...(p.proyecto ? [`--project=${p.proyecto}`] : [])];
+
+  app.get("/api/azure/projects", perMinute(20), async (req, reply) => {
+    const r = await run(req, ["projects"]);
+    return r.ok ? (r.json as AzureProjects) : bad(reply, failed(r), 422);
+  });
 
   app.get("/api/azure/board", perMinute(30), async (req, reply) => {
     const q = parse(Schemas.azureBoard, req.query, reply);
     if (!q) return;
-    const r = await run(req, ["board", ...(q.sprint ? [`--sprint=${q.sprint}`] : [])]);
+    const r = await run(req, ["board", ...(q.sprint ? [`--sprint=${q.sprint}`] : []), ...placeArgs(q)]);
     return r.ok ? (r.json as AzureBoard) : bad(reply, failed(r), 422);
   });
 
   app.get("/api/azure/items/:id", perMinute(60), async (req, reply) => {
     const p = parse(Schemas.azureItem, req.params, reply);
-    if (!p) return;
-    const r = await run(req, ["item", `--id=${p.id}`]);
+    const q = p && parse(Schemas.azurePlace, req.query, reply);
+    if (!p || !q) return;
+    const r = await run(req, ["item", `--id=${p.id}`, ...placeArgs({ org: q.org })]);
     return r.ok ? r.json : bad(reply, failed(r), 422);
   });
 
@@ -56,7 +64,7 @@ export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; 
     const mine = [...open].filter(([, p]) => p.user === me);
     if (mine.length >= MAX_OPEN) await drop(mine[0][0]);
     const file = path.join(workspaces.forUser(req.user!).scratchDir, `manage-${randomUUID()}.json`);
-    const r = await run(req, ["manage", "preview", `--actions=${JSON.stringify(b.acciones)}`, `--out=${file}`], 180_000);
+    const r = await run(req, ["manage", "preview", `--actions=${JSON.stringify(b.acciones)}`, `--out=${file}`, ...placeArgs(b)], 180_000);
     const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[]; avisos?: string[]; blockers?: string[] } | null;
     if (!j?.snapshotHash) return bad(reply, failed(r), 422);
     const pide = await manageReason((await store.userById(me))?.permissionMode ?? "normal", file, b.acciones);

@@ -1,5 +1,5 @@
 /** Lo común del panel de Azure: fechas, estados, quién es «yo», filtros, orden y lo que se recuerda en este equipo. */
-import type { AzureBoard, AzureRow } from "../../../../shared/protocol";
+import type { AzureBoard, AzurePlace, AzureRow } from "../../../../shared/protocol";
 import type { roleCan } from "../../../../shared/roles";
 import type { WorkPhase } from "../../../../shared/work";
 import type { Option } from "../../ui/select";
@@ -36,9 +36,22 @@ export function dayOptions(board: AzureBoard, row: AzureRow): Option[] {
     for (const d = new Date(`${s.inicio}T12:00:00`); days.length < 60 && ymd(d) <= s.fin; d.setDate(d.getDate() + 1)) {
       if (d.getDay() % 6) days.push(ymd(d));
     }
+  // Sin un sprint con fechas: las próximas tres semanas.
+  if (!s) for (const d = new Date(`${today()}T12:00:00`); days.length < 15; d.setDate(d.getDate() + 1)) if (d.getDay() % 6) days.push(ymd(d));
   if (row.entrega && !days.includes(row.entrega)) days.unshift(row.entrega);
   const now = today();
   return days.map((d) => ({ value: d, label: dayName(d), ...(d === now ? { detail: "Hoy" } : {}) }));
+}
+
+/** Todo el proyecto, en lugar de un sprint. */
+export const WHOLE = "todos";
+/** Todos los proyectos a la vez. */
+export const ALL_PLACES = "*";
+/** Un proyecto como texto, para listas y para recordarlo. Vacío: el del perfil. */
+export const placeKey = (p: AzurePlace) => `${p.org}|${p.proyecto}`;
+export function placeOf(key: string): AzurePlace | undefined {
+  const at = key.indexOf("|");
+  return at > 0 ? { org: key.slice(0, at), proyecto: key.slice(at + 1) } : undefined;
 }
 
 export const sprintOptions = (board: AzureBoard): Option[] => board.sprints.map((s) => ({ value: s.nombre, label: s.nombre, detail: `${short(s.inicio)} a ${short(s.fin)}${s.actual ? " · Actual" : ""}` }));
@@ -58,6 +71,8 @@ export type GroupBy = "hu" | "persona" | "estado" | "dia";
 export type SortBy = "id" | "entrega" | "estado" | "persona" | "titulo";
 export type Prefs = {
   view: "lista" | "tablero";
+  /** Proyecto (placeKey), ALL_PLACES o vacío: el del perfil. */
+  place: string;
   /** yo, "" (todas) o un correo. */
   person: string;
   phases: WorkPhase[];
@@ -85,7 +100,7 @@ export const SORTS: Array<Option<SortBy>> = [
 
 const key = (userId: string) => `linky.azure.${userId}`;
 export function readPrefs(userId: string, person: string): Prefs {
-  const base: Prefs = { view: "lista", person, ...NO_FILTERS, group: "hu", sort: "id", open: {} };
+  const base: Prefs = { view: "lista", place: "", person, ...NO_FILTERS, group: "hu", sort: "id", open: {} };
   try {
     return { ...base, ...(JSON.parse(localStorage.getItem(key(userId)) ?? "{}") as Partial<Prefs>) };
   } catch {

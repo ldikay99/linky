@@ -250,6 +250,11 @@ domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para es
 En la web, **Azure** (barra lateral) muestra el sprint con sus HU y Tasks: las tuyas, las de tu equipo si eres líder o las de
 todas las personas si eres admin. Elige otro sprint arriba y cambia entre **Lista** y **Tablero** (una columna por estado).
 
+- **Proyecto.** La primera lista de arriba trae los proyectos de todas tus organizaciones conectadas. **Todos los proyectos**
+  muestra cuánto tienes por entregar en cada uno y qué es; al tocar un proyecto o un item, se abre ahí. Un proyecto sin un sprint
+  en curso se muestra completo, y **Todo el proyecto** hace lo mismo en cualquiera. Programar un cambio o pedírselo a tu líder
+  funciona en tu organización principal.
+
 - **Filtra** con **Persona** (**Yo**, **Todas las personas** o **Todo**), con el buscador (título, número o etiqueta) y con
   **Filtros** (**Estados**, **Etiquetas**, **Agrupar** y **Ordenar**). **Atrasadas** deja solo las Tasks con la entrega
   vencida; al tocar una cifra del resumen de estados también se filtra. **Limpiar** quita los filtros.
@@ -374,7 +379,7 @@ un proveedor conectado.
 | **Recordarme algo** | Un aviso con el texto que escribes | Revisar las Tasks con entrega hoy |
 | **Mover o cambiar HU y Tasks** | Cambia estado, sprint, persona, etiquetas o agrega un comentario a las HU o Tasks que cumplan lo que eliges | Pasar a En curso las Tasks que empiezan hoy |
 | **Pedirle algo a Linky** | Corre como un chat más, con tus mismos permisos | Un resumen del sprint los lunes |
-| **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios | Crear la HU si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
+| **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios | Crear la HU o la Task si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
 
 **Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora y, si quieres, **Saltar los festivos de
 Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Las de solicitud corren cuando llega una.
@@ -387,11 +392,13 @@ Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacacione
   o Task ya no está como estaba al programarla, no la toca y te pregunta.
 - Nada se borra solo.
 
-**Solicitudes (la regla del líder).** En **Tus criterios** escribes lo que debe traer una solicitud. Si cumple, en
+**Solicitudes (la regla del líder).** En **Tus criterios para una HU** escribes lo que debe traer una solicitud. Con **Atender también Tasks
+para una HU que ya existe** escribes los de una Task: la persona dice en qué HU va, y debe estar abierta. Si cumple, en
 **Cuando cumpla** eliges **Dejarla lista para que yo apruebe** (la aprueba con un clic) o **Crearla en Azure**. Si falta
 algo, Linky se lo pregunta a la persona en el mismo chat y vuelve a revisar cuando responde. En **De quién** marcas las
 personas; sin ninguna, atiende a todo tu equipo. Necesita un proveedor de IA conectado; sin él, las solicitudes llegan
-para hacerlas a mano. Lo que no es una HU, o no se pudo resolver, le queda al líder en **Mensajes**.
+para hacerlas a mano. Lo demás, o lo que no se pudo resolver, le queda al líder en **Mensajes**. El
+historial de la automatización guarda cada revisión: de quién era, qué faltaba y qué se creó.
 
 **Editor.** Después de elegir el tipo, **Antes de guardar** pide un **Nombre** (opcional) y termina con **Guardar y
 activar** o **Guardar cambios**. Si hay un proveedor de IA conectado, en la parte baja de la lista puedes describirla en

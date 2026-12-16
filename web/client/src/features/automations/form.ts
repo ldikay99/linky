@@ -1,5 +1,6 @@
 /** El editor como lo llena la persona, y su paso a lo que valida y guarda el servidor (shared/work.ts). */
 import type { Automation, AutomationDraft, WorkPhase } from "../../../../shared/work";
+import { EXAMPLE_TASK_CRITERIA } from "../messages/criteria";
 import { changeWords, doWords } from "./words";
 
 export type Kind = AutomationDraft["hacer"]["tipo"];
@@ -23,6 +24,9 @@ export type Form = {
   desde: string;
   hasta: string;
   criterios: string;
+  /** Atender también las Tasks que pidan para una HU que ya existe. */
+  atiendeTasks: boolean;
+  criteriosTask: string;
   modo: "crear" | "preparar";
   personas: string[];
   /** actual, siguiente o el nombre de un sprint. */
@@ -57,6 +61,8 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
     desde: a?.desde ?? "",
     hasta: a?.hasta ?? "",
     criterios: "",
+    atiendeTasks: false,
+    criteriosTask: EXAMPLE_TASK_CRITERIA,
     modo: "preparar",
     personas: [],
     sprint: "actual",
@@ -72,7 +78,7 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
       f.items = h.que.items.map((id) => vistas.find((v) => v.id === id) ?? { id, titulo: "", estado: "" });
     } else f.filtro = { ...f.filtro, ...h.que.filtro };
   }
-  if (h?.tipo === "solicitud") Object.assign(f, { criterios: h.criterios, modo: h.modo ?? "preparar", personas: h.personas ?? [], sprint: h.sprint ?? "actual", etiquetas: (h.etiquetas ?? []).join(", "), conTasks: h.conTasks ?? false });
+  if (h?.tipo === "solicitud") Object.assign(f, { criterios: h.criterios, atiendeTasks: Boolean(h.criteriosTask), criteriosTask: h.criteriosTask || EXAMPLE_TASK_CRITERIA, modo: h.modo ?? "preparar", personas: h.personas ?? [], sprint: h.sprint ?? "actual", etiquetas: (h.etiquetas ?? []).join(", "), conTasks: h.conTasks ?? false });
   return f;
 }
 
@@ -98,7 +104,7 @@ export function toDraft(f: Form): AutomationDraft {
           },
         }
       : f.clase === "solicitud"
-        ? { tipo: "solicitud", criterios: f.criterios, modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks }
+        ? { tipo: "solicitud", criterios: f.criterios, criteriosTask: f.atiendeTasks ? f.criteriosTask : "", modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks }
         : { tipo: f.clase ?? "recordar", texto: f.texto };
   const draft: AutomationDraft = {
     nombre: f.nombre.trim(),

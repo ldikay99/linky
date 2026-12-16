@@ -59,7 +59,7 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
     name: "automatizacion_guardar",
     description:
       "Crea o cambia una automatización: algo que Linky hace solo, en un día y hora, ciertos días de la semana o cuando llega una solicitud del equipo (líder). " +
-      "Puede recordar algo, cambiar HU y Tasks (elegidas por id, o las que cumplan un filtro el día que corra), correr un pedido al asistente o convertir solicitudes en HU con los criterios del líder. " +
+      "Puede recordar algo, cambiar HU y Tasks (elegidas por id, o las que cumplan un filtro el día que corra), correr un pedido al asistente o convertir solicitudes en HU, o en Tasks de una HU que ya existe (criteriosTask), con los criterios del líder. " +
       "sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle.",
     schema: automationJson,
   },

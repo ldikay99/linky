@@ -283,8 +283,8 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await lead.locator(".talker", { hasText: "Jonathan Contreras" }).click();
     await lead.getByRole("button", { name: "Automatizar", exact: true }).click();
     const panel = lead.getByRole("dialog", { name: "Automatizaciones" });
-    await panel.getByLabel("Tus criterios").waitFor();
-    expect(await panel.getByLabel("Tus criterios").inputValue()).toContain("informe semanal");
+    await panel.getByLabel("Tus criterios para una HU").waitFor();
+    expect(await panel.getByLabel("Tus criterios para una HU").inputValue()).toContain("informe semanal");
     expect(await panel.getByRole("button", { name: "Jonathan Contreras" }).getAttribute("aria-pressed")).toBe("false");
     await shot(lead, "linky-programadas-18-5-regla-del-lider");
     await panel.getByRole("button", { name: "Guardar y activar" }).click();

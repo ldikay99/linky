@@ -15,7 +15,7 @@ import { Button, IconButton, Input, Overlay, Spinner, useToast } from "../../ui/
 import { Avatar } from "../../ui/select";
 import { NotifyOffer } from "../notices/Notices";
 import type { Notices } from "../notices/useNotices";
-import { exampleCriteria } from "./criteria";
+import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "./criteria";
 import { ItemLink, TextWithItems, refsIn } from "./ItemPeek";
 import type { People } from "./usePeople";
 
@@ -180,6 +180,8 @@ function Conversation({
   const other = person.id;
   const [list, setList] = useState<PeopleMessage[] | null>(null);
   const [more, setMore] = useState(false);
+  /** Una regla de su líder revisa las solicitudes al llegar. */
+  const [attended, setAttended] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [items, setItems] = useState<number[]>([]);
@@ -208,6 +210,7 @@ function Conversation({
     try {
       const r = await api.peopleMessages(other);
       keep.current = "end";
+      setAttended(Boolean(r.atiende));
       setList((old) => {
         // Se conservan los anteriores que ya había cargado.
         const first = r.mensajes[0]?.creado ?? Infinity;
@@ -304,7 +307,7 @@ function Conversation({
       onAsk(
         `${person.nombre}${person.correo ? ` (${person.correo})` : ""} me pidió: «${m.texto}»${m.items.length ? `, sobre ${m.items.map((i) => `#${i}`).join(", ")}` : ""}. Prepáralo y, cuando quede en Azure, marca la solicitud como hecha.`,
       ),
-    onAutomate: (m) => onAutomate({ nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(m.texto) } }),
+    onAutomate: (m) => onAutomate({ nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(m.texto), criteriosTask: EXAMPLE_TASK_CRITERIA } }),
   };
 
   return (
@@ -325,7 +328,7 @@ function Conversation({
             <Spinner size={20} />
           </div>
         ) : !list.length ? (
-          <EmptyState compact size={44} title={`Escríbele a ${person.nombre.split(" ")[0]}`} text={person.miLider ? "Si necesitas una HU, un cierre o un cambio que hace tu líder, envíalo como solicitud: queda con su estado." : "Escribe #123 para mencionar una HU o Task."} />
+          <EmptyState compact size={44} title={`Escríbele a ${person.nombre.split(" ")[0]}`} text={person.miLider ? "Si necesitas una HU, una Task, un cierre o un cambio que hace tu líder, envíalo como solicitud: queda con su estado." : "Escribe #123 para mencionar una HU o Task."} />
         ) : (
           <>
             {more && (
@@ -342,6 +345,11 @@ function Conversation({
           </>
         )}
       </div>
+      {attended && (
+        <p className="talk__attended">
+          <Icon name="chat" size={14} /> Linky revisa las solicitudes que le haces a {person.nombre.split(" ")[0]}: te dice qué falta y te avisa cuando la HU o la Task quede.
+        </p>
+      )}
       <form
         className="talk__write"
         onSubmit={(e) => {

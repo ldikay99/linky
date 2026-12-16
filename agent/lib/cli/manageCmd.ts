@@ -1,12 +1,14 @@
 /**
  * Mirar y gestionar Azure completo (ver azure/explore.ts y azure/manage.ts):
+ *   azure projects                        proyectos de todas las organizaciones conectadas, con lo de la persona en cada uno
  *   azure find | item | board | code      lecturas, acotadas a lo que el rol puede ver
  *   azure manage preview|apply            crear, clonar, cambiar, mover y cerrar HU, Tasks y sprints, con aprobación
  * --mock usa el doble HTTP en memoria (nunca llama a Azure).
  */
 import path from "node:path";
 import { resolveAzureAccess } from "../azure/access.js";
-import { findItems, itemDetail, personCode, sprintBoard } from "../azure/explore.js";
+import { findItems, itemDetail, orgProjects, personCode, sprintBoard, type ProjectRow, type Row } from "../azure/explore.js";
+import { loadAzureOrgs, orgKey } from "../azure/orgs.js";
 import { createFakeAzure, DEMO_ORG, DEMO_PROJECT } from "../azure/fakeHttp.js";
 import { previewManage, type Action, type ManagePreview } from "../azure/manage.js";
 import { applyManage } from "../azure/manageApply.js";
@@ -15,6 +17,7 @@ import { todayYmd } from "../planning/dates.js";
 import { loadProfile } from "../profile/store.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { linkyDataDir } from "../security/paths.js";
+import { safeErrorText } from "../security/redact.js";
 import { MissingFileError, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { Argv } from "./args.js";
 import { LinkyError, printJson, printUsage } from "./output.js";
@@ -39,6 +42,36 @@ function int(a: Argv, flag: string): number | undefined {
   const n = Number(v);
   if (!Number.isInteger(n) || n < 1) throw new LinkyError(`${flag} va como número entero.`);
   return n;
+}
+
+/** Una organización que no responde no esconde las demás: se dice cuál y por qué. */
+export async function runAzureProjects(a: Argv, dataDir?: string): Promise<void> {
+  const reg = await loadAzureOrgs(dataDir);
+  const asked = a.arg("--org");
+  const primary = (await access(a, undefined, dataDir).catch(() => null))?.organizationUrl ?? reg.primary;
+  const orgs = asked ? [asked] : [...new Map([...(primary ? [primary] : []), ...reg.orgs.map((o) => o.organizationUrl)].map((o) => [orgKey(o), o])).values()];
+  if (!orgs.length) throw new LinkyError("Sin organizaciones de Azure conectadas.", "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary");
+  const profile = await loadProfile(dataDir);
+  const own = (org: string, p: string) => Boolean(primary) && orgKey(org) === orgKey(primary!) && p === (a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock" ? DEMO_PROJECT : profile?.azure.project);
+  const proyectos: Array<ProjectRow & { org: string; organizacion: string; principal: boolean; propio: boolean }> = [];
+  const pendientes: Array<Row & { org: string }> = [];
+  const errores: Array<{ organizacion: string; error: string }> = [];
+  await Promise.all(
+    orgs.map(async (org) => {
+      try {
+        const acc = await access(a, org, dataDir);
+        const r = await orgProjects({ ...acc, todayYmd: todayYmd() });
+        const name = new URL(acc.organizationUrl).pathname.replace(/^\/|\/$/g, "") || new URL(acc.organizationUrl).hostname.split(".")[0];
+        proyectos.push(...r.proyectos.map((p) => ({ org: acc.organizationUrl, organizacion: name, principal: Boolean(primary) && orgKey(acc.organizationUrl) === orgKey(primary!), propio: own(acc.organizationUrl, p.proyecto), ...p })));
+        pendientes.push(...r.pendientes.map((x) => ({ org: acc.organizationUrl, ...x })));
+      } catch (e) {
+        errores.push({ organizacion: new URL(org).pathname.replace(/^\/|\/$/g, "") || org, error: safeErrorText(e) });
+      }
+    }),
+  );
+  if (!proyectos.length && errores.length) throw new LinkyError(errores.map((e) => `${e.organizacion}: ${e.error}`).join(" | "), "npm run linky -- azure orgs");
+  proyectos.sort((x, y) => Number(y.propio) - Number(x.propio) || Number(y.principal) - Number(x.principal) || x.organizacion.localeCompare(y.organizacion));
+  printJson({ proyectos, pendientes, errores });
 }
 
 /** Lecturas. El proyecto por defecto es el del perfil, salvo que se pida otra organización. */

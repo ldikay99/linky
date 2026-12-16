@@ -232,6 +232,10 @@ export type Board = {
   yo: { nombre: string; correo: string | null };
   proyecto: string;
   sprint: SprintInfo | null;
+  /** Todo el proyecto, sin acotar a un sprint: porque se pidió o porque hoy no hay uno en curso. */
+  completo: boolean;
+  /** Había más de lo que se puede mostrar: es lo cambiado más recientemente. */
+  recortado?: boolean;
   sprints: Array<{ nombre: string; ruta: string; inicio: string; fin: string; actual: boolean }>;
   personas: Array<{ nombre: string; correo?: string; hu: number; tasks: number; abiertas: number; estimado: number; hechas: number }>;
   hus: BoardHu[];
@@ -239,22 +243,32 @@ export type Board = {
   sueltas: Row[];
 };
 
-/** El tablero de un sprint: cada HU con sus Tasks, y la carga por persona, de lo que el rol puede ver. */
+/** Lo que se planea: fuera quedan los items de pruebas, que tienen su propio módulo en Azure. */
+const PLANNED = "[System.WorkItemType] NOT IN ('Test Case', 'Test Suite', 'Test Plan', 'Shared Steps', 'Shared Parameter')";
+const isWhole = (sprint: string | undefined) => /^todos?$/i.test(sprint?.trim() ?? "");
+
+/**
+ * El tablero de un sprint: cada HU con sus Tasks, y la carga por persona, de lo que el rol puede ver. Con sprint «todos», o
+ * si el proyecto no tiene un sprint en curso, es el proyecto completo.
+ */
 export async function sprintBoard(input: Access & { project: string; sprint?: string; persona?: string; scope: WriteScope | null; todayYmd: string }): Promise<Board> {
   const az = createAzureReader(input);
-  const [{ sprint, all }, me] = await Promise.all([resolveSprint(az, input.project, input.todayYmd, input.sprint), meOf(az)]);
+  const whole = isWhole(input.sprint);
+  const [found, me] = await Promise.all([resolveSprint(az, input.project, input.todayYmd, whole ? undefined : input.sprint), meOf(az)]);
+  const sprint = whole ? undefined : found.sprint;
+  const all = found.all;
   const from = utcYmdDaysAgo(120);
   const sprints = all
     .filter((s) => s.finish >= from || s === sprint)
     .sort((a, b) => a.start.localeCompare(b.start))
     .map((s) => ({ nombre: s.name, ruta: s.path, inicio: s.start, fin: s.finish, actual: s.start <= input.todayYmd && input.todayYmd <= s.finish }));
-  const empty: Board = { yo: { nombre: me.displayName ?? "", correo: me.uniqueName ?? null }, proyecto: input.project, sprint: sprint ?? null, sprints, personas: [], hus: [], sueltas: [] };
-  if (!sprint) return empty;
+  const empty: Board = { yo: { nombre: me.displayName ?? "", correo: me.uniqueName ?? null }, proyecto: input.project, sprint: sprint ?? null, completo: !sprint, sprints, personas: [], hus: [], sueltas: [] };
   const clause = scopeClause(input.scope);
-  const ids = await az.wiqlIds(
-    `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] IN ('User Story', 'Task') AND [System.IterationPath] = ${quote(sprint.path)}${clause ? ` AND ${clause}` : ""} ORDER BY [System.Id]`,
-    MAX,
-  );
+  const what = sprint ? `[System.WorkItemType] IN ('User Story', 'Task') AND [System.IterationPath] = ${quote(sprint.path)}` : `[System.TeamProject] = ${quote(input.project)} AND ${PLANNED}`;
+  let ids = await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${what}${clause ? ` AND ${clause}` : ""} ORDER BY ${sprint ? "[System.Id]" : "[System.ChangedDate] DESC"}`, MAX);
+  const cut = ids.length >= MAX;
+  // En un proyecto enorme entra lo más reciente y, siempre, lo de quien mira.
+  if (cut) ids = [...new Set([...(await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${what} AND [System.AssignedTo] = @Me ORDER BY [System.ChangedDate] DESC`, MAX)), ...ids])];
   let rows = (await rowsOf(az, ids)).filter((r) => r.fase !== "removido");
   if (input.persona) rows = rows.filter((r) => plain(r.persona).includes(plain(input.persona!)) || plain(r.correo ?? "") === plain(input.persona!));
   const hus = new Map<number, BoardHu>(rows.filter((r) => isHu(r.tipo)).map((r) => [r.id, { ...r, tasks: [] }]));
@@ -276,7 +290,25 @@ export async function sprintBoard(input: Access & { project: string; sprint?: st
       if (r.fase === "planeado" || r.fase === "en_curso") p.abiertas++;
     }
   }
-  return { ...empty, personas: [...people.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), hus: [...hus.values()].sort((a, b) => a.persona.localeCompare(b.persona) || a.id - b.id), sueltas };
+  return { ...empty, ...(cut ? { recortado: true } : {}), personas: [...people.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), hus: [...hus.values()].sort((a, b) => a.persona.localeCompare(b.persona) || a.id - b.id), sueltas };
+}
+
+export type ProjectRow = { proyecto: string; /** A nombre de la persona. */ abiertas: number; atrasadas: number; total: number };
+
+/** Los proyectos que el token ve en una organización, con lo que la persona tiene en cada uno y lo que le falta entregar. */
+export async function orgProjects(input: Access & { todayYmd: string }): Promise<{ proyectos: ProjectRow[]; pendientes: Row[] }> {
+  const az = createAzureReader(input);
+  const [list, ids] = await Promise.all([
+    az.get<{ value: Array<{ name: string }> }>("/_apis/projects?$top=500&stateFilter=wellFormed&api-version=7.1"),
+    az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND ${PLANNED} ORDER BY [System.ChangedDate] DESC`, MAX),
+  ]);
+  const mine = (await rowsOf(az, ids)).filter((r) => r.fase !== "removido");
+  const pendientes = mine.filter((r) => r.fase === "planeado" || r.fase === "en_curso").sort((a, b) => (a.entrega ?? "9999").localeCompare(b.entrega ?? "9999") || a.id - b.id);
+  const proyectos = [...new Set([...list.value.map((p) => p.name), ...mine.map((r) => r.proyecto)])].map((proyecto) => {
+    const open = pendientes.filter((r) => r.proyecto === proyecto);
+    return { proyecto, abiertas: open.length, atrasadas: open.filter((r) => r.entrega && r.entrega < input.todayYmd).length, total: mine.filter((r) => r.proyecto === proyecto).length };
+  });
+  return { proyectos: proyectos.sort((a, b) => b.abiertas - a.abiertas || b.total - a.total || a.proyecto.localeCompare(b.proyecto)), pendientes };
 }
 
 /** HTML de Azure → texto legible. */

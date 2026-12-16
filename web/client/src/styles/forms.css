@@ -84,28 +84,37 @@
 }
 
 /* ---------- Superficies de los paneles ----------
- * Sobre la app oscurecida, cada nivel se distingue a simple vista: el panel es gris, las tarjetas más claras, los campos son
- * huecos oscuros y los bordes se ven. Los componentes siguen usando los mismos nombres; aquí solo cambia su valor. */
+ * Pensadas para distinguirse también con el brillo bajo: el panel es un gris medio, la cabecera y las tarjetas son más claras,
+ * los campos son huecos oscuros y sus bordes cumplen 3:1 contra lo que tienen al lado. Los componentes siguen usando los
+ * mismos nombres; aquí solo cambia su valor. */
 .overlay__panel {
-  --panel: #1c1c21;
-  --panel-head: #232329;
-  --bg-1: #111114;
-  --bg-2: #111114;
-  --bg-3: #27272e;
-  --bg-4: #2e2e36;
-  --bg-5: #383841;
-  --bg-6: #45454f;
-  --line-1: rgba(255, 255, 255, 0.16);
-  --line-2: rgba(255, 255, 255, 0.24);
-  --line-3: rgba(255, 255, 255, 0.36);
-  --text-2: #d0d0d6;
-  --text-3: #a6a6b0;
-  --text-4: #85858f;
+  --panel: #2b2b32;
+  --panel-head: #383841;
+  --bg-1: #17171b;
+  --bg-2: #17171b;
+  --bg-3: #3a3a44;
+  --bg-4: #43434e;
+  --bg-5: #50505d;
+  --bg-6: #60606e;
+  --line-1: rgba(255, 255, 255, 0.22);
+  --line-2: rgba(255, 255, 255, 0.42);
+  --line-3: rgba(255, 255, 255, 0.55);
+  --text-1: #ffffff;
+  --text-2: #e4e4ea;
+  --text-3: #c6c6cf;
+  --text-4: #a9a9b4;
+  --ok: #a9dcc0;
+  --warn: #ecd08c;
+  --danger: #f5b5b5;
+  --ok-bg: rgba(169, 220, 192, 0.18);
+  --warn-bg: rgba(236, 208, 140, 0.18);
+  --danger-bg: rgba(245, 181, 181, 0.2);
+  color: var(--text-1);
   background: var(--panel);
   box-shadow: var(--shadow-3), 0 0 0 1px var(--line-3);
 }
 .overlay__scrim {
-  background: rgba(3, 3, 4, 0.8);
+  background: rgba(0, 0, 0, 0.72);
 }
 .sheet__head {
   background: var(--panel-head);
@@ -115,12 +124,19 @@
 .talk__write {
   background: var(--panel-head);
 }
+/* Las Tasks van sobre el gris del panel y su HU, más clara, encima: antes eran casi negras. */
+.overlay__panel .az-hu > .az-item:not(:hover):not(.is-picked) {
+  background: #2f2f37;
+}
 /* Listas y menús flotan sobre cualquier superficie: un tono propio y un borde claro. */
 .listbox,
 .menu {
-  --bg-4: #2a2a31;
-  --bg-5: #3a3a44;
-  --line-1: rgba(255, 255, 255, 0.16);
-  --line-2: rgba(255, 255, 255, 0.34);
-  --text-3: #a6a6b0;
+  --bg-2: #17171b;
+  --bg-4: #3a3a44;
+  --bg-5: #50505d;
+  --line-1: rgba(255, 255, 255, 0.22);
+  --line-2: rgba(255, 255, 255, 0.5);
+  --text-1: #ffffff;
+  --text-2: #e4e4ea;
+  --text-3: #c6c6cf;
 }

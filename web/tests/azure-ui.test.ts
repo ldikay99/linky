@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { createFakeAzure, DEMO_PROJECT } from "../../agent/lib/azure/fakeHttp.js";
+import { createFakeAzure, DEMO_OTHER, DEMO_PROJECT } from "../../agent/lib/azure/fakeHttp.js";
 import { shiftYmd, todayYmd } from "../../agent/lib/planning/dates.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { ME, ORG } from "./e2e/fakes.js";
@@ -20,6 +20,8 @@ import { closeTestStores } from "./stores.js";
 
 const GUARD = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "e2e", "net-guard.mjs")).href;
 const PAT = "e".repeat(52);
+/** Segunda organización de la misma persona, sin sprints y con un item del mismo número que uno de la principal. */
+const OTHER = { name: "AliadaOrg", url: "https://dev.azure.com/AliadaOrg" };
 const ANA = { displayName: "Ana Pérez", uniqueName: "ana@ejemplo.com" };
 const LUIS = { displayName: "Luis Gómez", uniqueName: "luis@ejemplo.com" };
 const YO = { displayName: ME.displayName, uniqueName: ME.mail };
@@ -88,6 +90,14 @@ async function startAzure() {
     [7302, "Preparar la presentación del comité", YO, "En Planeación", 4, 3, 0],
   ]);
 
+  const ally = createFakeAzure({ org: OTHER.url, iterations: [] });
+  ally.items.clear();
+  ally.items.set(7102, {
+    id: 7102,
+    rev: 1,
+    relations: [],
+    fields: { "System.WorkItemType": "Task", "System.TeamProject": DEMO_OTHER, "System.IterationPath": DEMO_OTHER, "System.AreaPath": DEMO_OTHER, "System.Title": "Entregar el inventario de la aliada", "System.State": "En Planeación", "System.AssignedTo": YO, "System.CreatedBy": YO, "System.Tags": "Inventario", "Microsoft.VSTS.Scheduling.OriginalEstimate": 4, "Microsoft.VSTS.Scheduling.TargetDate": at(shiftYmd(TODAY, 2)) },
+  });
   const people = [YO, ANA, LUIS].map((p, i) => ({ id: `0f6c1d2e-0000-4000-8000-00000000000${i}`, providerDisplayName: p.displayName, properties: { Mail: { $value: p.uniqueName }, Account: { $value: p.uniqueName } } }));
   const server = createServer(async (req, res) => {
     const chunks: Buffer[] = [];
@@ -96,7 +106,7 @@ async function startAzure() {
     const url = new URL(req.url!, "https://dev.azure.com");
     const json = (v: unknown) => void res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(v));
     const p = decodeURIComponent(url.pathname);
-    if (p.endsWith("/_apis/projects")) return json({ value: [{ name: DEMO_PROJECT }] });
+    if (p.endsWith("/_apis/projects")) return json({ value: p.startsWith(`/${OTHER.name}/`) ? [{ name: DEMO_OTHER }] : [{ name: DEMO_PROJECT }] });
     if (p.endsWith("/_apis/wit/workitemtypes")) return json({ value: [{ name: "Task" }, { name: "User Story" }] });
     if (p.endsWith("/_apis/connectionData")) return json({ authenticatedUser: { id: people[0].id, providerDisplayName: YO.displayName, properties: { Account: { $value: YO.uniqueName } } } });
     if (p.endsWith("/_apis/identities")) {
@@ -104,7 +114,7 @@ async function startAzure() {
       return json({ value: people.filter((x) => [x.providerDisplayName, x.properties.Mail.$value].some((v) => v.toLowerCase() === q)) });
     }
     if (/\/comments$/.test(p)) return json({ comments: p.includes("/7102/") ? [{ text: "<div>La consulta ya trae los canales; faltan los filtros por fecha.</div>", createdBy: { displayName: ANA.displayName }, createdDate: at(shiftYmd(TODAY, -1)) }] : [] });
-    const r = await fake.fetch(url, { method: req.method, ...(body ? { body: body.replaceAll("@Me", `'${YO.uniqueName}'`) } : {}) });
+    const r = await (p.startsWith(`/${OTHER.name}/`) ? ally : fake).fetch(url, { method: req.method, ...(body ? { body: body.replaceAll("@Me", `'${YO.uniqueName}'`) } : {}) });
     res.writeHead(r.status, { "content-type": "application/json" }).end(Buffer.from(await r.arrayBuffer()));
   });
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
@@ -115,7 +125,7 @@ async function startAzure() {
         server.close(() => r());
       }),
   );
-  return { fake, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+  return { fake, ally, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
 }
 
 let ui: Ui | null = null;
@@ -150,6 +160,7 @@ describe("panel de Azure (navegador sin ventana)", () => {
     const profile = { organizationUrl: ORG, project: DEMO_PROJECT, occupation: "Analista de datos", projectContext: "Tableros del área", assignedDisplayName: ME.displayName, mondayToThursday: span, friday: { start: "08:00", end: "17:00" }, lunchStart: "12:45", lunchEnd: "13:45", huCreation: "user_or_ai_with_approval", taskClose: "same_user", huClose: "same_user" };
     const saved = await me.browser.req("POST", "/api/onboarding/profile", profile);
     expect(saved.status, saved.raw).toBe(200);
+    expect((await me.browser.req("POST", "/api/connectors/azure", { organizationUrl: OTHER.url, pat: PAT, primary: false })).status).toBe(200);
     await a.store.updateUser(me.user.id, { onboarded: true });
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
@@ -282,6 +293,29 @@ describe("panel de Azure (navegador sin ventana)", () => {
     await page.reload();
     const again = await openPanel(page);
     await again.getByRole("region", { name: ANA.displayName }).waitFor();
+
+    // Los demás proyectos: todos juntos, y uno de otra organización con un item del mismo número.
+    const where = again.getByRole("combobox", { name: "Proyecto", exact: true });
+    await choose(where, "Todos los proyectos");
+    await again.getByRole("region", { name: `Proyectos de ${OTHER.name}` }).waitFor();
+    expect(await again.getByText("Entregar el inventario de la aliada").isVisible()).toBe(true);
+    await shot(page, "linky-azure-16-11-todos-los-proyectos");
+    await again.getByRole("region", { name: `Proyectos de ${OTHER.name}` }).getByRole("button").click();
+    const theirs = again.locator('[data-item="7102"]');
+    await theirs.getByText("Entregar el inventario de la aliada").waitFor();
+    expect(await again.getByText("Construir la consulta").count()).toBe(0);
+    await shot(page, "linky-azure-16-12-otra-organizacion");
+    await choose(theirs.getByRole("combobox", { name: "Estado de #7102" }), "En curso");
+    await again.getByText("#7102 pasó a «En curso».").waitFor();
+    expect(azure.ally.items.get(7102)!.fields["System.State"]).toBe("En Curso");
+    expect(azure.ally.writes().length).toBe(1);
+    expect(azure.fake.writes().some((w) => /workitems\/7102/i.test(w.path))).toBe(false);
+    await theirs.getByRole("checkbox").check();
+    // Programar y pedir usan solo el número: no se ofrecen fuera de la organización principal.
+    expect(await again.getByRole("toolbar", { name: "Acciones sobre lo elegido" }).getByRole("button", { name: "Programar" }).count()).toBe(0);
+    await again.getByRole("button", { name: "Quitar selección" }).click();
+    await choose(where, new RegExp(DEMO_PROJECT));
+    await again.getByText("Tablero de solicitudes por canal").first().waitFor();
 
     // En el celular.
     const phone = await enter({ width: 390, height: 844 });

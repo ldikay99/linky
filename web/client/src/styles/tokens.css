@@ -1,29 +1,31 @@
 /*
- * Tokens de Linky. Una sola paleta propia (grises hacia negro); no se lee el tema del sistema ni del navegador.
+ * Tokens de Linky. Una sola paleta propia de grises; no se lee el tema del sistema ni del navegador.
+ * La app va un paso más oscura que los paneles que se abren encima (forms.css), y cada nivel se distingue del siguiente
+ * también con el brillo de la pantalla bajo.
  */
 :root {
   /* Superficies: de lo más profundo a lo más elevado */
-  --bg-0: #08080a;
-  --bg-1: #0e0e10;
-  --bg-2: #131316;
-  --bg-3: #19191d;
-  --bg-4: #202025;
-  --bg-5: #28282e;
-  --bg-6: #313138;
+  --bg-0: #17171b;
+  --bg-1: #202025;
+  --bg-2: #2a2a31;
+  --bg-3: #31313a;
+  --bg-4: #3a3a44;
+  --bg-5: #464652;
+  --bg-6: #545462;
   /* La barra lateral es un gris más claro que el chat para que se distingan a simple vista. */
-  --sidebar-bg: #17171b;
+  --sidebar-bg: #2b2b32;
 
   /* Líneas */
-  --line-1: rgba(255, 255, 255, 0.12);
-  --line-2: rgba(255, 255, 255, 0.17);
-  --line-3: rgba(255, 255, 255, 0.26);
+  --line-1: rgba(255, 255, 255, 0.17);
+  --line-2: rgba(255, 255, 255, 0.27);
+  --line-3: rgba(255, 255, 255, 0.42);
 
   /* Texto */
-  --text-1: #f1f1f3;
-  --text-2: #c2c2c8;
-  --text-3: #8f8f98;
-  --text-4: #66666e;
-  --text-5: #4a4a51;
+  --text-1: #fafafb;
+  --text-2: #dcdce3;
+  --text-3: #b9b9c3;
+  --text-4: #9a9aa6;
+  --text-5: #7c7c88;
 
   /* Acento monocromo: blanco cálido sobre gris */
   --accent: #f4f4f6;
@@ -31,12 +33,12 @@
   --accent-ink: #0d0d0f;
 
   /* Estados (apagados, solo como indicadores pequeños) */
-  --ok: #9bc4ae;
-  --warn: #d6c08e;
-  --danger: #e0a1a1;
-  --ok-bg: rgba(155, 196, 174, 0.1);
-  --warn-bg: rgba(214, 192, 142, 0.1);
-  --danger-bg: rgba(224, 161, 161, 0.1);
+  --ok: #a9dcc0;
+  --warn: #ecd08c;
+  --danger: #f5b5b5;
+  --ok-bg: rgba(169, 220, 192, 0.15);
+  --warn-bg: rgba(236, 208, 140, 0.15);
+  --danger-bg: rgba(245, 181, 181, 0.16);
 
   /* Forma */
   --r-xs: 0.375rem;

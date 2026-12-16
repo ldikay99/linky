@@ -24,7 +24,7 @@ const about = (text: string, items: number[]) => {
 };
 
 /** Lo que las automatizaciones del líder hacen con lo que llega (ver requestRule.ts). */
-export type Incoming = { request?: (leader: UserRow, from: UserRow, request: RequestRow) => void; message?: (to: UserRow, from: UserRow) => void };
+export type Incoming = { request?: (leader: UserRow, from: UserRow, request: RequestRow) => void; message?: (to: UserRow, from: UserRow) => void; /** ¿Hay una regla de ese líder que revise las solicitudes de esta persona? */ attends?: (leader: UserRow, from: UserRow) => Promise<boolean> };
 
 export type People = ReturnType<typeof createPeople>;
 
@@ -94,7 +94,7 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
   async function conversation(me: UserRow, id: string, before?: number): Promise<PeopleConversation> {
     const u = await other(me, id);
     const [rows, known, leader] = await Promise.all([store.messages(me.id, id, { before, limit: PAGE + 1 }), requestsWith(me.id), requests.leaderOf(me)]);
-    return { persona: ref(me, leader?.id ?? null, u), mensajes: rows.slice(0, PAGE).reverse().map((m) => view(m, known)), hayMas: rows.length > PAGE };
+    return { persona: ref(me, leader?.id ?? null, u), mensajes: rows.slice(0, PAGE).reverse().map((m) => view(m, known)), hayMas: rows.length > PAGE, ...(leader?.id === id && (await incoming.attends?.(u, me)) ? { atiende: true } : {}) };
   }
 
   async function send(me: UserRow, id: string, text: string, items: number[] = [], asRequest = false): Promise<PeopleMessage> {

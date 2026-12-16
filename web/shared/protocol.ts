@@ -176,11 +176,23 @@ export type AzureBoard = {
   yo: { nombre: string; correo: string | null };
   proyecto: string;
   sprint: { name: string; path: string; start: string; finish: string } | null;
+  /** Todo el proyecto, sin acotar a un sprint: porque se pidió o porque hoy no hay uno en curso. */
+  completo: boolean;
+  /** Había más de lo que se puede mostrar: es lo más reciente. */
+  recortado?: boolean;
   sprints: Array<{ nombre: string; ruta: string; inicio: string; fin: string; actual: boolean }>;
   personas: Array<{ nombre: string; correo?: string; hu: number; tasks: number; abiertas: number; estimado: number; hechas: number }>;
   hus: Array<AzureRow & { tasks: AzureRow[]; ajena?: boolean }>;
   sueltas: AzureRow[];
 };
+/** Proyectos de todas las organizaciones conectadas (GET /api/azure/projects), con lo que la persona tiene en cada uno. */
+export type AzureProjects = {
+  proyectos: Array<{ org: string; organizacion: string; proyecto: string; /** De la organización principal. */ principal: boolean; /** El de su perfil. */ propio: boolean; abiertas: number; atrasadas: number; total: number }>;
+  pendientes: Array<AzureRow & { org: string }>;
+  errores: Array<{ organizacion: string; error: string }>;
+};
+/** Dónde se trabaja: sin indicarlo, el proyecto del perfil en la organización principal. */
+export type AzurePlace = { org: string; proyecto: string };
 /** Propuesta de cambios en Azure: lo que se escribiría, para mostrar antes de aplicar. */
 export type AzureProposal = {
   snapshot: string;

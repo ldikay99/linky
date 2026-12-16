@@ -1,6 +1,6 @@
 /** Todo de una HU o Task sin salir de Linky: datos, descripción, Tasks, comentarios, código, y lo que Linky puede hacer con ella. */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { AzureBoard, AzureDetail, AzureRow } from "../../../../shared/protocol";
+import type { AzureBoard, AzureDetail, AzurePlace, AzureRow } from "../../../../shared/protocol";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Spinner, TextArea } from "../../ui/primitives";
@@ -48,6 +48,8 @@ function Section({ title, n, action, children }: { title: string; n?: number; ac
 type Props = {
   row: AzureRow;
   board: AzureBoard;
+  /** Dónde está, si no es el proyecto del perfil. */
+  place?: AzurePlace;
   can: Can;
   working: boolean;
   locked: boolean;
@@ -58,12 +60,12 @@ type Props = {
   onOpen: (row: AzureRow) => void;
   onNewTask: (hu: number) => void;
   onAsk: (prompt: string) => void;
-  onSchedule: (row: AzureRow) => void;
+  onSchedule?: (row: AzureRow) => void;
   onMessage?: (row: AzureRow) => void;
   onClose: () => void;
 };
 
-export function Detail({ row, board, can, working, locked, stamp, onEdit, onChange, onOpen, onNewTask, onAsk, onSchedule, onMessage, onClose }: Props) {
+export function Detail({ row, board, place, can, working, locked, stamp, onEdit, onChange, onOpen, onNewTask, onAsk, onSchedule, onMessage, onClose }: Props) {
   const [d, setD] = useState<AzureDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ titulo: string; descripcion: string } | null>(null);
@@ -80,14 +82,14 @@ export function Detail({ row, board, can, working, locked, stamp, onEdit, onChan
   useEffect(() => {
     let live = true;
     setError(null);
-    api.azureItem(id).then(
+    api.azureItem(id, place).then(
       (x) => live && setD(x),
       (e: Error) => live && setError(e.message),
     );
     return () => {
       live = false;
     };
-  }, [id, stamp]);
+  }, [id, stamp, place?.org]);
 
   const description = d?.campos.find((c) => c.referencia === DESCRIPTION)?.valor ?? "";
   const fields = d?.campos.filter((c) => !SHOWN.has(c.referencia)) ?? [];
@@ -167,7 +169,7 @@ export function Detail({ row, board, can, working, locked, stamp, onEdit, onChan
                 </span>
               </button>
             ))}
-            {!locked && (
+            {!locked && onSchedule && (
               <button type="button" onClick={() => onSchedule(row)}>
                 <Icon name="clock" size={15} />
                 <span>

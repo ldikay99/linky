@@ -24,6 +24,14 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace)
       if (!r.ok || !items) throw expected(cliError(r.text), 422);
       return items;
     },
+    /** Una HU sin cerrar que la persona puede ver: suya, de su equipo, o de otros pero con Tasks de su equipo. */
+    async openHu(user: UserRow, id: number): Promise<{ id: number } | null> {
+      const mine = await this.find(user, [`--ids=${id}`, "--type=hu", "--state=abiertos"]);
+      if (mine[0]) return { id };
+      const r = await cli(workspaceFor(user), ["azure", "item", `--id=${id}`], { timeoutMs: 60_000 });
+      const it = r.ok ? (r.json as AzureRow | null) : null;
+      return it && /user story|historia|backlog|require/i.test(it.tipo) && it.fase !== "cerrado" && it.fase !== "removido" ? { id } : null;
+    },
     /** Vista previa de unos cambios. `blocked`: por qué no se pueden hacer; sin plan ni bloqueos, no hay nada que cambiar. */
     async preview(user: UserRow, actions: WorkAction[]): Promise<{ plan: Plan | null; blocked: string[] }> {
       const ws = workspaceFor(user);

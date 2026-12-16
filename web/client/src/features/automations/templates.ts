@@ -1,7 +1,7 @@
 /** Puntos de partida de un toque: se abren en el editor para revisarlos antes de guardar. */
 import type { AutomationDraft } from "../../../../shared/work";
 import type { IconName } from "../../ui/icons";
-import { exampleCriteria } from "../messages/criteria";
+import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "../messages/criteria";
 
 export type Template = { id: string; icon: IconName; title: string; text: string; leader?: boolean; ai?: boolean; draft: AutomationDraft };
 
@@ -49,9 +49,9 @@ export const TEMPLATES: Template[] = [
     id: "solicitudes",
     icon: "inbox",
     title: "Atender solicitudes de mi equipo",
-    text: "Si la solicitud cumple tus criterios, Linky prepara o crea la HU.",
+    text: "Si la solicitud cumple tus criterios, Linky prepara o crea la HU o la Task.",
     leader: true,
     ai: true,
-    draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(), modo: "preparar" } },
+    draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" } },
   },
 ];
