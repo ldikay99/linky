@@ -26,7 +26,7 @@ export function pieces(d: DocSpec): Map<string, Piece> {
   const out = new Map<string, Piece>([["doc", { kind: "doc", node: d }]]);
   d.secciones?.forEach((s, i) => {
     out.set(`s${i + 1}`, { kind: "seccion", node: s, list: d.secciones! });
-    s.bloques.forEach((b, j) => out.set(`s${i + 1}.b${j + 1}`, { kind: "bloque", node: b, list: s.bloques, section: s }));
+    s.bloques?.forEach((b, j) => out.set(`s${i + 1}.b${j + 1}`, { kind: "bloque", node: b, list: s.bloques, section: s }));
   });
   d.hojas?.forEach((h, i) => {
     out.set(`h${i + 1}`, { kind: "hoja", node: h, list: d.hojas! });
@@ -75,14 +75,15 @@ export function label(p: Piece): string {
 export const show = (v: unknown): string => {
   if (v === undefined || v === null || v === "") return "nada";
   if (typeof v === "boolean") return v ? "sí" : "no";
-  if (Array.isArray(v)) return v.every((x) => typeof x !== "object") ? short(v.join(", "), 60) : `${v.length}`;
+  if (typeof v === "string" && /^[0-9A-F]{6}$/.test(v)) return `#${v}`;
+  if (Array.isArray(v)) return v.every((x) => typeof x !== "object") ? short(v.map((x) => show(x)).join(", "), 60) : `${v.length}`;
   return typeof v === "object" ? "nuevo" : short(plain(String(v)));
 };
 
 export const FIELD: Record<string, string> = {
   grafica: "tipo", titulo: "título", subtitulo: "subtítulo", etiquetas: "etiquetas", colores: "colores", paleta: "colores", apilada: "apilada", porcentual: "al 100 %", orden: "orden", leyenda: "leyenda", ancho: "ancho (cm)", alto: "alto (cm)",
   ejeX: "eje X", ejeY: "eje Y", ejeY2: "segundo eje", texto: "texto", estilo: "estilo", nombre: "nombre", formato: "formato", colorPrincipal: "color principal", letra: "letra", orientacion: "orientación", paginasMax: "páginas como máximo", autoria: "autor y fecha",
-  items: "elementos", filas: "filas", columnas: "columnas", series: "series", categorias: "categorías", puntos: "puntos", alinear: "alineación", diseno: "diseño", fuente: "fuente", ubicacion: "lugar", totales: "totales",
+  items: "elementos", filas: "filas", columnas: "columnas", series: "series", categorias: "categorías", puntos: "puntos", alinear: "alineación", cuadricula: "líneas de fondo", minimo: "mínimo del eje", maximo: "máximo del eje", decimales: "decimales", idioma: "idioma", portada: "portada", ordenada: "numerada", intervalos: "intervalos", segundoEje: "segundo eje", lineas: "líneas", diseno: "diseño", fuente: "fuente", ubicacion: "lugar", totales: "totales",
 };
 
 /** Al cambiar de tipo, lo que el nuevo no usa no estorba: una dona no se apila ni tiene ejes. */

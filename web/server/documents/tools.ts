@@ -27,7 +27,7 @@ const tableProps = {
   titulo: str("Título corto."),
   columnas: list(column),
   filas: rows,
-  totales: bool("La última fila son totales."),
+  totales: bool("Con fila de totales al final; si no la mandas en filas, se agrega con sus sumas."),
   fuente: str("De dónde salen los datos."),
 };
 
@@ -77,9 +77,9 @@ const sheetChart = object(
 /** Lo que es de todo el documento. */
 const common = {
   titulo: str("Título del documento."),
-  nombre: str("Nombre del archivo (por defecto, el título)."),
+  nombre: str("Nombre del archivo, con espacios y tildes (por defecto, el título)."),
   subtitulo: str(),
-  idioma: pick(["es", "en"]),
+  idioma: pick(["es", "en"], "De sus rótulos (autor, página, fuente), números y fechas: el del contenido."),
   colorPrincipal: str("De títulos y encabezados, por nombre o #RRGGBB."),
   colores: list(color, "De las gráficas."),
   paleta: pick(PALETTE_NAMES, "Colores de las gráficas."),
@@ -98,7 +98,7 @@ const block = object(
     ...chartProps,
     ...tableProps,
     // Comparten nombre en la tabla (¿la última fila suma?) y en la cascada (qué categorías son total).
-    totales: { description: "Tabla: true si la última fila son totales. Cascada: lista de las categorías que son un total.", anyOf: [{ type: "boolean" }, { type: "array", items: { type: "string" } }] },
+    totales: { description: "Tabla: true para una fila de totales al final (si no la mandas, se agrega con sus sumas). Cascada: lista de las categorías que son un total.", anyOf: [{ type: "boolean" }, { type: "array", items: { type: "string" } }] },
     alinear: pick([...ALIGN, "justificado"]),
   },
   ["tipo"],
@@ -162,7 +162,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
             valores: {
               type: "object",
               additionalProperties: true,
-              description: `Según la acción. poner: los campos que cambian, con los nombres de las herramientas de crear (null quita uno). De una gráfica: ${SPEC_KEYS.look.filter((k) => k !== "fuente").join(", ")}; grafica es una de ${CHART_KINDS.join(", ")}; paleta, una de ${PALETTE_NAMES.join(", ")}; ancho y alto en cm. De doc: titulo, colorPrincipal, paleta, letra, orientacion, paginasMax, autoria. agregar: la pieza nueva completa, o {"filas": [[…]], "lugar": fila}, o {"columna": {"titulo"}, "datos": […] o "formula": la de la fila 2, "lugar": letra}. quitar: nada, o {"filas": [3]}, o {"columnas": ["C"]}. celdas: {"B3": 25, "C3": "=A3*2"}. ordenar: {"columna": "B", "orden": "mayor"}.`,
+              description: `Según la acción. poner: los campos que cambian, con los nombres de las herramientas de crear (null quita uno). De una gráfica: ${SPEC_KEYS.look.filter((k) => k !== "fuente").join(", ")}; grafica es una de ${CHART_KINDS.join(", ")}; paleta, una de ${PALETTE_NAMES.join(", ")}; ancho y alto en cm. De doc: titulo, idioma (cámbialo si traduces el contenido), colorPrincipal, paleta, letra, orientacion, paginasMax, autoria. agregar: la pieza nueva completa (una hoja para llevarle una gráfica es solo {\"nombre\"}), o {"filas": [[…]], "lugar": fila}, o {"columna": {"titulo"}, "datos": […] o "formula": la de la fila 2, "lugar": letra}. quitar: nada, o {"filas": [3]}, o {"columnas": ["C"]}. celdas: {"B3": 25, "C3": "=A3*2"}. ordenar: {"columna": "B", "orden": "mayor"}.`,
             },
             a: str("En mover: junto a qué pieza o dentro de cuál."),
             antes: bool("En agregar y mover: antes de esa pieza, no después."),

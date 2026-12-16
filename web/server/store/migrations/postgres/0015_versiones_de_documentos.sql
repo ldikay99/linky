@@ -14,3 +14,7 @@ CREATE TABLE file_docs (
 CREATE INDEX file_docs_root ON file_docs (user_id, root_id, version);
 ALTER TABLE file_docs ENABLE ROW LEVEL SECURITY, FORCE ROW LEVEL SECURITY;
 CREATE POLICY solo_la_persona ON file_docs USING (user_id = linky_current_user()) WITH CHECK (user_id = linky_current_user());
+
+-- Los tipos de adjunto que la web ya recibe (correos, audio, video y documentos de otras aplicaciones) y que 0001 no conocía.
+ALTER TABLE files DROP CONSTRAINT files_kind_check;
+ALTER TABLE files ADD CONSTRAINT files_kind_check CHECK (kind IN ('image', 'pdf', 'word', 'sheet', 'slides', 'text', 'email', 'audio', 'video', 'doc'));

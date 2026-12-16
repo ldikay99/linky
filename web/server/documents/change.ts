@@ -8,7 +8,8 @@ import { grid, shiftAll, type Bad, type Cell, type Grid } from "./grid.js";
 import { SpecError } from "./resolve.js";
 import { fillFormula } from "./formula.js";
 import { FIELD, WHAT, label, fold, pieces, same, settle, short, show, titleOf, type Piece, type Section, type SheetChart } from "./pieces.js";
-import type { BlockSpec, DocSpec, SheetSpec, SlideSpec } from "./spec.js";
+import type { BlockSpec, DocSpec, SheetSpec, SlideSpec, TableSpec } from "./spec.js";
+import { ensureTotals, keepingTotals } from "./totals.js";
 
 export const ACTIONS = ["poner", "quitar", "agregar", "mover", "reemplazar", "celdas", "ordenar"] as const;
 export type Change = { accion: (typeof ACTIONS)[number]; en?: string; a?: string; antes?: boolean; valores?: Record<string, unknown>; buscar?: string; reemplazo?: string };
@@ -32,7 +33,7 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
     throw new SpecError(`cambio ${at + 1}: no existe «${raw}». Este documento tiene: ${list.slice(0, 40).join(", ")}${list.length > 40 ? "…" : ""}.`);
   };
 
-  changes.forEach((c, at) => {
+  const apply = (c: Change, at: number) => {
     const bad: Bad = (why) => {
       throw new SpecError(`cambio ${at + 1} (${c.accion}): ${why}`);
     };
@@ -79,11 +80,28 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
       default:
         bad(`acción no válida (${ACTIONS.join(", ")})`);
     }
+  };
+  changes.forEach((c, at) => {
+    try {
+      // Al cambiar los datos de una tabla, sus totales siguen siendo la suma.
+      const data = c.accion === "celdas" || ((c.accion === "agregar" || c.accion === "quitar") && Array.isArray(c.valores?.filas));
+      const node = data ? (find(c.en, at).node as unknown as TableSpec) : null;
+      if (node && Array.isArray(node.columnas) && Array.isArray(node.filas)) keepingTotals(node, () => apply(c, at));
+      else apply(c, at);
+    } catch (e) {
+      // Una pieza con otra forma de la esperada (un texto donde va una lista): se dice cuál, no se cae.
+      if (e instanceof TypeError) throw new SpecError(`cambio ${at + 1} (${c.accion}): «valores» no tiene la forma de esa pieza`);
+      throw e;
+    }
   });
   return { spec, done };
 }
 
 // ---- poner y quitar
+/** El antes y el después en palabras: «, de A a B», «: B» si no había nada, «: se quitó» si ya no queda. */
+const shift = (old: unknown, now: unknown) => (empty(now) ? ": se quitó" : empty(old) ? `: ${show(now)}` : `, de ${show(old)} a ${show(now)}`);
+const empty = (v: unknown) => v === undefined || v === null || v === "";
+
 function put(p: Piece, values: Record<string, unknown>): string[] {
   const node = p.node as Record<string, unknown>;
   const out: string[] = [];
@@ -91,7 +109,7 @@ function put(p: Piece, values: Record<string, unknown>): string[] {
     const old = node[k];
     if (v === null || v === undefined) delete node[k];
     else node[k] = v;
-    if (JSON.stringify(old) !== JSON.stringify(v ?? undefined)) out.push(`${label(p)}: ${FIELD[k] ?? k}, de ${show(old)} a ${show(v)}`);
+    if (JSON.stringify(old) !== JSON.stringify(v ?? undefined)) out.push(`${label(p)}: ${FIELD[k] ?? k}${shift(old, v)}`);
   }
   // Unos colores nuevos mandan sobre los anteriores, vengan de una paleta, de una lista o de una serie.
   if (values.colores && !values.paleta) delete node.paleta;
@@ -99,6 +117,7 @@ function put(p: Piece, values: Record<string, unknown>): string[] {
   const chartish = typeof node.grafica === "string";
   if (chartish && (values.colores || values.paleta) && !values.series && Array.isArray(node.series)) for (const s of node.series) if (s && typeof s === "object") delete (s as { color?: string }).color;
   if (chartish && typeof values.grafica === "string") settle(node, values);
+  if (values.totales === true && Array.isArray(node.filas)) ensureTotals(node as unknown as TableSpec);
   return out.length ? out : [`${label(p)}: ya estaba así`];
 }
 
@@ -115,7 +134,17 @@ function insert<T>(list: T[], item: T, near: T | null, before: boolean) {
   else list.push(item);
 }
 
-function add(spec: DocSpec, p: Piece, v: Record<string, unknown>, before: boolean, bad: Bad): string {
+/** La pieza puede venir envuelta en su nombre ({"hoja": {…}}): es la misma pieza. */
+const WRAP = new Set(["hoja", "seccion", "bloque", "diapositiva", "grafica", "tabla"]);
+function unwrap(v: Record<string, unknown>): Record<string, unknown> {
+  const [only, ...more] = Object.keys(v);
+  const inner = v[only];
+  if (more.length || !WRAP.has(only) || !inner || typeof inner !== "object" || Array.isArray(inner)) return v;
+  return only === "tabla" ? { tipo: "tabla", ...inner } : (inner as Record<string, unknown>);
+}
+
+function add(spec: DocSpec, p: Piece, wrapped: Record<string, unknown>, before: boolean, bad: Bad): string {
+  const v = unwrap(wrapped);
   // Filas o columnas en una tabla, una hoja o los datos de una gráfica.
   if ((Array.isArray(v.filas) && !v.columnas && !v.nombre && !v.tipo) || v.columna) return addCells(spec, grid(p, bad), p, v, bad);
   const name = String(v.titulo ?? v.nombre ?? v.texto ?? "");
@@ -127,7 +156,8 @@ function add(spec: DocSpec, p: Piece, v: Record<string, unknown>, before: boolea
       insert((target.graficas ??= []), v as SheetChart, p.kind === "graficaHoja" ? p.node : null, before);
       return said(`Gráfica en «${target.nombre}»`);
     }
-    insert(spec.hojas, v as SheetSpec, sheet, before && sheet !== null);
+    if (typeof v.nombre !== "string") return bad("una hoja nueva lleva «nombre» (y, si tiene datos, «columnas» y «filas»)");
+    insert(spec.hojas, { columnas: [], filas: [], ...v } as unknown as SheetSpec, sheet, before && sheet !== null);
     return said("Hoja");
   }
   if (spec.diapositivas?.length) {
@@ -162,10 +192,10 @@ function move(spec: DocSpec, p: Piece, to: Piece, before: boolean, bad: Bad): st
   if (p.kind === "graficaHoja") {
     const sheet = to.kind === "hoja" ? to.node : to.kind === "graficaHoja" ? to.sheet : bad("una gráfica de Excel se mueve a una hoja, por ejemplo h2");
     remove(p);
-    const g: SheetChart = { ...p.node };
+    const g = p.node;
     if (sheet !== p.sheet) {
       // Sigue tomando los datos de su hoja aunque se vea en otra.
-      g.hoja = p.node.hoja ?? p.sheet.nombre;
+      g.hoja ??= p.sheet.nombre;
       if (same(g.hoja, sheet.nombre)) delete g.hoja;
       delete g.ubicacion;
     }
@@ -263,16 +293,18 @@ function setCells(p: Piece, cells: Record<string, unknown>, bad: Bad): string[] 
     if (!isCell(v)) return bad(`el valor de ${ref} debe ser texto o número`);
     const sheet = g.sheet;
     const formula = sheet?.formulas?.find((f) => f.celda === ref);
-    const old = formula ? `=${formula.formula}` : g.get(col, row);
+    const old = formula ? `=${formula.formula}` : (g.get(col, row) ?? null);
+    if (old === v) continue;
     if (sheet?.formulas) sheet.formulas = sheet.formulas.filter((f) => f !== formula);
     if (typeof v === "string" && v.startsWith("=") && sheet && row > 1) {
       g.set(col, row, null);
       (sheet.formulas ??= []).push({ celda: ref, formula: v.slice(1) });
     } else g.set(col, row, v);
     if (sheet?.formulas && !sheet.formulas.length) delete sheet.formulas;
-    out.push(`${label(p)}, ${ref}: de ${show(old)} a ${show(v)}`);
+    out.push(`${label(p)}, ${ref}${shift(old, v)}`);
   }
-  return out;
+  if (!out.length) return [`${label(p)}: ya estaba así`];
+  return out.length > 6 ? [...out.slice(0, 5), `${label(p)}: y ${out.length - 5} celdas más`] : out;
 }
 
 function sortRows(p: Piece, v: Record<string, unknown>, bad: Bad): string {

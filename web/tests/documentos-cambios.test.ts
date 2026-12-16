@@ -16,6 +16,7 @@ import { shiftFormula } from "../server/documents/formula.js";
 import { buildDocument, type Delivered } from "../server/documents/index.js";
 import { outline } from "../server/documents/pieces.js";
 import { docSpec, type DocSpec } from "../server/documents/spec.js";
+import { ensureAllTotals } from "../server/documents/totals.js";
 import { createFiles } from "../server/files/files.js";
 import { runTool, type ToolContext } from "../server/linky/tools.js";
 import { createMemory } from "../server/memory/memory.js";
@@ -103,10 +104,11 @@ describe("cambiar una sola cosa", () => {
   });
 
   it("una hoja nueva solo con gráficas: se agrega y la gráfica se mueve en el mismo pedido", async () => {
-    const { spec } = change(book(), { accion: "agregar", valores: { nombre: "Gráficas", columnas: [], filas: [] } }, { accion: "mover", en: "h1.g1", a: "Gráficas" });
+    const { spec } = change(book(), { accion: "agregar", valores: { hoja: { nombre: "Gráficas" } } }, { accion: "mover", en: "h1.g1", a: "h3" }, { accion: "poner", en: "h1.g1", valores: { ancho: 20 } });
     const b = await buildDocument(spec, who);
     expect((await sheets(b.bytes)).map((s) => s.sheet)).toEqual(["Datos", "Notas", "Gráficas"]);
-    expect(spec.hojas![2].graficas).toHaveLength(1);
+    // Sigue siendo la misma pieza: la referencia de antes de moverla todavía la encuentra.
+    expect(spec.hojas![2].graficas).toEqual([expect.objectContaining({ hoja: "Datos", ancho: 20 })]);
   });
 
   it("filas y columnas de una hoja: los totales, las fórmulas y la gráfica siguen cuadrando", async () => {
@@ -126,6 +128,32 @@ describe("cambiar una sola cosa", () => {
     expect((await sheets((await buildDocument(less, who)).bytes))[0].data.at(-1)).toEqual(["Total", 29, 20, 49]);
     // Quitar una columna que una fórmula usa se rechaza diciendo cuál.
     expect(() => change(book(), { accion: "quitar", en: "h1", valores: { columnas: ["Febrero"] } })).toThrow(/fórmula de D2 en «Datos» usa una celda que se quita/);
+  });
+
+  it("unos totales que vienen solo como fórmulas quedan en su fila con rótulo; lo nuevo va antes de ellos", async () => {
+    const sheet = { nombre: "V", columnas: [{ titulo: "Zona" }, { titulo: "Ventas" }], filas: [["Norte", 5], ["Sur", 7]], totales: true };
+    const given = ensureAllTotals(docSpec.parse({ formato: "xlsx", titulo: "T", hojas: [{ ...sheet, formulas: [{ celda: "B4", formula: "SUM(B2:B3)" }] }] }));
+    // Pedidos sin mandarlos: se agregan igual. Y una fila de totales que ya vino no se repite.
+    const asked = ensureAllTotals(docSpec.parse({ formato: "xlsx", titulo: "T", hojas: [sheet] }));
+    expect(asked).toEqual(given);
+    expect(ensureAllTotals(structuredClone(asked))).toEqual(asked);
+    expect(outline(given)[0]).toContain("filas 2 a 4 (la última, totales)");
+    const { spec } = change(given, { accion: "agregar", en: "h1", valores: { filas: [["Centro", 6]] } }, { accion: "ordenar", en: "h1", valores: { columna: "B", orden: "mayor" } });
+    expect((await sheets((await buildDocument(spec, who)).bytes))[0].data).toEqual([["Zona", "Ventas"], ["Sur", 7], ["Centro", 6], ["Norte", 5], ["Total", 18]]);
+  });
+
+  it("en un Word, los totales que eran la suma se recalculan al cambiar los datos; uno puesto a mano se respeta", () => {
+    const doc = ensureAllTotals(docSpec.parse({ formato: "docx", titulo: "T", secciones: [{ titulo: "S", bloques: [{ tipo: "tabla", columnas: [{ titulo: "Zona" }, { titulo: "Ventas" }, { titulo: "Margen", formato: "porcentaje" }], filas: [["Norte", 5, 0.2], ["Sur", 7, 0.3]], totales: true }] }] }));
+    const rows = (d: DocSpec) => (d.secciones![0].bloques[0] as { filas: unknown[][] }).filas;
+    expect(rows(doc).at(-1)).toEqual(["Total", 12, null]);
+    expect(rows(change(doc, { accion: "celdas", en: "s1.b1", valores: { B2: 10 } }).spec).at(-1)).toEqual(["Total", 17, null]);
+    expect(rows(change(doc, { accion: "agregar", en: "s1.b1", valores: { filas: [["Centro", 3, 0.1]] } }).spec)).toEqual([["Norte", 5, 0.2], ["Sur", 7, 0.3], ["Centro", 3, 0.1], ["Total", 15, null]]);
+    expect(rows(change(doc, { accion: "celdas", en: "s1.b1", valores: { B4: 99 } }).spec).at(-1)).toEqual(["Total", 99, null]);
+  });
+
+  it("una pieza mal armada se explica; lo que ya estaba igual no se anuncia como cambio", () => {
+    expect(() => change(book(), { accion: "agregar", valores: { columnas: [] } })).toThrow(/una hoja nueva lleva «nombre»/);
+    expect(change(book(), { accion: "celdas", en: "h1", valores: { B2: 12, A1: "Región" } }).done).toEqual(["Hoja «Datos»: ya estaba así"]);
   });
 
   it("ordenar lleva cada fórmula con su fila y deja los totales al final", async () => {
@@ -434,6 +462,13 @@ describe.each(BACKENDS)("versiones en %s", (backend) => {
     expect(chartFiles(first!.bytes)[0]).toContain('<c:barDir val="col"/>');
     expect((await sheets((await files.read(user.id, String(colors.json.id)))!.bytes))[0].data[1]).toEqual(["Norte", 12, 13, 25]);
     expect((await t.store.conversationFiles(user.id, conv)).length).toBe(8);
+  });
+
+  it("lo que es de todo el documento también vale suelto, junto al formato", async () => {
+    const { run } = await setup(backend);
+    await run("documento_crear", { ...sample("docx"), portada: undefined });
+    const r = await run("documento_cambiar", { formato: "pdf", paginasMax: 3, colorPrincipal: "verde" });
+    expect(r.json).toMatchObject({ tamano: "3 páginas", cambios: ["Documento: páginas como máximo: 3", "Documento: color principal: verde", "Formato: de docx a pdf"] });
   });
 
   it("aislamiento: otra persona no lee, no cambia ni ve las versiones; en la base el contenido va cifrado", async () => {

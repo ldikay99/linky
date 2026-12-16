@@ -9,7 +9,7 @@ import type { Attachment, FileKind } from "../../shared/protocol.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { FileDoc, FileDocBody, UserRow } from "../store/db.js";
-import { buildDocument, contentOf, type Built } from "./build.js";
+import { buildDocument, contentOf, parseSpec, type Built } from "./build.js";
 import { ACTIONS, applyChanges, type Change } from "./change.js";
 import { readEmbedded } from "./ooxml.js";
 import { outline, readPieces } from "./pieces.js";
@@ -17,6 +17,7 @@ import { chartTable } from "./plain.js";
 import { SpecError } from "./resolve.js";
 import { SPEC_KEYS, docSpec, type DocSpec } from "./spec.js";
 import { DOCUMENT_TOOLS, MODEL_KEYS } from "./tools.js";
+import { ensureAllTotals } from "./totals.js";
 
 export { DOCUMENT_TOOLS, MODEL_KEYS, SPEC_KEYS, buildDocument };
 export type { Built };
@@ -79,7 +80,7 @@ async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: Fil
   const unit = b.measure && `${b.measure.n} ${b.measure.n === 1 ? b.measure.unidad : `${b.measure.unidad}s`}`;
   return {
     ok: true,
-    text: JSON.stringify({ ...ids[0], ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, ...(unit ? { tamano: unit } : {}), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
+    text: JSON.stringify({ ...ids[0], ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? "sin páginas (es un archivo de texto)", ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
   };
 }
 
@@ -99,12 +100,18 @@ async function open(ctx: DocContext, id: unknown): Promise<{ id: string; name: s
   return { id: wanted, name: f.row.name, doc, spec: docSpec.parse(withCover(e.spec)), who: { author: e.autor, today: e.fecha } };
 }
 
+/** Campos de todo el documento que se pueden cambiar sueltos. */
+const WHOLE = new Set(SPEC_KEYS.doc.filter((k) => !["formato", "nombre", "secciones", "hojas", "diapositivas"].includes(k)));
+
 /** El nombre del documento sin la versión ni la extensión. */
 const plainName = (name: string) => name.replace(EXTENSION, "").replace(/ v\d+$/, "");
 
 async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const from = await open(ctx, input.id);
-  const changes = (Array.isArray(input.cambios) ? input.cambios : []) as Change[];
+  const changes = [...(Array.isArray(input.cambios) ? input.cambios : [])] as Change[];
+  // Un campo de todo el documento puesto junto a «formato» (las páginas, el color) es un cambio del documento.
+  const loose = Object.entries(input).filter(([k]) => WHOLE.has(k));
+  if (loose.length) changes.push({ accion: "poner", en: "doc", valores: Object.fromEntries(loose) });
   for (const [i, c] of changes.entries()) if (!c || !(ACTIONS as readonly string[]).includes(c.accion)) throw expected(`cambio ${i + 1}: «accion» debe ser ${ACTIONS.join(", ")}.`, 422);
   let spec = from.spec;
   let source = from.doc;
@@ -160,7 +167,8 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
   try {
     if (name === "documento_cambiar") return await change(input, ctx);
     if (name === "documento_leer") return await read(input, ctx);
-    const b = await buildDocument(withCover({ ...input, formato: input.formato ?? DEFAULT[name] }), { author: authorOf(ctx.user) });
+    const spec = ensureAllTotals(parseSpec(withCover({ ...input, formato: input.formato ?? DEFAULT[name] })));
+    const b = await buildDocument(spec, { author: authorOf(ctx.user) });
     return await deliver(b, ctx, { changes: [] });
   } catch (e) {
     if (isExpected(e)) return { ok: false, text: e.message };
