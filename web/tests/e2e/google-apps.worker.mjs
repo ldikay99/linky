@@ -1,0 +1,167 @@
+/**
+ * Google Apps Script simulado: corre el Puente.gs real dentro de un contexto propio por persona, con los servicios de Google que
+ * usa (calendario, correo, hojas, propiedades, activadores, candados, red). Vive en un hilo aparte porque en Apps Script todo es
+ * síncrono, también la red: cada UrlFetchApp.fetch espera la respuesta del servidor de la prueba.
+ *
+ * Las hojas se portan como una en español: un texto escrito que parece número, fecha o fórmula se convierte; una fórmula se
+ * recalcula; una celda combinada que no es la primera pierde lo que se le escribe; validaciones y celdas protegidas lanzan error.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+import { parentPort, receiveMessageOnPort, workerData } from "node:worker_threads";
+
+const { file, port, signal, linky } = workerData;
+const code = readFileSync(file, "utf8").replaceAll("https://linky.example.com", linky);
+const flag = new Int32Array(signal);
+const world = { files: {}, people: {}, net: "ok", deleteTriggerFails: 0, log: [] };
+
+function fetchSync(url, o) {
+  if (!url.startsWith(`${linky}/`)) throw new Error(`UrlFetchApp: dirección fuera de urlFetchWhitelist: ${url}`);
+  world.log.push({ url, payload: o.payload, auth: o.headers?.Authorization });
+  if (world.net === "caida") throw new Error("Dirección no disponible");
+  Atomics.store(flag, 0, 0);
+  port.postMessage({ url, method: o.method, headers: o.headers, contentType: o.contentType, payload: o.payload });
+  Atomics.wait(flag, 0, 0, 120_000);
+  const r = receiveMessageOnPort(port)?.message;
+  if (!r) throw new Error("Tiempo de espera agotado");
+  // La respuesta se pierde en el camino: Linky la dio, el script no la recibe.
+  if (world.net === "pierde") { world.net = "ok"; throw new Error("Tiempo de espera agotado"); }
+  return { getResponseCode: () => r.status, getContentText: () => r.body };
+}
+
+// ---------------------------------------------------------------------------------------------------- hojas
+const a1 = (f, c) => { let s = ""; for (let n = c; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s + f; };
+const cellAt = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return [Number(m[2]), [...m[1]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0)]; };
+const pad = (n) => String(n).padStart(2, "0");
+const isDate = (v) => Object.prototype.toString.call(v) === "[object Date]";
+const ymd = (d) => new Date(d.getTime() - 5 * 3600_000).toISOString();
+
+class Sheet {
+  constructor(book, s) { Object.assign(this, { book, gid: s.gid, name: s.name, rows: s.maxRows ?? 1000, cols: s.maxCols ?? 26, cells: new Map(), merges: s.merges ?? [], reject: s.reject ?? {}, locked: s.locked ?? [], formats: s.formats ?? {}, conditional: s.conditional ?? [] });
+    (s.data ?? []).forEach((r, i) => r.forEach((v, j) => v !== null && v !== "" && this.put(i + 1, j + 1, v))); }
+  put(f, c, v) { this.cells.set(`${f}:${c}`, typeof v === "string" && v.startsWith("=") ? { formula: v } : { v: typeof v === "object" && v.fecha ? new Date(`${v.fecha}T05:00:00Z`) : v }); }
+  raw(f, c) { const x = this.cells.get(`${f}:${c}`); return x ? (x.formula ? this.calc(x.formula) : x.v) : ""; }
+  calc(formula) {
+    const m = /^=SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/.exec(formula);
+    if (!m) return /^=(TODAY\(\)|[A-Z]+\d+|\d+)$/.test(formula) ? 7 : "#NAME?";
+    const [f1, c1] = cellAt(m[1]), [f2, c2] = cellAt(m[2]);
+    let n = 0;
+    for (let f = f1; f <= f2; f++) for (let c = c1; c <= c2; c++) { const v = this.raw(f, c); if (typeof v === "number") n += v; }
+    return n;
+  }
+  text(f, c) { const v = this.raw(f, c); return isDate(v) ? `${ymd(v).slice(8, 10)}/${ymd(v).slice(5, 7)}/${ymd(v).slice(0, 4)}` : typeof v === "number" ? String(v).replace(".", ",") : typeof v === "boolean" ? (v ? "VERDADERO" : "FALSO") : v; }
+  merge(f, c) { return this.merges.map((m) => m.split(":").map(cellAt)).find(([a, b]) => f >= a[0] && f <= b[0] && c >= a[1] && c <= b[1]); }
+  write(f, c, v) {
+    if (this.locked.includes(a1(f, c))) throw new Error("Estás intentando editar una celda o un objeto protegidos.");
+    const m = this.merge(f, c);
+    if (m && (m[0][0] !== f || m[0][1] !== c)) return; // Google no avisa: el valor se pierde
+    const only = this.reject[a1(f, c)];
+    if (only && v !== "" && !only.includes(v)) throw new Error(`Los datos que ingresaste en la celda ${a1(f, c)} infringen las reglas de validación de datos.`);
+    if (v === "") return void this.cells.delete(`${f}:${c}`);
+    let value = v;
+    if (typeof v === "string") {
+      if (v.startsWith("'")) value = v.slice(1);
+      else if (v.startsWith("=")) return void this.cells.set(`${f}:${c}`, { formula: v });
+      else if (/^-?\d+(,\d+)?$/.test(v)) value = Number(v.replace(",", "."));
+      else if (/^\d{1,2}\/\d{1,2}$/.test(v)) value = new Date(`2026-${pad(v.split("/")[1])}-${pad(v.split("/")[0])}T05:00:00Z`);
+      else if (/^(verdadero|falso)$/i.test(v)) value = /^v/i.test(v);
+    }
+    this.cells.set(`${f}:${c}`, { v: value });
+  }
+  last(i) { return Math.max(0, ...[...this.cells.keys()].map((k) => Number(k.split(":")[i]))); }
+}
+
+const range = (s, f, c, h, w) => {
+  const grid = (fn) => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => fn(f + i, c + j)));
+  return {
+    getValues: () => grid((x, y) => s.raw(x, y)), getDisplayValues: () => grid((x, y) => s.text(x, y)), getFormulas: () => grid((x, y) => s.cells.get(`${x}:${y}`)?.formula ?? ""),
+    getDisplayValue: () => s.text(f, c), getRow: () => f, getColumn: () => c, getNumRows: () => h, getNumColumns: () => w, getA1Notation: () => `${a1(f, c)}:${a1(f + h - 1, c + w - 1)}`,
+    getMergedRanges: () => s.merges.map((m) => m.split(":").map(cellAt)).filter(([a, b]) => a[0] < f + h && b[0] >= f && a[1] < c + w && b[1] >= c).map(([a, b]) => range(s, a[0], a[1], b[0] - a[0] + 1, b[1] - a[1] + 1)),
+    setValue: (v) => { world.writes = (world.writes ?? 0) + 1; world.onWrite?.(s, f, c); s.write(f, c, v); }, setFormula: (v) => { if (/;/.test(v)) throw new Error("Error de análisis de fórmula."); s.write(f, c, v); }, clearContent: () => s.write(f, c, ""),
+  };
+};
+const sheetApi = (s) => ({
+  getSheetId: () => s.gid, getName: () => s.name, getType: () => "GRID", getLastRow: () => s.last(0), getLastColumn: () => s.last(1), getMaxRows: () => s.rows, getMaxColumns: () => s.cols,
+  getRange: (f, c, h = 1, w = 1) => { if (f < 1 || c < 1 || f + h - 1 > s.rows || c + w - 1 > s.cols) throw new Error("Las coordenadas del intervalo están fuera de las dimensiones de la hoja."); return range(s, f, c, h, w); },
+});
+
+// -------------------------------------------------------------------------------------------------- persona
+function person(email) {
+  const p = (world.people[email] ??= { email, props: {}, triggers: [], events: [], mail: [], scopes: {}, offset: 0 });
+  if (p.ctx) return p;
+  const now = () => Date.now() + p.offset;
+  const lock = () => ({ tryLock: () => !p.busy, releaseLock: () => undefined });
+  const denied = (what) => { if (p.scopes[what] === false) throw new Error(`No tienes permiso para llamar a ${what}. Permisos necesarios: scope`); };
+  const box = (label) => p.mail.filter((m) => (label === "SENT") === (m.box === "sent")).sort((a, b) => b.at - a.at);
+  const sandbox = {
+    console,
+    ScriptApp: {
+      AuthMode: { FULL: "FULL" }, requireAllScopes: () => undefined,
+      getProjectTriggers: () => p.triggers.map((t) => ({ getHandlerFunction: () => t.fn, t })),
+      newTrigger: (fn) => ({ timeBased: () => ({ everyMinutes: (n) => ({ create: () => void p.triggers.push({ fn, every: n }) }) }) }),
+      deleteTrigger: (a) => { if (world.deleteTriggerFails-- > 0) throw new Error("Error inesperado al obtener el método o la propiedad deleteTrigger"); p.triggers = p.triggers.filter((t) => t !== a.t); },
+    },
+    PropertiesService: { getUserProperties: () => ({ getProperty: (k) => p.props[k] ?? null, setProperty: (k, v) => void (p.props[k] = v), deleteProperty: (k) => void delete p.props[k], deleteAllProperties: () => void (p.props = {}) }) },
+    LockService: { getUserLock: lock, getScriptLock: () => ({ tryLock: () => !world.scriptLocked, releaseLock: () => undefined }) },
+    Session: { getEffectiveUser: () => ({ getEmail: () => p.email }) },
+    UrlFetchApp: { fetch: fetchSync },
+    Utilities: {
+      sleep: (ms) => { p.offset += ms; world.slept = (world.slept ?? 0) + ms; }, Charset: { UTF_8: "utf8" }, DigestAlgorithm: { SHA_256: "sha256" },
+      computeDigest: (alg, t) => createHash(alg).update(t, "utf8").digest(), base64EncodeWebSafe: (b) => Buffer.from(b).toString("base64url"),
+      formatDate: (d, _z, f) => { const s = ymd(d); return f === "yyyy-MM-dd" ? s.slice(0, 10) : s.slice(0, 19); },
+      parseDate: (s) => new Date(s.length > 10 ? `${s}-05:00` : `${s}T05:00:00Z`),
+    },
+    HtmlService: { createHtmlOutput: (html) => { const o = { html, setTitle: () => o, addMetaTag: () => o }; return o; } },
+    SpreadsheetApp: {
+      flush: () => undefined,
+      openById: (id) => {
+        denied("SpreadsheetApp");
+        const b = world.files[id];
+        if (!b || b.excel) throw new Error(`Service Spreadsheets failed while accessing document with id ${id}.`);
+        if (b.people && !b.people.includes(email)) throw new Error("No tienes permiso para acceder al documento solicitado.");
+        return { getName: () => b.title, getSpreadsheetTimeZone: () => "America/Bogota", getSpreadsheetLocale: () => "es_CO", getSheets: () => b.sheets.map(sheetApi) };
+      },
+    },
+    Calendar: {
+      Events: { list: (_c, o) => { denied("Calendar"); if (p.noAdvanced) throw new Error("Google Calendar API has not been used in project"); return { items: p.events.filter((e) => Date.parse(e.start.dateTime ?? `${e.start.date}T05:00:00Z`) < Date.parse(o.timeMax) && Date.parse(e.end.dateTime ?? `${e.end.date}T05:00:00Z`) > Date.parse(o.timeMin)) }; } },
+    },
+    CalendarApp: {
+      getDefaultCalendar: () => { denied("Calendar"); return { getTimeZone: () => "America/Bogota", getEvents: (a, b) => p.events.filter((e) => e.start.dateTime && Date.parse(e.start.dateTime) < b && Date.parse(e.end.dateTime) > a).map((e) => ({ getId: () => e.id, getTitle: () => e.summary, getMyStatus: () => "YES", isAllDayEvent: () => false, getLocation: () => e.location ?? "", getStartTime: () => new Date(e.start.dateTime), getEndTime: () => new Date(e.end.dateTime), isRecurringEvent: () => Boolean(e.recurringEventId), getCreators: () => [e.organizer?.email], getGuestList: () => e.attendees ?? [], getDescription: () => e.description ?? "" })) }; },
+    },
+    Gmail: {
+      Users: { Messages: {
+        list: (_me, o) => { denied("Gmail"); if (o.q) throw new Error("Metadata scope does not support 'q' parameter"); const all = box(o.labelIds[0]); const from = Number(o.pageToken ?? 0); p.mailCalls = (p.mailCalls ?? 0) + 1; return { messages: all.slice(from, from + o.maxResults).map((m) => ({ id: m.id })), nextPageToken: from + o.maxResults < all.length ? String(from + o.maxResults) : undefined }; },
+        get: (_me, id, o) => { if (o.format === "full") throw new Error("Metadata scope doesn't allow format FULL"); p.mailCalls = (p.mailCalls ?? 0) + 1; const m = p.mail.find((x) => x.id === id); return { id: m.id, threadId: m.thread ?? m.id, internalDate: String(m.at), snippet: m.body, payload: { headers: [{ name: "Subject", value: m.subject }, { name: "From", value: m.from ?? "" }, { name: "To", value: m.to ?? "" }] } }; },
+      } },
+    },
+  };
+  p.ctx = vm.createContext(sandbox);
+  vm.runInContext(`(function(){const D=Date;globalThis.Date=class extends D{constructor(...a){a.length?super(...a):super(globalThis.__now())}static now(){return globalThis.__now()}}})()`, Object.assign(p.ctx, { __now: now }));
+  vm.runInContext(code, p.ctx, { filename: "Puente.gs" });
+  return p;
+}
+
+const strip = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, " ").trim();
+const ops = {
+  file: ({ id, title, sheets, people, excel }) => { const b = { title, people, excel }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); world.files[id] = b; },
+  person: ({ email, ...rest }) => { const p = person(email); Object.assign(p, rest); },
+  open: ({ email, url }) => { const q = new URL(url).searchParams; p0(email); return strip(vm.runInContext("doGet", person(email).ctx)({ parameter: Object.fromEntries(q) }).html); },
+  // Pasa el minuto: corre el activador de la persona, si lo tiene. El tiempo del script vuelve al real.
+  tick: ({ email, skip = 0 }) => { const p = person(email); p.offset = skip; world.slept = 0; const n = p.triggers.length; for (const t of [...p.triggers]) vm.runInContext(t.fn, p.ctx)(); return n; },
+  state: ({ email }) => { const p = person(email); return { props: { ...p.props }, triggers: p.triggers.length, slept: world.slept ?? 0, mailCalls: p.mailCalls ?? 0 }; },
+  world: (patch) => void Object.assign(world, patch),
+  log: () => world.log.splice(0),
+  put: ({ id, gid, cell, value }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); s.put(...cellAt(cell), value); if (value === "") s.cells.delete(cellAt(cell).join(":")); },
+  insertRow: ({ id, gid, before }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); s.cells = new Map([...s.cells].map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f >= before ? f + 1 : f}:${c}`, v]; })); },
+  read: ({ id, gid }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); return { cells: Object.fromEntries([...s.cells].map(([k, v]) => [a1(...k.split(":").map(Number)), v.formula ?? (isDate(v.v) ? { fecha: ymd(v.v).slice(0, 10) } : v.v)])), formats: s.formats, conditional: s.conditional, merges: s.merges, sheets: world.files[id].sheets.length }; },
+};
+function p0(email) { person(email).offset = 0; }
+
+parentPort.on("message", ({ n, op, input }) => {
+  try {
+    parentPort.postMessage({ n, value: ops[op](input ?? {}) });
+  } catch (e) {
+    parentPort.postMessage({ n, error: String(e?.stack ?? e) });
+  }
+});
