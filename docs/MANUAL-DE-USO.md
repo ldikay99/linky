@@ -15,13 +15,14 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 8. [Ripor del mes](#ripor-del-mes)
 9. [Gestionar Azure](#gestionar-azure)
 10. [Informe de horas del sprint](#informe-de-horas-del-sprint)
-11. [Mensajes](#mensajes)
-12. [Automatizaciones](#automatizaciones)
-13. [Avisos](#avisos)
-14. [Alertas](#alertas)
-15. [Reglas del área en Azure](#reglas-del-área-en-azure)
-16. [Reglas de la jornada](#reglas-de-la-jornada)
-17. [Preguntas frecuentes](#preguntas-frecuentes)
+11. [Documentos: Word, Excel, PowerPoint, PDF, CSV y Markdown](#documentos-word-excel-powerpoint-pdf-csv-y-markdown)
+12. [Mensajes](#mensajes)
+13. [Automatizaciones](#automatizaciones)
+14. [Avisos](#avisos)
+15. [Alertas](#alertas)
+16. [Reglas del área en Azure](#reglas-del-área-en-azure)
+17. [Reglas de la jornada](#reglas-de-la-jornada)
+18. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -299,6 +300,36 @@ npm run linky -- report hours [--sprint "Sprint 12"]
 
 El informe solo lee: para corregir un día usa `azure hours` o `ripor preview --auto --date <día>`. Si eres admin,
 la pestaña **Área** muestra a todas las personas por día y exporta un CSV para Excel.
+
+## Documentos: Word, Excel, PowerPoint, PDF, CSV y Markdown
+
+Pídelos en el chat con lo que necesitas: «Hazme un informe del sprint en Word con una tabla de horas por persona y una
+gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, el tamaño, **Ver** y **Descargar**. **Ver**
+abre el documento con sus tablas y gráficas; **Descargar** entrega el archivo.
+
+| Formato | Qué lleva |
+|---|---|
+| Word | Portada opcional, títulos, párrafos con **negrita** y *cursiva*, listas, recuadros destacados, tablas y gráficas. Las tablas repiten su encabezado en cada página y no se parten entre dos; las gráficas son de Word: clic derecho, **Editar datos** |
+| Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel |
+| PowerPoint | Portada, secciones y diapositivas con puntos, una tabla o una gráfica editable |
+| PDF | El mismo contenido de Word, con gráficas vectoriales y números de página |
+| CSV | Una tabla en UTF-8 con tildes; separador coma, punto y coma o tabulación |
+| Markdown | Texto con tablas; las gráficas van como su tabla de datos |
+
+Las gráficas pueden ser de columnas, barras, líneas, áreas o torta, con varias series, y se ven con los mismos colores en
+todos los formatos.
+
+- **Los datos son tuyos o de tus herramientas.** Linky no inventa cifras: usa lo que le diste o lo que leyó en Azure,
+  Ripor y demás; si falta algo te lo pregunta y pone la fuente en cada tabla o gráfica.
+- **Corregir crea otra versión.** Pide el cambio en el chat: aparece «Informe v2.docx» con su tarjeta y la primera sigue ahí.
+- **Queda en tu chat.** Es un adjunto cifrado tuyo: cuenta en tu espacio y se borra con la conversación. Nadie más lo ve.
+- **El autor eres tú.** Tu nombre va en las propiedades del archivo.
+- **Texto que parece fórmula.** Un valor que empieza con `=`, `+`, `-` o `@` queda como texto: en Excel nunca se
+  ejecuta y en CSV se escribe con un apóstrofo delante.
+- **Si lo editas fuera de Linky** y lo subes otra vez, se ve como cualquier archivo que subes.
+- **Tamaño.** Hasta 12 MB; 1.000 filas por tabla, 5.000 por hoja, 40 gráficas, 12 hojas y 60 diapositivas. Si algo pasa
+  de ahí, Linky te lo dice y propone repartirlo.
+- Las Tasks de Azure solo reciben imágenes como adjunto; un documento se comparte descargándolo.
 
 ## Mensajes
 

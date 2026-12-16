@@ -8,8 +8,7 @@ lo describe y se quita de aquí.
 
 ## Archivos y documentos
 
-- [ ] Generar Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, con vista previa y descarga en el
-  chat.
+- [ ] Adjuntar a una Task un documento que no es imagen (Word, Excel, PowerPoint, PDF): hoy las Tasks reciben solo imágenes.
 
 ## Proveedores de IA
 

@@ -1,0 +1,266 @@
+/**
+ * Documentos desde la interfaz compilada, en un Chrome o Edge sin ventana y con el servidor real: la persona pide un Word,
+ * un Excel, una presentación y un PDF; el chat muestra la tarjeta de cada uno (nombre, tamaño, Ver y Descargar), el visor
+ * muestra la tabla y las gráficas, descargar entrega el archivo y pedir una corrección crea otra versión sin perder la
+ * anterior. El modelo es simulado y los datos, ficticios. Sin Chrome ni Edge se salta.
+ * Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas (linky-docs-17-*.png).
+ */
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { Browser as Chromium, Page } from "playwright-core";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
+import { cleanup, runCleanup } from "./e2e/day.js";
+import { steppedAi } from "./e2e/turns.js";
+import { closeTestStores } from "./stores.js";
+import { sample } from "./documents-sample.js";
+
+const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+let browser: Chromium | null = null;
+let dist = "";
+let builtDir: string | null = null;
+let skipReason = "";
+
+function newest(dir: string): number {
+  return readdirSync(dir).reduce((m, n) => {
+    const p = path.join(dir, n);
+    const s = statSync(p);
+    return Math.max(m, s.isDirectory() ? newest(p) : s.mtimeMs);
+  }, 0);
+}
+
+/** La interfaz compilada: web/dist si está al día con el código de la interfaz; si no, se compila en un temporal. */
+async function compiledUi(): Promise<string> {
+  const own = path.join(WEB, "dist");
+  const sources = Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")), statSync(path.join(WEB, "client", "index.html")).mtimeMs);
+  if (existsSync(path.join(own, "index.html")) && statSync(path.join(own, "index.html")).mtimeMs > sources) return own;
+  builtDir = await mkdtemp(path.join(tmpdir(), "linky-ui-"));
+  const { build } = await import("vite");
+  await build({ configFile: path.join(WEB, "vite.config.ts"), logLevel: "warn", build: { outDir: builtDir, emptyOutDir: true } });
+  return builtDir;
+}
+
+beforeAll(async () => {
+  let pw: typeof import("playwright-core");
+  try {
+    pw = await import("playwright-core");
+  } catch {
+    skipReason = "playwright-core no está instalado";
+    return;
+  }
+  for (const channel of ["chrome", "msedge"]) {
+    try {
+      browser = await pw.chromium.launch({ channel, headless: true });
+      break;
+    } catch {
+      browser = null;
+    }
+  }
+  if (!browser) {
+    skipReason = "no hay Chrome ni Edge en este equipo";
+    return;
+  }
+  dist = await compiledUi();
+}, 300_000);
+
+afterEach(async () => {
+  await runCleanup();
+  await closeTestStores();
+});
+
+afterAll(async () => {
+  await browser?.close();
+  if (builtDir) await rm(builtDir, { recursive: true, force: true });
+}, 120_000);
+
+async function freePort(): Promise<number> {
+  const s = createServer();
+  await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+  const port = (s.address() as { port: number }).port;
+  await new Promise<void>((r) => s.close(() => r()));
+  return port;
+}
+
+async function until(what: string, cond: () => boolean | Promise<boolean>, ms = 60_000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (await cond()) return;
+    await sleep(100);
+  }
+  throw new Error(`Tiempo agotado esperando: ${what}`);
+}
+
+async function shot(page: Page, name: string, o: { full?: boolean } = {}) {
+  if (!SHOTS) return;
+  await mkdir(SHOTS, { recursive: true });
+  await sleep(800); // la animación del visor termina antes de la captura
+  await page.screenshot({ path: path.join(SHOTS, `linky-docs-17-${name}.png`), fullPage: o.full ?? false });
+}
+
+describe("documentos desde la interfaz (navegador sin ventana)", () => {
+  it("tarjeta en el chat con Ver y Descargar, vista previa con tabla y gráficas, descarga y nueva versión al corregir", async (ctx) => {
+    if (!browser) {
+      process.stdout.write(`\n  Documentos en la interfaz: prueba saltada (${skipReason}).\n`);
+      ctx.skip();
+    }
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const { ai, turns } = steppedAi();
+    const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { staticDir: dist, ai });
+    await a.app.listen({ host: "127.0.0.1", port });
+    cleanup.push(() => a.app.close());
+    await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
+    const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
+    await a.store.updateUser(me.id, { onboarded: true });
+
+    const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 860 } });
+    cleanup.push(() => context.close());
+    const page = await context.newPage();
+    page.setDefaultTimeout(30_000);
+    const pageErrors: string[] = [];
+    const blocked: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    // La política de contenido no deja pasar estilos ni scripts en línea: cualquier violación es un fallo.
+    page.on("console", (m) => /Content Security Policy|Refused to/.test(m.text()) && blocked.push(m.text()));
+    await page.goto(origin);
+    await page.getByLabel("Correo").fill("jonathan@ejemplo.com");
+    await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    const box = page.getByRole("textbox", { name: "Mensaje" });
+    await box.waitFor();
+
+    /** La persona pide algo; el modelo simulado arma el documento (o solo responde) y cierra con `closing`. */
+    async function ask(text: string, spec: unknown, closing: string) {
+      const base = turns.length;
+      await box.fill(text);
+      await page.getByRole("button", { name: "Enviar" }).click();
+      await until("el turno del modelo", () => turns.length > base);
+      turns[base].say("Lo armo. ");
+      turns[base].call("documento_crear", spec);
+      turns[base].end();
+      await until("la respuesta final", () => turns.length > base + 1);
+      turns[base + 1].say(closing);
+      turns[base + 1].end();
+      await page.getByText(closing).waitFor();
+    }
+
+    // Word con tabla y gráficas
+    await ask("Hazme un informe de ventas del trimestre en Word con una tabla y gráficas", sample("docx"), "Listo: el informe tiene el resumen, la tabla y las gráficas.");
+    const cards = page.locator(".doc-card");
+    await cards.first().waitFor();
+    expect(await cards.count()).toBe(1);
+    const card = cards.first();
+    expect(await card.innerText()).toMatch(/Informe de ventas del primer trimestre\.docx\s+Word · \d+(,\d)? KB/);
+    expect(await card.innerText()).not.toContain("Versión");
+    const download = card.getByRole("link", { name: "Descargar" });
+    const href = (await download.getAttribute("href"))!;
+    expect(href).toMatch(/^\/api\/files\/[0-9a-f-]{36}\?download=1$/);
+    await card.scrollIntoViewIfNeeded();
+    await shot(page, "tarjeta-en-el-chat");
+
+    // Descargar entrega el archivo tal cual y se abre como Word.
+    const file = await context.request.get(`${origin}${href}`);
+    expect(file.status()).toBe(200);
+    expect(file.headers()["content-disposition"]).toContain("attachment");
+    expect(file.headers()["content-disposition"]).toContain(encodeURIComponent("Informe de ventas del primer trimestre.docx"));
+    const bytes = await file.body();
+    expect(bytes.subarray(0, 2).toString()).toBe("PK");
+    const mammoth = await import("mammoth");
+    expect((await mammoth.extractRawText({ buffer: bytes })).value).toContain("Norte lidera con 38 %");
+
+    // Ver: el visor muestra el documento con su tabla y sus cinco gráficas (SVG, con texto alternativo).
+    await card.getByRole("button", { name: "Ver" }).click();
+    const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
+    await viewer.locator(".dv-page").waitFor();
+    expect(await viewer.locator(".dv-page h1").innerText()).toBe("Informe de ventas del primer trimestre");
+    expect(await viewer.locator(".dv-table table").first().innerText()).toContain("$12.500.000");
+    expect(await viewer.locator(".dv-chart svg[role=img]").count()).toBe(5);
+    expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de columnas: Ventas por región y mes\./);
+    await shot(page, "vista-previa-documento");
+    await viewer.locator(".dv-table").first().scrollIntoViewIfNeeded();
+    await viewer.locator("table").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await sleep(150);
+    await shot(page, "vista-previa-tabla-y-grafica");
+    await viewer.locator(".dv-chart").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
+    await sleep(150);
+    await shot(page, "vista-previa-grafica");
+    await page.keyboard.press("Escape");
+
+    // Corregir: otra tarjeta, «Versión 2», y la primera sigue ahí.
+    await ask("Cambia el subtítulo por «Corregido»", sample("docx", { subtitulo: "Corregido" }), "Listo: corregí el subtítulo.");
+    await page.locator(".doc-card").nth(1).waitFor();
+    expect(await cards.count()).toBe(2);
+    expect(await cards.nth(1).innerText()).toMatch(/Informe de ventas del primer trimestre v2\.docx\s+Word · [\d,]+ KB · Versión 2/);
+    await cards.nth(1).scrollIntoViewIfNeeded();
+    await shot(page, "tarjetas-dos-versiones");
+    await cards.nth(0).getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".dv-page").waitFor();
+    expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Resultados por región y producto");
+    await page.keyboard.press("Escape");
+    await cards.nth(1).getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".dv-page").waitFor();
+    expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Corregido");
+    await page.keyboard.press("Escape");
+
+    // Excel: hojas con fórmulas ya calculadas y la gráfica de la hoja.
+    await ask("Ahora la tabla en Excel con totales", sample("xlsx"), "Listo: el libro tiene la hoja Ventas.");
+    await cards.nth(2).waitFor();
+    expect(await cards.nth(2).innerText()).toMatch(/Informe de ventas del primer trimestre\.xlsx\s+Excel/);
+    await cards.nth(2).getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".dv-sheet > .dv-table table").waitFor();
+    expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("$60.600.000");
+    expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("=cmd|' /C calc'!A0");
+    expect(await viewer.locator(".dv-sheet svg[role=img]").count()).toBe(1);
+    await shot(page, "excel-vista-previa");
+    await page.keyboard.press("Escape");
+
+    // PowerPoint: diapositivas.
+    await ask("Y una presentación", sample("pptx"), "Listo: la presentación tiene tres diapositivas y la portada.");
+    await cards.nth(3).waitFor();
+    await cards.nth(3).getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".dv-slide").first().waitFor();
+    expect(await viewer.locator(".dv-slide").count()).toBe(4);
+    expect(await viewer.locator(".dv-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
+    await shot(page, "powerpoint-vista-previa");
+    await page.keyboard.press("Escape");
+
+    // PDF: el visor de siempre lo muestra con sus gráficas vectoriales.
+    await ask("Y el informe en PDF", sample("pdf"), "Listo: el PDF.");
+    await cards.nth(4).waitFor();
+    expect(await cards.nth(4).innerText()).toMatch(/\.pdf\s+PDF/);
+    await cards.nth(4).getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".v-pdf__page canvas").first().waitFor();
+    await until("las primeras páginas del PDF", async () => (await viewer.locator(".v-pdf__page canvas").evaluateAll((c) => c.slice(0, 2).every((x) => (x as HTMLCanvasElement).width > 300))) === true);
+    await sleep(1500);
+    await shot(page, "pdf-vista-previa");
+    await page.keyboard.press("Escape");
+
+    // En un teléfono la tarjeta cabe y la vista previa no desborda.
+    const phone = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 390, height: 800 } });
+    cleanup.push(() => phone.close());
+    const p2 = await phone.newPage();
+    p2.setDefaultTimeout(30_000);
+    await p2.goto(origin);
+    await p2.getByLabel("Correo").fill("jonathan@ejemplo.com");
+    await p2.getByLabel("Contraseña", { exact: true }).fill(GOOD);
+    await p2.getByRole("button", { name: "Entrar" }).click();
+    await p2.getByRole("textbox", { name: "Mensaje" }).waitFor();
+    await p2.getByRole("button", { name: "Abrir barra lateral" }).first().click().catch(() => undefined);
+    await p2.getByRole("button", { name: /Hazme un informe/ }).first().click();
+    await p2.locator(".doc-card").first().waitFor();
+    expect(await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await p2.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
+    await p2.locator(".dv-page").waitFor();
+    await shot(p2, "telefono-vista-previa");
+
+    expect(pageErrors).toEqual([]);
+    expect(blocked).toEqual([]);
+  }, 240_000);
+});

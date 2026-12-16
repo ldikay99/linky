@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { generateText, stepCountIs, streamText, type ModelMessage, type UserContent } from "ai";
 import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
-import type { ApprovalPart, Attachment, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
+import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import type { Ai } from "../ai/providers.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
@@ -207,7 +207,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       else parts.push({ type: "text", text: delta });
       emit({ type: "text", delta });
     };
-    const pushPart = (part: ToolPart | ApprovalPart | Extract<UiPart, { type: "notice" }>) => {
+    const pushPart = (part: ToolPart | ApprovalPart | FilePart | Extract<UiPart, { type: "notice" }>) => {
       dirty = true;
       parts.push(part);
       emit({ type: "part", part });
@@ -266,7 +266,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
 
 type Sink = {
   pushText: (d: string) => void;
-  pushPart: (p: ToolPart | ApprovalPart | Extract<UiPart, { type: "notice" }>) => void;
+  pushPart: (p: ToolPart | ApprovalPart | FilePart | Extract<UiPart, { type: "notice" }>) => void;
   patchTool: (id: string, patch: Partial<ToolPart>) => void;
   patchApproval: (id: string, patch: Partial<ApprovalPart>) => void;
   replace: (approvalId: string) => Promise<boolean>;
@@ -356,6 +356,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   const facts = await deps.memory.contextFacts(user.id, query).catch(() => []);
   const { permissionMode } = (await deps.store.userById(user.id)) ?? user;
   const pending = await pendingPermissions(deps, ctx);
+  // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
+  ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version });
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
     model: deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!,

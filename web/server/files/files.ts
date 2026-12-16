@@ -19,6 +19,8 @@ import path from "node:path";
 import { ARCHIVE_EXT } from "../../shared/archives.js";
 import { MSG } from "../../shared/messages.js";
 import type { FileKind, FilePreview } from "../../shared/protocol.js";
+import { documentPreview } from "../documents/index.js";
+import { documentText } from "../documents/text.js";
 import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
@@ -204,6 +206,37 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return note ? { ...row, note } : row;
   }
 
+  /** Un documento de la misma conversación con el mismo nombre es otra versión: «Informe.docx», «Informe v2.docx»… */
+  const versionOf = (name: string, base: string, ext: string): number | null => {
+    const quoted = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`^${quoted}(?: v(\\d+))?\\.${ext}$`, "i").exec(name);
+    return m ? Number(m[1] ?? 1) : null;
+  };
+  const generating = new Map<string, Promise<unknown>>();
+
+  /**
+   * Guarda un documento creado por Linky como adjunto de la conversación (mismo cifrado, cuota y borrado que los demás). Si ya
+   * hay uno con ese nombre, queda como la versión siguiente y el anterior no se toca.
+   */
+  async function saveGenerated(userId: string, conversationId: string, base: string, ext: string, bytes: Buffer): Promise<{ row: FileRow; version: number }> {
+    const run = async () => {
+      const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((id) => store.file(userId, id)));
+      const version = Math.max(0, ...rows.flatMap((r) => (r ? [versionOf(r.name, base, ext) ?? 0] : []))) + 1;
+      const row = await save(userId, version === 1 ? `${base}.${ext}` : `${base} v${version}.${ext}`, bytes);
+      await store.linkFiles(userId, conversationId, [row.id]);
+      return { row, version };
+    };
+    // Dos documentos del mismo nombre pedidos a la vez toman versiones distintas, no la misma.
+    const key = `${userId}:${conversationId}`;
+    const next = (generating.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
+    generating.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (generating.get(key) === next) generating.delete(key);
+    }
+  }
+
   async function openRow(row: FileRow): Promise<Buffer | null> {
     const [file, aad] = row.blob ? [blobPath(row.userId, row.blob), aadOf(row.id)] : [legacyPath(row.userId, row.id), legacyAad(row.id)];
     try {
@@ -278,7 +311,9 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       p = (async () => {
         const data = bytes ?? (await openRow(row));
         if (!data) return { derived: null, failure: "damaged" as const };
-        const value = await compute(row, data);
+        // Lo que armó Linky se lee de su propio contenido: con los datos de las gráficas, que el archivo no trae como texto.
+        const made = documentPreview(data, row.mediaType);
+        const value: Readable = made ? { derived: { text: documentText(made), notes: [] } } : await compute(row, data);
         const size = value.derived ? sizeOf(value.derived) : 256;
         cache.set(key, { value, size });
         cached += size;
@@ -311,10 +346,14 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   async function preview(userId: string, id: string): Promise<FilePreview | null> {
     const row = await store.file(userId, id);
     if (!row) return null;
-    if (!(await openRow(row))) return null;
+    const bytes = await openRow(row);
+    if (!bytes) return null;
+    // Un documento que armó Linky se muestra con su contenido real (tablas y gráficas), no convertido desde el archivo.
+    const made = documentPreview(bytes, row.mediaType);
+    if (made) return { kind: "document", doc: made };
     if (row.kind === "image" || row.kind === "pdf") return { kind: "unsupported", reason: MSG.filePreview };
     if (row.kind === "audio" || row.kind === "video") return { kind: "unsupported", reason: MSG.filePreview };
-    const r = await readable(row);
+    const r = await readable(row, bytes);
     const d = r.derived;
     if (!d) return { kind: "unsupported", reason: r.failure === "heavy" ? MSG.fileHeavy(row.name) : MSG.fileOpen };
     if (d.html) return { kind: "html", html: d.html }; // el cliente lo sanea (DOMPurify) antes de mostrarlo
@@ -482,7 +521,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

@@ -25,7 +25,7 @@ flowchart TB
     recordatorios["Recordatorios del registro diario<br>reminders/ · planificador con el servidor"]
     trabajo["Mensajes, automatizaciones y avisos<br>work/ · reloj de 15 s · /api/live"]
     proveedor["Proveedores de IA<br>AI SDK · panel del admin o LINKY_AI_PROVIDER"]
-    files["Adjuntos cifrados en disco<br>files/files.ts"]
+    files["Adjuntos cifrados en disco<br>files/files.ts · documents/"]
     store[("Store: SQLite o PostgreSQL<br>store/ · migraciones")]
     keyring["Cifrado AES-256-GCM<br>claves por persona (HKDF)"]
   end
@@ -361,13 +361,14 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA e instrucciones del modelo, memoria por persona |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), herramientas de mensajes y automatizaciones (`workTools.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
-| `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos |
+| `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones |
+| `server/documents/` | Documentos de ofimática del asistente (`documento_crear`, `documento_leer`): pedido validado con zod (`spec.ts`), contenido resuelto con formatos y fórmulas (`resolve.ts`, `formula.ts`) y un generador por formato: Word (`word.ts`), Excel (`excel.ts`), PowerPoint (`powerpoint.ts`), PDF (`pdf.ts`), CSV y Markdown. Word, Excel y PowerPoint se escriben como paquetes OOXML con gráficas nativas (`chartXml.ts`) y llevan dentro la copia del pedido (`ooxml.ts`) para la vista previa y para corregirlos |
 | `server/onboarding.ts`, `server/google.ts` | Configuración inicial: propuestas, respuestas a medias y perfil. «Continuar con Google» (OAuth con PKCE) |
 | `server/azure.ts` | Panel de Azure: tablero, detalle, cambios con vista previa y solicitudes al líder (que llegan a Mensajes) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |
-| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones, avisos y eventos de `/api/live`) |
-| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos, personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
+| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones, avisos y eventos de `/api/live`); documentos, sus colores, formatos y la geometría de las gráficas en `documents.ts` y lo que lo acompaña |
+| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos y de los documentos que arma Linky (con su tarjeta en el chat), personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
 

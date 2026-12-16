@@ -175,7 +175,8 @@ describe("archivos desde la interfaz (navegador sin ventana)", () => {
     await shot(page, "linky-archivos-17-4-tarjeta-fotos-por-task");
 
     // 5. Antes de permitir, la persona pasa una foto a la otra Task: la tarjeta se rehace con el cambio.
-    await first.getByLabel("Pasar captura-tablero.png a otra Task").selectOption({ index: 1 });
+    await first.getByRole("combobox", { name: "Pasar captura-tablero.png a otra Task" }).click();
+    await page.getByRole("option").first().click();
     await second.locator(".evidence__item").nth(1).waitFor();
     expect(await first.locator(".evidence__item").count()).toBe(0);
     expect(await first.innerText()).toContain("Esta Task no lleva fotos");

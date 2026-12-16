@@ -4,8 +4,10 @@ import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
 import { copyText as copyToClipboard, Markdown } from "../../ui/Markdown";
+import { DocumentCard } from "./DocumentCard";
 import { MODE_LABEL } from "./PermissionPicker";
 import { Button, IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
+import { Dropdown } from "../../ui/select";
 
 function pretty(text?: string) {
   if (!text) return "";
@@ -101,17 +103,7 @@ function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPa
               {editable && (
                 <span className="evidence__actions">
                   {others.length > 0 && (
-                    <div className="select select--sm">
-                      <select aria-label={`Pasar ${e.name} a otra Task`} value="" disabled={working} onChange={(ev) => ev.target.value && void run({ attachmentId: e.id, to: ev.target.value })}>
-                        <option value="">Pasar a otra Task…</option>
-                        {others.map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.target ?? "Otra Task"}
-                          </option>
-                        ))}
-                      </select>
-                      <Icon name="chevronDown" size={14} className="select__chevron" />
-                    </div>
+                    <Dropdown label={`Pasar ${e.name} a otra Task`} look="chip" placeholder="Pasar a otra Task" value="" disabled={working} onChange={(to) => void run({ attachmentId: e.id, to })} options={others.map((c) => ({ value: c.id, label: c.target ?? "Otra Task" }))} />
                   )}
                   <IconButton icon="x" size="sm" label={`Quitar ${e.name}`} disabled={working} onClick={() => void run({ attachmentId: e.id, to: null })} />
                 </span>
@@ -123,17 +115,7 @@ function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPa
         <p className="muted small">Esta Task no lleva fotos.</p>
       )}
       {editable && addable.length > 0 && (
-        <div className="select select--sm evidence__add">
-          <select aria-label="Agregar una foto a esta Task" value="" disabled={working} onChange={(ev) => ev.target.value && void run({ attachmentId: ev.target.value, to: part.id })}>
-            <option value="">Agregar una foto…</option>
-            {addable.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-          </select>
-          <Icon name="chevronDown" size={14} className="select__chevron" />
-        </div>
+        <Dropdown label="Agregar una foto a esta Task" look="chip" className="evidence__add" placeholder="Agregar una foto" value="" disabled={working} onChange={(id) => void run({ attachmentId: id, to: part.id })} options={addable.map((p) => ({ value: p.id, label: p.name }))} />
       )}
     </div>
   );
@@ -360,6 +342,7 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
   }
   const parts = m.parts ?? [];
   const lastIdx = parts.length - 1;
+  const made = parts.flatMap((p) => (p.type === "file" ? [p.file] : []));
   return (
     <div className="msg msg--assistant">
       <div className="msg__avatar">{parts.length === 0 && streaming ? <Mascot size={28} mood="thinking" decorative /> : <Isotype size={28} />}</div>
@@ -381,6 +364,8 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
               return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} evidence={evidence} onEvidence={onEvidence} onOpen={onOpen} />;
             case "notice":
               return <Notice key={i} part={p} onAction={onAction} />;
+            case "file":
+              return <DocumentCard key={p.file.id} part={p} onOpen={(a) => onOpen(a, made)} />;
           }
         })}
         {!streaming && copyText(m) && (

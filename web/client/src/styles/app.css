@@ -3829,6 +3829,8 @@ body:has(.chat__composer) .toasts {
   display: grid;
   justify-items: center;
   align-content: start;
+  /* Cada página mide lo que mide su lienzo; con filas «auto» el navegador las deja en el mínimo y se encimaban. */
+  grid-auto-rows: max-content;
   gap: 16px;
   padding: 24px 16px 90px;
 }

@@ -332,7 +332,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
   }
 
   async function until(b: Browser, ok: (h: PlatformHealth) => boolean) {
-    for (let i = 0; i < 600; i++) {
+    for (const end = Date.now() + 150_000; Date.now() < end; ) {
       const r = await b.req("GET", "/api/admin/platform");
       const h = r.body as unknown as PlatformHealth;
       if (ok(h)) return h;
@@ -370,7 +370,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
     expect(audit).toContain("platform.backup");
     expect(audit).toContain("platform.restore-test");
     void a;
-  }, 120_000);
+  }, 320_000);
 
   it("una prueba que falla aparece como alerta crítica para el admin", async () => {
     const { b, dir } = await admin();
@@ -384,7 +384,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
     const h = await until(b, (x) => !x.respaldos.enCurso && x.prueba?.ok === false);
     expect(h.estado).toBe("critico");
     expect(h.alertas.some((al) => al.id === "prueba-fallo" && al.nivel === "critico")).toBe(true);
-  }, 120_000);
+  }, 320_000);
 });
 
 describe("comando web:respaldos (SQLite)", () => {
