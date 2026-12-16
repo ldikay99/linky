@@ -1,9 +1,8 @@
 /**
- * Pantallas de acceso: la primera vez en el equipo de la persona, crear su acceso; después, iniciar sesión con correo y
- * contraseña y, si la contraseña la puso quien administra Linky, cambiarla antes de seguir. Sin enlaces de invitación. Las reglas son las del servidor (shared/schemas.ts); los
+ * Pantallas de acceso: iniciar sesión con correo y contraseña (no hay registro: las cuentas las crean owner y admin) y, si la contraseña la puso quien administra Linky, cambiarla antes de seguir. Sin enlaces de invitación. Las reglas son las del servidor (shared/schemas.ts); los
  * errores llegan con el mismo texto.
  */
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useState, type FormEvent, type ReactNode } from "react";
 import { MSG } from "../../../../shared/messages";
 import { PASSWORD_MIN } from "../../../../shared/password";
 import { Schemas, firstError } from "../../../../shared/schemas";
@@ -31,64 +30,7 @@ function AuthCard({ title, subtitle, children }: { title: string; subtitle: stri
   );
 }
 
-/** Primera vez en este equipo: correo y contraseña de quien lo usa. Lo que ya tenía conectado sigue igual. */
-function SetupScreen({ initialName, onDone }: { initialName: string; onDone: () => void }) {
-  const [name, setName] = useState(initialName);
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [confirm, setConfirm] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const v = Schemas.setupOwner.safeParse({ name, email, password });
-    if (!v.success) return setError(firstError(v.error));
-    if (password !== confirm) return setError(MSG.passwordMismatch);
-    setBusy(true);
-    setError(null);
-    try {
-      await api.createAccess(v.data.name, v.data.email, v.data.password);
-      onDone();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <AuthCard title="Crea tu acceso" subtitle="Con este correo y esta contraseña entrarás a Linky. Tus conexiones y conversaciones se conservan.">
-      <form className="auth__form" onSubmit={(e) => void submit(e)} noValidate>
-        <Field label="Nombre">{(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} autoComplete="name" autoFocus={!initialName} maxLength={200} />}</Field>
-        <Field label="Correo">{(id) => <Input id={id} type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="username" autoFocus={Boolean(initialName)} inputMode="email" maxLength={320} />}</Field>
-        <Field label="Contraseña" hint={`Mínimo ${PASSWORD_MIN} caracteres. Una frase que solo tú conozcas funciona bien.`}>
-          {(id) => <PasswordInput id={id} value={password} onChange={setPassword} autoComplete="new-password" />}
-        </Field>
-        <Field label="Repítela">{(id) => <PasswordInput id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>
-        {error && (
-          <p className="auth__error" role="alert">
-            <Icon name="alert" size={15} /> {error}
-          </p>
-        )}
-        <Button variant="primary" size="lg" type="submit" loading={busy} className="auth__submit">
-          Crear y entrar
-        </Button>
-      </form>
-    </AuthCard>
-  );
-}
-
 export function LoginScreen({ onDone }: { onDone: () => void }) {
-  const [setup, setSetup] = useState<{ needed: boolean; ownMachine: boolean; name: string } | null>(null);
-  useEffect(() => {
-    void api.setup().then(setSetup, () => setSetup({ needed: false, ownMachine: false, name: "" }));
-  }, []);
-  if (!setup) return null;
-  return setup.needed ? <SetupScreen initialName={setup.name} onDone={onDone} /> : <SignIn ownMachine={setup.ownMachine} onDone={onDone} />;
-}
-
-function SignIn({ ownMachine, onDone }: { ownMachine: boolean; onDone: () => void }) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -124,7 +66,7 @@ function SignIn({ ownMachine, onDone }: { ownMachine: boolean; onDone: () => voi
         <Button variant="primary" size="lg" type="submit" loading={busy} className="auth__submit">
           Entrar
         </Button>
-        <p className="auth__hint">{ownMachine ? "¿Olvidaste tu contraseña? Genera una nueva en este equipo: npm run web:cuentas -- clave --correo tu-correo" : "¿Olvidaste tu contraseña? Pide una nueva a quien administra Linky en tu área."}</p>
+        <p className="auth__hint">¿No tienes cuenta u olvidaste tu contraseña? Pídela a quien administra Linky.</p>
       </form>
     </AuthCard>
   );

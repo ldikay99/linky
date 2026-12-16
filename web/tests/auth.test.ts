@@ -19,7 +19,7 @@ import { SESSION_COOKIE, createAuth, csrfFor } from "../server/security/auth.js"
 import { sha256 } from "../server/security/crypto.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "../server/security/secretAccess.js";
 import { SQLITE_FILE } from "../server/store/sqlite.js";
-import { Browser, FAST, GOOD, HOST, INITIAL, ORIGIN, addMember, bootstrapAdmin, makeApp } from "./harness.js";
+import { Browser, FAST, GOOD, HOST, INITIAL, ORIGIN, addMember, bootstrapAdmin, firstLogin, makeApp } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, rawPool } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -78,37 +78,28 @@ describe("equipo de la persona (modo single)", () => {
   });
 });
 
-describe.each(BACKENDS)("primera vez en el equipo de la persona (%s)", (backend) => {
-  const access = { name: "Jonathan Contreras", email: "Jonathan@Empresa.co", password: GOOD };
-
-  it("pide crear el acceso una sola vez, conserva la cuenta que ya había y desde ahí exige iniciar sesión", async () => {
+describe.each(BACKENDS)("cuentas sin registro (%s)", (backend) => {
+  it("no hay cómo crearse una cuenta: la de owner sale de la herramienta, conserva lo suyo y cambia su clave inicial", async () => {
     const a = await makeApp(backend, "multi");
     const owner = await a.store.createUser("Jonathan", null, "owner");
     await a.store.createConversation(owner.id, "De antes");
     const b = new Browser(a);
-    expect((await b.session()).status).toBe(401); // nunca entra sola
-    expect((await b.req("GET", "/api/auth/setup")).body).toEqual({ needed: true, ownMachine: true, name: "Jonathan" });
-    expect((await b.req("POST", "/api/auth/setup", { ...access, password: "corta" })).status).toBe(400);
-    expect((await b.req("POST", "/api/auth/setup", access)).status).toBe(200);
-    expect((await b.session()).body.user).toMatchObject({ id: owner.id, role: "owner", email: "jonathan@empresa.co", mustChangePassword: false });
+    expect((await b.session()).status).toBe(401);
+    expect(a.routes.filter((r) => /setup|registro|register|signup/i.test(r.url) && r.url.startsWith("/api/auth"))).toEqual([]);
+    const r = await runCuentas(["owner", "--correo", "jonathan@empresa.co", "--nombre", "Jonathan Contreras"], { config: a.config, store: a.store, passwordParams: FAST });
+    await firstLogin(b, "jonathan@empresa.co", r.lines.join("\n").match(/Contraseña inicial[^:]*: (\S+)/)![1]);
+    expect((await b.session()).body.user).toMatchObject({ id: owner.id, name: "Jonathan Contreras", role: "owner" });
     expect(await a.store.listConversations(owner.id)).toHaveLength(1);
-    // Ya reclamada: nadie más puede crear el acceso ni cambiarle la clave por aquí.
-    const other = new Browser(a, "203.0.113.77");
-    expect((await other.req("GET", "/api/auth/setup")).body).toMatchObject({ needed: false, name: "" });
-    expect((await other.req("POST", "/api/auth/setup", { ...access, password: "otra frase larga y distinta" })).status).toBe(409);
+    // owner crea cuentas; un usuario no.
+    const { browser: ana } = await addMember(a, b, "ana@empresa.co", "Ana Pérez");
+    expect((await ana.req("POST", "/api/admin/users", { name: "Luis", email: "luis@empresa.co", role: "usuario", password: GOOD })).status).toBe(403);
     expect((await b.req("POST", "/api/auth/logout")).status).toBe(200);
     expect((await b.session()).status).toBe(401);
-    expect((await b.login("jonathan@empresa.co", GOOD)).status).toBe(200);
-  });
-
-  it("sin cuentas crea la de owner; en un servidor no existe esa puerta", async () => {
-    const a = await makeApp(backend, "multi");
-    expect((await new Browser(a).req("POST", "/api/auth/setup", access)).status).toBe(200);
-    expect(await a.store.owner()).toMatchObject({ email: "jonathan@empresa.co" });
-    const server = await makeApp(backend, "multi", { ownMachine: false });
-    expect((await new Browser(server).req("GET", "/api/auth/setup")).body).toMatchObject({ needed: false });
-    expect((await new Browser(server).req("POST", "/api/auth/setup", access)).status).toBe(409);
-    expect(await server.store.listUsers()).toEqual([]);
+    // En una instalación vacía crea la cuenta; un solo owner.
+    const empty = await makeApp(backend, "multi");
+    expect((await runCuentas(["owner", "--correo", "x@empresa.co"], { config: empty.config, store: empty.store, passwordParams: FAST })).ok).toBe(false);
+    expect((await runCuentas(["owner", "--correo", "x@empresa.co", "--nombre", "Equis"], { config: empty.config, store: empty.store, passwordParams: FAST })).ok).toBe(true);
+    expect(await empty.store.owner()).toMatchObject({ email: "x@empresa.co" });
   });
 
   it("solo owner usa su Linky de siempre y las ventanas de inicio de sesión; en un servidor, nadie", async () => {

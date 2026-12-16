@@ -194,7 +194,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     alertasChat: { webhook: e.LINKY_WEB_ALERTAS_CHAT_WEBHOOK?.trim() ? parseChatWebhook(e.LINKY_WEB_ALERTAS_CHAT_WEBHOOK) : null },
     reminders: e.LINKY_WEB_RECORDATORIOS === "1",
     tenancy: e.LINKY_WEB_TENANCY,
-    /** La cuenta owner usa su ~/.linky y sus ventanas de inicio de sesión, y la primera vez crea aquí su acceso. */
+    /** La cuenta owner usa su ~/.linky y sus ventanas de inicio de sesión. */
     ownMachine,
     database,
     masterKey: e.LINKY_WEB_MASTER_KEY,

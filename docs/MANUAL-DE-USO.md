@@ -43,10 +43,8 @@ Se usa de tres formas, con las mismas reglas:
 
 Usa la web de Linky.
 
-1. **En tu equipo**, la primera vez aparece **Crea tu acceso**: nombre, correo y contraseña. La contraseña tiene de 12 a
-   128 caracteres y no puede ser común ni contener tu correo o tu nombre. Lo que ya tenías conectado y tus conversaciones
-   se conservan. **En el servidor del área**, tu administrador te da tu correo y una contraseña inicial; Linky te pide
-   cambiarla antes de seguir, con las mismas reglas.
+1. No hay registro: quien administra Linky crea tu cuenta y te da tu correo y una contraseña inicial. Al entrar, Linky te
+   pide cambiarla: de 12 a 128 caracteres, que no sea común ni contenga tu correo o tu nombre.
 2. Después entras con **Inicia sesión** usando tu correo y tu contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
 3. Linky mira primero en tu Azure, tu Ripor y tu calendario, y te pregunta una cosa a la vez. Casi todo es confirmar:
 

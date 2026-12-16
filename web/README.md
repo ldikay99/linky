@@ -300,7 +300,7 @@ Los proveedores de IA se conectan en el panel **Inteligencia artificial**. Sin n
 toman su valor por defecto.
 
 La web queda en `http://localhost:4780`, publicada solo en el loopback del anfitrión, en modo `multi` (por defecto) con
-bóveda (`LINKY_WEB_SECRET_BACKEND=vault`). La primera vez pide «Crea tu acceso» ([Cuentas y acceso](#cuentas-y-acceso)).
+bóveda (`LINKY_WEB_SECRET_BACKEND=vault`). La primera cuenta se crea con la herramienta de cuentas ([Cuentas y acceso](#cuentas-y-acceso)).
 El contenedor corre sin root, con sistema de archivos de solo lectura y sin
 capacidades, y guarda todo en el volumen `linky-data`. Sin pantalla (`LINKY_WEB_INTERACTIVE_LOGIN=0`), Azure, Ripor y
 Calendar se conectan pegando la credencial.
@@ -398,27 +398,20 @@ docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.76.
 Linky pide iniciar sesión con correo y contraseña en todas partes. La única excepción es el modo `single`, sin cuentas,
 solo para pruebas y usos sin pantalla ([Modos](#modos)).
 
-**En el equipo de la persona.** Mientras ninguna cuenta tenga contraseña, la primera pantalla es **Crea tu acceso**:
-nombre, correo y contraseña (de 12 a 128 caracteres). La cuenta owner que ya existe (por ejemplo, la de una instalación
-`single`) recibe ese correo y esa contraseña y conserva sus conexiones de `~/.linky` y sus conversaciones; si no hay
-ninguna, se crea. Después entra con **Inicia sesión**. **Cerrar sesión** está en el menú de la persona, junto a
-**Cerrar sesión en todos los equipos**.
-
-Si olvida la contraseña, quien tiene acceso a ese equipo genera una inicial nueva con la herramienta de cuentas. Se
-muestra una vez y la persona debe cambiarla al entrar:
+No hay registro: solo owner y admin crean cuentas. Las primeras las crea quien instala, con la herramienta de cuentas y
+la misma configuración de Linky (variables de entorno y base). Cada una recibe una contraseña inicial al azar, que se
+muestra una vez y se cambia al entrar:
 
 ```bash
-npm run web:cuentas -- clave --correo tu-correo@empresa.com
-```
-
-**En un servidor** no existe la pantalla **Crea tu acceso**: la primera cuenta admin se crea con la herramienta de
-cuentas, con la misma configuración del servidor (variables de entorno y base):
-
-```bash
+npm run web:cuentas -- owner --correo persona@empresa.com --nombre "Nombre Apellido"
 npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
 ```
 
-En el servidor del área es `npm run servidor:cuentas -- …`. Las demás cuentas las crea el admin en **Personas**
+En el servidor del área es `npm run servidor:cuentas -- …`. Si alguien olvida su contraseña y no hay quien entre a
+**Personas**, `clave --correo …` genera otra. **Cerrar sesión** está en el menú de la persona, junto a **Cerrar sesión en
+todos los equipos**.
+
+Las demás cuentas las crean owner y admin en **Personas**
 (nombre, correo, contraseña inicial, rol, «A cargo de» y etiqueta en Azure). El admin crea cada cuenta con un correo
 (el usuario) y una contraseña inicial. La persona entra con ellos y Linky le pide cambiarla antes de seguir: hasta
 entonces cualquier ruta salvo `GET /api/session`, `POST /api/auth/password` y cerrar sesión responde 403
@@ -436,7 +429,7 @@ cambia al entrar.
 | `admin --correo … --nombre …` | Crea una cuenta admin con una contraseña inicial al azar, que se muestra una sola vez en la terminal; debe cambiarla al entrar. |
 | `clave --correo …` | Contraseña inicial nueva al azar; quita el bloqueo y cierra las sesiones de esa cuenta. |
 | `desbloquear --correo …` | Quita el bloqueo por intentos fallidos. |
-| `owner --correo …` | Pone correo y contraseña inicial a la cuenta owner que ya existe y la reactiva. Owner en el equipo conserva su `~/.linky` y sus conversaciones. |
+| `owner --correo … --nombre …` | Crea la cuenta owner, que es única, o le pone correo y contraseña inicial a la que ya existe. En el equipo donde corre Linky usa su `~/.linky`. |
 | `lista` | Cuentas con correo, nombre, rol y estado. |
 
 | Tema | Regla |

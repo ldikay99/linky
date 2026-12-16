@@ -1,12 +1,12 @@
 /**
- * Herramienta de cuentas para quien opera el servidor: crea la primera cuenta admin y resuelve accesos sin entrar a la
+ * Herramienta de cuentas para quien instala u opera Linky: crea las primeras cuentas (owner y admin) y resuelve accesos sin entrar a la
  * web. Usa la misma configuración (variables de entorno) y la misma base que el servidor.
  * Sin enlaces: genera una contraseña inicial al azar, la muestra una sola vez y la persona la cambia al entrar.
  *
+ *   npm run web:cuentas -- owner --correo persona@empresa.com --nombre "Nombre Apellido"   (quien instaló Linky; única)
  *   npm run web:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
  *   npm run web:cuentas -- clave --correo persona@empresa.com       (olvidó la contraseña: una inicial nueva)
  *   npm run web:cuentas -- desbloquear --correo persona@empresa.com
- *   npm run web:cuentas -- owner --correo persona@empresa.com       (la cuenta owner del modo single entra en modo multi)
  *   npm run web:cuentas -- lista
  */
 import { parseArgs } from "node:util";
@@ -63,10 +63,13 @@ export async function runCuentas(argv: string[], deps: { config: ReturnType<type
   }
 
   if (cmd === "owner") {
-    const owner = await store.owner();
-    if (!owner) return fail("No hay una cuenta owner en esta base.");
+    const name = values.nombre?.trim() ?? "";
+    const before = await store.owner();
     const other = await store.userByEmail(email);
-    if (other && other.id !== owner.id) return fail("Ese correo ya es de otra cuenta.");
+    if (other && other.id !== before?.id) return fail("Ese correo ya es de otra cuenta.");
+    if (!before && (!name || name.length > 200)) return fail("Falta --nombre (hasta 200 caracteres).", USO);
+    const owner = before ?? (await store.createUser(name, email, "owner"));
+    if (before && name) await store.updateUser(owner.id, { name });
     await store.updateUser(owner.id, { email, disabledAt: null });
     const lines = await issue(owner.id);
     await store.audit(null, "cuentas.owner.email", `persona ${owner.id}`);

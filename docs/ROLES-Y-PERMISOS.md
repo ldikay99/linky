@@ -7,9 +7,9 @@ Cada cuenta tiene un solo rol, que asigna el admin. Cada rol puede lo del anteri
 | Usuario | `usuario` | Cada persona del área | Solo lo suyo | Crea Tasks bajo HU existentes y trabaja lo asignado a él |
 | Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta | Lo suyo y lo de su equipo: crea HU y Tasks (también para ellos), las actualiza y las cierra |
 | Admin | `admin` | Responsable de Linky en el área | Lo de todas las personas, las cuentas y la auditoría | Lo mismo que un líder, con lo de todas las personas |
-| Owner | `owner` | Quien usa Linky en su propio equipo | Lo mismo que admin | Lo mismo que admin; si crea las HU lo elige en su perfil |
+| Owner | `owner` | Quien instaló Linky | Lo mismo que admin | Lo mismo que admin; si crea las HU lo elige en su perfil |
 
-Owner no se asigna: es la cuenta que se crea con **Crea tu acceso** en el equipo de la persona (o la de una instalación `single`), y solo hay una. El asistente ayuda a todos por igual a analizar y
+Owner no se asigna en **Personas**: la crea quien instala, con `web:cuentas`, y solo hay una. El asistente ayuda a todos por igual a analizar y
 redactar; lo que cambia es lo que puede ver y escribir.
 
 ### Equipo de un líder
@@ -155,9 +155,8 @@ cierra work items. Un `LINKY_ACCESS` ilegible cuenta como `usuario`.
 - La persona cambia su contraseña cuando quiera; eso cierra sus otras sesiones.
 - Cada inicio de sesión crea una sesión nueva y propia (cookie `HttpOnly`, `Secure`, `SameSite=Strict`).
 
-En el equipo de la persona, la primera pantalla es **Crea tu acceso**: pone correo y contraseña a la cuenta owner. En un
-servidor no existe esa pantalla: quien opera el servidor crea la primera cuenta admin con `web:cuentas` (contraseña
-inicial al azar, mostrada una vez); contraseñas, bloqueo y sesiones en
+Linky no tiene registro: solo owner y admin crean cuentas, en **Personas**. Las primeras (owner y admin) las crea quien
+instala con `web:cuentas` (contraseña inicial al azar, mostrada una vez); contraseñas, bloqueo y sesiones en
 [web/README.md](../web/README.md#cuentas-y-acceso).
 
 Los informes de equipo y del área los arma el servidor corriendo `report hours` con el espacio y las credenciales de
