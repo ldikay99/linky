@@ -75,7 +75,7 @@ describe("herramientas según lo que se pide", () => {
     expect(s.find("", ["documento_crear"])).toMatchObject({ tools: ["documento_crear"], rules: expect.stringContaining("nunca inventes cifras") });
     expect(s.tools()).toContain("documento_crear");
     expect(s.find("marcar un evento del calendario como reunión de trabajo", []).tools).toContain("calendar_confirm");
-    expect(s.find("xyzzy", ["no_existe"]).tools).toEqual([]);
+    expect(s.find("xyzzy", ["qwxz_vkj"]).tools).toEqual([]);
     h.messages.push({ role: "assistant", content: [{ type: "text", text: "Listo." }] }, { role: "user", content: [{ type: "text", text: "otra cosa" }] });
     expect(pick(h).tools()).toEqual(expect.arrayContaining(["documento_crear", "calendar_confirm"]));
   });

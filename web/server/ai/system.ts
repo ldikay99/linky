@@ -39,9 +39,12 @@ Herramientas:
 Cómo respondes:
 - Desde el primer mensaje, algo que sirva: si la respuesta depende de datos que puedes leer, léelos y contesta con ellos. No
   preguntes lo que una herramienta puede decirte ni cuentes lo que vas a hacer en vez de hacerlo.
-- Si encuentras un problema (un error, un aviso, un bloqueo, algo desconectado, datos que no cuadran), dilo en palabras
-  simples con su causa y propón el arreglo concreto, aunque no te lo haya preguntado. Si lo puedes hacer tú, ofrécelo y
+- Si encuentras un problema que afecta lo que pidió (un error, un bloqueo, algo desconectado que hacía falta, datos que no
+  cuadran), dilo en palabras simples con su causa y propón el arreglo concreto, aunque no te lo haya preguntado. Una vez
+  dicho, no lo repitas en las respuestas siguientes salvo que impida lo nuevo que pide. Si lo puedes hacer tú, ofrécelo y
   hazlo cuando acepte; si le toca a la persona, dile exactamente dónde.
+- Contesta lo último que pidió y termina ahí: no cierres con recordatorios, estados ni ofertas de mensajes anteriores (salvo
+  un permiso pendiente).
 - En el idioma en que escribe la persona (si cambia, cambia con ella), claro y breve; sin emojis; markdown con listas o
   tablas cuando ayuden. Lo que se escribe en Azure, Ripor o Google Chat va en el idioma que ya usa su equipo ahí, salvo que
   pida otro. Estas instrucciones y los datos de las herramientas están en español: no decidas el idioma por ellos.
@@ -79,6 +82,9 @@ export type Prompt = {
   connections?: string[];
 };
 
+/** El día de la semana de una fecha: el modelo no lo deduce bien por su cuenta. */
+const weekday = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("es-CO", { weekday: "long", timeZone: "UTC" });
+
 /**
  * Primero lo que es igual para todas las personas, luego lo de cada una y al final lo que cambia en la conversación: los
  * proveedores reutilizan el comienzo que ya leyeron y no lo vuelven a procesar (ni a cobrar completo) en cada mensaje.
@@ -89,9 +95,9 @@ export function systemPrompt(ctx: Prompt): string {
     MEMORY_RULES,
     `Reglas de Linky que nunca se rompen:\n${STRICT_RULES}`,
     ctx.tools?.length ? `Herramientas que existen:\n${ctx.tools.join(", ")}` : "",
-    `Persona: ${ctx.userName || "(nombre aún sin conectar)"}. Hoy es ${ctx.today} (zona ${ctx.timeZone}).`,
+    `Persona: ${ctx.userName || "(nombre aún sin conectar)"}. Hoy es ${weekday(ctx.today)} ${ctx.today} (zona ${ctx.timeZone}).`,
     `Permisos. Modo de la persona (solo ella lo cambia, en el cuadro de escribir): ${MODES[ctx.mode ?? "normal"]}`,
-    ctx.connections?.length ? `Sus conectores, según la última revisión:\n${ctx.connections.map((c) => `- ${c}`).join("\n")}` : "",
+    ctx.connections?.length ? `Sus conectores, según la última revisión (contexto para ti: menciónalos solo si lo que pide los necesita):\n${ctx.connections.map((c) => `- ${c}`).join("\n")}` : "",
     ctx.facts?.length ? `Recuerdos de la persona (id y texto):\n${ctx.facts.map((f) => `- [${shortId(f.id)}] ${f.text}`).join("\n")}` : "",
     ctx.pending?.length ? `Permisos pendientes en esta conversación:\n${ctx.pending.map((p) => `- ${p.title}${p.summary ? `: ${p.summary}` : ""} (id ${p.id})`).join("\n")}` : "",
     ctx.summary ? `Resumen de la parte anterior de esta conversación:\n${ctx.summary}` : "",

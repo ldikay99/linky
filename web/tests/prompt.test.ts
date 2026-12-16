@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { STRICT_RULES } from "../server/ai/knowledge.js";
 import { systemPrompt } from "../server/ai/system.js";
+import { LABELS } from "../server/linky/tools.js";
+import * as mcp from "../../agent/lib/mcp/tools.js";
 
 const FACT = { id: "0a1b2c3d-0000-4000-8000-000000000001", text: "Prefiere tablas" };
 const ana = systemPrompt({ userName: "Ana", today: "2026-12-15", timeZone: "America/Bogota", facts: [FACT], summary: "Hablaron del sprint.", tools: ["linky_day", "ripor_month"], connections: ["Ripor: tu sesión venció"] });
@@ -35,5 +37,15 @@ describe("instrucciones del asistente", () => {
     while (ana[same] === luis[same]) same++;
     expect(same / ana.length).toBeGreaterThan(0.9);
     expect(ana.slice(same - 20)).toContain("Prefiere tablas");
+  });
+
+  it("dice qué día de la semana es", () => {
+    expect(ana).toContain("Hoy es martes 2026-12-15");
+  });
+
+  it("cada herramienta tiene un nombre claro para la persona: ninguna sale con el técnico", () => {
+    const tools = Object.values(mcp).find((x): x is Array<{ name: string }> => Array.isArray(x) && typeof x[0]?.name === "string")!;
+    expect(tools.length).toBeGreaterThan(40);
+    expect(tools.map((t) => t.name).filter((n) => !LABELS[n])).toEqual([]);
   });
 });
