@@ -9,7 +9,7 @@ import type { FastifyInstance, FastifyReply } from "fastify";
 import { MSG } from "../../shared/messages.js";
 import { passwordMessage, passwordProblem } from "../../shared/password.js";
 import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry } from "../../shared/protocol.js";
-import { leadsTeam } from "../../shared/roles.js";
+import { leadsTeam, isAdmin } from "../../shared/roles.js";
 import { Schemas } from "../../shared/schemas.js";
 import { bad, parse } from "../http.js";
 import type { Store, UserPatch, UserRow } from "../store/db.js";
@@ -69,10 +69,10 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
   }
 
   /** Contraseña que pone el admin: la política completa; la persona la cambia al entrar. */
-  async function setInitialPassword(u: Pick<UserRow, "id" | "email" | "name">, password: string, reply: FastifyReply): Promise<boolean> {
+  async function setInitialPassword(u: Pick<UserRow, "id" | "email" | "name" | "role">, password: string, reply: FastifyReply): Promise<boolean> {
     const problem = passwordProblem(password, u);
     if (problem) {
-      void bad(reply, passwordMessage(problem));
+      void bad(reply, passwordMessage(problem, u.role));
       return false;
     }
     await store.setPassword(u.id, await hashPassword(password, params));
@@ -88,7 +88,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     if (await store.userByEmail(body.email)) return bad(reply, MSG.emailTaken, 409);
     if (!(await leaderOk(body.leaderId, null))) return bad(reply, MSG.leaderInvalid);
     const problem = passwordProblem(body.password, body);
-    if (problem) return bad(reply, passwordMessage(problem));
+    if (problem) return bad(reply, passwordMessage(problem, body.role));
     const u = await store.createUser(body.name, body.email, body.role);
     await store.updateUser(u.id, { leaderId: body.leaderId, teamTag: leadsTeam(body.role) ? body.teamTag : null });
     if (!(await setInitialPassword(u, body.password, reply))) return;
@@ -106,7 +106,9 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     if (body.leaderId !== undefined && !(await leaderOk(body.leaderId, u.id))) return bad(reply, MSG.leaderInvalid);
     const changes: string[] = [];
     if (body.role && body.role !== u.role) {
-      await store.updateUser(u.id, { role: body.role });
+      // Pasa a administrar: la clave que tenía pudo ser más corta, así que pone una nueva al entrar.
+      const promoted = isAdmin({ role: body.role }) && !isAdmin(u);
+      await store.updateUser(u.id, { role: body.role, ...(promoted ? { mustChangePassword: true } : {}) });
       changes.push(`rol ${body.role}`);
     }
     const team: UserPatch = {};

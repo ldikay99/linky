@@ -1,9 +1,9 @@
 /* ---------- Mensajes, automatizaciones y avisos ---------- */
 .overlay__panel--sheet:has(.work-wide) {
-  width: min(960px, calc(100vw - 20px));
+  width: min(60rem, calc(100vw - 1.25rem));
 }
 .overlay__panel--sheet:has(.auto-sheet) {
-  width: min(600px, calc(100vw - 20px));
+  width: min(37.5rem, calc(100vw - 1.25rem));
 }
 .work-h3 {
   margin: 0;
@@ -11,17 +11,11 @@
   font-weight: 600;
   color: var(--text-2);
 }
-.work-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 12px;
-  align-items: start;
-}
 .work-actions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .work-actions--start {
   justify-content: flex-start;
@@ -30,14 +24,14 @@
   display: inline-flex;
   flex-wrap: wrap;
   gap: 2px;
-  padding: 3px;
+  padding: 0.1875rem;
   justify-self: start;
   border-radius: var(--r-md);
   background: var(--bg-1);
   box-shadow: 0 0 0 1px var(--line-1) inset;
 }
 .segment button {
-  padding: 6px 12px;
+  padding: 0.375rem 0.75rem;
   border-radius: var(--r-sm);
   font-size: var(--fs-sm);
   color: var(--text-3);
@@ -54,13 +48,13 @@
 .notice-card {
   position: fixed;
   z-index: 95;
-  top: max(16px, env(safe-area-inset-top));
-  right: 16px;
-  width: min(380px, calc(100vw - 32px));
+  top: max(1rem, env(safe-area-inset-top));
+  right: 1rem;
+  width: min(23.75rem, calc(100vw - 2rem));
   display: flex;
   align-items: flex-start;
-  gap: 6px;
-  padding: 12px 10px 12px 14px;
+  gap: 0.375rem;
+  padding: 0.75rem 0.625rem 0.75rem 0.875rem;
   border-radius: var(--r-lg);
   background: var(--bg-5);
   box-shadow: var(--shadow-3), 0 0 0 1px var(--line-2) inset;
@@ -69,20 +63,20 @@
 @keyframes notice-in {
   from {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateY(-0.625rem);
   }
 }
 .notice-card__open {
   flex: 1;
   min-width: 0;
   display: flex;
-  gap: 12px;
+  gap: 0.75rem;
   text-align: left;
 }
 .notice__icon {
   flex: none;
-  width: 30px;
-  height: 30px;
+  width: 1.875rem;
+  height: 1.875rem;
   display: grid;
   place-items: center;
   border-radius: var(--r-full);
@@ -114,7 +108,7 @@
 }
 .notice-list {
   display: grid;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .notice-list ul {
   list-style: none;
@@ -127,8 +121,8 @@
   width: 100%;
   display: flex;
   align-items: flex-start;
-  gap: 12px;
-  padding: 10px;
+  gap: 0.75rem;
+  padding: 0.625rem;
   border-radius: var(--r-md);
   text-align: left;
 }
@@ -146,9 +140,9 @@
 .notice-row.is-new time::after {
   content: "";
   display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-left: 7px;
+  width: 0.4375rem;
+  height: 0.4375rem;
+  margin-left: 0.4375rem;
   border-radius: 50%;
   background: var(--warn);
 }
@@ -158,26 +152,26 @@
 }
 .notify-ask {
   display: grid;
-  gap: 10px;
+  gap: 0.625rem;
   justify-items: start;
 }
 .notify-offer {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 10px;
-  padding: 10px 14px;
+  gap: 0.5rem 0.625rem;
+  padding: 0.625rem 0.875rem;
   border-radius: var(--r-lg);
   background: var(--bg-4);
   font-size: var(--fs-sm);
 }
 .notify-offer p {
-  flex: 1 1 220px;
+  flex: 1 1 13.75rem;
   margin: 0;
   line-height: 1.45;
 }
 .sheet > .notify-offer {
-  margin: 12px 16px 0;
+  margin: 0.75rem 1rem 0;
 }
 
 /* Mensajes */
@@ -185,12 +179,12 @@
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 300px minmax(0, 1fr);
+  grid-template-columns: 18.75rem minmax(0, 1fr);
 }
 .talks__people {
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 8px;
+  padding: 0.75rem 0.5rem;
   border-right: 1px solid var(--line-1);
 }
 .talks__people ul {
@@ -201,7 +195,7 @@
   gap: 2px;
 }
 .talks__people .work-h3 {
-  padding: 14px 10px 6px;
+  padding: 0.875rem 0.625rem 0.375rem;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
@@ -209,8 +203,8 @@
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 9px 10px;
+  gap: 0.625rem;
+  padding: 0.5625rem 0.625rem;
   border-radius: var(--r-md);
   text-align: left;
 }
@@ -219,6 +213,9 @@
 }
 .talker.is-active {
   background: var(--bg-5);
+}
+.talker.is-active .tag {
+  background: var(--bg-6);
 }
 .talker__main {
   flex: 1;
@@ -229,7 +226,7 @@
 .talker__name {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
   min-width: 0;
 }
 .talker__name strong {
@@ -254,9 +251,11 @@
 }
 .talker__side {
   flex: none;
+  align-self: stretch;
+  align-content: space-between;
   display: grid;
   justify-items: end;
-  gap: 4px;
+  gap: 0.25rem;
   font-size: 0.68rem;
   color: var(--text-3);
 }
@@ -272,8 +271,8 @@
 .talk__head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 16px;
+  gap: 0.625rem;
+  padding: 0.625rem 1rem;
   border-bottom: 1px solid var(--line-1);
 }
 .talk__who {
@@ -289,10 +288,10 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 16px;
+  padding: 1rem;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .talk__list > * {
   flex: none;
@@ -305,7 +304,7 @@
 }
 .talk__day {
   align-self: center;
-  margin: 10px 0 4px;
+  margin: 0.625rem 0 0.25rem;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
@@ -313,24 +312,24 @@
   text-transform: uppercase;
 }
 .said {
-  max-width: min(560px, 84%);
+  max-width: min(35rem, 84%);
   align-self: flex-start;
   display: grid;
-  gap: 3px;
+  gap: 0.1875rem;
 }
 .said.is-mine {
   align-self: flex-end;
   justify-items: end;
 }
 .said__bubble {
-  padding: 9px 13px;
-  border-radius: 14px 14px 14px 4px;
+  padding: 0.5625rem 0.8125rem;
+  border-radius: 0.875rem 0.875rem 0.875rem 0.25rem;
   background: var(--bg-4);
   font-size: var(--fs-sm);
   line-height: 1.5;
 }
 .said.is-mine .said__bubble {
-  border-radius: 14px 14px 4px 14px;
+  border-radius: 0.875rem 0.875rem 0.25rem 0.875rem;
   background: var(--bg-6);
 }
 .said__bubble p {
@@ -341,21 +340,21 @@
 .said__items {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 6px;
+  gap: 0.5rem;
+  padding-top: 0.375rem;
 }
 .said__meta {
   margin: 0;
   display: flex;
-  gap: 8px;
-  padding: 0 4px;
+  gap: 0.5rem;
+  padding: 0 0.25rem;
   font-size: 0.68rem;
   color: var(--text-3);
 }
 .said__auto {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 0.1875rem;
   color: var(--text-2);
 }
 .item-link {
@@ -372,13 +371,13 @@
   text-decoration-color: currentColor;
 }
 .said.is-request {
-  width: min(560px, 92%);
+  width: min(35rem, 92%);
   justify-items: stretch;
 }
 .said.is-request .said__bubble {
   display: grid;
-  gap: 10px;
-  padding: 14px;
+  gap: 0.625rem;
+  padding: 0.875rem;
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-2) inset;
 }
@@ -388,7 +387,7 @@
 .request__head {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .request__head .tag {
   margin-left: auto;
@@ -406,7 +405,7 @@
   color: var(--danger);
 }
 .said__bubble .request__answer {
-  padding: 4px 10px;
+  padding: 0.25rem 0.625rem;
   border-left: 2px solid var(--line-3);
   color: var(--text-2);
 }
@@ -415,22 +414,31 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .request__close {
-  padding-top: 10px;
+  padding-top: 0.625rem;
   border-top: 1px solid var(--line-1);
 }
 .request__close .input {
-  flex: 1 1 160px;
+  flex: 1 1 10rem;
   width: auto;
-  height: 32px;
+  height: 2rem;
 }
 .talk__write {
   display: grid;
-  gap: 8px;
-  padding: 12px 16px;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
   border-top: 1px solid var(--line-1);
+}
+.talk__box {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.625rem;
+}
+.talk__box .btn {
+  --h: 2.625rem;
 }
 .talk__write .input--area {
   min-height: 0;
@@ -441,15 +449,15 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
 .chip-x {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 3px 8px;
+  gap: 0.25rem;
+  padding: 0.1875rem 0.5rem;
   border-radius: var(--r-full);
   background: var(--bg-5);
   font-size: var(--fs-xs);
@@ -462,10 +470,10 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 0.625rem;
 }
 .talk__send .segment button {
-  padding: 4px 10px;
+  padding: 0.25rem 0.625rem;
   font-size: var(--fs-xs);
 }
 .talk__hint {
@@ -473,13 +481,13 @@
 }
 .peek {
   display: grid;
-  gap: 12px;
-  padding: 20px;
+  gap: 0.75rem;
+  padding: 1.25rem;
 }
 .peek header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .peek header .icon-btn {
   margin-left: auto;
@@ -507,17 +515,17 @@
 .auto-list,
 .auto-templates {
   display: grid;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .auto-list,
 .auto-templates {
-  margin-top: 8px;
+  margin-top: 0.5rem;
 }
 .auto,
 .auto-wait {
   display: grid;
-  gap: 8px;
-  padding: 14px;
+  gap: 0.5rem;
+  padding: 0.875rem;
   border-radius: var(--r-lg);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -528,7 +536,7 @@
 .auto-wait header {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
   font-size: var(--fs-sm);
 }
 .auto-wait header svg {
@@ -551,7 +559,7 @@
 .auto__head {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 0.75rem;
 }
 .auto__name {
   flex: 1;
@@ -580,7 +588,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .auto__actions {
   margin-left: auto;
@@ -603,25 +611,25 @@
 .auto-history {
   list-style: none;
   margin: 0;
-  padding: 10px 0 0;
+  padding: 0.625rem 0 0;
   border-top: 1px solid var(--line-1);
   display: grid;
-  gap: 12px;
+  gap: 0.75rem;
 }
 .auto-history > li {
   display: grid;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .auto-history > li > p:first-child {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .auto-detail {
   margin: 0;
-  padding: 0 0 0 16px;
+  padding: 0 0 0 1rem;
   display: grid;
-  gap: 4px;
+  gap: 0.25rem;
   font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--text-2);
@@ -629,7 +637,7 @@
 }
 .auto-wish {
   display: grid;
-  gap: 8px;
+  gap: 0.5rem;
   justify-items: end;
 }
 .auto-wish .input--area {
@@ -637,14 +645,14 @@
 }
 .auto-kinds {
   display: grid;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .auto-kind {
   display: flex;
   align-items: flex-start;
-  gap: 12px;
+  gap: 0.75rem;
   width: 100%;
-  padding: 12px 14px;
+  padding: 0.75rem 0.875rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -676,21 +684,27 @@
 .auto-editor,
 .auto-step {
   display: grid;
-  gap: 14px;
+  gap: 0.875rem;
 }
 .auto-editor {
-  gap: 26px;
+  display: flex;
+  flex-direction: column;
+  gap: 1.625rem;
+}
+/* Ocupa el alto del panel: sus botones quedan siempre abajo, no a media hoja. */
+.sheet__body > .auto-editor {
+  flex: 1 0 auto;
 }
 .auto-step > h3 {
   margin: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
   font-size: var(--fs-md);
 }
 .auto-step > h3 > span {
-  width: 22px;
-  height: 22px;
+  width: 1.375rem;
+  height: 1.375rem;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -701,11 +715,11 @@
 .auto-presets {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .auto-days > button:not(.btn),
 .auto-presets > button {
-  padding: 7px 12px;
+  padding: 0.4375rem 0.75rem;
   border-radius: var(--r-full);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-2) inset;
@@ -732,32 +746,32 @@
   color: var(--text-2);
 }
 .auto-more[open] > * + * {
-  margin-top: 12px;
+  margin-top: 0.75rem;
 }
 .auto-ask,
 .auto-flow {
   display: grid;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
 }
 .auto-flow p {
   margin: 0;
   display: flex;
-  gap: 10px;
+  gap: 0.625rem;
   font-size: var(--fs-sm);
   line-height: 1.5;
   color: var(--text-2);
 }
 .auto-flow svg {
   flex: none;
-  margin-top: 3px;
+  margin-top: 0.1875rem;
 }
 .auto-words {
   display: flex;
-  gap: 12px;
-  padding: 14px;
+  gap: 0.75rem;
+  padding: 0.875rem;
   border-radius: var(--r-md);
   background: var(--bg-4);
   font-size: var(--fs-sm);
@@ -770,20 +784,21 @@
 }
 .auto-words svg {
   flex: none;
-  margin-top: 3px;
+  margin-top: 0.1875rem;
 }
 .auto-editor__foot {
   position: sticky;
   z-index: 1;
-  bottom: -16px;
-  margin: 0 -16px -16px;
-  padding: 12px 16px;
+  bottom: -1rem;
+  margin-top: auto;
+  margin: auto -1rem -1rem;
+  padding: 0.75rem 1rem;
   background: var(--bg-2);
   border-top: 1px solid var(--line-1);
 }
 .picker {
   display: grid;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .picker .search {
   margin: 0;
@@ -799,22 +814,22 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 7px 10px;
+  gap: 0.5rem;
+  padding: 0.4375rem 0.625rem;
   border-radius: var(--r-sm);
   background: var(--bg-4);
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
 .picker .picker__found {
-  max-height: 240px;
+  max-height: 15rem;
   overflow-y: auto;
 }
 .picker__found button {
   width: 100%;
   display: flex;
-  gap: 10px;
-  padding: 8px 10px;
+  gap: 0.625rem;
+  padding: 0.5rem 0.625rem;
   border-radius: var(--r-sm);
   text-align: left;
   font-size: var(--fs-sm);
@@ -825,15 +840,15 @@
 }
 .picker__found svg {
   flex: none;
-  margin-top: 3px;
+  margin-top: 0.1875rem;
 }
 .picker__loading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 
-@media (max-width: 860px) {
+@media (max-width: 53.75em) {
   .talks {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -850,8 +865,8 @@
 }
 
 /* En celular toda hoja ocupa el ancho completo, también las que en escritorio son más anchas que las demás. */
-@media (max-width: 640px) {
-  .overlay__panel--sheet:has(.sheet) {
+@media (max-width: 40em) {
+  .overlay__panel--sheet:has(.sheet):has(.sheet__body, .sheet__head) {
     width: 100%;
   }
 }

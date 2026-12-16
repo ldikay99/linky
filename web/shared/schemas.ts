@@ -105,14 +105,20 @@ export const Schemas = {
   login: z.object({ email, password: anyPassword }),
   changePassword: z.object({ current: anyPassword, next: newPassword }),
   /** El admin crea la cuenta con una contraseña inicial que la persona cambia al entrar. */
-  newUser: z.object({
-    name: text(LIMITS.nameChars),
-    email,
-    role,
-    password: newPassword,
-    leaderId: id.nullable().default(null),
-    teamTag: teamTag.nullable().default(null),
-  }),
+  newUser: z
+    .object({
+      name: text(LIMITS.nameChars),
+      email,
+      role,
+      password: newPassword,
+      leaderId: id.nullable().default(null),
+      teamTag: teamTag.nullable().default(null),
+    })
+    .superRefine((v, ctx) => {
+      // El largo mínimo depende del rol que va a tener.
+      const p = passwordProblem(v.password, { role: v.role });
+      if (p === "corta") ctx.addIssue({ code: "custom", path: ["password"], message: passwordMessage(p, v.role) });
+    }),
   patchUser: z
     .object({
       role: role.optional(),

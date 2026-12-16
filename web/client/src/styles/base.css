@@ -119,8 +119,8 @@ kbd {
 
 /* Scrollbars propias (Chromium/WebKit). Firefox usa scrollbar-color/width arriba. */
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 0.625rem;
+  height: 0.625rem;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -147,7 +147,7 @@ input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus {
   -webkit-text-fill-color: var(--text-1);
-  -webkit-box-shadow: 0 0 0 1000px var(--bg-3) inset;
+  -webkit-box-shadow: 0 0 0 62.5rem var(--bg-3) inset;
   caret-color: var(--text-1);
   transition: background-color 9999s;
 }
@@ -193,7 +193,7 @@ input[type="date"]::-webkit-calendar-picker-indicator {
   place-items: center;
   min-height: 100vh;
   margin: 0;
-  padding: 24px;
+  padding: 1.5rem;
   color: var(--text-2);
   text-align: center;
   opacity: 0;

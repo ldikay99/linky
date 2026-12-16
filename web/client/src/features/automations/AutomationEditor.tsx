@@ -231,7 +231,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                   {err("cuando.dias") && <p className="field__error">{err("cuando.dias")}</p>}
                 </div>
               )}
-              <div className="work-row">
+              <div className="form-grid">
                 {f.cuando === "una_vez" && <Field label="Día" error={err("cuando.dia")}>{(id) => <Input id={id} type="date" value={f.dia} onChange={(e) => set({ dia: e.target.value })} />}</Field>}
                 <Field label="Hora" error={err("cuando.hora")}>{(id) => <Input id={id} type="time" value={f.hora} onChange={(e) => set({ hora: e.target.value })} />}</Field>
               </div>
@@ -263,7 +263,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                         </button>
                       ))}
                     </div>
-                    <div className="work-row">
+                    <div className="form-grid">
                       <Field label="Cuáles">{(id) => <Select id={id} value={f.filtro.tipo} onChange={(tipo) => set({ filtro: { ...f.filtro, tipo } })} options={[{ value: "task", label: "Tasks" }, { value: "hu", label: "HU" }]} />}</Field>
                       {can.teamWrites && <Field label="De quién">{(id) => <Select id={id} value={f.filtro.persona} onChange={(persona) => set({ filtro: { ...f.filtro, persona } })} options={withCurrent([{ value: "yo", label: "Mías" }, ...people], f.filtro.persona)} />}</Field>}
                       <Field label="Que estén">{(id) => <Select id={id} value={f.filtro.estado} onChange={(estado) => set({ filtro: { ...f.filtro, estado } })} options={(Object.keys(PHASES) as WorkPhase[]).filter((p) => p !== "cerrado").map((p) => ({ value: p, label: PHASES[p] }))} />}</Field>
@@ -276,13 +276,13 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                     {err("hacer.que", "hacer.que.items") && <p className="field__error">Elige al menos una HU o Task.</p>}
                   </>
                 )}
-                <div className="work-row">
+                <div className="form-grid">
                   <Field label="Pasar a" error={err("hacer.cambios")}>{(id) => <Select id={id} value={f.cambios.estado} onChange={(estado) => set({ cambios: { ...f.cambios, estado } })} options={[{ value: "", label: "No cambiar el estado" }, ...phases]} />}</Field>
                   <Field label="Mover al sprint">{(id) => <Select id={id} value={f.cambios.sprint} onChange={(sprint) => set({ cambios: { ...f.cambios, sprint } })} options={withCurrent([{ value: "", label: "No mover" }, { value: "siguiente", label: "El siguiente" }, ...sprints], f.cambios.sprint)} />}</Field>
                 </div>
                 <details className="auto-more" open={Boolean(f.cambios.persona || f.cambios.etiquetas || f.cambios.comentario)}>
                   <summary>Más cambios</summary>
-                  <div className="work-row">
+                  <div className="form-grid">
                     {can.teamWrites && <Field label="Asignar a">{(id) => <Select id={id} value={f.cambios.persona} onChange={(persona) => set({ cambios: { ...f.cambios, persona } })} options={withCurrent([{ value: "", label: "No cambiar" }, { value: "yo", label: "Yo" }, ...people], f.cambios.persona)} />}</Field>}
                     <Field label="Agregar etiquetas" hint="Separadas por coma." error={Object.keys(errs).some((k) => k.startsWith("hacer.cambios.etiquetas")) ? "Revisa las etiquetas." : null}>{(id) => <Input id={id} value={f.cambios.etiquetas} onChange={(e) => set({ cambios: { ...f.cambios, etiquetas: e.target.value } })} />}</Field>
                   </div>
@@ -333,7 +333,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                       {!team.length && <span className="muted small">Aún no tienes personas a cargo.</span>}
                   </div>
                 </Group>
-                <div className="work-row">
+                <div className="form-grid">
                   <Field label="En qué sprint">{(id) => <Select id={id} value={f.sprint} onChange={(sprint) => set({ sprint })} options={withCurrent([{ value: "actual", label: "El que esté en curso" }, { value: "siguiente", label: "El siguiente" }, ...sprints], f.sprint)} />}</Field>
                   <Field label="Etiquetas" hint="Separadas por coma. Vacío, las de siempre.">{(id) => <Input id={id} value={f.etiquetas} onChange={(e) => set({ etiquetas: e.target.value })} />}</Field>
                 </div>
@@ -349,7 +349,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
             {(f.clase === "solicitud" || f.cuando === "semanal") && (
               <details className="auto-more" open={Boolean(f.desde || f.hasta)}>
                 <summary>{f.clase === "solicitud" ? "Solo entre unas fechas (por ejemplo, tus vacaciones)" : "Solo entre unas fechas"}</summary>
-                <div className="work-row">
+                <div className="form-grid">
                   <Field label="Desde" error={err("desde")}>{(id) => <Input id={id} type="date" value={f.desde} onChange={(e) => set({ desde: e.target.value })} />}</Field>
                   <Field label="Hasta" error={err("hasta")}>{(id) => <Input id={id} type="date" value={f.hasta} min={f.desde || undefined} onChange={(e) => set({ hasta: e.target.value })} />}</Field>
                 </div>

@@ -117,6 +117,27 @@ describe.each(BACKENDS)("cuentas sin registro (%s)", (backend) => {
   });
 });
 
+describe.each(BACKENDS)("clave según el rol (%s)", (backend) => {
+  it("un usuario entra con 8; un admin necesita 12, al crearlo y al cambiarla; y quien pasa a admin pone una nueva", async () => {
+    const a = await makeApp(backend, "multi");
+    const admin = await bootstrapAdmin(a);
+    const add = (role: string, email: string, password: string) => admin.req("POST", "/api/admin/users", { name: "Marta Díaz", email, role, password });
+    expect((await add("admin", "uno@empresa.co", "ocho8888")).body.error).toBe(MSG.passwordShort(12));
+    expect((await add("usuario", "uno@empresa.co", "siete77")).body.error).toBe(MSG.passwordShort(8));
+    const made = await add("usuario", "uno@empresa.co", "ocho8888");
+    expect(made.status).toBe(200);
+    const b = new Browser(a, "203.0.113.90");
+    expect((await b.login("uno@empresa.co", "ocho8888")).status).toBe(200);
+    expect((await b.req("POST", "/api/auth/password", { current: "ocho8888", next: "nueva 88" })).status).toBe(200);
+    expect((await b.req("GET", "/api/conversations")).status).toBe(200);
+    expect((await admin.req("PATCH", `/api/admin/users/${String(made.body.id)}`, { role: "admin" })).status).toBe(200);
+    expect((await b.req("GET", "/api/conversations")).body).toMatchObject({ code: "password-change" });
+    expect((await b.req("POST", "/api/auth/password", { current: "nueva 88", next: "otra 888" })).body.error).toBe(MSG.passwordShort(12));
+    expect((await b.req("POST", "/api/auth/password", { current: "nueva 88", next: GOOD })).status).toBe(200);
+    expect((await b.req("GET", "/api/admin/users")).status).toBe(200);
+  });
+});
+
 describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
   it("sin sesión pide iniciar sesión; nunca hay entrada directa", async () => {
     const a = await makeApp(backend, "multi");
@@ -164,7 +185,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const a = await makeApp(backend, "multi");
     const admin = await bootstrapAdmin(a);
     const add = (password: string) => admin.req("POST", "/api/admin/users", { name: "Carla Ruiz", email: "carla@empresa.co", role: "usuario", password });
-    expect((await add("corta")).body.error).toBe(MSG.passwordShort);
+    expect((await add("corta")).body.error).toBe(MSG.passwordShort(8));
     expect((await add("password1234")).body.error).toBe(MSG.passwordCommon);
     expect((await add("carla es la mejor del área")).body.error).toBe(MSG.passwordPersonal);
     expect(await a.store.userByEmail("carla@empresa.co")).toBeNull();
@@ -324,6 +345,9 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     expect((await admin.req("POST", "/api/admin/users", { name: "Otra", email: "MEMO@empresa.co", role: "usuario", password: INITIAL })).body.error).toBe(MSG.emailTaken);
     expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "usuario" })).body.error).toBe(MSG.selfChange);
     expect((await admin.req("PATCH", `/api/admin/users/${user.id}`, { role: "admin" })).body).toMatchObject({ role: "admin" });
+    // Quien pasa a administrar pone una clave nueva antes de seguir.
+    expect((await member.req("GET", "/api/admin/users")).body).toMatchObject({ code: "password-change" });
+    expect((await member.req("POST", "/api/auth/password", { current: GOOD, next: `${GOOD} ahora` })).status).toBe(200);
     expect((await member.req("GET", "/api/admin/users")).status).toBe(200);
     const audit = (await admin.req("GET", "/api/admin/audit")).body as unknown as Array<{ action: string }>;
     expect(audit.map((e) => e.action)).toContain("admin.user.updated");

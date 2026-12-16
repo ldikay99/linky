@@ -181,7 +181,7 @@ export function createAuth(config: Config, store: Store, opts: { passwordParams?
         return bad(reply, MSG.passwordWrong);
       }
       const problem = passwordProblem(body.next, user);
-      if (problem) return bad(reply, passwordMessage(problem));
+      if (problem) return bad(reply, passwordMessage(problem, user.role));
       if (body.next === body.current) return bad(reply, MSG.passwordSame);
       await store.setPassword(user.id, await hashPassword(body.next, params));
       if (user.mustChangePassword) await store.updateUser(user.id, { mustChangePassword: false });

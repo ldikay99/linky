@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
 import { MSG } from "../../../../shared/messages";
-import { canManagePeople, isAdmin } from "../../../../shared/roles";
+import { ROLE_LABEL, canManagePeople, isAdmin } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { EmptyState, Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
@@ -354,7 +354,7 @@ export function Sidebar({
             header={
               <>
                 <span className="menu__title">{name}</span>
-                <span className="menu__subtitle">{multi ? `${session.user.email ?? ""} · ${admin ? "Admin" : "Miembro"}` : "Tus datos se guardan cifrados en este equipo."}</span>
+                <span className="menu__subtitle">{multi ? `${session.user.email ?? ""} · ${ROLE_LABEL[session.user.role]}` : "Tus datos se guardan cifrados en este equipo."}</span>
               </>
             }
           />

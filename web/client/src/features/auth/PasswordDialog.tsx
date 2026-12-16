@@ -3,13 +3,14 @@
  */
 import { useState, type FormEvent } from "react";
 import { MSG } from "../../../../shared/messages";
-import { PASSWORD_MIN } from "../../../../shared/password";
+import { passwordMessage, passwordMin, passwordProblem } from "../../../../shared/password";
+import type { Role } from "../../../../shared/roles";
 import { Schemas, firstError } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Overlay, PasswordInput, useToast } from "../../ui/primitives";
 
-export function PasswordDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function PasswordDialog({ role, open, onClose }: { role: Role; open: boolean; onClose: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -29,6 +30,8 @@ export function PasswordDialog({ open, onClose }: { open: boolean; onClose: () =
     e.preventDefault();
     const v = Schemas.changePassword.safeParse({ current, next });
     if (!v.success) return setError(firstError(v.error));
+    const problem = passwordProblem(next, { role });
+    if (problem) return setError(passwordMessage(problem, role));
     if (next !== confirm) return setError(MSG.passwordMismatch);
     setBusy(true);
     setError(null);
@@ -51,7 +54,7 @@ export function PasswordDialog({ open, onClose }: { open: boolean; onClose: () =
           <IconButton icon="x" label="Cerrar" type="button" onClick={close} />
         </header>
         <Field label="Contraseña actual">{(id) => <PasswordInput id={id} value={current} onChange={setCurrent} autoComplete="current-password" />}</Field>
-        <Field label="Contraseña nueva" hint={`Mínimo ${PASSWORD_MIN} caracteres; no uses tu correo ni tu nombre.`}>
+        <Field label="Contraseña nueva" hint={`Mínimo ${passwordMin(role)} caracteres; no uses tu correo ni tu nombre.`}>
           {(id) => <PasswordInput id={id} value={next} onChange={setNext} autoComplete="new-password" />}
         </Field>
         <Field label="Repite la nueva">{(id) => <PasswordInput id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>

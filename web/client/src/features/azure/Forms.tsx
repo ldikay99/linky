@@ -202,7 +202,7 @@ export function ActionForm({ kind, board, picked, under, can, busy, onSubmit, on
         </>
       )}
       {(kind === "task" || (editing && isTask(editing))) && (
-        <div className="az-row">
+        <div className="form-grid">
           {input("dia", "Día", { type: "date", min: board.sprint?.start, max: board.sprint?.finish })}
           {input("estimado", "Horas estimadas", { inputMode: "decimal" })}
           {editing && input("hechas", "Horas completadas", { inputMode: "decimal" })}
@@ -218,7 +218,7 @@ export function ActionForm({ kind, board, picked, under, can, busy, onSubmit, on
           {(v.modo === "crear" || v.modo === "cambiar") && (
             <>
               {input("nombre", "Nombre", { maxLength: 80 }, v.modo === "crear" ? "Vacío, sigue la numeración del último." : "Vacío, no cambia.")}
-              <div className="az-row">
+              <div className="form-grid">
                 {input("inicio", "Inicio", { type: "date" })}
                 {input("fin", "Fin", { type: "date" })}
               </div>

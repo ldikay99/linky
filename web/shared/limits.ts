@@ -2,7 +2,9 @@
  * Límites de la web: los usan los esquemas (shared/schemas.ts), los mensajes (shared/messages.ts), los campos de la
  * interfaz (maxLength) y el servidor. Un solo valor por límite.
  */
-export const PASSWORD_MIN = 12;
+/** Líder y usuario. Owner y admin, que manejan las cuentas y ven lo de todas las personas, usan una más larga. */
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MIN_ADMIN = 12;
 export const PASSWORD_MAX = 128;
 
 export const LIMITS = {

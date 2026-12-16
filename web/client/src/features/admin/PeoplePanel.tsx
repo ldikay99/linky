@@ -5,7 +5,7 @@
  * validar el rol en cada ruta.
  */
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { PASSWORD_MIN } from "../../../../shared/password";
+import { passwordMessage, passwordMin, passwordProblem } from "../../../../shared/password";
 import type { AdminReminder, AdminUser, AuditEntry, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
 import { ASSIGNABLE_ROLES, ROLE_LABEL, leadsTeam, type AssignableRole } from "../../../../shared/roles";
 import { LIMITS, Schemas, fieldErrors, firstError } from "../../../../shared/schemas";
@@ -60,7 +60,7 @@ function RoleEditor({ person, people, fixed, onSave }: { person: AdminUser; peop
     setBusy(false);
   };
   return (
-    <div className="person__area">
+    <div className="person__area form-grid form-grid--go">
       <Field label="Rol">{(id) => (fixed ? <Input id={id} readOnly value={ROLE_LABEL[role]} /> : <Select id={id} value={role as AssignableRole} onChange={setRole} options={ROLE_OPTIONS} />)}</Field>
       <Field label="A cargo de">{(id) => <Select id={id} value={leaderId} onChange={setLeaderId} options={leaderOptions(people, person.id)} />}</Field>
       {leadsTeam(role) && (
@@ -68,9 +68,11 @@ function RoleEditor({ person, people, fixed, onSave }: { person: AdminUser; peop
           {(id) => <Input id={id} value={teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setTeamTag(e.target.value)} />}
         </Field>
       )}
-      <Button size="sm" variant="secondary" icon="check" disabled={!dirty} loading={busy} onClick={() => void save()}>
-        Guardar
-      </Button>
+      <div className="form-go">
+        <Button variant="secondary" icon="check" disabled={!dirty} loading={busy} onClick={() => void save()}>
+          Guardar
+        </Button>
+      </div>
     </div>
   );
 }
@@ -85,6 +87,8 @@ function PasswordReset({ person, onDone }: { person: AdminUser; onDone: () => vo
     e.preventDefault();
     const v = Schemas.resetPassword.safeParse({ password });
     if (!v.success) return setError(firstError(v.error));
+    const problem = passwordProblem(password, person);
+    if (problem) return setError(passwordMessage(problem, person.role));
     setBusy(true);
     try {
       await api.resetPassword(person.id, v.data.password);
@@ -97,16 +101,18 @@ function PasswordReset({ person, onDone }: { person: AdminUser; onDone: () => vo
     }
   };
   return (
-    <form className="person__reset" onSubmit={(e) => void submit(e)} noValidate>
-      <Field label={`Contraseña nueva para ${person.name || person.email}`} error={error ?? undefined} hint={`Mínimo ${PASSWORD_MIN} caracteres. La cambiará al entrar.`}>
+    <form className="person__reset form-grid form-grid--go" onSubmit={(e) => void submit(e)} noValidate>
+      <Field label={`Contraseña nueva para ${person.name || person.email}`} error={error ?? undefined} hint={`Mínimo ${passwordMin(person.role)} caracteres. La cambiará al entrar.`}>
         {(id) => <PasswordInput id={id} value={password} onChange={setPassword} autoComplete="new-password" />}
       </Field>
-      <Button size="sm" variant="primary" type="submit" loading={busy}>
-        Guardar
-      </Button>
-      <Button size="sm" variant="ghost" type="button" onClick={onDone}>
-        Cancelar
-      </Button>
+      <div className="form-go">
+        <Button variant="ghost" type="button" onClick={onDone}>
+          Cancelar
+        </Button>
+        <Button variant="primary" type="submit" loading={busy}>
+          Guardar
+        </Button>
+      </div>
     </form>
   );
 }
@@ -217,15 +223,18 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
           ) : tab === "people" ? (
             <>
               <form className="people-add" onSubmit={(e) => void create(e)} noValidate>
+                <div className="form-grid form-grid--3">
                 <Field label="Nombre" error={errors.name}>
                   {(id) => <Input id={id} value={form.name} maxLength={LIMITS.nameChars} onChange={(e) => setForm({ ...form, name: e.target.value })} />}
                 </Field>
                 <Field label="Correo (usuario)" error={errors.email}>
                   {(id) => <Input id={id} type="email" value={form.email} maxLength={LIMITS.emailChars} autoComplete="off" onChange={(e) => setForm({ ...form, email: e.target.value })} />}
                 </Field>
-                <Field label="Contraseña inicial" error={errors.password} hint={`Mínimo ${PASSWORD_MIN} caracteres; la cambia al entrar.`}>
+                <Field label="Contraseña inicial" error={errors.password} hint={`Mínimo ${passwordMin(form.role)} caracteres`}>
                   {(id) => <PasswordInput id={id} value={form.password} onChange={(password) => setForm({ ...form, password })} autoComplete="new-password" />}
                 </Field>
+                </div>
+                <div className="form-grid form-grid--go">
                 <Field label="Rol">{(id) => <Select id={id} value={form.role} onChange={(role) => setForm({ ...form, role })} options={ROLE_OPTIONS} />}</Field>
                 <Field label="A cargo de" error={errors.leaderId}>
                   {(id) => <Select id={id} value={form.leaderId} onChange={(leaderId) => setForm({ ...form, leaderId })} options={leaderOptions(people ?? [], null)} />}
@@ -235,9 +244,12 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                     {(id) => <Input id={id} value={form.teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setForm({ ...form, teamTag: e.target.value })} />}
                   </Field>
                 )}
-                <Button variant="primary" size="md" icon="plus" type="submit" loading={busy}>
-                  Crear cuenta
-                </Button>
+                <div className="form-go">
+                  <Button variant="primary" icon="plus" type="submit" loading={busy}>
+                    Crear cuenta
+                  </Button>
+                </div>
+                </div>
               </form>
               {people === null ? (
                 <div className="center pad">

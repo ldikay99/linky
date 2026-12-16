@@ -359,6 +359,20 @@ function Conversation({
             ))}
           </p>
         )}
+        {person.miLider && (
+        <div className="talk__send">
+            <div className="segment" role="radiogroup" aria-label="Cómo enviarlo">
+              <button type="button" role="radio" aria-checked={!asRequest} className={asRequest ? "" : "is-on"} onClick={() => setAsRequest(false)}>
+                Mensaje
+              </button>
+              <button type="button" role="radio" aria-checked={asRequest} className={asRequest ? "is-on" : ""} onClick={() => setAsRequest(true)}>
+                Solicitud
+              </button>
+            </div>
+          <span className="muted small talk__hint">{asRequest ? "Queda pendiente hasta que tu líder la resuelva." : ""}</span>
+        </div>
+        )}
+        <div className="talk__box">
         <textarea
           ref={input}
           className="input input--area"
@@ -374,20 +388,8 @@ function Conversation({
             void send();
           }}
         />
-        <div className="talk__send">
-          {person.miLider && (
-            <div className="segment" role="radiogroup" aria-label="Cómo enviarlo">
-              <button type="button" role="radio" aria-checked={!asRequest} className={asRequest ? "" : "is-on"} onClick={() => setAsRequest(false)}>
-                Mensaje
-              </button>
-              <button type="button" role="radio" aria-checked={asRequest} className={asRequest ? "is-on" : ""} onClick={() => setAsRequest(true)}>
-                Solicitud
-              </button>
-            </div>
-          )}
-          <span className="muted small talk__hint">{asRequest ? "Queda pendiente hasta que tu líder la resuelva." : ""}</span>
-          <Button variant="primary" size="sm" type="submit" icon="send" loading={busy} disabled={!text.trim()}>
-            {asRequest ? "Enviar solicitud" : "Enviar"}
+          <Button variant="primary" type="submit" icon="send" aria-label={asRequest ? "Enviar solicitud" : undefined} loading={busy} disabled={!text.trim()}>
+            Enviar
           </Button>
         </div>
       </form>

@@ -5,6 +5,22 @@ import { Schemas } from "../shared/schemas.js";
 import { LOCKOUT, accountKey, ipKey, lockMs } from "../server/security/accounts.js";
 import { PASSWORD_PARAMS, hashPassword, needsRehash, verifyPassword } from "../server/security/password.js";
 
+describe("largo mínimo según el rol", () => {
+  it("12 para owner y admin; 8 para líder y usuario; las comunes se rechazan también con 8", () => {
+    for (const role of ["owner", "admin"] as const) {
+      expect(passwordProblem("onceletras1", { role })).toBe("corta");
+      expect(passwordProblem("doce letras1", { role })).toBeNull();
+      expect(passwordMessage("corta", role)).toContain("12");
+    }
+    for (const role of ["lider", "usuario"] as const) {
+      expect(passwordProblem("siete77", { role })).toBe("corta");
+      expect(passwordProblem("ocho8888", { role })).toBeNull();
+      expect(passwordMessage("corta", role)).toContain("8");
+      for (const c of ["password", "12345678", "Colombia", "Temporal123", "qwertyui"]) expect(passwordProblem(c, { role }), c).toBe("comun");
+    }
+  });
+});
+
 describe("hash de contraseñas (argon2id)", () => {
   it("con los parámetros de producción: formato PHC, sal propia y verificación", async () => {
     const h = await hashPassword("una frase larga que solo yo sé");
@@ -52,11 +68,11 @@ describe("política de contraseñas", () => {
     expect(passwordProblem("mi correo es jperez y ya", { email: "jperez@empresa.co" })).toBe("personal");
     expect(passwordProblem("Ramírez para siempre", { name: "Ana Ramírez" })).toBe("personal");
     expect(passwordProblem("una frase larga que solo yo sé", { email: "ana@empresa.co", name: "Ana Ramírez" })).toBeNull();
-    expect(passwordMessage("corta")).toBe(MSG.passwordShort);
+    expect(passwordMessage("corta")).toBe(MSG.passwordShort(8));
   });
 
   it("la interfaz y el servidor validan igual", () => {
-    expect(Schemas.resetPassword.safeParse({ password: "corta" }).error?.issues[0].message).toBe(MSG.passwordShort);
+    expect(Schemas.resetPassword.safeParse({ password: "corta" }).error?.issues[0].message).toBe(MSG.passwordShort(8));
     expect(Schemas.login.safeParse({ email: " Ana@Empresa.CO ", password: "x" }).data).toEqual({ email: "ana@empresa.co", password: "x" });
     expect(Schemas.login.safeParse({ email: "no-es-correo", password: "x" }).error?.issues[0].message).toBe(MSG.emailInvalid);
     expect(Schemas.newUser.safeParse({ name: "A", email: "a@b.co", role: "owner" }).success).toBe(false);

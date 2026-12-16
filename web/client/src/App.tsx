@@ -81,7 +81,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [onboarding, setOnboarding] = useState(!session.onboarded);
   const [onboardingAt, setOnboardingAt] = useState<OnboardingStepId | undefined>(undefined);
   const [viewer, setViewer] = useState<{ items: Attachment[]; index: number } | null>(null);
-  const isMobile = useRef(window.matchMedia("(max-width: 860px)"));
+  const isMobile = useRef(window.matchMedia("(max-width: 53.75em)"));
 
   const { conversations, activeId, unseen, open, rename, remove, clearAll } = chat;
   const loadConnectors = connectors.load;
@@ -321,7 +321,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}
       {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
-      {multi && <PasswordDialog open={showing("password")} onClose={closePanel} />}
+      {multi && <PasswordDialog role={session.user.role} open={showing("password")} onClose={closePanel} />}
       <NoticeCard notices={notices} />
       <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
@@ -382,7 +382,7 @@ export function App() {
       </div>
     );
   }
-  if (session.user.mustChangePassword) return <FirstPasswordScreen onDone={entered} onLogout={() => void leave()} />;
+  if (session.user.mustChangePassword) return <FirstPasswordScreen role={session.user.role} onDone={entered} onLogout={() => void leave()} />;
   return (
     <SessionContext.Provider value={session}>
       <Workspace session={session} onSession={setSession} />

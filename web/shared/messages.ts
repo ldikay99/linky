@@ -2,7 +2,7 @@
  * Mensajes de error de Linky: los mismos en el servidor y en la interfaz. Cortos, claros y sin detalles internos
  * (nada de rutas, trazas, tokens ni nombres de tablas). Los números salen de shared/limits.ts.
  */
-import { LIMITS, PASSWORD_MAX, PASSWORD_MIN, formatCount } from "./limits.js";
+import { LIMITS, PASSWORD_MAX, formatCount } from "./limits.js";
 
 export const MSG = {
   // generales
@@ -28,7 +28,7 @@ export const MSG = {
   passwordChangeRequired: "Cambia la contraseña que te dio quien administra Linky para seguir.",
   teamTag: "La etiqueta no puede llevar «;» (separa etiquetas en Azure).",
   leaderInvalid: "La persona a cargo debe ser una cuenta activa con rol Líder o Admin, y no la misma persona.",
-  passwordShort: `Usa al menos ${PASSWORD_MIN} caracteres.`,
+  passwordShort: (min: number) => `Usa al menos ${min} caracteres.`,
   passwordLong: `Máximo ${PASSWORD_MAX} caracteres.`,
   passwordCommon: "Esa contraseña es muy común. Usa una frase que solo tú conozcas.",
   passwordPersonal: "No uses tu correo ni tu nombre en la contraseña.",

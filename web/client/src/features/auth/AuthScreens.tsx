@@ -4,7 +4,8 @@
  */
 import { useState, type FormEvent, type ReactNode } from "react";
 import { MSG } from "../../../../shared/messages";
-import { PASSWORD_MIN } from "../../../../shared/password";
+import { passwordMin, passwordProblem, passwordMessage } from "../../../../shared/password";
+import type { Role } from "../../../../shared/roles";
 import { Schemas, firstError } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Logotype, Mascot } from "../../ui/brand";
@@ -73,7 +74,7 @@ export function LoginScreen({ onDone }: { onDone: () => void }) {
 }
 
 /** Primera entrada (o contraseña puesta por el admin): la persona la cambia por una que solo ella conoce. */
-export function FirstPasswordScreen({ onDone, onLogout }: { onDone: () => void; onLogout: () => void }) {
+export function FirstPasswordScreen({ role, onDone, onLogout }: { role: Role; onDone: () => void; onLogout: () => void }) {
   const [current, setCurrent] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
@@ -84,6 +85,8 @@ export function FirstPasswordScreen({ onDone, onLogout }: { onDone: () => void; 
     e.preventDefault();
     const v = Schemas.changePassword.safeParse({ current, next: password });
     if (!v.success) return setError(firstError(v.error));
+    const problem = passwordProblem(password, { role });
+    if (problem) return setError(passwordMessage(problem, role));
     if (password !== confirm) return setError(MSG.passwordMismatch);
     setBusy(true);
     setError(null);
@@ -98,10 +101,10 @@ export function FirstPasswordScreen({ onDone, onLogout }: { onDone: () => void; 
   };
 
   return (
-    <AuthCard title="Crea tu contraseña" subtitle="Entraste con la contraseña que te dio quien administra Linky. Cámbiala por una que solo tú conozcas.">
+    <AuthCard title="Crea tu contraseña" subtitle="Cambia la contraseña con la que entraste por una que solo tú conozcas.">
       <form className="auth__form" onSubmit={(e) => void submit(e)} noValidate>
-        <Field label="Contraseña que te dieron">{(id) => <PasswordInput id={id} value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />}</Field>
-        <Field label="Contraseña nueva" hint={`Mínimo ${PASSWORD_MIN} caracteres. Una frase que solo tú conozcas funciona bien.`}>
+        <Field label="Contraseña actual">{(id) => <PasswordInput id={id} value={current} onChange={setCurrent} autoComplete="current-password" autoFocus />}</Field>
+        <Field label="Contraseña nueva" hint={`Mínimo ${passwordMin(role)} caracteres. Una frase que solo tú conozcas funciona bien.`}>
           {(id) => <PasswordInput id={id} value={password} onChange={setPassword} autoComplete="new-password" />}
         </Field>
         <Field label="Repítela">{(id) => <PasswordInput id={id} value={confirm} onChange={setConfirm} autoComplete="new-password" />}</Field>

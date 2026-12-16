@@ -56,7 +56,7 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
     expect(MSG.tooManyAttachments).toContain(String(LIMITS.attachments));
     expect(MSG.titleTooLong).toContain(String(LIMITS.titleChars));
     expect(MSG.memoryTooLong).toContain(formatCount(LIMITS.memoryChars));
-    expect(MSG.passwordShort).toContain(String(PASSWORD_MIN));
+    expect(MSG.passwordShort(PASSWORD_MIN)).toContain(String(PASSWORD_MIN));
     expect(MSG.passwordLong).toContain(String(PASSWORD_MAX));
     expect(Schemas.login.safeParse({ email: "a@b.co", password: "x".repeat(LIMITS.passwordInputChars + 1) }).error?.issues[0].message).toBe(MSG.passwordLong);
     expect(Schemas.newUser.safeParse({ name: "x".repeat(LIMITS.nameChars + 1), email: "a@b.co", role: "usuario" }).error?.issues[0].message).toBe(MSG.tooLong(LIMITS.nameChars));

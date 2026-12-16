@@ -1,7 +1,7 @@
 /* ---------- Panel de Azure ---------- */
 .overlay__panel--viewer:has(.az) {
-  width: min(1480px, calc(100vw - 32px));
-  height: calc(100dvh - 32px);
+  width: min(92.5rem, calc(100vw - 2rem));
+  height: calc(100dvh - 2rem);
 }
 .az {
   position: relative;
@@ -20,7 +20,7 @@
   background: var(--text-5);
 }
 .az-head {
-  padding: 16px 16px 12px 20px;
+  padding: 1rem 1rem 0.75rem 1.25rem;
 }
 .az-head .sheet__sub {
   min-width: 0;
@@ -43,15 +43,15 @@
 .az-head .sheet__actions {
   flex: none;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
 }
 
 /* barra: sprint, resumen y filtros */
 .az-bar {
   flex: none;
   display: grid;
-  gap: 12px;
-  padding: 12px 20px 14px;
+  gap: 0.75rem;
+  padding: 0.75rem 1.25rem 0.875rem;
   border-bottom: 1px solid var(--line-1);
 }
 .az-bar__main,
@@ -60,13 +60,13 @@
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .az-space {
   flex: 1;
 }
 .az-sprint {
-  height: 32px;
+  height: 2rem;
   font-size: var(--fs-sm);
   font-weight: 600;
 }
@@ -80,10 +80,10 @@
 .az-views button {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
-  border-radius: 7px;
+  gap: 0.375rem;
+  height: 1.75rem;
+  padding: 0 0.625rem;
+  border-radius: 0.4375rem;
   color: var(--text-3);
   font-size: var(--fs-xs);
   font-weight: 540;
@@ -94,14 +94,14 @@
 }
 .az-sum {
   display: grid;
-  grid-template-columns: repeat(5, minmax(96px, 1fr)) minmax(200px, 1.7fr);
-  gap: 8px;
+  grid-template-columns: repeat(5, minmax(6rem, 1fr)) minmax(12.5rem, 1.7fr);
+  gap: 0.5rem;
 }
 .az-sum > * {
   display: grid;
-  gap: 4px;
+  gap: 0.25rem;
   align-content: center;
-  padding: 9px 12px;
+  padding: 0.5625rem 0.75rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -121,7 +121,7 @@
 .az-sum span {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
   color: var(--text-3);
   font-size: var(--fs-xs);
   white-space: nowrap;
@@ -151,7 +151,7 @@
   appearance: none;
   -webkit-appearance: none;
   width: 100%;
-  height: 4px;
+  height: 0.25rem;
   border: 0;
   border-radius: var(--r-full);
   background: var(--bg-6);
@@ -173,10 +173,10 @@
 .az-search {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  flex: 0 1 260px;
-  height: 30px;
-  padding: 0 10px;
+  gap: 0.5rem;
+  flex: 0 1 16.25rem;
+  height: 1.875rem;
+  padding: 0 0.625rem;
   border-radius: var(--r-sm);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -199,7 +199,7 @@
   display: none;
 }
 .az-link {
-  padding: 4px 6px;
+  padding: 0.25rem 0.375rem;
   border-radius: var(--r-xs);
   color: var(--text-2);
   font-size: var(--fs-xs);
@@ -215,7 +215,7 @@
 
 /* lista */
 .az-body {
-  padding: 14px 8px 20px 20px;
+  padding: 0.875rem 0.5rem 1.25rem 1.25rem;
   scrollbar-gutter: stable;
 }
 .az-hu {
@@ -240,7 +240,7 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 36px;
+  width: 2.25rem;
   color: var(--text-3);
 }
 .az-fold:hover:not(:disabled) {
@@ -260,13 +260,13 @@
 .az-prog {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 14px 12px 38px;
+  gap: 0.75rem;
+  padding: 0 0.875rem 0.75rem 2.375rem;
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
 .az-prog progress {
-  width: 120px;
+  width: 7.5rem;
   flex: none;
 }
 .az-prog__late {
@@ -275,21 +275,21 @@
 .az-group {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
   width: 100%;
-  padding: 11px 14px 11px 10px;
+  padding: 0.6875rem 0.875rem 0.6875rem 0.625rem;
   font-size: var(--fs-sm);
   text-align: left;
 }
 .az-group__note {
   margin: 0;
-  padding: 11px 14px;
+  padding: 0.6875rem 0.875rem;
   color: var(--text-3);
   font-size: var(--fs-xs);
 }
 .az-hidden {
   width: 100%;
-  padding: 10px 14px 10px 38px;
+  padding: 0.625rem 0.875rem 0.625rem 2.375rem;
   border-top: 1px solid var(--line-1);
   background: var(--bg-2);
   color: var(--text-3);
@@ -298,11 +298,11 @@
 .az-item {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 9px 14px;
+  gap: 0.75rem;
+  padding: 0.5625rem 0.875rem;
 }
 .az-hu > .az-item {
-  padding-left: 38px;
+  padding-left: 2.375rem;
   border-top: 1px solid var(--line-1);
   background: var(--bg-2);
 }
@@ -364,7 +364,7 @@
   align-items: center;
   justify-content: flex-end;
   flex: none;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .az-chip {
   background: none;
@@ -376,7 +376,7 @@
 }
 .az-chip .dd__chevron {
   opacity: 0;
-  margin-left: -4px;
+  margin-left: -0.25rem;
 }
 .az-chip:hover .dd__chevron,
 .az-chip.is-open .dd__chevron,
@@ -385,19 +385,19 @@
 }
 .az-chip--state,
 .az-person--state {
-  width: 112px;
+  width: 7rem;
 }
 .az-chip--person,
 .az-person--who {
-  width: 158px;
+  width: 9.875rem;
 }
 .az-chip--day,
 .az-person--day {
-  width: 92px;
+  width: 5.75rem;
 }
 .az-chip--hours,
 .az-person--hours {
-  min-width: 92px;
+  min-width: 5.75rem;
   font-variant-numeric: tabular-nums;
 }
 .az-chip.is-late,
@@ -411,10 +411,10 @@
 .az-person {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
   min-width: 0;
-  height: 30px;
-  padding: 0 8px;
+  height: 1.875rem;
+  padding: 0 0.5rem;
   color: var(--text-2);
   font-size: var(--fs-xs);
   white-space: nowrap;
@@ -422,16 +422,16 @@
 .az-hours {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  height: 30px;
-  padding: 0 4px 0 6px;
+  gap: 0.25rem;
+  height: 1.875rem;
+  padding: 0 0.25rem 0 0.375rem;
   border-radius: var(--r-sm);
   background: var(--bg-1);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.32) inset;
   font-size: var(--fs-xs);
 }
 .az-hours input {
-  width: 38px;
+  width: 2.375rem;
   border: 0;
   outline: 0;
   box-shadow: none;
@@ -443,8 +443,8 @@
 .az-hours button {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
+  width: 1.5rem;
+  height: 1.5rem;
   border-radius: var(--r-xs);
   color: var(--ok);
 }
@@ -456,8 +456,8 @@
 .az-board {
   display: grid;
   grid-auto-flow: column;
-  grid-auto-columns: minmax(240px, 1fr);
-  gap: 12px;
+  grid-auto-columns: minmax(15rem, 1fr);
+  gap: 0.75rem;
   height: 100%;
   min-height: 0;
 }
@@ -482,8 +482,8 @@
 .az-col > header {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 12px 14px 8px;
+  gap: 0.5rem;
+  padding: 0.75rem 0.875rem 0.5rem;
   font-size: var(--fs-sm);
 }
 .az-col > header .muted {
@@ -491,19 +491,19 @@
 }
 .az-col__items {
   flex: 1;
-  min-height: 80px;
+  min-height: 5rem;
   overflow-y: auto;
-  padding: 4px 8px 10px;
+  padding: 0.25rem 0.5rem 0.625rem;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .az-col__items > p {
   margin: auto;
 }
 .az-card {
   flex: none;
-  padding: 11px 12px 8px;
+  padding: 0.6875rem 0.75rem 0.5rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -521,13 +521,13 @@
   flex-wrap: wrap;
   justify-content: flex-start;
   gap: 2px;
-  margin: 6px -6px 0;
+  margin: 0.375rem -0.375rem 0;
 }
 .az-card .az-chip,
 .az-card .az-person {
   width: auto;
   max-width: 100%;
-  padding: 0 6px;
+  padding: 0 0.375rem;
 }
 .az-card .az-chip:hover:not(:disabled) {
   background: var(--bg-5);
@@ -539,13 +539,13 @@
   align-items: center;
   flex: none;
   flex-wrap: wrap;
-  gap: 8px;
-  padding: 12px 20px;
+  gap: 0.5rem;
+  padding: 0.75rem 1.25rem;
   border-top: 1px solid var(--line-1);
   background: var(--bg-3);
 }
 .az-actions .dd--chip {
-  height: 32px;
+  height: 2rem;
 }
 .az-actions > :last-child {
   margin-left: auto;
@@ -553,13 +553,13 @@
 .az-undo {
   position: absolute;
   left: 50%;
-  bottom: 20px;
+  bottom: 1.25rem;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: calc(100% - 32px);
-  padding: 8px 8px 8px 14px;
+  gap: 0.625rem;
+  max-width: calc(100% - 2rem);
+  padding: 0.5rem 0.5rem 0.5rem 0.875rem;
   border-radius: var(--r-md);
   background: var(--bg-6);
   box-shadow: var(--shadow-3), 0 0 0 1px var(--line-2) inset;
@@ -567,14 +567,14 @@
   transform: translateX(-50%);
 }
 .az:has(.az-actions) .az-undo {
-  bottom: 76px;
+  bottom: 4.75rem;
 }
 .az-undo > svg {
   flex: none;
   color: var(--ok);
 }
 .az-undo > button:not(.icon-btn) {
-  padding: 5px 10px;
+  padding: 0.3125rem 0.625rem;
   border-radius: var(--r-sm);
   background: var(--accent);
   color: var(--accent-ink);
@@ -583,9 +583,9 @@
 }
 
 /* detalle */
-@media (min-width: 641px) {
+@media (min-width: 40.0625em) {
   .overlay__panel--sheet:has(.az-detail) {
-    width: min(580px, calc(100vw - 20px));
+    width: min(36.25rem, calc(100vw - 1.25rem));
   }
 }
 .az-detail {
@@ -598,23 +598,23 @@
   align-items: center;
   justify-content: space-between;
   flex: none;
-  gap: 12px;
-  padding: 14px 14px 10px 22px;
+  gap: 0.75rem;
+  padding: 0.875rem 0.875rem 0.625rem 1.375rem;
 }
 .az-detail__head a {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 0.25rem;
   color: var(--text-2);
 }
 .az-detail__body {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 0 22px 28px;
+  padding: 0 1.375rem 1.75rem;
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: 1.125rem;
 }
 .az-detail__body > * {
   flex: none;
@@ -630,7 +630,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: 0.375rem;
 }
 .az-detail__chips .az-chip,
 .az-detail__chips .az-person {
@@ -646,26 +646,26 @@
 .az-detail__tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin: -6px 0 0;
+  gap: 0.375rem;
+  margin: -0.375rem 0 0;
 }
 .az-edit,
 .az-say {
   display: grid;
-  gap: 10px;
+  gap: 0.625rem;
 }
 .az-say .btn {
   justify-self: end;
 }
 .az-sec {
   display: grid;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .az-sec > header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  min-height: 24px;
+  min-height: 1.5rem;
 }
 .az-sec h3 {
   margin: 0;
@@ -682,14 +682,14 @@
 }
 .az-asks {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(13.75rem, 1fr));
+  gap: 0.5rem;
 }
 .az-asks button {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 10px 12px;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
   box-shadow: 0 0 0 1px var(--line-1) inset;
@@ -713,10 +713,10 @@
 .az-line {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 0.625rem;
   width: 100%;
   margin: 0;
-  padding: 8px 10px;
+  padding: 0.5rem 0.625rem;
   border-radius: var(--r-sm);
   background: var(--bg-3);
   color: var(--text-1);
@@ -740,8 +740,8 @@ a.az-line:hover {
 }
 .az-comment {
   display: grid;
-  gap: 4px;
-  padding: 10px 12px;
+  gap: 0.25rem;
+  padding: 0.625rem 0.75rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
   font-size: var(--fs-sm);
@@ -749,7 +749,7 @@ a.az-line:hover {
 .az-loading {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .az-fields {
   display: grid;
@@ -759,9 +759,9 @@ a.az-line:hover {
 }
 .az-fields > div {
   display: grid;
-  grid-template-columns: minmax(120px, 34%) 1fr;
-  gap: 12px;
-  padding: 7px 0;
+  grid-template-columns: minmax(7.5rem, 34%) 1fr;
+  gap: 0.75rem;
+  padding: 0.4375rem 0;
   border-bottom: 1px solid var(--line-1);
 }
 .az-fields dt {
@@ -776,8 +776,8 @@ a.az-line:hover {
 /* diálogos */
 .az-form {
   display: grid;
-  gap: 12px;
-  padding: 20px;
+  gap: 0.75rem;
+  padding: 1.25rem;
   max-height: 80vh;
   overflow-y: auto;
 }
@@ -788,29 +788,24 @@ a.az-line:hover {
 .az-form h3 {
   font-size: var(--fs-md);
 }
-.az-row {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  gap: 10px;
-}
 .az-form__actions {
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: 0.5rem;
 }
 .az-changes {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 6px;
+  gap: 0.375rem;
   max-height: 46vh;
   overflow-y: auto;
 }
 .az-changes li {
   display: flex;
-  gap: 8px;
-  padding: 9px 12px;
+  gap: 0.5rem;
+  padding: 0.5625rem 0.75rem;
   border-radius: var(--r-md);
   background: var(--bg-3);
   font-size: var(--fs-sm);
@@ -819,7 +814,7 @@ a.az-line:hover {
 }
 .az-changes svg {
   flex: none;
-  margin-top: 3px;
+  margin-top: 0.1875rem;
 }
 .az-changes .is-ok svg {
   color: var(--ok);
@@ -829,7 +824,7 @@ a.az-line:hover {
   color: var(--danger);
 }
 
-@media (max-width: 1100px) {
+@media (max-width: 68.75em) {
   .az-item {
     flex-wrap: wrap;
   }
@@ -838,7 +833,7 @@ a.az-line:hover {
     flex-wrap: wrap;
     justify-content: flex-start;
     gap: 2px;
-    margin: -4px 0 0 18px;
+    margin: -0.25rem 0 0 1.125rem;
   }
   .az-item .az-chip,
   .az-item .az-person {
@@ -849,14 +844,14 @@ a.az-line:hover {
     display: none;
   }
 }
-@media (max-width: 760px) {
+@media (max-width: 47.5em) {
   .overlay__panel--viewer:has(.az) {
     width: 100vw;
     height: 100dvh;
     border-radius: 0;
   }
   .az-head {
-    padding: 12px 10px 10px 16px;
+    padding: 0.75rem 0.625rem 0.625rem 1rem;
   }
   .az-head__mail,
   .az-head__at,
@@ -873,8 +868,8 @@ a.az-line:hover {
     flex: 1 1 auto;
   }
   .az-bar {
-    gap: 10px;
-    padding: 10px 16px 12px;
+    gap: 0.625rem;
+    padding: 0.625rem 1rem 0.75rem;
   }
   .az-sprint {
     flex: 1 1 60%;
@@ -887,27 +882,27 @@ a.az-line:hover {
     grid-template-columns: none;
     grid-auto-flow: column;
     grid-auto-columns: max-content;
-    margin: 0 -16px;
-    padding: 0 16px;
+    margin: 0 -1rem;
+    padding: 0 1rem;
     overflow-x: auto;
     scrollbar-width: none;
   }
   .az-sum > * {
-    padding: 7px 12px;
+    padding: 0.4375rem 0.75rem;
   }
   .az-sum > button {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 0.5rem;
   }
   .az-sum strong {
     font-size: var(--fs-sm);
   }
   .az-sum__hours {
-    gap: 2px 12px;
+    gap: 2px 0.75rem;
   }
   .az-search {
-    flex: 1 1 70px;
+    flex: 1 1 4.375rem;
     min-width: 0;
   }
   .az-more {
@@ -921,18 +916,18 @@ a.az-line:hover {
     flex: 1 0 100%;
   }
   .az-body {
-    padding: 12px;
+    padding: 0.75rem;
     scrollbar-gutter: auto;
   }
   .az-hu > .az-item,
   .az-prog {
-    padding-left: 14px;
+    padding-left: 0.875rem;
   }
   .az-prog {
-    padding-left: 38px;
+    padding-left: 2.375rem;
   }
   .az-prog progress {
-    width: 64px;
+    width: 4rem;
   }
   .az-board {
     grid-auto-columns: 84vw;
@@ -945,7 +940,7 @@ a.az-line:hover {
   }
   .az-actions {
     flex-wrap: nowrap;
-    padding: 10px 14px;
+    padding: 0.625rem 0.875rem;
     overflow-x: auto;
   }
   .az-actions > * {

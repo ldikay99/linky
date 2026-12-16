@@ -1,0 +1,126 @@
+/* ---------- Filas de formulario ----------
+ * Una sola manera de poner campos uno al lado del otro. Etiqueta, campo y ayuda (o error) comparten las mismas tres líneas
+ * en toda la fila: aunque una etiqueta se parta o solo un campo tenga ayuda, los campos y el botón quedan a la misma altura.
+ * Cuántos caben lo decide el ancho del panel, no el de la ventana. */
+.sheet,
+.az-form,
+.onb {
+  container-type: inline-size;
+}
+.sheet {
+  width: 100%;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+.form-grid--3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+/* Los campos y, al final, un botón del ancho de su texto. */
+.form-grid--go {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.form-grid--go:has(> :nth-child(3)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto;
+}
+.form-grid--go:has(> :nth-child(4)) {
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto;
+}
+.form-grid > .field,
+.form-grid > .form-go {
+  display: grid;
+  grid-row: span 3;
+  grid-template-rows: subgrid;
+  row-gap: 0.375rem;
+}
+.form-grid > .field > .field__label {
+  align-self: end;
+}
+.form-go {
+  grid-auto-flow: column;
+  column-gap: 0.5rem;
+}
+.form-go > .btn {
+  --h: 2.625rem;
+  grid-row: 2;
+}
+@container (max-width: 40rem) {
+  .form-grid--3,
+  .form-grid--go,
+  .form-grid--go:has(> :nth-child(3)),
+  .form-grid--go:has(> :nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .form-grid > .form-go {
+    grid-column: 1 / -1;
+    grid-row: auto;
+    display: flex;
+    justify-content: flex-end;
+  }
+}
+@container (max-width: 21rem) {
+  .form-grid,
+  .form-grid--3,
+  .form-grid--go,
+  .form-grid--go:has(> :nth-child(3)),
+  .form-grid--go:has(> :nth-child(4)) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .form-go > .btn {
+    flex: 1;
+  }
+}
+
+/* Dentro de una hoja (en celular) un campo por línea; en un diálogo pequeño, dos fechas aún caben juntas. */
+@container (max-width: 26rem) {
+  .sheet .form-grid.form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sheet .form-go > .btn {
+    flex: 1;
+  }
+}
+
+/* ---------- Superficies de los paneles ----------
+ * Sobre la app oscurecida, cada nivel se distingue a simple vista: el panel es gris, las tarjetas más claras, los campos son
+ * huecos oscuros y los bordes se ven. Los componentes siguen usando los mismos nombres; aquí solo cambia su valor. */
+.overlay__panel {
+  --panel: #1c1c21;
+  --panel-head: #232329;
+  --bg-1: #111114;
+  --bg-2: #111114;
+  --bg-3: #27272e;
+  --bg-4: #2e2e36;
+  --bg-5: #383841;
+  --bg-6: #45454f;
+  --line-1: rgba(255, 255, 255, 0.16);
+  --line-2: rgba(255, 255, 255, 0.24);
+  --line-3: rgba(255, 255, 255, 0.36);
+  --text-2: #d0d0d6;
+  --text-3: #a6a6b0;
+  --text-4: #85858f;
+  background: var(--panel);
+  box-shadow: var(--shadow-3), 0 0 0 1px var(--line-3);
+}
+.overlay__scrim {
+  background: rgba(3, 3, 4, 0.8);
+}
+.sheet__head {
+  background: var(--panel-head);
+}
+.auto-editor__foot,
+.az-actions,
+.talk__write {
+  background: var(--panel-head);
+}
+/* Listas y menús flotan sobre cualquier superficie: un tono propio y un borde claro. */
+.listbox,
+.menu {
+  --bg-4: #2a2a31;
+  --bg-5: #3a3a44;
+  --line-1: rgba(255, 255, 255, 0.16);
+  --line-2: rgba(255, 255, 255, 0.34);
+  --text-3: #a6a6b0;
+}
