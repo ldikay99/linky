@@ -22,12 +22,12 @@ import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
 import { registerAzureRoutes } from "./azure.js";
 import { createRequests } from "./linky/requests.js";
+import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
 import { registerReminderRoutes } from "./reminders/routes.js";
 import { registerAdminRoutes } from "./security/admin.js";
 import type { Argon2Params } from "./security/password.js";
-import { roleCan } from "../shared/roles.js";
 import { createAiHub, isAiHub } from "./ai/hub.js";
 import { registerAiRoutes } from "./ai/routes.js";
 
@@ -145,7 +145,7 @@ export function registerRoutes(
     await files.removeAll(u.id);
     // Espacio de Linky en disco: completo si es de la web; de la dueña en modo single, solo lo que guarda la web.
     const space = await workspaces.wipe(u);
-    connectors.invalidate(u);
+    connectors.forget(u);
     hours.invalidate(u.id);
     const where = space === "space" ? "espacio de Linky borrado" : "archivos de la web borrados";
     await store.audit(u.id, "data.deleted", `${removed.conversations} conversaciones, ${removed.memories} recuerdos y fragmentos, ${removed.files} archivos; ${where}`);
@@ -379,7 +379,13 @@ export function registerRoutes(
   // ---- conectores
   app.get<{ Querystring: { force?: string } }>("/api/connectors", perMinute(30), async (req) => connectors.status(user(req), ws(req), req.query.force === "1"));
 
-  app.get("/api/connectors/azure/orgs", perMinute(30), async (req) => connectors.azureOrgs(ws(req)));
+  // Uno por uno: el panel muestra cada conector apenas responde y refresca solo el que cambió.
+  app.get("/api/connectors/avisos", perMinute(30), async (req) => connectors.notices(user(req), ws(req)));
+  app.get<{ Params: { id: string }; Querystring: { force?: string } }>("/api/connectors/:id", perMinute(120), async (req, reply) => {
+    const id = parse(Schemas.connectorId, req.params.id, reply);
+    if (!id) return;
+    return connectors.one(user(req), ws(req), id, req.query.force === "1");
+  });
 
   app.post("/api/connectors/azure", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.azureConnect, req.body, reply);
@@ -439,7 +445,6 @@ export function registerRoutes(
     if (action === "login" && !config.interactiveLogin) return bad(reply, MSG.noInteractiveLogin, 409);
     let r;
     if (action === "login") r = await connectors.login(user(req), ws(req), which);
-    else if (which === "chat") return bad(reply, MSG.notFound, 404); // el CLI no tiene logout de chat
     else r = await connectors.logout(user(req), ws(req), which);
     await store.audit(user(req).id, `connector.${which}.${action}`, r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
@@ -481,32 +486,15 @@ export function registerRoutes(
     return { ok: true };
   });
 
-  // ---- onboarding
-  app.get<{ Querystring: { date?: string } }>("/api/onboarding/meetings", perMinute(10), async (req, reply) => {
-    const date = req.query.date ? parse(Schemas.day, req.query.date, reply) : undefined;
-    if (date === null) return;
-    return connectors.meetings(user(req), ws(req), date);
-  });
-
-  app.post("/api/onboarding/meetings", perMinute(60), async (req, reply) => {
-    const body = parse(Schemas.meeting, req.body, reply);
-    if (!body) return;
-    const r = await connectors.classifyMeeting(ws(req), body.title, body.action);
+  app.post("/api/connectors/dev/disconnect", perMinute(10), async (req, reply) => {
+    const r = await connectors.devDisconnect(user(req), ws(req));
+    await store.audit(user(req).id, "connector.dev.disconnect", r.ok ? "ok" : "error");
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     return { ok: true };
   });
 
-  app.post("/api/onboarding/profile", perMinute(10), async (req, reply) => {
-    const body = parse(Schemas.profile, req.body, reply);
-    if (!body) return;
-    // Quién crea las HU sale del rol que asignó el admin, no del formulario; owner lo elige en el suyo.
-    const { role } = user(req);
-    if (role !== "owner") body.huCreation = roleCan(role).createHu ? "user_or_ai_with_approval" : "leader_or_third_party_only";
-    const r = await connectors.saveProfile(user(req), ws(req), body);
-    await store.audit(user(req).id, "onboarding.profile", r.ok ? "ok" : "error");
-    if (!r.ok) return bad(reply, cliError(r.text), 422);
-    return { ok: true };
-  });
+  // ---- configuración inicial
+  registerOnboardingRoutes(app, { store, workspaces, connectors });
 
   // ---- recordatorios del registro diario
   registerReminderRoutes(app, { store, reminders });

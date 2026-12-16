@@ -1,438 +1,321 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { ROLE_LABEL, roleCan } from "../../../../shared/roles";
-import type { ConnectorsResponse, MeetingItem, OnboardingStepId, ProfileForm, SessionInfo } from "../../../../shared/protocol";
-import { Schemas, fieldErrors } from "../../../../shared/schemas";
+/**
+ * Configuración inicial conversada: una pregunta a la vez, en el orden en que cada respuesta ahorra la siguiente. Lo
+ * respondido queda guardado en el servidor, así que se retoma donde iba, también desde otro equipo.
+ */
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import type { ConnectorId, OnboardingDeduction, OnboardingDraft, OnboardingStepId, SessionInfo } from "../../../../shared/protocol";
 import { api } from "../../api";
-import { EmptyState, Isotype, Logotype, Mascot } from "../../ui/brand";
-import { Icon, type IconName } from "../../ui/icons";
-import { Button, Field, Input, Select, Spinner, StatusDot, TextArea, useToast } from "../../ui/primitives";
-import { AzureConnect, DevRepos, LoginAction, STATE_TEXT } from "../connectors/Connectors";
+import { Isotype } from "../../ui/brand";
+import { Icon } from "../../ui/icons";
+import { Button } from "../../ui/primitives";
+import { AzureConnect, LoginAction, type useConnectors } from "../connectors/Connectors";
+import { Ask, DevStep, Failed, Looking, MeetingsStep, ProjectStep, RiporStep, ScheduleStep, TagStep, WorkStep, scheduleText } from "./steps";
+import { Welcome } from "./Welcome";
 
-type Step = { id: OnboardingStepId; title: string; caption: string; icon: IconName; optional?: boolean };
+type Skip = NonNullable<OnboardingDraft["skipped"]>[number];
+type Step = { id: OnboardingStepId; done: boolean; summary: string; later?: boolean };
 
-const STEPS: Step[] = [
-  { id: "azure", title: "Azure DevOps", caption: "Tu organización y tu token", icon: "boards" },
-  { id: "profile", title: "Tu perfil", caption: "Proyecto, rol y horario", icon: "account" },
-  { id: "google", title: "Google", caption: "Calendar, Gmail y Ripor", icon: "mail" },
-  { id: "ripor", title: "Ripor", caption: "Tu reporte diario", icon: "clock" },
-  { id: "chat", title: "Google Chat", caption: "Inicio y cierre de jornada", icon: "message", optional: true },
-  { id: "meetings", title: "Reuniones", caption: "Qué cuenta como trabajo", icon: "calendar" },
-  { id: "dev", title: "Repositorios", caption: "Si desarrollas", icon: "branch", optional: true },
-  { id: "review", title: "Revisión", caption: "Todo en orden", icon: "shield" },
-];
-
-function stateFor(data: ConnectorsResponse | null, id: string) {
-  return data?.connectors.find((c) => c.id === id)?.state;
-}
-
-function Welcome({ name, onStart, onSkip }: { name: string; onStart: () => void; onSkip: () => void }) {
-  return (
-    <div className="welcome">
-      <div className="welcome__glow" aria-hidden="true" />
-      <div className="welcome__grid" aria-hidden="true" />
-      <div className="welcome__content">
-        <Mascot size={132} />
-        <div className="welcome__word">
-          <Logotype size={54} />
-        </div>
-        <p className="welcome__tag">Tu día de trabajo, reportado por tu IA.</p>
-        <p className="welcome__lead">
-          {name.trim() ? `Hola, ${name.trim().split(/\s+/)[0]}.` : "Hola."} Linky reúne lo que hiciste en Azure DevOps, tus reuniones y correos, y lo deja registrado en Azure y Ripor. Tú solo revisas y apruebas.
-        </p>
-        <ul className="welcome__points">
-          <li>
-            <Icon name="shield" size={16} /> Tú decides cuándo Linky te pide permiso.
-          </li>
-          <li>
-            <Icon name="lock" size={16} /> Credenciales y conversaciones cifradas.
-          </li>
-          <li>
-            <Icon name="mic" size={16} /> Escribe, dicta o adjunta evidencias.
-          </li>
-        </ul>
-        <div className="welcome__actions">
-          <Button variant="primary" size="lg" icon="arrowRight" onClick={onStart}>
-            Comenzar
-          </Button>
-          <Button variant="ghost" size="lg" onClick={onSkip}>
-            Ya tengo todo listo
-          </Button>
-        </div>
-        <p className="welcome__credit">por Jonathan Contreras</p>
-      </div>
-    </div>
-  );
-}
-
-const DEFAULT_PROFILE: ProfileForm = {
-  organizationUrl: "",
-  project: "",
-  occupation: "",
-  projectContext: "",
-  assignedDisplayName: "",
-  responsibleTag: "",
-  mondayToThursday: { start: "08:30", end: "18:00" },
-  friday: { start: "08:00", end: "17:00" },
-  lunchStart: "12:45",
-  lunchEnd: "13:45",
-  huCreation: "leader_or_third_party_only",
-  taskClose: "leader_or_third_party",
-  huClose: "leader_or_third_party",
+const TITLE: Record<OnboardingStepId, string> = {
+  azure: "Azure DevOps",
+  project: "Proyecto",
+  tag: "Etiqueta del líder",
+  work: "Tu trabajo",
+  who: "HU y cierres",
+  schedule: "Horario",
+  google: "Google",
+  ripor: "Ripor",
+  meetings: "Reuniones",
+  chat: "Google Chat",
+  dev: "Repositorios",
 };
+/** Preguntas que se responden con lo que dice Azure. */
+const FROM_AZURE: OnboardingStepId[] = ["project", "tag", "work", "who", "schedule"];
 
-function ProfileStep({ session, onDone }: { session: SessionInfo; onDone: () => void }) {
-  const [f, setF] = useState<ProfileForm>({ ...DEFAULT_PROFILE, assignedDisplayName: session.user.name });
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const toast = useToast();
-  const set = <K extends keyof ProfileForm>(k: K, v: ProfileForm[K]) => setF((x) => ({ ...x, [k]: v }));
-  // La organización ya conectada en el paso 1 va escrita: no se vuelve a pedir.
+export function Onboarding({ session, connectors, onClose, onFinish, startAt }: { session: SessionInfo; connectors: ReturnType<typeof useConnectors>; onClose: () => void; onFinish: () => void; startAt?: OnboardingStepId }) {
+  const [welcome, setWelcome] = useState(!session.onboarded && !startAt);
+  const [draft, setDraft] = useState<OnboardingDraft | null>(null);
+  const [deduced, setDeduced] = useState<OnboardingDeduction | null>(null);
+  const [deduceError, setDeduceError] = useState<string | null>(null);
+  const [editing, setEditing] = useState<OnboardingStepId | null>(startAt ?? null);
+  const [saving, setSaving] = useState(false);
+  const [profileSaved, setProfileSaved] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const { items, busy, refresh } = connectors;
+  const owner = session.user.role === "owner";
+  const hasOrg = items.azure?.hasOrg === true;
+  const org = items.azure?.orgs?.find((o) => o.primary)?.organizationUrl;
+
   useEffect(() => {
-    let live = true;
-    api
-      .azureOrgs()
-      .then((r) => {
-        const org = r.primary ?? r.orgs[0]?.organizationUrl;
-        if (live && org) setF((x) => (x.organizationUrl ? x : { ...x, organizationUrl: org }));
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
+    api.onboardingDraft().then(setDraft, () => setDraft({}));
   }, []);
-  // Mismas reglas que el servidor (shared/schemas): los errores salen junto a cada campo.
-  const [tried, setTried] = useState(false);
-  const check = Schemas.profile.safeParse(f);
-  const errs: Record<string, string> = check.success ? {} : fieldErrors(check.error);
-  const err = (k: string) => (tried ? (errs[k] ?? null) : null);
-  return (
-    <form
-      className="form"
-      noValidate
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setTried(true);
-        if (!check.success) return;
-        setBusy(true);
-        setError(null);
-        try {
-          await api.saveProfile(check.data);
-          toast("ok", "Perfil guardado.");
-          onDone();
-        } catch (err) {
-          setError((err as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      <div className="form__grid">
-        <Field label="Organización de Azure" error={err("organizationUrl")}>{(id) => <Input id={id} value={f.organizationUrl} onChange={(e) => set("organizationUrl", e.target.value)} placeholder="https://dev.azure.com/tu-organizacion" spellCheck={false} />}</Field>
-        <Field label="Proyecto (nombre exacto)" error={err("project")}>{(id) => <Input id={id} value={f.project} onChange={(e) => set("project", e.target.value)} placeholder="Como aparece en Azure" />}</Field>
-        <Field label="¿A qué te dedicas?" error={err("occupation")} hint="Tu rol, para redactar HU y Tasks a tu medida.">{(id) => <Input id={id} value={f.occupation} onChange={(e) => set("occupation", e.target.value)} placeholder="Analista, desarrolladora, coordinador…" />}</Field>
-        <Field label="Nombre como aparece en Azure" error={err("assignedDisplayName")}>{(id) => <Input id={id} value={f.assignedDisplayName} onChange={(e) => set("assignedDisplayName", e.target.value)} />}</Field>
-      </div>
-      <Field label="¿De qué trata tu proyecto?" error={err("projectContext")}>{(id) => <TextArea id={id} rows={3} value={f.projectContext} onChange={(e) => set("projectContext", e.target.value)} placeholder="Una o dos frases sobre el proyecto y su propósito." />}</Field>
-      <div className="form__grid form__grid--4">
-        <Field label="Lun–Jue entrada" error={err("mondayToThursday.start")}>{(id) => <Input id={id} type="time" value={f.mondayToThursday.start} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, start: e.target.value })} />}</Field>
-        <Field label="Lun–Jue salida" error={err("mondayToThursday.end")}>{(id) => <Input id={id} type="time" value={f.mondayToThursday.end} onChange={(e) => set("mondayToThursday", { ...f.mondayToThursday, end: e.target.value })} />}</Field>
-        <Field label="Viernes entrada" error={err("friday.start")}>{(id) => <Input id={id} type="time" value={f.friday.start} onChange={(e) => set("friday", { ...f.friday, start: e.target.value })} />}</Field>
-        <Field label="Viernes salida" error={err("friday.end")}>{(id) => <Input id={id} type="time" value={f.friday.end} onChange={(e) => set("friday", { ...f.friday, end: e.target.value })} />}</Field>
-        <Field label="Almuerzo desde" error={err("lunchStart")}>{(id) => <Input id={id} type="time" value={f.lunchStart} onChange={(e) => set("lunchStart", e.target.value)} />}</Field>
-        <Field label="Almuerzo hasta" error={err("lunchEnd")}>{(id) => <Input id={id} type="time" value={f.lunchEnd} onChange={(e) => set("lunchEnd", e.target.value)} />}</Field>
-      </div>
-      <div className="form__grid">
-        {session.user.role !== "owner" ? (
-          // Quién crea las HU lo define el rol que asigna el admin; owner lo elige.
-          <Field label="¿Quién crea las HU?" hint={`Lo define tu rol (${ROLE_LABEL[session.user.role]}), que asigna quien administra Linky.`}>
-            {(id) => <Input id={id} readOnly value={roleCan(session.user.role).createHu ? "Yo, con mi aprobación" : "Mi líder"} />}
-          </Field>
-        ) : (
-          <Field label="¿Quién crea las HU?">
-            {(id) => (
-              <Select
-                id={id}
-                value={f.huCreation}
-                onChange={(v) => set("huCreation", v)}
-                options={[
-                  { value: "leader_or_third_party_only", label: "Mi líder" },
-                  { value: "user_or_ai_with_approval", label: "Yo, con mi aprobación" },
-                ]}
-              />
-            )}
-          </Field>
-        )}
-        <Field label="¿Quién cierra tus Tasks?">
-          {(id) => (
-            <Select
-              id={id}
-              value={f.taskClose}
-              onChange={(v) => set("taskClose", v)}
-              options={[
-                { value: "leader_or_third_party", label: "Mi líder" },
-                { value: "same_user", label: "Yo" },
-                { value: "ask_each_time", label: "Preguntar cada vez" },
-              ]}
-            />
-          )}
-        </Field>
-      </div>
-      {error && (
-        <div className="notice notice--error">
-          <Icon name="alert" size={16} />
-          <span>{error}</span>
-        </div>
-      )}
-      <div className="form__actions">
-        <Button type="submit" variant="primary" icon="check" loading={busy}>
-          Guardar perfil
-        </Button>
-      </div>
-    </form>
+  const deduce = useCallback(() => {
+    setDeduceError(null);
+    setDeduced(null);
+    api.onboardingDeduced().then(setDeduced, (e) => setDeduceError((e as Error).message));
+  }, []);
+  useEffect(() => {
+    if (hasOrg) deduce();
+  }, [hasOrg, org, deduce]);
+
+  const saved = deduced?.profile;
+  /** Lo respondido ahora y, si no, lo que ya estaba guardado. */
+  const a = useMemo(
+    () => ({
+      project: draft?.project ?? saved?.project,
+      tag: draft?.tag ?? saved?.tag,
+      occupation: draft?.occupation ?? saved?.occupation,
+      context: draft?.context ?? saved?.context,
+      leads: draft?.leads ?? saved?.leads,
+      schedule: draft?.schedule ?? saved?.schedule,
+    }),
+    [draft, saved],
   );
-}
+  const skipped = draft?.skipped ?? [];
 
-function MeetingsStep() {
-  const [items, setItems] = useState<MeetingItem[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const toast = useToast();
-  const load = useCallback(async () => {
-    setItems(null);
+  const keep = (next: OnboardingDraft) => {
+    setDraft(next);
+    // Si el borrador no se pudo guardar, la persona sigue: solo perdería retomarlo más tarde.
+    void api.saveOnboardingDraft(next).catch(() => undefined);
+  };
+
+  /** Guarda el perfil cuando ya está completo. Devuelve si se puede seguir. */
+  const saveProfile = async (patch: OnboardingDraft): Promise<boolean> => {
+    const all = { ...a, ...patch };
+    if (!deduced || !all.project || all.tag === undefined || !all.occupation || !all.context || !all.schedule || (owner && all.leads === undefined)) return true;
+    setSaving(true);
+    setSaveError(null);
     try {
-      const r = await api.meetings();
-      setItems(r.items);
-      setError(r.error ?? null);
+      await api.saveProfile({
+        organizationUrl: deduced.organizationUrl,
+        project: all.project,
+        occupation: all.occupation,
+        projectContext: all.context,
+        assignedDisplayName: deduced.name || session.user.name,
+        responsibleTag: all.tag,
+        ...all.schedule,
+        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        // Con cuenta propia en el servidor esto lo decide el rol que asignó el admin.
+        huCreation: all.leads ? "user_or_ai_with_approval" : "leader_or_third_party_only",
+        taskClose: all.leads ? "same_user" : "leader_or_third_party",
+        huClose: all.leads ? "same_user" : "leader_or_third_party",
+      });
+      setProfileSaved(true);
+      void refresh(["azure"], false);
+      return true;
     } catch (e) {
-      setItems([]);
-      setError((e as Error).message);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load]);
-  const classify = async (title: string, action: "confirm" | "ignore") => {
-    const before = items;
-    setItems((xs) => xs?.map((x) => (x.title === title ? { ...x, status: action === "confirm" ? "confirmed" : "ignored" } : x)) ?? null);
-    try {
-      await api.classifyMeeting(title, action);
-    } catch (e) {
-      // No quedó guardado: la lista vuelve a como estaba.
-      setItems(before);
-      toast("error", (e as Error).message);
+      setSaveError((e as Error).message);
+      return false;
+    } finally {
+      setSaving(false);
     }
   };
-  if (!items) {
+  const answer = async (patch: OnboardingDraft) => {
+    // La respuesta se conserva aunque el perfil no se haya podido guardar: se reintenta sin volver a escribirla.
+    keep({ ...draft, ...patch });
+    if (await saveProfile(patch)) setEditing(null);
+  };
+  const skip = (id: Skip) => {
+    keep({ ...draft, skipped: [...new Set([...skipped, id])] });
+    setEditing(null);
+  };
+
+  const ok = (id: ConnectorId) => items[id]?.state === "connected";
+  const steps: Step[] = [
+    { id: "azure", done: hasOrg, summary: [items.azure?.account, items.azure?.orgs?.map((o) => o.name).join(", ")].filter(Boolean).join(" · ") },
+    { id: "project", done: !!a.project, summary: a.project ?? "" },
+    { id: "tag", done: a.tag !== undefined, summary: a.tag || "Sin etiqueta" },
+    { id: "work", done: !!a.occupation && !!a.context, summary: a.occupation ?? "" },
+    ...(owner ? [{ id: "who" as const, done: a.leads !== undefined, summary: a.leads ? "Las creo y cierro yo" : "Las crea y cierra mi líder" }] : []),
+    // La última del perfil: está hecha cuando el perfil quedó guardado, no solo respondida.
+    { id: "schedule", done: !!a.schedule && !saveError && (profileSaved || items.azure?.profileDone === true), summary: a.schedule ? scheduleText(a.schedule) : "" },
+    { id: "google", done: ok("google") || skipped.includes("google"), summary: ok("google") ? (items.google?.account ?? "Conectado") : "Para después", later: !ok("google") },
+    { id: "ripor", done: ok("ripor") || skipped.includes("ripor"), summary: ok("ripor") ? (items.ripor?.account ?? "Conectado") : "Para después", later: !ok("ripor") },
+    ...(ok("google") ? [{ id: "meetings" as const, done: skipped.includes("meetings"), summary: "Clasificadas" }] : []),
+    // Google Chat necesita la ventana de inicio de sesión: en el servidor del área no se ofrece.
+    ...(session.interactiveLogin ? [{ id: "chat" as const, done: ok("chat") || skipped.includes("chat"), summary: ok("chat") ? (items.chat?.account ?? "Conectado") : "No lo uso" }] : []),
+    { id: "dev", done: skipped.includes("dev"), summary: ok("dev") ? (items.dev?.details[0]?.replace(/^Conectado: |\.$/g, "") ?? "Conectados") : "No programo" },
+  ];
+  const current = saving ? (editing ?? "schedule") : (editing ?? steps.find((s) => !s.done)?.id ?? null);
+  const past = current ? steps.slice(0, steps.findIndex((s) => s.id === current)) : steps;
+  const finished = steps.filter((s) => s.done).length;
+
+  if (welcome) return <Welcome name={session.user.name} onStart={() => setWelcome(false)} onSkip={onFinish} />;
+
+  const question = (): ReactNode => {
+    // Azure decide todo lo demás: hasta saber si está conectado no se pregunta nada.
+    if (!draft || !items.azure) return <Looking text="Un momento, miro en qué íbamos…" />;
+    if (current === "azure") {
+      return (
+        <Ask
+          title={hasOrg ? "¿Quieres conectar otra organización?" : "Empecemos por tu Azure DevOps"}
+          controls={
+            hasOrg && (
+              <Button variant="primary" onClick={() => setEditing(null)}>
+                Seguir así
+              </Button>
+            )
+          }
+        >
+          <p>{hasOrg ? "Cada organización usa su propio token." : "Con tu token veo en qué trabajas y casi no tengo que preguntarte nada."}</p>
+          <AzureConnect onDone={() => void refresh(["azure"], false).then(() => setEditing(null))} />
+        </Ask>
+      );
+    }
+    if (current && FROM_AZURE.includes(current)) {
+      if (deduceError) {
+        return (
+          <Ask
+            title="No pude leer tu Azure"
+            controls={
+              <>
+                <Button variant="primary" icon="refresh" onClick={deduce}>
+                  Intentar de nuevo
+                </Button>
+                <Button variant="ghost" onClick={() => setEditing("azure")}>
+                  Revisar la conexión
+                </Button>
+              </>
+            }
+          >
+            <Failed text={deduceError} />
+          </Ask>
+        );
+      }
+      if (!deduced) return <Looking text="Estoy mirando en qué trabajas…" />;
+      if (saving) return <Looking text="Guardo tu perfil…" />;
+      if (saveError) {
+        return (
+          <Ask
+            title="No pude guardar tu perfil"
+            controls={
+              <>
+                <Button variant="primary" icon="refresh" onClick={() => void saveProfile({}).then((good) => good && setEditing(null))}>
+                  Intentar de nuevo
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setSaveError(null);
+                    setEditing("project");
+                  }}
+                >
+                  Revisar mis respuestas
+                </Button>
+              </>
+            }
+          >
+            <Failed text={saveError} />
+          </Ask>
+        );
+      }
+      if (current === "project") return <ProjectStep d={deduced} value={a.project} onAnswer={(project) => void answer({ project })} />;
+      if (current === "tag") return <TagStep d={deduced} value={a.tag} onAnswer={(tag) => void answer({ tag })} />;
+      if (current === "work") return <WorkStep occupation={a.occupation} context={a.context} deduced={deduced.context} onAnswer={(v) => void answer(v)} />;
+      if (current === "schedule") return <ScheduleStep value={a.schedule} onAnswer={(schedule) => void answer({ schedule })} />;
+      return (
+        <Ask
+          title="¿Quién crea tus HU y cierra tus Tasks?"
+          controls={
+            <>
+              <Button variant={a.leads === false ? "secondary" : "primary"} onClick={() => void answer({ leads: true })}>
+                Yo
+              </Button>
+              <Button variant={a.leads === false ? "primary" : "secondary"} onClick={() => void answer({ leads: false })}>
+                Mi líder
+              </Button>
+            </>
+          }
+        >
+          <p>Si lo hace tu líder, yo no creo HU ni cierro nada por ti.</p>
+        </Ask>
+      );
+    }
+    if (current === "google") {
+      return (
+        <Ask
+          title="Conecta tu Google"
+          controls={
+            <Button variant="ghost" onClick={() => skip("google")}>
+              Ahora no
+            </Button>
+          }
+        >
+          {items.google?.error && <Failed text={items.google.error} />}
+          <p>{session.interactiveLogin ? "Tus reuniones y correos sirven de evidencia, y con la misma cuenta entro a Ripor." : "Así tus reuniones sirven de evidencia de tu día."}</p>
+          <LoginAction which="google" label="Iniciar sesión con Google" onDone={() => void refresh(["google", "ripor"], false).then(() => setEditing(null))} />
+        </Ask>
+      );
+    }
+    if (current === "ripor") {
+      if (!items.ripor) return <Looking text="Estoy revisando tu Ripor…" />;
+      return <RiporStep c={items.ripor} onChanged={() => void refresh(["ripor"], false).then(() => setEditing(null))} onLater={() => skip("ripor")} />;
+    }
+    if (current === "meetings") return <MeetingsStep onDone={() => skip("meetings")} />;
+    if (current === "chat") {
+      return (
+        <Ask
+          title="¿Tu equipo avisa la entrada y la salida en Google Chat?"
+          controls={
+            <Button variant="ghost" onClick={() => skip("chat")}>
+              No
+            </Button>
+          }
+        >
+          <p>Si es así, elige el chat y te preparo los mensajes. Cada uno te lo muestro antes de enviarlo.</p>
+          <LoginAction which="chat" label="Sí, elegir el chat" onDone={() => void refresh(["chat"], false).then(() => setEditing(null))} />
+        </Ask>
+      );
+    }
+    if (current === "dev") return <DevStep connected={ok("dev")} onChanged={() => void refresh(["dev"], false)} onDone={() => skip("dev")} />;
+    const pending = steps.filter((s) => s.later).map((s) => TITLE[s.id]);
     return (
-      <div className="center pad">
-        <Spinner size={22} />
-        <p className="muted">Leyendo tu calendario…</p>
-      </div>
+      <Ask
+        title={pending.length ? "Listo por ahora" : "Listo, ya puedo registrar tu día"}
+        controls={
+          <Button variant="primary" size="lg" icon="chat" onClick={onFinish}>
+            Ir al chat
+          </Button>
+        }
+      >
+        <p>{pending.length ? `Te quedó para después: ${pending.join(" y ")}. Lo conectas cuando quieras desde Conectores.` : "Pídeme «registra mi día» y te muestro todo antes de escribir."}</p>
+      </Ask>
     );
-  }
-  return (
-    <div className="meetings">
-      {error && <p className="muted">No se pudo leer el calendario ({error}). Puedes seguir y hacerlo luego desde el chat.</p>}
-      {!items.length && !error && <EmptyState title="No hay eventos por clasificar hoy" text="Cuando tengas reuniones en el calendario, aquí eliges cuáles cuentan como trabajo. También puedes hacerlo luego desde el chat." />}
-      <ul className="meetings__list">
-        {items.map((m) => (
-          <li key={m.title} className={`meeting meeting--${m.status}`}>
-            <span className="meeting__title">{m.title}</span>
-            <div className="seg">
-              <button type="button" className={m.status === "confirmed" ? "is-on" : ""} onClick={() => void classify(m.title, "confirm")}>
-                Reunión de trabajo
-              </button>
-              <button type="button" className={m.status === "ignored" ? "is-on" : ""} onClick={() => void classify(m.title, "ignore")}>
-                Evento general
-              </button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-export function Onboarding({ session, connectors, reload, onClose, onFinish, startAt }: { session: SessionInfo; connectors: ConnectorsResponse | null; reload: () => void; onClose: () => void; onFinish: () => void; startAt?: OnboardingStepId }) {
-  const [phase, setPhase] = useState<"welcome" | "steps">(session.onboarded || startAt ? "steps" : "welcome");
-  const steps = STEPS;
-  const [index, setIndex] = useState(() => Math.max(0, steps.findIndex((s) => s.id === startAt)));
-  const step = steps[index];
-
-  const done = useMemo(() => {
-    const s = (id: string) => stateFor(connectors, id) === "connected";
-    const azureCard = connectors?.connectors.find((c) => c.id === "azure");
-    return {
-      azure: !!azureCard?.hasOrg,
-      profile: azureCard?.profileDone === true,
-      google: s("google"),
-      ripor: s("ripor"),
-      chat: s("chat"),
-      meetings: false,
-      dev: s("dev"),
-      review: false,
-    } as Record<OnboardingStepId, boolean>;
-  }, [connectors]);
-
-  const next = () => (index < steps.length - 1 ? setIndex(index + 1) : onFinish());
-
-  if (phase === "welcome") return <Welcome name={session.user.name} onStart={() => setPhase("steps")} onSkip={onFinish} />;
+  };
 
   return (
     <div className="onb">
-      <aside className="onb__rail">
-        <div className="onb__brand">
-          <Isotype size={30} />
-          <span>Configuración inicial</span>
-        </div>
-        <ol className="onb__steps">
-          {steps.map((s, i) => (
-            <li key={s.id}>
-              <button type="button" className={`onb__step ${i === index ? "is-current" : ""} ${done[s.id] ? "is-done" : ""}`} onClick={() => setIndex(i)}>
-                <span className="onb__num">{done[s.id] ? <Icon name="check" size={13} strokeWidth={2.2} /> : i + 1}</span>
-                <span className="onb__label">
-                  <span>{s.title}</span>
-                  <small>{s.optional ? "Opcional" : s.caption}</small>
-                </span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        <Button variant="ghost" icon="x" onClick={onClose} className="onb__exit">
+      <header className="onb__top">
+        <span className="onb__brand">
+          <Isotype size={26} /> Configuración inicial
+        </span>
+        <Button variant="ghost" size="sm" onClick={onClose}>
           Terminar después
         </Button>
-      </aside>
-      <section className="onb__main">
-        <div className="onb__progress" aria-hidden="true">
-          <span style={{ transform: `scaleX(${(index + 1) / steps.length})` }} />
-        </div>
-        <div className="onb__card" key={step.id}>
-          <div className="onb__icon">
-            <Icon name={step.icon} size={22} />
+      </header>
+      <div className="onb__progress" role="progressbar" aria-label="Avance" aria-valuemin={0} aria-valuemax={steps.length} aria-valuenow={finished}>
+        <span style={{ transform: `scaleX(${finished / steps.length})` }} />
+      </div>
+      <main className="onb__main">
+        <div className="onb__thread">
+          {!!draft && !!items.azure && past.length > 0 && (
+            <ol className="onb__done">
+              {past.map((s) => (
+                <li key={s.id} className={s.later ? "is-later" : ""}>
+                  <Icon name={s.later ? "clock" : "check"} size={15} />
+                  <span className="onb__q">{TITLE[s.id]}</span>
+                  <span className="onb__a">{s.summary}</span>
+                  <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(s.id)}>
+                    {s.id === "azure" ? "Agregar" : s.later ? "Conectar" : "Cambiar"}
+                  </Button>
+                </li>
+              ))}
+            </ol>
+          )}
+          <div key={current ?? "fin"} aria-live="polite" aria-busy={busy.size > 0}>
+            {question()}
           </div>
-          <p className="onb__eyebrow">
-            Paso {index + 1} de {steps.length}
-            {step.optional ? " · Opcional" : ""}
-          </p>
-          <h2 className="onb__title">{step.title}</h2>
-          <div className="onb__body">
-            {step.id === "azure" && (
-              <>
-                <p className="lead">Conecta tu organización de Azure DevOps con un token personal. Es la base para leer tu actividad y registrar tus Tasks.</p>
-                {done.azure && (
-                  <p className="ok-line">
-                    <StatusDot state="connected" /> Ya tienes Azure conectado. Puedes agregar otra organización o continuar.
-                  </p>
-                )}
-                <AzureConnect onDone={reload} />
-              </>
-            )}
-            {step.id === "profile" && (
-              <>
-                <p className="lead">Con esto Linky redacta tus HU y Tasks en el contexto de tu trabajo y respeta tu jornada.</p>
-                {done.profile && (
-                  <p className="ok-line">
-                    <StatusDot state="connected" /> Tu perfil ya existe; guardarlo de nuevo lo actualiza.
-                  </p>
-                )}
-                <ProfileStep session={session} onDone={() => { reload(); next(); }} />
-              </>
-            )}
-            {step.id === "google" && (
-              <>
-                <p className="lead">
-                  {session.interactiveLogin
-                    ? "Un solo inicio de sesión habilita tu Calendar y Gmail como evidencias y el acceso a Ripor con tu cuenta."
-                    : "Con la dirección secreta de tu Calendar, tus reuniones sirven como evidencia."}
-                </p>
-                {done.google ? (
-                  <p className="ok-line">
-                    <StatusDot state="connected" /> {session.interactiveLogin ? "Sesión de Google activa." : "Calendar conectado."}
-                  </p>
-                ) : (
-                  <LoginAction which="google" label="Iniciar sesión con Google" onDone={reload} />
-                )}
-              </>
-            )}
-            {step.id === "ripor" && (
-              <>
-                <p className="lead">Conecta tu sesión de Ripor. Después, el asistente lee tu catálogo y configura tu proyecto de área, tarea y transporte.</p>
-                {done.ripor ? (
-                  <p className="ok-line">
-                    <StatusDot state="connected" /> Ripor listo.
-                  </p>
-                ) : (
-                  <LoginAction which="ripor" label="Iniciar sesión en Ripor" onDone={reload} />
-                )}
-              </>
-            )}
-            {step.id === "chat" && (
-              <>
-                <p className="lead">Solo si tu equipo reporta el inicio y cierre de jornada en Google Chat. Si no, sáltalo.</p>
-                {done.chat ? (
-                  <p className="ok-line">
-                    <StatusDot state="connected" /> Chat de reporte conectado.
-                  </p>
-                ) : (
-                  <LoginAction which="chat" label="Elegir el chat de reporte" onDone={reload} />
-                )}
-              </>
-            )}
-            {step.id === "meetings" && (
-              <>
-                <p className="lead">Marca qué eventos son reuniones de trabajo. Las pausas y charlas generales no cuentan como horas.</p>
-                <MeetingsStep />
-              </>
-            )}
-            {step.id === "dev" && (
-              <>
-                <p className="lead">Si desarrollas, tus commits y PR sirven como evidencia. Linky busca tus repos en Azure con tu misma conexión.</p>
-                <DevRepos onChange={reload} />
-              </>
-            )}
-            {step.id === "review" && (
-              <>
-                <p className="lead">Así quedó todo. Puedes volver a cualquier paso o empezar a registrar tu día.</p>
-                <ul className="review">
-                  {connectors?.connectors.map((c) => {
-                    // Qué falta, en palabras, y el paso donde se completa.
-                    const target: OnboardingStepId | null = c.id === "azure" && c.hasOrg && c.profileDone === false ? "profile" : c.state === "connected" ? null : c.id;
-                    const at = target ? steps.findIndex((x) => x.id === target) : -1;
-                    return (
-                      <li key={c.id}>
-                        <StatusDot state={c.state} />
-                        <div className="review__text">
-                          <span>{c.name}</span>
-                          <small>{c.id === "azure" ? c.details[0] : (c.issues?.[0] ?? c.details[0])}</small>
-                        </div>
-                        <small>{c.label ?? STATE_TEXT[c.state]}</small>
-                        {at >= 0 && (
-                          <Button size="sm" variant="ghost" onClick={() => setIndex(at)}>
-                            Completar
-                          </Button>
-                        )}
-                      </li>
-                    );
-                  }) ?? <Spinner />}
-                </ul>
-              </>
-            )}
-          </div>
-          <footer className="onb__foot">
-            <Button variant="ghost" icon="chevronLeft" onClick={() => setIndex(Math.max(0, index - 1))} disabled={index === 0}>
-              Atrás
-            </Button>
-            <div className="spacer" />
-            {step.optional && step.id !== "review" && (
-              <Button variant="ghost" onClick={next}>
-                Saltar
-              </Button>
-            )}
-            <Button variant={step.id === "review" ? "primary" : "secondary"} icon={step.id === "review" ? "chat" : "arrowRight"} onClick={next}>
-              {step.id === "review" ? "Ir al chat" : "Continuar"}
-            </Button>
-          </footer>
         </div>
-      </section>
+      </main>
     </div>
   );
 }

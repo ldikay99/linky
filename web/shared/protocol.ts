@@ -263,6 +263,22 @@ export type Connector = {
   profileDone?: boolean;
   /** Solo Google: Calendar se lee con la dirección iCal secreta guardada. */
   calendarIcal?: boolean;
+  /** Solo Ripor: hay una sesión que funciona, aunque falte elegir el proyecto. */
+  riporSession?: boolean;
+  /** Solo Google: la sesión del navegador de Linky está activa. */
+  googleSession?: boolean;
+  /** Cuenta conectada (nombre, correo o chat). */
+  account?: string;
+  /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */
+  expiresOn?: string;
+  /** Cuándo se revisó por última vez. */
+  checkedAt?: number;
+  /** Algo conectado dejó de funcionar o no se pudo revisar. Que nunca se haya conectado no es un error. */
+  error?: string;
+  /** Solo Google: cada servicio por su lado. */
+  parts?: Array<{ name: string; state: ConnectorState; text: string }>;
+  /** Solo Azure: cada organización conectada. */
+  orgs?: Array<{ organizationUrl: string; name: string; primary: boolean; state: "connected" | "expired" | "unanswered"; account?: string; expiresOn?: string }>;
 };
 
 export type ConnectorsResponse = {
@@ -273,9 +289,28 @@ export type ConnectorsResponse = {
   unreadable?: boolean;
 };
 
-export type OnboardingStepId = "azure" | "profile" | "google" | "ripor" | "chat" | "meetings" | "dev" | "review";
+export type OnboardingStepId = "azure" | "project" | "tag" | "work" | "who" | "schedule" | "google" | "ripor" | "meetings" | "chat" | "dev";
 
-export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored" };
+/** times: cuántas veces aparece en las semanas leídas. */
+export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored"; times?: number };
+
+export type OnboardingSchedule = { mondayToThursday: { start: string; end: string }; friday: { start: string; end: string }; lunchStart: string; lunchEnd: string };
+export type OnboardingDraft = z.infer<typeof Schemas.onboardingDraft>;
+/** Lo que Azure dice de la persona, para que confirme en vez de escribir. `profile`: lo que ya había guardado. */
+export type OnboardingDeduction = {
+  organizationUrl: string;
+  name: string;
+  email?: string;
+  project?: string;
+  projects: Array<{ name: string; tasks: number }>;
+  tag?: string;
+  tags: Array<{ name: string; tasks: number }>;
+  hus: Array<{ id: number; title: string; tasks: number }>;
+  context?: string;
+  profile?: { project: string; tag: string; occupation: string; context: string; schedule?: OnboardingSchedule; leads: boolean };
+};
+/** Lo que la persona usó en su último día reportado en Ripor. */
+export type RiporDeduction = { date?: string; project: string; task: string; transport: string; projects: string[]; tasks: string[]; transports: string[] };
 
 /** Perfil del onboarding: el mismo esquema que valida el servidor (shared/schemas.ts). */
 export type ProfileForm = z.input<typeof Schemas.profile>;

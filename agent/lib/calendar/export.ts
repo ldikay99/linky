@@ -129,6 +129,8 @@ export type CalendarDay = {
   fuente?: "exportacion" | "ical" | "vista del día";
   /** Qué faltó y por qué, cuando no se usó la exportación. */
   aviso?: string;
+  /** Los demás días pedidos (`otherDays`): salen de la misma lectura; la vista del día no los trae. */
+  otros?: CalendarDay[];
 };
 
 export function calendarDay(
@@ -165,6 +167,8 @@ export function calendarDayFromIcal(
   return { ...day, holidays: holiday ? [holiday] : [], fuente: "ical" };
 }
 
+const withOthers = (day: CalendarDay, input: ReadInput, read: (d: string) => CalendarDay): CalendarDay => (input.otherDays?.length ? { ...day, otros: input.otherDays.map(read) } : day);
+
 export type CalendarDeps = BrowserDeps & {
   /** Dirección iCal guardada (por defecto, la del almacén de secretos de la persona). */
   icalAddress?: () => Promise<IcalAddress | null>;
@@ -178,6 +182,8 @@ type ReadInput = {
   allCalendars?: boolean;
   timeZone?: string;
   mode?: "auto" | "vista";
+  /** Más días de la misma lectura (para clasificar reuniones de varias semanas). */
+  otherDays?: string[];
   deps?: CalendarDeps;
 };
 
@@ -202,13 +208,18 @@ export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
   }
 }
 
+function icalDays(ics: string, address: IcalAddress, input: ReadInput): CalendarDay {
+  const read = (d: string) => calendarDayFromIcal(ics, address, d, { timeZone: input.timeZone, rules: input.rules });
+  return withOthers(read(input.dateYmd), input, read);
+}
+
 /** El día solo con la dirección iCal (sin navegador); null si la persona no la conectó. */
 export async function readCalendarDayIcal(input: ReadInput): Promise<CalendarDay | null> {
   const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
   const address = await load().catch(() => null);
   if (!address) return null;
   const ics = await fetchIcal(address.url, { fetch: input.deps?.fetch });
-  return calendarDayFromIcal(ics, address, input.dateYmd, { timeZone: input.timeZone, rules: input.rules });
+  return icalDays(ics, address, input);
 }
 
 async function readIcalInstead(browserError: unknown, input: ReadInput): Promise<CalendarDay> {
@@ -216,7 +227,7 @@ async function readIcalInstead(browserError: unknown, input: ReadInput): Promise
   const address = await load().catch(() => null);
   if (!address) throw browserError;
   const ics = await fetchIcal(address.url, { fetch: input.deps?.fetch });
-  return calendarDayFromIcal(ics, address, input.dateYmd, { timeZone: input.timeZone, rules: input.rules });
+  return icalDays(ics, address, input);
 }
 
 async function readWithBrowser(context: Ctx, input: ReadInput): Promise<CalendarDay> {
@@ -233,7 +244,8 @@ async function readWithBrowser(context: Ctx, input: ReadInput): Promise<Calendar
     if (input.mode !== "vista") {
       try {
         const files = await exportWithRetries(context, remaining() - CALENDAR_TIMEOUTS.dayViewMs, deps, ensureView);
-        return calendarDay(files, input.dateYmd, { timeZone: input.timeZone, allCalendars: input.allCalendars, rules: input.rules });
+        const opts = { timeZone: input.timeZone, allCalendars: input.allCalendars, rules: input.rules };
+        return withOthers(calendarDay(files, input.dateYmd, opts), input, (d) => calendarDay(files, d, opts));
       } catch (e) {
         exportError = asGoogleError(e, "Calendar", "exportación");
         if (exportError.kind === "sesion") throw exportError;

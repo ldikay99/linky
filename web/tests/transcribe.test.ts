@@ -49,7 +49,7 @@ async function web(reply: ((o: TranscriptionModelV4CallOptions) => string) | nul
   app.addHook("onRequest", async (req) => {
     req.user = user;
   });
-  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store), workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, null) }, { invalidate: () => undefined } as unknown as Connectors);
+  registerRoutes(app, { config, ai, store: t.store, files: createFiles(t.dir, t.keys, t.store), workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, null) }, { forget: () => undefined } as unknown as Connectors);
   const send = (audio: Buffer, context?: string) => {
     const b = `----linky${randomBytes(8).toString("hex")}`;
     const parts = [

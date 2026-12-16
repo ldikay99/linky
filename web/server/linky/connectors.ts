@@ -6,55 +6,90 @@
  */
 import { ICAL_INPUT_ENV } from "../../../agent/lib/calendar/ical.js";
 import { RIPOR_SESSION_INPUT_ENV } from "../../../agent/lib/ripor/http/session.js";
-import type { Connector, ConnectorsResponse, MeetingItem, ProfileForm } from "../../shared/protocol.js";
+import type { Connector, ConnectorId, ConnectorsResponse, MeetingItem, ProfileForm } from "../../shared/protocol.js";
 import { toMinutes } from "../../shared/schemas.js";
 import type { UserRow } from "../store/db.js";
 import { CLI_HINT, cliError } from "./cliError.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
-type Check = { area: string; ok: boolean; detail?: string; fix?: string };
+type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
+type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string };
 
 const CACHE_MS = 90_000;
-const cache = new Map<string, { at: number; value: ConnectorsResponse }>();
+export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev"] as const satisfies readonly ConnectorId[];
 
 /** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
 const webFix = (fix?: string) => (fix && !CLI_HINT.test(fix) && !/\b(npm|npx)\b|playwright|\bgit pull\b/i.test(fix) ? fix : undefined);
 
+const INFO: Record<ConnectorId, { name: string; description: string; optional: boolean }> = {
+  azure: { name: "Azure DevOps", description: "HU, Tasks y horas en tus organizaciones.", optional: false },
+  google: { name: "Google", description: "Calendar, Gmail y el acceso a Ripor con tu cuenta.", optional: false },
+  ripor: { name: "Ripor", description: "Reporte diario de horas.", optional: false },
+  chat: { name: "Google Chat", description: "Mensajes de inicio y cierre de jornada (opcional).", optional: true },
+  dev: { name: "Repositorios", description: "Tus repos de Azure: commits y PR como evidencia, si desarrollas (opcional).", optional: true },
+};
+/** Comprobaciones del diagnóstico que son de cada conector. */
+const AREA: Record<ConnectorId, RegExp> = { azure: /^azure(?! (sprint|ceco))/, google: /^google/, ripor: /^ripor/, chat: /^chat/, dev: /^dev/ };
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** El servicio no contestó: lo conectado sigue guardado, así que nunca se muestra como desconectado. */
+const noAnswer = (name: string) => `${name} no respondió al revisarlo. Tu conexión sigue guardada; revisa de nuevo en un momento.`;
+
 /** Frase para una persona (sin prefijos del doctor, librerías ni comandos) y, si hace falta, el texto del estado. */
-function sentence(id: Connector["id"], checks: Check[]): { text: string; label?: string } {
+function sentence(id: ConnectorId, checks: Check[]): { text: string; label?: string; broken?: boolean } {
   const okAll = checks.length > 0 && checks.every((c) => c.ok);
-  const bad = (re: RegExp) => !checks.some((c) => re.test(c.area) && c.ok) || checks.some((c) => re.test(c.area) && !c.ok);
+  const failed = (re: RegExp) => checks.find((c) => re.test(c.area) && !c.ok);
+  const bad = (re: RegExp) => !checks.some((c) => re.test(c.area) && c.ok) || Boolean(failed(re));
   if (id === "google") return okAll ? { text: "Conectado: Linky lee tu Calendar y tu Gmail." } : { text: "Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail." };
-  if (id === "chat") return okAll ? { text: "Conectado: el chat de reporte está configurado." } : { text: "Opcional: el chat de reporte no está configurado." };
-  if (id === "dev") return okAll ? { text: `Conectado: ${checks[0]?.detail ?? "hay repositorios vinculados"}.` } : { text: "Opcional: aún no hay repositorios vinculados." };
+  if (id === "chat") {
+    if (okAll) return { text: "Conectado: el chat de reporte está configurado." };
+    if (checks.some((c) => c.fallo === "vencida")) return { text: "El chat de reporte está elegido, pero tu sesión de Google se cerró: vuelve a iniciarla en Google.", label: "Revisar", broken: true };
+    return { text: "Opcional: el chat de reporte no está configurado." };
+  }
+  if (id === "dev") {
+    if (okAll) return { text: `Conectado: ${checks[0]?.detail ?? "hay repositorios vinculados"}.` };
+    if (checks.some((c) => c.fallo === "sin_respuesta")) return { text: noAnswer("Azure Repos"), label: "Sin respuesta", broken: true };
+    if (checks.some((c) => c.fallo === "vencida")) return { text: "Tus repositorios están vinculados, pero el token de Azure no funciona: conéctalo de nuevo en Azure DevOps.", label: "Revisar", broken: true };
+    if (checks.length) return { text: `${capital(checks[0].detail ?? "Hay repositorios que tu token ya no ve")}. Vuelve a buscarlos en Azure.`, label: "Revisar", broken: true };
+    return { text: "Opcional: aún no hay repositorios vinculados." };
+  }
   if (id === "ripor") {
-    const noSession = bad(/^ripor sesión/);
+    const session = failed(/^ripor sesión/);
     const noSetup = bad(/^ripor setup/);
-    const journal = checks.some((c) => /^ripor journal/.test(c.area) && !c.ok);
+    const journal = failed(/^ripor journal/);
+    if (session?.fallo === "sin_respuesta") return { text: noAnswer("Ripor"), label: "Sin respuesta", broken: true };
+    if (session?.fallo === "vencida") return { text: `Tu sesión de Ripor venció: vuelve a iniciarla${noSetup ? " y elige tu proyecto" : ""}.`, label: "Sesión vencida", broken: true };
+    const noSession = bad(/^ripor sesión/);
     if (!checks.length || noSession || noSetup) {
       const what = noSession && noSetup ? "inicia sesión y elige tu proyecto" : noSession ? "inicia sesión" : "elige tu proyecto";
       return { text: `Falta configurar Ripor: ${checks.length ? what : "inicia sesión y elige tu proyecto"}.`, label: "Falta configurar" };
     }
-    if (journal) return { text: "Hay un registro de Ripor sin confirmar: pídele al asistente que lo concilie antes de repetirlo.", label: "Revisar" };
+    if (journal) return { text: "Hay un registro de Ripor sin confirmar: pídele al asistente que lo concilie antes de repetirlo.", label: "Revisar", broken: true };
     return { text: "Conectado: Ripor está listo para registrar tu día." };
   }
   return { text: "" };
 }
 
-function connector(id: Connector["id"], name: string, description: string, checks: Check[], optional: boolean): Connector {
-  const { text, label } = sentence(id, checks);
+function connector(id: ConnectorId, checks: Check[]): Connector {
+  const { name, description, optional } = INFO[id];
+  const { text, label, broken } = sentence(id, checks);
   const bad = checks.filter((c) => !c.ok);
   const none = !checks.length;
+  const account = checks.find((c) => c.cuenta)?.cuenta;
   return {
     id,
     name,
     description,
     optional,
-    state: none ? (optional ? "optional" : "disconnected") : bad.length === 0 ? "connected" : optional ? "optional" : bad.length === checks.length ? "disconnected" : "attention",
+    state: none ? (optional ? "optional" : "disconnected") : bad.length === 0 ? "connected" : broken ? "attention" : optional ? "optional" : bad.length === checks.length ? "disconnected" : "attention",
     details: text ? [text] : checks.map((c) => `${c.area}: ${c.detail ?? ""}`.trim()),
     fix: bad.map((c) => webFix(c.fix)).find(Boolean),
     issues: bad.length || none ? (text ? [text] : []) : [],
     ...(label && (bad.length || none) ? { label } : {}),
+    ...(broken ? { error: text } : {}),
+    ...(id === "ripor" ? { riporSession: checks.some((c) => /^ripor sesión/.test(c.area) && c.ok) } : {}),
+    ...(account ? { account } : {}),
+    checkedAt: Date.now(),
   };
 }
 
@@ -69,156 +104,263 @@ const PROBLEM_TEXT: Array<[RegExp, string]> = [
 const problemText = (c: Check) => PROBLEM_TEXT.find(([re]) => re.test(c.area))?.[1] ?? `${c.detail ?? c.area}${webFix(c.fix) ? ` — ${webFix(c.fix)}` : ""}`;
 
 const orgName = (url: string) => url.replace(/^https:\/\/(dev\.azure\.com\/)?/, "").replace(/\.visualstudio\.com\/?$/, "").replace(/\/$/, "");
+/** Días antes del vencimiento en que el conector lo avisa. */
+const EXPIRES_SOON_DAYS = 7;
+const daysLeft = (ymd: string) => Math.ceil((Date.parse(`${ymd}T23:59:59-05:00`) - Date.now()) / 86_400_000);
 
 /**
  * Azure en palabras claras: qué organización está conectada (y si es la principal) y qué falta, sin mostrar
  * detalles técnicos del doctor (método del token, nombre de la persona, etc.).
  */
 function azureConnector(checks: Check[]): Connector {
-  const base = connector("azure", "Azure DevOps", "HU, Tasks y horas en tus organizaciones.", checks, false);
-  if (!checks.length) return { ...base, hasOrg: false, profileDone: false, details: ["Aún no conectas ninguna organización de Azure."] };
+  const base = connector("azure", checks);
+  if (!checks.length) return { ...base, hasOrg: false, profileDone: false, orgs: [], details: ["Aún no conectas ninguna organización de Azure."] };
   const orgs = checks.flatMap((c) => {
     const m = /^azure (https?:\/\/\S+?)( \(principal\))?$/.exec(c.area);
-    return m ? [{ name: orgName(m[1]), primary: Boolean(m[2]), ok: c.ok }] : [];
+    if (!m) return [];
+    const silent = !c.ok && c.fallo === "sin_respuesta";
+    return [{ organizationUrl: m[1], name: orgName(m[1]), primary: Boolean(m[2]), state: c.ok ? ("connected" as const) : silent ? ("unanswered" as const) : ("expired" as const), ...(c.cuenta ? { account: c.cuenta } : {}), ...(c.vence ? { expiresOn: c.vence } : {}) }];
   });
   const profile = checks.find((c) => c.area === "azure perfil");
   const profileDone = !!profile && !/^Sin onboarding/.test(profile.detail ?? "");
-  const good = orgs.filter((o) => o.ok);
-  const bad = orgs.filter((o) => !o.ok);
+  const good = orgs.filter((o) => o.state === "connected");
+  const bad = orgs.filter((o) => o.state === "expired");
+  const silent = orgs.filter((o) => o.state === "unanswered");
+  const soon = good.filter((o) => o.expiresOn && daysLeft(o.expiresOn) <= EXPIRES_SOON_DAYS);
   const parts: string[] = [];
   if (good.length === 1 && good[0].primary) parts.push(`Conectado a ${good[0].name} como principal`);
   else if (good.length) parts.push(`Conectado a ${good.map((o) => (o.primary ? `${o.name} (principal)` : o.name)).join(" y ")}`);
   for (const o of bad) parts.push(`el token de ${o.name} no funciona: conéctala de nuevo`);
+  for (const o of silent) parts.push(`${o.name} no respondió al revisarla; tu token sigue guardado`);
+  for (const o of soon) parts.push(`el token de ${o.name} vence ${daysLeft(o.expiresOn!) <= 0 ? "hoy" : `en ${daysLeft(o.expiresOn!)} día${daysLeft(o.expiresOn!) === 1 ? "" : "s"}`}: crea otro y conéctala de nuevo`);
   if (!orgs.length) parts.push("aún no conectas ninguna organización de Azure");
   if (profile && !profileDone) parts.push("falta completar la configuración inicial (proyecto, rol y horario)");
-  else if (profile && !profile.ok) parts.push(profile.detail ?? "revisa tu token");
-  const line = parts.join(" · ");
-  const label = good.length && !bad.length && profile && !profileDone ? "Falta configurar" : undefined;
-  return { ...base, details: [line.charAt(0).toUpperCase() + line.slice(1)], hasOrg: good.length > 0, profileDone, ...(label ? { label } : {}) };
-}
-
-/** Google: con la dirección iCal, Calendar queda conectado aunque no haya sesión del navegador (Gmail, Chat). */
-function googleConnector(checks: Check[]): Connector {
-  const base = connector("google", "Google", "Calendar, Gmail y el acceso a Ripor con tu cuenta.", checks, false);
-  const ical = checks.some((c) => c.area === "google calendar" && c.ok);
-  const session = checks.some((c) => c.area === "google" && c.ok);
-  if (!ical || session) return { ...base, calendarIcal: ical };
-  return { ...base, state: "connected", details: ["Conectado: Linky lee tu Calendar con la dirección iCal."], fix: undefined, issues: [], calendarIcal: true };
-}
-
-export function mapDoctor(checks: Check[]): ConnectorsResponse {
-  const by = (re: RegExp) => checks.filter((c) => re.test(c.area));
-  const known = /^(azure|google|ripor|chat|dev)/;
+  else if (profile && !profile.ok && !soon.length) parts.push(profile.detail ?? "revisa tu token");
+  const broken = bad.length ? "Token vencido" : silent.length ? "Sin respuesta" : soon.length ? "Por vencer" : undefined;
+  const label = broken ?? (good.length && profile && !profileDone ? "Falta configurar" : undefined);
+  const first = orgs.find((o) => o.primary) ?? orgs[0];
   return {
-    checkedAt: Date.now(),
-    connectors: [
-      azureConnector(by(/^azure(?! (sprint|ceco))/)),
-      googleConnector(by(/^google/)),
-      connector("ripor", "Ripor", "Reporte diario de horas.", by(/^ripor/), false),
-      connector("chat", "Google Chat", "Mensajes de inicio y cierre de jornada (opcional).", by(/^chat/), true),
-      connector("dev", "Repositorios", "Tus repos de Azure: commits y PR como evidencia, si desarrollas (opcional).", by(/^dev/), true),
-    ],
-    problems: [
-      ...checks.filter((c) => !c.ok && !known.test(c.area)).map(problemText),
-      // Reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo): avisos generales en palabras claras.
-      ...checks
-        .filter((c) => /^azure (sprint|ceco)$/.test(c.area) && !c.ok)
-        .flatMap((c) => (c.detail ?? "").split(" | ").filter(Boolean))
-        .map((m) => `${m.replace(/\.$/, "")}. Pídele al asistente que lo revise: te muestra la vista previa del arreglo y lo aplica con tu aprobación.`),
-    ],
+    ...base,
+    state: broken ? "attention" : base.state,
+    details: [capital(parts.join(" · "))],
+    hasOrg: good.length + silent.length > 0,
+    profileDone,
+    orgs,
+    ...(first?.account ? { account: first.account } : {}),
+    ...(first?.expiresOn ? { expiresOn: first.expiresOn } : {}),
+    ...(label ? { label } : {}),
+    ...(broken ? { error: capital(parts.slice(good.length ? 1 : 0).join(" · ")) } : {}),
   };
 }
 
+/**
+ * Google en dos partes, porque cada una se conecta y se cae por su lado: Calendar (por la dirección iCal o con la sesión)
+ * y Gmail (solo con la sesión). Con la dirección iCal, Calendar queda conectado aunque no haya sesión.
+ */
+function googleConnector(checks: Check[]): Connector {
+  const base = connector("google", checks);
+  const ical = checks.find((c) => c.area === "google calendar");
+  const session = checks.some((c) => c.area === "google" && c.ok);
+  const calendar = session || ical?.ok === true;
+  const icalText = ical && !ical.ok ? (ical.fallo === "vencida" ? "La dirección de Calendar ya no funciona (se restableció o se borró): copia la nueva y conéctala." : noAnswer("Google Calendar")) : undefined;
+  const parts: Connector["parts"] = [
+    { name: "Calendar", state: calendar ? "connected" : ical ? "attention" : "disconnected", text: session ? "Con tu sesión de Google" : ical?.ok ? "Con la dirección iCal" : (icalText ?? "Sin conectar") },
+    { name: "Gmail", state: session ? "connected" : "disconnected", text: session ? "Con tu sesión de Google" : "Sin conectar: necesita tu sesión de Google" },
+  ];
+  const rest = { ...base, parts, calendarIcal: Boolean(ical), googleSession: session };
+  if (session || !ical) return rest;
+  if (ical.ok) return { ...rest, state: "connected", details: ["Conectado: Linky lee tu Calendar con la dirección iCal."], fix: undefined, issues: [], error: undefined };
+  return { ...rest, state: "attention", label: ical.fallo === "vencida" ? "Revisar" : "Sin respuesta", details: [icalText!], fix: undefined, issues: [icalText!], error: icalText };
+}
+
+/** El estado de un conector a partir de las comprobaciones del diagnóstico. */
+export function mapConnector(id: ConnectorId, checks: Check[]): Connector {
+  const own = checks.filter((c) => AREA[id].test(c.area));
+  return id === "azure" ? azureConnector(own) : id === "google" ? googleConnector(own) : connector(id, own);
+}
+
+/** Avisos que no son de un conector: el servidor y las reglas del área sobre el sprint. */
+function problemsOf(checks: Check[]): string[] {
+  return [
+    ...checks.filter((c) => !c.ok && !/^(azure|google|ripor|chat|dev)/.test(c.area)).map(problemText),
+    // Reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo): avisos generales en palabras claras.
+    ...checks
+      .filter((c) => /^azure (sprint|ceco)$/.test(c.area) && !c.ok && !c.fallo)
+      .flatMap((c) => (c.detail ?? "").split(" | ").filter(Boolean))
+      .map((m) => `${m.replace(/\.$/, "")}. Pídele al asistente que lo revise: te muestra la vista previa del arreglo y lo aplica con tu aprobación.`),
+  ];
+}
+
+export function mapDoctor(checks: Check[]): ConnectorsResponse {
+  return { checkedAt: Date.now(), connectors: CONNECTOR_IDS.map((id) => mapConnector(id, checks)), problems: problemsOf(checks) };
+}
+
 export function createConnectors() {
-  async function status(user: UserRow, ws: Workspace, force = false): Promise<ConnectorsResponse> {
-    const hit = cache.get(user.id);
-    if (!force && hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  /** Lo último que se leyó de cada persona, por conector: una lectura fallida no borra lo que ya se sabía. */
+  const known = new Map<string, Map<ConnectorId, Connector>>();
+  const problems = new Map<string, { at: number; list: string[] }>();
+  const stale = new Set<string>();
+  const running = new Map<string, Promise<unknown>>();
+  const of = (user: UserRow) => known.get(user.id) ?? known.set(user.id, new Map()).get(user.id)!;
+  const fresh = (at: number | undefined, key: string) => at !== undefined && !stale.has(key) && Date.now() - at < CACHE_MS;
+  /** La misma lectura pedida dos veces a la vez (el panel y la barra lateral) se hace una sola vez. */
+  const once = <T>(key: string, fn: () => Promise<T>): Promise<T> => {
+    const now = running.get(key) as Promise<T> | undefined;
+    if (now) return now;
+    const p = fn().finally(() => running.delete(key));
+    running.set(key, p);
+    return p;
+  };
+
+  async function doctor(ws: Workspace, part: string | null, force: boolean): Promise<{ checks: Check[]; error?: string }> {
     // Al abrir la interfaz no se abre el navegador: la sesión de Google es la última que vio un comando. «Revisar» sí la
     // comprueba. Nunca va en la cola de la persona: una pregunta en el chat no espera a esta revisión.
-    const r = await cli(ws, force ? ["doctor"] : ["doctor", "--no-browser"], { timeoutMs: 180_000 });
-    const checks = ((r.json as { checks?: Check[] } | null)?.checks ?? []).filter((c) => c && typeof c.area === "string");
-    if (!force && checks.length && !checks.some((c) => c.area === "google")) learnGoogle(user, ws);
-    const value = checks.length ? mapDoctor(checks) : { ...mapDoctor([]), problems: [r.ok ? "Sin datos de doctor." : cliError(r.text)], unreadable: true };
-    cache.set(user.id, { at: Date.now(), value });
+    const r = await cli(ws, ["doctor", ...(part ? ["--only", part] : []), ...(force ? [] : ["--no-browser"])], { timeoutMs: 180_000 });
+    const list = (r.json as { checks?: Check[] } | null)?.checks;
+    if (!Array.isArray(list)) return { checks: [], error: r.ok ? "Sin datos del diagnóstico." : cliError(r.text) };
+    return { checks: list.filter((c) => c && typeof c.area === "string") };
+  }
+
+  /** Un conector. Si la revisión no se pudo hacer, se devuelve lo último que se supo con el aviso, nunca «Sin conectar». */
+  function one(user: UserRow, ws: Workspace, id: ConnectorId, force = false): Promise<Connector> {
+    const key = `${user.id}:${id}`;
+    const hit = of(user).get(id);
+    if (!force && hit && fresh(hit.checkedAt, key)) return Promise.resolve(hit);
+    return once(`${key}:${force}`, async () => {
+      const r = await doctor(ws, id, force);
+      if (r.error) {
+        const before = of(user).get(id);
+        const error = `No se pudo revisar ahora (${r.error.replace(/\.$/, "")}).`;
+        return before ? { ...before, error } : { ...mapConnector(id, []), state: "attention", label: "Sin respuesta", details: [error], issues: [error], error };
+      }
+      if (id === "google" && !force && !r.checks.some((c) => c.area === "google")) learnGoogle(user, ws);
+      const value = mapConnector(id, r.checks);
+      of(user).set(id, value);
+      stale.delete(key);
+      return value;
+    });
+  }
+
+  /** Avisos del servidor y de las reglas del área. */
+  async function notices(user: UserRow, ws: Workspace, force = false): Promise<{ problems: string[]; checkedAt: number }> {
+    const hit = problems.get(user.id);
+    if (!force && hit && fresh(hit.at, user.id)) return { problems: hit.list, checkedAt: hit.at };
+    const r = await once(`${user.id}:avisos`, () => doctor(ws, "avisos", false));
+    const value = { at: Date.now(), list: r.error ? [] : problemsOf(r.checks) };
+    if (!r.error) problems.set(user.id, value);
+    return { problems: value.list, checkedAt: value.at };
+  }
+
+  /** Todos los conectores con una sola revisión. */
+  async function status(user: UserRow, ws: Workspace, force = false): Promise<ConnectorsResponse> {
+    const own = of(user);
+    const hit = problems.get(user.id);
+    if (!force && hit && fresh(hit.at, user.id) && CONNECTOR_IDS.every((id) => fresh(own.get(id)?.checkedAt, `${user.id}:${id}`))) {
+      return { connectors: CONNECTOR_IDS.map((id) => own.get(id)!), checkedAt: hit.at, problems: hit.list };
+    }
+    const r = await once(`${user.id}:todo:${force}`, () => doctor(ws, null, force));
+    if (r.error) {
+      const error = `No se pudo revisar ahora (${r.error.replace(/\.$/, "")}).`;
+      return {
+        connectors: CONNECTOR_IDS.map((id) => (own.get(id) ? { ...own.get(id)!, error } : { ...mapConnector(id, []), state: "attention" as const, label: "Sin respuesta", details: [error], issues: [error], error })),
+        checkedAt: Date.now(),
+        problems: [r.error],
+        unreadable: true,
+      };
+    }
+    if (!force && !r.checks.some((c) => c.area === "google")) learnGoogle(user, ws);
+    const value = mapDoctor(r.checks);
+    for (const c of value.connectors) {
+      own.set(c.id, c);
+      stale.delete(`${user.id}:${c.id}`);
+    }
+    problems.set(user.id, { at: value.checkedAt, list: value.problems });
+    stale.delete(user.id);
     return value;
   }
 
-  const invalidate = (user: UserRow) => cache.delete(user.id);
+  /** Lo guardado deja de servir (todo, o solo lo de los conectores indicados). Se conserva por si la próxima lectura falla. */
+  const invalidate = (user: UserRow, ...ids: ConnectorId[]) => {
+    for (const id of ids.length ? ids : CONNECTOR_IDS) stale.add(`${user.id}:${id}`);
+    if (!ids.length || ids.includes("azure")) stale.add(user.id);
+  };
+  /** Desconectado a propósito: lo que se sabía de él ya no vale ni como último dato. */
+  const forget = (user: UserRow, ...ids: ConnectorId[]) => {
+    for (const id of ids.length ? ids : CONNECTOR_IDS) of(user).delete(id);
+    invalidate(user, ...ids);
+  };
 
   /** Nunca se ha visto la sesión de Google de esta persona: se mira una vez por detrás y queda anotada. */
   const asked = new Set<string>();
   function learnGoogle(user: UserRow, ws: Workspace) {
     if (asked.has(user.id)) return;
     asked.add(user.id);
-    void serializedFor(user.id, () => cli(ws, ["google", "status"], { timeoutMs: 60_000 })).then((r) => r.ok && invalidate(user), () => undefined);
+    void serializedFor(user.id, () => cli(ws, ["google", "status"], { timeoutMs: 60_000 })).then((r) => r.ok && invalidate(user, "google"), () => undefined);
   }
 
   async function connectAzure(user: UserRow, ws: Workspace, input: { organizationUrl: string; pat: string; primary: boolean }) {
     const args = ["azure", "connect", "--org", input.organizationUrl.trim().replace(/\/$/, "")];
     if (input.primary) args.push("--primary");
     const r = await cli(ws, args, { timeoutMs: 180_000, env: { LINKY_AZURE_PAT_INPUT: input.pat.trim() } });
-    invalidate(user);
+    invalidate(user, "azure", "dev");
     return r;
   }
 
   async function login(user: UserRow, ws: Workspace, which: "google" | "ripor" | "chat") {
     const r = await serializedFor(user.id, () => cli(ws, [which, "login"], { timeoutMs: 600_000, waitsForPerson: true }));
-    invalidate(user);
+    invalidate(user, "google", "ripor", "chat");
     return r;
   }
 
   /** Sesión de Ripor pegada (cabecera Cookie o «Copiar como cURL»): sin ventana, sirve en el servidor del área. */
   async function connectRipor(user: UserRow, ws: Workspace, session: string) {
     const r = await cli(ws, ["ripor", "login", "--paste"], { timeoutMs: 60_000, env: { [RIPOR_SESSION_INPUT_ENV]: session.trim() } });
-    invalidate(user);
+    invalidate(user, "ripor");
     return r;
   }
 
   /** Dirección secreta iCal de Google Calendar: Calendar sin navegador. */
   async function connectCalendar(user: UserRow, ws: Workspace, address: string) {
     const r = await cli(ws, ["calendar", "connect"], { timeoutMs: 60_000, env: { [ICAL_INPUT_ENV]: address.trim() } });
-    invalidate(user);
+    invalidate(user, "google");
     return r;
   }
 
   async function disconnectCalendar(user: UserRow, ws: Workspace) {
     const r = await cli(ws, ["calendar", "disconnect"], { timeoutMs: 60_000 });
-    invalidate(user);
+    forget(user, "google");
     return r;
   }
 
-  async function logout(user: UserRow, ws: Workspace, which: "google" | "ripor") {
-    const r = await serializedFor(user.id, () => cli(ws, [which, "logout"], { timeoutMs: 120_000 }));
-    invalidate(user);
+  async function logout(user: UserRow, ws: Workspace, which: "google" | "ripor" | "chat") {
+    const r = which === "chat" ? await cli(ws, ["chat", "disconnect"], { timeoutMs: 60_000 }) : await serializedFor(user.id, () => cli(ws, [which, "logout"], { timeoutMs: 120_000 }));
+    if (which === "google") forget(user, "google", "ripor", "chat");
+    else forget(user, which);
     return r;
   }
 
   async function disconnectAzure(user: UserRow, ws: Workspace, organizationUrl: string) {
     const r = await cli(ws, ["azure", "logout", "--org", organizationUrl.trim().replace(/\/$/, "")], { timeoutMs: 60_000 });
-    invalidate(user);
+    forget(user, "azure", "dev");
     return r;
   }
 
-  async function azureOrgs(ws: Workspace): Promise<{ primary: string | null; orgs: Array<{ organizationUrl: string; primary: boolean; status: string }> }> {
-    const r = await cli(ws, ["azure", "orgs"], { timeoutMs: 60_000 });
-    const j = r.json as { primary?: string | null; orgs?: Array<{ organizationUrl: string; primary?: boolean; status?: string }> } | null;
-    return {
-      primary: j?.primary ?? null,
-      orgs: (j?.orgs ?? []).map((o) => ({ organizationUrl: o.organizationUrl, primary: Boolean(o.primary), status: String(o.status ?? "") })),
-    };
-  }
-
-  async function meetings(user: UserRow, ws: Workspace, date?: string): Promise<{ items: MeetingItem[]; error?: string }> {
-    const r = await cli(ws, ["calendar", "meetings", ...(date ? ["--date", date] : [])], { timeoutMs: 180_000 });
+  /** Reuniones de un día o, con `weeks`, cada título de las últimas semanas con cuántas veces aparece. */
+  async function meetings(ws: Workspace, q: { date?: string; weeks?: number }): Promise<{ items: MeetingItem[]; error?: string }> {
+    const r = await cli(ws, ["calendar", "meetings", ...(q.date ? ["--date", q.date] : []), ...(q.weeks ? ["--weeks", String(q.weeks)] : [])], { timeoutMs: 180_000 });
     if (!r.ok || !r.json) return { items: [], error: cliError(r.text) };
-    const j = r.json as Record<string, unknown>;
-    const titles = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as { title?: string; titulo?: string }).title ?? (x as { titulo?: string }).titulo ?? ""))).filter(Boolean) : []);
-    const items: MeetingItem[] = [
-      ...titles(j.sinConfirmar ?? j.pendientes ?? j.unconfirmed).map((title) => ({ title, status: "pending" as const })),
-      ...titles(j.confirmadas ?? j.confirmed).map((title) => ({ title, status: "confirmed" as const })),
-      ...titles(j.ignoradas ?? j.ignored).map((title) => ({ title, status: "ignored" as const })),
-    ];
-    return { items };
+    const j = r.json as { eventos?: Array<{ titulo: string; veces: number; estado: string }>; sinConfirmar?: unknown; confirmadas?: unknown; ignoradas?: unknown };
+    if (j.eventos) {
+      return { items: j.eventos.map((e) => ({ title: e.titulo, times: e.veces, status: e.estado === "confirmada" ? ("confirmed" as const) : e.estado === "ignorada" ? ("ignored" as const) : ("pending" as const) })) };
+    }
+    const titles = (v: unknown) => (Array.isArray(v) ? v.map((x) => (typeof x === "string" ? x : String((x as { titulo?: string }).titulo ?? ""))).filter(Boolean) : []);
+    return {
+      items: [
+        ...titles(j.sinConfirmar).map((title) => ({ title, status: "pending" as const })),
+        ...titles(j.confirmadas).map((title) => ({ title, status: "confirmed" as const })),
+        ...titles(j.ignoradas).map((title) => ({ title, status: "ignored" as const })),
+      ],
+    };
   }
 
   async function classifyMeeting(ws: Workspace, title: string, action: "confirm" | "ignore") {
@@ -232,7 +374,7 @@ export function createConnectors() {
   /** Busca con el token de Azure los repos donde la persona subió cambios y los vincula. */
   async function devAzureFind(user: UserRow, ws: Workspace) {
     const r = await cli(ws, ["dev", "azure"], { timeoutMs: 180_000 });
-    invalidate(user);
+    invalidate(user, "dev");
     return r;
   }
 
@@ -243,25 +385,32 @@ export function createConnectors() {
 
   async function devAdd(user: UserRow, ws: Workspace, repo: string) {
     const r = await cli(ws, ["dev", "add", "--repo", repo], { timeoutMs: 120_000 });
-    invalidate(user);
+    invalidate(user, "dev");
     return r;
   }
 
   async function devRemove(user: UserRow, ws: Workspace, name: string) {
     const r = await cli(ws, ["dev", "remove", "--repo", name], { timeoutMs: 60_000 });
-    invalidate(user);
+    invalidate(user, "dev");
+    return r;
+  }
+
+  /** Quita todos los repositorios vinculados (en Azure no se toca nada). */
+  async function devDisconnect(user: UserRow, ws: Workspace) {
+    const r = await cli(ws, ["dev", "remove", "--all"], { timeoutMs: 60_000 });
+    forget(user, "dev");
     return r;
   }
 
   async function saveProfile(user: UserRow, ws: Workspace, form: ProfileForm) {
-    // Vencimiento del PAT: se relee del correo de Azure al guardar; el onboarding toma el registrado o sigue sin él.
-    await cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 }).catch(() => null);
     const r = await withTempJson(ws, onboardingAnswers(form), (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: 180_000 }));
-    invalidate(user);
+    invalidate(user, "azure");
+    // El vencimiento del PAT sale del correo de Azure: se lee por detrás (abre el navegador) y la persona no espera.
+    if (r.ok) void serializedFor(user.id, () => cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 })).then((x) => x.ok && invalidate(user, "azure"), () => undefined);
     return r;
   }
 
-  return { status, invalidate, connectAzure, disconnectAzure, azureOrgs, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, saveProfile };
+  return { status, one, notices, invalidate, forget, connectAzure, disconnectAzure, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */
@@ -285,6 +434,7 @@ export function onboardingAnswers(form: ProfileForm) {
     confirmScheduleInterpretation: true,
     scopeChoice: "full_access",
     fullAccessAcknowledged: true,
+    ...(form.timeZone ? { deviceTimeZone: form.timeZone } : {}),
     confirmDeviceTimeZone: true,
   };
 }

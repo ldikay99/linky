@@ -215,7 +215,7 @@ describe("CLI sin terminal: variables de un solo uso", () => {
     const old = await runCli(["ripor", "login", "--paste"], 60_000, { env: { ...env, LINKY_HIDDEN_INPUT_FALLBACK: cookie } });
     expect(old.code).toBe(1);
     expect(JSON.parse(old.stdout).error).toMatch(/No hay terminal/);
-    const r = await runCli(["ripor", "login", "--paste"], 60_000, { env: { ...env, LINKY_RIPOR_SESSION_INPUT: cookie } });
+    const r = await runCli(["ripor", "login", "--paste"], 60_000, { env: { LINKY_RIPOR_MODE: "mock", ...env, LINKY_RIPOR_SESSION_INPUT: cookie } });
     expect(r.code, r.stdout).toBe(0);
     expect(JSON.parse(r.stdout)).toMatchObject({ ok: true });
     expect(r.stdout + r.stderr + old.stdout + old.stderr).not.toContain(value);

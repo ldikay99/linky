@@ -25,6 +25,17 @@ export async function hasGoogleSession(context: import("playwright-core").Browse
   return ok;
 }
 
+/** Correo de la sesión de Google del perfil, o undefined si Google no lo dice: es solo para mostrarlo. */
+export async function googleAccount(context: import("playwright-core").BrowserContext): Promise<string | undefined> {
+  try {
+    const res = await context.request.get("https://accounts.google.com/ListAccounts?gpsia=1&source=ogb&mo=1&origin=https://mail.google.com", { timeout: 8_000, headers: { origin: "https://mail.google.com" } });
+    const text = (await res.text()).replace(/\\x([0-9a-f]{2})/gi, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)));
+    return /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/.exec(text)?.[0];
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Login + elección del chat: la persona inicia sesión, abre el chat donde reporta y cierra la ventana.
  * Devuelve la última conversación abierta (y las URLs vistas, sin parámetros, para diagnóstico).

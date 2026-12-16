@@ -18,7 +18,7 @@ import type { SecretAccessEntry } from "../shared/protocol.js";
 import { cli } from "../server/linky/workspace.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "../server/security/secretAccess.js";
 import { cleanup, runCleanup, walk } from "./e2e/day.js";
-import { RIPOR_AUTH_COOKIE, startFakeCalendar } from "./e2e/fakes.js";
+import { ME, RIPOR_AUTH_COOKIE, riporCookieValue, startFakeCalendar, startFakeRipor } from "./e2e/fakes.js";
 import { SESSION_COOKIE } from "../server/security/auth.js";
 import { HOST, ORIGIN, addMember, bootstrapAdmin, makeApp, type App } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
@@ -149,10 +149,12 @@ describe.each(BACKENDS)("conectores sin ventana en el servidor del área (%s)", 
   }, 180_000);
 
   it("Ripor con la sesión pegada (cURL): guarda solo las cookies de sesión, cifradas; se cierra con el botón de siempre", async () => {
-    const { a, outside } = await serverWith(backend, {});
+    const value = riporCookieValue(randomBytes(16).toString("hex"));
+    const ripor = await startFakeRipor({ cookie: value });
+    cleanup.push(() => ripor.close());
+    const { a, outside } = await serverWith(backend, { "https://ripor.co": ripor.url });
     const admin = await bootstrapAdmin(a);
     const { browser: person, user } = await addMember(a, admin, "persona.ripor@empresa.co");
-    const value = `sesion-${randomBytes(16).toString("hex")}`;
     const curl = `curl 'https://ripor.co/u/horas/__data.json' -H 'accept: */*' -b '_ga=GA1.1.1; ${RIPOR_AUTH_COOKIE}=${value}' -H 'user-agent: Mozilla/5.0'`;
     const replies: unknown[] = [];
 
@@ -164,6 +166,12 @@ describe.each(BACKENDS)("conectores sin ventana en el servidor del área (%s)", 
     expect(noAuth.status).toBe(422);
     expect(noAuth.body.error).toMatch(/no trae la sesión de Ripor/);
 
+    // Ripor no la acepta: no queda guardada ni cuenta como conectada.
+    const rejected = await person.req("POST", "/api/connectors/ripor/session", { session: curl.replace(value, `${value}x`).replace(RIPOR_AUTH_COOKIE, `${RIPOR_AUTH_COOKIE.replace("pruebae2e", "otra")}`) });
+    expect(rejected.status).toBe(422);
+    expect(rejected.body.error).toMatch(/Ripor no aceptó esa sesión/);
+    expect((await person.req("GET", "/api/connectors/ripor?force=1")).body).toMatchObject({ riporSession: false });
+
     const ok = await person.req("POST", "/api/connectors/ripor/session", { session: curl });
     replies.push(ok.body);
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
@@ -173,12 +181,22 @@ describe.each(BACKENDS)("conectores sin ventana en el servidor del área (%s)", 
     replies.push(session.text);
     expect(session.json).toMatchObject({ present: true, source: "paste" });
 
+    // El estado se lee de Ripor: con la sesión viva, conectada; vencida, dice que venció; caído Ripor, no la da por perdida.
+    const state = async () => (await person.req("GET", "/api/connectors/ripor?force=1")).body;
+    expect(await state()).toMatchObject({ riporSession: true, account: ME.mail });
+    ripor.down = "login";
+    expect(await state()).toMatchObject({ state: "attention", label: "Sesión vencida", riporSession: false });
+    ripor.down = "caido";
+    expect(await state()).toMatchObject({ state: "attention", label: "Sin respuesta", error: expect.stringMatching(/sigue guardada/) });
+    ripor.down = undefined;
+
     const off = await person.req("POST", "/api/connectors/ripor/logout", {});
     expect(off.status).toBe(200);
     expect((await cli(ws, ["ripor", "session"])).json).toMatchObject({ present: false });
 
     const audit = (await admin.req("GET", "/api/admin/audit")).body as unknown as Array<{ action: string; detail?: string }>;
     expect(audit.filter((e) => e.action.startsWith("connector.ripor")).map((e) => `${e.action} ${e.detail}`).reverse()).toEqual([
+      "connector.ripor.connect error",
       "connector.ripor.connect error",
       "connector.ripor.connect ok",
       "connector.ripor.logout ok",

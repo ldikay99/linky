@@ -302,7 +302,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
       // El CLI real de la persona, como lo llama la web: guarda, lee y borra su sesión de Ripor en su bóveda.
       const ws = createWorkspaces(a.config, a.t.keys).forUser((await a.store.userById(user.id))!);
       const runs = [
-        await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_RIPOR_SESSION_INPUT: cookie } }),
+        await cli(ws, ["ripor", "login", "--paste"], { env: { LINKY_RIPOR_SESSION_INPUT: cookie, LINKY_RIPOR_MODE: "mock" } }),
         await cli(ws, ["ripor", "session"]),
         await cli(ws, ["ripor", "logout"]),
       ];
@@ -392,7 +392,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     expect((await member.session()).body).toMatchObject({ interactiveLogin: false, tenancy: "multi" });
     // Ya no existe la búsqueda en carpetas: nada de rutas del servidor.
     const devRoutes = [...new Set(a.routes.map((r) => r.url).filter((u) => u.startsWith("/api/connectors/dev/")))];
-    expect(devRoutes.sort()).toEqual(["/api/connectors/dev/add", "/api/connectors/dev/azure", "/api/connectors/dev/azure/all", "/api/connectors/dev/remove", "/api/connectors/dev/repos"]);
+    expect(devRoutes.sort()).toEqual(["/api/connectors/dev/add", "/api/connectors/dev/azure", "/api/connectors/dev/azure/all", "/api/connectors/dev/disconnect", "/api/connectors/dev/remove", "/api/connectors/dev/repos"]);
     for (const which of ["google", "ripor", "chat"]) {
       expect((await member.req("POST", `/api/connectors/${which}/login`)).body.error).toBe(MSG.noInteractiveLogin);
     }

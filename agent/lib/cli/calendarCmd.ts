@@ -6,7 +6,7 @@
 import { attachmentKind, downloadMeetingAttachments, type AttachmentKind } from "../calendar/download.js";
 import { calendarDayFromIcal, readCalendarDay } from "../calendar/export.js";
 import { clearIcalAddress, fetchIcal, ICAL_INPUT_ENV, parseIcalAddress, saveIcalAddress } from "../calendar/ical.js";
-import { addMeetingRule, loadMeetingRules } from "../calendar/meetings.js";
+import { addMeetingRule, loadMeetingRules, normalizeTitle } from "../calendar/meetings.js";
 import { todayYmd } from "../planning/dates.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { openSecretStore } from "../security/secretStore.js";
@@ -46,7 +46,23 @@ export async function runCalendarCommand(sub: string | undefined, a: Argv, dataD
 
   if (sub === "meetings") {
     const rules = await loadMeetingRules(dataDir);
-    const day = await readCalendarDay({ dateYmd: dateArg(a), dataDir, rules, mode: modeOf(a) });
+    const weeks = Number(a.arg("--weeks") ?? 0);
+    if (!Number.isInteger(weeks) || weeks < 0 || weeks > 8) throw new Error(`--weeks inválido: ${a.arg("--weeks")} (de 1 a 8).`);
+    const until = dateArg(a);
+    const back = (n: number) => new Date(Date.parse(`${until}T12:00:00Z`) - n * 86_400_000).toISOString().slice(0, 10);
+    const day = await readCalendarDay({ dateYmd: until, dataDir, rules, mode: modeOf(a), otherDays: Array.from({ length: weeks * 7 }, (_, i) => back(i + 1)) });
+    if (weeks) {
+      // Cada título una sola vez, primero los que más se repiten: se clasifican de una vez todas sus ocurrencias.
+      const byTitle = new Map<string, { titulo: string; veces: number; estado: string }>();
+      for (const e of [day, ...(day.otros ?? [])].flatMap((d) => d.events)) {
+        const key = normalizeTitle(e.title);
+        const seen = byTitle.get(key);
+        if (seen) seen.veces++;
+        else if (key) byTitle.set(key, { titulo: e.title, veces: 1, estado: e.reunion === true ? "confirmada" : e.reunion === false ? "ignorada" : "sinConfirmar" });
+      }
+      printJson({ desde: day.otros?.length ? back(weeks * 7) : until, hasta: until, fuente: day.fuente, aviso: day.aviso, eventos: [...byTitle.values()].sort((x, y) => y.veces - x.veces || x.titulo.localeCompare(y.titulo)) });
+      return;
+    }
     const view = (r: boolean | null) => day.events.filter((e) => e.reunion === r).map((e) => ({ hora: `${e.start}-${e.end}`, titulo: e.title, minutos: e.minutes, respuesta: e.myResponse }));
     printJson({
       fecha: day.dateYmd,

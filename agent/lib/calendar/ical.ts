@@ -82,6 +82,22 @@ export async function fetchIcal(address: string, opts: { fetch?: typeof fetch; t
   }
 }
 
+/** ¿La dirección sigue entregando el calendario? Lee solo el comienzo, sin descargarlo completo. */
+export async function probeIcal(address: string, doFetch: typeof fetch = fetch): Promise<void> {
+  const { url } = parseIcalAddress(address);
+  let res: Response;
+  try {
+    res = await doFetch(url, { redirect: "manual", signal: AbortSignal.timeout(15_000), headers: { accept: "text/calendar" } });
+  } catch {
+    throw new IcalError("Google Calendar no respondió.");
+  }
+  const reader = res.body?.getReader();
+  const head = res.ok ? Buffer.from((await reader?.read())?.value ?? []).toString("utf8") : "";
+  await reader?.cancel().catch(() => undefined);
+  if (res.status >= 300 && res.status < 500) throw new IcalError(REVOKED);
+  if (!/^\uFEFF?BEGIN:VCALENDAR/.test(head)) throw new IcalError(`Google Calendar no entregó el calendario (HTTP ${res.status}).`);
+}
+
 export async function saveIcalAddress(store: SecretStore, raw: string): Promise<IcalAddress> {
   const address = parseIcalAddress(raw);
   await store.set(ICAL_SECRET.service, ICAL_SECRET.account, address.url);

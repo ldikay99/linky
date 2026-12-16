@@ -5,6 +5,7 @@
  */
 import path from "node:path";
 import { linkyDataDir } from "../security/paths.js";
+import { withLock } from "../storage/fileLock.js";
 import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 
 export type MeetingRules = { version: 1; meetings: string[]; ignore: string[] };
@@ -28,12 +29,14 @@ export async function loadMeetingRules(dataDir?: string): Promise<MeetingRules> 
 export async function addMeetingRule(kind: "meetings" | "ignore", title: string, dataDir?: string): Promise<MeetingRules> {
   const pattern = normalizeTitle(title);
   if (pattern.length < 3) throw new Error("--title demasiado corto (mínimo 3 letras).");
-  const rules = await loadMeetingRules(dataDir);
-  const other = kind === "meetings" ? "ignore" : "meetings";
-  rules[other] = rules[other].filter((p) => p !== pattern);
-  if (!rules[kind].includes(pattern)) rules[kind].push(pattern);
-  await writePrivateJson(rulesPath(dataDir), rules);
-  return rules;
+  return withLock(rulesPath(dataDir), async () => {
+    const rules = await loadMeetingRules(dataDir);
+    const other = kind === "meetings" ? "ignore" : "meetings";
+    rules[other] = rules[other].filter((p) => p !== pattern);
+    if (!rules[kind].includes(pattern)) rules[kind].push(pattern);
+    await writePrivateJson(rulesPath(dataDir), rules);
+    return rules;
+  });
 }
 
 /** true = reunión confirmada, false = ignorada, null = sin confirmar (preguntar). */

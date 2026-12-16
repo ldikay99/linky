@@ -4,9 +4,8 @@
  * La clave llega solo por entorno (LINKY_VAULT_KEY, 32 bytes en base64) y nunca se escribe a disco.
  */
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
-import { mkdir, open, rm } from "node:fs/promises";
-import path from "node:path";
 import type { SecretStore } from "./secretStore.js";
+import { withLock } from "../storage/fileLock.js";
 import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 
 const VERSION = "v1";
@@ -34,29 +33,6 @@ export function openSecret(key: Buffer, name: string, sealed: string): string {
   d.setAAD(Buffer.from(name, "utf8"));
   d.setAuthTag(raw.subarray(12, 28));
   return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
-}
-
-/** Candado entre procesos (varios comandos del mismo usuario pueden escribir a la vez). */
-async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
-  const lock = `${file}.lock`;
-  // Primera escritura de la persona: sin la carpeta, el candado nunca se podría crear.
-  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-  for (let i = 0; ; i++) {
-    try {
-      await (await open(lock, "wx")).close();
-      break;
-    } catch (e) {
-      // Ocupado por otro proceso (en Windows, también mientras otro lo borra); cualquier otro error no se arregla esperando.
-      if (!["EEXIST", "EPERM", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
-      if (i > 100) await rm(lock, { force: true }); // candado abandonado (proceso muerto)
-      await new Promise((r) => setTimeout(r, 30));
-    }
-  }
-  try {
-    return await fn();
-  } finally {
-    await rm(lock, { force: true });
-  }
 }
 
 export function createVaultSecretStore(key: Buffer, file: string): SecretStore {

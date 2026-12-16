@@ -391,7 +391,7 @@ describe.each(BACKENDS)("rutas de adjuntos en %s", (backend) => {
     app.addHook("onRequest", async (req) => {
       req.user = users.get(String(req.headers["x-persona"]));
     });
-    registerRoutes(app, { config, ai, store: t.store, files, workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, null) }, { invalidate: () => undefined } as unknown as Connectors);
+    registerRoutes(app, { config, ai, store: t.store, files, workspaces: createWorkspaces(config, t.keys), memory: createMemory(t.store, null) }, { forget: () => undefined } as unknown as Connectors);
     const upload = (who: string, name: string, body: Buffer) => {
       const boundary = `----linky${randomBytes(8).toString("hex")}`;
       const payload = Buffer.concat([

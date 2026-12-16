@@ -26,6 +26,7 @@ import type {
 } from "../ripor/types.js";
 import {
   clearRiporSession,
+  createRiporHttpClient,
   describeRiporSession,
   extractAuthCookiesFromPaste,
   KNOWN_RIPOR_TRANSPORTS,
@@ -36,6 +37,7 @@ import {
   saveRiporSession,
   RiporSessionExpiredError,
   type RiporCatalog,
+  type RiporSession,
 } from "../ripor/http/index.js";
 
 export type RiporDraftPayload = {
@@ -174,6 +176,20 @@ export function draftPayloadFromFlags(a: Argv, profile: RiporProfile, now = new 
   };
 }
 
+/** Solo se guarda una sesión que Ripor acepta; si al leerla la renovó, queda la renovada. */
+async function verifiedSession(session: RiporSession): Promise<RiporSession> {
+  if (process.env.LINKY_RIPOR_MODE === "mock") return session;
+  let cookies = session.cookies;
+  const client = createRiporHttpClient({ cookies: () => cookies, onRefresh: async (jar) => void (cookies = jar) });
+  try {
+    await client.getPageData();
+  } catch (e) {
+    if (e instanceof RiporSessionExpiredError) throw new LinkyError("Ripor no aceptó esa sesión: ya venció o se cerró. Entra a ripor.co, copia la petición de nuevo y pégala.", "npm run linky -- ripor login");
+    throw new LinkyError(`Ripor no respondió y la sesión no se guardó: ${errorLine(e, 120)}. Intenta de nuevo en unos minutos.`);
+  }
+  return { ...session, cookies };
+}
+
 export async function cmdRiporLogin(a: Argv) {
   const store = await resolveRiporSecretStore();
   let cookies;
@@ -192,7 +208,7 @@ export async function cmdRiporLogin(a: Argv) {
     cookies = await loginRiporWithBrowser({ channel: a.arg("--channel") });
     source = "browser";
   }
-  const session = { cookies, savedAt: new Date().toISOString(), source };
+  const session = await verifiedSession({ cookies, savedAt: new Date().toISOString(), source });
   await saveRiporSession(session, store);
   printJson({ ok: true, backend: store.backend, session: describeRiporSession(session) });
 }
@@ -224,6 +240,19 @@ function mergeTransports(observed: string[]): RiporTransportOption[] {
   return out;
 }
 
+/** Último día con reporte en los últimos 45 (de a una semana hacia atrás). */
+async function lastReportedDay(adapter: { reportsForDate(d: string): Promise<unknown[]> }): Promise<string | undefined> {
+  const today = Date.parse(`${todayYmd()}T12:00:00Z`);
+  const days = Array.from({ length: 45 }, (_, i) => new Date(today - i * 86_400_000).toISOString().slice(0, 10));
+  for (let i = 0; i < days.length; i += 7) {
+    const week = days.slice(i, i + 7);
+    const found = await Promise.all(week.map((d) => adapter.reportsForDate(d)));
+    const at = found.findIndex((r) => r.length > 0);
+    if (at >= 0) return week[at];
+  }
+  return undefined;
+}
+
 export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
   const profile = await loadOrEmptyRiporProfile(dataDir);
   const { adapter } = await openRiporHttpFresh(profile);
@@ -247,7 +276,8 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
   let chosenProject = "";
   let chosenTransport = "";
 
-  const fromDate = a.arg("--from-date");
+  const fromDate = a.arg("--from-date") ?? (a.has("--recent") ? await lastReportedDay(adapter) : undefined);
+  if (a.has("--recent") && !fromDate) warnings.push("No hay reportes en los últimos 45 días: el proyecto, la tarea y el transporte los elige la persona.");
   if (fromDate) {
     // Reporte real ya registrado en la web → IDs exactos y verificados.
     const reports = await adapter.reportsForDate(fromDate);
@@ -303,6 +333,8 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
   if (!fromDate) warnings.push("Tip: ripor catalog --from-date <YYYY-MM-DD de un reporte ya hecho> da IDs exactos y verificados.");
   printJson({
     answersPath,
+    fecha: fromDate,
+    opciones: { proyectos: areaProjects.map((p) => p.label), tareas: tasks.map((t) => t.label), transportes: transports.filter((t) => t.verifiedFromUi).map((t) => t.label) },
     areaProjects: areaProjects.map((p) => `${p.label}${p.code ? ` [${p.code}]` : ""}${p.verifiedFromUi ? " ✓" : ""}`),
     tasks: tasks.map((t) => t.label),
     transports: transports.map((t) => `${t.label}${t.verifiedFromUi ? " ✓" : " (no verificado)"}`),

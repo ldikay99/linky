@@ -162,8 +162,13 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
   }
   if (sub === "remove") {
     const target = a.arg("--repo");
-    if (!target) throw new Error('dev remove --repo "<id, nombre o ruta>"');
+    if (!target && !a.has("--all")) throw new Error('dev remove --repo "<id, nombre o ruta>" | --all');
     const cfg = await loadDevConfig(dataDir);
+    if (!target) {
+      if (cfg) await saveDevConfig({ ...cfg, repos: [], azure: [] }, dataDir);
+      printJson({ quitados: (cfg?.repos.length ?? 0) + (cfg?.azure?.length ?? 0), azure: [], repos: [] });
+      return;
+    }
     if (!cfg) throw new Error("dev no está activo.");
     const t = target.toLowerCase();
     const repos = cfg.repos.filter((r) => r.toLowerCase() !== t && r.split(/[\\/]/).pop()!.toLowerCase() !== t);

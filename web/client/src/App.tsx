@@ -113,7 +113,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     }
   };
 
-  const connectorsState = connectors.loading && !connectors.data ? "busy" : connectors.aggregate;
+  const connectorsState = connectors.aggregate;
   const remindersCount = reminders.count;
   // El chat abierto cuenta como trabajando desde que se envía, antes de que el servidor lo confirme.
   const working = useMemo(() => (chat.busy && activeId ? new Set([...chat.working, activeId]) : chat.working), [chat.busy, chat.working, activeId]);
@@ -175,7 +175,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
             await clearAll();
             toast("ok", `Se borraron ${r.conversations} conversación(es), ${r.memories} recuerdo(s) y fragmento(s) de memoria y ${r.files} adjunto(s)${r.space === "space" ? ", y tu espacio de Linky en este servidor" : ""}.`);
             // Con el espacio borrado, las conexiones cambiaron: se revisan de nuevo.
-            if (r.space === "space") void loadConnectors(true);
+            if (r.space === "space") void loadConnectors();
           } catch (e) {
             toast("error", (e as Error).message);
           }
@@ -216,7 +216,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
 
   if (onboarding) {
     // "Terminar después" también cuenta como visto: la configuración sigue disponible en la barra lateral.
-    return <Onboarding session={session} startAt={onboardingAt} connectors={connectors.data} reload={() => void connectors.load(true)} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
+    return <Onboarding session={session} startAt={onboardingAt} connectors={connectors} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
   }
 
   return (
@@ -239,7 +239,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
       {isAdmin(session.user) && <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} />}
       {session.tenancy === "multi" && <PasswordDialog open={passwordOpen} onClose={() => setPasswordOpen(false)} />}
-      <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onAsk={(t) => void chat.send(t, [])} onProfile={() => { setOnboardingAt("profile"); setOnboarding(true); }} />
+      <ConnectorsPanel open={panel} onClose={() => setPanel(false)} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
       <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
       {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
     </div>

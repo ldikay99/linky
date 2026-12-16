@@ -51,6 +51,14 @@ const teamTag = z
 const workItem = z.coerce.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
 
+const isTimeZone = (v: string) => {
+  try {
+    return Boolean(new Intl.DateTimeFormat("es", { timeZone: v }));
+  } catch {
+    return false;
+  }
+};
+
 export const Schemas = {
   id,
 
@@ -84,6 +92,7 @@ export const Schemas = {
     address: z.string({ error: MSG.icalUrl }).trim().max(LIMITS.icalChars, { error: MSG.icalUrl }).refine(isIcalAddress, { error: MSG.icalUrl }),
   }),
 
+  connectorId: z.enum(["azure", "google", "ripor", "chat", "dev"], { error: MSG.notFound }),
   loginTarget: z.enum(["google", "ripor", "chat"], { error: MSG.notFound }),
   loginAction: z.enum(["login", "logout"], { error: MSG.notFound }),
 
@@ -134,6 +143,20 @@ export const Schemas = {
   requestId: z.object({ id }),
   settleRequest: z.object({ estado: z.enum(["hecha", "rechazada", "retirada"], { error: MSG.invalid }), respuesta: z.string().trim().max(LIMITS.requestChars, { error: MSG.tooLong(LIMITS.requestChars) }).optional() }),
 
+  meetingsQuery: z.object({ date: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, { error: MSG.invalid }).optional(), weeks: z.coerce.number().int().min(1).max(8).optional() }),
+  riporSetup: z.object({ project: text(200), task: text(200), transport: text(120) }),
+  /** Respuestas de la configuración inicial a medias: solo lo que la persona ya confirmó. */
+  onboardingDraft: z.object({
+    project: z.string().trim().max(200).optional(),
+    tag: z.string().trim().max(120).optional(),
+    occupation: z.string().trim().max(300).optional(),
+    context: z.string().trim().max(1200).optional(),
+    leads: z.boolean().optional(),
+    schedule: z.object({ mondayToThursday: span, friday: span, lunchStart: hhmm, lunchEnd: hhmm }).optional(),
+    /** Preguntas que respondió o dejó para después (reuniones, chat, repositorios…). */
+    skipped: z.array(z.enum(["google", "ripor", "chat", "meetings", "dev"])).max(5).optional(),
+  }),
+
   profile: z
     .object({
       organizationUrl: z.string().trim().regex(ORG_URL_RE, { error: MSG.orgUrl }),
@@ -146,6 +169,8 @@ export const Schemas = {
       friday: span,
       lunchStart: hhmm,
       lunchEnd: hhmm,
+      /** Zona horaria del navegador de la persona. */
+      timeZone: z.string().max(60).refine(isTimeZone, { error: MSG.invalid }).optional(),
       huCreation: z.enum(["user_or_ai_with_approval", "leader_or_third_party_only"]),
       taskClose: z.enum(["same_user", "leader_or_third_party", "ask_each_time"]),
       huClose: z.enum(["same_user", "leader_or_third_party", "ask_each_time"]),

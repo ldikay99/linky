@@ -109,6 +109,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
       "System.State": state,
       "System.AssignedTo": { displayName: assigned.displayName, uniqueName: ME.mail },
       "System.Parent": 500,
+      "System.Tags": "LIDER DEMO",
       [COMPLETED]: 0,
     },
     updates,
@@ -138,6 +139,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
     const q = new URLSearchParams(hit.search);
     const body = hit.body ? (JSON.parse(hit.body) as unknown) : undefined;
     if (p === "/_apis/connectionData") return send(res, { authenticatedUser: { id: ME.id, providerDisplayName: ME.displayName, descriptor: "aad.persona", properties: { Account: { $value: ME.mail } } } });
+    if (p === "/_apis/projects") return send(res, { value: [{ name: PROJECT }, { name: "Otro Proyecto" }] });
     if (p === "/_apis/wit/wiql" && hit.method === "POST") {
       const query = String((body as { query?: string }).query ?? "");
       const onlyMyTasks = /\[System\.WorkItemType\] = 'Task'/.test(query);
@@ -162,6 +164,8 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
     }
     const states = /^\/([^/]+)\/_apis\/wit\/workitemtypes\/Task\/states$/.exec(p);
     if (states && hit.method === "GET") return send(res, { value: TASK_STATES });
+    // Tipos del proyecto (la configuración inicial comprueba con ellos que el token lee).
+    if (/^\/([^/]+)\/_apis\/wit\/workitemtypes$/.test(p) && hit.method === "GET") return send(res, { value: [{ name: "Task" }, { name: "User Story" }] });
     // Campos del proceso (los pide el preview de crear o cambiar Tasks).
     if (/^\/([^/]+)\/_apis\/wit\/workitemtypes\/[^/]+\/fields$/.test(p) && hit.method === "GET") return send(res, { value: TASK_FIELDS });
     const one = /^(?:\/([^/]+))?\/_apis\/wit\/workitems\/(\d+)$/i.exec(p);
@@ -239,16 +243,19 @@ export type FakeRipor = Server & {
   beforeWrite?: () => Promise<void>;
   /** Falla de la próxima escritura (una sola vez), igual que en `FakeAzure.fault`. */
   fault: { next?: "before" | "after" };
+  /** `login`: la sesión venció (manda a iniciar sesión). `caido`: Ripor no responde. */
+  down?: "login" | "caido";
 };
 
 export async function startFakeRipor(opts: { cookie: string }): Promise<FakeRipor> {
   const reports: Array<Record<string, unknown>> = [];
   const posts: RiporPost[] = [];
   let nextId = 7000;
-  const fake = { beforeWrite: undefined, fault: {} } as Pick<FakeRipor, "beforeWrite" | "fault">;
+  const fake = { beforeWrite: undefined, fault: {}, down: undefined } as Pick<FakeRipor, "beforeWrite" | "fault" | "down">;
   const server = await serve(async (hit, res) => {
+    if (fake.down === "caido") return void res.socket?.destroy();
     // Sin la cookie de la persona, Ripor manda al inicio de sesión.
-    if (!String(hit.headers.cookie ?? "").includes(`${RIPOR_AUTH_COOKIE}=${opts.cookie}`)) return void res.writeHead(303, { location: "/login" }).end();
+    if (fake.down === "login" || !String(hit.headers.cookie ?? "").includes(`${RIPOR_AUTH_COOKIE}=${opts.cookie}`)) return void res.writeHead(303, { location: "/login" }).end();
     if (hit.path === "/u/horas/getReport" && hit.method === "GET") {
       const d = new URLSearchParams(hit.search).get("date");
       return send(res, { success: true, result: reports.filter((r) => (r.hr_contractor_reported_hours as { date: string }).date === d) });

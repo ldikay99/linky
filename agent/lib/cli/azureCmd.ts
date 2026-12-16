@@ -5,7 +5,7 @@
 import { resolveAzureAccess } from "../azure/access.js";
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
 import { createAzureReader, type AzureCredentials } from "../azure/http.js";
-import type { WorkItem } from "../azure/client.js";
+import { AzureSessionExpiredError, type WorkItem } from "../azure/client.js";
 import {
   deleteOrgPat,
   loadAzureOrgs,
@@ -35,6 +35,15 @@ export async function whoAmI(organizationUrl: string, auth: AzureCredentials): P
   return data.authenticatedUser.providerDisplayName ?? "";
 }
 
+/** El token entra, pero con permisos recortados Linky no puede leer los proyectos: se dice al conectarlo, no después. */
+async function assertCanRead(organizationUrl: string, auth: AzureCredentials): Promise<void> {
+  try {
+    await createAzureReader({ organizationUrl, auth }).get("/_apis/projects?$top=1&api-version=7.1", 1);
+  } catch (e) {
+    if (e instanceof AzureSessionExpiredError || /HTTP 40[13]/.test(String((e as Error).message))) throw new LinkyError("El token es de esta organización, pero no tiene permisos para leer sus proyectos. Créalo con Full access.");
+  }
+}
+
 export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
   const store = await resolveRiporSecretStore();
   const orgArg = a.arg("--org");
@@ -46,7 +55,11 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const fromEnv = process.env.LINKY_AZURE_PAT_INPUT?.trim();
     delete process.env.LINKY_AZURE_PAT_INPUT;
     const pat = fromEnv || (await readHiddenPrompt(`PAT para ${organizationUrl} (no se mostrará): `));
-    const user = await whoAmI(organizationUrl, { pat });
+    const user = await whoAmI(organizationUrl, { pat }).catch((e: unknown) => {
+      if (e instanceof AzureSessionExpiredError) throw new LinkyError("Azure no aceptó ese token: revisa que esté completo, que no haya vencido y que sea de esta organización.");
+      throw e;
+    });
+    await assertCanRead(organizationUrl, { pat });
     await saveOrgPat(store, organizationUrl, pat);
     const reg = await registerAzureOrg(
       { organizationUrl, auth: "pat", label: a.arg("--label"), expiresOn: a.arg("--expires") },

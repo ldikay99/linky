@@ -1,0 +1,28 @@
+import { mkdir, open, rm } from "node:fs/promises";
+import path from "node:path";
+
+/**
+ * Candado entre procesos para leer, cambiar y guardar un archivo: varios comandos de la misma persona corren a la vez, y sin
+ * él el último en guardar borraría lo del otro.
+ */
+export async function withLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const lock = `${file}.lock`;
+  // Primera escritura de la persona: sin la carpeta, el candado nunca se podría crear.
+  await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
+  for (let i = 0; ; i++) {
+    try {
+      await (await open(lock, "wx")).close();
+      break;
+    } catch (e) {
+      // Ocupado por otro proceso (en Windows, también mientras otro lo borra); cualquier otro error no se arregla esperando.
+      if (!["EEXIST", "EPERM", "EBUSY"].includes((e as NodeJS.ErrnoException).code ?? "")) throw e;
+      if (i > 100) await rm(lock, { force: true }); // candado abandonado (proceso muerto)
+      await new Promise((r) => setTimeout(r, 30));
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    await rm(lock, { force: true });
+  }
+}

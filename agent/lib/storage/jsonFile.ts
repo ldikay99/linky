@@ -14,7 +14,7 @@ import path from "node:path";
 const BOM = /^﻿/;
 /** Windows: el antivirus o un lector pueden tener el destino abierto un instante. */
 const RENAME_RETRYABLE = new Set(["EPERM", "EACCES", "EBUSY"]);
-const RENAME_ATTEMPTS = 5;
+const RENAME_ATTEMPTS = 20;
 
 const errCode = (e: unknown) => (e as NodeJS.ErrnoException | undefined)?.code;
 
@@ -60,7 +60,7 @@ async function renameWithRetry(from: string, to: string): Promise<void> {
       return;
     } catch (e) {
       if (i >= RENAME_ATTEMPTS || !RENAME_RETRYABLE.has(errCode(e) ?? "")) throw e;
-      await new Promise((r) => setTimeout(r, 50 * i));
+      await new Promise((r) => setTimeout(r, Math.min(50 * i, 200)));
     }
   }
 }

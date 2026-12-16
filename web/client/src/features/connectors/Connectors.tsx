@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import type { Connector, ConnectorsResponse } from "../../../../shared/protocol";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type { Connector, ConnectorId, ConnectorsResponse, OnboardingStepId } from "../../../../shared/protocol";
 import { MSG } from "../../../../shared/messages";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
-import { api, type AzureOrg } from "../../api";
+import { api } from "../../api";
 import { useSession } from "../../state/session";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
@@ -11,23 +11,57 @@ import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, Status
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch" };
 export const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
 
+const ORDER: ConnectorId[] = ["azure", "google", "ripor", "chat", "dev"];
+const NAME: Record<ConnectorId, string> = { azure: "Azure DevOps", google: "Google", ripor: "Ripor", chat: "Google Chat", dev: "Repositorios" };
+
+/**
+ * Estado de los conectores. Cada uno se lee y se refresca por su lado: aparece apenas responde, y uno lento o caído no
+ * retiene ni tapa a los demás.
+ */
 export function useConnectors() {
-  const [data, setData] = useState<ConnectorsResponse | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [items, setItems] = useState<Partial<Record<ConnectorId, Connector>>>({});
+  const [busy, setBusy] = useState<ReadonlySet<ConnectorId>>(new Set());
+  const [problems, setProblems] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(async (force = false) => {
-    setLoading(true);
+  // Solo cuenta la última lectura pedida de cada conector.
+  const turn = useRef<Partial<Record<ConnectorId, number>>>({});
+
+  const refresh = useCallback(async (ids: ConnectorId[] = ORDER, force = true) => {
     setError(null);
-    try {
-      setData(await api.connectors(force));
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
+    setBusy((b) => new Set([...b, ...ids]));
+    await Promise.all(
+      ids.map(async (id) => {
+        const mine = (turn.current[id] = (turn.current[id] ?? 0) + 1);
+        try {
+          const c = await api.connector(id, force);
+          if (turn.current[id] === mine) setItems((x) => ({ ...x, [id]: c }));
+        } catch (e) {
+          if (turn.current[id] === mine) setError((e as Error).message);
+        } finally {
+          if (turn.current[id] === mine) setBusy((b) => new Set([...b].filter((x) => x !== id)));
+        }
+      }),
+    );
   }, []);
-  const aggregate = !data ? "busy" : data.connectors.some((c) => !c.optional && c.state === "disconnected") ? "disconnected" : data.connectors.some((c) => c.state === "attention") ? "attention" : "connected";
-  return { data, loading, error, load, aggregate: aggregate as Connector["state"] | "busy" };
+
+  const load = useCallback(async () => {
+    const notices = api.connectorNotices().then((r) => setProblems(r.problems), () => undefined);
+    await Promise.all([refresh(ORDER, false), notices]);
+  }, [refresh]);
+
+  const data = useMemo<ConnectorsResponse | null>(() => {
+    const connectors = ORDER.flatMap((id) => items[id] ?? []);
+    return connectors.length ? { connectors, problems, checkedAt: Math.min(...connectors.map((c) => c.checkedAt ?? Date.now())) } : null;
+  }, [items, problems]);
+  const required = (["azure", "google", "ripor"] as const).map((id) => items[id]);
+  const aggregate: Connector["state"] | "busy" = required.some((c) => c?.state === "disconnected")
+    ? "disconnected"
+    : data?.connectors.some((c) => c.state === "attention")
+      ? "attention"
+      : required.some((c) => !c)
+        ? "busy"
+        : "connected";
+  return { data, items, busy, error, load, refresh, aggregate };
 }
 
 export function AzureConnect({ onDone, compact }: { onDone?: () => void; compact?: boolean }) {
@@ -88,62 +122,64 @@ export function AzureConnect({ onDone, compact }: { onDone?: () => void; compact
   );
 }
 
-function AzureOrgs({ onChanged, refreshKey }: { onChanged: () => void; refreshKey: number }) {
-  const [orgs, setOrgs] = useState<AzureOrg[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+const longDate = (ymd: string) => new Date(`${ymd}T12:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
+
+/** Desconectar, siempre con confirmación y diciendo qué deja de funcionar. */
+function Disconnect({ title, message, done, run, onDone, label = "Desconectar", size }: { title: string; message: string; done: string; run: () => Promise<unknown>; onDone: () => void; label?: string; size?: "sm" }) {
+  const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
-  const load = useCallback(async () => {
-    try {
-      setOrgs((await api.azureOrgs()).orgs);
-    } catch {
-      setOrgs([]);
-    }
-  }, []);
-  useEffect(() => {
-    void load();
-  }, [load, refreshKey]);
-  if (!orgs?.length) return null;
+  return (
+    <Button
+      variant="ghost"
+      size={size}
+      icon={size ? undefined : "logout"}
+      loading={busy}
+      onClick={async () => {
+        if (!(await confirm({ title, message, confirmLabel: "Desconectar", tone: "danger" }))) return;
+        setBusy(true);
+        try {
+          await run();
+          toast("ok", done);
+          onDone();
+        } catch (e) {
+          toast("error", (e as Error).message);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {label}
+    </Button>
+  );
+}
+
+const ORG_STATE = { connected: "", expired: "El token no funciona", unanswered: "No respondió" } as const;
+
+function AzureOrgs({ orgs, onChanged }: { orgs: NonNullable<Connector["orgs"]>; onChanged: () => void }) {
+  if (!orgs.length) return null;
   return (
     <ul className="orgs">
-      {orgs.map((o) => {
-        const name = o.organizationUrl.replace(/^https:\/\/(dev\.azure\.com\/)?/, "").replace(/\.visualstudio\.com\/?$/, "");
-        return (
-          <li key={o.organizationUrl}>
+      {orgs.map((o) => (
+        <li key={o.organizationUrl}>
+          <span className="orgs__main">
             <span className="orgs__name">
-              {name}
+              <StatusDot state={o.state === "connected" ? "connected" : "attention"} />
+              {o.name}
               {o.primary && <span className="orgs__tag">Principal</span>}
             </span>
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={busy === o.organizationUrl}
-              onClick={async () => {
-                const ok = await confirm({
-                  title: `Desconectar ${name}`,
-                  message: "Linky borra el token de esta organización de este equipo y deja de leerla. Puedes conectarla de nuevo cuando quieras.",
-                  confirmLabel: "Desconectar",
-                  tone: "danger",
-                });
-                if (!ok) return;
-                setBusy(o.organizationUrl);
-                try {
-                  await api.disconnectAzure(o.organizationUrl);
-                  toast("ok", `${name} desconectada.`);
-                  await load();
-                  onChanged();
-                } catch (e) {
-                  toast("error", (e as Error).message);
-                } finally {
-                  setBusy(null);
-                }
-              }}
-            >
-              Desconectar
-            </Button>
-          </li>
-        );
-      })}
+            <small>{[ORG_STATE[o.state], o.account, o.expiresOn && `vence el ${longDate(o.expiresOn)}`].filter(Boolean).join(" · ")}</small>
+          </span>
+          <Disconnect
+            size="sm"
+            title={`Desconectar ${o.name}`}
+            message="Linky borra el token de esta organización y deja de leerla. Puedes conectarla de nuevo cuando quieras."
+            done={`${o.name} desconectada.`}
+            run={() => api.disconnectAzure(o.organizationUrl)}
+            onDone={onChanged}
+          />
+        </li>
+      ))}
     </ul>
   );
 }
@@ -227,40 +263,6 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
   );
 }
 
-function CalendarDisconnect({ onDone }: { onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const confirm = useConfirm();
-  const toast = useToast();
-  return (
-    <Button
-      variant="ghost"
-      icon="logout"
-      loading={busy}
-      onClick={async () => {
-        const ok = await confirm({
-          title: "Desconectar Calendar",
-          message: "Linky borra tu dirección iCal y deja de leer tu Calendar con ella. Para invalidarla del todo, restablécela en Google Calendar.",
-          confirmLabel: "Desconectar",
-          tone: "danger",
-        });
-        if (!ok) return;
-        setBusy(true);
-        try {
-          await api.disconnectCalendar();
-          toast("ok", "Calendar desconectado.");
-          onDone();
-        } catch (e) {
-          toast("error", (e as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      Desconectar Calendar
-    </Button>
-  );
-}
-
 export function LoginAction({ which, label, onDone }: { which: "google" | "ripor" | "chat"; label: string; onDone?: () => void }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
@@ -297,44 +299,6 @@ export function LoginAction({ which, label, onDone }: { which: "google" | "ripor
       </Button>
       {busy && <p className="login-action__hint">Se abrió una ventana de inicio de sesión en este equipo. Complétala ahí; esta pantalla se actualiza sola.</p>}
     </div>
-  );
-}
-
-function LogoutAction({ which, onDone }: { which: "google" | "ripor"; onDone: () => void }) {
-  const [busy, setBusy] = useState(false);
-  const confirm = useConfirm();
-  const toast = useToast();
-  const name = which === "google" ? "Google" : "Ripor";
-  return (
-    <Button
-      variant="ghost"
-      icon="logout"
-      loading={busy}
-      onClick={async () => {
-        const ok = await confirm({
-          title: `Cerrar sesión de ${name}`,
-          message:
-            which === "google"
-              ? "Linky deja de leer tu Calendar y Gmail, y de entrar a Ripor con tu cuenta. Puedes volver a iniciar sesión cuando quieras."
-              : "Linky deja de registrar en Ripor hasta que vuelvas a iniciar sesión.",
-          confirmLabel: "Cerrar sesión",
-          tone: "danger",
-        });
-        if (!ok) return;
-        setBusy(true);
-        try {
-          await api.logoutConnector(which);
-          toast("ok", `Sesión de ${name} cerrada.`);
-          onDone();
-        } catch (e) {
-          toast("error", (e as Error).message);
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      Cerrar sesión
-    </Button>
   );
 }
 
@@ -515,31 +479,90 @@ function AddAzureRepo({ onAdded }: { onAdded: () => Promise<void> }) {
   );
 }
 
-function ConnectorCard({ c, onChanged, onAsk, onProfile, refreshKey }: { c: Connector; onChanged: () => void; onAsk: (text: string) => void; onProfile: () => void; refreshKey: number }) {
+/** Qué deja de funcionar al desconectar cada uno. */
+const LOGOUT: Record<"google" | "ripor" | "chat", { title: string; message: string; done: string }> = {
+  google: { title: "Desconectar Google", message: "Linky deja de leer tu Calendar y tu Gmail con tu sesión, y de renovar Ripor con tu cuenta. Puedes volver a iniciar sesión cuando quieras.", done: "Google desconectado." },
+  ripor: { title: "Desconectar Ripor", message: "Linky deja de registrar en Ripor hasta que vuelvas a iniciar sesión.", done: "Ripor desconectado." },
+  chat: { title: "Desconectar Google Chat", message: "Linky deja de leer el chat de reporte y de escribir en él. El formato de tus mensajes se conserva.", done: "Google Chat desconectado." },
+};
+
+/** Cuenta, vencimiento y última revisión: lo mismo en todos los conectores. */
+function Facts({ c }: { c: Connector }) {
+  const facts = [
+    c.account && c.id !== "azure" ? [c.id === "chat" ? "Chat" : "Cuenta", c.account] : null,
+    c.checkedAt ? ["Última revisión", new Date(c.checkedAt).toLocaleTimeString("es-CO", { hour: "numeric", minute: "2-digit" })] : null,
+  ].filter((x) => x !== null);
+  return facts.length ? (
+    <dl className="conn__facts">
+      {facts.map(([k, v]) => (
+        <div key={k}>
+          <dt>{k}</dt>
+          <dd>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  ) : null;
+}
+
+/** El formulario de conectar, a la vista si hace falta; con todo conectado, detrás de un botón. */
+function Reveal({ label, hidden, children }: { label: string; hidden: boolean; children: ReactNode }) {
+  const [shown, setShown] = useState(false);
+  if (!hidden || shown) return <>{children}</>;
+  return (
+    <div className="conn__row">
+      <Button variant="ghost" icon="plus" onClick={() => setShown(true)}>
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: boolean; onChanged: (ids: ConnectorId[]) => void; onProfile: (at?: OnboardingStepId) => void }) {
   const [open, setOpen] = useState(c.state !== "connected" && !c.optional);
   const interactive = useSession()?.interactiveLogin !== false;
+  const changed = () => onChanged([c.id]);
+  const connected = c.state !== "disconnected" && c.state !== "optional";
+  const logout = (which: "google" | "ripor" | "chat") => <Disconnect {...LOGOUT[which]} run={() => api.logoutConnector(which)} onDone={() => onChanged(which === "google" ? ["google", "ripor", "chat"] : [which])} />;
   return (
-    <section className={`conn conn--${c.state} ${open ? "is-open" : ""}`}>
+    <section className={`conn conn--${c.state} ${open ? "is-open" : ""}`} aria-busy={busy}>
       <button type="button" className="conn__head" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
         <span className="conn__icon">
           <Icon name={ICON[c.id]} size={20} />
         </span>
         <span className="conn__meta">
           <span className="conn__name">{c.name}</span>
-          <span className="conn__desc">{c.description}</span>
+          <span className="conn__desc">{(connected && c.account) || c.description}</span>
         </span>
         <span className={`pill pill--${c.state}`}>
-          <StatusDot state={c.state} />
-          {c.label ?? STATE_TEXT[c.state]}
+          <StatusDot state={busy ? "busy" : c.state} />
+          {busy ? "Revisando…" : (c.label ?? STATE_TEXT[c.state])}
         </span>
         <Icon name="chevronDown" size={16} className="conn__chev" />
       </button>
       <div className="conn__body">
         <div className="conn__inner">
-          {!!c.details.length && (
-            <ul className="conn__details">
-              {c.details.map((d) => (
-                <li key={d}>{d}</li>
+          {c.error ? (
+            <div className="notice notice--error">
+              <Icon name="alert" size={16} />
+              <span>{c.error}</span>
+            </div>
+          ) : c.parts ? null : (
+            !!c.details.length && (
+              <ul className="conn__details">
+                {c.details.map((d) => (
+                  <li key={d}>{d}</li>
+                ))}
+              </ul>
+            )
+          )}
+          {c.parts && (
+            <ul className="conn__parts">
+              {c.parts.map((p) => (
+                <li key={p.name}>
+                  <StatusDot state={p.state} />
+                  <span>{p.name}</span>
+                  <small>{p.text}</small>
+                </li>
               ))}
             </ul>
           )}
@@ -553,62 +576,78 @@ function ConnectorCard({ c, onChanged, onAsk, onProfile, refreshKey }: { c: Conn
             <>
               {c.hasOrg && c.profileDone === false && (
                 <div className="conn__row">
-                  <Button variant="primary" icon="steps" onClick={onProfile}>
+                  <Button variant="primary" icon="steps" onClick={() => onProfile()}>
                     Configuración inicial
                   </Button>
                 </div>
               )}
-              <AzureOrgs onChanged={onChanged} refreshKey={refreshKey} />
-              <AzureConnect compact onDone={onChanged} />
+              <AzureOrgs orgs={c.orgs ?? []} onChanged={() => onChanged(["azure", "dev"])} />
+              <Reveal label="Conectar otra organización o cambiar el token" hidden={!!c.orgs?.length && c.orgs.every((o) => o.state !== "expired") && c.label !== "Por vencer"}>
+                <AzureConnect compact onDone={() => onChanged(["azure", "dev"])} />
+              </Reveal>
             </>
           )}
-          {c.id === "google" &&
-            (interactive ? (
-              <div className="conn__row">
-                <LoginAction which="google" label={c.state === "connected" ? "Volver a iniciar sesión" : "Iniciar sesión con Google"} onDone={onChanged} />
-                {c.state === "connected" && <LogoutAction which="google" onDone={onChanged} />}
-                {c.calendarIcal && <CalendarDisconnect onDone={onChanged} />}
-              </div>
-            ) : c.calendarIcal ? (
-              <div className="login-action">
-                <CalendarDisconnect onDone={onChanged} />
-                <LocalOnly text={MSG.googleLocalOnly} />
-              </div>
-            ) : (
-              <>
-                <PasteConnect which="google" onDone={onChanged} />
-                <LocalOnly text={MSG.googleLocalOnly} />
-              </>
-            ))}
-          {c.id === "ripor" && !interactive && <PasteConnect which="ripor" onDone={onChanged} />}
+          {c.id === "google" && (
+            <>
+              {interactive ? (
+                <div className="conn__row">
+                  <LoginAction which="google" label={c.googleSession ? "Volver a iniciar sesión" : "Iniciar sesión con Google"} onDone={() => onChanged(["google", "ripor", "chat"])} />
+                </div>
+              ) : (
+                (!c.calendarIcal || c.error) && <PasteConnect which="google" onDone={changed} />
+              )}
+              {!interactive && <LocalOnly text={MSG.googleLocalOnly} />}
+            </>
+          )}
+          {c.id === "ripor" && !interactive && (
+            <Reveal label="Cambiar la sesión" hidden={c.riporSession === true || c.label === "Sin respuesta"}>
+              <PasteConnect which="ripor" onDone={changed} />
+            </Reveal>
+          )}
           {c.id === "ripor" && (
             <div className="conn__row">
-              {interactive && <LoginAction which="ripor" label={c.state === "connected" ? "Renovar sesión de Ripor" : "Iniciar sesión en Ripor"} onDone={onChanged} />}
-              {c.state !== "disconnected" && <LogoutAction which="ripor" onDone={onChanged} />}
-              <Button variant="ghost" icon="chat" onClick={() => onAsk("Ayúdame a configurar Ripor: lee mi catálogo y propón el proyecto de área, la tarea y el transporte.")}>
-                Configurar con el asistente
-              </Button>
+              {interactive && <LoginAction which="ripor" label={c.account ? "Renovar sesión de Ripor" : "Iniciar sesión en Ripor"} onDone={changed} />}
+              {c.label === "Falta configurar" && c.riporSession && (
+                <Button variant="primary" icon="steps" onClick={() => onProfile("ripor")}>
+                  Elegir proyecto
+                </Button>
+              )}
             </div>
           )}
-          {c.id === "chat" && <LoginAction which="chat" label={c.state === "connected" ? "Cambiar el chat de reporte" : "Conectar el chat de reporte"} onDone={onChanged} />}
-          {c.id === "dev" && <DevRepos onChange={onChanged} />}
+          {c.id === "chat" && <LoginAction which="chat" label={c.account || c.state === "connected" ? "Cambiar el chat de reporte" : "Conectar el chat de reporte"} onDone={changed} />}
+          {c.id === "dev" && <DevRepos onChange={changed} />}
+          <footer className="conn__foot">
+            <Facts c={c} />
+            <div className="conn__row">
+              <Button variant="ghost" size="sm" icon="refresh" loading={busy} onClick={changed}>
+                Revisar
+              </Button>
+              {c.id === "google" && c.googleSession && logout("google")}
+              {c.id === "google" && c.calendarIcal && (
+                <Disconnect
+                  label={c.googleSession ? "Desconectar dirección iCal" : "Desconectar"}
+                  title="Desconectar Calendar"
+                  message="Linky borra tu dirección iCal y deja de leer tu Calendar con ella. Para invalidarla del todo, restablécela en Google Calendar."
+                  done="Calendar desconectado."
+                  run={api.disconnectCalendar}
+                  onDone={changed}
+                />
+              )}
+              {c.id === "ripor" && c.account && logout("ripor")}
+              {c.id === "chat" && connected && logout("chat")}
+              {c.id === "dev" && connected && (
+                <Disconnect title="Desconectar repositorios" message="Se quitan todos los repositorios vinculados y sus commits dejan de usarse como evidencia. En Azure no se toca nada." done="Repositorios desconectados." run={api.devDisconnect} onDone={changed} />
+              )}
+            </div>
+          </footer>
         </div>
       </div>
     </section>
   );
 }
 
-export function ConnectorsPanel({ open, onClose, state, onAsk, onProfile }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors>; onAsk: (text: string) => void; onProfile: () => void }) {
-  const { data, loading, error, load } = state;
-  const [refreshKey, setRefreshKey] = useState(0);
-  // Una sola carga al abrir: si falla, el error queda a la vista y se reintenta con el botón (no en bucle).
-  useEffect(() => {
-    if (open && !data && !loading && !error) void load();
-  }, [open, data, loading, error, load]);
-  const changed = () => {
-    setRefreshKey((k) => k + 1);
-    void load(true);
-  };
+export function ConnectorsPanel({ open, onClose, state, onProfile }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors>; onProfile: (at?: OnboardingStepId) => void }) {
+  const { data, items, busy, error, refresh } = state;
   return (
     <Overlay open={open} onClose={onClose} kind="sheet" label="Conectores">
       <div className="sheet">
@@ -620,7 +659,7 @@ export function ConnectorsPanel({ open, onClose, state, onAsk, onProfile }: { op
             </p>
           </div>
           <div className="sheet__actions">
-            <IconButton icon="refresh" label="Volver a revisar" side="bottom" onClick={changed} disabled={loading} className={loading ? "is-spinning" : ""} />
+            <IconButton icon="refresh" label="Revisar todos" side="bottom" onClick={() => void refresh()} disabled={busy.size > 0} className={busy.size ? "is-spinning" : ""} />
             <IconButton icon="x" label="Cerrar" side="bottom" onClick={onClose} />
           </div>
         </header>
@@ -631,30 +670,37 @@ export function ConnectorsPanel({ open, onClose, state, onAsk, onProfile }: { op
               <span>{error}</span>
             </div>
           )}
-          {!data && loading && (
-            <div className="skeletons">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="skeleton" style={{ animationDelay: `${i * 90}ms` }} />
-              ))}
-              <p className="muted center">Revisando tus conexiones…</p>
-            </div>
-          )}
-          {data?.connectors.map((c) => (
-            <ConnectorCard
-              key={c.id}
-              c={c}
-              refreshKey={refreshKey}
-              onChanged={changed}
-              onProfile={() => {
-                onClose();
-                onProfile();
-              }}
-              onAsk={(t) => {
-                onClose();
-                onAsk(t);
-              }}
-            />
-          ))}
+          {ORDER.map((id) => {
+            const c = items[id];
+            if (!c) {
+              return busy.has(id) ? (
+                <div key={id} className="conn conn--loading" aria-busy="true">
+                  <div className="conn__head">
+                    <span className="conn__icon">
+                      <Icon name={ICON[id]} size={20} />
+                    </span>
+                    <span className="conn__meta">
+                      <span className="conn__name">{NAME[id]}</span>
+                      <span className="conn__desc">Revisando tu conexión…</span>
+                    </span>
+                    <Spinner />
+                  </div>
+                </div>
+              ) : null;
+            }
+            return (
+              <ConnectorCard
+                key={id}
+                c={c}
+                busy={busy.has(id)}
+                onChanged={(ids) => void refresh(ids)}
+                onProfile={(at) => {
+                  onClose();
+                  onProfile(at);
+                }}
+              />
+            );
+          })}
           {!!data?.problems.length && (
             <section className="problems">
               <h3>Otros avisos</h3>
@@ -665,7 +711,6 @@ export function ConnectorsPanel({ open, onClose, state, onAsk, onProfile }: { op
               </ul>
             </section>
           )}
-          {data && <p className="muted small center">Revisado {new Date(data.checkedAt).toLocaleTimeString("es-CO", { hour: "2-digit", minute: "2-digit" })}</p>}
         </div>
       </div>
     </Overlay>

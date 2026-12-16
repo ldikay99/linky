@@ -7,7 +7,7 @@ import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
-import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -80,7 +80,6 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
 }
 
 export type MemoryFact = { id: string; text: string; createdAt: number };
-export type AzureOrg = { organizationUrl: string; primary: boolean; status: string };
 
 /** Rutas de acceso: un 401 aquí es la respuesta (credenciales), no una sesión vencida que renovar. */
 async function authRequest<T>(url: string, body: unknown): Promise<T> {
@@ -149,11 +148,12 @@ export const api = {
   remove: (id: string) => request<{ ok: true }>("DELETE", `/api/conversations/${id}`),
 
   connectors: (force = false) => request<ConnectorsResponse>("GET", `/api/connectors${force ? "?force=1" : ""}`),
-  azureOrgs: () => request<{ primary: string | null; orgs: AzureOrg[] }>("GET", "/api/connectors/azure/orgs"),
+  connector: (id: ConnectorId, force = false) => request<Connector>("GET", `/api/connectors/${id}${force ? "?force=1" : ""}`),
+  connectorNotices: () => request<{ problems: string[]; checkedAt: number }>("GET", "/api/connectors/avisos"),
   connectAzure: (organizationUrl: string, pat: string, primary: boolean) => request<{ ok: true; user: string | null }>("POST", "/api/connectors/azure", { organizationUrl, pat, primary }),
   disconnectAzure: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/disconnect", { organizationUrl }),
   login: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/login`, {}),
-  logoutConnector: (which: "google" | "ripor") => request<{ ok: true }>("POST", `/api/connectors/${which}/logout`, {}),
+  logoutConnector: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/logout`, {}),
   connectRipor: (session: string) => request<{ ok: true }>("POST", "/api/connectors/ripor/session", { session }),
   connectCalendar: (address: string) => request<{ ok: true }>("POST", "/api/connectors/calendar", { address }),
   disconnectCalendar: () => request<{ ok: true }>("POST", "/api/connectors/calendar/disconnect", {}),
@@ -161,9 +161,15 @@ export const api = {
   devAzureFind: () => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/azure"),
   devAzureAll: () => request<{ ok: true; data: unknown }>("GET", "/api/connectors/dev/azure/all"),
   devAdd: (repo: string) => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/add", { repo }),
+  devDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/dev/disconnect", {}),
   devRemove: (repo: string) => request<{ ok: true }>("POST", "/api/connectors/dev/remove", { repo }),
 
-  meetings: (date?: string) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/onboarding/meetings${date ? `?date=${date}` : ""}`),
+  onboardingDraft: () => request<OnboardingDraft>("GET", "/api/onboarding/draft"),
+  saveOnboardingDraft: (draft: OnboardingDraft) => request<{ ok: true }>("PUT", "/api/onboarding/draft", draft),
+  onboardingDeduced: () => request<OnboardingDeduction>("GET", "/api/onboarding/deduced"),
+  riporDeduced: () => request<RiporDeduction>("GET", "/api/onboarding/ripor"),
+  saveRiporSetup: (s: { project: string; task: string; transport: string }) => request<{ ok: true }>("POST", "/api/onboarding/ripor", s),
+  meetings: (weeks: number) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/onboarding/meetings?weeks=${weeks}`),
   classifyMeeting: (title: string, action: "confirm" | "ignore") => request<{ ok: true }>("POST", "/api/onboarding/meetings", { title, action }),
   saveProfile: (form: ProfileForm) => request<{ ok: true }>("POST", "/api/onboarding/profile", form),
 

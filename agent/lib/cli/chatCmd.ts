@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isConversationUrl, loginAndPickChat } from "../chat/browser.js";
-import { loadChatConfig, saveChatConfig } from "../chat/config.js";
+import { disconnectChat, loadChatConfig, loadChatPreferences, saveChatConfig } from "../chat/config.js";
 import { PROBE_WINDOW, readConversation, sendMessage } from "../chat/conversation.js";
 import { DEFAULT_CHAT_TEMPLATES, deliveredOn, myOpenTasks, renderDayMessage } from "../chat/dayMessages.js";
 import { jsonHash } from "../security/hash.js";
@@ -49,7 +49,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       process.exitCode = 1;
       return;
     }
-    const prev = await loadChatConfig(dataDir);
+    const prev = await loadChatPreferences(dataDir);
     const p = await saveChatConfig(
       {
         version: 1,
@@ -61,6 +61,12 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
       dataDir,
     );
     printJson({ ok: true, path: p, target: picked, siguiente: "Confirma con la persona que ese es el chat correcto." });
+    return;
+  }
+
+  if (sub === "disconnect") {
+    await disconnectChat(dataDir);
+    printJson({ ok: true, mensaje: "Chat de reporte desconectado: Linky deja de leerlo y de escribir en él. El formato de los mensajes se conserva." });
     return;
   }
 
@@ -204,8 +210,9 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     return;
   }
 
-  printUsage(`linky chat <login|status|read|template|draft|send|reconcile>   (opcional: solo si el área reporta en Google Chat)
+  printUsage(`linky chat <login|disconnect|status|read|template|draft|send|reconcile>   (opcional: solo si el área reporta en Google Chat)
   login    [--channel chrome|msedge]   navegador visible: inicias sesión en Google, abres el chat de reporte y cierras la ventana
+  disconnect   olvida el chat de reporte (conserva el formato de los mensajes)
   status   chat configurado y plantillas
   read     [--limit 15]   últimos mensajes del chat (formato/estilo, verificación)
   template [--inicio "<texto>"] [--cierre "<texto>"] [--item "<línea>"] [--vacio "<texto>"]   formato del área (sin argumentos lo muestra)

@@ -19,8 +19,21 @@ export type ChatConfig = {
 
 const configPath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "chat.json");
 
-export function loadChatConfig(dataDir?: string): Promise<ChatConfig | null> {
-  return readJsonFileOr<ChatConfig | null>(configPath(dataDir), null);
+type Stored = Omit<ChatConfig, "target"> & Partial<Pick<ChatConfig, "target">>;
+
+/** Chat de reporte conectado, o null. */
+export async function loadChatConfig(dataDir?: string): Promise<ChatConfig | null> {
+  const cfg = await loadChatPreferences(dataDir);
+  return cfg?.target ? (cfg as ChatConfig) : null;
+}
+
+/** Formato y estilo guardados, aunque el chat esté desconectado. */
+export const loadChatPreferences = (dataDir?: string): Promise<Stored | null> => readJsonFileOr<Stored | null>(configPath(dataDir), null);
+
+/** Olvida el chat de reporte y conserva las plantillas, por si la persona lo conecta de nuevo. */
+export async function disconnectChat(dataDir?: string): Promise<void> {
+  const cfg = await loadChatPreferences(dataDir);
+  if (cfg) await writePrivateJson(configPath(dataDir), { ...cfg, target: undefined });
 }
 
 export async function saveChatConfig(cfg: ChatConfig, dataDir?: string): Promise<string> {

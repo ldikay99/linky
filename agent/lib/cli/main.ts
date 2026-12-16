@@ -42,7 +42,7 @@ import { runCalendarCommand } from "./calendarCmd.js";
 import { runChatCommand } from "./chatCmd.js";
 import { runDay } from "./dayCmd.js";
 import { runDevCommand } from "./devCmd.js";
-import { runDoctor } from "./doctorCmd.js";
+import { DOCTOR_PARTS, runDoctor, type DoctorPart } from "./doctorCmd.js";
 import { runGoogleCommand } from "./googleCmd.js";
 import { runMailCommand } from "./mailCmd.js";
 import { runReportCommand } from "./reportCmd.js";
@@ -98,7 +98,34 @@ function secretBackendArg(): "env" | "session" | undefined {
   throw new Error(`--secret-backend inválido: ${raw} (usa env, session, keyring o vault).`);
 }
 
+/** Lo que se puede saber de la persona sin preguntarle, y su perfil actual si ya lo tiene. */
+async function cmdOnboardingDeduce() {
+  const { deduceFromAzure } = await import("../onboarding/deduce.js");
+  const access = await resolveAzureAccess({ org: arg("--org"), dataDir });
+  const [azure, profile] = await Promise.all([deduceFromAzure(access), loadProfile(dataDir)]);
+  printJson({
+    azure,
+    perfil: profile
+      ? {
+          organizacion: profile.azure.organizationUrl,
+          proyecto: profile.azure.project,
+          ocupacion: profile.workContext.occupation,
+          contexto: profile.workContext.projectContext,
+          etiqueta: profile.responsibility.responsibleTag,
+          lunesAJueves: profile.schedule.mondayToThursday,
+          viernes: profile.schedule.friday,
+          almuerzo: profile.schedule.lunchStart && profile.schedule.lunchEnd ? { start: profile.schedule.lunchStart, end: profile.schedule.lunchEnd } : undefined,
+          creaHu: profile.huCreation,
+          cierraTask: profile.taskClose,
+          cierraHu: profile.huClose,
+        }
+      : null,
+    nota: "Propuestas para confirmar con la persona: nada queda guardado. Pregunta solo lo que falte.",
+  });
+}
+
 async function cmdOnboarding() {
+  if (has("--deduce")) return cmdOnboardingDeduce();
   const answers = await readJsonFile<OnboardingAnswers>(requiredArg("--answers", "<json>"));
   const useMock = azureMock();
   // Bienvenida por stderr: stdout queda como JSON para la IA.
@@ -434,7 +461,7 @@ const RIPOR_COMMANDS: Record<string, () => Promise<void>> = {
 const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   (${RIPOR_PUBLIC_URL}; HTTP con la sesión de la persona)
   login [--paste] [--channel chrome|msedge]        inicia sesión (navegador visible una vez; --paste: header cookie oculto)
   logout | session [--check] | status             cerrar sesión local, estado de la sesión, estado del perfil y journal
-  catalog [--from-date YYYY-MM-DD] [--raw-out f]   proyectos, tareas y transportes (con un día ya reportado: IDs exactos)
+  catalog [--from-date YYYY-MM-DD | --recent] [--raw-out f]   proyectos, tareas y transportes (con un día ya reportado: IDs exactos; --recent busca el último)
   setup --answers <json> [--project …] [--task …] [--transporte …]   guarda el proyecto de ÁREA y los valores por defecto
   list [--date]                                    reportes de un día
   month [--month YYYY-MM] [--suggest]              días laborables pendientes del mes
@@ -449,7 +476,7 @@ const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   ($
 
 const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run linky -- <comando>)
   welcome                     logo y créditos (texto, para mostrar tal cual)
-  doctor [--no-browser]       estado de todo y el arreglo exacto de cada problema
+  doctor [--no-browser] [--only azure,google,ripor,chat,dev,avisos]   estado de todo y el arreglo exacto de cada problema
   day [--date] [--all] [--mail]   el día completo: Azure, Ripor, reuniones, desarrollo, borradores de chat
   alerts [--no-browser]       avisos proactivos (Ripor pendiente, PAT por vencer, Tasks estancadas…)
   reminders [--date] [--include-today]   días pendientes del registro (Ripor y Azure) y el texto del recordatorio; solo lectura
@@ -458,6 +485,7 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   report rules [--sprint] [--org]   cumplimiento de cada regla del área sobre el sprint, con lo afectado y el arreglo
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
   onboarding --answers <json> [--mock] [--secret-backend env|session|keyring|vault]   perfil de la persona
+  onboarding --deduce [--org …]   lo que se puede saber sin preguntar: nombre, proyecto, etiqueta y HU desde Azure
   plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
   preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]   HU y Tasks del día en Azure (preview)
   apply --approve --by <quien> --snapshot <hash> [--preview f]   escribe el preview aprobado (por defecto el último)
@@ -512,7 +540,10 @@ async function main() {
     case "welcome":
       return console.log(renderBanner());
     case "doctor": {
-      const r = await runDoctor({ dataDir, skipBrowser: has("--no-browser") });
+      const only = a.arg("--only")?.split(",").map((p) => p.trim());
+      const unknown = only?.find((p) => !DOCTOR_PARTS.includes(p as DoctorPart));
+      if (unknown !== undefined) throw new LinkyError(`--only inválido: ${unknown} (${DOCTOR_PARTS.join(", ")})`, "npm run linky -- doctor");
+      const r = await runDoctor({ dataDir, skipBrowser: has("--no-browser"), only: only as DoctorPart[] | undefined });
       printJson(r);
       if (!r.ok) process.exitCode = 1;
       return;

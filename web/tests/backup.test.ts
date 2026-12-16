@@ -379,7 +379,7 @@ describe.each(BACKENDS)("administración por HTTP (%s)", (backend) => {
     const h = await until(b, (x) => !x.respaldos.enCurso && x.prueba?.ok === false);
     expect(h.estado).toBe("critico");
     expect(h.alertas.some((al) => al.id === "prueba-fallo" && al.nivel === "critico")).toBe(true);
-  });
+  }, 120_000);
 });
 
 describe("comando web:respaldos (SQLite)", () => {

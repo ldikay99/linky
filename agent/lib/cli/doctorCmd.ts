@@ -6,89 +6,152 @@
 import { execFile } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { AzureSessionExpiredError } from "../azure/client.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { checkHuCeco } from "../azure/cecoHus.js";
 import { checkSprintRules } from "../azure/sprintRules.js";
 import { todayYmd } from "../planning/dates.js";
-import { lastGoogleSession } from "../browser/googleState.js";
+import { lastGoogleSession, rememberGoogleSession } from "../browser/googleState.js";
 import { openSharedBrowser } from "../browser/shared.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
-import { loadIcalAddress } from "../calendar/ical.js";
-import { hasGoogleSession } from "../chat/browser.js";
+import { loadIcalAddress, probeIcal } from "../calendar/ical.js";
+import { googleAccount, hasGoogleSession } from "../chat/browser.js";
 import { loadChatConfig } from "../chat/config.js";
+import { listAzureRepos } from "../dev/azureRepos.js";
 import { loadDevConfig } from "../dev/git.js";
 import { loadProfile } from "../profile/store.js";
+import { openRiporHttp, RiporSessionExpiredError } from "../ripor/http/index.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
-import { loadRiporProfile } from "../ripor/profileStore.js";
+import { loadOrEmptyRiporProfile, loadRiporProfile } from "../ripor/profileStore.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
 import { patReminderFor } from "../security/patLifecycle.js";
 import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 
-export type Check = { area: string; ok: boolean; detail: string; fix?: string };
+/**
+ * Por qué no está bien, para que quien lo muestra no confunda "no está conectado" con "no respondió":
+ * falta (nunca se conectó), vencida (la credencial ya no sirve), sin_respuesta (el servicio no contestó: lo conectado
+ * sigue ahí) o revisar (conectado, pero con algo por resolver).
+ */
+export type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
+export type Check = {
+  area: string;
+  ok: boolean;
+  detail: string;
+  fix?: string;
+  fallo?: Fallo;
+  /** Cuenta con la que quedó conectado (nombre o correo). */
+  cuenta?: string;
+  /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */
+  vence?: string;
+};
+
+/** Partes que se pueden revisar por separado (`doctor --only <parte>`). "avisos" es lo que no es de un conector. */
+export const DOCTOR_PARTS = ["azure", "google", "ripor", "chat", "dev", "avisos"] as const;
+export type DoctorPart = (typeof DOCTOR_PARTS)[number];
+
+/** La credencial no sirve, o el servicio no contestó: lo segundo no significa que la persona esté desconectada. */
+function falloDe(e: unknown): Fallo {
+  if (e instanceof AzureSessionExpiredError || e instanceof RiporSessionExpiredError) return "vencida";
+  const text = String((e as Error)?.message ?? e);
+  if (/credencial no válida|ya no funciona|HTTP 40[13]/i.test(text)) return "vencida";
+  return "sin_respuesta";
+}
 
 async function attempt(area: string, fn: () => Promise<Omit<Check, "area">>): Promise<Check> {
   try {
     return { area, ...(await fn()) };
   } catch (e) {
-    return { area, ok: false, detail: errorLine(e, 200) };
+    return { area, ok: false, detail: errorLine(e, 200), fallo: falloDe(e) };
   }
 }
 
-export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean }): Promise<{ ok: boolean; checks: Check[] }> {
-  const checks: Array<Check | Promise<Check | null>> = [];
-  const major = Number(process.versions.node.split(".")[0]);
-  // Node 24 sigue en mantenimiento y funciona; la versión objetivo (engines, CI y Docker) es Node 26 LTS.
-  checks.push({
-    area: "node",
-    ok: major >= 24,
-    detail: major >= 26 ? `Node ${process.versions.node}` : `Node ${process.versions.node} (recomendado: Node 26 LTS)`,
-    fix: major >= 24 ? undefined : "Instala Node.js 26 (LTS)",
-  });
-
-  checks.push(
-    attempt("navegador", async () => {
-      await import("playwright-core");
-      return { ok: true, detail: "playwright-core instalado (solo para logins y Google)" };
-    }),
-  );
-
-  checks.push(
-    attempt("llavero", async () => {
-      const store = await resolveRiporSecretStore();
-      await store.get("linky-doctor", "probe");
-      return { ok: true, detail: `secretos en ${store.backend}` };
-    }),
-  );
-
-  // Azure: cada organización conectada + perfil de trabajo + vencimiento del PAT.
-  const reg = await loadAzureOrgs(opts.dataDir);
-  if (!reg.orgs.length) {
-    checks.push({ area: "azure", ok: false, detail: "Sin organizaciones conectadas", fix: "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary" });
+/**
+ * Sesión de Ripor comprobada contra Ripor. Vencida, se renueva sola con la sesión de Google del navegador de Linky; sin
+ * abrirlo (`browser: false`) solo se dice si esa renovación será posible.
+ */
+async function checkRiporSession(dataDir: string | undefined, browser: boolean): Promise<Omit<Check, "area">> {
+  const store = await resolveRiporSecretStore();
+  const s = describeRiporSession(await loadRiporSession(store));
+  const fix = "npm run linky -- ripor login";
+  if (!s.present) return { ok: false, detail: "Sin sesión", fix, fallo: "falta" };
+  const good = { ok: true, detail: `sesión activa (${s.source}); se renueva sola al usarla`, ...(s.email ? { cuenta: s.email } : {}) };
+  if (process.env.LINKY_RIPOR_MODE === "mock") return good;
+  const profile = await loadOrEmptyRiporProfile(dataDir);
+  try {
+    await (await openRiporHttp(profile, { store })).client.getPageData();
+    return good;
+  } catch (e) {
+    if (falloDe(e) !== "vencida") return { ...good, ok: false, detail: `Ripor no respondió: ${errorLine(e, 160)}`, fallo: "sin_respuesta" };
+    // Sin navegador, sin sesión de Google o si Ripor pide algo más, no se puede renovar: entonces sí venció.
+    if (browser) {
+      const renewed = await import("./riporHttp.js").then((m) => m.openRiporHttpFresh(profile)).then(() => true, () => false);
+      if (renewed) return good;
+    } else if ((await lastGoogleSession(dataDir))?.ok) return { ...good, detail: "sesión vencida; se renueva sola con tu sesión de Google al usarla" };
+    return { ...good, ok: false, detail: "La sesión de Ripor venció", fix, fallo: "vencida" };
   }
-  for (const o of reg.orgs) {
+}
+
+export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean; only?: DoctorPart[] }): Promise<{ ok: boolean; checks: Check[] }> {
+  const checks: Array<Check | Promise<Check | null>> = [];
+  const want = (p: DoctorPart) => !opts.only || opts.only.includes(p);
+  const major = Number(process.versions.node.split(".")[0]);
+  if (want("avisos")) {
+    // Node 24 sigue en mantenimiento y funciona; la versión objetivo (engines, CI y Docker) es Node 26 LTS.
+    checks.push({
+      area: "node",
+      ok: major >= 24,
+      detail: major >= 26 ? `Node ${process.versions.node}` : `Node ${process.versions.node} (recomendado: Node 26 LTS)`,
+      fix: major >= 24 ? undefined : "Instala Node.js 26 (LTS)",
+    });
     checks.push(
-      attempt(`azure ${o.organizationUrl}${reg.primary === o.organizationUrl ? " (principal)" : ""}`, async () => {
-        const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir: opts.dataDir });
-        return { ok: true, detail: `${access.method}: ${await whoAmI(access.organizationUrl, access.auth)}` };
-      }).then((c) => (c.ok ? c : { ...c, fix: `npm run linky -- azure connect --org ${o.organizationUrl}` })),
+      attempt("navegador", async () => {
+        await import("playwright-core");
+        return { ok: true, detail: "playwright-core instalado (solo para logins y Google)" };
+      }),
+    );
+    checks.push(
+      attempt("llavero", async () => {
+        const store = await resolveRiporSecretStore();
+        await store.get("linky-doctor", "probe");
+        return { ok: true, detail: `secretos en ${store.backend}` };
+      }),
     );
   }
-  const profile = await loadProfile(opts.dataDir);
-  if (!profile) {
-    checks.push({ area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>" });
-  } else {
-    const r = patReminderFor(profile.patLifecycle);
-    checks.push({
-      area: "azure perfil",
-      ok: !r || r.level === "ok",
-      detail: `${profile.azure.project}${r ? ` · PAT: ${r.message}` : ""}`,
-      fix: r && r.level !== "ok" ? "Crea un PAT nuevo (Full access, 90 días) y ejecuta azure connect + onboarding" : undefined,
-    });
+
+  const reg = await loadAzureOrgs(opts.dataDir);
+  if (want("azure")) {
+    // Azure: cada organización conectada + perfil de trabajo + vencimiento del PAT.
+    if (!reg.orgs.length) {
+      checks.push({ area: "azure", ok: false, detail: "Sin organizaciones conectadas", fix: "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary", fallo: "falta" });
+    }
+    for (const o of reg.orgs) {
+      const vence = o.expiresOn ? { vence: o.expiresOn } : {};
+      checks.push(
+        attempt(`azure ${o.organizationUrl}${reg.primary === o.organizationUrl ? " (principal)" : ""}`, async () => {
+          const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir: opts.dataDir });
+          const cuenta = await whoAmI(access.organizationUrl, access.auth);
+          return { ok: true, detail: `${access.method}: ${cuenta}`, ...(cuenta ? { cuenta } : {}) };
+        }).then((c) => (c.ok ? { ...c, ...vence } : { ...c, ...vence, fix: `npm run linky -- azure connect --org ${o.organizationUrl}` })),
+      );
+    }
+    const profile = await loadProfile(opts.dataDir);
+    if (!profile) {
+      checks.push({ area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>", fallo: "falta" });
+    } else {
+      const r = patReminderFor(profile.patLifecycle);
+      checks.push({
+        area: "azure perfil",
+        ok: !r || r.level === "ok",
+        detail: `${profile.azure.project}${r ? ` · PAT: ${r.message}` : ""}`,
+        fix: r && r.level !== "ok" ? "Crea un PAT nuevo (Full access, 90 días) y ejecuta azure connect + onboarding" : undefined,
+        ...(r && r.level !== "ok" ? { fallo: "revisar" as const } : {}),
+      });
+    }
   }
 
-  // Reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL). Informativo: no hace fallar el diagnóstico.
-  if (reg.orgs.length) {
+  if (want("avisos") && reg.orgs.length) {
+    // Reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL). Informativo: no hace fallar el diagnóstico.
     checks.push(
       attempt("azure sprint", async () => {
         const access = await resolveAzureAccess({ dataDir: opts.dataDir });
@@ -99,10 +162,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
         return { ok: false, detail: r.hallazgos.map((h) => h.mensaje).join(" | "), fix: [...new Set(r.hallazgos.map((h) => h.arreglo))].join(" · ") };
       }),
     );
-  }
-
-  // Regla del área: HU con código mal formado o centro de costo que no corresponde. Informativo.
-  if (reg.orgs.length) {
+    // Regla del área: HU con código mal formado o centro de costo que no corresponde. Informativo.
     checks.push(
       attempt("azure ceco", async () => {
         const access = await resolveAzureAccess({ dataDir: opts.dataDir });
@@ -114,77 +174,114 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean 
     );
   }
 
-  // Ripor: setup + sesión + journal.
-  const rp = await loadRiporProfile(opts.dataDir);
-  checks.push(
-    rp?.setupComplete
-      ? { area: "ripor setup", ok: true, detail: `${rp.areaProject?.label} · ${rp.defaultTaskLabel} · ${rp.defaultTransport?.label}` }
-      : { area: "ripor setup", ok: false, detail: "Sin setup de Ripor", fix: "npm run linky -- ripor catalog --from-date <día ya reportado> && ripor setup --answers …" },
-  );
-  checks.push(
-    attempt("ripor sesión", async () => {
-      const s = describeRiporSession(await loadRiporSession(await resolveRiporSecretStore()));
-      return s.present
-        ? { ok: true, detail: `sesión guardada (${s.source}); se renueva sola al usarla` }
-        : { ok: false, detail: "Sin sesión", fix: "npm run linky -- ripor login" };
-    }),
-  );
-  const journal = riporJournalBlocksMutations(await loadRiporJournal(opts.dataDir));
-  checks.push({ area: "ripor journal", ok: !journal.blocked, detail: journal.blocked ? journal.reason! : "sin operaciones pendientes", fix: journal.blocked ? "npm run linky -- ripor reconcile" : undefined });
+  if (want("ripor")) {
+    // Ripor: setup + sesión (comprobada contra Ripor) + journal.
+    const rp = await loadRiporProfile(opts.dataDir);
+    checks.push(
+      rp?.setupComplete
+        ? { area: "ripor setup", ok: true, detail: `${rp.areaProject?.label} · ${rp.defaultTaskLabel} · ${rp.defaultTransport?.label}` }
+        : { area: "ripor setup", ok: false, detail: "Sin setup de Ripor", fix: "npm run linky -- ripor catalog --from-date <día ya reportado> && ripor setup --answers …", fallo: "falta" },
+    );
+    checks.push(attempt("ripor sesión", () => checkRiporSession(opts.dataDir, !opts.skipBrowser)));
+    const journal = riporJournalBlocksMutations(await loadRiporJournal(opts.dataDir));
+    checks.push({ area: "ripor journal", ok: !journal.blocked, detail: journal.blocked ? journal.reason! : "sin operaciones pendientes", ...(journal.blocked ? { fix: "npm run linky -- ripor reconcile", fallo: "revisar" as const } : {}) });
+  }
 
   // Procesos huérfanos (navegadores de Linky que quedaron vivos).
-  const processes = attempt("procesos", async () => {
-      const orphans = findOrphanBrowsers(opts.dataDir);
-      return orphans.length
-        ? { ok: false, detail: `${orphans.length} navegador(es) de Linky huérfanos`, fix: "npm run linky -- cleanup" }
-        : { ok: true, detail: "sin navegadores huérfanos" };
-  });
-  checks.push(processes);
+  const processes = want("avisos")
+    ? attempt("procesos", async () => {
+        const orphans = findOrphanBrowsers(opts.dataDir);
+        return orphans.length
+          ? { ok: false, detail: `${orphans.length} navegador(es) de Linky huérfanos`, fix: "npm run linky -- cleanup" }
+          : { ok: true, detail: "sin navegadores huérfanos" };
+      })
+    : null;
+  if (processes) checks.push(processes);
 
   // Google: Calendar por la dirección iCal (sin navegador) y la sesión del navegador (Gmail, Chat, Calendar completo).
-  const ical = attempt("google calendar", async () => {
-    const address = await loadIcalAddress(await resolveRiporSecretStore());
-    return address ? { ok: true, detail: `Calendar por la dirección iCal secreta (${address.calendarId})` } : { ok: false, detail: "Sin dirección iCal" };
-  });
-  checks.push(ical.then((c) => (c.ok ? c : null)));
-  if (!opts.skipBrowser) {
+  let ical: Check | undefined;
+  if (want("google")) {
+    const address = await resolveRiporSecretStore().then(loadIcalAddress, () => null);
+    if (address) {
+      const read = await attempt("google calendar", async () => {
+        await probeIcal(address.url);
+        return { ok: true, detail: `Calendar por la dirección iCal secreta (${address.calendarId})` };
+      }).then((c) => ({ ...c, cuenta: address.calendarId, ...(c.ok ? {} : { fix: "npm run linky -- calendar connect" }) }));
+      ical = read;
+      checks.push(read);
+    }
+    if (!opts.skipBrowser) {
+      checks.push(
+        attempt("google", async () => {
+          await processes; // este navegador es nuestro: no debe contarse como huérfano
+          const ctx = await openSharedBrowser({ headless: true, dataDir: opts.dataDir });
+          try {
+            const ok = await hasGoogleSession(ctx);
+            const cuenta = ok ? await googleAccount(ctx) : undefined;
+            if (cuenta) await rememberGoogleSession(ok, opts.dataDir, cuenta);
+            return ok
+              ? { ok, detail: "sesión de Google activa (Chat, Calendar, Ripor con Google)", ...(cuenta ? { cuenta } : {}) }
+              : { ok, detail: "Sin sesión de Google", fix: "npm run linky -- google login", fallo: "falta" };
+          } finally {
+            await ctx.close().catch(() => undefined);
+          }
+        }),
+      );
+    } else {
+      // Sin abrir el navegador: lo último que vio un comando que sí lo abrió. Si nunca se ha visto, no se afirma nada.
+      checks.push(
+        lastGoogleSession(opts.dataDir).then((s) =>
+          s
+            ? { area: "google", ok: s.ok, detail: s.ok ? "sesión de Google activa la última vez que se usó" : "Sin sesión de Google", ...(s.cuenta ? { cuenta: s.cuenta } : {}), ...(s.ok ? {} : { fix: "npm run linky -- google login", fallo: "falta" as const }) }
+            : null,
+        ),
+      );
+    }
+  }
+
+  if (want("chat")) {
+    const chat = await loadChatConfig(opts.dataDir);
+    const noGoogle = chat && (await lastGoogleSession(opts.dataDir))?.ok === false;
     checks.push(
-      attempt("google", async () => {
-        await processes; // este navegador es nuestro: no debe contarse como huérfano
-        const ctx = await openSharedBrowser({ headless: true, dataDir: opts.dataDir });
-        try {
-          const ok = await hasGoogleSession(ctx);
-          return ok ? { ok, detail: "sesión de Google activa (Chat, Calendar, Ripor con Google)" } : { ok, detail: "Sin sesión de Google", fix: "npm run linky -- google login" };
-        } finally {
-          await ctx.close().catch(() => undefined);
-        }
-      }),
+      !chat
+        ? { area: "chat", ok: false, detail: "Sin chat de reporte (opcional)", fix: "npm run linky -- chat login", fallo: "falta" }
+        : {
+            area: "chat",
+            ok: !noGoogle,
+            detail: noGoogle ? "Chat elegido, pero sin sesión de Google para leerlo y escribir" : `${chat.target.title ?? chat.target.url}${Object.keys(chat.templates ?? {}).length ? " · plantilla propia" : " · plantilla por defecto"}`,
+            ...(chat.target.title ? { cuenta: chat.target.title } : {}),
+            ...(noGoogle ? { fix: "npm run linky -- google login", fallo: "vencida" as const } : {}),
+          },
     );
   }
-  if (opts.skipBrowser) {
-    // Sin abrir el navegador: lo último que vio un comando que sí lo abrió. Si nunca se ha visto, no se afirma nada.
-    checks.push(
-      lastGoogleSession(opts.dataDir).then((s) =>
-        s ? { area: "google", ok: s.ok, detail: s.ok ? "sesión de Google activa la última vez que se usó" : "Sin sesión de Google", ...(s.ok ? {} : { fix: "npm run linky -- google login" }) } : null,
-      ),
-    );
-  }
-  const chat = await loadChatConfig(opts.dataDir);
-  checks.push(
-    chat
-      ? { area: "chat", ok: true, detail: `${chat.target.title ?? chat.target.url}${Object.keys(chat.templates ?? {}).length ? " · plantilla propia" : " · plantilla por defecto"}` }
-      : { area: "chat", ok: false, detail: "Sin chat de reporte (opcional)", fix: "npm run linky -- chat login" },
-  );
 
   // Repositorios (opcional): solo aparece si la persona vinculó alguno; sin repos, el conector queda como opcional.
-  const dev = await loadDevConfig(opts.dataDir).catch(() => null);
-  const devCount = (dev?.azure?.length ?? 0) + (dev?.repos.length ?? 0);
-  if (devCount) checks.push({ area: "dev", ok: true, detail: `${devCount} repositorio${devCount === 1 ? "" : "s"} vinculado${devCount === 1 ? "" : "s"}` });
-  checks.push(linkyUpdateCheck());
+  if (want("dev")) {
+    const dev = await loadDevConfig(opts.dataDir).catch(() => null);
+    const linked = dev?.azure ?? [];
+    const total = linked.length + (dev?.repos.length ?? 0);
+    if (total) {
+      checks.push(
+        attempt("dev", async () => {
+          const lost: string[] = [];
+          for (const org of new Set(linked.map((r) => r.org))) {
+            const access = await resolveAzureAccess({ org, dataDir: opts.dataDir });
+            const seen = new Set((await listAzureRepos({ organizationUrl: access.organizationUrl, auth: access.auth })).map((r) => r.id));
+            lost.push(...linked.filter((r) => r.org === org && !seen.has(r.id)).map((r) => r.name));
+          }
+          const count = `${total} repositorio${total === 1 ? "" : "s"} vinculado${total === 1 ? "" : "s"}`;
+          return lost.length
+            ? { ok: false, detail: `${count}; tu token ya no ve ${lost.join(", ")}`, fix: "npm run linky -- dev azure", fallo: "revisar" }
+            : { ok: true, detail: count };
+        }),
+      );
+    }
+  }
+  if (want("avisos")) checks.push(linkyUpdateCheck());
 
   // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
   // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
-  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...((await ical).ok ? ["google"] : [])]);
+  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...(ical?.ok ? ["google"] : [])]);
   const done = (await Promise.all(checks)).filter((c) => c !== null);
   return { ok: done.filter((c) => !informative.has(c.area)).every((c) => c.ok), checks: done };
 }
