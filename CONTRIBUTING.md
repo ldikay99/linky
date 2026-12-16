@@ -78,7 +78,7 @@ No usa red ni PAT.
 Al agregar un escenario, usa `crearMundo()` de `tests/regresion/mundo.ts`; sus pruebas llaman a `w.cli(...)` o
 `w.mcp()` y revisan lo que llegó a cada servidor simulado.
 
-El CI (`.github/workflows/ci.yml`) corre en Windows, macOS y Linux: typecheck, pruebas, `scan`, los dos demos y
+El CI (`.github/workflows/ci.yml`) corre en Windows y Linux: typecheck, pruebas, `scan`, los dos demos y
 `npm audit` del núcleo; typecheck, pruebas, build y `npm audit` de la web; las pruebas de la web contra PostgreSQL y
 el build de la imagen Docker.
 
