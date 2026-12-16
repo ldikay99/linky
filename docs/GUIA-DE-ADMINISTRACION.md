@@ -48,7 +48,7 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
    `LINKY_TLS="/certs/linky.crt /certs/linky.key"` en `.env.servidor` y vuelve a correr `./servidor.sh instalar`.
 3. **Inteligencia artificial.** Conecta el proveedor en el panel **Inteligencia artificial**, o en `.env.servidor` con la
    clave en `.secrets/ai.key`. El panel manda sobre el archivo.
-4. **Continuar con Google** (opcional): [cómo activarlo](#continuar-con-google).
+4. **Google.** Publica el [puente](#puente-de-google) (sin Google Cloud) o activa [Continuar con Google](#continuar-con-google).
 5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
    núcleo; las demás esperan turno. Los procesos quedan listos un par de minutos para la misma persona (unos 80 MB cada uno) y salen
    si otra necesita el lugar. Con `LINKY_WEB_MEMORIA=2g` caben 10 a la vez y con `4g`, 25.
@@ -57,10 +57,15 @@ Los puertos se publican solo en `LINKY_SERVER_IP` y el proxy atiende únicamente
 variables: [web/README.md](../web/README.md#envservidor). En Windows con Docker Desktop se usa `npm run servidor:up`
 ([pasos](../web/README.md#instalar)).
 
+### Puente de Google
+
+Calendar, correos del día y hojas de cálculo de cada persona, sin costo y sin Google Cloud. Necesita que Linky esté publicada en
+internet con `https`. Se publica una vez desde **Personas → Plataforma → Puente de Google**, donde están los pasos y el código;
+ahí mismo se ve cuántas personas están conectadas. Permisos, cuotas, hojas y prueba: [PUENTE-DE-GOOGLE.md](PUENTE-DE-GOOGLE.md).
+
 ### Continuar con Google
 
-Con esto cada persona conecta Calendar y Gmail con un clic. Sin esto, pega la dirección iCal de su Calendar y no tiene
-Gmail. Lo activa quien administra el Google Cloud de la empresa:
+Conecta Calendar y Gmail con un clic y tiene prioridad sobre el puente. Lo activa quien administra el Google Cloud de la empresa:
 
 1. El nombre del servidor debe ser un dominio real (`linky.empresa.com`), aunque solo exista en el DNS interno: Google no
    acepta nombres `.local` ni direcciones IP.
@@ -126,6 +131,8 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 | Secreto de la aplicación de Google | `.secrets/google.secret` |
 | Certificado del área | `.secrets/tls/` |
 | PAT, sesión de Ripor y permiso de Google (o dirección iCal) de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
+| Llave del puente de Google de cada persona | En las propiedades de esa persona en Apps Script; en la base, solo su huella |
+| Enlaces de Google Chat | En la base, cifrados por persona |
 
 Reglas:
 

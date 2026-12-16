@@ -18,6 +18,7 @@ técnico en `docs/REFERENCIA-RIPOR.md`.
   puede, pide `ripor login`.
 - Alternativa sin navegador: `ripor login --paste` (la persona pega, con entrada oculta, la cabecera `cookie` de
   ripor.co o la petición copiada como cURL; sin terminal, `LINKY_RIPOR_SESSION_INPUT`).
+- En el servidor del área no se abre un navegador: la persona conecta en **Conectores → Ripor** y el servidor mantiene la sesión.
 - Nunca pidas, leas, copies ni guardes cookies o tokens en el chat, el repo, archivos o logs. Si la persona los pega en
   el chat, dile que cierre sesión en ripor.co para invalidarlos.
 

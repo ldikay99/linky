@@ -22,6 +22,9 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Cookies de sesión de Ripor | Secreto | Llavero o bóveda | Igual que el PAT |
 | Sesión de Google | Secreto | Perfil del navegador de Linky (`<datos>/browser-profiles/`) | Carpeta de la persona fuera del repositorio; cookies cifradas por el navegador |
 | Permiso de la cuenta de Google (refresh token de «Continuar con Google») | Secreto | Llavero o bóveda | Igual que el PAT; solo lectura de Calendar y Gmail. Desconectar lo borra y lo revoca en Google. El de acceso dura una hora y no se escribe a disco |
+| Llave del puente de Google de cada persona | Secreto | Sus propiedades en Apps Script; en la base, solo su huella | 256 bits al azar, en la cabecera `Authorization` sobre `https`; se revoca al desconectar, desactivar la cuenta, cambiar su correo o borrar sus datos |
+| Código para conectar Google o Ripor | Secreto | En la base, solo su huella | Un solo uso, 10 minutos y una sola persona |
+| Enlace entrante de un espacio de Google Chat | Secreto | Base de la web (`chat_spaces`) | AES-256-GCM con la clave de quien lo puso; solo `https://chat.googleapis.com`; no se vuelve a mostrar |
 | Dirección secreta iCal de Google Calendar | Secreto | Llavero o bóveda | Igual que el PAT; la web no la devuelve y su clave (`private-…`) se redacta de los errores. Quien la tiene lee el calendario: si se filtra, se restablece en Google Calendar |
 | Clave maestra de la web | Secreto | Llavero, variable de entorno o secreto de Docker (`.secrets/master.key`, `0600`) | Nunca en la base ni en los datos |
 | Llaves de los proveedores de IA (panel del admin) | Secreto | Base de la web (`ai_providers`) | AES-256-GCM con la clave de la plataforma derivada de la maestra y el proveedor como dato asociado; nunca vuelven a salir, solo su comienzo enmascarado |
@@ -35,8 +38,9 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Memoria y fragmentos de conversaciones (texto y vector) | Personal confidencial | Base de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un secreto |
 | Mensajes entre personas y solicitudes al líder | Personal confidencial | Base de la web (`people_messages`, `leader_requests`) | AES-256-GCM con la clave de quien escribe o pide, id del registro como dato asociado; solo lo ven quien escribe y quien recibe |
 | Automatizaciones, su historial y avisos | Personal confidencial | Base de la web (`automations`, `automation_runs`, `notices`) | AES-256-GCM con la clave de la persona dueña, id del registro como dato asociado. La vista previa que espera permiso va a la carpeta de trabajo de la persona y se borra al decidir |
-| Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta | La exportación ZIP o el iCal se leen en memoria; no se escriben a disco |
-| Correos del día (asunto, personas, fragmento) | Personal confidencial | Solo en memoria durante la consulta | El cuerpo completo solo se lee de los correos de Azure sobre el PAT |
+| Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta; con el puente, base de la web (`google_data`) | La exportación ZIP o el iCal se leen en memoria. Con el puente, AES-256-GCM con la clave de la persona; al comando llegan en un archivo cifrado con una llave de esa llamada, que se borra al terminar |
+| Correos del día (asunto, personas, fragmento) | Personal confidencial | Solo en memoria durante la consulta; con el puente, base de la web (`google_data`), sin fragmento | Igual. El puente usa el permiso `gmail.metadata`: Google no le entrega el cuerpo. Sin el puente, el cuerpo completo solo se lee de los correos de Azure sobre el PAT |
+| Hojas de cálculo: vínculos, con quién se comparten, lecturas y cambios | Personal confidencial | Base de la web (`sheets`, `sheet_shares`, `google_tasks`) | AES-256-GCM con la clave de su dueña (lo compartido, con la de quien comparte; lo ven las dos) |
 | Previews de escrituras (`last-*.json`; en la web, `preview-*.json` y `ripor-preview-*.json`) | Personal confidencial | `<datos>`; en la web, `scratch/` de la persona en `LINKY_WEB_DATA_DIR` | `0600`, escritura atómica |
 | Journal de Ripor (`ripor-journal.json`) y registro de operaciones de Azure (`idempotency.json`) | Personal confidencial | `<datos>` | `0600` |
 | Borradores de mensajes del día (`drafts/`) | Personal confidencial | `<datos>` | Carpeta `0700`, archivos `0600` |
@@ -64,6 +68,7 @@ Docker (Linux) aplican `0600` y `0700`.
 |---|---|
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
+| Hojas de cálculo de Google | Las celdas aprobadas |
 | Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
@@ -157,6 +162,8 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Journal de Ripor | Sin límite | Cerradas: 90 días; abiertas: hasta conciliarlas |
 | Registro de operaciones de Azure y de mensajes de chat | Sin plazo | 90 días |
 | Adjuntos de reuniones (`evidence/<fecha>/`) | Sin plazo | 30 días |
+| Calendario y correos que trae el puente | 7 días desde que se leyeron; al desconectar. Purga cada hora | Igual |
+| Cambios en hojas de cálculo | 30 días; los que están sin confirmar, hasta que la persona lo diga. Lecturas y propuestas sin aplicar, un día | Igual |
 | Perfil del navegador de Linky | Mientras exista la carpeta | Se borra al desconectar o al retirar a la persona |
 | Tokens y sesiones de servicios | Hasta desconectar o vencer | Igual |
 | Auditoría y accesos a secretos en la base | Sin plazo | 12 meses |
@@ -172,10 +179,10 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 |---|---|---|
 | Borrar una conversación | La conversación, sus aprobaciones, sus fragmentos de memoria y los adjuntos que solo ella usa | Sus previews (del día y de Ripor) y las copias descifradas en `scratch` |
 | Borrar un recuerdo o todos | Los recuerdos | Los fragmentos (se van con su conversación) |
-| Borrar mis datos | Conversaciones, aprobaciones, memoria, adjuntos y, si tiene espacio propio en la web (`users/<id>`), ese espacio completo: bóveda, perfiles del navegador, previews, journals, adjuntos de reuniones y `scratch`. Antes cierra sus navegadores de Linky. En la base, además, recordatorios, mensajes que escribió y solicitudes que envió, automatizaciones con su historial y avisos. La auditoría guarda los conteos | La cuenta y sus sesiones; los mensajes que recibió, cifrados con la clave de quien los escribió |
+| Borrar mis datos | Conversaciones, aprobaciones, memoria, adjuntos y, si tiene espacio propio en la web (`users/<id>`), ese espacio completo: bóveda, perfiles del navegador, previews, journals, adjuntos de reuniones y `scratch`. Antes cierra sus navegadores de Linky. En la base, además, recordatorios, mensajes que escribió y solicitudes que envió, automatizaciones con su historial, avisos, la llave del puente de Google con lo que trajo, sus hojas vinculadas y su enlace de Google Chat. La auditoría guarda los conteos | La cuenta y sus sesiones; los mensajes que recibió, cifrados con la clave de quien los escribió |
 | Desconectar Azure (`azure logout --org`) | El PAT de esa organización, su cookie de sesión, la cookie de sesión anterior a las organizaciones y su registro | El PAT sin organización (cuenta `pat`) y el token en Azure, hasta que la persona lo revoque |
 | Desconectar Ripor | La sesión guardada | La sesión en ripor.co |
-| Desconectar Google | Cierra la sesión de Google en el perfil | La carpeta del perfil |
+| Desconectar Google | Cierra la sesión de Google en el perfil. Con el puente, borra la llave y lo leído; el puente quita su activador en la siguiente vuelta | La carpeta del perfil. El permiso en Google se quita en myaccount.google.com/permissions |
 
 - Owner en el equipo de la persona usa su `~/.linky` de siempre (en `multi` y en `single`): "Borrar mis datos" no toca esa carpeta ni sus credenciales
   y en disco borra solo `scratch/<id>`.

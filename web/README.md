@@ -59,10 +59,17 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 | Servicio | Qué se pega |
 | --- | --- |
 | Azure DevOps | Su PAT |
-| Ripor | Una petición a `ripor.co/u/horas` copiada como cURL (F12 → Red); Linky guarda solo las cookies de sesión |
-| Google | Nada: **Continuar con Google** conecta Calendar y Gmail. Si el servidor no lo tiene [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), la dirección secreta de su Calendar en formato iCal (sin Gmail) |
+| Ripor | Nada: **Conectar Ripor** crea un botón de un solo uso que se pulsa en ripor.co. Alternativa: una petición copiada como cURL |
+| Google | Nada: **Conectar Google** por el [puente](../docs/PUENTE-DE-GOOGLE.md) (Calendar, Gmail y hojas de cálculo) o **Continuar con Google** si está [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), que tiene prioridad. Alternativa: la dirección secreta iCal (solo Calendar) |
+| Google Chat | El enlace entrante (webhook) del espacio; el líder puede ponerlo para su equipo. Solo envía |
 
-Google Chat usa la sesión de Google del navegador de Linky: funciona solo desde Linky en el equipo de la persona.
+Con la web publicada, los comandos corren con `LINKY_NO_BROWSER=1`: ninguno abre un navegador.
+
+**Puente de Google.** `server/puente/` recibe las vueltas del Apps Script de cada persona (`POST /api/puente/*`). Esas rutas no
+llevan sesión: cada una exige una llave por persona (se guarda su huella) o un código de un solo uso, con límite por dirección y
+por persona. Lo leído queda cifrado en la base y llega a cada comando en un archivo cifrado que dura esa llamada.
+
+**Ripor siempre conectado.** `server/puente/keepRipor.ts` usa la sesión de cada persona una vez al día para que no venza.
 
 **Estado de los conectores.** `GET /api/connectors/:id` revisa uno solo (`doctor --only <id>`) y el panel lo muestra apenas
 responde. Distingue lo que nunca se conectó, lo que venció y lo que no respondió: si una revisión falla, queda el último
