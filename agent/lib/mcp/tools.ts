@@ -520,10 +520,13 @@ const DEFINITIONS: ToolDef[] = [
     description:
       "Envíos a Google Chat que quedaron inciertos: lee el chat de destino (como chat_read) y marca cada uno sent si está publicado o not_sent si no. " +
       "No publica nada; un not_sent se reenvía con chat_draft y chat_send con la aprobación de la persona. Si la lectura falla, sigue incierto.",
-    properties: { id: str("snapshotHash del envío (por defecto, todos los inciertos).") },
+    properties: {
+      id: str("snapshotHash del envío (por defecto, todos los inciertos)."),
+      seen: { type: "string", enum: ["yes", "no"], description: "Si el chat no se puede leer: lo que dijo la persona al mirar si el mensaje está publicado." },
+    },
     browser: true,
     timeoutMs: 180_000,
-    toArgs: (p) => build(["chat", "reconcile"], p, { id: "id" }),
+    toArgs: (p) => build(["chat", "reconcile"], p, { id: "id", seen: "seen" }),
   },
 ];
 
