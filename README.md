@@ -67,7 +67,7 @@ flujo de datos y módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 La misma Linky como chat: conectores cifrados, adjuntos con visor, dictado por voz, memoria por persona y aprobación
 de cada escritura con una tarjeta. La mascota de LinkTIC acompaña la bienvenida y los estados vacíos. Corre en el
 equipo de la persona (`npm run web:install && npm run web`), en Docker (`npm run docker:up`) o en el servidor del área
-(`npm run servidor:up`). Instalación y operación: [web/README.md](web/README.md).
+(`./servidor.sh instalar`). Instalación y operación: [guía de administración](docs/GUIA-DE-ADMINISTRACION.md).
 
 <table>
   <tr>
@@ -118,7 +118,7 @@ npm run linky -- azure connect --org https://dev.azure.com/<org> --primary   # p
 npm run linky -- onboarding --answers <respuestas.json>                       # perfil de la persona
 npm run linky -- google login                                                 # Calendar, Gmail, Chat y Ripor con Google
 npm run linky -- ripor login
-npm run linky -- ripor catalog --from-date <día ya reportado>
+npm run linky -- ripor catalog --recent                                      # lo de tu último día reportado
 npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "<proyecto de área>" --transporte "<transporte>"
 npm run linky -- doctor                                                       # estado y arreglo de cada problema
 ```
@@ -136,7 +136,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | Comando | Herramienta MCP | Qué hace |
 |---|---|---|
 | `welcome` | `linky_welcome` | Logo y créditos |
-| `doctor [--no-browser]` | `linky_doctor` | Estado de cada conexión y el comando que arregla cada problema |
+| `doctor [--no-browser] [--only <partes>]` | `linky_doctor` | Estado de cada conexión (cuenta, vencimiento y si falta, venció o no respondió) y el comando que arregla cada problema; `--only azure,google,ripor,chat,dev,avisos` revisa solo esas |
 | `day [--date] [--all] [--mail]` | `linky_day` | El día completo: Azure, reuniones, Ripor, desarrollo, borradores de chat; `fuentes` dice qué no cargó |
 | `alerts` | `linky_alerts` | Ripor pendiente (día y mes), PAT por vencer, Tasks estancadas, eventos sin clasificar, navegadores huérfanos |
 | `reminders [--date] [--include-today]` | `linky_reminders` | Días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar) y el texto del recordatorio; solo lectura, para programarlo ([Manual de uso](docs/MANUAL-DE-USO.md#recordatorios-del-registro-diario)) |
@@ -175,7 +175,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `ripor status` / `ripor session` | `ripor_status` / `ripor_session` | Perfil de Ripor, journal y sesión |
 | `ripor check` / `ripor gate` | `ripor_check` / `ripor_gate` | Modo navegador guiado ([docs/BROWSER-MCP.md](docs/BROWSER-MCP.md)) |
 | `calendar day` | `calendar_day` | Reuniones del día con Meet y adjuntos |
-| `calendar meetings` / `confirm` / `ignore` | `calendar_meetings` / `calendar_confirm` / `calendar_ignore` | Qué eventos son reuniones de trabajo |
+| `calendar meetings [--weeks N]` / `confirm` / `ignore` | `calendar_meetings` / `calendar_confirm` / `calendar_ignore` | Qué eventos son reuniones de trabajo; `--weeks` trae cada título de las últimas semanas una vez |
 | `calendar download` | `calendar_download` | Descarga adjuntos de reuniones a `~/.linky/evidence/<fecha>/` |
 | `mail day [--received \| --all]` | `mail_day` | Correos del día (enviados por defecto) |
 | `dev day` / `dev repos` | `dev_day` / `dev_repos` | Commits y PRs del día; repos vinculados |
@@ -187,7 +187,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
 `calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
-`chat login|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure), `onboarding`, `browser setup|status`, `mcp`, `mcp-config`.
+`google connect|disconnect` («Continuar con Google» de la web), `chat login|disconnect|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure),
+`onboarding` (con `--deduce`, lo que se sabe de la persona por su Azure, sin guardar nada), `browser setup|status`, `mcp`, `mcp-config`.
 
 Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_task_target_apply`, `azure_hours_apply`, `ripor_apply`,
 `ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.

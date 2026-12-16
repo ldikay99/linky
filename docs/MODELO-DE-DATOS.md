@@ -428,7 +428,7 @@ valor.
 | `user_id` | `uuid` | sí | persona dueña del secreto; null en los del equipo (clave maestra, clave de la IA, contraseña de la base). **Sin** llave a `users` | no |
 | `actor` | `text` | no | `web`, `cli` o `mcp`: proceso que accedió | no |
 | `pid` | `integer` | sí | id del proceso | no |
-| `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `google.calendar-ical`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
+| `secret` | `text` | no | nombre de una lista fija (`azure.pat`, `azure.web-session`, `ripor.session`, `google.calendar-ical`, `google.account`, `web.master-key`, `web.vault-key`, `ai.api-key`, `database.password`, `other`) con ámbito opcional (`azure.pat:<organización>`) | no |
 | `action` | `text` | no | `read`, `write` o `delete` | no |
 | `result` | `text` | no | `ok`, `missing` o `error` | no |
 | `backend` | `text` | no | formato `^[a-z]{1,20}$`; el código usa `keyring`, `vault`, `env`, `file`, `session` y `derived` | no |

@@ -34,12 +34,12 @@ imprime. El asistente sigue [AGENTS.md](../AGENTS.md); solo dile: "Haz el onboar
 
 Con tu asistente o por comandos, en este orden:
 
-1. **Azure DevOps.** `azure connect --org https://dev.azure.com/<org> --primary` y luego `onboarding --answers <json>`
-   con tu proyecto, rol y horario.
+1. **Azure DevOps.** `azure connect --org https://dev.azure.com/<org> --primary`, `onboarding --deduce` (propone tu
+   proyecto, tu etiqueta y en qué trabajas) y `onboarding --answers <json>` con lo que confirmes.
 2. **Google.** `google login`, una sola vez: habilita Calendar, Gmail, Chat y el inicio de sesión de Ripor.
-3. **Ripor.** `ripor login`, `ripor catalog --from-date <día ya reportado>` y `ripor setup` con el proyecto de tu área.
+3. **Ripor.** `ripor login`, `ripor catalog --recent` (lo de tu último día reportado) y `ripor setup` con el proyecto de tu área.
 4. **Chat (opcional).** Si tu equipo reporta inicio y cierre de jornada en Google Chat: `chat login` y `chat template`.
-5. **Reuniones.** `calendar meetings`: confirma cuáles eventos son reuniones de trabajo.
+5. **Reuniones.** `calendar meetings --weeks 3`: confirma cuáles eventos son reuniones de trabajo.
 6. **Desarrollo (opcional).** Si programas: `dev azure` busca tus repos en Azure con tu mismo token.
 7. **Revisión.** `doctor` debe quedar en verde.
 

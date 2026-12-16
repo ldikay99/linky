@@ -9,7 +9,7 @@ export type Slots = { run<T>(userId: string, fn: () => Promise<T>): Promise<T>; 
 
 const MB = 1024 * 1024;
 /** Lo que ocupa la web y lo que llega a ocupar cada proceso del CLI. */
-const BASE_MB = 512, EACH_MB = 130;
+const BASE_MB = 512, EACH_MB = 140;
 
 /** Dos por núcleo y nunca más de los que caben en la memoria del contenedor: pasarse de ella lo mata con todos adentro. */
 export function defaultSlots(cores = availableParallelism(), limitBytes = process.constrainedMemory(), total = totalmem()): number {

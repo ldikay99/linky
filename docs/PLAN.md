@@ -6,22 +6,6 @@ Lo que el código no hace todavía. El alcance de la versión del área está en
 aprobación de hoy, en [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Al terminar cada punto se actualiza el documento que
 lo describe y se quita de aquí.
 
-## Conectores
-
-- [ ] Cada conector se valida al guardarlo y muestra cuenta, vencimiento, última revisión y un error claro, con
-  refrescar y desconectar en todos.
-- [ ] Azure se ve desconectado estando conectado cuando `doctor` tarda o falla (`mapDoctor([])`); `azure/orgs` se traga
-  sus errores y `unreadable` no se muestra.
-- [ ] Ripor y Calendar salen activos sin validar la sesión ni la dirección; Google Chat no se puede desconectar; Gmail
-  no tiene estado propio.
-
-## Onboarding
-
-- [ ] Una cosa a la vez, en lenguaje simple y retomable, en vez del formulario de 13 campos.
-- [ ] Deducir en vez de preguntar: nombre, correo, proyecto, HU y etiquetas desde Azure; proyecto de área, tarea y
-  transporte desde el último día reportado en Ripor; zona horaria del navegador; reuniones de varias semanas. El rol
-  no se pregunta: lo asigna el administrador.
-
 ## Archivos y documentos
 
 - [ ] Recibir cualquier archivo suelto: todas las imágenes (incluidas HEIC, HEIF, AVIF, TIFF y RAW de iPhone y Apple)

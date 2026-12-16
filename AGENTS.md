@@ -28,14 +28,15 @@ En este orden; pregunta solo lo que falte.
 1. `azure connect --org <url> --primary` (PAT con entrada oculta; recomendar Full access y 90 días). Cada
    organización adicional, con su propio PAT. El vencimiento no se le pregunta a la persona: Linky lo lee del correo
    que Azure envía al crear el token (`azure expires --from-mail`); sin correo, lo detecta cuando el token deja de
-   funcionar. Luego `onboarding --answers <json>` con datos reales de la persona, sin `patExpiresOn`: toma el
-   vencimiento que registró `azure connect` (ver [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md)).
+   funcionar. Antes de preguntar, `onboarding --deduce`: nombre, proyecto, HU, etiqueta de su líder y de qué trata su
+   trabajo salen de su Azure; la persona solo confirma, una cosa a la vez. Luego `onboarding --answers <json>` con lo
+   confirmado, sin `patExpiresOn`: toma el vencimiento que registró `azure connect` (ver [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md)).
 2. `google login` (una vez): habilita Calendar, Gmail, Chat y el inicio de sesión de Ripor con Google.
-3. `ripor login` → `ripor catalog --from-date <día ya reportado>` → `ripor setup` (proyecto de área, distinto de los
-   proyectos de Azure).
+3. `ripor login` → `ripor catalog --recent` (proyecto de área, tarea y transporte de su último día reportado) →
+   `ripor setup` con lo que confirme. El proyecto de área es distinto de los de Azure.
 4. Opcional: pregunta si su equipo reporta inicio y cierre de jornada en Google Chat. Solo si dice que sí:
    `chat login` (chat de reporte) y `chat template` con el formato de su área.
-5. `calendar meetings`: pregunta cuáles eventos son reuniones de trabajo (`calendar confirm|ignore --title`).
+5. `calendar meetings --weeks 3`: pregunta cuáles eventos son reuniones de trabajo (`calendar confirm|ignore --title`).
 6. Opcional, si desarrolla: `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin
    carpetas ni rutas); muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`.
 7. `doctor` debe quedar en verde (chat y actualizaciones de Linky son informativos: no lo hacen fallar).

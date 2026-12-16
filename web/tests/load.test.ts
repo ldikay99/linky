@@ -75,7 +75,7 @@ describe("cupo de procesos", () => {
     const GB = 1024 ** 3;
     expect(defaultSlots(4, undefined, 16 * GB)).toBe(8);
     expect(defaultSlots(4, 2 ** 63, 16 * GB)).toBe(8); // sin límite
-    expect(defaultSlots(16, 2 * GB, 32 * GB)).toBe(11); // por núcleos serían 32
+    expect(defaultSlots(16, 2 * GB, 32 * GB)).toBe(10); // por núcleos serían 32
     expect(defaultSlots(2, 4 * GB, 8 * GB)).toBe(6);
     expect(defaultSlots(8, GB / 2, 8 * GB)).toBe(2);
   });

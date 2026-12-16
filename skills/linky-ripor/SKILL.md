@@ -24,7 +24,7 @@ técnico en `docs/REFERENCIA-RIPOR.md`.
 ## Configuración (una vez)
 
 1. `npm run linky -- ripor login`
-2. `npm run linky -- ripor catalog --from-date <YYYY-MM-DD de un reporte que ya exista>`: IDs exactos de proyecto,
+2. `npm run linky -- ripor catalog --recent` (o `--from-date <YYYY-MM-DD>`): IDs exactos de proyecto,
    tarea y transporte, guardados en `ripor-setup-answers.json`. Sin reporte previo: `ripor catalog` (heurístico) y
    confirmar con la persona.
 3. Pregunta y confirma (nunca copies valores de otra persona ni de ejemplos):

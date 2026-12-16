@@ -21,6 +21,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Cookie de sesión de Azure (`azure login`) | Secreto | Llavero o bóveda | Igual que el PAT |
 | Cookies de sesión de Ripor | Secreto | Llavero o bóveda | Igual que el PAT |
 | Sesión de Google | Secreto | Perfil del navegador de Linky (`<datos>/browser-profiles/`) | Carpeta de la persona fuera del repositorio; cookies cifradas por el navegador |
+| Permiso de la cuenta de Google (refresh token de «Continuar con Google») | Secreto | Llavero o bóveda | Igual que el PAT; solo lectura de Calendar y Gmail. Desconectar lo borra y lo revoca en Google. El de acceso dura una hora y no se escribe a disco |
 | Dirección secreta iCal de Google Calendar | Secreto | Llavero o bóveda | Igual que el PAT; la web no la devuelve y su clave (`private-…`) se redacta de los errores. Quien la tiene lee el calendario: si se filtra, se restablece en Google Calendar |
 | Clave maestra de la web | Secreto | Llavero, variable de entorno o secreto de Docker (`.secrets/master.key`, `0600`) | Nunca en la base ni en los datos |
 | Llaves de los proveedores de IA (panel del admin) | Secreto | Base de la web (`ai_providers`) | AES-256-GCM con la clave de la plataforma derivada de la maestra y el proveedor como dato asociado; nunca vuelven a salir, solo su comienzo enmascarado |

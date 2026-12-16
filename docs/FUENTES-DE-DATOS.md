@@ -47,13 +47,16 @@ defecto).
 
 ## Google Calendar y Drive
 
-- **Conexión:** exportación oficial del calendario (ICS en ZIP) con la sesión de Google del navegador de Linky, sin
+- **Conexión con «Continuar con Google»:** la API de Calendar con el permiso `calendar.events.readonly` de la persona; no
+  usa el navegador. También lee Gmail (`gmail.readonly`).
+- **Conexión con el navegador o la dirección iCal:** exportación oficial del calendario (ICS en ZIP) con la sesión de Google del navegador de Linky, sin
   ventana; el ZIP se lee en memoria. Si la exportación no llega, la vista del día de Calendar (hora, título y
   respuesta; sin adjuntos, Meet ni enlaces). Sin navegador o sin sesión de Google, la dirección secreta en formato
   iCal que conectó la persona (`calendar connect`; en la web, **Conectores → Google**): un GET por HTTPS a
   `calendar.google.com`, sin redirecciones, con tiempo y tamaño máximos; trae su calendario principal y los festivos
   salen del calendario de Colombia.
-- **Credencial:** la dirección iCal, en el servicio `linky-google-calendar`.
+- **Credencial:** el permiso de la cuenta, en el servicio `linky-google-oauth`; la dirección iCal, en
+  `linky-google-calendar`.
 - **Lee:** de los eventos del día, título, horario, recurrencia, respuesta de la persona, organizador, número de
   asistentes, enlace de Meet, adjuntos de Drive y enlaces de la descripción; festivos si la persona tiene ese
   calendario.

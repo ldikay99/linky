@@ -50,7 +50,7 @@ revisar() {
   local cpus ram disco raiz
   cpus="$(nproc)"; ram="$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)"
   [ "$cpus" -ge 2 ] && bien "$cpus núcleos" || aviso "$cpus núcleo: con varias personas a la vez irá lento (mejor 4)."
-  [ "$ram" -ge "$MIN_RAM_MB" ] && bien "$((ram / 1024)) GB de memoria" || mal "Solo hay $ram MB de memoria: se necesitan 4 GB (8 GB para más de 15 personas)."
+  [ "$ram" -ge "$MIN_RAM_MB" ] && bien "$((ram / 1024)) GB de memoria" || mal "Solo hay $ram MB de memoria: se necesitan 4 GB (mejor 8)."
   raiz="$(docker info --format '{{.DockerRootDir}}')"; disco="$(df -BG --output=avail "$raiz" 2>/dev/null | tail -1 | tr -dc '0-9' || true)"
   if [ -z "$disco" ]; then aviso "No se pudo leer el espacio libre de $raiz."
   elif [ "$disco" -ge "$MIN_DISCO_GB" ] || [ -n "$(compose images -q 2>/dev/null || true)" ]; then bien "$disco GB libres"

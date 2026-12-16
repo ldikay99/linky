@@ -45,27 +45,42 @@ Usa la web de Linky.
 2. Entra con ellos: Linky te pide cambiarla antes de seguir. La nueva, distinta de la inicial, tiene de 12 a 128
    caracteres, sin ser una contraseña común ni contener tu correo o nombre.
 3. Después entras con tu correo y tu contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
-4. La **bienvenida** te guía por la configuración inicial, en este orden:
+4. Linky mira primero en tu Azure, tu Ripor y tu calendario, y te pregunta una cosa a la vez. Casi todo es confirmar:
 
-| Paso | Qué haces |
+| Pregunta | De dónde sale la propuesta |
 |---|---|
 | Azure DevOps | Conectas tu organización con un token personal (PAT) |
-| Tu perfil | Proyecto, a qué te dedicas, horario y quién crea las HU y cierra tus Tasks |
-| Google | Calendar, Gmail y acceso a Ripor con tu cuenta |
-| Ripor | Inicio de sesión; luego el asistente configura tu proyecto de área |
-| Google Chat | Opcional: solo si tu equipo reporta inicio y cierre de jornada ahí |
-| Reuniones | Marcas cuáles eventos son reuniones de trabajo |
-| Revisión | Ves qué quedó listo y qué falta, con un botón **Completar** en cada pendiente |
+| Proyecto | Donde tienes más Tasks |
+| Etiqueta de tu líder | La que llevan tus Tasks, o la del líder que te asignó el admin |
+| A qué te dedicas | Lo escribes tú; en qué trabajas sale de tu proyecto y tus HU |
+| Horario | El de la jornada, para confirmar o cambiar |
+| Google | Conectas tu cuenta |
+| Ripor | El proyecto, la tarea y el transporte de tu último día reportado |
+| Reuniones | Los eventos de tus últimas tres semanas: marcas cuáles son de trabajo |
+| Google Chat | Solo en tu equipo, si avisan ahí la entrada y la salida |
+| Repositorios | Solo si programas |
+
+Cada respuesta queda guardada. **Cambiar** corrige una sin repetir las demás, y si sales a la mitad sigues donde ibas,
+también desde otro equipo. Quién crea HU y cierra Tasks lo define tu rol.
 
 Puedes **Terminar después**: la configuración sigue en la barra lateral (**Configuración inicial** y **Conectores**).
 
 <p align="center">
-  <img src="assets/web-bienvenida.png" alt="Bienvenida de la web" width="720">
+  <img src="assets/web-configuracion.png" alt="Configuración inicial: una pregunta a la vez" width="720">
 </p>
 
 ## Conectar Azure, Google y Ripor
 
-Abre **Conectores** en la barra lateral. Cada tarjeta dice en palabras qué está conectado y qué falta.
+Abre **Conectores** en la barra lateral. Cada uno muestra su cuenta, el vencimiento del token y cuándo se revisó, y se
+refresca (**Revisar**) o se desconecta por su lado. Antes de guardar una credencial, Linky comprueba que sirva.
+
+| Estado | Qué significa |
+|---|---|
+| Conectado | Se comprobó y funciona |
+| Sesión vencida, Token vencido, Permiso vencido | Hay que conectarlo de nuevo |
+| Sin respuesta | El servicio no contestó; tu conexión sigue guardada |
+| Falta configurar | Conectado, pero falta elegir algo |
+| Sin conectar | Nunca se conectó o lo desconectaste |
 
 <p align="center">
   <img src="assets/web-conectores.png" alt="Panel de conectores" width="720">
@@ -76,7 +91,7 @@ Abre **Conectores** en la barra lateral. Cada tarjeta dice en palabras qué est�
 1. En Azure DevOps: *User settings → Personal access tokens*, nuevo token con **Full access** y **90 días**.
 2. En **Conectores → Azure DevOps** pega la dirección de tu organización (`https://dev.azure.com/<org>`) y el token.
    El token se guarda cifrado y no se vuelve a mostrar.
-3. Si la tarjeta dice **Falta configurar**, pulsa **Configuración inicial** y completa tu perfil.
+3. Si la tarjeta dice **Falta configurar**, pulsa **Configuración inicial** y responde lo que falte.
 
 Linky lee el vencimiento del token del correo que Azure envía al crearlo y te avisa 7 días antes: no lo anotas tú.
 Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
@@ -88,18 +103,19 @@ hay ventana; en **Conectores**:
 
 - **Ripor:** abre `ripor.co/u/horas` con tu sesión → F12 → Red → clic derecho en una petición → *Copiar como cURL*, y
   pégalo.
-- **Google:** en Calendar, *Configuración → tu calendario → Dirección secreta en formato iCal*; cópiala y pégala.
-  Gmail y Google Chat funcionan solo desde Linky en tu equipo.
+- **Google:** pulsa **Continuar con Google** y acepta; Linky solo puede leer tu Calendar y tu Gmail. Si tu servidor no
+  tiene ese botón: en Calendar, *Configuración → tu calendario → Dirección secreta en formato iCal*, cópiala y pégala
+  (sin Gmail). Google Chat funciona solo desde Linky en tu equipo.
 
 Lo pegado se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
 npm run linky -- ripor login
-npm run linky -- ripor catalog --from-date <día ya reportado>
+npm run linky -- ripor catalog --recent         # proyecto, tarea y transporte de tu último día
 npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "<proyecto de área>" --transporte "<transporte>"
 npm run linky -- chat login                    # opcional
-npm run linky -- calendar meetings             # luego calendar confirm|ignore --title "<evento>"
+npm run linky -- calendar meetings --weeks 3   # luego calendar confirm|ignore --title "<evento>"
 npm run linky -- doctor                        # todo en verde
 ```
 

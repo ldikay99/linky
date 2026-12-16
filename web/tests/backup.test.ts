@@ -57,6 +57,8 @@ async function populated(backend: Backend) {
   const f2 = await files.save(b.id, "notas.txt", Buffer.from(`${SECRET} dos`));
   const vault = path.join(t.dir, "users", a.id, "linky", "secrets");
   mkdirSync(vault, { recursive: true });
+  // Una solicitud la ven dos personas: en el respaldo va una sola vez.
+  await t.store.addRequest({ fromUser: a.id, toUser: b.id, text: `${SECRET} solicitud`, items: [] });
   writeFileSync(path.join(vault, "vault.json"), JSON.stringify({ "azure.pat": "cifrado-opaco" }));
   return { t, files, a, b, conv, f1, f2, target: targetOf(t), dir: tempDir(), transcript };
 }
@@ -73,6 +75,7 @@ describe.each(BACKENDS)("respaldo y restauración (%s)", (backend) => {
     expect(manifest.filas.users).toBe(2);
     expect(manifest.filas.conversations).toBe(2);
     expect(manifest.filas.files).toBe(2);
+    expect(manifest.filas.leader_requests).toBe(1);
     expect([manifest.filas.reminders, manifest.filas.reminder_prefs]).toEqual([2, 2]);
     expect(manifest.adjuntos.archivos).toBe(2);
     expect(manifest.boveda.archivos).toBe(1);
@@ -122,6 +125,8 @@ describe.each(BACKENDS)("respaldo y restauración (%s)", (backend) => {
     await same((st) => st.conversation(s.a.id, s.conv));
     await same((st) => st.listConversations(s.b.id));
     await same((st) => st.memories(s.a.id));
+    await same((st) => st.requests(s.a.id, "enviadas"));
+    await same((st) => st.requests(s.b.id, "recibidas"));
     await same((st) => st.fileUsage(s.a.id));
     await same((st) => st.auditEntries(10));
     const files2 = createFiles(dest, s.t.keys, restored.store);

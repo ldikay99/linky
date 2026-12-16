@@ -21,7 +21,8 @@ import { isUuid, type DatabaseConfig } from "../store/types.js";
 import { BackupError, type DbInspection } from "./types.js";
 
 type Db = Pick<pg.PoolClient, "query">;
-type Table = { name: string; rls: boolean };
+/** owner: columna de la persona dueña de cada fila (solo con Row Level Security). */
+type Table = { name: string; rls: boolean; owner?: string };
 type Row = Record<string, unknown>;
 
 const BATCH = 500;
@@ -39,6 +40,17 @@ async function tablesOf(db: Db): Promise<Table[]> {
       "SELECT cl.relname AS t, rf.relname AS ref FROM pg_constraint k JOIN pg_class cl ON cl.oid = k.conrelid JOIN pg_class rf ON rf.oid = k.confrelid JOIN pg_namespace n ON n.oid = cl.relnamespace WHERE k.contype = 'f' AND n.nspname = current_schema()",
     )
   ).rows as Array<{ t: string; ref: string }>;
+  // Una fila puede verla más de una persona (una solicitud: quien la pide y quien la recibe). Su dueña es una sola: la de
+  // `user_id` o, sin esa columna, la primera que apunta a `users`. Así cada fila se lee exactamente una vez.
+  const owners = new Map(
+    (
+      await db.query(
+        "SELECT DISTINCT ON (cl.relname) cl.relname AS t, a.attname AS col FROM pg_class cl JOIN pg_namespace n ON n.oid = cl.relnamespace JOIN pg_attribute a ON a.attrelid = cl.oid AND a.attnum > 0 AND NOT a.attisdropped " +
+          "WHERE n.nspname = current_schema() AND cl.relkind = 'r' AND cl.relrowsecurity AND (a.attname = 'user_id' OR EXISTS (SELECT 1 FROM pg_constraint k JOIN pg_class rf ON rf.oid = k.confrelid WHERE k.contype = 'f' AND k.conrelid = cl.oid AND rf.relname = 'users' AND k.conkey = ARRAY[a.attnum])) " +
+          "ORDER BY cl.relname, (a.attname = 'user_id') DESC, a.attnum",
+      )
+    ).rows.map((r: Row) => [String(r.t), String(r.col)]),
+  );
   const deps = new Map(t.map((x) => [x.name, new Set<string>()]));
   for (const f of fks) if (f.t !== f.ref) deps.get(f.t)?.add(f.ref);
   const ordered: Table[] = [];
@@ -47,7 +59,9 @@ async function tablesOf(db: Db): Promise<Table[]> {
     const next = t.find((x) => !done.has(x.name) && [...deps.get(x.name)!].every((d) => done.has(d)));
     if (!next) throw new BackupError("Las tablas de la base tienen una dependencia circular que el respaldo no resuelve.");
     done.add(next.name);
-    ordered.push({ name: next.name, rls: next.rls });
+    const owner = next.rls ? owners.get(next.name) : undefined;
+    if (next.rls && !owner) throw new BackupError(`La tabla ${next.name} es por persona y no dice de quién es cada fila: el respaldo no la sabe leer.`);
+    ordered.push({ name: next.name, rls: next.rls, owner });
   }
   return ordered;
 }
@@ -60,6 +74,9 @@ async function* scopes(db: Db, tables: Table[]): AsyncGenerator<{ table: Table; 
     else for (const user of users) yield { table, user };
   }
 }
+
+/** Las filas de un ámbito: todas o, en las tablas por persona, solo las que son suyas. */
+const own = (t: Table) => (t.owner ? ` WHERE ${q(t.owner)} = linky_current_user()` : "");
 
 const setUser = (db: Db, user: string | null) => (user ? db.query("SELECT set_config('linky.user_id', $1, true)", [user]) : Promise.resolve());
 
@@ -99,7 +116,7 @@ export async function dumpPostgres(cfg: DatabaseConfig, out: string): Promise<Db
       for (const t of tables) filas[t.name] = 0;
       for await (const { table, user } of scopes(c, tables)) {
         await setUser(c, user);
-        await c.query(`DECLARE linky_respaldo NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS j FROM ${q(table.name)} t`);
+        await c.query(`DECLARE linky_respaldo NO SCROLL CURSOR FOR SELECT row_to_json(t)::text AS j FROM ${q(table.name)} t${own(table)}`);
         for (;;) {
           const rows = (await c.query(`FETCH ${BATCH} FROM linky_respaldo`)).rows as Array<{ j: string }>;
           if (!rows.length) break;
@@ -126,7 +143,7 @@ async function countRows(db: Db, tables: Table[]): Promise<Record<string, number
   for (const t of tables) filas[t.name] = 0;
   for await (const { table, user } of scopes(db, tables)) {
     await setUser(db, user);
-    filas[table.name] += Number((await db.query(`SELECT count(*) AS n FROM ${q(table.name)}`)).rows[0].n);
+    filas[table.name] += Number((await db.query(`SELECT count(*) AS n FROM ${q(table.name)}${own(table)}`)).rows[0].n);
   }
   return filas;
 }

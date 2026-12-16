@@ -57,10 +57,20 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 | --- | --- |
 | Azure DevOps | Su PAT |
 | Ripor | Una petición a `ripor.co/u/horas` copiada como cURL (F12 → Red); Linky guarda solo las cookies de sesión |
-| Google Calendar | Su dirección secreta en formato iCal (Configuración → su calendario); Linky la lee por HTTPS |
+| Google | Nada: **Continuar con Google** conecta Calendar y Gmail. Si el servidor no lo tiene [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), la dirección secreta de su Calendar en formato iCal (sin Gmail) |
 
-Gmail y Google Chat usan la sesión de Google del navegador de Linky: funcionan solo desde Linky en el equipo de la
-persona.
+Google Chat usa la sesión de Google del navegador de Linky: funciona solo desde Linky en el equipo de la persona.
+
+**Estado de los conectores.** `GET /api/connectors/:id` revisa uno solo (`doctor --only <id>`) y el panel lo muestra apenas
+responde. Distingue lo que nunca se conectó, lo que venció y lo que no respondió: si una revisión falla, queda el último
+estado conocido con el aviso. Una credencial se comprueba contra el servicio antes de guardarla.
+
+**Configuración inicial.** `GET /api/onboarding/deduced` y `/api/onboarding/ripor` traen las propuestas de Azure y del último
+día de Ripor, sin guardar nada; las respuestas a medias quedan en `onboarding-web.json` del espacio de la persona.
+
+**Continuar con Google.** OAuth con PKCE: el estado y el verificador son de un solo uso y de esa persona, Google la devuelve
+a la página principal con un código y la interfaz lo entrega con su sesión y su CSRF. El CLI lo cambia por el permiso y
+lo guarda en su bóveda.
 
 ## Herramientas y aprobaciones
 
@@ -280,10 +290,13 @@ publicado solo en la IP de la red interna. Diagrama y controles por capa en
 
 Los tres: imagen fijada por digest, healthcheck, sistema de archivos de solo lectura, sin capacidades y
 `no-new-privileges`. `linky-web` sale a Azure DevOps, `ripor.co`, `calendar.google.com` (dirección iCal de cada
-persona) y el proveedor de IA. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo
+persona), `*.googleapis.com` (cuenta de Google de cada persona) y el proveedor de IA. Los secretos de `.secrets/` se montan como secretos de Docker; `tls/` se monta de solo
 lectura en el proxy.
 
 ### Instalar
+
+En Linux, `./servidor.sh instalar` hace todo ([guía de administración](../docs/GUIA-DE-ADMINISTRACION.md#instalación-en-el-servidor)).
+Paso a paso, o en Windows con Docker Desktop:
 
 ```bash
 cp .env.servidor.example .env.servidor   # nombre, IP, puertos y certificado del servidor
@@ -313,6 +326,8 @@ New-NetFirewallRule -DisplayName "Linky servidor del área" -Direction Inbound -
 | `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT` | `443`, `80` | Puertos del anfitrión. |
 | `LINKY_TLS` | `internal` | `internal`: CA propia del proxy (en el volumen `proxy-data`). Certificado del área: `"/certs/linky.crt /certs/linky.key"`, con los archivos en `.secrets/tls/`, la cadena completa, el nombre y la IP del servidor, legibles (carpeta y archivos) por el uid 10001. |
 | `LINKY_AI_PROVIDER`, `LINKY_AI_MODEL` | `none` | Proveedor de IA mientras el panel no tenga ninguno; su clave en `.secrets/ai.key`. |
+| `LINKY_GOOGLE_CLIENT_ID`, `LINKY_GOOGLE_DOMAIN` | | [Continuar con Google](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google): id de la aplicación y dominio de las cuentas; su secreto, en `.secrets/google.secret`. |
+| `LINKY_WEB_MEMORIA` | `2g` | Memoria de la web. Cuántas herramientas corren a la vez sale de ella y de los núcleos. |
 | `LINKY_STT_PROVIDER` | `browser` | Dictado. |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI. |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos: horas entre respaldos (`0` los apaga) y cuántos se conservan. |
@@ -325,6 +340,8 @@ defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del ento
 
 | Comando | Qué hace |
 | --- | --- |
+| `./servidor.sh revisar` | Dice si la máquina sirve: programas, memoria, disco, red, DNS, puertos y certificado. |
+| `./servidor.sh instalar` / `actualizar` / `volver --si` / `estado` | Instala, actualiza con copia previa, vuelve a la versión anterior y muestra el estado. |
 | `npm run servidor:up` | Levanta o actualiza (después de `git pull`) y espera a que los tres servicios estén sanos. |
 | `npm run servidor:ps` | Estado y salud de cada servicio. |
 | `npm run servidor:down` | Detiene y quita los contenedores; los volúmenes quedan. |
@@ -632,7 +649,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
-| `LINKY_WEB_MAX_PROCESOS` | dos por núcleo, mínimo 6 | Herramientas corriendo a la vez en todo el servidor. Al llegar al tope esperan turno y pasa primero quien menos tiene corriendo |
+| `LINKY_WEB_MAX_PROCESOS` | dos por núcleo, mínimo 6, y los que quepan en la memoria del contenedor | Herramientas corriendo a la vez en todo el servidor. Al llegar al tope esperan turno y pasa primero quien menos tiene corriendo |
 | `LINKY_WEB_RECORDATORIOS` | `1` | `0` apaga la revisión programada de los recordatorios del registro diario (**Revisar ahora** sigue disponible). |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |
@@ -641,6 +658,8 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
+| `LINKY_GOOGLE_CLIENT_ID`, `LINKY_GOOGLE_CLIENT_SECRET_FILE` | | Aplicación OAuth para **Continuar con Google** y el archivo con su secreto. |
+| `LINKY_GOOGLE_DOMAIN` | | Solo admite cuentas de Google de este dominio. |
 | `DATABASE_URL` | | PostgreSQL (`postgres://usuario@servidor:5432/base`). En Docker se pasa como `LINKY_WEB_DATABASE_URL`. |
 | `LINKY_WEB_DATABASE_PASSWORD_FILE` | | Archivo con la contraseña de la base; tiene prioridad sobre la de la URL. |
 | `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL. |

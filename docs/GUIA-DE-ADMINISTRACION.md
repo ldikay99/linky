@@ -24,31 +24,55 @@ Linky corre en modo `multi` (cuentas con contraseña, un espacio por persona) co
 (Caddy, HTTPS), `linky-web` y `postgres`. Diagrama y controles por capa:
 [ARQUITECTURA.md](ARQUITECTURA.md#despliegue-en-el-servidor-del-área).
 
-Requisitos: Docker con Compose, Node.js y git en el servidor, una IP fija en la red interna y un nombre para entrar
-(DNS interno o nombre del equipo).
+| Necesitas | Detalle |
+|---|---|
+| Máquina | Linux (Ubuntu 24.04 o similar), 4 núcleos, 8 GB de memoria y 40 GB de disco. Mínimo: 2 núcleos y 4 GB |
+| Programas | Docker con Compose y git. Nada más |
+| Red | Una IP fija en la red interna y un registro DNS que apunte a ella |
+| Salida por HTTPS | `dev.azure.com`, `ripor.co`, `*.googleapis.com`, `accounts.google.com`, `calendar.google.com` y el proveedor de IA; para instalar y actualizar, además `github.com`, Docker Hub, `registry.npmjs.org`, `deb.debian.org`, `dl-cdn.alpinelinux.org` y `proxy.golang.org` |
 
 ```bash
 git clone https://github.com/ldikay99/linky.git
 cd linky
-cp .env.servidor.example .env.servidor   # nombre, IP, puertos, certificado, proveedor de IA
-npm run servidor:up                      # crea los secretos que falten, compila, levanta y espera a que todo esté sano
-npm run servidor:ca                      # solo con LINKY_TLS=internal: copia la CA interna a ./linky-ca.crt
-npm run servidor:cuentas -- admin --correo persona@empresa.com --nombre "Nombre Apellido"
+./servidor.sh instalar --servidor linky.empresa.com --correo persona@empresa.com --nombre "Nombre Apellido"
 ```
 
-1. **`.env.servidor`**: `LINKY_SERVER_NAME`, `LINKY_SERVER_IP`, `LINKY_HTTPS_PORT`, `LINKY_HTTP_PORT`, `LINKY_TLS` y el
-   proveedor de IA (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`). La clave del proveedor va en `.secrets/ai.key`, nunca en el
-   `.env`. Tabla completa: [web/README.md](../web/README.md#envservidor). Es opcional: los proveedores también se
-   conectan después en el panel **Inteligencia artificial**, que manda sobre el `.env` cuando tiene alguno.
-2. **Certificado**: con `LINKY_TLS=internal`, instala `linky-ca.crt` en los equipos del área como entidad raíz de
-   confianza (Windows, como administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con el
-   certificado del área (`.secrets/tls/linky.crt` y `linky.key`) no se instala nada.
-3. **Firewall**: los puertos se publican solo en `LINKY_SERVER_IP`. En Windows con Docker Desktop el filtro por red lo
-   hace el firewall (regla de ejemplo en [web/README.md](../web/README.md#instalar)).
-4. **Primera cuenta admin**: el comando anterior imprime una sola vez su contraseña inicial. Entrégasela a esa persona: la cambia al
-   entrar.
-5. **Comprobar**: `npm run servidor:ps` debe mostrar los tres servicios sanos, y la web abrir en
-   `https://<LINKY_SERVER_NAME>`.
+El comando revisa la máquina, crea `.env.servidor` y los secretos, compila, levanta los tres servicios, espera a que
+estén sanos y crea la primera cuenta admin: su contraseña inicial se muestra una sola vez. Si algo de la máquina no
+sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisión. Se puede repetir sin riesgo.
+
+1. **Guarda `.secrets/master.key`** en otro lugar: sin ella no se abren los datos ni los respaldos.
+2. **Certificado.** Con la CA propia (por defecto), instala `linky-ca.crt` en los equipos del área como entidad raíz de
+   confianza (Windows, como administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con un
+   certificado de la empresa no se instala nada: copia `linky.crt` (con la cadena) y `linky.key` en `.secrets/tls/`, pon
+   `LINKY_TLS="/certs/linky.crt /certs/linky.key"` en `.env.servidor` y vuelve a correr `./servidor.sh instalar`.
+3. **Inteligencia artificial.** Conecta el proveedor en el panel **Inteligencia artificial**, o en `.env.servidor` con la
+   clave en `.secrets/ai.key`. El panel manda sobre el archivo.
+4. **Continuar con Google** (opcional): [cómo activarlo](#continuar-con-google).
+5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
+   núcleo; las demás esperan turno. Con `LINKY_WEB_MEMORIA=2g` caben 10 a la vez y con `4g`, 25.
+
+Los puertos se publican solo en `LINKY_SERVER_IP` y el proxy atiende únicamente redes privadas. Tabla completa de
+variables: [web/README.md](../web/README.md#envservidor). En Windows con Docker Desktop se usa `npm run servidor:up`
+([pasos](../web/README.md#instalar)).
+
+### Continuar con Google
+
+Con esto cada persona conecta Calendar y Gmail con un clic. Sin esto, pega la dirección iCal de su Calendar y no tiene
+Gmail. Lo activa quien administra el Google Cloud de la empresa:
+
+1. El nombre del servidor debe ser un dominio real (`linky.empresa.com`), aunque solo exista en el DNS interno: Google no
+   acepta nombres `.local` ni direcciones IP.
+2. En un proyecto de Google Cloud, habilita **Google Calendar API** y **Gmail API**.
+3. En **Pantalla de consentimiento de OAuth**, tipo **Interno** (así no requiere verificación de Google), con los permisos
+   `calendar.events.readonly` y `gmail.readonly`.
+4. En **Credenciales**, crea un **ID de cliente de OAuth** de tipo **Aplicación web** con la URI de redirección
+   `https://<LINKY_SERVER_NAME>/` (con el puerto si no es 443 y con la barra final).
+5. En `.env.servidor`: `LINKY_GOOGLE_CLIENT_ID` y `LINKY_GOOGLE_DOMAIN` (el dominio de las cuentas). El secreto va en
+   `.secrets/google.secret`. Aplica con `./servidor.sh instalar`.
+
+Linky solo pide lectura. El permiso de cada persona queda cifrado en su bóveda, y **Desconectar** lo quita también en
+Google.
 
 Las personas no configuran su IA: el proveedor y la clave los define quien despliega.
 
@@ -95,11 +119,12 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 
 | Qué | Dónde |
 |---|---|
-| Clave maestra (32 bytes) | `.secrets/master.key`; la crea `servidor:up` una sola vez, con permisos `0600`, sin imprimirla |
+| Clave maestra (32 bytes) | `.secrets/master.key`; la crea la instalación una sola vez, con permisos `0600`, sin imprimirla |
 | Clave del proveedor de IA | `.secrets/ai.key` (por entorno); las del panel, cifradas en la base |
 | Contraseñas de PostgreSQL | `.secrets/postgres-admin.password`, `.secrets/postgres.password` |
+| Secreto de la aplicación de Google | `.secrets/google.secret` |
 | Certificado del área | `.secrets/tls/` |
-| PAT, sesión de Ripor y dirección iCal de Calendar de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
+| PAT, sesión de Ripor y permiso de Google (o dirección iCal) de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
 
 Reglas:
 
@@ -111,19 +136,24 @@ Reglas:
 - Si una persona pega un token en un chat o se filtra uno, que lo reemplace: nuevo PAT y **Conectores → Azure DevOps**.
   Con la dirección iCal, que la restablezca en Google Calendar y conecte la nueva en **Conectores → Google**.
 - Secretos fuera de `.secrets/`: `LINKY_SECRETS_DIR` cambia la carpeta (va en el entorno de la terminal, porque
-  `servidor:up` la lee ahí).
+  la instalación la lee ahí).
 
 ## Actualizaciones
 
 ```bash
-git pull
-npm run servidor:up    # recompila y recrea lo que cambió; espera a que los tres servicios estén sanos
-npm run servidor:ps
+./servidor.sh actualizar    # respalda, compila la versión nueva y la pone en marcha
+./servidor.sh estado        # servicios, versión y respaldos
+./servidor.sh volver --si   # vuelve a la versión anterior y a su base
 ```
 
+- `actualizar` compila con Linky en marcha: si la versión nueva no compila, nadie lo nota. Si arranca mal, vuelve sola a
+  la anterior con la copia de la base que hizo justo antes.
+- `volver` descarta lo registrado en Linky desde la actualización; por eso exige `--si`. No toca Azure ni Ripor. La base
+  descartada queda como `linky_descartada` hasta la siguiente actualización.
+- Las copias van en `.copias-servidor/` (las tres últimas). No reemplazan a los [respaldos](#respaldos).
 - Las migraciones de la base se aplican solas al arrancar, cada una en su transacción. Una migración ya aplicada no
   se edita; si la base está en una versión más nueva que el código, la web no arranca ([migraciones](../web/README.md#migraciones)).
-- Haz un respaldo antes de actualizar ([Respaldos](#respaldos)) y corre la verificación después.
+- Corre la [verificación de seguridad](#verificación-de-seguridad) después de actualizar.
 - `npm run test:regresion` comprueba el registro del día de punta a punta (CLI, MCP y web) contra Azure y Ripor
   simulados: no toca los datos reales.
 - Las personas que usan Linky en su equipo ven el aviso en `doctor` («Hay N cambio(s) nuevo(s) de Linky») y actualizan
@@ -198,7 +228,7 @@ La clave maestra se respalda aparte y nunca junto con los datos.
 
 | Qué | Cómo |
 |---|---|
-| Estado y salud de los servicios | `npm run servidor:ps` |
+| Estado y salud de los servicios | `./servidor.sh estado` |
 | La web y la base responden | `GET https://<LINKY_SERVER_NAME>/api/health` devuelve `{"ok":true,"base":"ok"}` (o 503) |
 | Base, discos, respaldos y errores recientes | **Personas → Plataforma**, con sus alertas |
 | Logs de un servicio | `docker compose --env-file .env.servidor -f compose.servidor.yml logs --tail 200 linky-web` (o `proxy`, `postgres`) |
@@ -214,7 +244,7 @@ nueva se avisa una vez y, al resolverse, llega un mensaje de «resuelta». Si el
 **No se pudo avisar por Google Chat**. Tabla completa: [web/README.md](../web/README.md#panel-de-administración).
 
 Para el webhook: en el espacio de Chat, **Aplicaciones e integraciones → Webhooks**, crea uno y pega su dirección en
-`.env.servidor`; luego `npm run servidor:up`. La dirección es un secreto: no se muestra en el panel ni en la API.
+`.env.servidor`; luego `./servidor.sh instalar`. La dirección es un secreto: no se muestra en el panel ni en la API.
 
 Los logs no llevan contraseñas, tokens ni contenido de conversaciones.
 
