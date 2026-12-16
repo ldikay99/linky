@@ -12,6 +12,7 @@ import { latestVersion, loadMigrations, pending, type Applied, type MigrationRes
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import { sqliteAiStore } from "./ai.js";
+import { workStore } from "./work.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
@@ -143,11 +144,18 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     db.prepare("DELETE FROM sessions WHERE id_hash = ?").run(idHash);
   }
 
+  const work = workStore(async (_userId, sql, params) => {
+    const st = db.prepare(sql.replace(/\$(\d+)/g, "?$1"));
+    if (/^SELECT/.test(sql)) return { rows: st.all(...(params as string[])) as Row[], count: 0 };
+    return { rows: [], count: Number(st.run(...(params as string[])).changes) };
+  }, keys);
+
   const store: Store & { migration: MigrationResult } = {
     backend: "sqlite",
     migration,
     close: async () => db.close(),
     ...sqliteAiStore(db, keys),
+    ...work,
 
     async audit(userId, action, detail) {
       db.prepare("INSERT INTO audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)").run(userId, action, detail ?? null, now());
@@ -339,6 +347,8 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         db.prepare("DELETE FROM reminders WHERE user_id = ?").run(userId);
         db.prepare("DELETE FROM reminder_prefs WHERE user_id = ?").run(userId);
         db.prepare("DELETE FROM leader_requests WHERE from_user = ?").run(userId);
+        for (const t of ["automation_runs", "automations", "notices"]) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
+        db.prepare("DELETE FROM people_messages WHERE from_user = ?").run(userId);
         db.exec("COMMIT");
         return { conversations, memories, files };
       } catch (e) {
@@ -555,7 +565,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     async setReminderPrefs(userId, patch) {
       const cur = reminderPrefs(userId);
       db.prepare(
-        "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET enabled = excluded.enabled, hour = excluded.hour",
+        "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES (?, ?, ?) ON CONFLICT(user_id) DO UPDATE SET last_run_day = CASE WHEN hour = excluded.hour THEN last_run_day END, enabled = excluded.enabled, hour = excluded.hour",
       ).run(userId, (patch.enabled ?? cur.enabled) ? 1 : 0, patch.hour ?? cur.hour);
       return reminderPrefs(userId);
     },

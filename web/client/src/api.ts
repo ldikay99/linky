@@ -4,7 +4,8 @@
  */
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
-import type { AzureApplied, AzureBoard, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzureDetail, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
+import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent } from "../../shared/protocol";
@@ -185,11 +186,29 @@ export const api = {
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
   squadHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/team/reports/hours${hoursQuery(sprint, force)}`),
   azureBoard: (sprint: string) => request<AzureBoard>("GET", `/api/azure/board${sprint ? `?sprint=${encodeURIComponent(sprint)}` : ""}`),
+  azureItem: (id: number) => request<AzureDetail>("GET", `/api/azure/items/${id}`),
   azurePropose: (acciones: Array<Record<string, unknown>>) => request<AzureProposal>("POST", "/api/azure/changes", { acciones }),
   azureApply: (snapshot: string) => request<AzureApplied>("POST", "/api/azure/changes/apply", { snapshot }),
   requests: () => request<LeaderRequests>("GET", "/api/requests"),
   sendRequest: (texto: string, items: number[]) => request<{ id: string; lider: string }>("POST", "/api/requests", { texto, items }),
   settleRequest: (id: string, estado: "hecha" | "rechazada" | "retirada", respuesta?: string) => request<LeaderRequests>("POST", `/api/requests/${id}`, { estado, respuesta }),
+  peopleThreads: () => request<PeopleView>("GET", "/api/people"),
+  peopleMessages: (id: string, before?: number) => request<PeopleConversation>("GET", `/api/people/${id}/messages${before ? `?before=${before}` : ""}`),
+  /** `solicitud`: va al líder como algo por resolver, con su estado. */
+  sendMessage: (id: string, texto: string, items: number[] = [], solicitud = false) => request<PeopleMessage>("POST", `/api/people/${id}/messages`, { texto, items, solicitud }),
+  readMessages: (id: string) => request<{ ok: true }>("POST", `/api/people/${id}/read`, {}),
+  automations: () => request<AutomationsView>("GET", "/api/automations"),
+  createAutomation: (a: AutomationDraft) => request<Automation>("POST", "/api/automations", a),
+  updateAutomation: (id: string, a: AutomationDraft) => request<Automation>("PUT", `/api/automations/${id}`, a),
+  toggleAutomation: (id: string, activa: boolean) => request<Automation>("POST", `/api/automations/${id}/active`, { activa }),
+  deleteAutomation: (id: string) => request<{ ok: true }>("DELETE", `/api/automations/${id}`),
+  /** La corre ahora mismo; el resultado llega como aviso y en su historial. */
+  runAutomation: (id: string) => request<AutomationRun>("POST", `/api/automations/${id}/run`, {}),
+  automationRuns: (id: string) => request<AutomationRun[]>("GET", `/api/automations/${id}/runs`),
+  decideRun: (runId: string, decision: "aplicar" | "descartar") => request<AutomationRun>("POST", `/api/automations/runs/${runId}`, { decision }),
+  notices: () => request<NoticesView>("GET", "/api/notices"),
+  readNotices: (ids?: string[]) => request<NoticesView>("POST", "/api/notices/read", ids ? { ids } : {}),
+  testNotice: () => request<{ ok: true }>("POST", "/api/notices/test", {}),
   teamTags: () => request<{ etiquetas: TeamTag[] }>("GET", "/api/team/tags"),
   teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
   reminders: () => request<ReminderView>("GET", "/api/reminders"),

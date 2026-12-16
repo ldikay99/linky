@@ -1,0 +1,194 @@
+/**
+ * Trabajo entre personas y en el tiempo: mensajes, automatizaciones y avisos. Los mismos esquemas validan lo que envía la
+ * interfaz, lo que pide el asistente y lo que guarda el servidor.
+ *
+ * Una automatización es «cuándo» + «qué hacer». Cuándo: un día y hora, ciertos días de la semana o cuando llega una
+ * solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks, pedirle algo al asistente o atender la
+ * solicitud con los criterios del líder.
+ */
+import { z } from "zod";
+import { LIMITS } from "./limits.js";
+import { MSG } from "./messages.js";
+
+const id = z.uuid({ error: MSG.invalid });
+const text = (max: number) => z.string({ error: MSG.required }).trim().min(1, { error: MSG.required }).max(max, { error: MSG.tooLong(max) });
+const day = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, { error: "Elige un día." });
+const hour = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { error: MSG.hhmm });
+const item = z.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
+const tag = z.string().trim().min(1).max(100, { error: MSG.tooLong(100) }).refine((v) => !v.includes(";"), { error: MSG.teamTag });
+
+export const WORK_PHASES = ["planeado", "en_curso", "entregado", "cerrado"] as const;
+export type WorkPhase = (typeof WORK_PHASES)[number];
+
+/** Días de la semana: 1 lunes … 7 domingo. */
+export const whenSchema = z.discriminatedUnion("tipo", [
+  z.object({ tipo: z.literal("una_vez"), dia: day, hora: hour }),
+  z.object({
+    tipo: z.literal("semanal"),
+    dias: z.array(z.number().int().min(1).max(7)).min(1, { error: "Elige al menos un día." }).max(7).transform((d) => [...new Set(d)].sort()),
+    hora: hour,
+    /** Los festivos de Colombia se saltan. */
+    saltarFestivos: z.boolean().default(true),
+  }),
+  z.object({ tipo: z.literal("solicitud") }),
+]);
+
+/** Qué HU y Tasks: unas elegidas, o las que cumplan el filtro el día que corra. */
+export const targetSchema = z.union([
+  z.object({ items: z.array(item).min(1, { error: "Elige al menos una HU o Task." }).max(100, { error: MSG.invalid }) }),
+  z.object({
+    filtro: z.object({
+      tipo: z.enum(["task", "hu"]).default("task"),
+      /** En qué estado están ahora. */
+      estado: z.enum(WORK_PHASES),
+      /** inicia_hoy y entrega_hoy miran el día en que corre; vencidas, entrega planeada de antes de hoy. */
+      fecha: z.enum(["inicia_hoy", "entrega_hoy", "vencidas", "cualquiera"]).default("cualquiera"),
+      /** yo, o el correo de alguien del equipo. */
+      persona: z.string().trim().min(1).max(LIMITS.emailChars).default("yo"),
+    }),
+  }),
+]);
+
+export const changesSchema = z
+  .object({
+    estado: z.enum(WORK_PHASES).optional(),
+    sprint: text(120).optional(),
+    persona: text(LIMITS.emailChars).optional(),
+    etiquetas: z.array(tag).max(10).optional(),
+    comentario: text(2_000).optional(),
+  })
+  .refine((c) => Object.values(c).some((v) => v !== undefined && (!Array.isArray(v) || v.length > 0)), { error: "Di qué debe cambiar." });
+
+export const doSchema = z.discriminatedUnion("tipo", [
+  z.object({ tipo: z.literal("recordar"), texto: text(500) }),
+  z.object({ tipo: z.literal("azure"), que: targetSchema, cambios: changesSchema }),
+  z.object({ tipo: z.literal("pedido"), texto: text(4_000) }),
+  z.object({
+    tipo: z.literal("solicitud"),
+    /** Lo que debe traer una solicitud para convertirse en HU, en palabras del líder. */
+    criterios: text(4_000),
+    /** crear: la HU queda en Azure; preparar: queda lista y el líder la aprueba. */
+    modo: z.enum(["crear", "preparar"]).default("preparar"),
+    /** De quién (vacío: todo su equipo). */
+    personas: z.array(id).max(200).default([]),
+    sprint: z.enum(["actual", "siguiente"]).default("actual"),
+    etiquetas: z.array(tag).max(10).default([]),
+    /** Crear también las Tasks que la solicitud describa. */
+    conTasks: z.boolean().default(false),
+  }),
+]);
+
+export const automationSchema = z
+  .object({
+    nombre: text(120),
+    cuando: whenSchema,
+    hacer: doSchema,
+    activa: z.boolean().default(true),
+    /** La persona autorizó de antemano este cambio exacto: se aplica sin preguntar aunque su modo sea Normal. */
+    sinPreguntar: z.boolean().default(false),
+    /** Vigencia (p. ej. los días que el líder no está). */
+    desde: day.nullable().default(null),
+    hasta: day.nullable().default(null),
+  })
+  .refine((a) => (a.cuando.tipo === "solicitud") === (a.hacer.tipo === "solicitud"), { error: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] })
+  .refine((a) => !a.desde || !a.hasta || a.desde <= a.hasta, { error: "La fecha final va después de la inicial.", path: ["hasta"] });
+
+export const WorkSchemas = {
+  automation: automationSchema,
+  automationActive: z.object({ activa: z.boolean({ error: MSG.invalid }) }),
+  runDecision: z.object({ decision: z.enum(["aplicar", "descartar"], { error: MSG.invalid }) }),
+  message: z.object({ texto: text(LIMITS.requestChars), items: z.array(item).max(20, { error: MSG.invalid }).default([]), solicitud: z.boolean().default(false) }),
+  messagesQuery: z.object({ before: z.coerce.number().int().positive().optional() }),
+  noticesRead: z.object({ ids: z.array(id).max(200).optional() }),
+  byId: z.object({ id }),
+};
+
+export type AutomationWhen = z.infer<typeof whenSchema>;
+export type AutomationTarget = z.infer<typeof targetSchema>;
+export type AutomationChanges = z.infer<typeof changesSchema>;
+export type AutomationDo = z.infer<typeof doSchema>;
+/** Lo que envía la interfaz (los valores por defecto se pueden omitir). */
+export type AutomationDraft = z.input<typeof automationSchema>;
+export type AutomationInput = z.infer<typeof automationSchema>;
+
+/**
+ * hecha: se hizo · espera: pide permiso · nada: no había qué cambiar · omitida: Linky estaba apagado a esa hora ·
+ * descartada: la persona no la permitió.
+ */
+export type RunStatus = "corriendo" | "hecha" | "espera" | "nada" | "fallida" | "omitida" | "descartada";
+export type AutomationRun = {
+  id: string;
+  automatizacion: string;
+  estado: RunStatus;
+  /** Qué pasó o qué espera permiso, una línea por cosa. */
+  detalle: string[];
+  /** Por qué pide permiso. */
+  porque?: string;
+  /** Chat donde quedó el trabajo del asistente. */
+  conversacion?: string;
+  /** De quién era la solicitud atendida. */
+  persona?: string;
+  creada: number;
+  resuelta: number | null;
+};
+export type Automation = AutomationInput & {
+  id: string;
+  /** Las HU y Tasks elegidas como estaban al guardarla: si ya no están así, se pregunta antes de cambiarlas. */
+  vistas: Array<{ id: number; titulo: string; estado: string; fase: WorkPhase | "removido" }>;
+  proxima: number | null;
+  ultima: AutomationRun | null;
+  /** Ejecuciones que esperan permiso. */
+  esperan: number;
+  creada: number;
+};
+export type AutomationsView = { automatizaciones: Automation[]; zona: string; /** Hay un proveedor de IA conectado. */ ia: boolean };
+
+// ---- personas y mensajes
+export type PersonRef = {
+  id: string;
+  nombre: string;
+  correo: string | null;
+  rol: "owner" | "admin" | "lider" | "usuario";
+  /** A quien le llegan las solicitudes de quien mira. */
+  miLider: boolean;
+  /** Está a cargo de quien mira. */
+  miEquipo: boolean;
+};
+export type PeopleMessage = {
+  id: string;
+  de: string;
+  para: string;
+  texto: string;
+  items: number[];
+  /** La escribió el asistente en nombre de la persona (p. ej. al atender una solicitud). */
+  automatico: boolean;
+  /** Es una solicitud al líder: con su estado al día. */
+  solicitud?: { id: string; estado: "pendiente" | "hecha" | "rechazada" | "retirada"; respuesta: string | null };
+  creado: number;
+  leido: boolean;
+};
+export type PeopleThread = { persona: PersonRef; ultimo: PeopleMessage | null; sinLeer: number };
+export type PeopleView = {
+  /** Chats con mensajes, del más reciente al más antiguo, y después el resto de personas por nombre. */
+  hilos: PeopleThread[];
+  sinLeer: number;
+};
+export type PeopleConversation = { persona: PersonRef; mensajes: PeopleMessage[]; hayMas: boolean };
+
+// ---- avisos
+export type NoticeKind = "mensaje" | "solicitud" | "recordatorio" | "automatizacion";
+/** A dónde lleva el aviso al tocarlo. */
+export type NoticeLink =
+  | { tipo: "mensajes"; persona: string }
+  | { tipo: "automatizacion"; id: string }
+  | { tipo: "chat"; id: string }
+  | { tipo: "recordatorios" };
+export type Notice = { id: string; clase: NoticeKind; titulo: string; texto: string; enlace: NoticeLink | null; creado: number; leido: boolean };
+export type NoticesView = { avisos: Notice[]; sinLeer: number };
+
+/** Lo que llega en vivo a la persona (GET /api/live, SSE). Salvo el aviso y el mensaje, solo dice qué volver a leer. */
+export type LiveEvent =
+  | { tipo: "aviso"; aviso: Notice }
+  | { tipo: "mensaje"; con: string; mensaje: PeopleMessage }
+  | { tipo: "leido"; por: string }
+  | { tipo: "cambio"; de: "mensajes" | "automatizaciones" | "recordatorios" | "avisos" };

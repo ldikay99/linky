@@ -167,6 +167,8 @@ export type FindInput = {
   hu?: number;
   dias?: number;
   sin_asignar?: boolean;
+  /** Solo estos items (los que el rol puede ver). */
+  ids?: number[];
   limite?: number;
 };
 
@@ -194,6 +196,7 @@ export async function findItems(input: FindInput & Access & { project?: string; 
   else if (who && self) where.push("[System.AssignedTo] = @Me");
   else if (who?.includes("@")) where.push(`[System.AssignedTo] = ${quote(who)}`);
   if (input.hu) where.push(`[System.Parent] = ${Number(input.hu)}`);
+  if (input.ids?.length) where.push(`[System.Id] IN (${input.ids.slice(0, 200).map(Number).join(", ")})`);
   if (input.etiqueta) where.push(`[System.Tags] CONTAINS ${quote(input.etiqueta)}`);
   for (const w of (input.texto ?? "").split(/\s+/).filter(Boolean).slice(0, 6)) where.push(`[System.Title] CONTAINS ${quote(w)}`);
   if (input.sprint) {
@@ -201,7 +204,7 @@ export async function findItems(input: FindInput & Access & { project?: string; 
     where.push(`[System.IterationPath] UNDER ${quote((await resolveSprint(az, input.project, input.todayYmd, /^(actual|este|current)$/i.test(input.sprint) ? undefined : input.sprint)).sprint?.path ?? input.project)}`);
   }
   if (input.dias) where.push(`[System.ChangedDate] >= '${utcYmdDaysAgo(Math.min(Math.max(input.dias, 1), 730))}'`);
-  if (input.project && !input.hu) where.push(`[System.TeamProject] = ${quote(input.project)}`);
+  if (input.project && !input.hu && !input.ids?.length) where.push(`[System.TeamProject] = ${quote(input.project)}`);
   const clause = input.sin_asignar && scope && !seesEveryone(scope) ? (scope.teamTag ? `[System.Tags] CONTAINS ${quote(scope.teamTag)}` : scopeClause(scope)) : scopeClause(scope);
   const run = async (extra: string[]) => az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${[...where, ...extra].join(" AND ")} ORDER BY [System.ChangedDate] DESC`, MAX);
   let ids = await run(clause ? [clause] : []);
@@ -225,6 +228,8 @@ async function myParents(az: AzureReader): Promise<number[]> {
 
 export type BoardHu = Row & { tasks: Row[]; ajena?: boolean };
 export type Board = {
+  /** La cuenta dueña del token. */
+  yo: { nombre: string; correo: string | null };
   proyecto: string;
   sprint: SprintInfo | null;
   sprints: Array<{ nombre: string; ruta: string; inicio: string; fin: string; actual: boolean }>;
@@ -237,13 +242,13 @@ export type Board = {
 /** El tablero de un sprint: cada HU con sus Tasks, y la carga por persona, de lo que el rol puede ver. */
 export async function sprintBoard(input: Access & { project: string; sprint?: string; persona?: string; scope: WriteScope | null; todayYmd: string }): Promise<Board> {
   const az = createAzureReader(input);
-  const { sprint, all } = await resolveSprint(az, input.project, input.todayYmd, input.sprint);
+  const [{ sprint, all }, me] = await Promise.all([resolveSprint(az, input.project, input.todayYmd, input.sprint), meOf(az)]);
   const from = utcYmdDaysAgo(120);
   const sprints = all
     .filter((s) => s.finish >= from || s === sprint)
     .sort((a, b) => a.start.localeCompare(b.start))
     .map((s) => ({ nombre: s.name, ruta: s.path, inicio: s.start, fin: s.finish, actual: s.start <= input.todayYmd && input.todayYmd <= s.finish }));
-  const empty: Board = { proyecto: input.project, sprint: sprint ?? null, sprints, personas: [], hus: [], sueltas: [] };
+  const empty: Board = { yo: { nombre: me.displayName ?? "", correo: me.uniqueName ?? null }, proyecto: input.project, sprint: sprint ?? null, sprints, personas: [], hus: [], sueltas: [] };
   if (!sprint) return empty;
   const clause = scopeClause(input.scope);
   const ids = await az.wiqlIds(

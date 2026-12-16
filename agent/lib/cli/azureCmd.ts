@@ -325,7 +325,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   logout  [--org …]                                       borra credenciales locales (con --org, también su PAT y registro)
   activity [--date YYYY-MM-DD] [--org … | --all]          lo que hiciste ese día
   find    [--text …] [--type hu|task] [--state abiertos|planeado|en_curso|entregado|cerrado|todos] [--person …] [--sprint …]
-          [--tag …] [--hu <id>] [--days n] [--unassigned] [--limit 50] [--all-projects]   buscar HU y Tasks (lo tuyo, lo de tu equipo o todo, según tu rol)
+          [--tag …] [--hu <id>] [--ids 1,2] [--days n] [--unassigned] [--limit 50] [--all-projects]   buscar HU y Tasks (lo tuyo, lo de tu equipo o todo, según tu rol)
   item    --id <n>                                        todo de una HU o Task: campos, Tasks, comentarios, PR y commits
   board   [--sprint …] [--person …]                       tablero del sprint: HU con sus Tasks, carga por persona y los demás sprints
   code    [--person <correo>] [--days 14] [--all]         PR creados y por revisar, y commits (en Azure Repos)

@@ -69,6 +69,7 @@ export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: A
         hu: int(a, "--hu"),
         dias: int(a, "--days"),
         sin_asignar: a.has("--unassigned"),
+        ids: a.arg("--ids")?.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0),
         limite: int(a, "--limit"),
       }),
     );

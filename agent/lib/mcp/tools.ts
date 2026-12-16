@@ -219,6 +219,7 @@ const DEFINITIONS: ToolDef[] = [
       sprint: str("Nombre del sprint o «actual»."),
       tag: str("Etiqueta."),
       hu: str("ID de la HU, para ver sus Tasks."),
+      ids: str("Solo estos IDs, separados por coma."),
       days: num("Solo lo cambiado en estos días."),
       unassigned: bool("Solo lo que no tiene persona."),
       limit: num("Máximo de resultados (50 por defecto, hasta 200)."),
@@ -226,7 +227,7 @@ const DEFINITIONS: ToolDef[] = [
       project: str("Proyecto (por defecto el del perfil)."),
       org: str("Organización (por defecto la principal)."),
     },
-    toArgs: (p) => build(["azure", "find"], p, { text: "text", type: "type", state: "state", person: "person", sprint: "sprint", tag: "tag", hu: "hu", days: "days", unassigned: "unassigned", limit: "limit", all_projects: "all-projects", project: "project", org: "org" }),
+    toArgs: (p) => build(["azure", "find"], p, { text: "text", type: "type", state: "state", person: "person", sprint: "sprint", tag: "tag", hu: "hu", ids: "ids", days: "days", unassigned: "unassigned", limit: "limit", all_projects: "all-projects", project: "project", org: "org" }),
   },
   {
     name: "azure_item",

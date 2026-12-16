@@ -14,6 +14,7 @@ import { latestVersion, loadMigrations, pending, type Applied, type MigrationRes
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import { postgresAiStore } from "./ai.js";
+import { workStore } from "./work.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
@@ -259,6 +260,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     warnings,
     close: () => pool.end(),
     ...postgresAiStore(pool, keys),
+    ...workStore((userId, sql, params) => asUser(userId, async (db) => { const r = await db.query(sql, params); return { rows: r.rows as Row[], count: r.rowCount ?? 0 }; }), keys),
 
     async audit(userId, action, detail) {
       await pool.query("INSERT INTO audit (user_id, action, detail, at) VALUES ($1, $2, $3, $4)", [userId && isUuid(userId) ? userId : null, action, detail ?? null, at()]);
@@ -470,6 +472,8 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         await db.query("DELETE FROM reminders WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM reminder_prefs WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM leader_requests WHERE from_user = $1", [userId]);
+        for (const t of ["automation_runs", "automations", "notices"]) await db.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
+        await db.query("DELETE FROM people_messages WHERE from_user = $1", [userId]);
         return { conversations, memories, files };
       }),
 
@@ -726,7 +730,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       asUser(userId, async (db) => {
         const cur = await readReminderPrefs(db, userId);
         await db.query(
-          "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET enabled = excluded.enabled, hour = excluded.hour",
+          "INSERT INTO reminder_prefs (user_id, enabled, hour) VALUES ($1, $2, $3) ON CONFLICT (user_id) DO UPDATE SET last_run_day = CASE WHEN reminder_prefs.hour = excluded.hour THEN reminder_prefs.last_run_day END, enabled = excluded.enabled, hour = excluded.hour",
           [userId, patch.enabled ?? cur.enabled, patch.hour ?? cur.hour],
         );
         return readReminderPrefs(db, userId);

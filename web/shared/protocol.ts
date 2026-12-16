@@ -153,6 +153,8 @@ export type AzureRow = {
   url: string;
 };
 export type AzureBoard = {
+  /** La cuenta de Azure de quien mira. */
+  yo: { nombre: string; correo: string | null };
   proyecto: string;
   sprint: { name: string; path: string; start: string; finish: string } | null;
   sprints: Array<{ nombre: string; ruta: string; inicio: string; fin: string; actual: boolean }>;
@@ -161,7 +163,27 @@ export type AzureBoard = {
   sueltas: AzureRow[];
 };
 /** Propuesta de cambios en Azure: lo que se escribiría, para mostrar antes de aplicar. */
-export type AzureProposal = { snapshot: string; cambios: string[]; avisos: string[]; bloqueos: string[] };
+export type AzureProposal = {
+  snapshot: string;
+  cambios: string[];
+  avisos: string[];
+  bloqueos: string[];
+  /** Por qué conviene que la persona lo mire antes; null: es de rutina para su modo de permiso y se puede aplicar ya. */
+  pide: string | null;
+};
+/** Todo de una HU o Task (GET /api/azure/items/:id). */
+export type AzureDetail = AzureRow & {
+  entregaReal?: string;
+  creadaPor: string;
+  campos: Array<{ campo: string; referencia: string; valor: string }>;
+  tasks: AzureRow[];
+  otrasTasks?: number;
+  comentarios: Array<{ de: string; dia: string; texto: string }>;
+  prs: Array<{ id: number; titulo: string; estado: string; de: string; url: string }>;
+  commits: Array<{ sha: string; url: string }>;
+  adjuntos: string[];
+  enlaces: string[];
+};
 export type AzureApplied = { ok: boolean; resultados: Array<{ ok: boolean; id?: number; url?: string; detalle: string }> };
 
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */

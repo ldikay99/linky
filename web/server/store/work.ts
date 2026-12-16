@@ -1,0 +1,218 @@
+/**
+ * Mensajes entre personas, automatizaciones y avisos en la base (migración 0014). El mismo SQL sirve en los dos motores:
+ * cada operación es una sola sentencia y las fechas van como epoch en ms. Todo entra y sale en claro por aquí y se guarda
+ * cifrado con la clave de su dueña (en un mensaje, la de quien lo escribe).
+ */
+import { randomUUID } from "node:crypto";
+import type { AutomationInput, AutomationRun, NoticeKind, NoticeLink, RunStatus, Automation } from "../../shared/work.js";
+import type { KeyRing } from "../security/crypto.js";
+
+export type MessageBody = { text: string; items: number[]; requestId?: string };
+export type MessageRow = MessageBody & { id: string; fromUser: string; toUser: string; auto: boolean; createdAt: number; readAt: number | null };
+export type ThreadRow = { other: string; last: MessageRow; unread: number };
+
+/** `seen`: las HU y Tasks elegidas como estaban al guardar. */
+export type AutomationBody = AutomationInput & { seen: Automation["vistas"] };
+export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
+/** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */
+export type RunBody = {
+  detail: string[];
+  why?: string;
+  conversationId?: string;
+  personId?: string;
+  requestId?: string;
+  file?: string;
+  snapshot?: string;
+};
+export type RunRow = { id: string; userId: string; automationId: string; status: RunStatus; body: RunBody; createdAt: number; settledAt: number | null };
+
+export type NoticeBody = { title: string; text: string; link: NoticeLink | null };
+export type NoticeRow = NoticeBody & { id: string; kind: NoticeKind; createdAt: number; readAt: number | null };
+
+export interface WorkStore {
+  // ---- mensajes (los ven solo quien escribe y quien recibe)
+  addMessage(m: MessageBody & { fromUser: string; toUser: string; auto?: boolean }): Promise<MessageRow>;
+  /** Del más reciente al más antiguo, anteriores a `before`. */
+  messages(userId: string, other: string, opts?: { before?: number; limit?: number }): Promise<MessageRow[]>;
+  /** El último mensaje con cada persona y cuántos faltan por leer. */
+  threads(userId: string): Promise<ThreadRow[]>;
+  readMessages(userId: string, from: string): Promise<number>;
+
+  // ---- automatizaciones
+  addAutomation(userId: string, body: AutomationBody, nextRunAt: number | null): Promise<string>;
+  updateAutomation(userId: string, id: string, body: AutomationBody, nextRunAt: number | null): Promise<boolean>;
+  automations(userId: string): Promise<AutomationRow[]>;
+  automation(userId: string, id: string): Promise<AutomationRow | null>;
+  deleteAutomation(userId: string, id: string): Promise<boolean>;
+  dueAutomations(userId: string, now: number): Promise<AutomationRow[]>;
+  /** Toma una ejecución programada, una sola vez: false si otra pasada ya la tomó o cambió. */
+  claimAutomation(userId: string, id: string, expected: number, next: number | null): Promise<boolean>;
+
+  addRun(userId: string, automationId: string, status: RunStatus, body: RunBody): Promise<RunRow>;
+  /** Cambia una ejecución solo si sigue en `from`. */
+  updateRun(userId: string, id: string, from: RunStatus, status: RunStatus, body: RunBody): Promise<boolean>;
+  run(userId: string, id: string): Promise<RunRow | null>;
+  /** De la más reciente a la más antigua. */
+  runs(userId: string, opts?: { automationId?: string; status?: RunStatus; limit?: number }): Promise<RunRow[]>;
+
+  // ---- avisos
+  addNotice(userId: string, kind: NoticeKind, body: NoticeBody): Promise<NoticeRow>;
+  notices(userId: string, limit?: number): Promise<NoticeRow[]>;
+  unreadNotices(userId: string): Promise<number>;
+  readNotices(userId: string, ids?: string[]): Promise<number>;
+}
+
+type Row = Record<string, unknown>;
+/** Corre una sentencia con los parámetros como $1, $2… en nombre de una persona. */
+export type Run = (userId: string, sql: string, params: unknown[]) => Promise<{ rows: Row[]; count: number }>;
+
+const KEEP_NOTICES = 200;
+const KEEP_RUNS = 60;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+
+export function workStore(run: Run, keys: KeyRing): WorkStore {
+  const json = <T>(aad: string) => ({
+    seal: (userId: string, id: string, value: T) => keys.sealJson(userId, `${aad}:${id}`, value),
+    open: (userId: string, id: string, sealed: unknown) => keys.openJson<T>(userId, `${aad}:${id}`, Buffer.from(sealed as Uint8Array)),
+  });
+  const message = json<MessageBody>("people-message");
+  const automation = json<AutomationBody>("automation");
+  const runBody = json<RunBody>("automation-run");
+  const notice = json<NoticeBody>("notice");
+
+  const toMessage = (r: Row): MessageRow => {
+    const [id, fromUser] = [String(r.id), String(r.from_user)];
+    return { id, fromUser, toUser: String(r.to_user), ...message.open(fromUser, id, r.body), auto: Number(r.auto) === 1, createdAt: Number(r.created_at), readAt: num(r.read_at) };
+  };
+  const toAutomation = (userId: string, r: Row): AutomationRow => {
+    const id = String(r.id);
+    return { id, userId, body: { ...automation.open(userId, id, r.body), activa: Number(r.active) === 1 }, nextRunAt: num(r.next_run_at), createdAt: Number(r.created_at) };
+  };
+  const toRun = (userId: string, r: Row): RunRow => {
+    const id = String(r.id);
+    return { id, userId, automationId: String(r.automation_id), status: r.status as RunStatus, body: runBody.open(userId, id, r.body), createdAt: Number(r.created_at), settledAt: num(r.settled_at) };
+  };
+  const toNotice = (userId: string, r: Row): NoticeRow => {
+    const id = String(r.id);
+    return { id, kind: r.kind as NoticeKind, ...notice.open(userId, id, r.body), createdAt: Number(r.created_at), readAt: num(r.read_at) };
+  };
+  // Dos filas en el mismo milisegundo conservan su orden: cada una es posterior a la anterior de este proceso.
+  let last = 0;
+  const tick = () => (last = Math.max(Date.now(), last + 1));
+
+  return {
+    async addMessage(m) {
+      const id = randomUUID();
+      const at = tick();
+      const body: MessageBody = { text: m.text, items: m.items, ...(m.requestId ? { requestId: m.requestId } : {}) };
+      await run(m.fromUser, "INSERT INTO people_messages (id, from_user, to_user, body, auto, created_at) VALUES ($1, $2, $3, $4, $5, $6)", [id, m.fromUser, m.toUser, message.seal(m.fromUser, id, body), m.auto ? 1 : 0, at]);
+      return { id, fromUser: m.fromUser, toUser: m.toUser, ...body, auto: Boolean(m.auto), createdAt: at, readAt: null };
+    },
+    async messages(userId, other, { before, limit = 50 } = {}) {
+      if (!UUID.test(other)) return [];
+      const { rows } = await run(
+        userId,
+        "SELECT * FROM people_messages WHERE ((from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1)) AND created_at < $3 ORDER BY created_at DESC LIMIT $4",
+        [userId, other, before ?? Number.MAX_SAFE_INTEGER, limit],
+      );
+      return rows.map(toMessage);
+    },
+    async threads(userId) {
+      const { rows } = await run(
+        userId,
+        "SELECT m.*, t.other, t.unread FROM (SELECT CASE WHEN from_user = $1 THEN to_user ELSE from_user END AS other, MAX(created_at) AS at, SUM(CASE WHEN to_user = $1 AND read_at IS NULL THEN 1 ELSE 0 END) AS unread FROM people_messages WHERE from_user = $1 OR to_user = $1 GROUP BY 1) t " +
+          "JOIN people_messages m ON m.created_at = t.at AND ((m.from_user = $1 AND m.to_user = t.other) OR (m.to_user = $1 AND m.from_user = t.other)) ORDER BY t.at DESC",
+        [userId],
+      );
+      const seen = new Set<string>();
+      return rows.flatMap((r) => (seen.has(String(r.other)) ? [] : (seen.add(String(r.other)), [{ other: String(r.other), last: toMessage(r), unread: Number(r.unread) }])));
+    },
+    readMessages: async (userId, from) => (UUID.test(from) ? (await run(userId, "UPDATE people_messages SET read_at = $3 WHERE to_user = $1 AND from_user = $2 AND read_at IS NULL", [userId, from, Date.now()])).count : 0),
+
+    async addAutomation(userId, body, nextRunAt) {
+      const id = randomUUID();
+      const at = tick();
+      await run(userId, "INSERT INTO automations (id, user_id, body, active, next_run_at, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $6)", [id, userId, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, at]);
+      return id;
+    },
+    updateAutomation: async (userId, id, body, nextRunAt) =>
+      UUID.test(id) && (await run(userId, "UPDATE automations SET body = $3, active = $4, next_run_at = $5, updated_at = $6 WHERE id = $2 AND user_id = $1", [userId, id, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, Date.now()])).count === 1,
+    automations: async (userId) => (await run(userId, "SELECT * FROM automations WHERE user_id = $1 ORDER BY created_at DESC", [userId])).rows.map((r) => toAutomation(userId, r)),
+    async automation(userId, id) {
+      if (!UUID.test(id)) return null;
+      const r = (await run(userId, "SELECT * FROM automations WHERE user_id = $1 AND id = $2", [userId, id])).rows[0];
+      return r ? toAutomation(userId, r) : null;
+    },
+    deleteAutomation: async (userId, id) => UUID.test(id) && (await run(userId, "DELETE FROM automations WHERE user_id = $1 AND id = $2", [userId, id])).count === 1,
+    dueAutomations: async (userId, now) =>
+      (await run(userId, "SELECT * FROM automations WHERE user_id = $1 AND active = 1 AND next_run_at IS NOT NULL AND next_run_at <= $2 ORDER BY next_run_at", [userId, now])).rows.map((r) => toAutomation(userId, r)),
+    claimAutomation: async (userId, id, expected, next) =>
+      (await run(userId, "UPDATE automations SET next_run_at = $4 WHERE user_id = $1 AND id = $2 AND active = 1 AND next_run_at = $3", [userId, id, expected, next])).count === 1,
+
+    async addRun(userId, automationId, status, body) {
+      const id = randomUUID();
+      const at = tick();
+      const settledAt = status === "corriendo" || status === "espera" ? null : at;
+      await run(userId, "INSERT INTO automation_runs (id, user_id, automation_id, status, body, created_at, settled_at) VALUES ($1, $2, $3, $4, $5, $6, $7)", [id, userId, automationId, status, runBody.seal(userId, id, body), at, settledAt]);
+      // El historial guarda lo último; lo que espera permiso no se borra solo.
+      await run(
+        userId,
+        "DELETE FROM automation_runs WHERE user_id = $1 AND automation_id = $2 AND status NOT IN ('corriendo', 'espera') AND id NOT IN (SELECT id FROM automation_runs WHERE user_id = $1 AND automation_id = $2 ORDER BY created_at DESC LIMIT $3)",
+        [userId, automationId, KEEP_RUNS],
+      );
+      return { id, userId, automationId, status, body, createdAt: at, settledAt };
+    },
+    updateRun: async (userId, id, from, status, body) =>
+      UUID.test(id) &&
+      (await run(userId, "UPDATE automation_runs SET status = $4, body = $5, settled_at = $6 WHERE user_id = $1 AND id = $2 AND status = $3", [
+        userId,
+        id,
+        from,
+        status,
+        runBody.seal(userId, id, body),
+        status === "corriendo" || status === "espera" ? null : Date.now(),
+      ])).count === 1,
+    async run(userId, id) {
+      if (!UUID.test(id)) return null;
+      const r = (await run(userId, "SELECT * FROM automation_runs WHERE user_id = $1 AND id = $2", [userId, id])).rows[0];
+      return r ? toRun(userId, r) : null;
+    },
+    async runs(userId, { automationId, status, limit = 50 } = {}) {
+      if (automationId && !UUID.test(automationId)) return [];
+      const params: unknown[] = [userId, limit];
+      const where = ["user_id = $1"];
+      if (automationId) where.push(`automation_id = $${params.push(automationId)}`);
+      if (status) where.push(`status = $${params.push(status)}`);
+      return (await run(userId, `SELECT * FROM automation_runs WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT $2`, params)).rows.map((r) => toRun(userId, r));
+    },
+
+    async addNotice(userId, kind, body) {
+      const id = randomUUID();
+      const at = tick();
+      await run(userId, "INSERT INTO notices (id, user_id, kind, body, created_at) VALUES ($1, $2, $3, $4, $5)", [id, userId, kind, notice.seal(userId, id, body), at]);
+      await run(userId, "DELETE FROM notices WHERE user_id = $1 AND id NOT IN (SELECT id FROM notices WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2)", [userId, KEEP_NOTICES]);
+      return { id, kind, ...body, createdAt: at, readAt: null };
+    },
+    notices: async (userId, limit = 50) => (await run(userId, "SELECT * FROM notices WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", [userId, limit])).rows.map((r) => toNotice(userId, r)),
+    unreadNotices: async (userId) => Number((await run(userId, "SELECT COUNT(*) AS n FROM notices WHERE user_id = $1 AND read_at IS NULL", [userId])).rows[0].n),
+    async readNotices(userId, ids) {
+      const valid = ids?.filter((i) => UUID.test(i));
+      if (valid && !valid.length) return 0;
+      const list = valid ? ` AND id IN (${valid.map((_, i) => `$${i + 3}`).join(", ")})` : "";
+      return (await run(userId, `UPDATE notices SET read_at = $2 WHERE user_id = $1 AND read_at IS NULL${list}`, [userId, Date.now(), ...(valid ?? [])])).count;
+    },
+  };
+}
+
+export const publicRun = (r: RunRow, nameOf: (id: string) => string | undefined): AutomationRun => ({
+  id: r.id,
+  automatizacion: r.automationId,
+  estado: r.status,
+  detalle: r.body.detail,
+  ...(r.body.why ? { porque: r.body.why } : {}),
+  ...(r.body.conversationId ? { conversacion: r.body.conversationId } : {}),
+  ...(r.body.personId ? { persona: nameOf(r.body.personId) ?? "Cuenta eliminada" } : {}),
+  creada: r.createdAt,
+  resuelta: r.settledAt,
+});

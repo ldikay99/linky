@@ -11,6 +11,7 @@ import type { AzureApplied, AzureBoard, AzureProposal } from "../shared/protocol
 import { Schemas } from "../shared/schemas.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
+import { manageReason } from "./linky/permissions.js";
 import type { Requests } from "./linky/requests.js";
 import { cli, type CliResult, type createWorkspaces } from "./linky/workspace.js";
 import type { Store } from "./store/db.js";
@@ -58,9 +59,10 @@ export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; 
     const r = await run(req, ["manage", "preview", `--actions=${JSON.stringify(b.acciones)}`, `--out=${file}`], 180_000);
     const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[]; avisos?: string[]; blockers?: string[] } | null;
     if (!j?.snapshotHash) return bad(reply, failed(r), 422);
+    const pide = await manageReason((await store.userById(me))?.permissionMode ?? "normal", file, b.acciones);
     if (r.ok && j.mostrarAlUsuario?.length) open.set(j.snapshotHash, { user: me, file, at: Date.now() });
     else await rm(file, { force: true }).catch(() => undefined);
-    return { snapshot: j.snapshotHash, cambios: j.mostrarAlUsuario ?? [], avisos: j.avisos ?? [], bloqueos: j.blockers ?? [] } satisfies AzureProposal;
+    return { snapshot: j.snapshotHash, cambios: j.mostrarAlUsuario ?? [], avisos: j.avisos ?? [], bloqueos: j.blockers ?? [], pide } satisfies AzureProposal;
   });
 
   app.post("/api/azure/changes/apply", perMinute(30), async (req, reply) => {

@@ -7,6 +7,7 @@ import type { ConversationSummary, UiMessage } from "../../shared/protocol.js";
 import type { PermissionMode, Role } from "../../shared/roles.js";
 import type { RiporShown } from "../linky/ripor.js";
 import type { AiStore } from "./ai.js";
+import type { WorkStore } from "./work.js";
 
 export type { Role };
 /**
@@ -142,7 +143,7 @@ export type DatabaseConfig = {
 };
 
 /** Incluye los proveedores de IA de la plataforma y el consumo por persona (ver ai.ts). */
-export interface Store extends AiStore {
+export interface Store extends AiStore, WorkStore {
   readonly backend: "sqlite" | "postgres";
   close(): Promise<void>;
 
@@ -246,6 +247,7 @@ export interface Store extends AiStore {
   // ---- recordatorios del registro diario (fechas y motivos; sin contenido)
   /** Preferencias de la persona; sin fila, las de por defecto (activados, hora DEFAULT_REMINDER_HOUR). */
   reminderPrefs(userId: string): Promise<ReminderPrefs>;
+  /** Con otra hora, el aviso de hoy vuelve a quedar por salir. */
   setReminderPrefs(userId: string, patch: { enabled?: boolean; hour?: string }): Promise<ReminderPrefs>;
   /** Del día más antiguo al más reciente. */
   reminders(userId: string): Promise<ReminderRow[]>;

@@ -79,6 +79,12 @@ async function manageRisk(b: Backing): Promise<{ borra?: boolean; why: string } 
   return avisos.length ? { why: String(avisos[0]).slice(0, 200) } : null;
 }
 
+/** Lo mismo para una propuesta de cambios que no viene del chat (panel de Azure, automatizaciones). null: es de rutina. */
+export async function manageReason(mode: PermissionMode, file: string, actions: unknown): Promise<string | null> {
+  const risk = await manageRisk({ file, assigned: /"persona":/.test(JSON.stringify(actions ?? "")) });
+  return risk && (risk.borra || mode !== "total") ? risk.why : null;
+}
+
 /** Borrados: piden permiso siempre, en cualquier modo. */
 const deletes = (tool: string, history: StoredHistory) => tool === "azure_delete_confirm" || (tool === "ripor_apply" && history.ripor?.op === "delete");
 
