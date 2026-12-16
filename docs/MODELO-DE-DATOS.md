@@ -66,7 +66,7 @@ erDiagram
     timestamptz changed_at
   }
   auth_throttle {
-    text key PK "cuenta: o ip: + SHA-256"
+    text key PK "tipo + SHA-256"
     integer failures
     timestamptz last_failure_at
     timestamptz locked_until
@@ -277,12 +277,31 @@ Los parámetros van en el hash: subirlos no invalida lo guardado, y el hash se r
 
 | Columna | Tipo | Nulo | Restricciones | Cifrado |
 |---|---|---|---|---|
-| `key` | `text` | no | PK; `cuenta:` o `ip:` más el SHA-256 del correo o de la IP | hash |
+| `key` | `text` | no | PK; `cuenta:` o `ip:` más el SHA-256 del correo o de la IP; `par:` (cuenta desde una IP) y `equipo:` (cuenta desde un equipo conocido), más la mitad de cada huella | hash |
 | `failures` | `integer` | no | 0 o más; vuelve a 1 tras un día sin fallos | no |
 | `last_failure_at` | `timestamptz` | no | | no |
 | `locked_until` | `timestamptz` | sí | bloqueado hasta esta hora | no |
 
 Índice: `auth_throttle_last` (purga). La llave por correo existe aunque la cuenta no: el bloqueo no revela si existe.
+
+### known_devices — equipos conocidos
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `user_id` | `uuid` | no | PK con `id_hash`, FK `users`, cascada | no |
+| `id_hash` | `text` | no | SHA-256 de la cookie del equipo | hash |
+| `label` | `text` | no | navegador y sistema en palabras, hasta 80 | no |
+| `created_at`, `last_seen` | `bigint` | no | milisegundos; se olvida a los 400 días sin uso | no |
+
+### login_attempts — intentos de ingreso
+
+| Columna | Tipo | Nulo | Restricciones | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | sí | FK `users`, cascada; nulo si el correo no es de una cuenta | no |
+| `result` | `text` | no | `entro`, `clave`, `desconocida`, `desactivada` o `bloqueado` | no |
+| `ip`, `device` | `text` | no | dirección real, y navegador y sistema en palabras | no |
+| `at` | `bigint` | no | milisegundos; se borra a los 90 días, con tope de 50.000 filas | no |
 
 ### sessions — sesiones de la web
 
@@ -651,7 +670,7 @@ Por qué vale la pena: CA-7 pide que cada persona solo vea lo suyo. La web ya fi
 RLS es la segunda barrera para el día en que una consulta nueva olvide el filtro. El costo es una transacción corta
 por operación.
 
-Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle` y `sessions` se consultan antes de
+Por qué no en las demás tablas: `users`, `credentials`, `auth_throttle`, `known_devices`, `login_attempts` y `sessions` se consultan antes de
 saber quién es la persona (para autenticarla) y no tienen contenido; `audit` y `secret_access` las consulta el admin
 y no tienen contenido.
 
@@ -705,6 +724,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0012 | Un solo `role` con `CHECK` (reemplaza a `area_role`, que se borra) | Lo mismo |
 | Migración 0013 | `leader_requests`; la visibilidad la aplica cada consulta | `leader_requests` con su política `solo_las_dos_personas` |
 | Migración 0014 | `people_messages`, `automations`, `automation_runs` y `notices` con cuerpo cifrado, índices por persona y `CHECK` de estado y tipo de aviso; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS: `people_messages` con `solo_las_dos_personas`, las demás con `solo_la_persona` |
+| Migración 0016 | `known_devices`, `login_attempts` y avisos de clase `cuenta` (rehace `notices`) | Lo mismo; amplía los `CHECK` de `auth_throttle.key` y `notices.kind` |
 | Migración 0015 | `file_docs` con cuerpo cifrado y llave compuesta a `files` | Lo mismo, con RLS, y los tipos de adjunto que faltaban en el `CHECK` de `files.kind` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |

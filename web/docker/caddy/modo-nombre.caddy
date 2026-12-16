@@ -1,0 +1,12 @@
+# Publicado en internet con un nombre: certificado de Let's Encrypt, que Caddy saca y renueva solo.
+{$LINKY_PUBLICO_SITIO} {
+	tls {
+		protocols tls1.2 tls1.3
+		issuer acme {
+			dir {$LINKY_ACME_DIRECTORIO}
+			# Solo el 443 está abierto: se valida por TLS-ALPN.
+			disable_http_challenge
+		}
+	}
+	import publicado
+}
