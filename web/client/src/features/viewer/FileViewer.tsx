@@ -5,6 +5,7 @@ import { ApiError, api } from "../../api";
 import { cachedUrl, getFile } from "../../fileCache";
 import { Icon, kindIcon } from "../../ui/icons";
 import { sanitize } from "../../ui/Markdown";
+import { DocumentView } from "./DocumentView";
 import { IconButton, Overlay, Spinner, formatBytes } from "../../ui/primitives";
 
 const NATIVE_IMG = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon)$/;
@@ -216,6 +217,7 @@ function PreviewView({ att }: { att: Attachment }) {
       </div>
     );
   }
+  if (p.kind === "document") return <DocumentView doc={p.doc} />;
   if (p.kind === "sheet") {
     const s = p.sheets[sheet] ?? p.sheets[0];
     const cols = Math.max(0, ...s.rows.map((r) => r.length));

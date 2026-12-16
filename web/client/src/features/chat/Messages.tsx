@@ -4,6 +4,7 @@ import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
 import { copyText as copyToClipboard, Markdown } from "../../ui/Markdown";
+import { DocumentCard } from "./DocumentCard";
 import { MODE_LABEL } from "./PermissionPicker";
 import { Button, IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
 
@@ -275,6 +276,7 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
   }
   const parts = m.parts ?? [];
   const lastIdx = parts.length - 1;
+  const made = parts.flatMap((p) => (p.type === "file" ? [p.file] : []));
   return (
     <div className="msg msg--assistant">
       <div className="msg__avatar">{parts.length === 0 && streaming ? <Mascot size={28} mood="thinking" decorative /> : <Isotype size={28} />}</div>
@@ -296,6 +298,8 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
               return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} />;
             case "notice":
               return <Notice key={i} part={p} onAction={onAction} />;
+            case "file":
+              return <DocumentCard key={p.file.id} part={p} onOpen={(a) => onOpen(a, made)} />;
           }
         })}
         {!streaming && copyText(m) && (

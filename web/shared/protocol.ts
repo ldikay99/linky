@@ -1,5 +1,6 @@
 /** Contrato entre el cliente y el servidor web de Linky (API REST + eventos del chat por SSE). */
 import type { z } from "zod";
+import type { DocFormat, DocIR } from "./documents.js";
 import type { PermissionMode, Role, Tenancy } from "./roles.js";
 import type { Schemas } from "./schemas.js";
 
@@ -60,7 +61,10 @@ export type NoticePart = {
 
 export type TextPart = { type: "text"; text: string };
 
-export type UiPart = TextPart | ToolPart | ApprovalPart | NoticePart;
+/** Un documento que Linky armó para la persona (Word, Excel, PowerPoint, PDF, CSV o Markdown): su tarjeta con Ver y Descargar. */
+export type FilePart = { type: "file"; file: Attachment; format: DocFormat; version: number };
+
+export type UiPart = TextPart | ToolPart | ApprovalPart | NoticePart | FilePart;
 
 export type UiMessage = {
   id: string;
@@ -84,7 +88,7 @@ export type StreamEvent =
   | { type: "snapshot"; messages: UiMessage[] }
   | { type: "message"; message: UiMessage }
   | { type: "text"; delta: string }
-  | { type: "part"; part: ToolPart | ApprovalPart | NoticePart }
+  | { type: "part"; part: ToolPart | ApprovalPart | NoticePart | FilePart }
   | { type: "part-update"; id: string; patch: Partial<ToolPart> | Partial<ApprovalPart> }
   | { type: "error"; message: string }
   | { type: "done" };
@@ -345,6 +349,8 @@ export type FilePreview =
   | { kind: "html"; html: string }
   | { kind: "sheet"; sheets: Array<{ name: string; rows: string[][]; truncated: boolean }> }
   | { kind: "text"; text: string; language: string; truncated: boolean }
+  /** Documento armado por Linky: se muestra desde su contenido (tablas y gráficas incluidas), no desde el archivo. */
+  | { kind: "document"; doc: DocIR }
   | { kind: "unsupported"; reason: string };
 
 /** Filas clave de una base respaldada o restaurada (conteos, nunca contenido). */

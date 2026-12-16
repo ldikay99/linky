@@ -15,6 +15,7 @@ import type { ApprovalCard } from "../../shared/protocol.js";
 import { Schemas, firstError } from "../../shared/schemas.js";
 import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
+import { DOCUMENT_LABELS, DOCUMENT_TOOLS, isDocumentTool, runDocumentTool, type Delivered } from "../documents/index.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, TaskCard, UserRow } from "../store/db.js";
@@ -87,6 +88,7 @@ export const LABELS: Record<string, string> = {
   memoria_buscar: "Buscando en la memoria",
   permiso_retirar: "Retirando un permiso pendiente",
   ...WORK_LABELS,
+  ...DOCUMENT_LABELS,
 };
 
 /** Escrituras que esperan aprobación y el preview que la persona debe haber visto. */
@@ -121,6 +123,8 @@ export type ToolContext = {
   memory: Memory;
   history: StoredHistory;
   signal?: AbortSignal;
+  /** Entrega a la conversación la tarjeta de un documento recién creado (ver documents/). */
+  deliver?: (d: Delivered) => void;
   /** Retira un permiso pendiente de esta conversación (no escribe nada). false: no existe o ya se resolvió. */
   withdraw?: (approvalId: string) => Promise<boolean>;
 };
@@ -204,6 +208,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   let out: ToolOutcome;
   const { role } = ctx.user;
   if (!toolAllowed(name, role)) return { ok: false, text: "Esta herramienta no está disponible con tu rol." };
+  if (isDocumentTool(name)) return runDocumentTool(name, input, ctx);
   if (isWorkTool(name)) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? runWorkTool(name, input, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (name === "azure_day_preview") {
     // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
@@ -589,6 +594,7 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   const { role } = ctx.user;
   for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
   for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
+  for (const w of DOCUMENT_TOOLS) add(w.name, w.description, w.schema);
   for (const w of WORK_TOOLS) if (workToolAllowed(w.name, ctx.work, Boolean(ctx.requests))) add(w.name, w.description, w.schema);
   return set;
 }

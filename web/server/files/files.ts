@@ -14,6 +14,8 @@ import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs
 import path from "node:path";
 import { MSG } from "../../shared/messages.js";
 import type { FilePreview } from "../../shared/protocol.js";
+import { documentPreview } from "../documents/index.js";
+import { documentText } from "../documents/text.js";
 import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
@@ -137,6 +139,37 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return row;
   }
 
+  /** Un documento de la misma conversación con el mismo nombre es otra versión: «Informe.docx», «Informe v2.docx»… */
+  const versionOf = (name: string, base: string, ext: string): number | null => {
+    const quoted = base.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const m = new RegExp(`^${quoted}(?: v(\\d+))?\\.${ext}$`, "i").exec(name);
+    return m ? Number(m[1] ?? 1) : null;
+  };
+  const generating = new Map<string, Promise<unknown>>();
+
+  /**
+   * Guarda un documento creado por Linky como adjunto de la conversación (mismo cifrado, cuota y borrado que los demás). Si ya
+   * hay uno con ese nombre, queda como la versión siguiente y el anterior no se toca.
+   */
+  async function saveGenerated(userId: string, conversationId: string, base: string, ext: string, bytes: Buffer): Promise<{ row: FileRow; version: number }> {
+    const run = async () => {
+      const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((id) => store.file(userId, id)));
+      const version = Math.max(0, ...rows.flatMap((r) => (r ? [versionOf(r.name, base, ext) ?? 0] : []))) + 1;
+      const row = await save(userId, version === 1 ? `${base}.${ext}` : `${base} v${version}.${ext}`, bytes);
+      await store.linkFiles(userId, conversationId, [row.id]);
+      return { row, version };
+    };
+    // Dos documentos del mismo nombre pedidos a la vez toman versiones distintas, no la misma.
+    const key = `${userId}:${conversationId}`;
+    const next = (generating.get(key) ?? Promise.resolve()).catch(() => undefined).then(run);
+    generating.set(key, next);
+    try {
+      return await next;
+    } finally {
+      if (generating.get(key) === next) generating.delete(key);
+    }
+  }
+
   async function openRow(row: FileRow): Promise<Buffer | null> {
     const [file, aad] = row.blob ? [blobPath(row.userId, row.blob), aadOf(row.id)] : [legacyPath(row.userId, row.id), legacyAad(row.id)];
     try {
@@ -164,6 +197,9 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     const f = await read(userId, id);
     if (!f) return null;
     const { row, bytes } = f;
+    // Un documento que armó Linky se muestra con su contenido real (tablas y gráficas), no convertido desde el archivo.
+    const made = documentPreview(bytes, row.mediaType);
+    if (made) return { kind: "document", doc: made };
     if (row.mediaType.endsWith("wordprocessingml.document")) {
       const mammoth = await import("mammoth");
       const { value } = await mammoth.convertToHtml({ buffer: bytes });
@@ -334,6 +370,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   async function textFor(userId: string, id: string, limit = 60_000): Promise<string | null> {
     const p = await preview(userId, id);
     if (!p) return null;
+    if (p.kind === "document") return documentText(p.doc).slice(0, limit);
     if (p.kind === "html") return p.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, limit);
     if (p.kind === "text") return p.text.slice(0, limit);
     if (p.kind === "sheet") {
@@ -342,7 +379,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return null;
   }
 
-  return { save, read, preview, textFor, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, read, preview, textFor, removeAll, releaseConversationFiles, maintain };
 }
 
 async function readSheets(bytes: Buffer) {
