@@ -126,6 +126,7 @@ describe("reglas del área sobre el sprint (E5, A4, E8, A7)", () => {
         "System.TeamProject": "Proyecto Demo",
         "System.IterationPath": "Proyecto Demo\\Sprint 13",
         "System.Title": "Planeada",
+        "System.AssignedTo": "persona.demo@ejemplo.com",
         "System.State": "En Planeación",
         [TARGET]: "2026-12-02T22:00:00Z",
       },

@@ -53,6 +53,9 @@ En este orden; pregunta solo lo que falte.
 - `day [--date …] [--all] [--mail]`: todo el día en una llamada.
 - `ripor month [--suggest]`: días laborables pendientes del mes; `ripor preview --auto --date …` para cada uno.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.
+- `azure board|find|item|code`: el sprint, buscar HU y Tasks, el detalle de una y los PR y commits (solo lectura; lo propio,
+  lo del equipo o todo según el rol). `azure manage preview` → aprobación: crear, clonar, refinar, asignar, mover y cerrar HU
+  y Tasks, y crear o cambiar sprints, varias acciones a la vez.
 - `report hours [--sprint …]`: horas del sprint por día, Azure contra Ripor y contra la jornada (solo lectura); cada día con
   diferencia se corrige con `azure hours` o `ripor preview --auto --date …`.
 

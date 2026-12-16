@@ -30,6 +30,7 @@ erDiagram
   users ||--o{ memories : "recuerda"
   users ||--o| reminder_prefs : "elige"
   users ||--o{ reminders : "tiene días pendientes"
+  users ||--o{ leader_requests : "pide o recibe"
   conversations ||--o{ approvals : "pide"
   conversations ||--o{ memories : "se indexa en"
   memories ||--o{ memory_terms : "sus términos"
@@ -132,6 +133,16 @@ erDiagram
     text hour "HH:MM, hora de Colombia"
     text last_run_day "YYYY-MM-DD"
     timestamptz last_checked_at
+  }
+  leader_requests {
+    uuid id PK
+    uuid from_user FK
+    uuid to_user FK
+    bytea body "cifrado"
+    bytea reply "cifrado"
+    text status
+    timestamptz created_at
+    timestamptz resolved_at
   }
   reminders {
     uuid id PK
@@ -357,6 +368,20 @@ de acceso). Mejora posible sin cambiar la decisión: guardar el vector como `Flo
 guarda como JSON; ocuparía cerca de la mitad). El byte de versión del cifrado permite cambiar el formato sin romper lo
 guardado.
 
+### leader_requests — solicitudes al líder
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `from_user` | `uuid` | no | FK `users`, cascada: quien pide | no |
+| `to_user` | `uuid` | no | FK `users`, cascada: quien recibe; distinta de `from_user` | no |
+| `body` | `bytea` | no | Texto e ids de Azure, con la clave de quien pide | sí |
+| `reply` | `bytea` | sí | Respuesta, con la clave de quien pide | sí |
+| `status` | `text` | no | `pendiente`, `hecha`, `rechazada` o `retirada` | no |
+| `created_at`, `resolved_at` | `timestamptz` | no, sí | | no |
+
+La ven solo las dos personas (RLS por `from_user` y `to_user`). «Borrar mis datos» quita las que la persona envió.
+
 ### reminder_prefs y reminders — recordatorios del registro diario
 
 Preferencias de la persona y un recordatorio por día pendiente. Solo fechas y motivos (nunca el contenido de sus
@@ -465,7 +490,7 @@ pueden copiar de un motor al otro sin descifrarlos.
 
 ## Aislamiento por persona
 
-Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs` y `reminders` tienen Row Level Security con `FORCE` (aplica también al
+Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs`, `reminders` y `leader_requests` tienen Row Level Security con `FORCE` (aplica también al
 dueño de las tablas) y la política `solo_la_persona`:
 
 ```sql
@@ -532,6 +557,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0008 | `reminder_prefs` y `reminders` con `CHECK` de hora, día y motivos | Lo mismo, con expresiones regulares y RLS |
 | Migración 0009 | `area_role`, `leader_id`, `team_tag` y `must_change_password` (`INTEGER` 0 o 1) en `users`; borra `invites` | Lo mismo, con `CHECK` de que `leader_id` no sea la propia cuenta |
 | Migración 0012 | Un solo `role` con `CHECK` (reemplaza a `area_role`, que se borra) | Lo mismo |
+| Migración 0013 | `leader_requests`; la visibilidad la aplica cada consulta | `leader_requests` con su política `solo_las_dos_personas` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

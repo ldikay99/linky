@@ -65,6 +65,26 @@ Devuelve los work items que **la persona** cambió ese día (en la zona de la jo
 proyecto, estado, cambios de estado, horas completadas (`completedWorkDelta`), comentarios y URL. Es la fuente de la
 descripción de Ripor y de lo que se registra: no se inventa trabajo.
 
+## Buscar y gestionar
+
+```bash
+npm run linky -- azure board                       # el sprint: HU con sus Tasks y la carga de cada persona
+npm run linky -- azure find --person "<correo>" --state abiertos
+npm run linky -- azure item --id <n>               # todo lo lleno, Tasks, comentarios, PR y commits
+npm run linky -- azure manage preview --actions '[{"accion":"clonar","ids":[<HU>],"sprint":"siguiente","con_tasks":true}]'
+```
+
+`azure manage` recibe una lista de acciones y las deja en una sola aprobación: crear HU con sus Tasks, clonar, refinar,
+asignar, mover de sprint o de HU, entregar, cerrar, y crear, cambiar o borrar sprints. Cada acción lleva solo lo que cambia.
+
+- Antes de refinar, clonar o cerrar, lee el item: lo que ya tiene decide qué falta.
+- El preview dice exactamente qué queda en Azure. Los avisos (Tasks que se quedan abiertas, títulos repetidos, fechas fuera
+  del sprint) se le cuentan a la persona antes de aplicar.
+- Al mover o clonar a otro sprint, cada Task pasa al mismo día hábil del sprint nuevo. Con `dia` se fija otro.
+- Lo obligatorio que nadie indicó sale de lo que el equipo repite; un texto que falte se pregunta, no se inventa.
+- HU, cierres, asignaciones a otras personas y sprints son de líder, admin u owner. A un usuario se le ofrece enviarle la
+  solicitud a su líder.
+
 ## Dónde colgar las Tasks
 
 ```bash

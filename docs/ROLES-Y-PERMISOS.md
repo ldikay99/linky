@@ -39,6 +39,13 @@ sin líder y él sin etiqueta.
 | Horas del equipo (`GET /api/team/reports/hours`, herramienta `equipo_horas`) | 403 | Su equipo | Todas las personas |
 | Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | Su etiqueta | La de todos los líderes |
 | Crear HU (`allow_hu_create` lo fija el servidor por rol) | No | Para él o su equipo | Para cualquiera |
+| Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo asignado a él y las HU donde tiene Tasks | Lo suyo y lo de su equipo | Todo |
+| PR y commits (`azure_code`) | Los suyos | Los suyos y los de las personas a su cargo | Los de todos |
+| Clonar una HU, con o sin sus Tasks | No | Las suyas y las de su equipo | Todas |
+| Crear, cambiar o borrar (vacío) un sprint | No | Sí | Sí |
+| Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo suyo y lo de su equipo | Todo |
+| Asignar a otra persona | No | A su equipo | A cualquiera |
+| Pedirle algo a su líder (`/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
 | Personas, Plataforma, Incorporación, Registro diario, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
@@ -55,6 +62,13 @@ proyecto de su equipo.
 Un id ajeno en la dirección o en la API responde como si no existiera (404) y una ruta que el rol no tiene responde 403
 y queda en la auditoría. Lo prueban `web/tests/access.test.ts` (todas las rutas, ids ajenos, admin y usuario),
 `web/tests/roles.test.ts` (rol, equipo, herramientas) y `tests/area-scope.test.ts` (alcance en Azure).
+
+## Solicitudes al líder
+
+Lo que el rol de una persona no hace (crear una HU, cerrar una actividad, reasignar, un sprint) se lo pide a su líder desde
+**Azure → Pedir a…** o en el chat. El líder la ve en **Azure → Solicitudes**, la hace con su propia credencial y la marca
+como hecha, o la rechaza con un motivo; quien la envió ve el estado y la respuesta, y puede retirarla mientras está
+pendiente. Solo la ven esas dos personas; el texto va cifrado. Existen en modo `multi`.
 
 ## Cómo lo hace cumplir el servidor
 
@@ -115,6 +129,9 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Poner la entrega planeada que falta en el sprint | Aplica | Aplica |
 | Entregar o pasar a cualquier otro estado, registrar horas, asignar a otra persona | Pide permiso | Aplica |
 | Vista previa con un aviso de regla del área, con bloqueos o que no se pudo revisar | Pide permiso | Aplica; con bloqueos el CLI no la deja pasar |
+| Con `azure_manage`: un solo item con cambios de rutina, moverlo de sprint o crear una Task propia | Aplica | Aplica |
+| Con `azure_manage`: varios cambios, una HU nueva o clonada, sprints, cierres, asignar a otra persona | Pide permiso | Aplica |
+| Borrar un sprint (solo vacío) | Pide permiso | Pide permiso |
 | Plan del día (varios items), horas del día, Ripor, Google Chat | Pide permiso | Aplica |
 
 El modo no amplía lo que el rol permite: el rol y el CLI se revisan igual antes de escribir. En los dos modos hay vista

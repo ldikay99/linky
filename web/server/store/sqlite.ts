@@ -24,6 +24,7 @@ import {
   type ReminderPrefs,
   type ReminderReason,
   type ReminderRow,
+  type RequestRow,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -337,6 +338,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         const files = Number(db.prepare("DELETE FROM files WHERE user_id = ?").run(userId).changes);
         db.prepare("DELETE FROM reminders WHERE user_id = ?").run(userId);
         db.prepare("DELETE FROM reminder_prefs WHERE user_id = ?").run(userId);
+        db.prepare("DELETE FROM leader_requests WHERE from_user = ?").run(userId);
         db.exec("COMMIT");
         return { conversations, memories, files };
       } catch (e) {
@@ -557,6 +559,35 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       ).run(userId, (patch.enabled ?? cur.enabled) ? 1 : 0, patch.hour ?? cur.hour);
       return reminderPrefs(userId);
     },
+    async addRequest(r) {
+      const id = randomUUID();
+      db.prepare("INSERT INTO leader_requests (id, from_user, to_user, body, created_at) VALUES (?, ?, ?, ?, ?)").run(id, r.fromUser, r.toUser, sealed.requestBody.seal(r.fromUser, id, { text: r.text, items: r.items }), now());
+      return id;
+    },
+    async requests(userId, box, limit = 100) {
+      const rows = db.prepare(`SELECT * FROM leader_requests WHERE ${box === "recibidas" ? "to_user" : "from_user"} = ? ORDER BY status <> 'pendiente', created_at DESC LIMIT ?`).all(userId, limit) as Row[];
+      return rows.map((r): RequestRow => {
+        const [id, fromUser] = [String(r.id), String(r.from_user)];
+        return {
+          id,
+          fromUser,
+          toUser: String(r.to_user),
+          ...sealed.requestBody.open(fromUser, id, buf(r.body)),
+          reply: r.reply ? sealed.requestReply.open(fromUser, id, buf(r.reply)) : null,
+          status: r.status as RequestRow["status"],
+          createdAt: Number(r.created_at),
+          resolvedAt: r.resolved_at ? Number(r.resolved_at) : null,
+        };
+      });
+    },
+    async settleRequest(userId, id, status, reply) {
+      const who = status === "retirada" ? "from_user" : "to_user";
+      const row = db.prepare(`SELECT from_user FROM leader_requests WHERE id = ? AND ${who} = ? AND status = 'pendiente'`).get(id, userId) as Row | undefined;
+      if (!row) return false;
+      const answer = reply ? sealed.requestReply.seal(String(row.from_user), id, reply) : null;
+      return Number(db.prepare("UPDATE leader_requests SET status = ?, reply = ?, resolved_at = ? WHERE id = ? AND status = 'pendiente'").run(status, answer, now(), id).changes) === 1;
+    },
+
     async reminders(userId) {
       return (db.prepare("SELECT id, day, reasons, created_at FROM reminders WHERE user_id = ? ORDER BY day").all(userId) as Row[]).map(
         (r): ReminderRow => ({ id: String(r.id), day: String(r.day), reasons: String(r.reasons).split(",") as ReminderReason[], createdAt: Number(r.created_at) }),

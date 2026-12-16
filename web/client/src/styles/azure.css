@@ -1,0 +1,171 @@
+/* ---------- Panel de Azure ---------- */
+.az-bar {
+  justify-content: flex-start;
+}
+.az-bar .field {
+  min-width: min(170px, 100%);
+  flex: 1 1 150px;
+}
+.az-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.az-hu {
+  border-radius: var(--r-lg);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  overflow: hidden;
+}
+.az-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 14px;
+}
+.az-item + .az-item {
+  border-top: 1px solid var(--line-1);
+}
+.az-item.is-child {
+  padding-left: 34px;
+  background: var(--bg-2);
+}
+.az-item.is-picked {
+  background: var(--bg-5);
+}
+.az-item.is-dim .az-item__main {
+  opacity: 0.7;
+}
+.az-item input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+.az-item__main {
+  flex: 1;
+  min-width: 0;
+}
+.az-item__main p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+}
+.az-item__main p + p {
+  margin-top: 2px;
+}
+.az-phase {
+  flex: none;
+}
+.az-phase--en_curso {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.az-phase--entregado,
+.az-phase--cerrado {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.az-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line-1);
+  background: var(--bg-2);
+}
+.az-form {
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  max-height: 80vh;
+  overflow-y: auto;
+}
+.az-form h3,
+.az-form p,
+.az-title {
+  margin: 0;
+}
+.az-form h3 {
+  font-size: var(--fs-md);
+}
+.az-title {
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.az-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.az-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.az-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.az-changes li {
+  display: flex;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.az-changes svg {
+  flex: none;
+  margin-top: 3px;
+}
+.az-changes .is-ok svg {
+  color: var(--ok);
+}
+.az-changes .is-bad {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+.az-ask {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--r-lg);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+}
+.az-ask p {
+  margin: 0;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.az-ask header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.az-ask header .tag {
+  margin-left: auto;
+}
+.az-ask:not(.is-pendiente) {
+  opacity: 0.75;
+}
+.az-ask__reply {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.az-ask__reply input {
+  flex: 1 1 220px;
+}

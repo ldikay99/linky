@@ -6,7 +6,7 @@
 import type { KeyRing } from "../security/crypto.js";
 import type { UiMessage } from "../../shared/protocol.js";
 import { normalized, termCounts, tokens } from "../memory/terms.js";
-import type { MemoryKind, StoredHistory } from "./types.js";
+import type { MemoryKind, RequestBody, StoredHistory } from "./types.js";
 
 /** Entrada del índice de la memoria de una fila: huellas de sus términos con su frecuencia, largo y huella de recuerdo. */
 export type MemoryIndex = { terms: Buffer[]; tf: number[]; length: number; digest: Buffer | null };
@@ -27,6 +27,9 @@ export function sealer(keys: KeyRing) {
     fileName: text("file-name"),
     memoryText: text("mem"),
     memoryVector: json<number[]>("mem-vec"),
+    /** Con la clave de quien pide: quien la recibe la lee porque el servidor la abre con ese id. */
+    requestBody: json<RequestBody>("leader-request"),
+    requestReply: text("leader-request-reply"),
     approvalInput: json<Record<string, unknown>>("approval"),
     /** Huella de un término de la memoria (16 bytes): la misma palabra da la misma huella solo dentro de la persona. */
     memoryTerm: (userId: string, term: string) => Buffer.from(keys.mac(userId, "memory-mac", `term:${term}`).slice(0, 32), "hex"),

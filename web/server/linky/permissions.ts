@@ -2,7 +2,7 @@
  * Cuándo Linky pide permiso antes de escribir, según el modo que eligió la persona (docs/ROLES-Y-PERMISOS.md):
  * - Acceso total: solo para borrar.
  * - Normal: para borrar y para lo que tenga riesgo. Lo simple y reversible (crear una Task, pasarla a En Curso, poner su
- *   entrega planeada) se aplica sin preguntar.
+ *   entrega planeada, cambiar un item suelto) se aplica sin preguntar.
  * Lo decide el servidor con la vista previa en la mano, nunca el modelo. Si algo no se puede leer o no está en la lista de
  * lo simple, se pide permiso.
  */
@@ -53,6 +53,32 @@ async function taskRisk(b: Backing): Promise<string | null> {
   return null;
 }
 
+type ManageFile = { steps?: Array<{ kind?: string; type?: string; fields?: Record<string, unknown>; parentId?: number }>; avisos?: unknown[] };
+
+/** Cambios de azure_manage: lo de un solo item y de rutina pasa; lo demás lo decide la persona. `borra`: en cualquier modo. */
+async function manageRisk(b: Backing): Promise<{ borra?: boolean; why: string } | null> {
+  let steps: NonNullable<ManageFile["steps"]>;
+  let avisos: unknown[];
+  try {
+    const p = JSON.parse(await readFile(b.file ?? "", "utf8")) as ManageFile;
+    steps = p.steps ?? [];
+    avisos = p.avisos ?? [];
+  } catch {
+    return { why: "No se pudo revisar la vista previa." };
+  }
+  if (steps.some((s) => s.kind === "sprint_delete")) return { borra: true, why: "Es un borrado." };
+  if (steps.some((s) => s.kind?.startsWith("sprint"))) return { why: "Cambia los sprints del equipo." };
+  if (steps.length !== 1) return { why: `Son ${steps.length} cambios a la vez.` };
+  const [s] = steps;
+  if (s.kind === "create" && s.type !== "Task") return { why: "Crea una HU." };
+  if (s.kind === "create") return b.assigned ? { why: "Se asigna a otra persona." } : null;
+  const fields = Object.keys(s.fields ?? {});
+  const state = String(s.fields?.["System.State"] ?? "").trim();
+  if (state && !SAFE_STATE.test(state)) return { why: `Cambia el estado a «${state}».` };
+  if (fields.some((f) => !SAFE_FIELDS.has(f) && f !== "System.IterationPath") || s.parentId) return { why: "Cambia campos que no son de rutina." };
+  return avisos.length ? { why: String(avisos[0]).slice(0, 200) } : null;
+}
+
 /** Borrados: piden permiso siempre, en cualquier modo. */
 const deletes = (tool: string, history: StoredHistory) => tool === "azure_delete_confirm" || (tool === "ripor_apply" && history.ripor?.op === "delete");
 
@@ -66,6 +92,10 @@ const RISK: Record<string, string> = {
 /** Por qué hay que pedir permiso para esta escritura, o null si se aplica sin preguntar. */
 export async function askReason(mode: PermissionMode, tool: string, history: StoredHistory, backing: Backing): Promise<string | null> {
   if (deletes(tool, history)) return "Es un borrado.";
+  if (tool === "azure_manage_apply") {
+    const risk = await manageRisk(backing);
+    return risk && (risk.borra || mode !== "total") ? risk.why : null;
+  }
   if (mode === "total") return null;
   if (tool === "azure_task_target_apply") return null;
   if (tool === "azure_task_apply") return taskRisk(backing);

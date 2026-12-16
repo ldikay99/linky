@@ -106,6 +106,21 @@ lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview 
 - Si no se sabe si Ripor guardó, la tarjeta queda en **Resultado incierto** y no se repite hasta conciliar
   (`ripor_reconcile`).
 
+## Azure
+
+**Azure** en la barra lateral: el tablero del sprint y todo lo que el rol permite hacer con sus HU, Tasks y sprints. Cada
+cambio se prepara, se ve y se aplica; una propuesta sirve a quien la preparó, una sola vez y por 30 minutos.
+
+| Ruta | Qué hace |
+| --- | --- |
+| `GET /api/azure/board?sprint=` | Tablero del sprint, con lo que el rol puede ver |
+| `GET /api/azure/items/:id` | Detalle de una HU o Task |
+| `POST /api/azure/changes` | Propuesta: qué quedaría, avisos y lo que falta. No escribe |
+| `POST /api/azure/changes/apply` | Aplica la propuesta con su `snapshot` y devuelve el resultado de cada cambio |
+| `GET`, `POST /api/requests` · `POST /api/requests/:id` | [Solicitudes al líder](../docs/ROLES-Y-PERMISOS.md#solicitudes-al-líder) |
+
+Corre `azure board`, `azure item` y `azure manage` con la credencial de la persona; el alcance lo aplica el núcleo.
+
 ## Informe de horas
 
 **Informe de horas** en la barra lateral. Por día del sprint (el actual o el que se elija) muestra las horas

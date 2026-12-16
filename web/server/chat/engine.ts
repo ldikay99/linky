@@ -16,6 +16,7 @@ import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import { APPROVALS, LABELS, approvalCard, buildToolSet, runApproved, runTool, type ToolContext } from "../linky/tools.js";
 import { teamOf } from "../linky/access.js";
+import { createRequests } from "../linky/requests.js";
 import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { roleCan } from "../../shared/roles.js";
 import { askReason } from "../linky/permissions.js";
@@ -134,10 +135,13 @@ export type TurnInput =
  * Las horas del equipo para las herramientas (modo multi): de un líder, las personas que el admin puso a su cargo; de
  * admin, todas (ver linky/access.ts). Un usuario no las recibe.
  */
-function teamContext(deps: Deps, user: UserRow): Pick<ToolContext, "teamHours"> {
-  if (deps.config.tenancy !== "multi" || !roleCan(user.role).teamView) return {};
+function teamContext(deps: Deps, user: UserRow): Pick<ToolContext, "teamHours" | "requests"> {
+  if (deps.config.tenancy !== "multi") return {};
+  const requests = createRequests(deps.store, deps.config.tenancy);
+  if (!roleCan(user.role).teamView) return { requests };
   const hours = deps.hours ?? createHoursReports();
   return {
+    requests,
     teamHours: async (sprint) => hours.team(await teamOf(deps.store, user), (u) => deps.workspaces.forUser(u), { sprint }),
   };
 }

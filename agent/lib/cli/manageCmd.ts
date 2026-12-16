@@ -1,0 +1,140 @@
+/**
+ * Mirar y gestionar Azure completo (ver azure/explore.ts y azure/manage.ts):
+ *   azure find | item | board | code      lecturas, acotadas a lo que el rol puede ver
+ *   azure manage preview|apply            crear, clonar, cambiar, mover y cerrar HU, Tasks y sprints, con aprobación
+ * --mock usa el doble HTTP en memoria (nunca llama a Azure).
+ */
+import path from "node:path";
+import { resolveAzureAccess } from "../azure/access.js";
+import { findItems, itemDetail, personCode, sprintBoard } from "../azure/explore.js";
+import { createFakeAzure, DEMO_ORG, DEMO_PROJECT } from "../azure/fakeHttp.js";
+import { previewManage, type Action, type ManagePreview } from "../azure/manage.js";
+import { applyManage } from "../azure/manageApply.js";
+import { writeScope } from "../azure/scope.js";
+import { todayYmd } from "../planning/dates.js";
+import { loadProfile } from "../profile/store.js";
+import { loadRiporProfile } from "../ripor/profileStore.js";
+import { linkyDataDir } from "../security/paths.js";
+import { MissingFileError, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
+import type { Argv } from "./args.js";
+import { LinkyError, printJson, printUsage } from "./output.js";
+
+const MANAGE_USAGE = `linky azure manage <preview|apply>
+  preview --actions '<JSON>' [--project …] [--org …]   propuesta: una lista de acciones sobre HU, Tasks y sprints
+  apply   --approve --snapshot <hash> [--preview archivo]   escribe lo que la persona aprobó
+  acciones: crear_hu, crear_task, clonar, cambiar, mover_pendientes, crear_sprint, cambiar_sprint, borrar_sprint
+  ejemplo: --actions '[{"accion":"clonar","ids":[4100],"sprint":"siguiente","con_tasks":true}]'`;
+
+type Access = { organizationUrl: string; auth: { pat?: string; cookie?: string }; fetchImpl?: typeof fetch; mock: boolean };
+
+async function access(a: Argv, org: string | undefined, dataDir?: string): Promise<Access> {
+  if (a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock") return { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: createFakeAzure().fetch, mock: true };
+  const r = await resolveAzureAccess({ org, dataDir });
+  return { organizationUrl: r.organizationUrl, auth: r.auth, mock: false };
+}
+
+function int(a: Argv, flag: string): number | undefined {
+  const v = a.arg(flag);
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1) throw new LinkyError(`${flag} va como número entero.`);
+  return n;
+}
+
+/** Lecturas. El proyecto por defecto es el del perfil, salvo que se pida otra organización. */
+export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: Argv, dataDir?: string): Promise<void> {
+  const acc = await access(a, a.arg("--org"), dataDir);
+  const profile = await loadProfile(dataDir);
+  const project = a.arg("--project") ?? (acc.mock ? DEMO_PROJECT : a.arg("--org") ? undefined : profile?.azure.project);
+  const scope = writeScope();
+  const base = { ...acc, scope, todayYmd: todayYmd() };
+  if (sub === "item") {
+    const id = int(a, "--id");
+    if (!id) throw new LinkyError("Indica el item: azure item --id <n>.");
+    printJson(await itemDetail({ ...base, id }));
+    return;
+  }
+  if (sub === "find") {
+    printJson(
+      await findItems({
+        ...base,
+        // Buscar por HU o en todos los proyectos no se acota al del perfil.
+        project: a.has("--all-projects") ? undefined : project,
+        tipo: a.arg("--type"),
+        estado: a.arg("--state"),
+        persona: a.arg("--person"),
+        sprint: a.arg("--sprint"),
+        etiqueta: a.arg("--tag"),
+        texto: a.arg("--text"),
+        hu: int(a, "--hu"),
+        dias: int(a, "--days"),
+        sin_asignar: a.has("--unassigned"),
+        limite: int(a, "--limit"),
+      }),
+    );
+    return;
+  }
+  if (!project) throw new LinkyError("Falta el proyecto de Azure: indícalo con --project o configúralo en el perfil.");
+  if (sub === "board") {
+    printJson(await sprintBoard({ ...base, project, sprint: a.arg("--sprint"), persona: a.arg("--person") }));
+    return;
+  }
+  printJson(await personCode({ ...base, projects: [project], persona: a.arg("--person"), dias: Math.min(int(a, "--days") ?? 14, 120), estado: a.has("--all") ? "todos" : undefined }));
+}
+
+export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
+  const file = a.arg("--preview") ?? a.arg("--out") ?? path.join(linkyDataDir(dataDir), "last-manage-preview.json");
+  if (sub === "preview") {
+    let actions: unknown;
+    try {
+      actions = JSON.parse(a.arg("--actions") ?? "");
+    } catch {
+      throw new LinkyError("--actions debe ser una lista JSON de acciones.", "npm run linky -- azure manage");
+    }
+    if (!Array.isArray(actions)) actions = [actions];
+    const acc = await access(a, a.arg("--org"), dataDir);
+    const profile = await loadProfile(dataDir);
+    const preview = await previewManage(actions as Action[], {
+      organizationUrl: acc.organizationUrl,
+      auth: acc.auth,
+      fetchImpl: acc.fetchImpl,
+      project: a.arg("--project") ?? (acc.mock ? DEMO_PROJECT : a.arg("--org") ? undefined : profile?.azure.project),
+      scope: writeScope(),
+      profile,
+      todayYmd: todayYmd(),
+      extraHolidays: (await loadRiporProfile(dataDir))?.extraHolidays,
+    });
+    await writePrivateJson(file, preview);
+    printJson({
+      snapshotHash: preview.snapshotHash,
+      mostrarAlUsuario: preview.mostrarAlUsuario,
+      avisos: preview.avisos,
+      blockers: preview.blockers,
+      archivo: file,
+      siguiente: preview.blockers.length
+        ? "Resolver los bloqueos (preguntar a la persona lo que falte) y repetir el preview."
+        : preview.steps.length
+          ? `Mostrar a la persona y, solo con su sí: npm run linky -- azure manage apply --approve --snapshot ${preview.snapshotHash}`
+          : "Nada que aplicar.",
+    });
+    if (preview.blockers.length) process.exitCode = 1;
+    return;
+  }
+  if (sub === "apply") {
+    if (!a.has("--approve")) throw new LinkyError("azure manage apply requiere --approve (aprobación explícita de la persona).");
+    let preview: ManagePreview;
+    try {
+      preview = await readJsonFile<ManagePreview>(file);
+    } catch (e) {
+      if (e instanceof MissingFileError) throw new LinkyError("No hay una propuesta guardada: ejecuta primero azure manage preview.");
+      throw e;
+    }
+    const acc = await access(a, preview.organizationUrl, dataDir);
+    if (acc.organizationUrl !== preview.organizationUrl) throw new LinkyError("La organización del preview no coincide con la credencial.");
+    const r = await applyManage(preview, { approved: true, snapshot: a.arg("--snapshot") }, { auth: acc.auth, scope: writeScope(), fetchImpl: acc.fetchImpl, dataDir });
+    printJson(r);
+    if (!r.ok) process.exitCode = 1;
+    return;
+  }
+  printUsage(MANAGE_USAGE, sub);
+}

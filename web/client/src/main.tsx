@@ -6,6 +6,7 @@ import "./styles/base.css";
 import "./styles/app.css";
 import "./styles/accounts.css";
 import "./styles/hours.css";
+import "./styles/azure.css";
 import "./styles/ai.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";

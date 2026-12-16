@@ -84,6 +84,10 @@ export type ReminderPrefs = { enabled: boolean; hour: string; lastRunDay: string
 export type ReminderRow = { id: string; day: string; reasons: ReminderReason[]; createdAt: number };
 /** Resultado de una revisión: lo que sigue pendiente. `resolve`: los días que no están aquí ya se completaron. */
 export type ReminderSync = { pending: Array<{ day: string; reasons: ReminderReason[] }>; resolve: boolean; runDay: string | null; checkedAt: number };
+/** Solicitud a un líder: qué se pide y sobre qué items de Azure. */
+export type RequestStatus = "pendiente" | "hecha" | "rechazada" | "retirada";
+export type RequestBody = { text: string; items: number[] };
+export type RequestRow = RequestBody & { id: string; fromUser: string; toUser: string; status: RequestStatus; reply: string | null; createdAt: number; resolvedAt: number | null };
 /** Hora por defecto del recordatorio (HH:MM, zona de la jornada). */
 export const DEFAULT_REMINDER_HOUR = "18:00";
 
@@ -251,6 +255,13 @@ export interface Store extends AiStore {
    */
   syncReminders(userId: string, sync: ReminderSync): Promise<{ created: number; resolved: number }>;
   clearReminders(userId: string): Promise<number>;
+
+  // ---- solicitudes al líder (las ven solo quien pide y quien recibe)
+  addRequest(r: RequestBody & { fromUser: string; toUser: string }): Promise<string>;
+  /** Las que recibió o las que envió, de la más reciente a la más antigua; las pendientes primero. */
+  requests(userId: string, box: "recibidas" | "enviadas", limit?: number): Promise<RequestRow[]>;
+  /** Resuelve una pendiente, una sola vez: quien la recibió (hecha, rechazada) o quien la envió (retirada). */
+  settleRequest(userId: string, id: string, status: Exclude<RequestStatus, "pendiente">, reply?: string): Promise<boolean>;
 }
 
 /** Tope de filas por búsqueda en la memoria: nunca se trae toda la memoria de la persona. */

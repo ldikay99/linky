@@ -20,6 +20,8 @@ import { uncertainWrites } from "./linky/uncertain.js";
 import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
+import { registerAzureRoutes } from "./azure.js";
+import { createRequests } from "./linky/requests.js";
 import { registerReportRoutes } from "./reports.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
 import { registerReminderRoutes } from "./reminders/routes.js";
@@ -511,6 +513,7 @@ export function registerRoutes(
 
   // ---- personas (solo admin)
   registerAdminRoutes(app, { store, passwordParams: deps.passwordParams, onDisabled: (id) => jobs.stopAll(id, "stop") });
+  registerAzureRoutes(app, { store, workspaces, requests: createRequests(store, config.tenancy) });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);

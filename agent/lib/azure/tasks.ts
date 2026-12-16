@@ -145,7 +145,7 @@ export function hashTaskPreview(p: TaskPreview): string {
   return sha256Hex(JSON.stringify(rest));
 }
 
-function textToHtml(s: string): string {
+export function textToHtml(s: string): string {
   return s
     .trim()
     .split(/\r?\n/)
@@ -165,13 +165,13 @@ const hours = (n: number) => `${Number(n.toFixed(2))} h`;
 
 const subActivityField = (meta: ProcessMeta) => meta.fields.find((f) => /sub\s*-?\s*actividad/i.test(f.name) || /subactividad/i.test(f.referenceName));
 
-function coerce(meta: ProcessMeta, ref: string, v: unknown): unknown {
+export function coerce(meta: ProcessMeta, ref: string, v: unknown): unknown {
   const f = meta.fields.find((x) => x.referenceName === ref);
   if (f && /double|integer/i.test(f.type) && typeof v === "string" && v.trim() && !Number.isNaN(Number(v.replace(",", ".")))) return Number(v.replace(",", "."));
   return v;
 }
 
-function mostCommon(refs: WorkItem[], ref: string): { value: unknown; n: number } | undefined {
+export function mostCommon(refs: WorkItem[], ref: string): { value: unknown; n: number } | undefined {
   const by = new Map<string, { value: unknown; n: number }>();
   for (const r of refs) {
     const v = r.fields[ref];
@@ -265,7 +265,7 @@ async function planImages(paths: string[], policy: EvidencePolicy, blockers: str
   return out;
 }
 
-function checkTexts(texts: Array<[string, string | undefined]>, blockers: string[]) {
+export function checkTexts(texts: Array<[string, string | undefined]>, blockers: string[]) {
   for (const [label, text] of texts) {
     if (!text) continue;
     const dated = noDatesError(text);

@@ -161,6 +161,56 @@ async function readBody(init?: RequestInit): Promise<{ body?: unknown; bytes?: U
   return { body: String(b) };
 }
 
+/** Las condiciones de WIQL que Linky usa: igual, IN, CONTAINS, UNDER y comparaciones, unidas por AND (y OR entre paréntesis). */
+function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
+  const where = /WHERE ([\s\S]*?)(?: ORDER BY |$)/.exec(query)?.[1] ?? "";
+  const textOf = (i: WorkItem, ref: string) => {
+    if (ref === "System.Id") return String(i.id);
+    const v = i.fields[ref];
+    return v && typeof v === "object" ? String((v as { uniqueName?: string }).uniqueName ?? "") : String(v ?? "");
+  };
+  const one = (i: WorkItem, c: string): boolean => {
+    const m = /^\[([\w.]+)\] (=|IN|CONTAINS|UNDER|>=|<=|<>|<|>) ([\s\S]+)$/.exec(c.trim());
+    if (!m) return false;
+    const raw = m[3].replace(/@Me/g, `'${PERSONA.uniqueName}'`);
+    const values = raw.startsWith("(") ? [...raw.matchAll(/'((?:[^']|'')*)'|(\d+)/g)].map((x) => x[1] ?? x[2]) : [raw.replace(/^'|'$/g, "")];
+    const list = values.map((v) => v.replace(/''/g, "'").toLowerCase());
+    const have = textOf(i, m[1]).toLowerCase();
+    // El doble no guarda cuándo cambió cada item: todos cuentan como recientes.
+    if (m[1] === "System.ChangedDate") return true;
+    if (m[2] === "CONTAINS") return have.includes(list[0]);
+    if (m[2] === "UNDER") return have === list[0] || have.startsWith(`${list[0]}\\`);
+    if (m[2] === "<>") return have !== list[0];
+    if (m[2] === "<" || m[2] === ">") return Boolean(have) && (m[2] === "<" ? have < list[0] : have.slice(0, 10) > list[0]);
+    return list.includes(have);
+  };
+  const split = (s: string, word: "AND" | "OR") => {
+    const out: string[] = [];
+    let depth = 0;
+    let quoted = false;
+    let from = 0;
+    for (let k = 0; k < s.length; k++) {
+      if (s[k] === "'") quoted = !quoted;
+      else if (!quoted && s[k] === "(") depth++;
+      else if (!quoted && s[k] === ")") depth--;
+      else if (!quoted && !depth && s.startsWith(` ${word} `, k)) {
+        out.push(s.slice(from, k));
+        from = k + word.length + 2;
+      }
+    }
+    return [...out, s.slice(from)];
+  };
+  const test = (i: WorkItem, c: string): boolean => {
+    const ands = split(c, "AND");
+    if (ands.length > 1) return ands.every((x) => test(i, x));
+    const ors = split(c, "OR");
+    if (ors.length > 1) return ors.some((x) => test(i, x));
+    const t = c.trim();
+    return t.startsWith("(") && t.endsWith(")") ? test(i, t.slice(1, -1)) : one(i, t);
+  };
+  return all.filter((i) => test(i, where));
+}
+
 /** Sprints del proyecto de ejemplo (fechas civiles). El 12 es el de las Tasks de ejemplo. */
 export const DEMO_ITERATIONS = [
   { name: "Sprint 11", start: "2026-11-02", finish: "2026-11-13" },
@@ -168,7 +218,7 @@ export const DEMO_ITERATIONS = [
 ];
 
 export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name: string; start: string; finish: string }> } = {}): FakeAzure {
-  const iterations = opts.iterations ?? DEMO_ITERATIONS;
+  const iterations = (opts.iterations ?? DEMO_ITERATIONS).map((i) => ({ ...i }));
   const org = (opts.org ?? DEMO_ORG).replace(/\/$/, "");
   const orgPath = new URL(org).pathname.replace(/\/$/, "");
   const items = seed(org);
@@ -191,6 +241,8 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
         const ref = p.path.slice("/fields/".length);
         if (ref === "System.History") continue; // el comentario va al historial, no queda en el campo
         item.fields[ref] = p.value;
+      } else if (p.op === "remove" && p.path.startsWith("/relations/")) {
+        item.relations.splice(Number(p.path.split("/").pop()), 1);
       } else if (p.path === "/relations/-") {
         const rel = p.value as { rel: string; url: string; attributes?: Record<string, unknown> };
         item.relations.push(rel);
@@ -216,6 +268,12 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (p === "/_apis/connectionData") {
       return json({ authenticatedUser: { providerDisplayName: PERSONA.displayName, properties: { Account: { $value: PERSONA.uniqueName } } } });
     }
+    if (/^\/_apis\/projects\/[^/]+\/teams$/.test(p)) return json({ value: [{ name: "Equipo Datos" }, { name: "Otro equipo" }] });
+    const board = /^\/[^/]+\/([^/]+)\/_apis\/work\/teamsettings\/iterations$/.exec(p);
+    if (board) {
+      if (method === "POST") return json({ id: (req.body as { id?: string }).id });
+      return json({ value: board[1] === "Equipo Datos" ? iterations.map((i) => ({ path: `${DEMO_PROJECT}\\${i.name}` })) : [] });
+    }
     const m = /^(?:\/([^/]+))?\/_apis\/wit\/(.+)$/.exec(p);
     if (!m) return json({ message: "ruta no soportada" }, 404);
     const project = m[1];
@@ -225,7 +283,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     const types = /^workitemtypes\/([^/]+)\/(fields|states)$/.exec(rest);
     if (types && method === "GET") {
       const type = types[1];
-      if (types[2] === "fields") return json({ value: type === "Task" ? taskFields() : taskFields().filter((f) => !f.referenceName.startsWith("Custom.")) });
+      if (types[2] === "fields") return json({ value: type === "Task" ? taskFields() : taskFields().filter((f) => !f.referenceName.startsWith("Custom.")).map((f) => ({ ...f, alwaysRequired: f.referenceName === "System.Title" })) });
       return json({ value: type === "Task" ? TASK_STATES : HU_STATES });
     }
     if (rest === "attachments" && method === "POST") {
@@ -236,14 +294,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     }
     if (rest === "wiql" && method === "POST") {
       const q = String((req.body as { query?: string })?.query ?? "");
-      const needle = /CONTAINS '([^']+)'/.exec(q)?.[1] ?? "";
-      const isTask = (i: WorkItem) => i.fields["System.WorkItemType"] === "Task";
-      // Tasks de la persona (todas las del doble son suyas), opcionalmente de una iteración.
-      const iteration = /\[System\.IterationPath\] = '((?:[^']|'')+)'/.exec(q)?.[1]?.replace(/''/g, "'");
-      const mine = !needle && /@Me/.test(q) && /\[System\.WorkItemType\] = 'Task'/.test(q);
-      const ids = [...items.values()]
-        .filter((i) => (mine ? isTask(i) && (!iteration || i.fields["System.IterationPath"] === iteration) : needle && String(i.fields["System.Description"] ?? "").includes(needle)))
-        .map((i) => ({ id: i.id }));
+      const ids = matchWiql(q, [...items.values()]).map((i) => ({ id: i.id }));
       return json({ workItems: ids });
     }
     if (rest === "workitemsbatch" && method === "POST") {
@@ -254,14 +305,27 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
         .map((i) => ({ id: i.id, rev: i.rev, fields: Object.fromEntries((b.fields ?? []).filter((f) => i.fields[f] !== undefined).map((f) => [f, structuredClone(i.fields[f])])) }));
       return json({ count: value.length, value });
     }
-    if (/^classificationnodes\/iterations/.test(rest) && method === "GET") {
+    const node = /^classificationnodes\/iterations(?:\/(.+))?$/.exec(rest);
+    if (node && method === "GET") {
       return json({
+        id: 1,
         name: DEMO_PROJECT,
         structureType: "iteration",
         hasChildren: iterations.length > 0,
-        children: iterations.map((it) => ({ name: it.name, structureType: "iteration", attributes: { startDate: `${it.start}T00:00:00Z`, finishDate: `${it.finish}T00:00:00Z` } })),
+        children: iterations.map((it, i) => ({ id: 10 + i, name: it.name, structureType: "iteration", attributes: { startDate: `${it.start}T00:00:00Z`, finishDate: `${it.finish}T00:00:00Z` } })),
       });
     }
+    if (node) {
+      const b = (req.body ?? {}) as { name?: string; attributes?: { startDate?: string; finishDate?: string } };
+      const days = { ...(b.attributes?.startDate ? { start: b.attributes.startDate.slice(0, 10) } : {}), ...(b.attributes?.finishDate ? { finish: b.attributes.finishDate.slice(0, 10) } : {}) };
+      const at = iterations.findIndex((i) => i.name === node[1]);
+      if (method === "POST") iterations.push({ name: b.name ?? "", start: "", finish: "", ...days });
+      else if (at < 0) return json({ message: "no existe la iteración" }, 404);
+      else if (method === "DELETE") iterations.splice(at, 1);
+      else iterations[at] = { ...iterations[at], ...(b.name ? { name: b.name } : {}), ...days };
+      return method === "DELETE" ? new Response(null, { status: 204 }) : json({ identifier: `iteracion-${b.name ?? node[1]}`, name: b.name ?? node[1] });
+    }
+    if (/^workItems\/\d+\/comments$/i.test(rest)) return json({ comments: [] });
     const create = /^workitems\/\$(.+)$/.exec(rest);
     if (create && method === "POST") {
       const id = nextId++;

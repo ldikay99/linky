@@ -14,6 +14,7 @@ export const LIMITS = {
   /** Texto pegado más largo que esto se adjunta como archivo (el modelo lo lee igual, y el chat queda legible). */
   pasteAsFileChars: 4_000,
   memoryChars: 1_000,
+  requestChars: 4_000,
   nameChars: 200,
   emailChars: 320,
   /** Etiqueta de Azure de un líder (como en System.Tags). */

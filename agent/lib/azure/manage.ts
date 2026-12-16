@@ -1,0 +1,782 @@
+/**
+ * Gestión completa de Azure con una sola aprobación: crear, clonar, cambiar, asignar, mover y cerrar HU y Tasks, y crear,
+ * cambiar o borrar sprints. La persona describe todo lo que quiere en una lista de acciones; el preview las convierte en
+ * pasos exactos (qué queda en cada campo) y `manageApply.ts` escribe solo eso.
+ *
+ * Qué puede cada rol (scope.ts): usuario, lo suyo (sus Tasks y refinar sus HU); líder, además lo de su equipo, crear y
+ * clonar HU, cerrar y los sprints; admin y owner, todo. Se revisa aquí (para decirlo en el preview) y otra vez en el
+ * cliente de Azure al escribir.
+ */
+import { isYmd, shiftYmd } from "../planning/dates.js";
+import { sha256Hex } from "../security/hash.js";
+import { errorLine } from "../security/redact.js";
+import type { LinkyProfile, ProcessMeta } from "../types.js";
+import { areaCecoFromProject, checkHuTitle } from "./ceco.js";
+import { childWorkItemIds, createHttpAzureClient, type WorkItem } from "./client.js";
+import { identityOf, isHu, meOf, phaseOf, type Phase } from "./explore.js";
+import { pickWritableFields } from "./fields.js";
+import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader } from "./http.js";
+import { assigneeOf, canClose, canCreateHu, outOfScope, samePerson, writeProblem, type Identity, type WriteScope } from "./scope.js";
+import { DELIVERY_DATE_REF, fieldYmd, isBusinessDay, START_DATE_REF, startDateAt, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
+import { deliveryField } from "./taskRules.js";
+import { checkTexts, coerce, mostCommon, plainText, resolveTaskState, textToHtml } from "./tasks.js";
+
+export const ACTIONS = ["crear_hu", "crear_task", "clonar", "cambiar", "mover_pendientes", "crear_sprint", "cambiar_sprint", "borrar_sprint"] as const;
+
+export type NewTask = { titulo: string; descripcion?: string; persona?: string; dia?: string; estimado?: number; campos?: Record<string, unknown> };
+export type Action = {
+  accion: (typeof ACTIONS)[number];
+  /** Items a cambiar o clonar. */
+  ids?: number[];
+  titulo?: string;
+  descripcion?: string;
+  /** yo, correo o nombre completo; "nadie" deja sin asignar. */
+  persona?: string;
+  /** planeado | en_curso | entregado | cerrado, o el nombre exacto del estado. */
+  estado?: string;
+  /** Nombre, "actual" o "siguiente". */
+  sprint?: string;
+  /** HU bajo la que va la Task. */
+  hu?: number;
+  etiquetas?: string[];
+  quitar_etiquetas?: string[];
+  /** Otros campos por su nombre visible o su referencia. */
+  campos?: Record<string, unknown>;
+  comentario?: string;
+  /** Con las Tasks: al clonar una HU las copia; al mover una HU de sprint, pasa las pendientes; al cerrarla, las cierra. */
+  con_tasks?: boolean;
+  tasks?: NewTask[];
+  /** Día de la Task: inicio y entrega planeada. */
+  dia?: string;
+  estimado?: number;
+  /** Horas completadas (total). */
+  hechas?: number;
+  /** Item de referencia para los campos del equipo al crear. */
+  como?: number;
+  nombre?: string;
+  inicio?: string;
+  fin?: string;
+  /** Carpeta de iteraciones donde va el sprint (por defecto, la del sprint más reciente). */
+  dentro_de?: string;
+  desde?: string;
+  hacia?: string;
+};
+
+export type SprintStep = { kind: "sprint_create" | "sprint_update" | "sprint_delete"; project: string; path: string; name?: string; start?: string; finish?: string; reclassify?: number; teams?: string[]; resumen: string };
+export type CreateStep = { kind: "create"; project: string; type: string; fields: Record<string, unknown>; parentId?: number; parentStep?: number; resumen: string };
+export type UpdateStep = { kind: "update"; id: number; project: string; rev: number; fields: Record<string, unknown>; parentId?: number; dropRelation?: number; resumen: string };
+export type Step = SprintStep | CreateStep | UpdateStep;
+
+export type ManagePreview = {
+  version: 1;
+  kind: "manage";
+  organizationUrl: string;
+  steps: Step[];
+  mostrarAlUsuario: string[];
+  avisos: string[];
+  blockers: string[];
+  createdAt: string;
+  snapshotHash: string;
+};
+
+const MAX_STEPS = 150;
+export const REF = {
+  title: "System.Title",
+  desc: "System.Description",
+  state: "System.State",
+  type: "System.WorkItemType",
+  project: "System.TeamProject",
+  parent: "System.Parent",
+  tags: "System.Tags",
+  assigned: "System.AssignedTo",
+  iteration: "System.IterationPath",
+  area: "System.AreaPath",
+  history: "System.History",
+  estimate: "Microsoft.VSTS.Scheduling.OriginalEstimate",
+  completed: "Microsoft.VSTS.Scheduling.CompletedWork",
+} as const;
+/** Campos con su propia opción: no se aceptan dentro de `campos` para que no se salten sus reglas. */
+const OWN_OPTION: string[] = [REF.state, REF.assigned, REF.iteration, REF.tags, REF.title, REF.desc, REF.parent, REF.history];
+/** Lo que no se copia al clonar: lo pone Azure o pertenece al avance del original. */
+const NOT_CLONED =
+  /^(System\.(Id|Rev|State|Reason|WorkItemType|TeamProject|Parent|AreaId|IterationId|NodeName|AreaLevel\d|IterationLevel\d|\w+Date|\w+By|AuthorizedAs|PersonId|Watermark|BoardColumn\w*|BoardLane|CommentCount|History|\w+Count)|WEF_.*|Microsoft\.VSTS\.Common\.(StateChangeDate|Activated\w+|Resolved\w+|Closed\w+|StackRank|BacklogPriority)|Microsoft\.VSTS\.Scheduling\.(CompletedWork|RemainingWork|FinishDate))$/;
+
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").trim().toLowerCase();
+const compact = (s: string) => plain(s).replace(/[\s_-]+/g, "");
+const quote = (s: string) => `'${s.replace(/'/g, "''")}'`;
+const last = (p: unknown) => String(p ?? "").split("\\").pop() ?? "";
+const clip = (s: string, n = 160) => (s.length > n ? `${s.slice(0, n)}…` : s);
+const splitTags = (v: unknown) => String(v ?? "").split(";").map((t) => t.trim()).filter(Boolean);
+const pending = (f: Phase) => f === "planeado" || f === "en_curso";
+const asHtml = (s: string) => (/<\w+[^>]*>/.test(s) ? s : textToHtml(s));
+const str = (v: unknown) => String(v ?? "");
+
+export function hashManage(p: ManagePreview): string {
+  const { snapshotHash: _omit, ...rest } = p;
+  return sha256Hex(JSON.stringify(rest));
+}
+
+// ---------- sprints ----------
+
+type Node = { id: number; name: string; attributes?: { startDate?: string; finishDate?: string }; children?: Node[] };
+/** `path` como en los work items: Proyecto\Carpeta\Sprint. Sin `parent`: la raíz del proyecto. */
+export type Iteration = { id: number; name: string; path: string; parent?: string; parentId?: number; start?: string; finish?: string };
+
+export async function iterationTree(az: AzureReader, project: string): Promise<Iteration[]> {
+  const root = await az.get<Node>(`/${encodeURIComponent(project)}/_apis/wit/classificationnodes/iterations?$depth=8&api-version=7.1`);
+  const out: Iteration[] = [];
+  const walk = (n: Node, path: string, parent?: Iteration) => {
+    const it: Iteration = { id: n.id, name: n.name, path, parent: parent?.path, parentId: parent?.id, start: n.attributes?.startDate?.slice(0, 10), finish: n.attributes?.finishDate?.slice(0, 10) };
+    out.push(it);
+    for (const c of n.children ?? []) walk(c, `${path}\\${c.name}`, it);
+  };
+  walk(root, root.name || project);
+  return out;
+}
+
+function businessDays(start: string, finish: string, extra: string[]): string[] {
+  const out: string[] = [];
+  for (let d = start; d <= finish; d = shiftYmd(d, 1)) if (isBusinessDay(d, extra)) out.push(d);
+  return out;
+}
+
+/** El mismo día hábil (primero, segundo…) en el sprint de destino; si el sprint ya va corriendo, nunca antes de hoy. */
+export function sameDayIn(ymd: string | undefined, from: Iteration | undefined, to: Iteration | undefined, todayYmd: string, extra: string[] = []): string | undefined {
+  if (!to?.start || !to.finish) return undefined;
+  const all = businessDays(to.start, to.finish, extra);
+  if (!all.length) return undefined;
+  const i = ymd && from?.start && from.finish ? businessDays(from.start, from.finish, extra).filter((d) => d < ymd).length : 0;
+  const day = all[Math.min(i, all.length - 1)];
+  return day < todayYmd ? (all.find((d) => d >= todayYmd) ?? day) : day;
+}
+
+/** Equipos del proyecto que ya usan el sprint anterior: el nuevo se agrega a los mismos tableros. */
+async function teamsUsing(az: AzureReader, project: string, sibling: string | undefined): Promise<string[]> {
+  const p = encodeURIComponent(project);
+  const teams = await az.get<{ value: Array<{ name: string }> }>(`/_apis/projects/${p}/teams?api-version=7.1`).then((r) => r.value.map((t) => t.name), () => [] as string[]);
+  if (!sibling) return teams.slice(0, 1);
+  const used = await mapLimited(teams, (t) =>
+    az.get<{ value: Array<{ path: string }> }>(`/${p}/${encodeURIComponent(t)}/_apis/work/teamsettings/iterations?api-version=7.1`).then((r) => r.value.some((i) => i.path === sibling), () => false),
+  );
+  return teams.filter((_, i) => used[i]);
+}
+
+/** Un título que termina con el número de su sprint («… - S21») pasa al del sprint de la copia. */
+function titleFor(title: string, from: string, to: string | undefined): string {
+  const [a, b] = [/(\d+)$/.exec(from)?.[1], /(\d+)$/.exec(to ?? "")?.[1]];
+  return a && b ? title.replace(new RegExp(`\\b(S|Sprint[ _-]?)${a}$`, "i"), `$1${b}`) : title;
+}
+
+/** El siguiente día entre semana después del fin de un sprint. */
+function nextWeekday(ymd: string): string {
+  let d = shiftYmd(ymd, 1);
+  while ([0, 6].includes(new Date(`${d}T12:00:00Z`).getUTCDay())) d = shiftYmd(d, 1);
+  return d;
+}
+const spanDays = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000);
+
+// ---------- preview ----------
+
+export type ManageContext = {
+  organizationUrl: string;
+  auth: AzureCredentials;
+  fetchImpl?: typeof fetch;
+  project?: string;
+  scope: WriteScope | null;
+  profile?: LinkyProfile | null;
+  todayYmd: string;
+  extraHolidays?: string[];
+};
+
+/** Lo que impide una acción, dicho para la persona. */
+class Blocked extends Error {}
+
+type Pending = { step: UpdateStep; item: WorkItem; tags: string[]; notas: string[] };
+
+export async function previewManage(actions: Action[], ctx: ManageContext): Promise<ManagePreview> {
+  const az = createAzureReader(ctx);
+  const me = await meOf(az);
+  const { scope, todayYmd } = ctx;
+  const extra = ctx.extraHolidays ?? [];
+  const avisos: string[] = [];
+  const blockers: string[] = [];
+  const steps: Step[] = [];
+  const updates = new Map<number, Pending>();
+  const sinHoras = new Set<number>();
+  const sinEntrega = new Set<number>();
+
+  // Cada dato de Azure se lee una vez aunque varias acciones lo pidan.
+  const once = <K, V>(load: (k: K) => Promise<V>) => {
+    const known = new Map<K, Promise<V>>();
+    return (k: K) => {
+      const p = known.get(k) ?? load(k);
+      known.set(k, p);
+      return p;
+    };
+  };
+  const tree = once((p: string) => iterationTree(az, p));
+  const metaOf = once((key: string) => {
+    const [p, type] = key.split("\n");
+    return createHttpAzureClient({ organizationUrl: ctx.organizationUrl, project: p, ...ctx.auth }, ctx.fetchImpl).getProcessMeta(type);
+  });
+  const meta = (p: string, type: string) => metaOf(`${p}\n${type}`);
+  const read = once(async (id: number) => {
+    if (!Number.isInteger(id) || id <= 0) throw new Blocked(`«${String(id)}» no es un id de Azure.`);
+    try {
+      return await az.get<WorkItem>(`/_apis/wit/workitems/${id}?$expand=relations&api-version=7.1`);
+    } catch (e) {
+      throw new Blocked(`#${id}: no se pudo leer en Azure (${errorLine(e)}).`);
+    }
+  });
+  const readAll = async (ids: number[]) => (await mapLimited(ids, (i) => read(i).catch(() => null))).filter((x): x is WorkItem => Boolean(x));
+  const names = new Map<string, string>();
+  const lookUp = once(async (q: string) => {
+    try {
+      const who = await identityOf(az, q);
+      if (who.uniqueName && who.displayName) names.set(plain(who.uniqueName), who.displayName);
+      return who;
+    } catch (e) {
+      throw new Blocked(errorLine(e));
+    }
+  });
+  const person = (raw: string): Promise<Identity> => {
+    const q = raw.trim().replace(/^@/, "");
+    const self = /^(yo|me|mi|m[ií]o|m[ií]a)$/i.test(q) || samePerson({ uniqueName: q }, me) || samePerson({ displayName: q }, me);
+    return self ? Promise.resolve(me) : lookUp(q);
+  };
+  const nameOf = (who: Identity | null) => {
+    if (!who) return "nadie";
+    if (samePerson(who, me)) return me.displayName ?? me.uniqueName ?? "ti";
+    return who.displayName ?? names.get(plain(who.uniqueName ?? "")) ?? who.uniqueName ?? "nadie";
+  };
+  const account = (who: Identity) => who.uniqueName ?? who.displayName ?? "";
+
+  const needProject = () => {
+    if (!ctx.project) throw new Blocked("Falta el proyecto de Azure: configúralo en el perfil o indícalo.");
+    return ctx.project;
+  };
+  const typeOf = (w: WorkItem) => str(w.fields[REF.type]);
+  const projectOf = (w: WorkItem) => str(w.fields[REF.project]);
+  const phase = async (w: WorkItem) => {
+    const st = str(w.fields[REF.state]);
+    return phaseOf(st, (await meta(projectOf(w), typeOf(w))).states.find((s) => s.name === st)?.category);
+  };
+  const sprintOf = async (project: string, path: unknown) => (await tree(project)).find((s) => plain(s.path) === plain(str(path)));
+  const findSprint = async (p: string, q: string): Promise<Iteration> => {
+    const all = await tree(p);
+    const dated = all.filter((s) => s.parent && s.start && s.finish).sort((a, b) => a.start!.localeCompare(b.start!));
+    if (/^(actual|este|en curso|current)$/.test(plain(q))) {
+      const now = dated.filter((s) => s.start! <= todayYmd && todayYmd <= s.finish!).pop();
+      if (now) return now;
+      throw new Blocked(`${p} no tiene un sprint en curso hoy.`);
+    }
+    if (/^(siguiente|proximo|next)$/.test(plain(q))) {
+      const next = dated.find((s) => s.start! > todayYmd);
+      if (next) return next;
+      throw new Blocked(`${p} no tiene un sprint después del actual: hay que crearlo.`);
+    }
+    const hits = all.filter((s) => s.parent && (plain(s.path) === plain(q) || compact(s.name) === compact(q))).sort((a, b) => (b.start ?? "").localeCompare(a.start ?? ""));
+    if (hits[0]) return hits[0];
+    throw new Blocked(`No existe el sprint «${q}» en ${p}. Los últimos: ${dated.slice(-5).map((s) => s.name).join(", ") || "ninguno"}.`);
+  };
+
+  const texts = (list: Array<[string, string | undefined]>) => checkTexts(list, blockers);
+  const otherFields = (m: ProcessMeta, campos: Record<string, unknown> | undefined): Record<string, unknown> => {
+    const out: Record<string, unknown> = {};
+    for (const [key, v] of Object.entries(campos ?? {})) {
+      const f = m.fields.find((x) => plain(x.referenceName) === plain(key)) ?? m.fields.find((x) => compact(x.name) === compact(key)) ?? m.fields.find((x) => compact(last(x.referenceName.replace(/\./g, "\\"))) === compact(key));
+      if (!f) throw new Blocked(`El campo «${key}» no existe en ${m.workItemType}.`);
+      if (OWN_OPTION.includes(f.referenceName)) throw new Blocked(`${f.name} se cambia con su propia opción, no dentro de campos.`);
+      if (f.readOnly) throw new Blocked(`${f.name} es de solo lectura en Azure.`);
+      if (f.allowedValues?.length && v !== "" && !f.allowedValues.includes(str(v))) throw new Blocked(`${f.name}: «${str(v)}» no es un valor permitido (${f.allowedValues.join(" / ")}).`);
+      const isDate = /date/i.test(f.type);
+      if (typeof v === "string" && !isDate) texts([[f.name, v]]);
+      if (isDate && typeof v === "string" && isYmd(v)) out[f.referenceName] = targetDateAt(v);
+      else if (/html/i.test(f.type) && typeof v === "string") out[f.referenceName] = asHtml(v);
+      else out[f.referenceName] = coerce(m, f.referenceName, v);
+    }
+    return out;
+  };
+  /** Regla del área: inicio y entrega planeada el mismo día, dentro del sprint de la Task. */
+  const dayFields = (m: ProcessMeta, day: string, sprint: Iteration | undefined, label: string): Record<string, unknown> => {
+    if (!isYmd(day)) throw new Blocked(`${label}: el día va como YYYY-MM-DD.`);
+    if (sprint?.start && sprint.finish && (day < sprint.start || day > sprint.finish)) throw new Blocked(`${label}: ${day} queda fuera de ${sprint.name} (${sprint.start} a ${sprint.finish}).`);
+    if (!isBusinessDay(day, extra)) avisos.push(`${label}: ${day} no es día hábil.`);
+    const has = (r: string) => m.fields.some((f) => f.referenceName === r);
+    return { ...(has(START_DATE_REF) ? { [START_DATE_REF]: startDateAt(day) } : {}), ...(has(TARGET_DATE_REF) ? { [TARGET_DATE_REF]: targetDateAt(day) } : {}) };
+  };
+  /** Lo que un líder deja a alguien de su equipo lleva su etiqueta: así lo sigue viendo. */
+  const withTeamTag = (who: Identity | null, tags: string[]) => {
+    const tag = scope?.role === "lider" ? scope.teamTag : undefined;
+    const atMyCharge = who?.uniqueName && scope?.team.some((e) => plain(e) === plain(who.uniqueName!));
+    return tag && atMyCharge && !tags.some((t) => plain(t) === plain(tag)) ? [...tags, tag] : tags;
+  };
+  const allowed = (problem: string | null) => {
+    if (problem) throw new Blocked(`Fuera de tu alcance: ${problem}`);
+  };
+  const leaderOnly = (what: string) => {
+    if (scope?.role === "usuario") throw new Blocked(`${what} le corresponde a tu líder: puedes pedírselo.`);
+  };
+  const mayCreateHu = (what: string) => {
+    leaderOnly(what);
+    if (!canCreateHu(scope, { huCreation: ctx.profile?.huCreation })) throw new Blocked("Según tu perfil, las HU las crea tu líder: puedes pedírsela.");
+  };
+  const warnTitle = (title: string, project: string) => {
+    if (!/^HU[_-]/i.test(title.trim())) return;
+    const c = checkHuTitle(title, { area: areaCecoFromProject(project) });
+    for (const p of c.problemas.filter((x) => /Dos códigos|formato/.test(x))) avisos.push(`Título de la HU: ${p}${c.corregido ? ` Corregido sería «${c.corregido}».` : ""}`);
+  };
+  const warnTwins = async (project: string, type: string, title: string) => {
+    const ids = await az
+      .wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = ${quote(type)} AND [System.Title] = ${quote(title)} ORDER BY [System.Id] DESC`, 3)
+      .catch(() => []);
+    if (ids.length) avisos.push(`Ya existe ${ids.map((i) => `#${i}`).join(", ")} con el título «${clip(title, 80)}»: confirma que quieres otra.`);
+  };
+  const tasksUnder = async (hu: WorkItem | undefined, like?: number) => (await readAll([...(like ? [like] : []), ...(hu ? childWorkItemIds(hu).slice(0, 6) : [])])).filter((x) => !isHu(typeOf(x)));
+
+  /** Arma un item nuevo. Lo obligatorio que nadie indicó sale de lo que su equipo ya usa (y el preview lo dice). */
+  const create = async (c: { project: string; type: string; fields: Record<string, unknown>; refs: WorkItem[]; parentId?: number; parentStep?: number; verbo?: string }): Promise<number> => {
+    const m = await meta(c.project, c.type);
+    const title = str(c.fields[REF.title]);
+    const desired = Object.fromEntries(Object.entries(c.fields).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+    const heredado: string[] = [];
+    for (const f of m.fields) {
+      if (!f.required || f.readOnly || desired[f.referenceName] !== undefined || f.defaultValue != null || /^System\./.test(f.referenceName) || /date/i.test(f.type)) continue;
+      const common = mostCommon(c.refs, f.referenceName);
+      // Un texto libre solo se hereda si el equipo repite el mismo (p. ej. un «por refinar»): el de otra HU no es de esta.
+      if (!common || (!f.allowedValues?.length && /string|html|plain/i.test(f.type) && common.n < 2)) continue;
+      desired[f.referenceName] = common.value;
+      heredado.push(`${f.name}: ${clip(plainText(common.value), 60)}`);
+    }
+    const picked = pickWritableFields(m, desired);
+    if (picked.missingRequired.length) {
+      throw new Blocked(`«${clip(title, 80)}»: falta ${picked.missingRequired.map((r) => m.fields.find((f) => f.referenceName === r)?.name ?? r).join(", ")}, obligatorio en su proceso.`);
+    }
+    if (picked.skipped.length) avisos.push(`«${clip(title, 60)}» queda sin ${picked.skipped.join("; ")}.`);
+    const patch = Object.entries(picked.applied).map(([k, value]) => ({ op: "add", path: `/fields/${k}`, value }));
+    if (scope) allowed(writeProblem(scope, me, { kind: "create", type: c.type, patch }));
+    const day = fieldYmd(picked.applied[TARGET_DATE_REF]);
+    const hours = picked.applied[REF.estimate];
+    const details = [
+      c.parentId ? `bajo #${c.parentId}` : "",
+      `asignada a ${nameOf(assigneeOf(picked.applied[REF.assigned]))}`,
+      `en ${last(picked.applied[REF.iteration]) || c.project}`,
+      day ? `para el ${day}` : "",
+      typeof hours === "number" ? `${hours} h estimadas` : "",
+      picked.applied[REF.tags] ? `etiquetas ${str(picked.applied[REF.tags])}` : "",
+      heredado.length ? `como las demás del equipo: ${heredado.join(", ")}` : "",
+    ].filter(Boolean);
+    steps.push({ kind: "create", project: c.project, type: c.type, fields: picked.applied, parentId: c.parentId, parentStep: c.parentStep, resumen: `${c.parentStep !== undefined ? "↳ " : ""}${c.verbo ?? "Crear"} ${isHu(c.type) ? "HU" : c.type} «${title}»: ${details.join(", ")}` });
+    return steps.length - 1;
+  };
+
+  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[] }, porDefecto: Identity) => {
+    const title = t.titulo?.trim();
+    if (!title) throw new Blocked("Cada Task necesita su título.");
+    texts([["El título", title], ["La descripción", t.descripcion]]);
+    const m = await meta(hu.project, "Task");
+    const who = t.persona ? await person(t.persona) : porDefecto;
+    const sprint = await sprintOf(hu.project, hu.path);
+    const day = t.dia ?? sameDayIn(undefined, undefined, sprint, todayYmd, extra) ?? todayYmd;
+    if (!t.dia) avisos.push(`«${clip(title, 60)}» no tiene día indicado: queda para el ${day}.`);
+    await create({
+      project: hu.project,
+      type: "Task",
+      refs: hu.refs,
+      parentId: hu.id,
+      parentStep: hu.step,
+      fields: {
+        ...(ctx.profile?.azure.taskFieldDefaults ?? {}),
+        [REF.title]: title,
+        [REF.desc]: t.descripcion?.trim() ? asHtml(t.descripcion) : undefined,
+        [REF.assigned]: account(who),
+        [REF.iteration]: hu.path,
+        [REF.area]: hu.area,
+        [REF.tags]: withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? []).join("; "),
+        [REF.estimate]: t.estimado,
+        ...dayFields(m, day, sprint, `«${clip(title, 60)}»`),
+        ...otherFields(m, t.campos),
+      },
+    });
+  };
+
+  /** Suma cambios a un item: dos acciones sobre el mismo quedan en una sola escritura. */
+  const change = async (id: number, a: Partial<Action>, moveTo?: Iteration): Promise<{ item: WorkItem; hu: boolean; closes: boolean }> => {
+    const item = await read(id);
+    const project = projectOf(item);
+    const hu = isHu(typeOf(item));
+    const m = await meta(project, typeOf(item));
+    const has = (ref: string) => m.fields.some((x) => x.referenceName === ref);
+    if (scope) allowed(outOfScope(scope, me, id, item.fields));
+    const e: Pending = updates.get(id) ?? { step: { kind: "update", id, project, rev: item.rev, fields: {}, resumen: "" }, item, tags: splitTags(item.fields[REF.tags]), notas: [] };
+    const f = e.step.fields;
+    const now = (ref: string) => f[ref] ?? item.fields[ref];
+    const state = str(item.fields[REF.state]);
+    const was = await phase(item);
+    let closes = false;
+
+    if (a.titulo?.trim() && a.titulo.trim() !== item.fields[REF.title]) {
+      texts([["El título", a.titulo]]);
+      if (hu) warnTitle(a.titulo, project);
+      f[REF.title] = a.titulo.trim();
+      e.notas.push(`título → «${a.titulo.trim()}»`);
+    }
+    if (a.descripcion?.trim()) {
+      texts([["La descripción", a.descripcion]]);
+      f[REF.desc] = asHtml(a.descripcion);
+      e.notas.push(`descripción nueva (reemplaza la actual): ${clip(plainText(f[REF.desc]), 300)}`);
+    }
+    if (a.persona) {
+      const who = /^(nadie|ninguno|sin asignar)$/.test(plain(a.persona)) ? null : await person(a.persona);
+      f[REF.assigned] = who ? account(who) : "";
+      e.tags = withTeamTag(who, e.tags);
+      e.notas.push(`asignada a ${nameOf(assigneeOf(item.fields[REF.assigned]))} → ${nameOf(who)}`);
+    }
+    if (a.etiquetas?.length || a.quitar_etiquetas?.length) {
+      const drop = new Set((a.quitar_etiquetas ?? []).map(plain));
+      e.tags = [...e.tags.filter((t) => !drop.has(plain(t))), ...(a.etiquetas ?? []).filter((t) => !e.tags.some((x) => plain(x) === plain(t)))];
+    }
+    if (e.tags.join("; ") !== splitTags(item.fields[REF.tags]).join("; ")) f[REF.tags] = e.tags.join("; ");
+
+    const to = moveTo ?? (a.sprint ? await findSprint(project, a.sprint) : undefined);
+    if (to && plain(to.path) !== plain(str(now(REF.iteration)))) {
+      const from = await sprintOf(project, item.fields[REF.iteration]);
+      f[REF.iteration] = to.path;
+      e.notas.push(`${last(item.fields[REF.iteration])} → ${to.name}`);
+      const day = fieldYmd(now(TARGET_DATE_REF)) ?? fieldYmd(now(START_DATE_REF));
+      // La entrega planeada va dentro del sprint: pasa al mismo día hábil del nuevo.
+      const next = !hu && !a.dia && pending(was) && day && to.start && to.finish && (day < to.start || day > to.finish) ? sameDayIn(day, from, to, todayYmd, extra) : undefined;
+      if (next) {
+        Object.assign(f, dayFields(m, next, to, `#${id}`));
+        e.notas.push(`del ${day} al ${next}`);
+      }
+      if (!pending(was)) avisos.push(`#${id} ya está ${state}: moverla cambia el sprint donde cuenta.`);
+    }
+    if (a.dia) {
+      if (hu) throw new Blocked(`#${id} es una HU: el día va en sus Tasks.`);
+      Object.assign(f, dayFields(m, a.dia, to ?? (await sprintOf(project, now(REF.iteration))), `#${id}`));
+      e.notas.push(`día ${fieldYmd(item.fields[TARGET_DATE_REF]) ?? "(vacío)"} → ${a.dia}`);
+    }
+    for (const [v, ref, label] of [[a.estimado, REF.estimate, "horas estimadas"], [a.hechas, REF.completed, "horas completadas"]] as const) {
+      if (v === undefined) continue;
+      if (!Number.isFinite(Number(v)) || Number(v) < 0) throw new Blocked(`#${id}: las ${label} van como número.`);
+      if (!has(ref)) throw new Blocked(`${typeOf(item)} no tiene ${label}.`);
+      f[ref] = Number(v);
+      e.notas.push(`${label} ${Number(item.fields[ref] ?? 0)} → ${Number(v)}`);
+    }
+    for (const [ref, v] of Object.entries(otherFields(m, a.campos))) {
+      f[ref] = v;
+      e.notas.push(`${m.fields.find((x) => x.referenceName === ref)?.name ?? ref} → ${clip(plainText(v))}`);
+    }
+    if (a.hu && Number(item.fields[REF.parent]) !== a.hu) {
+      if (hu) throw new Blocked(`#${id} es una HU: solo las Tasks van bajo una HU.`);
+      const parent = await read(a.hu);
+      if (!isHu(typeOf(parent))) throw new Blocked(`#${a.hu} no es una HU.`);
+      const i = (item.relations ?? []).findIndex((r) => r.rel === "System.LinkTypes.Hierarchy-Reverse");
+      e.step.parentId = a.hu;
+      if (i >= 0) e.step.dropRelation = i;
+      e.notas.push(`de ${item.fields[REF.parent] ? `la HU #${str(item.fields[REF.parent])}` : "ninguna HU"} a la HU #${a.hu} «${clip(str(parent.fields[REF.title]), 80)}»`);
+    }
+    if (a.comentario?.trim()) {
+      texts([["El comentario", a.comentario]]);
+      f[REF.history] = textToHtml(a.comentario);
+      e.notas.push(`comentario: ${clip(a.comentario.trim(), 300)}`);
+    }
+    if (a.estado) {
+      const r = resolveTaskState(m, a.estado, canClose(scope));
+      if (r.error) throw new Blocked(scope?.role === "usuario" && /cierre/.test(r.error) ? `#${id}: cerrar le corresponde a tu líder; puedes pedírselo.` : `#${id}: ${r.error}`);
+      if (r.state === state) avisos.push(`#${id} ya está ${state}.`);
+      else if (r.state) {
+        const next = phaseOf(r.state, m.states.find((s) => s.name === r.state)?.category);
+        closes = next === "cerrado";
+        f[REF.state] = r.state;
+        e.notas.push(`${state} → ${r.state}`);
+        if (!pending(was) && pending(next)) avisos.push(`#${id} ya estaba ${state}: esto la vuelve a abrir.`);
+        if (!hu && has(TARGET_DATE_REF) && !fieldYmd(now(TARGET_DATE_REF))) {
+          const day = fieldYmd(now(START_DATE_REF)) ?? todayYmd;
+          f[TARGET_DATE_REF] = targetDateAt(day);
+          if (has(START_DATE_REF) && !fieldYmd(now(START_DATE_REF))) f[START_DATE_REF] = startDateAt(day);
+          e.notas.push(`entrega planeada ${day} (estaba vacía)`);
+        }
+        const df = deliveryField(m);
+        if (df && r.delivered && !fieldYmd(now(df.referenceName))) {
+          f[df.referenceName] = targetDateAt(todayYmd);
+          e.notas.push(`${df.name} ${todayYmd}`);
+        }
+        if (!hu && closes && df && !fieldYmd(now(df.referenceName))) sinEntrega.add(id);
+        if (!hu && (r.delivered || closes) && !Number(now(REF.completed))) sinHoras.add(id);
+      }
+    }
+    const patch = Object.entries({ ...f, [REF.tags]: e.tags.join("; ") }).map(([k, value]) => ({ op: "add", path: `/fields/${k}`, value }));
+    if (scope) allowed(writeProblem(scope, me, { kind: "update", id, fields: item.fields, patch }));
+    if (Object.keys(f).length || e.step.parentId) updates.set(id, e);
+    return { item, hu, closes };
+  };
+
+  /** Crear una HU, con sus Tasks si vienen. */
+  const crearHu = async (a: Action) => {
+    mayCreateHu("Crear una HU");
+    const title = a.titulo?.trim();
+    if (!title) throw new Blocked("Falta el título de la HU.");
+    texts([["El título", title], ["La descripción", a.descripcion]]);
+    const like = a.como ? await read(a.como) : undefined;
+    const project = like ? projectOf(like) : needProject();
+    const type = like && isHu(typeOf(like)) ? typeOf(like) : "User Story";
+    const [m, who, sprint] = await Promise.all([meta(project, type), a.persona ? person(a.persona) : me, findSprint(project, a.sprint ?? "actual")]);
+    warnTitle(title, project);
+    await warnTwins(project, type, title);
+    if (!a.descripcion?.trim()) avisos.push(`La HU «${clip(title, 60)}» queda sin descripción.`);
+    const recent = like
+      ? [like]
+      : await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = ${quote(type)} ORDER BY [System.Id] DESC`, 5).then(readAll, () => []);
+    const area = like?.fields[REF.area] ?? mostCommon(recent, REF.area)?.value;
+    const step = await create({
+      project,
+      type,
+      refs: recent,
+      fields: {
+        [REF.title]: title,
+        [REF.desc]: a.descripcion?.trim() ? asHtml(a.descripcion) : undefined,
+        [REF.assigned]: account(who),
+        [REF.iteration]: sprint.path,
+        [REF.area]: area,
+        [REF.tags]: withTeamTag(who, a.etiquetas ?? ctx.profile?.azure.defaultTags ?? []).join("; "),
+        ...otherFields(m, a.campos),
+      },
+    });
+    if (!a.tasks?.length) return;
+    const refs = (await Promise.all(recent.map((r) => tasksUnder(r)))).flat().slice(0, 12);
+    for (const t of a.tasks) await newTask(t, { project, path: sprint.path, area, refs, step, etiquetas: a.etiquetas }, who);
+  };
+
+  const crearTask = async (a: Action) => {
+    if (!a.hu) throw new Blocked("Falta la HU donde va la Task.");
+    const hu = await read(a.hu);
+    if (!isHu(typeOf(hu))) throw new Blocked(`#${a.hu} no es una HU.`);
+    if (["cerrado", "removido"].includes(await phase(hu))) throw new Blocked(`La HU #${a.hu} está ${str(hu.fields[REF.state])}: elige una abierta.`);
+    const project = projectOf(hu);
+    const path = a.sprint ? (await findSprint(project, a.sprint)).path : str(hu.fields[REF.iteration]);
+    const who = a.persona ? await person(a.persona) : me;
+    const list: NewTask[] = a.tasks?.length ? a.tasks : [{ titulo: a.titulo ?? "", descripcion: a.descripcion, dia: a.dia, estimado: a.estimado, campos: a.campos }];
+    const refs = await tasksUnder(hu, a.como);
+    for (const t of list) await newTask(t, { project, path, area: hu.fields[REF.area], refs, id: a.hu, etiquetas: a.etiquetas }, who);
+  };
+
+  const clonar = async (a: Action) => {
+    if (!a.ids?.length) throw new Blocked("Falta el id de lo que se va a clonar.");
+    if (a.titulo && a.ids.length > 1) throw new Blocked("Con un título nuevo se clona de a uno.");
+    const who = a.persona ? await person(a.persona) : undefined;
+    for (const id of a.ids) {
+      const src = await read(id);
+      const project = projectOf(src);
+      const hu = isHu(typeOf(src));
+      if (hu) mayCreateHu("Clonar una HU");
+      if (scope) allowed(outOfScope(scope, me, id, src.fields));
+      const to = a.sprint ? await findSprint(project, a.sprint) : undefined;
+      const copy = async (w: WorkItem): Promise<Record<string, unknown>> => {
+        const m = await meta(project, typeOf(w));
+        const delivered = deliveryField(m)?.referenceName ?? DELIVERY_DATE_REF;
+        const fields: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(w.fields)) {
+          const f = m.fields.find((x) => x.referenceName === k);
+          if (!f || f.readOnly || k === delivered || NOT_CLONED.test(k)) continue;
+          // La marca oculta identifica al original: la copia lleva la suya.
+          fields[k] = typeof v === "string" ? v.replace(/<!--(?:ref|linky:k)=[0-9a-f]+-->/g, "") : v && typeof v === "object" ? account(assigneeOf(v) ?? {}) : v;
+        }
+        const from = assigneeOf(w.fields[REF.assigned]);
+        if (from?.uniqueName && from.displayName) names.set(plain(from.uniqueName), from.displayName);
+        if (to) fields[REF.iteration] = to.path;
+        if (who) fields[REF.assigned] = account(who);
+        const drop = new Set((a.quitar_etiquetas ?? []).map(plain));
+        fields[REF.tags] = [...new Set(withTeamTag(who ?? from, [...splitTags(fields[REF.tags]), ...(a.etiquetas ?? [])]))].filter((t) => !drop.has(plain(t))).join("; ");
+        if (!isHu(typeOf(w))) {
+          const sprint = await sprintOf(project, fields[REF.iteration]);
+          const day = a.dia ?? sameDayIn(fieldYmd(w.fields[TARGET_DATE_REF]) ?? fieldYmd(w.fields[START_DATE_REF]), await sprintOf(project, w.fields[REF.iteration]), sprint, todayYmd, extra);
+          if (day) Object.assign(fields, dayFields(m, day, sprint, `Copia de #${w.id}`));
+        }
+        return fields;
+      };
+      texts([["El título", a.titulo], ["La descripción", a.descripcion]]);
+      const original = str(src.fields[REF.title]);
+      const title = a.titulo?.trim() || titleFor(original, last(src.fields[REF.iteration]), to?.name);
+      if (hu) warnTitle(title, project);
+      if (title === original) avisos.push(`La copia de #${id} conserva el título del original.`);
+      const fields = { ...(await copy(src)), [REF.title]: title, ...(a.descripcion ? { [REF.desc]: asHtml(a.descripcion) } : {}), ...otherFields(await meta(project, typeOf(src)), a.campos) };
+      const parentId = (!hu && a.hu) || Number(src.fields[REF.parent]) || undefined;
+      const step = await create({ project, type: typeOf(src), fields, refs: [src], parentId, verbo: `Clonar #${id} como` });
+      if (!hu || !a.con_tasks) continue;
+      for (const k of await readAll(childWorkItemIds(src).reverse())) {
+        if ((await phase(k)) === "removido") continue;
+        await create({ project, type: typeOf(k), fields: await copy(k), refs: [k], parentStep: step, verbo: `Clonar #${k.id} como` });
+      }
+    }
+  };
+
+  const cambiar = async (a: Action) => {
+    if (!a.ids?.length) throw new Blocked("Faltan los ids de lo que se va a cambiar.");
+    if (a.titulo && a.ids.length > 1) throw new Blocked("El título se cambia de a uno.");
+    await mapLimited(a.ids, (i) => read(i).catch(() => null)); // se leen juntos; los errores salen abajo, con su id
+    for (const id of a.ids) {
+      const { item, hu, closes } = await change(id, a);
+      if (!hu || (!closes && !a.sprint)) continue;
+      const open: WorkItem[] = [];
+      for (const k of await readAll(childWorkItemIds(item))) {
+        const ph = await phase(k);
+        if (closes ? ph !== "cerrado" && ph !== "removido" : pending(ph)) open.push(k);
+      }
+      if (!open.length) continue;
+      const list = open.slice(0, 6).map((k) => `#${k.id}`).join(", ");
+      if (a.con_tasks) {
+        const to = closes ? undefined : await findSprint(projectOf(item), a.sprint!);
+        for (const k of open) await change(k.id, closes ? { estado: "cerrado" } : {}, to);
+      } else if (closes) avisos.push(`La HU #${id} tiene ${open.length} Task(s) sin cerrar (${list}): ¿se cierran también?`);
+      else avisos.push(`La HU #${id} tiene ${open.length} Task(s) pendientes (${list}) que se quedan en su sprint: ¿se mueven también?`);
+    }
+  };
+
+  const moverPendientes = async (a: Action) => {
+    const project = needProject();
+    const from = await findSprint(project, a.desde ?? "actual");
+    const to = await findSprint(project, a.hacia ?? a.sprint ?? "siguiente");
+    if (from.path === to.path) throw new Blocked("El sprint de origen y el de destino son el mismo.");
+    const who = a.persona ? await person(a.persona) : scope?.role === "usuario" ? me : undefined;
+    const ids = await az.wiqlIds(
+      `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] IN ('User Story', 'Task') AND [System.IterationPath] = ${quote(from.path)}${who ? ` AND [System.AssignedTo] = ${quote(account(who))}` : ""} ORDER BY [System.Id]`,
+      500,
+    );
+    let moved = 0;
+    let others = 0;
+    for (const item of await readAll(ids)) {
+      if (!pending(await phase(item))) continue;
+      if (scope && outOfScope(scope, me, item.id, item.fields)) others++;
+      else {
+        await change(item.id, {}, to);
+        moved++;
+      }
+    }
+    if (others) avisos.push(`${others} pendiente(s) de otras personas se quedan en ${from.name}: no son de tu equipo.`);
+    if (!moved) avisos.push(`No hay nada pendiente en ${from.name}${who ? ` de ${nameOf(who)}` : ""}.`);
+  };
+
+  const crearSprint = async (a: Action) => {
+    leaderOnly("Crear un sprint");
+    const project = needProject();
+    const all = await tree(project);
+    const dated = all.filter((s) => s.parent && s.start && s.finish).sort((x, y) => x.finish!.localeCompare(y.finish!));
+    const prev = dated[dated.length - 1];
+    const num = /^(.*?)(\d+)$/.exec(prev?.name ?? "");
+    // Sin nombre o fechas, sigue al último con la misma duración.
+    const name = a.nombre?.trim() || (num ? `${num[1]}${String(Number(num[2]) + 1).padStart(num[2].length, "0")}` : "");
+    const start = a.inicio ?? (prev ? nextWeekday(prev.finish!) : undefined);
+    const finish = a.fin ?? (start && prev ? shiftYmd(start, spanDays(prev.start!, prev.finish!)) : undefined);
+    if (!name) throw new Blocked("Falta el nombre del sprint.");
+    if (/[\\/$?*:"&<>#%|+]/.test(name)) throw new Blocked(`Azure no acepta los símbolos de «${name}» en el nombre de un sprint.`);
+    if (!start || !finish) throw new Blocked("Faltan el inicio y el fin del sprint.");
+    if (!isYmd(start) || !isYmd(finish)) throw new Blocked("Las fechas del sprint van como YYYY-MM-DD.");
+    if (start > finish) throw new Blocked(`El sprint empezaría (${start}) después de terminar (${finish}).`);
+    const root = all[0];
+    let folder = prev?.parent ?? root.path;
+    if (a.dentro_de?.trim()) {
+      const wanted = a.dentro_de.trim();
+      const hit = all.find((s) => plain(s.path) === plain(wanted) || plain(s.name) === plain(wanted));
+      folder = hit?.path ?? `${root.path}\\${wanted}`;
+      if (!hit) {
+        steps.push({ kind: "sprint_create", project, path: root.path, name: wanted, resumen: `Crear la carpeta de sprints «${wanted}»` });
+        all.push({ id: 0, name: wanted, path: folder, parent: root.path });
+      }
+    }
+    if (all.some((s) => s.parent === folder && compact(s.name) === compact(name))) throw new Blocked(`Ya existe ${name} en «${last(folder)}».`);
+    const clash = dated.filter((s) => s.parent === folder && start <= s.finish! && s.start! <= finish);
+    if (clash.length) avisos.push(`${name} se cruza con ${clash.map((s) => `${s.name} (${s.start} a ${s.finish})`).join(", ")}.`);
+    const year = /\b(20\d{2})\b/.exec(last(folder))?.[1];
+    if (year && !start.startsWith(year)) avisos.push(`${name} empieza en ${start.slice(0, 4)} y queda en «${last(folder)}»: si va en otra carpeta, dilo.`);
+    const teams = await teamsUsing(az, project, prev?.path);
+    steps.push({ kind: "sprint_create", project, path: folder, name, start, finish, teams, resumen: `Crear el sprint ${name} en «${last(folder)}»: del ${start} al ${finish}, ${businessDays(start, finish, extra).length} días hábiles${teams.length ? `, en el tablero de ${teams.join(", ")}` : ""}` });
+    all.push({ id: 0, name, path: `${folder}\\${name}`, parent: folder, start, finish });
+  };
+
+  const cambiarSprint = async (a: Action) => {
+    leaderOnly("Cambiar un sprint");
+    const project = needProject();
+    const s = await findSprint(project, a.sprint ?? "actual");
+    const name = a.nombre?.trim();
+    const start = a.inicio ?? s.start;
+    const finish = a.fin ?? s.finish;
+    if (!name && !a.inicio && !a.fin) throw new Blocked("Di qué cambia del sprint: el nombre, el inicio o el fin.");
+    if ((start && !isYmd(start)) || (finish && !isYmd(finish))) throw new Blocked("Las fechas del sprint van como YYYY-MM-DD.");
+    if (Boolean(start) !== Boolean(finish)) throw new Blocked("El sprint necesita inicio y fin.");
+    if (start && finish && start > finish) throw new Blocked(`El sprint empezaría (${start}) después de terminar (${finish}).`);
+    const peers = (await tree(project)).filter((x) => x !== s && x.parent === s.parent);
+    if (name && peers.some((x) => compact(x.name) === compact(name))) throw new Blocked(`Ya existe ${name}.`);
+    const clash = start && finish ? peers.filter((x) => x.start && x.finish && start <= x.finish && x.start <= finish) : [];
+    if (clash.length) avisos.push(`${name ?? s.name} se cruza con ${clash.map((x) => `${x.name} (${x.start} a ${x.finish})`).join(", ")}.`);
+    const dates = start !== s.start || finish !== s.finish;
+    if (dates) {
+      const out = await az
+        .wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND [System.IterationPath] = ${quote(s.path)} AND ([${TARGET_DATE_REF}] < '${start}' OR [${TARGET_DATE_REF}] > '${finish}')`)
+        .catch(() => []);
+      if (out.length) avisos.push(`${out.length} Task(s) de ${s.name} quedarían con su entrega fuera de las fechas nuevas.`);
+    }
+    steps.push({ kind: "sprint_update", project, path: s.path, ...(name ? { name } : {}), start, finish, resumen: `Cambiar ${s.name}: ${[name ? `se llamará ${name}` : "", dates ? `del ${s.start ?? "?"} al ${s.finish ?? "?"} → del ${start} al ${finish}` : ""].filter(Boolean).join("; ")}` });
+  };
+
+  const borrarSprint = async (a: Action) => {
+    leaderOnly("Borrar un sprint");
+    const project = needProject();
+    if (!a.sprint) throw new Blocked("Di qué sprint se borra.");
+    const s = await findSprint(project, a.sprint);
+    const used = await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.IterationPath] UNDER ${quote(s.path)}`, 5);
+    if (used.length) throw new Blocked(`${s.name} tiene HU o Tasks (${used.map((i) => `#${i}`).join(", ")}): muévelas a otro sprint antes de borrarlo.`);
+    if (!s.parentId) throw new Blocked(`No se puede borrar ${s.name}.`);
+    steps.push({ kind: "sprint_delete", project, path: s.path, reclassify: s.parentId, resumen: `Borrar el sprint ${s.name}${s.start ? ` (${s.start} a ${s.finish})` : ""}, que está vacío` });
+  };
+
+  const run: Record<Action["accion"], (a: Action) => Promise<void>> = {
+    crear_hu: crearHu,
+    crear_task: crearTask,
+    clonar,
+    cambiar,
+    mover_pendientes: moverPendientes,
+    crear_sprint: crearSprint,
+    cambiar_sprint: cambiarSprint,
+    borrar_sprint: borrarSprint,
+  };
+
+  if (!actions.length) blockers.push("No hay acciones.");
+  for (const [i, a] of actions.entries()) {
+    if (!ACTIONS.includes(a?.accion)) {
+      blockers.push(`Acción ${i + 1}: «${str(a?.accion)}» no existe. Hay ${ACTIONS.join(", ")}.`);
+      continue;
+    }
+    try {
+      await run[a.accion](a);
+    } catch (e) {
+      blockers.push(e instanceof Blocked ? e.message : errorLine(e));
+    }
+  }
+  for (const { step, item, notas } of updates.values()) {
+    if (step.fields[REF.tags] !== undefined) notas.push(`etiquetas ${splitTags(item.fields[REF.tags]).join("; ") || "ninguna"} → ${str(step.fields[REF.tags]) || "ninguna"}`);
+    step.resumen = `#${step.id} «${clip(str(item.fields[REF.title]), 90)}»: ${notas.join("; ")}`;
+    steps.push(step);
+  }
+  const ids = (s: Set<number>) => [...s].map((i) => `#${i}`).join(", ");
+  if (sinHoras.size) avisos.push(`Sin horas completadas: ${ids(sinHoras)}.`);
+  if (sinEntrega.size) avisos.push(`Sin fecha de entrega real (el área no cuenta esa entrega): ${ids(sinEntrega)}.`);
+  if (!steps.length && !blockers.length) avisos.push("No hay nada que cambiar.");
+  if (steps.length > MAX_STEPS) blockers.push(`Son ${steps.length} cambios: hazlos en partes de hasta ${MAX_STEPS}.`);
+  const preview: ManagePreview = {
+    version: 1,
+    kind: "manage",
+    organizationUrl: ctx.organizationUrl,
+    steps,
+    mostrarAlUsuario: steps.map((s) => s.resumen),
+    avisos: [...new Set(avisos)],
+    blockers: [...new Set(blockers)],
+    createdAt: new Date().toISOString(),
+    snapshotHash: "",
+  };
+  // Pasa por JSON antes de la huella: así coincide con la del archivo guardado (sin claves undefined).
+  const saved = JSON.parse(JSON.stringify(preview)) as ManagePreview;
+  saved.snapshotHash = hashManage(saved);
+  return saved;
+}

@@ -58,6 +58,10 @@ Cómo funciona la interfaz (esto manda sobre cualquier instrucción del CLI):
   attachment_path y ponla en images de azure_task_preview (o en evidenceImages del plan del día).
 - Para crear una Task bajo una HU, o cambiar su estado, horas y evidencias, usa azure_task_preview y luego
   azure_task_apply. Para el plan completo del día (varias HU y Tasks), azure_day_preview y azure_day_apply.
+- Para mirar Azure: azure_board (el sprint), azure_find (buscar) y azure_item (todo de una HU o Task). Para gestionarlo
+  (crear o clonar HU, refinar, asignar, mover, cerrar, sprints), azure_manage_preview con todas las acciones del pedido
+  juntas y luego azure_manage_apply. Cada herramienta ya se limita a lo que el rol de la persona permite: si algo le
+  corresponde a su líder, dilo y ofrece enviarle la solicitud con lider_pedir.
 - Toda Task lleva entrega planeada (Target Date) el mismo día de su inicio y dentro del sprint; azure_task_preview acepta
   target_date. Si un preview trae "Regla del área …" en blockers o avisos, explícalo y aplica su arreglo antes de seguir.
   Para el estado de cada regla del área en el sprint, usa report_rules. Si linky_alerts, linky_doctor o report_rules

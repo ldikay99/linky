@@ -151,6 +151,11 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure orgs` | `azure_orgs` | Organizaciones conectadas y la principal |
 | `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
 | `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
+| `azure find [--text --type --state --person --sprint …]` | `azure_find` | Busca HU y Tasks: las de la persona, las de su equipo o todas, según su rol |
+| `azure item --id` | `azure_item` | Todo de una HU o Task: campos, Tasks, comentarios, PR y commits |
+| `azure board [--sprint --person]` | `azure_board` | Tablero del sprint con la carga de cada persona y la lista de sprints |
+| `azure code [--person --days]` | `azure_code` | PR creados y por revisar, y commits, en Azure Repos |
+| `azure manage preview` / `apply` | `azure_manage_preview` / `azure_manage_apply` | Crear, clonar, cambiar, asignar, mover y cerrar HU y Tasks, y crear, cambiar o borrar sprints |
 | `azure team [--tag] [--all]` | `azure_team` | Quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona |
 | `azure ceco --topic [--internal]` | `azure_ceco` | CECO a proponer para una HU (del área o el de sus HU previas), con el título corregido si hay códigos mal formados |
 | `azure fields --type` | `azure_fields` | Campos que el equipo llena, con valores permitidos y ejemplos |

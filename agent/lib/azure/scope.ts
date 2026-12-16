@@ -128,14 +128,22 @@ export function writeProblem(
   if (typeof state === "string" && CLOSE_STATE.test(stateBase(state)) && !canClose(scope)) return `cerrar (${state}) lo hace el líder del equipo.`;
   if (op.kind === "create") {
     if (HU_TYPE.test(op.type) && scope.role === "usuario") return "las HU las crea el líder del equipo; elige una HU existente.";
-    const assigned = assigneeOf(fieldIn(op.patch, "System.AssignedTo"));
-    if (scope.role === "usuario" && assigned && !samePerson(assigned, me)) return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
-    // Un líder crea para sí o para su equipo: alguien a su cargo, o con su etiqueta en el item.
-    if (scope.role === "lider" && assigned?.uniqueName && !samePerson(assigned, me) && !scope.team.some((e) => norm(e) === norm(assigned.uniqueName))) {
-      const tagged = scope.teamTag && tagsOf({ "System.Tags": fieldIn(op.patch, "System.Tags") }).includes(norm(scope.teamTag));
-      if (!tagged) return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${scope.teamTag ? ` (${scope.teamTag})` : ""}.`;
-    }
-    return null;
+    return assignProblem(scope, me, op.patch, { "System.Tags": fieldIn(op.patch, "System.Tags") });
   }
-  return outOfScope(scope, me, op.id, op.fields);
+  const outside = outOfScope(scope, me, op.id, op.fields);
+  if (outside) return outside;
+  const was = assigneeOf(op.fields["System.AssignedTo"]);
+  const now = assigneeOf(fieldIn(op.patch, "System.AssignedTo"));
+  if (now && samePerson(was, now)) return null;
+  return assignProblem(scope, me, op.patch, { "System.Tags": fieldIn(op.patch, "System.Tags") ?? op.fields["System.Tags"] });
+}
+
+/** A quién puede asignar: un usuario, a sí mismo; un líder, a sí mismo o a su equipo (a su cargo, o con su etiqueta en el item). */
+function assignProblem(scope: WriteScope, me: Identity, patch: Patch, tags: Record<string, unknown>): string | null {
+  const assigned = assigneeOf(fieldIn(patch, "System.AssignedTo"));
+  if (!assigned || seesEveryone(scope) || samePerson(assigned, me)) return null;
+  if (scope.role === "usuario") return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
+  if (!assigned.uniqueName || scope.team.some((e) => norm(e) === norm(assigned.uniqueName))) return null;
+  if (scope.teamTag && tagsOf(tags).includes(norm(scope.teamTag))) return null;
+  return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${scope.teamTag ? ` (${scope.teamTag})` : ""}.`;
 }

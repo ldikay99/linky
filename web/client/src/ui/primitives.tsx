@@ -154,6 +154,8 @@ export function Overlay({ open, onClose, children, kind = "modal", label }: { op
   useEffect(() => {
     if (!mounted) return;
     const onKey = (e: KeyboardEvent) => {
+      // Con un diálogo encima de otro, el teclado es del de arriba.
+      if ([...document.querySelectorAll(".overlay__panel")].pop() !== panel.current) return;
       if (e.key === "Escape") {
         e.stopPropagation();
         onClose();

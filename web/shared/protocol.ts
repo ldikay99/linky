@@ -116,6 +116,52 @@ export type TeamTag = {
   recortado: boolean;
 };
 
+/** Solicitud de una persona a su líder, vista por cualquiera de las dos. */
+export type LeaderRequest = {
+  id: string;
+  /** La otra persona: quien la pidió (recibidas) o quien la recibe (enviadas). */
+  persona: string;
+  correo: string | null;
+  texto: string;
+  items: number[];
+  estado: "pendiente" | "hecha" | "rechazada" | "retirada";
+  respuesta: string | null;
+  creada: number;
+  resuelta: number | null;
+};
+export type LeaderRequests = { recibidas: LeaderRequest[]; enviadas: LeaderRequest[]; /** A quién le llegaría una solicitud nueva (null: nadie). */ lider: string | null };
+
+/** HU o Task como la muestra el panel de Azure (ver agent/lib/azure/explore.ts). */
+export type AzureRow = {
+  id: number;
+  tipo: string;
+  titulo: string;
+  estado: string;
+  fase: "planeado" | "en_curso" | "entregado" | "cerrado" | "removido";
+  persona: string;
+  correo?: string;
+  sprint: string;
+  etiquetas: string[];
+  hu?: number;
+  inicio?: string;
+  entrega?: string;
+  estimado?: number;
+  hechas?: number;
+  proyecto: string;
+  url: string;
+};
+export type AzureBoard = {
+  proyecto: string;
+  sprint: { name: string; path: string; start: string; finish: string } | null;
+  sprints: Array<{ nombre: string; ruta: string; inicio: string; fin: string; actual: boolean }>;
+  personas: Array<{ nombre: string; correo?: string; hu: number; tasks: number; abiertas: number; estimado: number; hechas: number }>;
+  hus: Array<AzureRow & { tasks: AzureRow[]; ajena?: boolean }>;
+  sueltas: AzureRow[];
+};
+/** Propuesta de cambios en Azure: lo que se escribiría, para mostrar antes de aplicar. */
+export type AzureProposal = { snapshot: string; cambios: string[]; avisos: string[]; bloqueos: string[] };
+export type AzureApplied = { ok: boolean; resultados: Array<{ ok: boolean; id?: number; url?: string; detalle: string }> };
+
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
 export type AdminUser = {
   id: string;

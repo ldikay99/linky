@@ -193,7 +193,7 @@ describe("paridad CLI ↔ MCP", () => {
         : p.pattern ? "2026-11-24"
         : p.type === "number" ? 1
         : p.type === "boolean" ? true
-        : p.type === "array" ? ["x"]
+        : p.type === "array" ? (p.items?.type === "object" ? [{}] : ["x"])
         : p.type === "object" ? {}
         : "x";
     }

@@ -44,5 +44,8 @@ export const roleCan = (r: Role) => ({
   everyone: isAdmin({ role: r }),
 });
 
+/** Pide a su líder lo que su rol no hace (HU, cierres, sprints): todos menos admin y owner, que ya lo hacen. */
+export const asksLeader = (r: Role) => r === "usuario" || r === "lider";
+
 /** Herramientas del chat que no recibe un usuario (las de equipo). */
 export const TEAM_TOOLS = ["equipo_horas", "azure_team"] as const;

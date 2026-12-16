@@ -208,6 +208,81 @@ const DEFINITIONS: ToolDef[] = [
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
   { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización (por defecto la principal)."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
   {
+    name: "azure_find",
+    description:
+      "Busca HU y Tasks en Azure con estado, persona, sprint, fechas, horas, etiquetas y enlace. Ve lo de la persona; un líder, también lo de su equipo, y un admin, todo. Solo lectura.",
+    properties: {
+      text: str("Palabras del título."),
+      type: str("hu, task o el nombre del tipo (vacío = HU y Tasks)."),
+      state: str("abiertos, planeado, en_curso, entregado, cerrado, todos o el nombre exacto del estado (vacío = todos)."),
+      person: str("yo, correo o parte del nombre."),
+      sprint: str("Nombre del sprint o «actual»."),
+      tag: str("Etiqueta."),
+      hu: str("ID de la HU, para ver sus Tasks."),
+      days: num("Solo lo cambiado en estos días."),
+      unassigned: bool("Solo lo que no tiene persona."),
+      limit: num("Máximo de resultados (50 por defecto, hasta 200)."),
+      all_projects: bool("Buscar en todos los proyectos de la organización."),
+      project: str("Proyecto (por defecto el del perfil)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    toArgs: (p) => build(["azure", "find"], p, { text: "text", type: "type", state: "state", person: "person", sprint: "sprint", tag: "tag", hu: "hu", days: "days", unassigned: "unassigned", limit: "limit", all_projects: "all-projects", project: "project", org: "org" }),
+  },
+  {
+    name: "azure_item",
+    description: "Todo de una HU o Task: cada campo lleno, sus Tasks, comentarios, y los PR y commits enlazados. Úsalo antes de refinar, clonar o cerrar. Solo lectura.",
+    properties: { id: str("ID del item."), org: str("Organización (por defecto la principal).") },
+    required: ["id"],
+    toArgs: (p) => build(["azure", "item"], p, { id: "id", org: "org" }),
+  },
+  {
+    name: "azure_board",
+    description:
+      "Tablero de un sprint: cada HU con sus Tasks, la carga de cada persona (abiertas, horas estimadas y hechas) y la lista de sprints con fechas. De la persona, de su equipo o de todos según su rol. Solo lectura.",
+    properties: { sprint: str("Nombre del sprint (vacío = el actual)."), person: str("Solo lo de esta persona: correo o parte del nombre."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización (por defecto la principal).") },
+    toArgs: (p) => build(["azure", "board"], p, { sprint: "sprint", person: "person", project: "project", org: "org" }),
+  },
+  {
+    name: "azure_code",
+    description: "Código en Azure Repos de una persona: PR abiertos que creó, PR que le toca revisar (con el voto de cada quien) y sus commits. De otra persona solo lo ven su líder y el admin. Solo lectura.",
+    properties: { person: str("Correo de la persona (vacío = la de la sesión)."), days: num("Días hacia atrás para los commits (14 por defecto)."), all: bool("Incluir también los PR completados y abandonados."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización (por defecto la principal).") },
+    timeoutMs: 180_000,
+    toArgs: (p) => build(["azure", "code"], p, { person: "person", days: "days", all: "all", project: "project", org: "org" }),
+  },
+  {
+    name: "azure_manage_preview",
+    description:
+      "Propuesta para gestionar Azure en una sola aprobación: una lista de acciones sobre HU, Tasks y sprints. No escribe nada; muestra 'mostrarAlUsuario' y 'avisos', resuelve 'blockers', y aplica con azure_manage_apply. " +
+      "Acciones (cada una es {accion, …}): " +
+      "crear_hu {titulo, descripcion, persona, sprint, etiquetas, campos, como (HU de ejemplo), tasks:[{titulo, descripcion, persona, dia, estimado, campos}]}; " +
+      "crear_task {hu, titulo, descripcion, persona, dia, estimado, campos} o {hu, tasks:[…]}; " +
+      "clonar {ids, titulo, sprint, persona, con_tasks}; " +
+      "cambiar {ids, titulo, descripcion, persona, estado, sprint, hu, dia, estimado, hechas, etiquetas, quitar_etiquetas, campos, comentario, con_tasks}: solo lo que cambia; sirve para refinar, asignar, entregar, cerrar, mover de sprint o de HU; " +
+      "mover_pendientes {desde, hacia, persona}: lo no entregado de un sprint a otro; " +
+      "crear_sprint {nombre, inicio, fin, dentro_de}: sin datos sigue al último; cambiar_sprint {sprint, nombre, inicio, fin}; borrar_sprint {sprint}. " +
+      "sprint acepta su nombre, «actual» o «siguiente»; persona, «yo», un correo o un nombre completo; campos, el nombre visible de cada campo. con_tasks incluye las Tasks de la HU. " +
+      "HU, cierres y sprints: líder, admin u owner. Para una Task con evidencias usa azure_task_preview.",
+    properties: {
+      actions: { type: "array", items: { type: "object" }, description: "Acciones, en orden. Lo que una crea (un sprint) lo pueden usar las siguientes." },
+      project: str("Proyecto (por defecto el del perfil)."),
+      org: str("Organización (por defecto la principal)."),
+    },
+    required: ["actions"],
+    timeoutMs: 180_000,
+    toArgs: (p) => ["azure", "manage", "preview", `--actions=${JSON.stringify(p.actions ?? [])}`, ...build([], p, { project: "project", org: "org" })],
+  },
+  {
+    name: "azure_manage_apply",
+    description: "Escribe en Azure la última propuesta de azure_manage_preview. SOLO tras el 'sí' explícito de la persona. Devuelve el resultado de cada cambio, con su enlace.",
+    properties: { snapshot: str("snapshotHash de la propuesta."), approved: bool("true solo si la persona aprobó.") },
+    required: ["snapshot", "approved"],
+    timeoutMs: 300_000,
+    toArgs: (p) => {
+      requireApproval(p);
+      return build(["azure", "manage", "apply", "--approve"], p, { snapshot: "snapshot" });
+    },
+  },
+  {
     name: "azure_team",
     description:
       "Quién etiqueta a un líder en Azure: las HU y Tasks que llevan su etiqueta, agrupadas por persona, y quién de su equipo no tiene ninguna. Un líder ve la suya; un admin, la de todos los líderes. Solo lectura.",
@@ -463,7 +538,7 @@ function checkParams(t: ToolDef, p: Record<string, unknown>): void {
       prop.type === "string" ? typeof v === "string" && (!prop.enum || prop.enum.includes(v)) && (!prop.pattern || new RegExp(prop.pattern).test(v))
       : prop.type === "number" ? isNumeric(v)
       : prop.type === "boolean" ? typeof v === "boolean"
-      : prop.type === "array" ? Array.isArray(v) && v.every((x) => typeof x === "string")
+      : prop.type === "array" ? Array.isArray(v) && v.every(prop.items?.type === "object" ? isPlainObject : (x) => typeof x === "string")
       : prop.type === "object" ? isPlainObject(v) && objectValuesOk(prop, v)
       : true;
     if (!ok) throw new Error(`Parámetro ${key} inválido en ${t.name}: se espera ${prop.enum ? prop.enum.join(" | ") : prop.pattern ? `${prop.type} con formato ${prop.pattern}` : prop.type}.`);

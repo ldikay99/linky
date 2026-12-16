@@ -12,12 +12,13 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 5. [Registrar tu día por CLI o MCP](#registrar-tu-día-por-cli-o-mcp)
 6. [Aprobar](#aprobar)
 7. [Ripor del mes](#ripor-del-mes)
-8. [Informe de horas del sprint](#informe-de-horas-del-sprint)
-9. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
-10. [Alertas](#alertas)
-11. [Reglas del área en Azure](#reglas-del-área-en-azure)
-12. [Reglas de la jornada](#reglas-de-la-jornada)
-13. [Preguntas frecuentes](#preguntas-frecuentes)
+8. [Gestionar Azure](#gestionar-azure)
+9. [Informe de horas del sprint](#informe-de-horas-del-sprint)
+10. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+11. [Alertas](#alertas)
+12. [Reglas del área en Azure](#reglas-del-área-en-azure)
+13. [Reglas de la jornada](#reglas-de-la-jornada)
+14. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -172,8 +173,8 @@ escribir:
   <img src="assets/web-aprobar-ripor.png" alt="Tarjeta de aprobación del reporte de Ripor" width="49%">
 </p>
 
-Las descripciones no llevan fechas (la fecha va solo en su campo) y Linky no cierra work items: el cierre lo hace tu
-líder.
+Las descripciones no llevan fechas (la fecha va solo en su campo). Cerrar le corresponde a tu líder: puedes pedírselo
+desde Linky.
 
 ## Ripor del mes
 
@@ -188,6 +189,32 @@ domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para es
 <p align="center">
   <img src="assets/web-ripor-aprobado.png" alt="Reporte de Ripor registrado" width="720">
 </p>
+
+## Gestionar Azure
+
+En la web, **Azure** (barra lateral) muestra el sprint con sus HU y Tasks: las tuyas, las de tu equipo si eres líder o las de
+todas las personas si eres admin. Filtra por persona, estado o texto y elige otro sprint arriba.
+
+- **Elige uno o varios items** y abajo salen las acciones: editar, cambiar de estado, mover de sprint, clonar y, si eres
+  líder o admin, asignar y cerrar.
+- **Task**, **HU** y **Sprints**, arriba, crean lo nuevo. En Sprints también se cambian fechas, se pasa lo pendiente a otro
+  sprint y se borra uno vacío. HU y sprints son de líder y admin.
+- Siempre ves cómo quedaría antes de aplicar, y al final qué quedó y qué no, con su enlace.
+- Si algo le corresponde a tu líder, **Pedir a…** le envía la solicitud. La respuesta llega a la pestaña **Solicitudes**, donde
+  un líder ve lo que le pide su equipo.
+
+<p align="center">
+  <img src="assets/web-azure.png" alt="Panel de Azure con el sprint y dos Tasks elegidas" width="720">
+</p>
+
+En el chat pides lo mismo con tus palabras, y varias cosas a la vez: «clona esta HU al siguiente sprint con sus Tasks»,
+«pasa lo pendiente de Ana al sprint que viene», «¿qué PR me falta revisar?».
+
+```bash
+npm run linky -- azure board                                # el sprint
+npm run linky -- azure find --state abiertos --person yo
+npm run linky -- azure manage                               # crear, clonar, mover, cerrar: opciones y ejemplo
+```
 
 ## Informe de horas del sprint
 

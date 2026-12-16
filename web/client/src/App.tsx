@@ -9,6 +9,7 @@ import { PasswordDialog } from "./features/auth/PasswordDialog";
 import { clearFileCache } from "./fileCache";
 import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
+import { AzurePanel } from "./features/azure/AzurePanel";
 import { HoursPanel } from "./features/reports/HoursPanel";
 import { ReminderBanner, ReminderPanel, useReminders } from "./features/reminders/Reminders";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
@@ -57,6 +58,8 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const [remindersOpen, setRemindersOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [aiOpen, setAiOpen] = useState(false);
+  const [azureOpen, setAzureOpen] = useState(false);
+  const [requestsCount, setRequestsCount] = useState(0);
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [onboarding, setOnboarding] = useState(!session.onboarded);
   const [onboardingAt, setOnboardingAt] = useState<OnboardingStepId | undefined>(undefined);
@@ -150,6 +153,11 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setMemoryOpen(true);
           closeMobile();
         }}
+        requestsCount={requestsCount}
+        onAzure={() => {
+          setAzureOpen(true);
+          closeMobile();
+        }}
         onHours={() => {
           setHoursOpen(true);
           closeMobile();
@@ -195,7 +203,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         onCloseMobile={closeMobile}
       />
     ),
-    [session, collapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, remindersCount, toggleSidebar, closeMobile, open, rename, remove, clearAll, toast, loadConnectors],
+    [session, collapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, remindersCount, requestsCount, toggleSidebar, closeMobile, open, rename, remove, clearAll, toast, loadConnectors],
   );
 
   const finishOnboarding = async () => {
@@ -226,6 +234,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       />
       <ReminderPanel open={remindersOpen} onClose={() => setRemindersOpen(false)} state={reminders} onRegister={(prompt) => void chat.ask(prompt)} />
       <MemoryPanel open={memoryOpen} onClose={() => setMemoryOpen(false)} />
+      <AzurePanel open={azureOpen} onClose={() => setAzureOpen(false)} session={session} onAsk={(t) => void chat.ask(t)} onPending={setRequestsCount} />
       <HoursPanel open={hoursOpen} onClose={() => setHoursOpen(false)} session={session} />
       {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={peopleOpen} onClose={() => setPeopleOpen(false)} session={session} />}
       {isAdmin(session.user) && <AiPanel open={aiOpen} onClose={() => setAiOpen(false)} />}

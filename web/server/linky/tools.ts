@@ -12,12 +12,14 @@ import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../../../agent/lib/azu
 import { errorOutput } from "../../../agent/lib/cli/output.js";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
 import type { ApprovalCard } from "../../shared/protocol.js";
-import { TEAM_TOOLS, roleCan, type Role } from "../../shared/roles.js";
+import { Schemas, firstError } from "../../shared/schemas.js";
+import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, TaskCard, UserRow } from "../store/db.js";
 import type { Backing } from "./permissions.js";
+import type { Requests } from "./requests.js";
 import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
@@ -37,6 +39,12 @@ export const LABELS: Record<string, string> = {
   azure_orgs: "Leyendo organizaciones de Azure",
   azure_activity: "Leyendo tu actividad en Azure",
   azure_hus: "Buscando HU abiertas",
+  azure_find: "Buscando en Azure",
+  azure_item: "Leyendo el detalle en Azure",
+  azure_board: "Leyendo el tablero del sprint",
+  azure_code: "Leyendo PR y commits",
+  azure_manage_preview: "Preparando los cambios en Azure",
+  azure_manage_apply: "Aplicando los cambios en Azure",
   azure_team: "Viendo quién etiqueta al equipo",
   azure_ceco: "Buscando el código de proyecto",
   azure_fields: "Leyendo campos del equipo",
@@ -70,6 +78,9 @@ export const LABELS: Record<string, string> = {
   chat_reconcile: "Conciliando envíos a Google Chat",
   attachment_path: "Preparando evidencia adjunta",
   equipo_horas: "Leyendo las horas de tu equipo",
+  lider_pedir: "Enviando la solicitud a tu líder",
+  solicitudes: "Leyendo las solicitudes",
+  solicitud_responder: "Respondiendo la solicitud",
   memoria_guardar: "Guardando en la memoria",
   memoria_buscar: "Buscando en la memoria",
   permiso_retirar: "Retirando un permiso pendiente",
@@ -80,6 +91,7 @@ export const APPROVALS: Record<string, { previews: string[]; title: string }> = 
   ripor_apply: { previews: [...RIPOR_PREVIEWS], title: "Registrar en Ripor" },
   azure_hours_apply: { previews: ["azure_hours"], title: "Registrar horas en Azure" },
   azure_task_apply: { previews: ["azure_task_preview"], title: "Registrar la Task en Azure" },
+  azure_manage_apply: { previews: ["azure_manage_preview"], title: "Aplicar los cambios en Azure" },
   azure_task_target_apply: { previews: ["azure_task_target"], title: "Poner la entrega planeada (Target Date) en Azure" },
   azure_day_apply: { previews: ["azure_day_preview"], title: "Crear y actualizar en Azure" },
   azure_delete_confirm: { previews: ["azure_delete"], title: "Enviar a la papelera de Azure" },
@@ -94,6 +106,8 @@ export type ToolContext = {
   user: UserRow;
   /** Horas por persona del sprint: del equipo de un líder o, para admin, de todas las personas (modo multi). */
   teamHours?: (sprint?: string) => Promise<unknown>;
+  /** Solicitudes entre una persona y su líder (modo multi). */
+  requests?: Requests;
   conversationId: string;
   ws: Workspace;
   files: Files;
@@ -145,7 +159,11 @@ function assertEvidenceInside(day: unknown, root: string) {
 // ---- Tasks: cada vista previa en su archivo y cada permiso con la suya. Así un permiso pendiente sigue sirviendo aunque
 // después (o en otro chat) se prepare otra Task; solo lo deja sin efecto otra vista previa de la misma Task.
 const MAX_TASK_CARDS = 30;
-const taskKey = (input: Record<string, unknown>) => (input.id != null ? `id:${Number(input.id)}` : `nueva:${Number(input.parent)}:${String(input.title ?? "").trim().toLowerCase()}`);
+/** Escrituras cuyo permiso aplica su propia vista previa. */
+const CARDS: Record<string, string> = { azure_task_apply: "azure_task_preview", azure_manage_apply: "azure_manage_preview" };
+const CARD_PREVIEWS = new Set(Object.values(CARDS));
+const taskKey = (def: ToolDef, input: Record<string, unknown>) => (def.name === "azure_manage_preview" ? `gestion:${JSON.stringify(input.actions ?? [])}` : itemKey(input));
+const itemKey = (input: Record<string, unknown>) => (input.id != null ? `id:${Number(input.id)}` : `nueva:${Number(input.parent)}:${String(input.title ?? "").trim().toLowerCase()}`);
 
 async function dropTaskCards(history: StoredHistory, gone: (c: TaskCard) => boolean) {
   for (const [hash, c] of Object.entries(history.taskCards ?? {})) {
@@ -156,9 +174,9 @@ async function dropTaskCards(history: StoredHistory, gone: (c: TaskCard) => bool
 }
 
 async function runTaskPreview(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
-  const file = path.join(ctx.ws.scratchDir, `task-preview-${randomUUID()}.json`);
+  const file = path.join(ctx.ws.scratchDir, `${def.name}-${randomUUID()}.json`);
   const out = await runDef(def, input, ctx, ["--out", file]);
-  const key = taskKey(input);
+  const key = taskKey(def, input);
   await dropTaskCards(ctx.history, (c) => c.key === key);
   const hash = out.ok ? snapshotOf(out.text) : null;
   if (!hash) {
@@ -168,7 +186,7 @@ async function runTaskPreview(def: ToolDef, input: Record<string, unknown>, ctx:
   const cards = (ctx.history.taskCards ??= {});
   const oldest = Object.values(cards)[0];
   if (oldest && Object.keys(cards).length >= MAX_TASK_CARDS) await dropTaskCards(ctx.history, (c) => c === oldest);
-  cards[hash] = { text: out.text, file, key, assigned: typeof input.assigned_to === "string" && Boolean(input.assigned_to.trim()) };
+  cards[hash] = { text: out.text, file, key, assigned: (typeof input.assigned_to === "string" && Boolean(input.assigned_to.trim())) || /"persona":/.test(JSON.stringify(input.actions ?? "")) };
   return out;
 }
 
@@ -216,6 +234,18 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   } else if (name === "equipo_horas") {
     if (!ctx.teamHours) return { ok: false, text: "Las horas del equipo las consultan un líder o un admin, en el servidor del área." };
     out = { ok: true, text: JSON.stringify(await ctx.teamHours(typeof input.sprint === "string" && input.sprint.trim() ? input.sprint.trim().slice(0, 120) : undefined)) };
+  } else if (name === "lider_pedir" || name === "solicitudes" || name === "solicitud_responder") {
+    if (!ctx.requests) return { ok: false, text: "Las solicitudes al líder son del servidor del área." };
+    if (name === "solicitudes") out = { ok: true, text: JSON.stringify(await ctx.requests.list(ctx.user)) };
+    else {
+      const p = (name === "lider_pedir" ? Schemas.request : Schemas.settleRequest.extend({ id: Schemas.id })).safeParse(input);
+      if (!p.success) return { ok: false, text: firstError(p.error) };
+      if ("texto" in p.data) out = { ok: true, text: `Solicitud enviada a ${(await ctx.requests.send(ctx.user, p.data.texto, p.data.items)).lider}.` };
+      else {
+        await ctx.requests.settle(ctx.user, p.data.id, p.data.estado, p.data.respuesta);
+        out = { ok: true, text: `Solicitud ${p.data.estado}.` };
+      }
+    }
   } else if (name === "attachment_path") {
     const f = await ctx.files.read(ctx.user.id, String(input.id ?? ""));
     if (!f) return { ok: false, text: "Adjunto no encontrado." };
@@ -231,7 +261,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (name === "azure_task_preview") assertImagesInside(input.images, evidenceRoot(ctx));
     // Ripor: archivo de preview propio de la conversación (ver ripor.ts).
     if ((RIPOR_PREVIEWS as readonly string[]).includes(name)) return runRiporPreview(name as RiporPreviewTool, def.toArgs(input), ctx.ws, ctx.history, ctx.signal);
-    if (name === "azure_task_preview") out = await runTaskPreview(def, input, ctx);
+    if (CARD_PREVIEWS.has(name)) out = await runTaskPreview(def, input, ctx);
     else if (name === "azure_task_reconcile" && ctx.history.taskUncertain) out = await runDef(def, input, ctx, ["--preview", ctx.history.taskUncertain]);
     else out = await runDef(def, input, ctx);
   }
@@ -293,8 +323,8 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
   const base = { key: name, backing: {} };
   if (name === "ripor_apply") return { ...riporApprovalCard(history), ...base };
   const title = APPROVALS[name]?.title ?? name;
-  if (name === "azure_task_apply" && history.taskCards) {
-    const hash = typeof input.snapshot === "string" && input.snapshot ? input.snapshot : snapshotOf(history.previews.azure_task_preview);
+  if (CARDS[name] && history.taskCards) {
+    const hash = typeof input.snapshot === "string" && input.snapshot ? input.snapshot : snapshotOf(history.previews[CARDS[name]]);
     const card = hash ? history.taskCards[hash] : undefined;
     if (hash && card) return { title, summary: summaryLines(card.text), shown: hash, key: card.key, backing: { file: card.file, assigned: card.assigned } };
   }
@@ -314,7 +344,7 @@ export async function runApproved(name: string, approval: Record<string, unknown
   if (denied) return { ok: false, text: `No se escribió nada: ${denied}` };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
   const { shownPreview, ...input } = approval;
-  if (name === "azure_task_apply" && typeof shownPreview === "string" && ctx.history.taskCards) return applyTask(shownPreview, input, ctx);
+  if (CARDS[name] && typeof shownPreview === "string" && ctx.history.taskCards) return applyCard(name, shownPreview, input, ctx);
   const preview = approvalPreview(name, ctx.history);
   if (!preview) return { ok: false, text: "No hay un preview previo de esta escritura; primero hay que mostrarlo." };
   const expected = snapshotOf(preview);
@@ -349,14 +379,15 @@ export async function runApproved(name: string, approval: Record<string, unknown
   return runDef(def, { ...input, snapshot, approved: true, approved_by: by }, ctx);
 }
 
-/** Aplica la Task de la tarjeta, con su propio archivo de preview: el núcleo compara su huella y la revisión en Azure. */
-async function applyTask(shown: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+/** Aplica lo de la tarjeta, con su propio archivo de preview: el núcleo compara su huella y la revisión en Azure. */
+async function applyCard(name: string, shown: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
   const card = ctx.history.taskCards?.[shown];
   if (!card || (input.snapshot !== undefined && input.snapshot !== shown)) {
     return { ok: false, text: "La vista previa cambió desde que se mostró esta tarjeta; se canceló por seguridad. Pide una nueva vista previa." };
   }
-  const r = await runDef(BY_NAME.get("azure_task_apply")!, { snapshot: shown, approved: true }, ctx, ["--preview", card.file]);
-  if (r.ok) await dropTaskCards(ctx.history, (c) => c === card);
+  const r = await runDef(BY_NAME.get(name)!, { snapshot: shown, approved: true }, ctx, ["--preview", card.file]);
+  // Los cambios en lote ya dicen uno por uno qué quedó: solo una Task suelta se concilia después.
+  if (r.ok || name !== "azure_task_apply") await dropTaskCards(ctx.history, (c) => c === card);
   else {
     // Puede haber quedado a medias: se conserva para conciliarla (azure_task_reconcile), sin poder aplicarla otra vez.
     ctx.history.taskUncertain = card.file;
@@ -367,6 +398,7 @@ async function applyTask(shown: string, input: Record<string, unknown>, ctx: Too
 
 /** Un usuario no recibe las herramientas de equipo. */
 export function toolAllowed(name: string, role: Role): boolean {
+  if (name === "lider_pedir") return asksLeader(role);
   return !(TEAM_TOOLS as readonly string[]).includes(name) || roleCan(role).teamView;
 }
 
@@ -447,6 +479,34 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
     schema: { type: "object", properties: { sprint: { type: "string", description: "Sprint por nombre o ruta (vacío = el actual)." } }, additionalProperties: false },
   },
   {
+    name: "lider_pedir",
+    description:
+      "Envía una solicitud al líder de la persona para lo que su rol no puede hacer: crear o clonar una HU, cerrar una actividad, reasignar, cambiar un sprint. " +
+      "Solo cuando la persona lo pide o acepta enviarla. Escríbela completa, con lo que el líder necesita para hacerlo.",
+    schema: {
+      type: "object",
+      properties: { texto: { type: "string", description: "La solicitud." }, items: { type: "array", items: { type: "number" }, description: "IDs de Azure a los que se refiere." } },
+      required: ["texto"],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: "solicitudes",
+    description: "Solicitudes que la persona recibió de su equipo y las que envió a su líder, con su estado y respuesta.",
+    schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+  {
+    name: "solicitud_responder",
+    description:
+      "Cierra una solicitud pendiente: hecha (después de hacer en Azure lo que pedía), rechazada (con el motivo en respuesta) o, si la envió la propia persona, retirada. La respuesta la lee quien la envió.",
+    schema: {
+      type: "object",
+      properties: { id: { type: "string", description: "ID de la solicitud." }, estado: { type: "string", enum: ["hecha", "rechazada", "retirada"] }, respuesta: { type: "string", description: "Mensaje para quien la envió." } },
+      required: ["id", "estado"],
+      additionalProperties: false,
+    },
+  },
+  {
     name: "azure_day_apply",
     description: "Aplica el último preview de azure_day_preview. La interfaz le pide la aprobación a la persona; tú solo lo solicitas.",
     schema: { type: "object", properties: { snapshot: { type: "string", description: "snapshotHash del preview." } }, required: ["snapshot"], additionalProperties: false },
@@ -488,6 +548,8 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
 ];
 
+const REQUEST_TOOLS = new Set(["lider_pedir", "solicitudes", "solicitud_responder"]);
+
 /** Set de herramientas para el modelo. Las de aprobación no tienen execute: cortan el turno y esperan a la persona. */
 export function buildToolSet(ctx: ToolContext): ToolSet {
   const set: ToolSet = {};
@@ -514,6 +576,6 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   // Cada rol recibe solo sus herramientas (y runTool y runApproved lo revisan otra vez).
   const { role } = ctx.user;
   for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
-  for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours)) add(w.name, w.description, w.schema);
+  for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
   return set;
 }

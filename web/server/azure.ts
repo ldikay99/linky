@@ -1,0 +1,92 @@
+/**
+ * Panel de Azure: el tablero del sprint, el detalle de cada item, los cambios con vista previa y las solicitudes al líder.
+ * Corre el mismo CLI que el chat, con la credencial y el alcance de la persona (LINKY_ACCESS): qué ve y qué puede cambiar
+ * lo decide el núcleo, no esta ruta. Aplicar exige la huella de una propuesta que esta misma persona acaba de ver.
+ */
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { AzureApplied, AzureBoard, AzureProposal } from "../shared/protocol.js";
+import { Schemas } from "../shared/schemas.js";
+import { bad, parse } from "./http.js";
+import { cliError } from "./linky/cliError.js";
+import type { Requests } from "./linky/requests.js";
+import { cli, type CliResult, type createWorkspaces } from "./linky/workspace.js";
+import type { Store } from "./store/db.js";
+
+const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
+/** Una propuesta sin aplicar se olvida: Azure ya pudo cambiar. */
+const KEEP_MS = 30 * 60_000;
+const MAX_OPEN = 10;
+
+export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; workspaces: ReturnType<typeof createWorkspaces>; requests: Requests }) {
+  const { store, workspaces, requests } = deps;
+  const run = (req: FastifyRequest, args: string[], timeoutMs = 120_000) => cli(workspaces.forUser(req.user!), ["azure", ...args], { timeoutMs });
+  const failed = (r: CliResult) => cliError(r.text);
+
+  app.get("/api/azure/board", perMinute(30), async (req, reply) => {
+    const q = parse(Schemas.azureBoard, req.query, reply);
+    if (!q) return;
+    const r = await run(req, ["board", ...(q.sprint ? [`--sprint=${q.sprint}`] : [])]);
+    return r.ok ? (r.json as AzureBoard) : bad(reply, failed(r), 422);
+  });
+
+  app.get("/api/azure/items/:id", perMinute(60), async (req, reply) => {
+    const p = parse(Schemas.azureItem, req.params, reply);
+    if (!p) return;
+    const r = await run(req, ["item", `--id=${p.id}`]);
+    return r.ok ? r.json : bad(reply, failed(r), 422);
+  });
+
+  // ---- cambios: propuesta → la persona la ve → aplicar esa, y solo esa
+  const open = new Map<string, { user: string; file: string; at: number }>();
+  const drop = async (hash: string) => {
+    const p = open.get(hash);
+    open.delete(hash);
+    if (p) await rm(p.file, { force: true }).catch(() => undefined);
+  };
+
+  app.post("/api/azure/changes", perMinute(30), async (req, reply) => {
+    const b = parse(Schemas.azureChanges, req.body, reply);
+    if (!b) return;
+    const me = req.user!.id;
+    for (const [h, p] of open) if (Date.now() - p.at > KEEP_MS) await drop(h);
+    const mine = [...open].filter(([, p]) => p.user === me);
+    if (mine.length >= MAX_OPEN) await drop(mine[0][0]);
+    const file = path.join(workspaces.forUser(req.user!).scratchDir, `manage-${randomUUID()}.json`);
+    const r = await run(req, ["manage", "preview", `--actions=${JSON.stringify(b.acciones)}`, `--out=${file}`], 180_000);
+    const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[]; avisos?: string[]; blockers?: string[] } | null;
+    if (!j?.snapshotHash) return bad(reply, failed(r), 422);
+    if (r.ok && j.mostrarAlUsuario?.length) open.set(j.snapshotHash, { user: me, file, at: Date.now() });
+    else await rm(file, { force: true }).catch(() => undefined);
+    return { snapshot: j.snapshotHash, cambios: j.mostrarAlUsuario ?? [], avisos: j.avisos ?? [], bloqueos: j.blockers ?? [] } satisfies AzureProposal;
+  });
+
+  app.post("/api/azure/changes/apply", perMinute(30), async (req, reply) => {
+    const b = parse(Schemas.azureApply, req.body, reply);
+    if (!b) return;
+    const p = open.get(b.snapshot);
+    if (!p || p.user !== req.user!.id || Date.now() - p.at > KEEP_MS) return bad(reply, "Esta propuesta ya no está vigente: prepárala de nuevo.", 409);
+    open.delete(b.snapshot); // una sola vez, aunque haya dos clics
+    const r = await run(req, ["manage", "apply", "--approve", `--snapshot=${b.snapshot}`, `--preview=${p.file}`], 300_000);
+    const j = r.json as AzureApplied | null;
+    await store.audit(req.user!.id, "azure.manage", j?.resultados ? `${j.resultados.filter((x) => x.ok).length} de ${j.resultados.length} cambios` : "error");
+    await rm(p.file, { force: true }).catch(() => undefined);
+    return j?.resultados ? j : bad(reply, failed(r), 422);
+  });
+
+  // ---- solicitudes al líder
+  app.get("/api/requests", perMinute(60), async (req) => requests.list(req.user!));
+  app.post("/api/requests", perMinute(20), async (req, reply) => {
+    const b = parse(Schemas.request, req.body, reply);
+    return b ? requests.send(req.user!, b.texto, b.items) : undefined;
+  });
+  app.post("/api/requests/:id", perMinute(30), async (req, reply) => {
+    const p = parse(Schemas.requestId, req.params, reply);
+    const b = p && parse(Schemas.settleRequest, req.body, reply);
+    if (!p || !b) return;
+    await requests.settle(req.user!, p.id, b.estado, b.respuesta);
+    return requests.list(req.user!);
+  });
+}

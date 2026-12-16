@@ -28,6 +28,7 @@ import {
   type ReminderPrefs,
   type ReminderReason,
   type ReminderRow,
+  type RequestRow,
   type Role,
   type SecretAccessRow,
   type Store,
@@ -468,6 +469,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         const files = (await db.query("DELETE FROM files WHERE user_id = $1", [userId])).rowCount ?? 0;
         await db.query("DELETE FROM reminders WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM reminder_prefs WHERE user_id = $1", [userId]);
+        await db.query("DELETE FROM leader_requests WHERE from_user = $1", [userId]);
         return { conversations, memories, files };
       }),
 
@@ -735,6 +737,41 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
           (r): ReminderRow => ({ id: String(r.id), day: String(r.day), reasons: String(r.reasons).split(",") as ReminderReason[], createdAt: ms(r.created_at) }),
         ),
       ),
+    addRequest: (r) =>
+      asUser(r.fromUser, async (db) => {
+        const id = randomUUID();
+        await db.query("INSERT INTO leader_requests (id, from_user, to_user, body, created_at) VALUES ($1, $2, $3, $4, $5)", [id, r.fromUser, r.toUser, sealed.requestBody.seal(r.fromUser, id, { text: r.text, items: r.items }), at()]);
+        return id;
+      }),
+    requests: (userId, box, limit = 100) =>
+      asUser(userId, async (db) => {
+        const { rows } = await db.query(`SELECT * FROM leader_requests WHERE ${box === "recibidas" ? "to_user" : "from_user"} = $1 ORDER BY status <> 'pendiente', created_at DESC LIMIT $2`, [userId, limit]);
+        return (rows as Row[]).map((r): RequestRow => {
+          const [id, fromUser] = [String(r.id), String(r.from_user)];
+          return {
+            id,
+            fromUser,
+            toUser: String(r.to_user),
+            ...sealed.requestBody.open(fromUser, id, buf(r.body)),
+            reply: r.reply ? sealed.requestReply.open(fromUser, id, buf(r.reply)) : null,
+            status: r.status as RequestRow["status"],
+            createdAt: ms(r.created_at),
+            resolvedAt: r.resolved_at ? ms(r.resolved_at) : null,
+          };
+        });
+      }),
+    settleRequest: async (userId, id, status, reply) => {
+      if (!isUuid(id)) return false;
+      const who = status === "retirada" ? "from_user" : "to_user";
+      return asUser(userId, async (db) => {
+        const row = (await db.query(`SELECT from_user FROM leader_requests WHERE id = $1 AND ${who} = $2 AND status = 'pendiente' FOR UPDATE`, [id, userId])).rows[0] as Row | undefined;
+        if (!row) return false;
+        const answer = reply ? sealed.requestReply.seal(String(row.from_user), id, reply) : null;
+        await db.query("UPDATE leader_requests SET status = $1, reply = $2, resolved_at = $3 WHERE id = $4", [status, answer, at(), id]);
+        return true;
+      });
+    },
+
     syncReminders: (userId, sync) =>
       asUser(userId, async (db) => {
         // Candado de la persona: dos revisiones a la vez (programada y manual) no se pisan.

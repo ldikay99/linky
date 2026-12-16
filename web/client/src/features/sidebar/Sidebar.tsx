@@ -112,6 +112,8 @@ export function Sidebar({
   onReminders,
   remindersCount,
   onMemory,
+  onAzure,
+  requestsCount,
   onHours,
   onOnboarding,
   onDeleteData,
@@ -142,6 +144,9 @@ export function Sidebar({
   /** Días pendientes del registro diario (0: nada que mostrar). */
   remindersCount: number;
   onMemory: () => void;
+  onAzure: () => void;
+  /** Solicitudes de su equipo que esperan respuesta (0: nada que mostrar). */
+  requestsCount: number;
   onHours: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
@@ -276,6 +281,20 @@ export function Sidebar({
                 <StatusDot state={connectorsState} />
               </span>
               <span className="nav-btn__label">Conectores</span>
+            </button>
+          </Tooltip>
+          <Tooltip text="Azure" side="right" disabled={tipOff}>
+            <button type="button" className="nav-btn" onClick={onAzure}>
+              <span className="nav-btn__icon">
+                <Icon name="boards" size={18} />
+                {requestsCount > 0 && <span className="nav-btn__badge" aria-hidden="true" />}
+              </span>
+              <span className="nav-btn__label">Azure</span>
+              {requestsCount > 0 && (
+                <span className="nav-btn__count" aria-label={`${requestsCount} solicitud${requestsCount === 1 ? "" : "es"} por responder`}>
+                  {requestsCount}
+                </span>
+              )}
             </button>
           </Tooltip>
           <Tooltip text="Informe de horas" side="right" disabled={tipOff}>

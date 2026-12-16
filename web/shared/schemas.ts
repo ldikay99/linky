@@ -48,6 +48,7 @@ const teamTag = z
   .max(LIMITS.teamTagChars, { error: MSG.tooLong(LIMITS.teamTagChars) })
   .refine((v) => !v.includes(";"), { error: MSG.teamTag })
   .transform((v) => v || null);
+const workItem = z.coerce.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
 
 export const Schemas = {
@@ -123,6 +124,15 @@ export const Schemas = {
 
   /** Informe de horas: sprint por nombre o ruta (opcional) y `force=1` para leer de nuevo sin usar lo guardado. */
   hoursQuery: z.object({ sprint: z.string().trim().min(1).max(120, { error: MSG.tooLong(120) }).optional(), force: z.literal("1").optional() }),
+
+  azureBoard: z.object({ sprint: z.string().trim().min(1).max(200, { error: MSG.tooLong(200) }).optional() }),
+  azureItem: z.object({ id: workItem }),
+  /** Acciones sobre Azure (ver agent/lib/azure/manage.ts): el núcleo valida cada una y dice qué falta. */
+  azureChanges: z.object({ acciones: z.array(z.looseObject({ accion: z.string().min(1).max(40) })).min(1, { error: MSG.invalid }).max(50, { error: MSG.invalid }) }),
+  azureApply: z.object({ snapshot: z.string().regex(/^[0-9a-f]{16,128}$/, { error: MSG.invalid }) }),
+  request: z.object({ texto: text(LIMITS.requestChars), items: z.array(workItem).max(20, { error: MSG.invalid }).default([]) }),
+  requestId: z.object({ id }),
+  settleRequest: z.object({ estado: z.enum(["hecha", "rechazada", "retirada"], { error: MSG.invalid }), respuesta: z.string().trim().max(LIMITS.requestChars, { error: MSG.tooLong(LIMITS.requestChars) }).optional() }),
 
   profile: z
     .object({

@@ -4,7 +4,7 @@
  */
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
-import type { TeamTag } from "../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, ConnectorsResponse, FilePreview, MeetingItem, ProfileForm, SessionInfo, StreamEvent } from "../../shared/protocol";
@@ -175,6 +175,12 @@ export const api = {
   myHours: (sprint = "", force = false) => request<HoursPerson>("GET", `/api/reports/hours${hoursQuery(sprint, force)}`),
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
   squadHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/team/reports/hours${hoursQuery(sprint, force)}`),
+  azureBoard: (sprint: string) => request<AzureBoard>("GET", `/api/azure/board${sprint ? `?sprint=${encodeURIComponent(sprint)}` : ""}`),
+  azurePropose: (acciones: Array<Record<string, unknown>>) => request<AzureProposal>("POST", "/api/azure/changes", { acciones }),
+  azureApply: (snapshot: string) => request<AzureApplied>("POST", "/api/azure/changes/apply", { snapshot }),
+  requests: () => request<LeaderRequests>("GET", "/api/requests"),
+  sendRequest: (texto: string, items: number[]) => request<{ id: string; lider: string }>("POST", "/api/requests", { texto, items }),
+  settleRequest: (id: string, estado: "hecha" | "rechazada" | "retirada", respuesta?: string) => request<LeaderRequests>("POST", `/api/requests/${id}`, { estado, respuesta }),
   teamTags: () => request<{ etiquetas: TeamTag[] }>("GET", "/api/team/tags"),
   teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
   reminders: () => request<ReminderView>("GET", "/api/reminders"),
