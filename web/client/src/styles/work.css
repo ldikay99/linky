@@ -870,3 +870,14 @@
     width: 100%;
   }
 }
+
+.talk__attended {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--line-1);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+}

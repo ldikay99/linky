@@ -21,6 +21,8 @@ export type RunBody = {
   conversationId?: string;
   personId?: string;
   requestId?: string;
+  /** Lo pedido son Tasks de una HU que ya existe. */
+  tasks?: boolean;
   file?: string;
   snapshot?: string;
 };

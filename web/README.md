@@ -132,7 +132,8 @@ cambio se prepara, se ve y se aplica; una propuesta sirve a quien la preparó, u
 
 | Ruta | Qué hace |
 | --- | --- |
-| `GET /api/azure/board?sprint=` | Tablero del sprint, con lo que el rol puede ver |
+| `GET /api/azure/projects` | Proyectos de todas las organizaciones conectadas, con lo pendiente de la persona en cada uno |
+| `GET /api/azure/board?sprint=&org=&proyecto=` | Tablero del sprint o del proyecto completo (`sprint=todos`), con lo que el rol puede ver. Sin `org` ni `proyecto`, los del perfil |
 | `GET /api/azure/items/:id` | Detalle de una HU o Task |
 | `POST /api/azure/changes` | Propuesta: qué quedaría, avisos y lo que falta. No escribe |
 | `POST /api/azure/changes/apply` | Aplica la propuesta con su `snapshot` y devuelve el resultado de cada cambio |

@@ -282,9 +282,9 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
   trabajo de la persona y se aplica con `azure manage apply --approve --snapshot`, igual que el panel. Si una HU o Task
   elegida cambió desde que se programó (otra fase), se pregunta.
 - **Solicitudes al líder (`leaderRule.ts`, `requestRule.ts`).** Cuando llega una solicitud, la regla activa del líder
-  (o la de todo su equipo) la revisa. El modelo solo devuelve datos (si pide una HU, si cumple los criterios, qué falta,
-  el título y la descripción); no tiene herramientas. El servidor decide: crea la HU o la deja lista, la asigna a quien la
-  pidió y le avisa en Mensajes. Si falta algo, pregunta a la persona en el mismo chat, hasta cuatro veces.
+  (o la de todo su equipo) la revisa. El modelo solo devuelve datos (si pide una HU o Tasks de una HU que ya existe,
+  si cumple los criterios, qué falta y los textos); no tiene herramientas. El servidor decide: comprueba en Azure la HU de
+  una Task, crea lo pedido o lo deja listo, lo asigna a quien lo pidió y le avisa en Mensajes. Si falta algo, pregunta a la persona en el mismo chat, hasta cuatro veces.
 - **Conexión con el motor de chat (`chat/jobs.ts`, `chat/engine.ts`).** Un pedido al asistente corre como un turno
   más de la persona: `runChat` espera un lugar entre sus chats de trabajo (hasta 15 min, `jobs.room`) y lo lanza con
   `jobs.start`. El turno lleva `work.scheduled = true`: no crea, cambia ni corre automatizaciones (solo puede leer las

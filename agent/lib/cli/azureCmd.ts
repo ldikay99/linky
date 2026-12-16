@@ -251,6 +251,12 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
+  if (sub === "projects") {
+    const { runAzureProjects } = await import("./manageCmd.js");
+    await runAzureProjects(a, dataDir);
+    return;
+  }
+
   if (sub === "find" || sub === "item" || sub === "board" || sub === "code") {
     const { runAzureRead } = await import("./manageCmd.js");
     await runAzureRead(sub, a, dataDir);
@@ -316,7 +322,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
-  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|find|item|board|code|manage|hus|team|ceco|fields|style|task|hours|delete>
+  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|projects|find|item|board|code|manage|hus|team|ceco|fields|style|task|hours|delete>
   connect --org https://dev.azure.com/<org> [--primary]   PAT (preferido), entrada oculta
   login   [--org …] [--primary]                           sesión web (navegador visible, una vez)
   orgs | session                                          organizaciones conectadas y cuál es la principal
@@ -324,10 +330,11 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   expires --org … --date YYYY-MM-DD | --from-mail [--org …]  vencimiento del PAT (del correo de Azure si no se sabe)
   logout  [--org …]                                       borra credenciales locales (con --org, también su PAT y registro)
   activity [--date YYYY-MM-DD] [--org … | --all]          lo que hiciste ese día
+  projects [--org …]                                      proyectos de tus organizaciones, con lo tuyo en cada uno
   find    [--text …] [--type hu|task] [--state abiertos|planeado|en_curso|entregado|cerrado|todos] [--person …] [--sprint …]
           [--tag …] [--hu <id>] [--ids 1,2] [--days n] [--unassigned] [--limit 50] [--all-projects]   buscar HU y Tasks (lo tuyo, lo de tu equipo o todo, según tu rol)
   item    --id <n>                                        todo de una HU o Task: campos, Tasks, comentarios, PR y commits
-  board   [--sprint …] [--person …]                       tablero del sprint: HU con sus Tasks, carga por persona y los demás sprints
+  board   [--sprint …|todos] [--person …] [--project …] [--org …]   tablero del sprint: HU con sus Tasks, carga por persona y los demás sprints
   code    [--person <correo>] [--days 14] [--all]         PR creados y por revisar, y commits (en Azure Repos)
   manage  preview --actions '<JSON>' | apply --approve --snapshot <hash>   crear, clonar, cambiar, mover y cerrar HU, Tasks y sprints
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)

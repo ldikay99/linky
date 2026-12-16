@@ -68,6 +68,8 @@ descripción de Ripor y de lo que se registra: no se inventa trabajo.
 ## Buscar y gestionar
 
 ```bash
+npm run linky -- azure projects                    # proyectos de todas sus organizaciones, con lo pendiente en cada uno
+npm run linky -- azure board --org <url> --project "<p>" --sprint todos   # otro proyecto, completo
 npm run linky -- azure board                       # el sprint: HU con sus Tasks y la carga de cada persona
 npm run linky -- azure find --person "<correo>" --state abiertos
 npm run linky -- azure item --id <n>               # todo lo lleno, Tasks, comentarios, PR y commits

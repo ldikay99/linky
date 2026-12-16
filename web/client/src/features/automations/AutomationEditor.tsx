@@ -17,7 +17,7 @@ const KINDS: Array<{ id: Kind; icon: IconName; title: string; text: string; lead
   { id: "recordar", icon: "bell", title: "Recordarme algo", text: "Un aviso con el texto que escribas." },
   { id: "azure", icon: "boards", title: "Mover o cambiar HU y Tasks", text: "Estado, sprint, persona o etiquetas, a la hora que digas." },
   { id: "pedido", icon: "chat", title: "Pedirle algo a Linky", text: "Un resumen, revisar algo o preparar tu registro." },
-  { id: "solicitud", icon: "inbox", title: "Atender solicitudes de mi equipo", text: "Crear la HU cuando la solicitud cumpla tus criterios.", leader: true },
+  { id: "solicitud", icon: "inbox", title: "Atender solicitudes de mi equipo", text: "Crear la HU o la Task cuando la solicitud cumpla tus criterios.", leader: true },
 ];
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -306,15 +306,21 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                     <Icon name="alert" size={14} /> Necesita un proveedor de IA conectado. Sin él, las solicitudes te llegan para hacerlas a mano.
                   </p>
                 )}
-                <Field label="Tus criterios" error={err("hacer.criterios")} hint="Escríbelos como se los dirías a una persona.">
+                <Field label="Tus criterios para una HU" error={err("hacer.criterios")} hint="Escríbelos como se los dirías a una persona.">
                   {(id) => <TextArea id={id} rows={8} maxLength={4000} value={f.criterios} onChange={(e) => set({ criterios: e.target.value })} />}
                 </Field>
+                <Switch checked={f.atiendeTasks} onChange={(atiendeTasks) => set({ atiendeTasks })} label="Atender también Tasks para una HU que ya existe" />
+                {f.atiendeTasks && (
+                  <Field label="Tus criterios para una Task" error={err("hacer.criteriosTask")} hint="La Task queda en la HU que diga la persona, si es de tu equipo y está abierta.">
+                    {(id) => <TextArea id={id} rows={6} maxLength={4000} value={f.criteriosTask} onChange={(e) => set({ criteriosTask: e.target.value })} />}
+                  </Field>
+                )}
                 <div className="auto-flow">
                   <p>
                     <Icon name="chat" size={15} /> Si falta algo, Linky se lo pregunta a la persona en el mismo chat y vuelve a revisar cuando responda.
                   </p>
                   <p>
-                    <Icon name="check" size={15} /> {f.modo === "crear" ? "Si cumple, crea la HU a nombre de quien la pidió, le responde con el número y te avisa." : "Si cumple, te deja la HU lista y te avisa: la apruebas con un clic."}
+                    <Icon name="check" size={15} /> {f.modo === "crear" ? "Si cumple, la crea a nombre de quien la pidió, le responde con el número y te avisa." : "Si cumple, te la deja lista y te avisa: la apruebas con un clic."}
                   </p>
                 </div>
                 <Group label="Cuando cumpla">
@@ -337,7 +343,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                   <Field label="En qué sprint">{(id) => <Select id={id} value={f.sprint} onChange={(sprint) => set({ sprint })} options={withCurrent([{ value: "actual", label: "El que esté en curso" }, { value: "siguiente", label: "El siguiente" }, ...sprints], f.sprint)} />}</Field>
                   <Field label="Etiquetas" hint="Separadas por coma. Vacío, las de siempre.">{(id) => <Input id={id} value={f.etiquetas} onChange={(e) => set({ etiquetas: e.target.value })} />}</Field>
                 </div>
-                <Switch checked={f.conTasks} onChange={(conTasks) => set({ conTasks })} label="Crear también las Tasks que describa" />
+                <Switch checked={f.conTasks} onChange={(conTasks) => set({ conTasks })} label="Con la HU, crear también las Tasks que describa" />
               </>
             )}
           </Step>

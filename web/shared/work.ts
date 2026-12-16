@@ -67,6 +67,8 @@ export const doSchema = z.discriminatedUnion("tipo", [
     tipo: z.literal("solicitud"),
     /** Lo que debe traer una solicitud para convertirse en HU, en palabras del líder. */
     criterios: text(4_000),
+    /** Lo que debe decir para crear una Task en una HU que ya existe. Vacío: esas solicitudes las atiende el líder. */
+    criteriosTask: z.string().trim().max(4_000, { error: MSG.tooLong(4_000) }).default(""),
     /** crear: la HU queda en Azure; preparar: queda lista y el líder la aprueba. */
     modo: z.enum(["crear", "preparar"]).default("preparar"),
     /** De quién (vacío: todo su equipo). */
@@ -174,7 +176,8 @@ export type PeopleView = {
   hilos: PeopleThread[];
   sinLeer: number;
 };
-export type PeopleConversation = { persona: PersonRef; mensajes: PeopleMessage[]; hayMas: boolean };
+/** `atiende`: es el líder de quien mira y tiene una regla activa que revisa sus solicitudes al llegar. */
+export type PeopleConversation = { persona: PersonRef; mensajes: PeopleMessage[]; hayMas: boolean; atiende?: boolean };
 
 // ---- avisos
 export type NoticeKind = "mensaje" | "solicitud" | "recordatorio" | "automatizacion";

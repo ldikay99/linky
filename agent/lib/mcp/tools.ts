@@ -208,6 +208,12 @@ const DEFINITIONS: ToolDef[] = [
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
   { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización (por defecto la principal)."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
   {
+    name: "azure_projects",
+    description: "Proyectos de Azure que ve la persona en todas sus organizaciones conectadas, cuántas HU y Tasks tiene por entregar en cada uno y cuáles son. Úsalo cuando hable de otro proyecto o de todos. Solo lectura.",
+    properties: { org: str("Solo esta organización (vacío = todas).") },
+    toArgs: (p) => build(["azure", "projects"], p, { org: "org" }),
+  },
+  {
     name: "azure_find",
     description:
       "Busca HU y Tasks en Azure con estado, persona, sprint, fechas, horas, etiquetas y enlace. Ve lo de la persona; un líder, también lo de su equipo, y un admin, todo. Solo lectura.",
@@ -240,7 +246,7 @@ const DEFINITIONS: ToolDef[] = [
     name: "azure_board",
     description:
       "Tablero de un sprint: cada HU con sus Tasks, la carga de cada persona (abiertas, horas estimadas y hechas) y la lista de sprints con fechas. De la persona, de su equipo o de todos según su rol. Solo lectura.",
-    properties: { sprint: str("Nombre del sprint (vacío = el actual)."), person: str("Solo lo de esta persona: correo o parte del nombre."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización (por defecto la principal).") },
+    properties: { sprint: str("Nombre del sprint (vacío = el actual; «todos» = el proyecto completo)."), person: str("Solo lo de esta persona: correo o parte del nombre."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización (por defecto la principal).") },
     toArgs: (p) => build(["azure", "board"], p, { sprint: "sprint", person: "person", project: "project", org: "org" }),
   },
   {

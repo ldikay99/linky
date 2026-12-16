@@ -268,6 +268,9 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     if (/^(actual|este|en curso|current)$/.test(plain(q))) {
       const now = dated.filter((s) => s.start! <= todayYmd && todayYmd <= s.finish!).pop();
       if (now) return now;
+      // Hay proyectos que no trabajan por sprints: ahí todo va en la raíz del proyecto.
+      const root = dated.length ? undefined : all.find((s) => !s.parent);
+      if (root) return root;
       throw new Blocked(`${p} no tiene un sprint en curso hoy.`);
     }
     if (/^(siguiente|proximo|next)$/.test(plain(q))) {

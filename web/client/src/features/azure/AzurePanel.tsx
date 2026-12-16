@@ -1,10 +1,10 @@
 /**
- * Azure: el sprint con sus HU y Tasks, y todo lo que se puede hacer con ellas sin salir de Linky. Cada quien ve lo suyo;
+ * Azure: cualquier proyecto de las organizaciones de la persona, con sus HU y Tasks por sprint o completo, y todo lo que se puede hacer con ellas sin salir de Linky. Cada quien ve lo suyo;
  * un líder, también lo de su equipo, y un admin, todo. Estado, persona, día y horas se cambian en el sitio: lo de rutina
  * se aplica de una vez (y se puede deshacer) y lo demás muestra antes cómo quedaría. Qué es rutina lo decide el servidor.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { AzureApplied, AzureBoard, AzureProposal, AzureRow, SessionInfo } from "../../../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzureProjects, AzureProposal, AzureRow, SessionInfo } from "../../../../shared/protocol";
 import { asksLeader, roleCan } from "../../../../shared/roles";
 import type { AutomationDraft, WorkPhase } from "../../../../shared/work";
 import { api } from "../../api";
@@ -16,7 +16,9 @@ import { Avatar, Dropdown } from "../../ui/select";
 import { askAbout, Detail } from "./Detail";
 import { ActionForm, Proposal, Result, type FormKind } from "./Forms";
 import { Card, DRAG, ItemRow, type Edit } from "./Items";
+import { Projects } from "./Projects";
 import {
+  ALL_PLACES,
   dayName,
   GROUPS,
   isLate,
@@ -29,6 +31,8 @@ import {
   num,
   PHASE,
   phaseOptions,
+  placeKey,
+  placeOf,
   PHASES,
   plain,
   progress,
@@ -38,6 +42,7 @@ import {
   sorter,
   SORTS,
   sprintOptions,
+  WHOLE,
   type Action,
   type GroupBy,
   type Hu,
@@ -56,7 +61,8 @@ type Props = {
 };
 
 /** Lo último leído de cada sprint: al abrir se ve al instante mientras llega lo nuevo. */
-const seen = new Map<string, { board: AzureBoard; at: number }>();
+const seen = new Map<string, { board: AzureBoard; at: number; place: string }>();
+const seenProjects = new Map<string, AzureProjects>();
 const UNDO_MS = 8_000;
 
 const ago = (at: number) => {
@@ -106,7 +112,12 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
   const multi = session.tenancy === "multi";
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(user.id, "yo"));
   const [sprint, setSprint] = useState("");
-  const [read, setRead] = useState<{ board: AzureBoard; at: number } | null>(() => seen.get(`${user.id}:`) ?? null);
+  const all = prefs.place === ALL_PLACES;
+  const place = useMemo(() => placeOf(prefs.place), [prefs.place]);
+  const [projects, setProjects] = useState<AzureProjects | null>(() => seenProjects.get(user.id) ?? null);
+  // Lo leído lleva de qué proyecto y sprint es: nunca se muestra (ni se cambia) lo de un proyecto creyendo que es otro.
+  const keyOf = useCallback((s: string) => `${user.id}:${prefs.place}:${s}`, [user.id, prefs.place]);
+  const [read, setRead] = useState<{ board: AzureBoard; at: number; place: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [text, setText] = useState("");
@@ -142,9 +153,15 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
     setLoading(true);
     setError(null);
     try {
-      const board = await api.azureBoard(sprint);
-      const fresh = { board, at: Date.now() };
-      seen.set(`${user.id}:${sprint}`, fresh);
+      if (all) {
+        const p = await api.azureProjects();
+        seenProjects.set(user.id, p);
+        if (mine === turn.current) setProjects(p);
+        return;
+      }
+      const board = await api.azureBoard(sprint, place);
+      const fresh = { board, at: Date.now(), place: prefs.place };
+      seen.set(keyOf(sprint), fresh);
       if (mine !== turn.current) return;
       setRead(fresh);
       setPatches({});
@@ -153,17 +170,28 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
     } finally {
       if (mine === turn.current) setLoading(false);
     }
-  }, [sprint, user.id]);
+  }, [sprint, user.id, all, place, prefs.place, keyOf]);
 
   useEffect(() => {
     if (!open) return;
-    setRead((r) => seen.get(`${user.id}:${sprint}`) ?? r);
+    setRead((r) => seen.get(keyOf(sprint)) ?? r);
     void load();
-  }, [open, load, sprint, user.id]);
+  }, [open, load, sprint, keyOf]);
+  // La lista de proyectos se lee aparte: el tablero no la espera.
+  useEffect(() => {
+    if (!open || all) return;
+    api.azureProjects().then(
+      (p) => {
+        seenProjects.set(user.id, p);
+        setProjects(p);
+      },
+      () => undefined,
+    );
+  }, [open, all, user.id]);
   useEffect(() => {
     if (!open) return;
     setPicked(new Set());
-  }, [open, sprint]);
+  }, [open, sprint, prefs.place]);
   useEffect(() => {
     if (!undo) return;
     const t = window.setTimeout(() => setUndo(null), UNDO_MS);
@@ -171,15 +199,25 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
   }, [undo]);
 
   const board = useMemo((): AzureBoard | null => {
-    if (!read) return null;
+    if (!read || read.place !== prefs.place) return null;
     const fix = <T extends AzureRow>(r: T): T => (patches[r.id] ? { ...r, ...patches[r.id] } : r);
     return { ...read.board, hus: read.board.hus.map((h) => ({ ...fix(h), tasks: h.tasks.map(fix) })), sueltas: read.board.sueltas.map(fix) };
-  }, [read, patches]);
+  }, [read, patches, prefs.place]);
 
   const tasks = useMemo(() => (board ? [...board.hus.flatMap((h) => h.tasks), ...board.sueltas] : []), [board]);
   const rows = useMemo(() => (board ? [...board.hus, ...tasks] : []), [board, tasks]);
   const huTitle = useMemo(() => new Map(board?.hus.map((h) => [h.id, h.titulo])), [board]);
   const chosen = rows.filter((r) => picked.has(r.id));
+
+  const goTo = (next: string, row?: AzureRow) => {
+    setSprint("");
+    setPatches({});
+    setUndo(null);
+    setText("");
+    setError(null);
+    setDetail(row ?? null);
+    set({ place: next, tags: [] });
+  };
 
   // ---------- escribir
   const mark = (ids: number[], on: boolean) =>
@@ -211,7 +249,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
     mark(ids, true);
     setUndo(null);
     try {
-      const p = await api.azurePropose(acciones);
+      const p = await api.azurePropose(acciones, place);
       if (p.bloqueos.length || (p.cambios.length && p.pide !== null)) return setProposal({ p, row, edit: e, quiet: true });
       if (!p.cambios.length) {
         unpatch(row?.id);
@@ -237,7 +275,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
       setBusy(false);
     }
   };
-  const propose = (acciones: Action[]) => guard(async () => setProposal({ p: await api.azurePropose(acciones), quiet: false }));
+  const propose = (acciones: Action[]) => guard(async () => setProposal({ p: await api.azurePropose(acciones, place), quiet: false }));
   const apply = () =>
     guard(async () => {
       const { p, row, edit, quiet } = proposal!;
@@ -324,7 +362,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
   const ask = (prompt: string) => {
     setDetail(null);
     onClose();
-    onAsk(prompt);
+    onAsk(place ? `${prompt} Es en el proyecto «${place.proyecto}» de ${place.org}.` : prompt);
   };
   const schedule = (items: AzureRow[]) => {
     const estado: WorkPhase = items.every((r) => r.fase === "planeado") ? "en_curso" : "entregado";
@@ -342,7 +380,9 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
 
   const ids = chosen.map((c) => c.id);
   const anyHu = chosen.some((c) => !isTask(c));
-  const asks = multi && asksLeader(user.role);
+  // Mensajes y automatizaciones identifican los items por su número, que solo es único dentro de la organización principal.
+  const home = !place || (projects?.proyectos.find((p) => placeKey(p) === prefs.place)?.principal ?? false);
+  const asks = multi && home && asksLeader(user.role);
   const dialog = form !== null || proposal !== null || result !== null;
   const live = detail ? (rows.find((r) => r.id === detail.id) ?? { ...detail, ...patches[detail.id] }) : null;
   const item = (r: AzureRow) => ({ row: r, board: board!, can, working: working.has(r.id), onEdit, onOpen: setDetail });
@@ -357,7 +397,13 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
           { id: "resumen", label: "Resumirlas", detail: "Avance, horas y riesgos.", prompt: `Resume cómo van ${list}: avance, horas, lo atrasado y lo que está en riesgo.` },
         ];
 
-  const current = sprint || (board?.sprint?.name ?? "");
+  const current = sprint || (board?.completo ? WHOLE : (board?.sprint?.name ?? ""));
+  const places = [
+    { value: ALL_PLACES, label: "Todos los proyectos", icon: "folder" as const },
+    ...(projects?.proyectos ?? []).map((p) => ({ value: p.propio ? "" : placeKey(p), label: p.proyecto, detail: p.abiertas ? `${p.abiertas} por entregar` : p.total ? `${p.total} a tu nombre` : undefined, group: p.organizacion })),
+  ];
+  // Antes de leer la lista, o si ese proyecto ya no está, el que se mira sigue con su nombre.
+  if (!places.some((p) => p.value === prefs.place)) places.push({ value: prefs.place, label: place?.proyecto ?? board?.proyecto ?? "Mi proyecto", detail: undefined, group: "" });
   return (
     <Overlay open={open} onClose={onClose} kind="viewer" label="Azure">
       <div className="sheet az">
@@ -373,12 +419,12 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
                   <span className="az-head__at">· {loading ? "leyendo Azure" : ago(read!.at)}</span>
                 </>
               ) : (
-                "Tus HU y Tasks del sprint"
+                all && projects ? `${projects.proyectos.length} proyectos · ${projects.pendientes.length} por entregar` : "Tus HU y Tasks"
               )}
             </p>
           </div>
           <div className="sheet__actions">
-            <button ref={sprintMenu} type="button" className="btn btn--secondary btn--sm" disabled={!board?.sprint} aria-haspopup="menu" aria-expanded={menu === "sprint"} onClick={() => setMenu(menu === "sprint" ? null : "sprint")}>
+            <button ref={sprintMenu} type="button" className="btn btn--secondary btn--sm" disabled={!board} aria-haspopup="menu" aria-expanded={menu === "sprint"} onClick={() => setMenu(menu === "sprint" ? null : "sprint")}>
               <Icon name="chat" size={15} />
               <span>Pedirle a Linky</span>
             </button>
@@ -386,17 +432,27 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
             <IconButton icon="x" label="Cerrar" side="bottom" onClick={onClose} />
           </div>
         </header>
-        <Menu anchor={sprintMenu} open={menu === "sprint"} onClose={() => setMenu(null)} side="bottom" align="end" items={menuOf(sprintAsks(board?.sprint?.name ?? "el sprint", can.teamView && multi))} />
+        <Menu anchor={sprintMenu} open={menu === "sprint"} onClose={() => setMenu(null)} side="bottom" align="end" items={menuOf(sprintAsks(board?.sprint?.name ?? `todo el proyecto ${board?.proyecto ?? ""}`, can.teamView && multi))} />
 
-        {board && (
+        {(all || !board) && (
           <div className="az-bar">
             <div className="az-bar__main">
-              <Dropdown look="chip" className="az-sprint" label="Sprint" value={current} onChange={setSprint} options={sprintOptions(board)} placeholder="Elegir sprint" />
+              <Dropdown look="chip" className="az-place" label="Proyecto" value={prefs.place} onChange={goTo} options={places} />
+            </div>
+          </div>
+        )}
+        {board && !all && (
+          <div className="az-bar">
+            <div className="az-bar__main">
+              <Dropdown look="chip" className="az-place" label="Proyecto" value={prefs.place} onChange={goTo} options={places} />
+              <Dropdown look="chip" className="az-sprint" label="Sprint" value={current} onChange={setSprint} options={[{ value: WHOLE, label: "Todo el proyecto", detail: "Sin acotar a un sprint" }, ...sprintOptions(board)]} placeholder="Elegir sprint" />
               {board.sprint && (
                 <span className="muted small az-bar__dates">
-                  {short(board.sprint.start)} a {short(board.sprint.finish)} · {board.proyecto}
+                  {short(board.sprint.start)} a {short(board.sprint.finish)}
                 </span>
               )}
+              {board.completo && !sprint && <span className="muted small az-bar__dates">Sin un sprint en curso</span>}
+              {board.recortado && <span className="muted small az-bar__dates">Lo más reciente: elige un sprint para verlo completo</span>}
               <span className="az-space" />
               <div className="az-views" role="group" aria-label="Vista">
                 {(["lista", "tablero"] as const).map((v) => (
@@ -406,7 +462,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
                 ))}
               </div>
               {can.createHu && (
-                <Button size="sm" icon="plus" onClick={() => setForm({ kind: "hu" })} disabled={!board.sprint}>
+                <Button size="sm" icon="plus" onClick={() => setForm({ kind: "hu" })}>
                   HU
                 </Button>
               )}
@@ -494,27 +550,27 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
         )}
 
         <div className={`sheet__body az-body ${prefs.view === "tablero" ? "is-board" : ""}`} aria-busy={loading}>
-          {error && board && (
+          {error && (board || (all && projects)) && (
             <p className="hours-note hours-note--warn">
               <Icon name="alert" size={14} /> {error} Esto es lo último que se leyó.
             </p>
           )}
-          {!board ? (
+          {all && projects ? (
+            <Projects data={projects} onOpen={goTo} />
+          ) : all || !board ? (
             error ? (
               <EmptyState compact size={44} title="No se pudo leer Azure" text={error} action={<Button onClick={() => void load()}>Intentar de nuevo</Button>} />
             ) : (
               <div className="center pad">
                 <Spinner size={20} />
-                <span className="muted small">Leyendo el sprint en Azure.</span>
+                <span className="muted small">{all ? "Leyendo tus proyectos." : "Leyendo el proyecto en Azure."}</span>
               </div>
             )
-          ) : !board.sprint ? (
-            <EmptyState compact size={44} title="No hay un sprint en curso" text={can.teamWrites ? "Crea uno en Sprints o elige otro arriba." : "Elige otro sprint arriba."} />
           ) : empty ? (
             <EmptyState
               compact
               size={44}
-              title={narrowed ? "Nada coincide con los filtros" : prefs.person === "yo" ? "No tienes HU ni Tasks en este sprint" : "No hay HU ni Tasks en este sprint"}
+              title={narrowed ? "Nada coincide con los filtros" : prefs.person === "yo" ? `No tienes HU ni Tasks en este ${board.completo ? "proyecto" : "sprint"}` : `No hay HU ni Tasks en este ${board.completo ? "proyecto" : "sprint"}`}
               action={
                 narrowed || prefs.person ? (
                   <Button
@@ -524,7 +580,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
                       setText("");
                     }}
                   >
-                    Ver todo el sprint
+                    Ver lo de todas las personas
                   </Button>
                 ) : undefined
               }
@@ -549,7 +605,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
               ))}
               {loose.length > 0 && (
                 <section className="az-hu" aria-label="Tasks de otra HU">
-                  <p className="az-group__note">Su HU no está en este sprint</p>
+                  <p className="az-group__note">{board.completo ? "Sin una HU" : "Su HU no está en este sprint"}</p>
                   {loose.map((t) => (
                     <ItemRow key={t.id} {...item(t)} checked={picked.has(t.id)} onPick={() => toggle(t.id)} />
                   ))}
@@ -625,9 +681,11 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
                 Editar
               </Button>
             )}
-            <Button size="sm" icon="clock" onClick={() => schedule(chosen)}>
-              Programar
-            </Button>
+            {home && (
+              <Button size="sm" icon="clock" onClick={() => schedule(chosen)}>
+                Programar
+              </Button>
+            )}
             {asks && (
               <Button size="sm" icon="send" onClick={() => message({ solicitud: true, items: ids })}>
                 Pedir a mi líder
@@ -649,6 +707,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
           <Detail
             row={live}
             board={board}
+            place={place}
             can={can}
             working={working.has(live.id)}
             locked={Boolean((live as Hu).ajena)}
@@ -658,8 +717,8 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
             onOpen={setDetail}
             onNewTask={(under) => setForm({ kind: "task", under })}
             onAsk={ask}
-            onSchedule={(r) => schedule([r])}
-            onMessage={multi ? (r) => message({ solicitud: false, items: [r.id], para: r.correo }) : undefined}
+            onSchedule={home ? (r) => schedule([r]) : undefined}
+            onMessage={multi && home ? (r) => message({ solicitud: false, items: [r.id], para: r.correo }) : undefined}
             onClose={() => setDetail(null)}
           />
         )}

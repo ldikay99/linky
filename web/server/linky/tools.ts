@@ -43,6 +43,7 @@ export const LABELS: Record<string, string> = {
   ripor_delete_preview: "Preparando borrado en Ripor",
   ripor_reconcile: "Reconciliando Ripor",
   azure_orgs: "Leyendo organizaciones de Azure",
+  azure_projects: "Leyendo tus proyectos de Azure",
   azure_activity: "Leyendo tu actividad en Azure",
   azure_hus: "Buscando HU abiertas",
   azure_find: "Buscando en Azure",

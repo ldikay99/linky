@@ -52,7 +52,7 @@ export function doWords(h: AutomationDo | DoDraft): string {
   if (h.tipo === "recordar") return `Te recuerda: ${clip(h.texto)}`;
   if (h.tipo === "pedido") return `Le pide a Linky: ${clip(h.texto)}`;
   if (h.tipo === "azure") return `${changeWords(h.cambios)} ${targetWords(h.que)}`;
-  return h.modo === "crear" ? "Revisa la solicitud con tus criterios y, si los cumple, crea la HU en Azure" : "Revisa la solicitud con tus criterios y, si los cumple, te deja la HU lista para aprobar";
+  return h.modo === "crear" ? `Revisa la solicitud con tus criterios y, si los cumple, crea la HU${h.criteriosTask ? " o la Task" : ""} en Azure` : `Revisa la solicitud con tus criterios y, si los cumple, te deja la HU${h.criteriosTask ? " o la Task" : ""} lista para aprobar`;
 }
 
 export const nextWords = (ms: number) => {

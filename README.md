@@ -149,6 +149,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `reconcile --key <clientKey>` | `azure_day_reconcile` | Verifica una escritura incierta del día |
 | `drafts --day <json>` | `azure_day_drafts` | Borradores de mensajes del día |
 | `azure orgs` | `azure_orgs` | Organizaciones conectadas y la principal |
+| `azure projects` | `azure_projects` | Proyectos de todas las organizaciones conectadas, con lo pendiente de la persona en cada uno |
 | `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
 | `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
 | `azure find [--text --type --state --person --sprint …]` | `azure_find` | Busca HU y Tasks: las de la persona, las de su equipo o todas, según su rol |

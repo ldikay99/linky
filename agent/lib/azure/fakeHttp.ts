@@ -7,6 +7,8 @@ import type { WorkItem } from "./client.js";
 
 export const DEMO_ORG = "https://dev.azure.com/EjemploOrg";
 export const DEMO_PROJECT = "Proyecto Demo";
+/** Un segundo proyecto, sin sprints con fechas. */
+export const DEMO_OTHER = "Proyecto Anexo";
 
 export type FakeAzureRequest = { method: string; url: string; path: string; body?: unknown; bytes?: Uint8Array };
 type Fault = { method?: string; path: RegExp; result: "network" | number; when: "before" | "after" };
@@ -170,7 +172,7 @@ function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
     return v && typeof v === "object" ? String((v as { uniqueName?: string }).uniqueName ?? "") : String(v ?? "");
   };
   const one = (i: WorkItem, c: string): boolean => {
-    const m = /^\[([\w.]+)\] (=|IN|CONTAINS|UNDER|>=|<=|<>|<|>) ([\s\S]+)$/.exec(c.trim());
+    const m = /^\[([\w.]+)\] (=|NOT IN|IN|CONTAINS|UNDER|>=|<=|<>|<|>) ([\s\S]+)$/.exec(c.trim());
     if (!m) return false;
     const raw = m[3].replace(/@Me/g, `'${PERSONA.uniqueName}'`);
     const values = raw.startsWith("(") ? [...raw.matchAll(/'((?:[^']|'')*)'|(\d+)/g)].map((x) => x[1] ?? x[2]) : [raw.replace(/^'|'$/g, "")];
@@ -178,6 +180,7 @@ function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
     const have = textOf(i, m[1]).toLowerCase();
     // El doble no guarda cuándo cambió cada item: todos cuentan como recientes.
     if (m[1] === "System.ChangedDate") return true;
+    if (m[2] === "NOT IN") return !list.includes(have);
     if (m[2] === "CONTAINS") return have.includes(list[0]);
     if (m[2] === "UNDER") return have === list[0] || have.startsWith(`${list[0]}\\`);
     if (m[2] === "<>") return have !== list[0];
@@ -268,6 +271,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (p === "/_apis/connectionData") {
       return json({ authenticatedUser: { providerDisplayName: PERSONA.displayName, properties: { Account: { $value: PERSONA.uniqueName } } } });
     }
+    if (p === "/_apis/projects") return json({ value: [{ name: DEMO_PROJECT }, { name: DEMO_OTHER }] });
     if (/^\/_apis\/projects\/[^/]+\/teams$/.test(p)) return json({ value: [{ name: "Equipo Datos" }, { name: "Otro equipo" }] });
     const board = /^\/[^/]+\/([^/]+)\/_apis\/work\/teamsettings\/iterations$/.exec(p);
     if (board) {
@@ -278,7 +282,8 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (!m) return json({ message: "ruta no soportada" }, 404);
     const project = m[1];
     const rest = m[2];
-    if (project && project !== DEMO_PROJECT) return json({ message: `Proyecto ${project} no existe` }, 404);
+    if (project === DEMO_OTHER && rest.startsWith("classificationnodes/iterations")) return json({ id: 2, name: DEMO_OTHER, structureType: "iteration", hasChildren: false });
+    if (project && project !== DEMO_PROJECT && project !== DEMO_OTHER) return json({ message: `Proyecto ${project} no existe` }, 404);
 
     const types = /^workitemtypes\/([^/]+)\/(fields|states)$/.exec(rest);
     if (types && method === "GET") {
@@ -332,7 +337,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       const item: WorkItem = {
         id,
         rev: 0,
-        fields: { "System.WorkItemType": create[1], "System.TeamProject": DEMO_PROJECT, "System.State": create[1] === "Task" ? "En Planeación" : "Nuevo" },
+        fields: { "System.WorkItemType": create[1], "System.TeamProject": project ?? DEMO_PROJECT, "System.State": create[1] === "Task" ? "En Planeación" : "Nuevo" },
         relations: [],
       };
       applyPatch(item, req.body as Array<{ op: string; path: string; value: unknown }>);

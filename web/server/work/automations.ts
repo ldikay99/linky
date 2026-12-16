@@ -274,7 +274,7 @@ export function createAutomations(deps: AutomationDeps) {
       status = r.resultados.some((x) => x.ok) ? "hecha" : "fallida";
       next = { ...body, detail: outcomeOf(r), why: undefined };
       const from = body.personId ? await store.userById(body.personId) : null;
-      if (from && body.requestId) await rule.close(user, from, body.requestId, r);
+      if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks);
     } catch (e) {
       if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "no se pudo aplicar una automatización");
       next = { ...body, detail: [isExpected(e) ? (e as Error).message : "No se pudo aplicar. Ejecútala otra vez."], why: undefined };

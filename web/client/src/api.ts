@@ -4,7 +4,7 @@
  */
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
-import type { AzureApplied, AzureBoard, AzureDetail, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import { MSG } from "../../shared/messages";
@@ -97,6 +97,11 @@ async function authRequest<T>(url: string, body: unknown): Promise<T> {
 }
 
 /** Parámetros del informe de horas: sprint por nombre (vacío = el actual) y `force` para leer de nuevo. */
+/** Parámetros con valor, ya codificados. */
+const query = (p: Record<string, string | undefined>) => {
+  const q = new URLSearchParams(Object.entries(p).filter((e): e is [string, string] => Boolean(e[1]))).toString();
+  return q && `?${q}`;
+};
 const hoursQuery = (sprint: string, force: boolean) => {
   const q = new URLSearchParams();
   if (sprint) q.set("sprint", sprint);
@@ -185,9 +190,10 @@ export const api = {
   myHours: (sprint = "", force = false) => request<HoursPerson>("GET", `/api/reports/hours${hoursQuery(sprint, force)}`),
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
   squadHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/team/reports/hours${hoursQuery(sprint, force)}`),
-  azureBoard: (sprint: string) => request<AzureBoard>("GET", `/api/azure/board${sprint ? `?sprint=${encodeURIComponent(sprint)}` : ""}`),
-  azureItem: (id: number) => request<AzureDetail>("GET", `/api/azure/items/${id}`),
-  azurePropose: (acciones: Array<Record<string, unknown>>) => request<AzureProposal>("POST", "/api/azure/changes", { acciones }),
+  azureProjects: () => request<AzureProjects>("GET", "/api/azure/projects"),
+  azureBoard: (sprint: string, place?: AzurePlace) => request<AzureBoard>("GET", `/api/azure/board${query({ sprint, ...place })}`),
+  azureItem: (id: number, place?: AzurePlace) => request<AzureDetail>("GET", `/api/azure/items/${id}${query({ ...place })}`),
+  azurePropose: (acciones: Array<Record<string, unknown>>, place?: AzurePlace) => request<AzureProposal>("POST", "/api/azure/changes", { acciones, ...place }),
   azureApply: (snapshot: string) => request<AzureApplied>("POST", "/api/azure/changes/apply", { snapshot }),
   requests: () => request<LeaderRequests>("GET", "/api/requests"),
   sendRequest: (texto: string, items: number[]) => request<{ id: string; lider: string }>("POST", "/api/requests", { texto, items }),
