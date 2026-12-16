@@ -27,7 +27,7 @@ export function documentText(d: DocIR): string {
     out.push(`# ${h.nombre}`, [row(h.columnas.map((c) => c.titulo)), ...h.filas.map((r) => row(h.columnas.map((c, j) => formatValue(cell(r[j] ?? null), c.formato, c.decimales, d.idioma))))].join("\n"));
   }
   d.diapositivas.forEach((s, i) => {
-    out.push(`# Diapositiva ${i + 1}: ${s.titulo}`, ...(s.subtitulo ? [s.subtitulo] : []), ...s.puntos.map((p) => `- ${plain(p)}`));
+    out.push(`# Diapositiva ${i + 1}: ${s.titulo}`, ...(s.subtitulo ? [s.subtitulo] : []), ...s.puntos.map((p) => `- ${plain(p)}`), ...(s.columnas ?? []).map((c) => [c.titulo, c.texto, ...(c.puntos ?? []).map((p) => `- ${plain(p)}`)].filter(Boolean).join("\n")), ...(s.cifras ?? []).map((c) => `${c.valor}: ${c.texto}`), ...(s.cita ? [`«${s.cita.texto}» ${s.cita.autor ?? ""}`] : []), ...(s.conclusion ? [plain(s.conclusion)] : []), ...(s.notas ? [`Notas: ${s.notas}`] : []));
     if (s.tabla) out.push(table(s.tabla, d.idioma));
     if (s.diagrama) out.push((figureText({ tipo: "diagrama", ...s.diagrama }, d.idioma) ?? []).join("\n"));
     if (s.grafica) out.push(chart({ tipo: "grafica", ...s.grafica }));

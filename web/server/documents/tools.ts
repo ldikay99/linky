@@ -5,7 +5,7 @@
  */
 import { PALETTE_NAMES } from "../../shared/colors.js";
 import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
-import { CHART_KINDS, CROPS, FONTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
+import { CHART_KINDS, CROPS, FONTS, SLIDE_LAYOUTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
 import { ACTIONS } from "./change.js";
 import { SPEC_KEYS } from "./spec.js";
 
@@ -141,16 +141,22 @@ const sheet = object(
   },
   ["nombre", "columnas", "filas"],
 );
+const points = list({ type: "string" });
 const slide = object(
   {
-    diseno: pick(["portada", "seccion", "contenido"], "Por defecto contenido. La primera es la portada."),
-    titulo: str("Una idea por diapositiva."),
+    diseno: pick(SLIDE_LAYOUTS, "Varíalos: agenda (temas en puntos), dos_columnas, comparacion, cifra (números grandes), cita, imagen (la foto llena la lámina), cierre. Por defecto contenido. La primera es la portada."),
+    titulo: str("Una idea por diapositiva, como conclusión y no como tema."),
     subtitulo: str(),
-    puntos: list({ type: "string" }, "Cortos, hasta 10."),
+    puntos: list({ type: "string" }, "Cortos, de 3 a 5."),
+    columnas: list(object({ titulo: str(), texto: str(), puntos: points, color }), "2 o 3: antes y después, opción A y B."),
+    cifras: list(object({ valor: str("Como se lee: 38 %, $2,4 M."), texto: str("Qué significa."), nota: str(), color }, ["valor", "texto"]), "1 a 6."),
+    cita: object({ texto: str(), autor: str() }, ["texto"]),
+    conclusion: str("Lo que hay que llevarse, debajo de una gráfica, tabla o diagrama."),
     tabla: object(tableProps, ["columnas", "filas"]),
-    grafica: object(chartProps, ["grafica", "series"]),
-    diagrama: { type: "object", additionalProperties: true, description: "{clase, nodos, enlaces, grupos, direccion} como en diagrama_crear." },
+    grafica: { type: "object", additionalProperties: true, description: `Como en hoja_crear pero con sus datos: {grafica: ${CHART_KINDS.join(" | ")}, categorias, series: [{nombre, valores}], etiquetas, colores, orden, ejeY, fuente…}.` },
+    diagrama: { type: "object", additionalProperties: true, description: "{clase, nodos, enlaces, grupos, direccion} como en diagrama_crear, o {de: id} para traer uno ya hecho." },
     imagen: object(imageProps, ["archivo"]),
+    notas: str("Lo que dirá quien presenta."),
   },
   ["titulo"],
 );
@@ -172,7 +178,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   },
   {
     name: "presentacion_crear",
-    description: `Crea una presentación en PowerPoint (pptx) con portada, secciones, puntos, tablas y gráficas. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    description: `Crea una presentación en PowerPoint (pptx): portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, gráficas, diagramas, imágenes, cierre y notas del orador. Una idea por lámina y poco texto: lo demás va en notas. Si devuelve avisos, corrígelos con documento_cambiar antes de responder. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
     schema: object({ formato: pick(["pptx", "pdf"], "Si no dice, pptx."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
   },
   {
@@ -197,7 +203,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
               additionalProperties: true,
               description: `Según la acción. poner: los campos que cambian, con los nombres de las herramientas de crear (null quita uno). De una gráfica: ${SPEC_KEYS.look.filter((k) => k !== "fuente").join(", ")}; grafica es una de ${CHART_KINDS.join(", ")}; paleta, una de ${PALETTE_NAMES.join(", ")}; ancho y alto en cm. De doc: titulo, idioma (cámbialo si traduces el contenido), colorPrincipal, paleta, letra, orientacion, paginasMax, autoria. agregar: la pieza nueva completa (una hoja para llevarle una gráfica es solo {\"nombre\"}), o {"filas": [[…]], "lugar": fila}, o {"columna": {"titulo"}, "datos": […] o "formula": la de la fila 2, "lugar": letra}; una imagen: {"tipo": "imagen", "archivo": id, "alinear", "ancho", "alrededor", "pie"}; una pieza de otro documento o un diagrama ya hecho: {"de": id}; un paso de un diagrama: en = el nodo de al lado (s1.b1.aprobar), {"nodo": {"texto", "forma"}}, y las flechas se reacomodan; una flecha: {"enlace": {"de", "a", "texto"}}. quitar: nada, o {"filas": [3]}, o {"columnas": ["C"]}. celdas: {"B3": 25, "C3": "=A3*2"}. ordenar: {"columna": "B", "orden": "mayor"}.`,
             },
-            a: str("En mover: junto a qué pieza o dentro de cuál."),
+            a: str("A dónde va lo que se mueve: junto a qué pieza o dentro de cuál."),
             antes: bool("En agregar y mover: antes de esa pieza, no después."),
             buscar: str("En reemplazar."),
             reemplazo: str("En reemplazar."),

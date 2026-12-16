@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { PALETTE_NAMES, parseColor } from "../../shared/colors.js";
 import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
-import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, parseIsoDate } from "../../shared/documents.js";
+import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, SLIDE_LAYOUTS, parseIsoDate } from "../../shared/documents.js";
 
 const text = (max: number) => z.string({ error: "debe ser texto" }).trim().min(1, { error: "no puede estar vacío" }).max(max, { error: `máximo ${max} caracteres` });
 const bool = z.boolean({ error: "debe ser verdadero o falso" });
@@ -220,7 +220,7 @@ const sheet = z
 
 const slide = z
   .object({
-    diseno: z.enum(["portada", "seccion", "contenido"]).optional(),
+    diseno: z.enum(SLIDE_LAYOUTS, { error: `debe ser ${SLIDE_LAYOUTS.join(", ")}` }).optional(),
     titulo: text(120),
     subtitulo: text(200).optional(),
     puntos: z.array(text(300)).max(L.slideBullets, { error: `máximo ${L.slideBullets} puntos por diapositiva` }).optional(),
@@ -228,12 +228,23 @@ const slide = z
     grafica: chart.optional(),
     diagrama: diagram.optional(),
     imagen: image.optional(),
+    columnas: z.array(z.object({ titulo: text(80).optional(), texto: text(600).optional(), puntos: z.array(text(300)).max(10).optional(), color: color.optional() }).strict()).min(2, { error: "van dos o tres columnas" }).max(3, { error: "van dos o tres columnas" }).optional(),
+    cifras: z.array(z.object({ valor: text(24), texto: text(160), nota: text(160).optional(), color: color.optional() }).strict()).min(1).max(6, { error: "máximo 6 cifras por diapositiva" }).optional(),
+    cita: z.object({ texto: text(500), autor: text(120).optional() }).strict().optional(),
+    conclusion: text(240).optional(),
+    notas: text(4_000).optional(),
   })
   .strict()
   .superRefine((s, ctx) => {
     const visuals = [s.tabla, s.grafica, s.diagrama, s.imagen].filter(Boolean).length;
     if (visuals > 1) ctx.addIssue({ code: "custom", message: "una diapositiva lleva una tabla, una gráfica, un diagrama o una imagen, no varias: usa otra diapositiva" });
-    if ((s.diseno === "portada" || s.diseno === "seccion") && (s.puntos?.length || visuals)) ctx.addIssue({ code: "custom", message: "las diapositivas de portada y de sección solo llevan título y subtítulo" });
+    if (visuals && (s.columnas || s.cifras)) ctx.addIssue({ code: "custom", message: "las columnas o las cifras ya llenan la diapositiva: pon la tabla, gráfica, diagrama o imagen en otra" });
+    if (s.diseno === "seccion" && (s.puntos?.length || (visuals && !s.imagen))) ctx.addIssue({ code: "custom", message: "una sección solo lleva título, subtítulo y, si acaso, una imagen" });
+    if (s.diseno === "portada" && (s.puntos?.length || (visuals && !s.imagen))) ctx.addIssue({ code: "custom", message: "la portada y las secciones solo llevan título, subtítulo y, si acaso, una imagen" });
+    if (s.diseno === "agenda" && !s.puntos?.length) ctx.addIssue({ code: "custom", path: ["puntos"], message: "la agenda lleva sus temas en «puntos»" });
+    if ((s.diseno === "dos_columnas" || s.diseno === "comparacion") && !s.columnas) ctx.addIssue({ code: "custom", path: ["columnas"], message: `«${s.diseno}» lleva sus «columnas»` });
+    if (s.diseno === "cifra" && !s.cifras) ctx.addIssue({ code: "custom", path: ["cifras"], message: "«cifra» lleva sus «cifras»: valor y lo que significa" });
+    if (s.diseno === "imagen" && !s.imagen) ctx.addIssue({ code: "custom", path: ["imagen"], message: "«imagen» lleva la imagen que llena la lámina" });
     if (s.tabla && s.tabla.columnas.length > L.slideTableCols) ctx.addIssue({ code: "custom", path: ["tabla", "columnas"], message: `en una diapositiva caben ${L.slideTableCols} columnas` });
     if (s.tabla && s.tabla.filas.length > L.slideTableRows) ctx.addIssue({ code: "custom", path: ["tabla", "filas"], message: `en una diapositiva caben ${L.slideTableRows} filas: reparte la tabla en varias diapositivas` });
   });
@@ -302,15 +313,17 @@ export function describeIssues(error: z.ZodError, max = 3): string {
     if (i.code === "invalid_union" && i.errors?.length) {
       // El bloque no encajó con ningún tipo: se muestran los errores del tipo que dijo ser.
       const inner = i.errors.flat()[0];
-      if (inner) out.push(where(i.path, inner.path, inner.message));
+      if (inner) out.push(where(i.path, inner.path, words(inner)));
       continue;
     }
-    const line = where(i.path, [], i.message);
+    const line = where(i.path, [], words(i));
     if (!seen.has(line)) out.push(line);
     seen.add(line);
   }
   return [...new Set(out)].slice(0, max).join("; ");
 }
+
+const words = (i: { code?: string; message: string; keys?: string[] }) => (i.code === "unrecognized_keys" && i.keys ? `no lleva ${i.keys.map((k) => `«${k}»`).join(", ")}: quítalo o usa el campo que corresponde` : i.message);
 
 const where = (path: PropertyKey[], rest: PropertyKey[], message: string) => {
   const p = [...path, ...rest].map((k) => (typeof k === "number" ? `[${k + 1}]` : String(k))).join(".").replace(/\.\[/g, "[");

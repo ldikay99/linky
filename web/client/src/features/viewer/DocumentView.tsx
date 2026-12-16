@@ -1,7 +1,7 @@
 import { Fragment, useMemo, useState, type CSSProperties } from "react";
-import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR, type Theme } from "../../../../shared/documents";
+import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type TableIR, type Theme } from "../../../../shared/documents";
 import { chartScene, chartSize } from "../../../../shared/chartScene";
-import { ExtraBlock } from "../documents/ExtraBlocks";
+import { ExtraBlock, SlideFigure } from "../documents/ExtraBlocks";
 import "../../styles/documents.css";
 
 /** **Negrita** y *cursiva* de un texto. */
@@ -231,54 +231,11 @@ function Workbook({ doc }: { doc: DocIR }) {
   );
 }
 
-function Slide({ s, i, doc }: { s: SlideIR; i: number; doc: DocIR }) {
-  const lang = doc.idioma;
-  const t = DOC_TEXT[lang];
-  const dark = s.diseno !== "contenido";
-  const visual = s.tabla || s.grafica;
-  return (
-    <section className={`dv-slide ${dark ? `dv-slide--dark dv-slide--${s.diseno}` : ""}`} aria-label={`${t.slide} ${i + 1}: ${s.titulo}`}>
-      <div className="dv-slide__body">
-        <h2>{s.titulo}</h2>
-        {s.subtitulo && <p className="dv-slide__sub">{s.subtitulo}</p>}
-        {s.diseno === "portada" && doc.autoria && (
-          <p className="dv-slide__by">
-            {t.by} {doc.autor}
-            <br />
-            <span>{formatValue(doc.fecha, "fecha", 0, lang)}</span>
-          </p>
-        )}
-        {!dark && (
-          <div className={`dv-slide__cols ${s.puntos.length && visual ? "has-both" : ""}`}>
-            {s.puntos.length > 0 && (
-              <ul>
-                {s.puntos.map((p, k) => (
-                  <li key={k}>
-                    <Inline text={p} />
-                  </li>
-                ))}
-              </ul>
-            )}
-            {s.tabla && <DataTable t={s.tabla} lang={lang} />}
-            {s.grafica && <ChartView chart={s.grafica} lang={lang} compact />}
-          </div>
-        )}
-      </div>
-      {!dark && (
-        <footer>
-          <span>{doc.titulo}</span>
-          <span>{i + 1}</span>
-        </footer>
-      )}
-    </section>
-  );
-}
-
 function Deck({ doc }: { doc: DocIR }) {
   return (
     <div className="dv dv--deck" style={themeVars(doc.tema)}>
       {doc.diapositivas.map((s, i) => (
-        <Slide key={i} s={s} i={i} doc={doc} />
+        <SlideFigure key={i} s={s} i={i} doc={doc} />
       ))}
     </div>
   );

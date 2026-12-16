@@ -323,8 +323,8 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 |---|---|
 | Word | Portada opcional, títulos, párrafos con **negrita**, *cursiva* y enlaces, listas, recuadros destacados, tablas y gráficas. Las tablas repiten su encabezado en cada página; las gráficas son de Word: clic derecho, **Editar datos** |
 | Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel ligadas a sus celdas |
-| PowerPoint | Portada, secciones y diapositivas con puntos, una tabla o una gráfica editable |
-| PDF | El mismo contenido de Word, con gráficas vectoriales y números de página |
+| PowerPoint | Portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, imagen a toda la lámina, tablas, gráficas y diagramas editables, cierre y notas del orador |
+| PDF | El mismo contenido de Word, con gráficas vectoriales y números de página; una presentación sale lámina por lámina |
 | Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
 | Página web (html) | Un solo archivo que abre en cualquier navegador, con las gráficas dibujadas |
 | CSV, JSON y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un CSV por hoja |
@@ -333,6 +333,9 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 **Gráficas:** columnas, barras horizontales, líneas, áreas, torta, dona, combinada con segundo eje, dispersión, histograma y
 cascada; apiladas o al 100 %. Puedes pedir colores por nombre o código (por serie o por punto), el orden, las etiquetas, los
 porcentajes, la leyenda, los nombres de los ejes y el tamaño.
+
+**Presentaciones:** pídelas con los datos, un documento o una hoja del chat («hazme 6 láminas con esto»). La letra se ajusta a lo que
+lleva cada lámina; si algo no cabe, Linky lo reparte o te lo dice. En PDF sale una página por lámina, sin las notas.
 
 **Diagramas:** de flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental y
 arquitectura. Di los pasos con tus palabras: Linky los acomoda, los muestra en el chat y los descargas como PNG, SVG o PDF. En
@@ -355,6 +358,7 @@ inventa ni imita una.
 | «Agrega un paso antes de aprobar», «en horizontal», «ese en verde», «quita el tercero» | Cambia el diagrama y vuelve a unir las flechas |
 | «Mete este diagrama en el Word», «pon esta foto a la derecha», «fírmalo aquí» | Agrega la pieza donde dices |
 | «Dame solo el diagrama en imagen» | Saca esa pieza aparte |
+| «Ponle notas a la tercera», «agrega una lámina antes del cierre», «haz una comparación» | Cambia o agrega esa lámina |
 | «Pásalo a PDF», «ahora en Excel», «en txt» | El mismo contenido en otro formato. Al volver a Excel, las fórmulas siguen ahí |
 | «Que quepa en una página» | Ajusta la letra y los espacios hasta donde se lee bien; si no cabe, te dice en cuántas quedó |
 | «Vuelve a la anterior» | Recupera la versión anterior como una nueva |

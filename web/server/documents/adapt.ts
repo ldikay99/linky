@@ -12,8 +12,9 @@ export const shapeOf = (d: Pick<DocIR, Shape>): Shape => (d.hojas.length ? "hoja
 const NEEDS: Partial<Record<DocFormat, Shape>> = { docx: "secciones", pdf: "secciones", md: "secciones", txt: "secciones", html: "secciones", rtf: "secciones", xlsx: "hojas", csv: "hojas", pptx: "diapositivas" };
 
 export function adapt(d: DocIR): DocIR {
-  const need = NEEDS[d.formato];
   const have = shapeOf(d);
+  // Una presentación en PDF sigue siendo una presentación: sale lámina por lámina.
+  const need = d.formato === "pdf" && have === "diapositivas" ? "diapositivas" : NEEDS[d.formato];
   if (!need || need === have) return need === "secciones" ? fitPage(d) : d;
   const sections = have === "secciones" ? d.secciones : have === "hojas" ? d.hojas.map(sheetToSection) : slidesToSections(d);
   if (need === "secciones") return fitPage({ ...d, hojas: [], diapositivas: [], secciones: sections });
@@ -62,11 +63,19 @@ function slidesToSections(d: DocIR): SectionIR[] {
     if (s.diseno === "portada") return [];
     const bloques: BlockIR[] = [];
     if (s.subtitulo) bloques.push({ tipo: "parrafo", texto: s.subtitulo, estilo: "normal" });
+    if (s.cita) bloques.push({ tipo: "parrafo", texto: `«${s.cita.texto}»${s.cita.autor ? ` — ${s.cita.autor}` : ""}`, estilo: "nota" });
+    if (s.cifras) bloques.push({ tipo: "lista", items: s.cifras.map((c) => `**${c.valor}** ${c.texto}${c.nota ? ` (${c.nota})` : ""}`), ordenada: false });
+    for (const c of s.columnas ?? []) {
+      if (c.titulo) bloques.push({ tipo: "subtitulo", texto: c.titulo });
+      if (c.texto) bloques.push({ tipo: "parrafo", texto: c.texto, estilo: "normal" });
+      if (c.puntos?.length) bloques.push({ tipo: "lista", items: c.puntos, ordenada: false });
+    }
     if (s.puntos.length) bloques.push({ tipo: "lista", items: s.puntos, ordenada: false });
     if (s.tabla) bloques.push({ tipo: "tabla", ...s.tabla });
     if (s.grafica) bloques.push({ tipo: "grafica", ...s.grafica });
     if (s.diagrama) bloques.push({ tipo: "diagrama", ...s.diagrama });
     if (s.imagen) bloques.push({ tipo: "imagen", ...s.imagen });
+    if (s.conclusion) bloques.push({ tipo: "parrafo", texto: s.conclusion, estilo: "destacado" });
     return [{ titulo: s.titulo, bloques }];
   });
 }

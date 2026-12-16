@@ -58,7 +58,8 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
         break;
       }
       case "agregar":
-        done.push(add(spec, find(c.en, at), values, c.antes ?? false, bad));
+        // «a» dice a dónde va lo que se mueve; en lo que se agrega significa lo mismo.
+        done.push(add(spec, find(c.en ?? c.a, at), values, c.antes ?? false, bad));
         break;
       case "mover":
         if (!c.a) bad("falta «a»: a dónde va");
@@ -180,7 +181,10 @@ function add(spec: DocSpec, p: Piece, wrapped: Record<string, unknown>, before: 
       (slide as Record<string, unknown>)[part] = rest;
       return said(`${WHAT[part]} en «${short(slide.titulo, 30)}»`);
     }
-    insert(spec.diapositivas, v as SlideSpec, slide, before);
+    // Antes de todo sigue siendo después de la portada.
+    const first = spec.diapositivas[0];
+    if (before && (!slide || slide === first) && first.diseno === "portada" && v.diseno !== "portada") insert(spec.diapositivas, v as SlideSpec, first, false);
+    else insert(spec.diapositivas, v as SlideSpec, slide, before);
     return said("Diapositiva");
   }
   if (Array.isArray(v.bloques)) {
@@ -384,7 +388,7 @@ function sortRows(p: Piece, v: Record<string, unknown>, bad: Bad): string {
 }
 
 // ---- reemplazar texto
-const TEXT_KEYS = new Set(["nodos", "enlaces", "firmantes", "cargo", "pie", "campos", "titulo", "subtitulo", "texto", "items", "puntos", "detalle", "nombre", "fuente", "categorias", "ejeX", "ejeY", "ejeY2", "filas"]);
+const TEXT_KEYS = new Set(["columnas", "cifras", "cita", "valor", "nota", "autor", "conclusion", "notas", "nodos", "enlaces", "firmantes", "cargo", "pie", "campos", "titulo", "subtitulo", "texto", "items", "puntos", "detalle", "nombre", "fuente", "categorias", "ejeX", "ejeY", "ejeY2", "filas"]);
 /** Campos que solo son cadenas sueltas cuando nombran algo visible (en una gráfica de hoja, «categorias» es una letra). */
 const ONLY_LISTS = new Set(["categorias"]);
 

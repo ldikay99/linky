@@ -172,7 +172,24 @@ export type SheetChartIR = ChartIR & {
 };
 export type SheetIR = { nombre: string; columnas: ColIR[]; filas: SheetCellIR[][]; totales: boolean; graficas: SheetChartIR[]; dibujos?: Array<(({ tipo: "imagen" } & ImageIR) | ({ tipo: "diagrama" } & DiagramIR)) & { ancla: { col: number; fila: number } }> };
 
-export type SlideIR = { diseno: "portada" | "seccion" | "contenido"; titulo: string; subtitulo?: string; puntos: string[]; tabla?: TableIR; grafica?: ChartIR; diagrama?: DiagramIR; imagen?: ImageIR };
+export const SLIDE_LAYOUTS = ["portada", "seccion", "agenda", "contenido", "dos_columnas", "comparacion", "cifra", "cita", "imagen", "cierre"] as const;
+export type SlideIR = {
+  diseno: (typeof SLIDE_LAYOUTS)[number];
+  titulo: string;
+  subtitulo?: string;
+  puntos: string[];
+  tabla?: TableIR;
+  grafica?: ChartIR;
+  diagrama?: DiagramIR;
+  imagen?: ImageIR;
+  columnas?: Array<{ titulo?: string; texto?: string; puntos?: string[]; color?: string }>;
+  cifras?: Array<{ valor: string; texto: string; nota?: string; color?: string }>;
+  cita?: { texto: string; autor?: string };
+  /** Lo que hay que llevarse de la lámina, en su recuadro. */
+  conclusion?: string;
+  /** Notas del orador. */
+  notas?: string;
+};
 
 export type DocIR = {
   v: 1;

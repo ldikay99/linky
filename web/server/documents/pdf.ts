@@ -8,6 +8,7 @@ import { DOC_TEXT, SIGN, formatValue, imageBox, parseInline, type BlockIR, type 
 import { chartScene, type Scene } from "../../shared/chartScene.js";
 import { fitDiagram, type DiagramIR } from "../../shared/diagram/index.js";
 import { diagramScene } from "../../shared/diagram/scene.js";
+import { CHART_SCALE, SLIDE, layoutSlide, type Para } from "../../shared/slides.js";
 import { assetKey, type Asset, type Assets } from "./images/index.js";
 import { chartBox, columnShares, figureRoom, pageOf, signRows, tableSize } from "./layout.js";
 
@@ -96,6 +97,47 @@ function wrap(doc: Doc, runs: Run[], size: number, room: number | ((line: number
     line.width += ww;
   }
   return lines.filter((l, k) => l.pieces.length || k < lines.length - 1);
+}
+
+/** Dibuja una escena (gráfica o diagrama) con su esquina en un punto. */
+function paintScene(pdf: Doc, scene: Scene, x0: number, y0: number, scale = 1) {
+  pdf.save();
+  pdf.translate(x0, y0);
+  if (scale !== 1) pdf.scale(scale);
+  for (const p of scene.items) {
+    if (p.k === "rect") pdf.rect(p.x, p.y, p.w, p.h).fillColor(p.fill).fillOpacity(p.opacity ?? 1).fill().fillOpacity(1);
+    else if (p.k === "line") pdf.moveTo(p.x1, p.y1).lineTo(p.x2, p.y2).lineWidth(p.w).strokeColor(p.stroke).stroke();
+    else if (p.k === "circle") {
+      pdf.circle(p.cx, p.cy, p.r);
+      if (p.stroke) pdf.lineWidth(p.w ?? 1).fillAndStroke(p.fill, p.stroke);
+      else pdf.fillColor(p.fill).fill();
+    } else if (p.k === "path") {
+      if (p.dash) pdf.dash(p.dash[0], { space: p.dash[1] ?? p.dash[0] });
+      pdf.path(p.d);
+      pdf.lineJoin("round");
+      if (p.fill && p.stroke) pdf.lineWidth(p.w ?? 1).fillAndStroke(p.fill, p.stroke);
+      else if (p.fill) pdf.fillColor(p.fill).fillOpacity(p.opacity ?? 1).fill().fillOpacity(1);
+      else pdf.lineWidth(p.w ?? 1).strokeColor(p.stroke ?? "#000000").stroke();
+      if (p.dash) pdf.undash();
+    } else {
+      const text = pdfText(p.text);
+      pdf.font(p.bold ? "Helvetica-Bold" : "Helvetica").fontSize(p.size);
+      const w = pdf.widthOfString(text);
+      const x = p.anchor === "middle" ? p.x - w / 2 : p.anchor === "end" ? p.x - w : p.x;
+      pdf.fillColor(p.fill).text(text, x, p.y - p.size * 0.78, { lineBreak: false });
+    }
+  }
+  pdf.restore();
+}
+
+/** Una imagen en su caja, recortada por los lados que sobren o en círculo. */
+function placePicture(pdf: Doc, a: Asset, x: number, top: number, w: number, h: number, round = false) {
+  const k = Math.max(w / a.width, h / a.height);
+  pdf.save();
+  if (round) pdf.circle(x + w / 2, top + h / 2, Math.min(w, h) / 2).clip();
+  else pdf.rect(x, top, w, h).clip();
+  pdf.image(a.bytes, x + (w - a.width * k) / 2, top + (h - a.height * k) / 2, { width: a.width * k, height: a.height * k });
+  pdf.restore();
 }
 
 /** El archivo y sus páginas. `scale` encoge letra y espacios para que quepa en las páginas pedidas. */
@@ -312,36 +354,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, 
   };
 
   const aligned = (a: string | undefined, w: number) => M.left + (a === "izquierda" ? 0 : a === "derecha" ? CW - w : (CW - w) / 2);
-  /** Dibuja una escena (gráfica o diagrama) con su esquina en un punto. */
-  const paint = (scene: Scene, x0: number, y0: number, scale = 1) => {
-    pdf.save();
-    pdf.translate(x0, y0);
-    if (scale !== 1) pdf.scale(scale);
-    for (const p of scene.items) {
-      if (p.k === "rect") pdf.rect(p.x, p.y, p.w, p.h).fillColor(p.fill).fillOpacity(p.opacity ?? 1).fill().fillOpacity(1);
-      else if (p.k === "line") pdf.moveTo(p.x1, p.y1).lineTo(p.x2, p.y2).lineWidth(p.w).strokeColor(p.stroke).stroke();
-      else if (p.k === "circle") {
-        pdf.circle(p.cx, p.cy, p.r);
-        if (p.stroke) pdf.lineWidth(p.w ?? 1).fillAndStroke(p.fill, p.stroke);
-        else pdf.fillColor(p.fill).fill();
-      } else if (p.k === "path") {
-        if (p.dash) pdf.dash(p.dash[0], { space: p.dash[1] ?? p.dash[0] });
-        pdf.path(p.d);
-        pdf.lineJoin("round");
-        if (p.fill && p.stroke) pdf.lineWidth(p.w ?? 1).fillAndStroke(p.fill, p.stroke);
-        else if (p.fill) pdf.fillColor(p.fill).fillOpacity(p.opacity ?? 1).fill().fillOpacity(1);
-        else pdf.lineWidth(p.w ?? 1).strokeColor(p.stroke ?? "#000000").stroke();
-        if (p.dash) pdf.undash();
-      } else {
-        const text = pdfText(p.text);
-        pdf.font(p.bold ? "Helvetica-Bold" : "Helvetica").fontSize(p.size);
-        const w = pdf.widthOfString(text);
-        const x = p.anchor === "middle" ? p.x - w / 2 : p.anchor === "end" ? p.x - w : p.x;
-        pdf.fillColor(p.fill).text(text, x, p.y - p.size * 0.78, { lineBreak: false });
-      }
-    }
-    pdf.restore();
-  };
+  const paint = (scene: Scene, x0: number, y0: number, scale = 1) => paintScene(pdf, scene, x0, y0, scale);
 
   const diagram = (d: DiagramIR) => {
     const { laid, w, h } = fitDiagram(d, figureRoom(PAGE), { theme: PALETTE, lang });
@@ -351,15 +364,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, 
     y += h + 4;
   };
 
-  /** Una imagen en su caja, recortada por los lados que sobren o en círculo. */
-  const picture = (a: Asset, x: number, top: number, w: number, h: number, round = false) => {
-    const k = Math.max(w / a.width, h / a.height);
-    pdf.save();
-    if (round) pdf.circle(x + w / 2, top + h / 2, Math.min(w, h) / 2).clip();
-    else pdf.rect(x, top, w, h).clip();
-    pdf.image(a.bytes, x + (w - a.width * k) / 2, top + (h - a.height * k) / 2, { width: a.width * k, height: a.height * k });
-    pdf.restore();
-  };
+  const picture = (a: Asset, x: number, top: number, w: number, h: number, round = false) => placePicture(pdf, a, x, top, w, h, round);
 
   const image = (i: ImageIR) => {
     const a = assets.get(assetKey(i.archivo));
@@ -511,6 +516,81 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, 
   pdf.flushPages();
   pdf.end();
   return { bytes: await done, pages };
+}
+
+/** Una presentación en PDF: una página por lámina, igual a como se ve en PowerPoint, con el texto seleccionable. */
+export async function buildDeckPdf(doc: DocIR, created: Date, deadline: number, assets: Assets = new Map()): Promise<Buffer> {
+  const { theme, lang } = { theme: doc.tema, lang: doc.idioma };
+  const pdf = new PDFDocument({ size: [SLIDE.w, SLIDE.h], margin: 0, autoFirstPage: false, compress: true, displayTitle: true, lang: lang === "es" ? "es-CO" : "en-US", info: { Title: pdfText(doc.titulo), Author: pdfText(doc.autor), Creator: pdfText(doc.autor), Producer: "PDF", CreationDate: created, ModDate: created } });
+  const chunks: Buffer[] = [];
+  pdf.on("data", (c: Buffer) => chunks.push(c));
+  const done = new Promise<Buffer>((resolve, reject) => {
+    pdf.on("end", () => resolve(Buffer.concat(chunks)));
+    pdf.on("error", reject);
+  });
+  const measure = (text: string, size: number, bold?: boolean) => pdf.font(bold ? "Helvetica-Bold" : "Helvetica").fontSize(size).widthOfString(pdfText(text));
+  const write = (lines: Line[], x: number, y: number, w: number, size: number, color: string, align: "left" | "center" | "right", lead: number) => {
+    lines.forEach((line, i) => {
+      const shift = align === "right" ? w - line.width : align === "center" ? (w - line.width) / 2 : 0;
+      for (const p of line.pieces) pdf.font(fontName(p.b, p.i)).fontSize(size).fillColor(hex(p.l ? theme.accent : color)).text(p.t, x + shift + p.x, y + i * lead + (lead - size) / 2, { lineBreak: false, ...(p.l ? { link: p.l, underline: true } : {}) });
+    });
+  };
+  const flow = (p: Para, w: number) => wrap(pdf, p.runs.map((r) => ({ ...r, i: r.i || p.italic })), p.size, w, p.bold);
+  for (const [i, s] of doc.diapositivas.entries()) {
+    if (Date.now() > deadline) throw new Error("tiempo");
+    await new Promise<void>((r) => setImmediate(r));
+    const laid = layoutSlide(s, doc, i);
+    pdf.addPage();
+    pdf.rect(0, 0, SLIDE.w, SLIDE.h).fillColor(hex(laid.bg)).fill();
+    for (const el of laid.els) {
+      if (el.k === "box") pdf.rect(el.x, el.y, el.w, el.h).fillColor(hex(el.fill)).fill();
+      else if (el.k === "text") {
+        const set = el.paras.map((p) => {
+          const indent = p.bullet ? 20 * (p.size / 18) : 0;
+          return { p, indent, lines: flow(p, el.w - indent) };
+        });
+        const h = set.reduce((n, x, k) => n + (k ? (x.p.gap ?? 0) : 0) + x.lines.length * x.p.size * 1.2, 0);
+        let y = el.anchor === "ctr" ? el.y + (el.h - h) / 2 : el.anchor === "b" ? el.y + el.h - h : el.y;
+        set.forEach(({ p, indent, lines }, k) => {
+          if (k) y += p.gap ?? 0;
+          if (p.bullet) pdf.font("Helvetica-Bold").fontSize(p.size).fillColor(hex(p.bulletColor ?? p.color)).text(p.bullet, el.x + 2, y + p.size * 0.1, { lineBreak: false });
+          write(lines, el.x + indent, y, el.w - indent, p.size, p.color, p.align ?? "left", p.size * 1.2);
+          y += lines.length * p.size * 1.2;
+        });
+      } else if (el.k === "image") {
+        const a = assets.get(assetKey(el.image.archivo));
+        if (a) placePicture(pdf, a, el.x, el.y, el.w, el.h, el.round);
+      } else if (el.k === "chart") {
+        // La misma letra que en la lámina: se dibuja a escala para que se lea desde lejos.
+        const k = CHART_SCALE;
+        paintScene(pdf, chartScene(el.chart, el.w / k, el.h / k, lang, measure), el.x, el.y, k);
+      } else if (el.k === "diagram") {
+        const { laid: l } = fitDiagram(el.diagram, { w: el.w + 1, h: el.h + 1 }, { theme, lang, grow: 4 });
+        paintScene(pdf, diagramScene(l, theme.paper), el.x, el.y, el.w / l.width);
+      } else {
+        const t = el.table;
+        let y = el.y;
+        const rows = [t.columnas.map((c) => c.titulo), ...t.filas.map((r) => t.columnas.map((c, j) => formatValue(r[j] ?? null, c.formato, c.decimales, lang)))];
+        rows.forEach((r, n) => {
+          const h = el.heights[n];
+          const total = t.totales && n === rows.length - 1;
+          const fill = n === 0 ? theme.head : total || n % 2 === 0 ? theme.zebra : null;
+          if (fill) pdf.rect(el.x, y, el.w, h).fillColor(hex(fill)).fill();
+          let x = el.x;
+          r.forEach((v, j) => {
+            const lines = wrap(pdf, parseInline(v), el.size, el.widths[j] - 14, n === 0 || total);
+            const a = t.columnas[j].alinear;
+            write(lines, x + 7, y + (h - lines.length * el.size * 1.2) / 2, el.widths[j] - 14, el.size, n === 0 ? theme.headInk : theme.ink, a === "derecha" ? "right" : a === "centro" ? "center" : "left", el.size * 1.2);
+            x += el.widths[j];
+          });
+          y += h;
+          pdf.moveTo(el.x, y).lineTo(el.x + el.w, y).lineWidth(0.5).strokeColor(hex(theme.lineSoft)).stroke();
+        });
+      }
+    }
+  }
+  pdf.end();
+  return done;
 }
 
 type IR = DocIR;

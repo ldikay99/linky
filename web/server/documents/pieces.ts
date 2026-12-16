@@ -112,7 +112,7 @@ export const show = (v: unknown): string => {
 export const FIELD: Record<string, string> = {
   grafica: "tipo", titulo: "título", subtitulo: "subtítulo", etiquetas: "etiquetas", colores: "colores", paleta: "colores", apilada: "apilada", porcentual: "al 100 %", orden: "orden", leyenda: "leyenda", ancho: "ancho (cm)", alto: "alto (cm)",
   ejeX: "eje X", ejeY: "eje Y", ejeY2: "segundo eje", texto: "texto", estilo: "estilo", nombre: "nombre", formato: "formato", colorPrincipal: "color principal", letra: "letra", orientacion: "orientación", paginasMax: "páginas como máximo", autoria: "autor y fecha",
-  items: "elementos", filas: "filas", columnas: "columnas", series: "series", categorias: "categorías", puntos: "puntos", alinear: "alineación", forma: "forma", color: "color", detalle: "detalle", grupo: "grupo", direccion: "dirección", clase: "clase", nodos: "nodos", enlaces: "flechas", archivo: "imagen", pie: "pie", alt: "descripción", recorte: "recorte", alrededor: "texto al lado", firmantes: "firmantes", inicio: "inicio", fin: "fin", avance: "avance", cuadricula: "líneas de fondo", minimo: "mínimo del eje", maximo: "máximo del eje", decimales: "decimales", idioma: "idioma", portada: "portada", ordenada: "numerada", intervalos: "intervalos", segundoEje: "segundo eje", lineas: "líneas", diseno: "diseño", fuente: "fuente", ubicacion: "lugar", totales: "totales",
+  items: "elementos", filas: "filas", columnas: "columnas", series: "series", categorias: "categorías", puntos: "puntos", cifras: "cifras", cita: "cita", conclusion: "conclusión", notas: "notas del orador", alinear: "alineación", forma: "forma", color: "color", detalle: "detalle", grupo: "grupo", direccion: "dirección", clase: "clase", nodos: "nodos", enlaces: "flechas", archivo: "imagen", pie: "pie", alt: "descripción", recorte: "recorte", alrededor: "texto al lado", firmantes: "firmantes", inicio: "inicio", fin: "fin", avance: "avance", cuadricula: "líneas de fondo", minimo: "mínimo del eje", maximo: "máximo del eje", decimales: "decimales", idioma: "idioma", portada: "portada", ordenada: "numerada", intervalos: "intervalos", segundoEje: "segundo eje", lineas: "líneas", diseno: "diseño", fuente: "fuente", ubicacion: "lugar", totales: "totales",
 };
 
 /** Al cambiar de tipo, lo que el nuevo no usa no estorba: una dona no se apila ni tiene ejes. */
@@ -163,7 +163,7 @@ export function outline(d: DocSpec, max = 90): string[] {
     h.dibujos?.forEach((g, j) => (g.tipo === "diagrama" ? diagram(`h${i + 1}.i${j + 1}`, g) : picture(`h${i + 1}.i${j + 1}`, g)));
   });
   d.diapositivas?.forEach((s, i) => {
-    out.push(`d${i + 1} ${s.diseno ?? "contenido"} «${short(s.titulo, 60)}»${s.puntos?.length ? `, ${s.puntos.length} puntos` : ""}`);
+    out.push(`d${i + 1} ${s.diseno ?? "contenido"} «${short(s.titulo, 60)}»${s.puntos?.length ? `, ${s.puntos.length} puntos` : ""}${s.columnas ? `, ${s.columnas.length} columnas` : ""}${s.cifras ? `, cifras: ${s.cifras.map((c) => c.valor).join(", ")}` : ""}${s.conclusion ? `, conclusión: ${short(s.conclusion, 40)}` : ""}${s.notas ? ", con notas" : ""}`);
     if (s.tabla) out.push(`d${i + 1}.tabla tabla, ${s.tabla.filas.length} filas (${cols(s.tabla)})`);
     if (s.grafica) out.push(`d${i + 1}.grafica ${chart(s.grafica)}`);
     if (s.diagrama) diagram(`d${i + 1}.diagrama`, s.diagrama);

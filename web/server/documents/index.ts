@@ -83,7 +83,7 @@ function diagramDoc(input: Input): Input {
 }
 
 /** Guarda lo armado como versión del documento, muestra su tarjeta y le cuenta al asistente qué quedó. */
-async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: FileDoc | null; changes: string[] }): Promise<DocOutcome> {
+async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: FileDoc | null; changes: string[]; /** Sobre qué versión se trabajó, si no era la que se nombró. */ base?: string }): Promise<DocOutcome> {
   const base = fileBase((o.name ?? b.spec.nombre ?? b.spec.titulo).replace(EXTENSION, ""));
   const ids: Array<{ id: string; nombre: string; version: number }> = [];
   for (const f of b.files) {
@@ -96,7 +96,7 @@ async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: Fil
   const unit = b.measure && `${b.measure.n} ${b.measure.n === 1 ? b.measure.unidad : `${b.measure.unidad}s`}`;
   return {
     ok: true,
-    text: JSON.stringify({ ...ids[0], ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? (b.format === "png" || b.format === "svg" ? "una imagen" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
+    text: JSON.stringify({ ...ids[0], ...(o.base ? { base: o.base } : {}), ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? (b.format === "png" || b.format === "svg" ? "una imagen" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
   };
 }
 
@@ -159,8 +159,22 @@ async function borrow(v: Record<string, unknown>, ctx: DocContext): Promise<Reco
   return { ...(structuredClone(standalone(from.spec, ref, from.who)) as Record<string, unknown>), ...over };
 }
 
+/**
+ * Un cambio va sobre la última versión aunque se nombre el archivo de una anterior: si no, lo que se cambió en medio se perdería sin
+ * que nadie lo note. Para partir de una anterior está «volver».
+ */
+async function newest(ctx: DocContext, id: string): Promise<{ id: string; version: number } | null> {
+  const all = await ctx.files.versions(ctx.user.id, id);
+  const own = all.find((v) => v.id === id);
+  const ext = (name = "") => name.split(".").pop();
+  const last = all.filter((v) => ext(v.name) === ext(own?.name)).at(-1);
+  return own && last && last.id !== id ? last : null;
+}
+
 async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
-  const from = await open(ctx, input.id);
+  const named = await open(ctx, input.id);
+  const later = await newest(ctx, named.id);
+  const from = later ? await open(ctx, later.id) : named;
   const changes = [...(Array.isArray(input.cambios) ? input.cambios : [])] as Change[];
   // Un campo de todo el documento puesto junto a «formato» (las páginas, el color) es un cambio del documento.
   const loose = Object.entries(input).filter(([k]) => WHOLE.has(k));
@@ -202,19 +216,21 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const name = typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : plainName(from.name);
   if (input.nombre) spec = { ...spec, nombre: fileBase(name) };
   const b = await buildDocument(spec, { ...from.who, image: imagesOf(ctx.files, ctx.user.id) });
-  return deliver(b, ctx, { name, from: back > 0 && source ? { ...source, fileId: source.fromId ?? source.fileId } : (from.doc ?? null), changes: done });
+  return deliver(b, ctx, { name, from: back > 0 && source ? { ...source, fileId: source.fromId ?? source.fileId } : (from.doc ?? null), changes: done, ...(later ? { base: `se cambió la última versión (${later.version}), no la del id ${named.id}; para partir de una anterior usa «volver»` } : {}) });
 }
 
 async function read(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const d = await open(ctx, input.id);
   const refs = Array.isArray(input.en) ? input.en.map(String) : [];
   const versions = await ctx.files.versions(ctx.user.id, d.id);
+  const later = await newest(ctx, d.id);
   const content = refs.includes("doc") ? { contenido: d.spec } : refs.length ? { contenido: readPieces(d.spec, refs) } : {};
   return {
     ok: true,
     text: JSON.stringify({
       id: d.id,
       nombre: d.name,
+      ...(later ? { ultimaVersion: later.id } : {}),
       titulo: d.spec.titulo,
       ...(d.doc?.body.medida ? { tamano: d.doc.body.medida } : {}),
       esquema: outline(d.spec),
@@ -230,6 +246,13 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
     if (name === "documento_leer") return await read(input, ctx);
     const asked = { ...input, formato: input.formato ?? DEFAULT[name] };
     if (Array.isArray(input.secciones)) for (const s of input.secciones as Array<{ bloques?: unknown }>) if (Array.isArray(s?.bloques)) s.bloques = await Promise.all(s.bloques.map((b: Record<string, unknown>) => (b?.de ? borrow(b, ctx) : b)));
+    if (Array.isArray(input.diapositivas)) for (const s of input.diapositivas as Array<Record<string, unknown>>) for (const k of ["diagrama", "grafica", "imagen"]) {
+      const v = s?.[k] as Record<string, unknown> | undefined;
+      if (v?.de) {
+        const { tipo: _t, ...piece } = await borrow(v, ctx);
+        s[k] = piece;
+      }
+    }
     const spec = ensureAllTotals(parseSpec(name === "diagrama_crear" ? diagramDoc(asked) : withCover(asked)));
     const b = await buildDocument(spec, { image: imagesOf(ctx.files, ctx.user.id), author: authorOf(ctx.user) });
     return await deliver(b, ctx, { changes: [] });

@@ -483,7 +483,7 @@ describe("validación de lo que manda el asistente", () => {
     await bad({ formato: "xlsx", titulo: "T" }, /hojas: falta el contenido/);
     await bad({ formato: "pptx", titulo: "T" }, /diapositivas: falta el contenido/);
     await bad({ ...base, separador: ";" }, /separador es solo para CSV/);
-    await bad({ ...base, campoInventado: 1 }, /Unrecognized key/);
+    await bad({ ...base, campoInventado: 1 }, /no lleva «(campoInventado|items)»/);
     await bad({ formato: "docx" }, /titulo/);
     await bad("texto", /./);
     await bad(null, /./);
@@ -492,7 +492,7 @@ describe("validación de lo que manda el asistente", () => {
   it("bloques: tipo desconocido, campos de otro tipo, textos vacíos o enormes", async () => {
     const blocks = (b: unknown[]) => ({ ...base, secciones: [{ titulo: "S", bloques: b }] });
     await bad(blocks([{ tipo: "html", texto: "<b>x</b>" }]), /tipo del bloque/);
-    await bad(blocks([{ tipo: "parrafo", texto: "x", items: ["a"] }]), /Unrecognized key/);
+    await bad(blocks([{ tipo: "parrafo", texto: "x", items: ["a"] }]), /no lleva «(campoInventado|items)»/);
     await bad(blocks([{ tipo: "parrafo", texto: "" }]), /texto: no puede estar vacío/);
     await bad(blocks([{ tipo: "parrafo", texto: "x".repeat(DOC_LIMITS.textChars + 1) }]), /máximo 8000/);
     await bad(blocks([{ tipo: "lista", items: [] }]), /./);

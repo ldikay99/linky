@@ -82,6 +82,34 @@
   mix-blend-mode: multiply;
 }
 
+/* ---- láminas */
+.dx-slide {
+  flex: none;
+  width: min(60rem, 100%);
+  margin: 0;
+}
+.dx-slide svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.25rem;
+  box-shadow: var(--shadow-3);
+  font-family: Helvetica, Arial, sans-serif;
+}
+.dx-notes {
+  margin-top: 0.5rem;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.dx-notes summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.dx-notes p {
+  margin: 0.35rem 0 0;
+  white-space: pre-line;
+}
+
 /* ---- la figura en la tarjeta del chat */
 .doc-card__figure {
   flex-basis: 100%;

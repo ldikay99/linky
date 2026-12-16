@@ -439,6 +439,25 @@ async function setup(backend: Backend) {
 }
 
 describe.each(BACKENDS)("versiones en %s", (backend) => {
+  it("un cambio sobre el id de una versión anterior va sobre la última: no se pierde lo que se cambió en medio", async () => {
+    const { t, files, user, run } = await setup(backend);
+    const deck = { formato: "pptx", titulo: "Balance", diapositivas: [{ diseno: "portada", titulo: "Balance" }, { titulo: "Uno", puntos: ["a"] }, { diseno: "cierre", titulo: "Gracias" }] };
+    const made = await run("presentacion_crear", deck);
+    const notes = await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "poner", en: "d2", valores: { notas: "Decirlo despacio" } }] });
+    expect(notes.json.base).toBeUndefined();
+    // Con el id viejo, y diciendo el lugar con «a» como en mover.
+    const added = await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "agregar", a: "d3", antes: true, valores: { titulo: "Dos", puntos: ["b"] } }, { accion: "agregar", antes: true, valores: { titulo: "Cero", puntos: ["c"] } }] });
+    expect(added.json).toMatchObject({ version: 3, base: expect.stringContaining("última versión (2)"), tamano: "5 diapositivas" });
+    const spec = (await t.store.fileDoc(user.id, String(added.json.id)))!.body.spec as { diapositivas: Array<{ titulo: string; notas?: string }> };
+    expect(spec.diapositivas.map((d) => d.titulo)).toEqual(["Balance", "Cero", "Uno", "Dos", "Gracias"]);
+    expect(spec.diapositivas[2].notas).toBe("Decirlo despacio");
+    expect((await run("documento_leer", { id: made.json.id })).json.ultimaVersion).toBe(added.json.id);
+    // El PDF es otro archivo del mismo documento: el PowerPoint se sigue cambiando desde el suyo.
+    await run("documento_cambiar", { formato: "pdf" });
+    expect((await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "quitar", en: "Cero" }] })).json).toMatchObject({ formato: "pptx", tamano: "4 diapositivas" });
+    expect((await files.versions(user.id, String(made.json.id))).length).toBe(5);
+  });
+
   it("una conversación completa: Excel, dona, horizontales, colores, PDF, txt y deshacer; cada paso es otra versión y nada se pierde", async () => {
     const { t, files, user, conv, cards, run } = await setup(backend);
     const made = await run("hoja_crear", book());

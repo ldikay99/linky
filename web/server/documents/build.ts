@@ -6,6 +6,7 @@
 import { DOC_LIMITS, type DocFormat, type DocIR } from "../../shared/documents.js";
 import { expected } from "../errors.js";
 import { diagramLetter, fitDiagram } from "../../shared/diagram/index.js";
+import { slideIssues } from "../../shared/slides.js";
 import { adapt } from "./adapt.js";
 import { figureRoom, pageOf } from "./layout.js";
 import { buildCsv } from "./csv.js";
@@ -13,7 +14,7 @@ import { buildXlsx } from "./excel.js";
 import { buildMarkdown } from "./markdown.js";
 import { breathe } from "./ooxml.js";
 import { wordPages } from "./pages.js";
-import { buildPdf } from "./pdf.js";
+import { buildDeckPdf, buildPdf } from "./pdf.js";
 import { buildHtml, buildJson, buildRtf, buildTxt, buildXml } from "./plain.js";
 import { buildPptx } from "./powerpoint.js";
 import { SpecError, resolveDoc, type Sizes } from "./resolve.js";
@@ -62,16 +63,17 @@ export function contentOf(spec: DocSpec, who: { author: string; today: string; s
 /** Las hojas con datos: una solo con dibujos no tiene nada que guardar como tabla. */
 const tables = (d: DocIR) => d.hojas.filter((h) => h.columnas.length);
 
-/** Un diagrama que solo cabe con la letra muy chica: se avisa para dividirlo o darle más lugar. */
-function tooSmall(d: DocIR, format: DocFormat): string[] {
-  const slide = format === "pptx";
-  if (!slide && format !== "docx" && format !== "pdf") return [];
-  const room = slide ? { w: 873, h: 356 } : figureRoom(pageOf(d));
-  const all = slide ? d.diapositivas.flatMap((s, i) => (s.diagrama ? [{ d: s.diagrama, at: `la diapositiva ${i + 1}` }] : [])) : d.secciones.flatMap((s) => s.bloques.flatMap((b) => (b.tipo === "diagrama" ? [{ d: b, at: b.titulo ? `«${b.titulo}»` : `la sección «${s.titulo || d.titulo}»` }] : [])));
-  return all.flatMap(({ d: g, at }) => {
-    const pt = diagramLetter(fitDiagram(g, room, { theme: d.tema, lang: d.idioma, grow: 2 }));
-    return pt < (slide ? 8 : 6.5) ? [`El diagrama de ${at} queda con la letra muy chica (${Math.round(pt)} pt): conviene dividirlo${slide ? "" : " o poner la página horizontal"}.`] : [];
-  });
+/** Lo que no quedó bien y conviene arreglar antes de entregarlo: textos que no caben, tablas largas, diagramas que no se leen. */
+function review(d: DocIR, format: DocFormat): string[] {
+  if (d.diapositivas.length && (format === "pptx" || format === "pdf")) return slideIssues(d);
+  if (format !== "docx" && format !== "pdf") return [];
+  return d.secciones.flatMap((s) =>
+    s.bloques.flatMap((b) => {
+      if (b.tipo !== "diagrama") return [];
+      const pt = diagramLetter(fitDiagram(b, figureRoom(pageOf(d)), { theme: d.tema, lang: d.idioma, grow: 2 }));
+      return pt < 6.5 ? [`El diagrama de ${b.titulo ? `«${b.titulo}»` : `la sección «${s.titulo || d.titulo}»`} queda con la letra muy chica (${Math.round(pt)} pt): conviene dividirlo, cambiar su dirección o poner la página horizontal.`] : [];
+    }),
+  );
 }
 
 /** De la letra normal a la más chica que se sigue leyendo bien. */
@@ -112,6 +114,11 @@ export async function buildDocument(input: unknown, who: { author: string; today
           break;
         }
         case "pdf": {
+          if (ir.diapositivas.length) {
+            files = [{ bytes: await buildDeckPdf(ir, created, deadline, assets) }];
+            measure = { unidad: "diapositiva", n: ir.diapositivas.length };
+            break;
+          }
           let out = await buildPdf(ir, created, deadline, 1, assets);
           for (const k of SCALES.slice(1)) {
             if (!ir.paginasMax || out.pages <= ir.paginasMax) break;
@@ -156,7 +163,7 @@ export async function buildDocument(input: unknown, who: { author: string; today
       if (e instanceof Error && e.message === "demasiadas páginas") throw expected("El documento pasa de 400 páginas. Divídelo en varios.", 422);
       throw e;
     }
-    notes.push(...tooSmall(ir, spec.formato));
+    notes.push(...review(ir, spec.formato));
     if (Date.now() > deadline) throw expected("El documento tardó demasiado en armarse. Hazlo más corto o divídelo en varios.", 422);
     for (const f of files) if (f.bytes.length > DOC_LIMITS.outputBytes) throw expected(`El archivo pesa más de ${Math.round(DOC_LIMITS.outputBytes / 1024 / 1024)} MB. Hazlo más corto o divídelo en varios.`, 422);
     return { bytes: files[0].bytes, files, sizes: Object.fromEntries([...assets].map(([k, a]) => [k, { width: a.width, height: a.height }])), ir, format: spec.formato, measure, spec, notes };

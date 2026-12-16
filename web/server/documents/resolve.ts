@@ -420,7 +420,7 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string; 
       const where = `Diapositiva ${i + 1}`;
       if (s.grafica) chartLimit();
       return {
-        diseno: s.diseno ?? "contenido",
+        diseno: s.diseno ?? (s.cifras ? "cifra" : s.cita ? "cita" : s.columnas ? "dos_columnas" : "contenido"),
         titulo: s.titulo,
         ...(s.subtitulo ? { subtitulo: s.subtitulo } : {}),
         puntos: s.puntos ?? [],
@@ -428,6 +428,7 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string; 
         ...(s.grafica ? { grafica: resolveChart(s.grafica, where, look) } : {}),
         ...(s.diagrama ? { diagrama: resolveDiagram(s.diagrama) } : {}),
         ...(s.imagen ? { imagen: resolveImage(s.imagen, who.sizes) } : {}),
+        ...pick(s, ["columnas", "cifras", "cita", "conclusion", "notas"]),
       };
     });
     // Sin una portada propia, la presentación abre con el título del documento.

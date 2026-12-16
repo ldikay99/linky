@@ -239,9 +239,9 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await ask("Y una presentación", sample("pptx"), "Listo: la presentación tiene tres diapositivas y la portada.");
     await cards.nth(3).waitFor();
     await cards.nth(3).getByRole("button", { name: "Ver" }).click();
-    await content(viewer, ".dv-slide");
-    expect(await viewer.locator(".dv-slide").count()).toBe(4);
-    expect(await viewer.locator(".dv-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
+    await content(viewer, ".dx-slide");
+    expect(await viewer.locator(".dx-slide").count()).toBe(4);
+    expect(await viewer.locator(".dx-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
     await shot(page, "powerpoint-vista-previa");
     await page.keyboard.press("Escape");
 
