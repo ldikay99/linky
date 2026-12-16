@@ -129,7 +129,7 @@ describe("visor de archivos (navegador sin ventana)", () => {
     await viewer.getByRole("cell", { name: "V-00001", exact: true }).waitFor();
     expect(await viewer.getByRole("cell", { name: "1/01/2026" }).count()).toBeGreaterThan(0);
     expect(await viewer.getByRole("row").count()).toBeLessThan(120);
-    expect(await viewer.getByRole("table").getAttribute("aria-rowcount")).toBe("6001");
+    await viewer.locator('[role="table"][aria-rowcount="6001"]').waitFor();
     await shot(page, "linky-visor-17-excel");
     await search("V-05990");
     await viewer.getByRole("cell", { name: "V-05990", exact: true }).waitFor();

@@ -253,7 +253,8 @@ export function GridView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady
       root.replaceChildren(...all);
       root.setAttribute("role", "table");
       root.setAttribute("aria-label", x.sheet.name);
-      root.setAttribute("aria-rowcount", String(Math.max(x.end?.rows ?? 0, x.sheet.rows)));
+      // Mientras se lee lo demás no se sabe cuántas filas hay: -1, como pide el estándar.
+      root.setAttribute("aria-rowcount", String(Math.max(x.end?.rows ?? 0, x.sheet.rows) || -1));
       root.setAttribute("aria-colcount", String(Math.max(x.end?.cols ?? 0, x.sheet.cols)));
       read();
     };
