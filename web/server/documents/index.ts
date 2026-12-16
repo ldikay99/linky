@@ -266,7 +266,8 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
   try {
     if (name === "documento_crear") {
       const b = await buildDocument(input, { author: authorOf(ctx.user) });
-      const base = fileBase(b.spec.nombre ?? b.spec.titulo);
+      // Si el nombre ya trae la extensión no se repite («Informe.docx» no pasa a «Informe.docx.docx»).
+      const base = fileBase((b.spec.nombre ?? b.spec.titulo).replace(/\.(docx|xlsx|pptx|pdf|csv|md)$/i, ""));
       const { row, version } = await ctx.files.saveGenerated(ctx.user.id, ctx.conversationId, base, b.format, b.bytes);
       const file: Attachment = { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size };
       ctx.deliver?.({ file, version, format: b.format });

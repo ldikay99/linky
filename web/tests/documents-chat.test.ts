@@ -233,6 +233,16 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
     expect((await runTool("documento_leer", { id: edited.id }, ctx)).ok).toBe(false);
   });
 
+  it("el nombre pedido: sin repetir la extensión y con signos que una expresión regular entiende; cada uno lleva su cuenta de versiones", async () => {
+    const { deps, store, user } = await setup(backend, [
+      [call("a", sample("docx", { nombre: "Informe (final) [v1].docx" })), call("b", sample("docx", { nombre: "Informe (final) [v1]" })), finish("tool-calls")],
+      [...say("z", "Dos."), finish("stop")],
+    ]);
+    const conv = await store.createConversation(user.id, "Nueva conversación");
+    const names = fileParts(await turn(deps, user, conv, "dos")).map((c) => c.file.name).sort();
+    expect(names).toEqual(["Informe (final) [v1] v2.docx", "Informe (final) [v1].docx"]);
+  });
+
   it("el tiempo de armado se corta: un PDF con el plazo vencido se rechaza", async () => {
     const ir = resolveDoc(docSpec.parse(sample("pdf")), { author: AUTHOR, today: TODAY });
     await expect(buildPdf(ir, new Date(), Date.now() - 1)).rejects.toThrow("tiempo");

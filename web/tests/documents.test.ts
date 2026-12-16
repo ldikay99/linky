@@ -5,7 +5,7 @@
  * inyección de fórmulas, escape de XML, límites y que el esquema que lee el modelo no se desfase de la validación.
  */
 import { DOMParser } from "@xmldom/xmldom";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { chartScene, sceneToSvg } from "../shared/chartScene.js";
 import { DOC_LIMITS, formatValue, parseInline } from "../shared/documents.js";
@@ -20,10 +20,34 @@ import { AUTHOR, EXPECTED, TODAY, sample } from "./documents-sample.js";
 const who = { author: AUTHOR, today: TODAY };
 const build = (formato: Parameters<typeof sample>[0], extra: Record<string, unknown> = {}) => buildDocument(sample(formato, extra), who);
 
-/** XML bien formado o falla con la línea del error. */
+/**
+ * XML bien formado, con más rigor que el analizador (que perdona un «&» suelto): etiquetas balanceadas, atributos entre
+ * comillas, entidades válidas y sin caracteres de control. Es lo que Office exige para no pedir «reparar».
+ */
+function strictProblem(xml: string): string | null {
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(xml)) return "carácter de control";
+  if (/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-fA-F]+);)/.test(xml)) return "«&» sin escapar";
+  const tag = /<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!\[CDATA\[[\s\S]*?\]\]>|<(\/?)([^\s>/!?]+)((?:\s+[^\s=>/]+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?)>/g;
+  const stack: string[] = [];
+  let at = 0;
+  for (const m of xml.matchAll(tag)) {
+    if (xml.slice(at, m.index).includes("<")) return `«<» suelto cerca de ${m.index}`;
+    at = m.index + m[0].length;
+    if (m[2] === undefined) continue;
+    if (m[1]) {
+      if (stack.pop() !== m[2]) return `etiqueta </${m[2]}> sin su apertura`;
+    } else if (!m[4]) stack.push(m[2]);
+  }
+  if (xml.slice(at).includes("<")) return "«<» suelto al final";
+  return stack.length ? `etiqueta <${stack.at(-1)}> sin cerrar` : null;
+}
+
+/** XML bien formado o falla diciendo qué está mal. */
 function parseXml(text: string, name: string) {
   const errors: string[] = [];
-  const doc = new DOMParser({ errorHandler: { warning: () => undefined, error: (m: string) => errors.push(m), fatalError: (m: string) => errors.push(m) } }).parseFromString(text, "text/xml");
+  const doc = new DOMParser({ errorHandler: { warning: (m: string) => errors.push(m), error: (m: string) => errors.push(m), fatalError: (m: string) => errors.push(m) } }).parseFromString(text, "text/xml");
+  const strict = strictProblem(text);
+  if (strict) errors.push(strict);
   if (errors.length) throw new Error(`${name} no es XML válido: ${errors[0]}`);
   return doc;
 }
@@ -60,6 +84,15 @@ async function sheetsOf(bytes: Uint8Array) {
   const { default: read } = await import("read-excel-file/node");
   return (await read(Buffer.from(bytes))) as Array<{ sheet: string; data: unknown[][] }>;
 }
+
+describe("el verificador de XML de estas pruebas", () => {
+  it("rechaza lo que Office rechazaría: un & sin escapar, una etiqueta sin cerrar y un carácter de control", () => {
+    expect(() => parseXml("<a>x & y</a>", "t")).toThrow(/no es XML válido/);
+    expect(() => parseXml("<a><b></a>", "t")).toThrow(/no es XML válido/);
+    expect(() => parseXml("<a x='1'>ok &amp; &#233; <b/></a>", "t")).not.toThrow();
+    expect(() => parseXml("<a>\u0007</a>", "t")).toThrow(/no es XML válido/);
+  });
+});
 
 describe("Word (.docx)", () => {
   it("se vuelve a abrir con Mammoth: título, párrafos con formato, listas y tabla con sus valores", async () => {
@@ -342,6 +375,10 @@ describe("la copia del pedido dentro del archivo", () => {
     const edited = zipSync(files);
     expect(readEmbedded(edited, "docx")).toBeNull();
     expect(documentPreview(edited, mt)).toBeNull();
+    // Una parte de la copia que declara un tamaño enorme no se descomprime: se descarta sin leerla.
+    const big = unzipSync(b.bytes);
+    big["customXml/linky-documento.xml"] = new TextEncoder().encode("x".repeat(5 * 1024 * 1024));
+    expect(readEmbedded(zipSync(big), "docx")).toBeNull();
     // Un archivo de otra herramienta (sin la copia) tampoco.
     expect(documentPreview(Buffer.from("no es un zip"), mt)).toBeNull();
   });
@@ -351,6 +388,51 @@ describe("la copia del pedido dentro del archivo", () => {
     expect(x?.hojas[0].filas[3][3]).toEqual({ f: "SUM(D2:D4)", v: 60600000 });
     const p = documentPreview((await build("pptx")).bytes, "application/vnd.openxmlformats-officedocument.presentationml.presentation");
     expect(p?.diapositivas.map((s) => s.titulo)).toEqual(["Informe de ventas del primer trimestre", "Resultados del trimestre", "Detalle", "Tabla de ventas"]);
+  });
+});
+
+describe("casos límite", () => {
+  const edgeCharts = [
+    { grafica: "columnas", categorias: ["única"], series: [{ nombre: "s", valores: [7] }] },
+    { grafica: "lineas", categorias: ["a", "b", "c", "d"], series: [{ nombre: "huecos", valores: [1, null, 3, null] }, { nombre: "vacía", valores: [null, null, null, null] }], etiquetas: true },
+    { grafica: "columnas", categorias: ["a", "b", "c"], series: [{ nombre: "x", valores: [5, -4, 3] }, { nombre: "y", valores: [-2, 6, -1] }], apilada: true, etiquetas: true },
+    { grafica: "barras", categorias: ["grande", "enorme"], series: [{ nombre: "n", valores: [1.5e12, 987654321012] }] },
+    { grafica: "areas", categorias: ["1", "2"], series: [{ nombre: "solo dos", valores: [0, 0] }] },
+    { grafica: "torta", categorias: ["a", "b", "c"], series: [{ nombre: "p", valores: [1, 0, 3] }], etiquetas: true },
+    { grafica: "torta", categorias: ["todo"], series: [{ nombre: "p", valores: [4] }] },
+    { grafica: "lineas", categorias: Array.from({ length: 120 }, (_, i) => `c${i}`), series: [{ nombre: "ciento veinte", valores: Array.from({ length: 120 }, (_, i) => Math.sin(i / 7) * 50) }] },
+  ];
+  const specs = {
+    docx: { formato: "docx", titulo: "Límites", secciones: [{ titulo: "Vacía", bloques: [] }, { titulo: "Tabla sin filas", bloques: [{ tipo: "tabla", columnas: [{ titulo: "a" }, { titulo: "b" }], filas: [] }, { tipo: "lista", items: ["uno"] }, { tipo: "salto" }, ...edgeCharts.map((c) => ({ tipo: "grafica", ...c }))] }] },
+    pdf: { formato: "pdf", titulo: "Límites", secciones: [{ titulo: "Vacía", bloques: [] }, { titulo: "Tabla sin filas", bloques: [{ tipo: "tabla", columnas: [{ titulo: "a" }, { titulo: "b" }], filas: [] }, { tipo: "lista", items: ["uno"] }, { tipo: "salto" }, ...edgeCharts.map((c) => ({ tipo: "grafica", ...c }))] }] },
+    xlsx: { formato: "xlsx", titulo: "Límites", hojas: [{ nombre: "Sin filas", columnas: [{ titulo: "a" }], filas: [] }, { nombre: "O'Brien & Cía", columnas: [{ titulo: "k" }, { titulo: "v", formato: "decimal" }, { titulo: "w", formato: "decimal" }], filas: [["x", 1.5e12, null], ["y", -3.25, 2]], formulas: [{ celda: "C2", formula: "B2/1000" }], graficas: [{ grafica: "columnas", categorias: "A", series: ["B", "C"], etiquetas: true }] }] },
+    pptx: { formato: "pptx", titulo: "Límites", diapositivas: edgeCharts.map((c, i) => ({ titulo: `Gráfica ${i + 1}`, puntos: i % 2 ? ["uno"] : undefined, grafica: c })).concat([{ titulo: "Tabla vacía", puntos: undefined, grafica: undefined, tabla: { columnas: [{ titulo: "a" }], filas: [] } } as never]) },
+  } as const;
+
+  it.each(Object.keys(specs) as Array<keyof typeof specs>)("%s: tablas y hojas vacías, una sola categoría, huecos, apiladas con negativos, números enormes y 120 puntos", async (formato) => {
+    const b = await buildDocument(JSON.parse(JSON.stringify(specs[formato])), who);
+    // Con LINKY_DOCS_OUT=<carpeta> se guardan para abrirlos a mano (por ejemplo en Word, Excel y PowerPoint).
+    if (process.env.LINKY_DOCS_OUT) {
+      const { mkdirSync, writeFileSync } = await import("node:fs");
+      mkdirSync(process.env.LINKY_DOCS_OUT, { recursive: true });
+      writeFileSync(`${process.env.LINKY_DOCS_OUT}/limites.${formato}`, b.bytes);
+    }
+    if (formato === "pdf") {
+      const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+      const task = pdfjs.getDocument({ data: new Uint8Array(b.bytes), verbosity: 0 });
+      const doc = await task.promise;
+      expect(doc.numPages).toBeGreaterThan(1);
+      await task.destroy();
+      return;
+    }
+    const files = checkPackage(b.bytes);
+    expect(Object.keys(files).length).toBeGreaterThan(8);
+    if (formato === "xlsx") {
+      const sheets = await sheetsOf(b.bytes);
+      expect(sheets.map((s) => s.sheet)).toEqual(["Sin filas", "O'Brien & Cía"]);
+      expect(sheets[1].data[1]).toEqual(["x", 1.5e12, 1.5e9]);
+      expect(text(files, "xl/charts/chart1.xml")).toContain("'O''Brien &amp; Cía'!$A$2:$A$3");
+    }
   });
 });
 

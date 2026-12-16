@@ -111,6 +111,8 @@ export function unzip(bytes: Uint8Array): Record<string, Uint8Array> {
 export const SPEC_PART = "customXml/linky-documento.xml";
 const SPEC_NS = "urn:linky:documento:1";
 const MAX_EMBED = 4 * 1024 * 1024;
+/** Lo que se lee del contenido de un archivo para comprobar su huella: lo que arma Linky cabe de sobra. */
+const MAX_CONTENT = 48 * 1024 * 1024;
 
 /** Parte de contenido de cada formato: si cambia (alguien edita el archivo y lo guarda), la copia embebida deja de valer. */
 function contentParts(format: DocFormat, files: Record<string, Uint8Array>): string[] {
@@ -154,7 +156,14 @@ export type Embedded<T> = { format: DocFormat; payload: T };
 export function readEmbedded(bytes: Uint8Array, expect: DocFormat): Embedded<unknown> | null {
   let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(bytes, { filter: (f) => f.name === SPEC_PART || contentParts(expect, { [f.name]: new Uint8Array() }).length > 0 });
+    // Primero solo el índice del zip: un archivo subido por alguien puede declarar partes enormes (bomba de compresión) y
+    // no se descomprime nada si la copia no está o si lo que habría que leer pasa de lo razonable.
+    const index: Array<{ name: string; originalSize: number }> = [];
+    unzipSync(bytes, { filter: (f) => (index.push({ name: f.name, originalSize: f.originalSize }), false) });
+    const spec = index.find((f) => f.name === SPEC_PART);
+    const content = index.filter((f) => contentParts(expect, { [f.name]: new Uint8Array() }).length > 0);
+    if (!spec || spec.originalSize > MAX_EMBED || content.reduce((n, f) => n + f.originalSize, 0) > MAX_CONTENT) return null;
+    files = unzipSync(bytes, { filter: (f) => f.name === SPEC_PART || content.some((c) => c.name === f.name) });
   } catch {
     return null;
   }

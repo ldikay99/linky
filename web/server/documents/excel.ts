@@ -209,8 +209,8 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
     rels.push({ id: `rId${n}`, type: REL.worksheet, target: `worksheets/sheet${n}.xml` });
     const last = s.filas.length + 1;
     names.push(
-      `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${sheetRef(s.nombre)}!$A$1:$${colLetter(s.columnas.length)}$${s.totales && s.filas.length > 1 ? last - 1 : last}</definedName>`,
-      `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${sheetRef(s.nombre)}!$1:$1</definedName>`,
+      `<definedName name="_xlnm._FilterDatabase" localSheetId="${i}" hidden="1">${esc(sheetRef(s.nombre))}!$A$1:$${colLetter(s.columnas.length)}$${s.totales && s.filas.length > 1 ? last - 1 : last}</definedName>`,
+      `<definedName name="_xlnm.Print_Titles" localSheetId="${i}">${esc(sheetRef(s.nombre))}!$1:$1</definedName>`,
     );
     if (hasCharts) {
       files[`xl/worksheets/_rels/sheet${n}.xml.rels`] = relsXml([{ id: "rId1", type: REL.drawing, target: `../drawings/drawing${n}.xml` }]);

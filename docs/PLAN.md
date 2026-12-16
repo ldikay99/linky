@@ -15,8 +15,6 @@ lo describe y se quita de aquí.
 - [ ] Los comprimidos (zip, rar, 7z, gz, tar y similares) se rechazan con un mensaje claro.
 - [ ] Cada foto de evidencia queda ligada a la Task o HU elegida, a la vista y editable antes de aprobar; hoy lo decide
   el modelo. Las copias descifradas en `scratch/evidence` se borran al terminar.
-- [ ] Generar Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, con vista previa y descarga en el
-  chat.
 
 ## Tareas programadas
 

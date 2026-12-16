@@ -77,12 +77,16 @@ export function chartXml(c: ChartIR, refs: ChartRefs, o: { lang: Lang; showTitle
         : kind === "lineas"
           ? `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${sers}<c:marker val="1"/>${axes}</c:lineChart>`
           : `<c:areaChart><c:grouping val="${stacked ? "stacked" : "standard"}"/><c:varyColors val="0"/>${sers}${axes}</c:areaChart>`;
+    // Con números enteros y un rango corto, el eje avanza de 1 en 1 (sin marcas de 0,5 que se leen repetidas).
+    const flat = c.series.flatMap((s) => s.valores).filter((v): v is number => v !== null);
+    const span = flat.length ? Math.max(...flat, 0) - Math.min(...flat, 0) : 0;
+    const unit = c.formato === "entero" && span > 0 && span < 10 ? '<c:majorUnit val="1"/>' : "";
     const catTitle = c.ejeX ? richTitle(c.ejeX, 1000, false, o.lang) : "";
     const valTitle = c.ejeY ? richTitle(c.ejeY, 1000, false, o.lang, horizontal ? undefined : -5400000) : "";
     plot =
       chart +
       `<c:catAx><c:axId val="${AX_CAT}"/><c:scaling><c:orientation val="${horizontal ? "maxMin" : "minMax"}"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? "l" : "b"}"/>${catTitle}<c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:spPr>${line(PALETTE.line)}</c:spPr>${txPr(1000)}<c:crossAx val="${AX_VAL}"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/><c:noMultiLvlLbl val="0"/></c:catAx>` +
-      `<c:valAx><c:axId val="${AX_VAL}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? "b" : "l"}"/><c:majorGridlines><c:spPr>${line(PALETTE.lineSoft, 6350)}</c:spPr></c:majorGridlines>${valTitle}<c:numFmt formatCode="${esc(code)}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr>${noLine}</c:spPr>${txPr(1000)}<c:crossAx val="${AX_CAT}"/><c:crosses val="${horizontal ? "max" : "autoZero"}"/><c:crossBetween val="${kind === "areas" ? "midCat" : "between"}"/></c:valAx>`;
+      `<c:valAx><c:axId val="${AX_VAL}"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="${horizontal ? "b" : "l"}"/><c:majorGridlines><c:spPr>${line(PALETTE.lineSoft, 6350)}</c:spPr></c:majorGridlines>${valTitle}<c:numFmt formatCode="${esc(code)}" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr>${noLine}</c:spPr>${txPr(1000)}<c:crossAx val="${AX_CAT}"/><c:crosses val="${horizontal ? "max" : "autoZero"}"/><c:crossBetween val="${kind === "areas" ? "midCat" : "between"}"/>${unit}</c:valAx>`;
   }
 
   const legend = kind === "torta" || c.series.length > 1 ? `<c:legend><c:legendPos val="${kind === "torta" ? "r" : "b"}"/><c:overlay val="0"/>${txPr(1000, PALETTE.ink)}</c:legend>` : "";

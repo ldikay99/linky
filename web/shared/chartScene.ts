@@ -25,12 +25,13 @@ const GRID = hex(PALETTE.lineSoft);
 const AXIS = hex(PALETTE.line);
 
 /** Marcas «redondas» del eje: de `min` a `max` en pasos de 1, 2, 5 por potencia de diez. */
-function niceTicks(min: number, max: number, count = 5): { ticks: number[]; lo: number; hi: number } {
+function niceTicks(min: number, max: number, count = 5, integer = false): { ticks: number[]; lo: number; hi: number } {
   if (min === max) max = min + 1;
   const raw = (max - min) / (count - 1);
   const mag = 10 ** Math.floor(Math.log10(raw));
   const norm = raw / mag;
-  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  // Con números enteros, las marcas del eje tampoco son fracciones (no se repite «3, 3, 2, 2»).
+  const step = Math.max(integer ? 1 : 0, (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag);
   const lo = Math.floor(min / step) * step;
   const hi = Math.ceil(max / step) * step;
   const ticks: number[] = [];
@@ -131,7 +132,7 @@ export function chartScene(c: ChartIR, width: number, height: number, lang: Lang
   let lo = stacked ? Math.min(0, ...sums.map((s) => s.neg)) : Math.min(0, ...flat);
   let hi = stacked ? Math.max(0, ...sums.map((s) => s.pos)) : Math.max(0, ...flat);
   if (lo === 0 && hi === 0) hi = 1;
-  const nice = niceTicks(lo, hi, height < 220 ? 4 : 6);
+  const nice = niceTicks(lo, hi, height < 220 ? 4 : 6, c.formato === "entero");
   lo = nice.lo;
   hi = nice.hi;
   const horizontal = c.grafica === "barras";
