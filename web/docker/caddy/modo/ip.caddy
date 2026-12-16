@@ -1,0 +1,12 @@
+# Publicado en internet con la dirección IP: certificado de corta duración de Let's Encrypt, que Caddy renueva solo.
+{$LINKY_PUBLICO_SITIO} {
+	tls {
+		protocols tls1.2 tls1.3
+		issuer acme {
+			dir {$LINKY_ACME_DIRECTORIO}
+			profile shortlived
+			disable_http_challenge
+		}
+	}
+	import publicado
+}

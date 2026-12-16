@@ -11,11 +11,13 @@ import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
+import { accessStore } from "./access.js";
 import { sqliteAiStore } from "./ai.js";
 import { workStore } from "./work.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
+  accountKeys,
   DEFAULT_REMINDER_HOUR,
   type FileRow,
   type FileUsage,
@@ -150,7 +152,14 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     return { rows: [], count: Number(st.run(...(params as string[])).changes) };
   }, keys);
 
+  const access = accessStore(async (sql, params) => {
+    const st = db.prepare(sql.replace(/\$(\d+)/g, "?$1"));
+    if (/^SELECT/.test(sql)) return { rows: st.all(...(params as string[])) as Row[], count: 0 };
+    return { rows: [], count: Number(st.run(...(params as string[])).changes) };
+  });
+
   const store: Store & { migration: MigrationResult } = {
+    ...access,
     backend: "sqlite",
     migration,
     close: async () => db.close(),
@@ -262,6 +271,13 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     async clearThrottle(key) {
       db.prepare("DELETE FROM auth_throttle WHERE key = ?").run(key);
     },
+    async accountThrottle(hash) {
+      const r = db.prepare("SELECT SUM(CASE WHEN key LIKE 'par:%' THEN 0 ELSE failures END) AS failures, MAX(last_failure_at) AS last, MAX(locked_until) AS until FROM auth_throttle WHERE key = ? OR key LIKE ? OR key LIKE ?").get(...accountKeys(hash)) as Row;
+      return r.last === null ? null : { failures: Number(r.failures), lastFailureAt: Number(r.last), lockedUntil: r.until === null ? null : Number(r.until) };
+    },
+    async clearAccountThrottle(hash) {
+      db.prepare("DELETE FROM auth_throttle WHERE key = ? OR key LIKE ? OR key LIKE ?").run(...accountKeys(hash));
+    },
 
     // ---- sesiones
     async createSession(idHash, userId, csrfHash, ttlMs) {
@@ -287,6 +303,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       const t = now();
       db.prepare("DELETE FROM sessions WHERE expires_at < ? OR last_seen < ?").run(t, t - idleMs);
       db.prepare("DELETE FROM auth_throttle WHERE last_failure_at < ? AND (locked_until IS NULL OR locked_until < ?)").run(t - THROTTLE_KEEP_MS, t);
+      await access.purgeAccess();
     },
 
     // ---- conversaciones

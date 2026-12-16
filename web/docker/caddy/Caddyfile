@@ -3,7 +3,9 @@
 # - Solo atiende redes privadas (RFC 1918, loopback y ULA de IPv6); cualquier otro origen recibe 403.
 # - Certificado: LINKY_TLS=internal (CA propia de Caddy, guardada en el volumen /data) o
 #   "/certs/linky.crt /certs/linky.key" (certificado del área, montado de solo lectura).
-# Variables: LINKY_SERVER_NAME, LINKY_SERVER_IP, LINKY_PUBLIC_URL, LINKY_TLS.
+# - Publicado en internet (LINKY_MODO=nombre o ip, ver compose.publicado.yml): un sitio más, abierto a cualquier origen y con
+#   certificado público (modo/). Los demás sitios siguen atendiendo solo redes privadas.
+# Variables: LINKY_SERVER_NAME, LINKY_SERVER_IP, LINKY_PUBLIC_URL, LINKY_TLS, LINKY_MODO, LINKY_DEFAULT_SNI.
 {
 	admin off
 	persist_config off
@@ -11,7 +13,7 @@
 	http_port 8080
 	https_port 8443
 	# Quien entra por IP no envía SNI: recibe el certificado de la IP.
-	default_sni {$LINKY_SERVER_IP}
+	default_sni {$LINKY_DEFAULT_SNI}
 	skip_install_trust
 	servers {
 		protocols h1 h2
@@ -50,6 +52,33 @@
 	}
 }
 
+(linky) {
+	request_body {
+		max_size 110MB
+	}
+	reverse_proxy linky-web:4780 {
+		# Chat en vivo (SSE): cada fragmento sale apenas llega.
+		flush_interval -1
+	}
+}
+
+# El sitio de internet (modo/nombre.caddy, modo/ip.caddy).
+(publicado) {
+	import cabeceras
+	header >Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	header X-Robots-Tag "noindex, nofollow"
+	log {
+		format filter {
+			request>headers delete
+		}
+	}
+	route {
+		import linky
+	}
+}
+
+import modo/{$LINKY_MODO:interno}.caddy
+
 {$LINKY_SERVER_NAME}, {$LINKY_SERVER_IP} {
 	tls {$LINKY_TLS:internal} {
 		protocols tls1.2 tls1.3
@@ -59,13 +88,7 @@
 	log
 	route {
 		import red_interna
-		request_body {
-			max_size 110MB
-		}
-		reverse_proxy linky-web:4780 {
-			# Chat en vivo (SSE): cada fragmento sale apenas llega.
-			flush_interval -1
-		}
+		import linky
 	}
 }
 

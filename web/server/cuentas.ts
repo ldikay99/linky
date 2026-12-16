@@ -11,7 +11,7 @@
  */
 import { parseArgs } from "node:util";
 import { loadConfig } from "./config.js";
-import { accountKey, initialPassword, normalizeEmail } from "./security/accounts.js";
+import { accountHash, initialPassword } from "./security/accounts.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
 import { PASSWORD_PARAMS, hashPassword, type Argon2Params } from "./security/password.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "./security/secretAccess.js";
@@ -37,6 +37,7 @@ export async function runCuentas(argv: string[], deps: { config: ReturnType<type
     await store.setPassword(userId, await hashPassword(password, deps.passwordParams ?? PASSWORD_PARAMS));
     await store.updateUser(userId, { mustChangePassword: true });
     await store.deleteSessions(userId);
+    await store.forgetDevices(userId);
     return [
       `Contraseña inicial (se muestra solo esta vez): ${password}`,
       "Entrégala solo a esa persona. Entra con su correo y esta contraseña, y Linky le pide cambiarla.",
@@ -78,7 +79,7 @@ export async function runCuentas(argv: string[], deps: { config: ReturnType<type
 
   const u = await store.userByEmail(email);
   if (!u) return fail("No hay una cuenta con ese correo.");
-  await store.clearThrottle(accountKey(normalizeEmail(email)));
+  await store.clearAccountThrottle(accountHash(email));
   if (cmd === "desbloquear") {
     await store.audit(null, "cuentas.unlocked", `persona ${u.id}`);
     return { ok: true, lines: [`${email} queda desbloqueada.`] };

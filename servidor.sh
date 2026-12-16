@@ -3,10 +3,12 @@
 # Solo necesita Docker con Compose y git. Guía: docs/GUIA-DE-ADMINISTRACION.md
 #
 #   ./servidor.sh revisar
-#   ./servidor.sh instalar [--servidor <nombre>] [--ip <ip>] [--correo <correo> --nombre "<nombre>"]
+#   ./servidor.sh instalar [--servidor <nombre>] [--ip <ip>] [--puerto <n>] [--puerto-http <n>] [--correo <correo> --nombre "<nombre>"]
 #   ./servidor.sh actualizar [--forzar]
 #   ./servidor.sh volver --si
 #   ./servidor.sh estado
+#   ./servidor.sh publicar --ip <pública> [--nombre <nombre>] [--si]
+#   ./servidor.sh despublicar
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -30,13 +32,246 @@ valor() { [ -f "$ENV_FILE" ] && sed -n "s/^$1=//p" "$ENV_FILE" | tail -1 | sed '
 poner() {
   if grep -q "^$1=" "$ENV_FILE"; then sed -i "s|^$1=.*|$1=$2|" "$ENV_FILE"; else printf '%s=%s\n' "$1" "$2" >>"$ENV_FILE"; fi
 }
-compose() { docker compose --env-file "$ENV_FILE" -f compose.servidor.yml "$@"; }
+# Publicado en internet (./servidor.sh publicar). Una versión anterior a ese modo no trae su archivo: queda en la red interna.
+publicado() { [ "$(valor LINKY_PUBLICADO)" = 1 ] && [ -f compose.publicado.yml ]; }
+compose() {
+  local archivos=(-f compose.servidor.yml)
+  if publicado; then archivos+=(-f compose.publicado.yml); fi
+  docker compose --env-file "$ENV_FILE" "${archivos[@]}" "$@"
+}
 secretos() { realpath -m "${LINKY_SECRETS_DIR:-$(v="$(valor LINKY_SECRETS_DIR)"; echo "${v:-.secrets}")}"; }
 puerto() { local v; v="$(valor LINKY_HTTPS_PORT)"; echo "${v:-443}"; }
+# La dirección que ve la persona.
+direccion() { if publicado; then valor LINKY_PUBLICO_URL; else echo "https://$(valor LINKY_SERVER_NAME)$([ "$(puerto)" = 443 ] || echo ":$(puerto)")"; fi; }
 
 ip_local() { ip -4 route get 1.1.1.1 2>/dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -1; }
 # Las redes que el proxy atiende: cualquier otra recibe 403.
 es_privada() { [[ "$1" =~ ^10\.|^192\.168\.|^172\.(1[6-9]|2[0-9]|3[01])\.|^127\. ]]; }
+
+# ---------------------------------------------------------------------------------------------- publicar en internet
+
+# Redes que siguen llegando a lo de siempre por el 443: las privadas (RFC 1918, loopback, enlace local y CGNAT) y el túnel IAP.
+RED_PRIVADAS="10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8 169.254.0.0/16 100.64.0.0/10 35.235.240.0/20"
+RED_SCRIPT=web/scripts/red-publicada.sh
+RED_COPIA=/usr/local/lib/linky/red-publicada.sh
+RED_DOCKER=linky-servidor-publicado
+ESPERA_CERTIFICADO="${LINKY_ESPERA_CERTIFICADO:-180}"
+
+como_root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo "$@"; fi; }
+red_entorno() { printf '%s\n' "DESTINO=$(valor LINKY_PUBLICADO_PROXY)" PUERTO_DESTINO=8443 "PRIVADAS=$RED_PRIVADAS $(valor LINKY_PUBLICADO_RESPETAR | tr ',' ' ')"; }
+red() { local e; mapfile -t e < <(red_entorno); como_root env "${e[@]}" bash "$RED_SCRIPT" "$1"; }
+
+numero() { local a b c d; IFS=. read -r a b c d <<<"$1"; echo $(((a << 24) + (b << 16) + (c << 8) + d)); }
+# ¿Dos redes (a.b.c.d/n) tienen direcciones en común?
+se_cruzan() {
+  local n1="${1#*/}" n2="${2#*/}" m; m=$((n1 < n2 ? n1 : n2))
+  [ "$m" -eq 0 ] || [ $(($(numero "${1%/*}") >> (32 - m))) -eq $(($(numero "${2%/*}") >> (32 - m))) ]
+}
+# Una red pequeña que no use nadie en la máquina, para que el proxy de Linky tenga siempre la misma dirección.
+elegir_red() {
+  [ -z "$(valor LINKY_PUBLICADO_RED)" ] || return 0
+  local base ruta libre
+  for base in 172.31.255 172.30.255 192.168.255 10.255.255; do
+    libre=1
+    while read -r ruta; do
+      [[ "$ruta" == */* ]] || ruta="$ruta/32"
+      if se_cruzan "$base.240/28" "$ruta"; then libre=''; break; fi
+    done < <(ip -4 route show | awk '$1 ~ /^[0-9]/ {print $1}')
+    [ -n "$libre" ] || continue
+    poner LINKY_PUBLICADO_RED "$base.240/28"; poner LINKY_PUBLICADO_RANGO "$base.240/29"; poner LINKY_PUBLICADO_PROXY "$base.250"
+    return 0
+  done
+  fin "Todas las redes que Linky puede usar están ocupadas: pon una libre en LINKY_PUBLICADO_RED, LINKY_PUBLICADO_RANGO y LINKY_PUBLICADO_PROXY."
+}
+
+# Cómo responde lo que ya hay en los puertos 443 y 80: código, destino y certificado. $1: host (desde la máquina) o bridge
+# (desde otro contenedor, que entra como una red privada).
+huella() {
+  docker run --rm -i --network "$1" --entrypoint node linky-servidor-linky-web:latest - "$(valor LINKY_SERVER_IP)" <<'JS'
+const https = require("node:https"), http = require("node:http");
+const ip = process.argv[2];
+const pedir = (m, port) => new Promise((ok) => {
+  let huella = "";
+  const r = m.get({ host: ip, port, path: "/", rejectUnauthorized: false, timeout: 10_000, agent: false }, (res) => {
+    res.resume();
+    ok([port, res.statusCode, String(res.headers.location ?? "").split("?")[0], res.headers.server ?? "", huella].join(" "));
+  });
+  r.on("socket", (s) => s.on("secureConnect", () => (huella = s.getPeerCertificate().fingerprint256 ?? "")));
+  r.on("timeout", () => r.destroy()).on("error", (e) => ok(`${port} ${e.code ?? "sin respuesta"}`));
+});
+(async () => console.log(`${await pedir(https, 443)} | ${await pedir(http, 80)}`))();
+JS
+}
+huellas() { huella host; huella bridge; }
+
+# Quién publica hoy un puerto, para decirlo en el plan.
+quien_usa() { docker ps --filter "publish=$1" --format '{{.Names}}' | grep -v '^linky-servidor-' | paste -sd, | sed 's/,/, /g'; }
+
+# Entra a Linky por dentro de la máquina, pero con el nombre y el certificado que verá la gente.
+certificado_listo() {
+  local sitio; sitio="$(valor LINKY_PUBLICO_SITIO)"
+  curl -sS -m 10 -o /dev/null --connect-to "$sitio:443:$(valor LINKY_SERVER_IP):$(puerto)" "https://$sitio/" 2>/dev/null
+}
+certificado_vence() {
+  local sitio; sitio="$(valor LINKY_PUBLICO_SITIO)"
+  command -v openssl >/dev/null || return 0
+  local sni=(-servername "$sitio"); [ "$(valor LINKY_PUBLICO_CERTIFICADO)" != ip ] || sni=(-noservername)
+  openssl s_client -connect "$(valor LINKY_SERVER_IP):$(puerto)" "${sni[@]}" </dev/null 2>/dev/null | openssl x509 -noout -enddate 2>/dev/null | cut -d= -f2
+}
+esperar_certificado() {
+  local hasta=$((SECONDS + ESPERA_CERTIFICADO))
+  while [ "$SECONDS" -lt "$hasta" ]; do
+    if certificado_listo; then return 0; fi
+    # Si la autoridad ya dijo que no a ese nombre, esperar no cambia nada.
+    [ "$(motivo_certificado)" != negado ] || return 1
+    sleep 3
+  done
+  return 1
+}
+# negado: la autoridad no da certificados para ese nombre (límite compartido, nombre no admitido). cerrado: no llegó a Linky.
+motivo_certificado() {
+  local registros; registros="$(compose logs --no-log-prefix --since 10m proxy 2>/dev/null | grep -F "$(valor LINKY_PUBLICO_SITIO)" | tail -50 || true)"
+  if grep -Eq 'rateLimited|rejectedIdentifier|too many certificates' <<<"$registros"; then echo negado
+  elif grep -Eq 'acme:error:(connection|unauthorized|tls|dns)|Timeout|timeout|refused' <<<"$registros"; then echo cerrado
+  else echo otro; fi
+}
+
+# $1: nombre o ip. Con qué dirección y certificado se entra desde internet.
+direccion_publica() {
+  local sitio; [ "$1" = ip ] && sitio="$(valor LINKY_PUBLICO_IP)" || sitio="$(valor LINKY_PUBLICO_NOMBRE)"
+  poner LINKY_PUBLICO_CERTIFICADO "$1"; poner LINKY_PUBLICO_SITIO "$sitio"; poner LINKY_PUBLICO_URL "https://$sitio"
+  # Quien entra por la IP no dice a qué sitio va: recibe el certificado de la IP pública.
+  if [ "$1" = ip ]; then poner LINKY_PUBLICO_SNI "$sitio"; else poner LINKY_PUBLICO_SNI "$(valor LINKY_SERVER_IP)"; fi
+}
+
+# Lo que hace falta en la máquina para publicar.
+revisar_publicar() {
+  FALLAS=0
+  local ip="$1" nombre="$2" v resuelve
+  if es_publica "$ip"; then bien "IP pública: $ip"; else mal "$ip no es una IP pública: usa la que le asignaron a la máquina en la nube."; fi
+  resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}')"
+  if [ "$resuelve" = "$ip" ]; then bien "$nombre lleva a $ip"; else mal "$nombre lleva a ${resuelve:-ninguna parte}, no a $ip."; fi
+  v="$(docker compose version --short | tr -d v)"
+  [ "$(printf '%s\n' 2.24.0 "$v" | sort -V | head -1)" = 2.24.0 ] && bien "Compose $v" || mal "Compose $v es muy viejo: actualízalo (2.24 o más nuevo)."
+  [ "$(docker info --format '{{if .FirewallBackend}}{{.FirewallBackend.Driver}}{{end}}' 2>/dev/null || true)" != nftables ] && command -v iptables >/dev/null && bien "Docker maneja la red con iptables" || mal "Docker debe manejar la red con iptables (es lo normal) para poder convivir con la otra aplicación."
+  [ -d /run/systemd/system ] && bien "La regla de red vuelve sola tras un reinicio" || aviso "Sin systemd: tras reiniciar la máquina hay que volver a correr ./servidor.sh publicar."
+  if [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null; then bien "Permiso de administrador"; elif command -v sudo >/dev/null; then aviso "La regla de red pide tu contraseña de administrador (sudo)."; else mal "Hace falta sudo para poner la regla de red."; fi
+  # Llega con conexión aunque responda un error: solo importa que la salida esté abierta.
+  curl -sS -m 15 -o /dev/null "$(acme_directorio)" 2>/dev/null && bien "Salida a la autoridad del certificado" || mal "Sin salida a $(acme_directorio): pide que la abran en el firewall."
+  [ -z "$(ip -6 -o addr show scope global 2>/dev/null | grep -E 'inet6 [23]' || true)" ] || aviso "La máquina tiene IPv6 pública: la regla solo cubre IPv4, así que deja cerrada la entrada por IPv6 en el firewall de la nube."
+  [ "$FALLAS" -eq 0 ]
+}
+acme_directorio() { local v; v="$(valor LINKY_ACME_DIRECTORIO)"; echo "${v:-https://acme-v02.api.letsencrypt.org/directory}"; }
+es_publica() {
+  [[ "$1" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  local n; for n in "${BASH_REMATCH[@]:1}"; do [ "$n" -le 255 ] || return 1; done
+  local r; for r in 0.0.0.0/8 224.0.0.0/3 $RED_PRIVADAS; do if se_cruzan "$1/32" "$r"; then return 1; fi; done
+}
+
+# Con Linky ya publicado: dirección, certificado y regla de red.
+revisar_publicado() {
+  paso "Internet"
+  local ip nombre resuelve vence
+  ip="$(valor LINKY_PUBLICO_IP)"; nombre="$(valor LINKY_PUBLICO_SITIO)"
+  bien "Dirección: $(valor LINKY_PUBLICO_URL)"
+  if [ "$nombre" != "$ip" ]; then
+    resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}')"
+    [ "$resuelve" = "$ip" ] && bien "$nombre lleva a $ip" || mal "$nombre lleva a ${resuelve:-ninguna parte}, no a $ip."
+  fi
+  if systemctl is-active --quiet linky-red-publicada.timer 2>/dev/null && ! systemctl is-failed --quiet linky-red-publicada.service; then bien "La regla de red está puesta: lo de internet llega a Linky y lo de redes privadas, a donde siempre"
+  elif { [ "$(id -u)" = 0 ] || sudo -n true 2>/dev/null; } && red comprobar; then bien "La regla de red está puesta"
+  else mal "Falta la regla de red: ponla con ./servidor.sh publicar"; fi
+  if [ -z "$(compose ps -q proxy 2>/dev/null || true)" ]; then aviso "El certificado se revisa con Linky en marcha."
+  elif certificado_listo; then vence="$(certificado_vence)"; bien "Certificado vigente${vence:+ hasta $vence}; se renueva solo"
+  else mal "El certificado aún no está: $(explicar_certificado)"; fi
+}
+explicar_certificado() {
+  case "$(motivo_certificado)" in
+    cerrado) echo "la autoridad no logró entrar a Linky. Revisa que la IP $(valor LINKY_PUBLICO_IP) sea la de esta máquina y que el firewall de la nube deje entrar al 443." ;;
+    negado) echo "la autoridad no da más certificados para $(valor LINKY_PUBLICO_SITIO) por ahora. Corre de nuevo ./servidor.sh publicar para entrar por la IP." ;;
+    *) echo "la autoridad no ha respondido. Linky lo sigue intentando; mira ./servidor.sh estado en unos minutos." ;;
+  esac
+}
+
+publicar() {
+  local ip='' nombre='' si='' antes despues usa tipo p
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --ip) ip="${2:?falta la IP}"; shift 2 ;;
+      --nombre) nombre="${2:?falta el nombre}"; shift 2 ;;
+      --si) si=1; shift ;;
+      *) fin "Opción desconocida: $1" ;;
+    esac
+  done
+  [ -f "$ENV_FILE" ] && [ -n "$(compose ps -q proxy 2>/dev/null || true)" ] || fin "Primero instala Linky en la red interna: ./servidor.sh instalar"
+  if [ -z "$ip" ]; then ip="$(valor LINKY_PUBLICO_IP)"; [ -n "$nombre" ] || nombre="$(valor LINKY_PUBLICO_NOMBRE)"; fi
+  [ -n "$ip" ] || fin "Indica la IP pública de la máquina: ./servidor.sh publicar --ip <pública>"
+  [ -n "$nombre" ] || nombre="linky.${ip//./-}.sslip.io"
+  [[ "$nombre" =~ ^[a-z0-9-]+(\.[a-z0-9-]+)+$ ]] || fin "Nombre inválido: $nombre"
+
+  paso "Revisión para publicar"
+  revisar_publicar "$ip" "$nombre" || fin "Corrige lo marcado con ✖ y vuelve a intentarlo. No se cambió nada."
+  elegir_red
+  p="$(puerto)"; usa="$(quien_usa 443)"
+  paso "Qué va a pasar"
+  cat <<EOF
+  1. Quien entre desde internet a https://$nombre llega a Linky. Por dentro, Linky sigue en el puerto $p de $(valor LINKY_SERVER_IP).
+  2. Quien entre al 443 desde una red privada sigue llegando a ${usa:-lo que hay hoy}. Su contenedor y sus reglas no se tocan.
+  3. Desde internet no se llega a ningún otro contenedor de esta máquina.
+  4. Linky saca y renueva solo su certificado. Se reinicia una vez: un minuto sin servicio.
+  Reglas de red que se agregan (se quitan con ./servidor.sh despublicar):
+EOF
+  red_plan | sed 's/^/     /'
+  if [ -z "$si" ]; then
+    [ -t 0 ] || fin "No se cambió nada. Para hacerlo: ./servidor.sh publicar --ip $ip --si"
+    local r; read -rp "¿Continuar? (s/n) " r; [[ "$r" =~ ^[sS] ]] || fin "No se cambió nada."
+  fi
+
+  paso "Publicación"
+  antes="$(huellas)"
+  poner LINKY_PUBLICO_IP "$ip"; poner LINKY_PUBLICO_NOMBRE "$nombre"; direccion_publica nombre
+  compose build --quiet proxy
+  poner LINKY_PUBLICADO 1
+  # Primero la regla y luego Linky: así el primer intento del certificado ya encuentra el camino abierto.
+  if ! { red instalar && red comprobar; }; then retirar_publicacion; fin "No se pudo poner la regla de red: todo quedó como estaba."; fi
+  if ! compose up -d --wait --wait-timeout 300; then compose logs --tail 40; retirar_publicacion; fin "Linky no arrancó publicado: volvió a la red interna."; fi
+  docker network rm linky-servidor_borde >/dev/null 2>&1 || true
+  bien "La regla de red está puesta"
+  despues="$(huellas)"
+  [ "$antes" = "$despues" ] || { sleep 5; despues="$(huellas)"; }
+  if [ "$antes" != "$despues" ]; then
+    printf 'Antes:\n%s\nDespués:\n%s\n' "$antes" "$despues" >&2
+    retirar_publicacion; fin "Lo que ya había en el 443 no responde igual: se quitó la regla y todo quedó como estaba."
+  fi
+  bien "${usa:-Lo que había en el 443} responde igual que antes desde la red privada"
+
+  tipo=nombre
+  if ! esperar_certificado; then
+    [ "$(motivo_certificado)" = negado ] || fin "Linky está publicado, pero sin certificado: $(explicar_certificado)"
+    aviso "La autoridad no da certificados para $nombre por ahora: Linky queda con la dirección IP."
+    tipo=ip; direccion_publica ip
+    compose up -d --wait --wait-timeout 300
+    esperar_certificado || fin "Linky está publicado, pero sin certificado: $(explicar_certificado)"
+  fi
+  if [ "$tipo" = ip ]; then bien "Certificado de corta duración para la IP; se renueva solo cada pocos días"; else bien "Certificado para $nombre; se renueva solo"; fi
+  paso "${V}Listo:${N} $(valor LINKY_PUBLICO_URL)"
+}
+red_plan() { local e; mapfile -t e < <(red_entorno); env "${e[@]}" bash "$RED_SCRIPT" plan; }
+
+# Deja a Linky solo en la red interna. Primero la regla: internet deja de llegar de inmediato.
+retirar_publicacion() {
+  red quitar || aviso "No se pudo quitar la regla de red: sudo bash $RED_SCRIPT quitar"
+  poner LINKY_PUBLICADO 0
+  compose up -d --wait --wait-timeout 300
+  docker network rm "$RED_DOCKER" >/dev/null 2>&1 || true
+}
+despublicar() {
+  [ -f "$ENV_FILE" ] || fin "Linky no está instalado aquí."
+  paso "Vuelta a la red interna"
+  retirar_publicacion || fin "Linky no arrancó: ./servidor.sh estado"
+  bien "Desde internet ya no se llega a Linky, y no quedan reglas suyas en la red"
+  paso "${V}Listo:${N} $(direccion)"
+}
 
 # ------------------------------------------------------------------------------------------------------- revisar
 
@@ -75,21 +310,25 @@ revisar() {
   [ -n "$nombre" ] && bien "Nombre: $nombre" || mal "Falta LINKY_SERVER_NAME."
   if [ -z "$ip" ]; then mal "Falta LINKY_SERVER_IP."
   elif ! ip -o -4 addr show | grep -qw "$ip"; then mal "La IP $ip no es de esta máquina (tiene $(ip_local))."
-  elif ! es_privada "$ip"; then mal "La IP $ip es pública: Linky solo atiende la red interna."
+  elif ! es_privada "$ip"; then mal "La IP $ip es pública: aquí va la de la red interna. Para abrir Linky a internet: ./servidor.sh publicar --ip $ip"
   else bien "IP: $ip"; fi
   local resuelve; resuelve="$(getent ahostsv4 "$nombre" 2>/dev/null | awk 'NR==1 {print $1}')"
   if [ -z "$resuelve" ]; then aviso "$nombre aún no existe en el DNS: pide un registro que apunte a $ip. Mientras tanto se entra por la IP."
   elif [ "$resuelve" = "$ip" ] || es_privada "$resuelve"; then bien "El DNS conoce $nombre"
   else aviso "El DNS lleva $nombre a $resuelve, no a $ip."; fi
   if [ -n "$(valor LINKY_GOOGLE_CLIENT_ID)" ]; then
-    [[ "$nombre" =~ \.(local|lan|internal|intranet|home|corp)$ ]] || [[ "$nombre" != *.* ]] && mal "Google no acepta el nombre $nombre: usa un dominio real, por ejemplo linky.empresa.com." || bien "Google: registra como URI de redirección https://$nombre$([ "$(puerto)" = 443 ] || echo ":$(puerto)")/"
+    local entrada; entrada="$(direccion)"; entrada="${entrada#https://}"; entrada="${entrada%%:*}"
+    [[ "$entrada" =~ \.(local|lan|internal|intranet|home|corp|[0-9]+)$ ]] || [[ "$entrada" != *.* ]] && mal "Google no acepta el nombre $entrada: usa un dominio real, por ejemplo linky.empresa.com." || bien "Google: registra como URI de redirección $(direccion)/"
   fi
   for p in "$(puerto)" "$(v="$(valor LINKY_HTTP_PORT)"; echo "${v:-80}")"; do
     if [ -n "$(compose ps -q proxy 2>/dev/null || true)" ]; then bien "Puerto $p: lo usa Linky"
-    elif command -v ss >/dev/null && ss -Hltn "sport = :$p" 2>/dev/null | grep -Eq "(^|[[:space:]])(0\.0\.0\.0|\*|\[::\]|$ip):$p"; then mal "El puerto $p ya lo usa otro programa."
+    elif command -v ss >/dev/null && ss -Hltn "sport = :$p" 2>/dev/null | grep -Eq "(^|[[:space:]])(0\.0\.0\.0|\*|\[::\]|$ip):$p"; then mal "El puerto $p ya lo usa otro programa. Elige otro: ./servidor.sh instalar $([ "$p" = "$(puerto)" ] && echo "--puerto 8443" || echo "--puerto-http 8080")"
     else bien "Puerto $p libre"; fi
   done
-  if [ -n "$tls" ] && [ "$tls" != internal ]; then revisar_certificado "$nombre"; else bien "Certificado: CA propia (hay que instalar linky-ca.crt en los equipos)"; fi
+  if [ -n "$tls" ] && [ "$tls" != internal ]; then revisar_certificado "$nombre"
+  elif publicado; then bien "Certificado de la red interna: CA propia"
+  else bien "Certificado: CA propia (hay que instalar linky-ca.crt en los equipos)"; fi
+  if publicado; then revisar_publicado; fi
   [ "$FALLAS" -eq 0 ]
 }
 
@@ -131,17 +370,21 @@ cuentas() { compose exec -T linky-web node /app/web/node_modules/tsx/dist/cli.mj
 respaldos() { compose exec -T linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts "$@"; }
 
 instalar() {
-  local nombre='' ip='' correo='' persona=''
+  local nombre='' ip='' correo='' persona='' https='' http=''
   while [ $# -gt 0 ]; do
     case "$1" in
       --servidor) nombre="${2:?falta el nombre}"; shift 2 ;;
       --ip) ip="${2:?falta la IP}"; shift 2 ;;
+      --puerto) https="${2:?falta el puerto}"; shift 2 ;;
+      --puerto-http) http="${2:?falta el puerto}"; shift 2 ;;
       --correo) correo="${2:?falta el correo}"; shift 2 ;;
       --nombre) persona="${2:?falta el nombre}"; shift 2 ;;
       *) fin "Opción desconocida: $1" ;;
     esac
   done
   configurar "$nombre" "$ip"
+  [ -z "$https" ] || poner LINKY_HTTPS_PORT "$https"
+  [ -z "$http" ] || poner LINKY_HTTP_PORT "$http"
   revisar || fin "Corrige lo marcado con ✖ y vuelve a correr ./servidor.sh instalar"
   paso "Instalación"
   crear_secretos
@@ -159,8 +402,7 @@ instalar() {
     paso "Primera cuenta"
     if cuentas lista | grep -qiF " $correo "; then bien "La cuenta $correo ya existe"; else cuentas admin --correo "$correo" --nombre "${persona:-$correo}"; fi
   fi
-  local p; p="$(puerto)"
-  paso "${V}Listo:${N} https://$(valor LINKY_SERVER_NAME)$([ "$p" = 443 ] || echo ":$p")"
+  paso "${V}Listo:${N} $(direccion)"
   [ -n "$correo" ] || echo "Crea la primera cuenta admin: ./servidor.sh instalar --correo persona@empresa.com --nombre \"Nombre Apellido\""
 }
 
@@ -201,6 +443,12 @@ restaurar_version() {
   salud
 }
 
+# La copia de la regla de red que corre la máquina queda igual a la de esta versión.
+renovar_red() {
+  if ! publicado || cmp -s "$RED_SCRIPT" "$RED_COPIA"; then return 0; fi
+  red instalar || aviso "No se pudo poner al día la regla de red (la anterior sigue puesta): ./servidor.sh publicar"
+}
+
 actualizar() {
   local forzar='' antes despues
   [ "${1:-}" != --forzar ] || forzar=1
@@ -221,6 +469,7 @@ actualizar() {
   fi
   if compose up -d --wait --wait-timeout 180 && salud; then
     bd 'DROP DATABASE IF EXISTS linky_descartada WITH (FORCE)'
+    renovar_red
     bien "Actualizado: $(git log -1 --format='%h %s')"
     return
   fi
@@ -235,12 +484,15 @@ volver() {
   paso "Vuelta a la versión anterior"
   restaurar_version || fin "No se pudo volver."
   bien "Funciona la versión $(git log -1 --format='%h %s')"
+  if publicado; then renovar_red
+  elif [ "$(valor LINKY_PUBLICADO)" = 1 ]; then aviso "Esta versión no sabe publicarse en internet: Linky quedó solo en la red interna."; fi
 }
 
 estado() {
   compose ps
   paso "Versión: $(git log -1 --format='%h %s')"
   salud && bien "Linky y su base responden" || mal "Linky no responde: docker compose --env-file $ENV_FILE -f compose.servidor.yml logs --tail 100 linky-web"
+  if publicado; then revisar_publicado; fi
   respaldos lista || true
   [ "$FALLAS" -eq 0 ]
 }
@@ -253,5 +505,7 @@ case "$orden" in
   actualizar) actualizar "$@" ;;
   volver) volver "$@" ;;
   estado) estado ;;
-  *) sed -n '2,9s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; [ -z "$orden" ] || exit 1 ;;
+  publicar) publicar "$@" ;;
+  despublicar) despublicar ;;
+  *) sed -n '2,11s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; [ -z "$orden" ] || exit 1 ;;
 esac

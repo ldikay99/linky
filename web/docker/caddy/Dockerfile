@@ -49,6 +49,7 @@ RUN apk upgrade --no-cache \
  && mkdir -p /data/caddy /config/caddy \
  && chown -R caddy:caddy /data /config
 COPY --chown=root:root --chmod=0444 Caddyfile /etc/caddy/Caddyfile
+COPY --chown=root:root --chmod=0444 modo/ /etc/caddy/modo/
 USER caddy
 EXPOSE 8080 8443
 HEALTHCHECK --interval=15s --timeout=3s --start-period=10s --retries=3 \

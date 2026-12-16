@@ -13,11 +13,13 @@ import type { KeyRing } from "../security/crypto.js";
 import { latestVersion, loadMigrations, pending, type Applied, type MigrationResult } from "./migrate.js";
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
+import { accessStore } from "./access.js";
 import { postgresAiStore } from "./ai.js";
 import { workStore } from "./work.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
+  accountKeys,
   DEFAULT_REMINDER_HOUR,
   isUuid,
   type DatabaseConfig,
@@ -254,7 +256,13 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     await pool.query("DELETE FROM sessions WHERE id_hash = $1", [idHash]);
   }
 
+  const access = accessStore(async (sql, params) => {
+    const r = await pool.query(sql, params);
+    return { rows: r.rows as Row[], count: r.rowCount ?? 0 };
+  });
+
   return {
+    ...access,
     backend: "postgres",
     migration,
     warnings,
@@ -377,6 +385,13 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     async clearThrottle(key) {
       await pool.query("DELETE FROM auth_throttle WHERE key = $1", [key]);
     },
+    async accountThrottle(hash) {
+      const r = (await pool.query("SELECT SUM(CASE WHEN key LIKE 'par:%' THEN 0 ELSE failures END) AS failures, MAX(last_failure_at) AS last, MAX(locked_until) AS until FROM auth_throttle WHERE key = $1 OR key LIKE $2 OR key LIKE $3", accountKeys(hash))).rows[0] as Row;
+      return r.last === null ? null : { failures: Number(r.failures), lastFailureAt: ms(r.last), lockedUntil: r.until === null ? null : ms(r.until) };
+    },
+    async clearAccountThrottle(hash) {
+      await pool.query("DELETE FROM auth_throttle WHERE key = $1 OR key LIKE $2 OR key LIKE $3", accountKeys(hash));
+    },
 
     // ---- sesiones
     async createSession(idHash, userId, csrfHash, ttlMs) {
@@ -402,6 +417,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       const t = Date.now();
       await pool.query("DELETE FROM sessions WHERE expires_at < $1 OR last_seen < $2", [at(t), at(t - idleMs)]);
       await pool.query("DELETE FROM auth_throttle WHERE last_failure_at < $1 AND (locked_until IS NULL OR locked_until < $2)", [at(t - THROTTLE_KEEP_MS), at(t)]);
+      await access.purgeAccess();
     },
 
     // ---- conversaciones
