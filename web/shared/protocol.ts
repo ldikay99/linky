@@ -71,7 +71,9 @@ export type NoticePart = {
   type: "notice";
   tone: "info" | "warn" | "error";
   text: string;
-  action?: "open-connectors" | "open-onboarding";
+  action?: "open-connectors" | "open-onboarding" | "open-chat";
+  /** Con open-chat: cuál de sus chats. */
+  chatId?: string;
 };
 
 export type TextPart = { type: "text"; text: string };

@@ -15,7 +15,7 @@ const SUGGESTIONS: Array<{ icon: IconName; title: string; text: string }> = [
   { icon: "plug", title: "Mis conexiones", text: "Revisa el estado de mis conexiones." },
 ];
 
-export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed, onToggleSidebar, banner, onMode }: { onMode: (m: PermissionMode) => void; banner?: ReactNode; chat: ChatState; session: SessionInfo; onOpenFile: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>) => void; sidebarCollapsed: boolean; onToggleSidebar: () => void }) {
+export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed, onToggleSidebar, banner, onMode }: { onMode: (m: PermissionMode) => void; banner?: ReactNode; chat: ChatState; session: SessionInfo; onOpenFile: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void; sidebarCollapsed: boolean; onToggleSidebar: () => void }) {
   const scroller = useRef<HTMLDivElement>(null);
   const composer = useRef<ComposerHandle>(null);
   const [stick, setStick] = useState(true);

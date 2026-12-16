@@ -316,6 +316,12 @@ export function createConnectors() {
     void serializedFor(user.id, () => cli(ws, ["google", "status"], { timeoutMs: 60_000 })).then((r) => r.ok && invalidate(user, "google"), () => undefined);
   }
 
+  /** Lo último que se supo de cada conector, en una línea y sin revisar nada. Vacío si aún no se ha mirado. */
+  const lines = (user: UserRow) => CONNECTOR_IDS.flatMap((id) => {
+    const c = known.get(user.id)?.get(id);
+    return c ? [`${c.name}: ${c.details.join(" ") || (c.state === "connected" ? "conectado" : "sin conectar")}`] : [];
+  });
+
   async function connectAzure(user: UserRow, ws: Workspace, input: { organizationUrl: string; pat: string; primary: boolean }) {
     const args = ["azure", "connect", "--org", input.organizationUrl.trim().replace(/\/$/, "")];
     if (input.primary) args.push("--primary");
@@ -428,7 +434,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { status, one, notices, invalidate, forget, connectAzure, disconnectAzure, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
+  return { status, one, lines, notices, invalidate, forget, connectAzure, disconnectAzure, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */

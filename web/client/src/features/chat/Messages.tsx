@@ -258,11 +258,11 @@ function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen }: { 
   );
 }
 
-function Notice({ part, onAction }: { part: NoticePart; onAction: (a: NonNullable<NoticePart["action"]>) => void }) {
+function Notice({ part, onAction }: { part: NoticePart; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void }) {
   if (part.action) {
     return (
-      <button type="button" className={`notice notice--${part.tone} notice--action`} onClick={() => onAction(part.action!)}>
-        <Icon name={part.action === "open-connectors" ? "plug" : "steps"} size={16} />
+      <button type="button" className={`notice notice--${part.tone} notice--action`} onClick={() => onAction(part.action!, part.chatId)}>
+        <Icon name={part.action === "open-connectors" ? "plug" : part.action === "open-chat" ? "chat" : "steps"} size={16} />
         <span>{part.text}</span>
         <Icon name="arrowRight" size={15} />
       </button>
@@ -324,7 +324,7 @@ function copyText(m: UiMessage) {
   return (m.parts ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
 }
 
-export const Message = memo(function Message({ m, streaming, busy, onDecide, onOpen, onAction, evidence, onEvidence }: { m: UiMessage; streaming: boolean; busy: boolean; onDecide: (id: string, a: boolean) => void; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>) => void; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void> }) {
+export const Message = memo(function Message({ m, streaming, busy, onDecide, onOpen, onAction, evidence, onEvidence }: { m: UiMessage; streaming: boolean; busy: boolean; onDecide: (id: string, a: boolean) => void; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void> }) {
   const toast = useToast();
   if (m.role === "user") {
     return (

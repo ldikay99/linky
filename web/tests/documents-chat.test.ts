@@ -108,9 +108,10 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
       expect(raw.toString("latin1")).not.toContain("word/document.xml");
       expect(raw.toString("latin1")).not.toContain("Informe de ventas");
     }
-    // El modelo recibe las dos herramientas y nunca un campo de aprobación.
-    const tools = (model.doStreamCalls[0] as { tools?: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> }).tools ?? [];
-    expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(["documento_crear", "documento_leer"]));
+    // Su esquema pesa: entra desde que el modelo la usa o la pide por su nombre, que siempre tiene en las instrucciones.
+    expect(JSON.stringify(model.doStreamCalls[0].prompt)).toMatch(/Herramientas que existen:[^"]*documento_crear, documento_leer/);
+    const tools = (model.doStreamCalls[1] as { tools?: Array<{ name: string; inputSchema: { properties?: Record<string, unknown> } }> }).tools ?? [];
+    expect(tools.map((x) => x.name)).toEqual(expect.arrayContaining(["documento_crear"]));
     expect(Object.keys(tools.find((x) => x.name === "documento_crear")!.inputSchema.properties ?? {})).toEqual(expect.arrayContaining(["formato", "titulo", "secciones", "hojas", "diapositivas"]));
   });
 

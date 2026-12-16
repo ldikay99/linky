@@ -9,12 +9,13 @@ import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import type { Ai } from "../ai/providers.js";
+import { FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import { describeAttachment } from "../files/describe.js";
 import type { Files } from "../files/files.js";
-import { APPROVALS, LABELS, buildToolSet, cardFor, runApproved, runTool, type ToolContext } from "../linky/tools.js";
+import { APPROVALS, LABELS, buildToolSet, cardFor, compact, pairsOf, runApproved, runTool, toolDocs, type ToolContext } from "../linky/tools.js";
 import { teamOf } from "../linky/access.js";
 import { clearEvidence } from "../linky/evidence.js";
 import { createRequests } from "../linky/requests.js";
@@ -30,14 +31,19 @@ import { answered, fillMissingResults } from "./pending.js";
 
 export type Emit = (e: StreamEvent) => void;
 
-/** hours: informe de horas (para la herramienta del equipo); sin él, uno nuevo. */
-export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work };
+/**
+ * hours: informe de horas (para la herramienta del equipo); sin él, uno nuevo. connections: lo último que se supo de los
+ * conectores de la persona (sin revisarlos de nuevo), para que la primera respuesta ya lo tenga en cuenta.
+ */
+export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work; connections?: (user: UserRow) => string[] };
 
-type StoredUserPart = { type: "text"; text: string } | { type: "attachment"; id: string; name: string; mediaType: string };
+type StoredUserPart = RulesPart | { type: "text"; text: string } | { type: "attachment"; id: string; name: string; mediaType: string };
 
 const TZ = process.env.LINKY_TZ || "America/Bogota";
 export const NEW_TITLE = "Nueva conversación";
 const HYDRATE_LAST_USER_TURNS = 4;
+/** Cuando lo que viaja pasa de aquí, los resultados de herramientas anteriores a los últimos turnos van recortados. */
+const TRIM_AT_CHARS = 20_000, TRIM_KEEP_TURNS = 3, TRIMMED_CHARS = 600;
 /** Veces seguidas que el modelo puede continuar tras escribir sin preguntar, en un mismo turno. */
 const MAX_AUTO_ROUNDS = 20;
 
@@ -82,22 +88,46 @@ export function aiErrorMessage(e: unknown): string {
   return MSG.aiFailed;
 }
 
+type ToolResult = { type: string; toolName?: string; output?: { type?: string; value?: unknown } };
+/** Un resultado viejo: basta el comienzo (la herramienta se puede volver a consultar). El historial guardado queda completo. */
+function trimResult(p: ToolResult): ToolResult {
+  const value = p.output?.value;
+  if (p.type !== "tool-result" || p.toolName === FIND_TOOL || typeof value !== "string" || value.length <= TRIMMED_CHARS) return p;
+  return { ...p, output: { ...p.output, value: `${value.slice(0, TRIMMED_CHARS)}\n…(resultado anterior recortado; vuelve a consultarlo si lo necesitas)` } };
+}
+/** Avanza el recorte por tramos, no en cada mensaje: así el comienzo que el proveedor reutiliza casi nunca cambia. */
+export function trimOldResults(history: StoredHistory): void {
+  const msgs = history.messages as Array<{ role: string; content: unknown }>;
+  const from = history.summarizedUpTo ?? 0;
+  const sent = msgs.slice(from).reduce((n, m, i) => n + msgSize(m.role === "tool" && from + i < (history.trimmedUpTo ?? 0) ? { ...m, content: (m.content as ToolResult[]).map(trimResult) } : m), 0);
+  if (sent <= TRIM_AT_CHARS) return;
+  const turn = msgs.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= from).at(-TRIM_KEEP_TURNS);
+  if (turn !== undefined) history.trimmedUpTo = Math.max(history.trimmedUpTo ?? 0, turn);
+}
+
 /** Convierte el historial guardado en mensajes del modelo; solo los últimos turnos llevan los bytes de adjuntos. */
 async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal?: AbortSignal): Promise<ModelMessage[]> {
   // Solo lo posterior al resumen: lo anterior viaja resumido en las instrucciones del sistema.
-  const msgs = (history.messages as Array<{ role: string; content: unknown }>).slice(history.summarizedUpTo ?? 0);
+  trimOldResults(history);
+  const from = history.summarizedUpTo ?? 0;
+  const msgs = (history.messages as Array<{ role: string; content: unknown }>).slice(from);
   const userIdx = msgs.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0);
   const recent = new Set(userIdx.slice(-HYDRATE_LAST_USER_TURNS));
   const out: ModelMessage[] = [];
   for (const [i, m] of msgs.entries()) {
     if (m.role !== "user" || !Array.isArray(m.content)) {
-      out.push(m as ModelMessage);
+      const old = m.role === "tool" && from + i < (history.trimmedUpTo ?? 0);
+      out.push((old ? { ...m, content: (m.content as ToolResult[]).map(trimResult) } : m) as ModelMessage);
       continue;
     }
     const parts: Exclude<UserContent, string> = [];
     for (const p of m.content as StoredUserPart[]) {
       if (p.type === "text") {
         parts.push({ type: "text", text: p.text });
+        continue;
+      }
+      if (p.type === "rules") {
+        if (p.ids.length) parts.push({ type: "text", text: `[Reglas de Linky para este pedido]\n${rulesText(p.ids)}` });
         continue;
       }
       const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
@@ -145,7 +175,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const conv = await deps.store.conversation(user.id, conversationId);
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
-    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal, evidenceUsed };
+    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
     scratch = ctx.ws;
     /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
     const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {
@@ -335,15 +365,23 @@ export async function compactHistory(deps: Deps, history: StoredHistory, signal?
   }
   history.summary = summary;
   history.summarizedUpTo = keep;
+  history.rules = undefined; // las que venían en lo resumido se vuelven a traer si hacen falta
   return true;
 }
 
 /** Permisos que siguen pendientes en la conversación, para que el asistente los recuerde. */
-async function pendingPermissions(deps: Deps, ctx: ToolContext): Promise<Array<{ id: string; title: string; summary: string }>> {
+async function pendingPermissions(deps: Deps, ctx: ToolContext): Promise<Array<{ id: string; tool: string; title: string; summary: string }>> {
   const ids = await deps.store.pendingApprovals(ctx.user.id, ctx.conversationId);
   const rows = await Promise.all(ids.slice(-5).map((id) => deps.store.approval(ctx.user.id, id)));
-  return rows.flatMap((r) => (r ? [{ id: r.id, title: APPROVALS[r.toolName]?.title ?? r.toolName, summary: String(r.input.summary ?? "") }] : []));
+  return rows.flatMap((r) => (r ? [{ id: r.id, tool: r.toolName, title: APPROVALS[r.toolName]?.title ?? r.toolName, summary: String(r.input.summary ?? "") }] : []));
 }
+
+/** Lo que mandó la persona en sus últimos mensajes. */
+const partsOfUser = (history: StoredHistory) =>
+  (history.messages as Array<{ role: string; content: unknown }>)
+    .filter((m) => m.role === "user" && Array.isArray(m.content))
+    .slice(-HYDRATE_LAST_USER_TURNS)
+    .flatMap((m) => m.content as Array<{ type: string }>);
 
 /** Un paso del modelo. true: pidió escrituras que ya se resolvieron sin preguntar y hay que dejarlo continuar. */
 async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: StoredHistory, sink: Sink, signal: AbortSignal): Promise<boolean> {
@@ -353,17 +391,35 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   }
   const lastUser = [...(history.messages as Array<{ role: string; content: unknown }>)].reverse().find((m) => m.role === "user");
   const query = transcriptOf(lastUser ? [lastUser] : []).slice(0, 2_000);
-  const facts = await deps.memory.contextFacts(user.id, query).catch(() => []);
-  const { permissionMode } = (await deps.store.userById(user.id)) ?? user;
-  const pending = await pendingPermissions(deps, ctx);
+  // Todo lo que arma las instrucciones va a la vez; el vector del mensaje se pide una sola vez y sirve para todo.
+  const vector = deps.memory.vectorOf(user.id, queryOf(history));
+  const [facts, row, pending, q] = await Promise.all([
+    deps.memory.contextFacts(user.id, query, vector).catch(() => []),
+    deps.store.userById(user.id),
+    pendingPermissions(deps, ctx),
+    vector,
+  ]);
+  const { permissionMode } = row ?? user;
+  const tools = buildToolSet(ctx);
+  const withFiles = partsOfUser(history).some((p) => p.type === "attachment");
+  const selection = (ctx.selection = select(history, toolDocs(tools), {
+    pairs: pairsOf,
+    extra: [...(pending.length ? ["permiso_retirar", ...pending.map((p) => p.tool)] : []), ...(withFiles ? ["attachment_path"] : [])],
+    vector: q,
+    embedder: deps.ai.embedder,
+    onUsage: (n) => deps.ai.embedUsed?.(user.id, n),
+  }));
+  ctx.linkChat = (c) => sink.pushPart({ type: "notice", tone: "info", text: `De otro chat: «${c.title}»`, action: "open-chat", chatId: c.id });
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version });
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
-    model: deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!,
-    system: systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending }),
+    model: showOnly(deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!, selection.tools),
+    system: systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names, connections: deps.connections?.(user) }),
     messages: await hydrate(history, deps, user, signal),
-    tools: buildToolSet(ctx),
+    tools,
+    // La que el modelo usó sin tenerla a la vista queda para los pasos siguientes.
+    prepareStep: ({ steps }) => void selection.open(steps.at(-1)?.toolCalls.map((c) => c.toolName) ?? []),
     stopWhen: stepCountIs(deps.config.ai.maxSteps),
     abortSignal: signal,
   });
@@ -374,6 +430,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
         sink.pushText(part.text);
         break;
       case "tool-call":
+        // La búsqueda interna de herramientas no le dice nada a la persona.
+        if (part.toolName === FIND_TOOL) break;
         if (APPROVALS[part.toolName]) {
           approvalCalls.push({ toolCallId: part.toolCallId, toolName: part.toolName, input: (part.input ?? {}) as Record<string, unknown> });
         } else {
@@ -382,11 +440,13 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
         }
         break;
       case "tool-result": {
+        if (!started.has(part.toolCallId)) break;
         const out = typeof part.output === "string" ? part.output : JSON.stringify(part.output);
         sink.patchTool(part.toolCallId, { status: out.startsWith("ERROR:") ? "error" : "done", output: clip(out, 20_000), ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
         break;
       }
       case "tool-error":
+        if (!started.has(part.toolCallId)) break;
         // Un error interno de una herramienta no se muestra (rutas, trazas): solo los esperados.
         sink.patchTool(part.toolCallId, { status: "error", output: isExpected(part.error) ? part.error.message : MSG.internal, ms: Date.now() - (started.get(part.toolCallId) ?? Date.now()) });
         break;
@@ -444,7 +504,7 @@ async function applyApproved(toolName: string, input: Record<string, unknown>, c
   const r = await runApproved(toolName, args, ctx);
   return {
     patch: { status: r.ok ? "approved" : r.uncertain ? "uncertain" : "failed", result: clip(r.text, 20_000), ...(r.outcome ? { outcome: r.outcome } : {}) },
-    value: r.ok ? clip(r.text, 60_000) : `ERROR: ${clip(r.text, 8000)}`,
+    value: r.ok ? clip(compact(r.text), 60_000) : `ERROR: ${clip(compact(r.text), 8000)}`,
   };
 }
 

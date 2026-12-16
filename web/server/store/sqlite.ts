@@ -436,6 +436,22 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         writeTerms(m.userId, m.id, idx);
       });
     },
+    async updateFact(userId, id, text, vector) {
+      const idx = memoryIndex(sealed, userId, "fact", text);
+      let ok = false;
+      tx(() => {
+        ok =
+          Number(
+            db
+              .prepare("UPDATE memories SET text = ?, vector = ?, created_at = ?, terms = ?, digest = ? WHERE id = ? AND user_id = ? AND kind = 'fact'")
+              .run(sealed.memoryText.seal(userId, id, text), vector ? sealed.memoryVector.seal(userId, id, vector) : null, now(), idx.length, idx.digest, id, userId).changes,
+          ) === 1;
+        if (!ok) return;
+        db.prepare("DELETE FROM memory_terms WHERE memory_id = ? AND user_id = ?").run(id, userId);
+        writeTerms(userId, id, idx);
+      });
+      return ok;
+    },
     async memories(userId, kind, limit = 5000) {
       const rows = (
         kind

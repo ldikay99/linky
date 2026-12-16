@@ -129,11 +129,15 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const toggleSidebar = useCallback(() => (isMobile.current.matches ? setMobileOpen((o) => !o) : setCollapsed((c) => !c)), []);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
   const onOpenFile = useCallback((a: Attachment, all: Attachment[]) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) }), []);
-  const onAction = useCallback((a: "open-connectors" | "open-onboarding") => {
-    if (a === "open-connectors") return setPanel({ id: "connectors" });
-    setOnboardingAt(undefined);
-    setOnboarding(true);
-  }, []);
+  const onAction = useCallback(
+    (a: "open-connectors" | "open-onboarding" | "open-chat", chatId?: string) => {
+      if (a === "open-chat") return void (chatId && open(chatId));
+      if (a === "open-connectors") return setPanel({ id: "connectors" });
+      setOnboardingAt(undefined);
+      setOnboarding(true);
+    },
+    [open],
+  );
 
   const openLink = useCallback(
     (link: NoticeLink) => {

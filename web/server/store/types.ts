@@ -120,6 +120,11 @@ export type StoredHistory = {
   riporApplied?: string[];
   summary?: string;
   summarizedUpTo?: number;
+  /** Herramientas a la vista en la conversación, en orden, y reglas que trajo el propio asistente (ver ai/select.ts). */
+  tools?: string[];
+  rules?: string[];
+  /** Hasta qué mensaje los resultados de herramientas viajan recortados (ver chat/engine.ts). */
+  trimmedUpTo?: number;
 };
 
 export type StoredConversation = { title: string; transcript: UiMessage[]; history: StoredHistory; updatedAt: number };
@@ -236,6 +241,8 @@ export interface Store extends AiStore, WorkStore {
   // ---- memoria (texto y vector cifrados: un vector también puede revelar el contenido)
   /** Guarda la fila y su entrada en el índice de términos (huellas HMAC de la persona) en la misma transacción. */
   addMemory(m: NewMemory): Promise<void>;
+  /** Cambia el texto de un recuerdo (y su índice) y lo deja como el más reciente. false: no existe o no es un recuerdo suyo. */
+  updateFact(userId: string, id: string, text: string, vector: number[] | null): Promise<boolean>;
   searchMemories(userId: string, query: string, opts: MemorySearch): Promise<MemoryCandidate[]>;
   /** Id del recuerdo con las mismas palabras (sin tildes, mayúsculas ni palabras vacías), o null. */
   findFact(userId: string, text: string): Promise<string | null>;

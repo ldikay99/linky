@@ -155,7 +155,7 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
     expect(toDeepseek).not.toContain('"type":"file"');
     await settle();
     const used = await t.store.aiUsage("2000-01-01");
-    expect(used.map((u) => `${u.provider}:${u.purpose}`).sort()).toEqual(["deepseek:chat", "gemini:adjuntos"]);
+    expect(used.map((u) => `${u.provider}:${u.purpose}`).sort()).toEqual(["deepseek:chat", "gemini:adjuntos", "gemini:memoria"]); // los vectores del mensaje: memoria, herramientas y reglas
     // La lectura se reutiliza: en el siguiente turno no se vuelve a pagar.
     const before = calls.filter((c) => c.provider === "gemini").length;
     expect(await hub.readAttachment!(user.id, { ...png, id: f.id })).toBe("respuesta de gemini");

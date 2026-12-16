@@ -581,6 +581,25 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         await writeTerms(db, m.userId, m.id, idx);
       });
     },
+    async updateFact(userId, id, text, vector) {
+      if (!isUuid(id)) return false;
+      const idx = memoryIndex(sealed, userId, "fact", text);
+      return asUser(userId, async (db) => {
+        const r = await db.query("UPDATE memories SET text = $1, vector = $2, created_at = $3, terms = $4, digest = $5 WHERE id = $6 AND user_id = $7 AND kind = 'fact'", [
+          sealed.memoryText.seal(userId, id, text),
+          vector ? sealed.memoryVector.seal(userId, id, vector) : null,
+          at(),
+          idx.length,
+          idx.digest,
+          id,
+          userId,
+        ]);
+        if (r.rowCount !== 1) return false;
+        await db.query("DELETE FROM memory_terms WHERE memory_id = $1 AND user_id = $2", [id, userId]);
+        await writeTerms(db, userId, id, idx);
+        return true;
+      });
+    },
     memories: (userId, kind, limit = 5000) =>
       asUser(userId, async (db) => {
         const rows = (

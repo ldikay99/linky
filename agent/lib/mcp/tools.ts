@@ -72,7 +72,7 @@ const DEFINITIONS: ToolDef[] = [
     timeoutMs: 270_000,
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
-  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), PAT por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO, cada una con su arreglo; el estado de cada regla está en report_rules), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
+  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), token de Azure (PAT) por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO, cada una con su arreglo; el estado de cada regla está en report_rules), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   {
     name: "linky_reminders",
     description:
@@ -459,7 +459,7 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "azure_delete",
     description:
-      "Sin approved muestra qué se borraría y su snapshotHash; con approved=true y ese snapshot lo envía a la papelera (solo si la persona lo pidió). Si el work item cambió o es otro, se rechaza.",
+      "Borra una HU o Task (va a la papelera). Sin approved muestra qué se borraría y su snapshotHash; con approved=true y ese snapshot lo envía a la papelera (solo si la persona lo pidió). Si el work item cambió o es otro, se rechaza.",
     properties: {
       id: num("ID del work item."),
       snapshot: str("snapshotHash del preview (con approved)."),
@@ -536,7 +536,7 @@ function checkParams(t: ToolDef, p: Record<string, unknown>): void {
     const prop = t.properties[key];
     if (!prop || v === undefined || v === null) continue;
     const ok =
-      prop.type === "string" ? typeof v === "string" && (!prop.enum || prop.enum.includes(v)) && (!prop.pattern || new RegExp(prop.pattern).test(v))
+      prop.type === "string" ? (typeof v === "string" || (typeof v === "number" && Number.isFinite(v) && !prop.enum && !prop.pattern)) && (!prop.enum || prop.enum.includes(String(v))) && (!prop.pattern || new RegExp(prop.pattern).test(String(v)))
       : prop.type === "number" ? isNumeric(v)
       : prop.type === "boolean" ? typeof v === "boolean"
       : prop.type === "array" ? Array.isArray(v) && v.every(prop.items?.type === "object" ? isPlainObject : (x) => typeof x === "string")
