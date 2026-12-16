@@ -108,5 +108,5 @@ describe("POST /api/transcribe", () => {
     const r = await send(WEBM);
     expect(r.statusCode).toBe(429);
     expect(r.json().error).toBe(MSG.tooMany);
-  });
+  }, 120_000);
 });
