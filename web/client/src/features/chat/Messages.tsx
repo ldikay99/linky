@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useState } from "react";
-import type { ApprovalPart, Attachment, NoticePart, ToolPart, UiMessage } from "../../../../shared/protocol";
+import type { ApprovalPart, Attachment, EvidenceEdit, NoticePart, ToolPart, UiMessage } from "../../../../shared/protocol";
 import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
@@ -64,7 +64,91 @@ function FieldValue({ value }: { value: string }) {
   );
 }
 
-function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: (id: string, approve: boolean) => void; busy: boolean }) {
+/** Lo que una tarjeta de Task necesita saber de la conversación para cambiar sus fotos: las fotos y las otras tarjetas pendientes. */
+export type EvidenceContext = { photos: Attachment[]; cards: ApprovalPart[] };
+
+/** Las fotos de evidencia de una Task: a qué Task van, y antes de permitir se pasan a otra, se quitan o se agregan. */
+function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPart; ctx: EvidenceContext; onEdit: (approvalId: string, change: EvidenceEdit) => Promise<void>; onOpen: (a: Attachment, all: Attachment[]) => void; locked: boolean }) {
+  const items = part.evidence ?? [];
+  const [working, setWorking] = useState(false);
+  const editable = part.status === "pending" && !part.auto && !part.blocked && !locked && !part.evidenceLocked;
+  const others = ctx.cards.filter((c) => c.id !== part.id);
+  const addable = ctx.photos.filter((p) => !items.some((e) => e.id === p.id));
+  const run = async (change: EvidenceEdit) => {
+    setWorking(true);
+    try {
+      await onEdit(part.id, change);
+    } finally {
+      setWorking(false);
+    }
+  };
+  const asAttachment = (e: { id: string; name: string; mediaType: string }): Attachment => ctx.photos.find((p) => p.id === e.id) ?? { id: e.id, name: e.name, mediaType: e.mediaType, kind: "image", size: 0 };
+  if (!items.length && !editable) return null;
+  return (
+    <div className="approval__evidence" aria-label="Fotos de evidencia">
+      <p className="approval__evidence-head">
+        Fotos de evidencia{part.target ? <> · van a <strong>{part.target}</strong></> : null}{part.evidenceLocked ? " · cada una va a su actividad" : ""}
+      </p>
+      {items.length > 0 ? (
+        <ul className="evidence">
+          {items.map((e) => (
+            <li key={e.id} className="evidence__item">
+              <EvidenceThumb photo={asAttachment(e)} onOpen={(a) => onOpen(a, items.map(asAttachment))} />
+              <span className="evidence__name" title={e.name}>
+                {e.name}
+                {e.to && <span className="evidence__to"> → {e.to}</span>}
+              </span>
+              {editable && (
+                <span className="evidence__actions">
+                  {others.length > 0 && (
+                    <div className="select select--sm">
+                      <select aria-label={`Pasar ${e.name} a otra Task`} value="" disabled={working} onChange={(ev) => ev.target.value && void run({ attachmentId: e.id, to: ev.target.value })}>
+                        <option value="">Pasar a otra Task…</option>
+                        {others.map((c) => (
+                          <option key={c.id} value={c.id}>
+                            {c.target ?? "Otra Task"}
+                          </option>
+                        ))}
+                      </select>
+                      <Icon name="chevronDown" size={14} className="select__chevron" />
+                    </div>
+                  )}
+                  <IconButton icon="x" size="sm" label={`Quitar ${e.name}`} disabled={working} onClick={() => void run({ attachmentId: e.id, to: null })} />
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="muted small">Esta Task no lleva fotos.</p>
+      )}
+      {editable && addable.length > 0 && (
+        <div className="select select--sm evidence__add">
+          <select aria-label="Agregar una foto a esta Task" value="" disabled={working} onChange={(ev) => ev.target.value && void run({ attachmentId: ev.target.value, to: part.id })}>
+            <option value="">Agregar una foto…</option>
+            {addable.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.name}
+              </option>
+            ))}
+          </select>
+          <Icon name="chevronDown" size={14} className="select__chevron" />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function EvidenceThumb({ photo, onOpen }: { photo: Attachment; onOpen: (a: Attachment) => void }) {
+  const url = useFileUrl(photo.id, true);
+  return (
+    <button type="button" className="evidence__thumb" onClick={() => onOpen(photo)} aria-label={`Abrir ${photo.name}`}>
+      {url ? <img src={url} alt="" decoding="async" /> : <span className="att__loading" aria-hidden="true" />}
+    </button>
+  );
+}
+
+function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen }: { part: ApprovalPart; onDecide: (id: string, approve: boolean) => void; busy: boolean; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void>; onOpen: (a: Attachment, all: Attachment[]) => void }) {
   const [choice, setChoice] = useState<boolean | null>(null);
   const titleId = useId();
   const pending = part.status === "pending";
@@ -123,6 +207,7 @@ function ApprovalCard({ part, onDecide, busy }: { part: ApprovalPart; onDecide: 
           </ul>
         )
       )}
+      {part.evidence !== undefined && <EvidencePanel part={part} ctx={evidence} onEdit={onEvidence} onOpen={onOpen} locked={busy} />}
       {!!part.warnings?.length && (
         <ul className="approval__warnings">
           {part.warnings.map((w, i) => (
@@ -257,7 +342,7 @@ function copyText(m: UiMessage) {
   return (m.parts ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
 }
 
-export const Message = memo(function Message({ m, streaming, busy, onDecide, onOpen, onAction }: { m: UiMessage; streaming: boolean; busy: boolean; onDecide: (id: string, a: boolean) => void; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>) => void }) {
+export const Message = memo(function Message({ m, streaming, busy, onDecide, onOpen, onAction, evidence, onEvidence }: { m: UiMessage; streaming: boolean; busy: boolean; onDecide: (id: string, a: boolean) => void; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>) => void; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void> }) {
   const toast = useToast();
   if (m.role === "user") {
     return (
@@ -293,7 +378,7 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
             case "tool":
               return <ToolCard key={p.id} part={p} />;
             case "approval":
-              return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} />;
+              return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} evidence={evidence} onEvidence={onEvidence} onOpen={onOpen} />;
             case "notice":
               return <Notice key={i} part={p} onAction={onAction} />;
           }

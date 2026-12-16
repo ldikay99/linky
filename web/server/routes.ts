@@ -15,6 +15,7 @@ import { isExpected } from "./errors.js";
 import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
+import { editEvidence } from "./linky/evidenceEdit.js";
 import type { Connectors } from "./linky/connectors.js";
 import { createHoursReports, type HoursReports } from "./linky/hoursReport.js";
 import { uncertainWrites } from "./linky/uncertain.js";
@@ -348,6 +349,19 @@ export function registerRoutes(
     });
   });
 
+  // ---- fotos de evidencia en la tarjeta de permiso de una Task: quitarla, pasarla a otra o agregar una
+  app.post<{ Params: { id: string }; Body: unknown }>("/api/approvals/:id/evidence", perMinute(60), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const body = parse(Schemas.evidenceEdit, req.body, reply);
+    if (!body) return;
+    const u = user(req);
+    // Con un turno en curso en esa conversación no se toca: guardaría encima de lo que el turno va escribiendo.
+    const row = await store.approval(u.id, id);
+    if (row && jobs.isWorking(u.id, row.conversationId)) return bad(reply, MSG.busyConversation, 409);
+    return { parts: await editEvidence(deps, u, id, body) };
+  });
+
   // ---- archivos
   app.post("/api/files", perMinute(60), async (req, reply) => {
     const t0 = Date.now();
@@ -360,7 +374,7 @@ export function registerRoutes(
     const ms = Date.now() - t0;
     // Diagnóstico sin datos de la persona: solo tamaño, tipo y tiempo.
     (ms > 5_000 ? req.log.warn : req.log.info).call(req.log, { upload: { bytes: bytes.length, type: row.mediaType, ms } }, "adjunto recibido");
-    return { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size } satisfies Attachment;
+    return { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size, ...(row.note ? { note: row.note } : {}) } satisfies Attachment;
   });
 
   app.get<{ Params: { id: string }; Querystring: { download?: string } }>("/api/files/:id", async (req, reply) => {

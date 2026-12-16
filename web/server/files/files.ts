@@ -7,22 +7,33 @@
  * - Cuota por persona (bytes y número de archivos), comprobada de forma atómica al registrar.
  * - Mantenimiento (al arrancar y cada hora): recifra los adjuntos del formato anterior (`files/<persona>/<id>.bin`),
  *   purga los vencidos y los que ninguna conversación usa, y borra del disco lo que no tiene registro.
- * Vista previa y extracción de texto para el modelo (Word, Excel, CSV, texto); PDF e imágenes van directo.
+ * Al recibir un archivo se valida por su contenido (sniff.ts): se rechazan los comprimidos y lo desconocido, y las
+ * imágenes que la IA y Azure no leen (HEIC, AVIF, TIFF, BMP, ICO, RAW…) se convierten a JPEG o PNG antes de guardarlas.
+ * Todo lo pesado corre en un hilo aparte con tiempo y memoria acotados (isolate.ts).
+ * Vista previa y texto para el modelo de cada documento (Word, Excel, PowerPoint, OpenDocument, RTF, Apple, correos,
+ * texto…): lo que se pudo leer y, tal cual, lo que no (extract/). PDF e imágenes van directo al modelo.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs/promises";
 import path from "node:path";
+import { ARCHIVE_EXT } from "../../shared/archives.js";
 import { MSG } from "../../shared/messages.js";
-import type { FilePreview } from "../../shared/protocol.js";
+import type { FileKind, FilePreview } from "../../shared/protocol.js";
 import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
 import { isUuid } from "../store/types.js";
-import { safeName, sniff } from "./sniff.js";
+import { createIsolate, IsolateError, type IsolateOptions } from "./isolate.js";
+import { extOf, inspect, nameFor, safeName } from "./sniff.js";
+import { parseDelimited as parseDelimitedRows, readText } from "./extract/text.js";
+import type { Converted, Derived, Failure, ImageFamily, JobResult } from "./extract/types.js";
 
-const MAX_ROWS = 2000;
-const MAX_COLS = 60;
-const MAX_TEXT = 400_000;
+export { parseDelimitedRows as parseDelimited };
+
+/** Cuánto texto leído se guarda en memoria para no volver a procesar el archivo en cada turno (bytes aproximados). */
+const DERIVED_CACHE_BYTES = 24 * 1024 * 1024;
+/** Documentos que se leen al subirlos: así la persona sabe ya si el asistente podrá verlos. */
+const EAGER: ReadonlySet<FileKind> = new Set(["word", "sheet", "slides", "doc", "email"]);
 
 const HOUR = 3600_000;
 const DAY = 24 * HOUR;
@@ -43,7 +54,15 @@ export type FilesOptions = {
   diskGraceMs?: number;
   /** Reloj (pruebas). */
   now?: () => number;
+  /** Hilos de proceso de archivos: cuántos a la vez, tiempo y memoria máximos (pruebas). */
+  isolate?: IsolateOptions;
 };
+
+/** Lo que se pudo leer de un adjunto. failure: no se pudo leer nada y por qué. */
+export type Readable = { derived: Derived | null; failure?: Failure };
+
+/** Un adjunto recién guardado; `note` dice qué hizo el servidor con él o qué no pudo leer. */
+export type SavedFile = FileRow & { note?: string };
 
 export type Maintenance = { users: number; upgraded: number; missing: number; failed: number; purged: number; swept: number };
 
@@ -64,6 +83,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   const orphanGraceMs = opts.orphanGraceMs ?? DAY;
   const diskGraceMs = opts.diskGraceMs ?? HOUR;
   const quota = opts.quota ?? null;
+  const isolate = createIsolate(opts.isolate);
 
   /** Carpeta de la persona: no revela su id y solo se calcula con su clave. */
   const dirOf = (userId: string) => path.join(root, keys.mac(userId, "files-mac", "carpeta-de-adjuntos"));
@@ -109,11 +129,53 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return exceeded === "files" ? expected(MSG.fileQuotaCount(q.maxFiles), 422) : expected(MSG.fileQuotaBytes(formatSize(usage.bytes), formatSize(q.maxBytes)), 413);
   }
 
-  async function save(userId: string, originalName: string, bytes: Buffer): Promise<FileRow> {
-    if (!bytes.length) throw expected(MSG.fileMissing, 400);
-    if (opts.maxUploadBytes && bytes.length > opts.maxUploadBytes) throw expected(MSG.fileTooBig(Math.round(opts.maxUploadBytes / 1024 / 1024)), 413);
-    const kind = sniff(bytes, originalName);
-    if (!kind) throw expected(MSG.fileType, 415);
+  /** El trabajo pesado va en un hilo aparte; si se cuelga, se queda sin memoria o muere, la persona recibe un mensaje claro. */
+  async function work(job: { op: "convert"; bytes: Uint8Array; family: ImageFamily; fromExt: string } | { op: "derive"; bytes: Uint8Array; ext: string; mediaType: string; name: string }): Promise<JobResult | "heavy" | "damaged"> {
+    try {
+      return await isolate.run<JobResult>(job);
+    } catch (e) {
+      if (e instanceof IsolateError) return e.reason === "crash" ? "damaged" : "heavy";
+      throw e;
+    }
+  }
+
+  async function convert(name: string, bytes: Buffer, family: ImageFamily, fromExt: string): Promise<Converted> {
+    const r = await work({ op: "convert", bytes, family, fromExt });
+    if (r === "heavy") throw expected(MSG.fileHeavy(name), 413);
+    if (r === "damaged") throw expected(MSG.fileDamaged(name), 422);
+    if (!("converted" in r)) {
+      const failure = r.ok ? "damaged" : r.failure;
+      throw expected(failure === "heavy" ? MSG.fileHeavy(name) : failure === "unsupported" ? MSG.fileUnreadable(name) : MSG.fileDamaged(name), failure === "heavy" ? 413 : 422);
+    }
+    return r.converted;
+  }
+
+  async function save(userId: string, originalName: string, input: Buffer): Promise<SavedFile> {
+    if (!input.length) throw expected(MSG.fileMissing, 400);
+    if (opts.maxUploadBytes && input.length > opts.maxUploadBytes) throw expected(MSG.fileTooBig(Math.round(opts.maxUploadBytes / 1024 / 1024)), 413);
+    const label = safeName(originalName);
+    const verdict = inspect(input, originalName);
+    if (!verdict.ok) {
+      if (verdict.why === "archive") {
+        const ext = extOf(originalName);
+        throw expected(MSG.fileArchive(label, verdict.label ?? "zip", ext && ext !== "zip" && !(ARCHIVE_EXT as readonly string[]).includes(ext) ? ext : undefined), 415);
+      }
+      if (verdict.why === "heavy") throw expected(MSG.fileHeavy(label), 413);
+      if (verdict.why === "damaged") throw expected(MSG.fileDamaged(label), 422);
+      throw expected(verdict.why === "empty" ? MSG.fileMissing : MSG.fileType, verdict.why === "empty" ? 400 : 415);
+    }
+    let kind = verdict.file;
+    let bytes: Buffer = input;
+    let note: string | undefined;
+    let name = nameFor(label, kind);
+    if (kind.convert) {
+      // HEIC, AVIF, TIFF, BMP, ICO y RAW no los leen ni la IA ni Azure: se guarda la copia en JPEG o PNG.
+      const c = await convert(label, input, kind.convert, extOf(originalName));
+      bytes = Buffer.from(c.bytes.buffer, c.bytes.byteOffset, c.bytes.byteLength);
+      kind = { mediaType: c.mediaType, kind: "image", ext: c.ext };
+      name = nameFor(label, kind);
+      note = c.note;
+    }
     if (quota) {
       // Aviso rápido antes de cifrar; la comprobación que cuenta es la atómica de addFile.
       const usage = await store.fileUsage(userId);
@@ -121,7 +183,6 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       if (usage.bytes + bytes.length > quota.maxBytes) throw quotaError("bytes", usage, quota);
     }
     const id = randomUUID();
-    let name = safeName(originalName);
     if (!/\.[a-z0-9]{1,8}$/i.test(name)) name = `${name}.${kind.ext}`;
     const blob = newBlob();
     const file = blobPath(userId, blob);
@@ -134,7 +195,13 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       await rm(file, { force: true });
       throw e;
     }
-    return row;
+    // Lo que el asistente podrá leer, a la vista desde el primer momento.
+    if (EAGER.has(row.kind as FileKind)) {
+      const r = await readable(row, bytes).catch(() => null);
+      if (r && !r.derived) note = [note, r.failure === "heavy" ? MSG.fileHeavy(name) : MSG.fileUnseen].filter(Boolean).join(". ");
+      else if (r?.derived && !hasContent(r.derived)) note = [note, MSG.fileUnseen].filter(Boolean).join(". ");
+    }
+    return note ? { ...row, note } : row;
   }
 
   async function openRow(row: FileRow): Promise<Buffer | null> {
@@ -160,24 +227,101 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return row && bytes ? { row, bytes } : null;
   }
 
+  // ---- lo que se puede leer de cada adjunto (se calcula una vez y queda en memoria; nunca en disco sin cifrar)
+  const cache = new Map<string, { value: Readable; size: number }>();
+  const inflight = new Map<string, Promise<Readable>>();
+  let cached = 0;
+
+  const sizeOf = (d: Derived) =>
+    (d.text?.length ?? 0) * 2 + (d.html?.length ?? 0) * 2 + (d.preview?.bytes.byteLength ?? 0) + (d.sheets ?? []).reduce((n, sh) => n + sh.rows.reduce((m, r) => m + r.length * 24, 0), 0) + 256;
+
+  /** Tiene algo que el asistente pueda leer (texto, hojas, html o vista previa). */
+  const hasContent = (d: Derived) => Boolean(d.text?.trim() || d.html || d.sheets?.some((sh) => sh.rows.some((r) => r.some(Boolean))) || d.preview);
+
+  async function compute(row: FileRow, bytes: Buffer): Promise<Readable> {
+    // El texto corriente no necesita un hilo aparte: es decodificar bytes ya acotados por el tamaño máximo.
+    if (row.kind === "text" && !/^(csv|tsv|svg)$/.test(extOf(row.name)) && row.mediaType !== "image/svg+xml") return { derived: readText(bytes) };
+    const r = await work({ op: "derive", bytes, ext: canonicalExt(row), mediaType: row.mediaType, name: row.name });
+    if (r === "heavy") return { derived: null, failure: "heavy" };
+    if (r === "damaged") return { derived: null, failure: "damaged" };
+    if ("derived" in r) return { derived: r.derived };
+    return { derived: null, failure: r.ok ? "damaged" : r.failure };
+  }
+
+  /** La extensión canónica que pide el lector: la del contenido, que quedó en el nombre al guardar. */
+  const canonicalExt = (row: FileRow) => {
+    const ext = extOf(row.name);
+    const known: Record<string, string> = { "application/msword": "doc", "application/vnd.ms-excel": "xls", "application/vnd.ms-powerpoint": "ppt", "application/vnd.ms-outlook": "msg", "message/rfc822": "eml", "application/rtf": "rtf" };
+    if (known[row.mediaType]) return known[row.mediaType];
+    if (row.mediaType.endsWith("wordprocessingml.document")) return "docx";
+    if (row.mediaType.endsWith("spreadsheetml.sheet")) return "xlsx";
+    if (row.mediaType.endsWith("presentationml.presentation")) return "pptx";
+    if (row.mediaType.includes("opendocument.text")) return "odt";
+    if (row.mediaType.includes("opendocument.spreadsheet")) return "ods";
+    if (row.mediaType.includes("opendocument.presentation")) return "odp";
+    if (row.mediaType.includes("binary.macroEnabled")) return "xlsb";
+    if (row.mediaType.startsWith("application/vnd.apple.")) return row.mediaType.endsWith("keynote") ? "key" : row.mediaType.endsWith("numbers") ? "numbers" : "pages";
+    if (row.mediaType === "image/svg+xml") return "svg";
+    return ext;
+  };
+
+  async function readable(row: FileRow, bytes?: Buffer): Promise<Readable> {
+    const key = `${row.userId}:${row.id}`;
+    const hit = cache.get(key);
+    if (hit) {
+      cache.delete(key);
+      cache.set(key, hit); // más reciente
+      return hit.value;
+    }
+    let p = inflight.get(key);
+    if (!p) {
+      p = (async () => {
+        const data = bytes ?? (await openRow(row));
+        if (!data) return { derived: null, failure: "damaged" as const };
+        const value = await compute(row, data);
+        const size = value.derived ? sizeOf(value.derived) : 256;
+        cache.set(key, { value, size });
+        cached += size;
+        for (const [k, v] of cache) {
+          if (cached <= DERIVED_CACHE_BYTES || k === key) break;
+          cache.delete(k);
+          cached -= v.size;
+        }
+        return value;
+      })().finally(() => inflight.delete(key));
+      inflight.set(key, p);
+    }
+    return p;
+  }
+
+  /** Lo que se pudo leer del adjunto de la persona (null si no es suyo o no existe). */
+  async function derived(userId: string, id: string): Promise<Readable | null> {
+    const row = await store.file(userId, id);
+    return row ? readable(row) : null;
+  }
+
+  const forget = (userId: string, ids: string[]) => {
+    for (const id of ids) {
+      const v = cache.get(`${userId}:${id}`);
+      if (v) cached -= v.size;
+      cache.delete(`${userId}:${id}`);
+    }
+  };
+
   async function preview(userId: string, id: string): Promise<FilePreview | null> {
-    const f = await read(userId, id);
-    if (!f) return null;
-    const { row, bytes } = f;
-    if (row.mediaType.endsWith("wordprocessingml.document")) {
-      const mammoth = await import("mammoth");
-      const { value } = await mammoth.convertToHtml({ buffer: bytes });
-      return { kind: "html", html: value }; // el cliente lo sanea (DOMPurify) antes de mostrarlo
-    }
-    if (row.mediaType.endsWith("spreadsheetml.sheet")) return { kind: "sheet", sheets: await readSheets(bytes) };
-    if (row.kind === "text") {
-      const text = bytes.toString("utf8");
-      if (row.mediaType === "text/csv" || row.mediaType === "text/tab-separated-values") {
-        return { kind: "sheet", sheets: [parseDelimited(text, row.mediaType === "text/csv" ? "," : "\t", row.name)] };
-      }
-      return { kind: "text", text: text.slice(0, MAX_TEXT), language: path.extname(row.name).slice(1) || "txt", truncated: text.length > MAX_TEXT };
-    }
-    return { kind: "unsupported", reason: MSG.filePreview };
+    const row = await store.file(userId, id);
+    if (!row) return null;
+    if (!(await openRow(row))) return null;
+    if (row.kind === "image" || row.kind === "pdf") return { kind: "unsupported", reason: MSG.filePreview };
+    if (row.kind === "audio" || row.kind === "video") return { kind: "unsupported", reason: MSG.filePreview };
+    const r = await readable(row);
+    const d = r.derived;
+    if (!d) return { kind: "unsupported", reason: r.failure === "heavy" ? MSG.fileHeavy(row.name) : MSG.fileOpen };
+    if (d.html) return { kind: "html", html: d.html }; // el cliente lo sanea (DOMPurify) antes de mostrarlo
+    if (d.sheets?.length) return { kind: "sheet", sheets: d.sheets };
+    if (d.text) return { kind: "text", text: d.text, language: row.kind === "text" ? extOf(row.name) || "txt" : "txt", truncated: Boolean(d.truncated) };
+    if (d.preview?.mediaType.startsWith("image/")) return { kind: "image", mediaType: d.preview.mediaType, base64: Buffer.from(d.preview.bytes).toString("base64"), note: d.notes.join(" ") };
+    return { kind: "unsupported", reason: d.notes[0] ?? MSG.filePreview };
   }
 
   async function removeBlobs(userId: string, refs: FileRef[]) {
@@ -186,6 +330,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
 
   /** Borra todos los adjuntos cifrados de la persona (el registro lo borra el Store). */
   async function removeAll(userId: string) {
+    forget(userId, [...cache.keys()].filter((k) => k.startsWith(`${userId}:`)).map((k) => k.slice(userId.length + 1)));
     await rm(dirOf(userId), { recursive: true, force: true });
     if (isUuid(userId)) await rm(legacyDir(userId), { recursive: true, force: true });
   }
@@ -196,6 +341,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     const t = now();
     const refs = await store.purgeFiles(userId, { orphanBefore: t + 1, expireBefore: t - retentionMs, only: fileIds });
     await removeBlobs(userId, refs);
+    forget(userId, fileIds);
     return refs.length;
   }
 
@@ -330,65 +476,23 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return running;
   }
 
-  /** Texto para el modelo cuando el proveedor no lee el formato de forma nativa. */
+  /** Texto del adjunto para el modelo cuando el proveedor no lo lee directo (null: nada que leer). */
   async function textFor(userId: string, id: string, limit = 60_000): Promise<string | null> {
-    const p = await preview(userId, id);
-    if (!p) return null;
-    if (p.kind === "html") return p.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(0, limit);
-    if (p.kind === "text") return p.text.slice(0, limit);
-    if (p.kind === "sheet") {
-      return p.sheets.map((s) => `# ${s.name}\n${s.rows.map((r) => r.join("\t")).join("\n")}`).join("\n\n").slice(0, limit);
-    }
-    return null;
+    const r = await derived(userId, id);
+    return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, read, preview, textFor, removeAll, releaseConversationFiles, maintain };
+  return { save, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
-async function readSheets(bytes: Buffer) {
-  const { default: readExcelFile } = await import("read-excel-file/node");
-  const sheets = (await readExcelFile(bytes)) as Array<{ sheet: string; data: unknown[][] }>;
-  return sheets.slice(0, 30).map(({ sheet, data }) => ({
-    name: sheet,
-    rows: data.slice(0, MAX_ROWS).map((r) => r.slice(0, MAX_COLS).map(cell)),
-    truncated: data.length > MAX_ROWS,
-  }));
-}
-
-function cell(v: unknown): string {
-  if (v == null) return "";
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return String(v);
-}
-
-/** CSV/TSV con comillas (RFC 4180) sin dependencias. */
-export function parseDelimited(text: string, sep: string, name: string) {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < text.length && rows.length <= MAX_ROWS; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === sep) {
-      row.push(field);
-      field = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(field);
-      rows.push(row.slice(0, MAX_COLS));
-      row = [];
-      field = "";
-    } else field += ch;
-  }
-  if (field || row.length) rows.push([...row, field].slice(0, MAX_COLS));
-  return { name, rows: rows.slice(0, MAX_ROWS), truncated: rows.length > MAX_ROWS };
+/** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */
+export function plainOf(d: Derived, limit: number): string | null {
+  const parts: string[] = [];
+  if (d.text) parts.push(d.text);
+  else if (d.html) parts.push(d.html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " "));
+  if (d.sheets?.length) parts.push(d.sheets.map((s) => `# ${s.name}\n${s.rows.map((r) => r.join("\t")).join("\n")}`).join("\n\n"));
+  const text = parts.join("\n\n").trim();
+  return text ? text.slice(0, limit) : null;
 }
 
 export type Files = ReturnType<typeof createFiles>;

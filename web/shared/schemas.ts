@@ -11,9 +11,6 @@ import { ASSIGNABLE_ROLES, PERMISSION_MODES } from "./roles.js";
 
 export { LIMITS };
 
-/** Extensiones que la interfaz deja elegir; el servidor además valida el contenido real. */
-export const ACCEPTED_EXT = ["png", "jpg", "jpeg", "gif", "webp", "avif", "bmp", "tif", "tiff", "ico", "svg", "heic", "heif", "pdf", "doc", "docx", "xls", "xlsx", "csv", "tsv", "ppt", "pptx", "txt", "md", "json", "log", "xml", "yaml", "yml", "sql", "html"] as const;
-
 export const ORG_URL_RE = /^https:\/\/(dev\.azure\.com\/[A-Za-z0-9][A-Za-z0-9._-]{0,63}|[A-Za-z0-9][A-Za-z0-9-]{0,63}\.visualstudio\.com)\/?$/;
 export const PAT_RE = /^[A-Za-z0-9._~+/=-]{20,400}$/;
 const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -73,6 +70,9 @@ export const Schemas = {
       .refine((b) => b.text.trim().length > 0 || b.attachmentIds.length > 0, { error: MSG.emptyMessage }),
     z.object({ kind: z.literal("approval"), conversationId: id, approvalId: id, approve: z.boolean() }),
   ]),
+
+  /** Una foto de evidencia en la tarjeta de permiso de una Task: pasarla a otra (`to`: id de su permiso), quitarla (null) o agregarla a esta. */
+  evidenceEdit: z.object({ attachmentId: id, to: id.nullable() }),
 
   rename: z.object({ title: z.string().trim().min(1, { error: MSG.titleEmpty }).max(LIMITS.titleChars, { error: MSG.titleTooLong }) }),
 

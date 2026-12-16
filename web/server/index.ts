@@ -14,6 +14,7 @@ import { killAllChildren } from "../../agent/lib/mcp/server.js";
 import { createAiHub } from "./ai/hub.js";
 import { loadConfig } from "./config.js";
 import { createFiles } from "./files/files.js";
+import { sweepEvidence } from "./linky/evidence.js";
 import { createHttp } from "./http.js";
 import { createMemory } from "./memory/memory.js";
 import { createConnectors } from "./linky/connectors.js";
@@ -78,6 +79,8 @@ async function main() {
     await store.createUser(process.env.LINKY_WEB_OWNER_NAME?.trim() || (["node", "root", "app"].includes(os) ? "" : os), null, "owner");
   }
   await store.purgeExpired(config.idleMs);
+  // Ninguna copia descifrada de una foto de evidencia sobrevive a un reinicio.
+  await sweepEvidence(config.dataDir).catch((e: Error) => app.log.warn({ err: e.message }, "no se pudieron borrar las copias descifradas de evidencias"));
   setInterval(() => void store.purgeExpired(config.idleMs).catch((e: Error) => (platform.record("mantenimiento", "No se pudieron purgar las sesiones vencidas."), app.log.warn({ err: e.message }, "no se pudieron purgar las sesiones vencidas"))), 3600_000).unref();
   // Adjuntos: recifrado del formato anterior y limpieza (vencidos, huérfanos, sin registro). Solo conteos en el log.
   const maintainFiles = () =>

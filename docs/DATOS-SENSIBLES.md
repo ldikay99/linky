@@ -30,7 +30,8 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Contraseña inicial de una cuenta | Secreto | En la base, solo su hash (como cualquier contraseña) | La pone el admin o la genera `web:cuentas` y se muestra una vez; la persona la cambia al entrar (`users.must_change_password`) |
 | Cookie de sesión de la web y token CSRF | Secreto | En la base, el hash de cada uno | `httpOnly`, `SameSite=Strict`, `Secure`; se redactan de los logs |
 | Conversaciones del chat | Personal confidencial | Base de la web | AES-256-GCM, clave por persona y propósito, id del registro como dato asociado |
-| Adjuntos y fotos de evidencia | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, nombre aleatorio, `0600`; tipo real verificado por contenido; cuota por persona |
+| Adjuntos y fotos de evidencia | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, nombre aleatorio, `0600`; tipo real verificado por contenido (los comprimidos se rechazan); las imágenes HEIC, AVIF, TIFF, BMP, ICO y RAW se guardan ya convertidas a JPEG o PNG; cuota por persona |
+| Texto leído de los adjuntos (para el asistente y la vista previa) | Personal confidencial | Solo en memoria del servidor (hasta 24 MB en total) | Se calcula en un hilo aparte con tiempo (45 s) y memoria (768 MB) acotados; nunca se escribe a disco; se olvida al reiniciar o al borrar la conversación |
 | Memoria y fragmentos de conversaciones (texto y vector) | Personal confidencial | Base de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un secreto |
 | Mensajes entre personas y solicitudes al líder | Personal confidencial | Base de la web (`people_messages`, `leader_requests`) | AES-256-GCM con la clave de quien escribe o pide, id del registro como dato asociado; solo lo ven quien escribe y quien recibe |
 | Automatizaciones, su historial y avisos | Personal confidencial | Base de la web (`automations`, `automation_runs`, `notices`) | AES-256-GCM con la clave de la persona dueña, id del registro como dato asociado. La vista previa que espera permiso va a la carpeta de trabajo de la persona y se borra al decidir |
@@ -41,7 +42,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Borradores de mensajes del día (`drafts/`) | Personal confidencial | `<datos>` | Carpeta `0700`, archivos `0600` |
 | Chat de reporte y ejemplos de mensajes propios (`chat.json`) | Personal confidencial | `<datos>` | `0600` |
 | Adjuntos de reuniones descargados | Personal confidencial | `<datos>/evidence/<fecha>/` | Carpeta `0700`, archivos `0600` |
-| Copias descifradas de adjuntos de la web | Personal confidencial | `scratch/evidence/` en `LINKY_WEB_DATA_DIR` | `0600` |
+| Copias descifradas de adjuntos de la web (fotos de evidencia) | Personal confidencial | `scratch/evidence/<adjunto>/` en `LINKY_WEB_DATA_DIR` | `0600`; se borran al terminar el turno que las descifró y al arrancar el servidor |
 | Perfil (rol, proyecto, horario) | Interno | `<datos>/profile.json` | `0600` |
 | Organizaciones de Azure y vencimiento del PAT | Interno | `<datos>/azure-orgs.json` | `0600`; sin el token |
 | Formato aprobado de HU y Tasks | Interno | `<datos>/azure-style.json` | `0600` |
@@ -63,7 +64,7 @@ Docker (Linux) aplican `0600` y `0700`.
 |---|---|
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
-| Proveedor de IA de la web | Mensajes, adjuntos enviados y resultados de herramientas del turno; nunca secretos |
+| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria y de los fragmentos de conversación |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
 
@@ -148,7 +149,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Conversación (con aprobaciones y fragmentos) | Sin plazo; la lista muestra las 200 más recientes | 12 meses desde su última actualización |
 | Recuerdos | Sin plazo; la persona los borra | Mientras la cuenta exista |
 | Adjuntos | 365 días desde la carga; con la conversación que los usa; 24 h si ninguna los usa. Purga al arrancar y cada hora | Igual |
-| Copias descifradas de adjuntos (`scratch/evidence`) | Sin plazo | Se borran al terminar la herramienta |
+| Copias descifradas de adjuntos (`scratch/evidence`) | Lo que dura un turno del chat; ninguna sobrevive a un reinicio | Al terminar el turno; las que queden, al arrancar |
 | Preview del día en la web (`scratch/preview-*.json`) | Sin plazo | Se borra al aplicar o rechazar; máximo 7 días |
 | Preview de Ripor en la web (`scratch/ripor-preview-*.json`) | Se borra al aplicar, al pedir otra vista previa o si la nueva falla | Igual; máximo 7 días |
 | Previews del CLI (`last-*.json`) | Se reemplazan con el siguiente del mismo tipo | Se borran al aplicar; máximo 7 días |
@@ -222,7 +223,6 @@ El servidor respalda la base, los adjuntos y la bóveda de cada persona cada 24 
 | Falta | Dónde |
 |---|---|
 | Purga de entradas cerradas del journal de Ripor | `agent/lib/ripor/journal.ts` |
-| Borrar las copias descifradas de `scratch/evidence` al terminar la herramienta | `web/server/linky/tools.ts` |
 | Borrar el preview del día de la web al aplicar, rechazar o borrar la conversación | `web/server/linky/tools.ts` |
 | Paginación de conversaciones más allá de las 200 recientes | `web/server/store/` |
 | Purga por plazo de conversaciones, auditoría y archivos locales | `web/server/index.ts` |

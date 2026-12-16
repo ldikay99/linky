@@ -8,20 +8,13 @@ lo describe y se quita de aquí.
 
 ## Archivos y documentos
 
-- [ ] Recibir cualquier archivo suelto: todas las imágenes (incluidas HEIC, HEIF, AVIF, TIFF y RAW de iPhone y Apple)
-  convertidas a lo que la IA y Azure leen; Word, Excel y PowerPoint nuevos y antiguos, OpenDocument, RTF, Pages,
-  Numbers y Keynote; texto, CSV, JSON, Markdown, código y correos; audio y video. Si el modelo no lee un formato, se
-  usan las herramientas propias de lectura.
-- [ ] Los comprimidos (zip, rar, 7z, gz, tar y similares) se rechazan con un mensaje claro.
-- [ ] Cada foto de evidencia queda ligada a la Task o HU elegida, a la vista y editable antes de aprobar; hoy lo decide
-  el modelo. Las copias descifradas en `scratch/evidence` se borran al terminar.
 - [ ] Generar Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, con vista previa y descarga en el
   chat.
 
 ## Proveedores de IA
 
 - [ ] Plan B interno más completo para adjuntos cuando ningún proveedor conectado tiene visión: texto de los PDF y
-  lectura de imágenes (OCR) en el servidor (hoy solo Word, Excel, CSV y texto).
+  lectura de imágenes (OCR) en el servidor (hoy: Word, Excel, PowerPoint, OpenDocument, RTF, correos y texto).
 - [ ] Si el dictado del servidor falla con todos los proveedores, la interfaz sigue con el del navegador sin cortar.
 
 ## Velocidad, tokens y memoria

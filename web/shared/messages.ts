@@ -61,8 +61,17 @@ export const MSG = {
 
   // archivos
   fileMissing: "No llegó ningún archivo.",
-  fileType: "Formato no permitido. Usa imágenes, PDF, Word, Excel, PowerPoint o texto.",
-  fileVideo: "Videos y audio no se adjuntan.",
+  fileType: "Formato no permitido. Acepto imágenes, documentos, hojas de cálculo, presentaciones, texto, correos, audio y video.",
+  fileArchive: (name: string, label: string, disguised?: string) =>
+    `«${name}» es un comprimido (${label})${disguised ? `, aunque su nombre diga .${disguised}` : ""}. Los comprimidos no se adjuntan: ábrelo y adjunta cada archivo por separado.`,
+  fileDamaged: (name: string) => `No se pudo leer «${name}»: parece dañado o incompleto.`,
+  evidenceNoCard: "Esa tarjeta ya no admite cambiar fotos.",
+  evidencePhotoMissing: "Esa foto ya no está en la tarjeta.",
+  evidenceOnlyImages: "Como evidencia solo van fotos o imágenes.",
+  evidenceRebuild: (why: string) => `No se pudo rehacer la vista previa con ese cambio: ${why}`,
+  fileUnreadable: (name: string) => `No se pudo convertir «${name}»: este formato de imagen no se puede leer. Expórtala como JPEG o PNG.`,
+  fileUnseen: "No se pudo leer su contenido: el asistente no lo verá",
+  fileHeavy: (name: string) => `«${name}» es demasiado pesado de procesar. Prueba con una versión más pequeña.`,
   fileTooBig: (mb: number) => `El archivo supera ${mb} MB.`,
   fileQuotaBytes: (used: string, max: string) =>
     `No hay espacio para este adjunto: usas ${used} de ${max}. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
