@@ -104,7 +104,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
   const { user } = session;
   const can = roleCan(user.role);
   const multi = session.tenancy === "multi";
-  const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(user.id, can.teamView && multi ? "" : "yo"));
+  const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(user.id, "yo"));
   const [sprint, setSprint] = useState("");
   const [read, setRead] = useState<{ board: AzureBoard; at: number } | null>(() => seen.get(`${user.id}:`) ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -276,8 +276,10 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
   const hus = useMemo(() => {
     if (!board) return [];
     const mine = (h: Hu) => isMe(h, board.yo) || h.tasks.some((t) => isMe(t, board.yo));
+    // Lo cerrado va al final de su HU: lo que falta se ve primero.
+    const closedLast = (a: AzureRow, b: AzureRow) => Number(a.fase === "cerrado") - Number(b.fase === "cerrado") || order(a, b);
     return board.hus
-      .map((h) => ({ hu: h, shown: h.tasks.filter(match).sort(order), own: match(h) }))
+      .map((h) => ({ hu: h, shown: h.tasks.filter(match).sort(closedLast), own: match(h) }))
       .filter((x) => x.own || x.shown.length)
       .sort((a, b) => Number(mine(b.hu)) - Number(mine(a.hu)) || order(a.hu, b.hu));
   }, [board, match, order]);

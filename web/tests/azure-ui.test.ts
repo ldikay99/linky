@@ -181,6 +181,11 @@ describe("panel de Azure (navegador sin ventana)", () => {
     const item = (id: number) => panel.locator(`[data-item="${id}"]`);
     const hu = (id: number) => panel.getByRole("region", { name: `HU ${id}` });
 
+    // Abre con lo mío; quien tiene equipo pasa a ver a todas las personas.
+    const person = panel.getByRole("combobox", { name: "Persona", exact: true });
+    expect(await person.innerText()).toContain("Yo");
+    expect(await hu(7200).count()).toBe(0);
+    await choose(person, "Todas las personas");
     // La cuenta conectada y todo el equipo; las HU con algo mío pendiente llegan abiertas y las demás plegadas.
     expect(await panel.getByText(ME.mail).isVisible()).toBe(true);
     await item(7102).waitFor();
@@ -196,7 +201,6 @@ describe("panel de Azure (navegador sin ventana)", () => {
     await item(7301).waitFor();
 
     // Solo lo mío, y luego solo lo atrasado.
-    const person = panel.getByRole("combobox", { name: "Persona", exact: true });
     await choose(person, "Yo");
     await item(7104).waitFor({ state: "detached" });
     expect(await item(7302).isVisible()).toBe(true);

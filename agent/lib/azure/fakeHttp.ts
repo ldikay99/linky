@@ -3,8 +3,6 @@
  * Nunca llama a Azure. Responde con una HU de ejemplo, sus Tasks y el proceso de un equipo con campos propios,
  * y registra cada petición para poder verificar qué se habría escrito.
  */
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import path from "node:path";
 import type { WorkItem } from "./client.js";
 
 export const DEMO_ORG = "https://dev.azure.com/EjemploOrg";
@@ -31,20 +29,6 @@ const IDENTITIES = [
   { id: "7d1f6a52-0000-4000-8000-00000000a001", providerDisplayName: "Responsable Demo", properties: { Mail: { $value: "responsable.demo@ejemplo.com" } } },
   { id: "7d1f6a52-0000-4000-8000-00000000a002", providerDisplayName: "Persona Demo", properties: { Mail: { $value: PERSONA.uniqueName } } },
 ];
-
-/**
- * Con LINKY_AZURE_MOCK_FILE el doble guarda sus datos en ese archivo, para que cada proceso vea lo que escribió el anterior
- * (área de demostración: npm run web:demo). Quién es la persona lo dice azure-demo.json en su directorio de datos.
- */
-type Saved = { people: Array<{ name: string; email: string }>; iterations: Array<{ name: string; start: string; finish: string }>; items: WorkItem[]; nextId: number; comments?: Record<string, Array<{ text: string; createdBy: { displayName: string }; createdDate: string }>> };
-function savedWorld() {
-  const file = process.env.LINKY_AZURE_MOCK_FILE;
-  if (!file || !existsSync(file)) return null;
-  const world = JSON.parse(readFileSync(file, "utf8")) as Saved;
-  const own = path.join(process.env.LINKY_DATA_DIR ?? "", "azure-demo.json");
-  const me = existsSync(own) ? (JSON.parse(readFileSync(own, "utf8")) as { name: string; email: string }) : world.people[0];
-  return { world, me: { displayName: me.name, uniqueName: me.email }, save: () => writeFileSync(file, JSON.stringify(world, null, 1)) };
-}
 
 function taskFields() {
   const f = (referenceName: string, name: string, type: string, extra: Record<string, unknown> = {}) => ({ referenceName, name, type, alwaysRequired: false, readOnly: false, ...extra });
@@ -178,7 +162,7 @@ async function readBody(init?: RequestInit): Promise<{ body?: unknown; bytes?: U
 }
 
 /** Las condiciones de WIQL que Linky usa: igual, IN, CONTAINS, UNDER y comparaciones, unidas por AND (y OR entre paréntesis). */
-function matchWiql(query: string, all: WorkItem[], me = PERSONA.uniqueName): WorkItem[] {
+function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
   const where = /WHERE ([\s\S]*?)(?: ORDER BY |$)/.exec(query)?.[1] ?? "";
   const textOf = (i: WorkItem, ref: string) => {
     if (ref === "System.Id") return String(i.id);
@@ -188,7 +172,7 @@ function matchWiql(query: string, all: WorkItem[], me = PERSONA.uniqueName): Wor
   const one = (i: WorkItem, c: string): boolean => {
     const m = /^\[([\w.]+)\] (=|IN|CONTAINS|UNDER|>=|<=|<>|<|>) ([\s\S]+)$/.exec(c.trim());
     if (!m) return false;
-    const raw = m[3].replace(/@Me/g, `'${me}'`);
+    const raw = m[3].replace(/@Me/g, `'${PERSONA.uniqueName}'`);
     const values = raw.startsWith("(") ? [...raw.matchAll(/'((?:[^']|'')*)'|(\d+)/g)].map((x) => x[1] ?? x[2]) : [raw.replace(/^'|'$/g, "")];
     const list = values.map((v) => v.replace(/''/g, "'").toLowerCase());
     const have = textOf(i, m[1]).toLowerCase();
@@ -234,17 +218,14 @@ export const DEMO_ITERATIONS = [
 ];
 
 export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name: string; start: string; finish: string }> } = {}): FakeAzure {
-  const saved = savedWorld();
-  const me = saved?.me ?? PERSONA;
-  const iterations = saved?.world.iterations ?? (opts.iterations ?? DEMO_ITERATIONS).map((i) => ({ ...i }));
+  const iterations = (opts.iterations ?? DEMO_ITERATIONS).map((i) => ({ ...i }));
   const org = (opts.org ?? DEMO_ORG).replace(/\/$/, "");
   const orgPath = new URL(org).pathname.replace(/\/$/, "");
-  const items = saved ? new Map(saved.world.items.map((i) => [i.id, i])) : seed(org);
-  const identities = saved ? saved.world.people.map((p, n) => ({ id: `7d1f6a52-0000-4000-8000-0000000${String(n).padStart(5, "0")}`, providerDisplayName: p.name, properties: { Mail: { $value: p.email } } })) : IDENTITIES;
+  const items = seed(org);
   const attachments = new Map<string, { fileName: string; bytes: Uint8Array }>();
   const requests: FakeAzureRequest[] = [];
   const faults: Fault[] = [];
-  let nextId = saved?.world.nextId ?? 4200;
+  let nextId = 4200;
   let nextAtt = 1;
 
   function applyPatch(item: WorkItem, patch: Array<{ op: string; path: string; value: unknown }>): Response | null {
@@ -258,18 +239,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       if (p.op === "test") continue;
       if (p.path.startsWith("/fields/")) {
         const ref = p.path.slice("/fields/".length);
-        if (ref === "System.History") {
-          // El comentario va al historial, no queda en el campo.
-          if (saved) ((saved.world.comments ??= {})[item.id] ??= []).unshift({ text: String(p.value), createdBy: { displayName: me.displayName }, createdDate: new Date().toISOString() });
-          continue;
-        }
-        if (saved && ref === "System.AssignedTo" && typeof p.value === "string") {
-          const who = saved.world.people.find((x) => x.email === p.value || x.name === p.value);
-          if (who) {
-            item.fields[ref] = { displayName: who.name, uniqueName: who.email };
-            continue;
-          }
-        }
+        if (ref === "System.History") continue; // el comentario va al historial, no queda en el campo
         item.fields[ref] = p.value;
       } else if (p.op === "remove" && p.path.startsWith("/relations/")) {
         item.relations.splice(Number(p.path.split("/").pop()), 1);
@@ -287,7 +257,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (url.hostname.startsWith("vssps.")) {
       if (url.pathname.endsWith("/_apis/identities")) {
         const q = (url.searchParams.get("filterValue") ?? "").toLowerCase();
-        const value = identities.filter((i) => i.providerDisplayName.toLowerCase() === q || i.properties.Mail.$value.toLowerCase() === q);
+        const value = IDENTITIES.filter((i) => i.providerDisplayName.toLowerCase() === q || i.properties.Mail.$value.toLowerCase() === q);
         return json({ count: value.length, value });
       }
       return json({ message: "no encontrado" }, 404);
@@ -296,7 +266,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (!p.startsWith(orgPath)) return json({ message: "otra organización" }, 404);
     p = p.slice(orgPath.length);
     if (p === "/_apis/connectionData") {
-      return json({ authenticatedUser: { providerDisplayName: me.displayName, properties: { Account: { $value: me.uniqueName } } } });
+      return json({ authenticatedUser: { providerDisplayName: PERSONA.displayName, properties: { Account: { $value: PERSONA.uniqueName } } } });
     }
     if (/^\/_apis\/projects\/[^/]+\/teams$/.test(p)) return json({ value: [{ name: "Equipo Datos" }, { name: "Otro equipo" }] });
     const board = /^\/[^/]+\/([^/]+)\/_apis\/work\/teamsettings\/iterations$/.exec(p);
@@ -324,7 +294,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     }
     if (rest === "wiql" && method === "POST") {
       const q = String((req.body as { query?: string })?.query ?? "");
-      const ids = matchWiql(q, [...items.values()], me.uniqueName).map((i) => ({ id: i.id }));
+      const ids = matchWiql(q, [...items.values()]).map((i) => ({ id: i.id }));
       return json({ workItems: ids });
     }
     if (rest === "workitemsbatch" && method === "POST") {
@@ -355,8 +325,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       else iterations[at] = { ...iterations[at], ...(b.name ? { name: b.name } : {}), ...days };
       return method === "DELETE" ? new Response(null, { status: 204 }) : json({ identifier: `iteracion-${b.name ?? node[1]}`, name: b.name ?? node[1] });
     }
-    const talk = /^workItems\/(\d+)\/comments$/i.exec(rest);
-    if (talk) return json({ comments: saved?.world.comments?.[talk[1]] ?? [] });
+    if (/^workItems\/\d+\/comments$/i.test(rest)) return json({ comments: [] });
     const create = /^workitems\/\$(.+)$/.exec(rest);
     if (create && method === "POST") {
       const id = nextId++;
@@ -397,10 +366,6 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       return json({ message: "falla simulada" }, fault.result);
     }
     const res = await route(method, url, req);
-    if (saved && method !== "GET" && !/\/(wiql|workitemsbatch)$/.test(req.path)) {
-      Object.assign(saved.world, { items: [...items.values()], nextId, iterations });
-      saved.save();
-    }
     if (fault) {
       if (fault.result === "network") throw new TypeError("fetch failed");
       return json({ message: "falla simulada" }, fault.result);

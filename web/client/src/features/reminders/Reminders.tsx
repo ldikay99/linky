@@ -129,11 +129,20 @@ export function ReminderBanner({ state, onRegister, onOpenSettings }: { state: R
 
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
+/** La hora elegida dicha con a. m. o p. m., para que no se confunda la mañana con la noche. */
+export function nextText(hour: string, timeZone: string, now = new Date()): string {
+  const [h, m] = hour.split(":").map(Number);
+  const words = `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "a. m." : "p. m."}`;
+  const clock = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);
+  return clock < hour ? `Hoy te avisa a las ${words} si falta algo.` : `Te avisa a las ${words}; la de hoy ya pasó.`;
+}
+
 /** Configuración de la persona: activar o apagar, hora del aviso y los días pendientes. */
 export function ReminderSettings({ state, onRegister }: { state: RemindersState; onRegister: (prompt: string) => void }) {
   const { view } = state;
   const [hour, setHour] = useState(view?.hour ?? "18:00");
   const seen = useRef(view?.hour);
+  const saving = useRef<number | undefined>(undefined);
   // Si el servidor trae otra hora (otra pestaña, otro equipo), se actualiza el campo.
   useEffect(() => {
     if (view && view.hour !== seen.current) {
@@ -145,7 +154,9 @@ export function ReminderSettings({ state, onRegister }: { state: RemindersState;
 
   const changeHour = (v: string) => {
     setHour(v);
-    if (HHMM.test(v) && v !== view.hour) void state.save({ hour: v });
+    // Se guarda al terminar de escribir: a medias, «8:4…» no es una hora que la persona haya elegido.
+    window.clearTimeout(saving.current);
+    if (HHMM.test(v) && v !== view.hour) saving.current = window.setTimeout(() => void state.save({ hour: v }), 900);
   };
 
   return (
@@ -158,6 +169,7 @@ export function ReminderSettings({ state, onRegister }: { state: RemindersState;
           <input className="input" type="time" value={hour} disabled={!view.enabled} onChange={(e) => changeHour(e.target.value)} aria-label="Hora del aviso" />
         </label>
         <p className="field__hint">
+          {view.enabled && HHMM.test(hour) && <strong>{nextText(hour, view.timezone)} </strong>}
           Los días laborables, a esta hora (hora de Colombia), Linky revisa Ripor y Azure y te avisa si falta algo. Sábados, domingos y festivos no se exigen. Solo se lee: nada se registra sin que lo apruebes.
         </p>
       </section>

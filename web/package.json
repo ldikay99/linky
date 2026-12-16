@@ -11,7 +11,6 @@
     "build": "vite build",
     "start": "tsx server/index.ts",
     "cuentas": "tsx server/cuentas.ts",
-    "demo": "tsx scripts/demo-area.ts",
     "respaldos": "tsx server/respaldos.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json",
