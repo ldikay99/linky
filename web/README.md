@@ -435,7 +435,7 @@ cambia al entrar.
 
 | Tema | Regla |
 | --- | --- |
-| Contraseña | argon2id (64 MiB, 3 pasadas, 4 carriles), sal por contraseña, comparación en tiempo constante. De 12 a 128 caracteres; no se aceptan las comunes ni las que contienen el correo o el nombre. |
+| Contraseña | argon2id (64 MiB, 3 pasadas, 4 carriles), sal por contraseña, comparación en tiempo constante. De 8 a 128 caracteres (mínimo 12 para owner y admin); no se aceptan las comunes ni las que contienen el correo o el nombre. |
 | Mensajes | El mismo error y el mismo tiempo de respuesta exista o no la cuenta, esté desactivada o no. |
 | Bloqueo | Por cuenta desde el 5.º intento fallido y por IP desde el 20.º: 1 minuto, y cada fallo siguiente lo duplica hasta 1 hora. Vence solo; un admin desbloquea en Personas o con `web:cuentas`. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. "Cerrar sesión" cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
