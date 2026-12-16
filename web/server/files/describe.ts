@@ -1,0 +1,97 @@
+/**
+ * Un adjunto tal como lo recibe el modelo: el archivo mismo si su proveedor lo lee, y si no, el texto que Linky pudo
+ * sacar, con lo que NO se pudo leer dicho como un hecho (el asistente no debe inventarlo). Audio y video se transcriben
+ * con el transcriptor del servidor si lo hay; si no, se dice.
+ */
+import { transcribe as sdkTranscribe } from "ai";
+import { LIMITS } from "../../shared/limits.js";
+import { cleanTranscript } from "../../shared/dictation.js";
+import { readableByVision } from "../ai/hub.js";
+import { nativeFile, type Ai } from "../ai/providers.js";
+import type { Files } from "./files.js";
+import { plainOf } from "./files.js";
+import { sniffAudio } from "./sniff.js";
+
+export type ModelPart = { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string; filename: string };
+export type AttachmentRef = { id: string; name: string; mediaType: string };
+
+const MB = 1024 * 1024;
+const WHY: Record<string, string> = {
+  damaged: "el archivo parece dañado o incompleto.",
+  heavy: "es demasiado pesado de procesar.",
+  unsupported: "es un formato que Linky no sabe leer.",
+};
+
+/** Transcripciones ya hechas (por persona y adjunto): no se vuelve a pagar al proveedor en cada turno. */
+const transcripts = new Map<string, string>();
+const TRANSCRIPTS_MAX = 200;
+
+/** ¿Este servidor transcribe audio? (el mismo criterio que el dictado). */
+export const transcribes = (ai: Ai) => (ai.dictation ?? (ai.transcriber ? "server" : "browser")) === "server" && Boolean(ai.transcribe || ai.transcriber);
+
+async function transcript(ai: Ai, userId: string, bytes: Uint8Array, type: string, signal?: AbortSignal): Promise<string> {
+  const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000);
+  const text = ai.transcribe ? await ai.transcribe(userId, bytes, type, "", stop) : (await sdkTranscribe({ model: ai.transcriber!, audio: bytes, abortSignal: stop })).text;
+  return cleanTranscript(text);
+}
+
+async function media(deps: { files: Files; ai: Ai }, userId: string, p: AttachmentRef, video: boolean, signal?: AbortSignal): Promise<string> {
+  const what = video ? "video" : "audio";
+  const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
+  if (!transcribes(deps.ai)) return `${ref} (Es un ${what}: se guardó, pero este servidor no tiene transcripción, así que no se pudo escuchar. No inventes su contenido.)`;
+  const key = `${userId}:${p.id}`;
+  let text = transcripts.get(key);
+  if (text === undefined) {
+    const f = await deps.files.read(userId, p.id);
+    if (!f) return `${ref} (No se pudo abrir el archivo.)`;
+    if (f.bytes.length > LIMITS.audioMb * MB) return `${ref} (Es un ${what} de más de ${LIMITS.audioMb} MB: es demasiado largo para transcribirlo, así que no se pudo escuchar. No inventes su contenido.)`;
+    const type = sniffAudio(f.bytes);
+    if (!type) return `${ref} (Es un ${what} en un formato que el transcriptor no recibe: no se pudo escuchar. No inventes su contenido.)`;
+    try {
+      text = await transcript(deps.ai, userId, f.bytes, type, signal);
+    } catch {
+      return `${ref} (Es un ${what}: no se pudo transcribir ahora, así que no se pudo escuchar. No inventes su contenido.)`;
+    }
+    if (transcripts.size >= TRANSCRIPTS_MAX) transcripts.delete(transcripts.keys().next().value!);
+    transcripts.set(key, text);
+  }
+  if (!text.trim()) return `${ref} (Se transcribió y no se entendió ninguna voz.)`;
+  return `${ref}\n<transcripcion>\n${text}\n</transcripcion>${video ? "\n(Es la transcripción del audio del video: no se ve la imagen.)" : ""}`;
+}
+
+export async function describeAttachment(deps: { files: Files; ai: Ai }, userId: string, p: AttachmentRef, signal?: AbortSignal): Promise<ModelPart[]> {
+  const { ai, files } = deps;
+  const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
+  const reads = (type: string) => (ai.readsNatively ? ai.readsNatively(type) : nativeFile(ai.status.provider, type));
+
+  if (reads(p.mediaType)) {
+    const f = await files.read(userId, p.id);
+    if (f) return [{ type: "text", text: ref }, { type: "file", data: f.bytes, mediaType: p.mediaType, filename: p.name }];
+  } else if (ai.readAttachment && readableByVision(p.mediaType)) {
+    // El modelo del chat no lo lee: lo lee otro proveedor conectado que sí puede (plan B: el texto extraído).
+    const f = await files.read(userId, p.id);
+    const said = f ? await ai.readAttachment(userId, { id: p.id, name: p.name, mediaType: p.mediaType, bytes: f.bytes }).catch(() => null) : null;
+    if (said) return [{ type: "text", text: `${ref}\n<contenido leído por otro proveedor de IA>\n${said}\n</contenido>` }];
+  }
+
+  if (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")) return [{ type: "text", text: await media(deps, userId, p, p.mediaType.startsWith("video/"), signal) }];
+
+  const r = await files.derived(userId, p.id).catch(() => null);
+  const d = r?.derived;
+  if (!d) {
+    const why = WHY[r?.failure ?? "unsupported"];
+    return [{ type: "text", text: `${ref} (No se pudo leer: ${why} No inventes su contenido.)` }];
+  }
+  const out: ModelPart[] = [];
+  const text = plainOf(d, 60_000);
+  const notes = [...d.notes, ...(d.truncated ? ["El contenido es más largo y se recortó."] : [])];
+  let extra = "";
+  if (d.preview) {
+    // Pages, Numbers y Keynote traen una vista previa: el modelo la ve si su proveedor lee ese tipo.
+    if (reads(d.preview.mediaType)) out.push({ type: "file", data: d.preview.bytes, mediaType: d.preview.mediaType, filename: `vista-previa.${d.preview.mediaType === "application/pdf" ? "pdf" : d.preview.mediaType === "image/png" ? "png" : "jpg"}` });
+    else extra = "\nTrae una vista previa, pero el modelo no la puede leer.";
+  }
+  const body = text ? `\n<contenido>\n${text}\n</contenido>` : "";
+  const unseen = notes.length ? `\n<no_se_pudo_leer>\n${notes.join("\n")}${extra}\n</no_se_pudo_leer>` : extra;
+  return [{ type: "text", text: `${ref}${body}${unseen}${!text && !out.length && !notes.length ? " (No se encontró contenido legible.)" : ""}` }, ...out];
+}

@@ -96,12 +96,21 @@ export const DEFAULT_REMINDER_HOUR = "18:00";
  * Historial del modelo tal como lo guarda Linky: los adjuntos van por id y se hidratan al enviar.
  * `summary` resume lo anterior a `summarizedUpTo` (el historial completo nunca se borra; solo deja de enviarse).
  */
-export type TaskCard = { text: string; file: string; key: string; assigned: boolean };
+/** Una foto de evidencia: el adjunto cifrado y su copia descifrada del turno (ver linky/evidence.ts). */
+export type EvidenceRef = { id: string; name: string; path: string };
+
+/**
+ * Vista previa de una Task. `evidence`: las fotos ligadas a ella (visibles y editables en la tarjeta); `input`: lo que se
+ * pidió, para rehacer la vista previa si la persona cambia una foto; `label`: a qué Task o HU va.
+ */
+export type TaskCard = { text: string; file: string; key: string; assigned: boolean; label?: string; evidence?: EvidenceRef[]; input?: Record<string, unknown> };
 
 export type StoredHistory = {
   messages: unknown[];
   previews: Record<string, string>;
   dayPreviewFile?: string;
+  /** Fotos de evidencia del preview del día: se restauran al aplicarlo (ver linky/evidence.ts). */
+  dayEvidence?: EvidenceRef[];
   /** Vistas previas de Tasks por su huella: cada permiso aplica la suya aunque haya otras después (ver linky/tools.ts). */
   taskCards?: Record<string, TaskCard>;
   /** Archivo de la última Task cuyo resultado quedó incierto, para conciliarla. */
@@ -241,6 +250,8 @@ export interface Store extends AiStore, WorkStore {
   addApproval(a: Omit<ApprovalRow, "status">): Promise<void>;
   approval(userId: string, id: string): Promise<ApprovalRow | null>;
   /** Pasa de pending al estado nuevo una sola vez (dos clics no aplican dos veces). */
+  /** Cambia lo que se escribirá al permitir (solo mientras sigue pendiente). false: no existe o ya se resolvió. */
+  updateApproval(userId: string, id: string, input: Record<string, unknown>): Promise<boolean>;
   settleApproval(userId: string, id: string, status: ApprovalStatus): Promise<boolean>;
   pendingApprovals(userId: string, conversationId: string): Promise<string[]>;
 

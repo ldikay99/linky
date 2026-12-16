@@ -3,7 +3,8 @@ import type { z } from "zod";
 import type { PermissionMode, Role, Tenancy } from "./roles.js";
 import type { Schemas } from "./schemas.js";
 
-export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text";
+/** doc: OpenDocument, RTF, Pages, Numbers y Keynote. */
+export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text" | "email" | "audio" | "video" | "doc";
 
 export type Attachment = {
   id: string;
@@ -11,6 +12,8 @@ export type Attachment = {
   mediaType: string;
   kind: FileKind;
   size: number;
+  /** Solo al subirlo: lo que el servidor hizo con el archivo (p. ej. «HEIC convertida a JPEG»). */
+  note?: string;
 };
 
 export type ToolPart = {
@@ -33,7 +36,17 @@ export type ApprovalCard = {
   warnings?: string[];
   /** Motivo por el que no se puede aprobar (sin preview vigente): la tarjeta solo deja cancelar. */
   blocked?: string;
+  /** A qué Task o HU va lo que escribe esta tarjeta (etiqueta corta). */
+  target?: string;
+  /** Fotos de evidencia ligadas a esa Task o HU; visibles y editables antes de permitir. Solo en las tarjetas de Tasks. */
+  evidence?: EvidencePhoto[];
 };
+
+/** Una foto de evidencia en la tarjeta de permiso: es un adjunto de la conversación. */
+export type EvidencePhoto = { id: string; name: string; mediaType: string };
+
+/** Cambio de una foto de evidencia: pasarla a otra tarjeta (`to`: id de su permiso), quitarla (null) o agregarla a esta. */
+export type EvidenceEdit = { attachmentId: string; to: string | null };
 
 export type ApprovalPart = ApprovalCard & {
   type: "approval";
@@ -343,6 +356,7 @@ export type ProfileForm = z.input<typeof Schemas.profile>;
 
 export type FilePreview =
   | { kind: "html"; html: string }
+  | { kind: "image"; mediaType: string; base64: string; note: string }
   | { kind: "sheet"; sheets: Array<{ name: string; rows: string[][]; truncated: boolean }> }
   | { kind: "text"; text: string; language: string; truncated: boolean }
   | { kind: "unsupported"; reason: string };

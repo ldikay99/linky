@@ -8,14 +8,15 @@ import { generateText, stepCountIs, streamText, type ModelMessage, type UserCont
 import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
-import { readableByVision } from "../ai/hub.js";
-import { nativeFile, type Ai } from "../ai/providers.js";
+import type { Ai } from "../ai/providers.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
+import { describeAttachment } from "../files/describe.js";
 import type { Files } from "../files/files.js";
 import { APPROVALS, LABELS, buildToolSet, cardFor, runApproved, runTool, type ToolContext } from "../linky/tools.js";
 import { teamOf } from "../linky/access.js";
+import { clearEvidence } from "../linky/evidence.js";
 import { createRequests } from "../linky/requests.js";
 import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { roleCan } from "../../shared/roles.js";
@@ -82,7 +83,7 @@ export function aiErrorMessage(e: unknown): string {
 }
 
 /** Convierte el historial guardado en mensajes del modelo; solo los últimos turnos llevan los bytes de adjuntos. */
-async function hydrate(history: StoredHistory, deps: Deps, user: UserRow): Promise<ModelMessage[]> {
+async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal?: AbortSignal): Promise<ModelMessage[]> {
   // Solo lo posterior al resumen: lo anterior viaja resumido en las instrucciones del sistema.
   const msgs = (history.messages as Array<{ role: string; content: unknown }>).slice(history.summarizedUpTo ?? 0);
   const userIdx = msgs.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0);
@@ -104,24 +105,8 @@ async function hydrate(history: StoredHistory, deps: Deps, user: UserRow): Promi
         parts.push({ type: "text", text: `${ref} (anterior; pide attachment_path si lo necesitas)` });
         continue;
       }
-      if (deps.ai.readsNatively ? deps.ai.readsNatively(p.mediaType) : nativeFile(deps.ai.status.provider, p.mediaType)) {
-        const f = await deps.files.read(user.id, p.id);
-        if (f) {
-          parts.push({ type: "text", text: ref });
-          parts.push({ type: "file", data: f.bytes, mediaType: p.mediaType, filename: p.name });
-          continue;
-        }
-      } else if (deps.ai.readAttachment && readableByVision(p.mediaType)) {
-        // El modelo del chat no lo lee: lo lee otro proveedor conectado que sí puede (plan B: el texto extraído).
-        const f = await deps.files.read(user.id, p.id);
-        const said = f ? await deps.ai.readAttachment(user.id, { id: p.id, name: p.name, mediaType: p.mediaType, bytes: f.bytes }).catch(() => null) : null;
-        if (said) {
-          parts.push({ type: "text", text: `${ref}\n<contenido leído por otro proveedor de IA>\n${said}\n</contenido>` });
-          continue;
-        }
-      }
-      const text = await deps.files.textFor(user.id, p.id).catch(() => null);
-      parts.push({ type: "text", text: text ? `${ref}\n<contenido>\n${text}\n</contenido>` : `${ref} (formato sin lectura directa)` });
+      // El archivo mismo si el proveedor lo lee; si no, su texto, y lo que no se pudo leer dicho tal cual (files/describe.ts).
+      parts.push(...(await describeAttachment(deps, user.id, p, signal)));
     }
     out.push({ role: "user", content: parts });
   }
@@ -154,11 +139,14 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
   const lock = `${user.id}:${conversationId}`;
   if (busy.has(lock)) throw expected(MSG.busyConversation, 409);
   busy.add(lock);
+  const evidenceUsed = new Set<string>();
+  let scratch: ToolContext["ws"] | undefined;
   try {
     const conv = await deps.store.conversation(user.id, conversationId);
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
-    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal };
+    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, history, signal, evidenceUsed };
+    scratch = ctx.ws;
     /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
     const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {
       const p = transcript.flatMap((m) => m.parts ?? []).find((x) => x.type === "approval" && x.id === id);
@@ -270,6 +258,8 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     // (sin modelo, las respuestas son ayudas fijas: no aportan a la memoria)
     if (deps.ai.model && signal.reason !== "deleted") void deps.memory.indexTurn(user.id, conversationId, asked, said()).catch(() => undefined);
   } finally {
+    // Las copias descifradas de las fotos de evidencia no sobreviven al turno (ver linky/evidence.ts).
+    if (scratch) await clearEvidence(scratch, evidenceUsed).catch(() => undefined);
     busy.delete(lock);
   }
 }
@@ -370,7 +360,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
     model: deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!,
     system: systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending }),
-    messages: await hydrate(history, deps, user),
+    messages: await hydrate(history, deps, user, signal),
     tools: buildToolSet(ctx),
     stopWhen: stepCountIs(deps.config.ai.maxSteps),
     abortSignal: signal,

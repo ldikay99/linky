@@ -550,6 +550,10 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         status: String(r.status),
       };
     },
+    async updateApproval(userId, id, input) {
+      const r = db.prepare("UPDATE approvals SET input = ? WHERE id = ? AND user_id = ? AND status = 'pending'").run(sealed.approvalInput.seal(userId, id, input), id, userId);
+      return Number(r.changes) === 1;
+    },
     async settleApproval(userId, id, status) {
       const r = db.prepare("UPDATE approvals SET status = ? WHERE id = ? AND user_id = ? AND status = 'pending'").run(status, id, userId);
       return Number(r.changes) === 1;

@@ -4,7 +4,7 @@
  * persona el preview con Permitir / No permitir (o las aplica sin preguntar según su modo, ver permissions.ts). El modelo
  * nunca ve ni puede fijar "approved".
  */
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { readFile, rm } from "node:fs/promises";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { jsonSchema, tool, type ToolSet } from "ai";
@@ -17,7 +17,8 @@ import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.j
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
-import type { StoredHistory, TaskCard, UserRow } from "../store/db.js";
+import type { EvidenceRef, StoredHistory, TaskCard, UserRow } from "../store/db.js";
+import { evidenceRoot as rootOf, materialize, refsOf, restore } from "./evidence.js";
 import type { Backing } from "./permissions.js";
 import type { Work } from "../work/index.js";
 import type { Requests } from "./requests.js";
@@ -121,6 +122,8 @@ export type ToolContext = {
   memory: Memory;
   history: StoredHistory;
   signal?: AbortSignal;
+  /** Adjuntos que este turno descifró en scratch/evidence: se borran al terminar el turno (ver evidence.ts). */
+  evidenceUsed?: Set<string>;
   /** Retira un permiso pendiente de esta conversación (no escribe nada). false: no existe o ya se resolvió. */
   withdraw?: (approvalId: string) => Promise<boolean>;
 };
@@ -181,6 +184,9 @@ async function dropTaskCards(history: StoredHistory, gone: (c: TaskCard) => bool
 }
 
 async function runTaskPreview(def: ToolDef, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
+  const refs = refsOf(ctx.ws, input.images);
+  const gone = await restoreEvidence(ctx, refs);
+  if (gone) return gone;
   const file = path.join(ctx.ws.scratchDir, `${def.name}-${randomUUID()}.json`);
   const out = await runDef(def, input, ctx, ["--out", file]);
   const key = taskKey(def, input);
@@ -193,11 +199,31 @@ async function runTaskPreview(def: ToolDef, input: Record<string, unknown>, ctx:
   const cards = (ctx.history.taskCards ??= {});
   const oldest = Object.values(cards)[0];
   if (oldest && Object.keys(cards).length >= MAX_TASK_CARDS) await dropTaskCards(ctx.history, (c) => c === oldest);
-  cards[hash] = { text: out.text, file, key, assigned: (typeof input.assigned_to === "string" && Boolean(input.assigned_to.trim())) || /"persona":/.test(JSON.stringify(input.actions ?? "")) };
+  cards[hash] = { text: out.text, file, key, ...(def.name === "azure_task_preview" ? { label: cardLabel(out.text), evidence: refs, input } : {}), assigned: (typeof input.assigned_to === "string" && Boolean(input.assigned_to.trim())) || /"persona":/.test(JSON.stringify(input.actions ?? "")) };
   return out;
 }
 
-const evidenceRoot = (ctx: ToolContext) => path.join(ctx.ws.scratchDir, "evidence");
+const evidenceRoot = (ctx: ToolContext) => rootOf(ctx.ws);
+
+/** Antes de leer las fotos de una Task o del día: si el turno que las descifró ya terminó, se vuelven a descifrar. */
+async function restoreEvidence(ctx: ToolContext, refs: EvidenceRef[]): Promise<ToolOutcome | null> {
+  const lost = await restore(ctx.files, ctx.user.id, ctx.ws, refs, ctx.evidenceUsed);
+  return lost.length ? { ok: false, text: `ERROR: Ya no está disponible la foto de evidencia ${lost.map((l) => l.name).join(", ")}: la conversación o el adjunto se borraron. Pídele a la persona que la adjunte otra vez.` } : null;
+}
+
+/** A qué va una Task: «Task #123 «título»» al actualizar, «Task nueva «título» bajo la HU #45» al crear. */
+function cardLabel(previewText: string): string | undefined {
+  try {
+    const j = JSON.parse(previewText) as Record<string, unknown>;
+    const p = (j.preview ?? j) as { kind?: string; parentId?: number; mostrarAlUsuario?: unknown };
+    const lines = Array.isArray(p.mostrarAlUsuario) ? p.mostrarAlUsuario.map(String) : [];
+    if (p.kind === "update") return /^Actualizar ([^()]*?) \(/.exec(lines[0] ?? "")?.[1]?.trim();
+    const title = /^Título: (.*)$/.exec(lines.find((l) => l.startsWith("Título: ")) ?? "")?.[1];
+    return title ? `Task nueva «${title}»${p.parentId ? ` bajo la HU #${p.parentId}` : ""}` : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 /** Ejecuta cualquier herramienta de lectura o preview (también la usa el modo sin IA). */
 export async function runTool(name: string, input: Record<string, unknown>, ctx: ToolContext): Promise<ToolOutcome> {
@@ -213,6 +239,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       return { ok: false, text: JSON.stringify(errorOutput(e)) };
     }
     assertEvidenceInside(input.day, evidenceRoot(ctx));
+    const dayRefs = refsOf(ctx.ws, ((input.day as { activities?: Array<{ evidenceImages?: unknown[] }> })?.activities ?? []).flatMap((a) => (Array.isArray(a.evidenceImages) ? a.evidenceImages : [])));
+    const gone = await restoreEvidence(ctx, dayRefs);
+    if (gone) return gone;
     const outFile = path.join(ctx.ws.scratchDir, `preview-${randomUUID()}.json`);
     out = await withTempJson(ctx.ws, input.day, async (dayFile) => {
       const args = ["preview", "--day", dayFile, "--out", outFile];
@@ -222,7 +251,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       const r = await cli(ctx.ws, args, { timeoutMs: 300_000, signal: ctx.signal });
       return { ok: r.ok, text: r.text };
     });
-    if (out.ok) ctx.history.dayPreviewFile = outFile;
+    if (out.ok) {
+      ctx.history.dayPreviewFile = outFile;
+      ctx.history.dayEvidence = dayRefs;
+    }
   } else if (name === "memoria_guardar") {
     const r = await ctx.memory.remember(ctx.user.id, String(input.texto ?? ""));
     out = r.ok
@@ -255,13 +287,10 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
       }
     }
   } else if (name === "attachment_path") {
-    const f = await ctx.files.read(ctx.user.id, String(input.id ?? ""));
-    if (!f) return { ok: false, text: "Adjunto no encontrado." };
-    const dir = path.join(evidenceRoot(ctx), f.row.id);
-    await mkdir(dir, { recursive: true, mode: 0o700 });
-    const file = path.join(dir, f.row.name);
-    await writeFile(file, f.bytes, { mode: 0o600 });
-    out = { ok: true, text: JSON.stringify({ path: file, name: f.row.name, mediaType: f.row.mediaType }) };
+    // La copia vive solo mientras dure el turno (y se vuelve a descifrar al aplicar el permiso, ver evidence.ts).
+    const m = await materialize(ctx.files, ctx.user.id, ctx.ws, String(input.id ?? ""), ctx.evidenceUsed);
+    if (!m) return { ok: false, text: "Adjunto no encontrado." };
+    out = { ok: true, text: JSON.stringify({ path: m.path, name: m.name, mediaType: m.mediaType }) };
   } else {
     const def = BY_NAME.get(name);
     if (!def) return { ok: false, text: `Herramienta desconocida: ${name}` };
@@ -288,6 +317,39 @@ function siblingsOf(name: string): string[] {
     .filter((a) => a.previews.includes(name))
     .flatMap((a) => a.previews);
 }
+
+/**
+ * Rehace la vista previa de una Task con otras fotos (la persona movió, quitó o agregó una en la tarjeta). La anterior solo
+ * se descarta si la nueva sale bien; devuelve su huella o el motivo.
+ */
+export async function rebuildTaskCard(ctx: ToolContext, oldHash: string, images: string[]): Promise<{ ok: true; hash: string; card: TaskCard } | { ok: false; text: string }> {
+  const old = ctx.history.taskCards?.[oldHash];
+  const def = BY_NAME.get("azure_task_preview");
+  if (!old?.input || !def) return { ok: false, text: "No hay una vista previa vigente de esta Task." };
+  assertImagesInside(images, evidenceRoot(ctx));
+  const refs = refsOf(ctx.ws, images);
+  const gone = await restoreEvidence(ctx, refs);
+  if (gone) return { ok: false, text: gone.text };
+  const input = { ...old.input, images };
+  const file = path.join(ctx.ws.scratchDir, `${def.name}-${randomUUID()}.json`);
+  const out = await runDef(def, input, ctx, ["--out", file]);
+  const hash = out.ok ? snapshotOf(out.text) : null;
+  if (!hash) {
+    await rm(file, { force: true }).catch(() => undefined);
+    return { ok: false, text: out.text };
+  }
+  const card: TaskCard = { ...old, text: out.text, file, label: cardLabel(out.text) ?? old.label, evidence: refs, input };
+  ctx.history.taskCards![hash] = card;
+  if (hash !== oldHash) {
+    delete ctx.history.taskCards![oldHash];
+    await rm(old.file, { force: true }).catch(() => undefined);
+  }
+  if (ctx.history.previews.azure_task_preview === old.text) ctx.history.previews.azure_task_preview = out.text;
+  return { ok: true, hash, card };
+}
+
+/** Tipo de una foto de evidencia por su extensión (siempre JPEG, PNG, GIF o WebP: lo demás se convierte al subirlo). */
+const imageType = (name: string) => ({ png: "image/png", gif: "image/gif", webp: "image/webp" })[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ""] ?? "image/jpeg";
 
 /** Líneas del preview para la tarjeta de aprobación. */
 export function summaryLines(text?: string): string[] {
@@ -334,7 +396,10 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
   if (CARDS[name] && history.taskCards) {
     const hash = typeof input.snapshot === "string" && input.snapshot ? input.snapshot : snapshotOf(history.previews[CARDS[name]]);
     const card = hash ? history.taskCards[hash] : undefined;
-    if (hash && card) return { title, summary: summaryLines(card.text), shown: hash, key: card.key, backing: { file: card.file, assigned: card.assigned } };
+    if (hash && card) {
+      const evidence = card.evidence?.map((e) => ({ id: e.id, name: e.name, mediaType: imageType(e.name) }));
+      return { title, summary: summaryLines(card.text), shown: hash, key: card.key, backing: { file: card.file, assigned: card.assigned }, ...(card.label ? { target: card.label } : {}), ...(evidence ? { evidence } : {}) };
+    }
   }
   const preview = approvalPreview(name, history);
   if (!preview) return { title, summary: [], blocked: "No hay una vista previa vigente de esta escritura. Pide una nueva antes de permitirla.", ...base };
@@ -370,6 +435,8 @@ export async function runApproved(name: string, approval: Record<string, unknown
   const by = ctx.user.name;
   if (name === "azure_day_apply") {
     if (!ctx.history.dayPreviewFile) return { ok: false, text: "Falta el preview de Azure." };
+    const gone = await restoreEvidence(ctx, ctx.history.dayEvidence ?? []);
+    if (gone) return gone;
     const r = await cli(ctx.ws, ["apply", "--preview", ctx.history.dayPreviewFile, "--approve", "--by", by, "--snapshot", snapshot], { timeoutMs: 300_000 });
     return { ok: r.ok, text: r.text };
   }
@@ -397,6 +464,9 @@ async function applyCard(name: string, shown: string, input: Record<string, unkn
   if (!card || (input.snapshot !== undefined && input.snapshot !== shown)) {
     return { ok: false, text: "La vista previa cambió desde que se mostró esta tarjeta; se canceló por seguridad. Pide una nueva vista previa." };
   }
+  // Las fotos de la Task se descifran de nuevo solo para escribir; el turno las borra al terminar.
+  const gone = await restoreEvidence(ctx, card.evidence ?? []);
+  if (gone) return gone;
   const r = await runDef(BY_NAME.get(name)!, { snapshot: shown, approved: true }, ctx, ["--preview", card.file]);
   // Los cambios en lote ya dicen uno por uno qué quedó: solo una Task suelta se concilia después.
   if (r.ok || name !== "azure_task_apply") await dropTaskCards(ctx.history, (c) => c === card);

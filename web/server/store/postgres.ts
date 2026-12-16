@@ -712,6 +712,11 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         };
       });
     },
+    async updateApproval(userId, id, input) {
+      if (!isUuid(id)) return false;
+      const r = await asUser(userId, (db) => db.query("UPDATE approvals SET input = $1 WHERE id = $2 AND user_id = $3 AND status = 'pending'", [sealed.approvalInput.seal(userId, id, input), id, userId]));
+      return r.rowCount === 1;
+    },
     async settleApproval(userId, id, status) {
       if (!isUuid(id)) return false;
       const r = await asUser(userId, (db) => db.query("UPDATE approvals SET status = $1 WHERE id = $2 AND user_id = $3 AND status = 'pending'", [status, id, userId]));

@@ -74,6 +74,9 @@ export const Schemas = {
     z.object({ kind: z.literal("approval"), conversationId: id, approvalId: id, approve: z.boolean() }),
   ]),
 
+  /** Una foto de evidencia en la tarjeta de permiso de una Task: pasarla a otra (`to`: id de su permiso), quitarla (null) o agregarla a esta. */
+  evidenceEdit: z.object({ attachmentId: id, to: id.nullable() }),
+
   rename: z.object({ title: z.string().trim().min(1, { error: MSG.titleEmpty }).max(LIMITS.titleChars, { error: MSG.titleTooLong }) }),
 
   azureConnect: z.object({
