@@ -11,7 +11,7 @@ import type { UserRow } from "../store/db.js";
 import { buildCsv } from "./csv.js";
 import { buildXlsx } from "./excel.js";
 import { buildMarkdown } from "./markdown.js";
-import { readEmbedded } from "./ooxml.js";
+import { breathe, readEmbedded } from "./ooxml.js";
 import { buildPdf } from "./pdf.js";
 import { buildPptx } from "./powerpoint.js";
 import { SpecError, resolveDoc } from "./resolve.js";
@@ -202,7 +202,6 @@ function createGate(max: number) {
   };
 }
 const gate = createGate(DOC_LIMITS.concurrent);
-const breathe = () => new Promise<void>((r) => setImmediate(r));
 
 const TZ = () => process.env.LINKY_TZ || "America/Bogota";
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ() }).format(new Date());
@@ -231,13 +230,13 @@ export async function buildDocument(input: unknown, who: { author: string; today
     try {
       switch (spec.formato) {
         case "docx":
-          bytes = buildDocx(ir, payload, created);
+          bytes = await buildDocx(ir, payload, created);
           break;
         case "xlsx":
-          bytes = buildXlsx(ir, payload, created);
+          bytes = await buildXlsx(ir, payload, created);
           break;
         case "pptx":
-          bytes = buildPptx(ir, payload, created);
+          bytes = await buildPptx(ir, payload, created);
           break;
         case "pdf":
           bytes = await buildPdf(ir, created, deadline);

@@ -11,8 +11,10 @@ export type DocFormat = (typeof DOC_FORMATS)[number];
 export const DOC_LIMITS = {
   titleChars: 160,
   textChars: 8_000,
-  /** Todo el texto del documento (títulos, párrafos, celdas): tope del trabajo de armado. */
+  /** Todo el texto de un documento, una presentación o un PDF (títulos, párrafos, celdas): tope del trabajo de armado. */
   totalChars: 600_000,
+  /** Todo el texto de un libro de Excel (las celdas ya tienen su tope aparte). */
+  sheetChars: 3_000_000,
   sections: 60,
   blocks: 300,
   listItems: 100,
@@ -147,6 +149,18 @@ export function excelSerial(iso: string): number | null {
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 
+/** Un formateador por combinación: crearlo cuesta, y una hoja grande formatea decenas de miles de celdas. */
+const FORMATTERS = new Map<string, Intl.NumberFormat>();
+function formatter(lang: Lang, decimals: number, percent: boolean): Intl.NumberFormat {
+  const key = `${lang}|${decimals}|${percent}`;
+  let nf = FORMATTERS.get(key);
+  if (!nf) {
+    nf = new Intl.NumberFormat(LOCALE[lang], { minimumFractionDigits: decimals, maximumFractionDigits: decimals, ...(percent ? { style: "percent" } : {}) });
+    FORMATTERS.set(key, nf);
+  }
+  return nf;
+}
+
 /** El valor de una celda como lo lee la persona: separadores de su idioma, % y $ según el formato de la columna. */
 export function formatValue(v: Scalar, fmt: Fmt, decimals: number, lang: Lang): string {
   if (v === null || v === "") return "";
@@ -156,10 +170,9 @@ export function formatValue(v: Scalar, fmt: Fmt, decimals: number, lang: Lang): 
     return lang === "es" ? `${pad2(p.d)}/${pad2(p.m)}/${p.y}` : `${pad2(p.m)}/${pad2(p.d)}/${p.y}`;
   }
   if (typeof v !== "number" || fmt === "texto") return String(v);
-  const nf = (n: number, o: Intl.NumberFormatOptions) => new Intl.NumberFormat(LOCALE[lang], { minimumFractionDigits: decimals, maximumFractionDigits: decimals, ...o }).format(n);
-  if (fmt === "porcentaje") return nf(v, { style: "percent" }).replace(/ /g, " ");
-  if (fmt === "moneda") return `$${nf(v, {})}`;
-  return nf(v, {});
+  if (fmt === "porcentaje") return formatter(lang, decimals, true).format(v).replace(/\u00a0/g, " ");
+  if (fmt === "moneda") return `$${formatter(lang, decimals, false).format(v)}`;
+  return formatter(lang, decimals, false).format(v);
 }
 
 /** Texto de un valor de una gráfica (sin decimales de más: 1.200 y no 1.200,00 si es entero). */

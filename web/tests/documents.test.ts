@@ -218,6 +218,23 @@ describe("Excel (.xlsx)", () => {
   });
 });
 
+describe("libros y documentos grandes", () => {
+  it("un libro grande se comprime fuera del hilo principal y abre igual; el servidor sigue respondiendo mientras se arma", async () => {
+    const filas = Array.from({ length: 3000 }, (_, i) => Array.from({ length: 20 }, (_, j) => (j % 2 ? i * j + 0.5 : `Texto ${i}-${j}`)));
+    const spec = { formato: "xlsx", titulo: "Grande", hojas: [{ nombre: "Datos", columnas: Array.from({ length: 20 }, (_, j) => ({ titulo: `C${j + 1}` })), filas }] };
+    let ticks = 0;
+    const timer = setInterval(() => ticks++, 5);
+    const b = await buildDocument(spec, who);
+    clearInterval(timer);
+    expect(b.bytes.length).toBeGreaterThan(100_000);
+    expect(ticks).toBeGreaterThan(3); // el reloj del servidor corrió durante el armado
+    checkPackage(b.bytes);
+    const [s] = await sheetsOf(b.bytes);
+    expect(s.data).toHaveLength(3001);
+    expect(s.data[3000].slice(0, 3)).toEqual(["Texto 2999-0", 2999 + 0.5, "Texto 2999-2"]);
+  }, 60_000);
+});
+
 describe("PowerPoint (.pptx)", () => {
   it("el paquete es válido y se lee: portada con el título, cada diapositiva con su contenido, tabla y gráfica nativa", async () => {
     const b = await build("pptx");

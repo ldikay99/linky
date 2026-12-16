@@ -20,7 +20,7 @@ import {
   type SheetIR,
 } from "../../shared/documents.js";
 import { absRange, chartXml } from "./chartXml.js";
-import { CT, NS, REL, XML, contentTypesXml, corePropsXml, embedSpec, esc, numFmtCode, relsXml, zip, type Files, type Rel } from "./ooxml.js";
+import { CT, NS, REL, XML, contentTypesXml, corePropsXml, embedSpec, esc, numFmtCode, relsXml, zip, zipAsync, type Files, type Rel } from "./ooxml.js";
 
 const FORMULA_TRIGGER = /^[=+\-@\t\r]/;
 const SPREADSHEET = `xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="${NS.r}"`;
@@ -46,7 +46,7 @@ class Styles {
     return id;
   }
   xf(o: { font: number; fill: number; border: number; fmt: string; align: "izquierda" | "centro" | "derecha"; wrap?: boolean; quote?: boolean; valign?: "center" }): number {
-    const key = JSON.stringify(o);
+    const key = `${o.font},${o.fill},${o.border},${o.fmt},${o.align},${o.wrap ? 1 : 0},${o.quote ? 1 : 0},${o.valign ?? ""}`;
     const known = this.index.get(key);
     if (known !== undefined) return known;
     const h = o.align === "derecha" ? "right" : o.align === "centro" ? "center" : "left";
@@ -108,7 +108,8 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
   };
   const widths = cols.map((c, j) => {
     let w = textWidth(c.titulo) + 3;
-    for (const r of rows) {
+    // El ancho se mide con las primeras filas: en una hoja enorme basta, y no se formatea cada celda dos veces.
+    for (const r of rows.slice(0, 600)) {
       const cell = r[j];
       const v = cell !== null && typeof cell === "object" ? cell.v : cell;
       w = Math.max(w, textWidth(formatValue(v as Scalar, c.formato, c.decimales, lang)) + 2);
@@ -251,9 +252,9 @@ function workbookFiles(sheets: SheetIR[], o: { title: string; author: string; la
 }
 
 /** El libro de la persona: una hoja por tabla, con la copia del pedido para la vista previa. */
-export function buildXlsx(doc: DocIR, payload: unknown, created: Date): Buffer {
+export async function buildXlsx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
   const { files, rels } = workbookFiles(doc.hojas, { title: doc.titulo, author: doc.autor, lang: doc.idioma, created });
-  return zip(embedSpec("xlsx", files, payload, { relsPath: "xl/_rels/workbook.xml.rels", rels }));
+  return zipAsync(embedSpec("xlsx", files, payload, { relsPath: "xl/_rels/workbook.xml.rels", rels }));
 }
 
 /** El libro mínimo con los datos de una gráfica: va incrustado en Word y PowerPoint para que «Editar datos» funcione. */

@@ -198,6 +198,8 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await page.locator(".doc-card").nth(1).waitFor();
     expect(await cards.count()).toBe(2);
     expect(await cards.nth(1).innerText()).toMatch(/Informe de ventas del primer trimestre v2\.docx\s+Word · [\d,]+ KB · Versión 2/);
+    await cards.nth(1).scrollIntoViewIfNeeded();
+    await shot(page, "tarjetas-dos-versiones");
     await cards.nth(0).getByRole("button", { name: "Ver" }).click();
     await viewer.locator(".dv-page").waitFor();
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Resultados por región y producto");

@@ -19,7 +19,7 @@ import {
 import { chartXml } from "./chartXml.js";
 import { chartWorkbook } from "./excel.js";
 import { columnShares } from "./layout.js";
-import { CT, NS, REL, XML, contentTypesXml, corePropsXml, embedSpec, emu, esc, relsXml, zip, type Files, type Rel } from "./ooxml.js";
+import { CT, NS, REL, XML, contentTypesXml, corePropsXml, breathe, embedSpec, emu, esc, relsXml, zipAsync, type Files, type Rel } from "./ooxml.js";
 
 const W = `xmlns:w="${NS.w}" xmlns:r="${NS.r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="${NS.a}" xmlns:c="${NS.c}"`;
 /** Ancho del texto en una página Carta con márgenes de 1 pulgada (twips). */
@@ -165,7 +165,7 @@ function headXml(doc: DocIR): string {
   return out.join("");
 }
 
-export function buildDocx(doc: DocIR, payload: unknown, created: Date): Buffer {
+export async function buildDocx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
   const lang = doc.idioma;
   const files: Files = {};
   const rels: Rel[] = [
@@ -226,6 +226,7 @@ export function buildDocx(doc: DocIR, payload: unknown, created: Date): Buffer {
   }
 
   for (const { n, chart } of charts) {
+    await breathe();
     const wb = chartWorkbook(chart, { lang, author: doc.autor, created });
     files[`word/embeddings/Microsoft_Excel_Sheet${n}.xlsx`] = wb.bytes;
     files[`word/charts/chart${n}.xml`] = chartXml(chart, wb.refs, { lang, showTitle: false, external: "rId1" });
@@ -253,5 +254,5 @@ export function buildDocx(doc: DocIR, payload: unknown, created: Date): Buffer {
     ],
     overrides,
   );
-  return zip(embedSpec("docx", files, payload, { relsPath: "word/_rels/document.xml.rels", rels }));
+  return zipAsync(embedSpec("docx", files, payload, { relsPath: "word/_rels/document.xml.rels", rels }));
 }

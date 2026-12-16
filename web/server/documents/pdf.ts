@@ -117,9 +117,15 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
 
   let y = M.top;
   const limit = PAGE.h - M.bottom;
-  const tick = () => {
+  let lastBreath = Date.now();
+  /** Corta si se pasó el plazo o el tamaño, y cada tanto le devuelve el turno al servidor: un PDF largo no lo frena. */
+  const tick = async () => {
     if (Date.now() > deadline) throw new Error("tiempo");
     if (pdf.bufferedPageRange().count > 400) throw new Error("demasiadas páginas");
+    if (Date.now() - lastBreath > 20) {
+      await new Promise<void>((r) => setImmediate(r));
+      lastBreath = Date.now();
+    }
   };
   const newPage = () => {
     pdf.addPage();
@@ -216,7 +222,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
     y += 8;
   };
 
-  const table = (tb: TableIR, title?: string) => {
+  const table = async (tb: TableIR, title?: string) => {
     const size = 9;
     const lead = 12.5;
     const pad = 5;
@@ -224,11 +230,13 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
     const cellLines = (text: string, j: number, bold: boolean) => wrap(pdf, parseInline(text), size, widths[j] - pad * 2, bold);
     const head = tb.columnas.map((c, j) => cellLines(c.titulo, j, true));
     const headH = Math.max(...head.map((l) => l.length)) * lead + pad * 2;
-    const rows = tb.filas.map((r, i) => {
+    const rows: Array<{ cells: Line[][]; h: number; total: boolean }> = [];
+    for (const [i, r] of tb.filas.entries()) {
+      await tick();
       const total = tb.totales && i === tb.filas.length - 1;
       const cells = tb.columnas.map((c, j) => cellLines(formatValue(r[j] ?? null, c.formato, c.decimales, lang), j, total));
-      return { cells, h: Math.max(1, ...cells.map((l) => l.length)) * lead + pad * 2, total };
-    });
+      rows.push({ cells, h: Math.max(1, ...cells.map((l) => l.length)) * lead + pad * 2, total });
+    }
     const all = headH + rows.reduce((n, r) => n + r.h, 0);
     // Una tabla que cabe en una página se queda entera; si no, arranca con su encabezado y al menos dos filas.
     const capH = title ? 24 : 0;
@@ -248,8 +256,8 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
       y += headH;
     };
     drawHead();
-    rows.forEach((r, i) => {
-      tick();
+    for (const [i, r] of rows.entries()) {
+      await tick();
       if (y + r.h > limit) {
         newPage();
         drawHead();
@@ -267,7 +275,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
       const last = i === rows.length - 1;
       pdf.moveTo(M.left, y).lineTo(M.left + CW, y).lineWidth(last || r.total ? 1.2 : 0.5).strokeColor(hex(last ? PALETTE.head : PALETTE.lineSoft)).stroke();
       if (r.total) pdf.moveTo(M.left, y - r.h).lineTo(M.left + CW, y - r.h).lineWidth(1).strokeColor(hex(PALETTE.ink)).stroke();
-    });
+    }
     y += 6;
   };
 
@@ -328,10 +336,10 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
   }
 
   for (const s of doc.secciones) {
-    tick();
+    await tick();
     heading(s.titulo, 1);
     for (const b of s.bloques) {
-      tick();
+      await tick();
       switch (b.tipo) {
         case "parrafo":
           if (b.estilo === "normal") paragraph(b.texto);
@@ -344,7 +352,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number): Promis
           list(b.items, b.ordenada);
           break;
         case "tabla":
-          table(b, b.titulo);
+          await table(b, b.titulo);
           source(b.fuente);
           break;
         case "grafica":

@@ -6,7 +6,7 @@
 import { DOC_TEXT, FONT, PALETTE, chartAlt, formatValue, parseInline, type ChartIR, type DocIR, type Lang, type SlideIR, type TableIR } from "../../shared/documents.js";
 import { chartXml } from "./chartXml.js";
 import { chartWorkbook } from "./excel.js";
-import { CT, NS, REL, XML, contentTypesXml, corePropsXml, embedSpec, emu, esc, relsXml, zip, type Files, type Rel } from "./ooxml.js";
+import { CT, NS, REL, XML, contentTypesXml, corePropsXml, breathe, embedSpec, emu, esc, relsXml, zipAsync, type Files, type Rel } from "./ooxml.js";
 
 const P = `xmlns:a="${NS.a}" xmlns:r="${NS.r}" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"`;
 const SLIDE_W = 12_192_000;
@@ -171,7 +171,7 @@ function masterXml(): string {
 
 const LAYOUT = `${XML}<p:sldLayout ${P} type="titleOnly" preserve="1"><p:cSld name="Solo título"><p:spTree>${GROUP}<p:sp><p:nvSpPr><p:cNvPr id="2" name="Título"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr><p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r><a:rPr lang="${lang("es")}"/><a:t>Título</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:sldLayout>`;
 
-export function buildPptx(doc: DocIR, payload: unknown, created: Date): Buffer {
+export async function buildPptx(doc: DocIR, payload: unknown, created: Date): Promise<Buffer> {
   const files: Files = {};
   const overrides: Array<[string, string]> = [
     ["/ppt/presentation.xml", CT.pptx],
@@ -187,7 +187,8 @@ export function buildPptx(doc: DocIR, payload: unknown, created: Date): Buffer {
   const rels: Rel[] = [{ id: "rId1", type: REL.slideMaster, target: "slideMasters/slideMaster1.xml" }];
   const ids: string[] = [];
   let chartNo = 0;
-  doc.diapositivas.forEach((s, i) => {
+  for (const [i, s] of doc.diapositivas.entries()) {
+    await breathe();
     const n = i + 1;
     const built = slideXml(doc, s, i, chartNo + 1);
     files[`ppt/slides/slide${n}.xml`] = built.xml;
@@ -207,7 +208,7 @@ export function buildPptx(doc: DocIR, payload: unknown, created: Date): Buffer {
     overrides.push([`/ppt/slides/slide${n}.xml`, "application/vnd.openxmlformats-officedocument.presentationml.slide+xml"]);
     rels.push({ id: `rId${n + 1}`, type: REL.slide, target: `slides/slide${n}.xml` });
     ids.push(`<p:sldId id="${255 + n}" r:id="rId${n + 1}"/>`);
-  });
+  }
   const count = doc.diapositivas.length;
   rels.push({ id: `rId${count + 2}`, type: REL.presProps, target: "presProps.xml" }, { id: `rId${count + 3}`, type: REL.viewProps, target: "viewProps.xml" }, { id: `rId${count + 4}`, type: REL.theme, target: "theme/theme1.xml" }, { id: `rId${count + 5}`, type: REL.tableStyles, target: "tableStyles.xml" });
   files["ppt/presentation.xml"] = `${XML}<p:presentation ${P} saveSubsetFonts="1"><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${ids.join("")}</p:sldIdLst><p:sldSz cx="${SLIDE_W}" cy="${SLIDE_H}"/><p:notesSz cx="6858000" cy="9144000"/><p:defaultTextStyle><a:defPPr><a:defRPr lang="${lang(doc.idioma)}"/></a:defPPr></p:defaultTextStyle></p:presentation>`;
@@ -235,5 +236,5 @@ export function buildPptx(doc: DocIR, payload: unknown, created: Date): Buffer {
     ],
     overrides,
   );
-  return zip(embedSpec("pptx", files, payload, { relsPath: "ppt/_rels/presentation.xml.rels", rels }));
+  return zipAsync(embedSpec("pptx", files, payload, { relsPath: "ppt/_rels/presentation.xml.rels", rels }));
 }

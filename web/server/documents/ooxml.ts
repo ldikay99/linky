@@ -3,7 +3,7 @@
  * de contenido, relaciones y la copia del contenido que viaja dentro del archivo para la vista previa.
  */
 import { createHash } from "node:crypto";
-import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { strFromU8, strToU8, unzipSync, zip as zipWorker, zipSync, type Zippable } from "fflate";
 import { defaultDecimals, type ChartIR, type DocFormat, type Fmt, type Lang } from "../../shared/documents.js";
 
 /** Texto seguro para XML: escapa lo que el formato reserva y quita los caracteres que XML 1.0 no admite. */
@@ -100,6 +100,26 @@ export function zip(files: Files): Buffer {
     entries[n] = [typeof v === "string" ? strToU8(v) : v, { level: 6, mtime }];
   }
   return Buffer.from(zipSync(entries));
+}
+
+/** Le devuelve el turno al servidor entre piezas de un armado largo. */
+export const breathe = () => new Promise<void>((r) => setImmediate(r));
+
+/** Por encima de este tamaño el zip se comprime en otro hilo: comprimir un libro grande tarda y no debe frenar al servidor. */
+const ASYNC_ZIP_FROM = 384 * 1024;
+
+/** Lo mismo que `zip`, pero un archivo grande se comprime fuera del hilo principal. */
+export async function zipAsync(files: Files): Promise<Buffer> {
+  const size = Object.values(files).reduce((n, v) => n + v.length, 0);
+  if (size < ASYNC_ZIP_FROM) return zip(files);
+  const entries: Zippable = {};
+  const names = Object.keys(files).sort((a, b) => (a === "[Content_Types].xml" ? -1 : b === "[Content_Types].xml" ? 1 : 0));
+  const mtime = new Date();
+  for (const n of names) {
+    const v = files[n];
+    entries[n] = [typeof v === "string" ? strToU8(v) : v, { level: 6, mtime }];
+  }
+  return new Promise((resolve, reject) => zipWorker(entries, (err, out) => (err ? reject(err) : resolve(Buffer.from(out)))));
 }
 
 export function unzip(bytes: Uint8Array): Record<string, Uint8Array> {

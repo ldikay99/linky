@@ -283,6 +283,8 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
     ir.diapositivas = slides;
   }
 
-  if (sumChars(ir) > L.totalChars) throw new SpecError(`el documento pasa de ${L.totalChars.toLocaleString("es-CO")} caracteres: divídelo en varios.`);
+  const chars = sumChars(ir.secciones) + sumChars(ir.diapositivas);
+  if (chars > L.totalChars) throw new SpecError(`el documento pasa de ${L.totalChars.toLocaleString("es-CO")} caracteres: divídelo en varios.`);
+  if (sumChars(ir.hojas) > L.sheetChars) throw new SpecError(`el libro pasa de ${L.sheetChars.toLocaleString("es-CO")} caracteres: divídelo en varios.`);
   return ir;
 }

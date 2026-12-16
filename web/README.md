@@ -83,6 +83,7 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `permiso_retirar` | Retira un permiso pendiente que ya no aplica (no escribe nada) |
 | `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
 | `memoria_guardar`, `memoria_buscar` | Memoria de la persona |
+| `documento_crear`, `documento_leer` | Word, Excel, PowerPoint, PDF, CSV y Markdown con tablas y gráficas, como adjunto cifrado de la conversación (una versión nueva por cada corrección); no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos-word-excel-powerpoint-pdf-csv-y-markdown) |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el paso y el servidor decide según el
