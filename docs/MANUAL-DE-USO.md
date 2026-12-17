@@ -186,7 +186,7 @@ administrador).
 | **Pages, Numbers y Keynote** | Su texto está en un formato que Linky no lee; sí se ve la vista previa que trae el paquete, y el asistente la recibe si su modelo lee imágenes |
 | **Texto, CSV, JSON, Markdown y código** | Se leen completos (hasta 400 000 caracteres). Los CSV de Excel en español (con «;» y tildes) también |
 | **Correos** (.eml, .msg) | Se leen el remitente, los destinatarios, la fecha, el asunto y el cuerpo; de los adjuntos del correo se lista el nombre y no se abren |
-| **Audio** | Se guarda, se puede reproducir y adjuntar. Si el servidor tiene transcripción, el asistente recibe lo que se dice (hasta 12 MB); si no, o si no se pudo, recibe ese hecho y no inventa el contenido |
+| **Audio**: MP3, M4A, WAV, OGG, WebM, FLAC, AIFF, AMR, WMA | Se guarda, se puede reproducir y adjuntar, hasta 30 minutos (o lo que ponga tu administrador). Si el servidor tiene transcripción, el asistente recibe lo que se dice de los primeros 10 minutos como máximo; uno más largo se guarda y el asistente sabe que no lo escuchó. Lo transcrito cuenta en tu consumo del día |
 | **Video**: MP4, MOV, WebM, MKV | Se comprime en tu equipo antes de subirlo y sirve [solo como evidencia](#videos-de-evidencia): el asistente no lo ve ni lo escucha |
 
 **Comprimidos** (zip, rar, 7z, gz, tar, bz2, xz, iso…) no se adjuntan: Linky responde con un mensaje claro, también si

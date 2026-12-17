@@ -232,7 +232,7 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 En **Inteligencia artificial**, debajo del consumo:
 
 - **Topes de uso:** tokens por persona y día (3.000.000 por defecto; 0, sin tope), llamadas por mensaje, tokens por respuesta, texto de
-  adjuntos, caracteres por llamada y segundos por video. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
+  adjuntos, caracteres por llamada, segundos por video, segundos por audio y segundos que se transcriben. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
   al tope el asistente para y los paneles siguen funcionando.
 - **Lo que se frenó:** quién, cuándo, por qué y dónde, sin el texto. «Siguió sin revisar» quiere decir que el proveedor no contestó la
   revisión: si se repite, prueba su llave.
