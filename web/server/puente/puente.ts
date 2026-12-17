@@ -40,7 +40,8 @@ const ATTENTIVE_MS = 3 * 60_000, ATTENTIVE_S = 4, ATTENTIVE_LAPS = 900;
 const QUIET_PAUSE_S = 120;
 /** Lo aprobado que Google no recogió a tiempo se vence sin escribirse; lo entregado sin respuesta se revisa (solo lectura). */
 const EXPIRE_MS = 15 * 60_000, CHECK_MS = 7 * 60_000, MAX_CHECKS = 8;
-const LAPS_PER_MINUTE = 90;
+/** Vueltas de una persona por minuto. Atento da 15: sobra, y nadie gasta las de otra persona. */
+export const LAPS_PER_MINUTE = 90;
 /** Errores del script anteriores a cualquier escritura: se sabe que no quedó nada. */
 const BEFORE_WRITING = new Set(["limite", "sin_permiso", "excel", "no_abre", "sin_pestana", "ocupada", "desconocida"]);
 /** Comandos que leen Calendar o Gmail. */
