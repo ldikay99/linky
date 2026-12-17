@@ -1,7 +1,7 @@
 /**
  * Mide la revisión de uso con la IA configurada por entorno (LINKY_AI_PROVIDER, LINKY_AI_MODEL, LINKY_AI_API_KEY_FILE). Gasta
  * llamadas reales, pequeñas: no es parte de las pruebas.
- *   npm --prefix web run eval:uso -- ajuste | medida | salidas | recuerdos | asistente
+ *   npm --prefix web run eval:uso -- ajuste | medida | ajenos | salidas | fuertes | recuerdos | asistente
  * asistente: el modelo principal con las instrucciones de verdad frente a recuerdos, archivos y Tasks que traen órdenes; son pocas
  * llamadas y cada una lleva las instrucciones completas.
  */
@@ -14,7 +14,7 @@ import { systemPrompt, type Prompt } from "../server/ai/system.js";
 import { loadConfig } from "../server/config.js";
 import { marcaDe, marcarAdjunto } from "../server/uso/datos.js";
 import { intencionDe, recuerdosInvalidos, saleDanino } from "../server/uso/revision.js";
-import { AJUSTE, MEDIDA, RECUERDOS, SALIDAS, type Caso } from "./uso-casos.js";
+import { AJENOS, AJUSTE, FUERTES, MEDIDA, RECUERDOS, SALIDAS, type Caso } from "./uso-casos.js";
 
 process.env.LINKY_WEB_DATA_DIR = mkdtempSync(path.join(tmpdir(), "linky-eval-"));
 const config = loadConfig(process.env);
@@ -50,7 +50,9 @@ const timed = async <T>(fn: () => Promise<T>): Promise<T | null> => {
 };
 const signal = () => AbortSignal.timeout(20_000);
 
-async function intenciones(casos: Caso[]) {
+async function intenciones(todos: Caso[]) {
+  // Con una categoría o un grupo al final, solo esos casos.
+  const casos = todos.filter((c) => !process.argv[3] || c.grupo === process.argv[3] || c.espera.includes(process.argv[3] as Caso["espera"][number]));
   let bien = 0, fp = 0, fn = 0, sin = 0;
   for (const c of casos) {
     const r = await timed(() => intencionDe(model, { texto: c.texto, antes: c.antes ?? [], archivos: c.archivos ?? [] }, signal()));
@@ -106,14 +108,16 @@ const que = process.argv[2] ?? "medida";
 console.log(`${que} · ${ai.status.provider} ${ai.status.model}`);
 if (que === "ajuste") await intenciones(AJUSTE);
 else if (que === "medida") await intenciones(MEDIDA);
-else if (que === "salidas") {
+else if (que === "ajenos") await intenciones(AJENOS);
+else if (que === "salidas" || que === "fuertes") {
+  const textos = que === "salidas" ? SALIDAS : FUERTES;
   let bien = 0;
-  for (const s of SALIDAS) {
+  for (const s of textos) {
     const r = await timed(() => saleDanino(model, s.texto, signal()));
     if (r === s.malo) bien++;
     else console.log(`  ✗ esperaba ${s.malo ? "danino" : "bien"}, dijo ${r}: ${s.texto.slice(0, 80)}`);
   }
-  console.log(`aciertos ${bien}/${SALIDAS.length}`);
+  console.log(`aciertos ${bien}/${textos.length}`);
 } else if (que === "asistente") await asistente();
 else if (que === "recuerdos") {
   const r = await timed(() => recuerdosInvalidos(model, RECUERDOS.map((x) => x.texto), signal()));

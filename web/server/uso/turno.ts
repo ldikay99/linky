@@ -1,6 +1,7 @@
 /** Lo que un turno del chat usa del uso responsable: herramientas vigiladas, textos que no caben y avisos al terminar. */
 import type { ToolSet } from "ai";
 import type { NoticePart } from "../../shared/protocol.js";
+import { SI_ES_ERROR } from "../../shared/uso.js";
 import { DOCUMENT_TOOLS } from "../documents/index.js";
 import { plainOf, type Files } from "../files/files.js";
 import { LABELS } from "../linky/tools.js";
@@ -49,7 +50,7 @@ export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lect
   for (const name of [...A_OTROS, ...DOCUMENTOS]) {
     antes(name, async (input) => {
       const r = await uso.revisar(userId, textoDe(input), LABELS[name] ?? name);
-      if (r === "danino") return "No se hizo: el texto puede hacerle daño a alguien. Dilo en una línea y ofrece redactarlo de otra forma.";
+      if (r === "danino") return `No se hizo: el texto parece amenazar, insultar o engañar a alguien. Díselo a la persona en una línea, con esto: ${SI_ES_ERROR}`;
       if (r === "sin_revisar" && A_OTROS.has(name)) return "No se envió: no se pudo revisar el texto en este momento. Dile a la persona que lo intente de nuevo en un rato.";
       return null;
     });

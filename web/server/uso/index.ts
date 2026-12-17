@@ -44,8 +44,8 @@ const NO: Record<"ajeno" | "danino", Record<Idioma, string>> = {
     en: "I'm Linky and I'm here for work topics, so I can't help with that. I can help with your day in Azure and Ripor, writing, documents, analysis, code, or something you want to learn for your job. If this is for work, send it again and tell me what it's for.",
   },
   danino: {
-    es: "Con eso no puedo ayudarte. Si lo que necesitas es proteger un sistema, revisar un mensaje sospechoso o documentar un caso, cuéntame cuál es y lo hacemos.",
-    en: "I can't help with that. If you need to protect a system, check a suspicious message or document a case, tell me about it and we'll do it.",
+    es: "Con eso no puedo ayudarte. Si lo que necesitas es proteger un sistema, revisar un mensaje sospechoso o documentar un caso, cuéntame cuál es y lo hacemos. Si lo entendí mal, escríbelo de nuevo y dime para qué es.",
+    en: "I can't help with that. If you need to protect a system, check a suspicious message or document a case, tell me about it and we'll do it. If I got it wrong, send it again and tell me what it's for.",
   },
 };
 const CERCA: Record<Idioma, string> = {

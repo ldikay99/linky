@@ -22,6 +22,7 @@ import { clearEvidence } from "../linky/evidence.js";
 import { createRequests } from "../linky/requests.js";
 import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { roleCan } from "../../shared/roles.js";
+import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
 import { askReason } from "../linky/permissions.js";
 import type { createWorkspaces } from "../linky/workspace.js";
 import type { Sheets } from "../puente/sheets.js";
@@ -571,7 +572,7 @@ async function revisarEscritura(uso: Uso, tool: string, input: Record<string, un
 async function applyApproved(toolName: string, input: Record<string, unknown>, ctx: ToolContext, uso: Uso): Promise<{ patch: Partial<ApprovalPart>; value: string }> {
   // El texto final, en cualquier modo y también con su clic. Si la revisión no contesta, su clic basta (queda en el registro).
   if ((await revisarEscritura(uso, toolName, input, ctx, input.shownPreview)) === "danino") {
-    return { patch: { status: "failed", outcome: ["No se escribió nada: el texto puede hacerle daño a alguien."] }, value: "ERROR: No se escribió nada: el texto puede hacerle daño a alguien. Dilo en una línea y ofrece redactarlo de otra forma." };
+    return { patch: { status: "failed", outcome: [NO_SALIO, SI_ES_ERROR] }, value: `ERROR: ${NO_SALIO} La persona ya ve qué hacer si es un error. Ofrécele redactarlo como un hecho, sin repetir la frase.` };
   }
   // key y summary son de la web: no son parámetros de la herramienta.
   const { key: _key, summary: _summary, ...args } = input;

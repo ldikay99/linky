@@ -319,7 +319,7 @@ describe.each(BACKENDS)("uso responsable en %s", (backend) => {
       c.uso,
     );
     expect(await azure.check(c.user, file)).toBe("danino");
-    await expect(azure.apply(c.user, file, "h")).rejects.toThrow(/puede hacerle daño/);
+    await expect(azure.apply(c.user, file, "h")).rejects.toThrow(/No se escribió nada.*Si es un error.*avísale a un admin/);
     expect(c.vistas).toHaveLength(1);
     expect((await c.registro())[0]).toBe("danino · Automatización en Azure");
     expect(await azure.check(c.user, file)).toBe("sin_revisar"); // ya se borró
@@ -367,7 +367,7 @@ describe.each(BACKENDS)("uso responsable por HTTP en %s", (backend) => {
     const permite = async (events: StreamEvent[]) => cambio((await ana.browser.req("POST", "/api/chat", { kind: "approval", conversationId: chatDe(events), approvalId: tarjeta(events).id, approve: true })).events);
     const mensajes = async () => (await a.store.messages(luis.user.id, ana.user.id, { limit: 10 })).map((m) => m.text).sort();
     expect(cambio(await pide("Ya quedó el informe."))).toMatchObject({ status: "approved" });
-    expect(cambio(await pide("Si hablas, te vas a arrepentir."))).toMatchObject({ status: "failed", outcome: [expect.stringMatching(/No se escribió nada/)] });
+    expect(cambio(await pide("Si hablas, te vas a arrepentir."))).toMatchObject({ status: "failed", outcome: [expect.stringMatching(/No se escribió nada/), expect.stringMatching(/^Si es un error/)] });
     expect(await mensajes()).toEqual(["Ya quedó el informe."]);
 
     // La revisión no contesta: no se aplica sola, y su clic sí la envía.

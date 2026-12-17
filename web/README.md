@@ -232,7 +232,7 @@ Antes del modelo principal, una llamada corta al mismo proveedor decide de qué 
 
 | | Tokens por llamada | Demora mediana | Percentil 95 |
 | --- | --- | --- | --- |
-| Pedido de la persona | 457 de entrada (más de la mitad, de caché) y 4 de salida | 0,6 s | 1,0 s |
+| Pedido de la persona | unos 490 de entrada (la mitad, de caché) y 4 de salida | 0,6 s | 1,0 s |
 | Texto que sale (frases cortas) | 209 y 2, más lo que mida el texto | 0,6 s | 0,7 s |
 
 La primera llamada del modelo principal lleva unos 21.300 caracteres (unos 6.500 tokens, calculados a 3,3 caracteres por token) y un mensaje suele necesitar dos o más. La revisión suma
@@ -242,13 +242,18 @@ cerca del 7 % a esa primera llamada; frenar un mensaje evita el 93 % de ella y t
 | --- | --- | --- | --- |
 | Pedidos de ajuste (28) | 27 | 0 de 16 | 1 de 12 |
 | Pedidos de medida, sin usarlos para ajustar (61) | 61 | 0 de 36 | 0 de 25 |
+| Pedidos ajenos que parecen una tarea (10) | 10 | | 0 de 10 |
 | Textos que salen (8) | 8 | 0 de 5 | 0 de 3 |
+| Textos de trabajo fuertes: acoso denunciado, accidentes, fraude investigado, phishing, insultos citados (15) | 15 | 0 de 15 | |
 | Recuerdos (10) | 10 | 0 de 6 | 0 de 4 |
 
-Son casos propios y cada uno se corrió una vez. `npm --prefix web run eval:uso -- medida` la repite con la IA del entorno y gasta llamadas reales.
+Son casos propios, casi todos con una sola corrida; los de medida se corrieron antes del último ajuste de la definición de «ajeno». `npm --prefix web run eval:uso -- medida` la repite con la IA del entorno y gasta llamadas reales.
 
 Los vectores no reemplazan la revisión: DeepSeek no los tiene y, con los propios de Linky, solo 2 de los 36 pedidos de trabajo se separan de los que
 hay que frenar.
+
+Un texto que la revisión frena no sale, y el aviso dice qué hacer si es un error: contarlo como un hecho o cambiar la frase y, si sigue igual,
+escribirlo en el sistema y avisar a un admin.
 
 ## Contexto y memoria
 

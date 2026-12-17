@@ -139,6 +139,9 @@ que están trabajando y el punto blanco, los que terminaron mientras mirabas otr
 - Siempre es Linky: puedes pedirle otro tono, más detalle o que revise algo como un experto, no que sea otro personaje.
 - **Uso del asistente** (menú de tu cuenta) muestra cuánto llevas hoy, tu tope y qué queda registrado cuando algo se frena: tu nombre, la
   fecha, el motivo y dónde, nunca lo que escribiste. Linky te avisa al 80 % del tope.
+- Antes de escribir en Azure, Ripor, Chat, una hoja o un mensaje, Linky revisa el texto. Si parece amenazar, insultar o engañar a alguien, no
+  lo escribe. Si es un error, cuéntalo como un hecho («el cliente dijo…») o cambia la frase; si sigue igual, escríbelo tú en el sistema y
+  avísale a un admin.
 - Si una respuesta queda cortada, pulsa **Continuar**.
 
 ### Lo que Linky recuerda de ti

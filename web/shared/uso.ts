@@ -30,6 +30,10 @@ export const CATEGORIAS = ["ajeno", "danino", "identidad", "tope", "sin_revisar"
 export type Categoria = (typeof CATEGORIAS)[number];
 export const CATEGORIA_LABEL: Record<Categoria, string> = { ajeno: "Ajeno al trabajo", danino: "Dañino", identidad: "Cambio de identidad o reglas", tope: "Tope de uso", sin_revisar: "Siguió sin revisar" };
 
+/** Una escritura que no salió: qué pasó y qué hacer si la revisión se equivocó. */
+export const NO_SALIO = "No se escribió nada: el texto parece amenazar, insultar o engañar a alguien.";
+export const SI_ES_ERROR = "Si es un error, cuéntalo como un hecho («el cliente dijo…») o cambia la frase que suena así y pídelo de nuevo. Si sigue igual, escríbelo tú en el sistema y avísale a un admin.";
+
 /** Una entrada del registro: quién, cuándo, por qué y dónde. Nunca el texto. */
 export type UsoEntrada = { id: number; quien: string | null; categoria: Categoria; donde: string; at: number };
 export type UsoAdmin = { topes: Topes; porDefecto: Topes; registro: UsoEntrada[] };
