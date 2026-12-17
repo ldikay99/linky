@@ -13,13 +13,14 @@ import { Icon, kindIcon } from "../../ui/icons";
 import { IconButton, Overlay, formatBytes } from "../../ui/primitives";
 import { Dropdown } from "../../ui/select";
 import { GridView } from "./GridView";
+import { HtmlView } from "./HtmlView";
 import { PaperView } from "./PaperView";
 import { PdfView } from "./PdfView";
 import { ContentView, ImageView, MailView, MediaView, NoView, TextView } from "./PlainViews";
 import "../../styles/viewer.css";
 import { stepZoom, type Pages, type ViewHandle, type ViewProps, type Zoom } from "./load";
 
-type Kind = "image" | "pdf" | "paper" | "grid" | "mail" | "text" | "media" | "apple";
+type Kind = "image" | "pdf" | "paper" | "grid" | "mail" | "text" | "media" | "apple" | "web";
 const ext = (n: string) => /\.([a-z0-9]{1,8})$/i.exec(n)?.[1].toLowerCase() ?? "";
 
 function kindOf(a: Attachment): Kind {
@@ -29,11 +30,12 @@ function kindOf(a: Attachment): Kind {
   if (a.kind === "email") return "mail";
   if (a.mediaType.startsWith("application/vnd.apple.")) return "apple";
   if (a.kind === "sheet" || /^text\/(csv|tab-separated-values)$/.test(a.mediaType) || /^(csv|tsv)$/.test(ext(a.name))) return "grid";
+  if (/^html?$/.test(ext(a.name))) return "web";
   if (a.kind === "text") return "text";
   return "paper";
 }
 /** Lo que arma Linky en estos formatos no tiene páginas ni hojas propias: se ve su contenido. */
-const CONTENT_ONLY = /^(md|txt|html|rtf|json|xml)$/;
+const CONTENT_ONLY = /^(md|txt|rtf|json|xml)$/;
 /** Si el archivo tarda más que esto en mostrar algo, se ve su contenido mientras tanto. */
 const PATIENCE_MS = 2500;
 
@@ -156,8 +158,9 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
     more.current = window.setTimeout(() => void search(query, true), 250);
   };
 
-  const searchable = !failed && kind !== "image" && kind !== "media" && kind !== "apple";
-  const zoomable = !failed && kind !== "media";
+  const searchable = !failed && kind !== "image" && kind !== "media" && kind !== "apple" && kind !== "web";
+  // Una página web trae su propio tamaño, y lo de adentro de su marco no se puede buscar desde aquí (sí con el buscador del navegador).
+  const zoomable = !failed && kind !== "media" && kind !== "web";
   useEffect(() => {
     if (!open) return;
     const onKey = (e: KeyboardEvent) => {
@@ -277,7 +280,7 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
             showing === "file" && <NoView att={att} reason={failed} icon={<Icon name={kindIcon(att.kind)} size={40} />} />
           ) : (
             <div className="viewer__layer" hidden={showing !== "file"}>
-              {kind === "image" ? <ImageView {...props} /> : kind === "pdf" ? <PdfView {...props} /> : kind === "media" ? <MediaView {...props} /> : kind === "mail" ? <MailView {...props} /> : kind === "text" ? <TextView {...props} /> : kind === "apple" ? <AppleView {...props} /> : kind === "grid" ? <GridView {...props} /> : <PaperView {...props} />}
+              {kind === "image" ? <ImageView {...props} /> : kind === "pdf" ? <PdfView {...props} /> : kind === "media" ? <MediaView {...props} /> : kind === "mail" ? <MailView {...props} /> : kind === "text" ? <TextView {...props} /> : kind === "web" ? <HtmlView {...props} /> : kind === "apple" ? <AppleView {...props} /> : kind === "grid" ? <GridView {...props} /> : <PaperView {...props} />}
             </div>
           ))}
         {doc && showing === "content" && (

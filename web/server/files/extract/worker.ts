@@ -20,6 +20,13 @@ async function run(job: Job): Promise<{ result: JobResult; transfer: ArrayBuffer
     const { readVideo } = await import("./video.ts");
     return { result: { ok: true, video: await readVideo(job.bytes) }, transfer: [] };
   }
+  if (job.op === "page") {
+    const { decodeText } = await import("./text.ts");
+    const { makePage } = await import("../html/page.ts");
+    const text = decodeText(job.bytes);
+    if (text === null) throw new Rejected("unsupported", "no es texto");
+    return { result: { ok: true, page: makePage(text, job.trusted) }, transfer: [] };
+  }
   if (job.op === "pdf") {
     const { drawPdf, readPdf } = await import("./pdf.ts");
     if (!job.draw) return { result: { ok: true, pdf: await readPdf(job.bytes) }, transfer: [] };

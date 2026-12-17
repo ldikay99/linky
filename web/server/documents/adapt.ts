@@ -13,8 +13,8 @@ const NEEDS: Partial<Record<DocFormat, Shape>> = { docx: "secciones", pdf: "secc
 
 export function adapt(d: DocIR): DocIR {
   const have = shapeOf(d);
-  // Una presentación en PDF sigue siendo una presentación: sale lámina por lámina.
-  const need = d.formato === "pdf" && have === "diapositivas" ? "diapositivas" : NEEDS[d.formato];
+  // Una presentación en PDF o en HTML sigue siendo una presentación: sale lámina por lámina.
+  const need = (d.formato === "pdf" || d.formato === "html") && have === "diapositivas" ? "diapositivas" : NEEDS[d.formato];
   if (!need || need === have) return need === "secciones" ? fitPage(d) : d;
   const sections = have === "secciones" ? d.secciones : have === "hojas" ? d.hojas.map(sheetToSection) : slidesToSections(d);
   if (need === "secciones") return fitPage({ ...d, hojas: [], diapositivas: [], secciones: sections });

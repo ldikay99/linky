@@ -18,9 +18,10 @@ import { mkdir, open, readFile, readdir, rename, rm, rmdir, stat } from "node:fs
 import path from "node:path";
 import { ARCHIVE_EXT } from "../../shared/archives.js";
 import { MSG } from "../../shared/messages.js";
-import type { GridHit } from "../../shared/fileView.js";
+import type { GridHit, PageInfo } from "../../shared/fileView.js";
 import type { FileKind, FilePreview, FileVersion } from "../../shared/protocol.js";
 import { documentPreview, versionPreview } from "../documents/index.js";
+import { DECK_JS, hashOf } from "../documents/web/script.js";
 import { documentText } from "../documents/text.js";
 import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
@@ -465,7 +466,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
 
   async function compute(row: FileRow, bytes: Buffer): Promise<Readable> {
     // El texto corriente no necesita un hilo aparte: es decodificar bytes ya acotados por el tamaño máximo.
-    if (row.kind === "text" && !/^(csv|tsv|svg)$/.test(extOf(row.name)) && row.mediaType !== "image/svg+xml") return { derived: readText(bytes) };
+    if (row.kind === "text" && !/^(csv|tsv|svg|html?)$/.test(extOf(row.name)) && row.mediaType !== "image/svg+xml") return { derived: readText(bytes) };
     const r = await work({ op: "derive", bytes, ext: canonicalExt(row), mediaType: row.mediaType, name: row.name });
     if (r === "heavy") return { derived: null, failure: "heavy" };
     if (r === "damaged") return { derived: null, failure: "damaged" };
@@ -531,6 +532,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     for (const id of ids) {
       views.forget(`${userId}:${id}`);
       videos.forget(`${userId}:${id}`);
+      pages.delete(`${userId}:${id}`);
       tables.delete(`${userId}:${id}`);
       pdfs.delete(`${userId}:${id}`);
       for (const k of briefs.keys()) if (k.startsWith(`${userId}:${id}:`)) briefs.delete(k);
@@ -561,6 +563,30 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return { kind: "unsupported", reason: d.notes[0] ?? MSG.filePreview };
   }
 
+  /** Páginas HTML ya preparadas para verse: la interfaz las pide dos o tres veces seguidas. */
+  const pages = new Map<string, { info: PageInfo; html: string; used: number }>();
+  /** Un HTML listo para su marco aislado. null: no es de la persona, no existe o no es una página. */
+  async function page(userId: string, id: string): Promise<{ info: PageInfo; html: string } | null> {
+    const row = await store.file(userId, id);
+    if (!row || !/^html?$/.test(extOf(row.name))) return null;
+    const key = `${userId}:${id}`;
+    const hit = pages.get(key);
+    if (hit) {
+      hit.used = now();
+      return hit;
+    }
+    const bytes = await openRow(row);
+    if (!bytes) return null;
+    const r = await isolate.run<JobResult>({ op: "page", bytes, trusted: hashOf(DECK_JS) }, { timeoutMs: 30_000 }).catch((e: unknown) => {
+      if (e instanceof IsolateError) throw expected(e.reason === "crash" ? MSG.fileOpen : MSG.fileViewHeavy, 422);
+      throw e;
+    });
+    if (!r.ok || !("page" in r)) throw expected(MSG.fileOpen, 422);
+    pages.set(key, { ...r.page, used: now() });
+    for (const [k, v] of pages) if (k !== key && (now() - v.used > 10 * 60_000 || pages.size > 12)) pages.delete(k);
+    return r.page;
+  }
+
   /** Una parte de la vista fiel del archivo (ver shared/fileView.ts). null: no es suyo, no existe o no hay esa parte. */
   async function view(userId: string, id: string, part: string): Promise<ViewReply | null> {
     const row = await store.file(userId, id);
@@ -588,6 +614,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   async function removeAll(userId: string) {
     forget(userId, [...cache.keys()].filter((k) => k.startsWith(`${userId}:`)).map((k) => k.slice(userId.length + 1)));
     views.forgetAll(`${userId}:`);
+    for (const k of pages.keys()) if (k.startsWith(`${userId}:`)) pages.delete(k);
     for (const m of [tables, briefs, pdfs]) for (const k of [...m.keys()]) if (k.startsWith(`${userId}:`)) m.delete(k);
     await rm(dirOf(userId), { recursive: true, force: true });
     if (isUuid(userId)) await rm(legacyDir(userId), { recursive: true, force: true });
@@ -740,7 +767,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, link, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, videoFacts, videoSeconds, refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, link, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, page, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, videoFacts, videoSeconds, refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

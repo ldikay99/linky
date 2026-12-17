@@ -6,7 +6,7 @@ import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, Ai
 import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
-import type { GridHit } from "../../shared/fileView";
+import type { GridHit, PageInfo } from "../../shared/fileView";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import type { BridgeSetup, BridgeStatus, BrowserLap, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
@@ -248,6 +248,9 @@ export const api = {
   setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),
   checkReminders: () => request<ReminderView>("POST", "/api/reminders/check", {}),
 
+  /** Lo que se sabe de un HTML, y la dirección de su marco aislado. */
+  filePage: (id: string, signal?: AbortSignal) => request<PageInfo>("GET", `/api/files/${id}/page`, undefined, signal),
+  filePageUrl: (id: string) => `/api/files/${id}/page/marco`,
   versions: (id: string) => request<{ versions: FileVersion[] }>("GET", `/api/files/${id}/versions`),
   /** Una parte de la vista fiel (ver shared/fileView.ts) y las imágenes de adentro del archivo. */
   viewPart: <T>(id: string, part: string, signal?: AbortSignal) => request<T>("GET", `/api/files/${id}/view/${part}`, undefined, signal),

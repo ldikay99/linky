@@ -47,6 +47,7 @@
     "libheif-js": "1.23.5",
     "mammoth": "1.13.0",
     "mediabunny": "1.66.8",
+    "parse5": "8.1.1",
     "pdfjs-dist": "6.5.438",
     "pdfkit": "0.21.0",
     "pg": "8.23.1",

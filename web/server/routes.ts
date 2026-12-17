@@ -17,6 +17,7 @@ import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
 import { sniff, sniffAudio } from "./files/sniff.js";
 import { VIDEO } from "../shared/video.js";
+import { registerPageRoutes } from "./files/pageRoutes.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
 import { editEvidence } from "./linky/evidenceEdit.js";
@@ -426,6 +427,8 @@ export function registerRoutes(
     if (!p) return bad(reply, MSG.fileNotFound, 404);
     return p;
   });
+
+  registerPageRoutes(app, { files, user });
 
   // Vista fiel por partes: cada una en JSON ya comprimido o una imagen de adentro del archivo. Nunca HTML.
   app.get<{ Params: { id: string; part: string } }>("/api/files/:id/view/:part", async (req, reply) => {

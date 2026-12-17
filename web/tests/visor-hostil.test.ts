@@ -179,7 +179,7 @@ async function scene() {
   // El mismo Word, después de que Linky le cambia una palabra: lo que no se tocó sigue adentro.
   const edited = (await changeUploaded({ id: "x", name: "editado.docx", mediaType: "application/octet-stream", bytes: WORD }, [{ accion: "reemplazar", buscar: "código", reemplazo: "enlace" }], { author: "Jonathan Contreras", today: "2026-12-16", image: async () => null })).files[0].bytes;
   expect(Object.keys(unzipSync(edited))).toContain("word/media/image1.svg");
-  const all: Array<[string, Buffer | Uint8Array]> = [["texto.docx", WORD], ["editado.docx", edited], ["hoja.xlsx", EXCEL], ["laminas.pptx", SLIDES], ["carta.eml", MAIL], ["dibujo.svg", Buffer.from(SVG)], ["pagina.html", Buffer.from(`<!doctype html><html><body>${HTML}</body></html>`)], ["notas.md", Buffer.from(MARKDOWN)], ["datos.csv", Buffer.from(`Nombre;Nota\nTexto a la vista;"${HTML.replace(/"/g, '""')}"`)], ["registro.txt", Buffer.from(`Texto a la vista\n${HTML}`)], ["antiguo.rtf", Buffer.from(`{\\rtf1\\ansi Texto a la vista ${HTML.replace(/[\\{}]/g, "").replace(/\n/g, "\\par ")}}`)]];
+  const all: Array<[string, Buffer | Uint8Array]> = [["texto.docx", WORD], ["editado.docx", edited], ["hoja.xlsx", EXCEL], ["laminas.pptx", SLIDES], ["carta.eml", MAIL], ["dibujo.svg", Buffer.from(SVG)], ["pagina.html", Buffer.from(`<!doctype html><html><body>${HTML}</body></html>`)], ["laminas.html", Buffer.from(`<!doctype html><html><head><style>.slide{background:image-set("${OUT}/k.png" 1x)}@im\\port "${OUT}/l.css";.slide h1{background:u\\72l(${OUT}/m.png)}</style><link rel="stylesheet" href="data:text/css,@import '${OUT}/n.css';p{background:url(${OUT}/n.png)}"></head><body onload="${BAD}"><div class="slide"><h1>Texto a la vista</h1>${HTML.replace('<img src=x onerror="' + BAD, "")}</div><div class="slide"><svg><a><set attributeName="href" to="javascript:${BAD}"/><animate attributeName="href" values="javascript:${BAD}"/><text y="20">tocar</text></a><rect width="9" height="9" fill="url(${OUT}/q.svg#a)" filter="url(${OUT}/r.svg#a)"/></svg></div></body></html>`)], ["notas.md", Buffer.from(MARKDOWN)], ["datos.csv", Buffer.from(`Nombre;Nota\nTexto a la vista;"${HTML.replace(/"/g, '""')}"`)], ["registro.txt", Buffer.from(`Texto a la vista\n${HTML}`)], ["antiguo.rtf", Buffer.from(`{\\rtf1\\ansi Texto a la vista ${HTML.replace(/[\\{}]/g, "").replace(/\n/g, "\\par ")}}`)]];
   const mine: Attachment[] = [];
   for (const [name, bytes] of all) mine.push(att(await files.save(user.id, name, Buffer.from(bytes))));
   await a.store.linkFiles(user.id, chat, mine.map((m) => m.id));
@@ -251,7 +251,33 @@ async function scene() {
   return { enter };
 }
 
-const NAMES = ["texto.docx", "editado.docx", "hoja.xlsx", "laminas.pptx", "carta.eml", "dibujo.svg", "pagina.html", "notas.md", "datos.csv", "registro.txt", "antiguo.rtf"];
+/** Una página HTML dentro de su marco: qué tiene y qué alcanzó a hacer. */
+async function framed(page: Page): Promise<string[]> {
+  const bad: string[] = [];
+  await expect.poll(() => page.frames().some((f) => /\/page\/vista(#\d+)?$/.test(f.url())), { timeout: 30_000 }).toBe(true);
+  const f = page.frames().find((x) => /\/page\/vista(#\d+)?$/.test(x.url()))!;
+  await f.getByText("Texto a la vista").first().waitFor();
+  // Se toca todo lo que invita a salir.
+  for (const a of await f.locator("a, button, summary").all()) await a.click({ timeout: 2_000, force: true, noWaitAfter: true }).catch(() => undefined);
+  await page.waitForTimeout(500);
+  const got = await f.evaluate((own) => {
+    const out: string[] = [];
+    for (const e of document.querySelectorAll("*")) {
+      if (/^(iframe|object|embed|base|link|applet|frame)$/i.test(e.tagName) || (e.tagName === "META" && e.hasAttribute("http-equiv"))) out.push(`<${e.tagName}>`);
+      if (e.tagName.toLowerCase() === "script" && !e.textContent!.includes(own)) out.push("guion ajeno");
+      for (const at of e.attributes) if (/^on|^(srcdoc|formaction|action|ping|target)$/i.test(at.name) || (/^(href|src|srcset|poster|background|data|xlink:href|style|fill|filter|mask)$/i.test(at.name) && /javascript:|vbscript:|malo\.ejemplo/i.test(at.value))) out.push(`${e.tagName} ${at.name}=${at.value.slice(0, 60)}`);
+    }
+    for (const s of document.styleSheets) for (const r of s.cssRules) if (r.cssText.includes("malo.ejemplo")) out.push(r.cssText.slice(0, 80));
+    return { out, ran: (window as unknown as { __malo?: number }).__malo ?? null, origin: window.origin };
+  }, "data-linky-lamina");
+  if (got.ran) bad.push("se ejecutó en el marco");
+  if (got.origin !== "null") bad.push(`el marco tiene el origen ${got.origin}`);
+  if (page.frames().length !== 3) bad.push(`${page.frames().length} marcos`);
+  return [...bad, ...got.out];
+}
+/** Las mismas trampas en una página suelta y en una presentación, que es donde corre el guion de Linky. */
+const WEB = ["pagina.html", "laminas.html"];
+const NAMES = ["texto.docx", "editado.docx", "hoja.xlsx", "laminas.pptx", "carta.eml", "dibujo.svg", "pagina.html", "laminas.html", "notas.md", "datos.csv", "registro.txt", "antiguo.rtf"];
 /** Todo lo que hay en esa parte de la página, también en las raíces aparte, y las imágenes que muestra. */
 const look = (page: Page, where: string) =>
   page.evaluate(async (where) => {
@@ -261,7 +287,8 @@ const look = (page: Page, where: string) =>
     const walk = (root: Element | ShadowRoot) => {
       for (const e of root.querySelectorAll("*")) {
         if (e.shadowRoot) walk(e.shadowRoot);
-        if (/^(script|iframe|object|embed|form|base|link|meta|foreignObject|animate|set)$/i.test(e.tagName)) bad.push(`<${e.tagName}>`);
+        // El único marco es el de una página HTML, aislada: lo de adentro se revisa aparte.
+        if (/^(script|iframe|object|embed|form|base|link|meta|foreignObject|animate|set)$/i.test(e.tagName) && !(e instanceof HTMLIFrameElement && /^\/api\/files\/[0-9a-f-]{36}\/page\/marco$/.test(e.getAttribute("src") ?? ""))) bad.push(`<${e.tagName}>`);
         for (const at of e.attributes) {
           if (/^on/i.test(at.name)) bad.push(`${e.tagName} ${at.name}`);
           if (/^(href|src|srcset|action|formaction|poster|background|xlink:href)$/i.test(at.name) && (/^\s*(javascript|vbscript|data:text)/i.test(at.value) || at.value.includes("malo.ejemplo"))) bad.push(`${e.tagName} ${at.name}=${at.value.slice(0, 60)}`);
@@ -315,7 +342,10 @@ describe("un archivo hostil por formato, en el visor", () => {
       for (const name of NAMES) {
         await page.locator(".msg--user .att").nth(NAMES.indexOf(name)).click();
         if (name === "dibujo.svg") await viewer.locator(".v-image img").waitFor();
-        else await viewer.getByText("Texto a la vista").first().waitFor();
+        else if (WEB.includes(name)) {
+          const bad = await framed(page);
+          if (bad.length) found[`${name}, en su marco`] = [...new Set(bad)];
+        } else await viewer.getByText("Texto a la vista").first().waitFor();
         if (pictured.has(name)) await viewer.locator("img").first().waitFor();
         expect(await viewer.locator(".viewer__name").innerText()).toBe(name);
         await check(name, pictured.has(name));

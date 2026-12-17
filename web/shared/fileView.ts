@@ -91,3 +91,19 @@ export type NoView = { kind: "none"; reason: string };
 
 export type ViewPart = DocPart | SlidesPart | GridPart | TextPart | MailPart | NoView;
 export type GridHit = [sheet: number, row: number, col: number];
+
+/** Lo que se sabe de un HTML antes de mostrarlo (server/files/html/page.ts). */
+export type PageInfo = {
+  title: string;
+  /** Láminas reconocidas, si es una presentación. */
+  deck: { kind: string; n: number } | null;
+  /** Guiones propios: no corren. */
+  scripts: number;
+  /** Lo que usa y no viene en el archivo. */
+  missing: string[];
+  missingMore: number;
+  links: number;
+  forms: number;
+  /** La hizo Linky: su guion es conocido y sí corre. */
+  own: boolean;
+};
