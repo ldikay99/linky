@@ -535,7 +535,9 @@ sequenceDiagram
   pista que nadie reconoce no deja decidir y el archivo no entra.
 - **Un audio también se mide.** Su duración sale de los cuadros (de su estructura en AIFF, AMR y WMA); sin duración medible no entra. Lo que
   se manda a transcribir tiene su propio tope y cuenta 32 tokens por segundo en el consumo del día (lo que documenta Gemini; los
-  proveedores no informan tokens de audio). Cada trozo de dictado se mide sin decodificarlo, en milisegundos.
+  proveedores no informan tokens de audio). Cada trozo de dictado se mide sin decodificarlo, en milisegundos. Las marcas de tiempo
+  también se cambian, y el transcriptor decodifica todos los paquetes: por eso vale lo mayor entre los tiempos y lo que suenan los paquetes
+  (Opus por su primer byte, AAC a 1.024 muestras, MP3 cuadro por cuadro).
 - **Ningún modelo lo recibe.** `describe.ts` corta antes de cualquier lectura o transcripción y solo entrega nombre, duración y peso; el
   dictado rechaza los archivos con imagen.
 

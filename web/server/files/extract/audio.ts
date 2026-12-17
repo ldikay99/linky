@@ -3,6 +3,7 @@
  * calcula con su propia estructura. Sin una duración medible, el audio no entra: no habría cómo aplicarle su tope.
  */
 import { ADTS, BufferSource, FLAC, Input, MATROSKA, MP3, MP4, OGG, QTFF, WAVE, WEBM } from "mediabunny";
+import { codedSeconds } from "../tracks.ts";
 import { Rejected } from "./types.ts";
 
 const ascii = (b: Uint8Array, from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
@@ -66,5 +67,6 @@ export async function audioSeconds(bytes: Uint8Array): Promise<number> {
     }
   }
   if (!(seconds !== null && seconds > 0 && Number.isFinite(seconds))) throw new Rejected("unsupported");
-  return seconds;
+  // Lo que dicen los tiempos puede ser menos de lo que suenan los paquetes: vale lo mayor.
+  return Math.max(seconds, codedSeconds(bytes) ?? 0);
 }

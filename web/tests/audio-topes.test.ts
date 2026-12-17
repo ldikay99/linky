@@ -16,7 +16,7 @@ import { describeAttachment } from "../server/files/describe.js";
 import { audioSeconds } from "../server/files/extract/audio.js";
 import { createFiles } from "../server/files/files.js";
 import { inspect } from "../server/files/sniff.js";
-import { quickSeconds, tracksOf } from "../server/files/tracks.js";
+import { codedSeconds, quickSeconds, tracksOf } from "../server/files/tracks.js";
 import { SESSION_COOKIE, cookieName } from "../server/security/auth.js";
 import { saveTopes } from "../server/uso/topes.js";
 import * as fx from "./archivos-fixtures.js";
@@ -226,6 +226,23 @@ describe("cuánto dura un trozo de dictado, sin decodificarlo", () => {
     near(quickSeconds(fx.fixture("dictado-vivo.webm")), 7);
     near(quickSeconds(live(fx.fixture("dictado-vivo.webm"))), 7);
     near(quickSeconds(lying(await audioOf(40), 5)), 40);
+  });
+
+  it("lo que suena manda: tiempos falsos en los paquetes no rebajan la medida ni el cobro", async () => {
+    const near = (s: number | null, want: number) => expect(Math.abs((s ?? -1) - want)).toBeLessThan(0.15);
+    for (const n of ["voz-opus.ogg", "voz.aac", "voz.mp3"]) near(codedSeconds(fx.fixture(n)), 2);
+    // OGG: la posición de cada página en 1.000 muestras.
+    const ogg = Buffer.from(fx.fixture("voz-opus.ogg"));
+    for (let i = ogg.indexOf("OggS"); i >= 0; i = ogg.indexOf("OggS", i + 4)) if (ogg.readBigInt64LE(i + 6) > 0n) ogg.writeBigInt64LE(1000n, i + 6);
+    near(quickSeconds(ogg), 2);
+    // MP4: cada muestra dice durar una unidad de tiempo.
+    const mp4 = Buffer.from(await audioOf(30));
+    const stts = mp4.indexOf("stts");
+    for (let k = 0; k < mp4.readUInt32BE(stts + 8); k++) mp4.writeUInt32BE(1, stts + 16 + k * 8);
+    near(quickSeconds(mp4), 30);
+    expect(await audioSeconds(mp4)).toBeGreaterThan(29.8);
+    // WebM: se cuenta por paquetes, no por los tiempos de los grupos.
+    near(codedSeconds(fx.fixture("voz.webm")), 2);
   });
 });
 

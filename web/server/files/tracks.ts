@@ -280,13 +280,197 @@ function wavSeconds(b: Uint8Array): number | null {
   return null;
 }
 
+/** Lo que dura un trozo de dictado: lo mayor entre lo que dicen sus tiempos y lo que suenan sus paquetes. */
 export function quickSeconds(b: Uint8Array): number | null {
+  const timed = timedSeconds(b);
+  const coded = codedSeconds(b);
+  return timed === null ? coded : Math.max(timed, coded ?? 0);
+}
+
+function timedSeconds(b: Uint8Array): number | null {
   try {
     const box = String.fromCharCode(...b.subarray(4, 8));
-    if (box === "ftyp") return mp4Seconds(b);
+    // Un MP4 por fragmentos no lleva los tiempos en el índice: ahí no se sabe (lo mide el hilo aislado).
+    if (box === "ftyp") return mp4Seconds(b) || null;
     if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return webmSeconds(b);
     if (String.fromCharCode(...b.subarray(0, 4)) === "OggS") return oggSeconds(b);
     if (String.fromCharCode(...b.subarray(0, 4)) === "RIFF" && String.fromCharCode(...b.subarray(8, 12)) === "WAVE") return wavSeconds(b);
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+// ---- Lo que suena de verdad: cuántas muestras produce cada paquete, sin creerle a las marcas de tiempo, que también se pueden cambiar.
+// Un transcriptor decodifica todos los paquetes, así que eso es lo que dura para él.
+
+/** Opus: el primer byte de cada paquete (TOC) dice cuánto dura cada cuadro y cuántos cuadros trae. */
+const OPUS_MS = [10, 20, 40, 60, 10, 20, 40, 60, 10, 20, 40, 60, 10, 20, 10, 20, 2.5, 5, 10, 20, 2.5, 5, 10, 20, 2.5, 5, 10, 20, 2.5, 5, 10, 20];
+function opusPacket(b: Uint8Array, at: number, len: number): number {
+  if (len < 1) return 0;
+  const toc = b[at];
+  const code = toc & 3;
+  const frames = code === 0 ? 1 : code === 3 ? (len > 1 ? b[at + 1] & 0x3f : 0) : 2;
+  return (OPUS_MS[toc >> 3] * frames) / 1000;
+}
+
+/** OGG: suma los paquetes de cada flujo de sonido (Opus por su TOC; el resto, por la posición de la última página). */
+function oggCoded(b: Uint8Array): number | null {
+  const head = String.fromCharCode(...b.subarray(28, 36));
+  if (!head.startsWith("OpusHead")) return null;
+  const serial = new DataView(b.buffer, b.byteOffset).getUint32(14, true);
+  let seconds = 0;
+  let packet = 0;
+  let headers = 2;
+  for (let at = 0, n = 0; at + 27 <= b.length && n < 500_000; n++) {
+    if (!(b[at] === 0x4f && b[at + 1] === 0x67 && b[at + 2] === 0x67 && b[at + 3] === 0x53)) break;
+    const segs = b[at + 26];
+    let body = at + 27 + segs;
+    const mine = new DataView(b.buffer, b.byteOffset).getUint32(at + 14, true) === serial;
+    for (let i = 0; i < segs; i++) {
+      const lace = b[at + 27 + i];
+      if (mine && packet === 0 && headers === 0) packet = body;
+      body += lace;
+      if (lace < 255 && mine) {
+        if (headers > 0) headers--;
+        else if (packet) seconds += opusPacket(b, packet, body - packet);
+        packet = 0;
+      }
+    }
+    at = body;
+  }
+  return seconds;
+}
+
+/** WebM y Matroska: los bloques de la pista de sonido; Opus por su TOC, AAC a 1.024 muestras por paquete. */
+function webmCoded(b: Uint8Array): number | null {
+  let codec = "";
+  let track = 0;
+  let rate = 0;
+  let seconds = 0;
+  const block = (body: number, to: number) => {
+    const t = vint(b, body, false);
+    if (!t || t.value !== track) return;
+    const flags = b[body + t.len + 2];
+    const data = body + t.len + 3;
+    // Con encaje (lacing) van varios paquetes: el siguiente byte dice cuántos menos uno.
+    const count = flags & 0x06 ? b[data] + 1 : 1;
+    if (codec === "A_OPUS") seconds += opusPacket(b, flags & 0x06 ? data + 1 : data, to - data) * count;
+    else if (codec.startsWith("A_AAC") && rate) seconds += (1024 * count) / rate;
+  };
+  const walk = (from: number, to: number) => {
+    for (const el of elements(b, from, to)) {
+      if (el.id === TRACKS && !track) {
+        for (const entry of elements(b, el.body, el.to)) {
+          if (entry.id !== 0xae) continue;
+          let id = 0;
+          let c = "";
+          let r = 0;
+          for (const f of elements(b, entry.body, entry.to)) {
+            if (f.id === 0xd7) id = Number(readUint(b, f.body, f.to));
+            if (f.id === 0x86) c = String.fromCharCode(...b.subarray(f.body, f.to)).replace(/\0+$/, "");
+            if (f.id === 0xe1) for (const a of elements(b, f.body, f.to)) if (a.id === 0xb5) r = f.to - f.body >= 0 && a.to - a.body === 8 ? new DataView(b.buffer, b.byteOffset).getFloat64(a.body) : new DataView(b.buffer, b.byteOffset).getFloat32(a.body);
+          }
+          if (c.startsWith("A_") && !track) [track, codec, rate] = [id, c, r];
+        }
+      } else if (el.id === 0xa3) block(el.body, el.to);
+      else if (el.id === 0xa0) for (const g of elements(b, el.body, el.to)) if (g.id === 0xa1) block(g.body, g.to);
+    }
+  };
+  for (const top of elements(b, 0, b.length)) {
+    if (top.id !== SEGMENT) continue;
+    for (let at = top.body, n = 0; at < top.to && n < 200_000; n++) {
+      const id = vint(b, at, true);
+      const size = id && vint(b, at + id.len, false);
+      if (!id || !size) break;
+      const body = at + id.len + size.len;
+      let end = size.unknown ? top.to : Math.min(top.to, body + size.value);
+      if (id.value === CLUSTER && size.unknown) for (let i = body; i + 4 <= top.to; i++) if (b[i] === 0x1f && b[i + 1] === 0x43 && b[i + 2] === 0xb6 && b[i + 3] === 0x75) { end = i; break; }
+      if (id.value === CLUSTER || id.value === TRACKS) walk(id.value === TRACKS ? at : body, end);
+      at = end;
+    }
+  }
+  return codec === "A_OPUS" || (codec.startsWith("A_AAC") && rate) ? seconds : null;
+}
+
+/** MP4: AAC suena 1.024 muestras por paquete, sea cual sea el tiempo que diga el índice. */
+function mp4Coded(b: Uint8Array): number | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  let seconds: number | null = null;
+  for (const top of boxes(b, 0, b.length)) {
+    if (top.type !== "moov") continue;
+    for (const trak of boxes(b, top.body, top.to)) {
+      if (trak.type !== "trak") continue;
+      const mdia = child(b, trak, "mdia");
+      const stbl = mdia && ((m) => m && child(b, m, "stbl"))(child(b, mdia, "minf"));
+      const stsd = stbl && child(b, stbl, "stsd");
+      const stsz = stbl && child(b, stbl, "stsz");
+      if (!stsd || !stsz || stsd.body + 48 > stsd.to || stsz.body + 12 > stsz.to) continue;
+      if (String.fromCharCode(...b.subarray(stsd.body + 12, stsd.body + 16)) !== "mp4a") continue;
+      // Entrada de sonido: la frecuencia va en 16.16 a 32 bytes de su comienzo.
+      const rate = v.getUint32(stsd.body + 8 + 32) / 65536;
+      if (rate > 0) seconds = Math.max(seconds ?? 0, (v.getUint32(stsz.body + 8) * 1024) / rate);
+    }
+  }
+  return seconds;
+}
+
+/** ADTS (AAC suelto): cuadro por cuadro, con su largo y su frecuencia en la cabecera de cada uno. */
+const AAC_RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+function adtsCoded(b: Uint8Array, from = 0): number | null {
+  let seconds = 0;
+  let frames = 0;
+  for (let at = from; at + 7 <= b.length && frames < 2_000_000; frames++) {
+    if (b[at] !== 0xff || (b[at + 1] & 0xf6) !== 0xf0) break;
+    const rate = AAC_RATES[(b[at + 2] >> 2) & 0x0f];
+    const len = ((b[at + 3] & 0x03) << 11) | (b[at + 4] << 3) | (b[at + 5] >> 5);
+    if (!rate || len < 7) break;
+    seconds += (1024 * ((b[at + 6] & 0x03) + 1)) / rate;
+    at += len;
+  }
+  return frames ? seconds : null;
+}
+
+/** MP3: cuadro por cuadro (1.152 muestras en MPEG-1 capa III; 576 en MPEG-2 y 2.5), después de su etiqueta ID3. */
+const MP3_KBPS = { 1: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320], 2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160] };
+const MP3_RATES = { 3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000] } as Record<number, number[]>;
+function mp3Coded(b: Uint8Array): number | null {
+  let at = 0;
+  if (b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) at = 10 + ((b[6] & 0x7f) << 21 | (b[7] & 0x7f) << 14 | (b[8] & 0x7f) << 7 | (b[9] & 0x7f)) + (b[5] & 0x10 ? 10 : 0);
+  let seconds = 0;
+  let frames = 0;
+  for (let skipped = 0; at + 4 <= b.length && frames < 2_000_000; ) {
+    if (!(b[at] === 0xff && (b[at + 1] & 0xe0) === 0xe0)) {
+      // Unos pocos bytes de relleno entre la etiqueta y el primer cuadro.
+      if (frames || ++skipped > 4096) break;
+      at++;
+      continue;
+    }
+    const version = (b[at + 1] >> 3) & 3;
+    const layer = (b[at + 1] >> 1) & 3;
+    const kbps = MP3_KBPS[version === 3 ? 1 : 2][b[at + 2] >> 4];
+    const rate = MP3_RATES[version]?.[(b[at + 2] >> 2) & 3];
+    if (layer !== 1 || !kbps || !rate) break;
+    const samples = version === 3 ? 1152 : 576;
+    seconds += samples / rate;
+    at += Math.floor((samples / 8) * kbps * 1000 / rate) + ((b[at + 2] >> 1) & 1);
+    frames++;
+  }
+  return frames ? seconds : null;
+}
+
+/**
+ * Lo que suena según sus paquetes, en los formatos con sonido comprimido más comunes. null: no se pudo contar (otro formato, o
+ * Vorbis, que necesita decodificar para saberlo); ahí queda la medida por tiempos.
+ */
+export function codedSeconds(b: Uint8Array): number | null {
+  try {
+    const box = String.fromCharCode(...b.subarray(4, 8));
+    if (box === "ftyp" || box === "moov") return mp4Coded(b);
+    if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return webmCoded(b);
+    if (String.fromCharCode(...b.subarray(0, 4)) === "OggS") return oggCoded(b);
+    if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return adtsCoded(b);
+    if ((b[0] === 0x49 && b[1] === 0x44 && b[2] === 0x33) || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return mp3Coded(b);
   } catch {
     return null;
   }
