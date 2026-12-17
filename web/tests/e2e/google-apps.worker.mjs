@@ -14,9 +14,10 @@ import { parentPort, receiveMessageOnPort, workerData } from "node:worker_thread
 const { file, port, signal, linky } = workerData;
 const code = readFileSync(file, "utf8").replaceAll("https://linky.example.com", linky);
 const flag = new Int32Array(signal);
-const world = { files: {}, people: {}, net: "ok", deleteTriggerFails: 0, log: [] };
+const world = { direct: true, files: {}, people: {}, net: "ok", deleteTriggerFails: 0, log: [] };
 
 function fetchSync(url, o) {
+  if (!world.direct) throw new Error("No tienes permiso para llamar a UrlFetchApp.fetch. Permisos necesarios: script.external_request");
   if (!url.startsWith(`${linky}/`)) throw new Error(`UrlFetchApp: dirección fuera de urlFetchWhitelist: ${url}`);
   world.log.push({ url, payload: o.payload, auth: o.headers?.Authorization });
   if (world.net === "caida") throw new Error("Dirección no disponible");
@@ -92,13 +93,13 @@ function person(email) {
   if (p.ctx) return p;
   const now = () => Date.now() + p.offset;
   const lock = () => ({ tryLock: () => !p.busy, releaseLock: () => undefined });
-  const denied = (what) => { if (p.scopes[what] === false) throw new Error(`No tienes permiso para llamar a ${what}. Permisos necesarios: scope`); };
+  const denied = (what) => { if (p.scopes[what] === false || (what === "ScriptApp" && !world.direct)) throw new Error(`No tienes permiso para llamar a ${what}. Permisos necesarios: scope`); };
   const box = (label) => p.mail.filter((m) => (label === "SENT") === (m.box === "sent")).sort((a, b) => b.at - a.at);
   const sandbox = {
     console,
     ScriptApp: {
       AuthMode: { FULL: "FULL" }, requireAllScopes: () => undefined,
-      getProjectTriggers: () => p.triggers.map((t) => ({ getHandlerFunction: () => t.fn, t })),
+      getProjectTriggers: () => (world.direct ? undefined : denied("ScriptApp"), p.triggers).map((t) => ({ getHandlerFunction: () => t.fn, t })),
       newTrigger: (fn) => ({ timeBased: () => ({ everyMinutes: (n) => ({ create: () => void p.triggers.push({ fn, every: n }) }) }) }),
       deleteTrigger: (a) => { if (world.deleteTriggerFails-- > 0) throw new Error("Error inesperado al obtener el método o la propiedad deleteTrigger"); p.triggers = p.triggers.filter((t) => t !== a.t); },
     },
@@ -112,7 +113,7 @@ function person(email) {
       formatDate: (d, _z, f) => { const s = ymd(d); return f === "yyyy-MM-dd" ? s.slice(0, 10) : s.slice(0, 19); },
       parseDate: (s) => new Date(s.length > 10 ? `${s}-05:00` : `${s}T05:00:00Z`),
     },
-    HtmlService: { createHtmlOutput: (html) => { const o = { html, setTitle: () => o, addMetaTag: () => o }; return o; } },
+    HtmlService: { createHtmlOutput: (html) => { const o = { html, setTitle: () => o, addMetaTag: () => o, setXFrameOptionsMode: (m) => ((o.frame = m), o) }; return o; }, XFrameOptionsMode: { ALLOWALL: "ALLOWALL" } },
     SpreadsheetApp: {
       flush: () => undefined,
       openById: (id) => {
@@ -147,6 +148,9 @@ const ops = {
   file: ({ id, title, sheets, people, excel }) => { const b = { title, people, excel }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); world.files[id] = b; },
   person: ({ email, ...rest }) => { const p = person(email); Object.assign(p, rest); },
   open: ({ email, url }) => { const q = new URL(url).searchParams; p0(email); return strip(vm.runInContext("doGet", person(email).ctx)({ parameter: Object.fromEntries(q) }).html); },
+  // La página tal como la entrega Google, y una función del script llamada desde ella (google.script.run).
+  page: ({ email, url }) => { p0(email); const o = vm.runInContext("doGet", person(email).ctx)({ parameter: Object.fromEntries(new URL(url).searchParams) }); return { html: o.html, frame: o.frame ?? "DEFAULT" }; },
+  run: ({ email, fn, args }) => { if (fn.endsWith("_")) throw new Error("privada"); p0(email); return vm.runInContext(fn, person(email).ctx)(...args); },
   // Pasa el minuto: corre el activador de la persona, si lo tiene. El tiempo del script vuelve al real.
   tick: ({ email, skip = 0 }) => { const p = person(email); p.offset = skip; world.slept = 0; const n = p.triggers.length; for (const t of [...p.triggers]) vm.runInContext(t.fn, p.ctx)(); return n; },
   state: ({ email }) => { const p = person(email); return { props: { ...p.props }, triggers: p.triggers.length, slept: world.slept ?? 0, mailCalls: p.mailCalls ?? 0 }; },

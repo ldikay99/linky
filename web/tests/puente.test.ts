@@ -9,10 +9,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import vm from "node:vm";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { todayYmd } from "../../agent/lib/planning/dates.js";
 import { MSG } from "../shared/messages.js";
-import type { SheetPreview, SheetsView } from "../shared/puente.js";
+import { googleCouldReach, type SheetPreview, type SheetsView } from "../shared/puente.js";
 import { askReason } from "../server/linky/permissions.js";
 import { buildToolSet, cardFor, runApproved, runTool, type ToolContext } from "../server/linky/tools.js";
 import { cli } from "../server/linky/workspace.js";
@@ -21,7 +22,8 @@ import { BRIDGE_URL } from "../server/puente/puente.js";
 import { headerRow, normalizeFormula } from "../server/puente/sheets.js";
 import type { Google } from "../server/puente/index.js";
 import { cleanup, runCleanup, walk } from "./e2e/day.js";
-import { LINKY, startGoogleApps, withMinutes, type SheetSeed } from "./e2e/googleApps.js";
+import { LINKY, joinByBrowser, startGoogleApps, withMinutes, withPage, type SheetSeed } from "./e2e/googleApps.js";
+import { bridgeFiles } from "../server/puente/script.js";
 import { FAST, HOST, addMember, bootstrapAdmin, makeApp, type App, type Browser } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
 
@@ -79,12 +81,12 @@ function googleOf(a: App): Google {
   return g;
 }
 
-async function setup(backend: (typeof BACKENDS)[number]) {
+async function setup(backend: (typeof BACKENDS)[number], linky = LINKY) {
   const dir = await mkdtemp(path.join(tmpdir(), "linky-puente-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const netLog = path.join(dir, "red.jsonl");
   let google!: Google;
-  const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false, publicUrl: LINKY }, FAST, true, {
+  const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false, publicUrl: linky }, FAST, true, {
     onRoutes: (r) => void (google = r.google),
     puente: { waitMs: 20_000, lapsPerMinute: 100_000 },
     workspaces: (base) => ({
@@ -97,7 +99,7 @@ async function setup(backend: (typeof BACKENDS)[number]) {
     }),
   });
   googles.set(a, google);
-  const g = await startGoogleApps(() => a.app);
+  const g = await startGoogleApps(() => a.app, { linky, direct: linky === LINKY });
   cleanup.push(g.close);
   await g.person({ email: ANA, events: EVENTS, mail: MAIL });
   await g.file({ id: SHEET, title: "Cronograma de Datos", sheets: [structuredClone(TAB), { gid: 8, name: "Otra", data: [["x"]] }] });
@@ -401,7 +403,170 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
   });
 });
 
+/** Como queda Linky por un túnel: un nombre de este equipo, al que Google no llega. */
+const TUNEL = "https://linky.localhost:8443";
+
+describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) => {
+  it("sin que Google llame a Linky: conecta con su cuenta, trae lo mismo y se detiene al cerrar Linky", async () => {
+    const { a, g, admin, browserUse } = await setup(backend, TUNEL);
+    const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
+    const { browser: luis, user: otro } = await addMember(a, admin, LUIS, "Luis Gómez", "203.0.113.11");
+    const base = "/api/connectors/google/puente";
+    expect((await admin.req("GET", "/api/admin/google/bridge")).body).toMatchObject({ modo: "navegador", cambio: false });
+    expect((await ana.req("GET", base)).body).toMatchObject({ configurado: true, enlazado: false, modo: "navegador" });
+    expect((await ana.req("POST", `${base}/lap`, { correo: ANA, version: 2, entregas: [] })).status).toBe(409); // sin conectar no hay vueltas
+
+    // Otra cuenta de Google, el código de otra persona y un código usado: nada.
+    const wrong = await joinByBrowser(g, ana, "intrusa@empresa.co");
+    expect(wrong.joined.body.error).toMatch(/Entraste a Google como intrusa@empresa\.co/);
+    const mine = String((await ana.req("POST", `${base}/start`)).body.url);
+    const codigo = new URL(mine).searchParams.get("codigo")!;
+    expect((await luis.req("POST", `${base}/join`, { codigo, correo: LUIS, version: 2 })).status).toBe(409);
+    expect((await ana.req("POST", `${base}/join`, { codigo, correo: ANA, version: 2 })).status).toBe(200);
+    expect((await ana.req("POST", `${base}/join`, { codigo, correo: ANA, version: 2 })).status).toBe(409);
+
+    const { frame, data, joined } = await joinByBrowser(g, ana, ANA);
+    expect(joined.body).toEqual({ cuenta: ANA });
+    expect({ frame, linky: data.linky }).toEqual({ frame: "ALLOWALL", linky: TUNEL });
+    const ws = await wsOf(a, user.id);
+    const day = await withPage(g, ana, ANA, cli(ws, ["calendar", "day", "--date", HOY]));
+    expect(day.json).toMatchObject({ fuente: "puente", account: ANA, events: [{ title: "Revisión de avance", attendees: 3 }] });
+    expect(((await withPage(g, ana, ANA, cli(ws, ["mail", "day", "--date", HOY, "--all"]))).json as { total: number }).total).toBe(2);
+    expect(await google(ana, true)).toMatchObject({ state: "connected", account: ANA, googleByBrowser: true, details: [expect.stringMatching(/mientras la tienes abierta/)] });
+    expect(await g.log()).toEqual([]); // Google no hizo ni una petición
+    expect((await g.state(ANA)).triggers).toBe(0);
+
+    // Con la página de Google de Ana no entra Luis, ni por la ruta del script con lo que hay en la base.
+    expect((await luis.req("POST", `${base}/lap`, { correo: ANA, version: 2, entregas: [] })).status).toBe(409);
+    expect((await ana.req("POST", `${base}/lap`, { correo: LUIS, version: 2, entregas: [] })).status).toBe(409);
+    for (const key of ["navegador", "x".repeat(43)]) expect((await a.app.inject({ method: "POST", url: "/api/puente/vuelta", headers: { host: HOST, authorization: `Bearer ${user.id}.${key}` }, payload: {} })).json()).toEqual({ revocada: true });
+    expect(await a.store.bridge(otro.id)).toBeNull();
+
+    // Linky cerrada un rato: se dice, con su arreglo, y nunca parece al día. Abrirla con la misma cuenta sigue donde iba.
+    const later = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 20 * 60_000);
+    expect(await google(ana, true)).toMatchObject({ state: "attention", label: "Por actualizar", googleByBrowser: true, error: expect.stringMatching(/Actualizar Google/) });
+    const old = await cli(ws, ["calendar", "day", "--date", HOY]);
+    expect((old.json as { aviso: string }).aviso).toMatch(/se actualiza mientras Linky está abierta/);
+    later.mockRestore();
+    expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
+    expect((await a.store.googleDaysRead(user.id, "calendario")).size).toBeGreaterThan(20);
+
+    expect((await ana.req("POST", `${base}/disconnect`)).status).toBe(200);
+    expect((await ana.req("POST", `${base}/lap`, { correo: ANA, version: 2, entregas: [] })).status).toBe(409);
+    expect((await a.store.googleDaysRead(user.id, "calendario")).size).toBe(0);
+    expect(browserUse()).toBe("");
+  });
+
+  it("hojas con las mismas garantías: vista previa, aprobación, conflicto, respuesta perdida y sin página no se escribe", async () => {
+    const { a, g, admin } = await setup(backend, TUNEL);
+    const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
+    expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
+    const me = (await a.store.userById(user.id))!;
+    const { sheets } = googleOf(a);
+    const open = <T>(w: Promise<T>) => withPage(g, ana, ANA, w);
+    const id = String((await open(ana.req("POST", "/api/sheets", { enlace: LINK }))).body.id);
+    const prepare = (celda: string, valor: unknown) => open(sheets.prepare(me, { hoja: id, pestana: "diciembre", cambios: [{ celda, valor }] }));
+
+    let p = await prepare("C3", 2);
+    expect((await g.read(SHEET, 7)).cells.C3).toBe(1);
+    expect(await open(sheets.apply(me, p.id, p.snapshotHash))).toMatchObject({ ok: true });
+    expect((await g.read(SHEET, 7)).cells.C3).toBe(2);
+    const undo = await open(sheets.prepareUndo(me, p.id));
+    expect(await open(sheets.apply(me, undo.id, undo.snapshotHash))).toMatchObject({ ok: true });
+    expect((await g.read(SHEET, 7)).cells.C3).toBe(1);
+
+    p = await prepare("C3", 2);
+    await g.put(SHEET, 7, "C3", 3);
+    expect(await open(sheets.apply(me, p.id, p.snapshotHash))).toMatchObject({ ok: false, text: expect.stringMatching(/Alguien cambió la hoja/) });
+
+    // Google escribió y la pestaña se cerró antes de entregar: no se repite; la siguiente vez se revisa sin escribir.
+    p = await prepare("C3", 2);
+    const waiting = sheets.apply(me, p.id, p.snapshotHash);
+    const lap = async (entregas: unknown[] = []) => (await ana.req("POST", "/api/connectors/google/puente/lap", { correo: ANA, version: 2, entregas })).body.tareas as Array<{ id: string; tipo: string }>;
+    let order: { id: string; tipo: string } | undefined;
+    await vi.waitFor(async () => expect((order = (await lap()).find((t) => t.id === p.id))?.tipo).toBe("hoja_aplicar"));
+    await g.run(ANA, "atender", JSON.stringify([order])); // escribió; la respuesta se perdió
+    expect((await lap()).some((t) => t.id === p.id)).toBe(false);
+    const later = vi.spyOn(Date, "now").mockImplementation(() => Math.trunc(performance.timeOrigin + performance.now()) + 8 * 60_000);
+    try {
+      const check = (await lap()).find((t) => t.id === p.id)!;
+      expect(check.tipo).toBe("hoja_revisar");
+      await lap((JSON.parse(await g.run(ANA, "atender", JSON.stringify([check]))) as { entregas: unknown[] }).entregas);
+      expect(await waiting).toMatchObject({ ok: true });
+    } finally {
+      later.mockRestore();
+    }
+
+    // Lo que inventa el navegador es dato de esa persona: no aprueba ni resuelve lo que no se le entregó.
+    p = await prepare("C3", 1);
+    await lap([{ id: p.id, datos: { estado: "hecha" } }]);
+    expect((await a.store.googleTask(user.id, p.id))!.status).toBe("propuesta");
+
+    // Sin la página abierta no se escribe ni se deja en cola para más tarde.
+    const gone = vi.spyOn(Date, "now").mockImplementation(() => Math.trunc(performance.timeOrigin + performance.now()) + 4 * 60_000);
+    expect(await sheets.apply(me, p.id, p.snapshotHash)).toMatchObject({ ok: false, text: expect.stringMatching(/Actualizar Google.*No se escribió nada/) });
+    gone.mockRestore();
+    expect((await a.store.googleTask(user.id, p.id))!.status).toBe("propuesta");
+    expect((await g.read(SHEET, 7)).cells.C3).toBe(2);
+  });
+
+  it("no hay horas de descanso: de noche y en fin de semana se actualiza igual, porque la persona está usando Linky", async () => {
+    const { a, g, admin } = await setup(backend, TUNEL);
+    const { browser: ana } = await addMember(a, admin, ANA, "Ana Pérez");
+    const sunday = Date.parse("2026-11-29T23:10:00-05:00");
+    let now = sunday;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    try {
+      expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
+      const lap = async (entregas: unknown[] = []) => (await ana.req("POST", "/api/connectors/google/puente/lap", { correo: ANA, version: 2, entregas })).body as { tareas: Array<{ id: string; tipo: string }>; espera: number; pausa?: number };
+      const answer = async (tareas: unknown[]) => (JSON.parse(await g.run(ANA, "atender", JSON.stringify(tareas))) as { entregas: unknown[] }).entregas;
+      const idle = await lap(await answer((await lap()).tareas));
+      expect(idle).toEqual({ tareas: [], espera: 30 });
+      now += 11 * 60_000;
+      expect((await lap()).tareas.map((t) => t.tipo)).toEqual(["calendario", "correo"]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("una dirección pública a la que Google no llega también funciona por el navegador, y vuelve a directo cuando llega", async () => {
+    const { a, g, admin } = await setup(backend);
+    const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
+    await connect(g, ana, ANA);
+    expect((await g.state(ANA)).triggers).toBe(1);
+    await g.world({ net: "caida" });
+    expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200); // el mismo código, sin gastar
+    expect(await g.state(ANA)).toMatchObject({ props: {}, triggers: 0 }); // deja de llamar cada minuto
+    expect((await ana.req("GET", "/api/connectors/google/puente")).body).toMatchObject({ modo: "navegador", conectado: true });
+    await g.world({ net: "ok" });
+    await connect(g, ana, ANA);
+    expect((await ana.req("GET", "/api/connectors/google/puente")).body).toMatchObject({ modo: "directo", conectado: true });
+    expect((await a.store.bridge(user.id))!.keyHash).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
+
 describe("piezas", () => {
+  it("el manifiesto pide solo lo que hace falta según a dónde llega Google", async () => {
+    const manifest = async (o: string) => JSON.parse((await bridgeFiles(o)).find((f) => f.nombre === "appsscript.json")!.contenido) as { oauthScopes: string[]; urlFetchWhitelist?: string[]; webapp: unknown };
+    const direct = await manifest(LINKY), tunnel = await manifest(TUNEL);
+    expect(direct.urlFetchWhitelist).toEqual([`${LINKY}/`]);
+    expect(direct.oauthScopes).toHaveLength(6);
+    expect(tunnel.urlFetchWhitelist).toBeUndefined();
+    expect(tunnel.oauthScopes.map((s) => s.split("/").pop())).toEqual(["calendar.readonly", "gmail.metadata", "spreadsheets", "userinfo.email"]);
+    expect(tunnel.webapp).toEqual(direct.webapp);
+    expect((await bridgeFiles(TUNEL))[0].contenido).toContain(`var LINKY = '${TUNEL}';`);
+  });
+
+  it("a qué direcciones podría llegar Google: lo mismo en el servidor y en el script", async () => {
+    const g = await startGoogleApps(() => undefined as never);
+    cleanup.push(g.close);
+    for (const [o, yes] of [["https://linky.10-0-0-1.sslip.io", true], ["https://linky.empresa.com", true], ["https://203.0.113.9", true], ["https://linky.localhost:8443", false], ["https://linky.local", false], ["https://linky", false], ["https://10.1.2.3", false], ["https://172.20.0.4:8443", false], ["https://192.168.1.5", false], ["http://linky.empresa.com", false]] as const) {
+      expect(googleCouldReach(o), o).toBe(yes);
+      const code = (await bridgeFiles(o))[0].contenido;
+      expect(vm.runInNewContext(`${code};linkyEsPublica_()`), o).toBe(yes);
+    }
+  });
+
   it("encabezados y fórmulas en español", () => {
     expect(headerRow([["Plan", "", ""], ["A", "B", "C"], ["x", "1", ""]])).toBe(2);
     expect(headerRow([])).toBe(0);
