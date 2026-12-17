@@ -261,7 +261,7 @@ async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Pro
     placeImages(spec, ids);
     const built = await buildDocument(ensureAllTotals(parseSpec(format === "pptx" ? withCover(spec) : spec)), who);
     built.notes.push(`Se rehízo con el contenido de «${file.name}»: el diseño original (letra, colores, espacios) no se conserva${lost.length ? `, y no pasaron ${lost.join(", ")}` : ""}. Díselo a la persona.`);
-    return deliver(built, ctx, { name: typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : file.name.replace(/\.[a-z0-9]{1,8}$/i, ""), changes: [...done, ...(r?.done ?? []), `Formato: de ${ext} a ${format}`] });
+    return deliver(built, ctx, { name: typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : file.name.replace(/\.[a-z0-9]{1,8}$/i, "").replace(/ v\d+$/, ""), changes: [...done, ...(r?.done ?? []), `Formato: de ${ext} a ${format}`] });
   }
   if (!r && !done.length && !input.nombre) throw expected("Di qué cambia: «cambios», «formato», «volver» o «nombre».", 422);
   const out: Edited = { ext, files: [{ bytes: now.bytes }], outline: r?.outline ?? [], ...(r?.size ? { size: r.size } : {}), notes: r?.notes ?? [], done: [...done, ...(r?.done ?? [])] };

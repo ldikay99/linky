@@ -453,6 +453,7 @@ describe.each(BACKENDS)("en la conversación, en %s", (backend) => {
     const named = await run("documento_cambiar", { id: up.id, nombre: "acuerdo", cambios: [{ accion: "quitar", en: "p4" }] });
     expect(named.json).toMatchObject({ nombre: "acuerdo.docx" });
     const pdf = await run("documento_cambiar", { id: up.id, formato: "pdf" });
+    expect(pdf.json.nombre).toBe("acuerdo.pdf");
     // La imagen del Word viaja al PDF, y el PDF se sigue cambiando con ella.
     expect((await t.store.fileDoc(user.id, String(pdf.json.id)))!.body.spec).toMatchObject({ secciones: expect.arrayContaining([expect.objectContaining({ bloques: expect.arrayContaining([expect.objectContaining({ tipo: "imagen", archivo: expect.stringMatching(/^[0-9a-f-]{36}$/) })]) })]) });
     expect(pdf.json).toMatchObject({ formato: "pdf", avisos: expect.arrayContaining([expect.stringMatching(/el diseño original .* no se conserva/)]) });

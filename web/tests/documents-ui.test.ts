@@ -325,7 +325,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await ask("Pásalo a PDF", { id: contract, formato: "pdf" }, "En PDF.", "documento_cambiar");
     await ask("Ponle un sello y mi firma", { pasos: [{ accion: "poner", tipo: "sello", texto: "COPIA" }, { accion: "poner", tipo: "firma", firma: signature, sobre: "Ana Prueba" }] }, "Sellado y firmado.", "pdf_cambiar");
     const sealed = page.locator(".doc-card").last();
-    expect(await sealed.innerText()).toMatch(/Se puso el sello «COPIA»[\s\S]*Se puso «mi-firma\.png» en la página 1/);
+    expect(await sealed.innerText()).toMatch(/contrato v2\.pdf[\s\S]*Se puso el sello «COPIA»[\s\S]*Se puso «mi-firma\.png» en la página 1/);
     await sealed.getByRole("button", { name: "Ver" }).click();
     await viewer.locator(".v-pdf__page.is-drawn").first().waitFor();
     await expect.poll(() => viewer.locator(".v-pdf__page").first().innerText()).toContain("COPIA");

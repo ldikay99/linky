@@ -208,7 +208,7 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
     expect(diskFiles(path.join(t.dir, "files"))).toHaveLength(0);
   });
 
-  it("documento_leer devuelve el esquema y, si se pide, el contenido de un documento de Linky; uno editado o ajeno no se lee", async () => {
+  it("documento_leer devuelve el esquema y, si se pide, el contenido de un documento de Linky; de uno editado por fuera, lo que dice ahora", async () => {
     const { deps, store, files, user } = await setup(backend, [[call("d1", sample("pptx")), finish("tool-calls")], [...say("a", "Listo."), finish("stop")], [call("d2", sample("docx")), finish("tool-calls")], [...say("b", "Listo."), finish("stop")]]);
     const conv = await store.createConversation(user.id, "Nueva conversación");
     const card = fileParts(await turn(deps, user, conv, "presentación"))[0];
@@ -220,7 +220,7 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
     const full = JSON.parse((await runTool("documento_leer", { id: card.file.id, en: ["d4.tabla", "d9"] }, ctx)).text);
     expect(full.contenido["d4.tabla"].filas).toEqual([["Norte", 14.8], ["Sur", 12.1]]);
     expect(full.contenido.d9).toBe("no existe");
-    // Un archivo cualquiera que la persona subió: no es de Linky.
+    // Un PDF dañado que la persona subió.
     const upload = await files.save(user.id, "nota.pdf", Buffer.from("%PDF-1.4\n%%EOF"));
     expect((await runTool("documento_leer", { id: upload.id }, ctx)).ok).toBe(false);
     // Si la persona lo edita en Word y lo vuelve a subir, ya no es el documento de Linky: se ve como cualquier Word.
@@ -232,7 +232,9 @@ describe.each(BACKENDS)("documentos del asistente en %s", (backend) => {
     const view = (await files.preview(user.id, edited.id))!;
     expect(view.kind).toBe("html");
     expect(view.kind === "html" && view.html).toContain("Resumen editado por la persona");
-    expect((await runTool("documento_leer", { id: edited.id }, ctx)).ok).toBe(false);
+    const now = await runTool("documento_leer", { id: edited.id }, ctx);
+    expect(now.ok).toBe(true);
+    expect(JSON.parse(now.text).esquema).toContain("Resumen editado por la persona");
   });
 
   it("el nombre pedido: sin repetir la extensión y con signos que una expresión regular entiende; cada uno lleva su cuenta de versiones", async () => {
