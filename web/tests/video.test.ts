@@ -110,8 +110,10 @@ describe.each(BACKENDS)("el servidor comprueba lo que llega (%s)", (backend) => 
   it("lo que no puede comprobar no entra: dañado, incompleto, formato antiguo o sin imagen real", async () => {
     const { files, user } = await setup();
     const whole = await videoOf(10);
-    for (const [name, bytes] of [["sin-cuadros.mp4", whole.subarray(0, 900)], ["falso.mp4", fx.mp4("vide")], ["falso.webm", fx.webm("V_VP9")], ["antiguo.avi", fx.fixture("antiguo.avi")]] as Array<[string, Buffer]>)
+    for (const [name, bytes] of [["sin-cuadros.mp4", whole.subarray(0, 900)], ["falso.mp4", fx.mp4("vide")], ["antiguo.avi", fx.fixture("antiguo.avi")]] as Array<[string, Buffer]>)
       expect(await refused(files.save(user.id, name, bytes)), name).toEqual({ status: 422, message: MSG.videoFormat(name) });
+    // Un WebM sin pistas de verdad ni siquiera se reconoce como video.
+    expect(await refused(files.save(user.id, "falso.webm", fx.webm("V_VP9")))).toEqual({ status: 415, message: MSG.fileType });
     expect(await files.save(user.id, "grabado.webm", fx.fixture("grabado.webm"))).toMatchObject({ mediaType: "video/webm", note: "0:02 · solo evidencia" });
   });
 

@@ -40,6 +40,8 @@ export const LIMITS = {
  * - paso: caracteres que viajan en cada llamada al modelo: instrucciones, conversación, adjuntos y resultados.
  * - llamadas: llamadas al modelo para contestar un mensaje.
  * - video: segundos que puede durar un video de evidencia (no pasa por el modelo: shared/video.ts).
+ * - audio: segundos que puede durar un audio adjunto. transcripcion: hasta cuántos segundos de audio se mandan a transcribir, en un
+ *   adjunto o en un trozo de dictado; uno más largo se guarda y el asistente sabe que no lo escuchó.
  * - diario: tokens por persona y día, de entrada y de salida. 0: sin tope.
  */
 export const USO_TOPES = {
@@ -48,6 +50,8 @@ export const USO_TOPES = {
   paso: { def: 260_000, min: 80_000, max: 3_000_000 },
   llamadas: { def: 60, min: 4, max: 400 },
   video: { def: 180, min: 30, max: 600 },
+  audio: { def: 1_800, min: 30, max: 7_200 },
+  transcripcion: { def: 600, min: 30, max: 3_600 },
   diario: { def: 3_000_000, min: 0, max: 1_000_000_000 },
 } as const;
 /** Desde qué parte del tope diario se le avisa a la persona. */

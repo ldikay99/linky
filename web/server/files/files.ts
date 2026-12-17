@@ -29,6 +29,7 @@ import type { FileDoc, FileDocBody, FileQuota, FileRef, FileRow, FileUsage, Stor
 import { isUuid } from "../store/types.js";
 import { createViews, type ViewReply } from "./views.js";
 import { createVideos, videoNote } from "./video.js";
+import { clockOf } from "../../shared/video.js";
 import { USO_TOPES } from "../../shared/limits.js";
 import { readTope } from "../uso/topes.js";
 import { createIsolate, IsolateError, type IsolateOptions } from "./isolate.js";
@@ -61,8 +62,11 @@ const LEGACY_BLOB = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 export type FilesOptions = {
   /** Tamaño máximo por adjunto. */
   maxUploadBytes?: number;
-  /** Duración máxima de un video mientras el admin no ponga otra. */
+  /** Duración máxima de un video y de un audio mientras el admin no ponga otra. */
   videoSeconds?: number;
+  audioSeconds?: number;
+  /** Lo más largo que se manda a transcribir, mientras el admin no ponga otro. */
+  transcribeSeconds?: number;
   /** Cuota por persona; sin ella no hay límite total. */
   quota?: FileQuota | null;
   /** Plazo de retención desde la carga (docs/DATOS-SENSIBLES.md: 12 meses). */
@@ -106,7 +110,8 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   const views = createViews(isolate);
   /** Cuánto puede durar un video: lo que puso el admin o, si no lo ha cambiado, lo del servidor. */
   const videoSeconds = () => readTope(store, "video", opts.videoSeconds ?? USO_TOPES.video.def);
-  const videos = createVideos(isolate, videoSeconds);
+  const audioSeconds = () => readTope(store, "audio", opts.audioSeconds ?? USO_TOPES.audio.def);
+  const videos = createVideos(isolate, videoSeconds, audioSeconds);
 
   /** Carpeta de la persona: no revela su id y solo se calcula con su clave. */
   const dirOf = (userId: string) => path.join(root, keys.mac(userId, "files-mac", "carpeta-de-adjuntos"));
@@ -203,6 +208,9 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     if (kind.kind === "video") {
       ({ bytes, seconds } = await videos.check(label, input));
       note = videoNote(seconds);
+    } else if (kind.kind === "audio") {
+      seconds = await videos.checkAudio(label, input);
+      note = clockOf(seconds);
     }
     if (quota) {
       // Aviso rápido antes de cifrar; la comprobación que cuenta es la atómica de addFile.
@@ -370,10 +378,10 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   }
   /** Cuánto pesa (0: no existe), sin abrirlo. */
   const sizeOfFile = async (userId: string, id: string) => (await store.file(userId, id))?.size ?? 0;
-  /** De un video, lo único que se le cuenta al asistente: cuánto dura y cuánto pesa. null: no es suyo o no existe. */
+  /** De un video o un audio, cuánto dura y cuánto pesa (de un video, es lo único que se le cuenta al asistente). null: no es suyo o no existe. */
   async function videoFacts(userId: string, id: string): Promise<{ seconds: number | null; size: number } | null> {
     const row = await store.file(userId, id);
-    return row && { seconds: await videos.seconds(`${userId}:${id}`, () => openRow(row)), size: row.size };
+    return row && { seconds: await videos.seconds(`${userId}:${id}`, () => openRow(row), row.kind === "audio"), size: row.size };
   }
   /** El nombre y el tipo de un archivo de la persona, o el último documento que subió en la conversación. */
   async function refOf(userId: string, conversationId: string, id?: string): Promise<{ id: string; name: string; mediaType: string } | null> {
@@ -767,7 +775,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, link, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, page, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, videoFacts, videoSeconds, refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, link, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, page, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, videoFacts, videoSeconds, measureAudio: videos.audioSeconds, transcribeLimit: () => readTope(store, "transcripcion", opts.transcribeSeconds ?? USO_TOPES.transcripcion.def), refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

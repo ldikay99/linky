@@ -173,7 +173,7 @@ describe.each(BACKENDS)("adjuntos en %s", (backend) => {
     const samples: Array<[string, Buffer, string]> = [
       ["nota.rtf", Buffer.from("{\\rtf1\\ansi hola}"), "doc"],
       ["correo.eml", Buffer.from("From: a@ejemplo.com\r\nTo: b@ejemplo.com\r\nSubject: Hola\r\n\r\nTexto"), "email"],
-      ["voz.wav", Buffer.concat([Buffer.from("RIFF\0\0\0\0WAVEfmt "), Buffer.alloc(64)]), "audio"],
+      ["voz.aiff", fixture("voz.aiff"), "audio"],
       ["clip.webm", fixture("grabado.webm"), "video"],
     ];
     for (const [name, bytes, kind] of samples) {
@@ -627,9 +627,9 @@ describe("borrado seguro de la carpeta de una persona", () => {
 
 describe("configuración de adjuntos", () => {
   it("cuota, retención y espera de huérfanos por entorno, con los valores documentados por defecto", () => {
-    expect(loadConfig({}).files).toEqual({ videoSeconds: 180, quota: { maxBytes: 2048 * 1024 * 1024, maxFiles: 5000 }, retentionMs: 365 * DAY, orphanGraceMs: DAY });
+    expect(loadConfig({}).files).toEqual({ videoSeconds: 180, audioSeconds: 1800, transcribeSeconds: 600, quota: { maxBytes: 2048 * 1024 * 1024, maxFiles: 5000 }, retentionMs: 365 * DAY, orphanGraceMs: DAY });
     const c = loadConfig({ LINKY_WEB_FILE_QUOTA_MB: "10", LINKY_WEB_FILE_QUOTA_COUNT: "7", LINKY_WEB_FILE_RETENTION_DAYS: "30", LINKY_WEB_FILE_ORPHAN_HOURS: "2" });
-    expect(c.files).toEqual({ videoSeconds: 180, quota: { maxBytes: 10 * 1024 * 1024, maxFiles: 7 }, retentionMs: 30 * DAY, orphanGraceMs: 2 * HOUR });
+    expect(c.files).toEqual({ videoSeconds: 180, audioSeconds: 1800, transcribeSeconds: 600, quota: { maxBytes: 10 * 1024 * 1024, maxFiles: 7 }, retentionMs: 30 * DAY, orphanGraceMs: 2 * HOUR });
     expect(() => loadConfig({ LINKY_WEB_FILE_QUOTA_COUNT: "0" })).toThrow();
   });
 

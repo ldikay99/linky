@@ -41,7 +41,10 @@ import {
 } from "../../shared/ai.js";
 import { transcriptionOptions } from "../../shared/dictation.js";
 import type { AiStatus } from "../../shared/protocol.js";
+import { MSG } from "../../shared/messages.js";
 import { todayIn } from "../chat/local.js";
+import { expected } from "../errors.js";
+import { readTopes } from "../uso/topes.js";
 import type { Config } from "../config.js";
 import type { AiProviderRow, AiSecret } from "../store/ai.js";
 import type { Store } from "../store/db.js";
@@ -75,6 +78,8 @@ export const readableByVision = (mediaType: string) => IMAGES.has(mediaType) || 
 export const providerReads = (p: AiProvider, mediaType: string) => (IMAGES.has(mediaType) ? hasCap(p, "vision") : mediaType === "application/pdf" ? hasCap(p, "pdf") : false);
 
 const TZ = process.env.LINKY_TZ || "America/Bogota";
+/** Tokens que cuenta cada segundo de audio transcrito. */
+export const AUDIO_TOKENS_PER_SECOND = 32;
 const READ_PROMPT =
   "Lee este adjunto. Primero copia todo el texto que se ve, tal cual. Luego describe en pocas líneas lo que muestra " +
   "(pantallas, tablas, gráficos, estados, fechas, números y nombres). Español. No inventes nada que no se vea.";
@@ -274,8 +279,17 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     }
   }
 
-  /** El tipo de audio lo detecta cada SDK por su contenido. */
-  async function transcribe(userId: string, audio: Uint8Array, _mediaType: string, context: string, signal: AbortSignal): Promise<string> {
+  /**
+   * El tipo de audio lo detecta cada SDK por su contenido. Los proveedores no dicen cuántos tokens gastó un audio: cuenta lo que dura, a
+   * 32 tokens por segundo (lo que documenta Gemini), y si con eso la persona pasa de su tope del día, no se transcribe.
+   */
+  async function transcribe(userId: string, audio: Uint8Array, _mediaType: string, context: string, signal: AbortSignal, seconds: number): Promise<string> {
+    const cost = Math.ceil(Math.max(0, seconds) * AUDIO_TOKENS_PER_SECOND);
+    const { diario } = await readTopes(store, deps.config.ai.topes);
+    if (diario > 0) {
+      const today = (await store.aiUsage(todayIn(TZ))).reduce((n, r) => n + (r.userId === userId ? r.inputTokens + r.outputTokens : 0), 0);
+      if (today + cost > diario) throw expected(MSG.transcribeDaily, 429);
+    }
     const list: Array<{ provider: string; modelId: string; model: TranscriptionModel }> = state.dictation.length
       ? state.dictation
       : state.envTranscriber
@@ -290,7 +304,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
           providerOptions: d.provider === "openai" ? { openai: transcriptionOptions(context) } : {},
           abortSignal: AbortSignal.any([signal, AbortSignal.timeout(30_000)]),
         });
-        record(userId, "dictado", d.provider, d.modelId, 0, 0);
+        record(userId, "dictado", d.provider, d.modelId, cost, Math.ceil(r.text.length / 4));
         return r.text;
       } catch (e) {
         if (signal.aborted) throw e;

@@ -4,7 +4,7 @@
  * en disco.
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { MockTranscriptionModelV4 } from "ai/test";
 import type { TranscriptionModelV4CallOptions } from "@ai-sdk/provider";
@@ -24,7 +24,7 @@ import { closeTestStores, openTestStore } from "./stores.js";
 
 afterEach(closeTestStores);
 
-const WEBM = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), randomBytes(2048)]);
+const WEBM = readFileSync(new URL("./fixtures/archivos/voz.webm", import.meta.url));
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
 const walk = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
