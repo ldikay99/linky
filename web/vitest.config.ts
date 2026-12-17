@@ -11,6 +11,7 @@ export default defineConfig({
     // Carpeta temporal propia de la corrida (también para la auditoría de secretos); se borra al terminar.
     globalSetup: ["tests/global-setup.ts"],
     // Ninguna prueba llama a un modelo real: se corta antes de salir.
-    setupFiles: ["../tests/support/noAi.ts"],
+    // Con LINKY_E2E_ARTIFACTS, el rastro de cada prueba de interfaz que falle (tests/e2e/rastro.ts).
+    setupFiles: ["../tests/support/noAi.ts", "tests/e2e/rastro.ts"],
   },
 });

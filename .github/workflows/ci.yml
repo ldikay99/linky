@@ -37,6 +37,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       LINKY_SECRET_BACKEND: session
+      # Si una prueba de interfaz falla, su rastro (pasos, capturas, consola y red) queda como artefacto de la corrida.
+      LINKY_E2E_ARTIFACTS: ${{ github.workspace }}/rastros
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -53,6 +55,13 @@ jobs:
       - run: npm --prefix web run build
       - run: npm --prefix web test
       - run: npm --prefix web audit --audit-level=low
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rastros-web-${{ matrix.os }}
+          path: rastros/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Pruebas de la web también contra PostgreSQL: el mismo servicio de docker-compose y el mismo script de inicio
   # que en el equipo (contraseñas aleatorias creadas en el runner; el contenedor se detiene al terminar).
@@ -60,6 +69,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       LINKY_SECRET_BACKEND: session
+      LINKY_E2E_ARTIFACTS: ${{ github.workspace }}/rastros
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -71,7 +81,25 @@ jobs:
             web/package-lock.json
       - run: npm ci
       - run: npm ci --prefix web
+      # La misma interfaz que se publica.
+      - run: npm --prefix web run build
       - run: npm run web:test:pg
+      # Y otra vez las pruebas de interfaz con React de desarrollo, que monta cada efecto dos veces: así salen los turnos y las
+      # limpiezas que fallan solo a veces.
+      - name: Pruebas de interfaz con React de desarrollo
+        run: |
+          (cd web && NODE_ENV=development npx vite build --mode development --outDir "$PWD/dist-desarrollo" --logLevel warn)
+          npm --prefix web test -- ui.test ui-e2e visor-hostil
+        env:
+          LINKY_E2E_REACT: desarrollo
+          LINKY_E2E_DIST: ${{ github.workspace }}/web/dist-desarrollo
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rastros-web-postgres
+          path: rastros/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # El servidor del área de punta a punta en un Ubuntu limpio, con los mismos comandos de la guía: instalar, entrar con
   # cada rol, reiniciar, actualizar, una actualización dañada que vuelve sola, y restaurar en una máquina sin datos.
