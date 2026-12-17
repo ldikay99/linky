@@ -3,6 +3,8 @@
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
 import { gunzipSync } from "node:zlib";
+import { DOC_FORMATS, type DocFormat } from "../shared/documents.js";
+import { exportDocument } from "./documents/index.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { UserRow } from "./store/db.js";
 import { transcribe } from "ai";
@@ -437,6 +439,24 @@ export function registerRoutes(
     const id = parse(Schemas.id, req.params.id, reply);
     if (!id) return;
     return { versions: await files.versions(user(req).id, id) };
+  });
+
+  /** Un documento de Linky en otro formato, solo para descargar: un diagrama como SVG o PDF, por ejemplo. */
+  app.get<{ Params: { id: string; format: string } }>("/api/files/:id/as/:format", perMinute(60), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const { format } = req.params;
+    if (!(DOC_FORMATS as readonly string[]).includes(format)) return bad(reply, MSG.fileNotFound, 404);
+    const f = await exportDocument(files, user(req), id, format as DocFormat);
+    if (!f) return bad(reply, MSG.fileNotFound, 404);
+    return reply
+      .header("Content-Type", f.mediaType)
+      .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(f.name)}`)
+      .header("Cache-Control", "private, no-store")
+      .header("X-Content-Type-Options", "nosniff")
+      .header("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox")
+      .header("Cross-Origin-Resource-Policy", "same-origin")
+      .send(f.bytes);
   });
 
   // ---- dictado

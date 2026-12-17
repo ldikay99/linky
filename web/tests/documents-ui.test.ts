@@ -11,12 +11,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Browser as Chromium, Page } from "playwright-core";
+import type { Browser as Chromium, Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { steppedAi } from "./e2e/turns.js";
 import { closeTestStores } from "./stores.js";
+import { SAMPLES } from "./diagramas-ejemplos.js";
 import { sample } from "./documents-sample.js";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,6 +105,14 @@ async function shot(page: Page, name: string, o: { full?: boolean } = {}) {
   await page.screenshot({ path: path.join(SHOTS, `linky-docs-17-${name}.png`), fullPage: o.full ?? false });
 }
 
+/** La vista desde el contenido del documento: si el visor abre primero el archivo real, está a un clic en «Contenido». */
+async function content(viewer: Locator, selector: string) {
+  const tab = viewer.getByRole("button", { name: "Contenido" }).or(viewer.getByRole("tab", { name: "Contenido" }));
+  await tab.or(viewer.locator(selector)).first().waitFor();
+  if (await tab.count()) await tab.first().click();
+  await viewer.locator(selector).first().waitFor();
+}
+
 describe("documentos desde la interfaz (navegador sin ventana)", () => {
   it("tarjeta en el chat con Ver y Descargar, vista previa con tabla y gráficas, descarga y nueva versión al corregir", async (ctx) => {
     if (!browser) {
@@ -178,10 +187,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     // Ver: el visor muestra el documento con su tabla y sus cinco gráficas (SVG, con texto alternativo).
     await card.getByRole("button", { name: "Ver" }).click();
     const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
-    // Abre con el archivo real (eso se prueba en visor-ui.test.ts); su contenido está a un clic.
-    const content = (v = viewer) => v.getByRole("button", { name: "Contenido" }).click();
-    await content();
-    await viewer.locator(".dv-page").waitFor();
+    await content(viewer, ".dv-page");
     expect(await viewer.locator(".dv-page h1").innerText()).toBe("Informe de ventas del primer trimestre");
     expect(await viewer.locator(".dv-table table").first().innerText()).toContain("$12.500.000");
     expect(await viewer.locator(".dv-chart svg[role=img]").count()).toBe(5);
@@ -205,13 +211,11 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(1).scrollIntoViewIfNeeded();
     await shot(page, "tarjetas-dos-versiones");
     await cards.nth(0).getByRole("button", { name: "Ver" }).click();
-    await content();
-    await viewer.locator(".dv-page").waitFor();
+    await content(viewer, ".dv-page");
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Resultados por región y producto");
     await page.keyboard.press("Escape");
     await cards.nth(1).getByRole("button", { name: "Ver" }).click();
-    await content();
-    await viewer.locator(".dv-page").waitFor();
+    await content(viewer, ".dv-page");
     expect(await viewer.locator(".dv-page .dv-sub").first().innerText()).toBe("Corregido");
     expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de dona: Ventas por región y mes\./);
     await viewer.locator(".dv-chart").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -224,8 +228,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await cards.nth(2).waitFor();
     expect(await cards.nth(2).innerText()).toMatch(/Informe de ventas del primer trimestre\.xlsx\s+Excel/);
     await cards.nth(2).getByRole("button", { name: "Ver" }).click();
-    await content();
-    await viewer.locator(".dv-sheet > .dv-table table").waitFor();
+    await content(viewer, ".dv-sheet > .dv-table table");
     expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("$60.600.000");
     expect(await viewer.locator(".dv-sheet > .dv-table table").innerText()).toContain("=cmd|' /C calc'!A0");
     expect(await viewer.locator(".dv-sheet svg[role=img]").count()).toBe(1);
@@ -236,10 +239,9 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await ask("Y una presentación", sample("pptx"), "Listo: la presentación tiene tres diapositivas y la portada.");
     await cards.nth(3).waitFor();
     await cards.nth(3).getByRole("button", { name: "Ver" }).click();
-    await content();
-    await viewer.locator(".dv-slide").first().waitFor();
-    expect(await viewer.locator(".dv-slide").count()).toBe(4);
-    expect(await viewer.locator(".dv-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
+    await content(viewer, ".dx-slide");
+    expect(await viewer.locator(".dx-slide").count()).toBe(4);
+    expect(await viewer.locator(".dx-slide").nth(1).locator("h2").innerText()).toBe("Resultados del trimestre");
     await shot(page, "powerpoint-vista-previa");
     await page.keyboard.press("Escape");
 
@@ -252,6 +254,88 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await until("las primeras páginas del PDF", async () => (await viewer.locator(".v-pdf__page canvas").evaluateAll((c) => c.slice(0, 2).every((x) => (x as HTMLCanvasElement).width > 300))) === true);
     await sleep(1500);
     await shot(page, "pdf-vista-previa");
+    await page.keyboard.press("Escape");
+
+    // Un diagrama se ve en el propio chat, se amplía y se descarga como PNG, SVG o PDF.
+    await ask("Hazme un diagrama de flujo de la aprobación", { ...SAMPLES.flujo, grupos: undefined, titulo: "Aprobación de solicitudes" }, "Listo: el diagrama tiene diez nodos.", "diagrama_crear");
+    await cards.nth(5).waitFor();
+    const picture = cards.nth(5).locator(".doc-card__figure img");
+    await until("el diagrama en el chat", () => picture.evaluate((el) => (el as HTMLImageElement).naturalWidth > 400));
+    await cards.nth(5).scrollIntoViewIfNeeded();
+    await shot(page, "diagrama-en-el-chat");
+    for (const [f, type] of [["PNG", "image/png"], ["SVG", "image/svg+xml"], ["PDF", "application/pdf"]]) {
+      const link = (await cards.nth(5).getByRole("link", { name: `Descargar como ${f}` }).getAttribute("href"))!;
+      const got = await context.request.get(`${origin}${link}`);
+      expect(got.status(), f).toBe(200);
+      expect(got.headers()["content-type"], f).toContain(type);
+      expect(got.headers()["content-disposition"], f).toContain("attachment");
+    }
+    await cards.nth(5).getByRole("button", { name: /más grande/ }).click();
+    await viewer.locator("img").first().waitFor();
+    await page.keyboard.press("Escape");
+
+    // La persona sube su contrato y dibuja su firma: las dos van en el mensaje y el contrato sale firmado, con su diseño.
+    const upload = async (act: () => Promise<unknown>) => {
+      const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/api/files") && x.request().method() === "POST"), act()]);
+      expect(r.status()).toBe(200);
+      return ((await r.json()) as { id: string }).id;
+    };
+    const contract = await upload(() => page.locator('.composer input[type="file"]').setInputFiles(fileURLToPath(new URL("./fixtures/ajenos/contrato.docx", import.meta.url))));
+    await page.getByRole("button", { name: "Dibujar mi firma" }).click();
+    const pad = page.getByRole("dialog", { name: "Dibujar mi firma" });
+    await pad.waitFor();
+    expect(await pad.getByRole("button", { name: "Adjuntar" }).isDisabled()).toBe(true);
+    const draw = async (pg: Page, dialog: Locator) => {
+      await sleep(400); // la animación de entrada mueve el recuadro
+      const b = (await dialog.locator("canvas").boundingBox())!;
+      await pg.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.6);
+      await pg.mouse.down();
+      for (let i = 1; i <= 24; i++) await pg.mouse.move(b.x + b.width * (0.2 + i * 0.025), b.y + b.height * (0.55 - Math.sin(i / 1.6) * 0.28 * (1 - i / 34)));
+      await pg.mouse.up();
+    };
+    await draw(page, pad);
+    await shot(page, "dibujar-firma");
+    await pad.getByRole("button", { name: "Deshacer" }).click();
+    expect(await pad.getByRole("button", { name: "Adjuntar" }).isDisabled()).toBe(true);
+    await draw(page, pad);
+    const signature = await upload(() => pad.getByRole("button", { name: "Adjuntar" }).click());
+    await page.locator(".chip", { hasText: "mi-firma" }).waitFor();
+    await ask("Fírmalo con mi firma, encima de la línea", { id: contract, cambios: [{ accion: "agregar", en: "______________________", antes: true, valores: { tipo: "firma", firma: signature } }] }, "Firmado.", "documento_cambiar");
+    const signed = page.locator(".doc-card").last();
+    expect(await signed.innerText()).toMatch(/contrato v2\.docx[\s\S]*Versión 2/);
+    expect(await signed.innerText()).toContain("Firma: se agregó");
+    await signed.scrollIntoViewIfNeeded();
+    await shot(page, "contrato-firmado");
+    // Se ve como archivo real, con su encabezado y la firma dibujada; la versión anterior, sin ella.
+    const paper = viewer.locator(".v-paper__host");
+    const seen = () => paper.evaluate((h) => ({ text: h.shadowRoot!.textContent ?? "", images: [...h.shadowRoot!.querySelectorAll("img, image")].length }));
+    await signed.getByRole("button", { name: "Ver" }).click();
+    await expect.poll(async () => (await seen()).text, { timeout: 30_000 }).toContain("Contrato de servicios");
+    await expect.poll(async () => (await seen()).images).toBeGreaterThanOrEqual(2);
+    expect((await seen()).text).toContain("Empresa de Ejemplo S. A. S.");
+    expect(await viewer.getByRole("button", { name: "Contenido" }).count()).toBe(0);
+    await shot(page, "visor-contrato-firmado");
+    await viewer.getByRole("combobox", { name: "Versión" }).click();
+    await page.getByRole("option", { name: /Versión 1/ }).click();
+    await expect.poll(async () => viewer.locator(".viewer__name").innerText()).toBe("contrato.docx");
+    await expect.poll(async () => (await seen().catch(() => ({ text: "", images: -1 }))).images, { timeout: 30_000 }).toBe(1);
+    await page.keyboard.press("Escape");
+
+    // Un PDF con la firma encima de la línea: el visor lo pinta como es.
+    await ask("Pásalo a PDF", { id: contract, formato: "pdf" }, "En PDF.", "documento_cambiar");
+    await ask("Ponle un sello y mi firma", { pasos: [{ accion: "poner", tipo: "sello", texto: "COPIA" }, { accion: "poner", tipo: "firma", firma: signature, sobre: "Ana Prueba" }] }, "Sellado y firmado.", "pdf_cambiar");
+    const sealed = page.locator(".doc-card").last();
+    expect(await sealed.innerText()).toMatch(/contrato v2\.pdf[\s\S]*Se puso el sello «COPIA»[\s\S]*Se puso «mi-firma\.png» en la página 1/);
+    await sealed.getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".v-pdf__page.is-drawn").first().waitFor();
+    await expect.poll(() => viewer.locator(".v-pdf__page").first().innerText()).toContain("COPIA");
+    await shot(page, "visor-pdf-firmado");
+    await page.keyboard.press("Escape");
+
+    // Un Markdown no tiene vista de contenido: se ve el archivo, nunca un panel vacío.
+    await ask("Déjame una nota en Markdown", { formato: "md", titulo: "Nota breve", secciones: [{ titulo: "Acuerdos", bloques: [{ tipo: "parrafo", texto: "Quedamos en revisar el contrato." }] }] }, "Nota lista.");
+    await page.locator(".doc-card").last().getByRole("button", { name: "Ver" }).click();
+    await expect.poll(() => viewer.locator(".viewer__body").innerText()).toContain("Quedamos en revisar el contrato.");
     await page.keyboard.press("Escape");
 
     // En un teléfono la tarjeta cabe y la vista previa no desborda.
@@ -269,11 +353,16 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await p2.locator(".doc-card").first().waitFor();
     expect(await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await p2.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
-    await content(p2.getByRole("dialog", { name: "Visor de archivos" }));
-    await p2.locator(".dv-page").waitFor();
+    await content(p2.getByRole("dialog", { name: "Visor de archivos" }), ".dv-page");
     await shot(p2, "telefono-vista-previa");
+    await p2.keyboard.press("Escape");
+    await p2.getByRole("button", { name: "Dibujar mi firma" }).click();
+    const small = p2.getByRole("dialog", { name: "Dibujar mi firma" });
+    await draw(p2, small);
+    expect(await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await shot(p2, "telefono-dibujar-firma");
 
     expect(pageErrors).toEqual([]);
     expect(blocked).toEqual([]);
-  }, 240_000);
+  }, 300_000);
 });

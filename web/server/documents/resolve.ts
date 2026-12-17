@@ -18,6 +18,7 @@ import {
   type ColIR,
   type DocIR,
   type Fmt,
+  type ImageIR,
   type Lang,
   type Scalar,
   type SheetCellIR,
@@ -29,7 +30,8 @@ import {
 } from "../../shared/documents.js";
 import { PALETTES, type PaletteName } from "../../shared/colors.js";
 import { FormulaError, evaluate, parseFormula, refsOf, type Grid, type Parsed, type Value } from "./formula.js";
-import type { ChartSpec, DocSpec, SheetSpec, TableSpec } from "./spec.js";
+import type { DiagramIR } from "../../shared/diagram/index.js";
+import type { ChartSpec, DiagramSpec, DocSpec, ImageSpec, SheetSpec, TableSpec } from "./spec.js";
 
 /** Un problema del contenido (no del formato): el mensaje lo lee el asistente y lo corrige. */
 export class SpecError extends Error {}
@@ -240,7 +242,7 @@ function resolveSheets(specs: SheetSpec[], look: Look): SheetIR[] {
   // Las gráficas, cuando ya están todas las hojas: una puede tomar sus datos de otra.
   return sheets.map((sheet, i) => {
     const specs = drafts[i].spec.graficas ?? [];
-    if (!sheet.columnas.length && !specs.length) throw new SpecError(`Hoja «${sheet.nombre}»: no tiene columnas ni gráficas.`);
+    if (!sheet.columnas.length && !specs.length && !drafts[i].spec.dibujos?.length) throw new SpecError(`Hoja «${sheet.nombre}»: no tiene columnas ni gráficas.`);
     sheet.graficas = specs.map((g, k) => {
       const from = g.hoja ? sheets.find((s) => s.nombre.toLowerCase() === g.hoja!.toLowerCase()) : sheet;
       if (!from) throw new SpecError(`Hoja «${sheet.nombre}», gráfica ${k + 1}: la hoja «${g.hoja}» no existe.`);
@@ -331,8 +333,18 @@ export function placeCharts(sheet: SheetIR, fixed: (k: number) => boolean) {
 
 const sumChars = (v: unknown): number => (typeof v === "string" ? v.length : Array.isArray(v) ? v.reduce<number>((n, x) => n + sumChars(x), 0) : v && typeof v === "object" ? Object.values(v).reduce<number>((n, x) => n + sumChars(x), 0) : 0);
 
+/** Tamaño en pixeles de cada imagen, por su clave (ver images/). */
+export type Sizes = ReadonlyMap<string, { width: number; height: number }>;
+
+const resolveImage = (i: ImageSpec, sizes?: Sizes): ImageIR => {
+  const s = sizes?.get(i.archivo);
+  return { ...i, px: s ? { w: s.width, h: s.height } : { w: 4, h: 3 } };
+};
+const without = <T extends { tipo: string }>({ tipo: _t, ...rest }: T) => rest as Omit<T, "tipo">;
+const resolveDiagram = (d: DiagramSpec): DiagramIR => ({ ...d, enlaces: d.enlaces ?? [], grupos: d.grupos ?? [] });
+
 /** El contenido final del documento; lanza SpecError si algo no cuadra o pasa de los límites. */
-export function resolveDoc(spec: DocSpec, who: { author: string; today: string }): DocIR {
+export function resolveDoc(spec: DocSpec, who: { author: string; today: string; sizes?: Sizes }): DocIR {
   const idioma: Lang = spec.idioma ?? "es";
   const cover = spec.portada ? { detalle: spec.portada === true ? [] : (spec.portada.detalle ?? []) } : null;
   const theme = makeTheme({ principal: spec.colorPrincipal, colores: spec.colores ?? (spec.paleta ? [...PALETTES[spec.paleta as PaletteName]] : undefined), letra: spec.letra });
@@ -368,6 +380,16 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
           }
           case "salto":
             return { tipo: "salto" };
+          case "imagen": {
+            const { tipo: _t, ...i } = b;
+            return { tipo: "imagen", ...resolveImage(i, who.sizes) };
+          }
+          case "diagrama": {
+            const { tipo: _t, ...d } = b;
+            return { tipo: "diagrama", ...resolveDiagram(d) };
+          }
+          case "firmas":
+            return { tipo: "firmas", firmantes: b.firmantes.map((f) => { const s = f.firma ? who.sizes?.get(`firma:${f.firma}`) : undefined; return { ...f, ...(s ? { px: { w: s.width, h: s.height } } : {}) }; }) };
         }
       }),
     }));
@@ -375,6 +397,19 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
 
   if (spec.hojas) {
     ir.hojas = resolveSheets(spec.hojas, look);
+    ir.hojas.forEach((h, i) => {
+      const drawings = spec.hojas![i].dibujos ?? [];
+      if (!drawings.length) return;
+      // Sin celda propia, debajo de la última gráfica (o al lado de la tabla).
+      let fila = Math.max(2, ...h.graficas.map((g) => g.ancla.fila + Math.ceil((g.alto ?? 9.5) / ROW_CM) + 2));
+      h.dibujos = drawings.map(({ ubicacion, ...d }) => {
+        const body = d.tipo === "imagen" ? { tipo: "imagen" as const, ...resolveImage(without(d), who.sizes) } : { tipo: "diagrama" as const, ...resolveDiagram(without(d)) };
+        const at = ubicacion ? a1(ubicacion) : null;
+        const ancla = at ? { col: at.col, fila: at.row } : { col: h.columnas.length ? h.columnas.length + 2 : 2, fila };
+        if (!at) fila += Math.ceil((body.alto ?? 10) / ROW_CM) + 2;
+        return { ...body, ancla };
+      });
+    });
     for (const s of ir.hojas) s.graficas.forEach(chartLimit);
     const cells = ir.hojas.reduce((n, s) => n + s.filas.length * s.columnas.length, 0);
     if (cells > L.totalCells) throw new SpecError(`el libro tiene ${cells} celdas (máximo ${L.totalCells}).`);
@@ -385,12 +420,15 @@ export function resolveDoc(spec: DocSpec, who: { author: string; today: string }
       const where = `Diapositiva ${i + 1}`;
       if (s.grafica) chartLimit();
       return {
-        diseno: s.diseno ?? "contenido",
+        diseno: s.diseno ?? (s.cifras ? "cifra" : s.cita ? "cita" : s.columnas ? "dos_columnas" : "contenido"),
         titulo: s.titulo,
         ...(s.subtitulo ? { subtitulo: s.subtitulo } : {}),
         puntos: s.puntos ?? [],
         ...(s.tabla ? { tabla: resolveTable(s.tabla, where) } : {}),
         ...(s.grafica ? { grafica: resolveChart(s.grafica, where, look) } : {}),
+        ...(s.diagrama ? { diagrama: resolveDiagram(s.diagrama) } : {}),
+        ...(s.imagen ? { imagen: resolveImage(s.imagen, who.sizes) } : {}),
+        ...pick(s, ["columnas", "cifras", "cita", "conclusion", "notas"]),
       };
     });
     // Sin una portada propia, la presentación abre con el título del documento.

@@ -326,7 +326,7 @@ describe("pasar de un formato a otro", () => {
   const MUST = { secciones: ["Norte lidera con 38", "Sur crece", "Oriente"], hojas: ["Norte", "Sur", "Enero"], diapositivas: ["Norte lidera", "Oriente cae por inventario", "Tabla de ventas"] };
 
   it.each(Object.keys(shapes) as Array<keyof typeof shapes>)("desde %s a todos los formatos, sin perder el contenido", async (shape) => {
-    for (const formato of DOC_FORMATS) {
+    for (const formato of DOC_FORMATS.filter((f) => f !== "png" && f !== "svg")) {
       const b = await buildDocument({ ...shapes[shape](), formato }, who);
       let text: string;
       if (formato === "docx" || formato === "pptx" || formato === "xlsx") {
@@ -338,6 +338,16 @@ describe("pasar de un formato a otro", () => {
       for (const m of MUST[shape]) expect(flat(text), `${shape} → ${formato}: ${m}`).toContain(flat(m));
       expect(text, formato).not.toMatch(/linky/i);
     }
+  });
+
+  it("como imagen salen sus gráficas, una por archivo; sin gráficas, su tabla; un texto solo se explica", async () => {
+    const many = await buildDocument({ ...shapes.secciones(), formato: "svg" }, who);
+    expect(many.files.map((f) => f.part)).toEqual(["Ventas por región y mes", "Ventas totales", "Participación", "Pedidos", "Acumulado"]);
+    for (const f of many.files) new DOMParser().parseFromString(f.bytes.toString("utf8"), "text/xml");
+    const table = await buildDocument({ formato: "svg", titulo: "T", secciones: [{ titulo: "S", bloques: [EXPECTED.table] }] }, who);
+    expect(table.files).toHaveLength(1);
+    expect(table.bytes.toString("utf8")).toContain("$12.500.000");
+    await expect(buildDocument({ formato: "png", titulo: "T", secciones: [{ titulo: "S", bloques: [{ tipo: "parrafo", texto: "Hola" }] }] }, who)).rejects.toThrow(/No hay una gráfica, tabla o diagrama/);
   });
 
   it("de Excel a PDF y de vuelta: las fórmulas siguen ahí", async () => {
@@ -429,6 +439,25 @@ async function setup(backend: Backend) {
 }
 
 describe.each(BACKENDS)("versiones en %s", (backend) => {
+  it("un cambio sobre el id de una versión anterior va sobre la última: no se pierde lo que se cambió en medio", async () => {
+    const { t, files, user, run } = await setup(backend);
+    const deck = { formato: "pptx", titulo: "Balance", diapositivas: [{ diseno: "portada", titulo: "Balance" }, { titulo: "Uno", puntos: ["a"] }, { diseno: "cierre", titulo: "Gracias" }] };
+    const made = await run("presentacion_crear", deck);
+    const notes = await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "poner", en: "d2", valores: { notas: "Decirlo despacio" } }] });
+    expect(notes.json.base).toBeUndefined();
+    // Con el id viejo, y diciendo el lugar con «a» como en mover.
+    const added = await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "agregar", a: "d3", antes: true, valores: { titulo: "Dos", puntos: ["b"] } }, { accion: "agregar", antes: true, valores: { titulo: "Cero", puntos: ["c"] } }] });
+    expect(added.json).toMatchObject({ version: 3, base: expect.stringContaining("última versión (2)"), tamano: "5 diapositivas" });
+    const spec = (await t.store.fileDoc(user.id, String(added.json.id)))!.body.spec as { diapositivas: Array<{ titulo: string; notas?: string }> };
+    expect(spec.diapositivas.map((d) => d.titulo)).toEqual(["Balance", "Cero", "Uno", "Dos", "Gracias"]);
+    expect(spec.diapositivas[2].notas).toBe("Decirlo despacio");
+    expect((await run("documento_leer", { id: made.json.id })).json.ultimaVersion).toBe(added.json.id);
+    // El PDF es otro archivo del mismo documento: el PowerPoint se sigue cambiando desde el suyo.
+    await run("documento_cambiar", { formato: "pdf" });
+    expect((await run("documento_cambiar", { id: made.json.id, cambios: [{ accion: "quitar", en: "Cero" }] })).json).toMatchObject({ formato: "pptx", tamano: "4 diapositivas" });
+    expect((await files.versions(user.id, String(made.json.id))).length).toBe(5);
+  });
+
   it("una conversación completa: Excel, dona, horizontales, colores, PDF, txt y deshacer; cada paso es otra versión y nada se pierde", async () => {
     const { t, files, user, conv, cards, run } = await setup(backend);
     const made = await run("hoja_crear", book());
@@ -506,7 +535,8 @@ describe.each(BACKENDS)("versiones en %s", (backend) => {
     }
     expect(await t.store.conversationFiles(user.id, conv)).toHaveLength(1);
     const upload = await files.save(user.id, "nota.txt", Buffer.from("hola"));
-    expect((await run("documento_cambiar", { id: upload.id, formato: "pdf" })).text).toMatch(/lo subió la persona/);
+    // Uno que subió la persona se puede cambiar; traer una pieza suya a otro documento, no.
+    expect((await run("documento_crear", { formato: "docx", titulo: "X", secciones: [{ titulo: "", bloques: [{ de: upload.id }] }] })).text).toMatch(/lo subió la persona/);
   });
 
   it("la vista previa de cada formato muestra lo que tiene el archivo", async () => {
@@ -520,6 +550,6 @@ describe.each(BACKENDS)("versiones en %s", (backend) => {
       seen[formato] = p.kind;
       if (p.kind === "document" && formato === "rtf") expect(p.doc.secciones.flatMap((s) => s.bloques).some((b) => b.tipo === "grafica")).toBe(false);
     }
-    expect(seen).toEqual({ docx: "document", xlsx: "document", pptx: "document", html: "document", rtf: "document", pdf: "unsupported", csv: "sheet", md: "text", txt: "text", json: "text", xml: "text" });
+    expect(seen).toEqual({ docx: "document", xlsx: "document", pptx: "document", html: "document", rtf: "document", pdf: "unsupported", csv: "sheet", md: "text", txt: "text", json: "text", xml: "text", png: "unsupported", svg: "unsupported" });
   });
 });

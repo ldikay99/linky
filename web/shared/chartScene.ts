@@ -4,20 +4,21 @@
  * se ve igual en los dos y no hay que mantener dos diseños. No depende de nada del servidor ni del navegador.
  */
 import { contrast } from "./colors.js";
+import { textWidth } from "./metrics.js";
 import { PALETTE, chartColor, formatChartValue, formatValue, isRound, legendOf, seriesKind, type ChartIR, type Lang } from "./documents.js";
 
 export type Prim =
   | { k: "rect"; x: number; y: number; w: number; h: number; fill: string; opacity?: number }
   | { k: "line"; x1: number; y1: number; x2: number; y2: number; stroke: string; w: number }
-  | { k: "path"; d: string; fill?: string; stroke?: string; w?: number; opacity?: number }
+  | { k: "path"; d: string; fill?: string; stroke?: string; w?: number; opacity?: number; dash?: number[] }
   | { k: "circle"; cx: number; cy: number; r: number; fill: string; stroke?: string; w?: number }
   | { k: "text"; x: number; y: number; text: string; size: number; anchor: "start" | "middle" | "end"; fill: string; bold?: boolean };
 
 export type Scene = { width: number; height: number; items: Prim[] };
 export type Measure = (text: string, size: number, bold?: boolean) => number;
 
-/** Ancho aproximado de un texto sin tipografía a mano (la vista previa); el PDF pasa su propia medida. */
-export const approxWidth: Measure = (text, size, bold) => [...text].reduce((n, ch) => n + (/[A-ZMW@%ÁÉÍÓÚÑ]/.test(ch) ? 0.68 : /[ilItf.,:;'!| ]/.test(ch) ? 0.3 : 0.54), 0) * size * (bold ? 1.06 : 1);
+/** Ancho de un texto con la letra del PDF; el PDF puede pasar su propia medida. */
+export const approxWidth: Measure = textWidth;
 
 const hex = (rgb: string) => `#${rgb}`;
 const INK = hex(PALETTE.ink);
@@ -424,7 +425,7 @@ export function sceneToSvg(scene: Scene, title?: string): string {
     .map((p) => {
       if (p.k === "rect") return `<rect x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" fill="${p.fill}"${p.opacity ? ` fill-opacity="${p.opacity}"` : ""}/>`;
       if (p.k === "line") return `<line x1="${p.x1}" y1="${p.y1}" x2="${p.x2}" y2="${p.y2}" stroke="${p.stroke}" stroke-width="${p.w}"/>`;
-      if (p.k === "path") return `<path d="${p.d}" fill="${p.fill ?? "none"}"${p.opacity ? ` fill-opacity="${p.opacity}"` : ""}${p.stroke ? ` stroke="${p.stroke}" stroke-width="${p.w ?? 1}" stroke-linejoin="round"` : ""}/>`;
+      if (p.k === "path") return `<path d="${p.d}" fill="${p.fill ?? "none"}"${p.opacity ? ` fill-opacity="${p.opacity}"` : ""}${p.stroke ? ` stroke="${p.stroke}" stroke-width="${p.w ?? 1}" stroke-linejoin="round"${p.dash ? ` stroke-dasharray="${p.dash.join(" ")}"` : ""}` : ""}/>`;
       if (p.k === "circle") return `<circle cx="${p.cx}" cy="${p.cy}" r="${p.r}" fill="${p.fill}"${p.stroke ? ` stroke="${p.stroke}" stroke-width="${p.w ?? 1}"` : ""}/>`;
       return `<text x="${p.x}" y="${p.y}" font-size="${p.size}" text-anchor="${p.anchor}" fill="${p.fill}"${p.bold ? ' font-weight="700"' : ""}>${e(p.text)}</text>`;
     })

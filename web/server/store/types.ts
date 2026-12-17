@@ -72,7 +72,7 @@ export type FileQuota = { maxBytes: number; maxFiles: number };
  * Un archivo que armó el asistente, como una versión de su documento. `body` va cifrado: el contenido con el que se arma (para
  * cambiarlo sin volver a escribirlo) y qué cambió frente a la versión de la que salió.
  */
-export type FileDocBody = { v: 1; spec?: unknown; autor?: string; fecha?: string; formato: string; cambios: string[]; medida?: { unidad: string; n: number } };
+export type FileDocBody = { v: 1; spec?: unknown; autor?: string; fecha?: string; formato: string; cambios: string[]; medida?: { unidad: string; n: number }; /** Tamaño en pixeles de cada imagen. */ imagenes?: Record<string, { width: number; height: number }> };
 export type FileDoc = { fileId: string; userId: string; rootId: string; fromId: string | null; version: number; body: FileDocBody; createdAt: number };
 
 export type FileUsage = { bytes: number; files: number };

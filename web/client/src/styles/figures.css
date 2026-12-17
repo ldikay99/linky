@@ -1,0 +1,205 @@
+/* Diagramas, imágenes y firmas dentro de la vista de un documento, y la figura que muestra la tarjeta del chat. */
+.dx-figure,
+.dx-image {
+  margin: 1rem 0 0;
+}
+.dx-figure figcaption {
+  margin-bottom: 0.35rem;
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.dx-figure svg {
+  display: block;
+  height: auto;
+  max-width: 100%;
+  margin: 0 auto;
+  font-family: Helvetica, Arial, sans-serif;
+}
+.dx-figure.dx-izquierda svg {
+  margin-left: 0;
+}
+.dx-figure.dx-derecha svg {
+  margin-right: 0;
+}
+.dx-image {
+  max-width: 100%;
+}
+.dx-image img {
+  display: block;
+  width: 100%;
+  object-fit: cover;
+}
+.dx-image img.is-round {
+  border-radius: 50%;
+}
+.dx-image.dx-centro {
+  margin-inline: auto;
+}
+.dx-image.dx-centro .dv-source {
+  text-align: center;
+}
+.dx-image.dx-derecha {
+  margin-left: auto;
+}
+.dx-image.dx-right {
+  float: right;
+  margin: 0.25rem 0 0.5rem 1rem;
+}
+.dx-image.dx-left {
+  float: left;
+  margin: 0.25rem 1rem 0.5rem 0;
+}
+.dv-page section > h2 {
+  clear: both;
+}
+.dx-signs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1.75rem;
+  clear: both;
+  padding-top: 1rem;
+  font-size: 0.8125rem;
+}
+.dx-signs > div {
+  display: flex;
+  flex: 1 1 10rem;
+  flex-direction: column;
+  max-width: 15rem;
+}
+.dx-signs span {
+  color: #5b6572;
+}
+.dx-signs__line {
+  display: flex;
+  align-items: flex-end;
+  height: 4rem;
+  margin-bottom: 0.25rem;
+  border-bottom: 1px solid #1b2430;
+}
+.dx-signs__line img {
+  max-width: 90%;
+  max-height: 3.75rem;
+  mix-blend-mode: multiply;
+}
+
+/* ---- láminas */
+.dx-slide {
+  flex: none;
+  width: min(60rem, 100%);
+  margin: 0;
+}
+.dx-slide svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 0.25rem;
+  box-shadow: var(--shadow-3);
+  font-family: Helvetica, Arial, sans-serif;
+}
+.dx-notes {
+  margin-top: 0.5rem;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.dx-notes summary {
+  width: fit-content;
+  cursor: pointer;
+}
+.dx-notes p {
+  margin: 0.35rem 0 0;
+  white-space: pre-line;
+}
+
+/* ---- la figura en la tarjeta del chat */
+.doc-card__figure {
+  flex-basis: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: #fff;
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.doc-card__figure:focus-visible {
+  box-shadow: var(--ring);
+}
+.doc-card__figure img {
+  display: block;
+  max-width: 100%;
+  max-height: 26rem;
+  margin: 0 auto;
+}
+.doc-card__formats {
+  display: flex;
+  gap: 0.25rem;
+}
+
+/* ---- dibujar la firma */
+.sign__paper {
+  position: relative;
+  border-radius: var(--r-md);
+  /* El papel es blanco en los dos temas: así se ve la tinta como quedará. */
+  background: #fff;
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+.sign__paper canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+.sign__line {
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 24%;
+  border-bottom: 1px dashed #8a94a3;
+  pointer-events: none;
+}
+.sign__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+}
+.sign__inks {
+  display: flex;
+  gap: 0.375rem;
+  margin-right: auto;
+}
+.sign__ink {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2rem;
+  padding: 0 0.7rem;
+  border: 1px solid var(--line-1);
+  border-radius: var(--r-full);
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.sign__ink[aria-pressed="true"] {
+  border-color: var(--line-3);
+  background: var(--bg-4);
+  color: var(--text-1);
+}
+.sign__ink span {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: var(--r-full);
+  box-shadow: 0 0 0 1px var(--line-3);
+}
+.sign__note {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+@media (max-width: 37.5em) {
+  .sign__inks {
+    flex: 1 1 100%;
+  }
+}

@@ -24,6 +24,7 @@ export const NS = {
   a: "http://schemas.openxmlformats.org/drawingml/2006/main",
   c: "http://schemas.openxmlformats.org/drawingml/2006/chart",
   w: "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+  pic: "http://schemas.openxmlformats.org/drawingml/2006/picture",
   rel: "http://schemas.openxmlformats.org/package/2006/relationships",
   ct: "http://schemas.openxmlformats.org/package/2006/content-types",
 } as const;

@@ -69,6 +69,8 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
   const kind = kindOf(att);
   const made = versions.length > 0;
   const [doc, setDoc] = useState<DocIR | null>(null);
+  /** Ya se sabe si hay contenido que mostrar. */
+  const [asked, setAsked] = useState(false);
   /** Lo que la persona eligió ver, o lo que ya estaba usando cuando llegó el archivo. null: lo decide el visor. */
   const [chosen, setChosen] = useState<"file" | "content" | null>(null);
   const [slow, setSlow] = useState(false);
@@ -80,7 +82,8 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
   const [failed, setFailed] = useState<string | null>(null);
   const handle = useRef<ViewHandle>({});
   const content = useRef<ViewHandle>({});
-  const only = made && CONTENT_ONLY.test(ext(att.name));
+  // Sin contenido propio (un .md, un .txt o uno que subió la persona) se ve el archivo, que es ese mismo texto.
+  const only = made && CONTENT_ONLY.test(ext(att.name)) && (doc !== null || !asked);
   // Sin elección manda el archivo real; su contenido lo reemplaza si falló o solo mientras tarda.
   const showing = only || (chosen ?? (doc && !ready && (failed || slow) ? "content" : "file")) === "content" ? "content" : "file";
   const live = showing === "content" ? content : handle;
@@ -89,7 +92,7 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
   useEffect(() => {
     if (!made || kind === "pdf") return;
     let alive = true;
-    void api.preview(att.id).then((p) => alive && p.kind === "document" && setDoc(p.doc), () => undefined);
+    void api.preview(att.id).then((p) => alive && p.kind === "document" && setDoc(p.doc), () => undefined).finally(() => alive && setAsked(true));
     return () => {
       alive = false;
     };
