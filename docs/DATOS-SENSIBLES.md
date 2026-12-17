@@ -59,6 +59,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Intentos de ingreso (Personas → Ingresos) | Interno | Base de la web (`login_attempts`) | Persona, resultado, dirección IP, navegador y sistema; solo los ve el admin. Si el correo no es de una cuenta, no se guarda |
 | Equipos conocidos | Interno | Base de la web (`known_devices`) | Hash de la cookie, navegador y sistema; la cookie no da acceso a nada |
 | Auditoría de acciones | Interno | Base de la web | Acción, resultado, conteos, ids de las personas afectadas y ruta de los accesos denegados; sin contenido |
+| Registro de uso del asistente | Interno | Base de la web (en la auditoría de acciones) | Persona, fecha, categoría (ajeno, dañino, identidad, tope o sin revisar) y dónde se frenó; nunca el texto. Lo ven owner y admin, y cada persona sabe que existe en **Uso del asistente**. Si alguien da a entender que puede hacerse daño, no se registra |
 | Auditoría de accesos a secretos | Interno | Base de la web (`secret_access`); sin la web, `<datos>/secrets/access-log.jsonl` | Proceso, persona, nombre lógico del secreto, acción, resultado y almacén; nunca el valor. Archivo local `0600` |
 | Código, skills y documentación | Público | Repositorio | Escáner de secretos en el pre-commit y el CI |
 
@@ -73,6 +74,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Hojas de cálculo de Google | Las celdas aprobadas |
 | Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
+| El mismo proveedor, para revisar el uso | Cada mensaje con un extracto de los anteriores, el texto que el asistente va a escribir o enviar, y los recuerdos. No los mensajes que una persona le escribe a otra a mano |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
 
@@ -172,7 +174,7 @@ Linky guarda una copia de trabajo. La columna **Propuesto** está pendiente de a
 | Cambios en hojas de cálculo | 30 días; los que están sin confirmar, hasta que la persona lo diga. Lecturas y propuestas sin aplicar, un día | Igual |
 | Perfil del navegador de Linky | Mientras exista la carpeta | Se borra al desconectar o al retirar a la persona |
 | Tokens y sesiones de servicios | Hasta desconectar o vencer | Igual |
-| Auditoría y accesos a secretos en la base | Sin plazo | 12 meses |
+| Auditoría (con el registro de uso) y accesos a secretos en la base | Sin plazo | 12 meses |
 | Registro local de accesos a secretos | Rota a los 512 KB | Igual |
 | Logs del servidor | En Docker, 3 archivos de 10 MB | 30 días como máximo |
 | Respaldos | Cada 24 h; se conservan los 7 más recientes | Igual (`LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER`) |

@@ -13,11 +13,12 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
 5. [Actualizaciones](#actualizaciones)
 6. [Verificación de seguridad](#verificación-de-seguridad)
-7. [Incorporación de las personas](#incorporación-de-las-personas)
-8. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
-9. [Informe de horas del área](#informe-de-horas-del-área)
-10. [Respaldos](#respaldos)
-11. [Monitoreo](#monitoreo)
+7. [Uso del asistente](#uso-del-asistente)
+8. [Incorporación de las personas](#incorporación-de-las-personas)
+9. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+10. [Informe de horas del área](#informe-de-horas-del-área)
+11. [Respaldos](#respaldos)
+12. [Monitoreo](#monitoreo)
 
 ## Instalación en el servidor
 
@@ -220,6 +221,16 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 - `npm run scan`: busca secretos en el repo (también corre en el pre-commit).
 - Revisar **Personas → Ingresos** (intentos fallidos y desde dónde) y **Auditoría** (bloqueos, accesos denegados y acciones de admin).
 - Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
+
+## Uso del asistente
+
+En **Inteligencia artificial**, debajo del consumo:
+
+- **Topes de uso:** tokens por persona y día (3.000.000 por defecto; 0, sin tope), llamadas por mensaje, tokens por respuesta, texto de
+  adjuntos y caracteres por llamada. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
+  al tope el asistente para y los paneles siguen funcionando.
+- **Lo que se frenó:** quién, cuándo, por qué y dónde, sin el texto. «Siguió sin revisar» quiere decir que el proveedor no contestó la
+  revisión: si se repite, prueba su llave.
 
 ## Incorporación de las personas
 

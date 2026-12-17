@@ -370,6 +370,8 @@ export function useGooglePage(opts: { on: boolean; userId: string; api: GoogleAp
     const gone = new AbortController();
     let release: () => void = () => undefined;
     const lead = () => {
+      // El turno puede llegar cuando este efecto ya se limpió: si se lo quedara, nadie lo soltaría y Google no se retomaría.
+      if (gone.signal.aborted) return Promise.resolve();
       void p.resume();
       return new Promise<void>((r) => (release = r));
     };

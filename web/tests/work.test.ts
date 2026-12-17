@@ -14,6 +14,7 @@ import { createLive } from "../server/work/live.js";
 import { judge, type RuleInput, type Verdict } from "../server/work/requestRule.js";
 import { describe as inWords, instantOf, nextRun } from "../server/work/when.js";
 import { FAST, addMember, bootstrapAdmin, makeApp, type App, type Workspaces } from "./harness.js";
+import { revisor } from "./revisor.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, openTestStore } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -69,7 +70,7 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     const seen: RuleInput[] = [];
     const events = new Map<string, LiveEvent[]>();
     let work!: Work;
-    const model = new MockLanguageModelV4();
+    const model = new MockLanguageModelV4({ doGenerate: revisor() });
     const a = await makeApp(backend, "multi", {}, FAST, false, {
       workspaces: mock,
       ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model, transcriber: null, embedder: null, problem: null },

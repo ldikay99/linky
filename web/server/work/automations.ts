@@ -20,6 +20,7 @@ import { parse } from "../http.js";
 import { manageReason } from "../linky/permissions.js";
 import type { Workspace } from "../linky/workspace.js";
 import type { Store, UserRow } from "../store/db.js";
+import type { Uso } from "../uso/index.js";
 import { publicRun, type AutomationRow, type RunBody, type RunRow } from "../store/work.js";
 import { azureWork, dropPlan, outcomeOf } from "./azureWork.js";
 import { leaderRule } from "./leaderRule.js";
@@ -48,6 +49,8 @@ export type AutomationDeps = {
   now?: () => number;
   judge?: (model: LanguageModel, input: RuleInput) => Promise<Verdict>;
   log?: { warn(o: unknown, msg: string): void };
+  /** Topes y revisión de lo que sale (uso/index.ts). */
+  uso?: Uso;
 };
 
 export type Automations = ReturnType<typeof createAutomations>;
@@ -56,7 +59,7 @@ type Done = { status: RunStatus; body: RunBody; quiet?: boolean };
 export function createAutomations(deps: AutomationDeps) {
   const { store, live, notices, people } = deps;
   const now = deps.now ?? Date.now;
-  const azure = azureWork(store, deps.workspaceFor);
+  const azure = azureWork(store, deps.workspaceFor, deps.uso);
   let timer: NodeJS.Timeout | null = null;
   let ticking = false;
   let stopped = false;
@@ -102,7 +105,7 @@ export function createAutomations(deps: AutomationDeps) {
       link: d.body.conversationId ? { tipo: "chat", id: d.body.conversationId } : { tipo: "automatizacion", id: a.id },
     });
   }
-  const rule = leaderRule({ store, people, ai: deps.ai, azure, report, track, stopped: () => stopped, now, judge: deps.judge, log: deps.log });
+  const rule = leaderRule({ store, people, ai: deps.ai, azure, report, track, stopped: () => stopped, now, judge: deps.judge, log: deps.log, uso: deps.uso });
 
   // ---- qué hacer
   async function changeAzure(user: UserRow, a: AutomationRow, manual: boolean): Promise<Done> {
@@ -147,7 +150,8 @@ export function createAutomations(deps: AutomationDeps) {
     if (!plan) return blocked.length ? { status: "fallida", body: { detail: [...blocked, ...notes] } } : nothing("No había nada que cambiar.");
 
     const mode = (await store.userById(user.id))?.permissionMode ?? "normal";
-    const why = drift ?? (a.body.sinPreguntar ? null : await manageReason(mode, plan.file, actionsFor(rows)));
+    let why = drift ?? (a.body.sinPreguntar ? null : await manageReason(mode, plan.file, actionsFor(rows)));
+    if (!why && (await azure.check(user, plan.file)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";
     if (why) return { status: "espera", body: { detail: [...plan.lines, ...plan.avisos, ...notes], why, file: plan.file, snapshot: plan.snapshot } };
     const r = await azure.apply(user, plan.file, plan.snapshot);
     return { status: r.resultados.some((x) => x.ok) ? "hecha" : "fallida", body: { detail: [...outcomeOf(r), ...notes] } };

@@ -66,7 +66,7 @@ describe("panel de proveedores: solo el administrador", () => {
     expect(view.providers.map((p) => p.id)).toEqual(["deepseek"]);
     // La sesión de la persona dice qué asistente hay, nunca la llave.
     const s = await member.req("GET", "/api/session");
-    expect(s.body.ai).toEqual({ configured: true, provider: "deepseek", model: "deepseek-chat" });
+    expect(s.body.ai).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
     expect(s.raw).not.toContain(KEYS.deepseek);
     expect(s.raw).not.toContain("keyHint");
     // Los intentos quedan auditados como accesos denegados.
@@ -85,8 +85,8 @@ describe("panel de proveedores: solo el administrador", () => {
     expect(ok.status).toBe(200);
     expect(ok.raw).not.toContain(KEYS.openai);
     const view = ok.body.view as unknown as AiAdminView;
-    expect(view.providers[0]).toMatchObject({ id: "openai", keyHint: "sk-op••••••", model: "gpt-5", test: { ok: true } });
-    expect(view.providers[0].models).toEqual(["gpt-5", "gpt-5-mini"]); // solo los de conversación
+    expect(view.providers[0]).toMatchObject({ id: "openai", keyHint: "sk-op••••••", model: "gpt-6.2-sol", test: { ok: true } });
+    expect(view.providers[0].models).toEqual(["gpt-6.2-sol", "gpt-6.1-terra"]); // solo los de conversación
     expect(view.source).toBe("db");
     // En la base la llave no queda en claro (ni en el archivo de SQLite ni en la auditoría).
     const db = readFileSync(path.join(a.t.dir, "linky-web.db"));
@@ -102,9 +102,9 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
   it("el admin cambia el modelo y el principal, y el chat lo usa en el acto", async () => {
     const { hub, calls, user } = await hubOnStore();
     expect((await hub.connect("deepseek", { key: KEYS.deepseek }, user.id)).ok).toBe(true);
-    expect(hub.status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-chat" });
-    expect((await hub.connect("deepseek", { model: "deepseek-reasoner" }, user.id)).ok).toBe(true);
-    expect(hub.status.model).toBe("deepseek-reasoner");
+    expect(hub.status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
+    expect((await hub.connect("deepseek", { model: "deepseek-v4-pro" }, user.id)).ok).toBe(true);
+    expect(hub.status.model).toBe("deepseek-v4-pro");
     expect((await hub.connect("deepseek", { model: "no-existe" }, user.id)).ok).toBe(false);
     await hub.connect("anthropic", { key: KEYS.anthropic }, user.id);
     expect((await hub.saveSettings({ chat: "anthropic", vision: "auto", embed: "auto", dictation: "auto", fallback: true }, user.id)).ok).toBe(true);
@@ -123,7 +123,7 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
     const r = await generateText({ model: hub.modelFor!(user.id, "chat")!, prompt: "hola" });
     expect(r.text).toBe("respuesta de openai");
     await settle();
-    expect(await t.store.aiUsage("2000-01-01")).toEqual([expect.objectContaining({ userId: user.id, provider: "openai", model: "gpt-5", purpose: "chat", calls: 1, inputTokens: 10, outputTokens: 5 })]);
+    expect(await t.store.aiUsage("2000-01-01")).toEqual([expect.objectContaining({ userId: user.id, provider: "openai", model: "gpt-6.2-sol", purpose: "chat", calls: 1, inputTokens: 10, outputTokens: 5 })]);
     // Sin respaldo, la falla del principal llega a la persona como error.
     await hub.saveSettings({ chat: "deepseek", vision: "auto", embed: "auto", dictation: "auto", fallback: false }, user.id);
     await expect(generateText({ model: hub.modelFor!(user.id, "chat")!, prompt: "hola", maxRetries: 0 })).rejects.toThrow("deepseek caído");
@@ -138,7 +138,7 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
 
     await hub.connect("gemini", { key: KEYS.gemini }, user.id);
     expect(hub.status.provider).toBe("deepseek"); // el principal no cambia al conectar otro
-    expect((await hub.view()).routes.vision).toMatchObject({ provider: "gemini", model: "gemini-2.5-pro" });
+    expect((await hub.view()).routes.vision).toMatchObject({ provider: "gemini", model: "gemini-3.8-flash" });
 
     // De punta a punta: la persona adjunta una foto; Gemini la lee y DeepSeek recibe esa lectura como texto.
     const files = createFiles(t.dir, t.keys, t.store);
@@ -218,7 +218,7 @@ describe("saldo y consumo por persona", () => {
     const r = await admin.req("GET", "/api/admin/ai/usage?days=7");
     const report = r.body as unknown as AiUsageReport;
     expect(report.people).toEqual([
-      expect.objectContaining({ userId: user.id, name: "Ana Pérez", calls: 2, inputTokens: 20, outputTokens: 10, byProvider: [{ provider: "deepseek", model: "deepseek-chat", calls: 2, inputTokens: 20, outputTokens: 10 }] }),
+      expect.objectContaining({ userId: user.id, name: "Ana Pérez", calls: 2, inputTokens: 20, outputTokens: 10, byProvider: [{ provider: "deepseek", model: "deepseek-flash", calls: 2, inputTokens: 20, outputTokens: 10 }] }),
     ]);
     expect(report.people[0].byPurpose.map((p) => p.purpose)).toEqual(["chat", "resumen"]);
     expect(r.raw).not.toContain("registra mi día");
@@ -251,7 +251,7 @@ describe("compatibilidad: sin proveedores en la base siguen las variables de ent
     expect(await t0.store.aiUsage("2000-01-01")).toEqual([expect.objectContaining({ provider: "deepseek", model: "deepseek-flash", purpose: "chat" })]);
 
     await hub.connect("gemini", { key: KEYS.gemini }, user.id);
-    expect(hub.status).toEqual({ configured: true, provider: "gemini", model: "gemini-2.5-pro" });
+    expect(hub.status).toEqual({ configured: true, provider: "gemini", model: "gemini-3.8-flash" });
     expect((await hub.view()).source).toBe("db");
     await hub.disconnect("gemini");
     expect(hub.status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });

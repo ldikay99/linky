@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, OnboardingStepId, PermissionMode, SessionInfo } from "../../shared/protocol";
+import type { Attachment, NoticePart, OnboardingStepId, PermissionMode, SessionInfo } from "../../shared/protocol";
 import type { AutomationDraft, Notice, NoticeLink } from "../../shared/work";
 import { canManagePeople, isAdmin } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
@@ -20,6 +20,7 @@ import { useAutomations } from "./features/automations/useAutomations";
 import { MessagesPanel, type MessageStart } from "./features/messages/MessagesPanel";
 import { usePeople } from "./features/messages/usePeople";
 import { NoticeCard, NoticesPanel } from "./features/notices/Notices";
+import { UsoPanel } from "./features/uso/UsoPanel";
 import { useNotices } from "./features/notices/useNotices";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
 import { Onboarding } from "./features/onboarding/Onboarding";
@@ -57,7 +58,7 @@ function Locked({ message }: { message: string }) {
 
 /** Un panel a la vez: abrir otro cierra el que estaba. Cada uno puede abrirse con algo ya puesto. */
 type Panel =
-  | { id: "connectors" | "memory" | "hours" | "notices" | "admin" | "ai" | "azure" | "password" }
+  | { id: "connectors" | "memory" | "hours" | "notices" | "admin" | "ai" | "azure" | "password" | "uso" }
   | { id: "messages"; start: MessageStart | null }
   | { id: "automations"; draft?: Partial<AutomationDraft>; focus?: string };
 
@@ -143,13 +144,14 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const closeMobile = useCallback(() => setMobileOpen(false), []);
   const onOpenFile = useCallback((a: Attachment, all: Attachment[]) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) }), []);
   const onAction = useCallback(
-    (a: "open-connectors" | "open-onboarding" | "open-chat", chatId?: string) => {
+    (a: NonNullable<NoticePart["action"]>, chatId?: string) => {
+      if (a === "continue") return void chat.send("Continúa", []);
       if (a === "open-chat") return void (chatId && open(chatId));
       if (a === "open-connectors") return setPanel({ id: "connectors" });
       setOnboardingAt(undefined);
       setOnboarding(true);
     },
-    [open],
+    [open, chat.send],
   );
 
   const openLink = useCallback(
@@ -242,6 +244,10 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setPanel({ id: "memory" });
           closeMobile();
         }}
+        onUso={() => {
+          setPanel({ id: "uso" });
+          closeMobile();
+        }}
         onAzure={() => {
           setPanel({ id: "azure" });
           closeMobile();
@@ -326,6 +332,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           onAction={onAction}
         />
         <NoticesPanel open={showing("notices")} onClose={closePanel} notices={notices} reminders={reminders} onRegister={askChat} />
+        <UsoPanel open={showing("uso")} onClose={closePanel} />
         <MemoryPanel open={showing("memory")} onClose={closePanel} />
         <AzurePanel open={showing("azure")} onClose={closePanel} session={session} onAsk={askChat} onSchedule={(draft: Partial<AutomationDraft>) => setPanel({ id: "automations", draft })} onMessage={(start: MessageStart) => setPanel({ id: "messages", start })} />
         {multi && <MessagesPanel open={showing("messages")} onClose={closePanel} session={session} people={people} notices={notices} start={panel?.id === "messages" ? panel.start : null} onPerson={onPerson} onAsk={askChat} onAutomate={(draft) => setPanel({ id: "automations", draft })} />}

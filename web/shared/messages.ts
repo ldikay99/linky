@@ -94,6 +94,7 @@ export const MSG = {
   memoryEmpty: "Escribe qué debe recordar Linky.",
   memoryTooLong: `Máximo ${formatCount(LIMITS.memoryChars)} caracteres por recuerdo.`,
   memorySecret: "Eso parece una clave o un token. Linky no guarda secretos en la memoria.",
+  memoryIdentity: "La memoria es para formato y costumbres de trabajo: no cambia quién es Linky, sus reglas, permisos ni temas.",
   memoryNotFound: "Ese recuerdo ya no existe.",
 
   // dictado

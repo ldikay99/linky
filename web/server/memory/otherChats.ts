@@ -24,7 +24,9 @@ export async function searchEverywhere(memory: Memory, store: Store, userId: str
 type Turn = { at: number; asked: string; said: string };
 function turnsOf(messages: UiMessage[]): Turn[] {
   const out: Turn[] = [];
-  for (const m of messages) {
+  for (const [i, m] of messages.entries()) {
+    // Lo que no se atendió, con su respuesta, no llega al modelo tampoco por aquí.
+    if (m.frenado || messages[i - 1]?.frenado) continue;
     if (m.role === "user") out.push({ at: m.createdAt, asked: [m.text, ...(m.attachments ?? []).map((a) => `[adjunto ${a.name}]`)].filter(Boolean).join(" "), said: "" });
     else {
       const said = (m.parts ?? []).flatMap((p) => (p.type === "text" ? [p.text] : [])).join("\n").trim();

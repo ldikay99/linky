@@ -56,6 +56,7 @@ sin líder y él sin etiqueta.
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
 | Personas, Plataforma, Incorporación, Registro diario, Ingresos, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
+| Topes de uso del asistente y registro de lo que se frenó (`/api/admin/uso`) | 403 | 403 | Sí |
 | Informe de horas del área y su CSV | 403 | 403 | Sí |
 | Asignar rol, persona a cargo y etiqueta | 403 | 403 | Sí (su propio rol no) |
 | Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | Sí, salvo la suya y la de owner (409) |
@@ -184,6 +185,10 @@ Aplica a toda escritura en Azure DevOps, Ripor, Google Chat y hojas de cálculo,
    ciegas.
 6. **Auditoría.** En la web queda registrado cada permiso dado, negado, reemplazado o aplicado sin preguntar (con el
    modo), y cada cambio de modo, con la persona y la herramienta, sin contenido ni secretos.
+
+7. **Contenido.** En la web, el texto final se revisa antes de escribirlo. Si puede hacerle daño a alguien, no se escribe
+   en ningún modo, ni con el clic de la persona. Si la revisión no contesta, lo que se iba a aplicar solo pide permiso
+   ([cómo funciona](ARQUITECTURA.md#uso-responsable)).
 
 ### Modos de permiso (web)
 

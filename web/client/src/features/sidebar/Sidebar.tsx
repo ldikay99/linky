@@ -133,6 +133,7 @@ export function Sidebar({
   onNotices,
   noticesCount,
   onMemory,
+  onUso,
   onAzure,
   onMessages,
   messagesCount,
@@ -168,6 +169,7 @@ export function Sidebar({
   /** Avisos sin leer y días por registrar. */
   noticesCount: number;
   onMemory: () => void;
+  onUso: () => void;
   onAzure: () => void;
   /** Mensajes (solo en el servidor del área: en el equipo de una persona no hay con quién hablar). */
   onMessages: () => void;
@@ -219,6 +221,7 @@ export function Sidebar({
   const multi = session.tenancy === "multi";
   const items: MenuItem[] = [
     { id: "mem", label: "Memoria", icon: "memory", onSelect: onMemory },
+    { id: "uso", label: "Uso del asistente", icon: "shield", onSelect: onUso },
     ...(canManagePeople(session.user, session.tenancy) ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
     ...(admin && onAi ? ([{ id: "ai", label: "Inteligencia artificial", icon: "sliders", onSelect: onAi }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },

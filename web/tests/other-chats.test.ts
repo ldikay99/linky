@@ -134,7 +134,7 @@ describe("desde el chat, con varias personas a la vez", () => {
           const link = r.events.flatMap((e) => (e.type === "part" && e.part.type === "notice" ? [e.part as NoticePart] : []));
           expect(link).toEqual([expect.objectContaining({ action: "open-chat", chatId: ids[i], text: expect.stringContaining("«anota: La clave") })]);
           const other = await chat(b, `abre ${ids[(i + 1) % ids.length]}`);
-          expect(textOf(other.events)).toMatch(/^ERROR: No hay otro chat/);
+          expect(textOf(other.events)).toMatch(/^ERROR: [\s\S]*No hay otro chat/);
           expect(other.events.some((e) => e.type === "part" && e.part.type === "notice")).toBe(false);
         }),
       );

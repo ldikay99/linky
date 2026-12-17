@@ -6,18 +6,29 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { AzureApplied, AzureRow } from "../../shared/protocol.js";
+import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
 import { expected } from "../errors.js";
 import { cliError } from "../linky/cliError.js";
 import { cli, type Workspace } from "../linky/workspace.js";
 import type { Store, UserRow } from "../store/db.js";
+import type { Revision, Uso } from "../uso/index.js";
+import { textosDeArchivo } from "../uso/salientes.js";
 
 export type Plan = { file: string; snapshot: string; lines: string[]; avisos: string[] };
 export type WorkAction = Record<string, unknown>;
 
 export const dropPlan = (file: string) => rm(file, { force: true }).catch(() => undefined);
 
-export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace) {
+export const DANINO = `${NO_SALIO} ${SI_ES_ERROR}`;
+
+export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace, uso?: Uso) {
   return {
+    /** El texto de una propuesta, antes de aplicarla. Sin poder leerla o revisarla, no se aplica sola. */
+    async check(user: UserRow, file: string, consulta = true): Promise<Revision> {
+      if (!uso) return "bien";
+      const t = await textosDeArchivo(file);
+      return t ? uso.salida(user.id, "azure_manage_apply", "Automatización en Azure", t, consulta) : "sin_revisar";
+    },
     async find(user: UserRow, args: string[]): Promise<AzureRow[]> {
       const r = await cli(workspaceFor(user), ["azure", "find", "--limit=200", ...args], { timeoutMs: 120_000 });
       const items = (r.json as { items?: AzureRow[] } | null)?.items;
@@ -46,6 +57,10 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace)
       return { plan: { file, snapshot: j.snapshotHash, lines: j.mostrarAlUsuario, avisos: j.avisos ?? [] }, blocked: [] };
     },
     async apply(user: UserRow, file: string, snapshot: string): Promise<AzureApplied> {
+      if ((await this.check(user, file, false)) === "danino") {
+        await dropPlan(file);
+        throw expected(DANINO, 422);
+      }
       const r = await cli(workspaceFor(user), ["azure", "manage", "apply", "--approve", `--snapshot=${snapshot}`, `--preview=${file}`], { timeoutMs: 300_000 });
       await dropPlan(file);
       const j = r.json as AzureApplied | null;

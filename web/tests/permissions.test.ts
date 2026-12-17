@@ -21,6 +21,7 @@ import { createWorkspaces } from "../server/linky/workspace.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { openStore } from "../server/store/db.js";
 import type { StoredHistory } from "../server/store/types.js";
+import { revisor } from "./revisor.js";
 import { FAST, Browser, addMember, bootstrapAdmin, makeApp } from "./harness.js";
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
@@ -59,6 +60,7 @@ async function setup(mode: PermissionMode) {
   ];
   const prompts: string[] = [];
   const model = new MockLanguageModelV4({
+    doGenerate: revisor(),
     doStream: async (opts: { prompt: unknown }) => {
       const r = responses.shift() ?? say("(sin guion)");
       const seen = JSON.stringify(opts.prompt);

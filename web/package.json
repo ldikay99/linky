@@ -13,6 +13,7 @@
     "cuentas": "tsx server/cuentas.ts",
     "respaldos": "tsx server/respaldos.ts",
     "test": "vitest run",
+    "eval:uso": "tsx evals/uso.ts",
     "typecheck": "tsc -p tsconfig.json",
     "audit": "npm audit"
   },

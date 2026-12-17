@@ -159,9 +159,9 @@ describe("inteligencia artificial desde la interfaz (navegador sin ventana)", ()
     expect(await panel.innerText()).not.toContain(KEYS.gemini);
 
     // Modelo de DeepSeek y tareas: DeepSeek conversa; Gemini lee las imágenes y hace la memoria.
-    await choose(card("DeepSeek").getByLabel("Modelo de conversación"), "deepseek-reasoner");
-    await panel.getByText("Ahora: DeepSeek · deepseek-reasoner").waitFor();
-    expect(hub.status.model).toBe("deepseek-reasoner"); // sin reiniciar
+    await choose(card("DeepSeek").getByLabel("Modelo de conversación"), "deepseek-v4-pro");
+    await panel.getByText("Ahora: DeepSeek · deepseek-v4-pro").waitFor();
+    expect(hub.status.model).toBe("deepseek-v4-pro"); // sin reiniciar
     expect(await panel.locator(".platform__card", { hasText: "Leer imágenes y documentos" }).innerText()).toMatch(/Ahora:\s*Gemini/);
     expect(await panel.locator(".platform__card", { hasText: "Memoria" }).innerText()).toMatch(/Ahora:\s*Gemini/);
 
