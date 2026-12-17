@@ -639,16 +639,25 @@ describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) 
   it("no hay horas de descanso: de noche y en fin de semana se actualiza igual, porque la persona está usando Linky", async () => {
     const { a, g, admin } = await setup(backend, NIGHT, TUNEL);
     const { browser: ana } = await addMember(a, admin, ANA, "Ana Pérez");
-    let shift = 0;
+    // La hora de Linky es la de la prueba (las 21:00, y luego la medianoche), no la del equipo que la corre.
+    let at = NIGHT;
     const real = Date.now.bind(Date);
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + shift);
+    const from = real();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => at + real() - from);
     try {
       expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
       const lap = async (entregas: unknown[] = []) => (await ana.req("POST", "/api/connectors/google/puente/lap", { correo: ANA, version: 2, entregas })).body as { tareas: Array<{ id: string; tipo: string }>; espera: number; pausa?: number };
       const answer = async (tareas: unknown[]) => (JSON.parse(await g.run(ANA, "atender", JSON.stringify(tareas))) as { entregas: unknown[] }).entregas;
       expect(await lap(await answer((await lap()).tareas))).toEqual({ tareas: [], espera: 30 });
-      shift = 11 * 60_000;
-      expect((await lap()).tareas.map((t) => t.tipo)).toEqual(["calendario", "correo"]);
+      at += 11 * 60_000;
+      const later = (await lap()).tareas;
+      expect(later.map((t) => t.tipo)).toEqual(["calendario", "correo"]);
+      expect(await lap(await answer(later))).toEqual({ tareas: [], espera: 30 });
+      // Pasada la medianoche, el correo de ayer se completa una vez, desde lo último que se trajo: lo que llegó después de esa lectura.
+      at = Date.parse("2026-12-17T00:05:00-05:00");
+      const midnight = (await lap()).tareas;
+      expect(midnight.map((t) => t.id.split("|").slice(0, 2).join("|"))).toEqual(["cal|2026-12-17", "mail|2026-12-17", "mail|2026-12-16"]);
+      expect(await lap(await answer(midnight))).toEqual({ tareas: [], espera: 30 });
       // Lo pedido vence en el plazo corto (aquí, 20 s), sin sumarle el descanso de dos minutos del modo directo.
       const began = performance.now();
       expect((await ana.req("POST", "/api/sheets", { enlace: LINK })).body.error).toMatch(/Intenta de nuevo en un minuto/);
