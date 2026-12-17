@@ -258,8 +258,8 @@ describe("una página ajena en el visor", () => {
     const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
     await viewer.locator("iframe.v-web__frame").waitFor();
     const inner = async () => {
-      await expect.poll(() => page.frames().some((f) => f.url().endsWith("/page/vista")), { timeout: 20_000 }).toBe(true);
-      return page.frames().find((f) => f.url().endsWith("/page/vista"))!;
+      await expect.poll(() => page.frames().some((f) => /\/page\/vista(#\d+)?$/.test(f.url())), { timeout: 20_000 }).toBe(true);
+      return page.frames().find((f) => /\/page\/vista(#\d+)?$/.test(f.url()))!;
     };
     const frame = await inner();
     await frame.getByText("Tu sesión terminó").waitFor();
@@ -333,8 +333,8 @@ describe("una página ajena en el visor", () => {
         const chip = page.locator(".chip--done", { hasText: file.split(".")[0] });
         await chip.waitFor();
         await chip.locator(".chip__body").click();
-        await expect.poll(() => page.frames().some((f) => f.url().endsWith("/page/vista")), { timeout: 20_000 }).toBe(true);
-        return page.frames().find((f) => f.url().endsWith("/page/vista"))!;
+        await expect.poll(() => page.frames().some((f) => /\/page\/vista(#\d+)?$/.test(f.url())), { timeout: 20_000 }).toBe(true);
+        return page.frames().find((f) => /\/page\/vista(#\d+)?$/.test(f.url()))!;
       };
       const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
       const f = await look("balance.html", Buffer.from(REVEAL));

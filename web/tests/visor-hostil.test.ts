@@ -254,8 +254,8 @@ async function scene() {
 /** Una página HTML dentro de su marco: qué tiene y qué alcanzó a hacer. */
 async function framed(page: Page): Promise<string[]> {
   const bad: string[] = [];
-  await expect.poll(() => page.frames().some((f) => f.url().endsWith("/page/vista")), { timeout: 30_000 }).toBe(true);
-  const f = page.frames().find((x) => x.url().endsWith("/page/vista"))!;
+  await expect.poll(() => page.frames().some((f) => /\/page\/vista(#\d+)?$/.test(f.url())), { timeout: 30_000 }).toBe(true);
+  const f = page.frames().find((x) => /\/page\/vista(#\d+)?$/.test(x.url()))!;
   await f.getByText("Texto a la vista").first().waitFor();
   // Se toca todo lo que invita a salir.
   for (const a of await f.locator("a, button, summary").all()) await a.click({ timeout: 2_000, force: true, noWaitAfter: true }).catch(() => undefined);
