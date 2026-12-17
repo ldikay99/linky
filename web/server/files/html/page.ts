@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { serialize } from "parse5";
 import type { PageInfo } from "../../../shared/fileView.ts";
+import { cleanCss } from "./css.ts";
 import { BadHtml, all, attr, deckOf, first as find, isEl, isText, kidsOf, open, titleOf, walk, type Any, type El } from "./dom.ts";
 import { PLAYER_CSS, PLAYER_JS } from "./player.ts";
 
@@ -44,9 +45,7 @@ function strip(src: string, trusted: string, build: boolean): { info: PageInfo; 
   const t = find(doc, "title");
   info.title = (t ? kidsOf(t).filter(isText).map((x) => x.value).join("") : "").trim().slice(0, 200) || (deck ? titleOf(deck.slides[0]) : "");
 
-  const css = (text: string) => {
-    for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)|url\(\s*["']?([^"')]+)/gi)) need(m[1] ?? m[2]);
-  };
+  const css = (text: string) => cleanCss(text, (u) => need(u));
   const drop: Any[] = [];
   deck?.slides.forEach((s, i) => {
     // Marp dibuja cada lámina dentro de un SVG que le da la escala: la lámina es el dibujo entero.
@@ -76,8 +75,13 @@ function strip(src: string, trusted: string, build: boolean): { info: PageInfo; 
     if (tag === "link") {
       const rel = (attr(n, "rel") ?? "").toLowerCase();
       if (/stylesheet|icon|preload/.test(rel) && !/icon/.test(rel)) need(attr(n, "href"));
-      // Un estilo que viene dentro del archivo como data: sigue sirviendo.
-      if (!(rel === "stylesheet" && /^\s*data:text\/css/i.test(attr(n, "href") ?? ""))) drop.push(n);
+      // Un estilo que viene dentro del archivo como data: sigue sirviendo, escrito como los demás.
+      const inner = rel === "stylesheet" ? dataCss(attr(n, "href") ?? "") : null;
+      if (inner === null) drop.push(n);
+      else {
+        Object.assign(n, { tagName: "style", nodeName: "style", attrs: [] });
+        n.childNodes = [{ nodeName: "#text", value: css(inner), parentNode: n }];
+      }
       return false;
     }
     if (tag === "meta" && attr(n, "http-equiv") !== undefined) {
@@ -89,7 +93,15 @@ function strip(src: string, trusted: string, build: boolean): { info: PageInfo; 
       drop.push(n);
       return false;
     }
-    if (tag === "style") css(kidsOf(n).filter(isText).map((x) => x.value).join(""));
+    if (tag === "style") {
+      for (const x of kidsOf(n)) if (isText(x)) x.value = css(x.value);
+      return false;
+    }
+    // Una animación que cambia a dónde lleva algo, o un manejador.
+    if (/^(?:animate|set|animatetransform|animatemotion|animatecolor)$/.test(tag) && /href|src|^on/i.test(attr(n, "attributeName") ?? attr(n, "attributename") ?? "")) {
+      drop.push(n);
+      return false;
+    }
     if (tag === "form") info.forms++;
     if (/^(?:input|select|textarea|button)$/.test(tag) && attr(n, "disabled") === undefined) n.attrs.push({ name: "disabled", value: "" });
     clean(n, need, css, info);
@@ -111,11 +123,25 @@ function strip(src: string, trusted: string, build: boolean): { info: PageInfo; 
   return { info, html: serialize(doc) };
 }
 
-function clean(n: El, need: (u?: string) => void, css: (t: string) => void, info: PageInfo) {
+/** El CSS de una dirección `data:text/css`. null: no es eso. */
+function dataCss(url: string): string | null {
+  const m = /^\s*data:text\/css[^,]*?(;base64)?,([\s\S]*)$/i.exec(url);
+  if (!m) return null;
+  try {
+    return m[1] ? Buffer.from(m[2], "base64").toString("utf8") : decodeURIComponent(m[2]);
+  } catch {
+    return null;
+  }
+}
+/** Atributos que son texto para la persona: lo que digan no se interpreta. */
+const WORDS = /^(?:alt|title|placeholder|value|content|label|summary|abbr|name|id|class|aria-.*|data-.*)$/;
+
+function clean(n: El, need: (u?: string) => void, css: (t: string) => string, info: PageInfo) {
   n.attrs = n.attrs.filter((a) => {
     const name = a.name.toLowerCase();
     if (name.startsWith("on") || name === "srcdoc" || name === "nonce" || name === "target" || name === "formaction" || name === "action" || name === "autofocus" || name === "autoplay") return false;
-    if (name === "style") css(a.value);
+    // El estilo propio y los atributos de dibujo (fill, filter, mask…) también pueden nombrar algo de fuera.
+    if (name === "style" || (a.value.includes("(") && !WORDS.test(name) && !URLS.includes(name) && name !== "href")) a.value = css(a.value);
     if (name === "href" && !a.value.trim().startsWith("#")) {
       // Un enlace no lleva a ninguna parte desde aquí: queda escrito a dónde iba.
       const tag = n.tagName.toLowerCase();

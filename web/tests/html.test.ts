@@ -10,6 +10,7 @@ import { buildDocument } from "../server/documents/index.js";
 import { DECK_JS, hashOf } from "../server/documents/web/script.js";
 import { encodePng } from "../server/files/extract/images.js";
 import { createFiles } from "../server/files/files.js";
+import { cleanCss } from "../server/files/html/css.js";
 import { all, attr, deckOf, open, textOf } from "../server/files/html/dom.js";
 import { PLAYER_JS } from "../server/files/html/player.js";
 import { framePolicy, pagePolicy } from "../server/files/pageRoutes.js";
@@ -175,6 +176,26 @@ describe("la que sube la persona", () => {
     const spec = JSON.parse(JSON.stringify(c.spec).replace(/"@1"/g, `"${id}"`));
     for (const formato of ["pptx", "pdf", "docx", "html"]) expect((await buildDocument({ ...spec, formato }, { ...who, image: async () => ({ name: "x.png", mediaType: "image/png", bytes: photo }) })).bytes.length).toBeGreaterThan(500);
     expect((await contentUploaded(file(PAGINA), "docx")).spec).toMatchObject({ titulo: "Guía interna", secciones: [{ titulo: "" }, { titulo: "Plazos", bloques: [{ tipo: "lista", items: ["Un día", "Dos días"], ordenada: true }] }] });
+  });
+});
+
+describe("los estilos de una página ajena", () => {
+  it("lo que pide algo de fuera se va, escrito como sea; lo que viene en el archivo y lo conocido se queda", () => {
+    const asked: string[] = [];
+    const clean = (s: string) => cleanCss(s, (u) => asked.push(u));
+    for (const s of ["a{background:url(https://malo.ejemplo/a)}", "a{background:URL( 'https://malo.ejemplo/a' )}", "a{background:u\\72l(https://malo.ejemplo/a)}", "a{background:\\75 rl(https://malo.ejemplo/a)}", 'a{background:image-set("https://malo.ejemplo/a" 1x)}', 'a{background:-webkit-image-set(url(https://malo.ejemplo/a) 1x)}', 'a{content:image("https://malo.ejemplo/a")}', 'a{background:src("https://malo.ejemplo/a")}', 'a{background:cross-fade("https://malo.ejemplo/a",red)}', '@import "https://malo.ejemplo/a";', "@import url(https://malo.ejemplo/a) screen;", "@im\\port 'https://malo.ejemplo/a';", "a{background:/**/url(/**/https://malo.ejemplo/a)}", "@font-face{src:url(https://malo.ejemplo/a)}", "a{--x:url(//malo.ejemplo/a)}", "a{background:url(data:text/html,https://malo.ejemplo)}", "a{filter:url(https://malo.ejemplo/a#b)}"]) {
+      const out = clean(s);
+      expect(out, s).not.toContain("malo.ejemplo");
+      expect(cleanCss(out), s).toBe(out);
+    }
+    expect(asked.length).toBeGreaterThan(12);
+    const keep = `:root{--a:#1f5fa8}.x>li:nth-child(2n+1):not(.y)::before{content:"url(x) <b>";color:var(--a);background:linear-gradient(90deg,rgba(0,0,0,.5) 0%,#fff 100%),url("data:image/png;base64,AA==");transform:translate(-50%,calc(1px + 2%));filter:url("#sombra")}@media (min-width:40em){a{b:c}}`;
+    expect(clean(keep)).toBe(keep.replace("<b>", "\\3c b>"));
+    expect(clean('a{content:"</style><img src=x onerror=1>"}')).not.toContain("<");
+    expect(clean("a{width:expression(alert(1))}")).toContain("x-no(");
+    const t = performance.now();
+    for (const s of ["url(".repeat(200_000), '"'.repeat(200_000), "/*".repeat(200_000), "\\".repeat(200_001), "@import ".repeat(100_000), "a(".repeat(200_000)]) clean(s);
+    expect(performance.now() - t).toBeLessThan(10_000);
   });
 });
 

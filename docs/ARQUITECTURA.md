@@ -431,8 +431,13 @@ sequenceDiagram
 
 - **Nunca viaja HTML.** El hilo manda nodos (etiqueta, estilo, atributos, hijos; `shared/fileView.ts`) y la interfaz crea cada uno con
   una lista corta de etiquetas y atributos permitidos (`nodes.ts`), en una raíz aparte. Sin scripts, macros, objetos ni direcciones de
-  afuera; la política de contenido de la página lo impide además por su cuenta. El cuerpo de un correo se limpia con DOMPurify.
-- **Una página HTML** es la excepción, y por eso va encerrada (`files/pageRoutes.ts`). El hilo la limpia (`files/html/page.ts`) y se sirve
+  afuera; la política de contenido de la página lo impide además por su cuenta. El HTML de un
+  correo se convierte a esos mismos nodos en el hilo aislado (`view/html.ts`); un SVG, suelto o dentro de un archivo, se
+  escribe de nuevo solo con lo que dibuja (`view/svg.ts`); y el HTML que trae un Markdown, solo con su formato
+  (`ui/codeBlocks.ts`). Todos leen el marcado con `shared/markup.ts`: ningún HTML ajeno llega al navegador para que lo
+  interprete. La descarga entrega siempre el archivo original.
+- **Una página HTML** es la excepción, y por eso va encerrada (`files/pageRoutes.ts`). El hilo la limpia (`files/html/page.ts` y `css.ts`: sin guiones, manejadores, marcos ni
+  direcciones de fuera, y en los estilos solo funciones conocidas) y se sirve
   con su propia política: sin red, sin marcos, sin formularios y con `sandbox`, o sea sin el origen de Linky, sin cookies ni
   almacenamiento. Sus guiones **nunca** corren: aun con la red cerrada, el navegador deja salir datos por WebRTC y por la consulta del
   nombre al navegar. Las láminas las pasa un guion fijo de Linky, admitido por su huella (`html/player.ts`; en las que arma Linky,

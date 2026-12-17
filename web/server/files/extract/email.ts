@@ -74,7 +74,7 @@ function bodyText(part: Part): string {
 const stripHtml = (h: string) =>
   h.replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n");
 
-/** Un correo abierto: encabezados, cuerpo en texto y en HTML (sin limpiar: lo limpia quien lo muestra) y nombres de adjuntos. */
+/** Un correo abierto: encabezados, cuerpo en texto y en HTML (tal como llegó: view/html.ts lo convierte a nodos para mostrarlo) y nombres de adjuntos. */
 export type Mail = { head: Array<[string, string]>; text: string; html?: string; files: Array<{ name: string; type: string }> };
 const MAX_INLINE = 8 * 1024 * 1024;
 

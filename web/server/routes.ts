@@ -395,6 +395,9 @@ export function registerRoutes(
     const f = await files.read(user(req).id, id);
     if (!f) return bad(reply, MSG.fileNotFound, 404);
     const disposition = req.query.download === "1" ? "attachment" : "inline";
+    // Un SVG se muestra escrito de nuevo solo con lo que dibuja; la descarga es el archivo tal como llegó.
+    const drawn = disposition === "inline" && f.row.mediaType === "image/svg+xml" ? await files.view(user(req).id, id, "m0") : undefined;
+    if (drawn === null) return bad(reply, MSG.fileOpen, 415);
     return reply
       .header("Content-Type", f.row.mediaType)
       .header("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(f.row.name)}`)
@@ -403,7 +406,7 @@ export function registerRoutes(
       // Un adjunto nunca ejecuta nada (SVG con scripts, PDF con JS, etc.).
       .header("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox")
       .header("Cross-Origin-Resource-Policy", "same-origin")
-      .send(f.bytes);
+      .send(drawn ? Buffer.from(drawn.bytes) : f.bytes);
   });
 
   app.get<{ Params: { id: string } }>("/api/files/:id/preview", async (req, reply) => {

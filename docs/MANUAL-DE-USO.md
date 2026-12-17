@@ -195,7 +195,7 @@ Toca el archivo en el chat, o **Ver** en un documento que armó Linky. Se ve com
 | **PDF** | Por páginas; su texto se puede elegir y copiar |
 | **CSV, Excel antiguo y OpenDocument (.ods)** | En la misma rejilla de Excel, con los datos sin formato |
 | **Correos** | Con su formato y la lista de adjuntos. Las imágenes que están en internet no se cargan: así nadie sabe que lo abriste |
-| **Páginas y presentaciones HTML** | Como página o lámina por lámina (reveal.js, impress.js, Marp y parecidas), o su código. Siempre aisladas: sus guiones no corren, no salen a internet, sus enlaces y formularios están apagados y arriba se dice que es un archivo, no Linky. Si usa archivos que no vienen adentro, se nombran |
+| **Páginas y presentaciones HTML** | Como página o lámina por lámina (reveal.js, impress.js, Marp y parecidas), o su código. Siempre aisladas: sus guiones no corren, no salen a internet, sus enlaces y formularios están apagados y arriba se dice que es un archivo, no Linky. Si usa archivos que no vienen adentro, se nombran. El aislamiento está probado en Chrome |
 | **Imágenes, audio, video, texto y código** | En el visor; el texto, con números de línea |
 
 Abajo están la página (escribe un número para ir a ella), el zoom, **Ajustar al ancho** y **Buscar**, que encuentra en todo el
@@ -410,6 +410,9 @@ van una debajo de otra, las tablas anchas se vuelven fichas y las gráficas se r
 | Presentar con notas en otra ventana | `O` abre la vista del orador: la nota, lo que sigue y el tiempo |
 | Pantalla completa | `F` |
 | Guardar en PDF | El botón de imprimir: sale una lámina por página |
+
+Está probada en Chrome, en pantallas de 320 × 568 a 1920 × 1080. En Safari y Firefox, y en un celular de verdad, ábrela una vez antes
+de presentar: la impresión, la pantalla completa y la vista del orador dependen de cada navegador.
 
 **Con tu plantilla:** sube una presentación (.pptx o .potx) y pide las láminas con ella. Salen con sus fondos, su letra y sus colores.
 

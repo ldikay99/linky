@@ -1,10 +1,7 @@
-/** Markdown del asistente: marked + DOMPurify (nada de HTML sin sanear llega al DOM). */
+/** Markdown del asistente y de los archivos `.md`: sale ya limpio de `toHtml`, y DOMPurify lo vuelve a revisar antes de dibujarlo. */
 import DOMPurify from "dompurify";
-import { Marked } from "marked";
 import { memo, useEffect, useMemo, useRef } from "react";
-import { LANG_ALIAS, codeBars, keepLang, tableToTsv } from "./codeBlocks";
-
-const md = new Marked({ gfm: true, breaks: true });
+import { LANG_ALIAS, codeBars, keepLang, tableToTsv, toHtml } from "./codeBlocks";
 
 DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   if (node.tagName === "A") {
@@ -13,10 +10,10 @@ DOMPurify.addHook("afterSanitizeAttributes", (node) => {
   }
 });
 
-export function sanitize(html: string, extra?: { allowImages?: boolean }) {
+function sanitize(html: string) {
   return DOMPurify.sanitize(html, {
     USE_PROFILES: { html: true },
-    FORBID_TAGS: ["style", "form", "input", "button", "iframe", "object", "embed", ...(extra?.allowImages ? [] : ["img"])],
+    FORBID_TAGS: ["style", "form", "input", "button", "iframe", "object", "embed", "img"],
     FORBID_ATTR: ["style", "class", "id"],
     ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|data:image\/(?:png|jpe?g|gif|webp);base64,)/i,
   });
@@ -68,7 +65,7 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 export const Markdown = memo(function Markdown({ text, streaming }: { text: string; streaming?: boolean }) {
-  const html = useMemo(() => codeBars(sanitize(keepLang(md.parse(text, { async: false }) as string))), [text]);
+  const html = useMemo(() => codeBars(sanitize(keepLang(toHtml(text)))), [text]);
   const ref = useRef<HTMLDivElement>(null);
   // Se colorea al terminar de llegar la respuesta (mientras llega, el bloque cambia con cada trozo).
   useEffect(() => {

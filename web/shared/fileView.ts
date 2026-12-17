@@ -86,7 +86,7 @@ export type GridPart = { kind: "grid"; styles: StyleMap; sheets: GridSheet[]; ac
 export type GridRows = { styles?: StyleMap; rows: GridRow[] };
 export type GridEnds = { styles: StyleMap; ends: GridEnd[]; notes?: string[] };
 export type TextPart = { kind: "text"; from: number; lines: string[]; language: string; more: boolean; notes?: string[] };
-export type MailPart = { kind: "mail"; head: Array<[string, string]>; html?: string; text: string; files: Array<{ name: string; type: string }>; notes?: string[] };
+export type MailPart = { kind: "mail"; head: Array<[string, string]>; body?: VNode[]; styles?: string[]; text: string; files: Array<{ name: string; type: string }>; notes?: string[] };
 export type NoView = { kind: "none"; reason: string };
 
 export type ViewPart = DocPart | SlidesPart | GridPart | TextPart | MailPart | NoView;
