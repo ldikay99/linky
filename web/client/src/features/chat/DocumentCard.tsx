@@ -1,4 +1,5 @@
 import "../../styles/documents.css";
+import "../../styles/figures.css";
 import { FORMAT_LABEL } from "../../../../shared/documents";
 import type { Attachment, FilePart } from "../../../../shared/protocol";
 import { api } from "../../api";
@@ -11,6 +12,8 @@ export const pagesText = (p: { unidad: string; n: number }) => `${p.n} ${p.n ===
 /** Un documento que Linky armó: nombre, tamaño, Ver (visor) y Descargar. Otra versión es otra tarjeta, con lo que cambió. */
 export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Attachment) => void }) {
   const { file, format, version, pages, changes } = part;
+  // Un diagrama o una gráfica como imagen se ve ahí mismo, y se descarga en el formato que sirva.
+  const figure = format === "png" || format === "svg";
   const facts = [FORMAT_LABEL[format], ...(pages ? [pagesText(pages)] : []), formatBytes(file.size), ...(version > 1 ? [`Versión ${version}`] : [])];
   return (
     <section className="doc-card" aria-label={`Documento ${file.name}`}>
@@ -27,11 +30,27 @@ export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Att
         <Button variant="secondary" size="sm" icon="eye" onClick={() => onOpen(file)}>
           Ver
         </Button>
-        <a className="btn btn--ghost btn--sm" href={api.fileUrl(file.id, true)} download>
-          <Icon name="download" size={15} />
-          <span>Descargar</span>
-        </a>
+        {figure ? (
+          <div className="doc-card__formats" role="group" aria-label="Descargar como">
+            {(["png", "svg", "pdf"] as const).map((f) => (
+              <a key={f} className="btn btn--ghost btn--sm" href={f === format ? api.fileUrl(file.id, true) : api.fileAs(file.id, f)} download aria-label={`Descargar como ${f.toUpperCase()}`}>
+                {f === "png" && <Icon name="download" size={15} />}
+                <span>{f.toUpperCase()}</span>
+              </a>
+            ))}
+          </div>
+        ) : (
+          <a className="btn btn--ghost btn--sm" href={api.fileUrl(file.id, true)} download>
+            <Icon name="download" size={15} />
+            <span>Descargar</span>
+          </a>
+        )}
       </div>
+      {figure && (
+        <button type="button" className="doc-card__figure" onClick={() => onOpen(file)} aria-label={`Ver ${file.name} más grande`}>
+          <img src={api.fileUrl(file.id)} alt={file.name} loading="lazy" />
+        </button>
+      )}
       {changes && changes.length > 0 && (
         <ul className="doc-card__changes" aria-label="Qué cambió">
           {changes.map((c, i) => (

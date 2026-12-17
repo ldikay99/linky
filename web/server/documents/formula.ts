@@ -4,7 +4,7 @@
  * lista cerrada, referencias a celdas y números. Sin llamadas externas, sin nombres definidos, sin macros ni DDE. Además
  * se calcula el valor para guardarlo junto a la fórmula, y así las vistas que no recalculan (vista previa, lectores) lo ven.
  */
-import { colLetter, colNumber } from "../../shared/documents.js";
+import { colLetter, colNumber } from "../../shared/columns.ts";
 
 export type Value = number | string | boolean | null;
 export type Ref = { sheet: string | null; col: number; row: number };

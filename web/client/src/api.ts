@@ -258,6 +258,8 @@ export const api = {
   /** Una foto de evidencia en la tarjeta de permiso de una Task: pasarla a otra, quitarla o agregarla. Devuelve las tarjetas que cambiaron. */
   editEvidence: (approvalId: string, change: EvidenceEdit) => request<{ parts: ApprovalPart[] }>("POST", `/api/approvals/${approvalId}/evidence`, change),
   fileUrl: (id: string, download = false) => `/api/files/${id}${download ? "?download=1" : ""}`,
+  /** El mismo documento en otro formato, solo para descargar. */
+  fileAs: (id: string, format: string) => `/api/files/${id}/as/${format}`,
 };
 
 const STALL_MS = 20_000;

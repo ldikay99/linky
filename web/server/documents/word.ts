@@ -4,13 +4,16 @@
  * en cada página, no parten una fila entre dos páginas y, si caben, se quedan juntas.
  * `scale` encoge letra y espacios para que el contenido quepa en las páginas pedidas (ver pages.ts).
  */
-import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type TableIR, type Theme } from "../../shared/documents.js";
+import { diagramAlt, fitDiagram, type DiagramIR } from "../../shared/diagram/index.js";
+import { DOC_TEXT, SIGN, chartAlt, formatValue, imageBox, parseInline, type BlockIR, type ChartIR, type DocIR, type ImageIR, type Lang, type SignerIR, type TableIR, type Theme } from "../../shared/documents.js";
 import { chartXml } from "./chartXml.js";
 import { chartWorkbook } from "./excel.js";
-import { chartBox, columnShares, pageOf, tableSize } from "./layout.js";
+import { assetKey, type Assets } from "./images/index.js";
+import { chartBox, columnShares, figureRoom, pageOf, signRows, tableSize } from "./layout.js";
+import { diagramGroup, pictureFill } from "./officeShapes.js";
 import { CT, NS, REL, XML, appPropsXml, breathe, contentTypesXml, corePropsXml, embedSpec, emu, esc, relsXml, zipAsync, type Files, type Rel } from "./ooxml.js";
 
-const W = `xmlns:w="${NS.w}" xmlns:r="${NS.r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="${NS.a}" xmlns:c="${NS.c}"`;
+const W = `xmlns:w="${NS.w}" xmlns:r="${NS.r}" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="${NS.a}" xmlns:c="${NS.c}" xmlns:pic="${NS.pic}" xmlns:wpg="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"`;
 const BREAK = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>';
 
 type RunOpts = { b?: boolean; i?: boolean; color?: string; sz?: number };
@@ -54,6 +57,8 @@ class Writer {
     { id: "rIdFooter", type: REL.footer, target: "footer1.xml" },
   ];
   readonly charts: ChartIR[] = [];
+  /** Imágenes usadas: cada una se guarda una vez aunque aparezca en varios lugares. */
+  readonly media = new Map<string, { rid: string; file: string; bytes: Buffer }>();
   private links = new Map<string, string>();
   private ids = 0;
   ordered = 0;
@@ -61,6 +66,7 @@ class Writer {
   constructor(
     readonly doc: DocIR,
     readonly scale: number,
+    readonly assets: Assets,
   ) {
     this.lang = doc.idioma;
     this.theme = doc.tema;
@@ -138,6 +144,82 @@ class Writer {
     const box = chartBox(c, this.page, this.scale);
     const name = `${DOC_TEXT[this.lang].chart} ${id}`;
     return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${emu(box.w / 72)}" cy="${emu(box.h / 72)}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:docPr id="${id}" name="${esc(name)}" descr="${esc(chartAlt(c, this.lang))}"/><wp:cNvGraphicFramePr/><a:graphic><a:graphicData uri="${NS.c}"><c:chart r:id="rIdChart${this.charts.length}"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`;
+  }
+
+  /** Un dibujo en su renglón, o a un lado con el texto corriendo junto a él. */
+  private drawing(box: { w: number; h: number }, name: string, alt: string, graphic: (id: number) => string, side?: "izquierda" | "derecha"): string {
+    const id = ++this.ids;
+    const [cx, cy] = [emu(box.w / 72), emu(box.h / 72)];
+    const inner = `<wp:docPr id="${id}" name="${esc(name)} ${id}" descr="${esc(alt)}"/><wp:cNvGraphicFramePr/><a:graphic>${graphic(id)}</a:graphic>`;
+    if (!side) return `<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>${inner}</wp:inline></w:drawing></w:r>`;
+    const gap = 137_160;
+    return `<w:r><w:drawing><wp:anchor distT="45720" distB="91440" distL="${side === "derecha" ? gap : 0}" distR="${side === "derecha" ? 0 : gap}" simplePos="0" relativeHeight="${id + 10}" behindDoc="0" locked="0" layoutInCell="1" allowOverlap="0"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="margin"><wp:align>${side === "derecha" ? "right" : "left"}</wp:align></wp:positionH><wp:positionV relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset></wp:positionV><wp:extent cx="${cx}" cy="${cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapSquare wrapText="bothSides"/>${inner}</wp:anchor></w:drawing></w:r>`;
+  }
+
+  private picture(key: string, box: { w: number; h: number }, o: { alt: string; round?: boolean; side?: "izquierda" | "derecha" }): string {
+    const asset = this.assets.get(key);
+    if (!asset) return "";
+    let m = this.media.get(key);
+    if (!m) {
+      const n = this.media.size + 1;
+      m = { rid: `rIdImg${n}`, file: `media/image${n}.${asset.type}`, bytes: asset.bytes };
+      this.media.set(key, m);
+      this.rels.push({ id: m.rid, type: REL.image, target: m.file });
+    }
+    const { rid } = m;
+    return this.drawing(box, this.lang === "es" ? "Imagen" : "Picture", o.alt, (id) => `<a:graphicData uri="${NS.pic}"><pic:pic><pic:nvPicPr><pic:cNvPr id="${id}" name="${rid}"/><pic:cNvPicPr/></pic:nvPicPr>${pictureFill("pic", rid, asset, { x: 0, y: 0, ...box }, o.round ?? false)}</pic:pic></a:graphicData>`, o.side);
+  }
+
+  image(i: ImageIR): string {
+    const room = figureRoom(this.page);
+    const box = imageBox(i, room.w, room.h);
+    const side = i.alrededor ? (i.alinear === "izquierda" ? "izquierda" : "derecha") : undefined;
+    const pic = this.picture(assetKey(i.archivo), box, { alt: i.alt ?? i.pie ?? "", round: i.recorte === "circulo", side });
+    // Con el texto al lado, el dibujo cuelga de un párrafo sin alto y lo que sigue empieza a su altura.
+    if (side) return para(null, pic, '<w:keepNext/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>');
+    const jc = JC[i.alinear ?? "centro"];
+    return para(null, pic, `${i.pie ? "<w:keepNext/>" : ""}<w:spacing w:before="${this.sp(120)}" w:after="${this.sp(i.pie ? 40 : 160)}" w:line="240" w:lineRule="auto"/><w:jc w:val="${jc}"/>`) + (i.pie ? para("Source", this.runs(i.pie), `<w:jc w:val="${jc}"/>`) : "");
+  }
+
+  /** El diagrama como un grupo de formas de Word: cada nodo se puede mover, escribir y colorear. */
+  diagram(d: DiagramIR): string {
+    const { laid, w, h } = fitDiagram(d, figureRoom(this.page), { theme: this.theme, lang: this.lang });
+    let n = 1000 * (this.ids + 1);
+    const group = () => `<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingGroup">${diagramGroup(laid, { w, h }, { x: 0, y: 0 }, "", "", { host: "wps", next: () => ++n, theme: this.theme, lang: this.lang })}</a:graphicData>`;
+    return this.drawing({ w, h }, this.lang === "es" ? "Diagrama" : "Diagram", diagramAlt(d, this.lang), group);
+  }
+
+  /** Un espacio por firmante: su firma (si la entregó) sobre la línea y, debajo, nombre, cargo y fecha. */
+  signatures(list: SignerIR[]): string {
+    const total = this.page.textTwips;
+    const none = ["top", "left", "bottom", "right", "insideH", "insideV"].map((b) => `<w:${b} w:val="nil"/>`).join("");
+    const rows = signRows(list, this.page);
+    const per = rows[0].length;
+    const [gap, width] = [360, Math.min(4300, Math.floor(total / per))];
+    const tight = '<w:keepNext/><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/>';
+    // Una fila para la firma y otra para los datos: las líneas quedan a la misma altura aunque falte alguna firma.
+    const cell = (inner: string, line: boolean) => `<w:tc><w:tcPr><w:tcW w:w="${width}" w:type="dxa"/><w:vAlign w:val="${line ? "bottom" : "top"}"/></w:tcPr>${inner}</w:tc>`;
+    const sign = (s?: SignerIR) => {
+      if (!s) return cell(para(null, "", tight), true);
+      const size = s.px ?? { w: 3, h: 1 };
+      const k = Math.min(SIGN.space / size.h, (width / 20 - 30) / size.w);
+      const pic = s.firma ? this.picture(assetKey(s.firma, true), { w: size.w * k, h: size.h * k }, { alt: s.nombre ? `Firma de ${s.nombre}` : "Firma" }) : "";
+      return cell(para(null, pic, `<w:keepNext/><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="${this.theme.ink}"/></w:pBdr><w:spacing w:before="0" w:after="20" w:line="240" w:lineRule="auto"/>`), true);
+    };
+    const data = (s?: SignerIR) => {
+      const text = s ? [s.nombre && this.runs(s.nombre, { b: true, sz: 21 }), s.cargo && this.runs(s.cargo, { color: this.theme.muted, sz: 19 }), s.fecha && this.runs(s.fecha, { color: this.theme.muted, sz: 19 })].filter((x): x is string => !!x) : [];
+      return cell((text.length ? text : [""]).map((t) => para(null, t, tight)).join(""), false);
+    };
+    return rows
+      .map((r) => {
+        const cells = Array.from({ length: per }, (_, i) => r[i] as SignerIR | undefined);
+        return (
+          para(null, "", tight) +
+          `<w:tbl><w:tblPr><w:tblW w:w="${width * per}" w:type="dxa"/><w:tblBorders>${none}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="0" w:type="dxa"/><w:right w:w="${gap}" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${`<w:gridCol w:w="${width}"/>`.repeat(per)}</w:tblGrid>` +
+          `<w:tr><w:trPr><w:cantSplit/><w:trHeight w:val="${SIGN.space * 20 + 120}" w:hRule="atLeast"/></w:trPr>${cells.map(sign).join("")}</w:tr><w:tr><w:trPr><w:cantSplit/></w:trPr>${cells.map(data).join("")}</w:tr></w:tbl>`
+        );
+      })
+      .join("") + para(null, "", `<w:spacing w:before="0" w:after="${this.sp(120)}" w:line="120" w:lineRule="exact"/>`);
   }
 
   styles(): string {
@@ -232,16 +314,55 @@ class Writer {
         return caption(b.titulo) + this.table(b) + end(b.fuente);
       case "grafica":
         return caption(b.titulo) + para("Normal", this.chart(b), `<w:keepLines/><w:spacing w:before="0" w:after="60" w:line="240" w:lineRule="auto"/><w:jc w:val="${JC[b.alinear ?? "centro"]}"/>`) + end(b.fuente);
+      case "diagrama":
+        return caption(b.titulo) + para("Normal", this.diagram(b), `<w:keepLines/><w:spacing w:before="0" w:after="60" w:line="240" w:lineRule="auto"/><w:jc w:val="${JC[b.alinear ?? "centro"]}"/>`) + end(b.fuente);
+      case "imagen":
+        return this.image(b);
+      case "firmas":
+        return this.signatures(b.firmantes);
       case "salto":
         return BREAK;
     }
   }
 }
 
-export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: { scale?: number; pages?: number } = {}): Promise<Buffer> {
+/** Unas piezas sueltas (tabla, gráfica, diagrama, imagen, firmas) para coserlas en un Word ajeno: su XML, sus partes y los estilos que usan. */
+export async function wordPiece(doc: DocIR, width: number, assets: Assets): Promise<{ body: string; rels: Rel[]; files: Files; styles: Record<string, string> }> {
+  const w = new Writer(doc, 1, assets);
+  const base = w.rels.length;
+  Object.assign(w.page, { textW: width, textTwips: Math.round(width * 20) });
+  let body = doc.secciones.flatMap((s) => s.bloques.map((b) => w.block(b))).join("");
+  const files: Files = {};
+  for (const m of w.media.values()) files[`word/${m.file}`] = m.bytes;
+  for (const [i, chart] of w.charts.entries()) {
+    await breathe();
+    Object.assign(files, chartFiles(chart, i + 1, doc, new Date()));
+    w.rels.push({ id: `rIdChart${i + 1}`, type: REL.chart, target: `charts/chart${i + 1}.xml` });
+  }
+  // Con nombre propio para no chocar con un estilo de la persona que se llame igual y se vea distinto.
+  const styles: Record<string, string> = {};
+  for (const m of w.styles().matchAll(/<w:style w:type="paragraph" w:styleId="(Caption|Source|TableText)">[\s\S]*?<\/w:style>/g)) {
+    const id = `Datos${m[1]}`;
+    styles[id] = m[0].replace(`w:styleId="${m[1]}"`, `w:styleId="${id}"`).replace(/<w:name w:val="[^"]*"\/>/, `<w:name w:val="Datos ${m[1] === "Caption" ? "título" : m[1] === "Source" ? "fuente" : "tabla"}"/>`);
+    body = body.replaceAll(`<w:pStyle w:val="${m[1]}"/>`, `<w:pStyle w:val="${id}"/>`);
+  }
+  return { body: body.replaceAll('<w:pStyle w:val="Normal"/>', ""), rels: w.rels.slice(base), files, styles };
+}
+
+/** Una gráfica nativa con su libro de datos adentro. */
+function chartFiles(chart: ChartIR, n: number, doc: DocIR, created: Date): Files {
+  const wb = chartWorkbook(chart, { lang: doc.idioma, author: doc.autor, created, theme: doc.tema });
+  return {
+    [`word/embeddings/Microsoft_Excel_Sheet${n}.xlsx`]: wb.bytes,
+    [`word/charts/chart${n}.xml`]: chartXml(chart, wb.refs, { lang: doc.idioma, theme: doc.tema, showTitle: false, external: "rId1" }),
+    [`word/charts/_rels/chart${n}.xml.rels`]: relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${n}.xlsx` }]),
+  };
+}
+
+export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: { scale?: number; pages?: number; assets?: Assets } = {}): Promise<Buffer> {
   const lang = doc.idioma;
   const files: Files = {};
-  const w = new Writer(doc, o.scale ?? 1);
+  const w = new Writer(doc, o.scale ?? 1, o.assets ?? new Map());
   const body = [...(doc.portada ? [w.cover(), BREAK] : [w.head()]), ...doc.secciones.flatMap((s) => [...(s.titulo ? [para("Heading1", w.runs(s.titulo))] : []), ...s.bloques.map((b) => w.block(b))])];
 
   const overrides: Array<[string, string]> = [
@@ -257,13 +378,12 @@ export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: 
   for (const [i, chart] of w.charts.entries()) {
     const n = i + 1;
     await breathe();
-    const wb = chartWorkbook(chart, { lang, author: doc.autor, created, theme: doc.tema });
-    files[`word/embeddings/Microsoft_Excel_Sheet${n}.xlsx`] = wb.bytes;
-    files[`word/charts/chart${n}.xml`] = chartXml(chart, wb.refs, { lang, theme: doc.tema, showTitle: false, external: "rId1" });
-    files[`word/charts/_rels/chart${n}.xml.rels`] = relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${n}.xlsx` }]);
+    Object.assign(files, chartFiles(chart, n, doc, created));
     overrides.push([`/word/charts/chart${n}.xml`, CT.chart]);
     w.rels.push({ id: `rIdChart${n}`, type: REL.chart, target: `charts/chart${n}.xml` });
   }
+
+  for (const m of w.media.values()) files[`word/${m.file}`] = m.bytes;
 
   const p = w.page;
   const tw = (pt: number) => Math.round(pt * 20);
@@ -285,6 +405,8 @@ export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: 
       ["rels", CT.rels],
       ["xml", CT.xml],
       ["xlsx", CT.embeddedXlsx],
+      ["png", "image/png"],
+      ["jpeg", "image/jpeg"],
     ],
     overrides,
   );

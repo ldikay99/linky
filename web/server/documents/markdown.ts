@@ -3,7 +3,7 @@
  * se escapan para que ningún lector lo tome por HTML.
  */
 import { DOC_TEXT, chartName, formatValue, type BlockIR, type DocIR, type TableIR } from "../../shared/documents.js";
-import { chartTable } from "./plain.js";
+import { chartTable, figureText } from "./plain.js";
 
 const esc = (s: string) => s.replace(/</g, "&lt;");
 const cell = (s: string) => esc(s).replace(/\|/g, "\\|").replace(/\r?\n/g, "<br>");
@@ -48,6 +48,10 @@ export function buildMarkdown(doc: DocIR): Buffer {
         break;
       case "salto":
         break;
+      default: {
+        const [head, ...rest] = (figureText(b, lang) ?? []).map(esc);
+        out.push(b.tipo === "diagrama" ? [`**${head}**`, ...rest.map((x) => `- ${x}`)].join("\n") : [head, ...rest].filter(Boolean).join("  \n"));
+      }
     }
   };
   for (const s of doc.secciones) {

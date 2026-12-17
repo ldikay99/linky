@@ -384,15 +384,50 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 |---|---|
 | Word | Portada opcional, títulos, párrafos con **negrita**, *cursiva* y enlaces, listas, recuadros destacados, tablas y gráficas. Las tablas repiten su encabezado en cada página; las gráficas son de Word: clic derecho, **Editar datos** |
 | Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel ligadas a sus celdas |
-| PowerPoint | Portada, secciones y diapositivas con puntos, una tabla o una gráfica editable |
-| PDF | El mismo contenido de Word, con gráficas vectoriales y números de página |
+| PowerPoint | Portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, imagen a toda la lámina, tablas, gráficas y diagramas editables, cierre y notas del orador |
+| PDF | El mismo contenido de Word, con gráficas vectoriales y números de página; una presentación sale lámina por lámina |
 | Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
 | Página web (html) | Un solo archivo que abre en cualquier navegador, con las gráficas dibujadas |
 | CSV, JSON y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un CSV por hoja |
+| Imagen (PNG y SVG) | Una gráfica, una tabla o un diagrama solos, con su título. Si el documento tiene varios, uno por archivo |
 
 **Gráficas:** columnas, barras horizontales, líneas, áreas, torta, dona, combinada con segundo eje, dispersión, histograma y
 cascada; apiladas o al 100 %. Puedes pedir colores por nombre o código (por serie o por punto), el orden, las etiquetas, los
 porcentajes, la leyenda, los nombres de los ejes y el tamaño.
+
+**Presentaciones:** pídelas con los datos, un documento o una hoja del chat («hazme 6 láminas con esto»). La letra se ajusta a lo que
+lleva cada lámina; si algo no cabe, Linky lo reparte o te lo dice. En PDF sale una página por lámina, sin las notas.
+
+**Diagramas:** de flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental y
+arquitectura. Di los pasos con tus palabras: Linky los acomoda, los muestra en el chat y los descargas como PNG, SVG o PDF. En
+Word, Excel y PowerPoint entran como formas que puedes mover, escribir y colorear.
+
+**Imágenes:** las que subes al chat (JPEG, PNG, GIF o WebP), en el lugar que digas: a un lado con el texto corriendo junto a ella,
+con su tamaño, su pie y recortada en cuadrado, en círculo o a otra proporción. Linky no genera fotos ni ilustraciones.
+
+**Firmas:** sube una foto de tu firma, o dibújala con el botón de la firma junto al clip, y di dónde va. Linky le quita el fondo y la pone sobre la línea con el nombre, el
+cargo y la fecha. Para los demás firmantes deja la línea. Es la imagen de tu firma, no una firma digital certificada, y Linky nunca
+inventa ni imita una.
+
+**Con tu plantilla:** sube una presentación (.pptx o .potx) y pide las láminas con ella. Salen con sus fondos, su letra y sus colores.
+
+### Archivos que subes
+
+Súbelos y di qué cambia. Linky toca solo eso: el diseño, las macros y lo demás quedan como estaban, y el original sigue ahí.
+
+| Archivo | Qué puedes pedir |
+|---|---|
+| Word | Cambiar textos (también en encabezados, pies y notas), párrafos, títulos, listas, filas, columnas y celdas; el formato de un párrafo; cambiar, mover o agregar imágenes, gráficas, tablas, diagramas y tu firma |
+| Excel | Celdas, filas, columnas, fórmulas, hojas, orden, formato, anchos, filtros y filas fijas; agregar gráficas o cambiar el tipo y los datos de las que tiene. Las fórmulas, los totales y las gráficas se ajustan a lo que agregas o quitas |
+| PowerPoint | Títulos, textos, tablas, gráficas, imágenes y notas; agregar, copiar, mover o quitar láminas |
+| CSV, txt, Markdown, JSON y XML | Celdas, filas, columnas y orden en un CSV; renglones y secciones en los demás |
+| PDF y fotos | Unir, dividir, ordenar, girar o quitar páginas; poner un texto, un sello, una marca de agua, números de página o tu firma. Unas fotos también salen como un PDF |
+
+- **El texto de un PDF no se cambia en su sitio.** Linky puede leerlo y rehacerlo en Word o en otro PDF, con otro diseño.
+- **Pasar un Word, Excel o PowerPoint tuyo a otro formato** lo rehace con su contenido. El diseño cambia y Linky te dice qué no pasó.
+- **Word, Excel y PowerPoint antiguos** (.doc, .xls, .ppt): guárdalos en el formato actual y súbelos.
+- **Fórmulas.** Si quitar una fila o columna daña una fórmula, Linky no lo hace y te dice cuál. Las que usan funciones que Linky no calcula
+  muestran su valor al abrir el archivo en Excel.
 
 **Cambiar algo:** dilo como se lo dirías a una persona. Cambia solo eso, crea otra versión y la tarjeta muestra qué cambió.
 
@@ -401,6 +436,10 @@ porcentajes, la leyenda, los nombres de los ejes y el tamaño.
 | «No, una dona», «mejor horizontales», «verde y gris», «sin colores», «más grande» | Cambia la gráfica; los datos siguen igual |
 | «Quita la tabla», «cámbiale el título», «ponla en la segunda hoja» | Cambia esa pieza y deja las demás |
 | «Agrega a Centro con 60 y ordénalo de mayor a menor» | Cambia las filas; los totales, las fórmulas y la gráfica siguen cuadrando |
+| «Agrega un paso antes de aprobar», «en horizontal», «ese en verde», «quita el tercero» | Cambia el diagrama y vuelve a unir las flechas |
+| «Mete este diagrama en el Word», «pon esta foto a la derecha», «fírmalo aquí» | Agrega la pieza donde dices |
+| «Dame solo el diagrama en imagen» | Saca esa pieza aparte |
+| «Ponle notas a la tercera», «agrega una lámina antes del cierre», «haz una comparación» | Cambia o agrega esa lámina |
 | «Pásalo a PDF», «ahora en Excel», «en txt» | El mismo contenido en otro formato. Al volver a Excel, las fórmulas siguen ahí |
 | «Que quepa en una página» | Ajusta la letra y los espacios hasta donde se lee bien; si no cabe, te dice en cuántas quedó |
 | «Vuelve a la anterior» | Recupera la versión anterior como una nueva |
@@ -412,7 +451,7 @@ porcentajes, la leyenda, los nombres de los ejes y el tamaño.
 - **El autor eres tú.** Tu nombre va en las propiedades del archivo.
 - **Texto que parece fórmula.** Un valor que empieza con `=`, `+`, `-` o `@` queda como texto: en Excel nunca se
   ejecuta y en CSV se escribe con un apóstrofo delante.
-- **Si lo editas fuera de Linky** y lo subes otra vez, se ve como cualquier archivo que subes.
+- **Si lo editas fuera de Linky** y lo subes otra vez, se sigue cambiando como cualquier archivo que subes.
 - **Tamaño.** Hasta 12 MB; 1.000 filas por tabla, 5.000 por hoja, 40 gráficas, 12 hojas y 60 diapositivas. Si algo pasa
   de ahí, Linky te lo dice y propone repartirlo.
 - Las Tasks de Azure solo reciben imágenes como adjunto; un documento se comparte descargándolo.

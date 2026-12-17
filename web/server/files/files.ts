@@ -230,11 +230,13 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
    * Guarda un documento creado por Linky como adjunto de la conversación (mismo cifrado, cuota y borrado que los demás). Si ya
    * hay uno con ese nombre, queda como la versión siguiente y el anterior no se toca.
    */
-  async function saveGenerated(userId: string, conversationId: string, base: string, ext: string, bytes: Buffer, doc?: { from: Pick<FileDoc, "fileId" | "rootId"> | null; body: FileDocBody }): Promise<{ row: FileRow; version: number }> {
+  async function saveGenerated(userId: string, conversationId: string, base: string, ext: string, bytes: Buffer, doc?: { from: (Pick<FileDoc, "fileId" | "rootId"> & { version?: number }) | null; body: FileDocBody }): Promise<{ row: FileRow; version: number }> {
     const run = async () => {
       const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((id) => store.file(userId, id)));
       const alike = rows.flatMap((r) => (r ? [{ id: r.id, n: versionOf(r.name, base, ext) ?? 0 }] : [])).sort((a, b) => b.n - a.n);
-      const version = (alike[0]?.n ?? 0) + 1;
+      // Un archivo subido en otra conversación es la versión 1 aunque aquí no haya otro con su nombre.
+      const before = doc?.from?.version ? await store.file(userId, doc.from.fileId) : null;
+      const version = Math.max(alike[0]?.n ?? 0, before && versionOf(before.name, base, ext) ? doc!.from!.version! : 0) + 1;
       const row = await save(userId, version === 1 ? `${base}.${ext}` : `${base} v${version}.${ext}`, bytes);
       await store.linkFiles(userId, conversationId, [row.id]);
       if (doc) {
@@ -253,6 +255,19 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     } finally {
       if (generating.get(key) === next) generating.delete(key);
     }
+  }
+
+  const link = (userId: string, conversationId: string, ids: string[]) => store.linkFiles(userId, conversationId, ids);
+
+  /** El archivo que subió la persona pasa a ser la primera versión de un documento: así se puede volver a él. */
+  async function adopt(userId: string, id: string): Promise<FileDoc> {
+    const known = await store.fileDoc(userId, id);
+    if (known) return known;
+    const row = await store.file(userId, id);
+    if (!row) throw expected(MSG.fileMissing, 404);
+    const doc: FileDoc = { fileId: id, userId, rootId: id, fromId: null, version: 1, body: { v: 1, formato: extOf(row.name) ?? "", cambios: [] }, createdAt: row.createdAt };
+    await store.addFileDoc(doc);
+    return doc;
   }
 
   /** El archivo como versión de un documento (null: lo subió la persona). */
@@ -705,7 +720,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, documentOf, lastDocument, olderVersion, versions, read, preview, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, link, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

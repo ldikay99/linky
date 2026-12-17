@@ -7,8 +7,9 @@ import { colLetter, colNumber, plain } from "../../shared/documents.js";
 import { grid, shiftAll, type Bad, type Cell, type Grid } from "./grid.js";
 import { SpecError } from "./resolve.js";
 import { fillFormula } from "./formula.js";
-import { FIELD, WHAT, label, fold, pieces, same, settle, short, show, titleOf, type Piece, type Section, type SheetChart } from "./pieces.js";
-import type { BlockSpec, DocSpec, SheetSpec, SlideSpec, TableSpec } from "./spec.js";
+import { addNode, dropNode, linkEnds, linkName, nodeOf } from "./graph.js";
+import { FIELD, SLOTS, WHAT, diagramOf, label, fold, pieces, same, settle, short, show, titleOf, type Drawing, type Piece, type Section, type SheetChart, type Slot } from "./pieces.js";
+import type { BlockSpec, DocSpec, DiagramSpec, SheetSpec, SlideSpec, TableSpec } from "./spec.js";
 import { ensureTotals, keepingTotals } from "./totals.js";
 
 export const ACTIONS = ["poner", "quitar", "agregar", "mover", "reemplazar", "celdas", "ordenar"] as const;
@@ -45,7 +46,10 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
         break;
       case "quitar": {
         const p = find(c.en, at);
-        if (Array.isArray(values.filas) || Array.isArray(values.columnas)) done.push(dropCells(spec, grid(p, bad), p, values, bad));
+        const d = diagramOf(p);
+        if (d && (values.enlace || values.nodos)) done.push(...dropFromDiagram(d, values, bad));
+        else if (Array.isArray(values.filas) || Array.isArray(values.columnas)) done.push(dropCells(spec, grid(p, bad), p, values, bad));
+        else if (p.kind === "nodo") done.push(dropNode(p.diagram, p.node));
         else {
           if (p.kind === "doc") bad("di qué pieza se quita");
           done.push(`${label(p)}: se quitó`);
@@ -54,7 +58,8 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
         break;
       }
       case "agregar":
-        done.push(add(spec, find(c.en, at), values, c.antes ?? false, bad));
+        // «a» dice a dónde va lo que se mueve; en lo que se agrega significa lo mismo.
+        done.push(add(spec, find(c.en ?? c.a, at), values, c.antes ?? false, bad));
         break;
       case "mover":
         if (!c.a) bad("falta «a»: a dónde va");
@@ -123,7 +128,7 @@ function put(p: Piece, values: Record<string, unknown>): string[] {
 
 function remove(p: Piece) {
   if (p.kind === "parte") delete p.slide[p.slot];
-  else if (p.kind !== "doc") (p.list as unknown[]).splice((p.list as unknown[]).indexOf(p.node), 1);
+  else if (p.kind !== "doc" && p.kind !== "nodo") (p.list as unknown[]).splice((p.list as unknown[]).indexOf(p.node), 1);
 }
 
 // ---- agregar y mover
@@ -135,15 +140,17 @@ function insert<T>(list: T[], item: T, near: T | null, before: boolean) {
 }
 
 /** La pieza puede venir envuelta en su nombre ({"hoja": {…}}): es la misma pieza. */
-const WRAP = new Set(["hoja", "seccion", "bloque", "diapositiva", "grafica", "tabla"]);
+const WRAP = new Set(["hoja", "seccion", "bloque", "diapositiva", "grafica", "tabla", "diagrama", "imagen"]);
 function unwrap(v: Record<string, unknown>): Record<string, unknown> {
   const [only, ...more] = Object.keys(v);
   const inner = v[only];
   if (more.length || !WRAP.has(only) || !inner || typeof inner !== "object" || Array.isArray(inner)) return v;
-  return only === "tabla" ? { tipo: "tabla", ...inner } : (inner as Record<string, unknown>);
+  return only === "tabla" || only === "diagrama" || only === "imagen" ? { tipo: only, ...inner } : (inner as Record<string, unknown>);
 }
 
 function add(spec: DocSpec, p: Piece, wrapped: Record<string, unknown>, before: boolean, bad: Bad): string {
+  const graph = diagramOf(p);
+  if (graph && (wrapped.nodo || wrapped.enlace || (wrapped.texto && !wrapped.tipo))) return addToDiagram(graph, p.kind === "nodo" ? p : null, wrapped, before, bad);
   const v = unwrap(wrapped);
   // Filas o columnas en una tabla, una hoja o los datos de una gráfica.
   if ((Array.isArray(v.filas) && !v.columnas && !v.nombre && !v.tipo) || v.columna) return addCells(spec, grid(p, bad), p, v, bad);
@@ -156,19 +163,28 @@ function add(spec: DocSpec, p: Piece, wrapped: Record<string, unknown>, before: 
       insert((target.graficas ??= []), v as SheetChart, p.kind === "graficaHoja" ? p.node : null, before);
       return said(`Gráfica en «${target.nombre}»`);
     }
+    if (v.tipo === "imagen" || v.tipo === "diagrama") {
+      const target = sheet ?? (p.kind === "dibujo" ? p.sheet : spec.hojas[0]);
+      insert((target.dibujos ??= []), v as Drawing, p.kind === "dibujo" ? p.node : null, before);
+      return said(`${WHAT[v.tipo]} en «${target.nombre}»`);
+    }
     if (typeof v.nombre !== "string") return bad("una hoja nueva lleva «nombre» (y, si tiene datos, «columnas» y «filas»)");
     insert(spec.hojas, { columnas: [], filas: [], ...v } as unknown as SheetSpec, sheet, before && sheet !== null);
     return said("Hoja");
   }
   if (spec.diapositivas?.length) {
     const slide = p.kind === "diapositiva" ? p.node : p.kind === "parte" ? p.slide : null;
-    const part = v.tipo === "tabla" || v.tipo === "grafica" ? v.tipo : typeof v.grafica === "string" ? "grafica" : v.columnas && !v.titulo ? "tabla" : null;
+    const part = (SLOTS as readonly unknown[]).includes(v.tipo) ? (v.tipo as Slot) : typeof v.grafica === "string" ? "grafica" : v.columnas && !v.titulo ? "tabla" : null;
     if (slide && part) {
       const { tipo: _t, ...rest } = v;
+      for (const s of SLOTS) delete slide[s];
       (slide as Record<string, unknown>)[part] = rest;
       return said(`${WHAT[part]} en «${short(slide.titulo, 30)}»`);
     }
-    insert(spec.diapositivas, v as SlideSpec, slide, before);
+    // Antes de todo sigue siendo después de la portada.
+    const first = spec.diapositivas[0];
+    if (before && (!slide || slide === first) && first.diseno === "portada" && v.diseno !== "portada") insert(spec.diapositivas, v as SlideSpec, first, false);
+    else insert(spec.diapositivas, v as SlideSpec, slide, before);
     return said("Diapositiva");
   }
   if (Array.isArray(v.bloques)) {
@@ -180,13 +196,43 @@ function add(spec: DocSpec, p: Piece, wrapped: Record<string, unknown>, before: 
   if (typeof block.tipo !== "string") return bad("«valores» debe ser un bloque con su «tipo», una sección con «bloques», o filas");
   const list = p.kind === "bloque" ? p.list : p.kind === "seccion" ? p.node.bloques : spec.secciones?.at(-1)?.bloques;
   if (!list) return bad("no hay una sección donde ponerlo");
-  insert(list, block as BlockSpec, p.kind === "bloque" ? p.node : null, before);
+  // Una imagen con el texto al lado acompaña a lo que sigue: junto a un párrafo, va justo antes de él.
+  const beside = block.tipo === "imagen" && block.alrededor === true && p.kind === "bloque" && p.node.tipo === "parrafo";
+  insert(list, block as BlockSpec, p.kind === "bloque" ? p.node : null, before || beside);
   return said(WHAT[block.tipo] ?? "Bloque");
+}
+
+/** Un nodo o una flecha dentro de un diagrama. */
+function addToDiagram(d: DiagramSpec, near: Extract<Piece, { kind: "nodo" }> | null, v: Record<string, unknown>, before: boolean, bad: Bad): string {
+  if (v.enlace && typeof v.enlace === "object") {
+    const ends = linkEnds(d, v.enlace as Record<string, unknown>, bad);
+    const link = { ...(v.enlace as object), de: ends.de.id, a: ends.a.id };
+    (d.enlaces ??= []).push(link);
+    return `${linkName(d, link)}: se agregó`;
+  }
+  return addNode(d, (v.nodo && typeof v.nodo === "object" ? v.nodo : v) as Record<string, unknown>, near?.node ?? null, before, bad);
+}
+
+function dropFromDiagram(d: DiagramSpec, v: Record<string, unknown>, bad: Bad): string[] {
+  if (Array.isArray(v.nodos)) return v.nodos.map((x) => dropNode(d, nodeOf(d, String(x)) ?? bad(`no hay un nodo «${String(x)}»`)));
+  const { de, a } = linkEnds(d, v.enlace as Record<string, unknown>, bad);
+  const link = d.enlaces?.find((e) => e.de === de.id && e.a === a.id) ?? bad("esa flecha no existe");
+  const name = linkName(d, link);
+  d.enlaces!.splice(d.enlaces!.indexOf(link), 1);
+  return [`${name}: se quitó`];
 }
 
 function move(spec: DocSpec, p: Piece, to: Piece, before: boolean, bad: Bad): string {
   const name = label(p);
   if (p.kind === "doc") return bad("di qué pieza se mueve");
+  if (p.kind === "nodo") return bad("los nodos se acomodan solos: cambia sus flechas (agregar o quitar «enlace»)");
+  if (p.kind === "dibujo") {
+    const sheet = to.kind === "hoja" ? to.node : to.kind === "dibujo" || to.kind === "graficaHoja" ? to.sheet : bad("se mueve a una hoja, por ejemplo h2");
+    remove(p);
+    if (sheet !== p.sheet) delete p.node.ubicacion;
+    insert((sheet.dibujos ??= []), p.node, to.kind === "dibujo" ? to.node : null, before);
+    return `${name}: ahora en la hoja «${sheet.nombre}»`;
+  }
   if (p.node === to.node) return bad("ya está ahí");
   const where = to.kind === "doc" ? (before ? "al comienzo" : "al final") : `${before ? "antes de" : to.kind === "seccion" || to.kind === "hoja" ? "a" : "después de"} ${label(to)}`;
   if (p.kind === "graficaHoja") {
@@ -342,7 +388,7 @@ function sortRows(p: Piece, v: Record<string, unknown>, bad: Bad): string {
 }
 
 // ---- reemplazar texto
-const TEXT_KEYS = new Set(["titulo", "subtitulo", "texto", "items", "puntos", "detalle", "nombre", "fuente", "categorias", "ejeX", "ejeY", "ejeY2", "filas"]);
+const TEXT_KEYS = new Set(["columnas", "cifras", "cita", "valor", "nota", "autor", "conclusion", "notas", "nodos", "enlaces", "firmantes", "cargo", "pie", "campos", "titulo", "subtitulo", "texto", "items", "puntos", "detalle", "nombre", "fuente", "categorias", "ejeX", "ejeY", "ejeY2", "filas"]);
 /** Campos que solo son cadenas sueltas cuando nombran algo visible (en una gráfica de hoja, «categorias» es una letra). */
 const ONLY_LISTS = new Set(["categorias"]);
 
@@ -352,7 +398,7 @@ function replaceText(node: unknown, from: string, to: string): number {
     let n = 0;
     const walk = (x: unknown, inside: boolean): unknown => {
       if (typeof x === "string") return inside ? x.replace(re, () => (n++, to)) : x;
-      if (Array.isArray(x)) x.forEach((v, i) => (x[i] = walk(v, inside)));
+      if (Array.isArray(x)) x.forEach((v, i) => (x[i] = walk(v, inside && !(v && typeof v === "object" && !Array.isArray(v)))));
       else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) (x as Record<string, unknown>)[k] = walk(v, TEXT_KEYS.has(k) && !(typeof v === "string" && ONLY_LISTS.has(k)));
       return x;
     };
