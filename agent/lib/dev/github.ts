@@ -4,8 +4,12 @@
  * - Cada cuenta guarda su token en el almacén de secretos (llavero o bóveda cifrada); aquí solo va lo que no es secreto.
  * - El trabajo se busca por el login y por los correos de la persona (los verificados de cada cuenta y los que ella agregue),
  *   no por repo: la búsqueda de commits, los eventos de push y los PR que abrió, revisó o fusionó.
- * - La búsqueda de GitHub admite 30 consultas por minuto: cada día se pide una vez y queda en caché (5 minutos si es hoy).
+ * - Linky solo lee: nunca crea, cambia ni borra nada en GitHub. El candado está aquí (`assertGitHubReadOnly`): toda petición pasa
+ *   por él y solo salen GET y HEAD a la API, más los dos POST del acceso por dispositivo; GraphQL, solo consultas.
+ * - Sin topes propios: los límites son los de la API. Se respetan sus encabezados (espera y reintenta), cada día queda en caché
+ *   (5 minutos si es hoy) y las consultas repetidas van con ETag (If-None-Match), que no gastan cuota.
  */
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { zonedToUtc } from "../calendar/ics.js";
@@ -16,8 +20,56 @@ import type { Commit } from "./git.js";
 import type { PullRequestItem } from "./prs.js";
 import { mockGitHubFetch } from "./githubFake.js";
 
-/** Con LINKY_GITHUB_MODE=mock, el GitHub simulado (pruebas y recorridos de la web); si no, la API real. */
-const defaultFetch = (): typeof fetch => (process.env.LINKY_GITHUB_MODE === "mock" ? mockGitHubFetch() : fetch);
+/** Con LINKY_GITHUB_MODE=mock, el GitHub simulado (pruebas y recorridos de la web); si no, la API real. Siempre tras el candado. */
+const defaultFetch = (): typeof fetch => readOnlyFetch(process.env.LINKY_GITHUB_MODE === "mock" ? mockGitHubFetch() : fetch);
+
+// ---- candado de solo lectura, sin importar los permisos del token
+
+/** Se intentó algo que no es leer: no sale nada. */
+export class GitHubWriteBlocked extends Error {}
+export const READ_ONLY_LINE = "Linky solo lee: nunca crea, cambia ni borra nada en GitHub.";
+const DEVICE_PATHS = new Set(["/login/device/code", "/login/oauth/access_token"]);
+const GRAPHQL_PATHS = new Set(["/graphql", "/api/graphql"]);
+
+/**
+ * Lanza antes de enviar si la petición no es de lectura. Pasan GET y HEAD; POST solo a los dos pasos del acceso por dispositivo
+ * (en github.com o el servidor de GitHub Enterprise, no en la API) y a GraphQL con un documento que no tenga `mutation` ni
+ * `subscription` (si la palabra aparece en cualquier parte, se rechaza).
+ */
+export function assertGitHubReadOnly(url: string, init: { method?: string; body?: unknown } = {}): void {
+  const method = (init.method ?? "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD") return;
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new GitHubWriteBlocked(`${READ_ONLY_LINE} Se bloqueó ${method} a una dirección no válida.`);
+  }
+  if (method === "POST" && DEVICE_PATHS.has(u.pathname) && !u.search && u.host !== "api.github.com") return;
+  if (method === "POST" && GRAPHQL_PATHS.has(u.pathname)) {
+    let query = "";
+    try {
+      query = typeof init.body === "string" ? String((JSON.parse(init.body) as { query?: unknown }).query ?? "") : "";
+    } catch {
+      /* sin documento legible: se rechaza */
+    }
+    if (query.trim() && !/mutation|subscription/i.test(query)) return;
+    throw new GitHubWriteBlocked(`${READ_ONLY_LINE} Se bloqueó un GraphQL que no es una consulta.`);
+  }
+  throw new GitHubWriteBlocked(`${READ_ONLY_LINE} Se bloqueó ${method} ${u.pathname}.`);
+}
+
+/** Cualquier fetch, con el candado delante: lo que no es lectura no sale. */
+export function readOnlyFetch(f: typeof fetch): typeof fetch {
+  const guarded = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const req = input instanceof Request ? input : null;
+    assertGitHubReadOnly(req ? req.url : String(input), { method: init?.method ?? req?.method, body: init?.body });
+    return f(input, init);
+  }) as typeof fetch & { readOnly?: true };
+  guarded.readOnly = true;
+  return guarded;
+}
+const guard = (f?: typeof fetch): typeof fetch => (f && (f as { readOnly?: true }).readOnly ? f : f ? readOnlyFetch(f) : defaultFetch());
 
 export const GITHUB_SECRET_SERVICE = "linky-github";
 /** El token entra por aquí cuando no hay terminal (la web): se lee una vez y se borra. */
@@ -53,6 +105,8 @@ export type GitHubAccount = {
   tokenKind?: "fine-grained" | "classic" | "oauth" | "otro";
   /** El token alcanza repos privados: sí, no o según lo que se le dio (fine-grained). */
   privados?: "si" | "no" | "segun-el-token";
+  /** Lo que este acceso no alcanza, dicho claro (con un token sin ciertos permisos): no es un fallo. */
+  limites?: string[];
   connectedAt: string;
 };
 type Registry = { version: 1; accounts: GitHubAccount[] };
@@ -91,36 +145,82 @@ export const deleteGitHubToken = (store: SecretStore, a: { host: string; login: 
 
 /** GitHub no aceptó el token (vencido, revocado o sin permiso). */
 export class GitHubAuthError extends Error {}
-/** Se acabó la cuota de la API por ahora. */
+/** GitHub pidió esperar más de lo razonable para una consulta (su cuota por hora se acabó). */
 export class GitHubRateError extends Error {}
 
 type Reply = { status: number; json: unknown; headers: Headers };
 
-export function createGitHubClient(input: { host: string; token: string; fetchImpl?: typeof fetch }) {
+/** Lo que más se espera de una vez a que GitHub libere su cuota; si pide más, se avisa en vez de quedarse colgado. */
+const MAX_WAIT_S = 90;
+const RETRIES = 3;
+const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+/**
+ * Cliente de la API de GitHub. Solo lee: `request` existe para que el candado se vea, y todo lo que no sea GET o HEAD se bloquea
+ * antes de salir. Respeta los límites de GitHub (encabezados retry-after y x-ratelimit-*: espera y reintenta) y, con `etagDir`,
+ * repite consultas con If-None-Match: un 304 no gasta cuota y devuelve lo guardado.
+ */
+export function createGitHubClient(input: { host: string; token: string; fetchImpl?: typeof fetch; etagDir?: string; sleep?: (ms: number) => Promise<void>; now?: () => number }) {
   const base = apiBase(input.host);
-  const doFetch = input.fetchImpl ?? defaultFetch();
-  async function get(pathAndQuery: string): Promise<Reply> {
-    const res = await doFetch(`${base}${pathAndQuery}`, {
-      headers: { Authorization: `Bearer ${input.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "linky" },
-      // Una redirección podría llevarse el token a otro sitio: no se sigue.
-      redirect: "error",
-      signal: AbortSignal.timeout(20_000),
-    });
-    const json = await res.json().catch(() => null);
-    if (res.status === 401) throw new GitHubAuthError("GitHub no aceptó el token: venció, lo revocaron o está incompleto. Conéctalo de nuevo con uno nuevo.");
-    if ((res.status === 403 || res.status === 429) && (res.headers.get("x-ratelimit-remaining") === "0" || res.headers.get("retry-after"))) {
-      const reset = Number(res.headers.get("x-ratelimit-reset") ?? 0) * 1000;
-      const wait = Math.max(1, Math.ceil(((reset || Date.now() + Number(res.headers.get("retry-after") ?? 60) * 1000) - Date.now()) / 60_000));
-      throw new GitHubRateError(`GitHub pidió esperar: se acabaron sus consultas por ahora. Vuelve a intentarlo en ${wait} minuto${wait === 1 ? "" : "s"}.`);
+  const doFetch = guard(input.fetchImpl);
+  const sleep = input.sleep ?? sleepMs;
+  const now = input.now ?? Date.now;
+  const etagFile = (url: string) => (input.etagDir ? path.join(input.etagDir, `${createHash("sha256").update(url).digest("hex").slice(0, 32)}.json`) : null);
+
+  async function request(method: string, pathAndQuery: string, body?: unknown): Promise<Reply> {
+    const url = `${base}${pathAndQuery}`;
+    const init = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+    assertGitHubReadOnly(url, init);
+    const file = method === "GET" ? etagFile(url) : null;
+    const saved = file ? await readFile(file, "utf8").then((t) => JSON.parse(t) as { etag: string; json: unknown }, () => null) : null;
+    for (let attempt = 0; ; attempt++) {
+      const res = await doFetch(url, {
+        ...init,
+        headers: { Authorization: `Bearer ${input.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "linky", ...(saved ? { "If-None-Match": saved.etag } : {}) },
+        // Una redirección podría llevarse el token a otro sitio: no se sigue.
+        redirect: "error",
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (res.status === 304 && saved) return { status: 200, json: saved.json, headers: res.headers };
+      const json = await res.json().catch(() => null);
+      if (res.status === 401) throw new GitHubAuthError("GitHub no aceptó el token: venció, lo revocaron o está incompleto. Conéctalo de nuevo con uno nuevo.");
+      const wait = rateWait(res, json, now());
+      if (wait !== null) {
+        if (wait > MAX_WAIT_S || attempt >= RETRIES) {
+          const min = Math.max(1, Math.ceil(wait / 60));
+          throw new GitHubRateError(`GitHub pidió esperar: se acabaron sus consultas por ahora. Vuelve a intentarlo en ${min} minuto${min === 1 ? "" : "s"}.`);
+        }
+        await sleep(wait * 1000);
+        continue;
+      }
+      const etag = res.headers.get("etag");
+      if (file && etag && res.status === 200) {
+        await mkdir(path.dirname(file), { recursive: true, mode: 0o700 }).catch(() => undefined);
+        await writeFile(file, JSON.stringify({ etag, json }), { mode: 0o600 }).catch(() => undefined);
+      }
+      return { status: res.status, json, headers: res.headers };
     }
-    return { status: res.status, json, headers: res.headers };
   }
+  const get = (pathAndQuery: string) => request("GET", pathAndQuery);
   async function ok(pathAndQuery: string): Promise<Reply> {
     const r = await get(pathAndQuery);
     if (r.status >= 400) throw new Error(`GitHub respondió ${r.status} en ${pathAndQuery.split("?")[0]}`);
     return r;
   }
-  return { get, ok };
+  return { get, ok, request };
+}
+
+/** Segundos que pide esperar GitHub, o null si no es un límite. Límite secundario sin retry-after: un minuto, como dice GitHub. */
+function rateWait(res: Response, json: unknown, nowMs: number): number | null {
+  if (res.status !== 403 && res.status !== 429) return null;
+  const after = res.headers.get("retry-after");
+  if (after && Number.isFinite(Number(after))) return Math.max(1, Number(after));
+  if (res.headers.get("x-ratelimit-remaining") === "0") {
+    const reset = Number(res.headers.get("x-ratelimit-reset") ?? 0) * 1000;
+    return reset ? Math.max(1, Math.ceil((reset - nowMs) / 1000)) : 60;
+  }
+  const message = String((json as { message?: unknown } | null)?.message ?? "");
+  return /secondary rate limit|rate limit/i.test(message) ? 60 : null;
 }
 export type GitHubClient = ReturnType<typeof createGitHubClient>;
 
@@ -150,7 +250,8 @@ export async function describeToken(input: { host: string; token: string; fetchI
   const r = await gh.get("/user/emails?per_page=100");
   if (r.status === 200 && Array.isArray(r.json)) emails = (r.json as Array<{ email?: string; verified?: boolean }>).filter((e) => e.verified && e.email).map((e) => e.email!.toLowerCase());
   else emailsNote = "El token no deja leer tus correos: agrega con «github emails --add» los correos con que haces commits.";
-  const privados = kind === "fine-grained" ? "segun-el-token" : kind === "classic" ? (scopes.includes("repo") ? "si" : "no") : kind === "oauth" ? (scopes.includes("repo") ? "si" : "no") : undefined;
+  const privados = kind === "fine-grained" ? "segun-el-token" : kind === "classic" || kind === "oauth" ? (scopes.includes("repo") ? "si" : "no") : undefined;
+  const limites = [...(privados === "no" ? ["este token no ve repos privados"] : []), ...(emailsNote ? ["este token no deja leer tus correos"] : []), ...((kind === "classic" || kind === "oauth") && scopes.length && !scopes.some((s) => /^(read:org|admin:org|write:org)$/.test(s)) ? ["este token no ve tus organizaciones"] : [])];
   return {
     host: input.host,
     login: user.login,
@@ -160,6 +261,7 @@ export async function describeToken(input: { host: string; token: string; fetchI
     ...(expiresOn ? { expiresOn } : {}),
     tokenKind: kind,
     ...(privados ? { privados } : {}),
+    ...(limites.length ? { limites } : {}),
     ...(emailsNote ? { emailsNote } : {}),
   };
 }
@@ -185,7 +287,7 @@ type GhEvent = { type: string; created_at: string; public?: boolean; repo: { nam
 const ymd = (iso: string, tz: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz });
 
 /** Lo de una cuenta en un día. `known`: Tasks y HU del día, para relacionar números sin AB#. */
-export async function githubDayFor(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; known?: number[]; fetchImpl?: typeof fetch; dataDir?: string; now?: () => number }): Promise<GitHubDay> {
+export async function githubDayFor(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; known?: number[]; fetchImpl?: typeof fetch; dataDir?: string; now?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<GitHubDay> {
   const { account: a, dateYmd, timeZone } = input;
   const cached = await readCache(a, dateYmd, timeZone, input.dataDir, input.now);
   const raw = cached ?? (await fetchDay(input));
@@ -195,9 +297,9 @@ export async function githubDayFor(input: { account: GitHubAccount; token: strin
 
 type RawDay = { commits: Array<Omit<Commit, "workItems"> & { branch?: string }>; prs: Array<Omit<PullRequestItem, "workItems"> & { text: string }>; avisos: string[] };
 
-async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; fetchImpl?: typeof fetch }): Promise<RawDay> {
+async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; fetchImpl?: typeof fetch; dataDir?: string; sleep?: (ms: number) => Promise<void> }): Promise<RawDay> {
   const { account: a, dateYmd, timeZone } = input;
-  const gh = createGitHubClient({ host: a.host, token: input.token, fetchImpl: input.fetchImpl });
+  const gh = createGitHubClient({ host: a.host, token: input.token, fetchImpl: input.fetchImpl, etagDir: path.join(cacheDir(input.dataDir), "etag", safeKey(a)), sleep: input.sleep });
   const [y, m, d] = dateYmd.split("-").map(Number);
   const from = new Date(zonedToUtc(y, m, d, 0, 0, 0, timeZone));
   const to = new Date(from.getTime() + 86_400_000 - 1000);
@@ -209,22 +311,31 @@ async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd:
   const add = (c: RawDay["commits"][number]) => commits.set(c.sha, { ...commits.get(c.sha), ...c, branch: c.branch ?? commits.get(c.sha)?.branch });
   const fromSearch = (it: SearchCommit) => add({ repo: it.repository.full_name, sha: it.sha, short: it.sha.slice(0, 8), time: it.commit.author?.date ?? it.commit.committer?.date ?? "", message: it.commit.message.split("\n")[0], url: it.html_url, source: "github", privado: Boolean(it.repository.private) });
 
+  // Todas las páginas que GitHub dé: el final lo pone su API (una página corta, o 422 pasado su máximo).
+  async function* pages<T>(pathAndQuery: string, pick: (json: unknown) => T[] | null): AsyncGenerator<{ status: number; items: T[] }> {
+    for (let page = 1; ; page++) {
+      const r = await gh.get(`${pathAndQuery}${pathAndQuery.includes("?") ? "&" : "?"}per_page=100&page=${page}`);
+      const items = r.status === 200 ? pick(r.json) : null;
+      yield { status: r.status, items: items ?? [] };
+      if (!items || items.length < 100) return;
+    }
+  }
+
   // 1) Búsqueda de commits: por su cuenta y por cada correo agregado que GitHub no asocia a la cuenta. Solo ve la rama principal.
   const queries = [`author:${a.login}`, ...a.extraEmails.map((e) => `author-email:${e}`)];
   for (const q of queries) {
-    const r = await gh.get(`/search/commits?q=${encodeURIComponent(`${q} author-date:${range}`)}&per_page=100&sort=author-date`);
-    if (r.status === 200) for (const it of ((r.json as { items?: SearchCommit[] })?.items ?? [])) fromSearch(it);
-    else if (r.status !== 422) avisos.push(`La búsqueda de commits de ${a.login} respondió ${r.status}.`);
+    for await (const p of pages<SearchCommit>(`/search/commits?q=${encodeURIComponent(`${q} author-date:${range}`)}&sort=author-date`, (j) => (j as { items?: SearchCommit[] } | null)?.items ?? null)) {
+      if (p.status === 200) p.items.forEach(fromSearch);
+      else if (p.status !== 422) avisos.push(`La búsqueda de commits de ${a.login} respondió ${p.status}.`);
+    }
   }
 
   // 2) Eventos: los push a cualquier rama (también privados, si el token es de la persona) y los PR que abrió, revisó o fusionó.
+  // Vienen del más nuevo al más viejo: se deja de pedir cuando ya pasaron el día.
   const events: GhEvent[] = [];
-  for (let page = 1; page <= 3; page++) {
-    const r = await gh.get(`/users/${encodeURIComponent(a.login)}/events?per_page=100&page=${page}`);
-    if (r.status !== 200 || !Array.isArray(r.json)) break;
-    const list = r.json as GhEvent[];
-    events.push(...list);
-    if (list.length < 100 || list.some((e) => e.created_at < from.toISOString())) break;
+  for await (const p of pages<GhEvent>(`/users/${encodeURIComponent(a.login)}/events`, (j) => (Array.isArray(j) ? (j as GhEvent[]) : null))) {
+    events.push(...p.items);
+    if (p.items.some((e) => e.created_at < from.toISOString())) break;
   }
   const prs = new Map<string, RawDay["prs"][number]>();
   for (const e of events.filter((x) => inDay(x.created_at))) {
@@ -251,9 +362,9 @@ async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd:
 
   // 3) PR por búsqueda, para los días que los eventos ya no alcanzan (GitHub guarda 90 días y 300 eventos).
   for (const [q, kind] of [[`type:pr author:${a.login} updated:${range}`, "autor"], [`type:pr reviewed-by:${a.login} updated:${range}`, "revisor"]] as const) {
-    const r = await gh.get(`/search/issues?q=${encodeURIComponent(q)}&per_page=100`);
-    if (r.status !== 200) continue;
-    for (const it of ((r.json as { items?: SearchIssue[] })?.items ?? [])) {
+    const found: SearchIssue[] = [];
+    for await (const p of pages<SearchIssue>(`/search/issues?q=${encodeURIComponent(q)}`, (j) => (j as { items?: SearchIssue[] } | null)?.items ?? null)) found.push(...p.items);
+    for (const it of found) {
       const repo = it.repository_url.split("/repos/")[1] ?? "";
       const merged = it.pull_request?.merged_at;
       const events: Array<PullRequestItem["event"]> = kind === "revisor" ? ["revisado"] : [...(inDay(it.created_at) ? (["creado"] as const) : []), ...(merged && inDay(merged) ? (["fusionado"] as const) : !merged && inDay(it.closed_at) ? (["cerrado"] as const) : [])];
@@ -276,7 +387,8 @@ function relate(raw: RawDay, a: GitHubAccount, known: number[]): GitHubDay {
 
 const TODAY_MS = 5 * 60_000;
 const PAST_MS = 24 * 3_600_000;
-const cacheFile = (a: GitHubAccount, dateYmd: string, dataDir?: string) => path.join(cacheDir(dataDir), `${accountKey(a).replace(/[^a-z0-9._-]/gi, "_")}-${dateYmd}.json`);
+const safeKey = (a: { host: string; login: string }) => accountKey(a).replace(/[^a-z0-9._-]/gi, "_");
+const cacheFile = (a: GitHubAccount, dateYmd: string, dataDir?: string) => path.join(cacheDir(dataDir), `${safeKey(a)}-${dateYmd}.json`);
 
 async function readCache(a: GitHubAccount, dateYmd: string, timeZone: string, dataDir?: string, now = Date.now): Promise<RawDay | null> {
   try {
@@ -301,20 +413,21 @@ const emailsKey = (a: GitHubAccount) => [...a.emails, ...a.extraEmails].sort().j
 /** Borra lo guardado de una cuenta (al desconectarla o al cambiar sus correos). */
 export async function forgetGitHubCache(a: GitHubAccount, dataDir?: string): Promise<void> {
   const { readdir, rm } = await import("node:fs/promises");
-  const prefix = `${accountKey(a).replace(/[^a-z0-9._-]/gi, "_")}-`;
+  const prefix = `${safeKey(a)}-`;
+  await rm(path.join(cacheDir(dataDir), "etag", safeKey(a)), { recursive: true, force: true });
   for (const f of await readdir(cacheDir(dataDir)).catch(() => [] as string[])) if (f.startsWith(prefix)) await rm(path.join(cacheDir(dataDir), f), { force: true });
 }
 
-// ---- «Conectar con GitHub»: inicio por dispositivo con la aplicación OAuth del área (sin secreto)
+// ---- «Conectar con GitHub»: inicio por dispositivo con la aplicación OAuth de Linky (sin secreto)
 
 /**
- * Permisos que se piden. Por defecto, solo el perfil y los correos verificados (y con eso, lo público). Para lo privado GitHub solo
- * ofrece `repo`, que también permitiría escribir: Linky de todos modos solo lee.
+ * Permisos que se piden: todo lo de la cuenta, público y privado (sus repos, los de otras personas y los de sus organizaciones).
+ * GitHub no ofrece `repo` de solo lectura; el candado de este archivo hace que Linky solo lea.
  */
-export const deviceScopes = (privados: boolean) => (privados ? "repo read:user user:email" : "read:user user:email");
+export const DEVICE_SCOPES = "repo read:org read:user user:email";
 
 /** Lo que se guarda entre empezar y terminar: el código de sondeo es secreto (con él se obtiene el acceso), nunca se imprime. */
-export type DevicePending = { host: string; device: string; interval: number; expiresAt: number; privados: boolean };
+export type DevicePending = { host: string; device: string; interval: number; expiresAt: number };
 const DEVICE_ACCOUNT = (host: string) => `device:${host}`;
 export const saveDevicePending = (store: SecretStore, p: DevicePending) => store.set(GITHUB_SECRET_SERVICE, DEVICE_ACCOUNT(p.host), JSON.stringify(p));
 export async function readDevicePending(store: SecretStore, host: string): Promise<DevicePending | null> {
@@ -328,7 +441,7 @@ export async function readDevicePending(store: SecretStore, host: string): Promi
 export const clearDevicePending = (store: SecretStore, host: string) => store.delete?.(GITHUB_SECRET_SERVICE, DEVICE_ACCOUNT(host));
 
 const post = async (url: string, body: unknown, fetchImpl?: typeof fetch) => {
-  const res = await (fetchImpl ?? defaultFetch())(url, {
+  const res = await guard(fetchImpl)(url, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "User-Agent": "linky" },
     body: JSON.stringify(body),
@@ -338,11 +451,11 @@ const post = async (url: string, body: unknown, fetchImpl?: typeof fetch) => {
   return { ok: res.ok, json: (await res.json().catch(() => null)) as Record<string, unknown> | null };
 };
 
-export async function startDeviceFlow(input: { host: string; clientId: string; privados: boolean; fetchImpl?: typeof fetch }): Promise<{ device: string; code: string; url: string; interval: number; expiresIn: number }> {
-  const r = await post(`${webBase(input.host)}/login/device/code`, { client_id: input.clientId, scope: deviceScopes(input.privados) }, input.fetchImpl);
+export async function startDeviceFlow(input: { host: string; clientId: string; fetchImpl?: typeof fetch }): Promise<{ device: string; code: string; url: string; interval: number; expiresIn: number }> {
+  const r = await post(`${webBase(input.host)}/login/device/code`, { client_id: input.clientId, scope: DEVICE_SCOPES }, input.fetchImpl);
   const j = r.json;
-  if (j?.error === "device_flow_disabled") throw new Error("La aplicación de GitHub del área no tiene activado el acceso por dispositivo (Device Flow). Pídele al admin que lo active.");
-  if (!r.ok || typeof j?.device_code !== "string" || typeof j.user_code !== "string") throw new Error(j?.error === "unauthorized_client" || j?.error === "Not Found" ? "GitHub no reconoce la aplicación del área: revisa el client_id." : "GitHub no inició el acceso por dispositivo.");
+  if (j?.error === "device_flow_disabled") throw new Error("La aplicación de GitHub no tiene activado el acceso por dispositivo (Device Flow).");
+  if (!r.ok || typeof j?.device_code !== "string" || typeof j.user_code !== "string") throw new Error(j?.error === "unauthorized_client" || j?.error === "Not Found" ? "GitHub no reconoce la aplicación de Linky: revisa el client_id." : "GitHub no inició el acceso por dispositivo.");
   return { device: j.device_code, code: j.user_code, url: typeof j.verification_uri === "string" ? j.verification_uri : `${webBase(input.host)}/login/device`, interval: Number(j.interval ?? 5), expiresIn: Number(j.expires_in ?? 900) };
 }
 

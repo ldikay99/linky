@@ -142,10 +142,10 @@ proponerla: el enlace solo lo abre quien tenga acceso.`,
     id: "web-github",
     title: "Conectar GitHub",
     tools: ["github_status", "github_emails"],
-    text: `GitHub se conecta en Conectores con «Conectar con GitHub»: un código corto que la persona escribe en github.com/login/device. Por
-defecto solo perfil, correos y lo público; con «incluir repos privados» GitHub pide un permiso que también permitiría escribir, pero Linky
-solo lee. También sirve un token, y GitHub Enterprise por su dirección. Si faltan commits hechos con otro correo, ese correo se agrega con
-github_emails (solo si la persona lo pide).`,
+    text: `GitHub se conecta en Conectores con «Conectar con GitHub»: un código corto que la persona escribe en github.com/login/device, y
+Linky ve todo lo de su cuenta (público y privado, suyo, de otros y de sus organizaciones). También sirve un token (ve lo que ese token
+permita; github_status dice lo que no alcanza) y GitHub Enterprise por su dirección. Linky solo lee: nunca crea, cambia ni borra nada en
+GitHub. Si faltan commits hechos con otro correo, ese correo se agrega con github_emails (solo si la persona lo pide).`,
   },
 ];
 

@@ -7,7 +7,7 @@ import type { Connector, GitHubDeviceStart } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
-import { Button, Field, IconButton, Input, SecretInput, StatusDot, Switch, useToast } from "../../ui/primitives";
+import { Button, Field, IconButton, Input, SecretInput, StatusDot, useToast } from "../../ui/primitives";
 import { Disconnect, Otherwise, Reveal } from "./Connectors";
 import "../../styles/github.css";
 
@@ -16,7 +16,6 @@ const longDate = (ymd: string) => new Date(`${ymd}T12:00:00`).toLocaleDateString
 
 /** «Conectar con GitHub»: el código grande, copiarlo, y esperar a que la persona autorice en GitHub. */
 function DeviceConnect({ url, onDone }: { url: string; onDone: () => void }) {
-  const [privados, setPrivados] = useState(false);
   const [code, setCode] = useState<GitHubDeviceStart | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +27,7 @@ function DeviceConnect({ url, onDone }: { url: string; onDone: () => void }) {
   const check = (wait: number) => {
     timer.current = window.setTimeout(async () => {
       try {
-        const r = await api.githubDeviceCheck(privados, url);
+        const r = await api.githubDeviceCheck(url);
         if (r.state === "connected") {
           setCode(null);
           toast("ok", `GitHub conectado como ${r.account}.`);
@@ -89,10 +88,7 @@ function DeviceConnect({ url, onDone }: { url: string; onDone: () => void }) {
   }
   return (
     <div className="form form--compact">
-      <Switch checked={privados} onChange={setPrivados} label="Incluir repos privados" />
-      <p className="login-action__hint">
-        <Icon name="lock" size={14} /> {privados ? "Para lo privado GitHub solo ofrece un permiso que también permitiría escribir. Linky de todos modos solo lee." : "Solo tu perfil, tus correos verificados y lo público. Linky solo lee."}
-      </p>
+      <p className="login-action__hint">Linky ve lo de tu cuenta: tus repos, los de otras personas y los de tus organizaciones, públicos y privados.</p>
       {error && <p className="field__error">{error}</p>}
       <div className="form__actions">
         <Button
@@ -105,7 +101,7 @@ function DeviceConnect({ url, onDone }: { url: string; onDone: () => void }) {
             window.open(`https://${hostOf(url)}/login/device`, "_blank", "noopener,noreferrer");
             setBusy(true);
             try {
-              const r = await api.githubDevice(privados, url);
+              const r = await api.githubDevice(url);
               setCode(r);
               check(r.interval);
             } catch (e) {
@@ -159,7 +155,7 @@ function TokenConnect({ url, onDone }: { url: string; onDone: () => void }) {
         error={(touched ? errors.token : null) ?? serverError}
         hint={
           <>
-            En GitHub: <em>Settings → Developer settings → Personal access tokens</em>. Fine-grained con <strong>Contents: read</strong> y <strong>Metadata: read</strong> en los repos que quieras (y <strong>Email addresses: read</strong>), o clásico con <strong>repo</strong> y <strong>user:email</strong>. Se guarda cifrado y no se vuelve a mostrar.
+            En GitHub: <em>Settings → Developer settings → Personal access tokens</em>. Fine-grained con <strong>Contents: read</strong> y <strong>Metadata: read</strong> en los repos que quieras (y <strong>Email addresses: read</strong>), o clásico con <strong>repo</strong>, <strong>read:org</strong> y <strong>user:email</strong>. Linky ve lo que el token permita. Se guarda cifrado y no se vuelve a mostrar.
           </>
         }
       >
@@ -247,6 +243,10 @@ export function GitHubSection({ c, onChanged }: { c: Connector; onChanged: () =>
   const target = urlCheck.success ? url : "";
   return (
     <>
+      <p className="login-action__hint gh-readonly">
+        <Icon name="lock" size={14} />
+        <span>Linky solo lee: nunca crea, cambia ni borra nada en GitHub.</span>
+      </p>
       {accounts.length > 0 && (
         <ul className="orgs">
           {accounts.map((a) => (

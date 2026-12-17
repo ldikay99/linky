@@ -24,14 +24,14 @@ afterAll(() => {
 });
 
 describe("la tarjeta de GitHub a partir del diagnóstico", () => {
-  const check = (login: string, over: Record<string, unknown> = {}) => ({ area: `github github.com/${login}`, ok: true, detail: "2 correos · solo repos públicos", cuenta: login, ...over });
+  const check = (login: string, over: Record<string, unknown> = {}) => ({ area: `github github.com/${login}`, ok: true, detail: "2 correos · este token no ve repos privados", cuenta: login, ...over });
   it("opcional sin cuentas; con varias, cada una con su estado, y lo que falla dicho claro", () => {
     expect(mapConnector("github", [])).toMatchObject({ state: "optional", githubAccounts: [] });
     const two = mapConnector("github", [check("persona-demo"), check("persona-casa", { vence: "2099-01-01" })]);
     expect(two).toMatchObject({ state: "connected", account: "persona-demo, persona-casa", details: ["Conectado como persona-demo y persona-casa"] });
     expect(two.githubAccounts).toEqual([
-      { host: "github.com", login: "persona-demo", state: "connected", detail: "2 correos · solo repos públicos" },
-      { host: "github.com", login: "persona-casa", state: "connected", detail: "2 correos · solo repos públicos", expiresOn: "2099-01-01" },
+      { host: "github.com", login: "persona-demo", state: "connected", detail: "2 correos · este token no ve repos privados" },
+      { host: "github.com", login: "persona-casa", state: "connected", detail: "2 correos · este token no ve repos privados", expiresOn: "2099-01-01" },
     ]);
     const broken: Connector = mapConnector("github", [check("persona-demo"), check("persona-casa", { ok: false, fallo: "vencida", detail: "GitHub no aceptó el token" })]);
     expect(broken).toMatchObject({ state: "attention", label: "Acceso vencido", error: "El acceso de persona-casa no funciona: conéctala de nuevo" });
@@ -52,7 +52,7 @@ describe("GitHub desde la web", () => {
     process.env.LINKY_GITHUB_CLIENT_ID = "";
     const { b } = await person();
     expect((await b.req("GET", "/api/connectors/github")).body).toMatchObject({ id: "github", state: "optional", githubDevice: false });
-    expect(await b.req("POST", "/api/connectors/github/device", { private: false })).toMatchObject({ status: 409, body: { error: MSG.githubNoDevice } });
+    expect(await b.req("POST", "/api/connectors/github/device", {})).toMatchObject({ status: 409, body: { error: MSG.githubNoDevice } });
     expect((await b.req("POST", "/api/connectors/github", { token: "corto" })).body).toEqual({ error: MSG.githubToken });
     expect((await b.req("POST", "/api/connectors/github", { token: "ghp_tokensinteticodeprueba" })).body).toEqual({ ok: true, account: "persona-demo" });
     expect((await b.req("GET", "/api/connectors/github?force=1")).body).toMatchObject({ state: "connected", account: "persona-demo" });
@@ -62,14 +62,14 @@ describe("GitHub desde la web", () => {
     process.env.LINKY_GITHUB_CLIENT_ID = "id-sintetico-de-prueba";
     const { a, b } = await person();
     expect((await b.req("GET", "/api/connectors/github")).body).toMatchObject({ githubDevice: true });
-    const start = (await b.req("POST", "/api/connectors/github/device", { private: true })).body as unknown as GitHubDeviceStart;
+    const start = (await b.req("POST", "/api/connectors/github/device", {})).body as unknown as GitHubDeviceStart;
     expect(start).toEqual({ code: "ABCD-1234", url: "https://github.com/login/device", interval: 5, expiresIn: 900 });
     // El código de sondeo es secreto: no sale del servidor.
     expect(JSON.stringify(start)).not.toMatch(/sondeo/);
-    expect((await b.req("POST", "/api/connectors/github/device/check", { private: true })).body).toEqual({ state: "connected", account: "persona-demo" });
+    expect((await b.req("POST", "/api/connectors/github/device/check", {})).body).toEqual({ state: "connected", account: "persona-demo" });
     // Sin conexión en curso, lo dice.
-    expect((await b.req("POST", "/api/connectors/github/device/check", { private: false })).body.error).toMatch(/No hay una conexión con GitHub en curso/);
-    expect((await b.req("GET", "/api/connectors/github?force=1")).body).toMatchObject({ state: "connected", githubAccounts: [{ login: "persona-demo", host: "github.com", state: "connected" }] });
+    expect((await b.req("POST", "/api/connectors/github/device/check", {})).body.error).toMatch(/No hay una conexión con GitHub en curso/);
+    expect((await b.req("GET", "/api/connectors/github?force=1")).body).toMatchObject({ state: "connected", githubAccounts: [{ login: "persona-demo", host: "github.com", state: "connected", detail: "1 correo · ve lo público y lo privado" }] });
 
     expect((await b.req("POST", "/api/connectors/github/emails", { login: "persona-demo", host: "github.com", add: "commits-viejos@example.org" })).status).toBe(200);
     expect((await b.req("GET", "/api/connectors/github/emails")).body).toEqual({ accounts: [{ login: "persona-demo", host: "github.com", emails: ["persona.demo@example.com"], extra: ["commits-viejos@example.org"] }] });
@@ -88,8 +88,8 @@ describe("GitHub desde la web", () => {
   it("el día de la persona trae lo de GitHub, con su fuente, si es privado y la Task que nombra", async () => {
     process.env.LINKY_GITHUB_CLIENT_ID = "id-sintetico-de-prueba";
     const { a, b } = await person();
-    await b.req("POST", "/api/connectors/github/device", { private: false });
-    await b.req("POST", "/api/connectors/github/device/check", { private: false });
+    await b.req("POST", "/api/connectors/github/device", {});
+    await b.req("POST", "/api/connectors/github/device/check", {});
     const { cli } = await import("../server/linky/workspace.js");
     const me = (await a.store.listUsers()).find((u) => u.email === "persona@example.com")!;
     const r = await cli(a.workspaces.forUser(me), ["dev", "day"], { timeoutMs: 120_000 });

@@ -101,13 +101,16 @@ defecto).
 
 ## GitHub
 
-- **Conexión:** «Conectar con GitHub» (acceso por dispositivo de la aplicación OAuth de Linky, sin secreto) o un token de la
-  persona. Permisos mínimos por defecto (`read:user user:email`); con repos privados, `repo`, porque GitHub no lo ofrece de
-  solo lectura. Linky solo hace lecturas.
+- **Conexión:** «Conectar con GitHub» (acceso por dispositivo de la aplicación OAuth de Linky, sin secreto) pide
+  `repo read:org read:user user:email`: ve todo lo de la cuenta, público y privado, suyo, de otras personas y de sus
+  organizaciones. Con un token, lo que ese token permita; lo que no alcanza se dice en el estado del conector.
+- **Solo lee:** nunca crea, cambia ni borra nada en GitHub. El cliente bloquea antes de enviar todo lo que no sea GET o HEAD
+  a la API, salvo los dos POST del acceso por dispositivo; en GraphQL, solo consultas.
 - **Lee:** la cuenta, sus correos verificados, la búsqueda de commits por su login y por los correos que ella agregue, sus
-  eventos de push y los PR que abrió, revisó o fusionó. Respeta el límite de la búsqueda (30 por minuto).
+  eventos de push y los PR que abrió, revisó o fusionó, sin topes propios. Respeta los límites de la API (espera y reintenta
+  con sus encabezados) y repite consultas con ETag, que no gastan cuota.
 - **Guarda:** `github.json` (cuentas, correos y vencimiento, sin tokens) y `cache/github/` (lo leído de cada día: 5
-  minutos si es hoy, 24 horas si no). El acceso va en el llavero o la bóveda cifrada.
+  minutos si es hoy, 24 horas si no; y las respuestas con su ETag). El acceso va en el llavero o la bóveda cifrada.
 
 ## Proveedor de IA (web)
 

@@ -66,10 +66,8 @@ describe("GitHub en la interfaz (navegador sin ventana)", () => {
   it("«Conectar con GitHub»: abre la página de GitHub, muestra el código grande y queda conectado", async (ctx) => {
     process.env.LINKY_GITHUB_CLIENT_ID = "id-sintetico-de-prueba";
     const { page, card, errors, opened } = await open(ctx);
-    // El interruptor es un casilla oculta tras su dibujo: se pulsa su texto, como lo haría la persona.
-    await card.getByText("Incluir repos privados").click();
-    expect(await card.getByLabel("Incluir repos privados").isChecked()).toBe(true);
-    await card.getByText(/también permitiría escribir\. Linky de todos modos solo lee/).waitFor();
+    await card.getByText("Linky solo lee: nunca crea, cambia ni borra nada en GitHub.").waitFor();
+    expect(await card.getByText("Incluir repos privados").count()).toBe(0);
     const popup = page.context().waitForEvent("page");
     await card.getByRole("button", { name: "Conectar con GitHub" }).click();
     await popup;
@@ -81,6 +79,7 @@ describe("GitHub en la interfaz (navegador sin ventana)", () => {
     // El sondeo respeta el intervalo de GitHub (5 s) y luego queda conectado.
     await card.locator(".pill", { hasText: "Conectado" }).waitFor({ timeout: 60_000 });
     await card.getByText("persona-demo").first().waitFor();
+    await card.getByText(/ve lo público y lo privado/).waitFor();
     await shot(page, "github-2-conectado");
     expect(errors).toEqual([]);
   }, 240_000);

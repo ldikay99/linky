@@ -23,6 +23,7 @@ import {
   saveGitHubToken,
   startDeviceFlow,
   type GitHubAccount,
+  READ_ONLY_LINE,
 } from "../dev/github.js";
 import { resolveRiporSecretStore } from "../ripor/http/session.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
@@ -41,6 +42,8 @@ const view = (a: GitHubAccount) => ({
   correosAgregados: a.extraEmails,
   ...(a.expiresOn ? { vence: a.expiresOn } : {}),
   privados: a.privados === "si" ? "sí" : a.privados === "no" ? "no (solo lo público)" : a.privados === "segun-el-token" ? "los repos que le diste al token" : "sin dato",
+  ...(a.limites?.length ? { noAlcanza: a.limites } : {}),
+  soloLectura: READ_ONLY_LINE,
   forma: a.tokenKind === "oauth" ? "Conectar con GitHub" : "token",
 });
 
@@ -62,12 +65,12 @@ async function keep(store: SecretStore, host: string, token: string, dataDir?: s
 }
 
 /** Empieza «Conectar con GitHub»: devuelve el código corto y la página donde escribirlo. El código de sondeo queda cifrado. */
-async function deviceStart(store: SecretStore, host: string, privados: boolean) {
+async function deviceStart(store: SecretStore, host: string) {
   const id = githubClientId(host);
   if (!id) throw new LinkyError(host === "github.com" ? "«Conectar con GitHub» está apagado en esta instalación: conecta con un token." : `Con ${host}, conecta con un token: «Conectar con GitHub» es para github.com.`, `npm run linky -- github connect --token${host === "github.com" ? "" : ` --url https://${host}`}`);
-  const s = await startDeviceFlow({ host, clientId: id, privados });
-  await saveDevicePending(store, { host, device: s.device, interval: s.interval, expiresAt: Date.now() + s.expiresIn * 1000, privados });
-  return { estado: "esperando", codigo: s.code, enlace: s.url, intervalo: s.interval, venceEn: s.expiresIn, privados, siguiente: "La persona abre el enlace, escribe el código y autoriza; luego github device --check." };
+  const s = await startDeviceFlow({ host, clientId: id });
+  await saveDevicePending(store, { host, device: s.device, interval: s.interval, expiresAt: Date.now() + s.expiresIn * 1000 });
+  return { estado: "esperando", codigo: s.code, enlace: s.url, intervalo: s.interval, venceEn: s.expiresIn, soloLectura: READ_ONLY_LINE, siguiente: "La persona abre el enlace, escribe el código y autoriza; luego github device --check." };
 }
 
 /** Una revisión: conectado, todavía esperando (con el intervalo que pide GitHub) o un error claro. */
@@ -118,8 +121,8 @@ export async function runGitHubCommand(sub: string | undefined, a: Argv, dataDir
       return;
     }
     // «Conectar con GitHub»: el código en pantalla y esperar a que la persona autorice.
-    const s = await deviceStart(store, host, a.has("--private"));
-    process.stderr.write(`\nAbre ${s.enlace} y escribe el código ${s.codigo}\nLinky solo lee; esperando la autorización…\n`);
+    const s = await deviceStart(store, host);
+    process.stderr.write(`\nAbre ${s.enlace} y escribe el código ${s.codigo}\n${READ_ONLY_LINE} Esperando la autorización…\n`);
     for (let wait = s.intervalo; ; ) {
       await new Promise((r) => setTimeout(r, wait * 1000));
       const r = await deviceCheck(store, host, dataDir);
@@ -129,7 +132,7 @@ export async function runGitHubCommand(sub: string | undefined, a: Argv, dataDir
   }
 
   if (sub === "device") {
-    printJson(a.has("--check") ? await deviceCheck(store, host, dataDir) : await deviceStart(store, host, a.has("--private")));
+    printJson(a.has("--check") ? await deviceCheck(store, host, dataDir) : await deviceStart(store, host));
     return;
   }
 
@@ -182,10 +185,11 @@ export async function runGitHubCommand(sub: string | undefined, a: Argv, dataDir
     return;
   }
 
-  printUsage(`linky github <connect|device|status|emails|disconnect>   (opcional: si desarrollas y subes a GitHub; solo lectura)
-  connect [--private] [--url https://github.tu-empresa.com]   «Conectar con GitHub»: muestra un código y espera la autorización
-  connect --token [--url …]                  con un token (fine-grained o clásico), con entrada oculta
-  device [--private] [--url …]               empieza «Conectar con GitHub» y devuelve el código (para el asistente y la web)
+  printUsage(`linky github <connect|device|status|emails|disconnect>   (opcional: si desarrollas y subes a GitHub)
+  ${READ_ONLY_LINE}
+  connect [--url https://github.tu-empresa.com]   «Conectar con GitHub»: muestra un código y espera la autorización; ve todo lo de la cuenta
+  connect --token [--url …]                  con un token (fine-grained o clásico), con entrada oculta: ve lo que el token permita
+  device [--url …]                           empieza «Conectar con GitHub» y devuelve el código (para el asistente y la web)
   device --check [--url …]                   revisa si la persona ya autorizó
   status                                     cuentas conectadas, si su acceso funciona y cuándo vence
   emails [--account <login>] [--add <correo>]… [--remove <correo>]…   correos con que haces commits

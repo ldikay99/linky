@@ -34,12 +34,16 @@ export function createFakeGitHub(o: FakeGitHubOptions = {}) {
   const calls: string[] = [];
   let searches = 0;
   let polls = 0;
+  const deviceScopes: string[] = [];
   const json = (body: unknown, status = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
   const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
     const route = `${url.pathname}${url.search}`;
     calls.push(`${init?.method ?? "GET"} ${route}`);
-    if (url.pathname.endsWith("/login/device/code")) return json({ device_code: "codigo-de-sondeo-sintetico", user_code: "ABCD-1234", verification_uri: `${url.origin}/login/device`, interval: 5, expires_in: 900 });
+    if (url.pathname.endsWith("/login/device/code")) {
+      deviceScopes.push(String((JSON.parse(String(init?.body ?? "{}")) as { scope?: string }).scope ?? ""));
+      return json({ device_code: "codigo-de-sondeo-sintetico", user_code: "ABCD-1234", verification_uri: `${url.origin}/login/device`, interval: 5, expires_in: 900 });
+    }
     if (url.pathname.endsWith("/login/oauth/access_token")) {
       const step = (o.device ?? ["pending", "ok"])[Math.min(polls++, (o.device ?? ["pending", "ok"]).length - 1)];
       if (step === "ok") return json({ access_token: o.token ?? "gho_tokensintetico", token_type: "bearer", scope: o.scopes ?? "read:user,user:email" });
@@ -70,7 +74,7 @@ export function createFakeGitHub(o: FakeGitHubOptions = {}) {
     }
     return json({ message: "Not Found" }, 404);
   }) as typeof fetch;
-  return { fetch: fetchImpl, calls, searches: () => searches };
+  return { fetch: fetchImpl, calls, searches: () => searches, deviceScopes };
 }
 
 /** El GitHub simulado de LINKY_GITHUB_MODE=mock: un día con trabajo en un repo público y otro privado, y un PR. */
@@ -83,8 +87,7 @@ export function mockGitHubFetch(): typeof fetch {
       { type: "PushEvent", created_at: at(15), public: false, repo: { name: "persona-demo/notas-privadas" }, payload: { ref: "refs/heads/4102-filtros", commits: [{ sha: "2".repeat(40), message: "fix: filtro por fecha", author: { email: "persona.demo@example.com" } }] } },
       { type: "PullRequestEvent", created_at: at(16), public: true, repo: { name: "equipo-demo/tablero" }, payload: { action: "opened", pull_request: { number: 7, title: "Tablero por canal AB#4102", html_url: "https://github.com/equipo-demo/tablero/pull/7", head: { ref: "feature/tablero" } } } },
     ],
-    scopes: "read:user, user:email",
+    scopes: "repo, read:org, read:user, user:email",
     device: ["ok"],
-    expiration: "2099-01-01 00:00:00 UTC",
   }).fetch;
 }

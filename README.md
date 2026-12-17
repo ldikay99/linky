@@ -181,8 +181,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `mail day [--received \| --all]` | `mail_day` | Correos del día (enviados por defecto) |
 | `dev day` / `dev repos` | `dev_day` / `dev_repos` | Commits y PRs del día; repos vinculados |
 | `dev azure [--all]` / `dev add` | `dev_azure` / `dev_add` | Busca con el token de Azure los repos donde subiste cambios y los vincula; vincula otro |
-| `github connect [--private] [--url …]` | — (inicio de sesión) | «Conectar con GitHub»: muestra un código y espera la autorización; `--token` conecta con un token con entrada oculta |
-| `github device [--check] [--private]` | `github_device` | Lo mismo para el asistente: devuelve el código y el enlace, y revisa si ya se autorizó |
+| `github connect [--url …]` | — (inicio de sesión) | «Conectar con GitHub»: muestra un código y espera la autorización (ve todo lo de la cuenta); `--token` conecta con un token con entrada oculta (ve lo que el token permita). Linky solo lee: nunca crea, cambia ni borra nada en GitHub |
+| `github device [--check]` | `github_device` | Lo mismo para el asistente: devuelve el código y el enlace, y revisa si ya se autorizó |
 | `github status` / `github emails` | `github_status` / `github_emails` | Cuentas de GitHub y su acceso; correos con que haces commits (agregar o quitar) |
 | `github disconnect` | — (configuración) | Olvida una cuenta de GitHub y su acceso |
 | `chat status` / `chat read` | `chat_status` / `chat_read` | Chat de reporte y sus últimos mensajes |

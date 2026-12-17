@@ -102,7 +102,7 @@ export const Schemas = {
     token: z.string().trim().min(20, { error: MSG.githubToken }).max(400, { error: MSG.githubToken }).regex(/^[A-Za-z0-9_]+$/, { error: MSG.githubToken }),
     url: z.string().trim().max(LIMITS.pathChars).refine((v) => !v || /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v), { error: MSG.githubUrl }).optional(),
   }),
-  githubDevice: z.object({ private: z.boolean().default(false), url: z.string().trim().max(LIMITS.pathChars).refine((v) => !v || /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v), { error: MSG.githubUrl }).optional() }),
+  githubDevice: z.object({ url: z.string().trim().max(LIMITS.pathChars).refine((v) => !v || /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v), { error: MSG.githubUrl }).optional() }),
   githubAccount: z.object({ login: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9-]+$/, { error: MSG.invalid }), host: z.string().trim().min(1).max(200).regex(/^[a-z0-9.:-]+$/i, { error: MSG.invalid }) }),
   githubEmail: z.object({
     login: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9-]+$/, { error: MSG.invalid }),

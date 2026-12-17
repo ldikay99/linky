@@ -40,7 +40,7 @@ En este orden; pregunta solo lo que falte.
 6. Opcional, si desarrolla: `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin
    carpetas ni rutas); muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`. Si
    también sube a GitHub (de empresa o personal): `github device` le da un código para github.com/login/device y
-   `github device --check` termina; con varias cuentas, una por vez. Linky solo lee.
+   `github device --check` termina; con varias cuentas, una por vez. Linky solo lee: nunca crea, cambia ni borra nada en GitHub.
 7. `doctor` debe quedar en verde (chat y actualizaciones de Linky son informativos: no lo hacen fallar).
 
 ## Uso diario

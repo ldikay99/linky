@@ -28,7 +28,7 @@ const INFO: Record<ConnectorId, { name: string; description: string; optional: b
   ripor: { name: "Ripor", description: "Reporte diario de horas.", optional: false },
   chat: { name: "Google Chat", description: "Mensajes de inicio y cierre de jornada (opcional).", optional: true },
   dev: { name: "Repositorios", description: "Tus repos de Azure: commits y PR como evidencia, si desarrollas (opcional).", optional: true },
-  github: { name: "GitHub", description: "Tus commits y PR en GitHub, de empresa o personales, como evidencia (opcional). Solo lectura.", optional: true },
+  github: { name: "GitHub", description: "Tus commits y PR en GitHub, de empresa o personales, como evidencia (opcional). Linky solo lee.", optional: true },
 };
 /** Comprobaciones del diagnóstico que son de cada conector. */
 const AREA: Record<ConnectorId, RegExp> = { azure: /^azure(?! (sprint|ceco))/, google: /^google/, ripor: /^ripor/, chat: /^chat/, dev: /^dev/, github: /^github /};
@@ -485,7 +485,7 @@ export function createConnectors() {
     return r;
   }
   /** Empieza: el código corto y el enlace. El código de sondeo queda cifrado en la bóveda de la persona. */
-  const githubDeviceStart = (ws: Workspace, input: { private: boolean; url?: string }, clientId: string) => cli(ws, ["github", "device", ...(input.private ? ["--private"] : []), ...ghUrl(input.url)], { timeoutMs: 60_000, env: { [GITHUB_CLIENT_ID_ENV]: clientId } });
+  const githubDeviceStart = (ws: Workspace, input: { url?: string }, clientId: string) => cli(ws, ["github", "device", ...ghUrl(input.url)], { timeoutMs: 60_000, env: { [GITHUB_CLIENT_ID_ENV]: clientId } });
   async function githubDeviceCheck(user: UserRow, ws: Workspace, url: string | undefined, clientId: string) {
     const r = await cli(ws, ["github", "device", "--check", ...ghUrl(url)], { timeoutMs: 60_000, env: { [GITHUB_CLIENT_ID_ENV]: clientId } });
     if ((r.json as { estado?: string } | null)?.estado === "conectado") invalidate(user, "github");

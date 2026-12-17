@@ -27,7 +27,7 @@ vi.mock("../agent/lib/cli/riporHttp.js", () => ({
   futureDateBlocker: () => undefined,
   openRiporHttpFresh: async () => ({ adapter: { reportsForDate: async () => [{ id: 1, hours: 4, description: "Avance", evidence: "x" }] } }),
 }));
-vi.mock("../agent/lib/cli/devCmd.js", () => ({ devDay: async () => ({ commits: [], prs: [], errores: [] }) }));
+vi.mock("../agent/lib/cli/devCmd.js", async (original) => ({ ...(await original<typeof import("../agent/lib/cli/devCmd.js")>()), devDay: async () => ({ commits: [], prs: [], errores: [] }) }));
 
 const { runDay } = await import("../agent/lib/cli/dayCmd.js");
 

@@ -25,12 +25,12 @@ npm run linky -- dev add --repo "<proyecto/nombre>"
 
 ## GitHub (una vez por cuenta)
 
-De empresa o personal, en repos suyos, de otros o de organizaciones. Linky solo lee.
+De empresa o personal, en repos suyos, de otros o de organizaciones. Linky solo lee: nunca crea, cambia ni borra nada en
+GitHub, sin importar los permisos del acceso.
 
 ```bash
-npm run linky -- github connect                 # «Conectar con GitHub»: código para github.com/login/device
-npm run linky -- github connect --private       # también repos privados (GitHub pide «repo»; Linky solo lee)
-npm run linky -- github connect --token         # alterna: un token (fine-grained o clásico), con entrada oculta
+npm run linky -- github connect                 # «Conectar con GitHub»: código para github.com/login/device; ve todo lo de la cuenta
+npm run linky -- github connect --token         # alterna: un token (fine-grained o clásico), con entrada oculta; ve lo que permita
 npm run linky -- github connect --url https://github.tu-empresa.com   # GitHub Enterprise
 npm run linky -- github emails --add <correo>   # commits hechos con otro correo
 npm run linky -- github status
@@ -39,8 +39,9 @@ npm run linky -- github status
 Con el asistente: `github_device` devuelve el código y el enlace; muéstraselos a la persona y, cuando diga que
 autorizó, `github_device` con `check=true` (respeta el intervalo que devuelve). El trabajo se busca por su login y sus
 correos, no por repo: búsqueda de commits (rama principal), eventos de push (cualquier rama) y PR que abrió, revisó o
-fusionó. Cada día se pide una vez y queda en caché (5 minutos si es hoy): la búsqueda de GitHub admite 30 consultas por
-minuto.
+fusionó. Los límites son los de la API de GitHub: Linky respeta sus encabezados (espera y reintenta), guarda cada día en
+caché (5 minutos si es hoy) y repite consultas con ETag, que no gastan cuota. Si un token no alcanza algo (repos privados,
+correos u organizaciones), `github_status` lo dice en `noAlcanza`.
 
 `dev scan --root "<carpeta>"` (carpetas locales) queda para quien usa el CLI en su equipo con repos en otro servicio.
 

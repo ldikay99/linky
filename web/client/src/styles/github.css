@@ -62,3 +62,9 @@
   font-size: var(--fs-sm);
   font-weight: 600;
 }
+.gh-readonly {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+}

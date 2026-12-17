@@ -75,7 +75,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Hojas de cálculo de Google | Las celdas aprobadas |
-| GitHub | Solo consultas de lectura con el acceso de la persona; nunca escribe |
+| GitHub | Solo consultas de lectura con el acceso de la persona. Linky solo lee: nunca crea, cambia ni borra nada en GitHub (el cliente bloquea cualquier escritura antes de enviarla) |
 | Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio, su transcripción si el servidor transcribe; de un video, solo su nombre, duración y peso) y resultados de herramientas del turno; nunca secretos |
 | El mismo proveedor, para revisar el uso | Cada mensaje con un extracto de los anteriores, el texto que el asistente va a escribir o enviar, y los recuerdos. No los mensajes que una persona le escribe a otra a mano |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |

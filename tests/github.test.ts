@@ -15,7 +15,11 @@ import {
   GitHubRateError,
   boardRefs,
   describeToken,
-  deviceScopes,
+  DEVICE_SCOPES,
+  assertGitHubReadOnly,
+  createGitHubClient,
+  GitHubWriteBlocked,
+  readOnlyFetch,
   githubDayFor,
   githubHost,
   pollDeviceFlow,
@@ -165,10 +169,11 @@ describe("el trabajo de un día", () => {
 });
 
 describe("«Conectar con GitHub» (acceso por dispositivo)", () => {
-  it("pide lo mínimo y, con la casilla de privados, también repo; maneja espera, «más despacio», vencimiento y rechazo", async () => {
-    expect([deviceScopes(false), deviceScopes(true)]).toEqual(["read:user user:email", "repo read:user user:email"]);
+  it("pide ver todo lo de la cuenta (público, privado y organizaciones); maneja espera, «más despacio», vencimiento y rechazo", async () => {
+    expect(DEVICE_SCOPES).toBe("repo read:org read:user user:email");
     const gh = createFakeGitHub({ device: ["pending", "slow_down", "ok"] });
-    const s = await startDeviceFlow({ host: "github.com", clientId: "id-sintetico", privados: true, fetchImpl: gh.fetch });
+    const s = await startDeviceFlow({ host: "github.com", clientId: "id-sintetico", fetchImpl: gh.fetch });
+    expect(gh.deviceScopes).toEqual([DEVICE_SCOPES]);
     expect(s).toMatchObject({ code: "ABCD-1234", url: "https://github.com/login/device", interval: 5 });
     const poll = () => pollDeviceFlow({ host: "github.com", clientId: "id-sintetico", device: s.device, fetchImpl: gh.fetch });
     expect(await poll()).toEqual({ pending: true, slowDown: false });
@@ -176,6 +181,108 @@ describe("«Conectar con GitHub» (acceso por dispositivo)", () => {
     expect(await poll()).toEqual({ token: "gho_tokensintetico" });
     await expect(pollDeviceFlow({ host: "github.com", clientId: "x", device: "y", fetchImpl: createFakeGitHub({ device: ["expired"] }).fetch })).rejects.toThrow(/venció/);
     await expect(pollDeviceFlow({ host: "github.com", clientId: "x", device: "y", fetchImpl: createFakeGitHub({ device: ["denied"] }).fetch })).rejects.toThrow(/Se canceló/);
+  });
+});
+
+describe("solo lectura, sin importar los permisos del token", () => {
+  // Un token simulado con todos los permisos: aun así nada que no sea leer sale de Linky.
+  const all = () => createFakeGitHub({ token: "ghp_todoslospermisos", scopes: "repo, admin:org, delete_repo, workflow, write:packages, admin:repo_hook, user" });
+
+  it("POST, PATCH, PUT y DELETE a la API se bloquean antes de salir", async () => {
+    const gh = all();
+    const client = createGitHubClient({ host: "github.com", token: "ghp_todoslospermisos", fetchImpl: gh.fetch });
+    for (const [method, route] of [["POST", "/repos/equipo-demo/tablero/issues"], ["PATCH", "/repos/equipo-demo/tablero"], ["PUT", "/repos/equipo-demo/tablero/contents/a.txt"], ["DELETE", "/repos/equipo-demo/tablero"], ["POST", "/user/repos"]] as const) {
+      await expect(client.request(method, route, { title: "x" })).rejects.toThrow(GitHubWriteBlocked);
+    }
+    expect(gh.calls).toEqual([]);
+    // Leer sí sale.
+    expect((await client.ok("/user")).status).toBe(200);
+    expect(gh.calls).toEqual(["GET /user"]);
+  });
+
+  it("el candado también está en el fetch: aunque alguien lo llame directo, no sale", async () => {
+    const gh = all();
+    const f = readOnlyFetch(gh.fetch);
+    for (const method of ["POST", "PATCH", "PUT", "DELETE"]) await expect(f("https://api.github.com/repos/equipo-demo/tablero/git/refs", { method, body: "{}" })).rejects.toThrow(GitHubWriteBlocked);
+    await expect(f(new Request("https://api.github.com/user/repos", { method: "POST", body: "{}" }))).rejects.toThrow(GitHubWriteBlocked);
+    // Los pasos del acceso por dispositivo son los únicos POST, y solo en github.com (o el servidor de Enterprise), no en la API.
+    expect(() => assertGitHubReadOnly("https://github.com/login/device/code", { method: "POST" })).not.toThrow();
+    expect(() => assertGitHubReadOnly("https://github.empresa-demo.com/login/oauth/access_token", { method: "POST" })).not.toThrow();
+    expect(() => assertGitHubReadOnly("https://api.github.com/login/device/code", { method: "POST" })).toThrow(GitHubWriteBlocked);
+    expect(() => assertGitHubReadOnly("https://github.com/login/device/code?x=1", { method: "POST" })).toThrow(GitHubWriteBlocked);
+    expect(gh.calls).toEqual([]);
+  });
+
+  it("GraphQL: solo consultas; mutation y subscription se rechazan antes de enviarse", () => {
+    const gql = (query: string) => () => assertGitHubReadOnly("https://api.github.com/graphql", { method: "POST", body: JSON.stringify({ query }) });
+    expect(gql("query { viewer { login } }")).not.toThrow();
+    expect(gql("{ viewer { login } }")).not.toThrow();
+    expect(gql('mutation { addStar(input: {starrableId: "x"}) { clientMutationId } }')).toThrow(GitHubWriteBlocked);
+    expect(gql("  MUTATION { deleteRepository }")).toThrow(GitHubWriteBlocked);
+    expect(gql("subscription { x }")).toThrow(GitHubWriteBlocked);
+    expect(gql("")).toThrow(GitHubWriteBlocked);
+    expect(() => assertGitHubReadOnly("https://api.github.com/graphql", { method: "POST", body: "no es json" })).toThrow(GitHubWriteBlocked);
+  });
+});
+
+describe("límites de la API y ETag", () => {
+  const headers = (h: Record<string, string>) => ({ "content-type": "application/json", ...h });
+  it("espera lo que pide GitHub (retry-after, límite secundario y reset cercano) y reintenta; si pide demasiado, lo dice", async () => {
+    const waits: number[] = [];
+    let n = 0;
+    const steps = [
+      () => new Response(JSON.stringify({ message: "You have exceeded a secondary rate limit" }), { status: 403, headers: headers({ "retry-after": "7" }) }),
+      () => new Response(JSON.stringify({ message: "You have exceeded a secondary rate limit" }), { status: 403, headers: headers({}) }),
+      () => new Response(JSON.stringify({ message: "API rate limit exceeded" }), { status: 429, headers: headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(1_000 + 30) }) }),
+      () => new Response(JSON.stringify({ login: "persona-demo" }), { status: 200, headers: headers({}) }),
+    ];
+    const client = createGitHubClient({ host: "github.com", token: "t", fetchImpl: (async () => steps[n++]()) as typeof fetch, sleep: async (ms) => void waits.push(ms), now: () => 1_000_000 });
+    expect((await client.ok("/user")).json).toEqual({ login: "persona-demo" });
+    expect(waits).toEqual([7_000, 60_000, 30_000]);
+    const far = createGitHubClient({ host: "github.com", token: "t", fetchImpl: (async () => new Response("{}", { status: 403, headers: headers({ "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(1_000 + 1800) }) })) as typeof fetch, sleep: async () => undefined, now: () => 1_000_000 });
+    await expect(far.ok("/user")).rejects.toThrow(/en 30 minutos/);
+  });
+
+  it("repite consultas con If-None-Match: un 304 no gasta cuota y devuelve lo guardado, sin el token en disco", async () => {
+    const seen: Array<string | null> = [];
+    const f = (async (_u: string, init?: RequestInit) => {
+      const inm = new Headers(init?.headers).get("if-none-match");
+      seen.push(inm);
+      return inm === '"v1"' ? new Response(null, { status: 304 }) : new Response(JSON.stringify([{ id: 1 }]), { status: 200, headers: headers({ etag: '"v1"' }) });
+    }) as typeof fetch;
+    const etagDir = path.join(dataDir, "etag");
+    const client = createGitHubClient({ host: "github.com", token: "ghp_secretodeprueba", fetchImpl: f, etagDir });
+    expect((await client.get("/users/persona-demo/events")).json).toEqual([{ id: 1 }]);
+    expect((await client.get("/users/persona-demo/events")).json).toEqual([{ id: 1 }]);
+    expect(seen).toEqual([null, '"v1"']);
+    const { readdir } = await import("node:fs/promises");
+    for (const name of await readdir(etagDir)) expect(await readFile(path.join(etagDir, name), "utf8")).not.toContain("ghp_secretodeprueba");
+  });
+
+  it("sin topes propios: sigue las páginas hasta que GitHub termina", async () => {
+    const many = Array.from({ length: 230 }, (_, i) => ({ sha: (i + 1).toString(16).padStart(40, "0"), message: `commit ${i}`, date: at("10:00"), repo: "equipo-demo/tablero" }));
+    const pages: number[] = [];
+    const base = createFakeGitHub({ token: "ghp_sintetico", searchCommits: many });
+    const paged = (async (input: string, init?: RequestInit) => {
+      const u = new URL(input);
+      if (u.pathname === "/search/commits") {
+        const page = Number(u.searchParams.get("page") ?? 1);
+        pages.push(page);
+        const r = await base.fetch(input, init);
+        const j = (await r.json()) as { items: unknown[] };
+        return new Response(JSON.stringify({ ...j, items: j.items.slice((page - 1) * 100, page * 100) }), { status: 200, headers: headers({}) });
+      }
+      return base.fetch(input, init);
+    }) as typeof fetch;
+    const r = await githubDayFor({ account: account(), token: "ghp_sintetico", dateYmd: DAY, timeZone: TZ, fetchImpl: paged, dataDir });
+    expect(pages).toEqual([1, 2, 3]);
+    expect(r.commits).toHaveLength(230);
+  });
+
+  it("con un token que no ve lo privado ni los correos, lo dice sin fallar", async () => {
+    const me = await describeToken({ host: "github.com", token: "ghp_corto", fetchImpl: createFakeGitHub({ token: "ghp_corto", scopes: "read:user", noEmails: true }).fetch });
+    expect(me.privados).toBe("no");
+    expect(me.limites).toEqual(["este token no ve repos privados", "este token no deja leer tus correos", "este token no ve tus organizaciones"]);
   });
 });
 
@@ -202,7 +309,7 @@ describe("unido con Azure Repos y las carpetas locales", () => {
     expect(r.commits.map((c) => c.sha)).toContain(sha("f"));
     const shown = devView(r, [4103]);
     expect(shown.commits.find((c) => c.commit === sha("f").slice(0, 8))).toMatchObject({ fuente: "github", tasks: [4103] });
-  });
+  }, 60_000);
 
   it("sin el token de una cuenta lo dice y lo demás sigue", async () => {
     await saveGitHubAccounts([account()], dataDir);
