@@ -12,6 +12,7 @@ import type { Ai } from "../ai/providers.js";
 import { isExpected } from "../errors.js";
 import type { RequestRow, Store, UserRow } from "../store/db.js";
 import type { AutomationRow, RunBody } from "../store/work.js";
+import type { Uso } from "../uso/index.js";
 import { outcomeOf, type azureWork } from "./azureWork.js";
 import type { People } from "./people.js";
 import { judge, type RuleInput, type Verdict } from "./requestRule.js";
@@ -32,6 +33,7 @@ export type RuleDeps = {
   now: () => number;
   judge?: (model: LanguageModel, input: RuleInput) => Promise<Verdict>;
   log?: { warn(o: unknown, msg: string): void };
+  uso?: Uso;
 };
 
 export function leaderRule(deps: RuleDeps) {
@@ -56,6 +58,7 @@ export function leaderRule(deps: RuleDeps) {
     };
     const model = deps.ai.modelFor?.(leader.id, "chat") ?? deps.ai.model;
     if (!model) return finish("fallida", { detail: [`No hay una inteligencia artificial conectada: la solicitud de ${nameOf(from)} te espera en Mensajes.`] });
+    if (deps.uso && !(await deps.uso.empezar(leader.id))) return finish("fallida", { detail: [`Llegaste a tu tope de uso del asistente por hoy: la solicitud de ${nameOf(from)} te espera en Mensajes.`] });
     const before = (await store.runs(leader.id, { automationId: a.id, limit: 60 })).filter((r) => r.body.requestId === request.id);
     if (before.some((r) => r.status === "espera")) return; // ya hay una HU lista esperando al líder
     try {
@@ -73,6 +76,8 @@ export function leaderRule(deps: RuleDeps) {
       if (!v.cumple || noHu || (task ? !v.tasks.some((t) => t.titulo.trim()) : !v.titulo.trim())) {
         const falta = v.falta.join("; ") || (noHu ? "la HU donde va la Task" : "completar los criterios");
         if (before.length >= MAX_ASKS) return finish("fallida", { detail: [`Después de ${before.length} intentos, a la solicitud de ${nameOf(from)} todavía le falta: ${falta}.`] });
+        // Lo escribió el modelo y lo lee otra persona: sin revisar, va la pregunta fija.
+        if (v.pregunta.trim() && deps.uso && (await deps.uso.revisar(leader.id, v.pregunta, "Mensaje a otra persona")) !== "bien") v.pregunta = "";
         await people.sendAuto(leader, from, v.pregunta.trim() || `Para crearla falta: ${falta}.`);
         return finish("hecha", { detail: [`A la solicitud de ${nameOf(from)} le falta: ${falta}. Linky ya se lo preguntó.`] }, true);
       }
@@ -88,7 +93,7 @@ export function leaderRule(deps: RuleDeps) {
         await people.sendAuto(leader, from, "Tu solicitud ya tiene todo. La termina de crear tu líder.");
         return finish("fallida", { detail: [`La solicitud de ${nameOf(from)} cumple, pero ${what.charAt(0).toLowerCase()}${what.slice(1)} no se ${many ? "pudieron" : "pudo"} preparar: ${blocked.join(" ")}`] });
       }
-      const twin = plan.avisos.find((x) => /^Ya existe/.test(x));
+      const twin = plan.avisos.find((x) => /^Ya existe/.test(x)) ?? ((await azure.check(leader, plan.file)) === "sin_revisar" ? "No se pudo revisar su contenido en este momento." : undefined);
       if (rule.modo === "preparar" || twin) {
         await people.sendAuto(leader, from, `Tu solicitud ya tiene todo. ${what} ${many ? "quedaron listas y esperan" : "quedó lista y espera"} la aprobación de tu líder.`);
         return finish("espera", { detail: [...plan.lines, ...plan.avisos], file: plan.file, snapshot: plan.snapshot, ...(task ? { tasks: true } : {}), why: twin ?? `${nameOf(from)} pidió ${task ? "una Task" : "una HU"} y cumple tus criterios.` });

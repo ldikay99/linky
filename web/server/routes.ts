@@ -37,6 +37,8 @@ import { registerAdminRoutes } from "./security/admin.js";
 import type { Argon2Params } from "./security/password.js";
 import { createAiHub, isAiHub } from "./ai/hub.js";
 import { registerAiRoutes } from "./ai/routes.js";
+import { createUso } from "./uso/index.js";
+import { registerUsoRoutes } from "./uso/routes.js";
 
 const VERSION = "0.1.0";
 
@@ -80,7 +82,8 @@ export function registerRoutes(
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
   const ai = isAiHub(input.ai) ? input.ai : createAiHub({ config: input.config, store: input.store, base: input.ai });
-  const deps = { ...input, ai, connections: connectors.lines };
+  const uso = createUso({ config: input.config, store: input.store, ai, files: input.files });
+  const deps = { ...input, ai, uso, connections: connectors.lines };
   const { store, files, workspaces, config } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
   const hours = deps.hours ?? createHoursReports();
@@ -91,6 +94,7 @@ export function registerRoutes(
     store,
     tenancy: config.tenancy,
     ai,
+    uso,
     workspaceFor: (u) => workspaces.forUser(u),
     log: app.log,
     ...deps.workOptions,
@@ -202,7 +206,8 @@ export function registerRoutes(
   app.get("/api/memory", async (req) => {
     const u = user(req);
     return {
-      facts: (await store.memories(u.id, "fact", 500)).map((m) => ({ id: m.id, text: m.text, createdAt: m.createdAt })),
+      // ignorado: quiere cambiar quién es Linky o sus reglas, así que no se usa; la persona decide si lo borra.
+      facts: (await store.memories(u.id, "fact", 500)).map((m) => ({ id: m.id, text: m.text, createdAt: m.createdAt, ...(uso.ignorado(m.text) ? { ignorado: true } : {}) })),
       chunks: await store.countMemories(u.id, "chunk"),
       semantic: deps.memory.semantic,
     };
@@ -211,6 +216,7 @@ export function registerRoutes(
   app.post("/api/memory", perMinute(30), async (req, reply) => {
     const body = parse(memorySchema, req.body, reply);
     if (!body) return;
+    if (!(await uso.guardable(user(req).id, body.text))) return bad(reply, MSG.memoryIdentity, 422);
     const r = await deps.memory.remember(user(req).id, body.text);
     if (!r.ok) return bad(reply, r.reason === "secreto" ? MSG.memorySecret : MSG.memoryEmpty);
     return { ok: true, id: r.id, duplicate: Boolean(r.duplicate) };
@@ -569,10 +575,11 @@ export function registerRoutes(
   // ---- personas (solo admin)
   registerAdminRoutes(app, { store, passwordParams: deps.passwordParams, onDisabled: (id) => (work.live.drop(id), jobs.stopAll(id, "stop")) });
   registerWorkRoutes(app, work);
-  registerAzureRoutes(app, { store, workspaces, requests: work.people.requests });
+  registerAzureRoutes(app, { store, workspaces, requests: work.people.requests, uso });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });
+  registerUsoRoutes(app, { store, config, uso });
   return { jobs, work, reminders, google, keepRipor };
 }

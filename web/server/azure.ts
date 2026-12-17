@@ -15,13 +15,16 @@ import { manageReason } from "./linky/permissions.js";
 import type { Requests } from "./linky/requests.js";
 import { cli, type CliResult, type createWorkspaces } from "./linky/workspace.js";
 import type { Store } from "./store/db.js";
+import type { Uso } from "./uso/index.js";
+import { textosDeArchivo } from "./uso/salientes.js";
+import { DANINO } from "./work/azureWork.js";
 
 const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 /** Una propuesta sin aplicar se olvida: Azure ya pudo cambiar. */
 const KEEP_MS = 30 * 60_000;
 const MAX_OPEN = 10;
 
-export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; workspaces: ReturnType<typeof createWorkspaces>; requests: Requests }) {
+export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; workspaces: ReturnType<typeof createWorkspaces>; requests: Requests; uso?: Uso }) {
   const { store, workspaces, requests } = deps;
   const run = (req: FastifyRequest, args: string[], timeoutMs = 120_000) => cli(workspaces.forUser(req.user!), ["azure", ...args], { timeoutMs });
   const failed = (r: CliResult) => cliError(r.text);
@@ -78,6 +81,12 @@ export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; 
     if (!b) return;
     const p = open.get(b.snapshot);
     if (!p || p.user !== req.user!.id || Date.now() - p.at > KEEP_MS) return bad(reply, "Esta propuesta ya no está vigente: prepárala de nuevo.", 409);
+    // Lo aplica la persona con su clic: si la revisión no contesta, sigue.
+    if (deps.uso && (await deps.uso.salida(req.user!.id, "azure_manage_apply", "Panel de Azure", (await textosDeArchivo(p.file)) ?? [])) === "danino") {
+      await drop(b.snapshot);
+      return bad(reply, DANINO, 422);
+    }
+    if (!open.has(b.snapshot)) return bad(reply, "Esta propuesta ya no está vigente: prepárala de nuevo.", 409);
     open.delete(b.snapshot); // una sola vez, aunque haya dos clics
     const r = await run(req, ["manage", "apply", "--approve", `--snapshot=${b.snapshot}`, `--preview=${p.file}`], 300_000);
     const j = r.json as AzureApplied | null;

@@ -7,13 +7,15 @@ import { homedir } from "node:os";
 import path from "node:path";
 import { z } from "zod";
 import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
-import { LIMITS } from "../shared/limits.js";
+import { LIMITS, USO_TOPES } from "../shared/limits.js";
 import { parseChatWebhook } from "./backup/chat-alerts.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
 /** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
 export const AI_KEY_ENV = { openai: "OPENAI_API_KEY", anthropic: "ANTHROPIC_API_KEY", google: "GOOGLE_GENERATIVE_AI_API_KEY", mistral: "MISTRAL_API_KEY", deepseek: "DEEPSEEK_API_KEY" } as const;
 export type ProviderId = z.infer<typeof Provider>;
+
+const tope = (k: keyof typeof USO_TOPES) => z.coerce.number().int().min(USO_TOPES[k].min).max(USO_TOPES[k].max).default(USO_TOPES[k].def);
 
 const Env = z.object({
   NODE_ENV: z.string().default("production"),
@@ -58,6 +60,12 @@ const Env = z.object({
   LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(16),
   /** Presupuesto de contexto (caracteres) que se envía al modelo; lo más antiguo se resume. ~3,5 caracteres por token. */
   LINKY_AI_CONTEXT_CHARS: z.coerce.number().int().min(20_000).max(2_000_000).default(140_000),
+  /** Topes de uso (shared/limits.ts). Lo que el admin guarde en el panel Inteligencia artificial tiene prioridad. */
+  LINKY_AI_MAX_OUTPUT_TOKENS: tope("salida"),
+  LINKY_AI_ATTACHMENT_CHARS: tope("adjuntos"),
+  LINKY_AI_STEP_CHARS: tope("paso"),
+  LINKY_AI_CALLS_PER_TURN: tope("llamadas"),
+  LINKY_AI_DAILY_TOKENS: tope("diario"),
   /** Embeddings para la memoria: auto (el del proveedor si lo tiene), none (búsqueda por palabras) o uno explícito. */
   LINKY_EMBED_PROVIDER: z.enum(["auto", "none", "openai", "google", "vertex", "mistral"]).default("auto"),
   LINKY_EMBED_MODEL: z.string().optional(),
@@ -214,7 +222,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     },
     sessionMs: e.LINKY_WEB_SESSION_HOURS * 3600_000,
     idleMs: Math.min(e.LINKY_WEB_IDLE_HOURS, e.LINKY_WEB_SESSION_HOURS) * 3600_000,
-    ai: { provider: e.LINKY_AI_PROVIDER, model: e.LINKY_AI_MODEL, maxSteps: e.LINKY_AI_MAX_STEPS, contextChars: e.LINKY_AI_CONTEXT_CHARS },
+    ai: {
+      provider: e.LINKY_AI_PROVIDER,
+      model: e.LINKY_AI_MODEL,
+      maxSteps: e.LINKY_AI_MAX_STEPS,
+      contextChars: e.LINKY_AI_CONTEXT_CHARS,
+      topes: { salida: e.LINKY_AI_MAX_OUTPUT_TOKENS, adjuntos: e.LINKY_AI_ATTACHMENT_CHARS, paso: e.LINKY_AI_STEP_CHARS, llamadas: e.LINKY_AI_CALLS_PER_TURN, diario: e.LINKY_AI_DAILY_TOKENS },
+    },
     embed: { provider: e.LINKY_EMBED_PROVIDER, model: e.LINKY_EMBED_MODEL },
     stt: { provider: e.LINKY_STT_PROVIDER, model: e.LINKY_STT_MODEL },
   };

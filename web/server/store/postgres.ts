@@ -42,6 +42,7 @@ import {
 } from "./types.js";
 
 type Row = Record<string, unknown>;
+const auditRow = (r: Row) => ({ id: Number(r.id), userId: r.user_id ? String(r.user_id) : null, action: String(r.action), detail: r.detail === null ? null : String(r.detail), at: (r.at as Date).getTime() });
 type Db = Pick<pg.PoolClient, "query">;
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -290,13 +291,12 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     },
 
     async auditEntries(limit) {
-      return ((await pool.query("SELECT id, user_id, action, detail, at FROM audit ORDER BY at DESC, id DESC LIMIT $1", [limit])).rows as Row[]).map((r) => ({
-        id: Number(r.id),
-        userId: r.user_id ? String(r.user_id) : null,
-        action: String(r.action),
-        detail: r.detail === null ? null : String(r.detail),
-        at: ms(r.at),
-      }));
+      return ((await pool.query("SELECT id, user_id, action, detail, at FROM audit ORDER BY at DESC, id DESC LIMIT $1", [limit])).rows as Row[]).map(auditRow);
+    },
+
+    async auditOf(actions, limit) {
+      if (!actions.length) return [];
+      return ((await pool.query("SELECT id, user_id, action, detail, at FROM audit WHERE action = ANY($1::text[]) ORDER BY at DESC, id DESC LIMIT $2", [actions, limit])).rows as Row[]).map(auditRow);
     },
 
     async usersWithAudit(actions) {

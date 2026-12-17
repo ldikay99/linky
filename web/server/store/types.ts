@@ -132,6 +132,8 @@ export type StoredHistory = {
   /** Herramientas a la vista en la conversación, en orden, y reglas que trajo el propio asistente (ver ai/select.ts). */
   tools?: string[];
   rules?: string[];
+  /** Último aviso de archivos que no se leyeron completos, para no repetirlo en cada mensaje (ver uso/datos.ts). */
+  sinLeer?: string;
   /** Hasta qué mensaje los resultados de herramientas viajan recortados (ver chat/engine.ts). */
   trimmedUpTo?: number;
 };
@@ -175,6 +177,8 @@ export interface Store extends AccessStore, AiStore, WorkStore, PuenteStore {
 
   /** Lo más reciente primero. */
   auditEntries(limit: number): Promise<AuditRow[]>;
+  /** Solo las de estas acciones, lo más reciente primero. */
+  auditOf(actions: string[], limit: number): Promise<AuditRow[]>;
   /** Personas con al menos una entrada de auditoría de alguna de estas acciones (solo quién, nunca el detalle). */
   usersWithAudit(actions: string[]): Promise<Set<string>>;
 
