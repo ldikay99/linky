@@ -15,7 +15,7 @@ npm run linky -- day --mail                              # incluido en el resume
 ```
 
 Devuelve por correo: hora, asunto, personas, fragmento y enlace al hilo. Usa la sesión de Google del perfil de Linky
-(`google login`). El día se cuenta en la zona de la jornada (Colombia por defecto, `LINKY_TZ`). Herramienta MCP:
+(`google login`) o, en la web, la cuenta que conectó en **Conectores → Google** (por el puente, sin fragmento). El día se cuenta en la zona de la jornada (Colombia por defecto, `LINKY_TZ`). Herramienta MCP:
 `mail_day` (`box`: `sent`, `received` o `all`).
 
 ## Fallas

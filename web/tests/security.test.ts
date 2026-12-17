@@ -171,7 +171,7 @@ describe("conectores desde doctor", () => {
     expect(c("chat")).toMatchObject({ state: "optional", details: ["Opcional: el chat de reporte no está configurado."] });
     const all = JSON.stringify(r);
     expect(all).not.toMatch(/playwright|npm |google:|setup:|chat:|sesión: Sin/);
-    expect(r.problems).toEqual(["El navegador de Linky no está disponible en este servidor: Gmail y Google Chat funcionan solo desde Linky en tu equipo."]);
+    expect(r.problems).toEqual(["El navegador de Linky no está disponible: instala Google Chrome en este equipo."]);
   });
   it("Google con la dirección iCal: Calendar conectado sin la sesión del navegador, sin detalles técnicos", () => {
     const google = (checks: Parameters<typeof mapDoctor>[0]) => mapDoctor(checks).connectors.find((c) => c.id === "google")!;

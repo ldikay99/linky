@@ -13,7 +13,7 @@ import { APPROVALS, buildToolSet, compact, pairsOf, toolDocs } from "../server/l
 import type { StoredHistory } from "../server/store/db.js";
 import type { Role } from "../shared/roles.js";
 
-const docsFor = (role: Role) => toolDocs(buildToolSet({ user: { role }, teamHours: async () => 0, requests: {}, work: {} } as never));
+const docsFor = (role: Role) => toolDocs(buildToolSet({ user: { role }, teamHours: async () => 0, requests: {}, work: {}, sheets: {} } as never));
 const DOCS = docsFor("lider");
 const said = (...texts: string[]): StoredHistory => ({ messages: texts.map((t, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: t }] })), previews: {} });
 const pick = (h: StoredHistory, extra?: string[]) => select(h, DOCS, { pairs: pairsOf, extra });
@@ -44,6 +44,8 @@ const SAMPLE: Array<[string, string]> = [
   ["faltan las fechas de entrega planeada de mis tareas, ponlas", "azure_task_target_apply"],
   ["cuál es el código de proyecto CECO de este cliente", "azure_ceco"],
   ["did I break any rule of the area in this sprint?", "report_rules"],
+  ["qué dice mi fila en la hoja de cálculo del cronograma", "hoja_leer"],
+  ["pon un 3 en la celda del martes de la hoja de cálculo", "hoja_preparar"],
 ];
 
 describe("herramientas según lo que se pide", () => {

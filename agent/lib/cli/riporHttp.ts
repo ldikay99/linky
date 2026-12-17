@@ -4,6 +4,7 @@
  */
 import path from "node:path";
 import type { RiporUiAdapter } from "../browser/adapter.js";
+import { browserForbidden } from "../browser/shared.js";
 import { createMockRiporUiAdapter } from "../browser/adapter.js";
 import { todayYmd } from "../planning/dates.js";
 import { linkyDataDir } from "../security/paths.js";
@@ -33,6 +34,7 @@ import {
   loadRiporSession,
   openRiporHttp,
   resolveRiporSecretStore,
+  RIPOR_EXPECT_EMAIL_ENV,
   RIPOR_SESSION_INPUT_ENV,
   saveRiporSession,
   RiporSessionExpiredError,
@@ -110,6 +112,7 @@ export async function openRiporHttpFresh(profile: RiporProfile) {
   } catch (e) {
     const expired = e instanceof RiporSessionExpiredError || /No hay sesión Ripor/.test(String((e as Error).message));
     if (!expired || process.env.LINKY_RIPOR_COOKIE) throw e;
+    if (browserForbidden()) throw new LinkyError(e instanceof RiporSessionExpiredError ? "Tu sesión de Ripor venció: vuelve a conectarla en Conectores › Ripor." : "Ripor no está conectado: conéctalo en Conectores › Ripor.");
     process.stderr.write("Sesión de Ripor vencida: renovando sin ventana con tu sesión de Google…\n");
     const { loginRiporWithBrowser } = await import("../ripor/http/login.js");
     const cookies = await loginRiporWithBrowser({ headlessOnly: true });
@@ -178,6 +181,9 @@ export function draftPayloadFromFlags(a: Argv, profile: RiporProfile, now = new 
 
 /** Solo se guarda una sesión que Ripor acepta; si al leerla la renovó, queda la renovada. */
 async function verifiedSession(session: RiporSession): Promise<RiporSession> {
+  const expected = process.env[RIPOR_EXPECT_EMAIL_ENV]?.trim().toLowerCase();
+  const email = describeRiporSession(session).email?.toLowerCase();
+  if (expected && email !== expected) throw new LinkyError(`Esa sesión de Ripor es de ${email ?? "otra cuenta"}, y tu cuenta de Linky es ${expected}. Entra a Ripor con tu cuenta y repítelo.`);
   if (process.env.LINKY_RIPOR_MODE === "mock") return session;
   let cookies = session.cookies;
   const client = createRiporHttpClient({ cookies: () => cookies, onRefresh: async (jar) => void (cookies = jar) });
@@ -222,6 +228,18 @@ export async function cmdRiporLogout() {
 export async function cmdRiporSession(a: Argv, dataDir?: string) {
   const store = await resolveRiporSecretStore();
   const session = await loadRiporSession(store);
+  if (a.has("--renew")) {
+    // Mantenerla viva: una petición basta para que Ripor cambie los tokens si hace falta. No abre el navegador.
+    if (!session) return printJson({ estado: "sin_sesion" });
+    if (process.env.LINKY_RIPOR_MODE === "mock") return printJson({ estado: "viva" });
+    try {
+      const h = await openRiporHttp(await loadOrEmptyRiporProfile(dataDir), { store, dataDir });
+      await h.client.getPageData();
+      return printJson({ estado: "viva", venceElAcceso: describeRiporSession(h.session()).accessTokenExpiresAt });
+    } catch (e) {
+      return printJson({ estado: e instanceof RiporSessionExpiredError ? "vencida" : "sin_respuesta" });
+    }
+  }
   const status = describeRiporSession(session);
   let live: string | undefined;
   if (session && a.has("--check")) {

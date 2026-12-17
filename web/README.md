@@ -59,10 +59,17 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 | Servicio | Qué se pega |
 | --- | --- |
 | Azure DevOps | Su PAT |
-| Ripor | Una petición a `ripor.co/u/horas` copiada como cURL (F12 → Red); Linky guarda solo las cookies de sesión |
-| Google | Nada: **Continuar con Google** conecta Calendar y Gmail. Si el servidor no lo tiene [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), la dirección secreta de su Calendar en formato iCal (sin Gmail) |
+| Ripor | Nada: **Conectar Ripor** crea un botón de un solo uso que se pulsa en ripor.co. Alternativa: una petición copiada como cURL |
+| Google | Nada: **Conectar Google** por el [puente](../docs/PUENTE-DE-GOOGLE.md) (Calendar, Gmail y hojas de cálculo) o **Continuar con Google** si está [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), que tiene prioridad. Alternativa: la dirección secreta iCal (solo Calendar) |
+| Google Chat | El enlace entrante (webhook) del espacio; el líder puede ponerlo para su equipo. Solo envía |
 
-Google Chat usa la sesión de Google del navegador de Linky: funciona solo desde Linky en el equipo de la persona.
+Con la web publicada, los comandos corren con `LINKY_NO_BROWSER=1`: ninguno abre un navegador.
+
+**Puente de Google.** `server/puente/` recibe las vueltas del Apps Script de cada persona (`POST /api/puente/*`). Esas rutas no
+llevan sesión: cada una exige una llave por persona (se guarda su huella) o un código de un solo uso, con límite por dirección y
+por persona. Lo leído queda cifrado en la base y llega a cada comando en un archivo cifrado que dura esa llamada.
+
+**Ripor siempre conectado.** `server/puente/keepRipor.ts` usa la sesión de cada persona una vez al día para que no venza.
 
 **Estado de los conectores.** `GET /api/connectors/:id` revisa uno solo (`doctor --only <id>`) y el panel lo muestra apenas
 responde. Distingue lo que nunca se conectó, lo que venció y lo que no respondió: si una revisión falla, queda el último
@@ -88,6 +95,8 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `memoria_guardar`, `memoria_borrar`, `memoria_buscar` | Memoria de la persona: guarda o cambia un recuerdo (`reemplaza`), lo olvida, y busca en recuerdos y en sus otros chats |
 | `otro_chat` | Trae lo que se habló en otro chat de la misma persona y le muestra el enlace |
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
+| `hoja_consultar` | Filtra, agrupa, suma, cuenta, promedia, ordena y cruza sobre todas las filas de un Excel, CSV u OpenDocument adjunto; devuelve cuántas revisó. Ver [preguntar sobre una hoja](../docs/MANUAL-DE-USO.md#preguntar-sobre-una-hoja) |
+| `archivo_leer` | Lee unas páginas de un PDF o documento largo, o busca un texto en todo él; las hojas escaneadas, con un proveedor que lea imágenes. Ver [documentos largos](../docs/MANUAL-DE-USO.md#documentos-largos-escaneados-y-fotos) |
 | `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, txt, Markdown, html, rtf), de datos (Excel, CSV, JSON, XML) o una presentación, con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
 | `diagrama_crear` | De flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura, como imagen en el chat o dentro de un documento |
 | `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno creado aquí o subido (Word, Excel, PowerPoint, CSV y texto, sin tocar su diseño), lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
@@ -480,6 +489,7 @@ Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás d
 | Crear cuenta o contraseña nueva (admin) | 30 |
 | Chat | 40 |
 | Subir adjunto | 60 |
+| Buscar dentro de un adjunto | 120 |
 | Transcribir (un trozo de dictado) | 30 |
 | Conectores | 10 a 30 |
 | Memoria: guardar / borrar toda | 30 / 5 |

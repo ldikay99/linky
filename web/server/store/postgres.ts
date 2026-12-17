@@ -15,7 +15,8 @@ import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import { accessStore } from "./access.js";
 import { postgresAiStore } from "./ai.js";
-import { workStore } from "./work.js";
+import { workStore, type Run } from "./work.js";
+import { puenteStore } from "./puente.js";
 import {
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
@@ -194,6 +195,8 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     }
   }
 
+  const runAs: Run = (userId, sql, params) => asUser(userId, async (db) => { const r = await db.query(sql, params); return { rows: r.rows as Row[], count: r.rowCount ?? 0 }; });
+
   const toUser = (r: Row): UserRow => ({
     id: String(r.id),
     name: String(r.name),
@@ -279,7 +282,8 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     warnings,
     close: () => pool.end(),
     ...postgresAiStore(pool, keys),
-    ...workStore((userId, sql, params) => asUser(userId, async (db) => { const r = await db.query(sql, params); return { rows: r.rows as Row[], count: r.rowCount ?? 0 }; }), keys),
+    ...workStore(runAs, keys),
+    ...puenteStore(runAs, keys),
 
     async audit(userId, action, detail) {
       await pool.query("INSERT INTO audit (user_id, action, detail, at) VALUES ($1, $2, $3, $4)", [userId && isUuid(userId) ? userId : null, action, detail ?? null, at()]);
@@ -501,6 +505,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         await db.query("DELETE FROM leader_requests WHERE from_user = $1", [userId]);
         for (const t of ["automation_runs", "automations", "notices"]) await db.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
         await db.query("DELETE FROM people_messages WHERE from_user = $1", [userId]);
+        for (const t of ["connect_codes", "google_bridges", "google_data", "google_tasks", "sheets", "chat_spaces"]) await db.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
         return { conversations, memories, files };
       }),
 

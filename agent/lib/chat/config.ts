@@ -36,6 +36,12 @@ export async function disconnectChat(dataDir?: string): Promise<void> {
   if (cfg) await writePrivateJson(configPath(dataDir), { ...cfg, target: undefined });
 }
 
+/** Solo el formato de los mensajes (el destino lo pone el enlace del espacio). */
+export async function saveChatTemplates(templates: Partial<ChatTemplates>, dataDir?: string): Promise<void> {
+  const cfg = await loadChatPreferences(dataDir);
+  await writePrivateJson(configPath(dataDir), { version: 1, maxChars: 600, ...cfg, templates });
+}
+
 export async function saveChatConfig(cfg: ChatConfig, dataDir?: string): Promise<string> {
   if (!isConversationUrl(cfg.target.url)) throw new Error(`No es una conversación de Google Chat: ${cfg.target.url}`);
   const p = configPath(dataDir);

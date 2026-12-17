@@ -26,6 +26,8 @@ afterAll(dropTestSchemas);
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const UNSAFE = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 const PUBLIC = ["GET /api/health", "POST /api/auth/login"];
+/** Las que llama una máquina o la página de Ripor, sin sesión: cada una exige su llave o su código de un solo uso. */
+const OWN_KEY = ["POST /api/puente/canje", "POST /api/puente/vuelta", "POST /api/puente/ripor"];
 
 type Route = { method: string; url: string; admin: boolean };
 
@@ -33,7 +35,7 @@ type Route = { method: string; url: string; admin: boolean };
 function apiRoutes(a: App): Route[] {
   return a.routes
     .flatMap((r: RouteOptions) => (Array.isArray(r.method) ? r.method : [r.method]).map((m) => ({ method: String(m), url: r.url, admin: (r.config as { role?: string } | undefined)?.role === "admin" })))
-    .filter((r) => r.method !== "HEAD" && r.url.startsWith("/api/") && r.url !== "/api/prueba");
+    .filter((r) => r.method !== "HEAD" && r.url.startsWith("/api/") && r.url !== "/api/prueba" && !OWN_KEY.includes(`${r.method} ${r.url}`));
 }
 
 /** URL concreta de una ruta con parámetros válidos (ids con formato correcto que no existen). */
@@ -56,6 +58,24 @@ describe.each(BACKENDS)("accesos por rol en cada ruta (%s)", (backend) => {
     // Informe de horas: el propio es de cualquier sesión; el del área y su CSV son de admin.
     expect(keys).toEqual(expect.arrayContaining(["GET /api/reports/hours", "GET /api/admin/reports/hours", "GET /api/admin/reports/hours.csv"]));
     for (const r of routes) expect(r.admin, `${r.method} ${r.url}`).toBe(r.url.startsWith("/api/admin/"));
+  });
+
+  it("las rutas sin sesión son solo las tres del puente y, sin su llave o código, no hacen nada", async () => {
+    const a = await makeApp(backend, "multi", {}, FAST, true);
+    const marked = a.routes.filter((r) => (r.config as { ownKey?: true } | undefined)?.ownKey).map((r) => `${String(r.method)} ${r.url}`);
+    expect(marked.sort()).toEqual([...OWN_KEY].sort());
+    const id = randomUUID(), secret = randomBytes(32).toString("base64url");
+    const canje = await raw(a, "POST", "/api/puente/canje", {}, "198.18.9.1");
+    expect(canje.statusCode).toBe(400);
+    for (const codigo of [`${id}.${secret}`, `x.${secret}`, "a".repeat(40)]) {
+      const r = await a.app.inject({ method: "POST", url: "/api/puente/canje", headers: { host: HOST, "content-type": "application/json" }, payload: JSON.stringify({ codigo, correo: "x@empresa.co", version: 1 }) });
+      expect(r.json()).toEqual({ error: MSG.bridgeCode });
+    }
+    for (const authorization of ["", "Bearer", `Bearer ${id}.${secret}`]) expect((await raw(a, "POST", "/api/puente/vuelta", { authorization }, "198.18.9.2")).json()).toEqual({ revocada: true });
+    expect((await raw(a, "POST", "/api/puente/ripor", { origin: ORIGIN, "content-type": "application/x-www-form-urlencoded" }, "198.18.9.3")).statusCode).toBe(403);
+    // Un Host inventado tampoco llega.
+    expect((await a.app.inject({ method: "POST", url: "/api/puente/vuelta", headers: { host: "evil.example" }, payload: {} })).statusCode).toBe(421);
+    expect(await a.store.auditEntries(10)).toEqual([]);
   });
 
   it("sin sesión: 401 en toda ruta que no es pública; sin Origin o con uno ajeno: 403 en toda escritura", async () => {

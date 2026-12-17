@@ -104,13 +104,15 @@ Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
 En tu equipo, el inicio de sesión abre una ventana del navegador de Linky una sola vez. En el servidor del área no
 hay ventana; en **Conectores**:
 
-- **Ripor:** abre `ripor.co/u/horas` con tu sesión → F12 → Red → clic derecho en una petición → *Copiar como cURL*, y
-  pégalo.
-- **Google:** pulsa **Continuar con Google** y acepta; Linky solo puede leer tu Calendar y tu Gmail. Si tu servidor no
-  tiene ese botón: en Calendar, *Configuración → tu calendario → Dirección secreta en formato iCal*, cópiala y pégala
-  (sin Gmail). Google Chat funciona solo desde Linky en tu equipo.
+- **Google:** pulsa **Conectar Google**. En la pestaña que se abre elige tu cuenta de la empresa y acepta los permisos con todas
+  las casillas marcadas. Linky lee tu calendario, de tus correos solo el asunto, las personas y la hora, y las hojas de cálculo
+  que vincules. Si solo quieres el calendario: *Configuración → tu calendario → Dirección secreta en formato iCal* en Calendar, y
+  pégala.
+- **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
+  Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.
+- **Google Chat** (opcional): pega el enlace del espacio (*Apps e integraciones → Webhooks*), o usa el que puso tu líder.
 
-Lo pegado se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
+Lo que pegas se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
@@ -166,7 +168,7 @@ administrador).
 | **Imágenes**: JPEG, PNG, GIF, WebP, HEIC y HEIF (iPhone), AVIF, TIFF, BMP, ICO | Las que la IA y Azure no leen (HEIC, AVIF, TIFF, BMP, ICO) se guardan convertidas a JPEG o PNG, y el chip lo dice. Las muy grandes se reducen a 2560 px por lado |
 | **Fotos RAW de cámara** (CR2, CR3, NEF, ARW, DNG, ORF, RW2, RAF…) | Se guarda la vista previa JPEG que trae el archivo; los datos del sensor no se leen. Si no trae vista previa, se rechaza |
 | **SVG** | Se guarda tal cual y el asistente lo lee como texto (no lo dibuja) |
-| **PDF**, **Word** (.docx, .doc), **Excel** (.xlsx, .xls), **PowerPoint** (.pptx, .ppt) | El asistente lee el texto, las hojas (hasta 2000 filas y 60 columnas por hoja) y las diapositivas con sus notas. Las imágenes y gráficos dentro de los documentos no se leen |
+| **PDF**, **Word** (.docx, .doc), **Excel** (.xlsx, .xls), **PowerPoint** (.pptx, .ppt) | El asistente lee el texto, las hojas completas ([cómo preguntar](#preguntar-sobre-una-hoja)) y las diapositivas con sus notas. Las imágenes y gráficos dentro de los documentos no se leen, pero tú sí los ves en el visor |
 | **OpenDocument** (.odt, .ods, .odp) y **RTF** | Igual: se lee el texto |
 | **Pages, Numbers y Keynote** | Su texto está en un formato que Linky no lee; sí se ve la vista previa que trae el paquete, y el asistente la recibe si su modelo lee imágenes |
 | **Texto, CSV, JSON, Markdown y código** | Se leen completos (hasta 400 000 caracteres). Los CSV de Excel en español (con «;» y tildes) también |
@@ -180,6 +182,55 @@ aceptan. Abre el comprimido y adjunta cada archivo por separado.
 Un archivo dañado, protegido con contraseña o demasiado pesado de procesar no tumba nada: si es una imagen se rechaza con
 el motivo; si es un documento se guarda y el chip avisa «No se pudo leer su contenido: el asistente no lo verá». Lo
 que el asistente no pudo leer de un archivo se lo dice Linky tal cual, para que no lo adivine.
+
+### Ver un archivo
+
+Toca el archivo en el chat, o **Ver** en un documento que armó Linky. Se ve como en su programa, sin descargarlo:
+
+| Archivo | Cómo se ve |
+|---|---|
+| **Word** | Por páginas, con estilos, tablas, imágenes, gráficas, encabezados, pies, notas y cambios marcados |
+| **Excel** | Por pestañas, con sus colores, formatos de número, celdas combinadas, formato condicional, filas fijas, imágenes y gráficas. Elige una celda para leerla completa arriba |
+| **PowerPoint** | Por láminas, con las notas del orador debajo de cada una |
+| **PDF** | Por páginas; su texto se puede elegir y copiar |
+| **CSV, Excel antiguo y OpenDocument (.ods)** | En la misma rejilla de Excel, con los datos sin formato |
+| **Correos** | Con su formato y la lista de adjuntos. Las imágenes que están en internet no se cargan: así nadie sabe que lo abriste |
+| **Imágenes, audio, video, texto y código** | En el visor; el texto, con números de línea |
+
+Abajo están la página (escribe un número para ir a ella), el zoom, **Ajustar al ancho** y **Buscar**, que encuentra en todo el
+archivo sin importar tildes ni mayúsculas. Arriba, **Descargar**, las versiones del documento y las flechas para pasar por todos los
+archivos de la conversación. En el celular, acerca con dos dedos.
+
+| Tecla | Qué hace |
+|---|---|
+| ← y → | Archivo anterior y siguiente; en una hoja con la rejilla elegida, la celda de al lado |
+| Re Pág, Av Pág, Inicio y Fin | Moverse por el archivo |
+| + , − y 0 | Acercar, alejar y volver al tamaño inicial |
+| Ctrl + F, Enter y Esc | Buscar, siguiente resultado y cerrar |
+
+Un documento de Linky abre con el archivo tal como lo vas a descargar; **Contenido** muestra lo mismo en una sola página, con los
+datos de cada gráfica, y aparece solo mientras el archivo termina de llegar. Lo que no se pueda mostrar igual que en su programa (un SmartArt sin dibujo, una imagen EMF, un formato
+antiguo) se dice en una línea arriba, y siempre puedes descargarlo.
+
+### Preguntar sobre una hoja
+
+Adjunta el Excel o el CSV y pregunta: «¿Cuánto vendió cada sede en marzo?», «Los diez clientes con más pedidos», «Cruza esta hoja con
+la de metas y dime quién no llegó». Linky revisa **todas las filas**, sin importar cuántas sean, y te dice cuántas revisó.
+
+- Filtra, agrupa (también por día, semana, mes, trimestre o año), suma, cuenta, promedia, ordena, calcula entre columnas y cruza dos
+  pestañas o dos archivos.
+- Entiende los títulos en otra fila, las celdas combinadas, las fechas y los números como se escriben aquí (1.234.567,89).
+- Si la hoja trae su propia fila de totales, no la suma dos veces. Si una columna de números tiene celdas con texto, te lo dice.
+- Las fórmulas valen por el resultado que guardó Excel.
+
+### Documentos largos, escaneados y fotos
+
+- **Un PDF o un Word largo** no se lee completo en cada mensaje: el asistente ve el comienzo y busca o lee las páginas que hagan falta. Te
+  dice en qué página está lo que encontró.
+- **Un PDF escaneado** (hojas fotografiadas, sin texto) se lee hoja por hoja si tu administrador conectó un proveedor de IA que lea
+  imágenes. Las primeras seis se leen al enviarlo; las demás, cuando las pidas.
+- **Una foto o una captura** se lee igual.
+- Si no hay un proveedor que lea imágenes, el asistente te dice qué páginas no pudo leer y qué hace falta. Tú sí las ves en el visor.
 
 ### Fotos de evidencia en una Task
 
@@ -317,7 +368,7 @@ la pestaña **Área** muestra a todas las personas por día y exporta un CSV par
 
 Pídelos en el chat con lo que necesitas: «Hazme un informe del sprint en Word con una tabla de horas por persona y una
 gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cuántas páginas, hojas o diapositivas tiene, **Ver** y
-**Descargar**.
+**Descargar**. [Ver](#ver-un-archivo) abre el archivo real, por páginas, pestañas o láminas.
 
 | Formato | Qué lleva |
 |---|---|
@@ -568,13 +619,21 @@ consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)
 Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
 
 **La propuesta de horas dice «Sin Calendar».** Linky no pudo leer tu Calendar: las reuniones cuentan 0 h. Haz
-`google login` en tu equipo o conecta la dirección iCal en **Conectores → Google**, y pide la propuesta de nuevo.
+`google login` en tu equipo o conecta Google en **Conectores → Google**, y pide la propuesta de nuevo.
 
 **La ventana de `google login` no se cierra.** Google pidió confirmar tu identidad («Demuestra que eres tú»):
 complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
 
-**La web dice que Gmail y Google Chat funcionan solo desde Linky en tu equipo.** Es lo esperado en el servidor del
-área: usan la sesión de Google del navegador de Linky. Calendar sí se conecta ahí con la dirección iCal.
+**Google dice «Sin señal» o «Faltan permisos».** Pulsa **Volver a conectar Google** en **Conectores → Google** y deja marcadas
+todas las casillas.
+
+**¿Cómo trabajo con una hoja de cálculo?** Vincúlala con su enlace en **Conectores → Google → Hojas de cálculo** (o usa la que te
+compartió tu líder) y pídelo en el chat: «pon 3 en el martes de mi fila del cronograma». Ves el antes y el después, y en **Últimos
+cambios** puedes deshacerlo. Si alguien cambió la hoja entretanto, Linky se detiene y te lo dice. Un archivo de Excel abierto en
+Google primero se guarda como hoja de cálculo de Google (*Archivo → Guardar como*).
+
+**Soy líder: ¿cómo comparto la hoja con mi equipo?** En esa misma sección, **Equipo**: elige la persona, la pestaña y si puede
+cambiarla toda o solo las filas con su nombre. También debe tener permiso de edición en Google.
 
 **Calendar dice que la dirección iCal ya no funciona.** Se restableció en Google Calendar: copia la nueva y
 conéctala otra vez.

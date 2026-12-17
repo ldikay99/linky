@@ -109,8 +109,9 @@ flowchart TB
   y `cecoHus.ts` alimentan `alerts`, `doctor` y `report rules` (solo lectura, una fila por regla con su estado).
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
   Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
-  Sin navegador (servidor del área), Ripor usa la sesión pegada y Google la cuenta conectada con «Continuar con Google»
-  (API de Calendar y Gmail, solo lectura) o, sin ella, la dirección iCal de Calendar.
+  En el servidor del área nunca se abre (`LINKY_NO_BROWSER`): Ripor usa la sesión que entrega la persona desde ripor.co, y Google la
+  cuenta conectada con «Continuar con Google», el [Puente de Linky](PUENTE-DE-GOOGLE.md) (Calendar, correos y hojas) o la
+  dirección iCal de Calendar; Google Chat, el enlace del espacio.
   `azure login` abre una ventana efímera, sin perfil, y guarda solo la cookie de Azure. Azure y Ripor se escriben por
   petición directa, no por el navegador.
 
@@ -163,7 +164,8 @@ sequenceDiagram
 | Azure, horas | `azure hours` | `azure hours --apply` | `idempotency.json` | Revisar la Task en Azure |
 | Azure, papelera | `azure delete --id` | `azure delete --id --approve --snapshot <hash>` | — | Revisar la papelera en Azure |
 | Ripor | `ripor preview`, `ripor delete-preview` | `ripor apply` (`--delete-confirmed` para borrar) | `ripor-journal.json`; una entrada incierta bloquea todo Ripor | `ripor reconcile` |
-| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat reconcile` |
+| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat reconcile` (con el enlace del espacio, la persona mira y lo dice: `--seen yes|no`) |
+| Hojas de cálculo (web) | `hoja_preparar` | `hoja_aplicar` | `google_tasks`, por cambio | El puente la revisa sin escribir; si no se sabe, la persona lo confirma en Conectores |
 
 Las escrituras de Azure llevan la revisión leída en el preview: si el work item cambió entretanto, Azure las rechaza.
 `azure task apply` también compara la huella de cada imagen adjunta.
@@ -372,7 +374,7 @@ no cambia y el proveedor lo reutiliza. Esto no da permisos: el rol y la aprobaci
 | `report/` | `hours.ts`: informe de horas por día (Azure, Ripor y jornada); `rules.ts`: estado de cada regla del área. Puros y sin red |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
 | `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), dirección secreta iCal sin navegador (`ical.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
-| `google/` | Cuenta conectada con «Continuar con Google»: permiso y renovación (`oauth.ts`), Calendar y Gmail por API (`api.ts`) |
+| `google/` | Cuenta conectada con «Continuar con Google»: permiso y renovación (`oauth.ts`), Calendar y Gmail por API (`api.ts`); lo que trae el puente, desde un archivo cifrado de esa llamada (`bridge.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |
 | `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
 | `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
@@ -398,17 +400,42 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA, instrucciones del modelo (`system.ts`, `knowledge.ts`) y qué herramientas y reglas lleva cada mensaje (`select.ts`, `vectors.ts`), memoria por persona (`memory.ts`) y lo hablado en sus otros chats (`otherChats.ts`) |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), herramientas de mensajes y automatizaciones (`workTools.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
-| `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones |
+| `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones. `view/` convierte un archivo en su vista fiel por partes ([Ver un archivo](#ver-un-archivo)) y `views.ts` las guarda en memoria mientras se usan. `query/` consulta todas las filas de una hoja: `table.ts` halla el encabezado, los tipos y los totales, y `run.ts` filtra, agrupa, calcula y cruza. `pages.ts` lee PDF y documentos largos por páginas: el texto con pdf.js (`extract/pdf.ts`) y las hojas escaneadas, como imagen, con un proveedor que tenga visión. `tools.ts` describe las herramientas `hoja_consultar` y `archivo_leer` al asistente |
 | `server/documents/` | Documentos del asistente. `tools.ts` describe las herramientas; `index.ts` las ejecuta y guarda cada resultado como versión (`file_docs`). Al crear: el pedido se valida con zod (`spec.ts`), se resuelve con formatos, fórmulas y colores (`resolve.ts`, `formula.ts`), se pasa a la forma del formato pedido (`adapt.ts`) y `build.ts` lo arma con el generador que toca: Word (`word.ts`), Excel (`excel.ts`), PowerPoint (`powerpoint.ts`), PDF (`pdf.ts`), CSV, Markdown y los demás de texto y datos (`plain.ts`). Al cambiar: `change.ts` aplica cada cambio sobre el pedido guardado, con las referencias de `pieces.ts` (`s2.b3`, `h1.g1`), la cuadrícula común de tablas, hojas y gráficas (`grid.ts`) y sus totales (`totals.ts`). Las gráficas nativas salen de `chartXml.ts` y las dibujadas de `shared/chartScene.ts`. Los diagramas los acomoda `shared/diagram/` (por capas en `layered.ts`, los demás en `others.ts`) y salen como formas de Office (`officeShapes.ts`), como escena en PDF y HTML, o como imagen (`figures.ts`, con `raster.ts` para el PNG); `graph.ts` los cambia sin cortar sus flechas. Las imágenes y firmas de la persona se preparan en el hilo aislado (`images/`). `pages.ts` cuenta las páginas que Word mostrará. Word, Excel y PowerPoint llevan dentro la copia del pedido (`ooxml.ts`) para reconocerlos si se vuelven a subir Las láminas tienen una sola geometría (`shared/slides.ts`): PowerPoint, PDF y la vista dibujan la misma, y de ahí salen los avisos de lo que no cabe. |
 | `server/documents/edit/` | Archivos que sube la persona. `index.ts` decide según el tipo y `fragments.ts` arma lo nuevo con los generadores de arriba, con los colores y la letra del archivo. El archivo ajeno solo se abre en el hilo aislado (`worker.ts`): `package.ts` lee y escribe solo las partes que cambian y las demás vuelven con los mismos bytes; `xmlEdit.ts` cambia el tramo tocado de un XML; `word.ts`, `excel.ts` (con `refs.ts`, que corre las referencias del libro), `powerpoint.ts` (marcadores y diseños de la plantilla), `charts.ts` y `pdf.ts` hacen cada cambio. `plain.ts` edita texto y CSV, y `content.ts` saca el contenido para rehacerlo en otro formato. |
 | `server/onboarding.ts`, `server/google.ts` | Configuración inicial: propuestas, respuestas a medias y perfil. «Continuar con Google» (OAuth con PKCE) |
+| `server/puente/` | Google y Ripor sin navegador: conexión y vueltas del [puente](PUENTE-DE-GOOGLE.md) (`puente.ts`), hojas de cálculo (`sheets.ts`), código listo para publicar (`script.ts`), botón de Ripor (`ripor.ts`) y su sesión viva (`keepRipor.ts`); el script está en `google/puente/` y lo del asistente en `linky/sheetTools.ts` |
 | `server/azure.ts` | Panel de Azure: tablero, detalle, cambios con vista previa y solicitudes al líder (que llegan a Mensajes) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |
 | `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones, avisos y eventos de `/api/live`); documentos, sus colores, formatos y la geometría de las gráficas en `documents.ts` y lo que lo acompaña |
-| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de adjuntos y de los documentos que arma Linky (con su tarjeta en el chat), personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
+| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de cualquier archivo (`features/viewer/`), tarjeta de los documentos que arma Linky, personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
+
+## Ver un archivo
+
+```mermaid
+sequenceDiagram
+  participant V as Visor
+  participant S as Servidor (views.ts)
+  participant H as Hilo aislado (view/)
+  V->>S: GET /api/files/:id/view/0
+  S->>S: ¿es suyo? Lo descifra en memoria
+  S->>H: archivo (90 s, 768 MB)
+  H-->>S: parte 0, comprimida
+  S-->>V: parte 0: se ve la primera página
+  H-->>S: partes 1, 2… e imágenes
+  V->>S: pide las demás a medida que las necesita
+```
+
+- **Nunca viaja HTML.** El hilo manda nodos (etiqueta, estilo, atributos, hijos; `shared/fileView.ts`) y la interfaz crea cada uno con
+  una lista corta de etiquetas y atributos permitidos (`nodes.ts`), en una raíz aparte. Sin scripts, macros, objetos ni direcciones de
+  afuera; la política de contenido de la página lo impide además por su cuenta. El cuerpo de un correo se limpia con DOMPurify.
+- **Word** no guarda dónde termina cada página: `paginate.ts` mide el texto en pantalla y lo reparte, por ratos cortos para que se pueda
+  leer mientras tanto. Las gráficas se dibujan con `shared/chartScene.ts`, el mismo pintor de los documentos de Linky.
+- **Excel** llega por bloques de 200 filas y la rejilla solo dibuja las celdas a la vista. Buscar recorre todas las filas en el servidor.
+- **PDF, imágenes, audio y video** se ven desde el archivo mismo, en el navegador.
 
 ## Una petición a la web
 

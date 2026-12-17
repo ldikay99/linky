@@ -79,6 +79,7 @@ export const MSG = {
   fileQuotaCount: (max: number) => `Llegaste al máximo de ${max} adjuntos. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
   fileNotFound: "Archivo no encontrado.",
   filePreview: "Este formato no tiene vista previa. Puedes descargarlo.",
+  fileViewHeavy: "Este archivo es muy pesado para mostrarlo aquí. Puedes descargarlo.",
   fileOpen: "No se pudo abrir este archivo. Puedes descargarlo.",
 
   uploadStalled: "La subida se detuvo. Reintenta.",
@@ -118,8 +119,16 @@ export const MSG = {
   googleNotReady: "«Continuar con Google» no está configurado en este servidor.",
   googleExpired: "Ese intento de conectar Google ya no es válido: empieza de nuevo.",
   googleDenied: "No conectaste Google: cerraste o rechazaste el permiso.",
-  googleLocalOnly: "Gmail y Google Chat funcionan solo desde Linky en tu equipo.",
-  chatLocalOnly: "Google Chat se conecta solo desde Linky en tu equipo.",
+  bridgeNotReady: "Quien administra Linky aún no ha publicado el puente de Google.",
+  bridgeUrl: "Pega la dirección de la aplicación web de Apps Script: empieza por https://script.google.com y termina en /exec.",
+  bridgeCode: "Ese código ya no sirve: vuelve a Linky y pulsa «Conectar» otra vez.",
+  bridgeAccount: (google: string, linky: string) => `Entraste a Google como ${google || "otra cuenta"} y tu cuenta de Linky es ${linky}. Vuelve a conectarlo con ${linky}.`,
+  sheetLink: "Pega el enlace de una hoja de cálculo de Google.",
+  sheetExcel: "Es un archivo de Excel abierto en Google y así no se puede editar desde Linky. Ábrelo, elige Archivo › Guardar como hoja de cálculo de Google y pega el enlace de la copia nueva.",
+  sheetNotFound: "Esa hoja no está vinculada o ya no la compartes.",
+  chatLink: "Pega el enlace del espacio: en Google Chat, Apps e integraciones › Webhooks. Empieza por https://chat.googleapis.com.",
+  riporCode: "Ese botón ya se usó o venció. Vuelve a Linky, crea uno nuevo y arrástralo otra vez.",
+  googleLocalOnly: "Para leer también tus correos y hojas de cálculo, quien administra Linky debe publicar el puente de Google.",
 
   // perfil
   required: "Campo obligatorio.",

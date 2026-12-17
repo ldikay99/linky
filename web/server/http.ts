@@ -25,6 +25,8 @@ declare module "fastify" {
   interface FastifyContextConfig {
     /** Rol mínimo de la ruta. Sin él, basta con tener sesión. */
     role?: "admin";
+    /** Sin sesión de Linky: la ruta se autoriza sola con una llave o un código de un solo uso (ver puente/). */
+    ownKey?: true;
   }
 }
 

@@ -194,7 +194,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     expect(await viewer.locator(".dv-chart svg").first().getAttribute("aria-label")).toMatch(/^Gráfica de columnas: Ventas por región y mes\./);
     await shot(page, "vista-previa-documento");
     await viewer.locator(".dv-table").first().scrollIntoViewIfNeeded();
-    await viewer.locator("table").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await viewer.locator(".dv-table table").first().evaluate((el) => el.scrollIntoView({ block: "start" }));
     await sleep(150);
     await shot(page, "vista-previa-tabla-y-grafica");
     await viewer.locator(".dv-chart").first().evaluate((el) => el.scrollIntoView({ block: "center" }));
@@ -306,6 +306,37 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     expect(await signed.innerText()).toContain("Firma: se agregó");
     await signed.scrollIntoViewIfNeeded();
     await shot(page, "contrato-firmado");
+    // Se ve como archivo real, con su encabezado y la firma dibujada; la versión anterior, sin ella.
+    const paper = viewer.locator(".v-paper__host");
+    const seen = () => paper.evaluate((h) => ({ text: h.shadowRoot!.textContent ?? "", images: [...h.shadowRoot!.querySelectorAll("img, image")].length }));
+    await signed.getByRole("button", { name: "Ver" }).click();
+    await expect.poll(async () => (await seen()).text, { timeout: 30_000 }).toContain("Contrato de servicios");
+    await expect.poll(async () => (await seen()).images).toBeGreaterThanOrEqual(2);
+    expect((await seen()).text).toContain("Empresa de Ejemplo S. A. S.");
+    expect(await viewer.getByRole("button", { name: "Contenido" }).count()).toBe(0);
+    await shot(page, "visor-contrato-firmado");
+    await viewer.getByRole("combobox", { name: "Versión" }).click();
+    await page.getByRole("option", { name: /Versión 1/ }).click();
+    await expect.poll(async () => viewer.locator(".viewer__name").innerText()).toBe("contrato.docx");
+    await expect.poll(async () => (await seen().catch(() => ({ text: "", images: -1 }))).images, { timeout: 30_000 }).toBe(1);
+    await page.keyboard.press("Escape");
+
+    // Un PDF con la firma encima de la línea: el visor lo pinta como es.
+    await ask("Pásalo a PDF", { id: contract, formato: "pdf" }, "En PDF.", "documento_cambiar");
+    await ask("Ponle un sello y mi firma", { pasos: [{ accion: "poner", tipo: "sello", texto: "COPIA" }, { accion: "poner", tipo: "firma", firma: signature, sobre: "Ana Prueba" }] }, "Sellado y firmado.", "pdf_cambiar");
+    const sealed = page.locator(".doc-card").last();
+    expect(await sealed.innerText()).toMatch(/Se puso el sello «COPIA»[\s\S]*Se puso «mi-firma\.png» en la página 1/);
+    await sealed.getByRole("button", { name: "Ver" }).click();
+    await viewer.locator(".v-pdf__page.is-drawn").first().waitFor();
+    await expect.poll(() => viewer.locator(".v-pdf__page").first().innerText()).toContain("COPIA");
+    await shot(page, "visor-pdf-firmado");
+    await page.keyboard.press("Escape");
+
+    // Un Markdown no tiene vista de contenido: se ve el archivo, nunca un panel vacío.
+    await ask("Déjame una nota en Markdown", { formato: "md", titulo: "Nota breve", secciones: [{ titulo: "Acuerdos", bloques: [{ tipo: "parrafo", texto: "Quedamos en revisar el contrato." }] }] }, "Nota lista.");
+    await page.locator(".doc-card").last().getByRole("button", { name: "Ver" }).click();
+    await expect.poll(() => viewer.locator(".viewer__body").innerText()).toContain("Quedamos en revisar el contrato.");
+    await page.keyboard.press("Escape");
 
     // En un teléfono la tarjeta cabe y la vista previa no desborda.
     const phone = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 390, height: 800 } });
@@ -333,5 +364,5 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
 
     expect(pageErrors).toEqual([]);
     expect(blocked).toEqual([]);
-  }, 240_000);
+  }, 300_000);
 });

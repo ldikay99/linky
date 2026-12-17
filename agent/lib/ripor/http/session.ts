@@ -14,6 +14,9 @@ export const RIPOR_SECRET_SERVICE = "linky-ripor";
 /** Sesión pegada para `ripor login --paste` sin terminal interactiva; se borra del entorno al leerla. */
 export const RIPOR_SESSION_INPUT_ENV = "LINKY_RIPOR_SESSION_INPUT";
 
+/** Correo que debe tener la sesión que llega desde ripor.co con un clic (la web lo pone; pegada a mano no se exige). */
+export const RIPOR_EXPECT_EMAIL_ENV = "LINKY_RIPOR_EXPECT_EMAIL";
+
 export type RiporCookieJar = Record<string, string>;
 
 export type RiporSession = {
@@ -156,6 +159,29 @@ export function describeRiporSession(session: RiporSession | null, now = new Dat
     email: user?.email,
   };
 }
+
+// ---------- renovación ----------
+
+/**
+ * La sesión de Ripor es de Supabase: el token de acceso dura una hora y el de renovación sirve una sola vez. Cuando al de
+ * acceso le quedan menos de 90 segundos, Ripor usa el de renovación y devuelve los dos nuevos con Set-Cookie. Usar otra vez uno
+ * ya cambiado (pasados 10 segundos, y salvo el inmediatamente anterior) cuenta como robo: Supabase cierra la sesión completa
+ * para todos los que la tengan. Por eso:
+ * - la sesión de Linky no se comparte con un navegador (ver riporConnect en la web): cada uno renueva la suya;
+ * - cerca del vencimiento las peticiones van de a una entre todos los procesos (openRiporHttp), y quien espera usa el token
+ *   que guardó el anterior;
+ * - el token nuevo se guarda antes de usar la respuesta, y nunca se reemplaza por uno más viejo ni por una sesión vacía.
+ */
+export const RIPOR_RENEW_MARGIN_MS = 3 * 60_000;
+
+/** Vencimiento del token de acceso (epoch en ms); undefined si no se puede leer. */
+export function accessExpiresAt(jar: RiporCookieJar): number | undefined {
+  const at = decodeAuthPayload(jar)?.expires_at;
+  return typeof at === "number" ? at * 1000 : undefined;
+}
+
+/** Al usarla, Ripor puede cambiar los tokens. */
+export const riporRenewing = (jar: RiporCookieJar, now = Date.now()): boolean => (accessExpiresAt(jar) ?? Infinity) - now < RIPOR_RENEW_MARGIN_MS;
 
 // ---------- almacenamiento ----------
 

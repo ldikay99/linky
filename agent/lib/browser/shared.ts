@@ -28,7 +28,14 @@ async function migrateLegacyProfile(dataDir?: string): Promise<void> {
   if (!(await exists(shared)) && (await exists(legacy))) await rename(legacy, shared).catch(() => undefined);
 }
 
-type Ctx = import("playwright-core").BrowserContext;
+/** En un servidor para otras personas nunca se abre un navegador: todo lo que lo intente recibe este error. */
+export class NoBrowserError extends Error {
+  constructor() {
+    super("Este servidor no abre navegadores: conecta tu cuenta en Conectores › Google o usa esta función desde Linky en tu equipo.");
+    this.name = "NoBrowserError";
+  }
+}
+export const browserForbidden = (): boolean => process.env.LINKY_NO_BROWSER === "1";
 
 /**
  * Registro de navegadores abiertos por ESTE proceso: si el proceso se interrumpe (Ctrl+C, kill, error no
@@ -90,6 +97,7 @@ function waitProfileTurn(): Promise<() => void> {
 const isProfileBusy = (e: unknown) => /ProcessSingleton|already in use|SingletonLock/i.test(String((e as Error)?.message));
 
 export async function openSharedBrowser(opts: { headless: boolean; dataDir?: string; channel?: string; busyWaitMs?: number }) {
+  if (browserForbidden()) throw new NoBrowserError();
   let pw: typeof import("playwright-core");
   try {
     pw = await import("playwright-core");

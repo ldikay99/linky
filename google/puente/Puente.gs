@@ -1,0 +1,547 @@
+/**
+ * Puente de Linky: lleva a Linky el calendario, los correos del día (solo asunto, personas y hora) y las hojas de cálculo
+ * de cada persona, con el permiso de esa persona. Corre en Google Apps Script como quien lo abre.
+ *
+ * - El puente siempre llama a Linky; Linky nunca llama al puente. Solo puede llamar a esa dirección (urlFetchWhitelist).
+ * - Linky dice qué hacer de una lista fija (hacer_). Nada de lo que llega se ejecuta como código.
+ * - La llave de la persona vive en sus propiedades (UserProperties), nunca en este código.
+ * - En las hojas solo cambia celdas aprobadas: revisa el límite y que nadie las cambió, escribe, compara y, si no quedó
+ *   igual, lo devuelve como estaba. Nunca toca pestañas ni formatos.
+ */
+var LINKY = 'https://linky.example.com';
+var VERSION = 1;
+var MAX_CELDAS = 200;
+var MAX_COLUMNAS = 150;
+var MAX_FILAS = 500;
+var MAX_CORREOS = 200;
+
+// ---------------------------------------------------------------------------------------------------------- entradas
+
+/** La dirección del puente: conecta a quien llega desde Linky o, ya conectada, da una vuelta enseguida. */
+function doGet(e) {
+  // Si la persona dejó un permiso sin marcar, Google se lo vuelve a pedir aquí.
+  if (ScriptApp.requireAllScopes) ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
+  var codigo = e && e.parameter && e.parameter.codigo;
+  var props = PropertiesService.getUserProperties();
+  if (codigo) {
+    var r;
+    try {
+      r = pedir_('/api/puente/canje', { codigo: String(codigo).slice(0, 200), correo: Session.getEffectiveUser().getEmail(), version: VERSION }, null);
+    } catch (err) {
+      return pagina_('Linky no respondió', 'Intenta de nuevo desde Linky en unos minutos.');
+    }
+    if (!r.llave) return pagina_('No se pudo conectar', r.error || 'Vuelve a Linky y pulsa «Conectar» otra vez.');
+    props.setProperty('llave', r.llave);
+    props.deleteProperty('pausa');
+    props.deleteProperty('fallos');
+    if (!asegurarActivador_()) return pagina_('Falta un paso', 'Google no dejó programar el puente. Vuelve a Linky y pulsa «Conectar» otra vez.');
+  }
+  if (!props.getProperty('llave')) return pagina_('Puente de Linky', 'Ábrelo desde Linky: Conectores › Google › Conectar.');
+  return dar_()
+    ? pagina_('Listo', 'Tu Google está conectado con Linky. Ya puedes cerrar esta pestaña.')
+    : pagina_('Conectado', 'Linky tarda en responder; tus datos llegarán en unos minutos. Ya puedes cerrar esta pestaña.');
+}
+
+/** Corre cada minuto (activador de cada persona). Sin nada que hacer termina en uno o dos segundos. */
+function vuelta() {
+  var props = PropertiesService.getUserProperties();
+  if (!props.getProperty('llave')) {
+    quitarActivadores_();
+    return;
+  }
+  if (Date.now() < Number(props.getProperty('pausa') || 0)) return;
+  dar_();
+}
+
+// ------------------------------------------------------------------------------------------------------------ vuelta
+
+/** Una vuelta, de a una por persona. Nunca lanza: un error aquí le llenaría el correo de avisos de Google. */
+function dar_() {
+  var candado = LockService.getUserLock();
+  if (!candado.tryLock(10)) return true;
+  var props = PropertiesService.getUserProperties();
+  try {
+    ciclo_(props, props.getProperty('llave'));
+    if (props.getProperty('fallos')) props.deleteProperty('fallos');
+    return true;
+  } catch (err) {
+    // Linky apagado o sin red: se espera cada vez un poco más (hasta 30 minutos).
+    var fallos = Math.min(5, Number(props.getProperty('fallos') || 0) + 1);
+    props.setProperty('fallos', String(fallos));
+    props.setProperty('pausa', String(Date.now() + Math.min(30, Math.pow(2, fallos)) * 60000 - 30000));
+    return false;
+  } finally {
+    candado.releaseLock();
+  }
+}
+
+function ciclo_(props, llave) {
+  var inicio = Date.now();
+  var entregas = [];
+  var r;
+  for (;;) {
+    r = pedir_('/api/puente/vuelta', { version: VERSION, entregas: entregas }, llave);
+    if (r.revocada) {
+      props.deleteAllProperties();
+      quitarActivadores_();
+      return;
+    }
+    if (!r.tareas) throw new Error('respuesta');
+    // Menos de 4 minutos en total: Google corta a los 6.
+    if (Date.now() - inicio > 240000) break;
+    entregas = r.tareas.slice(0, 20).map(hacer_);
+    if (entregas.length) continue;
+    // La persona está trabajando con una hoja: se queda atento dentro del mismo minuto.
+    var espera = Math.min(10, Number(r.espera) || 0) * 1000;
+    if (!espera || Date.now() - inicio + espera > 50000) break;
+    Utilities.sleep(espera);
+  }
+  if (r.pausa) props.setProperty('pausa', String(Date.now() + Math.min(600, Number(r.pausa)) * 1000));
+  else if (props.getProperty('pausa')) props.deleteProperty('pausa');
+}
+
+function pedir_(ruta, cuerpo, llave) {
+  var opciones = { method: 'post', contentType: 'application/json', payload: JSON.stringify(cuerpo), muteHttpExceptions: true, followRedirects: false, headers: llave ? { Authorization: 'Bearer ' + llave } : {} };
+  for (var intento = 0; ; intento++) {
+    try {
+      var r = UrlFetchApp.fetch(LINKY + ruta, opciones);
+      if (r.getResponseCode() < 500 && r.getResponseCode() !== 429) return JSON.parse(r.getContentText());
+    } catch (err) {
+      // sin respuesta o ilegible: un solo reintento (Linky reconoce una entrega repetida)
+    }
+    if (intento) throw new Error('sin_respuesta');
+    Utilities.sleep(1500);
+  }
+}
+
+/** Una tarea de Linky. Solo existen estas. */
+function hacer_(t) {
+  try {
+    var hacer = { calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_ }[t.tipo];
+    if (!hacer) return { id: t.id, error: { clase: 'desconocida', texto: 'El puente es de una versión anterior.' } };
+    return { id: t.id, datos: hacer(t) };
+  } catch (err) {
+    var texto = String((err && err.message) || err).slice(0, 300);
+    return { id: t.id, error: { clase: (err && err.clase) || (/permiso|permission|authoriz|autoriz|scope/i.test(texto) ? 'permiso' : 'google'), texto: texto } };
+  }
+}
+
+function falla_(clase, texto) {
+  var e = new Error(texto);
+  e.clase = clase;
+  return e;
+}
+
+// -------------------------------------------------------------------------------------------------------- activador
+
+/** Uno nuevo en cada conexión (así corre la versión publicada ahora) y fuera los anteriores. */
+function asegurarActivador_() {
+  for (var i = 0; i < 3; i++) {
+    try {
+      var viejos = ScriptApp.getProjectTriggers();
+      ScriptApp.newTrigger('vuelta').timeBased().everyMinutes(1).create();
+      quitarActivadores_(viejos);
+      return true;
+    } catch (err) {
+      Utilities.sleep(500 * (i + 1));
+    }
+  }
+  return false;
+}
+
+/** Google a veces falla al borrar un activador: se reintenta y, si queda, la siguiente vuelta lo vuelve a intentar. */
+function quitarActivadores_(cuales) {
+  try {
+    (cuales || ScriptApp.getProjectTriggers()).forEach(function (a) {
+      for (var i = 0; i < 3; i++) {
+        try {
+          ScriptApp.deleteTrigger(a);
+          return;
+        } catch (err) {
+          Utilities.sleep(500 * (i + 1));
+        }
+      }
+    });
+  } catch (err) {
+    // sin lista de activadores: se intenta en la siguiente vuelta
+  }
+}
+
+// ------------------------------------------------------------------------------------------------------- calendario
+
+/** Eventos entre `desde` y `hasta` (epoch en ms): lo mismo que Linky usa como evidencia, sin la descripción. */
+function calendario_(t) {
+  var error = null;
+  if (typeof Calendar !== 'undefined') {
+    try {
+      return { eventos: eventosPorServicio_(t.desde, t.hasta) };
+    } catch (err) {
+      error = err;
+    }
+  }
+  try {
+    return { eventos: eventosPorCalendarApp_(t.desde, t.hasta) };
+  } catch (err) {
+    throw error || err;
+  }
+}
+
+var RESPUESTA = { accepted: 'ACCEPTED', declined: 'DECLINED', tentative: 'TENTATIVE', needsAction: 'NEEDS-ACTION', YES: 'ACCEPTED', OWNER: 'ACCEPTED', NO: 'DECLINED', MAYBE: 'TENTATIVE', INVITED: 'NEEDS-ACTION' };
+
+function enlaces_(texto) {
+  var vistos = {};
+  return (String(texto || '').match(/https?:\/\/[^\s<>"')\]]+/g) || []).filter(function (u) {
+    if (vistos[u] || u.length > 1000) return false;
+    vistos[u] = true;
+    return true;
+  }).slice(0, 20);
+}
+
+function eventosPorServicio_(desde, hasta) {
+  var salida = [], pagina;
+  do {
+    var r = Calendar.Events.list('primary', {
+      singleEvents: true, orderBy: 'startTime', maxResults: 250, timeMin: new Date(desde).toISOString(), timeMax: new Date(hasta).toISOString(), pageToken: pagina,
+      fields: 'nextPageToken,items(id,status,eventType,summary,description,location,start,end,recurringEventId,organizer/email,attendees(self,responseStatus),hangoutLink,attachments(fileUrl,title,mimeType))'
+    });
+    (r.items || []).forEach(function (e) {
+      var yo = (e.attendees || []).filter(function (a) { return a.self; })[0];
+      if (e.status === 'cancelled' || e.eventType === 'workingLocation' || (yo && yo.responseStatus === 'declined') || !e.start) return;
+      var todo = !!e.start.date;
+      salida.push({
+        id: e.id, titulo: e.summary || '(sin título)', todo: todo,
+        inicio: todo ? e.start.date : Date.parse(e.start.dateTime), fin: todo ? e.end.date : Date.parse(e.end.dateTime),
+        repite: !!e.recurringEventId, respuesta: yo ? RESPUESTA[yo.responseStatus] : undefined, organizador: e.organizer && e.organizer.email,
+        asistentes: (e.attendees || []).length, meet: e.hangoutLink, lugar: e.location,
+        adjuntos: (e.attachments || []).slice(0, 20).map(function (a) { return { url: a.fileUrl, titulo: a.title, tipo: a.mimeType }; }),
+        enlaces: enlaces_((e.description || '') + ' ' + (e.location || ''))
+      });
+    });
+    pagina = r.nextPageToken;
+  } while (pagina && salida.length < 1000);
+  return salida;
+}
+
+function eventosPorCalendarApp_(desde, hasta) {
+  var calendario = CalendarApp.getDefaultCalendar(), zona = calendario.getTimeZone(), salida = [];
+  var dia = function (d) { return Utilities.formatDate(d, zona, 'yyyy-MM-dd'); };
+  calendario.getEvents(new Date(desde), new Date(hasta)).forEach(function (e) {
+    var respuesta = RESPUESTA[String(e.getMyStatus())];
+    if (respuesta === 'DECLINED') return;
+    var todo = e.isAllDayEvent(), donde = e.getLocation();
+    salida.push({
+      id: e.getId(), titulo: e.getTitle() || '(sin título)', todo: todo,
+      inicio: todo ? dia(e.getAllDayStartDate()) : e.getStartTime().getTime(), fin: todo ? dia(e.getAllDayEndDate()) : e.getEndTime().getTime(),
+      repite: e.isRecurringEvent(), respuesta: respuesta, organizador: (e.getCreators() || [])[0], asistentes: e.getGuestList(true).length,
+      lugar: donde, adjuntos: [], enlaces: enlaces_(e.getDescription() + ' ' + donde)
+    });
+  });
+  return salida;
+}
+
+// ----------------------------------------------------------------------------------------------------------- correo
+
+/**
+ * Correos enviados y recibidos entre `desde` y `hasta`: asunto, personas, hora e id. Con el permiso gmail.metadata Google
+ * no entrega el cuerpo ni los adjuntos, aunque el puente los pidiera.
+ */
+function correo_(t) {
+  if (typeof Gmail === 'undefined') return { correos: correosPorGmailApp_(t.desde, t.hasta) };
+  return { correos: correosDe_('SENT', 'enviado', t.desde, t.hasta).concat(correosDe_('INBOX', 'recibido', t.desde, t.hasta)) };
+}
+
+function personas_(texto) {
+  return String(texto || '').split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(function (p) { return p.trim(); }).filter(String).slice(0, 20);
+}
+
+/** La lista viene de lo más nuevo a lo más viejo y sin fechas: el comienzo se busca por mitades, con pocas consultas. */
+function correosDe_(etiqueta, caja, desde, hasta) {
+  var cuando = function (id) { return Number(Gmail.Users.Messages.get('me', id, { format: 'minimal', fields: 'internalDate' }).internalDate); };
+  var salida = [], pagina;
+  for (var n = 0; n < 20; n++) {
+    var r = Gmail.Users.Messages.list('me', { labelIds: [etiqueta], maxResults: 500, pageToken: pagina, fields: 'nextPageToken,messages/id' });
+    var ids = (r.messages || []).map(function (m) { return m.id; });
+    if (!ids.length) break;
+    var bajo = 0, alto = ids.length;
+    if (cuando(ids[0]) >= hasta) {
+      while (bajo < alto) {
+        var medio = (bajo + alto) >> 1;
+        if (cuando(ids[medio]) >= hasta) bajo = medio + 1;
+        else alto = medio;
+      }
+    }
+    for (var i = bajo; i < ids.length; i++) {
+      var m = Gmail.Users.Messages.get('me', ids[i], { format: 'metadata', metadataHeaders: ['Subject', 'From', 'To', 'Cc'], fields: 'id,threadId,internalDate,payload/headers' });
+      if (Number(m.internalDate) < desde || salida.length >= MAX_CORREOS) return salida;
+      var h = {};
+      ((m.payload && m.payload.headers) || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
+      salida.push({ id: m.id, hilo: m.threadId, caja: caja, asunto: (h.subject || '').slice(0, 500), personas: caja === 'enviado' ? personas_(h.to).concat(personas_(h.cc)).slice(0, 20) : personas_(h.from), hora: Number(m.internalDate) });
+    }
+    pagina = r.nextPageToken;
+    if (!pagina) break;
+  }
+  return salida;
+}
+
+/** Solo si quien despliega cambió el permiso por https://mail.google.com/ y quitó el servicio Gmail. */
+function correosPorGmailApp_(desde, hasta) {
+  var salida = [];
+  [['in:sent', 'enviado'], ['in:inbox', 'recibido']].forEach(function (c) {
+    GmailApp.search(c[0] + ' after:' + Math.floor(desde / 1000) + ' before:' + Math.floor(hasta / 1000), 0, 100).forEach(function (hilo) {
+      hilo.getMessages().forEach(function (m) {
+        var hora = m.getDate().getTime();
+        if (hora < desde || hora >= hasta || salida.length >= MAX_CORREOS) return;
+        salida.push({ id: m.getId(), hilo: hilo.getId(), caja: c[1], asunto: m.getSubject().slice(0, 500), personas: c[1] === 'enviado' ? personas_(m.getTo()).concat(personas_(m.getCc())).slice(0, 20) : personas_(m.getFrom()), hora: hora });
+      });
+    });
+  });
+  return salida;
+}
+
+// ------------------------------------------------------------------------------------------------------------ hojas
+
+function abrir_(id) {
+  try {
+    return SpreadsheetApp.openById(id);
+  } catch (err) {
+    var texto = String(err && err.message);
+    if (/permission|permiso|access|acceso/i.test(texto) && !/accessing document/i.test(texto)) throw falla_('sin_permiso', 'Tu cuenta de Google no tiene acceso a esta hoja.');
+    // Los archivos de Excel abiertos en Google conservan el id corto de Drive.
+    if (String(id).length < 40) throw falla_('excel', 'Es un archivo de Excel, no una hoja de cálculo de Google.');
+    throw falla_('no_abre', 'Google no pudo abrir esta hoja.');
+  }
+}
+
+function pestana_(libro, gid) {
+  var hoja = libro.getSheets().filter(function (h) { return h.getSheetId() === gid; })[0];
+  if (!hoja) throw falla_('sin_pestana', 'Esa pestaña ya no existe en la hoja.');
+  return hoja;
+}
+
+/** Pestañas con sus primeras filas, para reconocer los encabezados. */
+function hojaInfo_(t) {
+  var libro = abrir_(t.archivo);
+  return {
+    titulo: libro.getName(), zona: libro.getSpreadsheetTimeZone(), idioma: libro.getSpreadsheetLocale(),
+    pestanas: libro.getSheets().filter(function (h) { return String(h.getType()) === 'GRID'; }).slice(0, 60).map(function (h) {
+      var filas = h.getLastRow(), columnas = Math.min(MAX_COLUMNAS, h.getLastColumn());
+      return { gid: h.getSheetId(), nombre: h.getName(), filas: filas, columnas: columnas, muestra: filas && columnas ? h.getRange(1, 1, Math.min(15, filas), columnas).getDisplayValues() : [] };
+    })
+  };
+}
+
+function plano_(v) {
+  return String(v === null || v === undefined ? '' : v).normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** Valor de una celda en una forma que se puede comparar sin importar el idioma de la hoja. */
+function valor_(v, zona) {
+  if (Object.prototype.toString.call(v) === '[object Date]') {
+    var texto = Utilities.formatDate(v, zona, "yyyy-MM-dd'T'HH:mm:ss");
+    return { fecha: /T00:00:00$/.test(texto) ? texto.slice(0, 10) : texto };
+  }
+  return v === null || v === undefined ? '' : v;
+}
+
+/** Unas filas leídas de una vez: valores, textos, fórmulas y celdas combinadas. */
+function leer_(hoja, fila, cuantas, zona) {
+  var columnas = Math.min(MAX_COLUMNAS, Math.max(1, hoja.getLastColumn()));
+  var rango = hoja.getRange(fila, 1, cuantas, columnas);
+  var crudos = rango.getValues(), textos = rango.getDisplayValues(), formulas = rango.getFormulas();
+  var combinadas = {};
+  rango.getMergedRanges().forEach(function (m) {
+    for (var f = m.getRow(); f < m.getRow() + m.getNumRows(); f++)
+      for (var c = m.getColumn(); c < m.getColumn() + m.getNumColumns(); c++) combinadas[f + ':' + c] = { f: m.getRow(), c: m.getColumn(), a1: m.getA1Notation() };
+  });
+  return { columnas: columnas, textos: textos, formulas: formulas, combinadas: combinadas, valores: crudos.map(function (r) { return r.map(function (v) { return valor_(v, zona); }); }) };
+}
+
+/** Huella de una fila sin sus fórmulas: si se movió o alguien la cambió, es otra. */
+function huella_(d, i) {
+  var partes = d.valores[i].map(function (v, c) { return d.formulas[i][c] ? '' : v; });
+  while (partes.length && partes[partes.length - 1] === '') partes.pop();
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify(partes), Utilities.Charset.UTF_8)).slice(0, 22);
+}
+
+function encabezados_(hoja, encabezado) {
+  return encabezado ? hoja.getRange(encabezado, 1, 1, Math.min(MAX_COLUMNAS, Math.max(1, hoja.getLastColumn()))).getDisplayValues()[0] : [];
+}
+
+/**
+ * Qué filas puede tocar la persona. `limite`: { tipo: 'todo' } o { tipo: 'filas', columna, valor } (las que en esa columna
+ * tienen su valor; en una celda combinada vale el de la primera).
+ */
+function permiso_(hoja, limite, encabezado) {
+  if (limite.tipo === 'todo') return { puede: function () { return true; }, columna: 0 };
+  if (limite.tipo !== 'filas') throw falla_('limite', 'Límite desconocido.');
+  var columna = encabezados_(hoja, encabezado).map(plano_).indexOf(plano_(limite.columna)) + 1;
+  if (!columna) throw falla_('limite', 'Ya no existe la columna «' + limite.columna + '» que dice de quién es cada fila.');
+  var ultima = Math.max(hoja.getLastRow(), encabezado + 1), rango = hoja.getRange(1, columna, ultima, 1);
+  var duenos = rango.getDisplayValues().map(function (r) { return r[0]; });
+  rango.getMergedRanges().forEach(function (m) {
+    for (var f = m.getRow(); f < m.getRow() + m.getNumRows() && f <= ultima; f++) duenos[f - 1] = m.getDisplayValue();
+  });
+  return { puede: function (f) { return f > encabezado && plano_(duenos[f - 1]) === plano_(limite.valor); }, columna: columna, valor: limite.valor };
+}
+
+/** Filas sueltas en tramos seguidos: menos llamadas a Google. */
+function tramos_(filas) {
+  var salida = [];
+  filas.slice().sort(function (a, b) { return a - b; }).forEach(function (f) {
+    var u = salida[salida.length - 1];
+    if (u && f <= u.desde + u.cuantas) u.cuantas = Math.max(u.cuantas, f - u.desde + 1);
+    else salida.push({ desde: f, cuantas: 1 });
+  });
+  return salida;
+}
+
+/** Lee las filas pedidas (`filas`) o, desde `desde`, las que la persona puede ver y contienen lo que busca. */
+function hojaLeer_(t) {
+  var libro = abrir_(t.archivo), hoja = pestana_(libro, t.gid), zona = libro.getSpreadsheetTimeZone();
+  var permiso = permiso_(hoja, t.limite, t.encabezado), ultima = hoja.getLastRow(), maxima = hoja.getMaxRows();
+  var quiero = [], hayMas = false;
+  if (t.filas) quiero = t.filas.filter(function (f) { return f >= 1 && f <= maxima; }).slice(0, MAX_FILAS);
+  else {
+    var palabras = plano_(t.buscar).split(' ').filter(String);
+    var textos = palabras.length && ultima ? hoja.getRange(1, 1, ultima, Math.min(MAX_COLUMNAS, hoja.getLastColumn())).getDisplayValues() : [];
+    for (var f = Math.max(t.desde || 1, t.encabezado + 1); f <= ultima; f++) {
+      if (!permiso.puede(f)) continue;
+      var linea = palabras.length ? plano_(textos[f - 1].join(' ')) : '';
+      if (!palabras.every(function (p) { return linea.indexOf(p) >= 0; })) continue;
+      if (quiero.length >= Math.min(MAX_FILAS, t.cantidad || 100)) { hayMas = true; break; }
+      quiero.push(f);
+    }
+  }
+  var filas = [];
+  tramos_(quiero).forEach(function (x) {
+    var d = leer_(hoja, x.desde, x.cuantas, zona);
+    for (var i = 0; i < x.cuantas; i++) {
+      var n = x.desde + i, vacia = d.valores[i].every(function (v) { return v === ''; });
+      if (!permiso.puede(n) && !vacia) { filas.push({ n: n, ajena: true }); continue; }
+      var fila = { n: n, h: huella_(d, i), v: d.valores[i], t: {}, f: {}, m: {} };
+      for (var c = 0; c < d.columnas; c++) {
+        if (d.textos[i][c] !== String(d.valores[i][c])) fila.t[c + 1] = d.textos[i][c];
+        if (d.formulas[i][c]) fila.f[c + 1] = d.formulas[i][c];
+        var m = d.combinadas[n + ':' + (c + 1)];
+        if (m && (m.f !== n || m.c !== c + 1)) fila.m[c + 1] = m.a1;
+      }
+      filas.push(fila);
+    }
+  });
+  return { titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
+}
+
+var ERROR_FORMULA = /^#(¡|¿)?(ERROR|NAME|NOMBRE|REF|N\/A|VALUE|VALOR|DIV|NUM)/i;
+
+function igual_(d, i, c, x) {
+  if (x.tipo === 'formula') return !!d.formulas[i][c - 1] && !ERROR_FORMULA.test(d.textos[i][c - 1]);
+  return !d.formulas[i][c - 1] && JSON.stringify(d.valores[i][c - 1]) === JSON.stringify(x.valor);
+}
+
+/** El valor exacto que tenía: con su fórmula si la había. */
+function era_(d, i, c, antes) {
+  if ((d.formulas[i][c - 1] || '') !== (antes.formula || '')) return false;
+  return !!antes.formula || JSON.stringify(d.valores[i][c - 1]) === JSON.stringify(antes.valor);
+}
+
+function escribir_(celda, x, zona) {
+  if (x.tipo === 'formula') celda.setFormula(x.valor);
+  else if (x.tipo === 'fecha') celda.setValue(Utilities.parseDate(x.valor.fecha, zona, x.valor.fecha.length > 10 ? "yyyy-MM-dd'T'HH:mm:ss" : 'yyyy-MM-dd'));
+  else if (x.tipo === 'numero' || x.tipo === 'si_no') celda.setValue(x.valor);
+  else if (x.tipo === 'vacio') celda.clearContent();
+  // Un texto que Google tomaría por fórmula, número o fecha se escribe como texto (el apóstrofo no se ve).
+  else celda.setValue(/^\s*['=+\-@\d$€%(.,]|^\s*(true|false|verdadero|falso)\s*$/i.test(x.valor) ? "'" + x.valor : x.valor);
+}
+
+function celda_(x) {
+  var letras = '', c = x.c;
+  while (c > 0) { letras = String.fromCharCode(65 + ((c - 1) % 26)) + letras; c = Math.floor((c - 1) / 26); }
+  return letras + x.f;
+}
+
+/** Celdas que no están como dice `lado` (antes o despues). */
+function distintas_(hoja, celdas, zona, lado) {
+  var mal = [];
+  tramos_(celdas.map(function (x) { return x.f; })).forEach(function (r) {
+    var d = leer_(hoja, r.desde, r.cuantas, zona);
+    celdas.forEach(function (x) {
+      if (x.f < r.desde || x.f >= r.desde + r.cuantas) return;
+      var i = x.f - r.desde;
+      var bien = x.c > d.columnas ? x[lado].valor === '' && !x[lado].formula : lado === 'antes' ? era_(d, i, x.c, x.antes) : igual_(d, i, x.c, x.despues);
+      if (!bien) mal.push(celda_(x));
+    });
+  });
+  return mal;
+}
+
+/** Escribe las celdas aprobadas. Todo o nada: si algo no queda como se aprobó, se devuelve lo que había. */
+function hojaAplicar_(t) {
+  if (!t.celdas.length || t.celdas.length > MAX_CELDAS) throw falla_('limite', 'Demasiadas celdas para un solo cambio.');
+  var candado = LockService.getScriptLock(); // común a todas las personas: dos no escriben a la vez
+  if (!candado.tryLock(20000)) throw falla_('ocupada', 'Otra persona está escribiendo. No se cambió nada.');
+  try {
+    var libro = abrir_(t.archivo), hoja = pestana_(libro, t.gid), zona = libro.getSpreadsheetTimeZone();
+    var permiso = permiso_(hoja, t.limite, t.encabezado), titulos = encabezados_(hoja, t.encabezado);
+    if (Object.keys(t.titulos || {}).some(function (c) { return (titulos[c - 1] || '') !== t.titulos[c]; })) return { estado: 'cambio', motivo: 'Las columnas de la hoja cambiaron de lugar o de nombre.' };
+    var leidas = {}, cambio = [];
+    tramos_(t.celdas.map(function (x) { return x.f; })).forEach(function (r) {
+      if (r.desde + r.cuantas - 1 > hoja.getMaxRows()) throw falla_('limite', 'La fila no existe en la hoja.');
+      var d = leer_(hoja, r.desde, r.cuantas, zona);
+      for (var i = 0; i < r.cuantas; i++) leidas[r.desde + i] = { d: d, i: i };
+    });
+    t.celdas.forEach(function (x) {
+      var l = leidas[x.f], vacia = l.d.valores[l.i].every(function (v) { return v === ''; });
+      // Una fila vacía solo pasa a ser de la persona si el mismo cambio la pone a su nombre.
+      var laToma = vacia && t.celdas.some(function (y) { return y.f === x.f && y.c === permiso.columna && plano_(y.despues.valor) === plano_(permiso.valor); });
+      if (x.f <= t.encabezado || x.c < 1 || x.c > Math.min(MAX_COLUMNAS, hoja.getMaxColumns()) || !(permiso.puede(x.f) || laToma)) throw falla_('limite', 'La celda ' + celda_(x) + ' está fuera de lo que esta persona puede cambiar.');
+      var m = l.d.combinadas[x.f + ':' + x.c];
+      if (m && (m.f !== x.f || m.c !== x.c)) throw falla_('limite', 'La celda ' + celda_(x) + ' está combinada (' + m.a1 + ').');
+      if ((l.d.formulas[l.i][x.c - 1] || x.despues.tipo === 'formula') && !t.formulas) throw falla_('limite', 'La celda ' + celda_(x) + ' tiene una fórmula.');
+      if (huella_(l.d, l.i) !== t.huellas[x.f] || (x.c <= l.d.columnas && !era_(l.d, l.i, x.c, x.antes))) cambio.push(celda_(x));
+    });
+    if (cambio.length) return { estado: 'cambio', motivo: 'Alguien cambió la hoja después de la vista previa.', celdas: cambio };
+
+    var escritas = [], motivo = '';
+    try {
+      t.celdas.forEach(function (x) {
+        escritas.push(x);
+        escribir_(hoja.getRange(x.f, x.c), x.despues, zona);
+      });
+      SpreadsheetApp.flush();
+    } catch (err) {
+      motivo = String((err && err.message) || err).slice(0, 300);
+    }
+    var mal = motivo ? [] : distintas_(hoja, t.celdas, zona, 'despues');
+    if (!motivo && !mal.length) return { estado: 'hecha' };
+    escritas.forEach(function (x) {
+      try {
+        escribir_(hoja.getRange(x.f, x.c), x.antes.formula ? { tipo: 'formula', valor: x.antes.formula } : x.antes, zona);
+        SpreadsheetApp.flush();
+      } catch (err) {
+        // se comprueba abajo
+      }
+    });
+    // Si ni lo que había se puede confirmar, Linky lo trata como incierto.
+    if (distintas_(hoja, escritas, zona, 'antes').length) return { estado: 'incierta', motivo: motivo };
+    return { estado: 'rechazada', motivo: motivo || 'Google guardó otro valor en ' + mal.join(', ') + '.', celdas: mal };
+  } finally {
+    candado.releaseLock();
+  }
+}
+
+/** Sin escribir: cómo quedó un cambio cuya respuesta no llegó a Linky. */
+function hojaRevisar_(t) {
+  var libro = abrir_(t.archivo), hoja = pestana_(libro, t.gid), zona = libro.getSpreadsheetTimeZone();
+  if (!distintas_(hoja, t.celdas, zona, 'despues').length) return { estado: 'hecha' };
+  if (!distintas_(hoja, t.celdas, zona, 'antes').length) return { estado: 'sin_aplicar' };
+  return { estado: 'distinta' };
+}
+
+// ----------------------------------------------------------------------------------------------------------- página
+
+function pagina_(titulo, texto) {
+  var seguro = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
+  return HtmlService.createHtmlOutput('<div style="font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:15vh auto;padding:0 1.5rem;text-align:center"><h1 style="font-size:1.5rem">' + seguro(titulo) + '</h1><p>' + seguro(texto) + '</p></div>')
+    .setTitle('Puente de Linky')
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}

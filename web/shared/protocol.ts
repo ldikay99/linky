@@ -127,6 +127,8 @@ export type SessionInfo = {
   interactiveLogin: boolean;
   /** Está configurado «Continuar con Google» (la aplicación OAuth de la empresa). */
   googleSignIn: boolean;
+  /** El admin publicó el puente de Google: cada persona conecta su Calendar, Gmail y hojas sin navegador en el servidor. */
+  googleBridge: boolean;
   version: string;
 };
 
@@ -332,6 +334,8 @@ export type Connector = {
   googleSession?: boolean;
   /** Solo Google: hay una cuenta conectada con «Continuar con Google». */
   googleAccount?: boolean;
+  /** Solo Google: conectado por el puente (Apps Script). */
+  googleBridge?: boolean;
   /** Cuenta conectada (nombre, correo o chat). */
   account?: string;
   /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */

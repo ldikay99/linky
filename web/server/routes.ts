@@ -2,6 +2,7 @@
  * Rutas de la API. Todas exigen sesión (ver auth.ts) y validan su entrada con las mismas reglas que la interfaz
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
+import { gunzipSync } from "node:zlib";
 import { DOC_FORMATS, type DocFormat } from "../shared/documents.js";
 import { exportDocument } from "./documents/index.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -26,6 +27,9 @@ import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
 import { registerAzureRoutes } from "./azure.js";
 import { registerGoogleRoutes } from "./google.js";
+import { createKeepRipor } from "./puente/keepRipor.js";
+import { registerPuente, type Google } from "./puente/index.js";
+import { BRIDGE_URL, type PuenteLimits } from "./puente/puente.js";
 import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
@@ -74,7 +78,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: { now?: () => number; judge?: AutomationDeps["judge"] } },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: { now?: () => number; judge?: AutomationDeps["judge"] }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -101,7 +105,7 @@ export function registerRoutes(
         conversationId,
         async (emit, signal, live) => {
           try {
-            await runTurn({ ...deps, hours, work: { ...work, scheduled: true } }, (await store.userById(u.id)) ?? u, conversationId, { kind: "message", text, attachments: [] }, emit, signal, live);
+            await runTurn({ ...deps, hours, sheets, work: { ...work, scheduled: true } }, (await store.userById(u.id)) ?? u, conversationId, { kind: "message", text, attachments: [] }, emit, signal, live);
           } catch (e) {
             if (!isExpected(e)) app.log.error(e);
             emit({ type: "done" });
@@ -112,6 +116,10 @@ export function registerRoutes(
       return { said, waiting: (await store.pendingApprovals(u.id, conversationId)).length };
     },
   });
+  const google: Google = registerPuente(app, { config, store, workspaces, connectors, limits: deps.puente });
+  // En el equipo de una persona Google no alcanza a Linky: sin puente no hay hojas.
+  const sheets = config.ownMachine ? undefined : google.sheets;
+  const keepRipor = createKeepRipor({ store, workspaceFor: (u) => workspaces.forUser(u), connectors, notices: work.notices, on: !config.ownMachine || config.secretBackend === "vault" });
   const reminders = deps.reminders ?? createReminders({ store, workspaceFor: (u) => workspaces.forUser(u), onPending: (u, text) => work.notices.send(u.id, "recordatorio", { title: "Te falta registrar tu día", text, link: { tipo: "recordatorios" } }), onChange: (u) => work.live.publish(u.id, { tipo: "cambio", de: "recordatorios" }) });
   // Antes de cerrar las conexiones: cada turno se corta, guarda lo que lleva y avisa.
   app.addHook("preClose", async () => {
@@ -143,6 +151,7 @@ export function registerRoutes(
       maxUploadMb: maxMb,
       interactiveLogin: windowLogin(u),
       googleSignIn: config.google !== null,
+      googleBridge: !config.ownMachine && (await store.platformSetting(BRIDGE_URL)) !== null,
       version: VERSION,
     };
   });
@@ -168,7 +177,7 @@ export function registerRoutes(
    */
   const pendingWrites = async (req: FastifyRequest) => {
     const w = await uncertainWrites(ws(req).linkyDir);
-    return w.ripor + w.azure + w.chat;
+    return w.ripor + w.azure + w.chat + (await google.sheets.uncertain(user(req).id));
   };
 
   app.get("/api/me/data", perMinute(30), async (req) => ({ uncertain: await pendingWrites(req) }));
@@ -327,7 +336,7 @@ export function registerRoutes(
         id,
         async (emit, signal, live) => {
           try {
-            await runTurn({ ...deps, hours, work }, u, id, turn, emit, signal, live);
+            await runTurn({ ...deps, hours, work, sheets }, u, id, turn, emit, signal, live);
             // Una escritura aprobada (Ripor o Azure) puede dejar el día al día: el recordatorio se revisa ya.
             if (turn.kind === "approval" && turn.approve) void reminders.check(u).catch(() => undefined);
           } catch (e) {
@@ -402,6 +411,28 @@ export function registerRoutes(
     const p = await files.preview(user(req).id, id).catch(() => ({ kind: "unsupported" as const, reason: MSG.filePreview }));
     if (!p) return bad(reply, MSG.fileNotFound, 404);
     return p;
+  });
+
+  // Vista fiel por partes: cada una en JSON ya comprimido o una imagen de adentro del archivo. Nunca HTML.
+  app.get<{ Params: { id: string; part: string } }>("/api/files/:id/view/:part", async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const p = /^(\d{1,5}|end|m\d{1,5}|r\d{1,4}\.\d{1,5})$/.test(req.params.part) ? await files.view(user(req).id, id, req.params.part) : null;
+    if (!p) return bad(reply, MSG.fileNotFound, 404);
+    const zipped = p.gzip && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+    if (zipped) reply.header("Content-Encoding", "gzip");
+    return reply
+      .header("Content-Type", p.type)
+      .header("Cache-Control", "private, no-store")
+      .header("Vary", "Accept-Encoding")
+      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      .send(p.gzip && !zipped ? gunzipSync(p.bytes) : Buffer.from(p.bytes.buffer, p.bytes.byteOffset, p.bytes.byteLength));
+  });
+  app.get<{ Params: { id: string }; Querystring: { q?: string } }>("/api/files/:id/find", perMinute(120), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const r = await files.findIn(user(req).id, id, String(req.query.q ?? "").slice(0, 200));
+    return r ?? bad(reply, MSG.fileNotFound, 404);
   });
 
   app.get<{ Params: { id: string } }>("/api/files/:id/versions", async (req, reply) => {
@@ -586,5 +617,5 @@ export function registerRoutes(
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });
-  return { jobs, work, reminders };
+  return { jobs, work, reminders, google, keepRipor };
 }

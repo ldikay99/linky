@@ -186,7 +186,8 @@ export type NoticeLink =
   | { tipo: "mensajes"; persona: string }
   | { tipo: "automatizacion"; id: string }
   | { tipo: "chat"; id: string }
-  | { tipo: "recordatorios" };
+  | { tipo: "recordatorios" }
+  | { tipo: "conectores" };
 export type Notice = { id: string; clase: NoticeKind; titulo: string; texto: string; enlace: NoticeLink | null; creado: number; leido: boolean };
 export type NoticesView = { avisos: Notice[]; sinLeer: number };
 

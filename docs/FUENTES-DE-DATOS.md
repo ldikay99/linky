@@ -13,7 +13,8 @@ defecto).
 | Google Calendar | Exportación del calendario con la sesión de Google del navegador de Linky | Eventos del día | — | Sí |
 | Google Drive | Sesión de Google del navegador de Linky | Adjuntos de las reuniones | — | No |
 | Gmail | Gmail web con la sesión de Google, solo lectura | Correos del día; correos de Azure sobre el PAT | — | No |
-| Google Chat | Chat web con la sesión de Google | Mensajes del chat de reporte | Inicio y cierre de jornada | No |
+| Google Chat | Chat web con la sesión de Google; en el servidor, el enlace entrante del espacio | Mensajes del chat de reporte (no con el enlace) | Inicio y cierre de jornada | No |
+| Hojas de cálculo de Google | Puente de Linky (Apps Script), solo en la web | Las hojas que la persona vincula o le comparten | Celdas aprobadas | No |
 | Git y Azure Repos | `git` sobre repositorios locales y API de Azure para PRs | Commits y PRs del día | — | Solo si la persona desarrolla |
 | Proveedor de IA (web) | API de los proveedores que conecta el admin (o el de las variables de entorno) | — | Conversación, adjuntos y resultados de herramientas | No (sin proveedores, acciones directas) |
 
@@ -38,7 +39,7 @@ defecto).
 
 - **Conexión:** formulario de horas (`ripor.co/u/horas`) por HTTP con las cookies de la sesión
   ([REFERENCIA-RIPOR.md](REFERENCIA-RIPOR.md)). La sesión se abre con la cuenta de Google en el navegador de Linky, se
-  pega con `ripor login --paste` (en la web, **Conectores → Ripor**) o llega por `LINKY_RIPOR_COOKIE`.
+  entrega con el botón de **Conectores → Ripor** en la web, se pega con `ripor login --paste` o llega por `LINKY_RIPOR_COOKIE`.
 - **Lee:** catálogo (proyectos de área, tareas, transportes) y los reportes del mes.
 - **Escribe:** crea, edita y borra el reporte de un día, con horas, descripción, evidencia y transporte.
 - **Credencial:** servicio `linky-ripor`.
@@ -49,6 +50,8 @@ defecto).
 
 - **Conexión con «Continuar con Google»:** la API de Calendar con el permiso `calendar.events.readonly` de la persona; no
   usa el navegador. También lee Gmail (`gmail.readonly`).
+- **Conexión con el [Puente de Linky](PUENTE-DE-GOOGLE.md):** un Apps Script que corre como la persona lleva sus eventos a la web
+  cada pocos minutos, sin la descripción (solo los enlaces que trae). Se usa si no hay «Continuar con Google».
 - **Conexión con el navegador o la dirección iCal:** exportación oficial del calendario (ICS en ZIP) con la sesión de Google del navegador de Linky, sin
   ventana; el ZIP se lee en memoria. Si la exportación no llega, la vista del día de Calendar (hora, título y
   respuesta; sin adjuntos, Meet ni enlaces). Sin navegador o sin sesión de Google, la dirección secreta en formato
@@ -70,11 +73,20 @@ defecto).
 - **Conexión:** Gmail web con la misma sesión de Google, sin ventana. Solo lectura.
 - **Lee:** correos del día (enviados por defecto; recibidos o todos si se pide): hora, asunto, personas, fragmento y
   enlace al hilo. De los correos de Azure sobre el PAT lee el cuerpo para sacar la fecha de vencimiento.
-- **Guarda:** nada.
+- **Con el puente:** asunto, remitente o destinatarios, hora e id; nunca el cuerpo, el fragmento ni los adjuntos.
+- **Guarda:** con el puente, lo leído queda cifrado en la base de la web por 7 días; sin él, nada.
+
+## Hojas de cálculo
+
+- **Conexión:** el puente, con el permiso de Google de cada persona.
+- **Lee:** pestañas, encabezados y las filas que le corresponden a la persona.
+- **Escribe:** las celdas aprobadas, con antes y después, y las puede deshacer. Nunca pestañas ni formatos.
+- **Guarda:** el enlace, las pestañas, con quién se comparte y los cambios de los últimos 30 días, cifrados en la base.
 
 ## Google Chat
 
-- **Conexión:** Chat web con la sesión de Google. Solo para las áreas que reportan inicio y cierre de jornada.
+- **Conexión:** Chat web con la sesión de Google; en el servidor, el enlace entrante del espacio (solo envía, con el nombre de la
+  persona). Solo para las áreas que reportan inicio y cierre de jornada.
 - **Lee y escribe:** el chat de reporte elegido por la persona, u otra conversación indicada con `--to`.
 - **Guarda:** `chat.json` (chat elegido, plantillas, ejemplos de mensajes propios), `chat-sent.json` (hash, estado y destino
   de cada envío, para no repetir; el texto solo mientras está incierto, para `chat reconcile`).

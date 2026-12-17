@@ -1,0 +1,278 @@
+/**
+ * Hojas de cálculo por el puente. La persona vincula una con su enlace; un líder dice qué pestaña o qué filas son de cada quien.
+ * Cada cambio se lee en vivo, se muestra con antes y después, se aprueba y se aplica con el permiso de Google de esa persona.
+ * Los límites se revisan aquí y otra vez en el script, que además se detiene si algo cambió desde la vista previa.
+ */
+import { createHash } from "node:crypto";
+import { MSG } from "../../shared/messages.js";
+import { PUENTE, PuenteSchemas, columnName, parseCell, sheetIdOf, type RawValue, type SheetChange, type SheetLimit, type SheetPreview, type SheetRead, type SheetReadRow, type SheetShareBody, type SheetTab, type SheetView, type SheetsView } from "../../shared/puente.js";
+import { leadsTeam, roleCan } from "../../shared/roles.js";
+import { expected } from "../errors.js";
+import type { Store, UserRow } from "../store/db.js";
+import type { GoogleTaskRow } from "../store/puente.js";
+import type { Puente } from "./puente.js";
+
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
+const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
+
+type CellValue = { tipo: "texto" | "numero" | "fecha" | "si_no" | "vacio" | "formula"; valor: RawValue };
+type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; despues: CellValue };
+/** Un cambio completo: lo que se firma, lo que recibe el script y lo que se muestra. */
+type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string };
+type Access = { id: string; archivo: string; titulo: string; de?: string; pestanas: Array<SheetTab & { limite: SheetLimit }> };
+/** `exacto`: al deshacer, el valor tal como estaba (un texto «5» no se vuelve número). */
+export type CellInput = { celda: string; valor?: unknown; formula?: string; exacto?: { tipo: CellValue["tipo"]; valor: RawValue } };
+
+const typeOf = (v: RawValue): CellValue["tipo"] => (v === "" ? "vacio" : typeof v === "number" ? "numero" : typeof v === "boolean" ? "si_no" : typeof v === "object" ? "fecha" : "texto");
+const show = (v: CellValue & { formula?: string }, text?: string) => (v.formula ? `${text ?? ""} (fórmula ${v.formula})`.trim() : v.tipo === "vacio" ? "vacía" : text !== undefined ? text : typeof v.valor === "object" ? v.valor.fecha : v.tipo === "si_no" ? (v.valor ? "sí" : "no") : v.tipo === "numero" ? String(v.valor).replace(".", ",") : String(v.valor));
+const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas])).digest("hex");
+
+/** Lo que pide el asistente, como lo tomaría la hoja al escribirlo en la celda. */
+function valueOf(v: unknown): CellValue {
+  if (v === null || v === undefined || v === "") return { tipo: "vacio", valor: "" };
+  if (typeof v === "boolean") return { tipo: "si_no", valor: v };
+  if (typeof v === "number" && Number.isFinite(v)) return { tipo: "numero", valor: v };
+  const s = String(v);
+  if (/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(s) && !Number.isNaN(Date.parse(s))) return { tipo: "fecha", valor: { fecha: s } };
+  if (/^-?(0|[1-9]\d{0,14})([.,]\d{1,10})?$/.test(s.trim())) return { tipo: "numero", valor: Number(s.trim().replace(",", ".")) };
+  return { tipo: "texto", valor: s };
+}
+
+/** Funciones en español que la gente escribe y Apps Script solo entiende en inglés. */
+const ES: Record<string, string> = { SUMA: "SUM", SI: "IF", PROMEDIO: "AVERAGE", CONTAR: "COUNT", CONTARA: "COUNTA", "CONTAR.SI": "COUNTIF", "CONTAR.SI.CONJUNTO": "COUNTIFS", "SUMAR.SI": "SUMIF", "SUMAR.SI.CONJUNTO": "SUMIFS", BUSCARV: "VLOOKUP", BUSCARX: "XLOOKUP", Y: "AND", O: "OR", NO: "NOT", REDONDEAR: "ROUND", "SI.ERROR": "IFERROR", HOY: "TODAY", AHORA: "NOW", MAX: "MAX", MIN: "MIN", CONCATENAR: "CONCATENATE", FECHA: "DATE", DIA: "DAY", MES: "MONTH", AÑO: "YEAR", FILTRAR: "FILTER", ORDENAR: "SORT", UNICOS: "UNIQUE", COINCIDIR: "MATCH", INDICE: "INDEX" };
+/** Una fórmula en español (`;` y coma decimal) pasa a la forma que entiende Apps Script; los textos entre comillas no se tocan. */
+export function normalizeFormula(raw: string): string {
+  const f = raw.trim().startsWith("=") ? raw.trim() : `=${raw.trim()}`;
+  return f
+    .split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/)
+    .map((part, i) => {
+      if (i % 2) return part;
+      const translated = part.replace(/([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9.]*)(?=\()/gi, (n) => ES[n.toUpperCase().replace("Í", "I").replace("Ú", "U")] ?? n);
+      return f.includes(";") ? translated.replace(/(\d),(\d)/g, "$1.$2").replace(/;/g, ",") : translated;
+    })
+    .join("");
+}
+
+/** Fila de títulos: entre las primeras, la que tiene más columnas con texto. 0 si la pestaña está vacía. */
+export function headerRow(sample: string[][]): number {
+  let best = 0, most = 1;
+  sample.forEach((r, i) => {
+    const n = r.filter((v) => v.trim()).length;
+    if (n > most) [best, most] = [i + 1, n];
+  });
+  return best;
+}
+
+export type Sheets = ReturnType<typeof createSheets>;
+
+export function createSheets(deps: { store: Store; puente: Puente }) {
+  const { store, puente } = deps;
+
+  /** Las hojas que la persona puede usar: las suyas (completas) y lo que su líder, o un admin, le compartió. */
+  async function access(user: UserRow): Promise<Access[]> {
+    const [own, shares] = await Promise.all([store.sheets(user.id), store.sheetShares(user.id)]);
+    const out: Access[] = own.map((s) => ({ id: s.id, archivo: s.body.archivo, titulo: s.body.titulo, pestanas: s.body.pestanas.map((p) => ({ ...p, limite: { tipo: "todo" } })) }));
+    for (const s of shares.filter((x) => x.toUser === user.id)) {
+      const from = await store.userById(s.fromUser);
+      // Quien la compartió ya no es su líder: deja de valer.
+      if (!from || from.disabledAt || !(user.leaderId === from.id || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
+      const tab = { ...s.body.pestana, limite: s.body.limite };
+      const known = out.find((x) => x.id === s.sheetId);
+      if (known) known.pestanas.push(tab);
+      else out.push({ id: s.sheetId, archivo: s.body.archivo, titulo: s.body.titulo, de: nameOf(from), pestanas: [tab] });
+    }
+    return out;
+  }
+
+  /** A quién puede compartirle: su equipo; un admin, a cualquiera. */
+  async function team(user: UserRow): Promise<UserRow[]> {
+    const can = roleCan(user.role);
+    if (!can.teamView) return [];
+    return (await store.listUsers()).filter((u) => u.id !== user.id && !u.disabledAt && (can.everyone || u.leaderId === user.id));
+  }
+
+  async function find(user: UserRow, hoja: string, pestana?: string): Promise<{ sheet: Access; tab: Access["pestanas"][number] }> {
+    const all = await access(user);
+    if (!all.length) throw expected("No hay hojas vinculadas. Se vinculan con su enlace en Conectores › Google › Hojas de cálculo.", 404);
+    const id = sheetIdOf(hoja)?.id;
+    const q = plain(hoja);
+    const sheet = all.find((s) => s.id === hoja || s.archivo === id) ?? all.find((s) => plain(s.titulo) === q) ?? (q ? all.find((s) => plain(s.titulo).includes(q)) : all.length === 1 ? all[0] : undefined);
+    if (!sheet) throw expected(`No hay una hoja vinculada que se llame así. Las que hay: ${all.map((s) => s.titulo).join(", ")}.`, 404);
+    const t = plain(pestana ?? "");
+    const tab = t ? (sheet.pestanas.find((p) => plain(p.nombre) === t) ?? sheet.pestanas.find((p) => plain(p.nombre).includes(t))) : sheet.pestanas.length === 1 ? sheet.pestanas[0] : undefined;
+    if (!tab) throw expected(`${t ? "No hay una pestaña con ese nombre" : "Di en qué pestaña"}. Las que hay: ${sheet.pestanas.map((p) => p.nombre).join(", ")}.`, 404);
+    return { sheet, tab };
+  }
+
+  async function link(user: UserRow, enlace: string): Promise<SheetView> {
+    const ref = sheetIdOf(enlace);
+    if (!ref) throw expected(MSG.sheetLink, 400);
+    if (ref.excel) throw expected(MSG.sheetExcel, 409);
+    const info = PuenteSchemas.hojaInfo.parse(await puente.ask(user, "hoja_info", { archivo: ref.id }).catch((e: Error) => Promise.reject(/Excel/.test(e.message) ? expected(MSG.sheetExcel, 409) : e)));
+    const body = {
+      archivo: ref.id,
+      titulo: info.titulo,
+      pestanas: info.pestanas.map((p) => {
+        const encabezado = headerRow(p.muestra);
+        return { gid: p.gid, nombre: p.nombre, encabezado, columnas: encabezado ? p.muestra[encabezado - 1] : [], filas: p.filas };
+      }),
+    };
+    const had = (await store.sheets(user.id)).find((s) => s.body.archivo === ref.id);
+    const id = had ? had.id : await store.addSheet(user.id, body);
+    if (had) await store.saveSheet(user.id, id, body);
+    await store.audit(user.id, "sheets.link", had ? "actualizada" : "vinculada");
+    return (await view(user)).hojas.find((h) => h.id === id)!;
+  }
+
+  async function setShares(user: UserRow, id: string, people: Array<{ persona: string; gid: number; encabezado: number; limite: SheetLimit }>): Promise<void> {
+    const sheet = (await store.sheets(user.id)).find((s) => s.id === id);
+    if (!sheet) throw expected(MSG.sheetNotFound, 404);
+    const allowed = new Set((await team(user)).map((u) => u.id));
+    if (people.some((p) => !allowed.has(p.persona))) throw expected(MSG.forbidden, 403);
+    const shares = people.map((p): { toUser: string; body: SheetShareBody } => {
+      const tab = sheet.body.pestanas.find((t) => t.gid === p.gid);
+      if (!tab) throw expected("Esa pestaña ya no está en la hoja.", 400);
+      return { toUser: p.persona, body: { archivo: sheet.body.archivo, titulo: sheet.body.titulo, pestana: { ...tab, encabezado: p.encabezado }, limite: p.limite } };
+    });
+    await store.setSheetShares(user.id, id, shares);
+    await store.audit(user.id, "sheets.shares", `${shares.length} personas`);
+  }
+
+  const DONE = { hecha: "Aplicado", cambio: "No se aplicó: la hoja cambió", rechazada: "No se aplicó", incierta: "Sin confirmar", vencida: "No se aplicó a tiempo", pendiente: "En cola", entregada: "Aplicando", propuesta: "Propuesta", fallida: "No se pudo" } as const;
+  const changeView = (t: GoogleTaskRow): SheetChange => {
+    const b = t.body as Change;
+    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha", porConfirmar: t.status === "incierta" };
+  };
+  const changes = async (user: UserRow, limit = 10) => (await store.googleTasks(user.id, { kind: "hoja_aplicar", status: ["pendiente", "entregada", "hecha", "cambio", "rechazada", "incierta", "vencida"], limit })).map(changeView);
+
+  async function view(user: UserRow): Promise<SheetsView> {
+    const [all, shares, mates, cambios, st] = await Promise.all([access(user), store.sheetShares(user.id), team(user), changes(user), puente.status(user)]);
+    const names = new Map(mates.map((u) => [u.id, nameOf(u)]));
+    return {
+      hojas: all.map((s) => ({
+        id: s.id,
+        titulo: s.titulo,
+        enlace: `https://docs.google.com/spreadsheets/d/${s.archivo}/edit`,
+        pestanas: s.pestanas,
+        ...(s.de ? { de: s.de } : { personas: shares.filter((x) => x.sheetId === s.id && x.fromUser === user.id).map((x) => ({ persona: x.toUser, nombre: names.get(x.toUser) ?? "Ya no está en tu equipo", gid: x.body.pestana.gid, limite: x.body.limite })) }),
+      })),
+      cambios,
+      equipo: mates.map((u) => ({ id: u.id, nombre: nameOf(u) })),
+      conectado: st.conectado,
+    };
+  }
+
+  const load = async (user: UserRow, sheet: Access, tab: Access["pestanas"][number], what: Record<string, unknown>, signal?: AbortSignal): Promise<SheetRead> =>
+    PuenteSchemas.hojaLeer.parse(await puente.ask(user, "hoja_leer", { archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite: tab.limite, ...what }, signal));
+
+  /** Filas de una pestaña, compactas: número de fila y, por letra de columna, lo que se ve en cada celda. */
+  async function read(user: UserRow, q: { hoja: string; pestana?: string; buscar?: string; desde?: number; cantidad?: number }, signal?: AbortSignal) {
+    const { sheet, tab } = await find(user, q.hoja, q.pestana);
+    const r = await load(user, sheet, tab, { buscar: q.buscar ?? "", desde: q.desde ?? 1, cantidad: Math.min(200, q.cantidad ?? 60) }, signal);
+    const rows = r.filas.filter((x): x is SheetReadRow => "h" in x);
+    return {
+      hoja: r.titulo,
+      pestana: r.pestana,
+      ...(tab.limite.tipo === "filas" ? { soloFilasDe: `${tab.limite.columna} = ${tab.limite.valor}` } : {}),
+      columnas: Object.fromEntries(r.encabezados.flatMap((h, i) => (h.trim() ? [[columnName(i + 1), h]] : []))),
+      filas: rows.map((x) => ({ fila: x.n, ...Object.fromEntries(x.v.flatMap((v, i) => (v === "" && !x.f[i + 1] ? [] : [[columnName(i + 1), x.t[i + 1] ?? v]]))), ...(Object.keys(x.f).length ? { conFormula: Object.keys(x.f).map((c) => columnName(Number(c))) } : {}) })),
+      ultimaFila: r.ultima,
+      ...(r.hayMas ? { hayMas: `Sigue desde la fila ${rows.at(-1)!.n + 1}.` } : {}),
+    };
+  }
+
+  /** Vista previa: lee las celdas en vivo, revisa los límites y guarda la propuesta. No escribe nada. */
+  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string }, signal?: AbortSignal): Promise<SheetPreview> {
+    const { sheet, tab } = await find(user, q.hoja, q.pestana);
+    if (!q.cambios.length) throw expected("No hay celdas para cambiar.", 400);
+    const cells = new Map<string, { f: number; c: number; input: CellInput }>();
+    for (const x of q.cambios) {
+      const at = parseCell(String(x.celda ?? ""));
+      if (!at) throw expected(`«${String(x.celda).slice(0, 20)}» no es una celda. Usa la letra de la columna y el número de la fila, como D12.`, 400);
+      cells.set(`${at.f}:${at.c}`, { ...at, input: x });
+    }
+    if (cells.size > PUENTE.maxCells) throw expected(`Son ${cells.size} celdas: cambia hasta ${PUENTE.maxCells} a la vez.`, 400);
+    const list = [...cells.values()].sort((a, b) => a.f - b.f || a.c - b.c);
+    const r = await load(user, sheet, tab, { filas: [...new Set(list.map((x) => x.f))] }, signal);
+    const rows = new Map(r.filas.map((x) => [x.n, x]));
+    const header = (c: number) => r.encabezados[c - 1]?.trim() ?? "";
+    const { limite } = tab;
+    const key = limite.tipo === "filas" ? r.encabezados.findIndex((h) => plain(h) === plain(limite.columna)) + 1 : 0;
+    const avisos: string[] = [], resumen: string[] = [], celdas: Cell[] = [];
+    for (const { f, c, input } of list) {
+      const a1 = `${columnName(c)}${f}`;
+      const row = rows.get(f);
+      if (f <= tab.encabezado) throw expected(`${a1} es parte de los títulos de la pestaña y no se cambia.`, 403);
+      if (!row || f > r.maxima || c > r.columnas) throw expected(`La celda ${a1} no existe en la pestaña.`, 400);
+      if ("ajena" in row) throw expected(`La fila ${f} no es tuya: solo puedes cambiar las de ${limite.tipo === "filas" ? `«${limite.columna}» = ${limite.valor}` : "tu pestaña"}.`, 403);
+      const empty = row.v.every((v) => v === "");
+      if (limite.tipo === "filas" && empty && !list.some((x) => x.f === f && x.c === key && plain(String(x.input.exacto?.valor ?? x.input.valor ?? "")) === plain(limite.valor))) throw expected(`La fila ${f} está vacía: para usarla, pon también «${limite.columna}» = ${limite.valor} en ella.`, 403);
+      if (row.m[c]) throw expected(`La celda ${a1} está combinada (${row.m[c]}): el valor va en la primera, ${row.m[c].split(":")[0]}.`, 400);
+      const value = row.v[c - 1] ?? "";
+      const antes: Cell["antes"] = { tipo: typeOf(value), valor: value, ...(row.f[c] ? { formula: row.f[c] } : {}) };
+      const isFormula = typeof input.formula === "string" && input.formula.trim() !== "";
+      if (typeof input.valor === "string" && input.valor.trim().startsWith("=") && !isFormula) throw expected(`${a1}: para escribir una fórmula usa «formula» y solo si la persona la pidió.`, 400);
+      if ((antes.formula || isFormula) && !q.formulas) throw expected(`${a1} tiene una fórmula (${antes.formula ?? input.formula}). Solo se cambia si la persona lo pide.`, 409);
+      const despues: CellValue = isFormula ? { tipo: "formula", valor: normalizeFormula(input.formula!) } : (input.exacto ?? valueOf(input.valor));
+      if (!antes.formula && JSON.stringify(antes.valor) === JSON.stringify(despues.valor) && despues.tipo !== "formula") continue;
+      if (antes.formula || isFormula) avisos.push(`${a1}: ${antes.formula ? "se reemplaza una fórmula" : "se escribe una fórmula"}.`);
+      celdas.push({ f, c, antes, despues });
+      const who = row.v.map((v, i) => (i + 1 === c ? "" : (row.t[i + 1] ?? (typeof v === "string" ? v : "")))).find((v) => v.trim());
+      resumen.push(`${a1}${header(c) ? ` · ${header(c)}` : ""}${who ? ` · ${who.slice(0, 60)}` : ""}: ${show(antes, row.t[c] ?? (antes.formula ? String(value) : undefined))} → ${despues.tipo === "formula" ? String(despues.valor) : show(despues)}`);
+    }
+    if (!celdas.length) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
+    const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
+    const change: Change = {
+      archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas),
+      huellas: Object.fromEntries(used((x) => x.f).map((f) => [f, (rows.get(f) as SheetReadRow).h])),
+      titulos: Object.fromEntries(tab.encabezado ? used((x) => x.c).map((c) => [c, r.encabezados[c - 1] ?? ""]) : []),
+      hoja: r.titulo, pestana: r.pestana, resumen, avisos, ...(q.deshace ? { deshace: q.deshace } : {}),
+    };
+    const id = await store.addGoogleTask(user.id, "hoja_aplicar", "propuesta", change);
+    return { id, snapshotHash: hashOf(change), resumen: [`Hoja «${r.titulo}», pestaña «${r.pestana}»`, ...resumen], avisos };
+  }
+
+  /** Vista previa para deshacer un cambio aplicado: solo si las celdas siguen como quedaron. */
+  async function prepareUndo(user: UserRow, id: string, signal?: AbortSignal): Promise<SheetPreview> {
+    const t = await store.googleTask(user.id, id);
+    if (!t || t.kind !== "hoja_aplicar" || t.status !== "hecha") throw expected("Ese cambio no existe o no se aplicó.", 404);
+    const b = t.body as Change;
+    const p = await prepare(user, { hoja: `https://docs.google.com/spreadsheets/d/${b.archivo}/edit`, pestana: b.pestana, deshace: id, formulas: b.formulas, cambios: b.celdas.map((x) => ({ celda: `${columnName(x.c)}${x.f}`, ...(x.antes.formula ? { formula: x.antes.formula } : { exacto: { tipo: x.antes.tipo, valor: x.antes.valor } }) })) }, signal);
+    const now = (await store.googleTask(user.id, p.id))!.body as Change;
+    const moved = b.celdas.filter((x) => x.despues.tipo !== "formula" && !now.celdas.some((y) => y.f === x.f && y.c === x.c && JSON.stringify(y.antes.valor) === JSON.stringify(x.despues.valor)));
+    if (moved.length) throw expected(`Después de ese cambio alguien modificó ${moved.map((x) => `${columnName(x.c)}${x.f}`).slice(0, 5).join(", ")}: no se deshace para no borrar ese trabajo.`, 409);
+    return p;
+  }
+
+  /** Aplica una propuesta permitida y espera el resultado. */
+  async function apply(user: UserRow, id: string, snapshot: string): Promise<{ ok: boolean; text: string; outcome: string[]; uncertain?: boolean }> {
+    const t = await store.googleTask(user.id, id);
+    if (!t || t.kind !== "hoja_aplicar" || t.status !== "propuesta") return { ok: false, text: "Ese cambio ya se aplicó o ya no existe. Pide una vista previa nueva.", outcome: ["Ya no estaba vigente"] };
+    const b = t.body as Change;
+    if (hashOf(b) !== snapshot) return { ok: false, text: "La vista previa cambió; se canceló por seguridad. Pide una nueva.", outcome: ["No se escribió nada"] };
+    // El límite de ahora, no el de cuando se propuso: el líder pudo cambiarlo.
+    const tab = (await access(user)).find((s) => s.archivo === b.archivo && s.pestanas.some((p) => p.gid === b.gid && JSON.stringify(p.limite) === JSON.stringify(b.limite)));
+    if (!tab) return { ok: false, text: "Ya no tienes permiso sobre esas celdas. No se escribió nada.", outcome: ["No se escribió nada"] };
+    if (!(await puente.status(user)).conectado) return { ok: false, text: "Tu Google no está conectado: vuelve a conectarlo en Conectores › Google. No se escribió nada.", outcome: ["No se escribió nada"] };
+    if (!(await store.moveGoogleTask(user.id, id, "propuesta", "pendiente"))) return { ok: false, text: "Ese cambio ya se estaba aplicando.", outcome: ["Ya se estaba aplicando"] };
+    puente.beAttentive(user.id);
+    await store.audit(user.id, "sheets.apply", `${b.celdas.length} celdas`);
+    const done = await puente.finished(user, id);
+    if (!done) return { ok: false, uncertain: true, text: "El cambio quedó en la cola de Google y aún no hay respuesta. No lo repitas: mira cómo va con hojas.", outcome: ["En cola: Google aún no responde"] };
+    const reason = done.result?.motivo ? String(done.result.motivo) : "";
+    if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id, aplicado: b.resumen }), outcome: [`${b.celdas.length} celda${b.celdas.length === 1 ? "" : "s"} en «${b.hoja}»`] };
+    if (done.status === "incierta") return { ok: false, uncertain: true, text: `No se pudo confirmar si el cambio quedó. ${reason} Pídele a la persona que mire la hoja antes de repetirlo.`, outcome: ["Sin confirmar: mira la hoja"] };
+    return { ok: false, text: `No se escribió nada. ${reason}`.trim(), outcome: [DONE[done.status], ...(reason ? [reason] : [])] };
+  }
+
+  /** Cambios sin confirmar: mientras haya, borrar los datos de la persona espera. */
+  const uncertain = async (userId: string) => (await store.googleTasks(userId, { kind: "hoja_aplicar", status: ["entregada", "incierta"] })).length;
+
+  /** La persona miró la hoja y dice si un cambio sin confirmar quedó. */
+  const confirm = async (user: UserRow, id: string, quedo: boolean) => {
+    if (!(await store.moveGoogleTask(user.id, id, "incierta", quedo ? "hecha" : "rechazada", { motivo: quedo ? undefined : "La persona vio que no quedó." }))) throw expected("Ese cambio ya no está por confirmar.", 409);
+    await store.audit(user.id, "sheets.confirm", quedo ? "quedó" : "no quedó");
+  };
+
+  return { view, link, confirm, setShares, read, prepare, prepareUndo, apply, changes, uncertain, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
+}

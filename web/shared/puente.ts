@@ -1,0 +1,139 @@
+/**
+ * Puente de Google y hojas de cálculo: lo que envía el puente (google/puente/Puente.gs), lo que muestra la interfaz y los
+ * límites que comparten. Lo que llega del puente son datos de la persona: se valida todo y lo que sobra se descarta.
+ */
+import { z } from "zod";
+import { MSG } from "./messages.js";
+
+export const PUENTE = {
+  version: 1,
+  /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
+  codeMs: 10 * 60_000,
+  /** Sin noticias por más de esto, el puente dejó de funcionar. */
+  staleMs: 15 * 60_000,
+  maxCells: 200,
+} as const;
+
+const text = (max: number) => z.string().transform((s) => s.slice(0, max));
+const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const ms = z.number().int().nonnegative();
+const link = z.string().max(2_000).refine((u) => /^https?:\/\//i.test(u));
+
+const event = z.object({
+  id: text(300),
+  titulo: text(500),
+  todo: z.boolean(),
+  inicio: z.union([ms, ymd]),
+  fin: z.union([ms, ymd]),
+  repite: z.boolean().default(false),
+  respuesta: z.enum(["ACCEPTED", "DECLINED", "TENTATIVE", "NEEDS-ACTION"]).optional(),
+  organizador: text(320).optional(),
+  asistentes: z.number().int().min(0).max(100_000).default(0),
+  meet: link.optional(),
+  lugar: text(500).optional(),
+  adjuntos: z.array(z.object({ url: link, titulo: text(300).optional(), tipo: text(120).optional() })).max(20).default([]),
+  enlaces: z.array(link).max(20).default([]),
+});
+const mail = z.object({ id: text(100), hilo: text(100), caja: z.enum(["enviado", "recibido"]), asunto: text(500), personas: z.array(text(320)).max(20), hora: ms });
+
+const raw = z.union([z.string().max(50_000), z.number(), z.boolean(), z.object({ fecha: z.string().max(30) })]);
+const byColumn = z.record(z.string().regex(/^\d{1,3}$/), z.string().max(50_000)).default({});
+const row = z.union([
+  z.object({ n: z.number().int().positive(), ajena: z.literal(true) }),
+  z.object({ n: z.number().int().positive(), h: z.string().max(40), v: z.array(raw).max(200), t: byColumn, f: byColumn, m: byColumn }),
+]);
+
+/** Una entrega del puente: los datos de una tarea o por qué no se pudo. */
+export const PuenteSchemas = {
+  canje: z.object({ codigo: z.string().min(20).max(200), correo: z.string().trim().toLowerCase().max(320), version: z.number().int() }),
+  vuelta: z.object({
+    version: z.number().int(),
+    entregas: z.array(z.object({ id: z.string().min(1).max(80), datos: z.unknown().optional(), error: z.object({ clase: text(30), texto: text(300) }).optional() })).max(20).default([]),
+  }),
+  calendario: z.object({ eventos: z.array(event).max(1_500) }),
+  correo: z.object({ correos: z.array(mail).max(500) }),
+  hojaInfo: z.object({
+    titulo: text(300),
+    zona: text(60),
+    idioma: text(20),
+    pestanas: z.array(z.object({ gid: z.number().int().nonnegative(), nombre: text(200), filas: z.number().int().nonnegative(), columnas: z.number().int().nonnegative(), muestra: z.array(z.array(text(300)).max(200)).max(15) })).max(60),
+  }),
+  hojaLeer: z.object({ titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
+  hojaCambio: z.object({ estado: z.enum(["hecha", "cambio", "rechazada", "incierta", "sin_aplicar", "distinta"]), motivo: text(400).optional(), celdas: z.array(text(12)).max(200).optional() }),
+};
+export type SheetRead = z.infer<typeof PuenteSchemas.hojaLeer>;
+export type SheetReadRow = Extract<SheetRead["filas"][number], { h: string }>;
+export type RawValue = z.infer<typeof raw>;
+
+// ---------------------------------------------------------------------------------------------------------- hojas
+
+/** Qué filas puede tocar alguien: todas las de la pestaña, o las que en una columna tienen su valor. */
+export type SheetLimit = { tipo: "todo" } | { tipo: "filas"; columna: string; valor: string };
+export type SheetTab = { gid: number; nombre: string; encabezado: number; columnas: string[]; filas: number };
+export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[] };
+export type SheetShareBody = { archivo: string; titulo: string; pestana: SheetTab; limite: SheetLimit };
+
+export type SheetView = {
+  id: string;
+  titulo: string;
+  enlace: string;
+  /** De quién es, si la compartió otra persona. */
+  de?: string;
+  pestanas: Array<SheetTab & { limite: SheetLimit }>;
+  personas?: Array<{ persona: string; nombre: string; gid: number; limite: SheetLimit }>;
+};
+export type SheetChange = { id: string; hoja: string; pestana: string; estado: string; detalle: string[]; motivo?: string; creado: number; deshacer: boolean; /** No se supo si quedó: la persona mira la hoja y lo dice. */ porConfirmar: boolean };
+export type SheetsView = { hojas: SheetView[]; cambios: SheetChange[]; equipo: Array<{ id: string; nombre: string }>; conectado: boolean };
+export type SheetPreview = { id: string; snapshotHash: string; resumen: string[]; avisos: string[] };
+
+const gid = z.number({ error: MSG.invalid }).int().nonnegative();
+export const SheetSchemas = {
+  link: z.object({ enlace: z.string({ error: MSG.required }).trim().min(1, { error: MSG.required }).max(500, { error: MSG.sheetLink }) }),
+  shares: z.object({
+    personas: z
+      .array(
+        z.object({
+          persona: z.uuid({ error: MSG.invalid }),
+          gid,
+          encabezado: z.number({ error: MSG.invalid }).int().min(0).max(100, { error: MSG.invalid }),
+          limite: z.discriminatedUnion("tipo", [
+            z.object({ tipo: z.literal("todo") }),
+            z.object({ tipo: z.literal("filas"), columna: z.string().trim().min(1, { error: "Elige la columna que dice de quién es cada fila." }).max(300), valor: z.string().trim().min(1, { error: "Escribe el nombre como aparece en la hoja." }).max(300) }),
+          ]),
+        }),
+      )
+      .max(200, { error: MSG.invalid }),
+  }),
+  confirm: z.object({ quedo: z.boolean({ error: MSG.invalid }) }),
+  apply: z.object({ snapshot: z.string().min(10).max(100) }),
+  chatSpace: z.object({ enlace: z.string({ error: MSG.chatLink }).trim().max(1_000, { error: MSG.chatLink }), nombre: z.string({ error: MSG.required }).trim().min(1, { error: MSG.required }).max(80, { error: MSG.tooLong(80) }), equipo: z.boolean().default(false) }),
+  bridgeUrl: z.object({ url: z.union([z.literal(""), z.string().trim().regex(/^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros|a\/[\w.-]+\/macros)\/s\/[\w-]{20,120}\/exec$/, { error: MSG.bridgeUrl })]) }),
+  /** Desde ripor.co: solo las cookies de su sesión. */
+  riporHandOff: z.object({ codigo: z.string().min(20).max(200), sesion: z.string().min(20).max(20_000) }),
+};
+
+/** Id del archivo de un enlace de Google Sheets; `excel` si es un archivo de Excel abierto en Google (no se puede editar así). */
+export function sheetIdOf(enlace: string): { id: string; excel: boolean } | null {
+  const v = enlace.trim();
+  const u = URL.canParse(v) ? new URL(v) : null;
+  if (!u || u.protocol !== "https:" || !["docs.google.com", "drive.google.com"].includes(u.hostname)) return null;
+  const id = /^\/(?:a\/[\w.-]+\/)?(?:spreadsheets\/(?:u\/\d+\/)?d|file\/(?:u\/\d+\/)?d)\/([\w-]{20,100})/.exec(u.pathname)?.[1];
+  if (!id) return null;
+  return { id, excel: u.searchParams.get("rtpof") === "true" || u.hostname === "drive.google.com" || id.length < 40 };
+}
+
+/** 1 → A, 27 → AA. */
+export function columnName(c: number): string {
+  let s = "";
+  for (let n = c; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
+  return s;
+}
+export function parseCell(a1: string): { f: number; c: number } | null {
+  const m = /^\$?([A-Z]{1,3})\$?([1-9]\d{0,6})$/i.exec(a1.trim());
+  if (!m) return null;
+  return { f: Number(m[2]), c: [...m[1].toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) };
+}
+
+/** Lo que ve el admin para publicar el puente. */
+export type BridgeSetup = { url: string | null; publica: boolean; origen: string; archivos: Array<{ nombre: string; contenido: string }>; conectadas: number; personas: number };
+export type BridgeStatus = { configurado: boolean; conectado: boolean; cuenta: string | null; visto: number | null };

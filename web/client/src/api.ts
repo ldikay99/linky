@@ -5,10 +5,12 @@
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
+import type { GridHit } from "../../shared/fileView";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
+import type { BridgeSetup, BridgeStatus, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
-import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, LoginAttemptEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, FileVersion, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit, LoginAttemptEntry } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -164,6 +166,23 @@ export const api = {
   googleStart: () => request<{ url: string }>("POST", "/api/connectors/google/oauth/start", {}),
   googleFinish: (code: string, state: string) => request<{ ok: true; account: string }>("POST", "/api/connectors/google/oauth/finish", { code, state }),
   googleDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/oauth/disconnect", {}),
+  bridgeStart: () => request<{ url: string }>("POST", "/api/connectors/google/puente/start", {}),
+  bridgeStatus: () => request<BridgeStatus>("GET", "/api/connectors/google/puente"),
+  bridgeDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/puente/disconnect", {}),
+  bridgeSetup: () => request<BridgeSetup>("GET", "/api/admin/google/bridge"),
+  saveBridge: (url: string) => request<{ ok: true }>("PUT", "/api/admin/google/bridge", { url }),
+  sheets: () => request<SheetsView>("GET", "/api/sheets"),
+  linkSheet: (enlace: string) => request<SheetView>("POST", "/api/sheets", { enlace }),
+  unlinkSheet: (id: string) => request<{ ok: true }>("DELETE", `/api/sheets/${id}`),
+  shareSheet: (id: string, body: { personas: Array<{ persona: string; gid: number; encabezado: number; limite: SheetLimit }> }) => request<SheetsView>("PUT", `/api/sheets/${id}/shares`, body),
+  undoSheetChange: (id: string) => request<SheetPreview>("POST", `/api/sheets/changes/${id}/undo`, {}),
+  applySheetChange: (id: string, snapshot: string) => request<{ ok: true }>("POST", `/api/sheets/changes/${id}/apply`, { snapshot }),
+  confirmSheetChange: (id: string, quedo: boolean) => request<{ ok: true }>("POST", `/api/sheets/changes/${id}/confirm`, { quedo }),
+  chatSpace: () => request<{ espacio: { nombre: string; propio: boolean; equipo: boolean } | null; puedeCompartir: boolean }>("GET", "/api/connectors/chat/space"),
+  setChatSpace: (body: { enlace: string; nombre: string; equipo: boolean }) => request<{ ok: true }>("PUT", "/api/connectors/chat/space", body),
+  removeChatSpace: () => request<{ ok: true }>("DELETE", "/api/connectors/chat/space"),
+  riporButton: () => request<{ boton: string; minutos: number; desde: number }>("POST", "/api/connectors/ripor/button", {}),
+  riporButtonUsed: (desde: number) => request<{ conectado: boolean }>("GET", `/api/connectors/ripor/button?desde=${desde}`),
   connectRipor: (session: string) => request<{ ok: true }>("POST", "/api/connectors/ripor/session", { session }),
   connectCalendar: (address: string) => request<{ ok: true }>("POST", "/api/connectors/calendar", { address }),
   disconnectCalendar: () => request<{ ok: true }>("POST", "/api/connectors/calendar/disconnect", {}),
@@ -222,6 +241,15 @@ export const api = {
   setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),
   checkReminders: () => request<ReminderView>("POST", "/api/reminders/check", {}),
 
+  versions: (id: string) => request<{ versions: FileVersion[] }>("GET", `/api/files/${id}/versions`),
+  /** Una parte de la vista fiel (ver shared/fileView.ts) y las imágenes de adentro del archivo. */
+  viewPart: <T>(id: string, part: string, signal?: AbortSignal) => request<T>("GET", `/api/files/${id}/view/${part}`, undefined, signal),
+  viewMedia: async (id: string, key: string, signal?: AbortSignal) => {
+    const r = await send("GET", `/api/files/${id}/view/${key}`, { signal });
+    if (!r.ok) throw new ApiError(MSG.fileNotFound, r.status);
+    return r.blob();
+  },
+  viewFind: (id: string, q: string, signal?: AbortSignal) => request<{ hits: GridHit[]; more: boolean }>("GET", `/api/files/${id}/find${query({ q })}`, undefined, signal),
   preview: (id: string) => request<FilePreview>("GET", `/api/files/${id}/preview`),
   /** Una foto de evidencia en la tarjeta de permiso de una Task: pasarla a otra, quitarla o agregarla. Devuelve las tarjetas que cambiaron. */
   editEvidence: (approvalId: string, change: EvidenceEdit) => request<{ parts: ApprovalPart[] }>("POST", `/api/approvals/${approvalId}/evidence`, change),

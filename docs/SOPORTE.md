@@ -57,6 +57,7 @@ En la web: escribe «estado» en el chat, o abre **Conectores** (pulsa el botón
 | `azure perfil` | Configuración inicial (proyecto, rol, horario) y vencimiento del token |
 | `ripor setup`, `ripor sesión`, `ripor journal` | Proyecto de área, sesión (comprobada contra Ripor) y operaciones pendientes de conciliar |
 | `procesos` | Navegadores de Linky huérfanos |
+| `google puente` | El puente de Google sigue reportando y Google dio todos los permisos |
 | `google cuenta` | Cuenta conectada con «Continuar con Google» |
 | `google calendar` | La dirección iCal sigue entregando el calendario |
 | `google` | Sesión de Google del navegador de Linky (Calendar, Gmail, Chat, Ripor con Google) |
@@ -85,6 +86,11 @@ Para el servidor, quien administra revisa además `./servidor.sh estado` y los l
 | `doctor`: «Sin sesión de Google» | Falta `google login` o venció | En tu equipo: `npm run linky -- google login` |
 | La ventana de `google login` no se cierra | Google pide confirmar la identidad | Complétalo en esa ventana; se cierra sola cuando Calendar carga |
 | «Sin Calendar» en la propuesta de horas | Sin sesión de Google ni dirección iCal donde corre Linky | Conecta Google en tu equipo o la dirección iCal en **Conectores → Google**; la propuesta cuenta 0 h de reuniones hasta entonces |
+| Google: «Sin señal» | El puente dejó de reportar por más de 15 minutos: la persona quitó el permiso, su activador se borró o Linky no se alcanza desde internet | **Volver a conectar Google**. Si les pasa a todas, revisa que la dirección pública responda y que el script siga compartido como Lector en la empresa |
+| Google: «Faltan permisos» | La persona dejó casillas sin marcar | **Volver a conectar Google** con todas marcadas |
+| Una hoja: «Es un archivo de Excel» | El archivo es `.xlsx` abierto en Google | **Archivo → Guardar como hoja de cálculo de Google** y vincular la copia |
+| Un cambio en una hoja «Sin confirmar» | Google no respondió si lo escribió | La persona mira la hoja y responde **Sí quedó** o **No quedó** en **Últimos cambios** |
+| El botón de Ripor «No encuentro tu sesión» | No hay sesión en ese navegador | Iniciar sesión en ripor.co y pulsarlo otra vez, o usar la otra forma |
 | «La dirección iCal ya no funciona» | Se restableció en Google Calendar | Copia la nueva y conéctala otra vez |
 | «Lo pegado no trae la sesión de Ripor» | La petición copiada no es de `ripor.co` o no tenía la sesión abierta | Copia como cURL una petición a `ripor.co/u/horas` con la sesión abierta |
 | `playwright-core no está instalado` | Falta una dependencia | `npm install` en la carpeta de Linky |

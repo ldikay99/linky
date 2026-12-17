@@ -4,12 +4,14 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { isConversationUrl, loginAndPickChat } from "../chat/browser.js";
-import { disconnectChat, loadChatConfig, loadChatPreferences, saveChatConfig } from "../chat/config.js";
+import { disconnectChat, loadChatConfig, loadChatPreferences, saveChatConfig, saveChatTemplates, type ChatConfig } from "../chat/config.js";
 import { PROBE_WINDOW, readConversation, sendMessage } from "../chat/conversation.js";
 import { DEFAULT_CHAT_TEMPLATES, deliveredOn, myOpenTasks, renderDayMessage } from "../chat/dayMessages.js";
 import { jsonHash } from "../security/hash.js";
 import { linkyDataDir } from "../security/paths.js";
 import { reconcileChatSends } from "../chat/reconcile.js";
+import { chatWebhook, postToSpace, signed } from "../chat/webhook.js";
+import { browserForbidden } from "../browser/shared.js";
 import { appendSentLog, isUncertain, loadSentLog, updateSentEntry } from "../chat/sentLog.js";
 import { readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
@@ -29,7 +31,13 @@ export function chatDraftHash(text: string, targetUrl: string): string {
   return jsonHash({ text, targetUrl });
 }
 
-async function requireTarget(dataDir?: string) {
+async function requireTarget(dataDir?: string): Promise<ChatConfig> {
+  const space = chatWebhook();
+  if (space) {
+    const prefs = await loadChatPreferences(dataDir);
+    return { version: 1, maxChars: 600, ...prefs, target: { url: space.space, title: space.title, confirmedAt: "" } };
+  }
+  if (browserForbidden()) throw new LinkyError("Google Chat no está conectado: pega el enlace del espacio en Conectores › Google Chat.");
   const cfg = await loadChatConfig(dataDir);
   if (!cfg) throw new Error("No hay chat configurado. Ejecuta: npm run linky -- chat login");
   return cfg;
@@ -71,12 +79,13 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
   }
 
   if (sub === "status") {
-    printJson({ config: await loadChatConfig(dataDir) });
+    printJson({ config: chatWebhook() ? await requireTarget(dataDir) : await loadChatConfig(dataDir) });
     return;
   }
 
   if (sub === "read") {
     const cfg = await requireTarget(dataDir);
+    if (chatWebhook()) throw new LinkyError("Con el enlace del espacio Linky solo puede enviar mensajes, no leerlos.");
     const messages = await readConversation(cfg.target.url, { limit: Math.max(1, Math.min(100, Number(a.arg("--limit") ?? 15) || 15)), dataDir });
     printJson({ target: cfg.target, messages });
     return;
@@ -92,7 +101,7 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     }
     // Sin argumentos solo muestra el formato actual; no guarda.
     if (["inicio", "cierre", "item", "vacio"].some((k) => a.arg(`--${k}`) !== undefined)) {
-      await saveChatConfig({ ...cfg, templates }, dataDir);
+      await (chatWebhook() ? saveChatTemplates(templates, dataDir) : saveChatConfig({ ...cfg, templates }, dataDir));
     }
     const sample = { id: 1234, title: "Ejemplo de tarea", state: "En curso", category: "InProgress", project: "Proyecto", url: "https://example.com" };
     printJson({
@@ -129,6 +138,9 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     if (!text) throw new Error('chat draft --inicio | --cierre [--date] | --text "<mensaje>" | --file <ruta>');
     // Otra conversación (p. ej. pedir una HU al líder): --to <url de Google Chat>.
     const to = a.arg("--to");
+    const space = chatWebhook();
+    if (to && space) throw new LinkyError("Con el enlace del espacio Linky solo escribe en ese espacio. Para hablarle a una persona, usa Mensajes.");
+    if (space) text = signed(space, text);
     if (to && !isConversationUrl(to)) throw new Error(`--to no es una conversación de Google Chat: ${to}`);
     const targetUrl = to ?? cfg.target.url;
     const maxChars = targetUrl === cfg.target.url ? cfg.maxChars : 1500;
@@ -177,6 +189,19 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
     // Incierto hasta verificarlo, con destino y texto para poder conciliarlo si el envío se corta a mitad.
     const sentAt = new Date().toISOString();
     await appendSentLog({ snapshotHash: draft.snapshotHash, status: "unknown", at: sentAt, targetUrl: draft.targetUrl, text: draft.text }, dataDir);
+    const space = chatWebhook();
+    if (space) {
+      const r = await postToSpace(space.url, draft.text);
+      if (r.estado !== "incierto") await appendSentLog({ snapshotHash: draft.snapshotHash, status: r.estado === "enviado" ? "sent" : "not_sent", at: new Date().toISOString(), targetUrl: draft.targetUrl }, dataDir);
+      printJson({
+        ok: r.estado === "enviado",
+        verified: r.estado === "enviado",
+        ...(r.estado === "enviado" ? { mensaje: `Enviado a ${space.title}.` } : { error: r.motivo }),
+        ...(r.estado === "incierto" ? { siguiente: "Mira el espacio y di si el mensaje está (chat reconcile --seen yes | no). No lo repitas antes." } : {}),
+      });
+      if (r.estado !== "enviado") process.exitCode = 1;
+      return;
+    }
     const result = await sendMessage(draft.targetUrl, draft.text, {
       dataDir,
       onBaseline: (matchesBefore) => updateSentEntry(draft.snapshotHash, { matchesBefore }, dataDir),
@@ -193,6 +218,21 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
   }
 
   if (sub === "reconcile") {
+    const seen = a.arg("--seen");
+    if (seen !== undefined) {
+      // Con el enlace del espacio Linky no puede leer: la persona mira y lo dice.
+      if (seen !== "yes" && seen !== "no") throw new Error("--seen yes (el mensaje está en el chat) o --seen no (no está).");
+      const pending = (await loadSentLog(dataDir)).filter((e) => isUncertain(e) && (!a.arg("--id") || e.snapshotHash === a.arg("--id")));
+      if (pending.length > 1) throw new Error("Hay varios envíos inciertos: indica cuál con --id.");
+      for (const e of pending) await appendSentLog({ snapshotHash: e.snapshotHash, status: seen === "yes" ? "sent" : "not_sent", at: new Date().toISOString(), targetUrl: e.targetUrl }, dataDir);
+      printJson({ ok: true, conciliados: pending.map((e) => ({ id: e.snapshotHash, estado: seen === "yes" ? "sent" : "not_sent" })) });
+      return;
+    }
+    if (chatWebhook()) {
+      const pending = (await loadSentLog(dataDir)).filter(isUncertain);
+      printJson({ ok: !pending.length, inciertos: pending.map((e) => ({ id: e.snapshotHash, texto: e.text, enviado: e.at })), siguiente: pending.length ? "Pregúntale a la persona si ese mensaje está en el espacio y repite con seen: yes o no." : undefined });
+      return;
+    }
     // Lee cada chat de destino como `chat read` (sin quitar repetidos); no publica nada.
     const r = await reconcileChatSends({
       id: a.arg("--id"),
@@ -218,5 +258,5 @@ export async function runChatCommand(sub: string | undefined, a: Argv, dataDir?:
   template [--inicio "<texto>"] [--cierre "<texto>"] [--item "<línea>"] [--vacio "<texto>"]   formato del área (sin argumentos lo muestra)
   draft    --inicio | --cierre [--date] [--org] (desde Azure) o --text/--file [--to <url chat>]   prepara el mensaje y su hash
   send     [--draft <archivo>] --approve --snapshot <hash> [--resend]   publica (headless) y verifica; --resend repite uno ya enviado
-  reconcile [--id <hash>] [--draft <archivo>]   envíos inciertos: lee el chat y los marca sent o not_sent (no publica)`, sub);
+  reconcile [--id <hash>] [--draft <archivo>] [--seen yes|no]   envíos inciertos: lee el chat y los marca sent o not_sent (no publica)`, sub);
 }

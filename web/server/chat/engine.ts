@@ -15,6 +15,7 @@ import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import { describeAttachment } from "../files/describe.js";
 import type { Files } from "../files/files.js";
+import { fileToolsFor } from "../files/tools.js";
 import { APPROVALS, LABELS, buildToolSet, cardFor, compact, pairsOf, runApproved, runTool, toolDocs, type ToolContext } from "../linky/tools.js";
 import { teamOf } from "../linky/access.js";
 import { clearEvidence } from "../linky/evidence.js";
@@ -23,6 +24,7 @@ import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
 import { roleCan } from "../../shared/roles.js";
 import { askReason } from "../linky/permissions.js";
 import type { createWorkspaces } from "../linky/workspace.js";
+import type { Sheets } from "../puente/sheets.js";
 import type { Work } from "../work/index.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
@@ -35,7 +37,7 @@ export type Emit = (e: StreamEvent) => void;
  * hours: informe de horas (para la herramienta del equipo); sin él, uno nuevo. connections: lo último que se supo de los
  * conectores de la persona (sin revisarlos de nuevo), para que la primera respuesta ya lo tenga en cuenta.
  */
-export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work; connections?: (user: UserRow) => string[] };
+export type Deps = { config: Config; ai: Ai; store: Store; files: Files; workspaces: ReturnType<typeof createWorkspaces>; memory: Memory; hours?: HoursReports; work?: Work; sheets?: Sheets; connections?: (user: UserRow) => string[] };
 
 type StoredUserPart = RulesPart | { type: "text"; text: string } | { type: "attachment"; id: string; name: string; mediaType: string };
 
@@ -175,7 +177,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const conv = await deps.store.conversation(user.id, conversationId);
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
-    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
+    const ctx: ToolContext = { user, ...teamContext(deps, user), sheets: deps.sheets, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, ai: deps.ai, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
     scratch = ctx.ws;
     /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
     const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {
@@ -401,10 +403,10 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   ]);
   const { permissionMode } = row ?? user;
   const tools = buildToolSet(ctx);
-  const withFiles = partsOfUser(history).some((p) => p.type === "attachment");
+  const attached = partsOfUser(history).filter((p) => p.type === "attachment") as unknown as Array<{ mediaType: string }>;
   const selection = (ctx.selection = select(history, toolDocs(tools), {
     pairs: pairsOf,
-    extra: [...(pending.length ? ["permiso_retirar", ...pending.map((p) => p.tool)] : []), ...(withFiles ? ["attachment_path"] : [])],
+    extra: [...(pending.length ? ["permiso_retirar", ...pending.map((p) => p.tool)] : []), ...(attached.length ? ["attachment_path", ...fileToolsFor(attached.map((a) => a.mediaType))] : [])],
     vector: q,
     embedder: deps.ai.embedder,
     onUsage: (n) => deps.ai.embedUsed?.(user.id, n),

@@ -259,6 +259,7 @@ Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y
 | [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Componentes, flujo de datos, módulos, despliegue |
 | [docs/FUENTES-DE-DATOS.md](docs/FUENTES-DE-DATOS.md) | Qué lee, escribe y guarda Linky de cada servicio |
 | [docs/DATOS-SENSIBLES.md](docs/DATOS-SENSIBLES.md) | Clasificación, cifrado, retención y borrado |
+| [docs/PUENTE-DE-GOOGLE.md](docs/PUENTE-DE-GOOGLE.md) | Google y Ripor en el servidor sin navegador: puente de Apps Script, hojas de cálculo, Chat, cuotas y prueba |
 | [docs/ROLES-Y-PERMISOS.md](docs/ROLES-Y-PERMISOS.md) | Roles de la web y política de aprobación de escrituras |
 | [docs/MODELO-DE-DATOS.md](docs/MODELO-DE-DATOS.md) | Tablas de la web (SQLite y PostgreSQL) |
 | [docs/PERMISOS-PAT.md](docs/PERMISOS-PAT.md) | PAT de Azure: creación, permisos, almacenamiento, revocación |

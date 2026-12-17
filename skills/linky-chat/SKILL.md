@@ -12,7 +12,9 @@ no configures nada de esto (`doctor` no falla sin chat).
 
 Google Chat no ofrece API de usuario sin un proyecto de Google Cloud propio, así que Linky usa su navegador (perfil
 fuera del repo): inicio de sesión visible una vez y después todo sin ventana. La misma sesión de Google sirve para
-Calendar, Gmail y Ripor.
+Calendar, Gmail y Ripor. En el servidor del área usa el enlace entrante del espacio (**Conectores → Google Chat**): envía con el
+nombre de la persona y no puede leer el espacio. Un envío incierto se concilia preguntándole a la persona si el mensaje está
+(`chat reconcile --seen yes|no`).
 
 ## Configuración (una vez)
 

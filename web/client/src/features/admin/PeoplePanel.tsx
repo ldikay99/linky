@@ -14,6 +14,7 @@ import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, PasswordInput, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
 import { IncorporationPanel } from "./IncorporationPanel";
+import { BridgePanel } from "./BridgePanel";
 import { PlatformPanel } from "./PlatformPanel";
 
 const SECRET: Record<string, string> = {
@@ -21,6 +22,8 @@ const SECRET: Record<string, string> = {
   "azure.web-session": "Sesión web de Azure",
   "ripor.session": "Sesión de Ripor",
   "google.calendar-ical": "Dirección iCal de Calendar",
+  "google.account": "Cuenta de Google",
+  "google.chat-webhook": "Enlace de Google Chat",
   "web.master-key": "Clave maestra",
   "web.vault-key": "Clave de la bóveda",
   "ai.api-key": "Clave del proveedor de IA",
@@ -229,7 +232,10 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
         </div>
         <div className="sheet__body">
           {tab === "platform" ? (
-            <PlatformPanel active={open} />
+            <>
+              <PlatformPanel active={open} />
+              <BridgePanel active={open} />
+            </>
           ) : tab === "onboarding" ? (
             <IncorporationPanel active={open} />
           ) : tab === "people" ? (

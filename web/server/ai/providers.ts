@@ -57,6 +57,8 @@ export type Ai = {
   readsNatively?: (mediaType: string) => boolean;
   /** Lee una imagen o un PDF con otro proveedor que sí puede; null si ninguno pudo (plan B: el texto extraído). */
   readAttachment?: (userId: string, file: AttachmentBytes, signal?: AbortSignal) => Promise<string | null>;
+  /** ¿Hay algún proveedor conectado que pueda leer este tipo con readAttachment? */
+  sees?: (mediaType: string) => boolean;
   /** Dictado: server si hay un proveedor que transcribe; si no, el del navegador. */
   dictation?: "server" | "browser";
   /** Transcribe con el mejor proveedor disponible y, si falla, con el siguiente. */

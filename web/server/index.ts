@@ -20,6 +20,7 @@ import { createMemory } from "./memory/memory.js";
 import { createConnectors } from "./linky/connectors.js";
 import { createWorkspaces } from "./linky/workspace.js";
 import { createPlatform } from "./backup/platform.js";
+import { purgeGoogle } from "./puente/index.js";
 import { registerRoutes } from "./routes.js";
 import { createAuth } from "./security/auth.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
@@ -52,7 +53,7 @@ async function main() {
   if (store.reindexed.indexed) app.log.info({ memoria: store.reindexed }, "memoria indexada para la búsqueda en la base");
   if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");
   auth.register(app);
-  const { jobs, work, reminders } = registerRoutes(app, { config, ai, store, files, workspaces, memory, platform }, connectors);
+  const { jobs, work, reminders, keepRipor } = registerRoutes(app, { config, ai, store, files, workspaces, memory, platform }, connectors);
   auth.notifyWith((userId, body) => work.notices.send(userId, "cuenta", body));
 
   if (existsSync(DIST)) {
@@ -101,6 +102,10 @@ async function main() {
   platform.start(app.log);
   if (config.reminders) reminders.start();
   work.automations.start();
+  keepRipor.start();
+  const purge = () => void purgeGoogle(store).catch((e: Error) => app.log.warn({ err: e.message }, "no se pudo purgar lo leído de Google"));
+  purge();
+  setInterval(purge, 3600_000).unref();
   const url = config.dev ? config.publicUrl.replace(`:${config.port}`, ":5173") : config.publicUrl;
   process.stdout.write(`\n  Linky web lista en ${url}\n\n`);
   if (config.openBrowser) openInBrowser(url);
@@ -114,6 +119,7 @@ async function main() {
   const stop = async () => {
     stopWatch();
     reminders.stop();
+    keepRipor.stop();
     work.automations.stop();
     work.live.stop();
     // Primero los chats que trabajan (guardan lo que llevan y dejan terminar una escritura aprobada); luego, los procesos.

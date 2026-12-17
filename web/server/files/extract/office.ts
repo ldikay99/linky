@@ -4,7 +4,7 @@
  */
 import { attr, declaresEntities, tokens } from "./xml.ts";
 import { listZip, readParts, utf8, zipLimits } from "./zip.ts";
-import { MAX_COLS, MAX_ROWS, MAX_SHEETS, MAX_TEXT_CHARS, Rejected, type Derived, type Sheet } from "./types.ts";
+import { MAX_COLS, MAX_ROWS, MAX_SHEETS, MAX_TEXT_CHARS, BRIEF, Rejected, type Derived, type Limits, type Sheet } from "./types.ts";
 
 const clip = (s: string) => (s.length > MAX_TEXT_CHARS ? s.slice(0, MAX_TEXT_CHARS) : s);
 
@@ -103,13 +103,13 @@ function drawingText(xml: string): string {
 }
 
 /** OpenDocument (odt, ods, odp): el texto de content.xml. Las hojas salen como tablas. */
-export function readOdf(bytes: Uint8Array, ext: string): Derived {
+export function readOdf(bytes: Uint8Array, ext: string, lim: Limits = BRIEF): Derived {
   vet(bytes);
   const parts = readParts(bytes, (n) => n === "content.xml");
   noEntities(parts);
   const xml = utf8(parts.get("content.xml") ?? new Uint8Array());
   if (!xml) throw new Rejected("damaged", "Sin content.xml");
-  if (ext === "ods") return { sheets: odsSheets(xml), notes: [] };
+  if (ext === "ods") return { sheets: odsSheets(xml, lim), notes: [] };
   const lines: string[] = [];
   let cur = "";
   let skip = 0;
@@ -134,7 +134,7 @@ export function readOdf(bytes: Uint8Array, ext: string): Derived {
   return { text: clip(text), truncated: text.length > MAX_TEXT_CHARS, notes: /<draw:image\b/.test(xml) ? ["Las imágenes del documento no se leyeron."] : [] };
 }
 
-function odsSheets(xml: string): Sheet[] {
+function odsSheets(xml: string, lim: Limits): Sheet[] {
   const sheets: Sheet[] = [];
   let sheet: Sheet | null = null;
   let row: string[] = [];
@@ -161,7 +161,7 @@ function odsSheets(xml: string): Sheet[] {
     } else if (n === "table:table-row" && t.t === "close") endRow();
     else if ((n === "table:table-cell" || n === "table:covered-table-cell") && t.t !== "close") {
       cellText = "";
-      cellRepeat = Math.min(MAX_COLS, Number(attr(t.attrs, "table:number-columns-repeated") ?? 1));
+      cellRepeat = Math.min(lim.cols, Number(attr(t.attrs, "table:number-columns-repeated") ?? 1));
       cellValue = attr(t.attrs, "office:value") ?? attr(t.attrs, "office:date-value") ?? attr(t.attrs, "office:string-value");
       inCell = true;
       if (t.t === "self") endCell();
@@ -179,14 +179,14 @@ function odsSheets(xml: string): Sheet[] {
     inCell = false;
     const v = cellText || cellValue || "";
     // Una celda repetida sin contenido (relleno hasta el final de la hoja) no se copia.
-    if (v || cellRepeat === 1) for (let i = 0; i < cellRepeat && row.length < MAX_COLS; i++) row.push(v);
-    else if (row.length < MAX_COLS) row.push("");
+    if (v || cellRepeat === 1) for (let i = 0; i < cellRepeat && row.length < lim.cols; i++) row.push(v);
+    else if (row.length < lim.cols) row.push("");
   }
   function endRow() {
     if (!sheet) return;
     while (row.length && !row[row.length - 1]) row.pop();
-    for (let i = 0; i < rowRepeat && sheet.rows.length < MAX_ROWS; i++) sheet.rows.push(row);
-    if (sheet.rows.length >= MAX_ROWS) sheet.truncated = true;
+    for (let i = 0; i < rowRepeat && sheet.rows.length < lim.rows; i++) sheet.rows.push(row);
+    if (sheet.rows.length >= lim.rows) sheet.truncated = true;
   }
 }
 

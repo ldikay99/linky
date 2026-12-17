@@ -175,7 +175,8 @@ export function createAiHub(deps: AiHubDeps): AiHub {
       status: base.status,
       problem: base.problem,
       chat,
-      vision: [],
+      // Con un solo proveedor, por entorno, el del chat también lee las hojas escaneadas si ve imágenes.
+      vision: chat.filter((c) => c.reads("image/jpeg")),
       embed: base.embedder ? { provider: envName(deps.config.embed.provider === "auto" ? base.status.provider : deps.config.embed.provider), modelId: deps.config.embed.model ?? "", model: base.embedder } : null,
       dictation: [],
       envTranscriber: base.transcriber,
@@ -493,6 +494,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     modelFor: (userId, purpose) => modelOf(state.chat, userId, purpose) ?? (state.source === "db" ? null : base.model),
     readsNatively: (t) => state.reads(t),
     readAttachment,
+    sees: (t) => state.vision.some((c) => c.reads(t)),
     transcribe,
     embedUsed: (userId, tokens) => state.embed && record(userId, "memoria", state.embed.provider, state.embed.modelId, tokens, 0),
   };

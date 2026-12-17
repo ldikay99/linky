@@ -94,6 +94,7 @@ const RISK: Record<string, string> = {
   azure_hours_apply: "Registra horas completadas.",
   azure_day_apply: "Cambia varios items de Azure a la vez.",
   chat_send: "Lo leen otras personas.",
+  hoja_aplicar: "Cambia una hoja de cálculo que pueden usar otras personas.",
 };
 
 /** Por qué hay que pedir permiso para esta escritura, o null si se aplica sin preguntar. */
