@@ -531,7 +531,7 @@ cambia al entrar.
 | Auditoría | Inicios de sesión correctos, bloqueos, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
 | Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico, acción, resultado y almacén; nunca el valor. Personas → Secretos (`GET /api/admin/secret-access`). |
 
-Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás del proxy, la IP que él agrega); al pasarse,
+Límites de peticiones por minuto, por sesión, por persona en las vueltas del puente de Google o, sin sesión, por IP (detrás del proxy, la IP que él agrega); al pasarse,
 429:
 
 | Ruta | Límite |

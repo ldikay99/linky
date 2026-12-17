@@ -13,7 +13,7 @@ import { bad, parse } from "../http.js";
 import type { Connectors } from "../linky/connectors.js";
 import type { createWorkspaces } from "../linky/workspace.js";
 import type { Store } from "../store/db.js";
-import { BRIDGE_URL, createPuente, type PuenteLimits } from "./puente.js";
+import { BRIDGE_URL, LAPS_PER_MINUTE, createPuente, type PuenteLimits } from "./puente.js";
 import { registerRiporHandOff } from "./ripor.js";
 import { bridgeFiles } from "./script.js";
 import { createSheets, type Sheets } from "./sheets.js";
@@ -22,7 +22,7 @@ import { createSheets, type Sheets } from "./sheets.js";
 const BRIDGE_ORIGIN = "google.puente.origen";
 const limited = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 const admin = (max: number) => ({ config: { role: "admin" as const, rateLimit: { max, timeWindow: "1 minute" } } });
-/** Todas las personas llegan desde las mismas direcciones de Google: el límite por IP es alto y el de cada persona va aparte. */
+/** Sin sesión: el límite va por IP. */
 const own = (max: number) => ({ config: { ownKey: true as const, rateLimit: { max, timeWindow: "1 minute" } } });
 
 export type Google = { puente: ReturnType<typeof createPuente>; sheets: Sheets };
@@ -45,7 +45,9 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
   app.post(
     "/api/puente/vuelta",
     {
-      ...own(1_200),
+      // Todas las personas llegan desde las mismas direcciones de Google: el límite es de cada una, ya reconocida por su llave. Con uno
+      // por IP, las vueltas de unas agotaban el de todas, y a cada script rechazado le toca esperar más de un minuto.
+      config: { ownKey: true, rateLimit: { max: deps.limits?.lapsPerMinute ?? LAPS_PER_MINUTE, timeWindow: "1 minute", keyGenerator: (req) => `puente:${people.get(req)!.user.id}` } },
       bodyLimit: 4 * 1024 * 1024,
       onRequest: async (req, reply) => {
         const who = await puente.personOf(req.headers.authorization);
