@@ -52,13 +52,14 @@ export function BridgePanel({ active }: { active: boolean }) {
     <section className="platform__card bridge">
       <h3>Puente de Google</h3>
       <p>{s.url ? `Publicado. ${s.conectadas} de ${s.personas} personas conectadas.` : "Lleva a Linky el calendario, los correos del día y las hojas de cálculo de cada persona, sin abrir navegadores en el servidor. Se publica una sola vez."}</p>
-      {!s.publica && (
+      <p>{s.modo === "directo" ? "Google le entrega los datos a Linky cada pocos minutos, aunque nadie la tenga abierta." : "Google no llega a esta dirección de Linky desde internet y no hace falta: los datos de cada persona se actualizan mientras tiene Linky abierta en su navegador."}</p>
+      {s.cambio && (
         <div className="notice notice--warn">
           <Icon name="alert" size={16} />
-          <span>Google necesita llegar a Linky por internet con https. Publica primero el servidor; su dirección de ahora es {s.origen}.</span>
+          <span>La dirección de Linky cambió a {s.origen}. Copia otra vez los dos archivos en el mismo proyecto y publica una versión nueva; después guarda aquí la misma dirección.</span>
         </div>
       )}
-      <details className="steps" open={!s.url}>
+      <details className="steps" open={!s.url || s.cambio}>
         <summary>Cómo se publica</summary>
         <ol>
           <li>
@@ -74,11 +75,13 @@ export function BridgePanel({ active }: { active: boolean }) {
           <li>
             En <em>Configuración del proyecto</em> marca «Mostrar el archivo de manifiesto appsscript.json», vuelve al editor, ábrelo y pega este. <Copy file={file("appsscript.json")} />
           </li>
+          {s.modo === "directo" && (
+            <li>
+              En <em>Compartir</em>, deja el acceso general en tu empresa como <strong>Lector</strong>: Google lo exige para que el puente corra por cada persona.
+            </li>
+          )}
           <li>
-            Guarda. En <em>Compartir</em>, deja el acceso general en tu empresa como <strong>Lector</strong>: Google lo exige para que el puente corra por cada persona.
-          </li>
-          <li>
-            <em>Implementar › Nueva implementación › Aplicación web</em>: ejecutar como <strong>el usuario que accede a la aplicación web</strong> y acceso para <strong>todos en tu empresa</strong>. Copia la dirección que termina en <code>/exec</code> y pégala aquí.
+            Guarda. En <em>Implementar › Nueva implementación › Aplicación web</em> deja lo que ya viene: ejecutar como <strong>el usuario que accede a la aplicación web</strong> y acceso para <strong>todos en tu empresa</strong>. Copia la dirección que termina en <code>/exec</code> y pégala aquí.
           </li>
         </ol>
       </details>
@@ -120,7 +123,7 @@ export function BridgePanel({ active }: { active: boolean }) {
           )}
         </Field>
         <div className="form-go">
-          <Button type="submit" variant="primary" loading={busy} disabled={url.trim() === (s.url ?? "")}>
+          <Button type="submit" variant="primary" loading={busy} disabled={url.trim() === (s.url ?? "") && !s.cambio}>
             Guardar
           </Button>
         </div>

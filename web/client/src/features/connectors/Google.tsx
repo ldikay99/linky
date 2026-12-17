@@ -7,64 +7,37 @@ import type { SheetChange, SheetLimit, SheetView, SheetsView } from "../../../..
 import { SheetSchemas } from "../../../../shared/puente";
 import { fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
+import { useGoogle } from "../../state/googlePage";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, SecretInput, Select, Spinner, Switch, useConfirm, useToast } from "../../ui/primitives";
 
-const POLL_MS = 3_000, GIVE_UP_MS = 10 * 60_000;
-
-/** Abre el puente en otra pestaña, donde la persona acepta los permisos de Google, y espera a que quede conectado. */
-export function BridgeConnect({ again, onDone }: { again?: boolean; onDone?: () => void }) {
-  const [waiting, setWaiting] = useState(false);
-  const toast = useToast();
-  const timer = useRef<number>(0);
-  const round = useRef(0);
-  useEffect(
-    () => () => {
-      round.current++;
-      window.clearTimeout(timer.current);
-    },
-    [],
-  );
-  const start = async () => {
-    // La pestaña se abre ya, con el clic: después de esperar al servidor el navegador la bloquearía.
-    const tab = window.open("about:blank", "_blank");
-    const from = Date.now();
-    try {
-      const { url } = await api.bridgeStart();
-      if (tab) {
-        tab.opener = null;
-        tab.location.href = url;
-      } else window.location.assign(url);
-    } catch (e) {
-      tab?.close();
-      return toast("error", (e as Error).message);
-    }
-    setWaiting(true);
-    // De a una: la siguiente pregunta espera la respuesta de la anterior, así una respuesta lenta no avisa dos veces.
-    const turn = ++round.current;
-    const ask = async () => {
-      const s = await api.bridgeStatus().catch(() => null);
-      if (turn !== round.current) return;
-      const ready = s?.conectado && (s.visto ?? 0) >= from - 5_000;
-      if (!ready && Date.now() - from < GIVE_UP_MS) return void (timer.current = window.setTimeout(ask, POLL_MS));
-      setWaiting(false);
-      if (!ready) return;
-      toast("ok", `Google conectado como ${s.cuenta}.`);
-      onDone?.();
-    };
-    window.clearTimeout(timer.current);
-    timer.current = window.setTimeout(ask, POLL_MS);
-  };
+/**
+ * Conecta o actualiza Google. La primera vez se abre una pestaña donde la persona acepta los permisos; después Linky lo mantiene
+ * al día sola mientras está abierta y, si este navegador no la deja, con este mismo botón (ver state/googlePage.ts).
+ */
+export function BridgeConnect({ again, paused, onDone }: { again?: boolean; /** Ya está conectado: solo falta la pestaña de Google para ponerlo al día. */ paused?: boolean; onDone?: () => void }) {
+  const google = useGoogle();
+  const before = useRef(google.state);
+  const done = useRef(onDone);
+  done.current = onDone;
+  useEffect(() => {
+    const works = (s: typeof google.state) => s === "activo" || s === "conPestana";
+    if (!works(before.current) && works(google.state)) done.current?.();
+    before.current = google.state;
+  }, [google.state]);
+  const waiting = google.state === "abriendo";
   return (
     <div className="login-action">
-      <Button variant="primary" icon="external" onClick={() => void start()}>
-        {again ? "Volver a conectar Google" : "Conectar Google"}
+      <Button variant="primary" icon={paused ? "refresh" : "external"} onClick={google.open}>
+        {paused ? "Actualizar Google" : again ? "Volver a conectar Google" : "Conectar Google"}
       </Button>
       {waiting ? (
         <p className="login-action__hint" role="status">
           <Spinner size={13} />
-          <span>En la pestaña que se abrió, elige tu cuenta de la empresa y acepta los permisos. Esta pantalla se actualiza sola.</span>
+          <span>{paused ? "Poniendo al día tu Google…" : "En la pestaña que se abrió, elige tu cuenta de la empresa y acepta los permisos. Esta pantalla se actualiza sola."}</span>
         </p>
+      ) : paused ? (
+        <p className="login-action__hint">Se abre una pestaña de Google: déjala abierta mientras usas Linky.</p>
       ) : (
         <p className="login-action__hint">Linky ve tus reuniones, de tus correos solo el asunto, las personas y la hora, y las hojas de cálculo que vincules. Lo desconectas cuando quieras.</p>
       )}

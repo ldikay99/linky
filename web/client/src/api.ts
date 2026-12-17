@@ -7,7 +7,7 @@ import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
-import type { BridgeSetup, BridgeStatus, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
+import type { BridgeSetup, BridgeStatus, BrowserLap, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, LoginAttemptEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit } from "../../shared/protocol";
 
@@ -167,6 +167,8 @@ export const api = {
   googleDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/oauth/disconnect", {}),
   bridgeStart: () => request<{ url: string }>("POST", "/api/connectors/google/puente/start", {}),
   bridgeStatus: () => request<BridgeStatus>("GET", "/api/connectors/google/puente"),
+  bridgeJoin: (body: { codigo: string; correo: string; version: number }) => request<{ cuenta: string }>("POST", "/api/connectors/google/puente/join", body),
+  bridgeLap: (body: { correo: string; version: number; entregas: unknown[] }) => request<BrowserLap>("POST", "/api/connectors/google/puente/lap", body),
   bridgeDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/puente/disconnect", {}),
   bridgeSetup: () => request<BridgeSetup>("GET", "/api/admin/google/bridge"),
   saveBridge: (url: string) => request<{ ok: true }>("PUT", "/api/admin/google/bridge", { url }),
