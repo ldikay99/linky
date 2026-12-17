@@ -200,6 +200,24 @@ async function deliverEdited(r: Edited, file: Uploaded | null, ctx: DocContext, 
   return { ok: true, text: JSON.stringify({ ...made[0], ...(made.length > 1 ? { archivos: made } : {}), ...(o.base ? { base: o.base } : {}), ...(r.size ? { tamano: `${r.size.n} ${r.size.unidad}${r.size.n === 1 ? "" : "s"}` } : {}), ...(r.done.length ? { cambios: r.done } : {}), ...(r.notes.length ? { avisos: r.notes } : {}), ...(outline ? { esquema: outline.slice(0, 6_000) } : {}) }) };
 }
 
+/** Pone el id de cada imagen en su lugar; una que no se pudo guardar sale del documento. */
+function placeImages(x: unknown, ids: Map<string, string>): void {
+  if (Array.isArray(x)) {
+    for (let i = x.length - 1; i >= 0; i--) {
+      const b = x[i] as { tipo?: unknown; archivo?: unknown } | null;
+      if (b?.tipo === "imagen" && String(b.archivo).startsWith("@") && !ids.has(String(b.archivo))) x.splice(i, 1);
+      else placeImages(x[i], ids);
+    }
+    return;
+  }
+  if (!x || typeof x !== "object") return;
+  for (const [k, v] of Object.entries(x as Record<string, unknown>)) {
+    if (k === "imagen" && v && typeof v === "object" && String((v as { archivo?: unknown }).archivo).startsWith("@") && !ids.has(String((v as { archivo?: unknown }).archivo))) delete (x as Record<string, unknown>)[k];
+    else if (k === "archivo" && typeof v === "string" && ids.has(v)) (x as Record<string, unknown>)[k] = ids.get(v);
+    else placeImages(v, ids);
+  }
+}
+
 /** Un cambio sobre el archivo de la persona: en su sitio, conservando su diseño, o rehecho en otro formato. */
 async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Promise<DocOutcome> {
   const later = await newest(ctx, named.id);
@@ -228,7 +246,19 @@ async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Pro
   const ext = file.name.split(".").pop()!.toLowerCase();
   const format = typeof input.formato === "string" && (DOC_FORMATS as readonly string[]).includes(input.formato) ? (input.formato as DocFormat) : null;
   if (format && format !== ext) {
-    const { spec, lost } = await contentUploaded(now, format);
+    const { spec, lost, images } = await contentUploaded(now, format);
+    // Sus imágenes quedan como adjuntos de la conversación: así el documento nuevo se puede seguir cambiando.
+    const ids = new Map<string, string>();
+    for (const [i, x] of images.entries()) {
+      const row = await ctx.files.save(ctx.user.id, x.name.split("/").pop()!, Buffer.from(x.bytes)).catch((e: unknown) => {
+        if (!isExpected(e)) throw e;
+        lost.push("una imagen");
+        return null;
+      });
+      if (row) ids.set(`@${i + 1}`, row.id);
+    }
+    if (ids.size) await ctx.files.link(ctx.user.id, ctx.conversationId, [...ids.values()]);
+    placeImages(spec, ids);
     const built = await buildDocument(ensureAllTotals(parseSpec(format === "pptx" ? withCover(spec) : spec)), who);
     built.notes.push(`Se rehízo con el contenido de «${file.name}»: el diseño original (letra, colores, espacios) no se conserva${lost.length ? `, y no pasaron ${lost.join(", ")}` : ""}. Díselo a la persona.`);
     return deliver(built, ctx, { name: typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : file.name.replace(/\.[a-z0-9]{1,8}$/i, ""), changes: [...done, ...(r?.done ?? []), `Formato: de ${ext} a ${format}`] });

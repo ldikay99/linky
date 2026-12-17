@@ -90,7 +90,8 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
 | `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, txt, Markdown, html, rtf), de datos (Excel, CSV, JSON, XML) o una presentación, con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
 | `diagrama_crear` | De flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura, como imagen en el chat o dentro de un documento |
-| `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno ya creado, lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
+| `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno creado aquí o subido (Word, Excel, PowerPoint, CSV y texto, sin tocar su diseño), lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
+| `pdf_cambiar` | Une, divide, ordena, gira o quita páginas de un PDF, convierte fotos en PDF y pone encima textos, sellos, números o la firma de la persona |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 
 Las escrituras no se ejecutan desde el modelo: su herramienta corta el paso y el servidor decide según el

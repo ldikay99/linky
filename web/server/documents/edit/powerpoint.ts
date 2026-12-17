@@ -4,7 +4,7 @@
  */
 import { chartParts, describeChart, setChart } from "./charts.ts";
 import { cellRef, quote, runSegments, short, spliceText, xmlText, type Change, type Fragment, type Look } from "./common.ts";
-import { chartSpec, type Content } from "./content.ts";
+import { chartSpec, takeImage, type Content } from "./content.ts";
 import { EditError, resolvePart, type Package } from "./package.ts";
 import type { Node, XmlEditor } from "./xmlEdit.ts";
 
@@ -612,6 +612,7 @@ export const deckCharts = (pkg: Package) =>
 /** Las láminas con su título, sus puntos, su tabla o su gráfica y sus notas, para rehacerlas en otro formato. */
 export function deckContent(pkg: Package): Content {
   const lost = { imagenes: 0, dibujos: 0 };
+  const images: NonNullable<Content["images"]> = [];
   const diapositivas = slidesOf(pkg).flatMap((s, i): Array<Record<string, unknown>> => {
     const e = pkg.commit(s.part);
     const rels = new Map(pkg.rels(s.part).map((r) => [r.id, r.part]));
@@ -630,10 +631,14 @@ export function deckContent(pkg: Package): Content {
         const g = part && chartSpec(pkg, part);
         if (g) visuals.push({ grafica: g });
         else lost.dibujos++;
-      } else if (x.kind === "imagen") lost.imagenes++;
+      } else if (x.kind === "imagen") {
+        const image = takeImage(pkg, rels.get(x.node.all("a:blip")[0]?.attr("r:embed") ?? ""), images);
+        if (image) visuals.push({ imagen: { archivo: image } });
+        else lost.imagenes++;
+      }
       else if (x.kind === "grupo") lost.dibujos++;
     }
-    if (cover) return [{ diseno: "portada", ...out, ...(puntos.length ? { subtitulo: puntos.join(" · ").slice(0, 200) } : {}) }];
+    if (cover) return [{ diseno: "portada", ...out, ...visuals[0], ...(puntos.length ? { subtitulo: puntos.join(" · ").slice(0, 200) } : {}) }];
     const note = notesOf(pkg, s.part)[0];
     if (note) {
       const ne = pkg.commit(note);
@@ -644,5 +649,5 @@ export function deckContent(pkg: Package): Content {
     // Una lámina de Linky lleva un solo visual: los demás siguen en la de al lado, con el mismo título.
     return [{ ...out, ...(puntos.length ? { puntos: puntos.slice(0, 12).map((t) => t.slice(0, 300)) } : {}), ...visuals[0] }, ...visuals.slice(1).map((v) => ({ titulo: out.titulo, ...v }))];
   });
-  return { diapositivas, lost: [...(lost.imagenes ? [`${lost.imagenes} imágenes`] : []), ...(lost.dibujos ? [`${lost.dibujos} dibujos`] : [])] };
+  return { diapositivas, images, lost: [...(lost.imagenes ? [`${lost.imagenes} imágenes`] : []), ...(lost.dibujos ? [`${lost.dibujos} dibujos`] : [])] };
 }

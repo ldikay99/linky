@@ -264,7 +264,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
 const props = (o: { properties: Record<string, unknown> }) => Object.keys(o.properties);
 /** Los campos que describe el esquema del modelo, por nivel, para comprobar que no se desfasa de la validación. */
 export const MODEL_KEYS = {
-  doc: [...new Set(DOCUMENT_TOOLS.filter((t) => ["documento_crear", "hoja_crear", "presentacion_crear"].includes(t.name)).flatMap((t) => props(t.schema as { properties: Record<string, unknown> })))],
+  doc: [...new Set(DOCUMENT_TOOLS.filter((t) => ["documento_crear", "hoja_crear", "presentacion_crear"].includes(t.name)).flatMap((t) => props(t.schema as { properties: Record<string, unknown> })))].filter((k) => k !== "plantilla"), // la plantilla es de la herramienta, no del documento
   column: props(column),
   table: Object.keys(tableProps),
   chart: Object.keys(chartProps),

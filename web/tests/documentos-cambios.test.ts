@@ -535,7 +535,8 @@ describe.each(BACKENDS)("versiones en %s", (backend) => {
     }
     expect(await t.store.conversationFiles(user.id, conv)).toHaveLength(1);
     const upload = await files.save(user.id, "nota.txt", Buffer.from("hola"));
-    expect((await run("documento_cambiar", { id: upload.id, formato: "pdf" })).text).toMatch(/lo subió la persona/);
+    // Uno que subió la persona se puede cambiar; traer una pieza suya a otro documento, no.
+    expect((await run("documento_crear", { formato: "docx", titulo: "X", secciones: [{ titulo: "", bloques: [{ de: upload.id }] }] })).text).toMatch(/lo subió la persona/);
   });
 
   it("la vista previa de cada formato muestra lo que tiene el archivo", async () => {

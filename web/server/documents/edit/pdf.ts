@@ -60,8 +60,11 @@ async function fromImage(bytes: Uint8Array, type: "png" | "jpeg"): Promise<PDFDo
   return d;
 }
 
+/** Un lugar de la página y cuánto hay libre desde ahí hacia la derecha y hacia arriba. */
+type Spot = { page: number; x: number; y: number; w: number; h: number };
+
 /** Dónde está un texto: la última vez que aparece, en puntos desde abajo a la izquierda de la página como se ve. */
-async function locate(bytes: Uint8Array, text: string, pages?: number[]): Promise<{ page: number; x: number; y: number; line: boolean } | null> {
+async function locate(bytes: Uint8Array, text: string, pages?: number[]): Promise<Spot | null> {
   const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
   const doc = await pdfjs.getDocument({ data: bytes.slice(), useSystemFonts: false, disableFontFace: true, verbosity: 0 }).promise;
   const norm = (s: string) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
@@ -85,8 +88,11 @@ async function locate(bytes: Uint8Array, text: string, pages?: number[]): Promis
         const own = row.find((i) => norm(i.text).includes(norm(text))) ?? row.find((i) => norm(text).startsWith(norm(i.text))) ?? row[0];
         // Una línea de guiones cerca (encima, o a la derecha en el mismo renglón) es donde se firma.
         const rule = items.filter((i) => /_{4,}/.test(i.text) && i.y >= own.y - 4 && i.y - own.y < 60 && i.x < own.x + 320 && i.x + i.w > own.x - 40).sort((a, b) => a.y - b.y)[0];
-        if (rule) return { page: p, x: rule.x + (/^_/.test(rule.text.trim()) ? 6 : rule.w * 0.4), y: rule.y, line: true };
-        return { page: p, x: own.x, y: own.y + 12, line: false };
+        const bare = rule && /^_/.test(rule.text.trim());
+        const at = rule ? { x: bare ? rule.x + 4 : rule.x + rule.w * 0.4, y: rule.y, w: bare ? rule.w - 8 : rule.w * 0.6 } : { x: own.x, y: own.y + 12, w: 170 };
+        // Lo que haya escrito encima marca hasta dónde puede subir sin taparlo.
+        const above = items.filter((i) => i !== rule && i.y > at.y + 6 && i.x < at.x + at.w && i.x + i.w > at.x).map((i) => i.y - 3 - at.y);
+        return { page: p, ...at, h: Math.max(22, Math.min(64, ...above)) };
       }
     }
     return null;
@@ -169,7 +175,18 @@ export async function editPdf(bytes: Uint8Array, job: Extract<PdfJob, { accion: 
       split = [];
       for (const p of parts) split.push({ doc: await pick(doc, p), name: p.length === 1 ? `página ${p[0]}` : `páginas ${p[0]} a ${p[p.length - 1]}` });
       done.push(`Se dividió en ${parts.length} archivos`);
-    } else if (s.accion === "poner") done.push(await stamp(doc, check(s.paginas), s.marca));
+    } else if (s.accion === "poner") {
+      const list = check(s.paginas);
+      let spot: Spot | null = null;
+      if (s.marca.sobre) {
+        // Después de guardar, lo que se dibuje en esas mismas páginas se perdería: se sigue sobre el archivo recién guardado.
+        const now = await doc.save();
+        spot = await locate(now, s.marca.sobre, list);
+        if (!spot) throw new EditError(`no se encontró el texto «${s.marca.sobre}» en el PDF (si es escaneado no tiene texto): di la página y el lugar con x, y en cm`);
+        doc = await open(now);
+      }
+      done.push(await stamp(doc, list, s.marca, spot));
+    }
   }
   if (split) return { done, files: await Promise.all(split.map(async (x) => ({ bytes: await x.doc.save(), name: x.name, pages: x.doc.getPageCount() }))) };
   return { done, bytes: await doc.save(), pages: total(), size: { unidad: "página", n: total() } };
@@ -195,9 +212,7 @@ function safe(font: PDFFont, text: string): string {
 
 const CM = 28.3465;
 /** Pone algo encima de la página como la ve la persona, aunque la página esté girada por dentro. */
-async function stamp(doc: PDFDocument, pages: number[], m: PdfMark): Promise<string> {
-  const at = m.sobre ? await locate(await doc.save(), m.sobre, pages) : null;
-  if (m.sobre && !at) throw new EditError(`no se encontró el texto «${m.sobre}» en el PDF (si es escaneado no tiene texto): di la página y el lugar con x, y en cm`);
+async function stamp(doc: PDFDocument, pages: number[], m: PdfMark, at: Spot | null): Promise<string> {
   const font = await doc.embedFont(m.tipo === "texto" || m.tipo === "numeros" ? StandardFonts.Helvetica : StandardFonts.HelveticaBold);
   const image = m.image ? await (m.image.type === "png" ? doc.embedPng(m.image.bytes) : doc.embedJpg(m.image.bytes)) : null;
   const hex = m.color ?? (m.tipo === "sello" ? "B42318" : m.tipo === "marca_de_agua" ? "8A94A3" : "1B2430");
@@ -219,8 +234,9 @@ async function stamp(doc: PDFDocument, pages: number[], m: PdfMark): Promise<str
       return { x: Math.max(0, Math.min(x, view.w - w)), y: Math.max(0, Math.min(y, view.h - h)) };
     };
     if (image && m.image) {
-      const w = Math.min(view.w, (m.ancho ?? 5) * CM);
-      const h = (w * m.image.height) / m.image.width;
+      const ratio = m.image.width / m.image.height;
+      const w = m.ancho ? Math.min(view.w, m.ancho * CM) : at ? Math.min(at.w, at.h * ratio) : 5 * CM;
+      const h = w / ratio;
       const to = spot(w, h);
       page.drawImage(image, { ...real(to.x, to.y), width: w, height: h, rotate: degrees(turn) });
       return;
@@ -247,7 +263,7 @@ async function stamp(doc: PDFDocument, pages: number[], m: PdfMark): Promise<str
     lines.forEach((l, k) => page.drawText(l, { ...real(to.x + pad, to.y + h - pad - (k + 1) * size * 1.25 + size * 0.32), size, font, color, rotate: degrees(turn) }));
   });
   const what = m.tipo === "imagen" ? `«${m.image?.name ?? "imagen"}»` : m.tipo === "numeros" ? "los números de página" : `${{ texto: "el texto", sello: "el sello", marca_de_agua: "la marca de agua" }[m.tipo]} «${(m.texto ?? "").slice(0, 40)}»`;
-  return `Se puso ${what} en ${targets.length === doc.getPageCount() ? "todas las páginas" : plural(targets)}`;
+  return `Se puso ${what} en ${!at && targets.length === doc.getPageCount() ? "todas las páginas" : plural(targets)}`;
 }
 const frame = (page: PDFPage, at: { x: number; y: number }, w: number, h: number, color: ReturnType<typeof rgb>, turn: number) => page.drawRectangle({ ...at, width: w, height: h, borderColor: color, borderWidth: 1.5, rotate: degrees(turn) });
 function wrap(font: PDFFont, text: string, size: number, room: number): string[] {

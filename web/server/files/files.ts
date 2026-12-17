@@ -223,7 +223,8 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((id) => store.file(userId, id)));
       const alike = rows.flatMap((r) => (r ? [{ id: r.id, n: versionOf(r.name, base, ext) ?? 0 }] : [])).sort((a, b) => b.n - a.n);
       // Un archivo subido en otra conversación es la versión 1 aunque aquí no haya otro con su nombre.
-      const version = Math.max(alike[0]?.n ?? 0, doc?.from?.version ?? 0) + 1;
+      const before = doc?.from?.version ? await store.file(userId, doc.from.fileId) : null;
+      const version = Math.max(alike[0]?.n ?? 0, before && versionOf(before.name, base, ext) ? doc!.from!.version! : 0) + 1;
       const row = await save(userId, version === 1 ? `${base}.${ext}` : `${base} v${version}.${ext}`, bytes);
       await store.linkFiles(userId, conversationId, [row.id]);
       if (doc) {
@@ -243,6 +244,8 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       if (generating.get(key) === next) generating.delete(key);
     }
   }
+
+  const link = (userId: string, conversationId: string, ids: string[]) => store.linkFiles(userId, conversationId, ids);
 
   /** El archivo que subió la persona pasa a ser la primera versión de un documento: así se puede volver a él. */
   async function adopt(userId: string, id: string): Promise<FileDoc> {
@@ -568,7 +571,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, link, adopt, documentOf, lastDocument, olderVersion, versions, read, preview, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */

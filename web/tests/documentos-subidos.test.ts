@@ -4,7 +4,7 @@
  */
 import { readFileSync } from "node:fs";
 import { PDFDocument } from "@cantoo/pdf-lib";
-import { strFromU8, unzipSync } from "fflate";
+import { strFromU8, unzipSync, zipSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { runTool, type ToolContext } from "../server/linky/tools.js";
 import { changePdf, changeUploaded, contentUploaded, fromTemplate, outlineUploaded, type Uploaded } from "../server/documents/edit/index.js";
@@ -220,6 +220,16 @@ describe("Excel", () => {
     for (const [n, x] of Object.entries(parts(r.bytes))) if (/(sheet|chart)\d+\.xml$|workbook\.xml$/.test(n)) expect(strFromU8(x), n).not.toContain("'Ventas 2026'!");
   });
 
+  it("una gráfica que ya está puede mostrar otras columnas, sin cambiar de lugar", async () => {
+    const f = load("ventas.xlsx");
+    const r = await edit(f, [{ accion: "agregar", en: "h1", valores: { filas: [["Centro", 60, 70]] } }, { accion: "poner", en: "h1.g1", valores: { grafica: "barras", series: ["Total"], titulo: "Total por región" } }]);
+    const c = xml(r.bytes, "xl/charts/chart1.xml");
+    expect(c).toContain("'Ventas 2026'!$D$4:$D$8");
+    expect(c).toContain("'Ventas 2026'!$A$4:$A$8");
+    expect(c).toContain('<c:barDir val="bar"/>');
+    expect(r.outline).toEqual(expect.arrayContaining([expect.stringMatching(/^h1\.g1 gráfica barras «Total por región»: Total; 5 categorías en G3$/)]));
+  });
+
   it("no deja fórmulas rotas ni escribe fórmulas peligrosas", async () => {
     const f = load("ventas.xlsx");
     await expect(edit(f, [{ accion: "quitar", en: "h1", valores: { columnas: ["Febrero"] } }])).rejects.toThrow(/fórmulas usan justo eso/);
@@ -229,6 +239,15 @@ describe("Excel", () => {
     const r = await edit(f, [{ accion: "quitar", en: "h1", valores: { filas: [5] } }]);
     expect((await outlineUploaded(r.next, ["h1"])).join("\n")).toContain("B7=(=SUM(B4:B6)) 384");
   });
+});
+
+it("las macros y las partes que Linky no conoce vuelven con los mismos bytes, y el archivo conserva su extensión", async () => {
+  const p = parts(load("ventas.xlsx").bytes);
+  const own = { "xl/vbaProject.bin": Buffer.from([1, 2, 3, 250]), "customXml/raro.bin": Buffer.from([9, 9]) };
+  const bytes = Buffer.from(zipSync({ ...p, ...own }));
+  const r = await changeUploaded({ ...load("ventas.xlsx"), name: "ventas.xlsm", bytes }, [{ accion: "celdas", en: "h1", valores: { B4: 1 } }], who);
+  expect(r.ext).toBe("xlsm");
+  for (const [n, b] of Object.entries(own)) expect(Buffer.compare(parts(r.files[0].bytes)[n], b), n).toBe(0);
 });
 
 describe("PowerPoint", () => {
@@ -330,6 +349,26 @@ describe("PDF", () => {
     return out;
   };
 
+  /** La línea de firma y la imagen que quedó dibujada en una página, en puntos desde abajo. */
+  const drawn = async (b: Buffer, n: number) => {
+    const { OPS, Util, getDocument } = await import("pdfjs-dist/legacy/build/pdf.mjs");
+    const d = await getDocument({ data: new Uint8Array(b), verbosity: 0 }).promise;
+    const page = await d.getPage(n);
+    const rule = (await page.getTextContent()).items.flatMap((t) => ("str" in t && /_{4,}/.test(t.str) ? [{ x: t.transform[4], y: t.transform[5], w: t.width }] : []))[0];
+    const ops = await page.getOperatorList();
+    const stack: number[][] = [];
+    let m = [1, 0, 0, 1, 0, 0];
+    const images: Array<{ x: number; y: number; w: number }> = [];
+    ops.fnArray.forEach((f, i) => {
+      if (f === OPS.save) stack.push(m);
+      else if (f === OPS.restore) m = stack.pop()!;
+      else if (f === OPS.transform) m = Util.transform(m, ops.argsArray[i]);
+      else if (f === OPS.paintImageXObject) images.push({ x: m[4], y: m[5], w: m[0] });
+    });
+    await d.loadingTask.destroy();
+    return [rule, images[0]];
+  };
+
   it("une PDF y fotos, quita, ordena, gira y divide", async () => {
     const [a, b] = [await doc(3, "A"), await doc(2, "B")];
     const read = async (id: string) => (id === "b" ? { name: b.name, mediaType: b.mediaType, bytes: b.bytes } : who.image(id));
@@ -350,6 +389,13 @@ describe("PDF", () => {
     for (const p of w) for (const x of ["APROBADO", "BORRADOR"]) expect(p).toContain(x);
     expect(w[1]).toContain("2 de 2");
     expect(r.done.at(-1)).toBe("Se puso «firma.png» en la página 2");
+    // La firma está dibujada en la página, justo encima de su línea, y lo puesto antes sigue ahí.
+    const [line, sign] = await drawn(r.files[0].bytes, 2);
+    expect(sign).toBeTruthy();
+    expect(sign.y - line.y).toBeGreaterThanOrEqual(0);
+    expect(sign.y - line.y).toBeLessThan(6);
+    expect(sign.x).toBeGreaterThanOrEqual(line.x);
+    expect(sign.x + sign.w).toBeLessThanOrEqual(line.x + line.w + 1);
     await expect(changePdf(await doc(1, "D"), [{ accion: "poner", tipo: "firma", firma: "firma", sobre: "Nadie" }], who.image)).rejects.toThrow(/no se encontró el texto «Nadie»/);
     await expect(changePdf(await doc(1, "D"), [{ accion: "quitar", paginas: [1] }], who.image)).rejects.toThrow(/sin páginas/);
   });
@@ -366,12 +412,18 @@ it("rehacer en otro formato lleva el contenido y dice qué no pasó", async () =
   expect(JSON.stringify(w.spec)).toContain("**Empresa de Ejemplo**");
   // Una lámina con tabla y gráfica se reparte en dos.
   expect((await contentUploaded(load("balance.pptx"), "docx")).spec).toMatchObject({ diapositivas: [{ diseno: "portada" }, { notas: "Contar el caso del cliente nuevo." }, { titulo: "Cifras", grafica: {} }, { titulo: "Cifras", tabla: {} }] });
-  expect(w.lost).toEqual(expect.arrayContaining(["1 imagen", "encabezados y pies de página"]));
+  expect(w.lost).toEqual(expect.arrayContaining(["encabezados y pies de página"]));
+  expect(w.images).toHaveLength(1);
+  expect(JSON.stringify(w.spec)).toMatch(/"tipo":"imagen","archivo":"@1","alinear":"izquierda","ancho":6/);
   const x = await contentUploaded(load("ventas.xlsx"), "csv");
   expect(x.spec).toMatchObject({ hojas: [{ nombre: "Ventas 2026", totales: true, columnas: [{ titulo: "Región" }, { titulo: "Enero", formato: "moneda" }, {}, {}, { titulo: "Fecha", formato: "fecha" }] }, {}, {}] });
   const c = await contentUploaded(text("a.csv", "Código;Valor\n007;3\n012;4.5\n"), "xlsx");
   expect(c.spec).toMatchObject({ hojas: [{ filas: [["007", 3], ["012", 4.5]] }] });
-  for (const [f, formato] of [["contrato.docx", "pdf"], ["ventas.xlsx", "csv"], ["balance.pptx", "docx"]] as const) expect((await buildDocument((await contentUploaded(load(f), formato)).spec, who)).bytes.length).toBeGreaterThan(50);
+  for (const [f, formato] of [["contrato.docx", "pdf"], ["ventas.xlsx", "csv"], ["balance.pptx", "docx"]] as const) {
+    const c = await contentUploaded(load(f), formato);
+    const image = async (id: string) => ({ name: "x", mediaType: "image/jpeg", bytes: Buffer.from(c.images[Number(id.slice(1)) - 1].bytes) });
+    expect((await buildDocument(JSON.parse(JSON.stringify(c.spec).replace(/"@1"/g, '"00000000-0000-4000-8000-000000000001"')), { ...who, image: () => image("@1") })).bytes.length).toBeGreaterThan(50);
+  }
 });
 
 describe.each(BACKENDS)("en la conversación, en %s", (backend) => {
@@ -398,9 +450,13 @@ describe.each(BACKENDS)("en la conversación, en %s", (backend) => {
     const back = await run("documento_cambiar", { volver: 2 });
     expect(back.json).toMatchObject({ version: 4, cambios: ["Se volvió a la versión 1"] });
     expect(touched(original, (await files.read(user.id, String(back.json.id)))!.bytes)).toEqual([]);
+    const named = await run("documento_cambiar", { id: up.id, nombre: "acuerdo", cambios: [{ accion: "quitar", en: "p4" }] });
+    expect(named.json).toMatchObject({ nombre: "acuerdo.docx" });
     const pdf = await run("documento_cambiar", { id: up.id, formato: "pdf" });
+    // La imagen del Word viaja al PDF, y el PDF se sigue cambiando con ella.
+    expect((await t.store.fileDoc(user.id, String(pdf.json.id)))!.body.spec).toMatchObject({ secciones: expect.arrayContaining([expect.objectContaining({ bloques: expect.arrayContaining([expect.objectContaining({ tipo: "imagen", archivo: expect.stringMatching(/^[0-9a-f-]{36}$/) })]) })]) });
     expect(pdf.json).toMatchObject({ formato: "pdf", avisos: expect.arrayContaining([expect.stringMatching(/el diseño original .* no se conserva/)]) });
-    expect((await files.versions(user.id, up.id)).map((v) => v.version)).toEqual([1, 2, 3, 4]);
+    expect((await files.versions(user.id, up.id)).map((v) => v.name)).toEqual(expect.arrayContaining(["contrato.docx", "contrato v2.docx", "contrato v3.docx", "contrato v4.docx", "acuerdo.docx"]));
     for (const name of ["documento_cambiar", "documento_leer"]) expect(await run(name, { id: up.id, volver: 1 }, ctx(other, conv2))).toMatchObject({ ok: false, text: expect.stringMatching(/no encontrado/i) });
   });
 });

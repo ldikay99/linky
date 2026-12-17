@@ -9,7 +9,7 @@ import type { Package } from "./package.ts";
 import { deckContent } from "./powerpoint.ts";
 import { wordContent } from "./word.ts";
 
-export type Content = { titulo?: string; secciones?: unknown[]; hojas?: unknown[]; diapositivas?: unknown[]; lost: string[] };
+export type Content = { titulo?: string; secciones?: unknown[]; hojas?: unknown[]; diapositivas?: unknown[]; lost: string[]; /** Las imágenes que trae: en los bloques van como «@1», «@2»… hasta que se guardan. */ images?: Array<{ name: string; bytes: Uint8Array }> };
 
 export function contentOf(pkg: Package, kind: "docx" | "xlsx" | "pptx"): Content {
   if (kind === "docx") return wordContent(pkg);
@@ -32,4 +32,13 @@ export function chartSpec(pkg: Package, part: string): Record<string, unknown> |
     ...(c.porcentual ? { porcentual: true } : {}),
     ...(c.etiquetas ? { etiquetas: true } : {}),
   };
+}
+
+/** Una imagen del archivo, si es de las que se pueden volver a poner. Devuelve su marca. */
+export function takeImage(pkg: Package, part: string | undefined, images: NonNullable<Content["images"]>): string | null {
+  const ext = /\.(png|jpe?g|gif|webp)$/i.exec(part ?? "")?.[1].toLowerCase();
+  const bytes = ext && part ? pkg.bytes(part) : undefined;
+  if (!bytes || bytes.length > 12 * 1024 * 1024 || images.length >= 30) return null;
+  const known = images.findIndex((x) => x.name === part);
+  return `@${known >= 0 ? known + 1 : images.push({ name: part!, bytes })}`;
 }

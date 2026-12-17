@@ -149,10 +149,10 @@ export async function fromTemplate(f: Uploaded, slides: Array<Record<string, unk
 }
 
 /** Su contenido como lo arma Linky, para entregarlo en otro formato. Lo que no se puede llevar va en `lost`. */
-export async function contentUploaded(f: Uploaded, format: DocFormat): Promise<{ spec: Record<string, unknown>; lost: string[] }> {
+export async function contentUploaded(f: Uploaded, format: DocFormat): Promise<{ spec: Record<string, unknown>; lost: string[]; images: NonNullable<Content["images"]> }> {
   const k = kindOf(f);
   const titulo = f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 160);
-  const spec = (c: Content) => ({ spec: { formato: format, titulo: c.titulo ?? titulo, autoria: false, ...(c.secciones ? { secciones: c.secciones } : c.hojas ? { hojas: c.hojas } : { diapositivas: c.diapositivas }) }, lost: c.lost });
+  const spec = (c: Content) => ({ spec: { formato: format, titulo: c.titulo ?? titulo, autoria: false, ...(c.secciones ? { secciones: c.secciones } : c.hojas ? { hojas: c.hojas } : { diapositivas: c.diapositivas }) }, lost: c.lost, images: c.images ?? [] });
   if (k && "office" in k) return spec((await ask(f, { op: "contenido", kind: k.office })).content!);
   if (k && "text" in k) {
     const { text } = guard(f, () => openText(f.bytes));

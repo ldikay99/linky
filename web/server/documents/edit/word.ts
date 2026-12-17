@@ -3,7 +3,7 @@
  * nuevo copia el formato de lo que tiene al lado. Corre en el hilo aislado (ver worker.ts).
  */
 import { chartParts, describeChart, setChart } from "./charts.ts";
-import { chartSpec, type Content } from "./content.ts";
+import { chartSpec, takeImage, type Content } from "./content.ts";
 import { EditError, type Package } from "./package.ts";
 import { applyFormat, cellRef, quote, runSegments, short, spliceText, xmlText, type Change, type Fragment, type Look } from "./common.ts";
 import type { Node, XmlEditor } from "./xmlEdit.ts";
@@ -522,6 +522,8 @@ export function wordContent(pkg: Package): Content {
   const secciones: Array<{ titulo: string; bloques: unknown[] }> = [{ titulo: "", bloques: [] }];
   let titulo: string | undefined;
   const lost = { imagen: 0, dibujo: 0 };
+  const images: NonNullable<Content["images"]> = [];
+  const media = new Map(pkg.rels(DOC).map((r) => [r.id, r.part]));
   const now = () => secciones[secciones.length - 1].bloques;
   const formats = new Map<string, boolean>();
   if (pkg.has("word/numbering.xml")) {
@@ -561,11 +563,17 @@ export function wordContent(pkg: Package): Content {
     for (const d of n.all("w:drawing")) {
       const chart = d.all("c:chart").length ? chartOf(pkg, d) : undefined;
       const g = chart && chartSpec(pkg, chart);
+      const blip = d.all("a:blip")[0];
+      const image = blip && takeImage(pkg, media.get(blip.attr("r:embed") ?? ""), images);
       if (g) now().push({ tipo: "grafica", ...g });
-      else if (d.all("a:blip").length) lost.imagen++;
+      else if (image) {
+        const jc = n.child("w:pPr")?.child("w:jc")?.attr("w:val");
+        const cm = Number(d.all("wp:extent")[0]?.attr("cx") ?? 0) / 360_000;
+        now().push({ tipo: "imagen", archivo: image, alinear: jc === "center" ? "centro" : jc === "right" || jc === "end" ? "derecha" : "izquierda", ...(cm >= 1 ? { ancho: Math.min(16, Math.round(cm * 10) / 10) } : {}) });
+      } else if (blip) lost.imagen++;
       else lost.dibujo++;
     }
   }
   unmark(pkg);
-  return { ...(titulo ? { titulo } : {}), secciones: secciones.filter((s) => s.titulo || s.bloques.length), lost: [...(lost.imagen ? [`${lost.imagen} ${lost.imagen === 1 ? "imagen" : "imágenes"}`] : []), ...(lost.dibujo ? [`${lost.dibujo} dibujos`] : []), ...(pkg.names().some((x) => /^word\/(header|footer)\d/.test(x)) ? ["encabezados y pies de página"] : []), ...(pkg.has("word/footnotes.xml") && /<w:footnote w:id="[1-9]/.test(pkg.xml("word/footnotes.xml").src) ? ["notas al pie"] : [])] };
+  return { ...(titulo ? { titulo } : {}), secciones: secciones.filter((s) => s.titulo || s.bloques.length), images, lost: [...(lost.imagen ? [`${lost.imagen} ${lost.imagen === 1 ? "imagen" : "imágenes"}`] : []), ...(lost.dibujo ? [`${lost.dibujo} dibujos`] : []), ...(pkg.names().some((x) => /^word\/(header|footer)\d/.test(x)) ? ["encabezados y pies de página"] : []), ...(pkg.has("word/footnotes.xml") && /<w:footnote w:id="[1-9]/.test(pkg.xml("word/footnotes.xml").src) ? ["notas al pie"] : [])] };
 }

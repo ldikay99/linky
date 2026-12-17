@@ -1,4 +1,5 @@
-/** Recuadro para dibujar la firma con el ratón, el dedo o un lápiz. Sale como PNG sin fondo y entra al mensaje como cualquier adjunto. */
+/** Recuadro para dibujar la firma con el ratón, el dedo o un lápiz. Entra al mensaje como cualquier adjunto, sobre papel blanco para que se vea en el chat;
+ * al ponerla en un documento queda solo el trazo. */
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Button, IconButton, Overlay } from "../../ui/primitives";
 import "../../styles/figures.css";
@@ -84,12 +85,19 @@ export function SignaturePad({ open, onClose, onDone }: { open: boolean; onClose
     strokes.current = [];
     setCount(0);
   };
-  const use = () =>
-    canvas.current?.toBlob((b) => {
+  const use = () => {
+    const c = canvas.current?.getContext("2d");
+    if (!c) return;
+    c.globalCompositeOperation = "destination-over";
+    c.fillStyle = "#fff";
+    c.fillRect(0, 0, SIZE.w, SIZE.h);
+    c.globalCompositeOperation = "source-over";
+    c.canvas.toBlob((b) => {
       if (!b) return;
       onDone(new File([b], "mi-firma.png", { type: "image/png" }));
       onClose();
     }, "image/png");
+  };
 
   return (
     <Overlay open={open} onClose={onClose} kind="modal" label="Dibujar mi firma">
@@ -118,7 +126,7 @@ export function SignaturePad({ open, onClose, onDone }: { open: boolean; onClose
             Limpiar
           </Button>
         </div>
-        <p className="sign__note">Se adjunta a tu mensaje sin fondo. Es la imagen de tu firma, no una firma digital certificada.</p>
+        <p className="sign__note">En el documento va sin fondo. Es la imagen de tu firma, no una firma digital certificada.</p>
         <div className="dialog__actions">
           <Button variant="ghost" type="button" onClick={onClose}>
             Cancelar

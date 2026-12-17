@@ -302,7 +302,8 @@ export function editExcel(pkg: Package, changes: Change[], fragments: Array<Frag
           const old = book.get(sheet.part, ref.col, ref.row);
           const before = old?.formula ? `=${old.formula}` : show(old?.value ?? null);
           setCell(book, styles, sheet, ref.col, ref.row, value, bad);
-          done.push(`${sheet.name}, ${colLetter(ref.col)}${ref.row}: de ${short(before, 40)} a ${typeof value === "string" && value.startsWith("=") ? short(value, 40) : show((value ?? null) as Value)}`);
+          const after = typeof value === "string" && value.startsWith("=") ? value : show((value ?? null) as Value);
+          done.push(`${sheet.name}, ${colLetter(ref.col)}${ref.row}: ${before === after ? "sigue igual" : `de ${short(before, 40)} a ${short(after, 40)}`}`);
         }
         break;
       }

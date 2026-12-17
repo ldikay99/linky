@@ -244,6 +244,15 @@ async function redo(c: Change, s: Source): Promise<Fragment | null> {
   const now = await s.before((c.en ?? "").replace(/grafica$/i, "g1"));
   const g: (ChartInfo & { ref: string }) | undefined = now.charts.find((x) => x.ref === now.at.toLowerCase());
   if (!g) throw expected(`No existe la gráfica «${c.en}»: ${now.charts.length ? `están ${now.charts.map((x) => x.ref).join(", ")}` : "el archivo no tiene gráficas"}.`, 422);
+  // Otras columnas de la misma hoja: se arma como una nueva, en el lugar de la que está.
+  if (s.kind === "xlsx" && (typeof v.categorias === "string" || (Array.isArray(v.series) && v.series.every((x) => typeof x === "string")))) {
+    const col = (r: string) => /!\$?([A-Z]{1,3})\$/.exec(r)?.[1];
+    const sheet = g.refs.cats ? { hoja: g.refs.cats.replace(/!.*$/, "").replace(/^'|'$/g, "").replace(/''/g, "'") } : {};
+    const { ancho: _w, alto: _h, celda: _p, ...own } = v;
+    const f = await forSheet({ ...c, valores: { tipo: "grafica", grafica: g.tipo, ...(g.titulo ? { titulo: g.titulo } : {}), ...sheet, categorias: col(g.refs.cats), series: g.refs.series.map((x) => col(x.values)), ...own } }, s);
+    if (f.helper) throw expected("En un Excel la gráfica sigue el orden de la hoja: ordena las filas, o agrega una gráfica nueva.", 422);
+    return { ...f, body: Buffer.from(f.parts[0].bytes).toString("utf8"), parts: [], rels: [], said: `ahora muestra ${(Array.isArray(v.series) ? v.series : g.series.map((x) => x.nombre)).join(", ")}${typeof v.grafica === "string" ? `, en ${v.grafica}` : ""}` };
+  }
   if (!g.series.length) throw expected("Esa gráfica no guardó sus datos: ábrela y guárdala en Office, o quítala y agrega otra.", 422);
   const { ancho: _a, alto: _b, x: _x, y: _y, celda: _c, ...look } = v;
   const n = Math.max(g.categorias.length, ...g.series.map((x) => x.valores.length));

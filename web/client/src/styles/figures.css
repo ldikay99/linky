@@ -198,3 +198,8 @@
   color: var(--text-3);
   font-size: var(--fs-sm);
 }
+@media (max-width: 37.5em) {
+  .sign__inks {
+    flex: 1 1 100%;
+  }
+}
