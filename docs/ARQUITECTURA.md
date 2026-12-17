@@ -109,8 +109,9 @@ flowchart TB
   y `cecoHus.ts` alimentan `alerts`, `doctor` y `report rules` (solo lectura, una fila por regla con su estado).
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
   Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
-  Sin navegador (servidor del área), Ripor usa la sesión pegada y Google la cuenta conectada con «Continuar con Google»
-  (API de Calendar y Gmail, solo lectura) o, sin ella, la dirección iCal de Calendar.
+  En el servidor del área nunca se abre (`LINKY_NO_BROWSER`): Ripor usa la sesión que entrega la persona desde ripor.co, y Google la
+  cuenta conectada con «Continuar con Google», el [Puente de Linky](PUENTE-DE-GOOGLE.md) (Calendar, correos y hojas) o la
+  dirección iCal de Calendar; Google Chat, el enlace del espacio.
   `azure login` abre una ventana efímera, sin perfil, y guarda solo la cookie de Azure. Azure y Ripor se escriben por
   petición directa, no por el navegador.
 
@@ -163,7 +164,8 @@ sequenceDiagram
 | Azure, horas | `azure hours` | `azure hours --apply` | `idempotency.json` | Revisar la Task en Azure |
 | Azure, papelera | `azure delete --id` | `azure delete --id --approve --snapshot <hash>` | — | Revisar la papelera en Azure |
 | Ripor | `ripor preview`, `ripor delete-preview` | `ripor apply` (`--delete-confirmed` para borrar) | `ripor-journal.json`; una entrada incierta bloquea todo Ripor | `ripor reconcile` |
-| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat reconcile` |
+| Google Chat | `chat draft` | `chat send` | `chat-sent.json`, por borrador | `chat reconcile` (con el enlace del espacio, la persona mira y lo dice: `--seen yes|no`) |
+| Hojas de cálculo (web) | `hoja_preparar` | `hoja_aplicar` | `google_tasks`, por cambio | El puente la revisa sin escribir; si no se sabe, la persona lo confirma en Conectores |
 
 Las escrituras de Azure llevan la revisión leída en el preview: si el work item cambió entretanto, Azure las rechaza.
 `azure task apply` también compara la huella de cada imagen adjunta.
@@ -372,7 +374,7 @@ no cambia y el proveedor lo reutiliza. Esto no da permisos: el rol y la aprobaci
 | `report/` | `hours.ts`: informe de horas por día (Azure, Ripor y jornada); `rules.ts`: estado de cada regla del área. Puros y sin red |
 | `ripor/` | Reglas (`policy.ts`), preview y apply, journal, mes y festivos de Colombia, sugerencia, configuración; `http/`: las peticiones del formulario de `ripor.co/u/horas`, sesión y renovación con Google; `uiCheck.ts`: verificación del modo navegador guiado |
 | `calendar/` | Exportación ICS en ZIP leída en memoria (`export.ts`, `zip.ts`, `ics.ts`), vista del día como respaldo (`agenda.ts`), dirección secreta iCal sin navegador (`ical.ts`), reuniones confirmadas (`meetings.ts`), descarga de adjuntos de Drive (`download.ts`) |
-| `google/` | Cuenta conectada con «Continuar con Google»: permiso y renovación (`oauth.ts`), Calendar y Gmail por API (`api.ts`) |
+| `google/` | Cuenta conectada con «Continuar con Google»: permiso y renovación (`oauth.ts`), Calendar y Gmail por API (`api.ts`); lo que trae el puente, desde un archivo cifrado de esa llamada (`bridge.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |
 | `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
 | `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
@@ -401,6 +403,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones. `view/` convierte un archivo en su vista fiel por partes ([Ver un archivo](#ver-un-archivo)) y `views.ts` las guarda en memoria mientras se usan. `query/` consulta todas las filas de una hoja: `table.ts` halla el encabezado, los tipos y los totales, y `run.ts` filtra, agrupa, calcula y cruza. `pages.ts` lee PDF y documentos largos por páginas: el texto con pdf.js (`extract/pdf.ts`) y las hojas escaneadas, como imagen, con un proveedor que tenga visión. `tools.ts` describe las herramientas `hoja_consultar` y `archivo_leer` al asistente |
 | `server/documents/` | Documentos del asistente. `tools.ts` describe las herramientas; `index.ts` las ejecuta y guarda cada resultado como versión (`file_docs`). Al crear: el pedido se valida con zod (`spec.ts`), se resuelve con formatos, fórmulas y colores (`resolve.ts`, `formula.ts`), se pasa a la forma del formato pedido (`adapt.ts`) y `build.ts` lo arma con el generador que toca: Word (`word.ts`), Excel (`excel.ts`), PowerPoint (`powerpoint.ts`), PDF (`pdf.ts`), CSV, Markdown y los demás de texto y datos (`plain.ts`). Al cambiar: `change.ts` aplica cada cambio sobre el pedido guardado, con las referencias de `pieces.ts` (`s2.b3`, `h1.g1`), la cuadrícula común de tablas, hojas y gráficas (`grid.ts`) y sus totales (`totals.ts`). Las gráficas nativas salen de `chartXml.ts` y las dibujadas de `shared/chartScene.ts`. `pages.ts` cuenta las páginas que Word mostrará. Word, Excel y PowerPoint llevan dentro la copia del pedido (`ooxml.ts`) para reconocerlos si se vuelven a subir |
 | `server/onboarding.ts`, `server/google.ts` | Configuración inicial: propuestas, respuestas a medias y perfil. «Continuar con Google» (OAuth con PKCE) |
+| `server/puente/` | Google y Ripor sin navegador: conexión y vueltas del [puente](PUENTE-DE-GOOGLE.md) (`puente.ts`), hojas de cálculo (`sheets.ts`), código listo para publicar (`script.ts`), botón de Ripor (`ripor.ts`) y su sesión viva (`keepRipor.ts`); el script está en `google/puente/` y lo del asistente en `linky/sheetTools.ts` |
 | `server/azure.ts` | Panel de Azure: tablero, detalle, cambios con vista previa y solicitudes al líder (que llegan a Mensajes) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts` | Herramienta de cuentas del operador (`npm run web:cuentas`) |

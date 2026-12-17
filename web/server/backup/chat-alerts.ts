@@ -7,6 +7,7 @@
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { chatWebhookUrl } from "../../../agent/lib/chat/webhook.js";
 import type { PlatformAlert } from "../../shared/protocol.js";
 
 export const CHAT_ALERT_ID = "alertas-chat";
@@ -16,19 +17,15 @@ export const CHAT_TIMEOUT_MS = 10_000;
 export const CHAT_RETRY_MS = 15 * 60_000;
 
 const STATE_FILE = "alertas-chat.json";
-const HOST = "chat.googleapis.com";
-const PATH = /^\/v1\/spaces\/[A-Za-z0-9_-]+\/messages\/?$/;
 const RANK = { info: 0, atencion: 1, critico: 2 } as const;
 const LABEL = { critico: "CRÍTICO", atencion: "ATENCIÓN", info: "AVISO" } as const;
 
 /** Devuelve la dirección normalizada o lanza un error sin el valor recibido. */
 export function parseChatWebhook(raw: string): string {
   const bad = () => new Error("LINKY_WEB_ALERTAS_CHAT_WEBHOOK debe ser una dirección https de un webhook de Google Chat (chat.googleapis.com/v1/spaces/…/messages).");
-  const value = raw.trim();
-  if (!URL.canParse(value)) throw bad();
-  const u = new URL(value);
-  if (u.protocol !== "https:" || u.hostname !== HOST || u.port || u.username || u.password || u.hash || !PATH.test(u.pathname)) throw bad();
-  return u.href;
+  const url = chatWebhookUrl(raw);
+  if (!url) throw bad();
+  return url;
 }
 
 type Sent = Record<string, { nivel: PlatformAlert["nivel"]; titulo: string }>;

@@ -8,7 +8,8 @@ description: Leer las reuniones del día en Google Calendar (Meet, grabaciones, 
 **Autor:** Jonathan Contreras
 
 Usa la exportación oficial de Google Calendar con la sesión de Google del perfil de Linky (la misma de Chat y Ripor).
-Si no hay sesión: `npm run linky -- google login`. Sin navegador o sin sesión, usa la dirección secreta en formato
+Si no hay sesión: `npm run linky -- google login`. En la web, con la cuenta conectada en **Conectores → Google** no hace falta
+navegador (`fuente: "google"` o `"puente"`). Sin navegador o sin sesión, usa la dirección secreta en formato
 iCal si la persona la conectó (`calendar connect`, o **Conectores → Google** en la web): `fuente: "ical"`.
 
 ```bash

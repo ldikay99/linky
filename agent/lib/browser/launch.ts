@@ -1,5 +1,5 @@
 import { errorLine } from "../security/redact.js";
-import { safeBrowserError, trackForExit } from "./shared.js";
+import { browserForbidden, NoBrowserError, safeBrowserError, trackForExit } from "./shared.js";
 /**
  * Abre Chrome/Edge INSTALADO en modo visible para que la persona inicie sesión.
  * Contexto efímero: no se escribe perfil ni cookies en disco; quien llama copia
@@ -12,6 +12,7 @@ export type VisibleBrowser = {
 };
 
 export async function launchVisibleBrowser(opts?: { channel?: string }): Promise<VisibleBrowser> {
+  if (browserForbidden()) throw new NoBrowserError();
   let pw: typeof import("playwright-core");
   try {
     pw = await import("playwright-core");

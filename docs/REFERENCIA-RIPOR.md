@@ -39,9 +39,14 @@ creación (`ripor list` lo indica). Cambiar la evidencia visible exige borrar y 
   autenticación van al servicio de secretos (`linky-ripor`).
 - `ripor login --paste`: pegar con entrada oculta el valor de la cabecera `cookie` de una petición a ripor.co, o la
   petición copiada como cURL. Sin terminal, por `LINKY_RIPOR_SESSION_INPUT`; en la web, **Conectores → Ripor**.
+- En el servidor, **Conectores → Ripor → Conectar Ripor**: un botón de un solo uso que se pulsa en ripor.co
+  ([cómo funciona](PUENTE-DE-GOOGLE.md#ripor)).
 - `LINKY_RIPOR_COOKIE`: la cookie por entorno; tiene prioridad sobre la guardada.
-- Ripor renueva tokens con `Set-Cookie` y Linky los guarda de nuevo. Si la sesión vence, el CLI la renueva sin ventana
-  con la sesión de Google; si no puede, pide `ripor login`.
+- Ripor renueva los tokens con `Set-Cookie` cuando al de acceso (una hora) le quedan menos de 90 segundos; el de renovación
+  sirve una vez. Con menos de 3 minutos las peticiones van de a una entre procesos (`ripor-session.lock`), lo nuevo se guarda
+  antes de usarlo y una respuesta que borra las cookies no borra la sesión guardada. Si la sesión vence, el CLI la renueva sin
+  ventana con la sesión de Google; si no puede, pide `ripor login`. En el servidor no se abre un navegador: se vuelve a conectar.
+- `ripor session --renew` la usa una vez para mantenerla viva (`viva`, `vencida`, `sin_respuesta`, `sin_sesion`).
 - `ripor session [--check]` muestra la sesión guardada (sin valores) y la valida; `ripor logout` la borra.
 
 ## Reglas

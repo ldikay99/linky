@@ -140,8 +140,9 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
     await q.getByLabel("Dirección secreta de Calendar").fill(cal.address);
     await press(q, "Conectar Calendar");
     await ask(q, "Conecta Ripor para registrar tus horas");
+    await q.getByText("No puedo usar la barra de favoritos").click();
     await q.getByLabel("Sesión de Ripor").fill(`cookie: ${RIPOR_AUTH_COOKIE}=${cookie}`);
-    await press(q, "Conectar Ripor");
+    await press(q, "Conectar con lo pegado");
     await ask(q, "¿Registro tus horas igual que la última vez?");
     await shot(q, "onb-5-ripor");
     await press(q, "Sí, igual");

@@ -6,7 +6,8 @@
  * 2. Si la exportación no llega, la vista del día de Calendar: hora, título y respuesta, sin adjuntos ni Meet.
  * Sesión vencida corta todo de inmediato (no se reintenta). El navegador se cierra siempre.
  * Sin navegador o sin sesión de Google, la dirección secreta iCal de la persona si la conectó (ical.ts).
- * Con la cuenta conectada por «Continuar con Google», se usa su API y nada de lo anterior hace falta.
+ * Con la cuenta conectada por «Continuar con Google» se usa su API y, sin ella, lo que trajo el Puente de Linky: nada de lo
+ * anterior hace falta.
  */
 import { openSharedBrowser } from "../browser/shared.js";
 import {
@@ -27,6 +28,7 @@ import { openDayView, readDayViewEvents } from "./agenda.js";
 import { holidayName } from "../ripor/holidays.js";
 import { workTimeZone } from "../planning/schedule.js";
 import { googleCalendarDays, googleLink, type GoogleLink } from "../google/api.js";
+import { bridgeCalendarDay, bridgeNotice, loadBridge } from "../google/bridge.js";
 import { openSecretStore } from "../security/secretStore.js";
 import { fetchIcal, loadIcalAddress, type IcalAddress } from "./ical.js";
 
@@ -128,7 +130,7 @@ export type CalendarDay = {
   holidays: string[];
   calendars: string[];
   /** De dónde salió: exportación completa, dirección iCal o vista del día (sin adjuntos, Meet ni enlaces). */
-  fuente?: "google" | "exportacion" | "ical" | "vista del día";
+  fuente?: "google" | "puente" | "exportacion" | "ical" | "vista del día";
   /** Qué faltó y por qué, cuando no se usó la exportación. */
   aviso?: string;
   /** Los demás días pedidos (`otherDays`): salen de la misma lectura; la vista del día no los trae. */
@@ -198,7 +200,7 @@ type ReadInput = {
  */
 export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
   const deps = input.deps ?? {};
-  const api = await readByApi(input);
+  const api = await readByApi(input).catch((e) => readIcalInstead(e, input));
   if (api) return api;
   let context: Ctx;
   try {
@@ -219,23 +221,29 @@ function icalDays(ics: string, address: IcalAddress, input: ReadInput): Calendar
   return withOthers(read(input.dateYmd), input, read);
 }
 
-/** El día con la API de Google; null si la persona no conectó su cuenta así. */
+/** El día con la API de Google o con lo que trajo el puente; null si la persona no conectó su cuenta así. */
 async function readByApi(input: ReadInput): Promise<CalendarDay | null> {
   const link = await (input.deps ? (input.deps.google?.() ?? null) : googleLink());
-  if (!link) return null;
   const timeZone = input.timeZone ?? workTimeZone();
-  const days = await googleCalendarDays(link, [input.dateYmd, ...(input.otherDays ?? [])], timeZone);
-  const read = (d: string): CalendarDay => {
+  const view = (d: string, account: string, events: DayEvent[], fuente: "google" | "puente"): CalendarDay => {
     const holiday = holidayName(d);
-    const events = (days.get(d) ?? []).map((e) => ({ ...e, calendar: link.account.email, reunion: input.rules ? classifyEvent(e.title, input.rules) : null }));
-    return { dateYmd: d, timeZone, account: link.account.email, events, holidays: holiday ? [holiday] : [], calendars: [link.account.email], fuente: "google" };
+    return { dateYmd: d, timeZone, account, events: events.map((e) => ({ ...e, calendar: account, reunion: input.rules ? classifyEvent(e.title, input.rules) : null })), holidays: holiday ? [holiday] : [], calendars: [account], fuente };
   };
-  return withOthers(read(input.dateYmd), input, read);
+  if (link) {
+    const days = await googleCalendarDays(link, [input.dateYmd, ...(input.otherDays ?? [])], timeZone);
+    const read = (d: string) => view(d, link.account.email, days.get(d) ?? [], "google");
+    return withOthers(read(input.dateYmd), input, read);
+  }
+  const bridge = input.deps ? null : await loadBridge();
+  if (!bridge) return null;
+  const read = (d: string) => view(d, bridge.cuenta, bridgeCalendarDay(bridge, d, timeZone), "puente");
+  const aviso = bridgeNotice(bridge);
+  return { ...read(input.dateYmd), ...(aviso ? { aviso } : {}), ...(input.otherDays?.length ? { otros: input.otherDays.filter((d) => bridge.calendario[d]).map(read) } : {}) };
 }
 
 /** El día sin abrir el navegador (API de Google o dirección iCal); null si la persona no conectó ninguna. */
 export async function readCalendarDayNoBrowser(input: ReadInput): Promise<CalendarDay | null> {
-  const api = await readByApi(input);
+  const api = await readByApi(input).catch((e) => readIcalInstead(e, input));
   if (api) return api;
   const load = input.deps?.icalAddress ?? (async () => loadIcalAddress(await openSecretStore()));
   const address = await load().catch(() => null);

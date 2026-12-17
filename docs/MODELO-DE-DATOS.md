@@ -13,7 +13,7 @@ describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las
 | Todo es de una persona | Cada tabla con datos de alguien lleva `user_id uuid NOT NULL` con llave a `users` y `ON DELETE CASCADE`. Borrar la fila de la persona borra todo lo suyo en una operación. |
 | Lo confidencial va cifrado por Linky | Columnas `bytea` con AES-256-GCM y la clave de la persona (ver [Cifrado](#cifrado)). La base nunca recibe la clave ni el texto: un volcado, un respaldo o un log de consultas no revelan contenido. |
 | Aislamiento también en la base | Row Level Security en las tablas de contenido: cada transacción solo ve y escribe filas de la persona fijada (ver [Aislamiento por persona](#aislamiento-por-persona)). |
-| Tiempos sin ambigüedad | `timestamptz` en las tablas de 0001 a 0013 (se guardan en UTC). Las de 0014 (mensajes, automatizaciones y avisos) y 0015 (versiones de documentos) guardan milisegundos desde el epoch en `bigint`, igual que SQLite. La web trabaja en milisegundos y los convierte al leer y escribir. |
+| Tiempos sin ambigüedad | `timestamptz` en las tablas de 0001 a 0013 (se guardan en UTC). Las de 0014 (mensajes, automatizaciones y avisos), 0015 (versiones de documentos) y 0017 (Google y hojas) guardan milisegundos desde el epoch en `bigint`, igual que SQLite. La web trabaja en milisegundos y los convierte al leer y escribir. |
 | Ids sin significado | `uuid` generados por la web (`randomUUID`). No revelan orden ni cantidad, y son el dato asociado del cifrado. |
 | La base valida lo que puede | `CHECK` en roles, tipos, estados, formatos de hash y tamaños; llaves compuestas para que nada cuelgue de un registro de otra persona. |
 | Cambios versionados | Migraciones numeradas `NNNN_nombre.sql`, aplicadas al arrancar, cada una en su transacción, con su huella en `schema_migrations`. Ver `web/README.md`. |
@@ -643,6 +643,12 @@ un valor copiado a otra fila, columna o persona no se descifra.
 | `automations.body` | `automation:<id>` | Automatización completa, con las HU y Tasks elegidas como estaban al guardarla |
 | `automation_runs.body` | `automation-run:<id>` | Resultado, motivo, conversación, persona y la vista previa que espera permiso |
 | `notices.body` | `notice:<id>` | Título, texto y enlace del aviso |
+| `google_bridges.body` | `google-bridge:<persona>` | Cuenta de Google, versión del puente y servicios sin permiso |
+| `google_data.body` | `google-data:<tipo>:<día>` | Eventos o correos (asunto, personas, hora) de un día |
+| `google_tasks.body`, `google_tasks.result` | `google-task:<id>`, `google-task-result:<id>` | Lectura o cambio de una hoja, con antes y después, y su resultado |
+| `sheets.body` | `sheet:<id>` | Archivo, título, pestañas y encabezados de una hoja vinculada |
+| `sheet_shares.body` | `sheet-share:<id>` | Pestaña y filas que se comparten; clave de quien comparte (`from_user`) |
+| `chat_spaces.body` | `chat-space:<persona>` | Enlace y nombre del espacio de Google Chat |
 
 Las columnas de mensajes, automatizaciones, ejecuciones y avisos usan la clave de propósito `data` de la persona dueña
 de la fila (en un mensaje, quien lo escribe); el id de la fila es el dato asociado.
@@ -652,7 +658,7 @@ pueden copiar de un motor al otro sin descifrarlos.
 
 ## Aislamiento por persona
 
-Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs`, `reminders`, `automations`, `automation_runs` y `notices` tienen Row Level Security con `FORCE` (aplica también al
+Las tablas `conversations`, `files`, `file_links`, `approvals`, `memories`, `memory_terms`, `reminder_prefs`, `reminders`, `automations`, `automation_runs`, `notices`, `connect_codes`, `google_bridges`, `google_data`, `google_tasks`, `sheets` y `chat_spaces` tienen Row Level Security con `FORCE` (aplica también al
 dueño de las tablas) y la política `solo_la_persona`:
 
 ```sql
@@ -660,7 +666,8 @@ USING (user_id = linky_current_user()) WITH CHECK (user_id = linky_current_user(
 ```
 
 `people_messages` (migración 0014) y `leader_requests` (0013) usan la política `solo_las_dos_personas`:
-`USING (linky_current_user() IN (from_user, to_user))`, así que lo ven quien escribe y quien recibe, y nadie más.
+`USING (linky_current_user() IN (from_user, to_user))`, así que lo ven quien escribe y quien recibe, y nadie más. `sheet_shares` (0017) la ven las dos personas, pero solo quien comparte la crea, la
+cambia o la quita. `platform_settings` (0017) guarda ajustes del admin, sin datos de personas ni secretos, y no tiene RLS.
 
 `linky_current_user()` lee `linky.user_id` de la transacción. La web abre cada operación de una persona con
 `BEGIN` y `set_config('linky.user_id', <id>, true)` (solo dura esa transacción, así un cliente del pool no hereda a
@@ -695,7 +702,7 @@ e intentos fallidos y la de adjuntos; las demás purgas son pendientes.
 | Adjuntos: 12 meses desde la carga; con la conversación que los usa; 24 h si ninguna los usa | `files.created_at` (índice con `user_id`) y `file_links` (cascada al borrar la conversación) |
 | Auditoría: 12 meses | `audit.at` y `secret_access.at` (índices) |
 | Borrado de cuenta completa | `DELETE FROM users` borra en cascada sesiones, contraseña, conversaciones, adjuntos y sus enlaces, aprobaciones y memoria con su índice; la auditoría queda con el id suelto. Pendiente: la ruta que lo hace y el borrado de su fila de `user_keys` |
-| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos", igual que las solicitudes y los mensajes que la persona envió (`from_user`), y sus `automations`, `automation_runs` y `notices` (`audit` conserva su registro) |
+| Verificación del borrado | Contar por `user_id` en cada tabla. `web/tests/store.test.ts` lo hace en PostgreSQL con 9 tablas; `reminders` y `reminder_prefs` se borran con "Borrar mis datos", igual que las solicitudes y los mensajes que la persona envió (`from_user`), y sus `automations`, `automation_runs`, `notices` y tablas de 0017 (`audit` conserva su registro) |
 
 ## Diferencias con SQLite
 
@@ -726,6 +733,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0014 | `people_messages`, `automations`, `automation_runs` y `notices` con cuerpo cifrado, índices por persona y `CHECK` de estado y tipo de aviso; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS: `people_messages` con `solo_las_dos_personas`, las demás con `solo_la_persona` |
 | Migración 0016 | `known_devices`, `login_attempts` y avisos de clase `cuenta` (rehace `notices`) | Lo mismo; amplía los `CHECK` de `auth_throttle.key` y `notices.kind` |
 | Migración 0015 | `file_docs` con cuerpo cifrado y llave compuesta a `files` | Lo mismo, con RLS, y los tipos de adjunto que faltaban en el `CHECK` de `files.kind` |
+| Migración 0017 | `connect_codes`, `google_bridges`, `google_data`, `google_tasks`, `sheets`, `sheet_shares`, `chat_spaces` y `platform_settings`; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS; `google.account` y `google.chat-webhook` en la lista fija de `secret_access.secret` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

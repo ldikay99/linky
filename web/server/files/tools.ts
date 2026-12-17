@@ -20,7 +20,7 @@ export const FILE_TOOLS = [
   {
     name: "hoja_consultar",
     description:
-      "Consulta todas las filas de un Excel, CSV u OpenDocument de la persona: filtra, agrupa, suma, cuenta, promedia, ordena y cruza. Es la forma de responder " +
+      "Consulta todas las filas de un Excel, CSV u OpenDocument adjunto en el chat: filtra, agrupa, suma, cuenta, promedia, ordena y cruza. Es la forma de responder " +
       "sobre una hoja grande: lo que ves de ella en el chat es solo un ejemplo. Devuelve cuántas filas revisó, cuántas cumplen, el resultado y avisos (totales que se dejaron por fuera, celdas raras).",
     schema: object({
       archivo: str("Id del adjunto (por defecto, la última hoja de la conversación)."),

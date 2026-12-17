@@ -42,6 +42,9 @@ sin líder y él sin etiqueta.
 | Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo asignado a él y las HU donde tiene Tasks | Lo suyo y lo de su equipo | Todo |
 | PR y commits (`azure_code`) | Los suyos | Los suyos y los de las personas a su cargo | Los de todos |
 | Clonar una HU, con o sin sus Tasks | No | Las suyas y las de su equipo | Todas |
+| Hojas de cálculo: vincular las propias y pedir cambios en ellas | Sí | Sí | Sí |
+| Compartir una hoja (pestaña o filas) y el enlace de Google Chat | No | Con su equipo | Con cualquiera (el enlace de Chat, con su equipo) |
+| Publicar el puente de Google | No | No | Sí |
 | Crear, cambiar o borrar (vacío) un sprint | No | Sí | Sí |
 | Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo suyo y lo de su equipo | Todo |
 | Asignar a otra persona | No | A su equipo | A cualquiera |
@@ -165,7 +168,7 @@ y los secretos de cada persona están cifrados con claves por persona ([DATOS-SE
 
 ## Política de aprobación de escrituras
 
-Aplica a toda escritura en Azure DevOps, Ripor y Google Chat, desde el CLI, el MCP o la web:
+Aplica a toda escritura en Azure DevOps, Ripor, Google Chat y hojas de cálculo, desde el CLI, el MCP o la web:
 
 1. **Vista previa.** Linky arma la propuesta completa (campos, horas, evidencias) y calcula una huella de su contenido
    (`snapshotHash`).
@@ -197,7 +200,7 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Con `azure_manage`: un solo item con cambios de rutina, moverlo de sprint o crear una Task propia | Aplica | Aplica |
 | Con `azure_manage`: varios cambios, una HU nueva o clonada, sprints, cierres, asignar a otra persona | Pide permiso | Aplica |
 | Borrar un sprint (solo vacío) | Pide permiso | Pide permiso |
-| Plan del día (varios items), horas del día, Ripor, Google Chat | Pide permiso | Aplica |
+| Plan del día (varios items), horas del día, Ripor, Google Chat, hojas de cálculo | Pide permiso | Aplica |
 | Comentar en una HU o Task (un comentario propio, solo ese cambio) | Aplica | Aplica |
 | Mensaje a otra persona de Linky (`mensaje_enviar`, lo escribe el asistente) | Pide permiso | Aplica |
 | Guardar una automatización | Aplica | Aplica |

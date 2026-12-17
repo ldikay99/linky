@@ -6,6 +6,8 @@ import { api } from "../../api";
 import { useSession } from "../../state/session";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
+import { BridgeConnect, ChatSpace, Sheets } from "./Google";
+import { RiporButton } from "./RiporButton";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch" };
@@ -192,6 +194,28 @@ function LocalOnly({ text }: { text: string }) {
   );
 }
 
+/** La otra manera de conectar, a la vista solo si la piden. */
+function Otherwise({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="steps">
+      <summary>{label}</summary>
+      {children}
+    </details>
+  );
+}
+
+/** Ripor en el servidor: el botón de favoritos y, si no se puede, pegar la sesión. */
+function RiporConnect({ onDone }: { onDone?: () => void }) {
+  return (
+    <>
+      <RiporButton onDone={onDone} />
+      <Otherwise label="No puedo usar la barra de favoritos">
+        <PasteConnect which="ripor" onDone={onDone} />
+      </Otherwise>
+    </>
+  );
+}
+
 /** Sin ventana de inicio de sesión (servidor del área): la persona pega la sesión de Ripor o la dirección iCal. */
 function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: () => void }) {
   const [value, setValue] = useState("");
@@ -231,7 +255,7 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
         hint={
           ripor ? (
             <>
-              Abre <em>ripor.co/u/horas</em> con tu sesión → F12 → Red → clic derecho en una petición → <em>Copiar como cURL</em>.
+              En una ventana de incógnito entra a <em>ripor.co/u/horas</em> → F12 → pestaña <em>Red</em> → recarga la página → clic derecho en la primera línea → <em>Copiar › Copiar como cURL</em>. Pégalo aquí y cierra esa ventana sin cerrar sesión.
             </>
           ) : (
             <>
@@ -256,7 +280,7 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
       </Field>
       <div className="form__actions">
         <Button type="submit" variant="primary" icon="lock" loading={busy}>
-          {ripor ? "Conectar Ripor" : "Conectar Calendar"}
+          {ripor ? "Conectar con lo pegado" : "Conectar Calendar"}
         </Button>
       </div>
     </form>
@@ -292,8 +316,9 @@ export function LoginAction({ which, label, onDone }: { which: "google" | "ripor
   const toast = useToast();
   const session = useSession();
   if (session && !session.interactiveLogin) {
-    if (which === "chat") return <LocalOnly text={MSG.chatLocalOnly} />;
-    if (which === "google" && session.googleSignIn) {
+    if (which === "chat") return <ChatSpace onDone={() => onDone?.()} />;
+    if (which === "ripor") return <RiporConnect onDone={onDone} />;
+    if (session.googleSignIn) {
       return (
         <div className="login-action">
           <GoogleSignIn />
@@ -301,10 +326,20 @@ export function LoginAction({ which, label, onDone }: { which: "google" | "ripor
         </div>
       );
     }
+    if (session.googleBridge) {
+      return (
+        <>
+          <BridgeConnect onDone={onDone} />
+          <Otherwise label="Conectar solo el calendario">
+            <PasteConnect which="google" onDone={onDone} />
+          </Otherwise>
+        </>
+      );
+    }
     return (
       <>
-        <PasteConnect which={which} onDone={onDone} />
-        {which === "google" && <LocalOnly text={MSG.googleLocalOnly} />}
+        <PasteConnect which="google" onDone={onDone} />
+        <LocalOnly text={MSG.googleLocalOnly} />
       </>
     );
   }
@@ -554,6 +589,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
   const session = useSession();
   const interactive = session?.interactiveLogin !== false;
   const signIn = !interactive && session?.googleSignIn === true;
+  const bridge = !interactive && !signIn && session?.googleBridge === true;
   const changed = () => onChanged([c.id]);
   const connected = c.state !== "disconnected" && c.state !== "optional";
   const logout = (which: "google" | "ripor" | "chat") => <Disconnect {...LOGOUT[which]} run={() => api.logoutConnector(which)} onDone={() => onChanged(which === "google" ? ["google", "ripor", "chat"] : [which])} />;
@@ -633,15 +669,25 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                     <GoogleSignIn again={c.googleAccount} />
                   </div>
                 )
+              ) : bridge ? (
+                <>
+                  {(!c.googleBridge || c.error) && <BridgeConnect again={c.googleBridge} onDone={changed} />}
+                  {!c.googleBridge && !c.calendarIcal && (
+                    <Otherwise label="Conectar solo el calendario">
+                      <PasteConnect which="google" onDone={changed} />
+                    </Otherwise>
+                  )}
+                  {c.googleBridge && <Sheets />}
+                </>
               ) : (
                 (!c.calendarIcal || c.error) && <PasteConnect which="google" onDone={changed} />
               )}
-              {!interactive && !signIn && <LocalOnly text={MSG.googleLocalOnly} />}
+              {!interactive && !signIn && !bridge && <LocalOnly text={MSG.googleLocalOnly} />}
             </>
           )}
           {c.id === "ripor" && !interactive && (
             <Reveal label="Cambiar la sesión" hidden={c.riporSession === true || c.label === "Sin respuesta"}>
-              <PasteConnect which="ripor" onDone={changed} />
+              <RiporConnect onDone={changed} />
             </Reveal>
           )}
           {c.id === "ripor" && (
@@ -664,9 +710,12 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
               </Button>
               {c.id === "google" && c.googleSession && logout("google")}
               {c.id === "google" && c.googleAccount && <Disconnect {...LOGOUT.google} run={api.googleDisconnect} onDone={changed} />}
+              {c.id === "google" && c.googleBridge && (
+                <Disconnect title="Desconectar Google" message="Linky deja de leer tu calendario, tus correos y tus hojas de cálculo, y borra lo que había leído. Para quitar también el permiso en Google, entra a myaccount.google.com/permissions." done="Google desconectado." run={api.bridgeDisconnect} onDone={changed} />
+              )}
               {c.id === "google" && c.calendarIcal && (
                 <Disconnect
-                  label={c.googleSession || c.googleAccount ? "Desconectar dirección iCal" : "Desconectar"}
+                  label={c.googleSession || c.googleAccount || c.googleBridge ? "Desconectar dirección iCal" : "Desconectar"}
                   title="Desconectar Calendar"
                   message="Linky borra tu dirección iCal y deja de leer tu Calendar con ella. Para invalidarla del todo, restablécela en Google Calendar."
                   done="Calendar desconectado."
@@ -675,7 +724,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                 />
               )}
               {c.id === "ripor" && c.account && logout("ripor")}
-              {c.id === "chat" && connected && logout("chat")}
+              {c.id === "chat" && connected && interactive && logout("chat")}
               {c.id === "dev" && connected && (
                 <Disconnect title="Desconectar repositorios" message="Se quitan todos los repositorios vinculados y sus commits dejan de usarse como evidencia. En Azure no se toca nada." done="Repositorios desconectados." run={api.devDisconnect} onDone={changed} />
               )}

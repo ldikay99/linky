@@ -104,13 +104,15 @@ Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
 En tu equipo, el inicio de sesión abre una ventana del navegador de Linky una sola vez. En el servidor del área no
 hay ventana; en **Conectores**:
 
-- **Ripor:** abre `ripor.co/u/horas` con tu sesión → F12 → Red → clic derecho en una petición → *Copiar como cURL*, y
-  pégalo.
-- **Google:** pulsa **Continuar con Google** y acepta; Linky solo puede leer tu Calendar y tu Gmail. Si tu servidor no
-  tiene ese botón: en Calendar, *Configuración → tu calendario → Dirección secreta en formato iCal*, cópiala y pégala
-  (sin Gmail). Google Chat funciona solo desde Linky en tu equipo.
+- **Google:** pulsa **Conectar Google**. En la pestaña que se abre elige tu cuenta de la empresa y acepta los permisos con todas
+  las casillas marcadas. Linky lee tu calendario, de tus correos solo el asunto, las personas y la hora, y las hojas de cálculo
+  que vincules. Si solo quieres el calendario: *Configuración → tu calendario → Dirección secreta en formato iCal* en Calendar, y
+  pégala.
+- **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
+  Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.
+- **Google Chat** (opcional): pega el enlace del espacio (*Apps e integraciones → Webhooks*), o usa el que puso tu líder.
 
-Lo pegado se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
+Lo que pegas se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
@@ -578,13 +580,21 @@ consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)
 Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
 
 **La propuesta de horas dice «Sin Calendar».** Linky no pudo leer tu Calendar: las reuniones cuentan 0 h. Haz
-`google login` en tu equipo o conecta la dirección iCal en **Conectores → Google**, y pide la propuesta de nuevo.
+`google login` en tu equipo o conecta Google en **Conectores → Google**, y pide la propuesta de nuevo.
 
 **La ventana de `google login` no se cierra.** Google pidió confirmar tu identidad («Demuestra que eres tú»):
 complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
 
-**La web dice que Gmail y Google Chat funcionan solo desde Linky en tu equipo.** Es lo esperado en el servidor del
-área: usan la sesión de Google del navegador de Linky. Calendar sí se conecta ahí con la dirección iCal.
+**Google dice «Sin señal» o «Faltan permisos».** Pulsa **Volver a conectar Google** en **Conectores → Google** y deja marcadas
+todas las casillas.
+
+**¿Cómo trabajo con una hoja de cálculo?** Vincúlala con su enlace en **Conectores → Google → Hojas de cálculo** (o usa la que te
+compartió tu líder) y pídelo en el chat: «pon 3 en el martes de mi fila del cronograma». Ves el antes y el después, y en **Últimos
+cambios** puedes deshacerlo. Si alguien cambió la hoja entretanto, Linky se detiene y te lo dice. Un archivo de Excel abierto en
+Google primero se guarda como hoja de cálculo de Google (*Archivo → Guardar como*).
+
+**Soy líder: ¿cómo comparto la hoja con mi equipo?** En esa misma sección, **Equipo**: elige la persona, la pestaña y si puede
+cambiarla toda o solo las filas con su nombre. También debe tener permiso de edición en Google.
 
 **Calendar dice que la dirección iCal ya no funciona.** Se restableció en Google Calendar: copia la nueva y
 conéctala otra vez.

@@ -144,6 +144,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       if (link.tipo === "mensajes") return setPanel({ id: "messages", start: { para: link.persona } });
       if (link.tipo === "automatizacion") return setPanel({ id: "automations", focus: link.id });
       if (link.tipo === "recordatorios") return setPanel({ id: "notices" });
+      if (link.tipo === "conectores") return setPanel({ id: "connectors" });
       setPanel(null);
       void open(link.id);
     },

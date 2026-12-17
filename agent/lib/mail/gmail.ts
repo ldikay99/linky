@@ -1,6 +1,6 @@
 /**
- * Correos del día como evidencia (enviados por la persona; opcional recibidos), por la API de Google si conectó su cuenta
- * así y, si no, con la sesión de Google del perfil de Linky en headless. Solo lectura: asunto, personas, hora, fragmento y enlace al hilo.
+ * Correos del día como evidencia (enviados por la persona; opcional recibidos), por la API de Google o el Puente de Linky si
+ * conectó su cuenta así y, si no, con la sesión de Google del perfil de Linky en headless. Solo lectura: asunto, personas, hora, fragmento y enlace al hilo.
  * Cada paso tiene su tiempo; las cargas lentas se reintentan con espera creciente y la sesión vencida o un cambio
  * de la página se informan sin reintentar. El navegador se cierra siempre.
  */
@@ -18,6 +18,7 @@ import {
 import { hasGoogleSession } from "../chat/browser.js";
 import { zonedToUtc } from "../calendar/ics.js";
 import { googleLink, googleMailDay, googleMailSearch } from "../google/api.js";
+import { bridgeMailDay, loadBridge } from "../google/bridge.js";
 import { workTimeZone } from "../planning/schedule.js";
 
 type Ctx = import("playwright-core").BrowserContext;
@@ -192,6 +193,8 @@ export async function gmailDay(input: { dateYmd: string; box?: MailBox; timeZone
   const query = gmailDayQuery(input.dateYmd, input.box ?? "sent", tz);
   const link = input.deps ? null : await googleLink();
   if (link) return googleMailDay(link, query, (input.box ?? "sent") === "sent", tz);
+  const bridge = input.deps ? null : await loadBridge();
+  if (bridge) return bridgeMailDay(bridge, input.dateYmd, input.box ?? "sent", tz);
   return withGmail(input.dataDir, input.deps ?? {}, async (page, attempt, remaining) => {
     const until = Date.now() + remaining;
     await openGmailSearch(page, query, Math.min(GMAIL_TIMEOUTS.loadAttemptMs[attempt - 1], remaining), until);

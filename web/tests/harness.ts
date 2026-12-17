@@ -55,6 +55,8 @@ export type AppExtras = {
   incorporation?: Incorporation;
   /** Reloj y revisor de solicitudes simulados, y lo que arman las rutas (mensajes, automatizaciones). */
   workOptions?: Parameters<typeof registerRoutes>[1]["workOptions"];
+  /** Esperas y límites del puente de Google. */
+  puente?: Parameters<typeof registerRoutes>[1]["puente"];
   onRoutes?: (r: ReturnType<typeof registerRoutes>) => void;
   /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
   staticDir?: string;
@@ -83,7 +85,7 @@ export async function makeApp(
   const base = createWorkspaces(config, t.keys, t.store);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  const built = registerRoutes(app, { workOptions: extras.workOptions, config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
+  const built = registerRoutes(app, { workOptions: extras.workOptions, puente: extras.puente, config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
   extras.onRoutes?.(built);
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {

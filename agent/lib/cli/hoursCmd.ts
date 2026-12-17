@@ -56,7 +56,7 @@ export function startDateForPastDay(dateYmd: string, currentStart: unknown, toda
  */
 export function calendarWarning(e: unknown, web: boolean): string {
   const line = errorLine(e);
-  const noBrowser = /playwright-core no está instalado/i.test(line);
+  const noBrowser = /playwright-core no está instalado|no abre navegadores/i.test(line);
   const noSession = (e instanceof GoogleReadError && e.kind === "sesion") || /sesión de Google/i.test(line);
   if (web) {
     if (noBrowser || noSession) return "Sin Calendar en este servidor: no se descontaron reuniones; conéctalo en Conectores › Google.";

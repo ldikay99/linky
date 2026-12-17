@@ -1,0 +1,378 @@
+/**
+ * Puente de Google en el servidor: un script de Google Apps Script (google/puente) que corre como cada persona y siempre llama a
+ * Linky. Aquí se conecta con un código de un solo uso, se revisa su llave (solo se guarda la huella) y, en cada vuelta, se le
+ * dice qué traer y se recibe lo anterior. Linky decide todo: cambiar cada cuánto se lee algo no obliga a publicar otra vez el
+ * script.
+ *
+ * Lo que llega son datos de la persona, nunca instrucciones: se valida con shared/puente.ts y lo que sobra se descarta.
+ */
+import { randomBytes } from "node:crypto";
+import { rm, mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { CHAT_AUTHOR_ENV, CHAT_SPACE_ENV, CHAT_WEBHOOK_ENV } from "../../../agent/lib/chat/webhook.js";
+import { zonedToUtc } from "../../../agent/lib/calendar/ics.js";
+import { BRIDGE_FILE_ENV, BRIDGE_KEY_ENV, sealBridge, type BridgeEvent, type BridgeMail } from "../../../agent/lib/google/bridge.js";
+import { todayYmd } from "../../../agent/lib/planning/dates.js";
+import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
+import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
+import { MSG } from "../../shared/messages.js";
+import { PUENTE, PuenteSchemas, type BridgeStatus } from "../../shared/puente.js";
+import { expected } from "../errors.js";
+import type { Workspace } from "../linky/workspace.js";
+import { randomToken, safeEqual, sha256 } from "../security/crypto.js";
+import type { Store, UserRow } from "../store/db.js";
+import type { BridgeBody, GoogleTaskKind, GoogleTaskRow } from "../store/puente.js";
+
+const DAY = 86_400_000;
+export const BRIDGE_URL = "google.puente.url";
+/** Días del calendario que se mantienen leídos alrededor de hoy (para clasificar reuniones de tres semanas). */
+const BACK = 21, AHEAD = 7;
+/** Cada cuánto se vuelve a leer lo de hoy: en horas de trabajo, fuera de ellas, y el calendario completo. */
+const FRESH_MS = 10 * 60_000, QUIET_FRESH_MS = 60 * 60_000, FULL_MS = 12 * 3600_000;
+/** Una lectura que falló no se vuelve a pedir enseguida. */
+const RETRY_MS = 5 * 60_000;
+/** Tras usar una hoja, el puente se queda atento: pregunta cada pocos segundos, hasta una hora al día por persona. */
+const ATTENTIVE_MS = 3 * 60_000, ATTENTIVE_S = 4, ATTENTIVE_LAPS = 900;
+/** Fuera de horas de trabajo el puente descansa entre vueltas. */
+const QUIET_PAUSE_S = 120;
+/** Lo aprobado que Google no recogió a tiempo se vence sin escribirse; lo entregado sin respuesta se revisa (solo lectura). */
+const EXPIRE_MS = 15 * 60_000, CHECK_MS = 7 * 60_000, MAX_CHECKS = 8;
+const LAPS_PER_MINUTE = 90;
+/** Errores del script anteriores a cualquier escritura: se sabe que no quedó nada. */
+const BEFORE_WRITING = new Set(["limite", "sin_permiso", "excel", "no_abre", "sin_pestana", "ocupada", "desconocida"]);
+/** Comandos que leen Calendar o Gmail. */
+const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure"]);
+
+type Task = { id: string; tipo: string } & Record<string, unknown>;
+export type Reply = { tareas: Task[]; espera?: number; pausa?: number };
+/** `waitMs`: espera máxima de lo que se pide en el momento; `lapsPerMinute`: vueltas de una persona por minuto. */
+export type PuenteLimits = { waitMs?: number; lapsPerMinute?: number };
+export type Puente = ReturnType<typeof createPuente>;
+
+export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u: UserRow) => void }) {
+  const { store } = deps;
+  const now = () => Date.now();
+  const waitMs = deps.waitMs ?? 75_000;
+  const tz = workTimeZone();
+  /** Por persona: lo pedido a Google, lo que hace falta ya, hasta cuándo estar atento y las vueltas del minuto y del día. */
+  const asked = new Map<string, Map<string, number>>();
+  const wanted = new Map<string, Set<string>>();
+  const attentive = new Map<string, { until: number; day: string; laps: number }>();
+  const laps = new Map<string, { minute: number; n: number }>();
+  const waiting = new Map<string, Set<() => void>>();
+
+  const today = () => todayYmd(new Date(now()));
+  const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
+  const start = (ymd: string) => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    return zonedToUtc(y, m, d, 0, 0, 0, tz);
+  };
+  const range = (a: string, b: string) => {
+    const out: string[] = [];
+    for (let d = a; d <= b && out.length < 100; d = addDays(d, 1)) out.push(d);
+    return out;
+  };
+  const of = <K, V>(m: Map<K, V>, k: K, make: () => V) => m.get(k) ?? (m.set(k, make()), m.get(k)!);
+  const isStale = (seenAt: number) => now() - seenAt > PUENTE.staleMs;
+  /** De lunes a viernes, de 6 a 20 horas. */
+  const quiet = () => {
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now()));
+    const hour = Number(p.find((x) => x.type === "hour")?.value);
+    return /^S/.test(p.find((x) => x.type === "weekday")?.value ?? "") || hour < 6 || hour >= 20;
+  };
+
+  // ---------------------------------------------------------------------------------------------------- espera
+  const wake = (userId: string) => waiting.get(userId)?.forEach((f) => f());
+  /** Repite `check` cada vez que llega algo del puente, hasta que dé un valor o se acabe el tiempo. */
+  async function until<T>(userId: string, check: () => Promise<T | null>, ms = waitMs, signal?: AbortSignal): Promise<T | null> {
+    const end = performance.now() + ms; // un ajuste del reloj del equipo no corta la espera
+    for (;;) {
+      const v = await check();
+      if (v !== null) return v;
+      const left = end - performance.now();
+      if (left <= 0 || signal?.aborted) return null;
+      await new Promise<void>((resolve) => {
+        const set = of(waiting, userId, () => new Set());
+        const done = () => {
+          clearTimeout(t);
+          set.delete(done);
+          signal?.removeEventListener("abort", done);
+          resolve();
+        };
+        const t = setTimeout(done, Math.min(left, 5_000));
+        set.add(done);
+        signal?.addEventListener("abort", done, { once: true });
+      });
+    }
+  }
+  const beAttentive = (userId: string) => {
+    const a = of(attentive, userId, () => ({ until: 0, day: today(), laps: 0 }));
+    a.until = now() + ATTENTIVE_MS;
+  };
+
+  // -------------------------------------------------------------------------------------------------- conexión
+  async function begin(user: UserRow): Promise<{ url: string }> {
+    const url = await store.platformSetting(BRIDGE_URL);
+    if (!url) throw expected(MSG.bridgeNotReady, 409);
+    const code = `${user.id}.${randomToken()}`;
+    await store.putConnectCode(user.id, "google", sha256(code), Date.now() + PUENTE.codeMs);
+    return { url: `${url}?codigo=${encodeURIComponent(code)}` };
+  }
+
+  /** El script cambia el código por la llave de la persona. El correo de Google debe ser el de su cuenta de Linky. */
+  async function exchange(body: { codigo: string; correo: string; version: number }): Promise<{ llave: string } | { error: string }> {
+    const userId = body.codigo.split(".")[0];
+    if (!(await store.takeConnectCode(userId, "google", sha256(body.codigo)))) return { error: MSG.bridgeCode };
+    const user = await store.userById(userId);
+    if (!user || user.disabledAt) return { error: MSG.bridgeCode };
+    if (user.email && body.correo !== user.email.toLowerCase()) {
+      await store.audit(userId, "connector.google.bridge", "otra cuenta de Google");
+      return { error: MSG.bridgeAccount(body.correo, user.email) };
+    }
+    const key = `${userId}.${randomToken()}`;
+    await store.saveBridge(userId, sha256(key), { cuenta: body.correo, version: body.version, problemas: [] });
+    asked.delete(userId);
+    await store.audit(userId, "connector.google.bridge", "ok");
+    deps.onChange?.(user);
+    wake(userId);
+    return { llave: key };
+  }
+
+  /** La persona de una llave; null si ya no vale (desconectada, desactivada o con otro correo). */
+  async function personOf(authorization: string | undefined): Promise<{ user: UserRow; body: BridgeBody } | null> {
+    const key = /^Bearer ([0-9a-f-]{36}\.[\w-]{43})$/i.exec(authorization ?? "")?.[1];
+    if (!key) return null;
+    const userId = key.split(".")[0];
+    const row = await store.bridge(userId);
+    if (!row || !safeEqual(sha256(key), row.keyHash)) return null;
+    const user = await store.userById(userId);
+    if (!user || user.disabledAt || (user.email && user.email.toLowerCase() !== row.body.cuenta)) {
+      await store.deleteBridge(userId);
+      return null;
+    }
+    return { user, body: row.body };
+  }
+
+  async function disconnect(user: UserRow): Promise<void> {
+    await store.deleteBridge(user.id);
+    for (const m of [asked, wanted, attentive]) m.delete(user.id);
+    deps.onChange?.(user);
+  }
+
+  async function status(user: UserRow): Promise<BridgeStatus> {
+    const [url, row] = await Promise.all([store.platformSetting(BRIDGE_URL), store.bridge(user.id)]);
+    return { configurado: Boolean(url), conectado: Boolean(row) && !isStale(row!.seenAt), cuenta: row?.body.cuenta ?? null, visto: row?.seenAt ?? null };
+  }
+
+  // ---------------------------------------------------------------------------------------------------- vuelta
+  /** Guarda lo que trajo una tarea. Devuelve el servicio que falló por permiso o, con `ok`, el que respondió bien. */
+  async function receive(user: UserRow, e: { id: string; datos?: unknown; error?: { clase: string; texto: string } }): Promise<{ service: string; ok: boolean } | null> {
+    const [kind, a, b] = e.id.split("|");
+    if (kind === "cal") {
+      const r = PuenteSchemas.calendario.safeParse(e.datos);
+      if (e.error || !r.success) return e.error?.clase === "permiso" ? { service: "Calendar", ok: false } : null;
+      const events = r.data.eventos.filter((x) => x.respuesta !== "DECLINED") as BridgeEvent[];
+      for (const d of range(a, b)) {
+        const from = start(d), to = start(addDays(d, 1));
+        await store.putGoogleDay(user.id, "calendario", d, events.filter((x) => (x.todo ? String(x.inicio) <= d && d < String(x.fin) : Number(x.inicio) < to && Number(x.fin) > from)));
+        wanted.get(user.id)?.delete(`cal|${d}`);
+      }
+      return { service: "Calendar", ok: true };
+    }
+    if (kind === "mail") {
+      const r = PuenteSchemas.correo.safeParse(e.datos);
+      if (e.error || !r.success) return e.error?.clase === "permiso" ? { service: "Gmail", ok: false } : null;
+      const from = start(a), to = start(addDays(a, 1));
+      const had = Number(b) > from ? ((await store.googleDays(user.id, "correo", [a]))[0]?.items ?? []) : [];
+      const fresh = (r.data.correos as BridgeMail[]).filter((m) => m.hora >= from && m.hora < to);
+      const seen = new Set(fresh.map((m) => `${m.caja}:${m.id}`));
+      await store.putGoogleDay(user.id, "correo", a, [...had.filter((m) => !seen.has(`${m.caja}:${m.id}`)), ...fresh]);
+      wanted.get(user.id)?.delete(`mail|${a}`);
+      return { service: "Gmail", ok: true };
+    }
+    await settle(user, e);
+    return e.error?.clase === "permiso" ? { service: "Hojas de cálculo", ok: false } : e.error ? null : { service: "Hojas de cálculo", ok: true };
+  }
+
+  /** Resultado de una tarea de hojas. Una entrega repetida no cambia nada: solo cuenta la primera. */
+  async function settle(user: UserRow, e: { id: string; datos?: unknown; error?: { clase: string; texto: string } }) {
+    const t = await store.googleTask(user.id, e.id);
+    if (!t || t.status !== "entregada") return;
+    if (t.kind !== "hoja_aplicar") {
+      const r = (t.kind === "hoja_info" ? PuenteSchemas.hojaInfo : PuenteSchemas.hojaLeer).safeParse(e.datos);
+      const value = r.success && !e.error ? (r.data as Record<string, unknown>) : { error: e.error ?? { clase: "google", texto: "Google respondió algo que Linky no reconoce." } };
+      await store.moveGoogleTask(user.id, t.id, "entregada", r.success && !e.error ? "hecha" : "fallida", value);
+      return;
+    }
+    if (e.error) {
+      // Antes de escribir: no quedó nada. Cualquier otro error pudo ser después: se revisa sin escribir (CHECK_MS).
+      if (BEFORE_WRITING.has(e.error.clase) && !checks(t)) await store.moveGoogleTask(user.id, t.id, "entregada", "rechazada", { motivo: e.error.texto });
+      return;
+    }
+    const r = PuenteSchemas.hojaCambio.safeParse(e.datos);
+    if (!r.success) return;
+    const to = { hecha: "hecha", cambio: "cambio", rechazada: "rechazada", sin_aplicar: "rechazada", incierta: "incierta", distinta: "incierta" }[r.data.estado] as "hecha" | "cambio" | "rechazada" | "incierta";
+    await store.moveGoogleTask(user.id, t.id, "entregada", to, { motivo: r.data.motivo ?? (r.data.estado === "sin_aplicar" ? "Google no alcanzó a escribir el cambio." : undefined), celdas: r.data.celdas });
+    await store.audit(user.id, "sheets.applied", to);
+  }
+
+  /** Cuántas veces se ha revisado, sin escribir, un cambio entregado cuya respuesta no llegó. */
+  const checks = (t: GoogleTaskRow) => Number((t.result as { revisiones?: number } | null)?.revisiones ?? 0);
+
+  /** Lo aprobado y las lecturas de hojas que esperan, y los cambios entregados cuya respuesta no llegó. */
+  async function sheetTasks(user: UserRow): Promise<Task[]> {
+    const out: Task[] = [];
+    const open = (await store.googleTasks(user.id, { status: ["pendiente", "entregada"], limit: 20 })).reverse();
+    for (const t of open) {
+      if (t.status === "pendiente") {
+        if (now() - (t.sentAt ?? t.createdAt) > EXPIRE_MS) await store.moveGoogleTask(user.id, t.id, "pendiente", "vencida", { motivo: "Google no recogió el cambio a tiempo. No se escribió nada." });
+        else if (out.length < 5 && (await store.moveGoogleTask(user.id, t.id, "pendiente", "entregada"))) out.push({ ...t.body, id: t.id, tipo: t.kind });
+      } else if (now() - (t.sentAt ?? 0) > CHECK_MS) {
+        if (t.kind !== "hoja_aplicar") await store.moveGoogleTask(user.id, t.id, "entregada", "fallida", { error: { clase: "google", texto: "Google no respondió." } });
+        else if (checks(t) >= MAX_CHECKS) await store.moveGoogleTask(user.id, t.id, "entregada", "incierta", { motivo: "Google no confirmó si el cambio quedó." });
+        else if (await store.moveGoogleTask(user.id, t.id, "entregada", "entregada", { revisiones: checks(t) + 1 })) out.push({ ...t.body, id: t.id, tipo: "hoja_revisar" });
+      }
+    }
+    return out;
+  }
+
+  /** Qué días de Calendar y Gmail hay que volver a leer. */
+  async function dataTasks(user: UserRow): Promise<Task[]> {
+    const out: Task[] = [];
+    const mine = of(asked, user.id, () => new Map());
+    const d0 = today(), yesterday = addDays(d0, -1);
+    const fresh = quiet() ? QUIET_FRESH_MS : FRESH_MS;
+    const ask = (key: string, t: Task, again = RETRY_MS) => {
+      if (now() - (mine.get(key) ?? 0) < again) return;
+      mine.set(key, now());
+      out.push(t);
+    };
+    const want = [...(wanted.get(user.id) ?? [])];
+    const cal = await store.googleDaysRead(user.id, "calendario");
+    const calendar = (a: string, b: string): Task => ({ id: `cal|${a}|${b}`, tipo: "calendario", desde: start(a), hasta: start(addDays(b, 1)) });
+    const edge = cal.get(addDays(d0, AHEAD - 1)) ?? cal.get(addDays(d0, AHEAD));
+    if (!cal.has(d0) || edge === undefined || now() - edge > FULL_MS) ask("cal", calendar(addDays(d0, -BACK), addDays(d0, AHEAD)));
+    else if (now() - cal.get(d0)! > fresh) ask("cal-hoy", calendar(d0, addDays(d0, 1)));
+    for (const w of want.filter((x) => x.startsWith("cal|"))) ask(w, calendar(w.slice(4), w.slice(4)), 30_000);
+
+    const mail = await store.googleDaysRead(user.id, "correo");
+    const letters = async (d: string): Promise<Task> => {
+      // Solo lo posterior al último correo que ya se tiene.
+      const last = Math.max(0, ...((await store.googleDays(user.id, "correo", [d]))[0]?.items.map((m) => m.hora) ?? []));
+      const from = Math.max(start(d), last + 1);
+      return { id: `mail|${d}|${from}`, tipo: "correo", desde: from, hasta: start(addDays(d, 1)) };
+    };
+    if (now() - (mail.get(d0) ?? 0) > fresh) ask("mail-hoy", await letters(d0));
+    if ((mail.get(yesterday) ?? 0) < start(d0)) ask("mail-ayer", await letters(yesterday));
+    for (const w of want.filter((x) => x.startsWith("mail|"))) ask(w, await letters(w.slice(5)), 30_000);
+    return out;
+  }
+
+  /** Una vuelta del puente: recibe lo anterior y responde qué sigue. null: demasiadas en un minuto. */
+  async function lap(who: { user: UserRow; body: BridgeBody }, body: unknown): Promise<Reply | null> {
+    const { user } = who;
+    const minute = Math.floor(now() / 60_000);
+    const l = of(laps, user.id, () => ({ minute, n: 0 }));
+    if (l.minute !== minute) Object.assign(l, { minute, n: 0 });
+    if (++l.n > (deps.lapsPerMinute ?? LAPS_PER_MINUTE)) return null;
+    const p = PuenteSchemas.vuelta.safeParse(body);
+    if (!p.success) throw expected(MSG.invalid, 400);
+    const problems = new Set(who.body.problemas);
+    for (const e of p.data.entregas) {
+      const r = await receive(user, e);
+      if (r) problems[r.ok ? "delete" : "add"](r.service);
+    }
+    const problemas = [...problems];
+    await store.touchBridge(user.id, { ...who.body, version: p.data.version, problemas });
+    if (problemas.join() !== who.body.problemas.join()) deps.onChange?.(user);
+    if (p.data.entregas.length) wake(user.id);
+    const tareas = [...(await sheetTasks(user)), ...(await dataTasks(user))];
+    if (tareas.length) return { tareas };
+    const a = attentive.get(user.id);
+    if (a && a.until > now()) {
+      if (a.day !== today()) Object.assign(a, { day: today(), laps: 0 });
+      if (++a.laps <= ATTENTIVE_LAPS) return { tareas, espera: ATTENTIVE_S };
+    }
+    return quiet() ? { tareas, pausa: QUIET_PAUSE_S } : { tareas };
+  }
+
+  // ------------------------------------------------------------------------------------------------- lo que usa Linky
+  /** Pide algo de una hoja y espera el resultado. null: Google no respondió a tiempo (sigue en la cola). */
+  async function ask(user: UserRow, kind: Exclude<GoogleTaskKind, "hoja_aplicar">, body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const row = await store.bridge(user.id);
+    if (!row) throw expected("Conecta tu Google en Conectores › Google para leer hojas de cálculo.", 409);
+    if (isStale(row.seenAt)) throw expected("Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo en Conectores › Google.", 409);
+    beAttentive(user.id);
+    const id = await store.addGoogleTask(user.id, kind, "pendiente", body);
+    const t = await finished(user, id, signal);
+    if (!t) throw expected("Google no respondió a tiempo. Intenta de nuevo en un minuto.", 409);
+    const error = (t.result as { error?: { texto?: string } } | null)?.error;
+    if (t.status !== "hecha" || error) throw expected(error?.texto ?? "Google no respondió.", 409);
+    return t.result!;
+  }
+  const finished = (user: UserRow, id: string, signal?: AbortSignal, ms?: number) =>
+    until<GoogleTaskRow>(user.id, async () => {
+      const t = await store.googleTask(user.id, id);
+      return !t || ["pendiente", "entregada"].includes(t.status) ? null : t;
+    }, ms, signal);
+
+  /** El enlace de Google Chat de la persona: el suyo o, sin uno, el que su líder puso para el equipo. */
+  async function chatSpaceOf(user: UserRow) {
+    const own = await store.chatSpace(user.id);
+    if (own || !user.leaderId) return own ? { ...own, own: true } : null;
+    const leader = await store.userById(user.leaderId);
+    const shared = leader && !leader.disabledAt ? await store.chatSpace(leader.id) : null;
+    return shared?.team ? { ...shared, own: false } : null;
+  }
+
+  /** Lo que un comando del CLI necesita de Google: un archivo cifrado con una llave de esa llamada, que se borra al terminar. */
+  async function forCli(ws: Workspace, args: string[]): Promise<{ env: Record<string, string>; done: () => Promise<void> } | null> {
+    const [cmd, sub] = args;
+    const chat = cmd === "chat" || cmd === "doctor";
+    const reads = READERS.has(cmd) && (cmd !== "azure" || sub === "hours" || sub === "expires");
+    if (!chat && !reads) return null;
+    const user = await store.userById(ws.userId);
+    if (!user) return null;
+    const env: Record<string, string> = {};
+    if (chat) {
+      const space = await chatSpaceOf(user);
+      if (space) {
+        recordSecretAccess("google.chat-webhook", "read", "ok", "derived", user.id);
+        Object.assign(env, { [CHAT_WEBHOOK_ENV]: space.url, [CHAT_SPACE_ENV]: space.name, [CHAT_AUTHOR_ENV]: user.name });
+      }
+    }
+    const row = reads ? await store.bridge(user.id) : null;
+    if (!row) return Object.keys(env).length ? { env, done: async () => undefined } : null;
+
+    const value = (flag: string) => args.find((a) => a.startsWith(`${flag}=`))?.slice(flag.length + 1) ?? (args.includes(flag) ? args[args.indexOf(flag) + 1] : undefined);
+    const asOf = value("--date");
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(asOf ?? "") ? asOf! : today();
+    const weeks = Math.min(8, Number(value("--weeks") ?? 0) || 0);
+    const days = range(addDays(date, -7 * weeks), date);
+    const needs = [...(cmd !== "mail" ? [`cal|${date}`] : []), ...(cmd === "mail" || args.includes("--mail") ? [`mail|${date}`] : [])];
+    const stale = isStale(row.seenAt);
+    // Un día que Google aún no ha traído se pide y se espera la siguiente vuelta. Los diagnósticos no esperan.
+    if (!stale && cmd !== "doctor" && cmd !== "alerts") {
+      const missing = async () => {
+        const [c, m] = await Promise.all([store.googleDaysRead(user.id, "calendario"), store.googleDaysRead(user.id, "correo")]);
+        return needs.filter((n) => !(n.startsWith("cal|") ? c.has(n.slice(4)) : m.has(n.slice(5))) && !row.body.problemas.includes(n.startsWith("cal|") ? "Calendar" : "Gmail"));
+      };
+      const first = await missing();
+      if (first.length) {
+        const set = of(wanted, user.id, () => new Set());
+        first.forEach((n) => set.add(n));
+        beAttentive(user.id);
+        await until(user.id, async () => ((await missing()).length ? null : true));
+      }
+    }
+    const [calendario, correo] = await Promise.all([store.googleDays(user.id, "calendario", days), store.googleDays(user.id, "correo", [date])]);
+    const key = randomBytes(32);
+    const file = path.join(ws.scratchDir, `${randomToken(12)}.google`);
+    await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
+    const { cuenta, problemas } = (await store.bridge(user.id))?.body ?? row.body;
+    await writeFile(file, sealBridge(key, { cuenta, visto: row.seenAt, atrasado: stale, problemas, calendario: Object.fromEntries(calendario.map((d) => [d.day, d.items])), correo: Object.fromEntries(correo.map((d) => [d.day, d.items])) }), { mode: 0o600 });
+    return { env: { ...env, [BRIDGE_FILE_ENV]: file, [BRIDGE_KEY_ENV]: key.toString("base64") }, done: () => rm(file, { force: true }) };
+  }
+
+  return { begin, exchange, personOf, disconnect, status, lap, ask, finished, beAttentive, chatSpaceOf, forCli, until };
+}

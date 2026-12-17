@@ -42,7 +42,7 @@ function sentence(id: ConnectorId, checks: Check[]): { text: string; label?: str
   const bad = (re: RegExp) => !checks.some((c) => re.test(c.area) && c.ok) || Boolean(failed(re));
   if (id === "google") return okAll ? { text: "Conectado: Linky lee tu Calendar y tu Gmail." } : { text: "Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail." };
   if (id === "chat") {
-    if (okAll) return { text: "Conectado: el chat de reporte está configurado." };
+    if (okAll) return { text: `Conectado: ${checks[0]?.cuenta ?? "el chat de reporte está configurado"}.` };
     if (checks.some((c) => c.fallo === "vencida")) return { text: "El chat de reporte está elegido, pero tu sesión de Google se cerró: vuelve a iniciarla en Google.", label: "Revisar", broken: true };
     return { text: "Opcional: el chat de reporte no está configurado." };
   }
@@ -95,7 +95,7 @@ function connector(id: ConnectorId, checks: Check[]): Connector {
 
 /** Avisos generales (no son de un conector) en palabras claras: nada de nombres de librerías ni comandos. */
 const PROBLEM_TEXT: Array<[RegExp, string]> = [
-  [/^navegador/, "El navegador de Linky no está disponible en este servidor: Gmail y Google Chat funcionan solo desde Linky en tu equipo."],
+  [/^navegador/, "El navegador de Linky no está disponible: instala Google Chrome en este equipo."],
   [/^llavero/, "El almacén de secretos del servidor no está disponible. Avisa a quien administra Linky."],
   [/^node/, "La versión de Node.js del servidor no es la recomendada. Avisa a quien administra Linky."],
   [/^procesos/, "Hay navegadores de Linky abiertos sin uso. Pídele al asistente que los cierre."],
@@ -178,6 +178,15 @@ function googleConnector(checks: Check[]): Connector {
       ...(account.ok ? { error: undefined, label: undefined } : { error: text, label: account.fallo === "vencida" ? "Permiso vencido" : "Sin respuesta" }),
     };
   }
+  const bridge = checks.find((c) => c.area === "google puente");
+  if (bridge) {
+    // Lo que Google no dejó leer aparece con su nombre en el detalle del diagnóstico.
+    const off = bridge.fallo === "vencida";
+    const denied = (name: string) => bridge.fallo === "revisar" && (bridge.detail ?? "").includes(name);
+    const parts = ["Calendar", "Gmail", "Hojas de cálculo"].map((name) => ({ name, state: off || denied(name) ? ("attention" as const) : ("connected" as const), text: off ? "Dejó de llegar" : denied(name) ? "Sin permiso" : "Con tu cuenta de Google" }));
+    const text = off ? "Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo." : !bridge.ok ? "Google no dio todos los permisos: vuelve a conectarlo y deja marcadas todas las casillas." : "Conectado: Linky lee tu Calendar, tus correos del día y tus hojas de cálculo.";
+    return { ...base, state: bridge.ok ? "connected" : "attention", details: [text], parts, fix: undefined, issues: bridge.ok ? [] : [text], error: bridge.ok ? undefined : text, label: bridge.ok ? undefined : off ? "Sin señal" : "Faltan permisos", calendarIcal: Boolean(ical), googleSession: false, googleBridge: true, ...(bridge.cuenta ? { account: bridge.cuenta } : {}) };
+  }
   const session = checks.some((c) => c.area === "google" && c.ok);
   const calendar = session || ical?.ok === true;
   const icalText = ical && !ical.ok ? (ical.fallo === "vencida" ? "La dirección de Calendar ya no funciona (se restableció o se borró): copia la nueva y conéctala." : noAnswer("Google Calendar")) : undefined;
@@ -251,7 +260,7 @@ export function createConnectors() {
         const error = `No se pudo revisar ahora (${r.error.replace(/\.$/, "")}).`;
         return before ? { ...before, error } : { ...mapConnector(id, []), state: "attention", label: "Sin respuesta", details: [error], issues: [error], error };
       }
-      if (id === "google" && !force && !r.checks.some((c) => c.area === "google" || c.area === "google cuenta")) learnGoogle(user, ws);
+      if (id === "google" && !force && !r.checks.some((c) => /^google( cuenta| puente)?$/.test(c.area))) learnGoogle(user, ws);
       const value = mapConnector(id, r.checks);
       of(user).set(id, value);
       stale.delete(key);
@@ -286,7 +295,7 @@ export function createConnectors() {
         unreadable: true,
       };
     }
-    if (!force && !r.checks.some((c) => c.area === "google" || c.area === "google cuenta")) learnGoogle(user, ws);
+    if (!force && !r.checks.some((c) => /^google( cuenta| puente)?$/.test(c.area))) learnGoogle(user, ws);
     const value = mapDoctor(r.checks);
     for (const c of value.connectors) {
       own.set(c.id, c);
@@ -311,7 +320,7 @@ export function createConnectors() {
   /** Nunca se ha visto la sesión de Google de esta persona: se mira una vez por detrás y queda anotada. */
   const asked = new Set<string>();
   function learnGoogle(user: UserRow, ws: Workspace) {
-    if (asked.has(user.id)) return;
+    if (asked.has(user.id) || ws.env.LINKY_NO_BROWSER) return;
     asked.add(user.id);
     void serializedFor(user.id, () => cli(ws, ["google", "status"], { timeoutMs: 60_000 })).then((r) => r.ok && invalidate(user, "google"), () => undefined);
   }
