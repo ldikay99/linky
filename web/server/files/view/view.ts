@@ -10,7 +10,8 @@ import { openMsg, readDoc, readPpt, readXls } from "../extract/ole.ts";
 import { decodeText, guessSeparator, parseDelimited, readRtf } from "../extract/text.ts";
 import { EVERY, Rejected, type Sheet } from "../extract/types.ts";
 import { readGrid } from "./grid.ts";
-import type { Media, Out } from "./out.ts";
+import { htmlNodes } from "./html.ts";
+import { Out, SVG, drawing, type Media } from "./out.ts";
 import { readSlides } from "./slides.ts";
 import { readWord } from "./word.ts";
 
@@ -63,7 +64,18 @@ export function view(bytes: Uint8Array, ext: string, emit: Emit): void {
     case "eml":
     case "msg": {
       const m = ext === "eml" ? openEml(bytes) : openMsg(bytes);
-      part({ kind: "mail", head: m.head, text: m.text.slice(0, 2_000_000), files: m.files, ...(m.html ? { html: m.html.slice(0, 12_000_000) } : {}) });
+      const out = new Out(media);
+      const made = m.html ? htmlNodes(m.html.slice(0, 12_000_000), out) : null;
+      if (made?.blocked) out.note(`${made.blocked === 1 ? "Una imagen del correo está" : `${made.blocked} imágenes del correo están`} en internet y no se ${made.blocked === 1 ? "carga" : "cargan"}.`);
+      if (made?.cut) out.note("El correo es muy largo: se muestra su comienzo.");
+      part({ kind: "mail", head: m.head, text: m.text.slice(0, 2_000_000), files: m.files, ...(made?.body.length ? { body: made.body, styles: out.takeStyles() } : {}), ...notes(out) });
+      return;
+    }
+    case "svg": {
+      const clean = drawing(bytes);
+      if (!clean) throw new Rejected("damaged", "no es un SVG");
+      media({ key: "m0", type: SVG, bytes: clean.slice() });
+      part({ kind: "none", reason: "" });
       return;
     }
     case "doc":

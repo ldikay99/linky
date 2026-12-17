@@ -1,17 +1,26 @@
 /** Lo que sale de un conversor: nodos, estilos repetidos una sola vez e imágenes del paquete por número. */
 import type { StyleMap, VAttrs, VElem, VNode } from "../../../shared/fileView.ts";
+import { safeCss } from "../../../shared/markup.ts";
+import { decodeText } from "../extract/text.ts";
 import type { Pack } from "./pack.ts";
+import { cleanSvg } from "./svg.ts";
 
 export type Css = Record<string, string | number | undefined | null | false>;
 
 /** Un valor que viene del archivo (una fuente, un color) nunca puede cerrar la regla ni pedir una dirección. */
-const safe = (v: string) => !/[;{}<>\\@]|url\(|expression|\/\*/i.test(v);
+const safe = (v: string) => !v.includes(";") && safeCss(v);
 export const px = (n: number) => `${Math.round(n * 100) / 100}px`;
 
 export type Media = { key: string; type: string; bytes: Uint8Array };
 
 const IMAGE_TYPE: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", jpe: "image/jpeg", jfif: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", svg: "image/svg+xml" };
 const MAX_MEDIA = 60 * 1024 * 1024;
+export const SVG = "image/svg+xml";
+/** Un SVG ajeno, escrito de nuevo solo con lo que dibuja. */
+export function drawing(bytes: Uint8Array): Uint8Array | null {
+  const clean = cleanSvg(decodeText(bytes) ?? "");
+  return clean ? Buffer.from(clean, "utf8") : null;
+}
 
 export class Out {
   private readonly styles = new Map<string, number>();
@@ -90,21 +99,30 @@ export class Out {
     else if (pack.has(part)) {
       if (this.mediaBytes + pack.size(part) > MAX_MEDIA) this.note("Algunas imágenes son demasiado pesadas para mostrarlas aquí.");
       else {
-        const bytes = pack.read(part, MAX_MEDIA);
-        if (bytes?.length) {
-          out = `m${this.media.size}`;
-          this.mediaBytes += bytes.length;
-          this.onMedia({ key: out, type, bytes: bytes.slice() });
-        }
+        const raw = pack.read(part, MAX_MEDIA);
+        const bytes = raw && type === SVG ? drawing(raw) : raw;
+        if (bytes?.length) out = this.give(`m${this.media.size}`, type, bytes);
       }
     }
     this.media.set(key, out);
     return out;
   }
+  /** La clave de una imagen que venía escrita dentro del texto. */
+  picture(type: string, bytes: Uint8Array): string | null {
+    if (!bytes.length || this.mediaBytes + bytes.length > MAX_MEDIA) return null;
+    const key = `m${this.media.size}`;
+    this.media.set(`:${key}`, key);
+    return this.give(key, type, bytes);
+  }
+  private give(key: string, type: string, bytes: Uint8Array): string {
+    this.mediaBytes += bytes.length;
+    this.onMedia({ key, type, bytes: bytes.slice() });
+    return key;
+  }
 }
 
 /** «https» y «mailto» se abren; cualquier otra cosa (file, javascript…) se deja sin enlace. */
-export const safeLink = (u: string | undefined): string | undefined => (u && /^(https?:|mailto:)/i.test(u.trim()) ? u.trim() : undefined);
+export { safeLink } from "../../../shared/markup.ts";
 
 // ---- tipografía
 /** Alto de renglón sencillo de las fuentes de Office: con él, el texto ocupa lo mismo aunque la fuente no esté instalada. */

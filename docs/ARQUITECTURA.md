@@ -431,7 +431,11 @@ sequenceDiagram
 
 - **Nunca viaja HTML.** El hilo manda nodos (etiqueta, estilo, atributos, hijos; `shared/fileView.ts`) y la interfaz crea cada uno con
   una lista corta de etiquetas y atributos permitidos (`nodes.ts`), en una raíz aparte. Sin scripts, macros, objetos ni direcciones de
-  afuera; la política de contenido de la página lo impide además por su cuenta. El cuerpo de un correo se limpia con DOMPurify.
+  afuera; la política de contenido de la página lo impide además por su cuenta. El HTML de un
+  correo se convierte a esos mismos nodos en el hilo aislado (`view/html.ts`); un SVG, suelto o dentro de un archivo, se
+  escribe de nuevo solo con lo que dibuja (`view/svg.ts`); y el HTML que trae un Markdown, solo con su formato
+  (`ui/codeBlocks.ts`). Todos leen el marcado con `shared/markup.ts`: ningún HTML ajeno llega al navegador para que lo
+  interprete. La descarga entrega siempre el archivo original.
 - **Word** no guarda dónde termina cada página: `paginate.ts` mide el texto en pantalla y lo reparte, por ratos cortos para que se pueda
   leer mientras tanto. Las gráficas se dibujan con `shared/chartScene.ts`, el mismo pintor de los documentos de Linky.
 - **Excel** llega por bloques de 200 filas y la rejilla solo dibuja las celdas a la vista. Buscar recorre todas las filas en el servidor.

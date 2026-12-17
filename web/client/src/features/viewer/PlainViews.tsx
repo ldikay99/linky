@@ -1,5 +1,4 @@
 /** Imágenes, texto, correos, audio y video, y el contenido de un documento que armó Linky. */
-import DOMPurify from "dompurify";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { MSG } from "../../../../shared/messages";
 import type { MailPart } from "../../../../shared/fileView";
@@ -11,7 +10,8 @@ import { Markdown } from "../../ui/Markdown";
 import { Spinner } from "../../ui/primitives";
 import { DocumentView } from "./DocumentView";
 import { findIn, mark, reveal } from "./find";
-import { clampZoom, eachPart, keepPlace, onWidth, scaleFor, useGestures, type ViewProps } from "./load";
+import { Painter } from "./nodes";
+import { clampZoom, eachPart, keepPlace, mediaOf, onWidth, scaleFor, useGestures, type ViewProps } from "./load";
 
 const reasonOf = (e: unknown) => (e instanceof ApiError ? e.message : MSG.fileOpen);
 
@@ -224,8 +224,8 @@ const when = (s: string) => {
   return Number.isNaN(d.getTime()) ? s : d.toLocaleString("es-CO", { weekday: "long", day: "numeric", month: "long", year: "numeric", hour: "numeric", minute: "2-digit" });
 };
 
-/** Propiedades de estilo que un correo puede usar: las de la letra, los espacios y los bordes. Ninguna pide nada afuera. */
-const MAIL_STYLE = /^(color|background(-color)?|font(-(family|size|weight|style))?|text-(align|decoration|indent|transform)|line-height|letter-spacing|vertical-align|white-space|word-break|(margin|padding)(-(top|right|bottom|left))?|border(-(top|right|bottom|left|collapse|spacing|color|style|width|radius))*|(max-|min-)?(width|height)|display|list-style(-type)?)$/;
+/** El papel de un correo: lo demás lo ponen sus propios estilos. */
+const LETTER = ":host{display:block;overflow-wrap:break-word;color:#1b2430;font:15px/1.5 Arial,sans-serif}img{max-width:100%;height:auto}table{max-width:100%}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c9ced6}a{color:#0b57d0}::highlight(linky-find){background-color:#ffe08a;color:#1b2430}::highlight(linky-find-on){background-color:#ff9f1c;color:#1b2430}";
 
 /** Un correo con su cuerpo como llegó, sin scripts y sin las imágenes que avisan a quien lo mandó que se abrió. */
 export function MailView(props: ViewProps) {
@@ -237,42 +237,30 @@ export function MailView(props: ViewProps) {
     const stop = new AbortController();
     void eachPart(att.id, stop.signal, (p) => {
       if (p.kind !== "mail") return onFail(p.kind === "none" ? p.reason : MSG.fileOpen);
+      if (p.notes) onNotes(p.notes);
       setMail(p);
       onReady();
     }).catch((e) => !stop.signal.aborted && onFail(reasonOf(e)));
     return () => stop.abort();
   }, [att.id]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (!mail?.html || !body.current) return;
-    // Se lee en un documento inerte: los estilos en línea pasan a un atributo propio y se aplican luego uno por uno.
-    const doc = new DOMParser().parseFromString(mail.html!, "text/html");
-    let blocked = 0;
-    for (const e of doc.querySelectorAll("[style]")) e.setAttribute("data-css", e.getAttribute("style")!);
-    for (const e of doc.querySelectorAll("img")) {
-      if (/^data:image\/(png|jpeg|gif|webp);base64,/i.test(e.getAttribute("src") ?? "")) continue;
-      if (/^https?:/i.test(e.getAttribute("src") ?? "")) blocked++;
-      e.remove();
-    }
-    const clean = DOMPurify.sanitize(doc.body, { RETURN_DOM_FRAGMENT: true, USE_PROFILES: { html: true }, FORBID_TAGS: ["style", "form", "input", "button", "select", "textarea", "iframe", "object", "embed", "video", "audio", "source"], FORBID_ATTR: ["style", "class", "id", "srcset", "background"], ADD_ATTR: ["data-css"], ALLOWED_URI_REGEXP: /^(?:https?:|mailto:|data:image\/(?:png|jpeg|gif|webp);base64,)/i });
-    if (!clean) return;
-    for (const e of clean.querySelectorAll<HTMLElement>("[data-css]")) {
-      for (const rule of e.dataset.css!.split(";")) {
-        const i = rule.indexOf(":");
-        const [name, value] = [rule.slice(0, i).trim().toLowerCase(), rule.slice(i + 1).trim()];
-        if (i > 0 && MAIL_STYLE.test(name) && !/url\(|expression|[<>\\]/i.test(value)) e.style.setProperty(name, value.replace(/!important/i, ""));
-      }
-      e.removeAttribute("data-css");
-    }
-    for (const a of clean.querySelectorAll("a")) {
-      a.target = "_blank";
-      a.rel = "noopener noreferrer nofollow";
-    }
+    if (!mail?.body || !body.current) return;
+    // El servidor ya lo convirtió a nodos: aquí se crean uno por uno y nada se interpreta como HTML.
+    const stop = new AbortController();
+    const media = mediaOf(att.id, stop.signal);
+    const painter = new Painter(media.get);
+    painter.addStyles(mail.styles ?? []);
     const root = body.current.shadowRoot ?? body.current.attachShadow({ mode: "open" });
     const base = new CSSStyleSheet();
-    base.replaceSync(":host{display:block;overflow-wrap:break-word;color:#1b2430;font:15px/1.5 Arial,sans-serif}img{max-width:100%;height:auto}table{max-width:100%}blockquote{margin:0 0 0 .8em;padding-left:.8em;border-left:2px solid #c9ced6}a{color:#0b57d0}::highlight(linky-find){background-color:#ffe08a;color:#1b2430}::highlight(linky-find-on){background-color:#ff9f1c;color:#1b2430}");
-    root.adoptedStyleSheets = [base];
-    root.replaceChildren(clean);
-    if (blocked) onNotes([`${blocked === 1 ? "Una imagen del correo está" : `${blocked} imágenes del correo están`} en internet y no se ${blocked === 1 ? "carga" : "cargan"}.`]);
+    base.replaceSync(LETTER);
+    root.adoptedStyleSheets = [base, painter.sheet];
+    const all = document.createDocumentFragment();
+    for (const n of mail.body) painter.build(n, all);
+    root.replaceChildren(all);
+    return () => {
+      stop.abort();
+      media.free();
+    };
   }, [mail]); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div className="v-scroll v-mail" ref={box} tabIndex={0} role="region" aria-label={att.name}>
@@ -303,7 +291,7 @@ export function MailView(props: ViewProps) {
               ))}
             </ul>
           )}
-          {mail.html ? <div ref={body} className="v-mail__body" /> : <pre className="v-mail__body">{mail.text}</pre>}
+          {mail.body ? <div ref={body} className="v-mail__body" /> : <pre className="v-mail__body">{mail.text}</pre>}
         </article>
       )}
     </div>
