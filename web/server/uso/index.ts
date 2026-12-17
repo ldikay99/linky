@@ -17,7 +17,7 @@ import { plainOf, type Files } from "../files/files.js";
 import type { Fact } from "../memory/memory.js";
 import { sha256 } from "../security/crypto.js";
 import type { Store } from "../store/db.js";
-import { textoDe } from "./datos.js";
+import { textoDe } from "./legible.js";
 import { acompanar, intencionDe, recuerdosInvalidos, saleDanino, type Idioma, type Intencion, type Pedido, type Previo } from "./revision.js";
 import { Gasto, readTopes } from "./topes.js";
 

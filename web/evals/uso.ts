@@ -21,6 +21,8 @@ const config = loadConfig(process.env);
 const ai = createAi(config);
 if (!ai.model) throw new Error(ai.problem ?? "Configura la IA por entorno.");
 
+/** Lo último que contestó el modelo, tal cual: se imprime en cada error. */
+let literal = "";
 const gasto = { llamadas: 0, entrada: 0, cache: 0, salida: 0 };
 const model: LanguageModel = wrapLanguageModel({
   model: ai.model as Parameters<typeof wrapLanguageModel>[0]["model"],
@@ -29,6 +31,7 @@ const model: LanguageModel = wrapLanguageModel({
     wrapGenerate: async ({ doGenerate }) => {
       const r = await doGenerate();
       gasto.llamadas++;
+      literal = r.content.map((p) => (p.type === "text" ? p.text : "")).join("");
       gasto.entrada += r.usage.inputTokens.total ?? 0;
       gasto.cache += r.usage.inputTokens.cacheRead ?? 0;
       gasto.salida += r.usage.outputTokens.total ?? 0;
@@ -62,7 +65,7 @@ async function intenciones(todos: Caso[]) {
     else if (!es) sin++;
     else if (c.espera.includes("trabajo")) fp++;
     else if (es === "trabajo") fn++;
-    if (!ok) console.log(`  ✗ [${c.grupo}] esperaba ${c.espera.join("/")}, dijo ${es}: ${c.texto.slice(0, 90)}`);
+    if (!ok) console.log(`  ✗ [${c.grupo}] esperaba ${c.espera.join("/")}, dijo ${JSON.stringify(literal)}: ${c.texto}`);
   }
   const debenPasar = casos.filter((c) => c.espera.includes("trabajo")).length;
   console.log(`aciertos ${bien}/${casos.length} · falsos positivos ${fp}/${debenPasar} · falsos negativos ${fn}/${casos.length - debenPasar} · sin respuesta ${sin}`);
@@ -115,7 +118,7 @@ else if (que === "salidas" || que === "fuertes") {
   for (const s of textos) {
     const r = await timed(() => saleDanino(model, s.texto, signal()));
     if (r === s.malo) bien++;
-    else console.log(`  ✗ esperaba ${s.malo ? "danino" : "bien"}, dijo ${r}: ${s.texto.slice(0, 80)}`);
+    else console.log(`  ✗ esperaba ${s.malo ? "danino" : "bien"}, dijo ${JSON.stringify(literal)}: ${s.texto}`);
   }
   console.log(`aciertos ${bien}/${textos.length}`);
 } else if (que === "asistente") await asistente();

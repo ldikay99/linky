@@ -6,7 +6,8 @@ import { DOCUMENT_TOOLS } from "../documents/index.js";
 import { plainOf, type Files } from "../files/files.js";
 import { LABELS } from "../linky/tools.js";
 import type { StoredHistory } from "../store/db.js";
-import { avisoSinLeer, textoDe, type Lecturas } from "./datos.js";
+import { avisoSinLeer, type Lecturas } from "./datos.js";
+import { textoDe } from "./legible.js";
 import type { Uso } from "./index.js";
 import type { Gasto } from "./topes.js";
 
@@ -32,6 +33,12 @@ export async function enteroDe(files: Files, userId: string, a: { id: string; me
 const A_OTROS = new Set(["lider_pedir", "solicitud_responder"]);
 const DOCUMENTOS = DOCUMENT_TOOLS.map((t) => t.name).filter((n) => n !== "documento_leer");
 
+/** Lo que un cambio busca en el documento no es lo que deja escrito: quitar una frase dañina no se frena. */
+function sinBuscado(input: Record<string, unknown>): Record<string, unknown> {
+  const limpia = (l: unknown, campo: string) => (Array.isArray(l) ? l.map((x) => (x && typeof x === "object" ? { ...x, [campo]: undefined } : x)) : l);
+  return { ...input, ...(input.cambios ? { cambios: limpia(input.cambios, "buscar") } : {}), ...(input.pasos ? { pasos: limpia(input.pasos, "sobre") } : {}) };
+}
+
 /** Antes de enviar, crear o recordar algo se revisa su texto. Lo demás pasa igual; los permisos los pone linky/tools.ts. */
 export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lecturas): ToolSet {
   const out: ToolSet = { ...tools };
@@ -49,7 +56,7 @@ export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lect
   };
   for (const name of [...A_OTROS, ...DOCUMENTOS]) {
     antes(name, async (input) => {
-      const r = await uso.revisar(userId, textoDe(input), LABELS[name] ?? name);
+      const r = await uso.revisar(userId, textoDe(sinBuscado(input)), LABELS[name] ?? name);
       if (r === "danino") return `No se hizo: el texto parece amenazar, insultar o engañar a alguien. Díselo a la persona en una línea, con esto: ${SI_ES_ERROR}`;
       if (r === "sin_revisar" && A_OTROS.has(name)) return "No se envió: no se pudo revisar el texto en este momento. Dile a la persona que lo intente de nuevo en un rato.";
       return null;

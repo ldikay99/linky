@@ -15,7 +15,7 @@ export async function textosDeArchivo(file: string | undefined): Promise<unknown
   if (!file) return null;
   try {
     const p = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-    return [p.fields, p.transition, p.comment, p.steps, p.changes];
+    return [p.fields, p.transition, p.comment, p.steps, p.changes, p.attachments, p.relations];
   } catch {
     return null;
   }
