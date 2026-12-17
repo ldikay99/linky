@@ -16,7 +16,7 @@ const DE: Array<[RegExp, string]> = [
   [/^(hojas$|hoja_leer|hoja_preparar)/, "una hoja de cálculo"],
   [/^(mensajes|solicitudes)/, "mensajes de otras personas"],
   [/^(memoria_buscar|otro_chat)/, "otras conversaciones"],
-  [/^(documento|archivo|adjunto|hoja|presentacion)_/, "un archivo"],
+  [/^(documento|archivo|adjunto|hoja|presentacion|diagrama|pdf)_/, "un archivo"],
 ];
 /** Las que solo traen texto de la propia Linky: sus reglas sí son instrucciones. */
 const PROPIAS = new Set(["herramientas_buscar", "memoria_guardar", "memoria_borrar", "permiso_retirar", "linky_welcome"]);
@@ -98,8 +98,8 @@ export const pesoDe = (msgs: ModelMessage[]) => msgs.reduce((n, m) => n + (typeo
 
 const RESTO = 600;
 /**
- * Los mensajes de una llamada dentro de `max` caracteres: se recortan los resultados de herramientas, del más viejo al más nuevo, y
- * si no basta, los textos largos que no son del último mensaje (`textos`). null: ya cabían.
+ * Los mensajes de una llamada dentro de `max` caracteres: se recortan los resultados de herramientas, del más viejo al más nuevo;
+ * luego, lo que se mandó a armar en llamadas ya resueltas (un documento se vuelve a leer con su herramienta) y, si no basta, los textos largos que no son del último mensaje (`textos`). null: ya cabían.
  */
 export function ajustarPaso(msgs: ModelMessage[], max: number): { messages: ModelMessage[]; textos: boolean } | null {
   let sobra = pesoDe(msgs) - max;
@@ -123,6 +123,17 @@ export function ajustarPaso(msgs: ModelMessage[], max: number): { messages: Mode
   const nota = "\n…(recortado por tamaño: solo leíste hasta aquí; si hace falta el resto, vuelve a consultarlo con menos datos)";
   recortar("tool-result", out.length - 1, RESTO, nota);
   recortar("tool-result", out.length, RESTO, nota);
+  const ultimaLlamada = out.findLastIndex((m) => m.role === "assistant");
+  for (const m of out.slice(0, Math.max(0, ultimaLlamada))) {
+    const l = partes(m);
+    for (const [i, p] of l.entries()) {
+      const n = p.type === "tool-call" ? medida(p) : 0;
+      if (sobra <= 0 || n < 2_000) continue;
+      const input = { nota: "(Contenido recortado por tamaño; ya se usó. Para verlo, lee el documento.)" };
+      l[i] = { ...p, input };
+      sobra -= n - JSON.stringify(input).length;
+    }
+  }
   const textos = sobra > 0;
   recortar("text", ultimoUsuario, RESTO, "\n…(recortado por tamaño)");
   recortar("text", out.length, 4_000, "\n…(recortado por tamaño: dile a la persona que no leíste el resto)");

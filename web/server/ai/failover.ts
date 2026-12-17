@@ -24,6 +24,19 @@ export function adaptPrompt(prompt: LanguageModelV4Prompt, reads: (mediaType: st
   });
 }
 
+/** El proveedor rechazó la llamada porque ese modelo admite menos tokens de salida que el tope de Linky. */
+const askedTooMuch = (e: unknown, opts: LanguageModelV4CallOptions) =>
+  opts.maxOutputTokens !== undefined && (e as { statusCode?: number })?.statusCode === 400 && /max_?(?:completion_|output_)?_?tokens|maxOutputTokens/i.test(`${(e as Error).message} ${String((e as { responseBody?: unknown }).responseBody ?? "")}`);
+/** Con ese rechazo se repite sin pedir un máximo: responde con el del modelo. */
+async function capped<T>(opts: LanguageModelV4CallOptions, run: (o: LanguageModelV4CallOptions) => PromiseLike<T>): Promise<T> {
+  try {
+    return await run(opts);
+  } catch (e) {
+    if (!askedTooMuch(e, opts)) throw e;
+    return run({ ...opts, maxOutputTokens: undefined });
+  }
+}
+
 /** Un modelo con la interfaz del AI SDK que reparte cada llamada entre los candidatos, en orden. */
 export function failoverModel(chain: Candidate[], onUsage: UsageSink, onFail?: (c: Candidate, e: unknown) => void): LanguageModelV4 {
   if (!chain.length) throw new Error("Sin modelos.");
@@ -39,7 +52,7 @@ export function failoverModel(chain: Candidate[], onUsage: UsageSink, onFail?: (
       let last: unknown;
       for (const [i, c] of chain.entries()) {
         try {
-          const r = await c.model.doGenerate(options(c, opts, i));
+          const r = await capped(options(c, opts, i), (o) => c.model.doGenerate(o));
           onUsage(c, usageOf(r.usage));
           return r;
         } catch (e) {
@@ -54,7 +67,7 @@ export function failoverModel(chain: Candidate[], onUsage: UsageSink, onFail?: (
       let last: unknown;
       for (const [i, c] of chain.entries()) {
         try {
-          const r = await c.model.doStream(options(c, opts, i));
+          const r = await capped(options(c, opts, i), (o) => c.model.doStream(o));
           const stream = r.stream.pipeThrough(
             new TransformStream<LanguageModelV4StreamPart, LanguageModelV4StreamPart>({
               transform(part, ctl) {

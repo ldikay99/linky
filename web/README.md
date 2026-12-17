@@ -211,16 +211,17 @@ mensaje. Sin cambios, los del entorno.
 | --- | --- | --- | --- |
 | Tokens por persona y día, de entrada y salida, con todos los proveedores | `LINKY_AI_DAILY_TOKENS` | 3.000.000 | 0 (sin tope) a 1.000.000.000 |
 | Llamadas al modelo por mensaje | `LINKY_AI_CALLS_PER_TURN` | 60 | 4 a 400 |
-| Tokens por respuesta, con su razonamiento | `LINKY_AI_MAX_OUTPUT_TOKENS` | 24.000 | 1.000 a 64.000 |
+| Tokens por respuesta, con su razonamiento | `LINKY_AI_MAX_OUTPUT_TOKENS` | 64.000 | 1.000 a 128.000 |
 | Caracteres de texto de adjuntos, sumados | `LINKY_AI_ATTACHMENT_CHARS` | 100.000 | 5.000 a 1.000.000 |
 | Caracteres por llamada: instrucciones, conversación, adjuntos y resultados | `LINKY_AI_STEP_CHARS` | 260.000 | 80.000 a 3.000.000 |
 
 - La descripción de las herramientas (unos 10.000 caracteres) va aparte del tope por llamada; una imagen o un PDF que el proveedor lee
   directo no cuenta como texto.
 - Máximo de salida según la documentación de cada proveedor: DeepSeek 384.000 tokens, Anthropic 128.000, OpenAI (GPT-5) 128.000 y Gemini 2.5 Pro
-  65.536. Mistral no lo publica. Con un modelo que admita menos de 24.000, baja el tope: el proveedor rechaza la llamada.
+  65.536. Mistral no lo publica. Si el modelo admite menos que el tope, Linky repite la llamada con el máximo del modelo.
 - Si la respuesta se corta o el asistente para por un tope, el chat lo dice y ofrece **Continuar**. Si un archivo no se leyó completo,
-  también, salvo que el asistente haya abierto el resto con `archivo_leer` o `hoja_consultar`.
+  también, salvo que el asistente haya abierto el resto con `archivo_leer` o `hoja_consultar`. Un documento que no cupo en una respuesta
+  se sigue por partes: el asistente crea las primeras secciones y agrega las demás.
 - El tope del día se compara con lo ya anotado: varios chats a la vez pueden pasarlo por lo que tengan en curso.
 
 ### Revisión del uso

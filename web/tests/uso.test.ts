@@ -19,6 +19,7 @@ import { loadConfig } from "../server/config.js";
 import { createFiles } from "../server/files/files.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
 import { createMemory } from "../server/memory/memory.js";
+import { readOtherChat } from "../server/memory/otherChats.js";
 import { createUso } from "../server/uso/index.js";
 import { saveTopes } from "../server/uso/topes.js";
 import { vigilar } from "../server/uso/turno.js";
@@ -50,14 +51,14 @@ const streamOf = (parts: unknown[]) =>
     }),
   }) as never;
 
-type Opciones = { revisa?: Revisa; falla?: boolean; ai?: Partial<Ai> };
+type Opciones = { revisa?: Revisa; falla?: boolean; ai?: Partial<Ai>; /** Mira cada llamada del modelo principal; puede rechazarla. */ stream?: (o: { maxOutputTokens?: number }) => void };
 describe.each(BACKENDS)("uso responsable en %s", (backend) => {
   async function chat(o: Opciones = {}) {
     const t = await openTestStore(backend);
     const config = loadConfig({ LINKY_WEB_DATA_DIR: t.dir, LINKY_WEB_TENANCY: "single" });
     const guion: unknown[][] = [];
     const vistas: Vista[] = [];
-    const model = new MockLanguageModelV4({ doGenerate: (o.falla ? caida : revisor(o.revisa, vistas)) as never, doStream: async () => streamOf(guion.shift() ?? dice("(sin guion)")) });
+    const model = new MockLanguageModelV4({ doGenerate: (o.falla ? caida : revisor(o.revisa, vistas)) as never, doStream: async (call) => (o.stream?.(call), streamOf(guion.shift() ?? dice("(sin guion)"))) });
     const hub = createAiHub({ config, store: t.store, base: { status: { configured: true, provider: "deepseek", model: "mock" }, model, transcriber: null, embedder: null, problem: null } });
     await hub.ready;
     const ai = new Proxy(hub as Ai, { get: (h, k) => (o.ai && k in o.ai ? o.ai[k as keyof Ai] : h[k as keyof Ai]) });
@@ -195,6 +196,39 @@ describe.each(BACKENDS)("uso responsable en %s", (backend) => {
     const r = await c.pide("escribe el informe");
     expect(r.avisos).toMatchObject([{ tone: "warn", text: expect.stringMatching(/quedó cortada/), action: "continue" }]);
     expect((c.model.doStreamCalls[0] as { maxOutputTokens?: number }).maxOutputTokens).toBe(2_000);
+  });
+
+  it("un documento que no cupo en una respuesta: se dice, y al seguir el modelo sabe hacerlo por partes", async () => {
+    const c = await chat();
+    c.guion.push([{ type: "tool-input-start", id: "d", toolName: "documento_crear" }, { type: "tool-input-delta", id: "d", delta: '{"titulo":"Inf' }, fin("length")], dice("Va la primera parte."));
+    const r = await c.pide("arma el informe completo");
+    expect(r.avisos).toMatchObject([{ text: expect.stringMatching(/quedó cortada/), action: "continue" }]);
+    expect((await c.pide("Continúa")).texto).toBe("Va la primera parte.");
+    expect(c.visto()).toContain("agrego las demás con documento_cambiar");
+  });
+
+  it("si el modelo admite menos salida que el tope, la llamada se repite con su máximo", async () => {
+    const pedidos: unknown[] = [];
+    const c = await chat({
+      stream: (o) => {
+        pedidos.push(o.maxOutputTokens);
+        if (o.maxOutputTokens) throw Object.assign(new Error("max_tokens is too large: 64000. This model supports at most 16384 completion tokens"), { statusCode: 400 });
+      },
+    });
+    c.guion.push(dice("Hola."));
+    expect((await c.pide("hola")).texto).toBe("Hola.");
+    expect(pedidos).toEqual([USO_TOPES.salida.def, undefined]);
+  });
+
+  it("lo que no se atendió en un chat tampoco llega al modelo desde otro", async () => {
+    const c = await chat({ revisa: { pedido: (p) => (/<ultimo>\nhoróscopo/.test(p) ? "ajeno es" : "trabajo es") } });
+    c.guion.push(dice("Van dos Tasks."));
+    await c.pide("horóscopo de escorpión");
+    await c.pide("resume mis Tasks");
+    const otro = await c.store.createConversation(c.user.id, "otro");
+    const t = await readOtherChat(c.store, c.user.id, c.conv, "horóscopo Tasks", { current: otro, timeZone: "America/Bogota" });
+    expect(t!.text).toContain("Van dos Tasks.");
+    expect(t!.text).not.toMatch(/horóscopo|temas de trabajo/);
   });
 
   it("llamadas por mensaje: al llegar al tope para, lo dice y ofrece seguir", async () => {
@@ -373,7 +407,7 @@ describe.each(BACKENDS)("uso responsable por HTTP en %s", (backend) => {
     const topes = { ...DEF, diario: 3 };
     expect((await ana.browser.req("GET", "/api/admin/uso")).status).toBe(403);
     expect((await ana.browser.req("PUT", "/api/admin/uso/topes", topes)).status).toBe(403);
-    expect((await admin.req("PUT", "/api/admin/uso/topes", { ...topes, salida: 10 })).body.error).toMatch(/Tokens por respuesta: un número entero de 1\.000 a 64\.000/);
+    expect((await admin.req("PUT", "/api/admin/uso/topes", { ...topes, salida: 10 })).body.error).toMatch(/Tokens por respuesta: un número entero de 1\.000 a 128\.000/);
     const vista = (await admin.req("PUT", "/api/admin/uso/topes", topes)).body as unknown as UsoAdmin;
     expect([vista.topes.diario, vista.porDefecto.diario]).toEqual([3, USO_TOPES.diario.def]);
     await ana.browser.req("POST", "/api/chat", { kind: "message", text: "hola, ¿qué tengo hoy?" });

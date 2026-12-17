@@ -1,6 +1,7 @@
 /** Lo que un turno del chat usa del uso responsable: herramientas vigiladas, textos que no caben y avisos al terminar. */
 import type { ToolSet } from "ai";
 import type { NoticePart } from "../../shared/protocol.js";
+import { DOCUMENT_TOOLS } from "../documents/index.js";
 import { plainOf, type Files } from "../files/files.js";
 import { LABELS } from "../linky/tools.js";
 import type { StoredHistory } from "../store/db.js";
@@ -28,7 +29,7 @@ export async function enteroDe(files: Files, userId: string, a: { id: string; me
 
 /** Las que le llegan a otra persona sin pasar por la tarjeta de permiso: si no se pudo revisar, no salen. */
 const A_OTROS = new Set(["lider_pedir", "solicitud_responder"]);
-const DOCUMENTOS = new Set(["documento_crear", "hoja_crear", "presentacion_crear", "documento_cambiar"]);
+const DOCUMENTOS = DOCUMENT_TOOLS.map((t) => t.name).filter((n) => n !== "documento_leer");
 
 /** Antes de enviar, crear o recordar algo se revisa su texto. Lo demás pasa igual; los permisos los pone linky/tools.ts. */
 export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lecturas): ToolSet {

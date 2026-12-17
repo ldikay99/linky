@@ -59,6 +59,7 @@ const busy = new Set<string>();
 export const INTERRUPTED_TOOL = "Se detuvo antes de terminar.";
 export const INTERRUPTED_NOTICE = "Linky se reinició antes de terminar esta respuesta. Pídemelo de nuevo cuando quieras.";
 export const STOPPED_NOTICE = "Detenido. Pídemelo de nuevo cuando quieras.";
+const CORTADA = "(Esta respuesta llegó al máximo de una vez y se cortó. Al seguir, continúo desde donde quedó; si estaba armando un documento, lo creo con las primeras secciones y agrego las demás con documento_cambiar.)";
 /** Cada cuánto se guarda una respuesta larga mientras se escribe. */
 const SAVE_EVERY_MS = 5_000;
 
@@ -239,6 +240,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       if (paso?.sigue === false) {
         // No se atiende: queda en el chat de la persona, pero ni el modelo ni la memoria lo reciben.
         history.messages.pop();
+        transcript.at(-1)!.frenado = true;
         const said: UiMessage = { id: randomUUID(), role: "assistant", createdAt: Date.now(), parts: [{ type: "text", text: paso.texto }] };
         transcript.push(said);
         await save();
@@ -301,6 +303,8 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
           if (g.restan > 0 && !g.agotado) pushPart({ type: "notice", tone: "info", text: "Hice varias escrituras seguidas y paré aquí.", action: "continue" });
           break;
         }
+        // Si el corte cayó mientras armaba un documento, seguir igual volvería a cortarse: se le dice cómo.
+        if (g.fin === "length") history.messages.push({ role: "assistant", content: [{ type: "text", text: CORTADA }] });
         for (const n of signal.aborted ? [] : cierre(v, user.id, history)) pushPart(n);
       }
       else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool, patchApproval, replace });

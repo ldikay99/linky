@@ -171,7 +171,7 @@ describe("uso del asistente desde la interfaz (navegador sin ventana)", () => {
     expect(await panel.innerText()).not.toMatch(/horóscopo/);
     await panel.getByLabel("Tokens por respuesta").fill("5");
     await panel.getByRole("button", { name: "Guardar topes" }).click();
-    await panel.getByText("un número entero de 1.000 a 64.000").waitFor();
+    await panel.getByText("un número entero de 1.000 a 128.000").waitFor();
     await panel.getByLabel("Tokens por respuesta").fill("8000");
     await panel.getByLabel("Tokens por persona y día").fill("50");
     await shot(boss, "uso-admin");

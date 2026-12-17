@@ -45,6 +45,19 @@ describe("lo que viaja al modelo", () => {
     expect(ajustarPaso(msgs, 20_000)).toBeNull();
   });
 
+  it("si no basta con los resultados, se recorta lo que ya se mandó a armar, nunca la última llamada", () => {
+    const arma = (id: string): ModelMessage[] => [
+      { role: "assistant", content: [{ type: "tool-call", toolCallId: id, toolName: "documento_crear", input: { titulo: "Informe", texto: id.repeat(6_000) } }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: id, toolName: "documento_crear", output: { type: "text", value: "ok" } }] },
+    ];
+    const msgs: ModelMessage[] = [{ role: "user", content: [{ type: "text", text: "dos informes" }] }, ...arma("a"), ...arma("b")];
+    const { messages, textos } = ajustarPaso(msgs, 8_000)!;
+    expect(pesoDe(messages)).toBeLessThanOrEqual(8_000);
+    expect(textos).toBe(false);
+    expect(JSON.stringify(messages[1])).toContain("recortado por tamaño");
+    expect(messages[3]).toEqual(msgs[3]);
+  });
+
   it("los resultados llegan marcados; las reglas que trae la propia Linky, no", () => {
     const t = tool({ description: "", inputSchema: jsonSchema({ type: "object" }), execute: async () => "x" });
     const m = marcar({ herramientas_buscar: t, azure_item: t });

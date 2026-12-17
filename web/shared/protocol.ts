@@ -94,6 +94,8 @@ export type UiMessage = {
   parts?: UiPart[];
   /** La respuesta aún se está escribiendo; si queda así sin un turno en curso, es que se cortó. */
   live?: boolean;
+  /** Un pedido que no se atendió (ver server/uso): la persona lo ve, pero no llega al modelo ni desde otro chat. */
+  frenado?: boolean;
 };
 
 /** working: hay un turno en curso en el servidor. */
