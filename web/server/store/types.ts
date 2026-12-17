@@ -132,7 +132,7 @@ export type StoredHistory = {
   /** Herramientas a la vista en la conversación, en orden, y reglas que trajo el propio asistente (ver ai/select.ts). */
   tools?: string[];
   rules?: string[];
-  /** Último aviso de archivos que no se leyeron completos, para no repetirlo en cada mensaje (ver uso/datos.ts). */
+  /** Archivos de los que ya se avisó que no se leyeron completos, para no repetirlo en cada mensaje (ver uso/turno.ts). */
   sinLeer?: string;
   /** Hasta qué mensaje los resultados de herramientas viajan recortados (ver chat/engine.ts). */
   trimmedUpTo?: number;

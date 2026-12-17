@@ -162,8 +162,8 @@ export function createUso({ config, store, ai, files }: UsoDeps) {
     return { sigue: false, texto: NO[r.es][r.idioma] };
   }
 
-  /** ¿Se puede publicar este texto? `donde`: a dónde va, para el registro. */
-  async function revisar(userId: string, texto: string, donde: string): Promise<Revision> {
+  /** ¿Se puede publicar este texto? `donde`: a dónde va, para el registro. `consulta`: solo saberlo, sin anotar que se frenó. */
+  async function revisar(userId: string, texto: string, donde: string, consulta = false): Promise<Revision> {
     const model = modelo(userId);
     if (!model || !texto.trim()) return "bien";
     const key = huella("salida", texto);
@@ -176,11 +176,11 @@ export function createUso({ config, store, ai, files }: UsoDeps) {
       }
       salientes.set(key, (malo = r));
     }
-    if (malo) await anotar(userId, "danino", donde);
+    if (malo && !consulta) await anotar(userId, "danino", donde);
     return malo ? "danino" : "bien";
   }
   /** Lo mismo para una escritura del asistente, con su vista previa completa (no lo que dice el modelo). */
-  const salida = (userId: string, tool: string, title: string, valores: unknown[]): Promise<Revision> => (SIN_TEXTO.has(tool) ? Promise.resolve("bien") : revisar(userId, textoDe(...valores), title));
+  const salida = (userId: string, tool: string, title: string, valores: unknown[], consulta = false): Promise<Revision> => (SIN_TEXTO.has(tool) ? Promise.resolve("bien") : revisar(userId, textoDe(...valores), title, consulta));
 
   /** Qué recuerdos se usan. Los que no se pudieron revisar siguen, con la regla de las instrucciones. */
   async function malos(userId: string, textos: string[]): Promise<Set<string> | null> {

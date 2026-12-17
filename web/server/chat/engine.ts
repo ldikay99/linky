@@ -534,7 +534,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     const mode = (await deps.store.userById(user.id))?.permissionMode ?? "normal";
     let why = await askReason(mode, call.toolName, history, backing);
     // Lo que se aplicaría solo exige que su texto se haya podido revisar; si no, decide la persona.
-    if (why === null && (await revisarEscritura(uso, call.toolName, call.input, ctx, shown)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";
+    if (why === null && (await revisarEscritura(uso, call.toolName, call.input, ctx, shown, true)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";
     // Otro permiso para lo mismo: el anterior ya no vale (la persona pidió un cambio).
     for (const old of await deps.store.pendingApprovals(user.id, ctx.conversationId)) {
       const row = await deps.store.approval(user.id, old);
@@ -559,8 +559,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
 }
 
 /** Revisa el texto que de verdad se va a escribir: el de la vista previa guardada, completo, y no el resumen de la tarjeta. */
-async function revisarEscritura(uso: Uso, tool: string, input: Record<string, unknown>, ctx: ToolContext, shown: unknown) {
-  return uso.salida(ctx.user.id, tool, APPROVALS[tool]?.title ?? tool, await textosDe(tool, input, ctx.history, shown));
+async function revisarEscritura(uso: Uso, tool: string, input: Record<string, unknown>, ctx: ToolContext, shown: unknown, consulta = false) {
+  return uso.salida(ctx.user.id, tool, APPROVALS[tool]?.title ?? tool, await textosDe(tool, input, ctx.history, shown), consulta);
 }
 
 /** Aplica una escritura permitida: lo que muestra la tarjeta y lo que lee el modelo. */

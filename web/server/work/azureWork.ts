@@ -23,10 +23,10 @@ export const DANINO = "No se escribió nada: el texto puede hacerle daño a algu
 export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace, uso?: Uso) {
   return {
     /** El texto de una propuesta, antes de aplicarla. Sin poder leerla o revisarla, no se aplica sola. */
-    async check(user: UserRow, file: string): Promise<Revision> {
+    async check(user: UserRow, file: string, consulta = true): Promise<Revision> {
       if (!uso) return "bien";
       const t = await textosDeArchivo(file);
-      return t ? uso.salida(user.id, "azure_manage_apply", "Automatización en Azure", t) : "sin_revisar";
+      return t ? uso.salida(user.id, "azure_manage_apply", "Automatización en Azure", t, consulta) : "sin_revisar";
     },
     async find(user: UserRow, args: string[]): Promise<AzureRow[]> {
       const r = await cli(workspaceFor(user), ["azure", "find", "--limit=200", ...args], { timeoutMs: 120_000 });
@@ -56,7 +56,7 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       return { plan: { file, snapshot: j.snapshotHash, lines: j.mostrarAlUsuario, avisos: j.avisos ?? [] }, blocked: [] };
     },
     async apply(user: UserRow, file: string, snapshot: string): Promise<AzureApplied> {
-      if ((await this.check(user, file)) === "danino") {
+      if ((await this.check(user, file, false)) === "danino") {
         await dropPlan(file);
         throw expected(DANINO, 422);
       }

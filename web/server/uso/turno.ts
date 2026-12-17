@@ -73,8 +73,9 @@ export function cierre({ uso, gasto: g, lecturas }: Vigilancia, userId: string, 
   // Lo que se envió a medias y no se volvió a abrir. Una vez por conjunto de archivos: no se repite en cada mensaje.
   const faltan = lecturas.faltan.filter((f) => !lecturas.vistos.has(f.id));
   const parcial = faltan.length ? avisoSinLeer(faltan) : lecturas.corto ? "La conversación es tan larga que no todo lo anterior cupo en esta respuesta. Si falta algo, dímelo o sigue en un chat nuevo." : "";
-  if (parcial && history.sinLeer !== parcial) out.push({ type: "notice", tone: "warn", text: parcial });
-  history.sinLeer = parcial || undefined;
+  const cuales = faltan.map((f) => f.id).sort().join() || (parcial ? "conversación" : undefined);
+  if (parcial && history.sinLeer !== cuales) out.push({ type: "notice", tone: "warn", text: parcial });
+  history.sinLeer = cuales;
   if (g.agotado) out.push({ type: "notice", tone: "warn", text: uso.textoTope(g.topes.diario) });
   else if (g.fin === "length") out.push({ type: "notice", tone: "warn", text: "La respuesta llegó al máximo de una vez y quedó cortada.", action: "continue" });
   else if (g.fin === "tool-calls" && g.pendiente) out.push({ type: "notice", tone: "info", text: `Di ${g.llamadas} pasos y paré aquí sin terminar.`, action: "continue" });
