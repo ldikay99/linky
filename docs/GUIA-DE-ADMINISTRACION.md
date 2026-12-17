@@ -13,11 +13,12 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
 5. [Actualizaciones](#actualizaciones)
 6. [Verificación de seguridad](#verificación-de-seguridad)
-7. [Incorporación de las personas](#incorporación-de-las-personas)
-8. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
-9. [Informe de horas del área](#informe-de-horas-del-área)
-10. [Respaldos](#respaldos)
-11. [Monitoreo](#monitoreo)
+7. [Uso del asistente](#uso-del-asistente)
+8. [Incorporación de las personas](#incorporación-de-las-personas)
+9. [Recordatorios del registro diario](#recordatorios-del-registro-diario)
+10. [Informe de horas del área](#informe-de-horas-del-área)
+11. [Respaldos](#respaldos)
+12. [Monitoreo](#monitoreo)
 
 ## Instalación en el servidor
 
@@ -100,9 +101,8 @@ ahí mismo se ve cuántas personas están conectadas. Permisos, cuotas, hojas y 
 
 ### Videos de evidencia
 
-Cada persona adjunta videos que su navegador comprime antes de subirlos, así que el servidor no hace ese trabajo. En **Personas → Plataforma →
-Videos de evidencia** eliges cuánto pueden durar, entre 30 segundos y 10 minutos (3 minutos de entrada, o `LINKY_WEB_VIDEO_SECONDS`); rige desde
-el siguiente video. Cada uno queda de hasta el tamaño máximo por adjunto y cuenta para la cuota de su dueño.
+Cada persona adjunta videos que su navegador comprime antes de subirlos, así que el servidor no hace ese trabajo. Cuánto pueden durar es un
+tope más de **Inteligencia artificial**: entre 30 y 600 segundos (180 de entrada, o `LINKY_WEB_VIDEO_SECONDS`); rige desde el siguiente video. Cada uno queda de hasta el tamaño máximo por adjunto y cuenta para la cuota de su dueño.
 
 ### Continuar con Google
 
@@ -226,6 +226,16 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 - `npm run scan`: busca secretos en el repo (también corre en el pre-commit).
 - Revisar **Personas → Ingresos** (intentos fallidos y desde dónde) y **Auditoría** (bloqueos, accesos denegados y acciones de admin).
 - Confirmar que solo `proxy` publica puertos y que lo hace en `LINKY_SERVER_IP` (`npm run servidor:ps`).
+
+## Uso del asistente
+
+En **Inteligencia artificial**, debajo del consumo:
+
+- **Topes de uso:** tokens por persona y día (3.000.000 por defecto; 0, sin tope), llamadas por mensaje, tokens por respuesta, texto de
+  adjuntos, caracteres por llamada y segundos por video. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
+  al tope el asistente para y los paneles siguen funcionando.
+- **Lo que se frenó:** quién, cuándo, por qué y dónde, sin el texto. «Siguió sin revisar» quiere decir que el proveedor no contestó la
+  revisión: si se repite, prueba su llave.
 
 ## Incorporación de las personas
 

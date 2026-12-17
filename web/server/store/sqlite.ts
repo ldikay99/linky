@@ -38,6 +38,7 @@ import {
 } from "./types.js";
 
 type Row = Record<string, unknown>;
+const auditRow = (r: Row) => ({ id: Number(r.id), userId: r.user_id ? String(r.user_id) : null, action: String(r.action), detail: r.detail === null ? null : String(r.detail), at: Number(r.at) });
 
 export const SQLITE_FILE = "linky-web.db";
 
@@ -184,13 +185,12 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
 
     async auditEntries(limit) {
-      return (db.prepare("SELECT id, user_id, action, detail, at FROM audit ORDER BY at DESC, id DESC LIMIT ?").all(limit) as Row[]).map((r) => ({
-        id: Number(r.id),
-        userId: r.user_id ? String(r.user_id) : null,
-        action: String(r.action),
-        detail: r.detail === null ? null : String(r.detail),
-        at: Number(r.at),
-      }));
+      return (db.prepare("SELECT id, user_id, action, detail, at FROM audit ORDER BY at DESC, id DESC LIMIT ?").all(limit) as Row[]).map(auditRow);
+    },
+
+    async auditOf(actions, limit) {
+      if (!actions.length) return [];
+      return (db.prepare(`SELECT id, user_id, action, detail, at FROM audit WHERE action IN (${actions.map(() => "?").join(", ")}) ORDER BY at DESC, id DESC LIMIT ?`).all(...actions, limit) as Row[]).map(auditRow);
     },
 
     async usersWithAudit(actions) {

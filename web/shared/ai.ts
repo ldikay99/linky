@@ -25,14 +25,14 @@ export const hasCap = (p: AiProvider, c: AiCapability) => AI_CAPS[p].includes(c)
 
 /** Modelo de conversación sugerido si el admin no elige otro. */
 export const AI_DEFAULT_MODEL: Record<AiProvider, string> = {
-  openai: "gpt-5",
+  openai: "gpt-6.2-sol",
   anthropic: "claude-sonnet-5-5",
-  gemini: "gemini-2.5-pro",
-  vertex: "gemini-2.5-pro",
-  deepseek: "deepseek-chat",
+  gemini: "gemini-3.8-flash",
+  vertex: "gemini-3.8-flash",
+  deepseek: "deepseek-flash",
 };
 export const AI_EMBED_MODEL: Partial<Record<AiProvider, string>> = { openai: "text-embedding-3-small", gemini: "gemini-embedding-001", vertex: "text-embedding-005" };
-export const AI_DICTATION_MODEL: Partial<Record<AiProvider, string>> = { openai: "gpt-4o-mini-transcribe", gemini: "gemini-2.5-flash", vertex: "gemini-2.5-flash" };
+export const AI_DICTATION_MODEL: Partial<Record<AiProvider, string>> = { openai: "gpt-4o-mini-transcribe", gemini: "gemini-3.5-transcribe", vertex: "gemini-2.5-flash" };
 
 /** Orden de preferencia cuando la tarea está en «Automático» (el principal va primero si la tiene). */
 export const AI_PREFERENCE: Record<"vision" | "embed" | "dictation", readonly AiProvider[]> = {

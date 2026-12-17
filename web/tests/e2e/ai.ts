@@ -22,12 +22,12 @@ export function fakeFetch(log: string[] = []): typeof fetch {
     const h = new Headers(init?.headers);
     const auth = h.get("authorization") ?? h.get("x-api-key") ?? h.get("x-goog-api-key") ?? "";
     if (!Object.values(KEYS).some((k) => auth.endsWith(k))) return json(url.includes("googleapis") ? 400 : 401, { error: { message: "invalid key" } });
-    if (url.startsWith("https://api.openai.com/v1/models")) return json(200, { data: [{ id: "gpt-5" }, { id: "gpt-5-mini" }, { id: "text-embedding-3-small" }, { id: "gpt-4o-mini-transcribe" }] });
+    if (url.startsWith("https://api.openai.com/v1/models")) return json(200, { data: [{ id: "gpt-6.2-sol" }, { id: "gpt-6.1-terra" }, { id: "text-embedding-3-small" }, { id: "gpt-4o-mini-transcribe" }] });
     if (url.startsWith("https://api.anthropic.com/v1/models")) return json(200, { data: [{ id: "claude-sonnet-5-5" }, { id: "claude-haiku-4-5" }] });
     if (url.startsWith("https://generativelanguage.googleapis.com/")) {
-      return json(200, { models: [{ name: "models/gemini-2.5-pro", supportedGenerationMethods: ["generateContent"] }, { name: "models/gemini-2.5-flash", supportedGenerationMethods: ["generateContent"] }, { name: "models/gemini-embedding-001", supportedGenerationMethods: ["embedContent"] }] });
+      return json(200, { models: [{ name: "models/gemini-3.8-flash", supportedGenerationMethods: ["generateContent"] }, { name: "models/gemini-3.5-flash-lite", supportedGenerationMethods: ["generateContent"] }, { name: "models/gemini-embedding-001", supportedGenerationMethods: ["embedContent"] }] });
     }
-    if (url === "https://api.deepseek.com/models") return json(200, { data: [{ id: "deepseek-chat" }, { id: "deepseek-reasoner" }] });
+    if (url === "https://api.deepseek.com/models") return json(200, { data: [{ id: "deepseek-flash" }, { id: "deepseek-v4-pro" }] });
     if (url === "https://api.deepseek.com/user/balance") return json(200, { is_available: true, balance_infos: [{ currency: "USD", total_balance: "12.34", granted_balance: "0.00", topped_up_balance: "12.34" }] });
     return json(404, {});
   }) as typeof fetch;

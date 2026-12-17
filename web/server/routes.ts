@@ -16,7 +16,6 @@ import { NEW_TITLE, closeInterrupted, runTurn, type Deps, type TurnInput } from 
 import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
 import { sniff, sniffAudio } from "./files/sniff.js";
-import { VIDEO_SECONDS } from "./files/video.js";
 import { VIDEO } from "../shared/video.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
@@ -42,6 +41,8 @@ import { registerAdminRoutes } from "./security/admin.js";
 import type { Argon2Params } from "./security/password.js";
 import { createAiHub, isAiHub } from "./ai/hub.js";
 import { registerAiRoutes } from "./ai/routes.js";
+import { createUso } from "./uso/index.js";
+import { registerUsoRoutes } from "./uso/routes.js";
 
 const VERSION = "0.1.0";
 
@@ -85,7 +86,8 @@ export function registerRoutes(
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
   const ai = isAiHub(input.ai) ? input.ai : createAiHub({ config: input.config, store: input.store, base: input.ai });
-  const deps = { ...input, ai, connections: connectors.lines };
+  const uso = createUso({ config: input.config, store: input.store, ai, files: input.files });
+  const deps = { ...input, ai, uso, connections: connectors.lines };
   const { store, files, workspaces, config } = deps;
   const platform = deps.platform ?? createPlatform(config, store);
   const hours = deps.hours ?? createHoursReports();
@@ -96,6 +98,7 @@ export function registerRoutes(
     store,
     tenancy: config.tenancy,
     ai,
+    uso,
     workspaceFor: (u) => workspaces.forUser(u),
     log: app.log,
     ...deps.workOptions,
@@ -207,7 +210,8 @@ export function registerRoutes(
   app.get("/api/memory", async (req) => {
     const u = user(req);
     return {
-      facts: (await store.memories(u.id, "fact", 500)).map((m) => ({ id: m.id, text: m.text, createdAt: m.createdAt })),
+      // ignorado: quiere cambiar quién es Linky o sus reglas, así que no se usa; la persona decide si lo borra.
+      facts: (await store.memories(u.id, "fact", 500)).map((m) => ({ id: m.id, text: m.text, createdAt: m.createdAt, ...(uso.ignorado(m.text) ? { ignorado: true } : {}) })),
       chunks: await store.countMemories(u.id, "chunk"),
       semantic: deps.memory.semantic,
     };
@@ -216,6 +220,7 @@ export function registerRoutes(
   app.post("/api/memory", perMinute(30), async (req, reply) => {
     const body = parse(memorySchema, req.body, reply);
     if (!body) return;
+    if (!(await uso.guardable(user(req).id, body.text))) return bad(reply, MSG.memoryIdentity, 422);
     const r = await deps.memory.remember(user(req).id, body.text);
     if (!r.ok) return bad(reply, r.reason === "secreto" ? MSG.memorySecret : MSG.memoryEmpty);
     return { ok: true, id: r.id, duplicate: Boolean(r.duplicate) };
@@ -393,13 +398,6 @@ export function registerRoutes(
 
   // Cuánto puede durar un video. La interfaz lo pregunta al elegir el archivo: si el admin lo cambió hace un momento, ya rige.
   app.get("/api/files/video-limit", async () => ({ seconds: await files.videoSeconds() }));
-  app.put("/api/admin/files/video-limit", { config: { role: "admin" as const, rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = parse(Schemas.videoLimit, req.body, reply);
-    if (!body) return;
-    await store.setPlatformSetting(VIDEO_SECONDS, String(body.seconds));
-    await store.audit(user(req).id, "admin.video.limit", `${body.seconds} s`);
-    return { seconds: body.seconds };
-  });
 
   app.get<{ Params: { id: string }; Querystring: { download?: string } }>("/api/files/:id", async (req, reply) => {
     const id = parse(Schemas.id, req.params.id, reply);
@@ -407,6 +405,9 @@ export function registerRoutes(
     const f = await files.read(user(req).id, id);
     if (!f) return bad(reply, MSG.fileNotFound, 404);
     const disposition = req.query.download === "1" ? "attachment" : "inline";
+    // Un SVG se muestra escrito de nuevo solo con lo que dibuja; la descarga es el archivo tal como llegó.
+    const drawn = disposition === "inline" && f.row.mediaType === "image/svg+xml" ? await files.view(user(req).id, id, "m0") : undefined;
+    if (drawn === null) return bad(reply, MSG.fileOpen, 415);
     return reply
       .header("Content-Type", f.row.mediaType)
       .header("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(f.row.name)}`)
@@ -415,7 +416,7 @@ export function registerRoutes(
       // Un adjunto nunca ejecuta nada (SVG con scripts, PDF con JS, etc.).
       .header("Content-Security-Policy", "default-src 'none'; img-src 'self' data: blob:; style-src 'unsafe-inline'; sandbox")
       .header("Cross-Origin-Resource-Policy", "same-origin")
-      .send(f.bytes);
+      .send(drawn ? Buffer.from(drawn.bytes) : f.bytes);
   });
 
   app.get<{ Params: { id: string } }>("/api/files/:id/preview", async (req, reply) => {
@@ -626,10 +627,11 @@ export function registerRoutes(
   // ---- personas (solo admin)
   registerAdminRoutes(app, { store, passwordParams: deps.passwordParams, onDisabled: (id) => (work.live.drop(id), jobs.stopAll(id, "stop")) });
   registerWorkRoutes(app, work);
-  registerAzureRoutes(app, { store, workspaces, requests: work.people.requests });
+  registerAzureRoutes(app, { store, workspaces, requests: work.people.requests, uso });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });
+  registerUsoRoutes(app, { store, config, uso });
   return { jobs, work, reminders, google, keepRipor };
 }

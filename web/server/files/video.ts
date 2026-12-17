@@ -11,9 +11,6 @@ import type { Isolate } from "./isolate.js";
 
 const KNOWN_MAX = 500;
 
-/** Nombre del ajuste de la plataforma con la duración máxima que puso el admin. */
-export const VIDEO_SECONDS = "video.segundos";
-
 export function createVideos(isolate: Isolate, maxSeconds: () => Promise<number>) {
   /** Cuánto dura cada uno, para no abrirlo en cada turno del chat. */
   const known = new Map<string, number>();

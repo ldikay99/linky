@@ -27,8 +27,9 @@ import type { KeyRing } from "../security/crypto.js";
 import type { FileDoc, FileDocBody, FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
 import { isUuid } from "../store/types.js";
 import { createViews, type ViewReply } from "./views.js";
-import { VIDEO_SECONDS, createVideos, videoNote } from "./video.js";
-import { VIDEO } from "../../shared/video.js";
+import { createVideos, videoNote } from "./video.js";
+import { USO_TOPES } from "../../shared/limits.js";
+import { readTope } from "../uso/topes.js";
 import { createIsolate, IsolateError, type IsolateOptions } from "./isolate.js";
 import { extOf, inspect, nameFor, safeName } from "./sniff.js";
 import { parseDelimited as parseDelimitedRows, readText } from "./extract/text.js";
@@ -103,7 +104,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   const isolate = createIsolate(opts.isolate);
   const views = createViews(isolate);
   /** Cuánto puede durar un video: lo que puso el admin o, si no lo ha cambiado, lo del servidor. */
-  const videoSeconds = async () => Number(await store.platformSetting(VIDEO_SECONDS)) || (opts.videoSeconds ?? VIDEO.seconds.default);
+  const videoSeconds = () => readTope(store, "video", opts.videoSeconds ?? USO_TOPES.video.def);
   const videos = createVideos(isolate, videoSeconds);
 
   /** Carpeta de la persona: no revela su id y solo se calcula con su clave. */

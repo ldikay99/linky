@@ -3,6 +3,7 @@
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
+import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
 import type { GridHit } from "../../shared/fileView";
@@ -82,7 +83,7 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
   return data;
 }
 
-export type MemoryFact = { id: string; text: string; createdAt: number };
+export type MemoryFact = { id: string; text: string; createdAt: number; /** Quiere cambiar quién es Linky o sus reglas: no se usa. */ ignorado?: boolean };
 
 /** Rutas de acceso: un 401 aquí es la respuesta (credenciales), no una sesión vencida que renovar. */
 async function authRequest<T>(url: string, body: unknown): Promise<T> {
@@ -140,6 +141,9 @@ export const api = {
   aiSettings: (s: AiSettings) => request<{ ok: true; message: string; view: AiAdminView }>("PATCH", "/api/admin/ai/settings", s),
   aiBalance: () => request<AiBalance[]>("GET", "/api/admin/ai/balance"),
   aiUsage: (days: number) => request<AiUsageReport>("GET", `/api/admin/ai/usage?days=${days}`),
+  uso: () => request<UsoAdmin>("GET", "/api/admin/uso"),
+  usoTopes: (t: Topes) => request<UsoAdmin>("PUT", "/api/admin/uso/topes", t),
+  miUso: () => request<UsoPropio>("GET", "/api/me/uso"),
   runBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/run", {}),
   testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
 
@@ -172,7 +176,6 @@ export const api = {
   bridgeLap: (body: { correo: string; version: number; entregas: unknown[] }) => request<BrowserLap>("POST", "/api/connectors/google/puente/lap", body),
   bridgeDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/puente/disconnect", {}),
   videoLimit: () => request<{ seconds: number }>("GET", "/api/files/video-limit"),
-  saveVideoLimit: (seconds: number) => request<{ seconds: number }>("PUT", "/api/admin/files/video-limit", { seconds }),
   bridgeSetup: () => request<BridgeSetup>("GET", "/api/admin/google/bridge"),
   saveBridge: (url: string) => request<{ ok: true }>("PUT", "/api/admin/google/bridge", { url }),
   sheets: () => request<SheetsView>("GET", "/api/sheets"),

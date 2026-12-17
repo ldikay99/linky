@@ -1,10 +1,8 @@
 /**
- * Videos de evidencia: los topes y cómo se comprime cada uno. El navegador de la persona lo comprime antes de subirlo
+ * Videos de evidencia: los topes (la duración la pone el admin: `USO_TOPES.video`) y cómo se comprime cada uno. El navegador de la persona lo comprime antes de subirlo
  * (client/src/features/chat/video/) y el servidor comprueba el resultado con los mismos topes (server/files/video.ts).
  */
 export const VIDEO = {
-  /** Duración máxima en segundos: la cambia el admin en el panel, entre `min` y `max` (o LINKY_WEB_VIDEO_SECONDS). */
-  seconds: { default: 180, min: 30, max: 600 },
   perMessage: 2,
   /** Lado mayor del resultado, y el que recibe el servidor. */
   longSide: 2560,

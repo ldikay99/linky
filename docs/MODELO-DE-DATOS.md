@@ -567,7 +567,8 @@ Un recordatorio se borra cuando el día queda completo (la revisión siguiente y
 
 Índices: `audit_at` y `audit_user (user_id, at DESC) WHERE user_id IS NOT NULL` (consulta del admin). El disparador
 `audit_no_update` (función `audit_append_only()`) impide modificar filas; borrar queda permitido para la purga por
-plazo (pendiente).
+plazo (pendiente). El registro de uso del asistente son las filas `uso.bloqueado` y `uso.sin_revisar`, con `<categoría> · <dónde>` en
+`detail`.
 
 ### secret_access — accesos a secretos
 
@@ -667,7 +668,7 @@ USING (user_id = linky_current_user()) WITH CHECK (user_id = linky_current_user(
 
 `people_messages` (migración 0014) y `leader_requests` (0013) usan la política `solo_las_dos_personas`:
 `USING (linky_current_user() IN (from_user, to_user))`, así que lo ven quien escribe y quien recibe, y nadie más. `sheet_shares` (0017) la ven las dos personas, pero solo quien comparte la crea, la
-cambia o la quita. `platform_settings` (0017) guarda ajustes del admin, sin datos de personas ni secretos, y no tiene RLS.
+cambia o la quita. `platform_settings` (0017) guarda ajustes del admin (la dirección del puente de Google y los topes de uso, `uso.topes`), sin datos de personas ni secretos, y no tiene RLS.
 
 `linky_current_user()` lee `linky.user_id` de la transacción. La web abre cada operación de una persona con
 `BEGIN` y `set_config('linky.user_id', <id>, true)` (solo dura esa transacción, así un cliente del pool no hereda a

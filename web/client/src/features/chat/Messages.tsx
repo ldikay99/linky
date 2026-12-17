@@ -259,7 +259,21 @@ function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen }: { 
   );
 }
 
-function Notice({ part, onAction }: { part: NoticePart; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void }) {
+/** `old`: ya hay mensajes después; seguir desde aquí no aplica. */
+function Notice({ part, old, onAction }: { part: NoticePart; old: boolean; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void }) {
+  if (part.action === "continue") {
+    return (
+      <div className={`notice notice--${part.tone} notice--continue`}>
+        <Icon name="info" size={16} />
+        <span>{part.text}</span>
+        {!old && (
+          <Button size="sm" onClick={() => onAction("continue")}>
+            Continuar
+          </Button>
+        )}
+      </div>
+    );
+  }
   if (part.action) {
     return (
       <button type="button" className={`notice notice--${part.tone} notice--action`} onClick={() => onAction(part.action!, part.chatId)}>
@@ -325,7 +339,7 @@ function copyText(m: UiMessage) {
   return (m.parts ?? []).filter((p) => p.type === "text").map((p) => (p as { text: string }).text).join("\n\n");
 }
 
-export const Message = memo(function Message({ m, streaming, busy, onDecide, onOpen, onAction, evidence, onEvidence }: { m: UiMessage; streaming: boolean; busy: boolean; onDecide: (id: string, a: boolean) => void; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void> }) {
+export const Message = memo(function Message({ m, last, streaming, busy, onDecide, onOpen, onAction, evidence, onEvidence }: { m: UiMessage; /** Es el último del chat. */ last: boolean; streaming: boolean; busy: boolean; onDecide: (id: string, a: boolean) => void; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void> }) {
   const toast = useToast();
   if (m.role === "user") {
     return (
@@ -364,7 +378,7 @@ export const Message = memo(function Message({ m, streaming, busy, onDecide, onO
             case "approval":
               return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} evidence={evidence} onEvidence={onEvidence} onOpen={onOpen} />;
             case "notice":
-              return <Notice key={i} part={p} onAction={onAction} />;
+              return <Notice key={i} part={p} old={!last || busy} onAction={onAction} />;
             case "file":
               return <DocumentCard key={p.file.id} part={p} onOpen={(a) => onOpen(a, made)} />;
           }

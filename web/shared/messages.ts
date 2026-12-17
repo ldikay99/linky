@@ -69,7 +69,6 @@ export const MSG = {
   fileDamaged: (name: string) => `No se pudo leer «${name}»: parece dañado o incompleto.`,
   videoLong: (name: string, seconds: number, max: number) => `«${name}» dura ${clockOf(seconds)} y el máximo es ${clockOf(max)}. Recorta la parte que sirve de evidencia.`,
   tooManyVideos: `Máximo ${VIDEO.perMessage} videos por mensaje.`,
-  videoSeconds: `Entre ${clockOf(VIDEO.seconds.min)} y ${clockOf(VIDEO.seconds.max)}.`,
   videoDamaged: (name: string) => `No se pudo abrir «${name}» como video: está dañado, incompleto o en un formato antiguo. Si lo puedes reproducir en tu equipo, expórtalo como MP4 y súbelo de nuevo.`,
   videoCodec: (name: string, mb: number) => `Tu navegador no puede abrir el formato de «${name}» y así pesa demasiado. Expórtalo como MP4 (H.264) de menos de ${mb} MB, o inténtalo desde Chrome o Edge al día.`,
   videoBrowser: (name: string, mb: number) => `Este navegador no puede comprimir «${name}». Ábrelo desde Chrome, Edge o Firefox al día, o súbelo ya en MP4 de menos de ${mb} MB.`,
@@ -109,6 +108,7 @@ export const MSG = {
   memoryEmpty: "Escribe qué debe recordar Linky.",
   memoryTooLong: `Máximo ${formatCount(LIMITS.memoryChars)} caracteres por recuerdo.`,
   memorySecret: "Eso parece una clave o un token. Linky no guarda secretos en la memoria.",
+  memoryIdentity: "La memoria es para formato y costumbres de trabajo: no cambia quién es Linky, sus reglas, permisos ni temas.",
   memoryNotFound: "Ese recuerdo ya no existe.",
 
   // dictado

@@ -21,12 +21,12 @@ import type { AiStatus } from "../../shared/protocol.js";
 import type { Config, ProviderId } from "../config.js";
 
 const DEFAULT_MODEL: Record<Exclude<ProviderId, "none">, string> = {
-  openai: "gpt-5",
+  openai: "gpt-6.2-sol",
   anthropic: "claude-sonnet-5-5",
-  google: "gemini-2.5-pro",
-  vertex: "gemini-2.5-pro",
+  google: "gemini-3.8-flash",
+  vertex: "gemini-3.8-flash",
   mistral: "mistral-large-latest",
-  deepseek: "deepseek-chat",
+  deepseek: "deepseek-flash",
 };
 
 const REQUIRED_ENV: Record<Exclude<ProviderId, "none">, string[]> = {

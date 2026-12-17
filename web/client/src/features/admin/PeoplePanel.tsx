@@ -16,7 +16,6 @@ import { Button, Field, IconButton, Input, Overlay, PasswordInput, Select, Spinn
 import { IncorporationPanel } from "./IncorporationPanel";
 import { BridgePanel } from "./BridgePanel";
 import { PlatformPanel } from "./PlatformPanel";
-import { VideoLimitPanel } from "./VideoLimitPanel";
 
 const SECRET: Record<string, string> = {
   "azure.pat": "Token de Azure DevOps",
@@ -235,7 +234,6 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
           {tab === "platform" ? (
             <>
               <PlatformPanel active={open} />
-              <VideoLimitPanel active={open} />
               <BridgePanel active={open} />
             </>
           ) : tab === "onboarding" ? (

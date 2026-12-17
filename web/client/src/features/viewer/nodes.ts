@@ -6,19 +6,22 @@
 import { chartAlt, type ChartIR } from "../../../../shared/documents";
 import { chartScene } from "../../../../shared/chartScene";
 import type { StyleMap, VNode } from "../../../../shared/fileView";
+import { safeCss, safeLink } from "../../../../shared/markup";
 
 const SVG = "http://www.w3.org/2000/svg";
 const MATH = "http://www.w3.org/1998/Math/MathML";
-const HTML_TAGS = new Set("div span p h1 h2 h3 h4 h5 h6 a br hr img sup sub table colgroup col tbody tr td".split(" "));
+const HTML_TAGS = new Set("div span p h1 h2 h3 h4 h5 h6 a br hr img sup sub table colgroup col thead tbody tfoot tr td th caption ul ol li dl dt dd blockquote pre code b strong i em u s small".split(" "));
 const SVG_TAGS = new Set("svg g path rect image defs pattern linearGradient radialGradient stop marker".split(" "));
 const MATH_TAGS = new Set("math mrow mi mn mo mfrac msup msub msubsup msqrt mroot munder mover munderover mtable mtr mtd".split(" "));
-const PLAIN = new Set(["colspan", "rowspan", "alt", "role", "aria-label", "aria-hidden", "display"]);
+const PLAIN = new Set(["colspan", "rowspan", "role", "aria-hidden", "display"]);
+/** Texto para quien no ve la pantalla: se pone tal cual. */
+const SAID = new Set(["alt", "aria-label"]);
 const DRAWN = new Set("id d x y x1 y1 x2 y2 cx cy r width height viewBox fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-dasharray stroke-linecap stroke-linejoin marker-start marker-end offset stop-color stop-opacity patternUnits refX refY markerWidth markerHeight orient preserveAspectRatio aria-hidden".split(" "));
 /** Señas para el reparto en páginas: quedan como `data-*`. */
 const MARKS = new Set("keep lines brk sb tabs tab hd whole f fn at to pg col ax ay rx ry aw ah".split(" "));
 
 /** Un valor de estilo o de trazo: sin direcciones (salvo a un degradado del mismo dibujo), sin reglas nuevas. */
-const unsafe = (v: string) => /[{}<>\\@]|expression|\/\*/i.test(v) || /url\((?!#g\d+\))/i.test(v);
+const unsafe = (v: string) => !safeCss(v, true);
 
 export class Painter {
   readonly sheet = new CSSStyleSheet();
@@ -61,12 +64,14 @@ export class Painter {
       const v = String(raw);
       if (k === "m") this.picture(el, v);
       else if (k === "href") {
-        if (/^(https?:|mailto:)/i.test(v)) {
-          el.setAttribute("href", v);
+        const to = safeLink(v);
+        if (to && tag === "a") {
+          el.setAttribute("href", to);
           el.setAttribute("target", "_blank");
           el.setAttribute("rel", "noopener noreferrer nofollow");
         }
       } else if (MARKS.has(k) && !drawn) el.dataset[k] = v;
+      else if (SAID.has(k)) el.setAttribute(k, v);
       else if ((drawn ? DRAWN : PLAIN).has(k) && !unsafe(v)) el.setAttribute(k, v);
     }
     for (let i = 3; i < node.length; i++) this.build(node[i] as VNode, el);

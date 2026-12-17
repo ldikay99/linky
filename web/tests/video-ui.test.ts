@@ -6,6 +6,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, type TestContext } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import type { BrowserContextOptions, Page } from "playwright-core";
+import { USO_TOPES } from "../shared/limits.js";
 import { MSG } from "../shared/messages.js";
 import type { Ai } from "../server/ai/providers.js";
 import { readVideo } from "../server/files/extract/video.js";
@@ -91,6 +92,8 @@ async function open(ctx: TestContext, options: BrowserContextOptions = {}) {
   return { a, admin, user, page, context, script, seen, errors, uploads, files, scratch: a.workspaces.forUser((await a.store.userById(user.id))!).scratchDir, chips: page.locator(".composer__files .chip"), input: page.locator('input[type="file"]'), box: page.getByRole("textbox", { name: "Mensaje" }) };
 }
 
+const limit = async (w: Awaited<ReturnType<typeof open>>, video: number) => (await w.admin.req("PUT", "/api/admin/uso/topes", { ...Object.fromEntries(Object.entries(USO_TOPES).map(([k, v]) => [k, v.def])), video })).status;
+
 describe("videos desde la interfaz (navegador sin ventana)", () => {
   it("uno más pesado que el límite se comprime aquí mientras el chat sigue; se quita el sonido, se ve y va a una Task con su permiso", async (ctx) => {
     const w = await open(ctx);
@@ -162,7 +165,7 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
   it("uno más largo que el máximo no empieza: dice cuánto dura y se recorta ahí mismo, sin subir el original", async (ctx) => {
     const w = await open(ctx);
     const { page, input } = w;
-    expect((await w.admin.req("PUT", "/api/admin/files/video-limit", { seconds: 30 })).status).toBe(200);
+    expect((await limit(w, 30))).toBe(200);
     await input.setInputFiles([mp4("justo.mp4", await videoOf(30))]);
     await page.locator(".chip--done").waitFor();
     await page.getByRole("button", { name: "Quitar justo.mp4" }).click();
@@ -238,7 +241,7 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
   it("cancelar a mitad no deja nada subido ni trabajando, y en un celular (emulado) cabe todo", async (ctx) => {
     const w = await open(ctx, { viewport: { width: 390, height: 780 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 });
     const { page, input } = w;
-    expect((await w.admin.req("PUT", "/api/admin/files/video-limit", { seconds: 60 })).status).toBe(200);
+    expect((await limit(w, 60))).toBe(200);
     const clip = await videoOf(58, { fps: 15, pad: 40_000 });
     await input.setInputFiles([mp4("grabacion.mp4", clip)]);
     await page.getByText(/Comprimiendo|Revisando/).waitFor();
@@ -272,16 +275,18 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
     await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);
     await page.getByRole("button", { name: "Entrar" }).click();
     await page.locator(".user-btn").click();
-    await page.getByRole("menuitem", { name: "Personas" }).click();
-    await page.getByRole("tab", { name: "Plataforma" }).click();
-    const slider = page.getByRole("slider", { name: "Duración máxima de un video" });
-    await expect.poll(() => slider.isEnabled()).toBe(true);
-    expect(await slider.inputValue()).toBe("180");
-    await slider.fill("300");
-    const panel = page.locator(".platform__card", { hasText: "Videos de evidencia" });
-    await panel.getByRole("button", { name: "Guardar" }).click();
-    await page.getByText("Los videos pueden durar hasta 5:00.").waitFor();
-    await panel.scrollIntoViewIfNeeded();
+    await page.getByRole("menuitem", { name: "Inteligencia artificial" }).click();
+    const panel = page.getByRole("dialog", { name: "Inteligencia artificial" });
+    const field = panel.getByLabel("Segundos por video");
+    await field.waitFor();
+    expect(await field.inputValue()).toBe("180");
+    await field.fill("20");
+    await panel.getByRole("button", { name: "Guardar topes" }).click();
+    await panel.getByText("Segundos por video: un número entero de 30 a 600.").waitFor();
+    await field.fill("300");
+    await panel.getByRole("button", { name: "Guardar topes" }).click();
+    await page.getByText("Guardado. Rige desde el próximo mensaje.").waitFor();
+    await field.scrollIntoViewIfNeeded();
     await shot(page, "video-7-admin");
     expect((await w.admin.req("GET", "/api/files/video-limit")).body).toEqual({ seconds: 300 });
   }, 300_000);

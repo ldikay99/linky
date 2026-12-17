@@ -10,7 +10,9 @@ import { VIDEO, clockOf, maybeVideo, planVideo, tooLong } from "../shared/video.
 import { readVideo } from "../server/files/extract/video.js";
 import { createFiles } from "../server/files/files.js";
 import { describeAttachment } from "../server/files/describe.js";
-import { VIDEO_SECONDS } from "../server/files/video.js";
+import { saveTopes } from "../server/uso/topes.js";
+import { USO_TOPES } from "../shared/limits.js";
+import type { Topes } from "../shared/uso.js";
 import { loadConfig } from "../server/config.js";
 import type { Ai } from "../server/ai/providers.js";
 import { HOST, ORIGIN, addMember, bootstrapAdmin, makeApp, type App, type Browser } from "./harness.js";
@@ -23,6 +25,7 @@ afterEach(closeTestStores);
 
 const refused = (p: Promise<unknown>) => p.then(() => null, (e: Error & { statusCode?: number }) => ({ status: e.statusCode, message: e.message }));
 const MB = 1024 * 1024;
+const DEF = Object.fromEntries(Object.entries(USO_TOPES).map(([k, v]) => [k, v.def])) as Topes;
 
 describe("cómo se comprime cada video", () => {
   const screen = { width: 1920, height: 1080, fps: 30, seconds: 60, screen: true };
@@ -36,7 +39,7 @@ describe("cómo se comprime cada video", () => {
   });
 
   it("con la duración máxima siempre cabe, y en el peor caso baja la resolución solo hasta donde se lee", () => {
-    for (const seconds of [VIDEO.seconds.default, VIDEO.seconds.max]) {
+    for (const seconds of [USO_TOPES.video.def, USO_TOPES.video.max]) {
       for (const v of [screen, camera]) {
         const p = planVideo({ ...v, seconds }, 25 * MB, { constant: false })!;
         expect(((p.bitrate + VIDEO.audioBitrate) * seconds) / 8).toBeLessThan(25 * MB);
@@ -74,7 +77,7 @@ describe.each(BACKENDS)("el servidor comprueba lo que llega (%s)", (backend) => 
     const ok = await files.save(user.id, "revision.mp4", await videoOf(30, { audio: true }));
     expect(ok).toMatchObject({ kind: "video", mediaType: "video/mp4", note: "0:30 · solo evidencia" });
     expect(await refused(files.save(user.id, "revision.mp4", await videoOf(31)))).toEqual({ status: 422, message: MSG.videoLong("revision.mp4", 31, 30) });
-    await t.store.setPlatformSetting(VIDEO_SECONDS, "60");
+    await saveTopes(t.store, { ...DEF, video: 60 });
     expect(await files.save(user.id, "revision.mp4", await videoOf(31))).toMatchObject({ note: "0:31 · solo evidencia" });
     expect((await t.store.fileUsage(user.id)).files).toBe(2);
   });
@@ -183,9 +186,9 @@ describe("rutas", () => {
     const admin = await bootstrapAdmin(a);
     const { browser: person } = await addMember(a, admin, "persona@ejemplo.com");
     expect((await person.req("GET", "/api/files/video-limit")).body).toEqual({ seconds: 180 });
-    expect((await person.req("PUT", "/api/admin/files/video-limit", { seconds: 600 })).status).toBe(403);
-    for (const seconds of [29, 601, 45.5, "60", null]) expect((await admin.req("PUT", "/api/admin/files/video-limit", { seconds })).body, String(seconds)).toEqual({ error: MSG.videoSeconds });
-    for (const seconds of [600, 30]) expect((await admin.req("PUT", "/api/admin/files/video-limit", { seconds })).body).toEqual({ seconds });
+    expect((await person.req("PUT", "/api/admin/uso/topes", { ...DEF, video: 600 })).status).toBe(403);
+    for (const video of [29, 601, 45.5, "60", null]) expect((await admin.req("PUT", "/api/admin/uso/topes", { ...DEF, video })).body.error, String(video)).toBe("Segundos por video: un número entero de 30 a 600.");
+    for (const video of [600, 30]) expect((await admin.req("PUT", "/api/admin/uso/topes", { ...DEF, video })).body).toMatchObject({ topes: { video } });
     expect((await person.req("GET", "/api/files/video-limit")).body).toEqual({ seconds: 30 });
     expect(await upload(a, person, "largo.mp4", await videoOf(40))).toEqual({ status: 422, body: { error: MSG.videoLong("largo.mp4", 40, 30) } });
   });
@@ -212,7 +215,8 @@ describe("rutas", () => {
 
   it("la duración inicial sale del entorno, dentro de los mismos límites", () => {
     expect(loadConfig({}).files.videoSeconds).toBe(180);
-    expect(loadConfig({ LINKY_WEB_VIDEO_SECONDS: "90" }).files.videoSeconds).toBe(90);
+    const set = loadConfig({ LINKY_WEB_VIDEO_SECONDS: "90" });
+    expect([set.files.videoSeconds, set.ai.topes.video]).toEqual([90, 90]);
     for (const bad of ["29", "601", "x"]) expect(() => loadConfig({ LINKY_WEB_VIDEO_SECONDS: bad })).toThrow();
   });
 });
