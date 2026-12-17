@@ -179,7 +179,7 @@ describe("archivos desde la interfaz (navegador sin ventana)", () => {
     await page.getByRole("option").first().click();
     await second.locator(".evidence__item").nth(1).waitFor();
     expect(await first.locator(".evidence__item").count()).toBe(0);
-    expect(await first.innerText()).toContain("Esta Task no lleva fotos");
+    expect(await first.innerText()).toContain("Esta Task no lleva evidencias");
     expect(await second.locator(".evidence__item").allInnerTexts()).toEqual([expect.stringContaining("captura-reporte.jpg"), expect.stringContaining("captura-tablero.png")]);
     expect(await second.innerText()).toMatch(/2 imagen\(es\)/);
     await shot(page, "linky-archivos-17-5-foto-pasada-a-otra-task");

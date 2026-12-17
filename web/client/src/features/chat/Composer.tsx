@@ -5,7 +5,8 @@ import { MSG } from "../../../../shared/messages";
 import type { Attachment, PermissionMode } from "../../../../shared/protocol";
 import { LIMITS } from "../../../../shared/schemas";
 import { ARCHIVE_EXT, archiveKind } from "../../../../shared/archives";
-import { ApiError, uploadFile } from "../../api";
+import { VIDEO } from "../../../../shared/video";
+import { ApiError, api, uploadFile } from "../../api";
 import { getFile, seedFile } from "../../fileCache";
 import { Tooltip } from "../../ui/floating";
 import { Icon, kindIcon } from "../../ui/icons";
@@ -14,6 +15,8 @@ import { SignaturePad } from "../documents/SignaturePad";
 import { optimizeImage } from "./optimize";
 import { PermissionPicker } from "./PermissionPicker";
 import { useVoice } from "./useVoice";
+import { TrimDialog } from "./video/TrimDialog";
+import { VideoError, isVideo, prepareVideo, withoutAudio, type VideoProgress } from "./video/video";
 
 type Pending = {
   key: string;
@@ -29,7 +32,22 @@ type Pending = {
   /** Copia que guardó el servidor cuando convirtió la imagen (HEIC, TIFF…): es de la caché, no se libera aquí. */
   convertedUrl?: string;
   ctrl: AbortController;
+  /** Un video: se comprime aquí antes de subirlo y se puede seguir usando el chat mientras tanto. */
+  video?: {
+    progress?: VideoProgress;
+    /** El comprimido, con su sonido si lo tiene. */
+    full?: File;
+    audio?: boolean;
+    lostAudio?: boolean;
+    mute?: boolean;
+    trim?: { start: number; end: number };
+    /** Dura más de lo permitido: espera a que la persona lo recorte. */
+    long?: { seconds: number; max: number };
+  };
 };
+
+/** Un video que todavía se está preparando no impide enviar lo demás: se queda en el cuadro para el siguiente mensaje. */
+const brewing = (p: Pending) => Boolean(p.video) && (p.status === "preparing" || p.status === "uploading" || Boolean(p.video?.long));
 
 export type ComposerHandle = { addFiles: (files: File[]) => void; setText: (t: string) => void; focus: () => void };
 
@@ -58,6 +76,8 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   /** Tramo provisional del dictado [inicio, fin) dentro del texto: se resalta hasta que se confirma. */
   const [mark, setMark] = useState<[number, number] | null>(null);
   const [signing, setSigning] = useState(false);
+  /** El video que se está recortando. */
+  const [trimming, setTrimming] = useState<string | null>(null);
   const toast = useToast();
 
   const voice = useVoice(stt, {
@@ -166,7 +186,12 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
     el.style.height = `${Math.min(el.scrollHeight, window.innerHeight * 0.4)}px`;
   }, [text]);
 
-  const patch = (key: string, p: Partial<Pending>) => setPending((list) => list.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  // `pendingRef` va al día sin esperar a que React pinte: dos videos que se eligen juntos se cuentan bien.
+  const patch = (key: string, p: Partial<Pending>) => {
+    pendingRef.current = pendingRef.current.map((x) => (x.key === key ? { ...x, ...p } : x));
+    setPending((list) => list.map((x) => (x.key === key ? { ...x, ...p } : x)));
+  };
+  const patchVideo = (key: string, v: Partial<NonNullable<Pending["video"]>>) => patch(key, { video: { ...pendingRef.current.find((x) => x.key === key)?.video, ...v } });
 
   /** Optimiza (si es imagen grande) y sube; si se detiene o se cae la red, reintenta una vez sola. */
   const upload = useCallback(
@@ -182,7 +207,35 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
         toast("error", message);
         return;
       }
-      const { file, optimized } = await optimizeImage(original).catch(() => ({ file: original, optimized: false }));
+      let ready: { file: File; optimized: boolean } | null = null;
+      if (await isVideo(original).catch(() => false)) {
+        const mine = pendingRef.current.find((x) => x.key === key);
+        if (!mine || ctrl.signal.aborted) return;
+        if (pendingRef.current.filter((x) => x.key !== key && x.status !== "error" && (x.video || x.att?.kind === "video")).length >= VIDEO.perMessage) {
+          patch(key, { status: "error", error: MSG.tooManyVideos, retryable: false });
+          toast("error", `${original.name}: ${MSG.tooManyVideos}`);
+          return;
+        }
+        patchVideo(key, { long: undefined, progress: { stage: "waiting" } });
+        try {
+          const { seconds } = await api.videoLimit();
+          const v = await prepareVideo(original, { mb: maxUploadMb, seconds }, mine.video?.trim, ctrl.signal, (progress) => patchVideo(key, { progress }));
+          if (v) {
+            patchVideo(key, { progress: undefined, full: v.file, audio: v.audio, lostAudio: v.lostAudio });
+            const mute = pendingRef.current.find((x) => x.key === key)?.video?.mute;
+            ready = { file: mute && v.audio ? await withoutAudio(v.file, ctrl.signal) : v.file, optimized: v.compressed };
+          } else patch(key, { video: undefined });
+        } catch (e) {
+          if (ctrl.signal.aborted) return;
+          const known = e instanceof VideoError || e instanceof ApiError ? (e as Error).message : MSG.videoFailed(original.name);
+          const long = e instanceof VideoError ? e.long : undefined;
+          patch(key, { status: "error", error: known, retryable: !(e instanceof VideoError) || e.retryable });
+          patchVideo(key, { progress: undefined, long });
+          if (!long) toast("error", known);
+          return;
+        }
+      }
+      const { file, optimized } = ready ?? (await optimizeImage(original).catch(() => ({ file: original, optimized: false })));
       if (ctrl.signal.aborted) return;
       if (file.size > maxUploadMb * 1024 * 1024) {
         patch(key, { status: "error", error: MSG.fileTooBig(maxUploadMb) });
@@ -193,7 +246,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
         try {
           const att = await uploadFile(file, (r) => patch(key, { progress: r }), ctrl.signal);
           // Si el servidor convirtió la imagen (HEIC, TIFF…), lo guardado ya no es este archivo: se pide ya convertido.
-          if (att.note) void getFile(att.id).then((e) => patch(key, { convertedUrl: e.url }), () => undefined);
+          if (att.note && att.kind === "image") void getFile(att.id).then((e) => patch(key, { convertedUrl: e.url }), () => undefined);
           else seedFile(att.id, file); // el visor abre al instante, sin volver a descargar
           patch(key, { status: "done", att, progress: 1 });
           return;
@@ -216,15 +269,9 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
 
   const addFiles = useCallback(
     (files: File[]) => {
-      const max = maxUploadMb * 1024 * 1024;
       let room = LIMITS.attachments - pendingRef.current.filter((p) => p.status !== "error").length;
       const added: Pending[] = [];
       for (const file of files) {
-        // Las imágenes grandes se reducen antes de subir; el resto debe caber tal cual.
-        if (file.size > max && !/^image\/(jpeg|png|webp|bmp|avif)$/.test(file.type)) {
-          toast("error", `${file.name}: ${MSG.fileTooBig(maxUploadMb)}`);
-          continue;
-        }
         if (room <= 0) {
           toast("error", MSG.tooManyAttachments);
           break;
@@ -238,7 +285,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       setPending((p) => [...p, ...added]);
       for (const a of added) void upload(a.key, a.file, a.ctrl);
     },
-    [maxUploadMb, toast, upload],
+    [toast, upload],
   );
 
   const retry = (p: Pending) => {
@@ -246,6 +293,38 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
     patch(p.key, { ctrl });
     void upload(p.key, p.file, ctrl);
   };
+
+  /** Con o sin sonido. Mientras se comprime solo se anota; ya listo, se cambia en un instante y se sube de nuevo. */
+  const toggleSound = async (p: Pending) => {
+    const mute = !p.video?.mute;
+    patchVideo(p.key, { mute });
+    if (p.status !== "done" || !p.video?.full) return;
+    const ctrl = new AbortController();
+    patch(p.key, { ctrl, status: "uploading", progress: 0 });
+    try {
+      const file = mute ? await withoutAudio(p.video.full, ctrl.signal) : p.video.full;
+      const att = await uploadFile(file, (r) => patch(p.key, { progress: r }), ctrl.signal);
+      seedFile(att.id, file);
+      patch(p.key, { status: "done", att, progress: 1 });
+    } catch (e) {
+      if (ctrl.signal.aborted) return;
+      // Sigue valiendo el que ya estaba subido.
+      patch(p.key, { status: "done" });
+      patchVideo(p.key, { mute: !mute });
+      toast("error", e instanceof ApiError ? e.message : MSG.videoFailed(p.file.name));
+    }
+  };
+
+  // Cerrar la página corta la compresión: el navegador pregunta antes.
+  const compressing = pending.some((p) => p.video?.progress);
+  useEffect(() => {
+    if (!compressing) return;
+    const ask = (e: BeforeUnloadEvent) => e.preventDefault();
+    window.addEventListener("beforeunload", ask);
+    return () => window.removeEventListener("beforeunload", ask);
+  }, [compressing]);
+  // Al salir del chat no queda ningún codificador trabajando.
+  useEffect(() => () => pendingRef.current.forEach((p) => p.video?.progress && p.ctrl.abort()), []);
 
   useImperativeHandle(ref, () => ({ addFiles, setText: (t) => setText(t), focus: () => area.current?.focus() }), [addFiles]);
 
@@ -257,7 +336,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       return p.filter((i) => i.key !== key);
     });
 
-  const working = pending.some((p) => p.status === "uploading" || p.status === "preparing");
+  const working = pending.some((p) => (p.status === "uploading" || p.status === "preparing") && !brewing(p));
   const ready = pending.filter((p) => p.status === "done" && p.att).map((p) => p.att!);
   const tooLong = text.length > LIMITS.messageChars;
   const canSend = !busy && !working && !tooLong && (text.trim().length > 0 || ready.length > 0);
@@ -274,15 +353,18 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
     }
     if (busy && (text.trim() || ready.length)) return toast("info", MSG.busyConversation);
     if (!canSend) return;
-    const sent = { text, pending };
+    const sent = { text, pending: pending.filter((p) => !brewing(p)) };
+    const gone = new Set(sent.pending.map((p) => p.key));
+    const later = pending.length > gone.size;
     void onSend(text.trim(), ready).then((ok) => {
       if (ok) return sent.pending.forEach((p) => p.thumb && URL.revokeObjectURL(p.thumb));
       // No se envió (sin cupo, sin conexión): vuelve lo escrito, salvo que la persona ya esté escribiendo otra cosa.
       setText((t) => t || sent.text);
-      setPending((p) => (p.length ? p : sent.pending));
+      setPending((p) => (p.some((x) => !brewing(x)) ? p : [...sent.pending, ...p]));
     });
     setText("");
-    setPending([]);
+    setPending((p) => p.filter((x) => !gone.has(x.key)));
+    if (later) toast("info", MSG.videoPending);
   };
 
   // Fin del dictado: lo provisional ya quedó como texto; si la persona pidió enviar, se envía ahora.
@@ -301,10 +383,16 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
 
   const status = (p: Pending) => {
     if (p.status === "error") return p.error ?? MSG.internal;
+    const at = p.video?.progress;
+    if (at?.stage === "waiting") return "En turno para comprimir";
+    if (at?.stage === "working") return at.ratio ? `Comprimiendo ${Math.floor(at.ratio * 100)}%${at.left !== null ? ` · falta ${at.left < 50 ? `${Math.max(5, Math.ceil(at.left / 5) * 5)} s` : `${Math.ceil(at.left / 60)} min`}` : ""}` : "Revisando el video…";
     if (p.status === "preparing") return "Preparando…";
     if (p.status === "uploading") return `Subiendo ${Math.round(p.progress * 100)}%`;
-    return `${formatBytes(p.att?.size ?? p.file.size)}${p.optimized ? " · optimizada" : ""}${p.att?.note ? ` · ${p.att.note}` : ""}`;
+    return `${formatBytes(p.att?.size ?? p.file.size)}${p.video ? (p.optimized && p.file.size > (p.att?.size ?? 0) ? ` de ${formatBytes(p.file.size)}` : "") : p.optimized ? " · optimizada" : ""}${p.video?.lostAudio ? " · sin sonido: su formato no se pudo conservar" : ""}${p.att?.note ? ` · ${p.att.note}` : ""}`;
   };
+
+  const ratioOf = (p: Pending) => (p.video?.progress?.stage === "working" ? p.video.progress.ratio : 0);
+  const trimmed = pending.find((p) => p.key === trimming);
 
   return (
     <div className={`composer ${dictating ? "is-listening" : ""}`}>
@@ -330,13 +418,13 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       {pending.length > 0 && (
         <div className="composer__files">
           {pending.map((p) => (
-            <div key={p.key} className={`chip chip--${p.status}`}>
+            <div key={p.key} className={`chip chip--${p.status} ${p.video ? "chip--video" : ""}`}>
               <button type="button" className="chip__body" onClick={() => p.att && onOpen(p.att)} disabled={!p.att} title={p.error ?? p.file.name}>
                 {p.thumb || p.convertedUrl ? (
                   <img src={p.convertedUrl ?? p.thumb} alt="" className="chip__thumb" decoding="async" />
                 ) : (
                   <span className="chip__icon">
-                    <Icon name={kindIcon(p.att?.kind ?? "file")} size={18} />
+                    <Icon name={kindIcon(p.att?.kind ?? (p.video ? "video" : "file"))} size={18} />
                   </span>
                 )}
                 <span className="chip__meta">
@@ -344,7 +432,17 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
                   <span className="chip__sub">{status(p)}</span>
                 </span>
               </button>
-              {(p.status === "uploading" || p.status === "preparing") && <span className={`chip__bar ${p.status === "preparing" ? "is-indeterminate" : ""}`} style={p.status === "uploading" ? { transform: `scaleX(${Math.max(0.02, p.progress)})` } : undefined} />}
+              {(p.status === "uploading" || p.status === "preparing") && <span className={`chip__bar ${p.status === "preparing" && !ratioOf(p) ? "is-indeterminate" : ""}`} style={p.status === "uploading" || ratioOf(p) ? { transform: `scaleX(${Math.max(0.02, p.status === "uploading" ? p.progress : ratioOf(p))})` } : undefined} />}
+              {p.video?.long && (
+                <button type="button" className="chip__retry" onClick={() => setTrimming(p.key)}>
+                  Recortar
+                </button>
+              )}
+              {p.video && p.status !== "error" && p.status !== "uploading" && p.video.audio !== false && (
+                <button type="button" className="chip__retry" onClick={() => void toggleSound(p)} aria-pressed={Boolean(p.video.mute)}>
+                  {p.video.mute ? "Poner sonido" : "Quitar sonido"}
+                </button>
+              )}
               {p.status === "error" && p.retryable !== false && (
                 <button type="button" className="chip__retry" onClick={() => retry(p)}>
                   <Icon name="refresh" size={12} /> {MSG.uploadRetry}
@@ -356,6 +454,19 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
             </div>
           ))}
         </div>
+      )}
+      {trimmed?.video?.long && (
+        <TrimDialog
+          file={trimmed.file}
+          seconds={trimmed.video.long.seconds}
+          max={trimmed.video.long.max}
+          onClose={() => setTrimming(null)}
+          onDone={(trim) => {
+            setTrimming(null);
+            patchVideo(trimmed.key, { trim });
+            retry(trimmed);
+          }}
+        />
       )}
       <div className="composer__row">
         <IconButton icon="paperclip" label="Adjuntar evidencia" onClick={() => fileInput.current?.click()} />

@@ -2947,8 +2947,12 @@ body:has(.chat__composer) .toasts {
 .chip__retry:hover {
   background: var(--bg-6);
 }
-.chip--error .chip__body {
+.chip--error .chip__body,
+.chip--video .chip__body {
   padding-bottom: 1.375rem;
+}
+.chip--video .chip__body {
+  min-width: 13rem;
 }
 .chip__bar.is-indeterminate {
   transform: none;

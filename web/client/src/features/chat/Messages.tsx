@@ -69,7 +69,7 @@ function FieldValue({ value }: { value: string }) {
 /** Lo que una tarjeta de Task necesita saber de la conversación para cambiar sus fotos: las fotos y las otras tarjetas pendientes. */
 export type EvidenceContext = { photos: Attachment[]; cards: ApprovalPart[] };
 
-/** Las fotos de evidencia de una Task: a qué Task van, y antes de permitir se pasan a otra, se quitan o se agregan. */
+/** Las evidencias (fotos y videos) de una Task: a qué Task van, y antes de permitir se pasan a otra, se quitan o se agregan. */
 function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPart; ctx: EvidenceContext; onEdit: (approvalId: string, change: EvidenceEdit) => Promise<void>; onOpen: (a: Attachment, all: Attachment[]) => void; locked: boolean }) {
   const items = part.evidence ?? [];
   const [working, setWorking] = useState(false);
@@ -84,12 +84,12 @@ function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPa
       setWorking(false);
     }
   };
-  const asAttachment = (e: { id: string; name: string; mediaType: string }): Attachment => ctx.photos.find((p) => p.id === e.id) ?? { id: e.id, name: e.name, mediaType: e.mediaType, kind: "image", size: 0 };
+  const asAttachment = (e: { id: string; name: string; mediaType: string }): Attachment => ctx.photos.find((p) => p.id === e.id) ?? { id: e.id, name: e.name, mediaType: e.mediaType, kind: e.mediaType.startsWith("video/") ? "video" : "image", size: 0 };
   if (!items.length && !editable) return null;
   return (
-    <div className="approval__evidence" aria-label="Fotos de evidencia">
+    <div className="approval__evidence" aria-label="Evidencias">
       <p className="approval__evidence-head">
-        Fotos de evidencia{part.target ? <> · van a <strong>{part.target}</strong></> : null}{part.evidenceLocked ? " · cada una va a su actividad" : ""}
+        Evidencias{part.target ? <> · van a <strong>{part.target}</strong></> : null}{part.evidenceLocked ? " · cada una va a su actividad" : ""}
       </p>
       {items.length > 0 ? (
         <ul className="evidence">
@@ -112,20 +112,21 @@ function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPa
           ))}
         </ul>
       ) : (
-        <p className="muted small">Esta Task no lleva fotos.</p>
+        <p className="muted small">Esta Task no lleva evidencias.</p>
       )}
       {editable && addable.length > 0 && (
-        <Dropdown label="Agregar una foto a esta Task" look="chip" className="evidence__add" placeholder="Agregar una foto" value="" disabled={working} onChange={(id) => void run({ attachmentId: id, to: part.id })} options={addable.map((p) => ({ value: p.id, label: p.name }))} />
+        <Dropdown label="Agregar una evidencia a esta Task" look="chip" className="evidence__add" placeholder="Agregar una evidencia" value="" disabled={working} onChange={(id) => void run({ attachmentId: id, to: part.id })} options={addable.map((p) => ({ value: p.id, label: p.name }))} />
       )}
     </div>
   );
 }
 
 function EvidenceThumb({ photo, onOpen }: { photo: Attachment; onOpen: (a: Attachment) => void }) {
-  const url = useFileUrl(photo.id, true);
+  const video = photo.kind === "video";
+  const url = useFileUrl(photo.id, !video);
   return (
     <button type="button" className="evidence__thumb" onClick={() => onOpen(photo)} aria-label={`Abrir ${photo.name}`}>
-      {url ? <img src={url} alt="" decoding="async" /> : <span className="att__loading" aria-hidden="true" />}
+      {video ? <Icon name="video" size={22} /> : url ? <img src={url} alt="" decoding="async" /> : <span className="att__loading" aria-hidden="true" />}
     </button>
   );
 }

@@ -1,0 +1,90 @@
+/* Recorte de un video antes de subirlo */
+.trim {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(720px, 92vw);
+  padding: 18px;
+}
+.trim__head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.trim__head h2 {
+  margin: 0 0 4px;
+  font-size: var(--fs-lg);
+}
+.trim video {
+  width: 100%;
+  max-height: 46vh;
+  border-radius: 10px;
+  background: #000;
+}
+.trim__blind {
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--line-1);
+  border-radius: 10px;
+}
+.trim__track {
+  position: relative;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--bg-3);
+}
+.trim__track span {
+  position: absolute;
+  inset-block: 0;
+  border-radius: 3px;
+  background: var(--text-1);
+}
+.trim__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.trim__row label {
+  display: flex;
+  flex: 1 1 220px;
+  align-items: center;
+  gap: 10px;
+}
+.trim__row label span {
+  width: 44px;
+}
+.trim__row input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--text-1);
+}
+.trim__row output {
+  width: 52px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.trim__foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.trim__foot span {
+  flex: 1;
+}
+.video-limit__row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.video-limit__row input {
+  flex: 1;
+  min-width: 0;
+  accent-color: var(--text-1);
+}
+.video-limit__row output {
+  width: 48px;
+  font-variant-numeric: tabular-nums;
+}
