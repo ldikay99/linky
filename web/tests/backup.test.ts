@@ -19,7 +19,7 @@ vi.mock("node:fs/promises", async (original) => ({
 import type { PlatformHealth, UiMessage } from "../shared/protocol.js";
 import { createFiles } from "../server/files/files.js";
 import { buildAlerts, createPlatform } from "../server/backup/platform.js";
-import { createBackup, listBackups, readEstado, restoreBackup, runCycle, runTest, testRestore, type Target } from "../server/backup/backup.js";
+import { createBackup, listBackups, readEstado, restoreBackup, runCycle, runTest, testRestore, writeEstado, type Target } from "../server/backup/backup.js";
 import { loadStorageConfig } from "../server/config.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { Browser, addMember, bootstrapAdmin, makeApp } from "./harness.js";
@@ -302,6 +302,30 @@ describe.each(BACKENDS)("plataforma: programación, monitoreo y alertas (%s)", (
     const [a, b] = await Promise.all([x.p.runBackup(null, "manual"), x.p.runBackup(null, "manual")]);
     expect([a.busy, b.busy].sort()).toEqual([false, true]);
     expect(await listBackups(x.dir)).toHaveLength(1);
+  });
+});
+
+describe("estado de los respaldos", () => {
+  it("se guarda aunque el panel lo esté leyendo a cada rato: una prueba buena no queda como fallida", async () => {
+    const dir = tempDir();
+    await writeEstado(dir, {});
+    let reading = true;
+    const panel = (async () => {
+      while (reading) {
+        await readEstado(dir);
+        await new Promise((r) => setTimeout(r, 3));
+      }
+    })();
+    try {
+      for (let at = 1; at <= 30; at++) {
+        await writeEstado(dir, { ultimaPrueba: { at, ok: true, nombre: "x", filas: null, duracionMs: 0, error: null } });
+        expect((await readEstado(dir)).ultimaPrueba).toMatchObject({ at, ok: true });
+      }
+    } finally {
+      reading = false;
+      await panel;
+    }
+    expect(readdirSync(dir)).toEqual(["estado.json"]);
   });
 });
 

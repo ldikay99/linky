@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Transform } from "node:stream";
+import { writePrivateJson } from "../../../agent/lib/storage/jsonFile.js";
 import type { BackupItem, BackupRows } from "../../shared/protocol.js";
 import { SQLITE_FILE } from "../store/sqlite.js";
 import { dumpPostgres, restorePostgres, testRestorePostgres } from "./postgres.js";
@@ -150,11 +151,8 @@ export async function readEstado(dir: string): Promise<Estado> {
 }
 
 export async function writeEstado(dir: string, patch: Partial<Estado>): Promise<void> {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const next = { ...(await readEstado(dir)), ...patch };
-  const tmp = path.join(dir, `.estado-${randomBytes(6).toString("hex")}`);
-  await writeFile(tmp, JSON.stringify(next, null, 2), { mode: 0o600 });
-  await rename(tmp, path.join(dir, STATE));
+  // Windows no deja reemplazar un archivo que alguien está leyendo, y el panel lo lee a cada rato: se espera a que lo suelte.
+  await writePrivateJson(path.join(dir, STATE), { ...(await readEstado(dir)), ...patch });
 }
 
 async function lock(dir: string, now: number): Promise<() => Promise<void>> {
