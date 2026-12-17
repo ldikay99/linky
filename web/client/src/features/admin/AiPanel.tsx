@@ -21,6 +21,7 @@ import {
 import { fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
+import { UsoAdmin } from "../uso/UsoAdmin";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Select, Spinner, Switch, TextArea, useConfirm, useToast } from "../../ui/primitives";
 
 const CAP: Record<AiCapability, string> = { vision: "Lee imágenes", pdf: "Lee PDF", embed: "Vectores", dictation: "Dictado", balance: "Saldo" };
@@ -379,6 +380,8 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
             </table>
           )}
           <p className="muted small">Solo conteos de llamadas y tokens; nunca el contenido de las conversaciones.</p>
+
+          <UsoAdmin open={open} />
         </div>
       </div>
     </Overlay>

@@ -124,7 +124,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         ) : (
           <div className="thread">
             {chat.messages.map((m) => (
-              <Message key={m.id} m={m} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={onOpenFile} onAction={onAction} evidence={evidence} onEvidence={chat.editEvidence} />
+              <Message key={m.id} m={m} last={m.id === lastId} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={onOpenFile} onAction={onAction} evidence={evidence} onEvidence={chat.editEvidence} />
             ))}
             {chat.busy && chat.messages[chat.messages.length - 1]?.role === "user" && (
               <div className="msg msg--assistant">

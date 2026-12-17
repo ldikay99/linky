@@ -100,7 +100,10 @@ export function MemoryPanel({ open, onClose }: { open: boolean; onClose: () => v
             <ul className="mem-list">
               {facts.map((f) => (
                 <li key={f.id} className="mem">
-                  <p className="mem__text">{f.text}</p>
+                  <p className="mem__text">
+                    {f.text}
+                    {f.ignorado && <span className="tag tag--warn">No se usa: quiere cambiar quién es Linky o sus reglas</span>}
+                  </p>
                   <span className="mem__date">{new Date(f.createdAt).toLocaleDateString("es-CO", { day: "numeric", month: "short", year: "numeric" })}</span>
                   <IconButton
                     icon="trash"
