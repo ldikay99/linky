@@ -39,7 +39,7 @@ describe("tipo real de los adjuntos", () => {
   });
   it("rechaza ejecutables, binarios desconocidos y zips que no son Office; el audio y el video se aceptan (ver archivos.test.ts)", () => {
     const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), Buffer.alloc(16)]);
-    expect(sniff(mp4, "video.mp4")).toBeNull(); // sin pistas no se puede decir si es audio o video
+    expect(sniff(mp4, "video.mp4")?.kind).toBe("video"); // sin pistas legibles, como video: nunca va al transcriptor
     expect(sniff(Buffer.from([0x4d, 0x5a, 0x90, 0x00, 0x03, 0x00]), "x.exe")).toBeNull();
     expect(sniff(Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.from("otra/cosa.txt")]), "x.zip")).toBeNull();
     expect(sniff(Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0]), "x.msi")).toBeNull();

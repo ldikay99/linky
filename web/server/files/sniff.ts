@@ -132,7 +132,8 @@ function isoBase(b: Uint8Array): Verdict | null {
   if (brand === "crx ") return ok({ mediaType: "image/x-canon-cr3", kind: "image", ext: "cr3", convert: "raw" });
   // Audio o video según el formato de cada pista, no la marca ni la etiqueta: un .m4a puede traer imagen y un .mov ser solo sonido.
   const t = tracksOf(b);
-  if (!t) return { ok: false, why: "damaged" };
+  // Sin pistas legibles no se sabe qué trae: como video, que nunca va al transcriptor y cuya revisión lo rechaza si no se puede comprobar.
+  if (!t) return ok({ mediaType: "video/mp4", kind: "video", ext: "mp4" });
   if (!t.video && (t.unknown || !t.audio)) return { ok: false, why: "unsupported" };
   const video = t.video;
   const g3 = brand.startsWith("3g");
