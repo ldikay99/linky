@@ -16,6 +16,7 @@ defecto).
 | Google Chat | Chat web con la sesión de Google; en el servidor, el enlace entrante del espacio | Mensajes del chat de reporte (no con el enlace) | Inicio y cierre de jornada | No |
 | Hojas de cálculo de Google | Puente de Linky (Apps Script), solo en la web | Las hojas que la persona vincula o le comparten | Celdas aprobadas | No |
 | Git y Azure Repos | `git` sobre repositorios locales y API de Azure para PRs | Commits y PRs del día | — | Solo si la persona desarrolla |
+| GitHub | API de GitHub (o GitHub Enterprise), solo lectura, con el acceso de cada cuenta de la persona | Commits y PR del día, sus correos verificados | — | Solo si la persona desarrolla y la conecta |
 | Proveedor de IA (web) | API de los proveedores que conecta el admin (o el de las variables de entorno) | — | Conversación, adjuntos y resultados de herramientas | No (sin proveedores, acciones directas) |
 
 ## Azure DevOps
@@ -97,6 +98,16 @@ defecto).
   URLs de los remotos se limpian de credenciales incrustadas.
 - **Lee:** commits del día de los correos de la persona y PRs creados o cerrados ese día.
 - **Guarda:** `dev.json` (rutas de los repositorios y correos de autor).
+
+## GitHub
+
+- **Conexión:** «Conectar con GitHub» (acceso por dispositivo de la aplicación OAuth de Linky, sin secreto) o un token de la
+  persona. Permisos mínimos por defecto (`read:user user:email`); con repos privados, `repo`, porque GitHub no lo ofrece de
+  solo lectura. Linky solo hace lecturas.
+- **Lee:** la cuenta, sus correos verificados, la búsqueda de commits por su login y por los correos que ella agregue, sus
+  eventos de push y los PR que abrió, revisó o fusionó. Respeta el límite de la búsqueda (30 por minuto).
+- **Guarda:** `github.json` (cuentas, correos y vencimiento, sin tokens) y `cache/github/` (lo leído de cada día: 5
+  minutos si es hoy, 24 horas si no). El acceso va en el llavero o la bóveda cifrada.
 
 ## Proveedor de IA (web)
 

@@ -133,7 +133,7 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
     ...(ok("google") ? [{ id: "meetings" as const, done: skipped.includes("meetings"), summary: "Clasificadas" }] : []),
     // Google Chat necesita la ventana de inicio de sesión: en el servidor del área no se ofrece.
     ...(session.interactiveLogin ? [{ id: "chat" as const, done: ok("chat") || skipped.includes("chat"), summary: ok("chat") ? (items.chat?.account ?? "Conectado") : "No lo uso" }] : []),
-    { id: "dev", done: skipped.includes("dev"), summary: ok("dev") ? (items.dev?.details[0]?.replace(/^Conectado: |\.$/g, "") ?? "Conectados") : "No programo" },
+    { id: "dev", done: skipped.includes("dev"), summary: ok("dev") || ok("github") ? [ok("dev") ? (items.dev?.details[0]?.replace(/^Conectado: |\.$/g, "") ?? "Azure Repos") : "", ok("github") ? `GitHub: ${items.github?.account ?? "conectado"}` : ""].filter(Boolean).join(" · ") : "No programo" },
   ];
   const current = saving ? (editing ?? "schedule") : (editing ?? steps.find((s) => !s.done)?.id ?? null);
   const past = current ? steps.slice(0, steps.findIndex((s) => s.id === current)) : steps;
@@ -266,7 +266,7 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
         </Ask>
       );
     }
-    if (current === "dev") return <DevStep connected={ok("dev")} onChanged={() => void refresh(["dev"], false)} onDone={() => skip("dev")} />;
+    if (current === "dev") return <DevStep connected={ok("dev") || ok("github")} github={items.github} onChanged={() => void refresh(["dev", "github"], false)} onDone={() => skip("dev")} />;
     const pending = steps.filter((s) => s.later).map((s) => TITLE[s.id]);
     return (
       <Ask

@@ -5,7 +5,7 @@
 import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
-import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag } from "../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
 import type { GridHit, PageInfo } from "../../shared/fileView";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
@@ -197,6 +197,12 @@ export const api = {
   devAzureFind: () => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/azure"),
   devAzureAll: () => request<{ ok: true; data: unknown }>("GET", "/api/connectors/dev/azure/all"),
   devAdd: (repo: string) => request<{ ok: true; data: unknown }>("POST", "/api/connectors/dev/add", { repo }),
+  connectGitHub: (token: string, url?: string) => request<{ ok: true; account: string | null }>("POST", "/api/connectors/github", { token, ...(url ? { url } : {}) }),
+  githubDevice: (privateRepos: boolean, url?: string) => request<GitHubDeviceStart>("POST", "/api/connectors/github/device", { private: privateRepos, ...(url ? { url } : {}) }),
+  githubDeviceCheck: (privateRepos: boolean, url?: string) => request<GitHubDeviceCheck>("POST", "/api/connectors/github/device/check", { private: privateRepos, ...(url ? { url } : {}) }),
+  disconnectGitHub: (login: string, host: string) => request<{ ok: true }>("POST", "/api/connectors/github/disconnect", { login, host }),
+  githubEmails: () => request<{ accounts: Array<{ login: string; host: string; emails: string[]; extra: string[] }> }>("GET", "/api/connectors/github/emails"),
+  githubEmail: (input: { login: string; host: string; add?: string; remove?: string }) => request<{ ok: true }>("POST", "/api/connectors/github/emails", input),
   devDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/dev/disconnect", {}),
   devRemove: (repo: string) => request<{ ok: true }>("POST", "/api/connectors/dev/remove", { repo }),
 

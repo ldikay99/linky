@@ -38,7 +38,9 @@ En este orden; pregunta solo lo que falte.
    `chat login` (chat de reporte) y `chat template` con el formato de su área.
 5. `calendar meetings --weeks 3`: pregunta cuáles eventos son reuniones de trabajo (`calendar confirm|ignore --title`).
 6. Opcional, si desarrolla: `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin
-   carpetas ni rutas); muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`.
+   carpetas ni rutas); muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`. Si
+   también sube a GitHub (de empresa o personal): `github device` le da un código para github.com/login/device y
+   `github device --check` termina; con varias cuentas, una por vez. Linky solo lee.
 7. `doctor` debe quedar en verde (chat y actualizaciones de Linky son informativos: no lo hacen fallar).
 
 ## Uso diario

@@ -1,6 +1,6 @@
 ---
 name: linky-dev
-description: Evidencia de desarrollo (opcional) — commits del día en los repos de Azure de la persona (cualquier rama), con enlace y Tasks mencionadas (AB#123), y PRs de Azure creados o cerrados. Solo para quien desarrolla.
+description: Evidencia de desarrollo (opcional) — commits y PR del día de la persona en Azure Repos y en GitHub (cualquier repo, rama y cuenta), con enlace y las Tasks que nombran (AB#123 o el número de una Task del día). Solo para quien desarrolla.
 ---
 
 # Linky — Desarrollo (opcional)
@@ -8,12 +8,12 @@ description: Evidencia de desarrollo (opcional) — commits del día en los repo
 **Autor:** Jonathan Contreras
 
 No todas las personas hacen commits. En el onboarding, pregunta si desarrolla; si no, omite esta skill. Herramientas
-MCP: `dev_azure`, `dev_add`, `dev_repos` y `dev_day` (`dev remove` y `dev scan` son solo CLI).
+MCP: `dev_azure`, `dev_add`, `dev_repos`, `dev_day`, `github_device`, `github_status` y `github_emails` (`dev remove`,
+`dev scan`, `github connect` y `github disconnect` son solo CLI).
 
-## Activar (una vez)
+## Azure Repos (una vez)
 
-Los repos salen de Azure con el mismo token que la persona ya conectó: no se piden carpetas, rutas ni clonar nada, así
-que funciona igual en su equipo, en un servidor o en Docker.
+Los repos salen de Azure con el mismo token que la persona ya conectó: no se piden carpetas, rutas ni clonar nada.
 
 ```bash
 npm run linky -- dev azure                      # busca los repos donde subió cambios (últimos 60 días) y los vincula
@@ -23,8 +23,26 @@ npm run linky -- dev azure --all                # todos los repos que su token v
 npm run linky -- dev add --repo "<proyecto/nombre>"
 ```
 
-`dev scan --root "<carpeta>"` (carpetas locales) queda solo para quien usa el CLI en su equipo con repos fuera de
-Azure (por ejemplo, GitHub).
+## GitHub (una vez por cuenta)
+
+De empresa o personal, en repos suyos, de otros o de organizaciones. Linky solo lee.
+
+```bash
+npm run linky -- github connect                 # «Conectar con GitHub»: código para github.com/login/device
+npm run linky -- github connect --private       # también repos privados (GitHub pide «repo»; Linky solo lee)
+npm run linky -- github connect --token         # alterna: un token (fine-grained o clásico), con entrada oculta
+npm run linky -- github connect --url https://github.tu-empresa.com   # GitHub Enterprise
+npm run linky -- github emails --add <correo>   # commits hechos con otro correo
+npm run linky -- github status
+```
+
+Con el asistente: `github_device` devuelve el código y el enlace; muéstraselos a la persona y, cuando diga que
+autorizó, `github_device` con `check=true` (respeta el intervalo que devuelve). El trabajo se busca por su login y sus
+correos, no por repo: búsqueda de commits (rama principal), eventos de push (cualquier rama) y PR que abrió, revisó o
+fusionó. Cada día se pide una vez y queda en caché (5 minutos si es hoy): la búsqueda de GitHub admite 30 consultas por
+minuto.
+
+`dev scan --root "<carpeta>"` (carpetas locales) queda para quien usa el CLI en su equipo con repos en otro servicio.
 
 ## Uso
 
@@ -32,9 +50,10 @@ Azure (por ejemplo, GitHub).
 npm run linky -- dev day --date YYYY-MM-DD
 ```
 
-- Commits del día en sus repos de Azure, de cualquier rama: lo que escribió ese día o subió ese día (sin merges
-  automáticos ni commits de otras personas), con enlace web y Tasks mencionadas (`AB#123`).
-- PRs de Azure creados o cerrados ese día por la persona.
+- Commits del día de Azure Repos y GitHub, sin repetir el mismo commit (un espejo sale una vez), con enlace, fuente y
+  Tasks o HU: `AB#123` en el mensaje, la rama o el PR, o el número de una Task de ese día.
+- `privado: true`: el enlace solo lo abre quien tenga acceso al repo. Dilo al proponerlo como evidencia.
+- PRs creados, cerrados, fusionados o revisados ese día por la persona.
 - `ripor suggest` los ofrece como **evidencia alternativa** (un PR es evidencia más concreta que la HU).
-- `azure hours` usa los commits que mencionan una Task como señal de trabajo en ella.
+- `azure hours` usa los commits y PR que nombran una Task como señal de trabajo en ella.
 - Los mensajes de commit pueden traer fechas: en descripciones de Ripor/Azure no se copian fechas.

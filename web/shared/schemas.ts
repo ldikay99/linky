@@ -94,7 +94,23 @@ export const Schemas = {
   }),
 
   googleFinish: z.object({ code: z.string().min(10, { error: MSG.invalid }).max(2048, { error: MSG.invalid }), state: z.string().regex(/^[\w-]{43}$/, { error: MSG.invalid }) }),
-  connectorId: z.enum(["azure", "google", "ripor", "chat", "dev"], { error: MSG.notFound }),
+  connectorId: z.enum(["azure", "google", "ripor", "chat", "dev", "github"], { error: MSG.notFound }),
+
+  /** Dirección de GitHub Enterprise; vacía: github.com. */
+  githubUrl: z.string().trim().max(LIMITS.pathChars).refine((v) => !v || /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v), { error: MSG.githubUrl }).optional(),
+  githubToken: z.object({
+    token: z.string().trim().min(20, { error: MSG.githubToken }).max(400, { error: MSG.githubToken }).regex(/^[A-Za-z0-9_]+$/, { error: MSG.githubToken }),
+    url: z.string().trim().max(LIMITS.pathChars).refine((v) => !v || /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v), { error: MSG.githubUrl }).optional(),
+  }),
+  githubDevice: z.object({ private: z.boolean().default(false), url: z.string().trim().max(LIMITS.pathChars).refine((v) => !v || /^https:\/\/[a-z0-9.-]+(:\d+)?\/?$/i.test(v), { error: MSG.githubUrl }).optional() }),
+  githubAccount: z.object({ login: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9-]+$/, { error: MSG.invalid }), host: z.string().trim().min(1).max(200).regex(/^[a-z0-9.:-]+$/i, { error: MSG.invalid }) }),
+  githubEmail: z.object({
+    login: z.string().trim().min(1).max(100).regex(/^[A-Za-z0-9-]+$/, { error: MSG.invalid }),
+    host: z.string().trim().min(1).max(200).regex(/^[a-z0-9.:-]+$/i, { error: MSG.invalid }),
+    add: z.email({ error: MSG.emailInvalid }).max(LIMITS.emailChars).optional(),
+    remove: z.string().trim().max(LIMITS.emailChars).optional(),
+  }),
+
   loginTarget: z.enum(["google", "ripor", "chat"], { error: MSG.notFound }),
   loginAction: z.enum(["login", "logout"], { error: MSG.notFound }),
 

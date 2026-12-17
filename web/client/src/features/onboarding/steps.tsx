@@ -10,6 +10,7 @@ import { Isotype } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, TextArea } from "../../ui/primitives";
 import { DevRepos, LoginAction } from "../connectors/Connectors";
+import { GitHubSection } from "../connectors/GitHub";
 
 const DEFAULT_SCHEDULE: OnboardingSchedule = { mondayToThursday: { start: "08:30", end: "18:00" }, friday: { start: "08:00", end: "17:00" }, lunchStart: "12:45", lunchEnd: "13:45" };
 /** Semanas de calendario que se leen para clasificar las reuniones. */
@@ -427,7 +428,7 @@ export function MeetingsStep({ onDone }: { onDone: () => void }) {
   );
 }
 
-export function DevStep({ connected, onChanged, onDone }: { connected: boolean; onChanged: () => void; onDone: () => void }) {
+export function DevStep({ connected, github, onChanged, onDone }: { connected: boolean; github?: Connector; onChanged: () => void; onDone: () => void }) {
   const [yes, setYes] = useState(connected);
   return (
     <Ask
@@ -449,7 +450,17 @@ export function DevStep({ connected, onChanged, onDone }: { connected: boolean; 
         )
       }
     >
-      {yes ? <DevRepos onChange={onChanged} /> : <p>Si subes código a Azure, uso tus commits y PR como evidencia de tu día.</p>}
+      {yes ? (
+        <>
+          <h3 className="ask__sub">Azure Repos</h3>
+          <DevRepos onChange={onChanged} />
+          <h3 className="ask__sub">GitHub</h3>
+          <p className="muted small">De tu empresa o personal, en tus repos o en los de otros. Puedes conectar varias cuentas.</p>
+          {github ? <GitHubSection c={github} onChanged={onChanged} /> : <Spinner />}
+        </>
+      ) : (
+        <p>Si subes código a Azure Repos o a GitHub, uso tus commits y PR como evidencia de tu día.</p>
+      )}
     </Ask>
   );
 }

@@ -803,6 +803,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
 | `LINKY_WEB_MAX_PROCESOS` | dos por núcleo, mínimo 6, y los que quepan en la memoria del contenedor | Herramientas corriendo a la vez en todo el servidor. Al llegar al tope esperan turno y pasa primero quien menos tiene corriendo. Los [procesos calientes](../docs/ARQUITECTURA.md#procesos-calientes) que esperan caben en la misma memoria |
+| `LINKY_GITHUB_CLIENT_ID` | el de Linky | Opcional: reemplaza la aplicación OAuth de «Conectar con GitHub» (por ejemplo, la de un GitHub Enterprise). Vacía, solo token. |
 | `LINKY_WEB_RECORDATORIOS` | `1` | `0` apaga la revisión programada de los recordatorios del registro diario (**Revisar ahora** sigue disponible). |
 | `LINKY_WEB_RESPALDO_CADA_H`, `LINKY_WEB_RESPALDO_RETENER` | `24`, `7` | Respaldos automáticos: horas entre respaldos (`0` los apaga) y cuántos se conservan ([Respaldos](#respaldos-y-restauración)). |
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |

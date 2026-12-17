@@ -61,7 +61,7 @@ Usa la web de Linky.
 | Ripor | El proyecto, la tarea y el transporte de tu último día reportado |
 | Reuniones | Los eventos de tus últimas tres semanas: marcas cuáles son de trabajo |
 | Google Chat | Solo en tu equipo, si avisan ahí la entrada y la salida |
-| Repositorios | Solo si programas |
+| Repositorios | Solo si programas: tus repos de Azure, y tu GitHub con **Conectar con GitHub** |
 
 Cada respuesta queda guardada. **Cambiar** corrige una sin repetir las demás, y si sales a la mitad sigues donde ibas,
 también desde otro equipo. Quién crea HU y cierra Tasks lo define tu rol.

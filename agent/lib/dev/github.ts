@@ -22,8 +22,20 @@ const defaultFetch = (): typeof fetch => (process.env.LINKY_GITHUB_MODE === "moc
 export const GITHUB_SECRET_SERVICE = "linky-github";
 /** El token entra por aquí cuando no hay terminal (la web): se lee una vez y se borra. */
 export const GITHUB_TOKEN_INPUT_ENV = "LINKY_GITHUB_TOKEN_INPUT";
-/** Aplicación OAuth del área para «Conectar con GitHub» (sin secreto): la pone el admin en el panel o por entorno. Sin ella, solo token. */
+/**
+ * client_id de la aplicación OAuth de Linky en github.com, para «Conectar con GitHub» (acceso por dispositivo). Es público y no
+ * lleva secreto, como el que trae la CLI oficial de GitHub. Para mantenedores: es la aplicación OAuth «Linky» del dueño del
+ * proyecto (Developer settings → OAuth Apps), con Device Flow activado, sin client secret y con tokens que no vencen.
+ */
+export const LINKY_GITHUB_OAUTH_CLIENT_ID = "Ov23li9nwI1keslTiJAi";
+/** Reemplazo opcional del client_id (otra aplicación, o la de un GitHub Enterprise); vacío apaga el código y deja solo el token. */
 export const GITHUB_CLIENT_ID_ENV = "LINKY_GITHUB_CLIENT_ID";
+/** El client_id para ese GitHub: el del entorno, si está; si no, el de Linky, que solo sirve en github.com. Vacío: solo token. */
+export function githubClientId(host = "github.com"): string {
+  const env = process.env[GITHUB_CLIENT_ID_ENV];
+  if (env !== undefined) return env.trim();
+  return host === "github.com" ? LINKY_GITHUB_OAUTH_CLIENT_ID : "";
+}
 
 export type GitHubAccount = {
   /** github.com o el servidor de GitHub Enterprise. */

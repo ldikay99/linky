@@ -9,13 +9,14 @@ import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { BridgeConnect, ChatSpace, Sheets } from "./Google";
 import { RiporButton } from "./RiporButton";
+import { GitHubSection } from "./GitHub";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
-const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch" };
+const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch", github: "code" };
 export const STATE_TEXT: Record<Connector["state"], string> = { connected: "Conectado", attention: "Revisar", disconnected: "Sin conectar", optional: "Opcional" };
 
-const ORDER: ConnectorId[] = ["azure", "google", "ripor", "chat", "dev"];
-const NAME: Record<ConnectorId, string> = { azure: "Azure DevOps", google: "Google", ripor: "Ripor", chat: "Google Chat", dev: "Repositorios" };
+const ORDER: ConnectorId[] = ["azure", "google", "ripor", "chat", "dev", "github"];
+const NAME: Record<ConnectorId, string> = { azure: "Azure DevOps", google: "Google", ripor: "Ripor", chat: "Google Chat", dev: "Repositorios", github: "GitHub" };
 
 /**
  * Estado de los conectores. Cada uno se lee y se refresca por su lado: aparece apenas responde, y uno lento o caído no
@@ -128,7 +129,7 @@ export function AzureConnect({ onDone, compact }: { onDone?: () => void; compact
 const longDate = (ymd: string) => new Date(`${ymd}T12:00:00`).toLocaleDateString("es-CO", { day: "numeric", month: "long", year: "numeric" });
 
 /** Desconectar, siempre con confirmación y diciendo qué deja de funcionar. */
-function Disconnect({ title, message, done, run, onDone, label = "Desconectar", size }: { title: string; message: string; done: string; run: () => Promise<unknown>; onDone: () => void; label?: string; size?: "sm" }) {
+export function Disconnect({ title, message, done, run, onDone, label = "Desconectar", size }: { title: string; message: string; done: string; run: () => Promise<unknown>; onDone: () => void; label?: string; size?: "sm" }) {
   const [busy, setBusy] = useState(false);
   const confirm = useConfirm();
   const toast = useToast();
@@ -196,7 +197,7 @@ function LocalOnly({ text }: { text: string }) {
 }
 
 /** La otra manera de conectar, a la vista solo si la piden. */
-function Otherwise({ label, children }: { label: string; children: ReactNode }) {
+export function Otherwise({ label, children }: { label: string; children: ReactNode }) {
   return (
     <details className="steps">
       <summary>{label}</summary>
@@ -573,7 +574,7 @@ function Facts({ c }: { c: Connector }) {
 }
 
 /** El formulario de conectar, a la vista si hace falta; con todo conectado, detrás de un botón. */
-function Reveal({ label, hidden, children }: { label: string; hidden: boolean; children: ReactNode }) {
+export function Reveal({ label, hidden, children }: { label: string; hidden: boolean; children: ReactNode }) {
   const [shown, setShown] = useState(false);
   if (!hidden || shown) return <>{children}</>;
   return (
@@ -705,6 +706,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
           )}
           {c.id === "chat" && <LoginAction which="chat" label={c.account || c.state === "connected" ? "Cambiar el chat de reporte" : "Conectar el chat de reporte"} onDone={changed} />}
           {c.id === "dev" && <DevRepos onChange={changed} />}
+          {c.id === "github" && <GitHubSection c={c} onChanged={changed} />}
           <footer className="conn__foot">
             <Facts c={c} />
             <div className="conn__row">

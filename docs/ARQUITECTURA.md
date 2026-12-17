@@ -426,7 +426,7 @@ no cambia y el proveedor lo reutiliza. Esto no da permisos: el rol y la aprobaci
 | `google/` | Cuenta conectada con «Continuar con Google»: permiso y renovación (`oauth.ts`), Calendar y Gmail por API (`api.ts`); lo que trae el puente, desde un archivo cifrado de esa llamada (`bridge.ts`) |
 | `mail/` | Correos del día en Gmail, solo lectura |
 | `chat/` | Lectura y envío en Google Chat, registro de envíos (`sentLog.ts`), configuración del chat y mensajes de inicio y cierre desde Azure |
-| `dev/` | Commits del día con `git` (remotos sin credenciales) y PRs de Azure Repos |
+| `dev/` | Commits del día con `git` (remotos sin credenciales), PRs de Azure Repos y GitHub (`github.ts`: cuentas, «Conectar con GitHub», trabajo del día por login y correos, relación con las Tasks y caché; `githubFake.ts`: el GitHub simulado de las pruebas y de `LINKY_GITHUB_MODE=mock`) |
 | `browser/` | Perfil compartido y su ciclo de vida (`shared.ts`), ventana de inicio de sesión (`launch.ts`), lectura de Google con fallas clasificadas (`googleRead.ts`), limpieza de huérfanos (`cleanup.ts`); `setup.ts` y `mcpAdapter.ts` para el modo navegador guiado |
 | `security/` | Servicio de secretos (`secretStore.ts`), bóveda cifrada (`vaultStore.ts`), auditoría de accesos (`secretAudit.ts`), secretos troceados para el límite de Windows (`chunkedSecret.ts`), PAT y su ciclo de vida, entrada oculta, URL de organización, directorio de datos fuera del repo (`paths.ts`), errores sin credenciales (`redact.ts`), huellas SHA-256 (`hash.ts`) |
 | `storage/` | `jsonFile.ts`: JSON locales con escritura atómica, carpeta `0700` y archivo `0600`; un archivo dañado es un error, nunca un registro vacío. `fileLock.ts`: candado entre procesos para leer, cambiar y guardar |

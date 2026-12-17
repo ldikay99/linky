@@ -4,7 +4,7 @@
  * dirección. Lo que encuentra sale en `dev day`, `linky day` y la propuesta de horas, junto con Azure Repos.
  */
 import {
-  GITHUB_CLIENT_ID_ENV,
+  githubClientId,
   GITHUB_TOKEN_INPUT_ENV,
   GitHubAuthError,
   accountKey,
@@ -44,7 +44,6 @@ const view = (a: GitHubAccount) => ({
   forma: a.tokenKind === "oauth" ? "Conectar con GitHub" : "token",
 });
 
-const clientId = () => process.env[GITHUB_CLIENT_ID_ENV]?.trim() || "";
 
 /** Guarda una cuenta con su token, después de comprobarlo contra GitHub. */
 async function keep(store: SecretStore, host: string, token: string, dataDir?: string) {
@@ -64,8 +63,8 @@ async function keep(store: SecretStore, host: string, token: string, dataDir?: s
 
 /** Empieza «Conectar con GitHub»: devuelve el código corto y la página donde escribirlo. El código de sondeo queda cifrado. */
 async function deviceStart(store: SecretStore, host: string, privados: boolean) {
-  const id = clientId();
-  if (!id) throw new LinkyError("«Conectar con GitHub» no está configurado: el admin debe registrar la aplicación de GitHub del área. Mientras tanto, conecta con un token.", "npm run linky -- github connect --token");
+  const id = githubClientId(host);
+  if (!id) throw new LinkyError(host === "github.com" ? "«Conectar con GitHub» está apagado en esta instalación: conecta con un token." : `Con ${host}, conecta con un token: «Conectar con GitHub» es para github.com.`, `npm run linky -- github connect --token${host === "github.com" ? "" : ` --url https://${host}`}`);
   const s = await startDeviceFlow({ host, clientId: id, privados });
   await saveDevicePending(store, { host, device: s.device, interval: s.interval, expiresAt: Date.now() + s.expiresIn * 1000, privados });
   return { estado: "esperando", codigo: s.code, enlace: s.url, intervalo: s.interval, venceEn: s.expiresIn, privados, siguiente: "La persona abre el enlace, escribe el código y autoriza; luego github device --check." };
@@ -81,7 +80,7 @@ async function deviceCheck(store: SecretStore, host: string, dataDir?: string) {
   }
   let r;
   try {
-    r = await pollDeviceFlow({ host, clientId: clientId(), device: p.device });
+    r = await pollDeviceFlow({ host, clientId: githubClientId(host), device: p.device });
   } catch (e) {
     await clearDevicePending(store, host);
     throw e;
@@ -113,7 +112,7 @@ export async function runGitHubCommand(sub: string | undefined, a: Argv, dataDir
     // Un token (alterna): entrada oculta o, sin terminal, la variable de un solo uso.
     const fromEnv = process.env[GITHUB_TOKEN_INPUT_ENV]?.trim();
     delete process.env[GITHUB_TOKEN_INPUT_ENV];
-    if (fromEnv || a.has("--token") || !clientId()) {
+    if (fromEnv || a.has("--token") || !githubClientId(host)) {
       const token = fromEnv || (await readHiddenPrompt(`Token de GitHub para ${host} (no se mostrará): `));
       printJson(await keep(store, host, token, dataDir));
       return;
@@ -149,7 +148,7 @@ export async function runGitHubCommand(sub: string | undefined, a: Argv, dataDir
         }
       }),
     );
-    printJson({ cuentas: rows, conectarConCodigo: Boolean(clientId()) });
+    printJson({ cuentas: rows, conectarConCodigo: Boolean(githubClientId(host)) });
     return;
   }
 

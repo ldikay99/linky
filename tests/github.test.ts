@@ -9,6 +9,8 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { devDay, devView } from "../agent/lib/cli/devCmd.js";
 import {
+  githubClientId,
+  LINKY_GITHUB_OAUTH_CLIENT_ID,
   GitHubAuthError,
   GitHubRateError,
   boardRefs,
@@ -84,6 +86,24 @@ describe("la cuenta del token", () => {
   it("GitHub Enterprise por su dirección, siempre con https y sin ruta", () => {
     expect([githubHost(), githubHost("https://github.com"), githubHost("github.empresa-demo.com")]).toEqual(["github.com", "github.com", "github.empresa-demo.com"]);
     for (const bad of ["http://github.empresa-demo.com", "https://usuario@github.empresa-demo.com", "https://github.empresa-demo.com/org"]) expect(() => githubHost(bad)).toThrow();
+  });
+
+  it("«Conectar con GitHub» usa la aplicación de Linky en github.com; el entorno la reemplaza o la apaga", () => {
+    const saved = process.env.LINKY_GITHUB_CLIENT_ID;
+    try {
+      delete process.env.LINKY_GITHUB_CLIENT_ID;
+      expect(LINKY_GITHUB_OAUTH_CLIENT_ID).toMatch(/^[A-Za-z0-9]{20}$/);
+      expect(githubClientId()).toBe(LINKY_GITHUB_OAUTH_CLIENT_ID);
+      // La aplicación de Linky es de github.com: con un GitHub Enterprise, token (salvo que el entorno ponga otra).
+      expect(githubClientId("github.empresa-demo.com")).toBe("");
+      process.env.LINKY_GITHUB_CLIENT_ID = "otra-aplicacion";
+      expect(githubClientId("github.empresa-demo.com")).toBe("otra-aplicacion");
+      process.env.LINKY_GITHUB_CLIENT_ID = "";
+      expect(githubClientId()).toBe("");
+    } finally {
+      if (saved === undefined) delete process.env.LINKY_GITHUB_CLIENT_ID;
+      else process.env.LINKY_GITHUB_CLIENT_ID = saved;
+    }
   });
 
   it("el token se audita como github.token, sin el valor", () => {

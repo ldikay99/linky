@@ -92,6 +92,8 @@ export const LABELS: Record<string, string> = {
   calendar_download: "Descargando adjuntos de reuniones",
   mail_day: "Leyendo correos",
   dev_day: "Leyendo commits y PRs",
+  github_status: "Revisando tu GitHub",
+  github_emails: "Leyendo los correos de tus commits",
   dev_repos: "Leyendo repositorios",
   dev_azure: "Buscando tus repositorios en Azure",
   dev_add: "Vinculando el repositorio",
@@ -572,6 +574,8 @@ async function applyCard(name: string, shown: string, input: Record<string, unkn
 /** Un usuario no recibe las herramientas de equipo. */
 export function toolAllowed(name: string, role: Role): boolean {
   if (name === "lider_pedir") return asksLeader(role);
+  // En la web GitHub se conecta en su tarjeta (con la aplicación del área); el asistente no muestra códigos de acceso.
+  if (name === "github_device") return false;
   return !(TEAM_TOOLS as readonly string[]).includes(name) || roleCan(role).teamView;
 }
 

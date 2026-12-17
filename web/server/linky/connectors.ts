@@ -1,12 +1,13 @@
 /**
- * Conectores de la persona (Azure, Google, Ripor, Google Chat, repositorios) sobre los comandos de Linky.
+ * Conectores de la persona (Azure, Google, Ripor, Google Chat, repositorios de Azure y GitHub) sobre los comandos de Linky.
  * El estado sale de `doctor`; las credenciales nunca pasan por logs ni archivos: el token de Azure, la sesión de
- * Ripor pegada y la dirección iCal de Calendar viajan al CLI por variables de un solo uso y terminan cifrados
+ * Ripor pegada, la dirección iCal de Calendar y el token de GitHub viajan al CLI por variables de un solo uso y terminan cifrados
  * (llavero o bóveda).
  */
 import { ICAL_INPUT_ENV } from "../../../agent/lib/calendar/ical.js";
 import { RIPOR_SESSION_INPUT_ENV } from "../../../agent/lib/ripor/http/session.js";
-import type { Connector, ConnectorId, ConnectorsResponse, MeetingItem, ProfileForm } from "../../shared/protocol.js";
+import { GITHUB_CLIENT_ID_ENV, GITHUB_TOKEN_INPUT_ENV } from "../../../agent/lib/dev/github.js";
+import type { Connector, ConnectorId, ConnectorsResponse, GitHubAccountView, MeetingItem, ProfileForm } from "../../shared/protocol.js";
 import { toMinutes } from "../../shared/schemas.js";
 import type { UserRow } from "../store/db.js";
 import { CLI_HINT, cliError } from "./cliError.js";
@@ -16,7 +17,7 @@ type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
 type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string; navegador?: boolean };
 
 const CACHE_MS = 90_000;
-export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev"] as const satisfies readonly ConnectorId[];
+export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev", "github"] as const satisfies readonly ConnectorId[];
 
 /** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
 const webFix = (fix?: string) => (fix && !CLI_HINT.test(fix) && !/\b(npm|npx)\b|playwright|\bgit pull\b/i.test(fix) ? fix : undefined);
@@ -27,9 +28,10 @@ const INFO: Record<ConnectorId, { name: string; description: string; optional: b
   ripor: { name: "Ripor", description: "Reporte diario de horas.", optional: false },
   chat: { name: "Google Chat", description: "Mensajes de inicio y cierre de jornada (opcional).", optional: true },
   dev: { name: "Repositorios", description: "Tus repos de Azure: commits y PR como evidencia, si desarrollas (opcional).", optional: true },
+  github: { name: "GitHub", description: "Tus commits y PR en GitHub, de empresa o personales, como evidencia (opcional). Solo lectura.", optional: true },
 };
 /** Comprobaciones del diagnóstico que son de cada conector. */
-const AREA: Record<ConnectorId, RegExp> = { azure: /^azure(?! (sprint|ceco))/, google: /^google/, ripor: /^ripor/, chat: /^chat/, dev: /^dev/ };
+const AREA: Record<ConnectorId, RegExp> = { azure: /^azure(?! (sprint|ceco))/, google: /^google/, ripor: /^ripor/, chat: /^chat/, dev: /^dev/, github: /^github /};
 
 const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** El servicio no contestó: lo conectado sigue guardado, así que nunca se muestra como desconectado. */
@@ -206,16 +208,49 @@ function googleConnector(checks: Check[]): Connector {
   return { ...rest, state: "attention", label: ical.fallo === "vencida" ? "Revisar" : "Sin respuesta", details: [icalText!], fix: undefined, issues: [icalText!], error: icalText };
 }
 
+/** GitHub: cada cuenta (de empresa o personal) con su estado, su vencimiento si GitHub lo informa y qué alcanza. */
+function githubConnector(checks: Check[]): Connector {
+  const base = connector("github", checks);
+  const accounts: GitHubAccountView[] = checks.flatMap((c) => {
+    const m = /^github (\S+)\/(\S+)$/.exec(c.area);
+    if (!m) return [];
+    const state = c.ok || c.fallo === "revisar" ? ("connected" as const) : c.fallo === "sin_respuesta" ? ("unanswered" as const) : ("expired" as const);
+    return [{ host: m[1], login: m[2], state, ...(c.vence ? { expiresOn: c.vence } : {}), ...(c.detail ? { detail: c.detail } : {}) }];
+  });
+  if (!accounts.length) return { ...base, state: "optional", details: ["Opcional: conecta tu GitHub si subes código ahí, con tu cuenta de empresa o la personal."], githubAccounts: [] };
+  const name = (a: GitHubAccountView) => (a.host === "github.com" ? a.login : `${a.login} (${a.host})`);
+  const good = accounts.filter((a) => a.state === "connected");
+  const bad = accounts.filter((a) => a.state === "expired");
+  const silent = accounts.filter((a) => a.state === "unanswered");
+  const soon = checks.filter((c) => c.fallo === "revisar");
+  const parts = [
+    ...(good.length ? [`Conectado como ${good.map(name).join(" y ")}`] : []),
+    ...bad.map((a) => `el acceso de ${name(a)} no funciona: conéctala de nuevo`),
+    ...silent.map((a) => `GitHub no respondió al revisar ${name(a)}; su acceso sigue guardado`),
+    ...soon.map((c) => (c.detail ?? "").replace(/^El acceso/, "el acceso")),
+  ];
+  const label = bad.length ? "Acceso vencido" : silent.length ? "Sin respuesta" : soon.length ? "Por vencer" : undefined;
+  return {
+    ...base,
+    state: bad.length || silent.length || soon.length ? "attention" : "connected",
+    details: [capital(parts.join(" · "))],
+    githubAccounts: accounts,
+    account: good.map((a) => a.login).join(", ") || undefined,
+    ...(accounts.find((a) => a.expiresOn) ? { expiresOn: accounts.find((a) => a.expiresOn)!.expiresOn } : {}),
+    ...(label ? { label, error: capital(parts.slice(good.length ? 1 : 0).join(" · ")) } : { label: undefined, error: undefined }),
+  };
+}
+
 /** El estado de un conector a partir de las comprobaciones del diagnóstico. */
 export function mapConnector(id: ConnectorId, checks: Check[]): Connector {
   const own = checks.filter((c) => AREA[id].test(c.area));
-  return id === "azure" ? azureConnector(own) : id === "google" ? googleConnector(own) : connector(id, own);
+  return id === "azure" ? azureConnector(own) : id === "google" ? googleConnector(own) : id === "github" ? githubConnector(own) : connector(id, own);
 }
 
 /** Avisos que no son de un conector: el servidor y las reglas del área sobre el sprint. */
 function problemsOf(checks: Check[]): string[] {
   return [
-    ...checks.filter((c) => !c.ok && !/^(azure|google|ripor|chat|dev)/.test(c.area)).map(problemText),
+    ...checks.filter((c) => !c.ok && !/^(azure|google|ripor|chat|dev|github)/.test(c.area)).map(problemText),
     // Reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo): avisos generales en palabras claras.
     ...checks
       .filter((c) => /^azure (sprint|ceco)$/.test(c.area) && !c.ok && !c.fallo)
@@ -441,6 +476,33 @@ export function createConnectors() {
     return r;
   }
 
+  // ---- GitHub: «Conectar con GitHub» con código (la aplicación del área) o, como alterna, un token. Solo lectura.
+  const ghUrl = (url?: string) => (url?.trim() ? ["--url", url.trim().replace(/\/$/, "")] : []);
+
+  async function connectGitHubToken(user: UserRow, ws: Workspace, input: { token: string; url?: string }) {
+    const r = await cli(ws, ["github", "connect", "--token", ...ghUrl(input.url)], { timeoutMs: 60_000, env: { [GITHUB_TOKEN_INPUT_ENV]: input.token.trim() } });
+    invalidate(user, "github");
+    return r;
+  }
+  /** Empieza: el código corto y el enlace. El código de sondeo queda cifrado en la bóveda de la persona. */
+  const githubDeviceStart = (ws: Workspace, input: { private: boolean; url?: string }, clientId: string) => cli(ws, ["github", "device", ...(input.private ? ["--private"] : []), ...ghUrl(input.url)], { timeoutMs: 60_000, env: { [GITHUB_CLIENT_ID_ENV]: clientId } });
+  async function githubDeviceCheck(user: UserRow, ws: Workspace, url: string | undefined, clientId: string) {
+    const r = await cli(ws, ["github", "device", "--check", ...ghUrl(url)], { timeoutMs: 60_000, env: { [GITHUB_CLIENT_ID_ENV]: clientId } });
+    if ((r.json as { estado?: string } | null)?.estado === "conectado") invalidate(user, "github");
+    return r;
+  }
+  async function disconnectGitHub(user: UserRow, ws: Workspace, login: string, host: string) {
+    const r = await cli(ws, ["github", "disconnect", "--account", login, "--url", `https://${host}`], { timeoutMs: 60_000 });
+    forget(user, "github");
+    return r;
+  }
+  const githubEmails = (ws: Workspace) => cli(ws, ["github", "emails"], { timeoutMs: 60_000 });
+  async function githubEmail(user: UserRow, ws: Workspace, input: { login: string; host: string; add?: string; remove?: string }) {
+    const r = await cli(ws, ["github", "emails", "--account", input.login, "--url", `https://${input.host}`, ...(input.add ? ["--add", input.add] : []), ...(input.remove ? ["--remove", input.remove] : [])], { timeoutMs: 60_000 });
+    invalidate(user, "github");
+    return r;
+  }
+
   async function saveProfile(user: UserRow, ws: Workspace, form: ProfileForm) {
     const r = await withTempJson(ws, onboardingAnswers(form), (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: 180_000 }));
     invalidate(user, "azure");
@@ -449,7 +511,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { status, one, lines, notices, invalidate, forget, connectAzure, disconnectAzure, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
+  return { status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */

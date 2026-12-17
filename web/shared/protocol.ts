@@ -308,7 +308,7 @@ export type SecretAccessEntry = {
   at: number;
 };
 
-export type ConnectorId = "azure" | "google" | "ripor" | "chat" | "dev";
+export type ConnectorId = "azure" | "google" | "ripor" | "chat" | "dev" | "github";
 
 export type ConnectorState = "connected" | "attention" | "disconnected" | "optional";
 
@@ -352,7 +352,17 @@ export type Connector = {
   parts?: Array<{ name: string; state: ConnectorState; text: string }>;
   /** Solo Azure: cada organización conectada. */
   orgs?: Array<{ organizationUrl: string; name: string; primary: boolean; state: "connected" | "expired" | "unanswered"; account?: string; expiresOn?: string }>;
+  /** Solo GitHub: cada cuenta conectada (de empresa o personal). */
+  githubAccounts?: GitHubAccountView[];
+  /** Solo GitHub: el área configuró «Conectar con GitHub» (si no, solo con token). */
+  githubDevice?: boolean;
 };
+
+export type GitHubAccountView = { login: string; host: string; state: "connected" | "expired" | "unanswered"; expiresOn?: string; detail?: string };
+
+/** «Conectar con GitHub» en curso: el código corto y dónde escribirlo. El código de sondeo nunca sale del servidor. */
+export type GitHubDeviceStart = { code: string; url: string; interval: number; expiresIn: number };
+export type GitHubDeviceCheck = { state: "waiting"; interval: number } | { state: "connected"; account: string };
 
 export type ConnectorsResponse = {
   connectors: Connector[];

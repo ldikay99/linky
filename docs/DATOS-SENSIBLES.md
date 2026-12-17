@@ -55,6 +55,8 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Clasificación de reuniones | Interno | `<datos>/calendar.json` | `0600` |
 | Mensajes de chat enviados (hash, estado, fecha y destino; el texto solo mientras el envío está incierto) | Personal confidencial | `<datos>/chat-sent.json` | `0600`; el texto se borra al conciliar |
 | Repositorios y correos de autor | Interno | `<datos>/dev.json` | `0600`; remotos sin credenciales |
+| Acceso a GitHub (por código o token) | Secreto | Llavero o bóveda cifrada de la persona (`github.token`) | Nunca en archivos ni registros; el código de sondeo de «Conectar con GitHub» también va cifrado y se borra al terminar |
+| Cuentas de GitHub, sus correos y lo leído de cada día | Interno | `<datos>/github.json`, `<datos>/cache/github/` | `0600`; sin tokens |
 | Intentos fallidos de inicio de sesión | Interno | Base de la web | Por hash del correo y de la IP; se olvidan tras un día sin fallos |
 | Intentos de ingreso (Personas → Ingresos) | Interno | Base de la web (`login_attempts`) | Persona, resultado, dirección IP, navegador y sistema; solo los ve el admin. Si el correo no es de una cuenta, no se guarda |
 | Equipos conocidos | Interno | Base de la web (`known_devices`) | Hash de la cookie, navegador y sistema; la cookie no da acceso a nada |
@@ -73,6 +75,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Hojas de cálculo de Google | Las celdas aprobadas |
+| GitHub | Solo consultas de lectura con el acceso de la persona; nunca escribe |
 | Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio, su transcripción si el servidor transcribe; de un video, solo su nombre, duración y peso) y resultados de herramientas del turno; nunca secretos |
 | El mismo proveedor, para revisar el uso | Cada mensaje con un extracto de los anteriores, el texto que el asistente va a escribir o enviar, y los recuerdos. No los mensajes que una persona le escribe a otra a mano |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |

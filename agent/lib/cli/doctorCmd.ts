@@ -331,7 +331,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
               if (!token) return { area, ok: false, detail: "Sin su acceso guardado", fix, fallo: "falta", ...base };
               await createGitHubClient({ host: acc.host, token }).ok("/user");
               const soon = acc.expiresOn && Date.parse(`${acc.expiresOn}T23:59:59Z`) - Date.now() < 7 * 86_400_000;
-              const total = acc.emails.length + acc.extraEmails.length;
+              const total = [...acc.emails, ...acc.extraEmails].filter((e) => !/@users\.noreply\./.test(e)).length;
               return { area, ok: !soon, detail: soon ? `El acceso vence el ${acc.expiresOn}: conéctala de nuevo` : `${total} correo${total === 1 ? "" : "s"} · ${acc.privados === "si" ? "con repos privados" : acc.privados === "segun-el-token" ? "los repos que le diste" : "solo repos públicos"}`, ...(soon ? { fix, fallo: "revisar" as const } : {}), ...base };
             } catch (e) {
               return { area, ok: false, detail: errorLine(e, 200), fix, fallo: e instanceof GitHubAuthError ? "vencida" : "sin_respuesta", ...base };

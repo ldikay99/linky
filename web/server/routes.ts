@@ -10,12 +10,13 @@ import type { UserRow } from "./store/db.js";
 import { transcribe } from "ai";
 import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
-import type { Attachment, ConversationSummary, FileKind, SessionInfo } from "../shared/protocol.js";
+import type { Attachment, ConversationSummary, FileKind, GitHubDeviceCheck, GitHubDeviceStart, SessionInfo } from "../shared/protocol.js";
 import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
 import { NEW_TITLE, closeInterrupted, runTurn, type Deps, type TurnInput } from "./chat/engine.js";
 import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
 import { sniff, sniffAudio } from "./files/sniff.js";
+import { githubClientId, githubHost } from "../../agent/lib/dev/github.js";
 import { quickSeconds } from "./files/tracks.js";
 import { VIDEO, tooLong } from "../shared/video.js";
 import { registerPageRoutes } from "./files/pageRoutes.js";
@@ -45,6 +46,7 @@ import { createAiHub, isAiHub } from "./ai/hub.js";
 import { registerAiRoutes } from "./ai/routes.js";
 import { createUso } from "./uso/index.js";
 import { registerUsoRoutes } from "./uso/routes.js";
+
 
 const VERSION = "0.1.0";
 
@@ -516,7 +518,8 @@ export function registerRoutes(
   app.get<{ Params: { id: string }; Querystring: { force?: string } }>("/api/connectors/:id", perMinute(120), async (req, reply) => {
     const id = parse(Schemas.connectorId, req.params.id, reply);
     if (!id) return;
-    return connectors.one(user(req), ws(req), id, req.query.force === "1");
+    const c = await connectors.one(user(req), ws(req), id, req.query.force === "1");
+    return id === "github" ? { ...c, githubDevice: Boolean(await githubClient()) } : c;
   });
 
   app.post("/api/connectors/azure", perMinute(10), async (req, reply) => {
@@ -625,6 +628,65 @@ export function registerRoutes(
     return { ok: true };
   });
 
+  // ---- GitHub: «Conectar con GitHub» (código de la aplicación de Linky) o un token. Solo lectura.
+  const githubClient = async (url?: string) => (url ? githubClientId(githubHost(url)) : githubClientId());
+  app.post("/api/connectors/github", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.githubToken, req.body, reply);
+    if (!body) return;
+    const r = await connectors.connectGitHubToken(user(req), ws(req), body);
+    hours.invalidate(user(req).id);
+    await store.audit(user(req).id, "connector.github.connect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true, account: (r.json as { cuenta?: string } | null)?.cuenta ?? null };
+  });
+  app.post("/api/connectors/github/device", perMinute(10), async (req, reply): Promise<GitHubDeviceStart | undefined> => {
+    const body = parse(Schemas.githubDevice, req.body, reply);
+    if (!body) return;
+    const clientId = await githubClient(body.url);
+    if (!clientId) return bad(reply, body.url ? MSG.githubEnterpriseToken : MSG.githubNoDevice, 409);
+    const r = await connectors.githubDeviceStart(ws(req), body, clientId);
+    const j = r.json as { codigo?: string; enlace?: string; intervalo?: number; venceEn?: number } | null;
+    if (!r.ok || !j?.codigo) return bad(reply, cliError(r.text), 422);
+    return { code: j.codigo, url: j.enlace!, interval: j.intervalo ?? 5, expiresIn: j.venceEn ?? 900 };
+  });
+  app.post("/api/connectors/github/device/check", perMinute(30), async (req, reply): Promise<GitHubDeviceCheck | undefined> => {
+    const body = parse(Schemas.githubDevice, req.body, reply);
+    if (!body) return;
+    const clientId = await githubClient(body.url);
+    if (!clientId) return bad(reply, body.url ? MSG.githubEnterpriseToken : MSG.githubNoDevice, 409);
+    const r = await connectors.githubDeviceCheck(user(req), ws(req), body.url, clientId);
+    const j = r.json as { estado?: string; intervalo?: number; cuenta?: string } | null;
+    if (!r.ok || !j?.estado) return bad(reply, cliError(r.text), 422);
+    if (j.estado === "conectado") {
+      hours.invalidate(user(req).id);
+      await store.audit(user(req).id, "connector.github.connect", "ok");
+      return { state: "connected", account: j.cuenta ?? "" };
+    }
+    return { state: "waiting", interval: j.intervalo ?? 5 };
+  });
+  app.post("/api/connectors/github/disconnect", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.githubAccount, req.body, reply);
+    if (!body) return;
+    const r = await connectors.disconnectGitHub(user(req), ws(req), body.login, body.host);
+    hours.invalidate(user(req).id);
+    await store.audit(user(req).id, "connector.github.disconnect", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+  app.get("/api/connectors/github/emails", perMinute(30), async (req, reply) => {
+    const r = await connectors.githubEmails(ws(req));
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    const list = (r.json as { cuentas?: Array<{ cuenta: string; servidor: string; correos: string[]; correosAgregados: string[] }> } | null)?.cuentas ?? [];
+    return { accounts: list.map((a) => ({ login: a.cuenta, host: a.servidor, emails: a.correos.filter((e) => !/@users\.noreply\./.test(e)), extra: a.correosAgregados })) };
+  });
+  app.post("/api/connectors/github/emails", perMinute(30), async (req, reply) => {
+    const body = parse(Schemas.githubEmail, req.body, reply);
+    if (!body) return;
+    const r = await connectors.githubEmail(user(req), ws(req), body);
+    hours.invalidate(user(req).id);
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
   registerGoogleRoutes(app, { config, store, workspaces, connectors });
 
   // ---- configuración inicial

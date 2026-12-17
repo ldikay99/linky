@@ -1,0 +1,64 @@
+/* GitHub en Conectores: el código para escribir en GitHub y los correos de los commits */
+.gh-code {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--r-md);
+  background: var(--bg-1);
+  box-shadow: 0 0 0 1px var(--line-2) inset;
+}
+.gh-code p {
+  margin: 0;
+}
+.gh-code__row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.gh-code__value {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 1.75rem;
+  font-weight: 650;
+  letter-spacing: 0.12em;
+  user-select: all;
+}
+.gh-emails {
+  display: grid;
+  gap: 0.5rem;
+}
+.gh-emails summary {
+  cursor: pointer;
+  font-size: var(--fs-sm);
+}
+.gh-emails__account {
+  display: grid;
+  gap: 0.375rem;
+  margin-top: 0.375rem;
+}
+.gh-emails__extra {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.gh-emails__extra li {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: var(--fs-sm);
+}
+.gh-emails__add {
+  display: flex;
+  gap: 0.5rem;
+}
+.gh-emails__add .input {
+  flex: 1;
+  min-width: 0;
+}
+.ask__sub {
+  margin: 0.75rem 0 0.25rem;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
