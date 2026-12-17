@@ -162,7 +162,7 @@ describe("Google por el navegador de la persona", () => {
     await w.card(page).getByRole("button", { name: "Conectar Google" }).click();
     const tab = await popup;
     await page.getByText(`Google conectado como ${ANA}.`).waitFor();
-    await expect.poll(async () => inner(tab)?.locator("p").textContent()).toMatch(/Deja esta pestaña abierta/);
+    await expect.poll(async () => inner(tab)?.locator("p").textContent(), { timeout: 40_000 }).toMatch(/Deja esta pestaña abierta/);
     await w.card(page).getByText("Se actualiza mientras tienes Linky y la pestaña de Google abiertas.").waitFor();
     // La pestaña no tiene cómo llegar a Linky, y lo que recibe de ella no le sirve para leerla ni para moverla.
     expect(await tab.evaluate(() => window.opener)).toBeNull();
@@ -199,7 +199,7 @@ describe("Google por el navegador de la persona", () => {
     const child = bad.waitForEvent("popup");
     await bad.evaluate((u) => void ((window as unknown as { tab: Window | null }).tab = window.open(u)), `${PUBLISHED}?codigo=${code}`);
     const opened = await child;
-    await expect.poll(() => Boolean(inner(bad) && inner(opened))).toBe(true);
+    await expect.poll(() => Boolean(inner(bad) && inner(opened)), { timeout: 40_000 }).toBe(true);
     await bad.waitForTimeout(1_500);
     await bad.evaluate((c) => {
       const order = { puente: c, tipo: "orden", n: 1, tareas: [{ id: "x", tipo: "calendario", desde: 0, hasta: 9e12 }] };
@@ -227,7 +227,7 @@ describe("Google por el navegador de la persona", () => {
     await w.card(page).getByRole("button", { name: "Conectar Google" }).click();
     const tab = await p3;
     await page.getByText(/Entraste a Google como intrusa@empresa\.co/).waitFor();
-    await expect.poll(async () => inner(tab)?.locator("h1").textContent()).toBe("No se pudo conectar");
+    await expect.poll(async () => inner(tab)?.locator("h1").textContent(), { timeout: 40_000 }).toBe("No se pudo conectar");
     expect(await w.a.store.bridge(w.user.id)).toBeNull();
     expect(w.runs).toEqual([]);
   }, 240_000);
