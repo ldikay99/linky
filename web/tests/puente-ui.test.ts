@@ -32,7 +32,7 @@ describe("Google, hojas, Ripor y Chat en la interfaz", () => {
     const port = await freePort();
     const origin = `http://127.0.0.1:${port}`;
     let google!: Google;
-    const a = await makeApp("sqlite", "multi", { ownMachine: false, interactiveLogin: false, publicUrl: LINKY, origins: new Set([origin, "http://127.0.0.1:4780"]) }, FAST, true, { staticDir: ui!.dist, puente: { waitMs: 30_000, lapsPerMinute: 100_000 }, onRoutes: (r) => void (google = r.google) });
+    const a = await makeApp("sqlite", "multi", { ownMachine: false, interactiveLogin: false, publicUrl: LINKY, origins: new Set([origin, "http://127.0.0.1:4780"]) }, FAST, true, { staticDir: ui!.dist, puente: { waitMs: 30_000, lapsPerMinute: 100_000, clock: () => Date.parse("2026-12-16T10:00:00-05:00") }, onRoutes: (r) => void (google = r.google) });
     const g = await startGoogleApps(() => a.app);
     cleanup.push(g.close);
     await g.file({ id: SHEET, title: "Cronograma de Datos", sheets: [{ gid: 7, name: "Diciembre", data: [["Proyecto", "Responsable", "Lunes"], ["Tablero", "Ana Pérez", 1], ["Reporte", "Luis Gómez", 2]] }] });

@@ -258,6 +258,18 @@ describe("compatibilidad: sin proveedores en la base siguen las variables de ent
     expect((await hub.view()).source).toBe("env");
   });
 
+  it("un solo proveedor por entorno: si ve imágenes también lee las hojas escaneadas; si no, se sabe", async () => {
+    const reader = async (provider: "anthropic" | "deepseek") => {
+      const calls: Call[] = [];
+      const model = fakeFactory(calls)({ provider, secret: {}, keyHint: "", location: null, model: "m", models: [], test: null, updatedAt: 0, updatedBy: null }).chat("m");
+      const base: Ai = { status: { configured: true, provider, model: "m" }, model, transcriber: null, embedder: null, problem: null };
+      const { hub, user } = await hubOnStore({ base });
+      return { sees: hub.sees!("image/jpeg"), said: await hub.readAttachment!(user.id, { id: "f#p1", name: "acta.pdf, página 1", mediaType: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8, 0xff]) }) };
+    };
+    expect(await reader("anthropic")).toEqual({ sees: true, said: "respuesta de anthropic" });
+    expect(await reader("deepseek")).toEqual({ sees: false, said: null });
+  });
+
   it("con otra clave maestra las llaves guardadas no abren: sigue el entorno y el panel lo dice", async () => {
     const { hub, t, user } = await hubOnStore();
     await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);

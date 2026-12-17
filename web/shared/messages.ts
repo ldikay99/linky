@@ -79,6 +79,7 @@ export const MSG = {
   fileQuotaCount: (max: number) => `Llegaste al máximo de ${max} adjuntos. Borra conversaciones con adjuntos que ya no necesites y vuelve a intentarlo.`,
   fileNotFound: "Archivo no encontrado.",
   filePreview: "Este formato no tiene vista previa. Puedes descargarlo.",
+  fileViewHeavy: "Este archivo es muy pesado para mostrarlo aquí. Puedes descargarlo.",
   fileOpen: "No se pudo abrir este archivo. Puedes descargarlo.",
 
   uploadStalled: "La subida se detuvo. Reintenta.",

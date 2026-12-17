@@ -47,7 +47,7 @@ export function createIsolate(opts: IsolateOptions = {}) {
     return copy;
   };
 
-  async function run<T>(data: Record<string, unknown> & { bytes: Uint8Array }, o: { entry?: URL; timeoutMs?: number; memoryMb?: number } = {}): Promise<T> {
+  async function run<T>(data: Record<string, unknown> & { bytes: Uint8Array }, o: { entry?: URL; timeoutMs?: number; memoryMb?: number; /** Lo que el hilo entrega antes de terminar. */ onPiece?: (piece: unknown) => void } = {}): Promise<T> {
     await slot();
     try {
       const bytes = own(data.bytes);
@@ -68,7 +68,11 @@ export function createIsolate(opts: IsolateOptions = {}) {
           fn();
         };
         const timer = setTimeout(() => done(() => reject(new IsolateError("timeout"))), o.timeoutMs ?? opts.timeoutMs ?? 45_000);
-        worker.once("message", (m: T) => done(() => resolve(m)));
+        worker.on("message", (m: T & { piece?: unknown }) => {
+          if (m.piece !== undefined) {
+            if (!settled) o.onPiece?.(m.piece);
+          } else done(() => resolve(m));
+        });
         worker.once("error", (e: NodeJS.ErrnoException) => done(() => reject(new IsolateError(e.code === "ERR_WORKER_OUT_OF_MEMORY" ? "memory" : "crash"))));
         worker.once("exit", () => done(() => reject(new IsolateError("crash"))));
       });

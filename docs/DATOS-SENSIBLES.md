@@ -35,7 +35,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Conversaciones del chat | Personal confidencial | Base de la web | AES-256-GCM, clave por persona y propósito, id del registro como dato asociado |
 | Adjuntos y fotos de evidencia | Personal confidencial | Carpeta de adjuntos de la web | Un archivo cifrado por adjunto, nombre aleatorio, `0600`; tipo real verificado por contenido (los comprimidos se rechazan); las imágenes HEIC, AVIF, TIFF, BMP, ICO y RAW se guardan ya convertidas a JPEG o PNG; cuota por persona |
 | Contenido de los documentos que arma el asistente | Personal confidencial | Base de la web (`file_docs`) | AES-256-GCM con la clave de la persona, id del archivo como dato asociado; se borra con su archivo |
-| Texto leído de los adjuntos (para el asistente y la vista previa) | Personal confidencial | Solo en memoria del servidor (hasta 24 MB en total) | Se calcula en un hilo aparte con tiempo (45 s) y memoria (768 MB) acotados; nunca se escribe a disco; se olvida al reiniciar o al borrar la conversación |
+| Texto leído de los adjuntos, vistas abiertas y tablas consultadas | Personal confidencial | Solo en memoria del servidor (hasta 24, 128 y 96 MB en total) | Se calcula en un hilo aparte con tiempo (45 a 90 s) y memoria (768 MB) acotados; nunca se escribe a disco; se olvida al reiniciar, al borrar la conversación y, las vistas, tras 10 minutos sin uso |
 | Memoria y fragmentos de conversaciones (texto y vector) | Personal confidencial | Base de la web | Cifrados como las conversaciones; la memoria rechaza lo que parezca un secreto |
 | Mensajes entre personas y solicitudes al líder | Personal confidencial | Base de la web (`people_messages`, `leader_requests`) | AES-256-GCM con la clave de quien escribe o pide, id del registro como dato asociado; solo lo ven quien escribe y quien recibe |
 | Automatizaciones, su historial y avisos | Personal confidencial | Base de la web (`automations`, `automation_runs`, `notices`) | AES-256-GCM con la clave de la persona dueña, id del registro como dato asociado. La vista previa que espera permiso va a la carpeta de trabajo de la persona y se borra al decidir |
@@ -72,7 +72,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Hojas de cálculo de Google | Las celdas aprobadas |
-| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
+| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
 

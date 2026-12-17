@@ -37,7 +37,7 @@ export function BridgeConnect({ again, paused, onDone }: { again?: boolean; /** 
           <span>{paused ? "Poniendo al día tu Google…" : "En la pestaña que se abrió, elige tu cuenta de la empresa y acepta los permisos. Esta pantalla se actualiza sola."}</span>
         </p>
       ) : paused ? (
-        <p className="login-action__hint">Se abre una pestaña de Google: déjala abierta mientras usas Linky.</p>
+        <p className="login-action__hint">Se abre una pestaña de Google: te dice si puedes cerrarla o si hay que dejarla abierta.</p>
       ) : (
         <p className="login-action__hint">Linky ve tus reuniones, de tus correos solo el asunto, las personas y la hora, y las hojas de cálculo que vincules. Lo desconectas cuando quieras.</p>
       )}
@@ -89,7 +89,7 @@ export function Sheets() {
           }
         }}
       >
-        <Field label="Enlace de la hoja" error={error} hint={busy ? "Leyendo la hoja: puede tardar hasta un minuto." : "Pégalo como aparece en el navegador. Linky solo escribe en ella lo que apruebes."}>
+        <Field label="Enlace de la hoja" error={error} hint={busy ? "Leyendo la hoja: puede tardar hasta un minuto; de noche y en fin de semana, hasta tres." : "Pégalo como aparece en el navegador. Linky solo escribe en ella lo que apruebes."}>
           {(id) => (
             <Input
               id={id}

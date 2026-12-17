@@ -68,20 +68,28 @@ function param(header: string | undefined, name: string): string | undefined {
 }
 
 function bodyText(part: Part): string {
-  const enc = (part.headers.get("content-transfer-encoding") ?? "7bit").toLowerCase();
-  const bytes = enc === "base64" ? Buffer.from(part.body.toString("latin1").replace(/\s+/g, ""), "base64") : enc === "quoted-printable" ? qp(part.body) : part.body;
-  return decoder(param(part.headers.get("content-type"), "charset")).decode(bytes);
+  return decoder(param(part.headers.get("content-type"), "charset")).decode(bytesOf(part));
 }
 
 const stripHtml = (h: string) =>
   h.replace(/<(style|script|head)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>|<\/(p|div|tr|li|h\d)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/[ \t]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n");
 
-export function readEml(bytes: Uint8Array): Derived {
+/** Un correo abierto: encabezados, cuerpo en texto y en HTML (sin limpiar: lo limpia quien lo muestra) y nombres de adjuntos. */
+export type Mail = { head: Array<[string, string]>; text: string; html?: string; files: Array<{ name: string; type: string }> };
+const MAX_INLINE = 8 * 1024 * 1024;
+
+const bytesOf = (p: Part): Buffer => {
+  const enc = (p.headers.get("content-transfer-encoding") ?? "7bit").toLowerCase();
+  return enc === "base64" ? Buffer.from(p.body.toString("latin1").replace(/\s+/g, ""), "base64") : enc === "quoted-printable" ? qp(p.body) : p.body;
+};
+
+export function openEml(bytes: Uint8Array): Mail {
   const root = splitHead(Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
   if (!root.headers.size) throw new Rejected("damaged", "Sin encabezados");
   const plain: string[] = [];
   const html: string[] = [];
-  const attached: string[] = [];
+  const files: Mail["files"] = [];
+  const inline = new Map<string, Part>();
   let parts = 0;
   const walk = (p: Part, depth: number) => {
     if (++parts > MAX_PARTS || depth > 6) return;
@@ -98,15 +106,32 @@ export function readEml(bytes: Uint8Array): Derived {
         if (c.startsWith("--")) break;
         walk(splitHead(Buffer.from(c.replace(/^\r?\n/, ""), "latin1")), depth + 1);
       }
-    } else if (filename || /^attachment/i.test(disp ?? "") || type === "message/rfc822") {
-      attached.push(`${filename ?? "(sin nombre)"} (${type})`);
-    } else if (type === "text/plain") plain.push(bodyText(p));
+      return;
+    }
+    const cid = p.headers.get("content-id")?.replace(/^<|>$/g, "");
+    if (cid && /^image\/(png|jpe?g|gif|webp)$/.test(type)) inline.set(cid, p);
+    if (filename || /^attachment/i.test(disp ?? "") || type === "message/rfc822") files.push({ name: filename ?? "(sin nombre)", type });
+    else if (type === "text/plain") plain.push(bodyText(p));
     else if (type === "text/html") html.push(bodyText(p));
   };
   walk(root, 0);
   const h = (k: string) => (root.headers.has(k) ? decodeWords(root.headers.get(k)!) : "");
-  const body = (plain.join("\n").trim() || stripHtml(html.join("\n"))).replace(/\r\n?/g, "\n").trim();
-  const head = [["De", h("from")], ["Para", h("to")], ["Cc", h("cc")], ["Fecha", h("date")], ["Asunto", h("subject")]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
-  const text = `${head.join("\n")}\n\n${body}`;
-  return { text: text.slice(0, MAX_TEXT_CHARS), truncated: text.length > MAX_TEXT_CHARS, notes: attached.length ? [`Adjuntos del correo, no leídos: ${attached.join(", ")}.`] : [] };
+  const head = ([["De", h("from")], ["Para", h("to")], ["Cc", h("cc")], ["Fecha", h("date")], ["Asunto", h("subject")]] as Array<[string, string]>).filter(([, v]) => v);
+  const text = (plain.join("\n").trim() || stripHtml(html.join("\n"))).replace(/\r\n?/g, "\n").trim();
+  // Las imágenes que van dentro del cuerpo se citan por su identificador.
+  let room = MAX_INLINE;
+  const rich = html.join("\n").replace(/cid:([^"'\s>)]+)/gi, (m, id: string) => {
+    const p = inline.get(id);
+    const data = p && bytesOf(p);
+    if (!data || data.length > room) return m;
+    room -= data.length;
+    return `data:${p!.headers.get("content-type")!.split(";")[0].trim().toLowerCase().replace("jpg", "jpeg")};base64,${data.toString("base64")}`;
+  });
+  return { head, text, ...(rich.trim() ? { html: rich } : {}), files };
+}
+
+export function readEml(bytes: Uint8Array): Derived {
+  const m = openEml(bytes);
+  const text = `${m.head.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${m.text}`;
+  return { text: text.slice(0, MAX_TEXT_CHARS), truncated: text.length > MAX_TEXT_CHARS, notes: m.files.length ? [`Adjuntos del correo, no leídos: ${m.files.map((f) => `${f.name} (${f.type})`).join(", ")}.`] : [] };
 }

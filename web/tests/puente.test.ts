@@ -18,14 +18,16 @@ import { askReason } from "../server/linky/permissions.js";
 import { buildToolSet, cardFor, runApproved, runTool, type ToolContext } from "../server/linky/tools.js";
 import { cli } from "../server/linky/workspace.js";
 import type { StoredHistory } from "../server/store/db.js";
-import { BRIDGE_URL } from "../server/puente/puente.js";
+import { loadConfig } from "../server/config.js";
+import { createHttp } from "../server/http.js";
+import { BRIDGE_URL, createPuente } from "../server/puente/puente.js";
 import { headerRow, normalizeFormula } from "../server/puente/sheets.js";
 import type { Google } from "../server/puente/index.js";
 import { cleanup, runCleanup, walk } from "./e2e/day.js";
 import { LINKY, joinByBrowser, startGoogleApps, withMinutes, withPage, type SheetSeed } from "./e2e/googleApps.js";
 import { bridgeFiles } from "../server/puente/script.js";
 import { FAST, HOST, addMember, bootstrapAdmin, makeApp, type App, type Browser } from "./harness.js";
-import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
+import { BACKENDS, closeTestStores, dropTestSchemas, openTestStore } from "./stores.js";
 
 const GUARD = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "e2e", "net-guard.mjs")).href;
 const PUBLISHED = "https://script.google.com/a/macros/empresa.co/s/AKfycbx0123456789abcdefghij/exec";
@@ -81,14 +83,16 @@ function googleOf(a: App): Google {
   return g;
 }
 
-async function setup(backend: (typeof BACKENDS)[number], linky = LINKY) {
+/** Un miércoles en horario de trabajo: lo que se prueba no depende de a qué hora corren las pruebas. */
+const WORKDAY = Date.parse("2026-12-16T10:00:00-05:00"), NIGHT = Date.parse("2026-12-16T21:00:00-05:00");
+async function setup(backend: (typeof BACKENDS)[number], clock = WORKDAY, linky = LINKY) {
   const dir = await mkdtemp(path.join(tmpdir(), "linky-puente-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   const netLog = path.join(dir, "red.jsonl");
   let google!: Google;
   const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false, publicUrl: linky }, FAST, true, {
     onRoutes: (r) => void (google = r.google),
-    puente: { waitMs: 20_000, lapsPerMinute: 100_000 },
+    puente: { waitMs: 20_000, lapsPerMinute: 100_000, clock: () => clock },
     workspaces: (base) => ({
       ...base,
       forUser(u) {
@@ -115,6 +119,87 @@ async function connect(g: Awaited<ReturnType<typeof startGoogleApps>>, p: Browse
 }
 const google = async (p: Browser, force = false) => (await p.req("GET", `/api/connectors/google${force ? "?force=1" : ""}`)).body;
 const wsOf = async (a: App, id: string) => a.workspaces.forUser((await a.store.userById(id))!);
+
+/**
+ * Las esperas de verdad (75 s de Linky, 120 s de descanso, un activador por minuto) con el reloj simulado. El script de aquí solo
+ * lleva el ritmo de Puente.gs: no llama mientras dura la pausa y, si le piden estar atento, sigue dentro del mismo minuto.
+ */
+describe("a cualquier hora, quien pide una hoja recibe su respuesta", () => {
+  afterEach(() => void vi.useRealTimers());
+
+  async function rhythm(at: string) {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"], now: new Date(at) });
+    const t = await openTestStore("sqlite");
+    const user = await t.store.createUser("Ana Pérez", ANA, "usuario");
+    await t.store.saveBridge(user.id, "huella", { cuenta: ANA, version: 1, problemas: [] });
+    const puente = createPuente({ store: t.store, origin: LINKY });
+    const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+    const script = { laps: 0, pausa: 0, on: true };
+    const vuelta = async () => {
+      if (Date.now() < script.pausa) return;
+      const began = Date.now();
+      for (let entregas: unknown[] = []; ; ) {
+        const r = (await puente.lap({ user, body: (await t.store.bridge(user.id))!.body }, { version: 1, entregas }))!;
+        script.laps++;
+        await sleep(1_500); // lo que tarda Google en ir y volver
+        entregas = r.tareas.map((x) => ({ id: x.id, error: { clase: "no_abre", texto: "Google no abre esa hoja." } }));
+        if (entregas.length) continue;
+        script.pausa = r.pausa ? Date.now() + r.pausa * 1000 : 0;
+        const wait = (r.espera ?? 0) * 1000;
+        if (!wait || Date.now() - began + wait > 50_000) return;
+        await sleep(wait);
+      }
+    };
+    void (async () => {
+      while (script.on) {
+        await vuelta();
+        await sleep(60_000 - (Date.now() % 60_000));
+      }
+    })();
+    const ask = () => puente.ask(user, "hoja_info", { archivo: SHEET }).then(() => "", (e: Error) => e.message);
+    const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+    return { ask, pass, script };
+  }
+
+  it.each([
+    ["un miércoles a las 10:00", "2026-12-16T10:00:00-05:00"],
+    ["un miércoles a las 21:00", "2026-12-16T21:00:00-05:00"],
+    ["un sábado a las 10:00", "2026-12-19T10:00:00-05:00"],
+    ["cuando el descanso termina a mitad de la espera", "2026-12-17T05:58:00-05:00"],
+  ])("%s", async (_when, at) => {
+    const { ask, pass, script } = await rhythm(at);
+    // Lo peor: se pide apenas termina una vuelta.
+    await pass(10_000);
+    const first = ask();
+    await pass(240_000);
+    expect(await first).toBe("Google no abre esa hoja.");
+    script.on = false;
+  });
+
+  it("de noche, lo que sigue se responde enseguida: el puente queda atento desde que vuelve", async () => {
+    const { ask, pass, script } = await rhythm("2026-12-16T21:00:00-05:00");
+    await pass(10_000);
+    const first = ask();
+    await pass(180_000);
+    const next = ask();
+    await pass(75_000);
+    expect(await Promise.all([first, next])).toEqual(["Google no abre esa hoja.", "Google no abre esa hoja."]);
+    script.on = false;
+  });
+
+  it.each([
+    ["en horario", "2026-12-16T10:00:00-05:00", 72],
+    ["de noche", "2026-12-16T21:00:00-05:00", 30],
+    ["en fin de semana", "2026-12-19T10:00:00-05:00", 30],
+  ])("sin nadie pidiendo nada, las llamadas por hora a Google no suben (%s)", async (_when, at, perHour) => {
+    const { pass, script } = await rhythm(at);
+    await pass(10 * 60_000);
+    script.laps = 0;
+    await pass(3600_000);
+    expect(script.laps).toBe(perHour);
+    script.on = false;
+  });
+});
 
 describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
   it("conecta con un código de un solo uso, lee Calendar y correos sin cuerpo, y al desconectar no queda nada", async () => {
@@ -203,6 +288,21 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
     await g.tick(ANA, 60_000);
     expect(await g.state(ANA)).toMatchObject({ props: {}, triggers: 0 });
     expect(await a.store.bridge(user.id)).toBeNull();
+  });
+
+  it("de noche el script de verdad descansa dos minutos; lo pedido en ese rato se responde cuando vuelve", async () => {
+    const { a, g, admin } = await setup(backend, NIGHT);
+    const { browser: ana } = await addMember(a, admin, ANA, "Ana Pérez");
+    await connect(g, ana, ANA);
+    const linking = ana.req("POST", "/api/sheets", { enlace: LINK });
+    await vi.waitFor(async () => expect(await a.store.googleTasks((await a.store.userByEmail(ANA))!.id, { kind: "hoja_info", status: ["pendiente"] })).toHaveLength(1));
+    await g.log();
+    await g.tick(ANA, 60_000);
+    expect(await g.log()).toEqual([]); // sigue en descanso: no gasta una llamada
+    await g.tick(ANA, 125_000);
+    expect((await linking).body).toMatchObject({ titulo: "Cronograma de Datos" });
+    // Y quedó atento: sigue preguntando dentro del mismo minuto en vez de volver a descansar.
+    expect((await g.state(ANA)).props.pausa).toBeUndefined();
   });
 
   it("si el servicio avanzado de Calendar no está, usa CalendarApp; un día viejo se pide y llega", async () => {
@@ -408,7 +508,7 @@ const TUNEL = "https://linky.localhost:8443";
 
 describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) => {
   it("sin que Google llame a Linky: conecta con su cuenta, trae lo mismo y se detiene al cerrar Linky", async () => {
-    const { a, g, admin, browserUse } = await setup(backend, TUNEL);
+    const { a, g, admin, browserUse } = await setup(backend, NIGHT, TUNEL);
     const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
     const { browser: luis, user: otro } = await addMember(a, admin, LUIS, "Luis Gómez", "203.0.113.11");
     const base = "/api/connectors/google/puente";
@@ -458,7 +558,7 @@ describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) 
   });
 
   it("hojas con las mismas garantías: vista previa, aprobación, conflicto, respuesta perdida y sin página no se escribe", async () => {
-    const { a, g, admin } = await setup(backend, TUNEL);
+    const { a, g, admin } = await setup(backend, NIGHT, TUNEL);
     const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
     expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
     const me = (await a.store.userById(user.id))!;
@@ -511,19 +611,22 @@ describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) 
   });
 
   it("no hay horas de descanso: de noche y en fin de semana se actualiza igual, porque la persona está usando Linky", async () => {
-    const { a, g, admin } = await setup(backend, TUNEL);
+    const { a, g, admin } = await setup(backend, NIGHT, TUNEL);
     const { browser: ana } = await addMember(a, admin, ANA, "Ana Pérez");
-    const sunday = Date.parse("2026-11-29T23:10:00-05:00");
-    let now = sunday;
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+    let shift = 0;
+    const real = Date.now.bind(Date);
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + shift);
     try {
       expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
       const lap = async (entregas: unknown[] = []) => (await ana.req("POST", "/api/connectors/google/puente/lap", { correo: ANA, version: 2, entregas })).body as { tareas: Array<{ id: string; tipo: string }>; espera: number; pausa?: number };
       const answer = async (tareas: unknown[]) => (JSON.parse(await g.run(ANA, "atender", JSON.stringify(tareas))) as { entregas: unknown[] }).entregas;
-      const idle = await lap(await answer((await lap()).tareas));
-      expect(idle).toEqual({ tareas: [], espera: 30 });
-      now += 11 * 60_000;
+      expect(await lap(await answer((await lap()).tareas))).toEqual({ tareas: [], espera: 30 });
+      shift = 11 * 60_000;
       expect((await lap()).tareas.map((t) => t.tipo)).toEqual(["calendario", "correo"]);
+      // Lo pedido vence en el plazo corto (aquí, 20 s), sin sumarle el descanso de dos minutos del modo directo.
+      const began = performance.now();
+      expect((await ana.req("POST", "/api/sheets", { enlace: LINK })).body.error).toMatch(/Intenta de nuevo en un minuto/);
+      expect(performance.now() - began).toBeLessThan(40_000);
     } finally {
       clock.mockRestore();
     }
@@ -555,6 +658,23 @@ describe("piezas", () => {
     expect(tunnel.oauthScopes.map((s) => s.split("/").pop())).toEqual(["calendar.readonly", "gmail.metadata", "spreadsheets", "userinfo.email"]);
     expect(tunnel.webapp).toEqual(direct.webapp);
     expect((await bridgeFiles(TUNEL))[0].contenido).toContain(`var LINKY = '${TUNEL}';`);
+  });
+
+  it("la página de Linky puede saludar a la pestaña que abre; lo demás, y el equipo de una persona, siguen aislados", async () => {
+    const config = loadConfig({ LINKY_WEB_DATA_DIR: tmpdir(), LINKY_WEB_MASTER_KEY: "x" });
+    for (const [ownMachine, page, frames] of [[false, "same-origin-allow-popups", true], [true, "same-origin", false]] as const) {
+      const app = await createHttp({ ...config, ownMachine }, { logger: false });
+      app.get("/", (_req, reply) => reply.type("text/html; charset=utf-8").send("<p>Linky"));
+      app.get("/api/x", (_req, reply) => reply.type("text/html; charset=utf-8").send("x"));
+      app.get("/assets/a.js", (_req, reply) => reply.type("text/javascript").send("1"));
+      const header = async (url: string) => (await app.inject(url)).headers;
+      expect((await header("/"))["cross-origin-opener-policy"]).toBe(page);
+      for (const u of ["/api/x", "/assets/a.js"]) expect((await header(u))["cross-origin-opener-policy"], u).toBe("same-origin");
+      const csp = String((await header("/"))["content-security-policy"]);
+      expect(csp.includes("frame-src 'self' https://script.google.com")).toBe(frames);
+      expect(csp).toContain("frame-ancestors 'none'");
+      await app.close();
+    }
   });
 
   it("a qué direcciones podría llegar Google: lo mismo en el servidor y en el script", async () => {

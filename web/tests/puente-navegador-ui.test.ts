@@ -115,11 +115,19 @@ describe("Google por el navegador de la persona", () => {
     await w.card(page).getByRole("button", { name: "Conectar Google" }).click();
     const tab = await popup;
     await page.getByText(`Google conectado como ${ANA}.`).waitFor();
-    await tab.waitForEvent("close", { timeout: 60_000 }); // ya no hace falta: la cierra Linky
+    await expect.poll(async () => inner(tab)?.locator("p").textContent(), { timeout: 40_000 }).toMatch(/Ya puedes cerrar esta pestaña/);
+    await tab.close();
     await w.card(page).getByText("Se actualiza solo mientras tienes Linky abierta.").waitFor();
     await w.card(page).locator(".pill", { hasText: "Conectado" }).waitFor();
     await shot(page, "google-navegador");
     expect((await w.a.store.googleDays(w.user.id, "calendario", [w.today]))[0].items.map((e) => e.titulo)).toEqual(["Comité de datos"]);
+    // El marco oculto puede hablarle a Linky, pero no leerla ni llevarla a otra dirección.
+    for (const f of page.frames().filter((x) => x !== page.mainFrame())) {
+      expect(await f.evaluate(() => [() => window.top!.document.title, () => void (window.top!.location.href = "https://ajeno.example/")].map((go) => { try { go(); return "pudo"; } catch (e) { return (e as Error).name; } }))).toEqual(["SecurityError", "SecurityError"]);
+    }
+    expect(page.url()).toBe(`${w.origin}/`);
+    // Chrome bloqueó los tres intentos por el sandbox del marco; aparte de eso, la página no tuvo errores.
+    expect(problems.splice(0).map((p) => /navigation of the top-level window is sandboxed/.test(p))).toEqual([true, true, true]);
     expect(await w.g.log()).toEqual([]);
     expect(new Set(w.runs)).toEqual(new Set(["atender"]));
     expect(await page.getByText(`Google conectado como ${ANA}.`).count()).toBeLessThanOrEqual(1);
@@ -156,6 +164,8 @@ describe("Google por el navegador de la persona", () => {
     await page.getByText(`Google conectado como ${ANA}.`).waitFor();
     await expect.poll(async () => inner(tab)?.locator("p").textContent()).toMatch(/Deja esta pestaña abierta/);
     await w.card(page).getByText("Se actualiza mientras tienes Linky y la pestaña de Google abiertas.").waitFor();
+    // La pestaña no tiene cómo llegar a Linky, y lo que recibe de ella no le sirve para leerla ni para moverla.
+    expect(await tab.evaluate(() => window.opener)).toBeNull();
     expect(tab.isClosed()).toBe(false);
 
     const before = Date.now();

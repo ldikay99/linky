@@ -3,7 +3,8 @@
  * OLE. Se lee solo el texto; las imágenes, objetos incrustados y gráficos no.
  */
 import CFB from "cfb";
-import { MAX_COLS, MAX_ROWS, MAX_SHEETS, MAX_TEXT_CHARS, Rejected, type Derived, type Sheet } from "./types.ts";
+import type { Mail } from "./email.ts";
+import { BRIEF, MAX_SHEETS, MAX_TEXT_CHARS, Rejected, type Derived, type Limits, type Sheet } from "./types.ts";
 
 type Entry = { name: string; content: Uint8Array };
 const open = (bytes: Uint8Array) => {
@@ -215,7 +216,7 @@ function excelDate(serial: number, mode1904: boolean): string {
   return Number.isNaN(d.getTime()) ? String(serial) : d.toISOString().slice(0, serial % 1 ? 16 : 10).replace("T", " ");
 }
 
-export function readXls(bytes: Uint8Array): Derived {
+export function readXls(bytes: Uint8Array, lim: Limits = BRIEF): Derived {
   const c = open(bytes);
   const book = stream(c, "/Workbook") ?? stream(c, "/Book");
   if (!book) throw new Rejected("damaged", "Sin flujo Workbook");
@@ -232,8 +233,8 @@ export function readXls(bytes: Uint8Array): Derived {
   let charts = 0;
 
   const put = (r: number, col: number, v: string) => {
-    if (!cur || r >= MAX_ROWS || col >= MAX_COLS) {
-      if (cur && r >= MAX_ROWS) cur.truncated = true;
+    if (!cur || r >= lim.rows || col >= lim.cols) {
+      if (cur && r >= lim.rows) cur.truncated = true;
       return;
     }
     while (cur.rows.length <= r) cur.rows.push([]);
@@ -335,7 +336,7 @@ export function readXls(bytes: Uint8Array): Derived {
   }
   if (encrypted) return { notes: ["El libro de Excel está protegido con contraseña: no se pudo leer."] };
   const notes = charts ? [`${charts} hoja(s) de gráficos no se leyeron.`] : [];
-  return { sheets: sheets.map((s) => ({ ...s, rows: s.rows.map((r) => r.slice(0, MAX_COLS)) })), notes };
+  return { sheets: sheets.map((s) => ({ ...s, rows: s.rows.map((r) => r.slice(0, lim.cols)) })), notes };
 }
 
 // ---------------------------------------------------------------- PowerPoint 97-2003
@@ -386,16 +387,15 @@ const msgString = (c: ReturnType<typeof open>, id: string): string => {
   return a ? cp1252(a).replace(/\u0000/g, "") : "";
 };
 
-export function readMsg(bytes: Uint8Array): Derived {
+export function openMsg(bytes: Uint8Array): Mail {
   const c = open(bytes);
   const subject = msgString(c, "0037");
   const from = [msgString(c, "0C1A"), msgString(c, "5D01") || msgString(c, "0C1F")].filter(Boolean).join(" ");
   const to = msgString(c, "0E04");
   const cc = msgString(c, "0E03");
   let body = msgString(c, "1000");
-  const notes: string[] = [];
+  const html = stream(c, "/__substg1.0_10130102");
   if (!body.trim()) {
-    const html = stream(c, "/__substg1.0_10130102");
     if (html) body = cp1252(html).replace(/<style[\s\S]*?<\/style>|<script[\s\S]*?<\/script>/gi, "").replace(/<br\s*\/?>|<\/p>|<\/div>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/\n{3,}/g, "\n\n");
   }
   const date = (() => {
@@ -414,9 +414,13 @@ export function readMsg(bytes: Uint8Array): Derived {
     const n = stream(c, `${p.replace(/^Root Entry/, "")}__substg1.0_3707001F`) ?? stream(c, `${p.replace(/^Root Entry/, "")}__substg1.0_3704001F`);
     return n ? utf16(n).replace(/\u0000/g, "") : "(sin nombre)";
   });
-  if (attached.length) notes.push(`Adjuntos del correo, no leídos: ${attached.join(", ")}.`);
   if (!subject && !body.trim()) throw new Rejected("damaged", "Sin asunto ni cuerpo");
-  const head = [["De", from], ["Para", to], ["Cc", cc], ["Fecha", date], ["Asunto", subject]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`);
-  const text = `${head.join("\n")}\n\n${body.replace(/\r\n?/g, "\n").trim()}`;
-  return { text: clip(text), truncated: text.length > MAX_TEXT_CHARS, notes };
+  const head = ([["De", from], ["Para", to], ["Cc", cc], ["Fecha", date], ["Asunto", subject]] as Array<[string, string]>).filter(([, v]) => v);
+  return { head, text: body.replace(/\r\n?/g, "\n").trim(), ...(html ? { html: cp1252(html) } : {}), files: attached.map((name: string) => ({ name, type: "" })) };
+}
+
+export function readMsg(bytes: Uint8Array): Derived {
+  const m = openMsg(bytes);
+  const text = `${m.head.map(([k, v]) => `${k}: ${v}`).join("\n")}\n\n${m.text}`;
+  return { text: clip(text), truncated: text.length > MAX_TEXT_CHARS, notes: m.files.length ? [`Adjuntos del correo, no leídos: ${m.files.map((f) => f.name).join(", ")}.`] : [] };
 }

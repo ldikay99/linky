@@ -48,8 +48,8 @@ const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure"]
 
 type Task = { id: string; tipo: string } & Record<string, unknown>;
 export type Reply = { tareas: Task[]; espera?: number; pausa?: number };
-/** `waitMs`: espera máxima de lo que se pide en el momento; `lapsPerMinute`: vueltas de una persona por minuto. */
-export type PuenteLimits = { waitMs?: number; lapsPerMinute?: number };
+/** `waitMs`: espera máxima de lo que se pide en el momento, aparte del descanso que le falte al puente; `lapsPerMinute`: vueltas de una persona por minuto; `clock`: la hora con la que se sabe si es de descanso. */
+export type PuenteLimits = { waitMs?: number; lapsPerMinute?: number; clock?: () => number };
 /** Por el navegador no hay llave: ninguna huella coincide con esto, así que nadie entra por la ruta del script. */
 const NO_KEY = "navegador";
 export type Puente = ReturnType<typeof createPuente>;
@@ -58,6 +58,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   const { store } = deps;
   const now = () => Date.now();
   const waitMs = deps.waitMs ?? 75_000;
+  const clock = deps.clock ?? now;
   const tz = workTimeZone();
   /** Por persona: lo pedido a Google, lo que hace falta ya, hasta cuándo estar atento y las vueltas del minuto y del día. */
   const asked = new Map<string, Map<string, number>>();
@@ -83,17 +84,28 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   /** ¿Hay quién responda ahora? Por el navegador, solo con la página de Google junto a Linky. */
   const answers = (row: { seenAt: number; body: BridgeBody }) => (modeOf(row.body) === "navegador" ? now() - row.seenAt < PUENTE.browserGoneMs : !isStale(row.seenAt));
   /** De lunes a viernes, de 6 a 20 horas. */
-  const quiet = () => {
-    const p = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now()));
+  const quiet = (at = clock()) => {
+    const p = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
     const hour = Number(p.find((x) => x.type === "hour")?.value);
     return /^S/.test(p.find((x) => x.type === "weekday")?.value ?? "") || hour < 6 || hour >= 20;
   };
 
   // ---------------------------------------------------------------------------------------------------- espera
   const wake = (userId: string) => waiting.get(userId)?.forEach((f) => f());
+  /** Lo que le falta al descanso que empezó en la última vuelta: antes de eso el script no llama. */
+  async function restLeft(userId: string): Promise<number> {
+    const row = await store.bridge(userId);
+    if (row && modeOf(row.body) === "navegador") return 0; // la persona está usando Linky: no hay descanso
+    const ago = row ? now() - row.seenAt : Infinity;
+    return ago < QUIET_PAUSE_S * 1000 && quiet(clock() - ago) ? QUIET_PAUSE_S * 1000 - ago : 0;
+  }
   /** Repite `check` cada vez que llega algo del puente, hasta que dé un valor o se acabe el tiempo. */
-  async function until<T>(userId: string, check: () => Promise<T | null>, ms = waitMs, signal?: AbortSignal): Promise<T | null> {
-    const end = performance.now() + ms; // un ajuste del reloj del equipo no corta la espera
+  async function until<T>(userId: string, check: () => Promise<T | null>, ms?: number, signal?: AbortSignal): Promise<T | null> {
+    // En descanso se espera a que el puente vuelva, y queda atento desde entonces: no hay que llamar más veces a Google.
+    const rest = ms === undefined ? await restLeft(userId) : 0;
+    const a = attentive.get(userId);
+    if (rest && a) a.until = Math.max(a.until, now() + rest + ATTENTIVE_MS);
+    const end = performance.now() + (ms ?? waitMs) + rest; // un ajuste del reloj del equipo no corta la espera
     for (;;) {
       const v = await check();
       if (v !== null) return v;
@@ -352,7 +364,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
     beAttentive(user.id);
     const id = await store.addGoogleTask(user.id, kind, "pendiente", body);
     const t = await finished(user, id, signal);
-    if (!t) throw expected("Google no respondió a tiempo. Intenta de nuevo en un minuto.", 409);
+    if (!t) throw expected(`Google no respondió a tiempo. Intenta de nuevo en ${modeOf(row.body) === "directo" && quiet() ? "unos minutos" : "un minuto"}.`, 409);
     const error = (t.result as { error?: { texto?: string } } | null)?.error;
     if (t.status !== "hecha" || error) throw expected(error?.texto ?? "Google no respondió.", 409);
     return t.result!;

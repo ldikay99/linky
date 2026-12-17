@@ -574,14 +574,15 @@ function hojaRevisar_(t) {
 // ----------------------------------------------------------------------------------------------------------- página
 
 /**
- * La página que habla con Linky en el navegador. Linky la abre en una pestaña o en un marco oculto: en la pestaña, Linky es quien
- * la abrió (top.opener); en el marco, la ventana de arriba (top). Se le escribe a las dos con la dirección exacta de Linky como
- * destino: si no es ella, el navegador no entrega el mensaje. Al recibir se revisa la dirección, la ventana y el código.
+ * La página que habla con Linky en el navegador. En un marco oculto, Linky es la ventana de arriba y se le habla directo. En una
+ * pestaña no hay vínculo con quien la abrió (así no puede tocar la ventana de Linky): Linky saluda primero y se le contesta a ella.
+ * Siempre se escribe con la dirección exacta de Linky como destino: si no es ella, el navegador no entrega el mensaje. Al recibir se
+ * revisa la dirección y, para obedecer, además la ventana y el código.
  */
 function paginaNavegador_(codigo) {
   var datos = JSON.stringify({ linky: LINKY, codigo: codigo, correo: correoMio_(), version: VERSION }).replace(/</g, '\\u003c');
   var cliente = function (D) {
-    var ventanas = [window.top.opener, window.top].filter(function (w) { return w && w !== window; });
+    var ventanas = [window.top];
     var visto = 0;
     function decir(m) {
       m.puente = D.codigo;
@@ -594,7 +595,13 @@ function paginaNavegador_(codigo) {
     }
     window.addEventListener('message', function (e) {
       var m = e.data;
-      if (e.origin !== D.linky || ventanas.indexOf(e.source) < 0 || !m || m.puente !== D.codigo) return;
+      if (e.origin !== D.linky || !m) return;
+      if (m.tipo === 'toca') {
+        if (ventanas.indexOf(e.source) < 0) ventanas.push(e.source);
+        hola();
+        return;
+      }
+      if (ventanas.indexOf(e.source) < 0 || m.puente !== D.codigo) return;
       visto = Date.now();
       if (m.tipo === 'texto') poner(String(m.titulo), String(m.texto));
       if (m.tipo !== 'orden') return;

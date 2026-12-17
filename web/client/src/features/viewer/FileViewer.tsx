@@ -1,307 +1,41 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
-import { MSG } from "../../../../shared/messages";
-import type { Attachment, FilePreview } from "../../../../shared/protocol";
+/**
+ * El visor: cualquier archivo de la conversación, como se ve en su programa. Arriba, el nombre, las versiones y Descargar; abajo,
+ * la página, el zoom y la búsqueda. Cada tipo tiene su vista y todas hablan con la misma barra (load.ts).
+ *
+ * Teclado: ← y → cambian de archivo, + y − acercan y alejan, 0 vuelve al tamaño inicial, Ctrl+F busca, Esc cierra.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { DocIR } from "../../../../shared/documents";
+import type { Attachment, FileVersion } from "../../../../shared/protocol";
 import { ApiError, api } from "../../api";
-import { cachedUrl, getFile } from "../../fileCache";
+import { MSG } from "../../../../shared/messages";
 import { Icon, kindIcon } from "../../ui/icons";
-import { sanitize } from "../../ui/Markdown";
-import { DocumentView } from "./DocumentView";
-import { IconButton, Overlay, Spinner, formatBytes } from "../../ui/primitives";
+import { IconButton, Overlay, formatBytes } from "../../ui/primitives";
+import { Dropdown } from "../../ui/select";
+import { GridView } from "./GridView";
+import { PaperView } from "./PaperView";
+import { PdfView } from "./PdfView";
+import { ContentView, ImageView, MailView, MediaView, NoView, TextView } from "./PlainViews";
+import "../../styles/viewer.css";
+import { stepZoom, type Pages, type ViewHandle, type ViewProps, type Zoom } from "./load";
 
-const NATIVE_IMG = /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon)$/;
+type Kind = "image" | "pdf" | "paper" | "grid" | "mail" | "text" | "media" | "apple";
+const ext = (n: string) => /\.([a-z0-9]{1,8})$/i.exec(n)?.[1].toLowerCase() ?? "";
 
-/** Mensaje para la persona: el del servidor si lo hay; si falló el decodificador (PDF, HEIC, TIFF), uno corto. */
-const openError = (e: unknown) => (e instanceof ApiError ? e.message : MSG.fileOpen);
-
-function useZoom() {
-  const [scale, setScale] = useState(1);
-  const [rot, setRot] = useState(0);
-  const [pos, setPos] = useState({ x: 0, y: 0 });
-  const drag = useRef<{ x: number; y: number; px: number; py: number } | null>(null);
-  const clamp = (s: number) => Math.min(8, Math.max(0.2, s));
-  return {
-    scale,
-    rot,
-    pos,
-    zoom: (f: number) => setScale((s) => clamp(s * f)),
-    reset: () => {
-      setScale(1);
-      setPos({ x: 0, y: 0 });
-      setRot(0);
-    },
-    rotate: () => setRot((r) => (r + 90) % 360),
-    onWheel: (e: React.WheelEvent) => setScale((s) => clamp(s * (e.deltaY < 0 ? 1.12 : 1 / 1.12))),
-    onDown: (e: ReactPointerEvent) => {
-      (e.target as Element).setPointerCapture(e.pointerId);
-      drag.current = { x: e.clientX, y: e.clientY, px: pos.x, py: pos.y };
-    },
-    onMove: (e: ReactPointerEvent) => {
-      if (!drag.current) return;
-      setPos({ x: drag.current.px + e.clientX - drag.current.x, y: drag.current.py + e.clientY - drag.current.y });
-    },
-    onUp: () => {
-      drag.current = null;
-    },
-  };
+function kindOf(a: Attachment): Kind {
+  if (a.kind === "image") return "image";
+  if (a.kind === "pdf") return "pdf";
+  if (a.kind === "audio" || a.kind === "video") return "media";
+  if (a.kind === "email") return "mail";
+  if (a.mediaType.startsWith("application/vnd.apple.")) return "apple";
+  if (a.kind === "sheet" || /^text\/(csv|tab-separated-values)$/.test(a.mediaType) || /^(csv|tsv)$/.test(ext(a.name))) return "grid";
+  if (a.kind === "text") return "text";
+  return "paper";
 }
-
-function ImageView({ att }: { att: Attachment }) {
-  const native = NATIVE_IMG.test(att.mediaType);
-  const [src, setSrc] = useState<string | null>(() => (native ? cachedUrl(att.id) : null));
-  const [error, setError] = useState<string | null>(null);
-  const z = useZoom();
-  useEffect(() => {
-    let decoded: string | null = null;
-    let alive = true;
-    (async () => {
-      try {
-        const entry = await getFile(att.id);
-        if (native) {
-          if (alive) setSrc(entry.url);
-          return;
-        }
-        const buf = await entry.blob.arrayBuffer();
-        const { decodeHeic, decodeTiff } = await import("./decoders");
-        decoded = att.mediaType === "image/tiff" ? await decodeTiff(buf) : await decodeHeic(buf);
-        if (alive) setSrc(decoded);
-      } catch (e) {
-        if (alive) setError(openError(e));
-      }
-    })();
-    return () => {
-      alive = false;
-      if (decoded) URL.revokeObjectURL(decoded);
-    };
-  }, [att, native]);
-  return (
-    <div className="v-image">
-      <div className="v-image__stage" onWheel={z.onWheel} onPointerDown={z.onDown} onPointerMove={z.onMove} onPointerUp={z.onUp} onDoubleClick={z.reset}>
-        {error ? (
-          <p className="muted">{error}</p>
-        ) : src ? (
-          <img src={src} alt={att.name} draggable={false} style={{ transform: `translate(${z.pos.x}px, ${z.pos.y}px) scale(${z.scale}) rotate(${z.rot}deg)` }} />
-        ) : (
-          <Spinner size={26} />
-        )}
-      </div>
-      <div className="v-toolbar">
-        <IconButton icon="zoomOut" label="Alejar" onClick={() => z.zoom(1 / 1.25)} />
-        <span className="v-toolbar__value">{Math.round(z.scale * 100)}%</span>
-        <IconButton icon="zoomIn" label="Acercar" onClick={() => z.zoom(1.25)} />
-        <span className="v-toolbar__sep" />
-        <IconButton icon="rotate" label="Rotar" onClick={z.rotate} />
-        <IconButton icon="fit" label="Ajustar" onClick={z.reset} />
-      </div>
-    </div>
-  );
-}
-
-type PdfDoc = { numPages: number; getPage(n: number): Promise<{ getViewport(o: { scale: number }): { width: number; height: number }; render(o: { canvasContext: CanvasRenderingContext2D; viewport: unknown; canvas?: HTMLCanvasElement }): { promise: Promise<void>; cancel(): void } }> };
-
-function PdfPage({ doc, n, scale }: { doc: PdfDoc; n: number; scale: number }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const holder = useRef<HTMLDivElement>(null);
-  const [visible, setVisible] = useState(n <= 2);
-  useEffect(() => {
-    const el = holder.current;
-    if (!el) return;
-    const io = new IntersectionObserver(([e]) => e.isIntersecting && setVisible(true), { rootMargin: "600px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-  useEffect(() => {
-    if (!visible) return;
-    let task: { cancel(): void } | null = null;
-    let alive = true;
-    doc.getPage(n).then((page) => {
-      if (!alive || !canvas.current) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      const vp = page.getViewport({ scale: scale * dpr });
-      const c = canvas.current;
-      c.width = vp.width;
-      c.height = vp.height;
-      c.style.width = `${vp.width / dpr}px`;
-      c.style.height = `${vp.height / dpr}px`;
-      const t = page.render({ canvasContext: c.getContext("2d")!, viewport: vp, canvas: c });
-      task = t;
-      t.promise.catch(() => undefined);
-    }, () => undefined); // página que no se pudo leer: queda en blanco, el resto del PDF se ve
-    return () => {
-      alive = false;
-      task?.cancel();
-    };
-  }, [doc, n, scale, visible]);
-  return (
-    <div className="v-pdf__page" ref={holder} data-page={n}>
-      <canvas ref={canvas} />
-    </div>
-  );
-}
-
-function PdfView({ att }: { att: Attachment }) {
-  const [doc, setDoc] = useState<PdfDoc | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [scale, setScale] = useState(1.1);
-  useEffect(() => {
-    let alive = true;
-    let task: { destroy(): Promise<void> } | null = null;
-    (async () => {
-      try {
-        const pdfjs = await import("pdfjs-dist");
-        const worker = (await import("pdfjs-dist/build/pdf.worker.min.mjs?url")).default;
-        pdfjs.GlobalWorkerOptions.workerSrc = worker;
-        // Copia de los bytes: pdf.js transfiere el buffer a su worker y la caché debe seguir intacta.
-        const data = new Uint8Array(await (await getFile(att.id)).blob.arrayBuffer());
-        const opened = pdfjs.getDocument({ data, enableXfa: false, cMapUrl: "/pdfjs/cmaps/", cMapPacked: true, standardFontDataUrl: "/pdfjs/standard_fonts/", wasmUrl: "/pdfjs/wasm/" });
-        task = opened;
-        const loaded = (await opened.promise) as unknown as PdfDoc;
-        if (alive) setDoc(loaded);
-      } catch (e) {
-        if (alive) setError(openError(e));
-      }
-    })();
-    return () => {
-      alive = false;
-      // La tarea de carga es la que libera el documento y su lector (el documento mismo no se destruye).
-      void task?.destroy().catch(() => undefined);
-    };
-  }, [att]);
-  if (error) return <p className="muted pad">{error}</p>;
-  if (!doc) return <div className="center pad"><Spinner size={26} /></div>;
-  return (
-    <div className="v-pdf">
-      <div className="v-pdf__pages">
-        {Array.from({ length: doc.numPages }, (_, i) => (
-          <PdfPage key={i} doc={doc} n={i + 1} scale={scale} />
-        ))}
-      </div>
-      <div className="v-toolbar">
-        <IconButton icon="zoomOut" label="Alejar" onClick={() => setScale((s) => Math.max(0.5, s / 1.2))} />
-        <span className="v-toolbar__value">{Math.round(scale * 100)}%</span>
-        <IconButton icon="zoomIn" label="Acercar" onClick={() => setScale((s) => Math.min(4, s * 1.2))} />
-        <span className="v-toolbar__sep" />
-        <span className="v-toolbar__value">{doc.numPages} pág.</span>
-      </div>
-    </div>
-  );
-}
-
-/** Audio y video: se reproducen con los controles del navegador, desde la copia que ya se descargó. */
-function MediaView({ att }: { att: Attachment }) {
-  const [src, setSrc] = useState<string | null>(() => cachedUrl(att.id));
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void getFile(att.id).then((e) => alive && setSrc(e.url), (e) => alive && setError(openError(e)));
-    return () => {
-      alive = false;
-    };
-  }, [att]);
-  if (error) return <p className="muted pad">{error}</p>;
-  if (!src) return <div className="center pad"><Spinner size={26} /></div>;
-  return (
-    <div className="v-media">
-      {att.kind === "video" ? <video src={src} controls preload="metadata" playsInline aria-label={att.name} /> : <audio src={src} controls preload="metadata" aria-label={att.name} />}
-      <p className="muted small">Si no suena o no se ve, descárgalo: tu navegador puede no reconocer este formato.</p>
-    </div>
-  );
-}
-
-function colName(i: number) {
-  let s = "";
-  for (let n = i + 1; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
-  return s;
-}
-
-function PreviewView({ att }: { att: Attachment }) {
-  const [p, setP] = useState<FilePreview | null>(null);
-  const [sheet, setSheet] = useState(0);
-  useEffect(() => {
-    let alive = true;
-    void api.preview(att.id).then((r) => alive && setP(r)).catch((e: Error) => alive && setP({ kind: "unsupported", reason: e.message }));
-    return () => {
-      alive = false;
-    };
-  }, [att]);
-  if (!p) return <div className="center pad"><Spinner size={26} /></div>;
-  if (p.kind === "image") {
-    // La vista previa que trae el paquete (Pages, Numbers, Keynote): una imagen sola, con lo que no se pudo leer.
-    return (
-      <div className="v-preview">
-        <img src={`data:${p.mediaType};base64,${p.base64}`} alt={att.name} />
-        {p.note && <p className="muted small pad">{p.note}</p>}
-      </div>
-    );
-  }
-  if (p.kind === "html") return <article className="v-doc" dangerouslySetInnerHTML={{ __html: sanitize(p.html, { allowImages: true }) }} />;
-  if (p.kind === "text") {
-    const lines = p.text.split("\n");
-    return (
-      <div className="v-text">
-        <pre>
-          {lines.map((l, i) => (
-            <span key={i} className="v-text__line">
-              <span className="v-text__n">{i + 1}</span>
-              {l || " "}
-            </span>
-          ))}
-        </pre>
-        {p.truncated && <p className="muted small pad">Vista recortada; descarga el archivo para verlo completo.</p>}
-      </div>
-    );
-  }
-  if (p.kind === "document") return <DocumentView doc={p.doc} />;
-  if (p.kind === "sheet") {
-    const s = p.sheets[sheet] ?? p.sheets[0];
-    const cols = Math.max(0, ...s.rows.map((r) => r.length));
-    return (
-      <div className="v-sheet">
-        <div className="v-sheet__scroll">
-          <table>
-            <thead>
-              <tr>
-                <th className="v-sheet__corner" />
-                {Array.from({ length: cols }, (_, i) => (
-                  <th key={i}>{colName(i)}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {s.rows.map((r, i) => (
-                <tr key={i}>
-                  <th>{i + 1}</th>
-                  {Array.from({ length: cols }, (_, j) => (
-                    <td key={j}>{r[j] ?? ""}</td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {p.sheets.length > 1 && (
-          <div className="v-sheet__tabs">
-            {p.sheets.map((x, i) => (
-              <button key={x.name} type="button" className={i === sheet ? "is-on" : ""} onClick={() => setSheet(i)}>
-                {x.name}
-              </button>
-            ))}
-          </div>
-        )}
-        {s.truncated && <p className="muted small pad">Se muestran las primeras 2000 filas.</p>}
-      </div>
-    );
-  }
-  return (
-    <div className="v-none">
-      <Icon name={kindIcon(att.kind)} size={40} />
-      <p>{p.reason}</p>
-      <a className="btn btn--primary btn--md" href={api.fileUrl(att.id, true)} download>
-        <Icon name="download" size={17} />
-        <span>Descargar</span>
-      </a>
-    </div>
-  );
-}
+/** Lo que arma Linky en estos formatos no tiene páginas ni hojas propias: se ve su contenido. */
+const CONTENT_ONLY = /^(md|txt|html|rtf|json|xml)$/;
+/** Si el archivo tarda más que esto en mostrar algo, se ve su contenido mientras tanto. */
+const PATIENCE_MS = 2500;
 
 export function FileViewer({ items, index, onClose, onIndex }: { items: Attachment[]; index: number; onClose: () => void; onIndex: (i: number) => void }) {
   const current = items[index];
@@ -310,47 +44,343 @@ export function FileViewer({ items, index, onClose, onIndex }: { items: Attachme
   if (current) last.current = { att: current, count: items.length };
   const att = current ?? last.current?.att;
   const go = useCallback((d: number) => items.length > 1 && onIndex((index + d + items.length) % items.length), [index, items.length, onIndex]);
+  return (
+    <Overlay open={!!current} onClose={onClose} kind="viewer" label="Visor de archivos">
+      {att && <Window key={att.id} att={att} open={!!current} position={items.length > 1 ? `${index + 1} de ${items.length}` : ""} onGo={items.length > 1 ? go : null} onClose={onClose} />}
+    </Overlay>
+  );
+}
+
+function Window({ att: opened, open, position, onGo, onClose }: { att: Attachment; open: boolean; position: string; onGo: ((d: number) => void) | null; onClose: () => void }) {
+  const [versions, setVersions] = useState<FileVersion[]>([]);
+  const [chosen, setChosen] = useState<Attachment | null>(null);
+  const att = chosen ?? opened;
   useEffect(() => {
+    let alive = true;
+    void api.versions(opened.id).then((r) => alive && setVersions(r.versions), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [opened.id]);
+  return <View key={att.id} {...{ att, versions, open, position, onGo, onClose }} onVersion={(id) => setChosen(versions.find((v) => v.id === id) ?? null)} />;
+}
+
+function View({ att, versions, open, position, onGo, onClose, onVersion }: { att: Attachment; versions: FileVersion[]; open: boolean; position: string; onGo: ((d: number) => void) | null; onClose: () => void; onVersion: (id: string) => void }) {
+  const kind = kindOf(att);
+  const made = versions.length > 0;
+  const [doc, setDoc] = useState<DocIR | null>(null);
+  /** Lo que la persona eligió ver, o lo que ya estaba usando cuando llegó el archivo. null: lo decide el visor. */
+  const [chosen, setChosen] = useState<"file" | "content" | null>(null);
+  const [slow, setSlow] = useState(false);
+  const [zoom, setZoom] = useState<Zoom>("auto");
+  const [scale, setScale] = useState(1);
+  const [pages, setPages] = useState<Pages | null>(null);
+  const [notes, setNotes] = useState<string[]>([]);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const handle = useRef<ViewHandle>({});
+  const content = useRef<ViewHandle>({});
+  const only = made && CONTENT_ONLY.test(ext(att.name));
+  // Sin elección manda el archivo real; su contenido lo reemplaza si falló o solo mientras tarda.
+  const showing = only || (chosen ?? (doc && !ready && (failed || slow) ? "content" : "file")) === "content" ? "content" : "file";
+  const live = showing === "content" ? content : handle;
+
+  // Lo que armó Linky también se puede ver desde su contenido; y si el archivo falla o tarda, eso se ve primero.
+  useEffect(() => {
+    if (!made || kind === "pdf") return;
+    let alive = true;
+    void api.preview(att.id).then((p) => alive && p.kind === "document" && setDoc(p.doc), () => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [made, att.id, kind]);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), PATIENCE_MS);
+    return () => clearTimeout(t);
+  }, []);
+  // Quien ya está leyendo o buscando en el contenido se queda en él cuando llega el archivo.
+  const stay = () => {
+    if (showing === "content") setChosen((c) => c ?? "content");
+  };
+
+  // ---- buscar
+  const [finding, setFinding] = useState(false);
+  const [query, setQuery] = useState("");
+  const [found, setFound] = useState<{ n: number; at: number; more: boolean } | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const run = useRef(0);
+  const search = useCallback(
+    async (q: string, keep = false) => {
+      const mine = ++run.current;
+      if (!q.trim()) {
+        live.current.show?.(-1);
+        return setFound(null);
+      }
+      const r = await Promise.resolve(live.current.find?.(q) ?? { n: 0 }).catch(() => ({ n: 0 }) as { n: number; more?: boolean });
+      if (mine !== run.current) return;
+      setFound((f) => {
+        const at = keep && f ? Math.min(f.at, Math.max(0, r.n - 1)) : 0;
+        if (!keep || !f?.n) live.current.show?.(r.n ? at : -1);
+        return { n: r.n, at, more: Boolean(r.more) };
+      });
+    },
+    [live],
+  );
+  useEffect(() => {
+    if (!finding) return;
+    const t = setTimeout(() => void search(query), 180);
+    return () => clearTimeout(t);
+  }, [query, finding, showing, search]);
+  const step = (d: number) => {
+    if (!found?.n) return;
+    const at = (found.at + d + found.n) % found.n;
+    live.current.show?.(at);
+    setFound({ ...found, at });
+  };
+  useEffect(() => {
+    if (finding) stay();
+  }, [finding]); // eslint-disable-line react-hooks/exhaustive-deps
+  const closeFind = useCallback(() => {
+    run.current++;
+    live.current.show?.(-1);
+    setFinding(false);
+    setFound(null);
+  }, [live]);
+  const more = useRef(0);
+  const onMore = () => {
+    if (!finding || !query.trim()) return;
+    clearTimeout(more.current);
+    more.current = window.setTimeout(() => void search(query, true), 250);
+  };
+
+  const searchable = !failed && kind !== "image" && kind !== "media" && kind !== "apple";
+  const zoomable = !failed && kind !== "media";
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowRight") go(1);
-      if (e.key === "ArrowLeft") go(-1);
+      // Con otro diálogo encima, el teclado es del de arriba.
+      if ([...document.querySelectorAll(".overlay__panel")].pop()?.querySelector(".viewer") == null) return;
+      const at = e.target as HTMLElement;
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(at.tagName);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f" && searchable) {
+        e.preventDefault();
+        setFinding(true);
+        requestAnimationFrame(() => field.current?.select());
+        return;
+      }
+      if (e.ctrlKey || e.metaKey || e.altKey || typing || /^(AUDIO|VIDEO)$/.test(at.tagName) || at.closest(".listbox")) return;
+      if (e.key === "ArrowRight") onGo?.(1);
+      else if (e.key === "ArrowLeft") onGo?.(-1);
+      else if (zoomable && (e.key === "+" || e.key === "=")) setZoom(stepZoom(scale, 1));
+      else if (zoomable && e.key === "-") setZoom(stepZoom(scale, -1));
+      else if (zoomable && e.key === "0") setZoom("auto");
+      else {
+        // Las teclas de moverse funcionan aunque el foco esté en un botón.
+        const box = live.current.scroller?.();
+        const by = { PageDown: 0.9, PageUp: -0.9, ArrowDown: 0.12, ArrowUp: -0.12, " ": at.closest("button,a,summary") ? 0 : 0.9 }[e.key];
+        if (!box || box === at || box.contains(at)) return;
+        stay();
+        if (by) box.scrollBy({ top: by * box.clientHeight });
+        else if (e.key === "Home") box.scrollTop = 0;
+        else if (e.key === "End") box.scrollTop = box.scrollHeight;
+        else return;
+        e.preventDefault();
+      }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [go]);
+  }, [open, onGo, scale, searchable, zoomable, live]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const base = { att, zoom, onScale: setScale, onZoom: setZoom, onMore };
+  const props: ViewProps = {
+    ...base,
+    onPages: setPages,
+    onNotes: (n) => setNotes((old) => [...new Set([...old, ...n])]),
+    onReady: () => setReady(true),
+    onFail: setFailed,
+    handle,
+  };
+  const pct = `${Math.round(scale * 100)} %`;
+  const wide = kind === "image" ? "Ajustar a la ventana" : "Ajustar al ancho";
+  const here = versions.find((v) => v.id === att.id);
+  const shownPages = showing === "file" && !failed ? pages : null;
+
   return (
-    <Overlay open={!!current} onClose={onClose} kind="viewer" label="Visor de archivos">
-      {att && (
-        <div className="viewer">
-          <header className="viewer__head">
-            <span className={`att__icon att__icon--${att.kind}`}>
-              <Icon name={kindIcon(att.kind)} size={18} />
-            </span>
-            <div className="viewer__meta">
-              <p className="viewer__name">{att.name}</p>
-              <p className="viewer__sub">
-                {formatBytes(att.size)}
-                {items.length > 1 ? ` · ${index + 1} de ${items.length}` : ""}
-              </p>
+    <div className="viewer">
+      <header className="viewer__head">
+        <span className={`att__icon att__icon--${att.kind}`}>
+          <Icon name={kindIcon(att.kind)} size={18} />
+        </span>
+        <div className="viewer__meta">
+          <p className="viewer__name" title={att.name}>
+            {att.name}
+          </p>
+          <p className="viewer__sub">{[formatBytes(att.size), position].filter(Boolean).join(" · ")}</p>
+        </div>
+        <div className="viewer__actions">
+          {versions.length > 1 && here && (
+            <div className="viewer__versions">
+              <Dropdown look="chip" label="Versión" align="end" value={att.id} onChange={onVersion} options={[...versions].reverse().map((v) => ({ value: v.id, label: `Versión ${v.version}`, ...(v.changes[0] ? { detail: v.changes.slice(0, 2).join(" · ") } : {}) }))} />
             </div>
-            <div className="viewer__actions">
-              {items.length > 1 && (
-                <>
-                  <IconButton icon="chevronLeft" label="Anterior" onClick={() => go(-1)} />
-                  <IconButton icon="chevronRight" label="Siguiente" onClick={() => go(1)} />
-                </>
-              )}
-              <a className="icon-btn icon-btn--md" href={api.fileUrl(att.id, true)} download aria-label="Descargar">
-                <Icon name="download" size={18} />
-              </a>
-              <IconButton icon="x" label="Cerrar" onClick={onClose} data-autofocus />
-            </div>
-          </header>
-          <div className="viewer__body" key={att.id}>
-            {att.kind === "image" ? <ImageView att={att} /> : att.kind === "pdf" ? <PdfView att={att} /> : att.kind === "audio" || att.kind === "video" ? <MediaView att={att} /> : <PreviewView att={att} />}
-          </div>
+          )}
+          {onGo && (
+            <>
+              <IconButton icon="chevronLeft" label="Archivo anterior" onClick={() => onGo(-1)} />
+              <IconButton icon="chevronRight" label="Archivo siguiente" onClick={() => onGo(1)} />
+            </>
+          )}
+          <a className="btn btn--secondary btn--sm viewer__download" href={api.fileUrl(att.id, true)} download aria-label={`Descargar ${att.name}`}>
+            <Icon name="download" size={16} />
+            <span>Descargar</span>
+          </a>
+          <IconButton icon="x" label="Cerrar" onClick={onClose} data-autofocus />
+        </div>
+      </header>
+
+      {finding && (
+        <div className="viewer__find" role="search" data-escape="">
+          <Icon name="search" size={15} />
+          <input
+            ref={field}
+            type="search"
+            value={query}
+            placeholder="Buscar en el archivo"
+            aria-label="Buscar en el archivo"
+            autoFocus
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                step(e.shiftKey ? -1 : 1);
+              } else if (e.key === "Escape") {
+                e.stopPropagation();
+                closeFind();
+              }
+            }}
+          />
+          <span className="viewer__count" aria-live="polite">
+            {found ? (found.n ? `${found.at + 1} de ${found.n}${found.more ? "+" : ""}` : "Sin resultados") : ""}
+          </span>
+          <IconButton icon="chevronLeft" label="Resultado anterior" size="sm" disabled={!found?.n} onClick={() => step(-1)} />
+          <IconButton icon="chevronRight" label="Resultado siguiente" size="sm" disabled={!found?.n} onClick={() => step(1)} />
+          <IconButton icon="x" label="Cerrar la búsqueda" size="sm" onClick={closeFind} />
         </div>
       )}
-    </Overlay>
+      {showing === "file" && notes.length > 0 && !failed && <Notes list={notes} />}
+
+      <div className="viewer__body">
+        {!only &&
+          (failed ? (
+            showing === "file" && <NoView att={att} reason={failed} icon={<Icon name={kindIcon(att.kind)} size={40} />} />
+          ) : (
+            <div className="viewer__layer" hidden={showing !== "file"}>
+              {kind === "image" ? <ImageView {...props} /> : kind === "pdf" ? <PdfView {...props} /> : kind === "media" ? <MediaView {...props} /> : kind === "mail" ? <MailView {...props} /> : kind === "text" ? <TextView {...props} /> : kind === "apple" ? <AppleView {...props} /> : kind === "grid" ? <GridView {...props} /> : <PaperView {...props} />}
+            </div>
+          ))}
+        {doc && showing === "content" && (
+          <div className="viewer__layer" onPointerDown={stay} onWheel={stay} onTouchStart={stay} onKeyDown={stay}>
+            <ContentView {...props} handle={content} doc={doc} />
+          </div>
+        )}
+      </div>
+
+      {(zoomable || doc) && (
+        <footer className="viewer__bar" role="toolbar" aria-label="Vista del archivo">
+          <div className="viewer__pages">
+            {shownPages && shownPages.unit !== "Hoja" && <PageBox p={shownPages} onGo={(n) => handle.current.goTo?.(n)} />}
+            {shownPages?.unit === "Hoja" && shownPages.of > 1 && <span>{`Hoja ${shownPages.at} de ${shownPages.of}`}</span>}
+          </div>
+          {zoomable && (
+            <div className="viewer__zoom">
+              <IconButton icon="zoomOut" label="Alejar" onClick={() => setZoom(stepZoom(scale, -1))} />
+              <button type="button" className="viewer__pct" onClick={() => setZoom(1)} aria-label={`Zoom ${pct}. Ver al 100 %`} title="Ver al 100 %">
+                {pct}
+              </button>
+              <IconButton icon="zoomIn" label="Acercar" onClick={() => setZoom(stepZoom(scale, 1))} />
+              <IconButton icon="fit" label={wide} aria-pressed={zoom === "width"} onClick={() => setZoom(kind === "image" || zoom === "width" ? "auto" : "width")} />
+              {(kind === "image" || kind === "apple") && <IconButton icon="rotate" label="Rotar" onClick={() => handle.current.rotate?.()} />}
+            </div>
+          )}
+          <div className="viewer__more">
+            {doc && !only && (
+              <div className="seg" role="group" aria-label="Qué se ve">
+                {(["file", "content"] as const).map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    className={showing === m ? "is-on" : ""}
+                    aria-pressed={showing === m}
+                    onClick={() => setChosen(m)}
+                  >
+                    {m === "file" ? "Archivo" : "Contenido"}
+                  </button>
+                ))}
+              </div>
+            )}
+            {searchable && <IconButton icon="search" label="Buscar" aria-expanded={finding} onClick={() => (finding ? closeFind() : setFinding(true))} />}
+          </div>
+        </footer>
+      )}
+    </div>
   );
+}
+
+/** Página actual: se escribe un número y va a ella. */
+function PageBox({ p, onGo }: { p: Pages; onGo: (n: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  return (
+    <label className="viewer__page">
+      <span className="viewer__unit">{p.unit}</span>
+      <input
+        inputMode="numeric"
+        aria-label={`${p.unit} actual, de ${p.of}`}
+        value={text ?? String(p.at)}
+        size={Math.max(2, String(p.of).length)}
+        onFocus={(e) => e.currentTarget.select()}
+        onChange={(e) => setText(e.target.value.replace(/\D/g, "").slice(0, 5))}
+        onBlur={() => setText(null)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || !text) return;
+          onGo(Math.min(p.of, Math.max(1, Number(text))));
+          setText(null);
+        }}
+      />
+      <span>{`de ${p.of}${p.more ? "…" : ""}`}</span>
+    </label>
+  );
+}
+
+/** Lo que no se ve igual que en su programa, dicho en una línea. */
+function Notes({ list }: { list: string[] }) {
+  const [closed, setClosed] = useState(0);
+  if (closed >= list.length) return null;
+  return (
+    <div className="viewer__note" role="status">
+      <Icon name="info" size={15} />
+      <p>{list.slice(closed).join(" ")}</p>
+      <IconButton icon="x" label="Ocultar el aviso" size="sm" onClick={() => setClosed(list.length)} />
+    </div>
+  );
+}
+
+/** Pages, Numbers y Keynote: la vista previa que trae el paquete, si la trae. */
+function AppleView(props: ViewProps) {
+  const [got, setGot] = useState<{ type: string; blob: Blob } | null>(null);
+  const { att, onFail, onNotes } = props;
+  useEffect(() => {
+    const stop = new AbortController();
+    void (async () => {
+      const p = await api.viewPart<{ reason?: string }>(att.id, "0", stop.signal);
+      try {
+        const blob = await api.viewMedia(att.id, "m0", stop.signal);
+        if (p.reason) onNotes([p.reason]);
+        setGot({ type: blob.type, blob });
+      } catch {
+        onFail(p.reason ?? MSG.filePreview);
+      }
+    })().catch((e) => !stop.signal.aborted && onFail(e instanceof ApiError ? e.message : MSG.fileOpen));
+    return () => stop.abort();
+  }, [att.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!got) return null;
+  return got.type === "application/pdf" ? <PdfView {...props} data={async () => new Uint8Array(await got.blob.arrayBuffer())} /> : <ImageView {...props} source={async () => URL.createObjectURL(got.blob)} />;
 }
