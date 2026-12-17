@@ -15,6 +15,7 @@ import { buildMarkdown } from "./markdown.js";
 import { breathe } from "./ooxml.js";
 import { wordPages } from "./pages.js";
 import { buildDeckPdf, buildPdf } from "./pdf.js";
+import { buildHtmlDeck } from "./web/deck.js";
 import { buildHtml, buildJson, buildRtf, buildTxt, buildXml } from "./plain.js";
 import { buildPptx } from "./powerpoint.js";
 import { SpecError, resolveDoc, type Sizes } from "./resolve.js";
@@ -66,6 +67,7 @@ const tables = (d: DocIR) => d.hojas.filter((h) => h.columnas.length);
 /** Lo que no quedó bien y conviene arreglar antes de entregarlo: textos que no caben, tablas largas, diagramas que no se leen. */
 function review(d: DocIR, format: DocFormat): string[] {
   if (d.diapositivas.length && (format === "pptx" || format === "pdf")) return slideIssues(d);
+  // En HTML la letra se acomoda a cada pantalla y lo que no cabe se desplaza: no hay nada que recortar.
   if (format !== "docx" && format !== "pdf") return [];
   return d.secciones.flatMap((s) =>
     s.bloques.flatMap((b) => {
@@ -153,6 +155,11 @@ export async function buildDocument(input: unknown, who: { author: string; today
           break;
         }
         case "html":
+          if (ir.diapositivas.length) {
+            files = [{ bytes: buildHtmlDeck(ir, assets) }];
+            measure = { unidad: "diapositiva", n: ir.diapositivas.length };
+            break;
+          }
           files = [{ bytes: buildHtml(ir, assets) }];
           break;
         default:

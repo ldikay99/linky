@@ -16,13 +16,14 @@ import { editWord, outlineWord, wordCharts, wordWidth } from "./word.ts";
 export type OfficeKind = "docx" | "xlsx" | "pptx";
 export type EditJob =
   | { op: "leer"; kind: OfficeKind; full?: boolean; only?: string }
+  | { op: "html"; what: "leer" | "cambiar" | "contenido"; full?: boolean; only?: string; changes?: Change[]; fragments?: Array<Fragment | null> }
   | { op: "contenido"; kind: OfficeKind }
   | { op: "datos"; kind: OfficeKind; sheet?: string }
   | { op: "cambiar"; kind: OfficeKind; changes: Change[]; fragments: Array<Fragment | null>; /** Deja solo las láminas nuevas. */ template?: boolean }
   | { op: "pdf"; job: PdfJob };
 export type Info = { look: HostLook; width?: number; charts: Array<ChartInfo & { ref: string }>; deck?: ReturnType<typeof deckInfo>; sheet?: ReturnType<typeof sheetData> };
 export type EditResult =
-  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[] }
+  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; text?: string; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[] }
   | { ok: false; why: string };
 
 async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promise<EditResult> {
@@ -30,6 +31,14 @@ async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promi
     // La biblioteca de PDF pesa: se carga solo cuando hace falta, para que cambiar un Word no la espere.
     const { editPdf, pdfInfo } = await import("./pdf.ts");
     return job.job.accion === "leer" ? { ok: true, ...(await pdfInfo(bytes)) } : { ok: true, ...(await editPdf(bytes, job.job, others)) };
+  }
+  if (job.op === "html") {
+    const { editHtml, htmlContent, outlineHtml } = await import("./html.ts");
+    const src = new TextDecoder().decode(bytes);
+    if (job.what === "leer") return { ok: true, outline: outlineHtml(src, { full: job.full, only: job.only }) };
+    if (job.what === "contenido") return { ok: true, content: htmlContent(src) };
+    const r = editHtml(src, job.changes ?? [], job.fragments ?? []);
+    return { ok: true, text: r.src, done: r.done, outline: outlineHtml(r.src), ...(r.slides ? { size: { unidad: "diapositiva", n: r.slides } } : {}) };
   }
   const pkg = new Package(bytes);
   if (job.op === "leer") return { ok: true, outline: outlineOf(pkg, job.kind, { full: job.full, only: job.only }) };

@@ -42,6 +42,12 @@ export async function derive(bytes: Uint8Array, ext: string, name: string): Prom
       const sheet = parseDelimited(text, guessSeparator(text, ext === "csv" ? "," : "\t"), name);
       return { sheets: [sheet], notes: [] };
     }
+    case "html":
+    case "htm": {
+      // Solo se carga al leer una página: los demás archivos no esperan al analizador.
+      const { readHtml } = await import("../html/read.ts");
+      return readHtml(bytes);
+    }
     case "svg": {
       // Un SVG es XML: el asistente lo lee como texto (formas, rótulos y colores); el servidor no lo dibuja.
       const d = readText(bytes);

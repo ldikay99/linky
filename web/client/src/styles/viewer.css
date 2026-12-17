@@ -593,3 +593,53 @@ pre.v-mail__body {
     grid-column: 2;
   }
 }
+
+/* ---- una página web: siempre se dice que es un archivo, también en pantalla completa */
+.v-web {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-1);
+}
+.v-web__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--line-1);
+  background: var(--warn-bg);
+}
+.v-web__who {
+  display: flex;
+  flex: 1 1 16rem;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+}
+.v-web__who svg {
+  flex: none;
+  color: var(--warn);
+}
+.v-web__notes {
+  padding: 0.4rem 0.75rem;
+  border-bottom: 1px solid var(--line-1);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.v-web__notes summary {
+  cursor: pointer;
+}
+.v-web__notes p {
+  margin: 0.35rem 0 0;
+}
+.v-web__frame {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  border: 0;
+  background: #fff;
+}

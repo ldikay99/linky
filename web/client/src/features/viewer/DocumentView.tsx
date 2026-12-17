@@ -244,7 +244,7 @@ function Deck({ doc }: { doc: DocIR }) {
 /** Vista previa de un documento armado por Linky: Word, PDF y Markdown como páginas, Excel como hojas, PowerPoint como diapositivas. */
 export function DocumentView({ doc }: { doc: DocIR }) {
   if (doc.formato === "xlsx" || doc.formato === "csv") return <Workbook doc={doc} />;
-  if (doc.formato === "pptx") return <Deck doc={doc} />;
+  if (doc.diapositivas.length) return <Deck doc={doc} />;
   return (
     <div className="dv">
       <Pages doc={doc} />

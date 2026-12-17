@@ -8,6 +8,8 @@ import type { PdfImage, PdfRead } from "./pdf.ts";
 import type { Query } from "../query/run.ts";
 
 /** Formatos de imagen que el servidor convierte a JPEG o PNG antes de guardar. */
+import type { PageInfo } from "../../../shared/fileView.ts";
+
 export type ImageFamily = "heic" | "avif" | "tiff" | "bmp" | "ico" | "raw";
 
 export type Sheet = { name: string; rows: string[][]; truncated: boolean };
@@ -36,12 +38,15 @@ export type Job =
   /** PDF por páginas (extract/pdf.ts): su texto o, con `draw`, la imagen de esas páginas. */
   | { op: "pdf"; bytes: Uint8Array; draw?: number[] }
   /** Consulta de una hoja (query/) o, sin `query`, de qué trata. `bytes`: el archivo o, si `ready`, sus tablas ya leídas. */
-  | { op: "query"; bytes: Uint8Array; ext: string; name: string; ready: boolean; query?: Query; budget?: number; other?: { bytes: Uint8Array; ext: string; name: string; ready: boolean } };
+  | { op: "query"; bytes: Uint8Array; ext: string; name: string; ready: boolean; query?: Query; budget?: number; other?: { bytes: Uint8Array; ext: string; name: string; ready: boolean } }
+  | { op: "page"; bytes: Uint8Array; /** Huella del guion de Linky. */ trusted: string };
 
 /** damaged: ilegible o corrupto. heavy: pasa de los límites de tamaño o píxeles. unsupported: formato que no se sabe leer. */
 export type Failure = "damaged" | "heavy" | "unsupported";
 
-export type JobResult = { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: true; done: true } | { ok: true; pdf: PdfRead } | { ok: true; images: PdfImage[] } | { ok: true; answer: string; whole?: boolean; tables?: Uint8Array; otherTables?: Uint8Array } | { ok: false; failure: "question"; detail: string } | { ok: false; failure: Failure; detail?: string };
+export type JobResult =
+  | { ok: true; page: { info: PageInfo; html: string } }
+  | { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: true; done: true } | { ok: true; pdf: PdfRead } | { ok: true; images: PdfImage[] } | { ok: true; answer: string; whole?: boolean; tables?: Uint8Array; otherTables?: Uint8Array } | { ok: false; failure: "question"; detail: string } | { ok: false; failure: Failure; detail?: string };
 
 /** Error con motivo: los lectores lo lanzan y el hilo lo traduce a un `Failure`. */
 export class Rejected extends Error {

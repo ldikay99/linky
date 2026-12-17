@@ -2,6 +2,7 @@
  * Documentos que subió la persona: se leen, se cambian en su sitio y se rehacen en otro formato. Aquí, en el servidor, se arma lo nuevo;
  * el archivo ajeno solo se abre en el hilo aislado (worker.ts).
  */
+import { parseColor } from "../../../shared/colors.js";
 import type { DocFormat } from "../../../shared/documents.js";
 import { expected } from "../../errors.js";
 import { createIsolate, IsolateError } from "../../files/isolate.js";
@@ -15,7 +16,7 @@ import { closeText, editCsv, editText, openText, outlineCsv, outlineText, parseC
 import type { EditJob, EditResult, Info, OfficeKind } from "./worker.js";
 
 export type Uploaded = { id: string; name: string; mediaType: string; bytes: Buffer };
-export type Kind = { office: OfficeKind } | { text: "csv" | "md" | "texto" } | { pdf: true } | { old: string } | null;
+export type Kind = { office: OfficeKind } | { text: "csv" | "md" | "texto" } | { web: true } | { pdf: true } | { old: string } | null;
 /** Lo que queda de un cambio: uno o varios archivos y qué pasó. */
 export type Edited = { ext: string; files: Array<{ bytes: Buffer; part?: string }>; done: string[]; outline: string[]; size?: { unidad: string; n: number }; notes: string[] };
 
@@ -23,12 +24,13 @@ const isolate = createIsolate({ concurrency: 2, timeoutMs: 60_000, memoryMb: 102
 const WORKER = new URL("./worker.ts", import.meta.url);
 const ext = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toLowerCase() ?? "";
 const OFFICE: Record<string, OfficeKind> = { docx: "docx", docm: "docx", dotx: "docx", xlsx: "xlsx", xlsm: "xlsx", xltx: "xlsx", pptx: "pptx", pptm: "pptx", potx: "pptx", ppsx: "pptx" };
-const TEXT = new Set(["txt", "log", "json", "xml", "html", "htm", "yaml", "yml", "ini", "sql", "js", "ts", "css", "py", "srt", "ics", "vcf", "svg", "tex", "rst"]);
+const TEXT = new Set(["txt", "log", "json", "xml", "yaml", "yml", "ini", "sql", "js", "ts", "css", "py", "srt", "ics", "vcf", "svg", "tex", "rst"]);
 
 export function kindOf(f: Pick<Uploaded, "name" | "mediaType">): Kind {
   const x = ext(f.name);
   if (OFFICE[x]) return { office: OFFICE[x] };
   if (x === "pdf" || f.mediaType === "application/pdf") return { pdf: true };
+  if (x === "html" || x === "htm") return { web: true };
   if (x === "csv" || x === "tsv") return { text: "csv" };
   if (x === "md" || x === "markdown") return { text: "md" };
   if (["doc", "xls", "ppt"].includes(x)) return { old: `${x}x` };
@@ -64,12 +66,26 @@ export async function outlineUploaded(f: Uploaded, only?: string[]): Promise<str
     let keep = false;
     return list.filter((l) => (l.startsWith("  ") ? keep : (keep = want.has(l.split(" ")[0]))));
   }
+  if (k && "web" in k) return (await web(f, { op: "html", what: "leer", full, ...(only?.length === 1 && /^d\d+$/i.test(only[0]) ? { only: only[0].toLowerCase() } : {}) })).outline ?? [];
   if (k && "text" in k) {
     const { text } = guard(f, () => openText(f.bytes));
     return k.text === "csv" ? outlineCsv(text, full) : outlineText(text, full);
   }
   if (k && "pdf" in k) return [`PDF de ${(await ask(f, { op: "pdf", job: { accion: "leer" } })).pages} páginas`];
   return refuse(f, k);
+}
+/** El hilo recibe el HTML siempre en UTF-8; al guardarlo vuelve a su codificación. */
+const web = (f: Uploaded, job: Extract<EditJob, { op: "html" }>) => ask({ name: f.name, bytes: Buffer.from(guard(f, () => openText(f.bytes)).text, "utf8") }, job);
+/** Los colores que se cambian en una página, por nombre o código. */
+function pageColors(c: Change): Change {
+  const v = c.valores?.colores;
+  if (c.accion !== "poner" || !v || typeof v !== "object" || Array.isArray(v)) return c;
+  const one = (x: string) => {
+    const rgb = parseColor(x);
+    if (!rgb) throw expected(`No conozco el color «${x}»: usa su nombre o su código, por ejemplo #1F5FA8.`, 422);
+    return rgb;
+  };
+  return { ...c, valores: { ...c.valores, colores: Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([a, b]) => [`#${one(a)}`, one(String(b))])) } };
 }
 function guard<T>(f: Pick<Uploaded, "name">, run: () => T): T {
   try {
@@ -96,6 +112,19 @@ export async function changeUploaded(f: Uploaded, raw: Change[], who: { author: 
       }
       return { ext: ext(f.name) || "txt", files: [{ bytes: Buffer.from(closeText(r.text, coding)) }], done: r.done, outline: k.text === "csv" ? outlineCsv(r.text) : outlineText(r.text), notes };
     });
+  }
+  if (k && "web" in k) {
+    const changes = raw.map((c) => normalizeLook(pageColors(c)));
+    const fragments = await Promise.all(changes.map(async (c): Promise<Fragment | null> => {
+      const id = c.valores?.archivo ?? c.valores?.firma;
+      if (typeof id !== "string" || (c.accion !== "poner" && c.accion !== "agregar")) return null;
+      const i = await who.image(id);
+      if (!i) throw expected(`No está el adjunto ${id}: usa el id de una imagen de esta conversación.`, 422);
+      const a = await prepareImage(i.bytes, i.name, typeof c.valores?.firma === "string");
+      return { body: "", said: "", ns: {}, rels: [], parts: [], image: { bytes: a.bytes, type: a.type, width: a.width, height: a.height, name: i.name } };
+    }));
+    const r = await web(f, { op: "html", what: "cambiar", changes, fragments });
+    return { ext: ext(f.name), files: [{ bytes: Buffer.from(closeText(r.text!, guard(f, () => openText(f.bytes)).coding)) }], done: r.done ?? [], outline: r.outline ?? [], ...(r.size ? { size: r.size } : {}), notes };
   }
   if (!k || !("office" in k)) return refuse(f, k);
   const kind = k.office;
@@ -154,6 +183,7 @@ export async function contentUploaded(f: Uploaded, format: DocFormat): Promise<{
   const titulo = f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 160);
   const spec = (c: Content) => ({ spec: { formato: format, titulo: c.titulo ?? titulo, autoria: false, ...(c.secciones ? { secciones: c.secciones } : c.hojas ? { hojas: c.hojas } : { diapositivas: c.diapositivas }) }, lost: c.lost, images: c.images ?? [] });
   if (k && "office" in k) return spec((await ask(f, { op: "contenido", kind: k.office })).content!);
+  if (k && "web" in k) return spec((await web(f, { op: "html", what: "contenido" })).content!);
   if (k && "text" in k) {
     const { text } = guard(f, () => openText(f.bytes));
     if (k.text === "csv") {

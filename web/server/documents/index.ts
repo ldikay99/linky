@@ -245,7 +245,7 @@ async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Pro
   }
   const ext = file.name.split(".").pop()!.toLowerCase();
   const format = typeof input.formato === "string" && (DOC_FORMATS as readonly string[]).includes(input.formato) ? (input.formato as DocFormat) : null;
-  if (format && format !== ext) {
+  if (format && format !== ext && !(format === "html" && ext === "htm")) {
     const { spec, lost, images } = await contentUploaded(now, format);
     // Sus imágenes quedan como adjuntos de la conversación: así el documento nuevo se puede seguir cambiando.
     const ids = new Map<string, string>();
