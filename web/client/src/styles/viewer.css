@@ -636,6 +636,12 @@ pre.v-mail__body {
 .v-web__notes p {
   margin: 0.35rem 0 0;
 }
+/* El visor de texto llena su caja: con una propia no tapa el aviso. */
+.v-web__code {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
 .v-web__frame {
   flex: 1;
   width: 100%;

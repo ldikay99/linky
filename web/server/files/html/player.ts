@@ -5,6 +5,9 @@
 export const PLAYER_JS = `(function () {
   "use strict";
   var d = document, root = d.documentElement;
+  if (d.readyState === "loading") { d.addEventListener("DOMContentLoaded", start); return; }
+  start();
+  function start() {
   var slides = [].slice.call(d.querySelectorAll("[data-linky-lamina]")).sort(function (a, b) { return a.getAttribute("data-linky-lamina") - b.getAttribute("data-linky-lamina"); });
   if (!slides.length) return;
   var at = 0, keep = [];
@@ -13,7 +16,7 @@ export const PLAYER_JS = `(function () {
 
   var host = d.createElement("div");
   host.setAttribute("style", "all:initial!important;position:fixed!important;inset:auto 0 0 0!important;z-index:2147483647!important;display:block!important;height:44px!important");
-  var box = host.attachShadow({ mode: "closed" });
+  var box = host.attachShadow({ mode: "open" });
   var css = d.createElement("style");
   css.textContent = "nav{display:flex;align-items:center;justify-content:center;gap:4px;height:44px;background:#16181d;color:#f4f5f7;font:15px system-ui,sans-serif}button{width:56px;height:44px;border:0;background:none;color:inherit;font:22px/1 system-ui;cursor:pointer}button:disabled{opacity:.35}button:focus-visible{outline:3px solid #fff;outline-offset:-3px}span{min-width:80px;text-align:center}";
   var nav = d.createElement("nav"), prev = d.createElement("button"), next = d.createElement("button"), count = d.createElement("span");
@@ -25,6 +28,11 @@ export const PLAYER_JS = `(function () {
     var s = slides[at], w = root.clientWidth, h = root.clientHeight - 44;
     s.style.removeProperty("width"); s.style.removeProperty("zoom");
     root.removeAttribute("data-linky-mide");
+    if (s.tagName === "svg" && s.viewBox.baseVal && s.viewBox.baseVal.height) {
+      /* De pie, encogida al ancho no se leería: conserva un tamaño legible y se desplaza de lado. */
+      s.style.setProperty("width", (w < h ? Math.max(w, 640) : Math.min(w, h * s.viewBox.baseVal.width / s.viewBox.baseVal.height)) + "px", "important");
+      return;
+    }
     /* En una pantalla ancha se ve entera, como se proyectaría. En una angosta ocupa el ancho y se desplaza: encogida no se lee. */
     if (w < 700 || w < h) return;
     root.setAttribute("data-linky-mide", "");
@@ -63,6 +71,7 @@ export const PLAYER_JS = `(function () {
   }, { passive: true });
   addEventListener("resize", fit);
   go(0);
+  }
 })();
 `;
 
@@ -72,8 +81,8 @@ export const PLAYER_CSS = `
 html:has([data-linky-lamina]),html:has([data-linky-lamina]) body{height:auto!important;min-height:100%!important;overflow:auto!important;position:static!important;margin:0!important}
 body:has([data-linky-lamina]){padding-bottom:44px!important}
 [data-linky-camino]{display:block!important;position:static!important;transform:none!important;width:auto!important;height:auto!important;max-width:none!important;inset:auto!important;margin:0!important;opacity:1!important;visibility:visible!important;overflow:visible!important;perspective:none!important;zoom:1!important;left:auto!important;top:auto!important}
-svg[data-linky-camino]{display:block!important;width:100%!important}
 [data-linky-actual]{display:block!important;position:relative!important;transform:none!important;opacity:1!important;visibility:visible!important;inset:auto!important;left:auto!important;top:auto!important;margin:0 auto!important;max-width:100%!important;height:auto!important;min-height:0!important;box-sizing:border-box!important;padding:max(24px,var(--linky-p,0px))!important;overflow-wrap:break-word}
+svg[data-linky-actual]{padding:0!important;max-width:none!important}
 [data-linky-mide] [data-linky-actual]{max-width:none!important;min-height:540px!important}
 [data-linky-actual] .fragment{opacity:1!important;visibility:visible!important;transform:none!important}
 [data-linky-actual] aside.notes,[data-linky-actual] .speaker-note{display:none!important}

@@ -17,7 +17,10 @@ export const DECK_JS = `(function () {
   root.classList.add("pasa");
   bar.hidden = false;
 
-  function fits(s) { return s.scrollHeight <= s.clientHeight + 1; }
+  function fits(s) {
+    var t = s.querySelector(".tabla");
+    return s.scrollHeight <= s.clientHeight + 1 && s.scrollWidth <= s.clientWidth + 1 && (!t || t.scrollWidth <= t.clientWidth + 1);
+  }
   /* La letra más grande con la que la lámina cabe. Nunca por debajo de lo que se lee: si ni así cabe, la lámina se desplaza. */
   function fit(s, floor) {
     s.classList.remove("sigue");

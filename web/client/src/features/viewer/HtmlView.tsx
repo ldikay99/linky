@@ -52,7 +52,11 @@ export function HtmlView(props: ViewProps) {
           ))}
         </details>
       )}
-      {mode === "page" ? <iframe className="v-web__frame" title={`Contenido de ${att.name}`} src={api.filePageUrl(att.id)} referrerPolicy="no-referrer" onLoad={onReady} /> : <TextView {...props} />}
+      {mode === "page" ? <iframe className="v-web__frame" title={`Contenido de ${att.name}`} src={api.filePageUrl(att.id)} referrerPolicy="no-referrer" onLoad={onReady} /> : (
+        <div className="v-web__code">
+          <TextView {...props} />
+        </div>
+      )}
     </div>
   );
 }
@@ -61,7 +65,7 @@ export function HtmlView(props: ViewProps) {
 function notesOf(i: PageInfo): string[] {
   const out: string[] = [];
   const n = i.missing.length + i.missingMore;
-  if (n) out.push(`Usa ${n === 1 ? "un archivo que no viene" : `${n} archivos que no vienen`} adentro: ${i.missing.join(", ")}${i.missingMore ? ` y ${i.missingMore} más` : ""}. Puede verse distinto; pide la versión en un solo archivo.`);
+  if (n) out.push(`${n === 1 ? "Le falta un archivo que no viene" : `Le faltan ${n} archivos que no vienen`} adentro: puede verse distinta de como es.`, `Lo que falta: ${i.missing.join(", ")}${i.missingMore ? ` y ${i.missingMore} más` : ""}. Pide la versión en un solo archivo.`);
   if (i.scripts) out.push(`Trae guiones y Linky no los ejecuta por seguridad${i.deck ? ": las láminas las pasa Linky" : ""}. Lo que dependa de ellos (gráficas, menús, animaciones) no aparece; si confías en quien te lo envió, descárgalo y ábrelo en tu navegador.`);
   if (i.links) out.push(`Sus enlaces no se abren desde aquí (${i.links}).`);
   if (i.forms) out.push("Sus formularios están desactivados.");

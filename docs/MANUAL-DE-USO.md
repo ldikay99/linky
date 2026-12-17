@@ -195,6 +195,7 @@ Toca el archivo en el chat, o **Ver** en un documento que armó Linky. Se ve com
 | **PDF** | Por páginas; su texto se puede elegir y copiar |
 | **CSV, Excel antiguo y OpenDocument (.ods)** | En la misma rejilla de Excel, con los datos sin formato |
 | **Correos** | Con su formato y la lista de adjuntos. Las imágenes que están en internet no se cargan: así nadie sabe que lo abriste |
+| **Páginas y presentaciones HTML** | Como página o lámina por lámina (reveal.js, impress.js, Marp y parecidas), o su código. Siempre aisladas: sus guiones no corren, no salen a internet, sus enlaces y formularios están apagados y arriba se dice que es un archivo, no Linky. Si usa archivos que no vienen adentro, se nombran |
 | **Imágenes, audio, video, texto y código** | En el visor; el texto, con números de línea |
 
 Abajo están la página (escribe un número para ir a ella), el zoom, **Ajustar al ancho** y **Buscar**, que encuentra en todo el
@@ -377,7 +378,7 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 | PowerPoint | Portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, imagen a toda la lámina, tablas, gráficas y diagramas editables, cierre y notas del orador |
 | PDF | El mismo contenido de Word, con gráficas vectoriales y números de página; una presentación sale lámina por lámina |
 | Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
-| Página web (html) | Un solo archivo que abre en cualquier navegador, con las gráficas dibujadas |
+| Página web (html) | Un documento sale como una página corrida. Una presentación sale como presentación: un solo archivo que abre sin internet en cualquier navegador, con sus gráficas, diagramas, imágenes y notas |
 | CSV, JSON y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un CSV por hoja |
 | Imagen (PNG y SVG) | Una gráfica, una tabla o un diagrama solos, con su título. Si el documento tiene varios, uno por archivo |
 
@@ -399,6 +400,17 @@ con su tamaño, su pie y recortada en cuadrado, en círculo o a otra proporción
 cargo y la fecha. Para los demás firmantes deja la línea. Es la imagen de tu firma, no una firma digital certificada, y Linky nunca
 inventa ni imita una.
 
+**Presentación en HTML:** pídela así o pasa una que ya tengas («ahora en página web»). Se acomoda a la pantalla: en un celular las columnas
+van una debajo de otra, las tablas anchas se vuelven fichas y las gráficas se redibujan para leerse sin ampliar.
+
+| Para | Haz |
+|---|---|
+| Pasar de lámina | Flechas, Espacio, clic, o desliza con el dedo. Inicio y Fin van a la primera y a la última |
+| Ver las notas | `N`, o el botón de notas |
+| Presentar con notas en otra ventana | `O` abre la vista del orador: la nota, lo que sigue y el tiempo |
+| Pantalla completa | `F` |
+| Guardar en PDF | El botón de imprimir: sale una lámina por página |
+
 **Con tu plantilla:** sube una presentación (.pptx o .potx) y pide las láminas con ella. Salen con sus fondos, su letra y sus colores.
 
 ### Archivos que subes
@@ -410,6 +422,7 @@ Súbelos y di qué cambia. Linky toca solo eso: el diseño, las macros y lo dem�
 | Word | Cambiar textos (también en encabezados, pies y notas), párrafos, títulos, listas, filas, columnas y celdas; el formato de un párrafo; cambiar, mover o agregar imágenes, gráficas, tablas, diagramas y tu firma |
 | Excel | Celdas, filas, columnas, fórmulas, hojas, orden, formato, anchos, filtros y filas fijas; agregar gráficas o cambiar el tipo y los datos de las que tiene. Las fórmulas, los totales y las gráficas se ajustan a lo que agregas o quitas |
 | PowerPoint | Títulos, textos, tablas, gráficas, imágenes y notas; agregar, copiar, mover o quitar láminas |
+| HTML | Textos, imágenes, colores y título; en una presentación, también agregar, copiar, mover o quitar láminas y cambiar sus notas. Lo demás del archivo queda igual |
 | CSV, txt, Markdown, JSON y XML | Celdas, filas, columnas y orden en un CSV; renglones y secciones en los demás |
 | PDF y fotos | Unir, dividir, ordenar, girar o quitar páginas; poner un texto, un sello, una marca de agua, números de página o tu firma. Unas fotos también salen como un PDF |
 

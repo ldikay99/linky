@@ -48,7 +48,7 @@ class Deck {
   private variants(make: (shape: Shape) => { svg: string; min?: number; hint?: string }): string {
     const all = (["amplia", "baja", "angosta"] as const).map((s) => ({ s, ...make(s) }));
     return all
-      .map(({ s, svg, min, hint }) => `${min && hint ? `<p class="pista v-${s}" aria-hidden="true">${hint} ↔</p>` : ""}<div class="v-${s}${min ? " corre" : ""}"${min ? ' tabindex="0"' : ""}>${svg.replace(/<svg\b([^>]*?) width="[^"]*" height="[^"]*"/, (_m, a: string) => `<svg${a}${min ? ` style="min-width:${min}px"` : ""}`)}</div>`)
+      .map(({ s, svg, min, hint }) => `${min && hint ? `<p class="pista v-${s}" aria-hidden="true">${hint} ↔</p>` : ""}<div class="v-${s}${min ? " corre" : ""}"${min ? ' tabindex="0"' : ""}>${svg.replace(/<svg\b([^>]*?) width="[^"]*" height="[^"]*"/, (_m, a: string) => `<svg${a}${min ? ` style="width:${min}px"` : ""}`)}</div>`)
       .join("");
   }
 
@@ -59,8 +59,8 @@ class Deck {
     // En una pantalla angosta, muchas columnas con nombres largos se leen acostadas.
     const upright = c.grafica === "columnas" && (n > 6 || (n > 4 && longest > 9));
     const tall: ChartIR = upright ? { ...c, grafica: "barras", ejeX: c.ejeX, ejeY: c.ejeY } : c;
-    const size: Record<Shape, [number, number]> = { amplia: half ? [400, 250] : [540, 205], baja: half ? [300, 165] : [400, 145], angosta: [228, tall.grafica === "barras" ? Math.max(230, 70 + n * (c.apilada ? 22 : 14 * Math.max(1.6, c.series.length))) : 270] };
-    return `<div class="figura">${this.variants((s) => ({ svg: sceneToSvg(chartScene({ ...(s === "angosta" ? tall : c), ancho: undefined, alto: undefined }, size[s][0], size[s][1], this.lang), alt) }))}</div>`;
+    const size: Record<Shape, [number, number]> = { amplia: half ? [400, 250] : [540, 205], baja: half ? [300, 165] : [400, 145], angosta: [196, tall.grafica === "barras" ? Math.max(230, 70 + n * (c.apilada ? 22 : 14 * Math.max(1.6, c.series.length))) : 240] };
+    return `<div class="figura">${this.variants((s) => ({ svg: sceneToSvg(chartScene({ ...(s === "angosta" ? tall : c), ...(s === "baja" && n * c.series.length > 14 ? { etiquetas: false } : {}), ancho: undefined, alto: undefined }, size[s][0], size[s][1], this.lang), alt) }))}</div>`;
   }
 
   /** Un mapa o un organigrama en una pantalla angosta se lee mejor como esquema: una rama debajo de otra, sin desplazarse. */
@@ -91,11 +91,13 @@ class Deck {
     const hint = this.lang === "es" ? "Desliza para ver todo" : "Swipe to see it all";
     return `<div class="figura">${this.variants((s) => {
       if (s === "angosta" && outline) return { svg: outline };
-      const own = s === "angosta" && g.direccion === "derecha" ? { ...g, direccion: "abajo" as const } : g;
-      const f = fitDiagram({ ...own, ancho: undefined, alto: undefined }, { w: room[s][0], h: room[s][1] }, { theme: this.theme, lang: this.lang, grow: 1.6 });
+      // El mismo diagrama, acostado o de pie: se queda el que se lee más grande en esa pantalla. Si la persona eligió dirección, en una
+      // pantalla ancha se respeta.
+      const ways = g.direccion && s !== "angosta" ? [g] : [g, ...(["derecha", "abajo"] as const).map((direccion) => ({ ...g, direccion }))];
+      const f = ways.map((x) => fitDiagram({ ...x, ancho: undefined, alto: undefined }, { w: room[s][0], h: room[s][1] }, { theme: this.theme, lang: this.lang, grow: 1.6 })).reduce((a, b) => (diagramLetter(b) > diagramLetter(a) * 1.05 ? b : a));
       // Letra que tendría en esa pantalla: si no se lee, el dibujo conserva su tamaño y se desplaza con el dedo.
       const letter = (diagramLetter(f) * px[s]) / room[s][0];
-      const min = letter < 11.5 ? Math.round((f.w / room[s][0]) * px[s] * (12.5 / letter)) : undefined;
+      const min = letter < (s === "amplia" ? 10.5 : 11.5) ? Math.round((f.w / room[s][0]) * px[s] * (12.5 / letter)) : undefined;
       return { svg: sceneToSvg(diagramScene(f.laid, this.theme.paper), alt), min, hint };
     })}</div>`;
   }
@@ -108,7 +110,7 @@ class Deck {
     const body = t.filas
       .map((r, i) => `<tr role="row"${t.totales && i === t.filas.length - 1 ? ' class="total"' : ""}>${t.columnas.map((c, j) => `<td role="cell"${side[c.alinear]} data-t="${esc(plain(c.titulo))}">${this.inline(formatValue(r[j] ?? null, c.formato, c.decimales, this.lang))}</td>`).join("")}</tr>`)
       .join("");
-    return `<div class="tabla"><table role="table"${cards ? ' class="fichas"' : ""}${t.titulo ? ` aria-label="${esc(plain(t.titulo))}"` : ""}><thead role="rowgroup"><tr role="row">${head}</tr></thead><tbody role="rowgroup">${body}</tbody></table></div>`;
+    return `<div class="tabla corre"><table role="table"${cards ? ' class="fichas"' : ""}${t.titulo ? ` aria-label="${esc(plain(t.titulo))}"` : ""}><thead role="rowgroup"><tr role="row">${head}</tr></thead><tbody role="rowgroup">${body}</tbody></table></div>`;
   }
 
   private image(i: ImageIR, full = false): string {
@@ -130,11 +132,11 @@ class Deck {
     if (s.cita) return `<blockquote><p>«${this.inline(s.cita.texto)}»</p>${s.cita.autor ? `<footer>— ${this.inline(s.cita.autor)}</footer>` : ""}</blockquote>`;
     if (s.diseno === "agenda") return `<ol class="agenda${s.puntos.length > 6 ? " larga" : ""}">${s.puntos.map((x) => `<li><span>${this.inline(x)}</span></li>`).join("")}</ol>`;
     if (s.cifras?.length)
-      return `<ul class="cifras n${Math.min(s.cifras.length, 4)}${s.cifras.length === 1 ? " sola" : ""}">${s.cifras
+      return `<ul class="cifras n${s.cifras.length > 4 ? 3 : s.cifras.length}${s.cifras.length === 1 ? " sola" : ""}">${s.cifras
         .map((x, i) => {
           const color = x.color ?? this.theme.series[i % this.theme.series.length];
           const paper = mix(color, this.theme.paper, 0.9);
-          return `<li style="--c:#${color};--f:#${paper};--t:#${readable(color, paper)}"><strong>${this.inline(x.valor)}</strong><span>${this.inline(x.texto)}</span>${x.nota ? `<small>${this.inline(x.nota)}</small>` : ""}</li>`;
+          return `<li style="--c:#${color};--f:#${paper};--t:#${readable(color, paper)}"><strong>${this.inline(x.valor.replace(/(\d) (?=[%$A-Za-z°])/g, "$1\u00a0"))}</strong><span>${this.inline(x.texto)}</span>${x.nota ? `<small>${this.inline(x.nota)}</small>` : ""}</li>`;
         })
         .join("")}</ul>`;
     if (s.columnas?.length) {
@@ -210,7 +212,7 @@ a{color:var(--acento)}
 .cuerpo>ul.pocos,.cuerpo>ul.puntos{gap:.85em}
 .pie{display:flex;justify-content:space-between;gap:1em;font-size:max(.42em,.75rem);color:var(--suave)}
 .fuente{font-size:max(.46em,.8rem);color:var(--suave);font-style:italic}
-.conclusion{border-left:.28em solid var(--acento);background:var(--caja);padding:.55em .9em;font-weight:700;font-size:.88em}
+.conclusion{border-left:.28em solid var(--acento);background:var(--caja);padding:.55em .9em;font-weight:700;font-size:max(.88em,1rem)}
 .mitades{flex:1 0 auto;display:grid;grid-template-columns:minmax(0,4fr) minmax(0,6fr);gap:1.6em}
 .volteada{grid-template-columns:minmax(0,6fr) minmax(0,4fr)}.volteada>ul{order:2}
 .visual{flex:1 0 auto;min-width:0;display:flex;flex-direction:column;gap:.4em}
@@ -218,17 +220,17 @@ a{color:var(--acento)}
 .figura>div{position:absolute;inset:0;display:flex;align-items:center;justify-content:center}
 .figura svg{width:100%;height:100%;display:block;font-family:inherit}
 .figura .corre{overflow:auto;justify-content:safe center;align-items:safe center}
-.figura .corre svg{height:auto;flex:none}
+.figura .corre svg{height:auto;flex:none;max-width:none}
 .v-baja,.v-angosta{display:none!important}
 .foto{flex:1 0 11em;height:0;display:flex;flex-direction:column;align-items:center;gap:.3em}
 .foto img{flex:1;min-height:0;max-width:100%;width:auto;object-fit:contain}
 .foto figcaption{font-size:max(.5em,.8rem);color:var(--suave);font-style:italic;text-align:center}
 .redonda{border-radius:50%}
 /* ---- tablas */
-.tabla{min-width:0}
+.tabla{min-width:0;overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:.78em;line-height:1.25}
 th{background:var(--cabeza);color:var(--sobre);text-align:left}
-th,td{padding:.5em .7em;border-bottom:1px solid var(--linea);vertical-align:middle;overflow-wrap:anywhere}
+th,td{padding:.5em .7em;border-bottom:1px solid var(--linea);vertical-align:middle;overflow-wrap:break-word}
 tbody tr:nth-child(even){background:var(--cebra)}
 .total td{font-weight:700;border-top:2px solid var(--tinta)}
 .c{text-align:center}.d{text-align:right;font-variant-numeric:tabular-nums}
@@ -240,12 +242,13 @@ tbody tr:nth-child(even){background:var(--cebra)}
 .l-afiche a{color:inherit}
 .raya{display:block;width:3em;height:.28em;background:var(--marca);margin-bottom:.9em}
 .dentro{max-width:38em;margin-block:auto}
-.contacto{margin-top:1.2em;display:grid;gap:.3em}
-.autor{margin-top:2.4em;font-size:.75em}.autor span{color:var(--sobre2)}
+.contacto{font-size:max(1em,1rem);margin-top:1.2em;display:grid;gap:.3em}
+.autor{margin-top:2.4em;font-size:max(.75em,1rem)}.autor span{color:var(--sobre2)}
 .con-foto{display:grid;grid-template-columns:minmax(0,1fr) 42%;align-items:center;padding-right:0}
 .costado{position:absolute;inset:0 0 0 auto;width:40%}
 .costado img,.fondo img{width:100%;height:100%;object-fit:cover;display:block}
 .pista{display:none;font-size:max(.5em,.8rem);color:var(--suave);text-align:center}
+.pista.v-amplia{display:block}.pista.v-amplia,.pista.v-baja{position:absolute;right:0;bottom:0;z-index:1;background:var(--papel);border:1px solid var(--linea);border-radius:1em;padding:.1em .7em}
 .ramas,.ramas ul{display:grid;gap:.45em}.ramas ul{margin-top:.45em;padding-left:.9em;border-left:2px solid var(--linea)}.ramas>li>span{font-weight:700;color:var(--titulo)}.ramas>li>ul>li>span{font-weight:700}
 .agenda{font-size:1.1em;counter-reset:n;list-style:none;display:grid;gap:.75em}
 .agenda.larga{grid-template-columns:1fr 1fr;column-gap:2em}
@@ -284,18 +287,25 @@ blockquote footer{margin-top:.7em;color:var(--suave)}
 .notas{background:#16181d;color:#f4f5f7;padding:.8rem 1rem;max-height:34vh;overflow:auto;font-size:1.05rem;line-height:1.5;border-bottom:1px solid #3a3f49}
 .notas p+p{margin-top:.5em}
 .llena .barra{position:fixed;inset:auto 0 0;transition:transform .2s}.quieta .barra{transform:translateY(105%)}.quieta{cursor:none}
-/* ---- pantalla angosta o de pie: una columna, y cada cosa con su tamaño */
+/* ---- pantalla de pie o angosta: una columna */
 @media (max-width:47.99em) and (max-aspect-ratio:13/10),(max-aspect-ratio:1/1){
 .lamina{--base:clamp(1.05rem,min(4.7vw,2.9vh),2rem);padding:1.5em 1.2em 1.1em;gap:.95em}
 .lamina h1,.lamina h2{font-size:1.45em}
 .l-afiche{padding:2em 1.4em}.l-afiche h1,.l-afiche h2{font-size:1.85em}
 .mitades,.volteada,.columnas,.columnas.n3,.agenda.larga{grid-template-columns:minmax(0,1fr);flex:none}
-.volteada>ul{order:0}.columnas{gap:1.1em}
-.cifras{--n:1!important;margin-block:0}.cifras strong{font-size:1.9em}.sola strong{font-size:3.4em}.sola{margin-block:auto}
-.v-amplia{display:none!important}.v-angosta{display:block!important}.visual{flex:none}
-.figura{flex:none;min-height:0}.figura>div{position:static}.figura svg{height:auto;max-height:none}
-.figura .corre{overflow:auto}
+.volteada>ul{order:0}.columnas{gap:1.1em}.visual{flex:none}
+.cifras{margin-block:0}.cifras.n3,.cifras.n4{--n:2}.sola strong{font-size:3.4em}.sola{margin-block:auto}
+.figura{flex:none;aspect-ratio:21/10}.figura:has(>.v-amplia.corre){aspect-ratio:auto;height:62vh}
 .foto{flex:none;height:auto}.foto img{width:100%;height:auto;flex:none}
+.con-foto{display:flex;padding:0 0 1.4em}.con-foto .dentro{padding:0 1.4em;margin-block:0 auto}.costado{position:static;order:-1;width:100%;height:38vh;flex:none}
+.franja{padding:.9em 1.2em}
+}
+/* ---- celular: además, cada figura con su dibujo y las tablas anchas como fichas */
+@media (max-width:47.99em) and (max-aspect-ratio:13/10){
+.cifras{--n:1!important}.cifras strong{font-size:1.9em}
+.v-amplia{display:none!important}.v-angosta{display:block!important}
+.figura{min-height:0;aspect-ratio:auto}.figura>div{position:static}.figura svg{height:auto;max-height:none}
+.figura .corre{overflow:auto}
 table{font-size:.92em}
 .fichas thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 table.fichas,.fichas tbody,.fichas tr,.fichas td{display:block}
@@ -304,8 +314,6 @@ table.fichas,.fichas tbody,.fichas tr,.fichas td{display:block}
 .fichas td{display:flex;justify-content:space-between;gap:1em;text-align:right;padding:.4em 0;border:0;border-bottom:1px solid var(--linea)}
 .fichas td:last-child{border-bottom:0}.fichas .total td{border-top:0}
 .fichas td::before{content:attr(data-t);color:var(--suave);font-weight:400;text-align:left;flex:none;max-width:48%}
-.con-foto{display:flex;padding:0 0 1.4em}.con-foto .dentro{padding:0 1.4em;margin-block:0 auto}.costado{position:static;order:-1;width:100%;height:38vh;flex:none}
-.franja{padding:.9em 1.2em}
 }
 /* ---- celular acostado: ancho pero bajo */
 @media (max-height:31em) and (min-aspect-ratio:13/10){

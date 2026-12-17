@@ -447,7 +447,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
 
   async function compute(row: FileRow, bytes: Buffer): Promise<Readable> {
     // El texto corriente no necesita un hilo aparte: es decodificar bytes ya acotados por el tamaño máximo.
-    if (row.kind === "text" && !/^(csv|tsv|svg)$/.test(extOf(row.name)) && row.mediaType !== "image/svg+xml") return { derived: readText(bytes) };
+    if (row.kind === "text" && !/^(csv|tsv|svg|html?)$/.test(extOf(row.name)) && row.mediaType !== "image/svg+xml") return { derived: readText(bytes) };
     const r = await work({ op: "derive", bytes, ext: canonicalExt(row), mediaType: row.mediaType, name: row.name });
     if (r === "heavy") return { derived: null, failure: "heavy" };
     if (r === "damaged") return { derived: null, failure: "damaged" };

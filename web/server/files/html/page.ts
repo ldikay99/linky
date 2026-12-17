@@ -6,7 +6,7 @@
 import { createHash } from "node:crypto";
 import { serialize } from "parse5";
 import type { PageInfo } from "../../../shared/fileView.ts";
-import { all, attr, deckOf, first, isEl, isText, kidsOf, open, titleOf, walk, type Any, type El } from "./dom.ts";
+import { BadHtml, all, attr, deckOf, first as find, isEl, isText, kidsOf, open, titleOf, walk, type Any, type El } from "./dom.ts";
 import { PLAYER_CSS, PLAYER_JS } from "./player.ts";
 
 const sha = (s: string) => createHash("sha256").update(s, "utf8").digest("base64");
@@ -22,28 +22,46 @@ const nameOf = (u: string) => {
 
 /** `trusted`: la huella del guion de las presentaciones de Linky, el único que se deja en su sitio. */
 export function makePage(src: string, trusted: string): { info: PageInfo; html: string } {
+  const first = strip(src, trusted, true);
+  let html = first.html;
+  // Hay HTML escrito para cambiar de forma al volver a leerse y destapar algo. Se repasa hasta que leerlo otra vez dé lo mismo.
+  for (let i = 0; i < 6; i++) {
+    const again = strip(html, trusted, false).html;
+    if (again === html) return { info: first.info, html };
+    html = again;
+  }
+  throw new BadHtml("cambia cada vez que se lee");
+}
+
+function strip(src: string, trusted: string, build: boolean): { info: PageInfo; html: string } {
   const doc = open(src);
   const missing = new Set<string>();
   const need = (u: string | undefined) => {
     if (u !== undefined && !inline(u)) missing.add(nameOf(u));
   };
-  const deck = deckOf(doc);
+  const deck = build ? deckOf(doc) : null;
   const info: PageInfo = { title: "", deck: deck && { kind: deck.kind, n: deck.slides.length }, scripts: 0, missing: [], missingMore: 0, links: 0, forms: 0, own: false };
-  const t = first(doc, "title");
+  const t = find(doc, "title");
   info.title = (t ? kidsOf(t).filter(isText).map((x) => x.value).join("") : "").trim().slice(0, 200) || (deck ? titleOf(deck.slides[0]) : "");
 
   const css = (text: string) => {
     for (const m of text.matchAll(/@import\s+(?:url\(\s*)?["']?([^"')\s;]+)|url\(\s*["']?([^"')]+)/gi)) need(m[1] ?? m[2]);
   };
   const drop: Any[] = [];
-  deck?.slides.forEach((s, i) => s.attrs.push({ name: "data-linky-lamina", value: String(i) }));
+  deck?.slides.forEach((s, i) => {
+    // Marp dibuja cada lámina dentro de un SVG que le da la escala: la lámina es el dibujo entero.
+    let shown: El = s;
+    for (let p = s.parentNode; p && isEl(p); p = p.parentNode) if (p.tagName === "svg") shown = p;
+    shown.attrs.push({ name: "data-linky-lamina", value: String(i) });
+  });
   walk(doc, (n) => {
     if (!isEl(n)) return;
     const tag = n.tagName.toLowerCase();
     if (tag === "script") {
       const body = kidsOf(n).filter(isText).map((x) => x.value).join("");
       const type = attr(n, "type") ?? "";
-      if (attr(n, "src") === undefined && `'sha256-${sha(body)}'` === trusted) {
+      const hash = `'sha256-${sha(body)}'`;
+      if (attr(n, "src") === undefined && (hash === trusted || (!build && hash === PLAYER_HASH))) {
         n.attrs = [];
         info.own = true;
         return false;
@@ -78,14 +96,14 @@ export function makePage(src: string, trusted: string): { info: PageInfo; html: 
   });
   for (const n of drop) detach(n);
 
-  const head = first(doc, "head");
-  const body = first(doc, "body");
-  if (head) {
-    const extra = open(`<!doctype html><html><head><meta charset="utf-8">${deck && !info.own ? `<style>${PLAYER_CSS}</style>` : ""}</head>${deck && !info.own ? `<body><script>${PLAYER_JS}</script></body>` : ""}</html>`);
+  const head = find(doc, "head");
+  if (head && build) {
+    // Al comienzo, antes de cualquier cosa del archivo: nada que venga después puede dejarlo por fuera.
+    const own = deck && !info.own ? `<style>${PLAYER_CSS}</style><script>${PLAYER_JS}</script>` : "";
+    const extra = find(open(`<!doctype html><html><head><meta charset="utf-8">${own}</head></html>`), "head")!;
     for (const m of all(head, (e) => e.tagName === "meta" && attr(e, "charset") !== undefined)) detach(m);
-    for (const x of kidsOf(first(extra, "head")!).slice()) adopt(x, head);
-    if (deck && !info.own && body) for (const x of kidsOf(first(extra, "body")!).filter(isEl)) adopt(x, body);
-    if (!all(head, (e) => e.tagName === "meta" && attr(e, "name") === "viewport").length) adopt(first(open('<meta name="viewport" content="width=device-width, initial-scale=1">'), "meta")!, head);
+    for (const x of kidsOf(extra).slice().reverse()) adopt(x, head, true);
+    if (!all(head, (e) => e.tagName === "meta" && attr(e, "name") === "viewport").length) adopt(find(open('<meta name="viewport" content="width=device-width, initial-scale=1">'), "meta")!, head);
   }
   const list = [...missing];
   info.missing = list.slice(0, 12);
@@ -116,7 +134,7 @@ function clean(n: El, need: (u?: string) => void, css: (t: string) => void, info
     }
     return true;
   });
-  if ((n.tagName === "a" || n.tagName === "area") && attr(n, "href") === undefined) n.attrs.push({ name: "data-linky-enlace", value: "" });
+  if ((n.tagName === "a" || n.tagName === "area") && attr(n, "href") === undefined && attr(n, "data-linky-enlace") === undefined) n.attrs.push({ name: "data-linky-enlace", value: "" });
 }
 
 function detach(n: Any) {
@@ -126,8 +144,9 @@ function detach(n: Any) {
   const i = list.indexOf(n);
   if (i >= 0) list.splice(i, 1);
 }
-function adopt(n: Any, to: El) {
+function adopt(n: Any, to: El, start = false) {
   detach(n);
   (n as { parentNode: unknown }).parentNode = to;
-  (to.childNodes as Any[]).push(n);
+  if (start) (to.childNodes as Any[]).unshift(n);
+  else (to.childNodes as Any[]).push(n);
 }
