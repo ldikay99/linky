@@ -9,6 +9,8 @@ import type { Browser as Chromium, Locator, Page } from "playwright-core";
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
+/** Con LINKY_E2E_BROWSER=<programa> se usa ese Chrome: cada versión avisa de cosas distintas. */
+const BROWSER = process.env.LINKY_E2E_BROWSER?.trim();
 
 const newest = (dir: string): number =>
   readdirSync(dir).reduce((m, n) => {
@@ -22,8 +24,8 @@ export type Ui = { browser: Chromium; dist: string; close(): Promise<void> };
 export async function openUi(): Promise<Ui | null> {
   const pw = await import("playwright-core").catch(() => null);
   let browser: Chromium | null = null;
-  for (const channel of pw ? ["chrome", "msedge"] : []) {
-    browser = await pw!.chromium.launch({ channel, headless: true }).catch(() => null);
+  for (const where of !pw ? [] : BROWSER ? [{ executablePath: BROWSER }] : [{ channel: "chrome" }, { channel: "msedge" }]) {
+    browser = await pw!.chromium.launch({ ...where, headless: true }).catch(() => null);
     if (browser) break;
   }
   if (!browser) return null;

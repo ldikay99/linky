@@ -1,4 +1,51 @@
 /** Bloques del Markdown (código y tablas): lenguaje, barra con Copiar y alias de lenguajes (sin DOM, para poder probarlo). */
+import { Marked } from "marked";
+import { marks, safeLink } from "../../../shared/markup";
+
+const escape = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+/** El HTML que un Markdown puede traer: formato y tablas, sin atributos (solo el destino de un enlace y las celdas unidas). */
+const INSIDE = new Set("a b strong i em u s del ins sub sup small mark kbd code samp br hr p div span blockquote pre ul ol li dl dt dd h1 h2 h3 h4 h5 h6 table thead tbody tfoot tr td th caption details summary".split(" "));
+const GONE = /^(script|style|title|textarea|xmp|iframe|noembed|noframes)$/;
+
+/** Un trozo de HTML escrito dentro del Markdown, vuelto a escribir solo con lo permitido: nada más llega al navegador. */
+export function safeHtml(raw: string): string {
+  let out = "";
+  let hide = false;
+  for (const m of marks(raw)) {
+    if (m.t === "text") {
+      if (!hide) out += escape(m.text);
+    } else if (m.t === "close") {
+      hide = false;
+      if (INSIDE.has(m.name)) out += `</${m.name}>`;
+    } else if (GONE.test(m.name)) hide = true;
+    else if (INSIDE.has(m.name)) {
+      let tag = `<${m.name}`;
+      for (const [k, v] of m.attrs) {
+        if (k === "href" && m.name === "a" && safeLink(v)) tag += ` href="${escape(safeLink(v)!)}"`;
+        else if (/^(col|row)span$/.test(k) && /^\d{1,3}$/.test(v)) tag += ` ${k}="${v}"`;
+        else if (k === "open" && m.name === "details") tag += " open";
+      }
+      out += `${tag}>`;
+    }
+  }
+  return out;
+}
+
+const md = new Marked({ gfm: true, breaks: true });
+md.use({
+  renderer: {
+    html: ({ text }) => safeHtml(text),
+    // Una imagen de internet avisa a quien la puso que alguien la miró.
+    image: () => "",
+    link({ href, tokens }) {
+      const to = safeLink(href);
+      const text = this.parser.parseInline(tokens);
+      return to ? `<a href="${escape(to)}">${text}</a>` : text;
+    },
+  },
+});
+/** Markdown a HTML, sin nada que no esté en la lista. */
+export const toHtml = (text: string) => md.parse(text, { async: false }) as string;
 
 /** Nombre de lenguaje seguro (solo letras, números y + # . -): es lo único del bloque que se escribe fuera del saneado. */
 const LANG_RE = /^[a-z0-9+#.-]{1,24}$/i;

@@ -216,7 +216,7 @@ describe("PowerPoint, correos y texto", () => {
     expect((chart[2] as { chart: { grafica: string; categorias: string[] } }).chart).toMatchObject({ grafica: "columnas", categorias: ["Norte", "Sur", "Oriente"] });
   });
 
-  it("correo: encabezados, cuerpo y nombres de adjuntos; el HTML viaja aparte para limpiarlo antes de mostrarlo", async () => {
+  it("correo: encabezados, cuerpo y nombres de adjuntos; el HTML llega a la interfaz convertido en nodos", async () => {
     const { open } = await setup();
     const { part } = await open("revision.eml", Buffer.from(fx.eml));
     const m = (await part<MailPart>("0"))!;
@@ -254,6 +254,21 @@ describe("aislamiento y límites", () => {
     expect((await other.req("GET", `/api/files/${f.id}/find?q=a`)).status).toBe(404);
     for (const part of ["..%2F0", "x", "m", "r0", "999999"]) expect((await browser.req("GET", `/api/files/${f.id}/view/${part}`)).status).toBe(404);
     expect((await new Browser(a).req("GET", `/api/files/${f.id}/view/0`)).status).toBe(401);
+  });
+
+  it("un SVG se muestra escrito de nuevo, sin lo que ejecuta; la descarga es el archivo original y otra persona no lo ve", async () => {
+    const a = await makeApp("sqlite", "multi");
+    const admin = await bootstrapAdmin(a);
+    const { user, browser } = await addMember(a, admin, "jonathan.contreras@ejemplo.com", "Jonathan Contreras");
+    const other = (await addMember(a, admin, "otra@ejemplo.com", "Otra Persona")).browser;
+    const files = createFiles(a.t.dir, a.t.keys, a.store);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(1)</script><text x="2" y="12">Flujo</text></svg>';
+    const f = await files.save(user.id, "flujo.svg", Buffer.from(svg));
+    const shown = await browser.req("GET", `/api/files/${f.id}`);
+    expect([shown.status, shown.headers["content-type"]]).toEqual([200, "image/svg+xml"]);
+    expect(shown.raw).toBe('<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><text x="2" y="12">Flujo</text></svg>');
+    expect((await browser.req("GET", `/api/files/${f.id}?download=1`)).raw).toBe(svg);
+    expect((await other.req("GET", `/api/files/${f.id}`)).status).toBe(404);
   });
 
   it("una conversión que se cuelga o pesa demasiado se corta, lo dice, y el siguiente archivo se ve normal", async () => {
