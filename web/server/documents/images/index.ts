@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createIsolate, IsolateError } from "../../files/isolate.js";
 import { expected } from "../../errors.js";
 import type { DocSpec } from "../spec.js";
-import type { ImageResult } from "./worker.js";
+import type { ImageResult, ImageTo } from "./worker.js";
 
 export type Asset = { bytes: Buffer; type: "png" | "jpeg"; width: number; height: number };
 /** Imágenes listas por id de adjunto. Una firma (`ink`) se guarda aparte: lleva el fondo transparente. */
@@ -29,7 +29,7 @@ export async function prepareImage(bytes: Buffer, name: string, ink = false): Pr
     r = { ok: false, why: e.reason === "crash" ? "la imagen está dañada" : "la imagen es demasiado pesada de procesar" };
   }
   if (!r.ok) throw expected(`«${name}»: ${r.why}.`, 422);
-  const asset: Asset = { bytes: Buffer.from(r.bytes.buffer, r.bytes.byteOffset, r.bytes.byteLength), type: r.type, width: r.width, height: r.height };
+  const asset: Asset = { bytes: Buffer.from(r.bytes.buffer, r.bytes.byteOffset, r.bytes.byteLength), type: r.type as Asset["type"], width: r.width, height: r.height };
   cache.set(key, asset);
   let total = [...cache.values()].reduce((n, a) => n + a.bytes.length, 0);
   for (const [k, a] of cache) {
@@ -38,6 +38,19 @@ export async function prepareImage(bytes: Buffer, name: string, ink = false): Pr
     total -= a.bytes.length;
   }
   return asset;
+}
+
+/** Una imagen en otro formato, entera o recortada. */
+export async function convertImage(bytes: Buffer, name: string, to: ImageTo): Promise<{ bytes: Buffer; width: number; height: number }> {
+  let r: ImageResult;
+  try {
+    r = await isolate.run<ImageResult>({ bytes, to }, { entry: WORKER });
+  } catch (e) {
+    if (!(e instanceof IsolateError)) throw e;
+    r = { ok: false, why: e.reason === "crash" ? "la imagen está dañada" : "la imagen es demasiado pesada de procesar" };
+  }
+  if (!r.ok) throw expected(`«${name}»: ${r.why}.`, 422);
+  return { bytes: Buffer.from(r.bytes.buffer, r.bytes.byteOffset, r.bytes.byteLength), width: r.width, height: r.height };
 }
 
 /** Los adjuntos que usa un documento: sus imágenes y las firmas. */

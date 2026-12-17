@@ -72,6 +72,8 @@ export const MSG = {
   evidenceRebuild: (why: string) => `No se pudo rehacer la vista previa con ese cambio: ${why}`,
   fileUnreadable: (name: string) => `No se pudo convertir «${name}»: este formato de imagen no se puede leer. Expórtala como JPEG o PNG.`,
   fileUnseen: "No se pudo leer su contenido: el asistente no lo verá",
+  fileBomb: (name: string) =>
+    `«${name}» ocupa por dentro muchísimo más de lo que pesa, como los archivos hechos para bloquear programas, y no se abrió. Si es tuyo, ábrelo en su programa, guárdalo con otro nombre o divídelo, y adjunta esa copia.`,
   fileHeavy: (name: string) => `«${name}» es demasiado pesado de procesar. Prueba con una versión más pequeña.`,
   fileTooBig: (mb: number) => `El archivo supera ${mb} MB.`,
   fileQuotaBytes: (used: string, max: string) =>

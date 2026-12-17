@@ -458,7 +458,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   const links: Array<{ id: string; title: string }> = [];
   ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
-  ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}) });
+  ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}), ...(d.photo ? { photo: d.photo } : {}) });
   const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names, connections: deps.connections?.(user) });
   const cabe = Math.max(20_000, gasto.topes.paso - system.length);
   const vueltas = Math.min(deps.config.ai.maxSteps, gasto.restan);

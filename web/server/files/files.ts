@@ -175,7 +175,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
         const ext = extOf(originalName);
         throw expected(MSG.fileArchive(label, verdict.label ?? "zip", ext && ext !== "zip" && !(ARCHIVE_EXT as readonly string[]).includes(ext) ? ext : undefined), 415);
       }
-      if (verdict.why === "heavy") throw expected(MSG.fileHeavy(label), 413);
+      if (verdict.why === "bomb") throw expected(MSG.fileBomb(label), 413);
       if (verdict.why === "damaged") throw expected(MSG.fileDamaged(label), 422);
       throw expected(verdict.why === "empty" ? MSG.fileMissing : MSG.fileType, verdict.why === "empty" ? 400 : 415);
     }

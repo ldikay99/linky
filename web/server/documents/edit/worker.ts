@@ -7,6 +7,7 @@ import type { Change, Fragment } from "./common.ts";
 import type { ChartInfo } from "./charts.ts";
 import { contentOf, type Content } from "./content.ts";
 import { editExcel, excelCharts, outlineExcel, sheetData } from "./excel.ts";
+import type { Mail } from "../../files/extract/email.ts";
 import { EditError, Package } from "./package.ts";
 import type { PdfJob } from "./pdf.ts";
 import { asPresentation, deckCharts, deckInfo, editPowerPoint, keepOnly, outlinePowerPoint, slideCount } from "./powerpoint.ts";
@@ -14,16 +15,20 @@ import { hostLook, type HostLook } from "./theme.ts";
 import { editWord, outlineWord, wordCharts, wordWidth } from "./word.ts";
 
 export type OfficeKind = "docx" | "xlsx" | "pptx";
+export type OdfKind = "odt" | "ods" | "odp";
+export type OldKind = "doc" | "xls" | "ppt" | "rtf";
 export type EditJob =
   | { op: "leer"; kind: OfficeKind; full?: boolean; only?: string }
   | { op: "html"; what: "leer" | "cambiar" | "contenido"; full?: boolean; only?: string; changes?: Change[]; fragments?: Array<Fragment | null> }
-  | { op: "contenido"; kind: OfficeKind }
+  | { op: "contenido"; kind: OfficeKind | OdfKind | OldKind }
+  | { op: "odf"; kind: OdfKind; changes: Change[] }
+  | { op: "correo"; kind: "eml" | "msg" }
   | { op: "datos"; kind: OfficeKind; sheet?: string }
   | { op: "cambiar"; kind: OfficeKind; changes: Change[]; fragments: Array<Fragment | null>; /** Deja solo las láminas nuevas. */ template?: boolean }
   | { op: "pdf"; job: PdfJob };
 export type Info = { look: HostLook; width?: number; charts: Array<ChartInfo & { ref: string }>; deck?: ReturnType<typeof deckInfo>; sheet?: ReturnType<typeof sheetData> };
 export type EditResult =
-  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; text?: string; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[] }
+  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; mail?: Mail; text?: string; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[] }
   | { ok: false; why: string };
 
 async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promise<EditResult> {
@@ -40,9 +45,21 @@ async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promi
     const r = editHtml(src, job.changes ?? [], job.fragments ?? []);
     return { ok: true, text: r.src, done: r.done, outline: outlineHtml(r.src), ...(r.slides ? { size: { unidad: "diapositiva", n: r.slides } } : {}) };
   }
+  if (job.op === "correo") {
+    if (job.kind === "msg") return { ok: true, mail: (await import("../../files/extract/ole.ts")).openMsg(bytes) };
+    return { ok: true, mail: (await import("../../files/extract/email.ts")).openEml(bytes) };
+  }
+  if (job.op === "contenido" && (job.kind === "doc" || job.kind === "xls" || job.kind === "ppt" || job.kind === "rtf")) return { ok: true, content: (await import("./old.ts")).oldContent(bytes, job.kind) };
   const pkg = new Package(bytes);
+  if (job.op === "odf") {
+    const { editOdf } = await import("./odf.ts");
+    const r = editOdf(pkg, job.kind, job.changes);
+    const changed = pkg.changed();
+    return { ok: true, bytes: pkg.save(), changed, ...r };
+  }
+  if (job.op === "contenido" && (job.kind === "odt" || job.kind === "ods" || job.kind === "odp")) return { ok: true, content: (await import("./odf.ts")).odfContent(pkg, job.kind) };
   if (job.op === "leer") return { ok: true, outline: outlineOf(pkg, job.kind, { full: job.full, only: job.only }) };
-  if (job.op === "contenido") return { ok: true, content: contentOf(pkg, job.kind) };
+  if (job.op === "contenido") return { ok: true, content: contentOf(pkg, job.kind as OfficeKind) };
   if (job.op === "datos")
     return {
       ok: true,
@@ -70,5 +87,5 @@ const outlineOf = (pkg: Package, kind: OfficeKind, o: { full?: boolean; only?: s
 const { bytes, job, others } = workerData as { bytes: Uint8Array; job: EditJob; others?: Uint8Array[] };
 run(bytes, job, others ?? []).then(
   (r) => parentPort!.postMessage(r),
-  (e: Error) => parentPort!.postMessage({ ok: false, why: e instanceof EditError ? e.message : e.name === "BadXml" || /invalid|corrupt|parse/i.test(e.message) ? "el archivo está dañado o tiene una forma que no se puede cambiar sin riesgo" : `no se pudo cambiar: ${e.name}`, ...(process.env.LINKY_DEBUG_EDIT ? { stack: e.stack } : {}) } as EditResult),
+  (e: Error) => parentPort!.postMessage({ ok: false, why: e instanceof EditError ? e.message : "failure" in e ? (e.failure === "heavy" ? "el archivo es demasiado pesado para cambiarlo" : "el archivo está dañado") : e.name === "BadXml" || /invalid|corrupt|parse/i.test(e.message) ? "el archivo está dañado o tiene una forma que no se puede cambiar sin riesgo" : `no se pudo cambiar: ${e.name}`, ...(process.env.LINKY_DEBUG_EDIT ? { stack: e.stack } : {}) } as EditResult),
 );

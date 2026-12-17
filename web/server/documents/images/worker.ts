@@ -16,8 +16,9 @@ const MAX_PIXELS = 50_000_000;
 const MAX_SIDE = 2000;
 
 type Rgba = { data: Uint8ClampedArray; width: number; height: number };
-export type ImageJob = { bytes: Uint8Array; ink?: boolean };
-export type ImageResult = { ok: true; bytes: Uint8Array; type: "png" | "jpeg"; width: number; height: number } | { ok: false; why: string };
+export type ImageJob = { bytes: Uint8Array; ink?: boolean; /** Pasarla a otro formato, si se pide recortada a una proporción o en círculo. */ to?: ImageTo };
+export type ImageTo = { to: "png" | "jpeg" | "webp"; ratio?: number; round?: boolean };
+export type ImageResult = { ok: true; bytes: Uint8Array; type: "png" | "jpeg" | "webp"; width: number; height: number } | { ok: false; why: string };
 
 class Bad extends Error {}
 const check = (w: number, h: number) => {
@@ -326,23 +327,62 @@ function ink(img: Rgba): Rgba {
   return shrink({ data: out, width: W, height: H }, 900);
 }
 
+/** Recorte centrado a una proporción y, si va en círculo, sin lo de afuera. */
+function crop(img: Rgba, ratio: number, round: boolean): Rgba {
+  const own = img.width / img.height;
+  const [w, h] = own > ratio ? [Math.max(1, Math.round(img.height * ratio)), img.height] : [img.width, Math.max(1, Math.round(img.width / ratio))];
+  const [x0, y0] = [(img.width - w) >> 1, (img.height - h) >> 1];
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) data.set(img.data.subarray(((y + y0) * img.width + x0) * 4, ((y + y0) * img.width + x0 + w) * 4), y * w * 4);
+  if (round)
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < w; x++) {
+        // El borde se suaviza en un pixel.
+        const d = (1 - Math.hypot((x + 0.5 - w / 2) / (w / 2), (y + 0.5 - h / 2) / (h / 2))) * (Math.min(w, h) / 2);
+        if (d < 1) data[(y * w + x) * 4 + 3] *= Math.max(0, d);
+      }
+  return { data, width: w, height: h };
+}
+/** JPG no tiene transparencia: lo transparente queda blanco. */
+function onWhite(img: Rgba): Rgba {
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3] / 255;
+    if (a < 1) for (const k of [0, 1, 2]) d[i + k] = d[i + k] * a + 255 * (1 - a);
+    d[i + 3] = 255;
+  }
+  return img;
+}
+async function encodeWebp(img: Rgba): Promise<Uint8Array> {
+  const mod = await import("@jsquash/webp/encode.js");
+  await mod.init(await WebAssembly.compile(readFileSync(require.resolve("@jsquash/webp/codec/enc/webp_enc_simd.wasm"))));
+  return new Uint8Array(await mod.default({ data: img.data, width: img.width, height: img.height } as ImageData, { quality: 88 }));
+}
+
 async function run(job: ImageJob): Promise<ImageResult> {
   const b = job.bytes;
   const kind = b[0] === 0x89 ? "png" : b[0] === 0xff ? "jpeg" : b[0] === 0x47 ? "gif" : b[8] === 0x57 ? "webp" : null;
-  if (!kind) throw new Bad("ese formato de imagen no se puede poner en un documento: súbela como PNG o JPEG");
-  if (!job.ink && kind === "png") {
+  if (!kind) throw new Bad(`ese formato de imagen no se puede ${job.to ? "convertir" : "poner en un documento"}: súbela como PNG o JPEG`);
+  if (!job.ink && !job.to && kind === "png") {
     const [width, height] = pngSize(b);
     check(width, height);
     if (Math.max(width, height) <= MAX_SIDE && !b[28]) return { ok: true, bytes: b, type: "png", width, height };
   }
   let turn = 1;
+  if (kind === "png" && job.to) check(...pngSize(b));
   if (kind === "jpeg") {
     const info = jpegInfo(b);
     check(info.width, info.height);
     turn = info.turn;
-    if (!job.ink && turn === 1 && Math.max(info.width, info.height) <= MAX_SIDE) return { ok: true, bytes: b, type: "jpeg", width: info.width, height: info.height };
+    if (!job.ink && !job.to && turn === 1 && Math.max(info.width, info.height) <= MAX_SIDE) return { ok: true, bytes: b, type: "jpeg", width: info.width, height: info.height };
   }
   const img = kind === "png" ? decodePng(b) : kind === "gif" ? decodeGif(b) : kind === "webp" ? await decodeWebp(b) : upright(await decodeJpeg(b), turn);
+  if (job.to) {
+    const { to, ratio, round } = job.to;
+    const out = ratio ? crop(img, ratio, round ?? false) : img;
+    const bytes = to === "png" ? encodePng(out) : to === "webp" ? await encodeWebp(out) : await encodeJpeg(onWhite(out));
+    return { ok: true, bytes, type: to, width: out.width, height: out.height };
+  }
   const done = job.ink ? ink(shrink(img)) : shrink(img);
   let clear = false;
   for (let i = 3; i < done.data.length && !clear; i += 4) clear = done.data[i] < 250;

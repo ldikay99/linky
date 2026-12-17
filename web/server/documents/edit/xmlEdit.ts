@@ -113,6 +113,8 @@ export class XmlEditor {
   private cut(from: number, to: number, text: string) {
     this.edits.push({ from, to, text, order: this.edits.length });
   }
+  /** Cambia un tramo de texto por su posición. */
+  splice = (from: number, to: number, xml: string) => this.cut(from, to, xml);
   replace = (n: Node, xml: string) => this.cut(n.start, n.end, xml);
   remove = (n: Node) => this.cut(n.start, n.end, "");
   before = (n: Node, xml: string) => this.cut(n.start, n.start, xml);

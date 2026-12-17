@@ -9,7 +9,7 @@
  */
 import { archiveKind } from "../../shared/archives.js";
 import type { FileKind } from "../../shared/protocol.js";
-import { listZip, readParts, utf8, zipLimits } from "./extract/zip.js";
+import { listZip, readParts, utf8, zipLimits, type ZipListing } from "./extract/zip.js";
 import { decodeText } from "./extract/text.js";
 import type { ImageFamily } from "./extract/types.js";
 
@@ -23,7 +23,7 @@ export type Sniffed = {
 };
 
 /** archive: comprimido o paquete (label dice cuál). heavy: declara más contenido del que se procesa. damaged: ZIP ilegible. */
-export type Verdict = { ok: true; file: Sniffed } | { ok: false; why: "empty" | "archive" | "heavy" | "damaged" | "unsupported"; label?: string };
+export type Verdict = { ok: true; file: Sniffed } | { ok: false; why: "empty" | "archive" | "bomb" | "damaged" | "unsupported"; label?: string };
 
 const startsWith = (b: Uint8Array, sig: number[], at = 0) => b.length >= at + sig.length && sig.every((v, i) => b[at + i] === v);
 const ascii = (b: Uint8Array, from: number, to: number) => String.fromCharCode(...b.subarray(from, Math.min(to, b.length)));
@@ -42,7 +42,7 @@ const TEXT_TYPE: Record<string, string> = {
   csv: "text/csv",
   tsv: "text/tab-separated-values",
   json: "application/json",
-  jsonl: "application/json",
+  jsonl: "application/x-ndjson",
   xml: "application/xml",
   yaml: "text/yaml",
   yml: "text/yaml",
@@ -85,6 +85,12 @@ const ODF = {
   "application/vnd.oasis.opendocument.presentation": { ext: "odp", kind: "slides" as const },
 };
 
+/**
+ * Una bomba pesa poco y por dentro ocupa muchísimo. Un libro de verdad con datos repetidos se comprime 20 o 50 veces; 200 veces, en
+ * partes de varios megas, solo lo logra algo hecho para llenar la memoria.
+ */
+const swollen = (z: ZipListing) => [...z.entries, { size: z.total, packed: z.entries.reduce((n, e) => n + e.packed, 0) }].some((e) => e.size > zipLimits.grace && e.size > e.packed * zipLimits.ratio);
+
 const ok = (file: Sniffed): Verdict => ({ ok: true, file });
 
 /** ZIP: documentos por sus partes; cualquier otro ZIP es un comprimido. */
@@ -111,7 +117,7 @@ function zip(b: Uint8Array, name: string): Verdict {
   }
   if (!doc) return { ok: false, why: "archive", label: "zip" };
   // Un documento que declara miles de partes o gigabytes descomprimidos es un paquete, o una bomba.
-  if (z.truncated || z.entries.length > zipLimits.entries || z.total > zipLimits.total) return { ok: false, why: "heavy" };
+  if (z.truncated || z.entries.length > zipLimits.entries || z.total > zipLimits.total || swollen(z)) return { ok: false, why: "bomb" };
   return ok(doc);
 }
 

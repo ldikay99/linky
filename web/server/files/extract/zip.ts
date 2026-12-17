@@ -11,7 +11,7 @@ export type ZipEntry = { name: string; size: number; packed: number };
 export type ZipListing = { entries: ZipEntry[]; total: number; truncated: boolean };
 
 /** Más entradas o más bytes declarados que esto no es un documento: es un paquete (o una bomba). */
-export const zipLimits = { entries: 20_000, total: 600 * 1024 * 1024 };
+export const zipLimits = { entries: 20_000, total: 600 * 1024 * 1024, /** Veces que crece al descomprimirse, en partes de más de `grace` bytes. */ ratio: 200, grace: 16 * 1024 * 1024 };
 
 class Enough extends Error {}
 

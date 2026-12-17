@@ -3,7 +3,7 @@
 <img src="../docs/assets/linky-mascota.svg" alt="Linky, la mascota de LinkTIC" width="96" align="right">
 
 La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
-adjuntos de cualquier formato con visor (imágenes, PDF, documentos, hojas, correos, audio y video; los comprimidos se rechazan), documentos de Word, Excel, PowerPoint, PDF, texto y datos con tablas y gráficas que el asistente arma, cambia de a una cosa y entrega con Ver y Descargar, dictado por voz, memoria por persona y aprobación de escrituras con
+adjuntos de cualquier formato con visor (imágenes, PDF, documentos, hojas, correos, audio y video; los comprimidos se rechazan), documentos de Word, Excel, PowerPoint, OpenDocument, PDF, texto, datos, código y borradores de correo con tablas y gráficas que el asistente arma, cambia de a una cosa y entrega con Ver y Descargar, dictado por voz, memoria por persona y aprobación de escrituras con
 la tarjeta **Permitir / No permitir** y modos de permiso. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
 vacíos (`client/src/ui/brand.tsx`; la misma figura en [docs/assets/linky-mascota.svg](../docs/assets/linky-mascota.svg)).
 Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).
@@ -98,9 +98,11 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
 | `hoja_consultar` | Filtra, agrupa, suma, cuenta, promedia, ordena y cruza sobre todas las filas de un Excel, CSV u OpenDocument adjunto; devuelve cuántas revisó. Ver [preguntar sobre una hoja](../docs/MANUAL-DE-USO.md#preguntar-sobre-una-hoja) |
 | `archivo_leer` | Lee unas páginas de un PDF o documento largo, o busca un texto en todo él; las hojas escaneadas, con un proveedor que lea imágenes. Ver [documentos largos](../docs/MANUAL-DE-USO.md#documentos-largos-escaneados-y-fotos) |
-| `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, txt, Markdown, html, rtf), de datos (Excel, CSV, JSON, XML) o una presentación (PowerPoint, PDF o un HTML que se acomoda a cada pantalla), con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
+| `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, odt, txt, Markdown, html, rtf), de datos (Excel, ods, CSV, TSV, JSON, JSON por líneas, XML) o una presentación (PowerPoint, odp, PDF o un HTML que se acomoda a cada pantalla), con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
 | `diagrama_crear` | De flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura, como imagen en el chat o dentro de un documento |
 | `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno creado aquí o subido (Word, Excel, PowerPoint, HTML, CSV y texto, sin tocar su diseño), lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
+| `archivo_crear` | Código, configuración, un registro o datos con su extensión, tal como se escribió; se ve como texto y no se ejecuta |
+| `correo_crear` | Un borrador `.eml` con destinatarios, asunto, texto y adjuntos del chat; la persona lo envía desde su correo |
 | `pdf_cambiar` | Une, divide, ordena, gira o quita páginas de un PDF, convierte fotos en PDF y pone encima textos, sellos, números o la firma de la persona |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
 

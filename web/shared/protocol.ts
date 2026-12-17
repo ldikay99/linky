@@ -79,7 +79,7 @@ export type NoticePart = {
 export type TextPart = { type: "text"; text: string };
 
 /** Un documento que Linky armó para la persona: su tarjeta con Ver y Descargar, cuánto ocupa y qué cambió frente a la versión anterior. */
-export type FilePart = { type: "file"; file: Attachment; format: DocFormat; version: number; pages?: { unidad: string; n: number }; changes?: string[] };
+export type FilePart = { type: "file"; file: Attachment; format: DocFormat; version: number; pages?: { unidad: string; n: number }; changes?: string[]; /** Una imagen de la persona en otro formato, no una figura armada por Linky. */ photo?: true };
 /** Una versión de un documento, para verlas y compararlas en el visor. */
 export type FileVersion = Attachment & { version: number; at: number; changes: string[]; pages?: { unidad: string; n: number } };
 

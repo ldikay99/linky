@@ -11,12 +11,14 @@ import type { Change, Fragment } from "./common.js";
 import type { Content } from "./content.js";
 import { fragmentFor, needsInfo, normalizeLook, type Source } from "./fragments.js";
 import { EditError } from "./package.js";
+import { inPlace } from "./odf.js";
 import type { PdfJob, PdfMark, PdfStep } from "./pdf.js";
 import { closeText, editCsv, editText, openText, outlineCsv, outlineText, parseCsv, separatorOf } from "./plain.js";
-import type { EditJob, EditResult, Info, OfficeKind } from "./worker.js";
+import type { Mail } from "../../files/extract/email.js";
+import type { EditJob, EditResult, Info, OdfKind, OfficeKind, OldKind } from "./worker.js";
 
 export type Uploaded = { id: string; name: string; mediaType: string; bytes: Buffer };
-export type Kind = { office: OfficeKind } | { text: "csv" | "md" | "texto" } | { web: true } | { pdf: true } | { old: string } | null;
+export type Kind = { office: OfficeKind } | { text: "csv" | "md" | "texto" } | { web: true } | { pdf: true } | { old: OldKind } | { odf: OdfKind } | { mail: "eml" | "msg" } | { image: true } | null;
 /** Lo que queda de un cambio: uno o varios archivos y qué pasó. */
 export type Edited = { ext: string; files: Array<{ bytes: Buffer; part?: string }>; done: string[]; outline: string[]; size?: { unidad: string; n: number }; notes: string[] };
 
@@ -24,7 +26,20 @@ const isolate = createIsolate({ concurrency: 2, timeoutMs: 60_000, memoryMb: 102
 const WORKER = new URL("./worker.ts", import.meta.url);
 const ext = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toLowerCase() ?? "";
 const OFFICE: Record<string, OfficeKind> = { docx: "docx", docm: "docx", dotx: "docx", xlsx: "xlsx", xlsm: "xlsx", xltx: "xlsx", pptx: "pptx", pptm: "pptx", potx: "pptx", ppsx: "pptx" };
-const TEXT = new Set(["txt", "log", "json", "xml", "yaml", "yml", "ini", "sql", "js", "ts", "css", "py", "srt", "ics", "vcf", "svg", "tex", "rst"]);
+const OLD: Record<string, OldKind> = { rtf: "rtf", doc: "doc", dot: "doc", xls: "xls", xlt: "xls", ppt: "ppt", pot: "ppt", pps: "ppt" };
+const ODF: Record<string, OdfKind> = { odt: "odt", ott: "odt", ods: "ods", ots: "ods", odp: "odp", otp: "odp" };
+/** El formato en que vuelve un archivo que se rehace: el suyo si se puede escribir; si no, el de hoy. */
+export function remade(f: Pick<Uploaded, "name" | "mediaType">): DocFormat | null {
+  const k = kindOf(f);
+  return k && "old" in k ? ({ doc: "docx", xls: "xlsx", ppt: "pptx", rtf: "rtf" } as const)[k.old] : k && "odf" in k ? k.odf : null;
+}
+/** ¿Estos cambios se hacen en el archivo tal como está? Si no, se rehace con su contenido. */
+export function editsInPlace(f: Pick<Uploaded, "name" | "mediaType">, changes: Change[]): boolean {
+  const k = kindOf(f);
+  if (k && "old" in k) return false;
+  return !k || !("odf" in k) || inPlace(k.odf, changes);
+}
+const TEXT = new Set(["txt", "log", "json", "jsonl", "ndjson", "xml", "yaml", "yml", "ini", "sql", "js", "ts", "css", "py", "srt", "ics", "vcf", "svg", "tex", "rst"]);
 
 export function kindOf(f: Pick<Uploaded, "name" | "mediaType">): Kind {
   const x = ext(f.name);
@@ -33,7 +48,10 @@ export function kindOf(f: Pick<Uploaded, "name" | "mediaType">): Kind {
   if (x === "html" || x === "htm") return { web: true };
   if (x === "csv" || x === "tsv") return { text: "csv" };
   if (x === "md" || x === "markdown") return { text: "md" };
-  if (["doc", "xls", "ppt"].includes(x)) return { old: `${x}x` };
+  if (OLD[x]) return { old: OLD[x] };
+  if (ODF[x]) return { odf: ODF[x] };
+  if (x === "eml" || x === "msg") return { mail: x };
+  if (f.mediaType.startsWith("image/") && x !== "svg") return { image: true };
   return TEXT.has(x) || f.mediaType.startsWith("text/") ? { text: "texto" } : null;
 }
 
@@ -49,7 +67,9 @@ async function ask(f: Pick<Uploaded, "name" | "bytes">, job: EditJob, others: Ui
   return r;
 }
 const refuse = (f: Uploaded, k: Kind): never => {
-  if (k && "old" in k) throw expected(`«${f.name}» está en el formato antiguo de Office: ábrelo, guárdalo como .${k.old} y súbelo de nuevo. Si solo hace falta su contenido, se puede leer y rehacer.`, 422);
+  if (k && "old" in k) throw expected(`«${f.name}» está en un formato que no se escribe: se cambia rehaciéndolo con su contenido en ${remade(f)}.`, 422);
+  if (k && "mail" in k) throw expected(`«${f.name}» es un correo: un correo recibido no se cambia. Con correo_crear y su id se arma un borrador nuevo con lo que dice.`, 422);
+  if (k && "image" in k) throw expected(`«${f.name}» es una imagen: aquí se pasa a otro formato («formato»: png, jpg o webp) o entra en un documento; su dibujo no se edita.`, 422);
   if (k && "pdf" in k) throw expected(`«${f.name}» es un PDF: su texto no se edita en el sitio. Con pdf_cambiar se puede unir, dividir, ordenar, girar o quitar páginas y poner encima un texto, un sello, números o una firma; para cambiar lo que dice, se lee y se rehace en Word o en otro PDF.`, 422);
   throw expected(`«${f.name}» no es un archivo que se pueda cambiar aquí.`, 422);
 };
@@ -66,6 +86,11 @@ export async function outlineUploaded(f: Uploaded, only?: string[]): Promise<str
     let keep = false;
     return list.filter((l) => (l.startsWith("  ") ? keep : (keep = want.has(l.split(" ")[0]))));
   }
+  if (k && "mail" in k) {
+    const m = await mailOf(f);
+    return [...m.head.map(([a, b]) => `${a}: ${b}`), ...m.files.map((x) => `Adjunto: ${x.name}`), "", m.text.slice(0, full ? 60_000 : 4_000)];
+  }
+  if (k && "image" in k) return ["Imagen"];
   if (k && "web" in k) return (await web(f, { op: "html", what: "leer", full, ...(only?.length === 1 && /^d\d+$/i.test(only[0]) ? { only: only[0].toLowerCase() } : {}) })).outline ?? [];
   if (k && "text" in k) {
     const { text } = guard(f, () => openText(f.bytes));
@@ -126,6 +151,11 @@ export async function changeUploaded(f: Uploaded, raw: Change[], who: { author: 
     const r = await web(f, { op: "html", what: "cambiar", changes, fragments });
     return { ext: ext(f.name), files: [{ bytes: Buffer.from(closeText(r.text!, guard(f, () => openText(f.bytes)).coding)) }], done: r.done ?? [], outline: r.outline ?? [], ...(r.size ? { size: r.size } : {}), notes };
   }
+  if (k && "odf" in k) {
+    const r = await ask(f, { op: "odf", kind: k.odf, changes: raw });
+    if (r.pending) notes.push(`${r.pending} ${r.pending === 1 ? "fórmula usa funciones que calcula" : "fórmulas usan funciones que calculan"} el programa: su valor aparece al abrir el archivo.`);
+    return { ext: ext(f.name), files: [{ bytes: Buffer.from(r.bytes!) }], done: r.done ?? [], outline: [], notes };
+  }
   if (!k || !("office" in k)) return refuse(f, k);
   const kind = k.office;
   const changes = raw.map(normalizeLook);
@@ -183,6 +213,12 @@ export async function contentUploaded(f: Uploaded, format: DocFormat): Promise<{
   const titulo = f.name.replace(/\.[a-z0-9]+$/i, "").slice(0, 160);
   const spec = (c: Content) => ({ spec: { formato: format, titulo: c.titulo ?? titulo, autoria: false, ...(c.secciones ? { secciones: c.secciones } : c.hojas ? { hojas: c.hojas } : { diapositivas: c.diapositivas }) }, lost: c.lost, images: c.images ?? [] });
   if (k && "office" in k) return spec((await ask(f, { op: "contenido", kind: k.office })).content!);
+  if (k && ("old" in k || "odf" in k)) return spec((await ask(f, { op: "contenido", kind: "old" in k ? k.old : k.odf })).content!);
+  if (k && "mail" in k) {
+    const m = await mailOf(f);
+    return spec({ titulo: m.head.find(([a]) => a === "Asunto")?.[1].slice(0, 160) || titulo, secciones: [{ titulo: "", bloques: [...(m.head.length ? [{ tipo: "parrafo", texto: m.head.filter(([a]) => a !== "Asunto").map(([a, b]) => `**${a}:** ${b.replace(/\*/g, "")}`).join("\n"), estilo: "nota" }] : []), ...(fromMarkdown(m.text || "(sin texto)", false).secciones as Array<{ bloques: unknown[] }>).flatMap((s) => s.bloques)] }], lost: m.files.length ? [`${m.files.length} ${m.files.length === 1 ? "adjunto" : "adjuntos"}`] : [] });
+  }
+  if (k && "image" in k) return spec({ secciones: [{ titulo: "", bloques: [{ tipo: "imagen", archivo: f.id }] }], lost: [] });
   if (k && "web" in k) return spec((await web(f, { op: "html", what: "contenido" })).content!);
   if (k && "text" in k) {
     const { text } = guard(f, () => openText(f.bytes));
@@ -197,6 +233,13 @@ export async function contentUploaded(f: Uploaded, format: DocFormat): Promise<{
     return spec(fromMarkdown(text, k.text === "md"));
   }
   return refuse(f, k);
+}
+
+/** Un correo recibido o un borrador, leído en el hilo aislado. */
+export async function mailOf(f: Uploaded): Promise<Mail> {
+  const k = kindOf(f);
+  if (!k || !("mail" in k)) throw expected(`«${f.name}» no es un correo.`, 422);
+  return (await ask(f, { op: "correo", kind: k.mail })).mail!;
 }
 
 /** Markdown (o texto corrido) en secciones, listas y tablas. */

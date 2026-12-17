@@ -16,11 +16,14 @@ import { breathe } from "./ooxml.js";
 import { wordPages } from "./pages.js";
 import { buildDeckPdf, buildPdf } from "./pdf.js";
 import { buildHtmlDeck } from "./web/deck.js";
-import { buildHtml, buildJson, buildRtf, buildTxt, buildXml } from "./plain.js";
+import { buildOdp } from "./odf/deck.js";
+import { buildOds } from "./odf/sheet.js";
+import { buildOdt } from "./odf/text.js";
+import { buildHtml, buildJson, buildJsonl, buildRtf, buildTxt, buildXml } from "./plain.js";
 import { buildPptx } from "./powerpoint.js";
 import { SpecError, resolveDoc, type Sizes } from "./resolve.js";
 import { figurePng, figureSvg, figuresOf } from "./figures.js";
-import { loadAssets, type Assets, type ReadImage } from "./images/index.js";
+import { convertImage, loadAssets, type Assets, type ReadImage } from "./images/index.js";
 import { describeIssues, docSpec, type DocSpec } from "./spec.js";
 import { buildDocx } from "./word.js";
 
@@ -64,9 +67,12 @@ export function contentOf(spec: DocSpec, who: { author: string; today: string; s
 /** Las hojas con datos: una solo con dibujos no tiene nada que guardar como tabla. */
 const tables = (d: DocIR) => d.hojas.filter((h) => h.columnas.length);
 
+/** ¿Lleva gráficas o diagramas? */
+const drawn = (d: DocIR) => d.secciones.some((s) => s.bloques.some((b) => b.tipo === "grafica" || b.tipo === "diagrama")) || d.hojas.some((h) => h.graficas.length || h.dibujos?.some((x) => x.tipo === "diagrama")) || d.diapositivas.some((s) => s.grafica || s.diagrama);
+
 /** Lo que no quedó bien y conviene arreglar antes de entregarlo: textos que no caben, tablas largas, diagramas que no se leen. */
 function review(d: DocIR, format: DocFormat): string[] {
-  if (d.diapositivas.length && (format === "pptx" || format === "pdf")) return slideIssues(d);
+  if (d.diapositivas.length && (format === "pptx" || format === "odp" || format === "pdf")) return slideIssues(d);
   // En HTML la letra se acomoda a cada pantalla y lo que no cabe se desplaza: no hay nada que recortar.
   if (format !== "docx" && format !== "pdf") return [];
   return d.secciones.flatMap((s) =>
@@ -139,19 +145,34 @@ export async function buildDocument(input: unknown, who: { author: string; today
           files = [{ bytes: await buildPptx(ir, payload, created, assets) }];
           measure = { unidad: "diapositiva", n: ir.diapositivas.length };
           break;
+        case "odt":
+        case "ods":
+        case "odp": {
+          files = [{ bytes: await { odt: buildOdt, ods: buildOds, odp: buildOdp }[spec.formato](ir, created, assets) }];
+          measure = spec.formato === "ods" ? { unidad: "hoja", n: ir.hojas.length } : spec.formato === "odp" ? { unidad: "diapositiva", n: ir.diapositivas.length } : null;
+          if (drawn(ir)) notes.push("En OpenDocument las gráficas y los diagramas van como imagen: no se editan dentro del archivo. Para editarlos ahí sirven Word, Excel o PowerPoint.");
+          break;
+        }
+        case "jsonl":
+          files = tables(ir).map((h, _i, all) => ({ bytes: buildJsonl(ir, ir.hojas.indexOf(h)), ...(all.length > 1 ? { part: h.nombre } : {}) }));
+          if (!files.length) throw expected("No hay ninguna tabla que guardar por líneas. Para todo el contenido sirve JSON.", 422);
+          break;
         case "csv":
+        case "tsv":
           // Un CSV es una sola tabla: un libro de varias hojas sale en un archivo por hoja, sin perder ninguna.
-          files = tables(ir).map((h, _i, all) => ({ bytes: buildCsv(ir, spec.separador ?? ",", ir.hojas.indexOf(h)), ...(all.length > 1 ? { part: h.nombre } : {}) }));
-          if (!files.length) throw expected("No hay ninguna tabla que guardar como CSV.", 422);
+          files = tables(ir).map((h, _i, all) => ({ bytes: buildCsv(ir, spec.formato === "tsv" ? "\t" : (spec.separador ?? ","), ir.hojas.indexOf(h)), ...(all.length > 1 ? { part: h.nombre } : {}) }));
+          if (!files.length) throw expected(`No hay ninguna tabla que guardar como ${spec.formato.toUpperCase()}.`, 422);
           break;
         case "png":
+        case "jpg":
+        case "webp":
         case "svg": {
           const figures = figuresOf(ir);
           if (!figures.length) throw expected("No hay una gráfica, tabla o diagrama que sacar como imagen. Para ver las páginas completas sirve el PDF.", 422);
-          files = figures.map((f) => {
-            const png = spec.formato === "png" ? figurePng(f) : null;
-            return { bytes: png?.bytes ?? figureSvg(f), ...(figures.length > 1 ? { part: f.name } : {}) };
-          });
+          for (const f of figures) {
+            const bytes = spec.formato === "svg" ? figureSvg(f) : spec.formato === "png" ? figurePng(f).bytes : (await convertImage(figurePng(f).bytes, f.name, { to: spec.formato === "jpg" ? "jpeg" : "webp" })).bytes;
+            files.push({ bytes, ...(figures.length > 1 ? { part: f.name } : {}) });
+          }
           break;
         }
         case "html":

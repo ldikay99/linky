@@ -402,7 +402,7 @@ describe("PDF", () => {
 
   it("no promete editar el texto de un PDF: dice qué sí se puede", async () => {
     await expect(changeUploaded(await doc(1, "E"), [{ accion: "reemplazar", buscar: "a", reemplazo: "b" }], who)).rejects.toThrow(/su texto no se edita en el sitio.*pdf_cambiar/);
-    await expect(changeUploaded(text("viejo.doc", "x"), [], who)).rejects.toThrow(/formato antiguo/);
+    await expect(changeUploaded(text("viejo.doc", "x"), [], who)).rejects.toThrow(/rehaciéndolo con su contenido en docx/);
   });
 });
 

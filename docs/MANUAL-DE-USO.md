@@ -190,7 +190,48 @@ administrador).
 
 **Comprimidos** (zip, rar, 7z, gz, tar, bz2, xz, iso…) no se adjuntan: Linky responde con un mensaje claro, también si
 el archivo se llama `.pdf` o `.jpg`. Los documentos de Word, Excel, PowerPoint, OpenDocument y las apps de Apple son ZIP por dentro y sí se
-aceptan. Abre el comprimido y adjunta cada archivo por separado.
+aceptan. Abre el comprimido y adjunta cada archivo por separado. Un documento que por dentro ocupa muchísimo más de lo que pesa (por tamaño,
+por cantidad de partes o por cuánto crece al abrirse) tampoco se abre: si es tuyo, guárdalo de nuevo desde su programa o divídelo.
+
+### Qué se hace con cada formato
+
+La tabla sale de una prueba que recorre un archivo de cada formato: si Linky cambia, la prueba no pasa hasta que esto diga lo mismo.
+
+<!-- formatos: la escribe web/tests/formatos-matriz.test.ts -->
+| Formato | Se recibe | Se ve | Lo lee la IA | Se cambia | Se genera |
+|---|---|---|---|---|---|
+| Word (.docx) | Sí | Como en su programa | Sí | Sí, en su sitio | Sí |
+| Word 97-2003 (.doc) | Sí | Solo su texto | Sí | Se rehace en DOCX | No |
+| Excel (.xlsx) | Sí | Como en su programa | Sí | Sí, en su sitio | Sí |
+| Excel 97-2003 (.xls) | Sí | Sus datos, sin formato | Sí | Se rehace en XLSX | No |
+| PowerPoint (.pptx) | Sí | Como en su programa | Sí | Sí, en su sitio | Sí |
+| PowerPoint 97-2003 (.ppt) | Sí | Solo su texto | Sí | Se rehace en PPTX | No |
+| Texto OpenDocument (.odt) | Sí | Solo su texto | Sí | Sí, en su sitio | Sí |
+| Hoja OpenDocument (.ods) | Sí | Sus datos, sin formato | Sí | Sí, en su sitio | Sí |
+| Presentación OpenDocument (.odp) | Sí | Solo su texto | Sí | Sí, en su sitio | Sí |
+| PDF | Sí | Como en su programa | Sí | Sus páginas, no su texto | Sí |
+| RTF | Sí | Solo su texto | Sí | Sí, rehecho sin su diseño | Sí |
+| Pages, Numbers y Keynote | Sí | Su vista previa | Su vista previa, si su modelo lee imágenes | No | No |
+| Página web (.html) | Sí | Aislada, sin sus guiones | Sí | Sí, en su sitio | Sí |
+| Markdown | Sí | Como texto | Sí | Sí, en su sitio | Sí |
+| Texto (.txt) | Sí | Como texto | Sí | Sí, en su sitio | Sí |
+| CSV | Sí | Sus datos, sin formato | Sí | Sí, en su sitio | Sí |
+| TSV | Sí | Sus datos, sin formato | Sí | Sí, en su sitio | Sí |
+| JSON | Sí | Como texto | Sí | Sí, en su sitio | Sí |
+| JSON por líneas (.jsonl) | Sí | Como texto | Sí | Sí, en su sitio | Sí |
+| XML | Sí | Como texto | Sí | Sí, en su sitio | Sí |
+| Código y configuración (py, js, ts, sql, yaml, css, log…) | Sí | Como texto | Sí | Sí, en su sitio | Sí, como texto |
+| SVG | Sí | Sí | Sí | Sí, en su sitio | Sí |
+| PNG | Sí | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | Sí |
+| JPG | Sí | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | Sí |
+| WebP | Sí | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | Sí |
+| HEIC, AVIF, TIFF, BMP e ICO | Sí, como JPG | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | No |
+| Correo (.eml) | Sí | Como en su programa | Sí | Como borrador nuevo | Como borrador |
+| Correo de Outlook (.msg) | Sí | Como en su programa | Sí | Como borrador nuevo | No |
+| Audio (mp3, wav, m4a, ogg…) | Sí | Con el reproductor del navegador | Si el servidor transcribe | No | No |
+| Comprimidos (zip, rar, 7z, tar, gz…) | No | — | — | — | No |
+| Video (mp4, webm, mov…) | Sí | Con el reproductor del navegador | Si el servidor transcribe | No | No |
+<!-- /formatos -->
 
 Un archivo dañado, protegido con contraseña o demasiado pesado de procesar no tumba nada: si es una imagen se rechaza con
 el motivo; si es un documento se guarda y el chip avisa «No se pudo leer su contenido: el asistente no lo verá». Lo
@@ -392,8 +433,11 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 | PDF | El mismo contenido de Word, con gráficas vectoriales y números de página; una presentación sale lámina por lámina |
 | Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
 | Página web (html) | Un documento sale como una página corrida. Una presentación sale como presentación: un solo archivo que abre sin internet en cualquier navegador, con sus gráficas, diagramas, imágenes y notas |
-| CSV, JSON y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un CSV por hoja |
-| Imagen (PNG y SVG) | Una gráfica, una tabla o un diagrama solos, con su título. Si el documento tiene varios, uno por archivo |
+| OpenDocument (odt, ods y odp) | Lo mismo que Word, Excel y PowerPoint, para LibreOffice: estilos con nombre, tablas, fórmulas que se recalculan, filtros, láminas con sus notas. Las gráficas y los diagramas van como imagen: para editarlos dentro del archivo sirven Word, Excel o PowerPoint |
+| CSV, TSV, JSON, JSON por líneas y XML | Los datos con los números sin formato. Un libro de varias hojas sale en un archivo por hoja (en CSV, TSV y JSON por líneas) |
+| Imagen (PNG, JPG, WebP y SVG) | Una gráfica, una tabla o un diagrama solos, con su título. Si el documento tiene varios, uno por archivo |
+| Código y texto con su extensión | Un script, una consulta, una configuración o un registro (py, js, ts, sql, yaml, css, json, log…) tal como se escribió. Se descarga y se ve como texto; aquí nunca se ejecuta. No se crean programas (exe, bat de acceso directo, lnk…) ni comprimidos |
+| Correo (eml) | Un borrador con destinatarios, asunto, texto y los adjuntos del chat que digas. Lo abres en tu correo, lo revisas y lo envías tú: Linky no envía nada |
 
 **Gráficas:** columnas, barras horizontales, líneas, áreas, torta, dona, combinada con segundo eje, dispersión, histograma y
 cascada; apiladas o al 100 %. Puedes pedir colores por nombre o código (por serie o por punto), el orden, las etiquetas, los
@@ -439,12 +483,15 @@ Súbelos y di qué cambia. Linky toca solo eso: el diseño, las macros y lo dem�
 | Excel | Celdas, filas, columnas, fórmulas, hojas, orden, formato, anchos, filtros y filas fijas; agregar gráficas o cambiar el tipo y los datos de las que tiene. Las fórmulas, los totales y las gráficas se ajustan a lo que agregas o quitas |
 | PowerPoint | Títulos, textos, tablas, gráficas, imágenes y notas; agregar, copiar, mover o quitar láminas |
 | HTML | Textos, imágenes, colores y título; en una presentación, también agregar, copiar, mover o quitar láminas y cambiar sus notas. Lo demás del archivo queda igual |
-| CSV, txt, Markdown, JSON y XML | Celdas, filas, columnas y orden en un CSV; renglones y secciones en los demás |
+| OpenDocument (odt, ods y odp) | Textos y celdas en su sitio: lo demás del archivo queda igual y las fórmulas que dependen de la celda guardan su valor nuevo. Otro cambio (quitar una lámina, una tabla, un título) lo rehace con su contenido, en el mismo formato, y te dice qué no pasó |
+| Word, Excel y PowerPoint antiguos (doc, xls, ppt) y RTF | Lo que pidas sobre su contenido. Ese formato no se escribe: sale en docx, xlsx o pptx (el RTF, en RTF), con lo que no pasó dicho |
+| CSV, TSV, txt, Markdown, JSON, XML y código | Celdas, filas, columnas y orden en un CSV o TSV; renglones y secciones en los demás |
+| Imágenes | Pasarla a PNG, JPG o WebP. Su dibujo no se edita |
+| Correos | Uno recibido no se cambia: Linky arma un borrador nuevo con lo que dice, y los adjuntos que lleve se los das en el chat |
 | PDF y fotos | Unir, dividir, ordenar, girar o quitar páginas; poner un texto, un sello, una marca de agua, números de página o tu firma. Unas fotos también salen como un PDF |
 
 - **El texto de un PDF no se cambia en su sitio.** Linky puede leerlo y rehacerlo en Word o en otro PDF, con otro diseño.
 - **Pasar un Word, Excel o PowerPoint tuyo a otro formato** lo rehace con su contenido. El diseño cambia y Linky te dice qué no pasó.
-- **Word, Excel y PowerPoint antiguos** (.doc, .xls, .ppt): guárdalos en el formato actual y súbelos.
 - **Fórmulas.** Si quitar una fila o columna daña una fórmula, Linky no lo hace y te dice cuál. Las que usan funciones que Linky no calcula
   muestran su valor al abrir el archivo en Excel.
 

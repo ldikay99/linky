@@ -251,7 +251,7 @@ const slide = z
 
 export const docSpec = z
   .object({
-    formato: z.enum(DOC_FORMATS, { error: "formato no válido (docx, xlsx, pptx, pdf, csv, md, txt, html, rtf, json, xml, png o svg)" }),
+    formato: z.enum(DOC_FORMATS, { error: "formato no válido (docx, xlsx, pptx, pdf, odt, ods, odp, csv, tsv, md, txt, html, rtf, json, jsonl, xml, png, jpg, webp o svg)" }),
     titulo: text(L.titleChars),
     nombre: text(L.nameChars).optional(),
     subtitulo: text(200).optional(),
