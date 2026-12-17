@@ -6,13 +6,14 @@
 import { transcribe as sdkTranscribe } from "ai";
 import { LIMITS } from "../../shared/limits.js";
 import { cleanTranscript } from "../../shared/dictation.js";
-import { clockOf } from "../../shared/video.js";
+import { clockOf, tooLong } from "../../shared/video.js";
+import { isExpected } from "../errors.js";
 import { readableByVision } from "../ai/hub.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import type { Files } from "./files.js";
 import { formatSize, plainOf } from "./files.js";
 import { WHOLE_CHARS, describePdf, isImage, unseenImage } from "./pages.js";
-import { sniffAudio } from "./sniff.js";
+import { inspect, sniffAudio } from "./sniff.js";
 
 export type ModelPart = { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string; filename: string };
 export type AttachmentRef = { id: string; name: string; mediaType: string };
@@ -33,9 +34,9 @@ const TRANSCRIPTS_MAX = 200;
 /** ¿Este servidor transcribe audio? (el mismo criterio que el dictado). */
 export const transcribes = (ai: Ai) => (ai.dictation ?? (ai.transcriber ? "server" : "browser")) === "server" && Boolean(ai.transcribe || ai.transcriber);
 
-async function transcript(ai: Ai, userId: string, bytes: Uint8Array, type: string, signal?: AbortSignal): Promise<string> {
+async function transcript(ai: Ai, userId: string, bytes: Uint8Array, type: string, seconds: number, signal?: AbortSignal): Promise<string> {
   const stop = signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000);
-  const text = ai.transcribe ? await ai.transcribe(userId, bytes, type, "", stop) : (await sdkTranscribe({ model: ai.transcriber!, audio: bytes, abortSignal: stop })).text;
+  const text = ai.transcribe ? await ai.transcribe(userId, bytes, type, "", stop, seconds) : (await sdkTranscribe({ model: ai.transcriber!, audio: bytes, abortSignal: stop })).text;
   return cleanTranscript(text);
 }
 
@@ -48,12 +49,18 @@ async function audio(deps: { files: Files; ai: Ai }, userId: string, p: Attachme
     const f = await deps.files.read(userId, p.id);
     if (!f) return `${ref} (No se pudo abrir el archivo.)`;
     if (f.bytes.length > LIMITS.audioMb * MB) return `${ref} (Es un audio de más de ${LIMITS.audioMb} MB: es demasiado largo para transcribirlo, así que no se pudo escuchar. No inventes su contenido.)`;
-    const type = sniffAudio(f.bytes);
+    // Solo un audio de verdad, medido aquí: un video que dice ser audio no llega al transcriptor.
+    const real = inspect(f.bytes, p.name);
+    const type = real.ok && real.file.kind === "audio" ? sniffAudio(f.bytes) : null;
     if (!type) return `${ref} (Es un audio en un formato que el transcriptor no recibe: no se pudo escuchar. No inventes su contenido.)`;
+    const seconds = (await deps.files.videoFacts(userId, p.id).catch(() => null))?.seconds;
+    if (!seconds) return `${ref} (Es un audio que no se pudo medir: no se transcribió, así que no se pudo escuchar. No inventes su contenido.)`;
+    const max = await deps.files.transcribeLimit();
+    if (tooLong(seconds, max)) return `${ref} (Es un audio de ${clockOf(seconds)}: pasa de ${clockOf(max)}, lo máximo que se transcribe, así que no se pudo escuchar. No inventes su contenido.)`;
     try {
-      text = await transcript(deps.ai, userId, f.bytes, type, signal);
-    } catch {
-      return `${ref} (Es un audio: no se pudo transcribir ahora, así que no se pudo escuchar. No inventes su contenido.)`;
+      text = await transcript(deps.ai, userId, f.bytes, type, seconds, signal);
+    } catch (e) {
+      return `${ref} (Es un audio: no se pudo transcribir ahora${isExpected(e) ? ` (${e.message})` : ""}, así que no se pudo escuchar. No inventes su contenido.)`;
     }
     if (transcripts.size >= TRANSCRIPTS_MAX) transcripts.delete(transcripts.keys().next().value!);
     transcripts.set(key, text);

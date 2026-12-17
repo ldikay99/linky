@@ -38,6 +38,8 @@ export type Job =
   | { op: "view"; bytes: Uint8Array; ext: string }
   /** Duración y tamaño de un video (extract/video.ts): no se reproduce ni se le sacan cuadros. */
   | { op: "video"; bytes: Uint8Array }
+  /** Cuánto dura un audio (extract/audio.ts). */
+  | { op: "audio"; bytes: Uint8Array }
   /** PDF por páginas (extract/pdf.ts): su texto o, con `draw`, la imagen de esas páginas. */
   | { op: "pdf"; bytes: Uint8Array; draw?: number[] }
   /** Consulta de una hoja (query/) o, sin `query`, de qué trata. `bytes`: el archivo o, si `ready`, sus tablas ya leídas. */
@@ -50,6 +52,7 @@ export type Failure = "damaged" | "heavy" | "unsupported";
 export type JobResult =
   | { ok: true; page: { info: PageInfo; html: string } }
   | { ok: true; video: VideoFacts }
+  | { ok: true; seconds: number }
   | { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: true; done: true } | { ok: true; pdf: PdfRead } | { ok: true; images: PdfImage[] } | { ok: true; answer: string; whole?: boolean; tables?: Uint8Array; otherTables?: Uint8Array } | { ok: false; failure: "question"; detail: string } | { ok: false; failure: Failure; detail?: string };
 
 /** Error con motivo: los lectores lo lanzan y el hilo lo traduce a un `Failure`. */

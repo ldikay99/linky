@@ -242,11 +242,14 @@ describe("documentos: se lee lo que se pueda y lo demás se dice tal cual", () =
 describe("audio: se guarda y se transcribe si el servidor puede, y si no se dice (los videos, en video.test.ts)", () => {
   const media: Array<[string, Buffer, string, string]> = [
     ["nota.wav", fx.wav(), "audio", "audio/wav"],
-    ["cancion.mp3", fx.mp3, "audio", "audio/mpeg"],
-    ["voz.ogg", fx.ogg, "audio", "audio/ogg"],
-    ["voz.m4a", fx.mp4("soun", "M4A "), "audio", "audio/mp4"],
-    ["solo-audio.mp4", fx.mp4("soun"), "audio", "audio/mp4"],
-    ["dictado.webm", fx.webm("A_OPUS"), "audio", "audio/webm"],
+    ["cancion.mp3", fx.fixture("voz.mp3"), "audio", "audio/mpeg"],
+    ["voz.ogg", fx.fixture("voz.ogg"), "audio", "audio/ogg"],
+    ["voz.m4a", fx.fixture("voz.m4a"), "audio", "audio/mp4"],
+    ["dictado.webm", fx.fixture("voz.webm"), "audio", "audio/webm"],
+    ["voz.flac", fx.fixture("voz.flac"), "audio", "audio/flac"],
+    ["voz.aiff", fx.fixture("voz.aiff"), "audio", "audio/aiff"],
+    ["voz.amr", fx.fixture("voz.amr"), "audio", "audio/amr"],
+    ["voz.wma", fx.fixture("voz.wma"), "audio", "audio/x-ms-wma"],
   ];
   it.each(media)("%s", async (name, bytes, kind, mediaType) => {
     const { files, user } = await setup();
@@ -270,7 +273,7 @@ describe("audio: se guarda y se transcribe si el servidor puede, y si no se dice
     const none = (await describeAttachment({ files, ai: blindAi({ dictation: "browser" }) }, user.id, { ...ref, id: (await files.save(user.id, "otra.wav", fx.wav())).id }))[0];
     expect((none as { text: string }).text).toContain("no tiene transcripción, así que no se pudo escuchar. No inventes su contenido.");
 
-    const other = await files.save(user.id, "reunion.mp3", fx.mp3);
+    const other = await files.save(user.id, "reunion.mp3", fx.fixture("voz.mp3"));
     const failing = blindAi({ dictation: "server", transcribe: async () => Promise.reject(new Error("proveedor caído")) });
     const failed = (await describeAttachment({ files, ai: failing }, user.id, { id: other.id, name: other.name, mediaType: other.mediaType }))[0];
     expect((failed as { text: string }).text).toContain("no se pudo transcribir ahora, así que no se pudo escuchar");

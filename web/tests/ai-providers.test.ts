@@ -188,7 +188,7 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
     await hub.connect("openai", { key: KEYS.openai }, user.id);
     await hub.connect("gemini", { key: KEYS.gemini }, user.id);
     expect(hub.dictation).toBe("server");
-    expect(await hub.transcribe!(user.id, new Uint8Array([1, 2, 3]), "audio/webm", "", new AbortController().signal)).toBe("dictado con gemini");
+    expect(await hub.transcribe!(user.id, new Uint8Array([1, 2, 3]), "audio/webm", "", new AbortController().signal, 3)).toBe("dictado con gemini");
     await hub.saveSettings({ chat: "deepseek", vision: "auto", embed: "auto", dictation: "browser", fallback: true }, user.id);
     expect(hub.dictation).toBe("browser");
   });

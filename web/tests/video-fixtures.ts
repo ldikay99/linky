@@ -37,6 +37,25 @@ export async function videoOf(seconds: number, o: { fps?: number; audio?: boolea
   return Buffer.from(target.buffer!);
 }
 
+/** Un M4A real de `seconds` segundos: solo el sonido del video de prueba, repetido. */
+export async function audioOf(seconds: number): Promise<Buffer> {
+  const input = new Input({ source: new BufferSource(phone()), formats: [MP4] });
+  const sound = (await input.getPrimaryAudioTrack())!;
+  const target = new BufferTarget();
+  const out = new Output({ format: new Mp4OutputFormat({ fastStart: "in-memory" }), target });
+  const audio = new EncodedAudioPacketSource("aac");
+  out.addAudioTrack(audio);
+  await out.start();
+  const meta = { decoderConfig: (await sound.getDecoderConfig())! };
+  const packets: EncodedPacket[] = [];
+  for await (const p of new EncodedPacketSink(sound).packets()) packets.push(p);
+  const step = packets[1].duration;
+  for (let i = 0, t = 0; t + step <= seconds; i++, t += step) await audio.add(new EncodedPacket(packets[1 + (i % (packets.length - 1))].data, "key", t, step), meta);
+  await out.finalize();
+  input.dispose();
+  return Buffer.from(target.buffer!);
+}
+
 /** El mismo video con una cabecera que dice `claims` segundos: las cajas mvhd, tkhd y mdhd, no los tiempos de cada cuadro. */
 export function lying(video: Buffer, claims: number): Buffer {
   const b = Buffer.from(video);

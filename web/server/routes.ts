@@ -16,7 +16,8 @@ import { NEW_TITLE, closeInterrupted, runTurn, type Deps, type TurnInput } from 
 import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
 import { sniff, sniffAudio } from "./files/sniff.js";
-import { VIDEO } from "../shared/video.js";
+import { quickSeconds } from "./files/tracks.js";
+import { VIDEO, tooLong } from "../shared/video.js";
 import { registerPageRoutes } from "./files/pageRoutes.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
@@ -488,7 +489,12 @@ export function registerRoutes(
     const bytes = await part.toBuffer();
     const audioType = part.file.truncated ? null : sniffAudio(bytes);
     if (!audioType) return bad(reply, MSG.audioInvalid, 415);
-    if (sniff(bytes, "dictado")?.kind === "video") return bad(reply, MSG.videoDictation, 415);
+    if (sniff(bytes, "dictado")?.kind !== "audio") return bad(reply, MSG.videoDictation, 415);
+    // Lo que dura, medido aquí: el tope de lo que se transcribe y lo que cuenta en el consumo del día.
+    const seconds = quickSeconds(bytes) ?? (await files.measureAudio(bytes));
+    if (seconds === null) return bad(reply, MSG.audioInvalid, 415);
+    const max = await files.transcribeLimit();
+    if (tooLong(seconds, max)) return bad(reply, MSG.transcribeLong(max), 413);
     const field = part.fields.context;
     const context = field && !Array.isArray(field) && field.type === "field" ? field.value : "";
     // Si la persona cancela (cierra la petición), se deja de transcribir.
@@ -497,7 +503,7 @@ export function registerRoutes(
     const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(30_000)]);
     // Con el hub: el mejor transcriptor conectado y, si falla, el siguiente (anota el uso de la persona).
     const text = ai.transcribe
-      ? await ai.transcribe(user(req).id, bytes, audioType, String(context ?? ""), signal)
+      ? await ai.transcribe(user(req).id, bytes, audioType, String(context ?? ""), signal, seconds)
       : (await transcribe({ model: ai.transcriber!, audio: bytes, providerOptions: { openai: transcriptionOptions(String(context ?? "")) }, abortSignal: signal })).text;
     return { text: cleanTranscript(text) };
   });

@@ -62,7 +62,8 @@ export type Ai = {
   /** Dictado: server si hay un proveedor que transcribe; si no, el del navegador. */
   dictation?: "server" | "browser";
   /** Transcribe con el mejor proveedor disponible y, si falla, con el siguiente. */
-  transcribe?: (userId: string, audio: Uint8Array, mediaType: string, context: string, signal: AbortSignal) => Promise<string>;
+  /** `seconds`: lo que dura, medido por Linky; cuenta en el consumo del día de la persona. */
+  transcribe?: (userId: string, audio: Uint8Array, mediaType: string, context: string, signal: AbortSignal, seconds: number) => Promise<string>;
   /** Anota el consumo de los vectores de la memoria de la persona. */
   embedUsed?: (userId: string, tokens: number) => void;
 };

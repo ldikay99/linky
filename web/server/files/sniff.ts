@@ -7,6 +7,7 @@
  * - Ejecutables y binarios desconocidos se rechazan.
  * Solo lee cabeceras y el directorio del ZIP (sin descomprimir nada): es barato y no puede tumbar al servidor.
  */
+import { tracksOf } from "./tracks.js";
 import { archiveKind } from "../../shared/archives.js";
 import type { FileKind } from "../../shared/protocol.js";
 import { listZip, readParts, utf8, zipLimits, type ZipListing } from "./extract/zip.js";
@@ -129,10 +130,12 @@ function isoBase(b: Uint8Array): Verdict | null {
   if (brand === "avif" || brand === "avis" || /avif|avis/.test(compat) && brand === "mif1") return ok({ mediaType: "image/avif", kind: "image", ext: "avif", convert: "avif" });
   if (["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "heif"].includes(brand)) return ok({ mediaType: "image/heic", kind: "image", ext: "heic", convert: "heic" });
   if (brand === "crx ") return ok({ mediaType: "image/x-canon-cr3", kind: "image", ext: "cr3", convert: "raw" });
-  // Puede ser solo audio, también un .mov; y un .m4a puede traer imagen. Se mira si alguna pista es de video (manejador «vide»).
-  const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
-  let video = false;
-  for (let from = 0, i = buf.indexOf("hdlr", from); i >= 0 && !video; from = i + 4, i = buf.indexOf("hdlr", from)) video = buf.toString("latin1", i + 12, i + 16) === "vide";
+  // Audio o video según el formato de cada pista, no la marca ni la etiqueta: un .m4a puede traer imagen y un .mov ser solo sonido.
+  const t = tracksOf(b);
+  // Sin pistas legibles no se sabe qué trae: como video, que nunca va al transcriptor y cuya revisión lo rechaza si no se puede comprobar.
+  if (!t) return ok({ mediaType: "video/mp4", kind: "video", ext: "mp4" });
+  if (!t.video && (t.unknown || !t.audio)) return { ok: false, why: "unsupported" };
+  const video = t.video;
   const g3 = brand.startsWith("3g");
   if (video && brand === "qt  ") return ok({ mediaType: "video/quicktime", kind: "video", ext: "mov" });
   if (video) return ok({ mediaType: g3 ? "video/3gpp" : "video/mp4", kind: "video", ext: g3 ? "3gp" : "mp4" });
@@ -145,7 +148,12 @@ function media(b: Uint8Array): Sniffed | null {
   if (b[0] === 0xff && (b[1] & 0xf6) === 0xf0) return { mediaType: "audio/aac", kind: "audio", ext: "aac" };
   if (ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 12) === "WAVE") return { mediaType: "audio/wav", kind: "audio", ext: "wav" };
   if (ascii(b, 0, 4) === "RIFF" && ascii(b, 8, 12) === "AVI ") return { mediaType: "video/x-msvideo", kind: "video", ext: "avi" };
-  if (ascii(b, 0, 4) === "OggS") return /theora|\x01video/.test(ascii(b, 0, 128)) ? { mediaType: "video/ogg", kind: "video", ext: "ogv" } : { mediaType: "audio/ogg", kind: "audio", ext: "ogg" };
+  if (ascii(b, 0, 4) === "OggS") {
+    // Cada flujo se anuncia en su primera página: la imagen puede venir después del sonido.
+    const t = tracksOf(b);
+    if (!t || (!t.video && (t.unknown || !t.audio))) return null;
+    return t.video ? { mediaType: "video/ogg", kind: "video", ext: "ogv" } : { mediaType: "audio/ogg", kind: "audio", ext: "ogg" };
+  }
   if (ascii(b, 0, 4) === "fLaC") return { mediaType: "audio/flac", kind: "audio", ext: "flac" };
   if (ascii(b, 0, 4) === "FORM" && /AIF[FC]/.test(ascii(b, 8, 12))) return { mediaType: "audio/aiff", kind: "audio", ext: "aiff" };
   if (ascii(b, 0, 5) === "#!AMR") return { mediaType: "audio/amr", kind: "audio", ext: "amr" };
@@ -153,10 +161,11 @@ function media(b: Uint8Array): Sniffed | null {
   if (ascii(b, 0, 3) === "FLV") return { mediaType: "video/x-flv", kind: "video", ext: "flv" };
   if (startsWith(b, [0x00, 0x00, 0x01, 0xba])) return { mediaType: "video/mpeg", kind: "video", ext: "mpg" };
   if (startsWith(b, [0x1a, 0x45, 0xdf, 0xa3])) {
-    // WebM o Matroska: de video si declara algún códec de video; si no, de audio (el dictado del navegador es así).
-    const head = ascii(b, 0, 65536);
-    const mkv = head.includes("matroska");
-    const video = /V_[A-Z][A-Z0-9]/.test(head);
+    // WebM o Matroska: de video si alguna pista es de video; si no, de audio (el dictado del navegador es así).
+    const mkv = ascii(b, 0, 64).includes("matroska");
+    const t = tracksOf(b);
+    if (!t || (!t.video && (t.unknown || !t.audio))) return null;
+    const video = t.video;
     return video ? (mkv ? { mediaType: "video/x-matroska", kind: "video", ext: "mkv" } : { mediaType: "video/webm", kind: "video", ext: "webm" }) : { mediaType: mkv ? "audio/x-matroska" : "audio/webm", kind: "audio", ext: mkv ? "mka" : "webm" };
   }
   if (startsWith(b, [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])) {
