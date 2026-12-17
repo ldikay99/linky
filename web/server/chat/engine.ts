@@ -176,7 +176,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const conv = await deps.store.conversation(user.id, conversationId);
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
-    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
+    const ctx: ToolContext = { user, ...teamContext(deps, user), conversationId, ws: deps.workspaces.forUser(user), files: deps.files, ai: deps.ai, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
     scratch = ctx.ws;
     /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
     const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {

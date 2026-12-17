@@ -16,6 +16,12 @@ async function run(job: Job): Promise<{ result: JobResult; transfer: ArrayBuffer
     view(job.bytes, job.ext, (piece) => parentPort!.postMessage({ piece }));
     return { result: { ok: true, done: true }, transfer: [] };
   }
+  if (job.op === "pdf") {
+    const { drawPdf, readPdf } = await import("./pdf.ts");
+    if (!job.draw) return { result: { ok: true, pdf: await readPdf(job.bytes) }, transfer: [] };
+    const images = await drawPdf(job.bytes, job.draw);
+    return { result: { ok: true, images }, transfer: images.map((i) => i.bytes.buffer as ArrayBuffer) };
+  }
   if (job.op === "query") {
     const { deserialize, serialize } = await import("node:v8");
     const { readTables } = await import("../query/table.ts");

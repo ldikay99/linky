@@ -16,6 +16,7 @@ import { Schemas, firstError } from "../../shared/schemas.js";
 import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
 import { DOCUMENT_LABELS, DOCUMENT_TOOLS, isDocumentTool, runDocumentTool, type Delivered } from "../documents/index.js";
+import type { Ai } from "../ai/providers.js";
 import type { Files } from "../files/files.js";
 import { FILE_LABELS, FILE_TOOLS, isFileTool, runFileTool } from "../files/tools.js";
 import { FIND_TOOL, type Selection, type ToolDoc } from "../ai/select.js";
@@ -141,6 +142,8 @@ export type ToolContext = {
   conversationId: string;
   ws: Workspace;
   files: Files;
+  /** Para leer hojas escaneadas con quien tenga visión (ver files/pages.ts). */
+  ai?: Ai;
   memory: Memory;
   /** Para leer otros chats de la misma persona. */
   store?: Store;

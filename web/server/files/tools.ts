@@ -3,7 +3,9 @@
  * trabajo va en el hilo aislado y al modelo solo vuelve el resultado, con cuántas filas o páginas se revisaron.
  */
 import { isExpected } from "../errors.js";
+import type { Ai } from "../ai/providers.js";
 import type { Files } from "./files.js";
+import { readPages } from "./pages.js";
 import { CALCS, FILTERS, JOINS, PERIODS, type Query } from "./query/run.js";
 
 const str = (description?: string) => ({ type: "string", ...(description ? { description } : {}) });
@@ -40,18 +42,35 @@ export const FILE_TOOLS = [
       totales: { type: "boolean", description: "true: incluye las filas de totales que trae la hoja." },
     }),
   },
+  {
+    name: "archivo_leer",
+    description: "Lee páginas de un PDF o documento largo de la persona, o busca un texto en todo el documento y dice en qué páginas está. Las hojas escaneadas se leen con visión si hay un proveedor que la tenga.",
+    schema: object({
+      archivo: str("Id del adjunto (por defecto, el último documento de la conversación)."),
+      paginas: str("Por ejemplo 3, 5-8. Hasta 12 por vez."),
+      buscar: str("Texto a encontrar, sin distinguir tildes ni mayúsculas."),
+    }),
+  },
 ];
 
-export const FILE_LABELS: Record<string, string> = { hoja_consultar: "Consultando la hoja completa" };
+export const FILE_LABELS: Record<string, string> = { hoja_consultar: "Consultando la hoja completa", archivo_leer: "Leyendo el documento" };
 const NAMES = new Set(FILE_TOOLS.map((t) => t.name));
 export const isFileTool = (name: string) => NAMES.has(name);
 /** Las que conviene tener a la vista según lo que hay adjunto. */
-export const fileToolsFor = (types: string[]): string[] => (types.some((t) => /spreadsheet|excel|csv|tab-separated/.test(t)) ? ["hoja_consultar"] : []);
+export const fileToolsFor = (types: string[]): string[] => [...(types.some((t) => /spreadsheet|excel|csv|tab-separated/.test(t)) ? ["hoja_consultar"] : []), ...(types.some((t) => /pdf|word|presentation|powerpoint|opendocument\.text|rtf|text\/plain/.test(t)) ? ["archivo_leer"] : [])];
 
-type Ctx = { user: { id: string }; conversationId: string; files: Files };
+type Ctx = { user: { id: string }; conversationId: string; files: Files; ai?: Ai; signal?: AbortSignal };
+const NO_AI: Ai = { status: { configured: false, provider: null, model: null }, model: null, transcriber: null, embedder: null, problem: null, readsNatively: () => false };
 const UUID = /^[0-9a-f]{8}-[0-9a-f-]{27}$/i;
 
-export async function runFileTool(_name: string, input: Record<string, unknown>, ctx: Ctx): Promise<{ ok: boolean; text: string }> {
+export async function runFileTool(name: string, input: Record<string, unknown>, ctx: Ctx): Promise<{ ok: boolean; text: string }> {
+  if (name === "archivo_leer") {
+    const own = typeof input.archivo === "string" && UUID.test(input.archivo.trim()) ? input.archivo.trim() : undefined;
+    const ref = await ctx.files.refOf(ctx.user.id, ctx.conversationId, own);
+    if (!ref) return { ok: false, text: own ? "Ese archivo no existe." : "En esta conversación no hay un documento." };
+    const text = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+    return readPages({ files: ctx.files, ai: ctx.ai ?? NO_AI }, ctx.user.id, ref, { paginas: text(input.paginas), buscar: text(input.buscar) }, ctx.signal);
+  }
   const { archivo, cruzar, ...rest } = input as Query & { archivo?: string; cruzar?: NonNullable<Query["cruzar"]> & { archivo?: string } };
   const id = typeof archivo === "string" && UUID.test(archivo.trim()) ? archivo.trim() : await ctx.files.lastSheet(ctx.user.id, ctx.conversationId);
   if (!id) return { ok: false, text: "En esta conversación no hay una hoja de cálculo." };

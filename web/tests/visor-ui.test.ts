@@ -133,14 +133,14 @@ describe("visor de archivos (navegador sin ventana)", () => {
     await shot(page, "linky-visor-17-excel");
     await search("V-05990");
     await viewer.getByRole("cell", { name: "V-05990", exact: true }).waitFor();
-    expect(await count.innerText()).toBe("1 de 1");
+    await expect.poll(() => count.innerText()).toBe("1 de 1");
     await page.keyboard.press("Escape");
     expect(await viewer.isVisible()).toBe(true); // Escape cierra primero la búsqueda
     await viewer.locator(".v-grid__scroll").focus();
     await page.keyboard.press("Control+Home");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("ArrowRight");
-    expect((await viewer.locator(".v-grid__bar").innerText()).split("\n")).toEqual(["B2", "Norte"]);
+    await expect.poll(async () => (await viewer.locator(".v-grid__bar").innerText()).split("\n")).toEqual(["B2", "Norte"]);
     await viewer.getByRole("tab", { name: "Metas" }).click();
     await viewer.getByRole("cell", { name: "50,00%" }).waitFor();
 
@@ -149,7 +149,7 @@ describe("visor de archivos (navegador sin ventana)", () => {
     await viewer.getByRole("button", { name: "Archivo siguiente" }).click();
     await viewer.getByRole("heading", { name: "Revisión del tablero" }).waitFor();
     await viewer.getByText("Hola, Jonathan").waitFor();
-    expect(await viewer.locator(".viewer__note").innerText()).toContain("en internet y no se carga");
+    await viewer.locator(".viewer__note", { hasText: "en internet y no se carga" }).waitFor();
     expect(await viewer.getByRole("link", { name: "tablero", exact: true }).getAttribute("href")).toBe("https://ejemplo.com/tablero");
     expect(await viewer.locator("a", { hasText: "código" }).getAttribute("href")).toBeNull();
     expect(await page.title()).not.toBe("malo");
@@ -178,8 +178,7 @@ describe("visor de archivos (navegador sin ventana)", () => {
     await page.waitForFunction(() => document.querySelector(".viewer__count")?.textContent === "1 de 1");
     await page.keyboard.press("Escape");
     await viewer.getByRole("button", { name: "Ajustar al ancho" }).click();
-    const wide = await viewer.locator(".viewer__pct").innerText();
-    expect(Number.parseInt(wide)).toBeGreaterThan(110);
+    await expect.poll(async () => Number.parseInt(await viewer.locator(".viewer__pct").innerText())).toBeGreaterThan(110);
     expect(Number(/de (\d+)/.exec(await viewer.locator(".viewer__pages").innerText())![1])).toBe(pages);
     await page.keyboard.press("0");
 
@@ -198,9 +197,8 @@ describe("visor de archivos (navegador sin ventana)", () => {
     const cards = page.locator(".doc-card");
     await cards.nth(1).getByRole("button", { name: "Ver" }).click();
     await viewer.getByRole("group", { name: "Página 2", exact: true }).waitFor();
-    expect(await viewer.locator(".v-paper__host").evaluate((h) => h.shadowRoot!.textContent)).toContain("Corregido con las cifras de marzo");
-    expect(await viewer.getByRole("img", { name: /^Gráfica de / }).count()).toBeGreaterThan(3);
-    await viewer.getByRole("button", { name: "Página 2" }).count();
+    await expect.poll(() => viewer.locator(".v-paper__host").evaluate((h) => h.shadowRoot!.textContent)).toContain("Corregido con las cifras de marzo");
+    await expect.poll(() => viewer.getByRole("img", { name: /^Gráfica de / }).count()).toBeGreaterThan(3);
     await box.fill("2");
     await box.press("Enter");
     await shot(page, "linky-visor-17-word");

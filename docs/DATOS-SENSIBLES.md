@@ -67,7 +67,7 @@ Docker (Linux) aplican `0600` y `0700`.
 |---|---|
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
-| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
+| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
 

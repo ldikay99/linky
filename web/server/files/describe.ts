@@ -10,6 +10,7 @@ import { readableByVision } from "../ai/hub.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import type { Files } from "./files.js";
 import { plainOf } from "./files.js";
+import { WHOLE_CHARS, describePdf, isImage, unseenImage } from "./pages.js";
 import { sniffAudio } from "./sniff.js";
 
 export type ModelPart = { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string; filename: string };
@@ -66,6 +67,10 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
   const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
   const reads = (type: string) => (ai.readsNatively ? ai.readsNatively(type) : nativeFile(ai.status.provider, type));
 
+  if (p.mediaType === "application/pdf") {
+    const parts = await describePdf(deps, userId, p, ref, signal);
+    return parts ?? [{ type: "text", text: `${ref} (No se pudo abrir el PDF: está dañado, protegido con contraseña o es demasiado pesado. No inventes su contenido.)` }];
+  }
   if (reads(p.mediaType)) {
     const f = await files.read(userId, p.id);
     if (f) return [{ type: "text", text: ref }, { type: "file", data: f.bytes, mediaType: p.mediaType, filename: p.name }];
@@ -76,6 +81,7 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
     if (said) return [{ type: "text", text: `${ref}\n<contenido leído por otro proveedor de IA>\n${said}\n</contenido>` }];
   }
 
+  if (isImage(p.mediaType)) return [{ type: "text", text: unseenImage(ai, ref) }];
   if (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")) return [{ type: "text", text: await media(deps, userId, p, p.mediaType.startsWith("video/"), signal) }];
 
   // Una hoja corta va completa; de una larga, sus columnas y un ejemplo: lo demás se consulta con su herramienta.
@@ -91,8 +97,9 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
     return [{ type: "text", text: `${ref} (No se pudo leer: ${why} No inventes su contenido.)` }];
   }
   const out: ModelPart[] = [];
-  const text = plainOf(d, 60_000);
-  const notes = [...d.notes, ...(d.truncated ? ["El contenido es más largo y se recortó."] : [])];
+  const text = plainOf(d, WHOLE_CHARS);
+  const longer = d.truncated || (plainOf(d, WHOLE_CHARS + 1)?.length ?? 0) > WHOLE_CHARS;
+  const notes = [...d.notes, ...(longer ? ["Este es solo el comienzo: el contenido sigue. Lee o busca en el resto con archivo_leer antes de responder sobre todo el documento."] : [])];
   let extra = "";
   if (d.preview) {
     // Pages, Numbers y Keynote traen una vista previa: el modelo la ve si su proveedor lee ese tipo.

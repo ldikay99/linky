@@ -238,6 +238,8 @@
   text-align: initial;
   transform-origin: 0 0;
   text-size-adjust: none;
+  /* Lo que se marca se mezcla con la página: la letra de abajo conserva su contraste. */
+  mix-blend-mode: multiply;
   --min-font-size: 1;
   --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
   --min-font-size-inv: calc(1 / var(--min-font-size));
@@ -518,11 +520,11 @@ pre.v-mail__body {
 
 /* Sobre un PDF se marca sin tapar su letra: la de la capa de texto es otra. */
 .v-pdf .textLayer ::highlight(linky-find) {
-  background-color: rgba(255, 205, 60, 0.45);
+  background-color: #ffe08a;
   color: transparent;
 }
 .v-pdf .textLayer ::highlight(linky-find-on) {
-  background-color: rgba(255, 140, 0, 0.5);
+  background-color: #ffb347;
   color: transparent;
 }
 

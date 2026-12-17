@@ -493,6 +493,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     modelFor: (userId, purpose) => modelOf(state.chat, userId, purpose) ?? (state.source === "db" ? null : base.model),
     readsNatively: (t) => state.reads(t),
     readAttachment,
+    sees: (t) => state.vision.some((c) => c.reads(t)),
     transcribe,
     embedUsed: (userId, tokens) => state.embed && record(userId, "memoria", state.embed.provider, state.embed.modelId, tokens, 0),
   };

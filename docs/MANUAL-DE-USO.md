@@ -221,6 +221,15 @@ la de metas y dime quién no llegó». Linky revisa **todas las filas**, sin imp
 - Si la hoja trae su propia fila de totales, no la suma dos veces. Si una columna de números tiene celdas con texto, te lo dice.
 - Las fórmulas valen por el resultado que guardó Excel.
 
+### Documentos largos, escaneados y fotos
+
+- **Un PDF o un Word largo** no se lee completo en cada mensaje: el asistente ve el comienzo y busca o lee las páginas que hagan falta. Te
+  dice en qué página está lo que encontró.
+- **Un PDF escaneado** (hojas fotografiadas, sin texto) se lee hoja por hoja si tu administrador conectó un proveedor de IA que lea
+  imágenes. Las primeras seis se leen al enviarlo; las demás, cuando las pidas.
+- **Una foto o una captura** se lee igual.
+- Si no hay un proveedor que lea imágenes, el asistente te dice qué páginas no pudo leer y qué hace falta. Tú sí las ves en el visor.
+
 ### Fotos de evidencia en una Task
 
 Cuando Linky prepara una Task con fotos, la tarjeta de permiso muestra **cada foto** (miniatura y nombre) y **a qué Task

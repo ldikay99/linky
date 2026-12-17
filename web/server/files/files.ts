@@ -32,6 +32,7 @@ import { extOf, inspect, nameFor, safeName } from "./sniff.js";
 import { parseDelimited as parseDelimitedRows, readText } from "./extract/text.js";
 import type { Converted, Derived, Failure, ImageFamily, JobResult } from "./extract/types.js";
 
+import type { PdfImage, PdfRead } from "./extract/pdf.js";
 import type { Query } from "./query/run.js";
 
 export { parseDelimitedRows as parseDelimited };
@@ -40,6 +41,8 @@ export { parseDelimitedRows as parseDelimited };
 const DERIVED_CACHE_BYTES = 24 * 1024 * 1024;
 /** Tablas de las hojas consultadas hace poco. */
 const TABLES_CACHE_BYTES = 96 * 1024 * 1024;
+/** Documentos que se leen por páginas o por tramos. */
+const READABLE: ReadonlySet<FileKind> = new Set(["pdf", "word", "slides", "doc", "text", "email"]);
 /** Lo que se puede consultar fila por fila. */
 const SHEETS = /^(xlsx|xls|ods|csv|tsv)$/;
 /** Documentos que se leen al subirlos: así la persona sabe ya si el asistente podrá verlos. */
@@ -303,6 +306,51 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return row && bytes ? { row, bytes } : null;
   }
 
+  // ---- PDF por páginas: el texto queda en memoria; las imágenes de las hojas escaneadas se dibujan al pedirlas
+  const pdfs = new Map<string, PdfRead>();
+  const pdfBusy = new Map<string, Promise<PdfRead | null>>();
+  async function pdf(userId: string, id: string): Promise<PdfRead | null> {
+    const key = `${userId}:${id}`;
+    const hit = pdfs.get(key);
+    if (hit) return hit;
+    let p = pdfBusy.get(key);
+    if (!p) {
+      p = (async () => {
+        const f = await read(userId, id);
+        if (!f) return null;
+        const r = await isolate.run<JobResult>({ op: "pdf", bytes: f.bytes }, { timeoutMs: 60_000 }).catch(() => null);
+        if (!r?.ok || !("pdf" in r)) return null;
+        pdfs.set(key, r.pdf);
+        let total = 0;
+        for (const [k, v] of [...pdfs].reverse()) {
+          total += v.pages.reduce((n, x) => n + x.text.length * 2, 0);
+          if (total > DERIVED_CACHE_BYTES && k !== key) pdfs.delete(k);
+        }
+        return r.pdf;
+      })().finally(() => pdfBusy.delete(key));
+      pdfBusy.set(key, p);
+    }
+    return p;
+  }
+  async function pdfImages(userId: string, id: string, pages: number[]): Promise<PdfImage[]> {
+    const f = await read(userId, id);
+    if (!f || !pages.length) return [];
+    const r = await isolate.run<JobResult>({ op: "pdf", bytes: f.bytes, draw: pages }, { timeoutMs: 60_000 });
+    return r.ok && "images" in r ? r.images : [];
+  }
+  /** Cuánto pesa (0: no existe), sin abrirlo. */
+  const sizeOfFile = async (userId: string, id: string) => (await store.file(userId, id))?.size ?? 0;
+  /** El nombre y el tipo de un archivo de la persona, o el último documento que subió en la conversación. */
+  async function refOf(userId: string, conversationId: string, id?: string): Promise<{ id: string; name: string; mediaType: string } | null> {
+    if (id) {
+      const row = await store.file(userId, id);
+      return row && { id: row.id, name: row.name, mediaType: row.mediaType };
+    }
+    const rows = await Promise.all((await store.conversationFiles(userId, conversationId)).map((f) => store.file(userId, f)));
+    const last = rows.filter((r) => r !== null && READABLE.has(r.kind as FileKind)).sort((a, b) => b!.createdAt - a!.createdAt)[0];
+    return last ? { id: last.id, name: last.name, mediaType: last.mediaType } : null;
+  }
+
   // ---- hojas consultadas completas: sus tablas quedan en memoria (nunca en disco) para la siguiente pregunta
   const tables = new Map<string, Uint8Array>();
   const keepTables = (key: string, t: Uint8Array | undefined) => {
@@ -449,6 +497,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     for (const id of ids) {
       views.forget(`${userId}:${id}`);
       tables.delete(`${userId}:${id}`);
+      pdfs.delete(`${userId}:${id}`);
       for (const k of briefs.keys()) if (k.startsWith(`${userId}:${id}:`)) briefs.delete(k);
       const v = cache.get(`${userId}:${id}`);
       if (v) cached -= v.size;
@@ -504,7 +553,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   async function removeAll(userId: string) {
     forget(userId, [...cache.keys()].filter((k) => k.startsWith(`${userId}:`)).map((k) => k.slice(userId.length + 1)));
     views.forgetAll(`${userId}:`);
-    for (const m of [tables, briefs]) for (const k of [...m.keys()]) if (k.startsWith(`${userId}:`)) m.delete(k);
+    for (const m of [tables, briefs, pdfs]) for (const k of [...m.keys()]) if (k.startsWith(`${userId}:`)) m.delete(k);
     await rm(dirOf(userId), { recursive: true, force: true });
     if (isUuid(userId)) await rm(legacyDir(userId), { recursive: true, force: true });
   }
@@ -656,7 +705,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     return r?.derived ? plainOf(r.derived, limit) : null;
   }
 
-  return { save, saveGenerated, documentOf, lastDocument, olderVersion, versions, read, preview, view, findIn, query, sheetBrief, lastSheet, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
+  return { save, saveGenerated, documentOf, lastDocument, olderVersion, versions, read, preview, view, findIn, query, sheetBrief, lastSheet, pdf, pdfImages, sizeOf: sizeOfFile, refOf, textFor, derived, forget, removeAll, releaseConversationFiles, maintain };
 }
 
 /** Texto corrido de lo leído: el texto, las hojas (una línea por fila) o el HTML sin etiquetas. */
