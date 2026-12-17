@@ -14,7 +14,7 @@ import { noDatesError } from "../planning/noDates.js";
 import { sha256Hex } from "../security/hash.js";
 import { errorLine } from "../security/redact.js";
 import type { EvidencePolicy, FieldMeta, LinkyProfile, ProcessMeta } from "../types.js";
-import { attachmentRelationPatch, linkyClientKeyMarker, prepareLocalImageAttachment } from "./attachments.js";
+import { attachmentRelationPatch, isVideoType, linkyClientKeyMarker, prepareLocalAttachment } from "./attachments.js";
 import { childWorkItemIds, createHttpAzureClient, type AzureClient, type JsonPatch, type WorkItem } from "./client.js";
 import { commonlyFilledButMissing, fieldUsage } from "./fieldUsage.js";
 import { fieldsToJsonPatch, pickWritableFields } from "./fields.js";
@@ -238,14 +238,18 @@ function commitLabel(url: string): string {
   return m ? `Commit ${m[1].slice(0, 8)}` : url;
 }
 
-/** Bloque de evidencia (HTML): texto, enlaces, commits e imágenes ({{adjunto:N}} se reemplaza al subirlas). */
+/** Bloque de evidencia (HTML): texto, enlaces, commits, imágenes y videos ({{adjunto:N}} se reemplaza al subirlos). Azure no reproduce videos en la descripción: van como enlace. */
 function evidenceHtml(ev: TaskEvidence, images: PlannedAttachment[]): string {
   const links = (ev.links ?? []).map((l) => `<li><a href="${escapeHtml(l)}">${escapeHtml(l)}</a></li>`);
   const commits = (ev.commits ?? []).map((c) => `<li><a href="${escapeHtml(c)}">${escapeHtml(commitLabel(c))}</a></li>`);
   const parts = [
     ev.text?.trim() ? `<div><b>Evidencia:</b> ${escapeHtml(ev.text.trim())}</div>` : links.length || commits.length || images.length ? "<div><b>Evidencia:</b></div>" : "",
     links.length || commits.length ? `<ul>${[...links, ...commits].join("")}</ul>` : "",
-    ...images.map((img, i) => `<div><img src="{{adjunto:${i}}}" alt="${escapeHtml(img.fileName)}"></div>`),
+    ...images.map((img, i) =>
+      isVideoType(img.contentType)
+        ? `<div><a href="{{adjunto:${i}}}">Video: ${escapeHtml(img.fileName)}</a></div>`
+        : `<div><img src="{{adjunto:${i}}}" alt="${escapeHtml(img.fileName)}"></div>`,
+    ),
   ];
   return parts.join("");
 }
@@ -256,10 +260,10 @@ async function planImages(paths: string[], policy: EvidencePolicy, blockers: str
   const out: PlannedAttachment[] = [];
   for (const p of paths) {
     try {
-      const prepared = await prepareLocalImageAttachment(p, policy);
+      const prepared = await prepareLocalAttachment(p, policy);
       out.push({ localPath: prepared.localPath, fileName: prepared.fileName, contentType: prepared.contentType, byteLength: prepared.byteLength, sha256: sha256Hex(prepared.bytes) });
     } catch (e) {
-      blockers.push(`Imagen ${p}: ${(e as Error).message}`);
+      blockers.push(`${/\.(mp4|mov|webm)$/i.test(p) ? "Video" : "Imagen"} ${p}: ${(e as Error).message}`);
     }
   }
   return out;
@@ -550,11 +554,15 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
 }
 
 function evidenceSummary(ev: TaskEvidence, images: PlannedAttachment[]): string {
+  const videos = images.filter((i) => isVideoType(i.contentType));
+  const pictures = images.filter((i) => !isVideoType(i.contentType));
+  const list = (files: PlannedAttachment[]) => files.map((i) => `${i.fileName}, ${Math.ceil(i.byteLength / 1024)} KB`).join("; ");
   return [
     ev.text?.trim() ? `"${clip(ev.text.trim(), 160)}"` : "",
     ev.links?.length ? `${ev.links.length} enlace(s)` : "",
     ev.commits?.length ? `${ev.commits.length} commit(s)` : "",
-    images.length ? `${images.length} imagen(es) (${images.map((i) => `${i.fileName}, ${Math.ceil(i.byteLength / 1024)} KB`).join("; ")}) que se suben como adjunto y se ven en la descripción` : "",
+    pictures.length ? `${pictures.length} imagen(es) (${list(pictures)}) que se suben como adjunto y se ven en la descripción` : "",
+    videos.length ? `${videos.length} video(s) (${list(videos)}) que se suben como adjunto, con su enlace en la descripción` : "",
   ]
     .filter(Boolean)
     .join("; ");
@@ -731,7 +739,7 @@ export async function verifyApprovedPreview(preview: TaskPreview, approval: { ap
   const bytes: Uint8Array[] = [];
   for (const a of preview.attachments) {
     const b = new Uint8Array(await readFile(a.localPath).catch(() => Buffer.alloc(0)));
-    if (sha256Hex(b) !== a.sha256) throw new Error(`La imagen ${a.fileName} cambió o ya no está desde el preview: genera uno nuevo.`);
+    if (sha256Hex(b) !== a.sha256) throw new Error(`La evidencia ${a.fileName} cambió o ya no está desde el preview: genera uno nuevo.`);
     bytes.push(b);
   }
   return bytes;

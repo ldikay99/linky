@@ -186,7 +186,8 @@ administrador).
 | **Pages, Numbers y Keynote** | Su texto está en un formato que Linky no lee; sí se ve la vista previa que trae el paquete, y el asistente la recibe si su modelo lee imágenes |
 | **Texto, CSV, JSON, Markdown y código** | Se leen completos (hasta 400 000 caracteres). Los CSV de Excel en español (con «;» y tildes) también |
 | **Correos** (.eml, .msg) | Se leen el remitente, los destinatarios, la fecha, el asunto y el cuerpo; de los adjuntos del correo se lista el nombre y no se abren |
-| **Audio y video** | Se guardan, se pueden reproducir y adjuntar. Si el servidor tiene transcripción, el asistente recibe lo que se dice (hasta 12 MB); si no, o si no se pudo, recibe ese hecho y no inventa el contenido. Del video solo se transcribe el audio |
+| **Audio** | Se guarda, se puede reproducir y adjuntar. Si el servidor tiene transcripción, el asistente recibe lo que se dice (hasta 12 MB); si no, o si no se pudo, recibe ese hecho y no inventa el contenido |
+| **Video**: MP4, MOV, WebM, MKV | Se comprime en tu equipo antes de subirlo y sirve [solo como evidencia](#videos-de-evidencia): el asistente no lo ve ni lo escucha |
 
 **Comprimidos** (zip, rar, 7z, gz, tar, bz2, xz, iso…) no se adjuntan: Linky responde con un mensaje claro, también si
 el archivo se llama `.pdf` o `.jpg`. Los documentos de Word, Excel, PowerPoint, OpenDocument y las apps de Apple son ZIP por dentro y sí se
@@ -195,6 +196,25 @@ aceptan. Abre el comprimido y adjunta cada archivo por separado.
 Un archivo dañado, protegido con contraseña o demasiado pesado de procesar no tumba nada: si es una imagen se rechaza con
 el motivo; si es un documento se guarda y el chip avisa «No se pudo leer su contenido: el asistente no lo verá». Lo
 que el asistente no pudo leer de un archivo se lo dice Linky tal cual, para que no lo adivine.
+
+### Videos de evidencia
+
+Una grabación de pantalla o un video del celular se adjunta como cualquier archivo, aunque pese cientos de MB (hasta 2 GB): Linky lo
+comprime **en tu equipo** y sube solo el resultado, un MP4 que abre en cualquier parte. El original no sale de tu equipo ni cambia.
+
+- **Mientras se comprime** el chip muestra el avance y cuánto falta, y puedes seguir escribiendo y enviando. El video se queda en el cuadro
+  y lo envías cuando esté listo. La **x** lo cancela.
+- **Duración:** 3 minutos, o lo que haya puesto tu administrador. Si el tuyo dura más, **Recortar** te deja elegir el inicio y el fin ahí
+  mismo. Hasta 2 videos por mensaje.
+- **Sonido:** se conserva como voz clara. **Quitar sonido** lo saca y **Poner sonido** lo devuelve.
+- **Privacidad:** el resultado no lleva la ubicación, el modelo del teléfono ni los demás datos de la grabación.
+- **El asistente no lo analiza.** Sabe cómo se llama, cuánto dura y cuánto pesa, nada más. Para que lea algo de la pantalla, adjunta una
+  captura.
+
+En una Task va como adjunto de Azure, con su enlace en la descripción; lo apruebas en la misma tarjeta que las fotos. En Ripor la
+evidencia es un enlace: usa el de la Task.
+
+Usa Chrome, Edge o Firefox al día; Chrome y Edge son los que más comprimen. En otro navegador entra el video que ya pese menos de 25 MB.
 
 ### Ver un archivo
 
@@ -246,11 +266,11 @@ la de metas y dime quién no llegó». Linky revisa **todas las filas**, sin imp
 - **Una foto o una captura** se lee igual.
 - Si no hay un proveedor que lea imágenes, el asistente te dice qué páginas no pudo leer y qué hace falta. Tú sí las ves en el visor.
 
-### Fotos de evidencia en una Task
+### Fotos y videos de evidencia en una Task
 
-Cuando Linky prepara una Task con fotos, la tarjeta de permiso muestra **cada foto** (miniatura y nombre) y **a qué Task
-o HU va**. Antes de permitir puedes **quitar** una foto, **pasarla a otra Task** que también espera permiso o **agregar**
-una foto de la conversación; la vista previa se rehace con ese cambio y **Permitir** escribe exactamente lo que ves.
+Cuando Linky prepara una Task con evidencias, la tarjeta de permiso muestra **cada foto y cada video** con su nombre y **a qué Task
+o HU va**. Antes de permitir puedes **quitar** una, **pasarla a otra Task** que también espera permiso o **agregar**
+otra de la conversación; la vista previa se rehace con ese cambio y **Permitir** escribe exactamente lo que ves.
 
 <p align="center">
   <img src="assets/web-evidencia-tarjeta.png" alt="Tarjeta de permiso de dos Tasks con sus fotos de evidencia" width="720">

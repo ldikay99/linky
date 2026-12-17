@@ -2280,6 +2280,8 @@ body:has(.chat__composer) .toasts {
 }
 .evidence__thumb {
   position: relative;
+  display: grid;
+  place-items: center;
   width: 3.5rem;
   height: 3.5rem;
   flex: none;
@@ -2947,8 +2949,13 @@ body:has(.chat__composer) .toasts {
 .chip__retry:hover {
   background: var(--bg-6);
 }
-.chip--error .chip__body {
+.chip--error .chip__body,
+.chip--video .chip__body {
   padding-bottom: 1.375rem;
+}
+.chip--video .chip__body {
+  min-width: 13rem;
+  max-width: 21rem;
 }
 .chip__bar.is-indeterminate {
   transform: none;

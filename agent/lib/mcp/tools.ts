@@ -360,7 +360,7 @@ const DEFINITIONS: ToolDef[] = [
       evidence: str("Texto de la evidencia."),
       links: { type: "array", items: { type: "string" }, description: "Enlaces de evidencia." },
       commits: { type: "array", items: { type: "string" }, description: "Enlaces a commits." },
-      images: { type: "array", items: { type: "string" }, description: "Rutas locales de imágenes: se suben como adjunto y se ven en la descripción." },
+      images: { type: "array", items: { type: "string" }, description: "Rutas locales de imágenes o videos (mp4, mov, webm): se suben como adjunto; las imágenes se ven en la descripción y los videos quedan con su enlace." },
       comment: str("Comentario para el historial (solo con id)."),
       org: str("Organización (por defecto la principal)."),
     },

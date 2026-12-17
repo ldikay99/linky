@@ -42,6 +42,8 @@ const Env = z.object({
   LINKY_WEB_INTERACTIVE_LOGIN: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_OPEN_BROWSER: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(LIMITS.uploadMbDefault),
+  /** Duración máxima de un video de evidencia, en segundos, mientras el admin no ponga otra en el panel. */
+  LINKY_WEB_VIDEO_SECONDS: tope("video"),
   /** Cuota de adjuntos por persona: espacio total (MB) y número de archivos. */
   LINKY_WEB_FILE_QUOTA_MB: z.coerce.number().min(1).max(1_048_576).default(2048),
   LINKY_WEB_FILE_QUOTA_COUNT: z.coerce.number().int().min(1).max(1_000_000).default(5000),
@@ -216,6 +218,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
     files: {
+      videoSeconds: e.LINKY_WEB_VIDEO_SECONDS,
       quota: { maxBytes: Math.round(e.LINKY_WEB_FILE_QUOTA_MB * 1024 * 1024), maxFiles: e.LINKY_WEB_FILE_QUOTA_COUNT },
       retentionMs: e.LINKY_WEB_FILE_RETENTION_DAYS * 86_400_000,
       orphanGraceMs: e.LINKY_WEB_FILE_ORPHAN_HOURS * 3600_000,
@@ -227,7 +230,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
       model: e.LINKY_AI_MODEL,
       maxSteps: e.LINKY_AI_MAX_STEPS,
       contextChars: e.LINKY_AI_CONTEXT_CHARS,
-      topes: { salida: e.LINKY_AI_MAX_OUTPUT_TOKENS, adjuntos: e.LINKY_AI_ATTACHMENT_CHARS, paso: e.LINKY_AI_STEP_CHARS, llamadas: e.LINKY_AI_CALLS_PER_TURN, diario: e.LINKY_AI_DAILY_TOKENS },
+      topes: { salida: e.LINKY_AI_MAX_OUTPUT_TOKENS, adjuntos: e.LINKY_AI_ATTACHMENT_CHARS, paso: e.LINKY_AI_STEP_CHARS, llamadas: e.LINKY_AI_CALLS_PER_TURN, diario: e.LINKY_AI_DAILY_TOKENS, video: e.LINKY_WEB_VIDEO_SECONDS },
     },
     embed: { provider: e.LINKY_EMBED_PROVIDER, model: e.LINKY_EMBED_MODEL },
     stt: { provider: e.LINKY_STT_PROVIDER, model: e.LINKY_STT_MODEL },

@@ -73,6 +73,9 @@ export type EvidencePolicy = {
   allowImages: boolean;
   maxImageBytes: number;
   allowedImageMime: string[];
+  /** Videos como adjunto. Un perfil guardado antes de que existieran no los trae: valen los de `videoPolicy`. */
+  allowVideos?: boolean;
+  maxVideoBytes?: number;
   requireAccessNote: boolean;
 };
 

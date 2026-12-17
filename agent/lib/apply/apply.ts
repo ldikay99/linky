@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import type { AzureClient } from "../azure/client.js";
-import { attachmentRelationPatch, prepareLocalImageAttachment } from "../azure/attachments.js";
+import { attachmentRelationPatch, prepareLocalAttachment } from "../azure/attachments.js";
 import { fieldsToJsonPatch } from "../azure/fields.js";
 import type { ApplyPreview, ApplyResult, LinkyProfile } from "../types.js";
 import {
@@ -110,7 +110,7 @@ export async function applyPreview(
         // Adjuntos: subir primero y añadir AttachedFile al create
         if (change.attachments?.length) {
           for (const att of change.attachments) {
-            const prepared = await prepareLocalImageAttachment(att.localPath, options.profile.evidence);
+            const prepared = await prepareLocalAttachment(att.localPath, options.profile.evidence);
             const uploaded = await client.uploadAttachment(prepared.fileName, prepared.contentType, prepared.bytes);
             patch.push(attachmentRelationPatch(uploaded.url, "Evidencia"));
           }
@@ -131,7 +131,7 @@ export async function applyPreview(
         if (change.attachments?.length) {
           for (const att of change.attachments) {
             const bytes = new Uint8Array(await readFile(att.localPath));
-            const prepared = await prepareLocalImageAttachment(att.localPath, options.profile.evidence);
+            const prepared = await prepareLocalAttachment(att.localPath, options.profile.evidence);
             void bytes;
             const uploaded = await client.uploadAttachment(prepared.fileName, prepared.contentType, prepared.bytes);
             patch.push(attachmentRelationPatch(uploaded.url, "Evidencia"));

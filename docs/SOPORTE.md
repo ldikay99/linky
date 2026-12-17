@@ -101,6 +101,9 @@ Para el servidor, quien administra revisa además `./servidor.sh estado` y los l
 | Web: la contraseña inicial o la que dio el admin no entra, o la olvidaste | Se escribió mal, ya la cambiaste o se perdió | El admin pone una nueva en **Personas → Contraseña nueva**; entras y Linky te pide cambiarla |
 | Web: «cuenta bloqueada» | Demasiados intentos fallidos | Espera (vence solo) o el admin pulsa **Desbloquear** en **Personas** |
 | Web: «Gmail y Google Chat funcionan solo desde Linky en tu equipo» | Es el comportamiento del servidor del área | Úsalos desde Linky en tu equipo; Calendar y Ripor se conectan en la web |
+| Un video «dura más» del máximo | Pasa del tope que puso el admin | **Recortar** en el mismo chip, o el admin sube **Segundos por video** en **Inteligencia artificial** |
+| Un video: «Tu navegador no puede abrir el formato» | Suele ser HEVC, el de los iPhone en «Alta eficiencia» | Exportarlo como MP4 (H.264). En el iPhone, **Ajustes → Cámara → Formatos → Más compatible** para los siguientes |
+| Un video: «No se pudo comprimir» | Cuadros dañados, o el codificador del equipo falló | **Reintentar**; si se repite, exportarlo de nuevo o probar en Chrome o Edge |
 | Web: la sesión se cerró | Vence a los 7 días o a las 12 h sin uso | Entra de nuevo |
 | Web: error 429 | Demasiadas peticiones en un minuto | Espera un minuto y reintenta |
 | Web no abre o no carga | Servicio caído o certificado | Admin: `npm run servidor:ps`, logs de `linky-web` y `proxy`; certificado: [instalación](GUIA-DE-ADMINISTRACION.md#instalación-en-el-servidor) |

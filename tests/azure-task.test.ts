@@ -177,6 +177,46 @@ describe("azure task: estado, horas y evidencias", () => {
   });
 });
 
+describe("azure task: un video como evidencia", () => {
+  it("va con la misma vista previa y aprobación: se sube como adjunto y la descripción lleva su enlace, no una imagen rota", async () => {
+    const { az, ctx, img, dir, apply } = await setup();
+    const clip = path.join(dir, "demo.mp4");
+    const bytes = Buffer.alloc(3 * 1024 * 1024, 7);
+    await writeFile(clip, bytes);
+    const p = await previewTaskUpdate({ id: 4102, addHours: 1, evidence: { images: [img, clip] } }, ctx);
+    expect(p.blockers).toEqual([]);
+    expect(p.mostrarAlUsuario.join("\n")).toMatch(/1 imagen\(es\) \(captura\.png, 1 KB\).*1 video\(s\) \(demo\.mp4, 3072 KB\) que se suben como adjunto, con su enlace en la descripción/);
+    expect(az.writes()).toEqual([]);
+    await apply(p);
+    const uploads = az.writes().filter((w) => /_apis\/wit\/attachments/.test(w.path));
+    expect(uploads).toHaveLength(2);
+    const [patch] = patches(az, 4102);
+    const description = String(patchValue(patch.body, "System.Description"));
+    expect(description).toMatch(/<img src="https:[^"]+" alt="captura\.png">/);
+    expect(description).toMatch(/<a href="https:[^"]+">Video: demo\.mp4<\/a>/);
+    expect((patch.body as Array<{ path: string; value: { rel?: string } }>).filter((x) => x.value?.rel === "AttachedFile")).toHaveLength(2);
+  });
+
+  it("si cambia después de aprobarlo no se escribe, y los límites de Azure y del perfil se avisan en la vista previa", async () => {
+    const { az, ctx, dir, apply } = await setup();
+    const clip = path.join(dir, "demo.mp4");
+    await writeFile(clip, Buffer.alloc(2048, 7));
+    const p = await previewTaskUpdate({ id: 4102, addHours: 1, evidence: { images: [clip] } }, ctx);
+    await writeFile(clip, Buffer.alloc(2048, 8));
+    await expect(apply(p)).rejects.toThrow(/evidencia demo\.mp4 cambió/);
+    const blockers = async (file: string, policy = ctx.evidencePolicy) => (await previewTaskUpdate({ id: 4102, addHours: 1, evidence: { images: [file] } }, { ...ctx, evidencePolicy: policy })).blockers.join();
+    expect(await blockers(clip, { ...ctx.evidencePolicy, allowVideos: false })).toMatch(/no permite videos/);
+    expect(await blockers(clip, { ...ctx.evidencePolicy, maxVideoBytes: 1024 })).toMatch(/comprímelo o recórtalo/);
+    const huge = path.join(dir, "enorme.mp4");
+    await writeFile(huge, Buffer.alloc(61 * 1024 * 1024));
+    expect(await blockers(huge)).toMatch(/pesa 61 MB y el máximo son 60 MB/);
+    const old = path.join(dir, "antiguo.avi");
+    await writeFile(old, Buffer.alloc(64));
+    expect(await blockers(old)).toMatch(/Tipo de imagen no permitido: \.avi/);
+    expect(az.writes()).toEqual([]);
+  });
+});
+
 describe("azure task: aprobación con huella", () => {
   it("rechaza sin escribir si la huella no coincide, si el preview se editó, si la Task cambió o si la imagen cambió", async () => {
     const { az, ctx, img, dir, apply } = await setup();
@@ -193,7 +233,7 @@ describe("azure task: aprobación con huella", () => {
     await expect(apply(edited, p.snapshotHash)).rejects.toThrow(/no coincide/);
 
     await writeFile(img, Buffer.concat([PNG, Buffer.from([0])]));
-    await expect(apply(p)).rejects.toThrow(/imagen captura.png cambió/);
+    await expect(apply(p)).rejects.toThrow(/evidencia captura.png cambió/);
     await writeFile(img, PNG);
 
     az.items.get(4102)!.rev += 1; // alguien editó la Task después del preview

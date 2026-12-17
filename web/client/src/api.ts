@@ -175,6 +175,7 @@ export const api = {
   bridgeJoin: (body: { codigo: string; correo: string; version: number }) => request<{ cuenta: string }>("POST", "/api/connectors/google/puente/join", body),
   bridgeLap: (body: { correo: string; version: number; entregas: unknown[] }) => request<BrowserLap>("POST", "/api/connectors/google/puente/lap", body),
   bridgeDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/google/puente/disconnect", {}),
+  videoLimit: () => request<{ seconds: number }>("GET", "/api/files/video-limit"),
   bridgeSetup: () => request<BridgeSetup>("GET", "/api/admin/google/bridge"),
   saveBridge: (url: string) => request<{ ok: true }>("PUT", "/api/admin/google/bridge", { url }),
   sheets: () => request<SheetsView>("GET", "/api/sheets"),

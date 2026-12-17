@@ -446,7 +446,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA, instrucciones del modelo (`system.ts`, `knowledge.ts`) y qué herramientas y reglas lleva cada mensaje (`select.ts`, `vectors.ts`), memoria por persona (`memory.ts`) y lo hablado en sus otros chats (`otherChats.ts`) |
 | `server/uso/` | [Uso responsable](#uso-responsable): servicio (`index.ts`), revisiones cortas con el modelo (`revision.ts`), texto de lo que sale (`salientes.ts`, `legible.ts`), marcas y recortes de lo que entra (`datos.ts`), topes (`topes.ts`), lo que usa cada turno (`turno.ts`) y rutas (`routes.ts`) |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), herramientas de mensajes y automatizaciones (`workTools.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
-| `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones. `view/` convierte un archivo en su vista fiel por partes ([Ver un archivo](#ver-un-archivo)) y `views.ts` las guarda en memoria mientras se usan. `query/` consulta todas las filas de una hoja: `table.ts` halla el encabezado, los tipos y los totales, y `run.ts` filtra, agrupa, calcula y cruza. `pages.ts` lee PDF y documentos largos por páginas: el texto con pdf.js (`extract/pdf.ts`) y las hojas escaneadas, como imagen, con un proveedor que tenga visión. `tools.ts` describe las herramientas `hoja_consultar` y `archivo_leer` al asistente |
+| `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), la revisión de los videos (`video.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones. `view/` convierte un archivo en su vista fiel por partes ([Ver un archivo](#ver-un-archivo)) y `views.ts` las guarda en memoria mientras se usan. `query/` consulta todas las filas de una hoja: `table.ts` halla el encabezado, los tipos y los totales, y `run.ts` filtra, agrupa, calcula y cruza. `pages.ts` lee PDF y documentos largos por páginas: el texto con pdf.js (`extract/pdf.ts`) y las hojas escaneadas, como imagen, con un proveedor que tenga visión. `tools.ts` describe las herramientas `hoja_consultar` y `archivo_leer` al asistente |
 | `server/documents/` | Documentos del asistente. `tools.ts` describe las herramientas; `index.ts` las ejecuta y guarda cada resultado como versión (`file_docs`). Al crear: el pedido se valida con zod (`spec.ts`), se resuelve con formatos, fórmulas y colores (`resolve.ts`, `formula.ts`), se pasa a la forma del formato pedido (`adapt.ts`) y `build.ts` lo arma con el generador que toca: Word (`word.ts`), Excel (`excel.ts`), PowerPoint (`powerpoint.ts`), PDF (`pdf.ts`), CSV, Markdown y los demás de texto y datos (`plain.ts`). Al cambiar: `change.ts` aplica cada cambio sobre el pedido guardado, con las referencias de `pieces.ts` (`s2.b3`, `h1.g1`), la cuadrícula común de tablas, hojas y gráficas (`grid.ts`) y sus totales (`totals.ts`). Las gráficas nativas salen de `chartXml.ts` y las dibujadas de `shared/chartScene.ts`. Los diagramas los acomoda `shared/diagram/` (por capas en `layered.ts`, los demás en `others.ts`) y salen como formas de Office (`officeShapes.ts`), como escena en PDF y HTML, o como imagen (`figures.ts`, con `raster.ts` para el PNG); `graph.ts` los cambia sin cortar sus flechas. Las imágenes y firmas de la persona se preparan en el hilo aislado (`images/`). `web/` arma la presentación en HTML: una página que se acomoda a cada pantalla, con tres dibujos de cada figura y un guion fijo. `pages.ts` cuenta las páginas que Word mostrará. Word, Excel y PowerPoint llevan dentro la copia del pedido (`ooxml.ts`) para reconocerlos si se vuelven a subir Las láminas tienen una sola geometría (`shared/slides.ts`): PowerPoint, PDF y la vista dibujan la misma, y de ahí salen los avisos de lo que no cabe. |
 | `server/documents/edit/` | Archivos que sube la persona. `index.ts` decide según el tipo y `fragments.ts` arma lo nuevo con los generadores de arriba, con los colores y la letra del archivo. El archivo ajeno solo se abre en el hilo aislado (`worker.ts`): `package.ts` lee y escribe solo las partes que cambian y las demás vuelven con los mismos bytes; `xmlEdit.ts` cambia el tramo tocado de un XML; `word.ts`, `excel.ts` (con `refs.ts`, que corre las referencias del libro), `powerpoint.ts` (marcadores y diseños de la plantilla), `charts.ts` y `pdf.ts` hacen cada cambio. `html.ts` cambia una página o presentación en HTML cosiendo cada cambio en su lugar (la lee `files/html/dom.ts`). `plain.ts` edita texto y CSV, y `content.ts` saca el contenido para rehacerlo en otro formato. |
 | `server/onboarding.ts`, `server/google.ts` | Configuración inicial: propuestas, respuestas a medias y perfil. «Continuar con Google» (OAuth con PKCE) |
@@ -493,6 +493,51 @@ sequenceDiagram
   leer mientras tanto. Las gráficas se dibujan con `shared/chartScene.ts`, el mismo pintor de los documentos de Linky.
 - **Excel** llega por bloques de 200 filas y la rejilla solo dibuja las celdas a la vista. Buscar recorre todas las filas en el servidor.
 - **PDF, imágenes, audio y video** se ven desde el archivo mismo, en el navegador.
+
+## Videos de evidencia
+
+```mermaid
+sequenceDiagram
+  participant P as Página
+  participant W as Hilo del navegador
+  participant S as Servidor
+  P->>W: archivo del equipo (se lee por partes)
+  W->>W: duración, tamaño, ¿pantalla o cámara?
+  alt dura más que el tope
+    W-->>P: se ofrece recortar; nada se sube
+  end
+  W-->>P: avance
+  W->>W: H.264 y AAC, sin las etiquetas del original
+  P->>S: solo el resultado
+  S->>S: hilo aislado: duración por cuadros, tamaño, etiquetas fuera
+  S-->>P: guardado y cifrado
+```
+
+- **En el navegador y no en el servidor.** Comprimir un minuto de 1080p ocupa varios núcleos, y el servidor comparte máquina y tiene 2 GB;
+  además habría que subirle el original completo. El equipo de la persona suele tener un codificador de video en su tarjeta, y la red solo
+  lleva el resultado. La memoria de la pestaña no crece con el peso del original: con uno de 3 GB se quedó en 163 MB. Mientras
+  comprime, la página no se detiene más de 24 ms seguidos.
+- **Pantalla o cámara.** Si doce colores cubren más del 40 % del cuadro es una pantalla: hasta 2560 px y 15 cuadros por segundo. Si no, hasta
+  1920 px y 30 cuadros. La calidad es constante (cuantizador 28 y 33), así el peso lo decide lo que se mueve.
+- **Tres intentos.** Si el navegador no maneja la calidad constante o el resultado se pasa del peso, se repite con tasa fija, y después más
+  apretado y con el codificador del navegador. La resolución baja solo hasta donde el texto se lee; si ni así cabe, se dice. Firefox anuncia
+  calidad constante y no la aplica: por eso se vigila el peso mientras se escribe.
+- **Lo que ya viene liviano no se vuelve a comprimir**: solo se le quitan las etiquetas.
+- **El servidor no le cree al navegador.** Abre el resultado con la misma librería, en el hilo aislado, y mide la duración con los cuadros
+  que de verdad están, no con la cabecera. En un MP4 o MOV vacía además las cajas de etiquetas, por si alguien sube sin pasar por la interfaz.
+- **Ningún modelo lo recibe.** `describe.ts` corta antes de cualquier lectura o transcripción y solo entrega nombre, duración y peso; el
+  dictado rechaza los archivos con imagen.
+
+| Video de prueba | Antes | Después | Tiempo | Calidad (VMAF) |
+|---|---|---|---|---|
+| Pantalla 1080p, 1 min, Chrome | 90,6 MB | 1,9 MB | 16 s | 95 |
+| La misma, Firefox | 90,6 MB | 8,5 MB | 33 s | 91 |
+| Pantalla 4K, 40 s, Chrome | 200 MB | 3,9 MB | 34 s | |
+| Cámara 1080p, 40 s, Chrome | 77,6 MB | 4,9 MB | 15 s | 94 |
+| Pantalla 1080p, 9 min 30 s, Chrome | 577 MB | 12,4 MB | 87 s | |
+
+Texto de 11 a 14 px reconocido por un OCR en seis cuadros: 95 % en una copia casi sin pérdida, 93 % tras Chrome y 88 % tras Firefox. Equipo con
+gráficos Intel; sin codificador en la tarjeta se usa el del navegador, a tasa fija.
 
 ## Una petición a la web
 

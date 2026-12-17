@@ -68,7 +68,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
   // Para las tarjetas de Tasks: las fotos de la conversación y las demás tarjetas que esperan permiso (a donde se puede pasar una foto).
   const evidence = useMemo(() => {
     const seen = new Set<string>();
-    const photos = chat.messages.flatMap((m) => m.attachments ?? []).filter((a) => a.kind === "image" && !seen.has(a.id) && seen.add(a.id));
+    const photos = chat.messages.flatMap((m) => m.attachments ?? []).filter((a) => (a.kind === "image" || a.kind === "video") && !seen.has(a.id) && seen.add(a.id));
     const cards = chat.messages.flatMap((m) => (m.parts ?? []).filter((p): p is ApprovalPart => p.type === "approval" && p.status === "pending" && p.evidence !== undefined));
     return { photos, cards };
   }, [chat.messages]);

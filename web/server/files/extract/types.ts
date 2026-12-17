@@ -6,6 +6,7 @@
 
 import type { PdfImage, PdfRead } from "./pdf.ts";
 import type { Query } from "../query/run.ts";
+import type { VideoFacts } from "./video.ts";
 
 /** Formatos de imagen que el servidor convierte a JPEG o PNG antes de guardar. */
 import type { PageInfo } from "../../../shared/fileView.ts";
@@ -35,6 +36,8 @@ export type Job =
   | { op: "derive"; bytes: Uint8Array; ext: string; mediaType: string; name: string }
   /** Vista fiel por partes: manda cada una apenas está (view/view.ts) y al final `{ ok: true, done: true }`. */
   | { op: "view"; bytes: Uint8Array; ext: string }
+  /** Duración y tamaño de un video (extract/video.ts): no se reproduce ni se le sacan cuadros. */
+  | { op: "video"; bytes: Uint8Array }
   /** PDF por páginas (extract/pdf.ts): su texto o, con `draw`, la imagen de esas páginas. */
   | { op: "pdf"; bytes: Uint8Array; draw?: number[] }
   /** Consulta de una hoja (query/) o, sin `query`, de qué trata. `bytes`: el archivo o, si `ready`, sus tablas ya leídas. */
@@ -46,6 +49,7 @@ export type Failure = "damaged" | "heavy" | "unsupported";
 
 export type JobResult =
   | { ok: true; page: { info: PageInfo; html: string } }
+  | { ok: true; video: VideoFacts }
   | { ok: true; converted: Converted } | { ok: true; derived: Derived } | { ok: true; done: true } | { ok: true; pdf: PdfRead } | { ok: true; images: PdfImage[] } | { ok: true; answer: string; whole?: boolean; tables?: Uint8Array; otherTables?: Uint8Array } | { ok: false; failure: "question"; detail: string } | { ok: false; failure: Failure; detail?: string };
 
 /** Error con motivo: los lectores lo lanzan y el hilo lo traduce a un `Failure`. */

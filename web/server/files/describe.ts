@@ -1,15 +1,16 @@
 /**
  * Un adjunto tal como lo recibe el modelo: el archivo mismo si su proveedor lo lee, y si no, el texto que Linky pudo
- * sacar, con lo que NO se pudo leer dicho como un hecho (el asistente no debe inventarlo). Audio y video se transcriben
- * con el transcriptor del servidor si lo hay; si no, se dice.
+ * sacar, con lo que NO se pudo leer dicho como un hecho (el asistente no debe inventarlo). El audio se transcribe con el
+ * transcriptor del servidor si lo hay; si no, se dice. Un video es solo evidencia: ni su imagen ni su sonido salen de Linky.
  */
 import { transcribe as sdkTranscribe } from "ai";
 import { LIMITS } from "../../shared/limits.js";
 import { cleanTranscript } from "../../shared/dictation.js";
+import { clockOf } from "../../shared/video.js";
 import { readableByVision } from "../ai/hub.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import type { Files } from "./files.js";
-import { plainOf } from "./files.js";
+import { formatSize, plainOf } from "./files.js";
 import { WHOLE_CHARS, describePdf, isImage, unseenImage } from "./pages.js";
 import { sniffAudio } from "./sniff.js";
 
@@ -38,28 +39,34 @@ async function transcript(ai: Ai, userId: string, bytes: Uint8Array, type: strin
   return cleanTranscript(text);
 }
 
-async function media(deps: { files: Files; ai: Ai }, userId: string, p: AttachmentRef, video: boolean, signal?: AbortSignal): Promise<string> {
-  const what = video ? "video" : "audio";
+async function audio(deps: { files: Files; ai: Ai }, userId: string, p: AttachmentRef, signal?: AbortSignal): Promise<string> {
   const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
-  if (!transcribes(deps.ai)) return `${ref} (Es un ${what}: se guardó, pero este servidor no tiene transcripción, así que no se pudo escuchar. No inventes su contenido.)`;
+  if (!transcribes(deps.ai)) return `${ref} (Es un audio: se guardó, pero este servidor no tiene transcripción, así que no se pudo escuchar. No inventes su contenido.)`;
   const key = `${userId}:${p.id}`;
   let text = transcripts.get(key);
   if (text === undefined) {
     const f = await deps.files.read(userId, p.id);
     if (!f) return `${ref} (No se pudo abrir el archivo.)`;
-    if (f.bytes.length > LIMITS.audioMb * MB) return `${ref} (Es un ${what} de más de ${LIMITS.audioMb} MB: es demasiado largo para transcribirlo, así que no se pudo escuchar. No inventes su contenido.)`;
+    if (f.bytes.length > LIMITS.audioMb * MB) return `${ref} (Es un audio de más de ${LIMITS.audioMb} MB: es demasiado largo para transcribirlo, así que no se pudo escuchar. No inventes su contenido.)`;
     const type = sniffAudio(f.bytes);
-    if (!type) return `${ref} (Es un ${what} en un formato que el transcriptor no recibe: no se pudo escuchar. No inventes su contenido.)`;
+    if (!type) return `${ref} (Es un audio en un formato que el transcriptor no recibe: no se pudo escuchar. No inventes su contenido.)`;
     try {
       text = await transcript(deps.ai, userId, f.bytes, type, signal);
     } catch {
-      return `${ref} (Es un ${what}: no se pudo transcribir ahora, así que no se pudo escuchar. No inventes su contenido.)`;
+      return `${ref} (Es un audio: no se pudo transcribir ahora, así que no se pudo escuchar. No inventes su contenido.)`;
     }
     if (transcripts.size >= TRANSCRIPTS_MAX) transcripts.delete(transcripts.keys().next().value!);
     transcripts.set(key, text);
   }
   if (!text.trim()) return `${ref} (Se transcribió y no se entendió ninguna voz.)`;
-  return `${ref}\n<transcripcion>\n${text}\n</transcripcion>${video ? "\n(Es la transcripción del audio del video: no se ve la imagen.)" : ""}`;
+  return `${ref}\n<transcripcion>\n${text}\n</transcripcion>`;
+}
+
+/** El video nunca se abre para el modelo: solo su nombre, cuánto dura y cuánto pesa. */
+async function video(files: Files, userId: string, ref: string, id: string): Promise<string> {
+  const f = await files.videoFacts(userId, id).catch(() => null);
+  const facts = f ? ` ${[f.seconds ? `dura ${clockOf(f.seconds)}` : "", `pesa ${formatSize(f.size)}`].filter(Boolean).join(" y ")}.` : "";
+  return `${ref} (Video:${facts} Linky guarda los videos solo como evidencia y no los mira, no los escucha ni los transcribe, así que no sabes qué muestra. Si te piden analizarlo, dilo y pide que te lo cuenten o que adjunten una captura. Se puede adjuntar a una Task. No inventes su contenido.)`;
 }
 
 export async function describeAttachment(deps: { files: Files; ai: Ai }, userId: string, p: AttachmentRef, signal?: AbortSignal): Promise<ModelPart[]> {
@@ -67,6 +74,7 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
   const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
   const reads = (type: string) => (ai.readsNatively ? ai.readsNatively(type) : nativeFile(ai.status.provider, type));
 
+  if (p.mediaType.startsWith("video/")) return [{ type: "text", text: await video(files, userId, ref, p.id) }];
   if (p.mediaType === "application/pdf") {
     const parts = await describePdf(deps, userId, p, ref, signal);
     return parts ?? [{ type: "text", text: `${ref} (No se pudo abrir el PDF: está dañado, protegido con contraseña o es demasiado pesado. No inventes su contenido.)` }];
@@ -82,7 +90,7 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
   }
 
   if (isImage(p.mediaType)) return [{ type: "text", text: unseenImage(ai, ref) }];
-  if (p.mediaType.startsWith("audio/") || p.mediaType.startsWith("video/")) return [{ type: "text", text: await media(deps, userId, p, p.mediaType.startsWith("video/"), signal) }];
+  if (p.mediaType.startsWith("audio/")) return [{ type: "text", text: await audio(deps, userId, p, signal) }];
 
   // Una hoja corta va completa; de una larga, sus columnas y un ejemplo: lo demás se consulta con su herramienta.
   if (/spreadsheet|ms-excel(?!.*binary)|text\/(csv|tab)/.test(p.mediaType)) {

@@ -15,8 +15,9 @@ import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
 import { NEW_TITLE, closeInterrupted, runTurn, type Deps, type TurnInput } from "./chat/engine.js";
 import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
+import { sniff, sniffAudio } from "./files/sniff.js";
+import { VIDEO } from "../shared/video.js";
 import { registerPageRoutes } from "./files/pageRoutes.js";
-import { sniffAudio } from "./files/sniff.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
 import { editEvidence } from "./linky/evidenceEdit.js";
@@ -321,6 +322,7 @@ export function registerRoutes(
         if (!f) return bad(reply, MSG.fileNotFound, 404);
         attachments.push({ id: f.id, name: f.name, mediaType: f.mediaType, kind: f.kind as FileKind, size: f.size });
       }
+      if (attachments.filter((a) => a.kind === "video").length > VIDEO.perMessage) return bad(reply, MSG.tooManyVideos);
       if (conversationId) {
         const c = await store.conversation(u.id, conversationId);
         if (!c) return bad(reply, MSG.conversationNotFound, 404);
@@ -394,6 +396,9 @@ export function registerRoutes(
     (ms > 5_000 ? req.log.warn : req.log.info).call(req.log, { upload: { bytes: bytes.length, type: row.mediaType, ms } }, "adjunto recibido");
     return { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size, ...(row.note ? { note: row.note } : {}) } satisfies Attachment;
   });
+
+  // Cuánto puede durar un video. La interfaz lo pregunta al elegir el archivo: si el admin lo cambió hace un momento, ya rige.
+  app.get("/api/files/video-limit", async () => ({ seconds: await files.videoSeconds() }));
 
   app.get<{ Params: { id: string }; Querystring: { download?: string } }>("/api/files/:id", async (req, reply) => {
     const id = parse(Schemas.id, req.params.id, reply);
@@ -483,6 +488,7 @@ export function registerRoutes(
     const bytes = await part.toBuffer();
     const audioType = part.file.truncated ? null : sniffAudio(bytes);
     if (!audioType) return bad(reply, MSG.audioInvalid, 415);
+    if (sniff(bytes, "dictado")?.kind === "video") return bad(reply, MSG.videoDictation, 415);
     const field = part.fields.context;
     const context = field && !Array.isArray(field) && field.type === "field" ? field.value : "";
     // Si la persona cancela (cierra la petición), se deja de transcribir.
