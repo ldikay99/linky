@@ -40,6 +40,8 @@ function strip(src: string, trusted: string, build: boolean): { info: PageInfo; 
   const need = (u: string | undefined) => {
     if (u !== undefined && !inline(u)) missing.add(nameOf(u));
   };
+  // Las marcas de Linky las pone Linky: las que traiga el archivo se quitan antes, para que no finja láminas ni que está lista.
+  if (build) walk(doc, (n) => void (isEl(n) && (n.attrs = n.attrs.filter((a) => !a.name.toLowerCase().startsWith("data-linky-")))));
   const deck = build ? deckOf(doc) : null;
   const info: PageInfo = { title: "", deck: deck && { kind: deck.kind, n: deck.slides.length }, scripts: 0, missing: [], missingMore: 0, links: 0, forms: 0, own: false };
   const t = find(doc, "title");

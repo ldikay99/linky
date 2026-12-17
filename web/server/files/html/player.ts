@@ -71,6 +71,8 @@ export const PLAYER_JS = `(function () {
   }, { passive: true });
   addEventListener("resize", fit);
   go(0);
+    /* Lista cuando ya se pintó: desde ahí, un toque o una tecla ya pasan la lámina. */
+    requestAnimationFrame(function () { requestAnimationFrame(function () { root.setAttribute("data-linky-listo", ""); }); });
   }
 })();
 `;

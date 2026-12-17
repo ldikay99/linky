@@ -180,6 +180,8 @@ export const DECK_JS = `(function () {
   addEventListener("afterprint", function () { root.classList.remove("imprime"); go(at, true); });
   if (d.fonts && d.fonts.ready) d.fonts.ready.then(function () { go(at, true); });
   go((parseInt(location.hash.slice(1), 10) || 1) - 1, true);
+  /* Lista cuando ya se pintó: desde ahí, un toque o una tecla ya pasan la lámina. */
+  requestAnimationFrame(function () { requestAnimationFrame(function () { root.setAttribute("data-lista", ""); }); });
 })();
 `;
 

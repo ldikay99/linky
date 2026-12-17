@@ -324,7 +324,7 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     // Un Markdown no tiene vista de contenido: se ve el archivo, nunca un panel vacío.
     await ask("Déjame una nota en Markdown", { formato: "md", titulo: "Nota breve", secciones: [{ titulo: "Acuerdos", bloques: [{ tipo: "parrafo", texto: "Quedamos en revisar el contrato." }] }] }, "Nota lista.");
     await page.locator(".doc-card").last().getByRole("button", { name: "Ver" }).click();
-    await expect.poll(() => viewer.locator(".viewer__body").innerText()).toContain("Quedamos en revisar el contrato.");
+    await viewer.locator(".viewer__body").getByText("Quedamos en revisar el contrato.").waitFor();
     await page.keyboard.press("Escape");
 
     // En un teléfono la tarjeta cabe y la vista previa no desborda.

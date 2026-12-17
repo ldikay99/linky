@@ -10,6 +10,7 @@ import { buildDocument } from "../server/documents/index.js";
 import { DECK_JS, hashOf } from "../server/documents/web/script.js";
 import { encodePng } from "../server/files/extract/images.js";
 import { createFiles } from "../server/files/files.js";
+import { makePage } from "../server/files/html/page.js";
 import { cleanCss } from "../server/files/html/css.js";
 import { all, attr, deckOf, open, textOf } from "../server/files/html/dom.js";
 import { PLAYER_JS } from "../server/files/html/player.js";
@@ -196,6 +197,17 @@ describe("los estilos de una página ajena", () => {
     const t = performance.now();
     for (const s of ["url(".repeat(200_000), '"'.repeat(200_000), "/*".repeat(200_000), "\\".repeat(200_001), "@import ".repeat(100_000), "a(".repeat(200_000)]) clean(s);
     expect(performance.now() - t).toBeLessThan(10_000);
+  });
+});
+
+describe("las marcas del reproductor", () => {
+  it("las pone Linky: las que trae el archivo se quitan, y no finge láminas ni que ya está listo", () => {
+    const { info, html } = makePage(`<html data-linky-listo><body><div data-linky-lamina="0" data-linky-oculta><h1>Falsa</h1></div><div class="reveal"><div class="slides"><section><h1>Uno</h1></section><section><h1>Dos</h1></section></div></div></body></html>`, hashOf(DECK_JS));
+    expect(info.deck).toEqual({ kind: "reveal.js", n: 2 });
+    // Las marcas en las etiquetas, no en el texto del guion de Linky.
+    const marks = all(open(html), () => true).flatMap((e) => e.attrs.map((x) => x.name)).filter((n) => n.startsWith("data-linky-"));
+    expect(marks.filter((n) => n !== "data-linky-camino")).toEqual(["data-linky-lamina", "data-linky-lamina"]);
+    expect(html).not.toMatch(/data-linky-lamina="0"[^>]*>\s*<h1>Falsa/);
   });
 });
 
