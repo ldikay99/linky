@@ -40,7 +40,8 @@ export async function readVideo(bytes: Uint8Array): Promise<VideoFacts> {
   try {
     if (!(await input.canRead())) throw new Rejected("unsupported");
     const track = await input.getPrimaryVideoTrack();
-    if (!track) throw new Rejected("unsupported");
+    // Sin un formato de imagen que se reconozca, nadie lo podría ver.
+    if (!track || !(await track.getCodec())) throw new Rejected("unsupported");
     // La duración, de los cuadros que de verdad están y no de la cabecera, que puede decir cualquier cosa.
     const [seconds, width, height, stats] = [await input.computeDuration(), await track.getDisplayWidth(), await track.getDisplayHeight(), await track.computePacketStats(2)];
     if (!(seconds > 0 && width > 0 && height > 0 && stats.packetCount > 0)) throw new Rejected("damaged");
