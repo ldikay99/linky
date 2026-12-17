@@ -113,7 +113,7 @@ export function registerRoutes(
       return { said, waiting: (await store.pendingApprovals(u.id, conversationId)).length };
     },
   });
-  const google: Google = registerPuente(app, { config, store, workspaces, connectors, limits: deps.puente });
+  const google: Google = registerPuente(app, { config, store, workspaces, connectors, limits: deps.puente, onNeed: (id) => work.live.publish(id, { tipo: "cambio", de: "google" }) });
   // En el equipo de una persona Google no alcanza a Linky: sin puente no hay hojas.
   const sheets = config.ownMachine ? undefined : google.sheets;
   const keepRipor = createKeepRipor({ store, workspaceFor: (u) => workspaces.forUser(u), connectors, notices: work.notices, on: !config.ownMachine || config.secretBackend === "vault" });

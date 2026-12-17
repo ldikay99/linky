@@ -6,13 +6,30 @@ import { z } from "zod";
 import { MSG } from "./messages.js";
 
 export const PUENTE = {
-  version: 1,
+  version: 2,
   /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
   codeMs: 10 * 60_000,
   /** Sin noticias por más de esto, el puente dejó de funcionar. */
   staleMs: 15 * 60_000,
+  /** Por el navegador: cada cuánto pregunta Linky abierta, y cuánto silencio significa que no hay una página de Google junto a ella. */
+  browserS: 30,
+  browserGoneMs: 150_000,
   maxCells: 200,
 } as const;
+
+/**
+ * Cómo se hablan Linky y el puente. `directo`: Google alcanza a Linky por internet y la llama cada minuto. `navegador`: no la
+ * alcanza (red interna, túnel) y los datos pasan por el navegador de la persona mientras tiene Linky abierta.
+ */
+export type BridgeMode = "directo" | "navegador";
+/** ¿Podría Google llegar a esta dirección? La misma regla que `linkyEsPublica_` en el script; que llegue de verdad lo prueba él. */
+export function googleCouldReach(origin: string): boolean {
+  if (!URL.canParse(origin)) return false;
+  const { protocol, hostname: h } = new URL(origin);
+  return protocol === "https:" && h.includes(".") && !/\.(localhost|local|lan|internal|intranet|home|corp|test|example)$/.test(h) && !/^(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h);
+}
+/** De dónde escribe la página del puente: Google le da a cada script su propia dirección. */
+export const GOOGLE_PAGE_ORIGIN = /^https:\/\/[a-z0-9-]+-script\.googleusercontent\.com$/;
 
 const text = (max: number) => z.string().transform((s) => s.slice(0, max));
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
@@ -43,13 +60,14 @@ const row = z.union([
   z.object({ n: z.number().int().positive(), h: z.string().max(40), v: z.array(raw).max(200), t: byColumn, f: byColumn, m: byColumn }),
 ]);
 
+const deliveries = z.array(z.object({ id: z.string().min(1).max(80), datos: z.unknown().optional(), error: z.object({ clase: text(30), texto: text(300) }).optional() })).max(20).default([]);
+
 /** Una entrega del puente: los datos de una tarea o por qué no se pudo. */
 export const PuenteSchemas = {
   canje: z.object({ codigo: z.string().min(20).max(200), correo: z.string().trim().toLowerCase().max(320), version: z.number().int() }),
-  vuelta: z.object({
-    version: z.number().int(),
-    entregas: z.array(z.object({ id: z.string().min(1).max(80), datos: z.unknown().optional(), error: z.object({ clase: text(30), texto: text(300) }).optional() })).max(20).default([]),
-  }),
+  vuelta: z.object({ version: z.number().int(), entregas: deliveries }),
+  /** Por el navegador: además, con qué cuenta de Google está abierta la página. */
+  vueltaNavegador: z.object({ version: z.number().int(), correo: z.string().trim().toLowerCase().max(320), entregas: deliveries }),
   calendario: z.object({ eventos: z.array(event).max(1_500) }),
   correo: z.object({ correos: z.array(mail).max(500) }),
   hojaInfo: z.object({
@@ -134,6 +152,9 @@ export function parseCell(a1: string): { f: number; c: number } | null {
   return { f: Number(m[2]), c: [...m[1].toUpperCase()].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0) };
 }
 
-/** Lo que ve el admin para publicar el puente. */
-export type BridgeSetup = { url: string | null; publica: boolean; origen: string; archivos: Array<{ nombre: string; contenido: string }>; conectadas: number; personas: number };
-export type BridgeStatus = { configurado: boolean; conectado: boolean; cuenta: string | null; visto: number | null };
+/** Lo que ve el admin para publicar el puente. `cambio`: se publicó con otra dirección de Linky y hay que actualizarlo. */
+export type BridgeSetup = { url: string | null; modo: BridgeMode; origen: string; cambio: boolean; archivos: Array<{ nombre: string; contenido: string }>; conectadas: number; personas: number };
+/** `modo`: cómo quedó conectada la persona (o cómo quedaría). `conectado`: sus datos están al día. */
+export type BridgeStatus = { configurado: boolean; enlazado: boolean; conectado: boolean; modo: BridgeMode; cuenta: string | null; visto: number | null };
+/** Lo que Linky responde en cada vuelta por el navegador: tareas para la página de Google y en cuántos segundos volver. */
+export type BrowserLap = { tareas: Array<{ id: string; tipo: string } & Record<string, unknown>>; espera: number };

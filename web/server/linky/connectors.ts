@@ -13,7 +13,7 @@ import { CLI_HINT, cliError } from "./cliError.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
 type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
-type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string };
+type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string; navegador?: boolean };
 
 const CACHE_MS = 90_000;
 export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev"] as const satisfies readonly ConnectorId[];
@@ -183,9 +183,15 @@ function googleConnector(checks: Check[]): Connector {
     // Lo que Google no dejó leer aparece con su nombre en el detalle del diagnóstico.
     const off = bridge.fallo === "vencida";
     const denied = (name: string) => bridge.fallo === "revisar" && (bridge.detail ?? "").includes(name);
-    const parts = ["Calendar", "Gmail", "Hojas de cálculo"].map((name) => ({ name, state: off || denied(name) ? ("attention" as const) : ("connected" as const), text: off ? "Dejó de llegar" : denied(name) ? "Sin permiso" : "Con tu cuenta de Google" }));
-    const text = off ? "Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo." : !bridge.ok ? "Google no dio todos los permisos: vuelve a conectarlo y deja marcadas todas las casillas." : "Conectado: Linky lee tu Calendar, tus correos del día y tus hojas de cálculo.";
-    return { ...base, state: bridge.ok ? "connected" : "attention", details: [text], parts, fix: undefined, issues: bridge.ok ? [] : [text], error: bridge.ok ? undefined : text, label: bridge.ok ? undefined : off ? "Sin señal" : "Faltan permisos", calendarIcal: Boolean(ical), googleSession: false, googleBridge: true, ...(bridge.cuenta ? { account: bridge.cuenta } : {}) };
+    const parts = ["Calendar", "Gmail", "Hojas de cálculo"].map((name) => ({ name, state: off || denied(name) ? ("attention" as const) : ("connected" as const), text: off ? (bridge.navegador ? "Por actualizar" : "Dejó de llegar") : denied(name) ? "Sin permiso" : "Con tu cuenta de Google" }));
+    const text = off
+      ? bridge.navegador
+        ? "Tus datos de Google no están al día: se actualizan mientras tienes Linky abierta. Pulsa «Actualizar Google»."
+        : "Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo."
+      : !bridge.ok
+        ? "Google no dio todos los permisos: vuelve a conectarlo y deja marcadas todas las casillas."
+        : `Conectado: Linky lee tu Calendar, tus correos del día y tus hojas de cálculo.${bridge.navegador ? " Se actualiza mientras la tienes abierta." : ""}`;
+    return { ...base, state: bridge.ok ? "connected" : "attention", details: [text], parts, fix: undefined, issues: bridge.ok ? [] : [text], error: bridge.ok ? undefined : text, label: bridge.ok ? undefined : off ? (bridge.navegador ? "Por actualizar" : "Sin señal") : "Faltan permisos", calendarIcal: Boolean(ical), googleSession: false, googleBridge: true, ...(bridge.navegador ? { googleByBrowser: true } : {}), ...(bridge.cuenta ? { account: bridge.cuenta } : {}) };
   }
   const session = checks.some((c) => c.area === "google" && c.ok);
   const calendar = session || ical?.ok === true;

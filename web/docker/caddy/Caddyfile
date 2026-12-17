@@ -37,7 +37,7 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
-		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Opener-Policy same-origin-allow-popups
 		?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 		-Server
 		-Via

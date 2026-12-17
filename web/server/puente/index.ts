@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { chatWebhookUrl } from "../../../agent/lib/chat/webhook.js";
 import { MSG } from "../../shared/messages.js";
-import { PuenteSchemas, SheetSchemas, type BridgeSetup } from "../../shared/puente.js";
+import { PuenteSchemas, SheetSchemas, googleCouldReach, type BridgeSetup } from "../../shared/puente.js";
 import { leadsTeam } from "../../shared/roles.js";
 import { Schemas } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
@@ -18,6 +18,8 @@ import { registerRiporHandOff } from "./ripor.js";
 import { bridgeFiles } from "./script.js";
 import { createSheets, type Sheets } from "./sheets.js";
 
+/** Con qué dirección de Linky se publicó el script (solo habla con esa). */
+const BRIDGE_ORIGIN = "google.puente.origen";
 const limited = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
 const admin = (max: number) => ({ config: { role: "admin" as const, rateLimit: { max, timeWindow: "1 minute" } } });
 /** Todas las personas llegan desde las mismas direcciones de Google: el límite por IP es alto y el de cada persona va aparte. */
@@ -25,9 +27,9 @@ const own = (max: number) => ({ config: { ownKey: true as const, rateLimit: { ma
 
 export type Google = { puente: ReturnType<typeof createPuente>; sheets: Sheets };
 
-export function registerPuente(app: FastifyInstance, deps: { config: Config; store: Store; workspaces: ReturnType<typeof createWorkspaces>; connectors: Connectors; limits?: PuenteLimits }): Google {
+export function registerPuente(app: FastifyInstance, deps: { config: Config; store: Store; workspaces: ReturnType<typeof createWorkspaces>; connectors: Connectors; limits?: PuenteLimits; onNeed?: (userId: string) => void }): Google {
   const { config, store, workspaces, connectors } = deps;
-  const puente = createPuente({ store, ...deps.limits, onChange: (u) => connectors.invalidate(u, "google") });
+  const puente = createPuente({ store, origin: new URL(config.publicUrl).origin, onNeed: deps.onNeed, ...deps.limits, onChange: (u) => connectors.invalidate(u, "google") });
   const sheets = createSheets({ store, puente });
   workspaces.extra.google = puente.forCli;
 
@@ -57,6 +59,12 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
   // ---- conectar y desconectar
   app.get("/api/connectors/google/puente", limited(120), async (req) => puente.status(req.user!));
   app.post("/api/connectors/google/puente/start", limited(10), async (req) => puente.begin(req.user!));
+  // Por el navegador: lo que pasa la página de Google llega con la sesión de la persona, como cualquier petición suya.
+  app.post("/api/connectors/google/puente/join", limited(30), async (req, reply) => {
+    const body = parse(PuenteSchemas.canje, req.body, reply);
+    return body && puente.join(req.user!, body);
+  });
+  app.post("/api/connectors/google/puente/lap", { ...limited(120), bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => (await puente.browserLap(req.user!, req.body)) ?? bad(reply, MSG.tooMany, 429));
   app.post("/api/connectors/google/puente/disconnect", limited(10), async (req) => {
     await puente.disconnect(req.user!);
     connectors.forget(req.user!, "google");
@@ -131,12 +139,14 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
   app.get("/api/admin/google/bridge", admin(30), async (): Promise<BridgeSetup> => {
     const origen = new URL(config.publicUrl).origin;
     const people = (await store.listUsers()).filter((u) => !u.disabledAt);
-    return { url: await store.platformSetting(BRIDGE_URL), publica: !config.ownMachine && origen.startsWith("https://"), origen, archivos: await bridgeFiles(origen), conectadas: await store.bridgesConnected(people.map((u) => u.id)), personas: people.length };
+    const [url, before] = await Promise.all([store.platformSetting(BRIDGE_URL), store.platformSetting(BRIDGE_ORIGIN)]);
+    return { url, modo: googleCouldReach(origen) ? "directo" : "navegador", cambio: url !== null && before !== null && before !== origen, origen, archivos: await bridgeFiles(origen), conectadas: await store.bridgesConnected(people.map((u) => u.id)), personas: people.length };
   });
   app.put("/api/admin/google/bridge", admin(10), async (req, reply) => {
     const body = parse(SheetSchemas.bridgeUrl, req.body, reply);
     if (!body) return;
     await store.setPlatformSetting(BRIDGE_URL, body.url || null);
+    await store.setPlatformSetting(BRIDGE_ORIGIN, body.url ? new URL(config.publicUrl).origin : null);
     await store.audit(req.user!.id, "admin.google.bridge", body.url ? "publicado" : "quitado");
     return { ok: true };
   });

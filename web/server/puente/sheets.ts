@@ -253,7 +253,8 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     // El límite de ahora, no el de cuando se propuso: el líder pudo cambiarlo.
     const tab = (await access(user)).find((s) => s.archivo === b.archivo && s.pestanas.some((p) => p.gid === b.gid && JSON.stringify(p.limite) === JSON.stringify(b.limite)));
     if (!tab) return { ok: false, text: "Ya no tienes permiso sobre esas celdas. No se escribió nada.", outcome: ["No se escribió nada"] };
-    if (!(await puente.status(user)).conectado) return { ok: false, text: "Tu Google no está conectado: vuelve a conectarlo en Conectores › Google. No se escribió nada.", outcome: ["No se escribió nada"] };
+    const why = await puente.ready(user);
+    if (why) return { ok: false, text: `${why} No se escribió nada.`, outcome: ["No se escribió nada"] };
     if (!(await store.moveGoogleTask(user.id, id, "propuesta", "pendiente"))) return { ok: false, text: "Ese cambio ya se estaba aplicando.", outcome: ["Ya se estaba aplicando"] };
     puente.beAttentive(user.id);
     await store.audit(user.id, "sheets.apply", `${b.celdas.length} celdas`);

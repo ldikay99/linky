@@ -2,14 +2,20 @@
  * Puente de Linky: lleva a Linky el calendario, los correos del día (solo asunto, personas y hora) y las hojas de cálculo
  * de cada persona, con el permiso de esa persona. Corre en Google Apps Script como quien lo abre.
  *
- * - El puente siempre llama a Linky; Linky nunca llama al puente. Solo puede llamar a esa dirección (urlFetchWhitelist).
+ * Dos maneras de hablar con Linky, según su dirección (la persona no elige nada):
+ * - Directo: si Google alcanza a Linky por internet, el puente la llama cada minuto. Solo puede llamar a esa dirección
+ *   (urlFetchWhitelist).
+ * - Por el navegador: si no (Linky en una red interna o por un túnel), la página del puente vive junto a Linky en el navegador de la
+ *   persona y se pasan los mensajes con postMessage. Solo habla con la dirección exacta de Linky: ni la página que la abra ni la
+ *   que la incruste pueden leer u ordenar nada si no son esa dirección.
+ *
  * - Linky dice qué hacer de una lista fija (hacer_). Nada de lo que llega se ejecuta como código.
  * - La llave de la persona vive en sus propiedades (UserProperties), nunca en este código.
  * - En las hojas solo cambia celdas aprobadas: revisa el límite y que nadie las cambió, escribe, compara y, si no quedó
  *   igual, lo devuelve como estaba. Nunca toca pestañas ni formatos.
  */
 var LINKY = 'https://linky.example.com';
-var VERSION = 1;
+var VERSION = 2;
 var MAX_CELDAS = 200;
 var MAX_COLUMNAS = 150;
 var MAX_FILAS = 500;
@@ -17,29 +23,57 @@ var MAX_CORREOS = 200;
 
 // ---------------------------------------------------------------------------------------------------------- entradas
 
-/** La dirección del puente: conecta a quien llega desde Linky o, ya conectada, da una vuelta enseguida. */
+/** La dirección del puente, abierta desde Linky con un código de un solo uso. */
 function doGet(e) {
   // Si la persona dejó un permiso sin marcar, Google se lo vuelve a pedir aquí.
   if (ScriptApp.requireAllScopes) ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
-  var codigo = e && e.parameter && e.parameter.codigo;
+  var codigo = String((e && e.parameter && e.parameter.codigo) || '');
   var props = PropertiesService.getUserProperties();
-  if (codigo) {
-    var r;
-    try {
-      r = pedir_('/api/puente/canje', { codigo: String(codigo).slice(0, 200), correo: Session.getEffectiveUser().getEmail(), version: VERSION }, null);
-    } catch (err) {
-      return pagina_('Linky no respondió', 'Intenta de nuevo desde Linky en unos minutos.');
+  if (/^[\w.-]{20,200}$/.test(codigo)) {
+    if (linkyEsPublica_()) {
+      var r = null;
+      try {
+        r = pedir_('/api/puente/canje', { codigo: codigo, correo: correoMio_(), version: VERSION }, null);
+      } catch (err) {
+        // Google no llega a Linky: se sigue por el navegador, con el mismo código.
+      }
+      if (r && !r.llave) return pagina_('No se pudo conectar', r.error || 'Vuelve a Linky y pulsa «Conectar» otra vez.');
+      if (r) {
+        props.setProperty('llave', r.llave);
+        props.deleteProperty('pausa');
+        props.deleteProperty('fallos');
+        if (!asegurarActivador_()) return pagina_('Falta un paso', 'Google no dejó programar el puente. Vuelve a Linky y pulsa «Conectar» otra vez.');
+        dar_();
+        return pagina_('Listo', 'Tu Google está conectado con Linky. Ya puedes cerrar esta pestaña.');
+      }
     }
-    if (!r.llave) return pagina_('No se pudo conectar', r.error || 'Vuelve a Linky y pulsa «Conectar» otra vez.');
-    props.setProperty('llave', r.llave);
-    props.deleteProperty('pausa');
-    props.deleteProperty('fallos');
-    if (!asegurarActivador_()) return pagina_('Falta un paso', 'Google no dejó programar el puente. Vuelve a Linky y pulsa «Conectar» otra vez.');
+    if (props.getProperty('llave')) {
+      props.deleteAllProperties();
+      quitarActivadores_();
+    }
+    return paginaNavegador_(codigo);
   }
   if (!props.getProperty('llave')) return pagina_('Puente de Linky', 'Ábrelo desde Linky: Conectores › Google › Conectar.');
-  return dar_()
-    ? pagina_('Listo', 'Tu Google está conectado con Linky. Ya puedes cerrar esta pestaña.')
-    : pagina_('Conectado', 'Linky tarda en responder; tus datos llegarán en unos minutos. Ya puedes cerrar esta pestaña.');
+  dar_();
+  return pagina_('Listo', 'Tu Google está conectado con Linky. Ya puedes cerrar esta pestaña.');
+}
+
+function correoMio_() {
+  return Session.getEffectiveUser().getEmail();
+}
+
+/** ¿Es una dirección a la que Google podría llegar? Las internas, las de este equipo y los nombres sin dominio, no. */
+function linkyEsPublica_() {
+  var h = LINKY.replace(/^https?:\/\//, '').replace(/:\d+$/, '').toLowerCase();
+  return /^https:/.test(LINKY) && h.indexOf('.') > 0 && !/\.(localhost|local|lan|internal|intranet|home|corp|test|example)$/.test(h) && !/^(10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(h);
+}
+
+/**
+ * Lo único que la página del puente puede pedir (google.script.run), y solo se lo pide Linky: las mismas tareas de siempre, con el
+ * permiso de quien tiene la página abierta. Texto a la ida y a la vuelta: google.script.run no admite cualquier objeto.
+ */
+function atender(tareas) {
+  return JSON.stringify({ correo: correoMio_(), entregas: JSON.parse(tareas).slice(0, 20).map(hacer_) });
 }
 
 /** Corre cada minuto (activador de cada persona). Sin nada que hacer termina en uno o dos segundos. */
@@ -539,9 +573,48 @@ function hojaRevisar_(t) {
 
 // ----------------------------------------------------------------------------------------------------------- página
 
-function pagina_(titulo, texto) {
+/**
+ * La página que habla con Linky en el navegador. Linky la abre en una pestaña o en un marco oculto: en la pestaña, Linky es quien
+ * la abrió (top.opener); en el marco, la ventana de arriba (top). Se le escribe a las dos con la dirección exacta de Linky como
+ * destino: si no es ella, el navegador no entrega el mensaje. Al recibir se revisa la dirección, la ventana y el código.
+ */
+function paginaNavegador_(codigo) {
+  var datos = JSON.stringify({ linky: LINKY, codigo: codigo, correo: correoMio_(), version: VERSION }).replace(/</g, '\\u003c');
+  var cliente = function (D) {
+    var ventanas = [window.top.opener, window.top].filter(function (w) { return w && w !== window; });
+    var visto = 0;
+    function decir(m) {
+      m.puente = D.codigo;
+      ventanas.forEach(function (w) { try { w.postMessage(m, D.linky); } catch (e) { /* cerrada */ } });
+    }
+    function hola() { decir({ tipo: 'hola', correo: D.correo, version: D.version }); }
+    function poner(titulo, texto) {
+      document.querySelector('h1').textContent = titulo;
+      document.querySelector('p').textContent = texto;
+    }
+    window.addEventListener('message', function (e) {
+      var m = e.data;
+      if (e.origin !== D.linky || ventanas.indexOf(e.source) < 0 || !m || m.puente !== D.codigo) return;
+      visto = Date.now();
+      if (m.tipo === 'texto') poner(String(m.titulo), String(m.texto));
+      if (m.tipo !== 'orden') return;
+      google.script.run
+        .withSuccessHandler(function (r) { decir({ tipo: 'entrega', n: m.n, datos: r }); })
+        .withFailureHandler(function () { decir({ tipo: 'entrega', n: m.n, datos: null }); })
+        .atender(JSON.stringify(m.tareas));
+    });
+    hola();
+    // Si Linky se recarga, se vuelven a encontrar solas.
+    setInterval(function () { if (Date.now() - visto > 15000) hola(); }, 5000);
+    setTimeout(function () { if (!visto) poner('Vuelve a Linky', 'Esta página se abre desde Linky: Conectores › Google › Conectar. Si ya lo hiciste, pulsa el botón otra vez.'); }, 12000);
+  };
+  return pagina_('Conectando…', 'Un momento: estamos pasando tus datos a Linky.', '<script>(' + cliente.toString() + ')(' + datos + ');</' + 'script>')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
+}
+
+function pagina_(titulo, texto, extra) {
   var seguro = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
-  return HtmlService.createHtmlOutput('<div style="font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:15vh auto;padding:0 1.5rem;text-align:center"><h1 style="font-size:1.5rem">' + seguro(titulo) + '</h1><p>' + seguro(texto) + '</p></div>')
+  return HtmlService.createHtmlOutput('<div style="font:16px/1.5 system-ui,sans-serif;max-width:28rem;margin:15vh auto;padding:0 1.5rem;text-align:center"><h1 style="font-size:1.5rem">' + seguro(titulo) + '</h1><p>' + seguro(texto) + '</p></div>' + (extra || ''))
     .setTitle('Puente de Linky')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
 }

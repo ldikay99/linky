@@ -77,7 +77,8 @@ export async function createHttp(config: Config, opts: { logger?: boolean; logSt
         connectSrc: ["'self'"],
         mediaSrc: ["'self'", "blob:"],
         workerSrc: ["'self'", "blob:"],
-        frameSrc: ["'self'"],
+        // La página del puente de Google, en un marco oculto (puente/). Quien puede hablarle a Linky lo decide el mensaje, no el marco.
+        frameSrc: config.ownMachine ? ["'self'"] : ["'self'", "https://script.google.com"],
         objectSrc: ["'none'"],
         baseUri: ["'none'"],
         formAction: ["'self'"],
@@ -86,6 +87,8 @@ export async function createHttp(config: Config, opts: { logger?: boolean; logSt
       },
     },
     crossOriginEmbedderPolicy: false,
+    // Nadie que abra Linky conserva su ventana; las que abre Linky sí (la página de Google le contesta por ahí).
+    crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
     crossOriginResourcePolicy: { policy: "same-origin" },
     referrerPolicy: { policy: "no-referrer" },
     hsts: https ? { maxAge: 31536000, includeSubDomains: true } : false,

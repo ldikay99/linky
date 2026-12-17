@@ -196,4 +196,4 @@ export type LiveEvent =
   | { tipo: "aviso"; aviso: Notice }
   | { tipo: "mensaje"; con: string; mensaje: PeopleMessage }
   | { tipo: "leido"; por: string }
-  | { tipo: "cambio"; de: "mensajes" | "automatizaciones" | "recordatorios" | "avisos" };
+  | { tipo: "cambio"; de: "mensajes" | "automatizaciones" | "recordatorios" | "avisos" | "google" };

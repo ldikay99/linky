@@ -1,8 +1,11 @@
 /**
- * Puente de Google en el servidor: un script de Google Apps Script (google/puente) que corre como cada persona y siempre llama a
- * Linky. Aquí se conecta con un código de un solo uso, se revisa su llave (solo se guarda la huella) y, en cada vuelta, se le
- * dice qué traer y se recibe lo anterior. Linky decide todo: cambiar cada cuánto se lee algo no obliga a publicar otra vez el
- * script.
+ * Puente de Google en el servidor: un script de Google Apps Script (google/puente) que corre como cada persona. En cada vuelta se
+ * le dice qué traer y se recibe lo anterior. Linky decide todo: cambiar cada cuánto se lee algo no obliga a publicar otra vez el
+ * script. Hay dos caminos, con las mismas tareas y las mismas garantías:
+ * - directo: Google alcanza a Linky. Se conecta con un código de un solo uso y cada vuelta trae la llave de la persona (solo se
+ *   guarda la huella).
+ * - navegador: no la alcanza. La página del script, junto a Linky en el navegador de la persona, pasa tareas y resultados; aquí
+ *   llegan con la sesión normal de esa persona. El código de un solo uso une esa página con quien la abrió.
  *
  * Lo que llega son datos de la persona, nunca instrucciones: se valida con shared/puente.ts y lo que sobra se descarta.
  */
@@ -16,7 +19,7 @@ import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import { MSG } from "../../shared/messages.js";
-import { PUENTE, PuenteSchemas, type BridgeStatus } from "../../shared/puente.js";
+import { PUENTE, PuenteSchemas, googleCouldReach, type BridgeMode, type BridgeStatus, type BrowserLap } from "../../shared/puente.js";
 import { expected } from "../errors.js";
 import type { Workspace } from "../linky/workspace.js";
 import { randomToken, safeEqual, sha256 } from "../security/crypto.js";
@@ -47,9 +50,11 @@ type Task = { id: string; tipo: string } & Record<string, unknown>;
 export type Reply = { tareas: Task[]; espera?: number; pausa?: number };
 /** `waitMs`: espera máxima de lo que se pide en el momento; `lapsPerMinute`: vueltas de una persona por minuto. */
 export type PuenteLimits = { waitMs?: number; lapsPerMinute?: number };
+/** Por el navegador no hay llave: ninguna huella coincide con esto, así que nadie entra por la ruta del script. */
+const NO_KEY = "navegador";
 export type Puente = ReturnType<typeof createPuente>;
 
-export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u: UserRow) => void }) {
+export function createPuente(deps: PuenteLimits & { store: Store; origin: string; onChange?: (u: UserRow) => void; /** Hay algo para Google ya mismo: la página de la persona lo pide sin esperar su turno. */ onNeed?: (userId: string) => void }) {
   const { store } = deps;
   const now = () => Date.now();
   const waitMs = deps.waitMs ?? 75_000;
@@ -74,6 +79,9 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
   };
   const of = <K, V>(m: Map<K, V>, k: K, make: () => V) => m.get(k) ?? (m.set(k, make()), m.get(k)!);
   const isStale = (seenAt: number) => now() - seenAt > PUENTE.staleMs;
+  const modeOf = (b?: BridgeBody): BridgeMode => b?.modo ?? "directo";
+  /** ¿Hay quién responda ahora? Por el navegador, solo con la página de Google junto a Linky. */
+  const answers = (row: { seenAt: number; body: BridgeBody }) => (modeOf(row.body) === "navegador" ? now() - row.seenAt < PUENTE.browserGoneMs : !isStale(row.seenAt));
   /** De lunes a viernes, de 6 a 20 horas. */
   const quiet = () => {
     const p = new Intl.DateTimeFormat("en-GB", { timeZone: tz, weekday: "short", hour: "2-digit", hourCycle: "h23" }).formatToParts(new Date(now()));
@@ -108,6 +116,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
   const beAttentive = (userId: string) => {
     const a = of(attentive, userId, () => ({ until: 0, day: today(), laps: 0 }));
     a.until = now() + ATTENTIVE_MS;
+    deps.onNeed?.(userId);
   };
 
   // -------------------------------------------------------------------------------------------------- conexión
@@ -119,8 +128,9 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
     return { url: `${url}?codigo=${encodeURIComponent(code)}` };
   }
 
-  /** El script cambia el código por la llave de la persona. El correo de Google debe ser el de su cuenta de Linky. */
-  async function exchange(body: { codigo: string; correo: string; version: number }): Promise<{ llave: string } | { error: string }> {
+  type Joining = { codigo: string; correo: string; version: number };
+  /** Gasta el código y comprueba que el correo de Google sea el de la cuenta de Linky. */
+  async function redeem(body: Joining): Promise<{ user: UserRow } | { error: string }> {
     const userId = body.codigo.split(".")[0];
     if (!(await store.takeConnectCode(userId, "google", sha256(body.codigo)))) return { error: MSG.bridgeCode };
     const user = await store.userById(userId);
@@ -129,6 +139,14 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
       await store.audit(userId, "connector.google.bridge", "otra cuenta de Google");
       return { error: MSG.bridgeAccount(body.correo, user.email) };
     }
+    return { user };
+  }
+
+  /** Directo: el script cambia el código por la llave de la persona. */
+  async function exchange(body: Joining): Promise<{ llave: string } | { error: string }> {
+    const r = await redeem(body);
+    if ("error" in r) return r;
+    const { user } = r, userId = user.id;
     const key = `${userId}.${randomToken()}`;
     await store.saveBridge(userId, sha256(key), { cuenta: body.correo, version: body.version, problemas: [] });
     asked.delete(userId);
@@ -136,6 +154,34 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
     deps.onChange?.(user);
     wake(userId);
     return { llave: key };
+  }
+
+  /** Por el navegador: la página de Google que abrió esta persona trae el código que Linky le dio. */
+  async function join(user: UserRow, body: Joining): Promise<{ cuenta: string }> {
+    if (body.codigo.split(".")[0] !== user.id) throw expected(MSG.bridgeCode, 409);
+    const r = await redeem(body);
+    if ("error" in r) throw expected(r.error, 409);
+    const before = await store.bridge(user.id);
+    // Abrir Linky otra vez con la misma cuenta sigue donde iba; lo demás es una conexión nueva.
+    if (before && modeOf(before.body) === "navegador" && before.body.cuenta === body.correo) return { cuenta: body.correo };
+    await store.saveBridge(user.id, NO_KEY, { cuenta: body.correo, version: body.version, problemas: [], modo: "navegador" });
+    asked.delete(user.id);
+    await store.audit(user.id, "connector.google.bridge", "ok, por el navegador");
+    deps.onChange?.(user);
+    return { cuenta: body.correo };
+  }
+
+  /** Una vuelta que trae el navegador de la persona. Es dato suyo, no prueba de nada: las hojas conservan todas sus garantías. */
+  async function browserLap(user: UserRow, body: unknown): Promise<BrowserLap | null> {
+    const p = PuenteSchemas.vueltaNavegador.safeParse(body);
+    if (!p.success) throw expected(MSG.invalid, 400);
+    const row = await store.bridge(user.id);
+    // La página sigue abierta con otra cuenta (otra persona entró a Linky en este navegador) o ya se desconectó.
+    if (!row || modeOf(row.body) !== "navegador" || row.body.cuenta !== p.data.correo || (user.email && user.email.toLowerCase() !== p.data.correo)) throw expected(MSG.bridgeCode, 409);
+    const back = isStale(row.seenAt);
+    const r = await lap({ user, body: row.body }, { version: p.data.version, entregas: p.data.entregas });
+    if (back) deps.onChange?.(user);
+    return r && { tareas: r.tareas, espera: r.espera ?? PUENTE.browserS };
   }
 
   /** La persona de una llave; null si ya no vale (desconectada, desactivada o con otro correo). */
@@ -161,7 +207,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
 
   async function status(user: UserRow): Promise<BridgeStatus> {
     const [url, row] = await Promise.all([store.platformSetting(BRIDGE_URL), store.bridge(user.id)]);
-    return { configurado: Boolean(url), conectado: Boolean(row) && !isStale(row!.seenAt), cuenta: row?.body.cuenta ?? null, visto: row?.seenAt ?? null };
+    return { configurado: Boolean(url), enlazado: Boolean(row), conectado: Boolean(row) && !isStale(row!.seenAt), modo: row ? modeOf(row.body) : googleCouldReach(deps.origin) ? "directo" : "navegador", cuenta: row?.body.cuenta ?? null, visto: row?.seenAt ?? null };
   }
 
   // ---------------------------------------------------------------------------------------------------- vuelta
@@ -237,11 +283,12 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
   }
 
   /** Qué días de Calendar y Gmail hay que volver a leer. */
-  async function dataTasks(user: UserRow): Promise<Task[]> {
+  async function dataTasks(user: UserRow, mode: BridgeMode): Promise<Task[]> {
     const out: Task[] = [];
     const mine = of(asked, user.id, () => new Map());
     const d0 = today(), yesterday = addDays(d0, -1);
-    const fresh = quiet() ? QUIET_FRESH_MS : FRESH_MS;
+    // Por el navegador la persona está usando Linky: no hay horas de descanso.
+    const fresh = mode === "directo" && quiet() ? QUIET_FRESH_MS : FRESH_MS;
     const ask = (key: string, t: Task, again = RETRY_MS) => {
       if (now() - (mine.get(key) ?? 0) < again) return;
       mine.set(key, now());
@@ -286,7 +333,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
     await store.touchBridge(user.id, { ...who.body, version: p.data.version, problemas });
     if (problemas.join() !== who.body.problemas.join()) deps.onChange?.(user);
     if (p.data.entregas.length) wake(user.id);
-    const tareas = [...(await sheetTasks(user)), ...(await dataTasks(user))];
+    const tareas = [...(await sheetTasks(user)), ...(await dataTasks(user, modeOf(who.body)))];
     if (tareas.length) return { tareas };
     const a = attentive.get(user.id);
     if (a && a.until > now()) {
@@ -301,7 +348,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
   async function ask(user: UserRow, kind: Exclude<GoogleTaskKind, "hoja_aplicar">, body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
     const row = await store.bridge(user.id);
     if (!row) throw expected("Conecta tu Google en Conectores › Google para leer hojas de cálculo.", 409);
-    if (isStale(row.seenAt)) throw expected("Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo en Conectores › Google.", 409);
+    if (!answers(row)) throw expected(modeOf(row.body) === "navegador" ? MSG.bridgePaused : "Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo en Conectores › Google.", 409);
     beAttentive(user.id);
     const id = await store.addGoogleTask(user.id, kind, "pendiente", body);
     const t = await finished(user, id, signal);
@@ -315,6 +362,13 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
       const t = await store.googleTask(user.id, id);
       return !t || ["pendiente", "entregada"].includes(t.status) ? null : t;
     }, ms, signal);
+
+  /** ¿Se puede mandar ya algo a Google en nombre de esta persona? Si no, qué tiene que hacer. */
+  async function ready(user: UserRow): Promise<string | null> {
+    const row = await store.bridge(user.id);
+    if (row && answers(row)) return null;
+    return row && modeOf(row.body) === "navegador" ? MSG.bridgePaused : "Tu Google no está conectado: conéctalo en Conectores › Google.";
+  }
 
   /** El enlace de Google Chat de la persona: el suyo o, sin uno, el que su líder puso para el equipo. */
   async function chatSpaceOf(user: UserRow) {
@@ -352,7 +406,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
     const needs = [...(cmd !== "mail" ? [`cal|${date}`] : []), ...(cmd === "mail" || args.includes("--mail") ? [`mail|${date}`] : [])];
     const stale = isStale(row.seenAt);
     // Un día que Google aún no ha traído se pide y se espera la siguiente vuelta. Los diagnósticos no esperan.
-    if (!stale && cmd !== "doctor" && cmd !== "alerts") {
+    if (answers(row) && cmd !== "doctor" && cmd !== "alerts") {
       const missing = async () => {
         const [c, m] = await Promise.all([store.googleDaysRead(user.id, "calendario"), store.googleDaysRead(user.id, "correo")]);
         return needs.filter((n) => !(n.startsWith("cal|") ? c.has(n.slice(4)) : m.has(n.slice(5))) && !row.body.problemas.includes(n.startsWith("cal|") ? "Calendar" : "Gmail"));
@@ -369,10 +423,10 @@ export function createPuente(deps: PuenteLimits & { store: Store; onChange?: (u:
     const key = randomBytes(32);
     const file = path.join(ws.scratchDir, `${randomToken(12)}.google`);
     await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
-    const { cuenta, problemas } = (await store.bridge(user.id))?.body ?? row.body;
-    await writeFile(file, sealBridge(key, { cuenta, visto: row.seenAt, atrasado: stale, problemas, calendario: Object.fromEntries(calendario.map((d) => [d.day, d.items])), correo: Object.fromEntries(correo.map((d) => [d.day, d.items])) }), { mode: 0o600 });
+    const { cuenta, problemas, modo } = (await store.bridge(user.id))?.body ?? row.body;
+    await writeFile(file, sealBridge(key, { cuenta, visto: row.seenAt, atrasado: stale, navegador: modo === "navegador", problemas, calendario: Object.fromEntries(calendario.map((d) => [d.day, d.items])), correo: Object.fromEntries(correo.map((d) => [d.day, d.items])) }), { mode: 0o600 });
     return { env: { ...env, [BRIDGE_FILE_ENV]: file, [BRIDGE_KEY_ENV]: key.toString("base64") }, done: () => rm(file, { force: true }) };
   }
 
-  return { begin, exchange, personOf, disconnect, status, lap, ask, finished, beAttentive, chatSpaceOf, forCli, until };
+  return { begin, exchange, join, browserLap, ready, personOf, disconnect, status, lap, ask, finished, beAttentive, chatSpaceOf, forCli, until };
 }
