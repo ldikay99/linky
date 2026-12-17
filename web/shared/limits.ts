@@ -35,7 +35,7 @@ export const LIMITS = {
  * Topes de uso de la IA: valor por defecto y rango. El servidor los puede fijar por entorno (server/config.ts) y el admin los
  * cambia en el panel Inteligencia artificial (server/uso/topes.ts).
  * - salida: tokens que puede escribir el modelo en una respuesta, con su razonamiento. 64.000 deja terminar un
- *   documento largo y cabe en los modelos actuales (el que menos admite es Gemini 2.5 Pro, con 65.536).
+ *   documento largo y cabe en los modelos actuales (el que menos admite es Gemini 3, con 65.536).
  * - adjuntos: caracteres de texto de adjuntos que viajan, sumados todos. ~3,5 caracteres por token.
  * - paso: caracteres que viajan en cada llamada al modelo: instrucciones, conversación, adjuntos y resultados.
  * - llamadas: llamadas al modelo para contestar un mensaje.

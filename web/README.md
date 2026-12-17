@@ -218,7 +218,7 @@ mensaje. Sin cambios, los del entorno.
 
 - La descripción de las herramientas (unos 10.000 caracteres) va aparte del tope por llamada; una imagen o un PDF que el proveedor lee
   directo no cuenta como texto.
-- Máximo de salida según la documentación de cada proveedor: DeepSeek 384.000 tokens, Anthropic 128.000, OpenAI (GPT-5) 128.000 y Gemini 2.5 Pro
+- Máximo de salida según la documentación de cada proveedor: DeepSeek 384.000 tokens, Anthropic 128.000, OpenAI (GPT-6) 128.000 y Gemini 3
   65.536. Mistral no lo publica. Si el modelo admite menos que el tope, Linky repite la llamada con el máximo del modelo.
 - Si la respuesta se corta o el asistente para por un tope, el chat lo dice y ofrece **Continuar**. Si un archivo no se leyó completo,
   también, salvo que el asistente haya abierto el resto con `archivo_leer` o `hoja_consultar`. Un documento que no cupo en una respuesta

@@ -12,7 +12,7 @@ export type KeyTest = { ok: boolean; message: string; models: string[] };
 export type VertexToken = (credentials: Record<string, unknown>) => Promise<string>;
 
 const TIMEOUT_MS = 15_000;
-const VERTEX_MODELS = ["gemini-2.5-pro", "gemini-2.5-flash", "gemini-2.5-flash-lite"];
+const VERTEX_MODELS = ["gemini-3.8-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite"];
 
 /** Comienzo de la llave, enmascarado: suficiente para reconocerla, nunca para usarla. */
 export function keyHint(secret: AiSecret): string {
