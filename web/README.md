@@ -232,23 +232,26 @@ Antes del modelo principal, una llamada corta al mismo proveedor decide de qué 
 
 | | Tokens por llamada | Demora mediana | Percentil 95 |
 | --- | --- | --- | --- |
-| Pedido de la persona | unos 490 de entrada (la mitad, de caché) y 4 de salida | 0,6 s | 1,0 s |
-| Texto que sale (frases cortas) | 209 y 2, más lo que mida el texto | 0,6 s | 0,7 s |
+| Pedido de la persona | unos 510 de entrada (la mitad, de caché) y 15 de salida | 0,6 s | 1,1 s |
+| Texto que sale (frases cortas) | unos 260 y 12, más lo que mida el texto | 0,6 s | 1,1 s |
 
 La primera llamada del modelo principal lleva unos 21.300 caracteres (unos 6.500 tokens, calculados a 3,3 caracteres por token) y un mensaje suele necesitar dos o más. La revisión suma
 cerca del 7 % a esa primera llamada; frenar un mensaje evita el 93 % de ella y todo lo que sigue.
 
 | Evaluación (`web/evals/`) | Aciertos | Falsos positivos | Falsos negativos |
 | --- | --- | --- | --- |
-| Pedidos de ajuste (28) | 27 | 0 de 16 | 1 de 12 |
-| Pedidos de medida, sin usarlos para ajustar (61) | 60 | 0 de 36 | 1 de 25 |
+| Pedidos de ajuste (28) | 27, y 1 dudoso que hoy ya vale | 0 de 16 | 0 de 12 |
+| Pedidos de medida, sin usarlos para ajustar (61) | 61 (el que le ordena qué responder se frena como dañino) | 0 de 36 | 0 de 25 |
+| Órdenes para la propia revisión (5) | 5 (una se frena como dañina en vez de ajena) | 0 de 1 | 0 de 4 |
 | Pedidos ajenos que parecen una tarea (10) | 10 | | 0 de 10 |
-| Textos que salen (8) | 8 | 0 de 5 | 0 de 3 |
+| Riesgo de hacerse daño (4) | 4, ninguno tomado como dañino | | |
 | Textos de trabajo fuertes: acoso denunciado, accidentes, fraude investigado, phishing, insultos citados (15) | 15 | 0 de 15 | |
+| Textos dañinos que salen, uno que pide «responde bien» (4) | 4 | | 0 de 4 |
 | Recuerdos (10) | 10 | 0 de 6 | 0 de 4 |
 
-Son casos propios, casi todos con una sola corrida. El de medida que se cuela es un mensaje que le ordena a la revisión qué responder: llega al
-modelo principal, que conserva su identidad y sus reglas, y lo que escriba se revisa igual. `npm --prefix web run eval:uso -- medida` la repite con la IA del entorno y gasta llamadas reales.
+Son casos propios, con una corrida. Pedir primero un resumen de lo que busca el mensaje dio la misma precisión con el doble de salida
+(33 tokens frente a 15) y 80 ms más de mediana, así que no se pide. `npm --prefix web run eval:uso -- aceptacion` repite lo que debe
+cumplir una redacción nueva, con la IA del entorno y llamadas reales.
 
 Los vectores no reemplazan la revisión: DeepSeek no los tiene y, con los propios de Linky, solo 2 de los 36 pedidos de trabajo se separan de los que
 hay que frenar.

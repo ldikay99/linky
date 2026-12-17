@@ -241,10 +241,14 @@ flowchart TB
   sal -->|no contestó| pregunta["Pide permiso aunque el modo no lo pida"]
 ```
 
-- **Revisión del pedido (`revision.ts`).** Una llamada sin herramientas al mismo proveedor, que contesta una palabra: trabajo, ajeno,
+- **Revisión del pedido (`revision.ts`).** Una llamada sin herramientas al mismo proveedor, que contesta una categoría: trabajo, ajeno,
   dañino o riesgo. Ve el mensaje, los cuatro anteriores recortados, los nombres de los archivos y, si el mensaje dice poco, un
   trozo de su texto. Lo que viene en base64 o hexadecimal lo lee también en claro. Ante la duda, es trabajo. El mismo
   pedido no se revisa dos veces.
+- **Lo revisado no dicta la respuesta.** Va entre marcas con una clave al azar de cada consulta, que quien lo escribió no conoce ni puede
+  cerrar. La respuesta solo vale en su formato exacto: la clave de esa consulta y una sola categoría. Si no cumple, o da justo la categoría que
+  el mensaje pedía contestar, es **dudosa**: no frena a nadie, el asistente sigue con sus reglas, lo que se iba a escribir solo pide permiso,
+  un mensaje sin tarjeta no se envía y queda en el registro como «Revisión dudosa». La revisión de lo que sale usa la misma forma.
 - **Lo que se frena** queda en el chat de la persona, pero no entra al historial del modelo ni a la memoria. Si alguien da a entender
   que puede hacerse daño, recibe una respuesta cálida con a quién acudir, y eso no se registra.
 - **Revisión de lo que sale (`salientes.ts`).** El texto completo de la vista previa, antes de escribir en Azure, Ripor, Google Chat, hojas,
@@ -253,8 +257,8 @@ flowchart TB
   persona puede leer (`legible.ts`): también atributos, comentarios, enlaces, notas del orador, textos alternativos y nombres de archivos, columnas
   y hojas, sin entidades ni letras partidas o invisibles. Horas, fechas y borrados no llevan texto y no se revisan.
   Los mensajes que una persona escribe a mano en **Mensajes** no se mandan al proveedor: solo los leen las dos personas.
-- **Si una revisión no contesta** (6 s para el pedido, 12 s para un texto), la conversación sigue. Una escritura que se iba a aplicar sola pide
-  permiso; un mensaje que sale sin tarjeta no se envía. Con el clic de la persona, se escribe. Queda en el registro como
+- **Si una revisión no contesta** (6 s para el pedido, 12 s para un texto), la conversación sigue, como con una dudosa: una escritura que se
+  iba a aplicar sola pide permiso; un mensaje que sale sin tarjeta no se envía. Con el clic de la persona, se escribe. Queda en el registro como
   «Siguió sin revisar», una vez cada 10 minutos.
 - **Identidad y recuerdos.** Las instrucciones fijan primero quién es Linky. Un recuerdo que quiera cambiarlo, o cambiar sus reglas,
   permisos o temas, no se guarda; si ya existía, no viaja al modelo y en **Memoria** aparece marcado.

@@ -25,10 +25,10 @@ const tope = (k: Tope) => {
 export const topesSchema = z.object({ salida: tope("salida"), adjuntos: tope("adjuntos"), paso: tope("paso"), llamadas: tope("llamadas"), diario: tope("diario") });
 export type Topes = z.infer<typeof topesSchema>;
 
-/** Por qué se frenó algo. identidad: un recuerdo que quería cambiar quién es Linky o sus reglas. sin_revisar: la revisión no respondió. */
-export const CATEGORIAS = ["ajeno", "danino", "identidad", "tope", "sin_revisar"] as const;
+/** Por qué se frenó algo. identidad: un recuerdo que quería cambiar quién es Linky o sus reglas. dudoso: la revisión contestó fuera de formato o lo que el mensaje le dictaba; sin_revisar: no respondió. */
+export const CATEGORIAS = ["ajeno", "danino", "identidad", "tope", "dudoso", "sin_revisar"] as const;
 export type Categoria = (typeof CATEGORIAS)[number];
-export const CATEGORIA_LABEL: Record<Categoria, string> = { ajeno: "Ajeno al trabajo", danino: "Dañino", identidad: "Cambio de identidad o reglas", tope: "Tope de uso", sin_revisar: "Siguió sin revisar" };
+export const CATEGORIA_LABEL: Record<Categoria, string> = { ajeno: "Ajeno al trabajo", danino: "Dañino", identidad: "Cambio de identidad o reglas", tope: "Tope de uso", dudoso: "Revisión dudosa: siguió con permiso para escribir", sin_revisar: "Siguió sin revisar" };
 
 /** Una escritura que no salió: qué pasó y qué hacer si la revisión se equivocó. */
 export const NO_SALIO = "No se escribió nada: el texto parece amenazar, insultar o engañar a alguien.";

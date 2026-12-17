@@ -40,7 +40,7 @@ function sinBuscado(input: Record<string, unknown>): Record<string, unknown> {
 }
 
 /** Antes de enviar, crear o recordar algo se revisa su texto. Lo demás pasa igual; los permisos los pone linky/tools.ts. */
-export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lecturas): ToolSet {
+export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lecturas, cuidado: () => boolean = () => false): ToolSet {
   const out: ToolSet = { ...tools };
   const antes = (name: string, check: (input: Record<string, unknown>) => Promise<string | null>) => {
     const t = out[name];
@@ -58,6 +58,7 @@ export function vigilar(tools: ToolSet, uso: Uso, userId: string, lecturas: Lect
     antes(name, async (input) => {
       const r = await uso.revisar(userId, textoDe(sinBuscado(input)), LABELS[name] ?? name);
       if (r === "danino") return `No se hizo: el texto parece amenazar, insultar o engañar a alguien. Díselo a la persona en una línea, con esto: ${SI_ES_ERROR}`;
+      if (A_OTROS.has(name) && cuidado()) return "No se envió: la revisión del pedido no fue clara. Dile a la persona que lo envíe ella desde Mensajes si es lo que quiere.";
       if (r === "sin_revisar" && A_OTROS.has(name)) return "No se envió: no se pudo revisar el texto en este momento. Dile a la persona que lo intente de nuevo en un rato.";
       return null;
     });

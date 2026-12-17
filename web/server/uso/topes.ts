@@ -29,6 +29,8 @@ export class Gasto {
   fin = "";
   /** Se paró por un tope cuando el modelo iba a seguir. */
   pendiente = false;
+  /** La revisión del pedido no fue clara (dudosa o sin respuesta): lo que se escriba hacia afuera lo decide la persona. */
+  cuidado = false;
   constructor(
     readonly topes: Topes,
     readonly antes: number,

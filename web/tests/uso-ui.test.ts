@@ -111,7 +111,7 @@ describe("uso del asistente desde la interfaz (navegador sin ventana)", () => {
     const usage = { inputTokens: { total: 90, noCache: 90, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 10, text: 10, reasoning: 0 } };
     const recibido: string[] = [];
     const model = new MockLanguageModelV4({
-      doGenerate: revisor({ pedido: (p) => (/<ultimo>\nhoróscopo/.test(p) ? "ajeno es" : "trabajo es") }) as never,
+      doGenerate: revisor({ pedido: (p) => (/<ultimo \w+>\nhoróscopo/.test(p) ? "ajeno es" : "trabajo es") }) as never,
       doStream: async (o) => {
         recibido.push(JSON.stringify(o.prompt.at(-1)));
         const reason = recibido.length === 1 ? "length" : "stop";

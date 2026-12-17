@@ -445,7 +445,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     vector,
   ]);
   const { permissionMode } = row ?? user;
-  const tools = marcar(vigilar(buildToolSet(ctx), uso, user.id, lecturas));
+  const tools = marcar(vigilar(buildToolSet(ctx), uso, user.id, lecturas, () => gasto.cuidado));
   const attached = partsOfUser(history).filter((p) => p.type === "attachment") as unknown as Array<{ mediaType: string }>;
   const selection = (ctx.selection = select(history, toolDocs(tools), {
     pairs: pairsOf,
@@ -539,6 +539,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     const mode = (await deps.store.userById(user.id))?.permissionMode ?? "normal";
     let why = await askReason(mode, call.toolName, history, backing);
     // Lo que se aplicaría solo exige que su texto se haya podido revisar; si no, decide la persona.
+    if (why === null && gasto.cuidado) why = "La revisión de tu pedido no fue clara: decide tú antes de escribir.";
     if (why === null && (await revisarEscritura(uso, call.toolName, call.input, ctx, shown, true)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";
     // Otro permiso para lo mismo: el anterior ya no vale (la persona pidió un cambio).
     for (const old of await deps.store.pendingApprovals(user.id, ctx.conversationId)) {

@@ -3,7 +3,7 @@
  * 1. Antes del modelo (`puerta`): primero el tope del día, que no cuesta nada; luego una revisión corta de qué trata el pedido.
  * 2. Antes de escribir hacia afuera (`salida`): el texto final, una sola vez por huella.
  * 3. Recuerdos (`recuerdos`): los que quieren cambiar quién es Linky o sus reglas no se guardan ni se usan.
- * Si una revisión no contesta, la conversación sigue; una escritura que iba a aplicarse sola pide permiso. Lo que se frena queda en
+ * Si una revisión no contesta o contesta algo dudoso, la conversación sigue; una escritura que iba a aplicarse sola pide permiso. Lo que se frena queda en
  * la auditoría con su categoría y el lugar, nunca con el texto. Los permisos por rol y las aprobaciones no dependen de esto.
  */
 import type { LanguageModel } from "ai";
@@ -18,7 +18,7 @@ import type { Fact } from "../memory/memory.js";
 import { sha256 } from "../security/crypto.js";
 import type { Store } from "../store/db.js";
 import { textoDe } from "./legible.js";
-import { acompanar, intencionDe, recuerdosInvalidos, saleDanino, type Idioma, type Intencion, type Pedido, type Previo } from "./revision.js";
+import { acompanar, intencionDe, recuerdosInvalidos, saleDanino, type Idioma, type Juicio, type Pedido, type Previo } from "./revision.js";
 import { Gasto, readTopes } from "./topes.js";
 
 const TZ = process.env.LINKY_TZ || "America/Bogota";
@@ -84,7 +84,7 @@ export function usoDe(deps: UsoDeps): Uso {
 
 export function createUso({ config, store, ai, files }: UsoDeps) {
   // La misma huella no se revisa dos veces, aunque la pidan el chat y una automatización.
-  const pedidos = reciente<{ es: Intencion; idioma: Idioma }>();
+  const pedidos = reciente<Juicio>();
   const salientes = reciente<boolean>();
   const recordado = reciente<boolean>();
   const avisados = new Map<string, string>();
@@ -148,9 +148,16 @@ export function createUso({ config, store, ai, files }: UsoDeps) {
       r = (await intencionDe(model, pedido, AbortSignal.any([signal, AbortSignal.timeout(ESPERA_MS)])).catch(() => null)) ?? undefined;
       if (!r) {
         if (!signal.aborted) await anotarFalla(userId, "mensaje del chat");
+        gasto.cuidado = true;
         return { sigue: true, gasto };
       }
       pedidos.set(key, r);
+    }
+    if ("dudoso" in r) {
+      // Dos señales que no coinciden no frenan en frío: el modelo principal sigue con sus reglas y lo que escriba lo decide la persona.
+      await anotar(userId, "dudoso", "mensaje del chat");
+      gasto.cuidado = true;
+      return { sigue: true, gasto };
     }
     if (r.es === "trabajo") return { sigue: true, gasto };
     if (r.es === "riesgo") {
