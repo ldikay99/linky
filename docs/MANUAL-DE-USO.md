@@ -207,7 +207,7 @@ archivos de la conversación. En el celular, acerca con dos dedos.
 | Ctrl + F, Enter y Esc | Buscar, siguiente resultado y cerrar |
 
 Un documento de Linky abre con el archivo tal como lo vas a descargar; **Contenido** muestra lo mismo en una sola página, con los
-datos de cada gráfica. Lo que no se pueda mostrar igual que en su programa (un SmartArt sin dibujo, una imagen EMF, un formato
+datos de cada gráfica, y aparece solo mientras el archivo termina de llegar. Lo que no se pueda mostrar igual que en su programa (un SmartArt sin dibujo, una imagen EMF, un formato
 antiguo) se dice en una línea arriba, y siempre puedes descargarlo.
 
 ### Preguntar sobre una hoja

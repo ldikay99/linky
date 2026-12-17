@@ -258,11 +258,55 @@ describe("visor de archivos (navegador sin ventana)", () => {
     await viewer.getByText("muy pesado para mostrarlo aquí").waitFor();
     expect(await viewer.getByRole("link", { name: "Descargar", exact: true }).count()).toBe(1);
     await page.keyboard.press("Escape");
-    // Y si solo tarda, el contenido aparece mientras tanto.
-    await page.unroute("**/api/files/*/view/**");
-    await page.route("**/api/files/*/view/**", async () => undefined);
-    await page.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
-    await viewer.locator(".dv-page h1").waitFor({ timeout: 15_000 });
+    expect(s.problems).toEqual([]);
+  }, 200_000);
+
+  it("si el archivo de Linky tarda, el contenido se ve mientras llega y luego el archivo toma su lugar, salvo que la persona ya lo esté usando", async (ctx) => {
+    if (!ui) ctx.skip();
+    const s = await scene();
+    const page = await s.enter({ width: 1280, height: 860 });
+    const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
+    const sheet = viewer.getByRole("group", { name: "Página 1", exact: true });
+    const content = viewer.locator(".dv-page h1");
+    // El archivo llega cuando la prueba lo suelta: nada depende de qué tan rápido va el equipo.
+    let release = () => undefined as void;
+    const hold = async () => {
+      await page.unroute("**/api/files/*/view/**").catch(() => undefined);
+      const gate = new Promise<void>((r) => (release = r));
+      await page.route("**/api/files/*/view/**", async (r) => {
+        await gate;
+        await r.continue().catch(() => undefined);
+      });
+    };
+    const view = () => page.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
+
+    await hold();
+    await view();
+    await content.waitFor();
+    release();
+    await sheet.waitFor();
+    await content.waitFor({ state: "hidden" });
+    await viewer.getByRole("textbox", { name: /Página actual/ }).waitFor();
+    // Elegido a mano, el contenido se queda y las páginas no se asoman por debajo.
+    await viewer.getByRole("button", { name: "Contenido" }).click();
+    await content.waitFor();
+    await sheet.waitFor({ state: "hidden" });
+    await page.keyboard.press("Escape");
+    await viewer.waitFor({ state: "hidden" });
+
+    // Si la persona ya está leyendo o buscando en el contenido, no se le cambia lo que ve.
+    await hold();
+    await view();
+    await content.waitFor();
+    await page.keyboard.press("Control+f");
+    await viewer.getByRole("searchbox", { name: "Buscar en el archivo" }).fill("Norte lidera");
+    release();
+    await viewer.locator(".v-paper__host").evaluate(async (h) => {
+      while (!h.shadowRoot?.querySelectorAll(".frame").length) await new Promise((r) => setTimeout(r, 50));
+    });
+    await expect.poll(() => viewer.locator(".viewer__count").innerText()).toMatch(/^1 de \d/);
+    expect(await content.isVisible()).toBe(true);
+    expect(await viewer.getByRole("button", { name: "Contenido" }).getAttribute("aria-pressed")).toBe("true");
     expect(s.problems).toEqual([]);
   }, 200_000);
 });

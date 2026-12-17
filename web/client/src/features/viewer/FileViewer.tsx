@@ -69,18 +69,20 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
   const kind = kindOf(att);
   const made = versions.length > 0;
   const [doc, setDoc] = useState<DocIR | null>(null);
-  const [mode, setMode] = useState<"file" | "content">("file");
+  /** Lo que la persona eligió ver, o lo que ya estaba usando cuando llegó el archivo. null: lo decide el visor. */
+  const [chosen, setChosen] = useState<"file" | "content" | null>(null);
+  const [slow, setSlow] = useState(false);
   const [zoom, setZoom] = useState<Zoom>("auto");
   const [scale, setScale] = useState(1);
   const [pages, setPages] = useState<Pages | null>(null);
   const [notes, setNotes] = useState<string[]>([]);
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const picked = useRef(false);
   const handle = useRef<ViewHandle>({});
   const content = useRef<ViewHandle>({});
   const only = made && CONTENT_ONLY.test(ext(att.name));
-  const showing = only ? "content" : mode;
+  // Sin elección manda el archivo real; su contenido lo reemplaza si falló o solo mientras tarda.
+  const showing = only || (chosen ?? (doc && !ready && (failed || slow) ? "content" : "file")) === "content" ? "content" : "file";
   const live = showing === "content" ? content : handle;
 
   // Lo que armó Linky también se puede ver desde su contenido; y si el archivo falla o tarda, eso se ve primero.
@@ -93,11 +95,13 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
     };
   }, [made, att.id, kind]);
   useEffect(() => {
-    if (!doc || ready || only) return;
-    if (failed) return setMode("content");
-    const t = setTimeout(() => !picked.current && setMode("content"), PATIENCE_MS);
+    const t = setTimeout(() => setSlow(true), PATIENCE_MS);
     return () => clearTimeout(t);
-  }, [doc, ready, failed, only]);
+  }, []);
+  // Quien ya está leyendo o buscando en el contenido se queda en él cuando llega el archivo.
+  const stay = () => {
+    if (showing === "content") setChosen((c) => c ?? "content");
+  };
 
   // ---- buscar
   const [finding, setFinding] = useState(false);
@@ -133,6 +137,9 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
     live.current.show?.(at);
     setFound({ ...found, at });
   };
+  useEffect(() => {
+    if (finding) stay();
+  }, [finding]); // eslint-disable-line react-hooks/exhaustive-deps
   const closeFind = useCallback(() => {
     run.current++;
     live.current.show?.(-1);
@@ -172,6 +179,7 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
         const box = live.current.scroller?.();
         const by = { PageDown: 0.9, PageUp: -0.9, ArrowDown: 0.12, ArrowUp: -0.12, " ": at.closest("button,a,summary") ? 0 : 0.9 }[e.key];
         if (!box || box === at || box.contains(at)) return;
+        stay();
         if (by) box.scrollBy({ top: by * box.clientHeight });
         else if (e.key === "Home") box.scrollTop = 0;
         else if (e.key === "End") box.scrollTop = box.scrollHeight;
@@ -181,7 +189,7 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open, onGo, scale, searchable, zoomable, live]);
+  }, [open, onGo, scale, searchable, zoomable, live]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const base = { att, zoom, onScale: setScale, onZoom: setZoom, onMore };
   const props: ViewProps = {
@@ -270,7 +278,7 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
             </div>
           ))}
         {doc && showing === "content" && (
-          <div className="viewer__layer">
+          <div className="viewer__layer" onPointerDown={stay} onWheel={stay} onTouchStart={stay} onKeyDown={stay}>
             <ContentView {...props} handle={content} doc={doc} />
           </div>
         )}
@@ -302,10 +310,7 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
                     type="button"
                     className={showing === m ? "is-on" : ""}
                     aria-pressed={showing === m}
-                    onClick={() => {
-                      picked.current = true;
-                      setMode(m);
-                    }}
+                    onClick={() => setChosen(m)}
                   >
                     {m === "file" ? "Archivo" : "Contenido"}
                   </button>

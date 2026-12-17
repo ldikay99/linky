@@ -109,7 +109,7 @@ export function chartSvg(c: ChartIR, w: number, h: number, font: number): SVGEle
 
 /** Reglas comunes del papel, dentro de la raíz aparte. */
 export const PAPER = `
-:host{all:initial;display:block}
+:host{all:initial;display:block;visibility:inherit}
 *{box-sizing:border-box}
 h1,h2,h3,h4,h5,h6{font-weight:400}
 p,h1,h2,h3,h4,h5,h6{margin:0;overflow-wrap:break-word;white-space:pre-wrap;tab-size:4}

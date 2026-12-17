@@ -156,6 +156,16 @@ export function GridView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady
       draw();
     };
 
+    /** Al arrastrar la barra por una hoja enorme solo se piden las filas donde se va quedando, no todas las que pasan. */
+    let near: number[] = [];
+    let timer = 0;
+    const soon = () => {
+      if (timer || near.every((b) => m().blocks.has(b))) return;
+      timer = window.setTimeout(() => {
+        timer = 0;
+        near.forEach(ask);
+      }, 90);
+    };
     const ask = (b: number) => {
       const i = cur;
       const x = models[i];
@@ -211,8 +221,9 @@ export function GridView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady
       const c1 = Math.min(x.x.count - 1, x.x.find(fx + sx + (vw - hw) / k));
       const r0 = Math.max(fr, x.y.find(fy + sy));
       const r1 = Math.min(x.y.count - 1, x.y.find(fy + sy + (vh - hh) / k));
-      for (let b = Math.floor(r0 / GRID_BLOCK); b <= Math.floor(r1 / GRID_BLOCK) + 1; b++) ask(b);
-      if (fr) ask(0);
+      near = Array.from({ length: Math.floor(r1 / GRID_BLOCK) - Math.floor(r0 / GRID_BLOCK) + 2 }, (_, i) => Math.floor(r0 / GRID_BLOCK) + i);
+      if (fr) near.push(0);
+      soon();
 
       const all: HTMLElement[] = [];
       const pane = (ra: number, rb: number, ca: number, cb: number, left: number, top: number, w: number, h: number, ox: number, oy: number) => {
@@ -518,6 +529,7 @@ export function GridView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady
     return () => {
       stop.abort();
       cancelAnimationFrame(frame);
+      clearTimeout(timer);
       off();
       tall.disconnect();
       box.removeEventListener("scroll", draw);
