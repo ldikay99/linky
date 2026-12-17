@@ -81,11 +81,23 @@ describe("Google, hojas, Ripor y Chat en la interfaz", () => {
       await card(page, "Google").locator(".pill").waitFor();
     };
     const connectGoogle = async (page: Page, email: string) => {
+      // Linky tarda: lo que se pregunte en ese rato se responde junto, y aun así debe haber un solo aviso.
+      const status = "**/api/connectors/google/puente";
+      let asked = 0, release = 0;
+      await page.route(status, async (route) => {
+        asked++;
+        release ||= Date.now() + 7_000;
+        await new Promise((r) => setTimeout(r, Math.max(0, release - Date.now())));
+        await route.continue();
+      });
       const popup = page.waitForEvent("popup");
       await card(page, "Google").getByRole("button", { name: "Conectar Google" }).click();
       const tab = await popup;
       await tab.getByText("Listo", { exact: false }).waitFor();
-      await page.getByText(`Google conectado como ${email}.`).waitFor();
+      await page.getByText(`Google conectado como ${email}.`).first().waitFor();
+      expect(await page.getByText(`Google conectado como ${email}.`).count()).toBe(1);
+      expect(asked).toBe(1);
+      await page.unroute(status);
       await tab.close();
     };
 

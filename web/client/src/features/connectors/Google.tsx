@@ -17,7 +17,14 @@ export function BridgeConnect({ again, onDone }: { again?: boolean; onDone?: () 
   const [waiting, setWaiting] = useState(false);
   const toast = useToast();
   const timer = useRef<number>(0);
-  useEffect(() => () => window.clearInterval(timer.current), []);
+  const round = useRef(0);
+  useEffect(
+    () => () => {
+      round.current++;
+      window.clearTimeout(timer.current);
+    },
+    [],
+  );
   const start = async () => {
     // La pestaña se abre ya, con el clic: después de esperar al servidor el navegador la bloquearía.
     const tab = window.open("about:blank", "_blank");
@@ -33,17 +40,20 @@ export function BridgeConnect({ again, onDone }: { again?: boolean; onDone?: () 
       return toast("error", (e as Error).message);
     }
     setWaiting(true);
-    window.clearInterval(timer.current);
-    timer.current = window.setInterval(async () => {
+    // De a una: la siguiente pregunta espera la respuesta de la anterior, así una respuesta lenta no avisa dos veces.
+    const turn = ++round.current;
+    const ask = async () => {
       const s = await api.bridgeStatus().catch(() => null);
+      if (turn !== round.current) return;
       const ready = s?.conectado && (s.visto ?? 0) >= from - 5_000;
-      if (!ready && Date.now() - from < GIVE_UP_MS) return;
-      window.clearInterval(timer.current);
+      if (!ready && Date.now() - from < GIVE_UP_MS) return void (timer.current = window.setTimeout(ask, POLL_MS));
       setWaiting(false);
       if (!ready) return;
       toast("ok", `Google conectado como ${s.cuenta}.`);
       onDone?.();
-    }, POLL_MS);
+    };
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(ask, POLL_MS);
   };
   return (
     <div className="login-action">

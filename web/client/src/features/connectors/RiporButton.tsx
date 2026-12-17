@@ -20,16 +20,22 @@ export function RiporButton({ onDone }: { onDone?: () => void }) {
     // React no deja poner una dirección javascript: en href, y aquí es justo lo que se arrastra. En esta página no corre: la
     // política de seguridad de Linky lo impide.
     link.current?.setAttribute("href", made.href);
-    const t = window.setInterval(async () => {
+    // De a una: la siguiente pregunta espera la respuesta de la anterior, así una respuesta lenta no avisa dos veces.
+    let t = 0, gone = false;
+    const ask = async () => {
       if (Date.now() > made.until) return setMade(null);
       const s = await api.riporButtonUsed(made.from).catch(() => null);
-      if (!s?.conectado) return;
-      window.clearInterval(t);
+      if (gone) return;
+      if (!s?.conectado) return void (t = window.setTimeout(ask, POLL_MS));
       setMade(null);
       toast("ok", "Ripor conectado.");
       done.current?.();
-    }, POLL_MS);
-    return () => window.clearInterval(t);
+    };
+    t = window.setTimeout(ask, POLL_MS);
+    return () => {
+      gone = true;
+      window.clearTimeout(t);
+    };
   }, [made, toast]);
   if (!made) {
     return (
