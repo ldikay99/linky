@@ -13,7 +13,22 @@ import type { AzureRepoRef } from "./azureRepos.js";
 
 /** `repos`: carpetas locales (solo CLI en el equipo de la persona). `azure`: repos de Azure Repos leídos con el token. */
 export type DevConfig = { version: 1; repos: string[]; authorEmails: string[]; azure?: AzureRepoRef[] };
-export type Commit = { repo: string; sha: string; short: string; time: string; message: string; url?: string; workItems: number[] };
+export type Commit = {
+  repo: string;
+  sha: string;
+  short: string;
+  time: string;
+  message: string;
+  url?: string;
+  workItems: number[];
+  /** De dónde salió: un repo local, Azure Repos o GitHub. */
+  source?: "local" | "azure" | "github";
+  /** El repo es privado: el enlace solo lo abre quien tenga acceso. */
+  privado?: boolean;
+  /** Cuenta de GitHub con que se encontró. */
+  account?: string;
+  branch?: string;
+};
 
 const configPath = (dataDir?: string) => path.join(linkyDataDir(dataDir), "dev.json");
 

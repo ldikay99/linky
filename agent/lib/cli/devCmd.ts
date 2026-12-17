@@ -9,6 +9,8 @@ import { loadAzureOrgs } from "../azure/orgs.js";
 import { azureCommitsOn, findMyAzureRepos, listAzureRepos, type AzureRepoRef } from "../dev/azureRepos.js";
 import { commitsOn, defaultAuthorEmails, findRepos, hasRecentCommits, loadDevConfig, saveDevConfig, webBaseFromRemote, type Commit, type DevConfig } from "../dev/git.js";
 import { azureProjectsFromBases, azurePullRequestsOn, type PullRequestItem } from "../dev/prs.js";
+import { boardRefs, githubDayFor, loadGitHubAccounts, readGitHubToken } from "../dev/github.js";
+import { resolveRiporSecretStore } from "../ripor/http/session.js";
 import { errorLine } from "../security/redact.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
 import { resolveAzureAccess } from "./azureCmd.js";
@@ -38,14 +40,19 @@ async function targetOrgs(a: Argv, dataDir?: string): Promise<string[]> {
   return orgs;
 }
 
-/** Commits + PRs del día (lo usan `dev day` y `linky day`). Devuelve undefined si la persona no activó dev. */
-export async function devDay(dateYmd: string, dataDir?: string): Promise<{ commits: Commit[]; prs: PullRequestItem[]; errores: string[] } | undefined> {
-  const cfg = await loadDevConfig(dataDir);
-  const azureRepos = cfg?.azure ?? [];
-  if (!cfg || (!cfg.repos.length && !azureRepos.length)) return undefined;
+/**
+ * Commits + PRs del día de Azure Repos, de GitHub y de carpetas locales (lo usan `dev day`, `linky day` y la propuesta de horas).
+ * `known`: Tasks y HU del día, para relacionar commits que nombran su número sin AB#. undefined si la persona no activó nada.
+ */
+export async function devDay(dateYmd: string, dataDir?: string, opts: { known?: number[]; fetchImpl?: typeof fetch } = {}): Promise<{ commits: Commit[]; prs: PullRequestItem[]; errores: string[]; avisos?: string[] } | undefined> {
+  const cfg = (await loadDevConfig(dataDir)) ?? emptyConfig();
+  const azureRepos = cfg.azure ?? [];
+  const accounts = await loadGitHubAccounts(dataDir);
+  if (!cfg.repos.length && !azureRepos.length && !accounts.length) return undefined;
   const tz = workTimeZone();
   const errores: string[] = [];
-  const commits = cfg.repos.length ? commitsOn({ repos: cfg.repos, authorEmails: cfg.authorEmails, dateYmd, timeZone: tz }) : [];
+  const avisos: string[] = [];
+  const commits: Commit[] = cfg.repos.length ? commitsOn({ repos: cfg.repos, authorEmails: cfg.authorEmails, dateYmd, timeZone: tz }).map((c) => ({ ...c, source: "local" as const })) : [];
   const bases = [...cfg.repos.map(remoteBase).filter((b): b is string => Boolean(b)), ...azureRepos.map((r) => r.webUrl)];
   const prs: PullRequestItem[] = [];
   const reg = await loadAzureOrgs(dataDir);
@@ -60,17 +67,55 @@ export async function devDay(dateYmd: string, dataDir?: string): Promise<{ commi
           mine.length ? azureCommitsOn({ ...access, repos: mine, dateYmd, timeZone: tz, authorEmails: cfg.authorEmails }) : [],
           projects.length ? azurePullRequestsOn({ organizationUrl: access.organizationUrl, auth: access.auth, projects, dateYmd, timeZone: tz }) : [],
         ]);
-        commits.push(...found);
-        prs.push(...opened);
+        commits.push(...found.map((c) => ({ ...c, source: "azure" as const })));
+        prs.push(...opened.map((p) => ({ ...p, source: "azure" as const })));
       } catch (e) {
         errores.push(`${o.organizationUrl}: ${errorLine(e)}`);
       }
     }),
   );
-  // Un mismo commit puede venir de una copia local y de Azure: uno solo.
-  const seen = new Set<string>();
-  const unique = commits.filter((c) => (seen.has(c.sha) ? false : (seen.add(c.sha), true)));
-  return { commits: unique, prs, errores };
+  // GitHub: cada cuenta con su token, en cualquier repo donde la persona trabajó.
+  if (accounts.length) {
+    const store = await resolveRiporSecretStore();
+    await Promise.all(
+      accounts.map(async (account) => {
+        try {
+          const token = await readGitHubToken(store, account);
+          if (!token) throw new Error("falta su token: conéctala de nuevo (github connect)");
+          const day = await githubDayFor({ account, token, dateYmd, timeZone: tz, known: opts.known, fetchImpl: opts.fetchImpl, dataDir });
+          commits.push(...day.commits);
+          prs.push(...day.prs);
+          avisos.push(...day.avisos);
+        } catch (e) {
+          errores.push(`GitHub ${account.login}: ${errorLine(e)}`);
+        }
+      }),
+    );
+  }
+  // Un mismo commit puede venir de una copia local, de Azure y de GitHub (un espejo): uno solo, con lo que sepa cada fuente.
+  const bySha = new Map<string, Commit>();
+  for (const c of commits) {
+    const before = bySha.get(c.sha);
+    const workItems = [...new Set([...(before?.workItems ?? []), ...c.workItems, ...boardRefs(`${c.message}\n${c.branch ?? ""}`, opts.known)])];
+    bySha.set(c.sha, before ? { ...c, ...before, url: before.url ?? c.url, workItems } : { ...c, workItems });
+  }
+  const seenPr = new Set<string>();
+  const uniquePrs = prs.filter((p) => (seenPr.has(`${p.url}:${p.event}`) ? false : (seenPr.add(`${p.url}:${p.event}`), true)));
+  return { commits: [...bySha.values()].sort((a, b) => a.time.localeCompare(b.time)), prs: uniquePrs, errores, ...(avisos.length ? { avisos } : {}) };
+}
+
+/**
+ * Lo del día para mostrar: cada commit y PR con su fuente, si el repo es privado y las Tasks o HU que nombra (por AB# o por el número
+ * de una Task o HU de ese día). Un enlace a un repo privado solo lo abre quien tenga acceso: decirlo al usarlo como evidencia.
+ */
+export function devView(dev: NonNullable<Awaited<ReturnType<typeof devDay>>>, known: number[] = []) {
+  const tasks = (own: number[] | undefined, text: string) => [...new Set([...(own ?? []), ...boardRefs(text, known)])];
+  return {
+    commits: dev.commits.map((c) => ({ repo: c.repo, commit: c.short, hora: c.time, mensaje: c.message, url: c.url, tasks: tasks(c.workItems, `${c.message}\n${c.branch ?? ""}`), fuente: c.source ?? "local", ...(c.branch ? { rama: c.branch } : {}), ...(c.account ? { cuenta: c.account } : {}), ...(c.privado ? { privado: true } : {}) })),
+    prs: dev.prs.map((p) => ({ id: p.id, titulo: p.title, evento: p.event, repo: p.repo, url: p.url, tasks: tasks(p.workItems, p.title), fuente: p.source ?? "azure", ...(p.account ? { cuenta: p.account } : {}), ...(p.privado ? { privado: true } : {}) })),
+    ...(dev.errores.length ? { errores: dev.errores } : {}),
+    ...(dev.avisos?.length ? { avisos: dev.avisos } : {}),
+  };
 }
 
 /** Busca en Azure los repos donde la persona subió cambios y los vincula (los ya vinculados se conservan). */
@@ -181,10 +226,10 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
     const dateYmd = dateArg(a);
     const r = await devDay(dateYmd, dataDir);
     if (!r) {
-      printJson({ activo: false, siguiente: "Si la persona desarrolla: npm run linky -- dev azure (busca sus repos en Azure con su token)" });
+      printJson({ activo: false, siguiente: "Si la persona desarrolla: npm run linky -- dev azure (sus repos de Azure) o npm run linky -- github connect (su GitHub)" });
       return;
     }
-    printJson({ fecha: dateYmd, ...r });
+    printJson({ fecha: dateYmd, ...devView(r) });
     return;
   }
   printUsage(`linky dev <azure|add|scan|repos|remove|day>   (opcional: solo si la persona desarrolla)
@@ -193,6 +238,6 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
   add --repo "<id|proyecto/nombre|nombre>"  vincular otro repo de Azure
   repos                                     repos vinculados (mostrar a la persona)
   remove --repo "<id|nombre|ruta>"           quitar un repo que no es de trabajo
-  day  [--date YYYY-MM-DD]                  commits (con enlace y Tasks AB#) y PRs de Azure del día
+  day  [--date YYYY-MM-DD]                  commits (con enlace y Tasks AB#) y PRs del día, de Azure Repos y GitHub
   scan --root "<carpeta>" [--email <correo>] [--days 60]   repos en carpetas locales (solo CLI, repos fuera de Azure)`, sub);
 }

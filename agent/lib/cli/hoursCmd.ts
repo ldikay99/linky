@@ -140,12 +140,14 @@ export async function runAzureHours(a: Argv, dataDir?: string): Promise<void> {
 
   // Señales de trabajo por Task: cambios de estado, comentarios y commits que la mencionan.
   const avisosExtra: string[] = [];
-  const dev = await devDay(dateYmd, dataDir).catch((e: unknown) => {
+  const dev = await devDay(dateYmd, dataDir, { known: ids }).catch((e: unknown) => {
     avisosExtra.push(`Commits no leídos (señal de trabajo por Task): ${errorLine(e)}`);
     return undefined;
   });
   const commitRefs = new Map<number, number>();
   for (const c of dev?.commits ?? []) for (const w of c.workItems) commitRefs.set(w, (commitRefs.get(w) ?? 0) + 1);
+  // Un PR que la persona abrió, revisó o fusionó también es trabajo en su Task.
+  for (const p of dev?.prs ?? []) for (const w of p.workItems ?? []) commitRefs.set(w, (commitRefs.get(w) ?? 0) + 1);
 
   const batch = await createAzureReader(access).workItemsBatch(ids, ["System.Title", "System.TeamProject", "Microsoft.VSTS.Scheduling.CompletedWork"]);
   const tasks = batch.map((w) => {

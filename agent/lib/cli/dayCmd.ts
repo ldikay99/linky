@@ -14,7 +14,7 @@ import { readCalendarDay, type CalendarDay } from "../calendar/export.js";
 import { gmailDay, type MailItem } from "../mail/gmail.js";
 import { holidayName } from "../ripor/holidays.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
-import { devDay } from "./devCmd.js";
+import { devDay, devView } from "./devCmd.js";
 import { loadChatConfig } from "../chat/config.js";
 import { deliveredOn, myOpenTasks, renderDayMessage, type TaskLine } from "../chat/dayMessages.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
@@ -184,12 +184,7 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
       meet: e.meetUrl,
       evidencias: e.attachments.map((x) => ({ tipo: x.mime, titulo: x.title, url: x.url })),
     })),
-    desarrollo: dev
-      ? {
-          commits: dev.commits.map((c) => ({ repo: c.repo, commit: c.short, mensaje: c.message, url: c.url, tasks: c.workItems })),
-          prs: dev.prs.map((p) => ({ id: p.id, titulo: p.title, evento: p.event, repo: p.repo, url: p.url })),
-        }
-      : undefined,
+    desarrollo: dev ? devView(dev, azure.reports.flatMap((r) => r.items.map((i) => i.id))) : undefined,
     correosEnviados: mail ? mail.map((m) => ({ hora: m.time, asunto: m.subject, para: m.people, enlace: m.url })) : mail,
     ripor: riporReports
       ? {

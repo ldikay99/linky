@@ -53,7 +53,7 @@ export type Check = {
 };
 
 /** Partes que se pueden revisar por separado (`doctor --only <parte>`). "avisos" es lo que no es de un conector. */
-export const DOCTOR_PARTS = ["azure", "google", "ripor", "chat", "dev", "avisos"] as const;
+export const DOCTOR_PARTS = ["azure", "google", "ripor", "chat", "dev", "github", "avisos"] as const;
 export type DoctorPart = (typeof DOCTOR_PARTS)[number];
 
 /** La credencial no sirve, o el servicio no contestó: lo segundo no significa que la persona esté desconectada. */
@@ -314,13 +314,40 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
       );
     }
   }
+  // GitHub (opcional): cada cuenta conectada, con su acceso comprobado y su vencimiento si GitHub lo informa.
+  if (want("github")) {
+    const { GitHubAuthError, createGitHubClient, loadGitHubAccounts, readGitHubToken } = await import("../dev/github.js");
+    const accounts = await loadGitHubAccounts(opts.dataDir).catch(() => []);
+    if (accounts.length) {
+      const store = await resolveRiporSecretStore();
+      for (const acc of accounts) {
+        checks.push(
+          (async (): Promise<Check> => {
+            const area = `github ${acc.host}/${acc.login}`;
+            const fix = "npm run linky -- github connect";
+            const base = { cuenta: acc.login, ...(acc.expiresOn ? { vence: acc.expiresOn } : {}) };
+            try {
+              const token = await readGitHubToken(store, acc);
+              if (!token) return { area, ok: false, detail: "Sin su acceso guardado", fix, fallo: "falta", ...base };
+              await createGitHubClient({ host: acc.host, token }).ok("/user");
+              const soon = acc.expiresOn && Date.parse(`${acc.expiresOn}T23:59:59Z`) - Date.now() < 7 * 86_400_000;
+              const total = acc.emails.length + acc.extraEmails.length;
+              return { area, ok: !soon, detail: soon ? `El acceso vence el ${acc.expiresOn}: conéctala de nuevo` : `${total} correo${total === 1 ? "" : "s"} · ${acc.privados === "si" ? "con repos privados" : acc.privados === "segun-el-token" ? "los repos que le diste" : "solo repos públicos"}`, ...(soon ? { fix, fallo: "revisar" as const } : {}), ...base };
+            } catch (e) {
+              return { area, ok: false, detail: errorLine(e, 200), fix, fallo: e instanceof GitHubAuthError ? "vencida" : "sin_respuesta", ...base };
+            }
+          })(),
+        );
+      }
+    }
+  }
   if (want("avisos")) checks.push(linkyUpdateCheck());
 
   // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
   // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
   const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...(ical?.ok ? ["google"] : [])]);
   const done = (await Promise.all(checks)).filter((c) => c !== null);
-  return { ok: done.filter((c) => !informative.has(c.area)).every((c) => c.ok), checks: done };
+  return { ok: done.filter((c) => !informative.has(c.area) && !c.area.startsWith("github ")).every((c) => c.ok), checks: done };
 }
 
 /** ¿Hay arreglos nuevos de Linky en el repo remoto? (quien clonó no se entera solo). Solo lectura: git fetch. */

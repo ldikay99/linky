@@ -3,7 +3,20 @@ import { createAzureReader, type AzureCredentials } from "../azure/http.js";
 import { zonedToUtc } from "../calendar/ics.js";
 import { DAY_MS } from "../planning/dates.js";
 
-export type PullRequestItem = { id: number; title: string; status: string; repo: string; project: string; url: string; event: "creado" | "cerrado" };
+export type PullRequestItem = {
+  id: number;
+  title: string;
+  status: string;
+  repo: string;
+  project: string;
+  url: string;
+  event: "creado" | "cerrado" | "fusionado" | "revisado";
+  source?: "azure" | "github";
+  privado?: boolean;
+  account?: string;
+  /** Tasks y HU que menciona (AB#123 en el título, la rama o la descripción). */
+  workItems?: number[];
+};
 
 /** Proyectos de Azure de una organización a partir de las URLs web de los repos locales. */
 export function azureProjectsFromBases(bases: string[], organizationUrl: string): string[] {

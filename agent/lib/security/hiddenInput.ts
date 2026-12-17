@@ -8,7 +8,7 @@ import { stdin as input, stdout as output, stderr } from "node:process";
 export async function readHiddenPrompt(prompt: string): Promise<string> {
   if (!input.isTTY) {
     throw new Error(
-      "No hay terminal para la entrada oculta: pasa el valor por la variable de un solo uso del comando (LINKY_AZURE_PAT_INPUT, LINKY_RIPOR_SESSION_INPUT o LINKY_CALENDAR_ICAL_INPUT).",
+      "No hay terminal para la entrada oculta: pasa el valor por la variable de un solo uso del comando (LINKY_AZURE_PAT_INPUT, LINKY_RIPOR_SESSION_INPUT, LINKY_CALENDAR_ICAL_INPUT o LINKY_GITHUB_TOKEN_INPUT).",
     );
   }
 

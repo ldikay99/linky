@@ -435,7 +435,7 @@ export async function riporSuggestion(a: Argv, profile: RiporProfile, dataDir?: 
     return undefined;
   });
   for (const err of dev?.errores ?? []) warnings.push(`PRs no leídos de ${err}`);
-  const evidenciasAlternativas = dev?.prs.map((p) => ({ url: p.url, titulo: p.title, motivo: `PR ${p.event} ese día` })) ?? [];
+  const evidenciasAlternativas = dev?.prs.map((p) => ({ url: p.url, titulo: p.title, motivo: `PR ${p.event} ese día${p.privado ? " (repositorio privado: solo lo abre quien tenga acceso)" : ""}` })) ?? [];
   return { dateYmd, ...base, evidenciasAlternativas, avisos: warnings };
 }
 

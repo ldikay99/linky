@@ -43,6 +43,7 @@ import { runCalendarCommand } from "./calendarCmd.js";
 import { runChatCommand } from "./chatCmd.js";
 import { runDay } from "./dayCmd.js";
 import { runDevCommand } from "./devCmd.js";
+import { runGitHubCommand } from "./githubCmd.js";
 import { DOCTOR_PARTS, runDoctor, type DoctorPart } from "./doctorCmd.js";
 import { runGoogleCommand } from "./googleCmd.js";
 import { runMailCommand } from "./mailCmd.js";
@@ -504,6 +505,7 @@ const GROUPS: Record<string, (sub: string | undefined) => Promise<void>> = {
   calendar: (sub) => runCalendarCommand(sub, a, dataDir),
   chat: (sub) => runChatCommand(sub, a, dataDir),
   dev: (sub) => runDevCommand(sub, a, dataDir),
+  github: (sub) => runGitHubCommand(sub, a, dataDir),
   google: (sub) => runGoogleCommand(sub, a, dataDir),
   mail: (sub) => runMailCommand(sub, a, dataDir),
   secrets: (sub) => runSecretsCommand(sub, a, dataDir),
