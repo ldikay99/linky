@@ -315,16 +315,20 @@ describe.each(BACKENDS)("sesiones (%s)", (backend) => {
   });
 
   it("vencimiento absoluto: aunque se use sin parar, la sesión se cierra al cumplir su duración", async () => {
-    const a = await makeApp(backend, "multi", { sessionMs: 1_500, idleMs: 60_000 }, FAST, true);
+    // La sesión nace entre `antes` y `despues`: se usa hasta un segundo antes de que pueda vencer (un equipo lento no
+    // la alcanza a vencer a mitad de uso) y se comprueba cerrada cuando ya venció con seguridad.
+    const sessionMs = 2_500;
+    const a = await makeApp(backend, "multi", { sessionMs, idleMs: 60_000 }, FAST, true);
     await bootstrapAdmin(a);
     const b = new Browser(a);
+    const antes = Date.now();
     expect((await b.login("admin@empresa.co", GOOD)).status).toBe(200);
-    const until = Date.now() + 1_200;
-    while (Date.now() < until) {
+    const despues = Date.now();
+    while (Date.now() < antes + sessionMs - 1_000) {
       expect((await b.req("GET", "/api/session")).status).toBe(200);
       await sleep(200);
     }
-    await sleep(600);
+    await sleep(Math.max(0, despues + sessionMs + 300 - Date.now()));
     expect((await b.req("GET", "/api/session")).status).toBe(401);
   });
 
