@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { PDFDocument } from "@cantoo/pdf-lib";
-import type { Browser as Chromium, Page } from "playwright-core";
+import type { Browser as Chromium, Frame, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { buildDocument } from "../server/documents/index.js";
 import { encodePng } from "../server/files/extract/images.js";
@@ -27,6 +27,8 @@ import { closeTestStores } from "./stores.js";
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** El reproductor de láminas ya se pintó y responde: lo dice él mismo (en la presentación que se descarga, sin el nombre de la herramienta). */
+const ready = (x: Page | Frame) => x.locator("html:is([data-linky-listo],[data-lista])").waitFor({ state: "attached" });
 let browser: Chromium | null = null;
 let dist = "";
 let builtDir: string | null = null;
@@ -154,6 +156,7 @@ describe("una presentación de Linky en HTML", () => {
     cleanup.push(() => c.close());
     const p = await c.newPage();
     await p.goto(url);
+    await ready(p);
     const at = () => p.locator(".cuenta").textContent().then((t) => Number.parseInt(t!));
     for (const [key, n] of [["ArrowRight", 2], [" ", 3], ["PageDown", 4], ["ArrowLeft", 3], ["End", ALL.length], ["Home", 1], ["ArrowRight", 2]] as const) {
       await p.keyboard.press(key);
@@ -339,12 +342,13 @@ describe("una página ajena en el visor", () => {
       const viewer = page.getByRole("dialog", { name: "Visor de archivos" });
       const f = await look("balance.html", Buffer.from(REVEAL));
       await f.getByRole("heading", { name: "Balance del área" }).waitFor();
+      await ready(f);
       expect(await f.getByRole("heading", { name: "Cifras" }).isVisible()).toBe(false);
       await shot(page, `visor-reveal-${name}`);
       await f.getByRole("button", { name: "Siguiente" }).click();
       await f.getByRole("button", { name: "Siguiente" }).click();
+      await expect.poll(() => f.getByRole("status").innerText()).toBe("3 / 4");
       expect(await f.getByRole("heading", { name: "Cifras" }).isVisible()).toBe(true);
-      expect(await f.getByRole("status").innerText()).toBe("3 / 4");
       expect(await f.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
       expect(await viewer.locator(".v-web__notes").innerText()).toContain("Le faltan 3 archivos que no vienen adentro");
       await viewer.locator(".v-web__notes summary").click();
@@ -359,7 +363,7 @@ describe("una página ajena en el visor", () => {
       await viewer.getByRole("button", { name: "Cerrar" }).click();
       // Una hecha por Linky se ve con su propio diseño y su propia barra.
       const g = await look("plan.html", own);
-      await g.locator(".cuenta").waitFor();
+      await ready(g);
       await g.getByRole("button", { name: "Siguiente" }).click();
       await expect.poll(() => g.locator(".cuenta").textContent()).toBe("2 / 6");
       expect(await g.getByRole("button", { name: "Imprimir o guardar en PDF" }).isVisible()).toBe(false);
