@@ -326,6 +326,39 @@ class Writer {
   }
 }
 
+/** Unas piezas sueltas (tabla, gráfica, diagrama, imagen, firmas) para coserlas en un Word ajeno: su XML, sus partes y los estilos que usan. */
+export async function wordPiece(doc: DocIR, width: number, assets: Assets): Promise<{ body: string; rels: Rel[]; files: Files; styles: Record<string, string> }> {
+  const w = new Writer(doc, 1, assets);
+  const base = w.rels.length;
+  Object.assign(w.page, { textW: width, textTwips: Math.round(width * 20) });
+  let body = doc.secciones.flatMap((s) => s.bloques.map((b) => w.block(b))).join("");
+  const files: Files = {};
+  for (const m of w.media.values()) files[`word/${m.file}`] = m.bytes;
+  for (const [i, chart] of w.charts.entries()) {
+    await breathe();
+    Object.assign(files, chartFiles(chart, i + 1, doc, new Date()));
+    w.rels.push({ id: `rIdChart${i + 1}`, type: REL.chart, target: `charts/chart${i + 1}.xml` });
+  }
+  // Con nombre propio para no chocar con un estilo de la persona que se llame igual y se vea distinto.
+  const styles: Record<string, string> = {};
+  for (const m of w.styles().matchAll(/<w:style w:type="paragraph" w:styleId="(Caption|Source|TableText)">[\s\S]*?<\/w:style>/g)) {
+    const id = `Datos${m[1]}`;
+    styles[id] = m[0].replace(`w:styleId="${m[1]}"`, `w:styleId="${id}"`).replace(/<w:name w:val="[^"]*"\/>/, `<w:name w:val="Datos ${m[1] === "Caption" ? "título" : m[1] === "Source" ? "fuente" : "tabla"}"/>`);
+    body = body.replaceAll(`<w:pStyle w:val="${m[1]}"/>`, `<w:pStyle w:val="${id}"/>`);
+  }
+  return { body: body.replaceAll('<w:pStyle w:val="Normal"/>', ""), rels: w.rels.slice(base), files, styles };
+}
+
+/** Una gráfica nativa con su libro de datos adentro. */
+function chartFiles(chart: ChartIR, n: number, doc: DocIR, created: Date): Files {
+  const wb = chartWorkbook(chart, { lang: doc.idioma, author: doc.autor, created, theme: doc.tema });
+  return {
+    [`word/embeddings/Microsoft_Excel_Sheet${n}.xlsx`]: wb.bytes,
+    [`word/charts/chart${n}.xml`]: chartXml(chart, wb.refs, { lang: doc.idioma, theme: doc.tema, showTitle: false, external: "rId1" }),
+    [`word/charts/_rels/chart${n}.xml.rels`]: relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${n}.xlsx` }]),
+  };
+}
+
 export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: { scale?: number; pages?: number; assets?: Assets } = {}): Promise<Buffer> {
   const lang = doc.idioma;
   const files: Files = {};
@@ -345,10 +378,7 @@ export async function buildDocx(doc: DocIR, payload: unknown, created: Date, o: 
   for (const [i, chart] of w.charts.entries()) {
     const n = i + 1;
     await breathe();
-    const wb = chartWorkbook(chart, { lang, author: doc.autor, created, theme: doc.tema });
-    files[`word/embeddings/Microsoft_Excel_Sheet${n}.xlsx`] = wb.bytes;
-    files[`word/charts/chart${n}.xml`] = chartXml(chart, wb.refs, { lang, theme: doc.tema, showTitle: false, external: "rId1" });
-    files[`word/charts/_rels/chart${n}.xml.rels`] = relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${n}.xlsx` }]);
+    Object.assign(files, chartFiles(chart, n, doc, created));
     overrides.push([`/word/charts/chart${n}.xml`, CT.chart]);
     w.rels.push({ id: `rIdChart${n}`, type: REL.chart, target: `charts/chart${n}.xml` });
   }

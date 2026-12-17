@@ -157,6 +157,30 @@ const notesXml = (text: string, l: Lang) =>
     .map((t) => `<a:p>${t.trim() ? `<a:r><a:rPr lang="${locale(l)}"/><a:t>${esc(plain(t))}</a:t></a:r>` : `<a:endParaRPr lang="${locale(l)}"/>`}</a:p>`)
     .join("")}</p:txBody></p:sp></p:spTree></p:cSld><p:clrMapOvr><a:masterClrMapping/></p:clrMapOvr></p:notes>`;
 
+/** Piezas de una lámina para pegarlas en una presentación ajena. */
+export async function slidePiece(els: SlideEl[], doc: DocIR, assets: Assets): Promise<{ body: string; rels: Rel[]; files: Files }> {
+  const w = new SlideWriter(doc.tema, doc.idioma, assets);
+  const body = els.map((x) => w.element(x)).join("");
+  const files: Files = {};
+  const rels = w.uses.rels.slice(1);
+  for (const [i, { rid, chart }] of w.uses.charts.entries()) {
+    await breathe();
+    Object.assign(files, chartFiles(chart, i + 1, doc, new Date(), Boolean(chart.titulo)));
+    rels.push({ id: rid, type: REL.chart, target: `../charts/chart${i + 1}.xml` });
+  }
+  for (const { file } of w.uses.images) files[`ppt/media/${file}`] = [...assets.values()][Number(/\d+/.exec(file)![0]) - 1].bytes;
+  return { body, rels, files };
+}
+
+function chartFiles(chart: ChartIR, n: number, doc: DocIR, created: Date, showTitle: boolean): Files {
+  const wb = chartWorkbook(chart, { lang: doc.idioma, author: doc.autor, created, theme: doc.tema });
+  return {
+    [`ppt/embeddings/Microsoft_Excel_Sheet${n}.xlsx`]: wb.bytes,
+    [`ppt/charts/chart${n}.xml`]: chartXml(chart, wb.refs, { lang: doc.idioma, theme: doc.tema, showTitle, external: "rId1", scale: CHART_SCALE }),
+    [`ppt/charts/_rels/chart${n}.xml.rels`]: relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${n}.xlsx` }]),
+  };
+}
+
 export async function buildPptx(doc: DocIR, payload: unknown, created: Date, assets: Assets = new Map()): Promise<Buffer> {
   const files: Files = {};
   const lang = doc.idioma;
@@ -187,11 +211,8 @@ export async function buildPptx(doc: DocIR, payload: unknown, created: Date, ass
     const srels = w.uses.rels;
     for (const { rid, chart } of w.uses.charts) {
       chartNo++;
-      const wb = chartWorkbook(chart, { lang, author: doc.autor, created, theme });
-      files[`ppt/embeddings/Microsoft_Excel_Sheet${chartNo}.xlsx`] = wb.bytes;
       const showTitle = Boolean(chart.titulo) && plain(chart.titulo!) !== plain(s.titulo);
-      files[`ppt/charts/chart${chartNo}.xml`] = chartXml(chart, wb.refs, { lang, theme, showTitle, external: "rId1", scale: CHART_SCALE });
-      files[`ppt/charts/_rels/chart${chartNo}.xml.rels`] = relsXml([{ id: "rId1", type: REL.package, target: `../embeddings/Microsoft_Excel_Sheet${chartNo}.xlsx` }]);
+      Object.assign(files, chartFiles(chart, chartNo, doc, created, showTitle));
       overrides.push([`/ppt/charts/chart${chartNo}.xml`, CT.chart]);
       srels.push({ id: rid, type: REL.chart, target: `../charts/chart${chartNo}.xml` });
     }

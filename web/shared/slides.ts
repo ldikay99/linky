@@ -167,12 +167,12 @@ function poster(c: Ctx, s: SlideIR, kind: "portada" | "seccion" | "cierre"): str
 }
 
 /** Columnas con su encabezado; en una comparación, cada una es una tarjeta de su color. */
-function columns(c: Ctx, s: SlideIR, top: number, cards: boolean) {
-  const { margin, w, foot } = SLIDE;
+function columns(c: Ctx, s: SlideIR, area: Box, cards: boolean) {
+  const top = area.y;
   const cols = s.columnas ?? [];
   const gap = cards ? 22 : 36;
-  const cw = (w - margin * 2 - gap * (cols.length - 1)) / cols.length;
-  const h = foot - top - 12;
+  const cw = (area.w - gap * (cols.length - 1)) / cols.length;
+  const h = area.h - 4;
   const pad = cards ? 16 : 0;
   const head = cards ? 40 : cols.some((x) => x.titulo) ? 32 : 0;
   // La misma letra en todas: columnas con letras distintas se ven como un error.
@@ -187,7 +187,7 @@ function columns(c: Ctx, s: SlideIR, top: number, cards: boolean) {
   });
   const card = cards ? Math.min(h, head + pad * 2 + Math.max(...filled.map((p) => parasHeight(p, cw - pad * 2)), 130)) : h;
   cols.forEach((x, i) => {
-    const left = margin + i * (cw + gap);
+    const left = area.x + i * (cw + gap);
     const color = x.color ?? c.theme.series[i % c.theme.series.length];
     if (cards) {
       c.els.push({ k: "box", name: "Tarjeta", fill: mix(color, c.theme.paper, 0.9), x: left, y: top, w: cw, h: card });
@@ -200,23 +200,23 @@ function columns(c: Ctx, s: SlideIR, top: number, cards: boolean) {
 }
 
 /** Cifras que se ven desde el fondo de la sala, cada una con lo que significa. */
-function figures(c: Ctx, s: SlideIR, top: number) {
-  const { margin, w, foot } = SLIDE;
+function figures(c: Ctx, s: SlideIR, area: Box) {
+  const { x: margin, y: top } = area;
   const list = s.cifras ?? [];
-  const h = foot - top - 12;
+  const h = area.h - 4;
   if (list.length === 1) {
     const [x] = list;
-    const size = [120, 104, 88, 72, 60].find((z) => textWidth(x.valor, z, true) <= w - margin * 2) ?? 48;
-    const label = fit((z) => [one(x.texto, z, c.theme.ink), ...(x.nota ? [one(x.nota, z - 6, c.theme.muted, { gap: 8 })] : [])], 720, 120, [26, 24, 22, 20]);
+    const size = [120, 104, 88, 72, 60].find((z) => textWidth(x.valor, z, true) <= area.w) ?? 48;
+    const label = fit((z) => [one(x.texto, z, c.theme.ink), ...(x.nota ? [one(x.nota, z - 6, c.theme.muted, { gap: 8 })] : [])], Math.min(720, area.w), 120, [26, 24, 22, 20]);
     const y = top + Math.max(0, (h - size * LEAD - label.h - 10) / 2) - 10;
-    text(c, "Cifra", { x: margin, y, w: w - margin * 2, h: size * LEAD }, [one(x.valor, size, x.color ? readable(x.color) : c.theme.accent, { bold: true })]);
-    text(c, "Significado", { x: margin + 4, y: y + size * LEAD + 8, w: 720, h: label.h + 4 }, label.paras);
+    text(c, "Cifra", { x: margin, y, w: area.w, h: size * LEAD }, [one(x.valor, size, x.color ? readable(x.color) : c.theme.accent, { bold: true })]);
+    text(c, "Significado", { x: margin + 4, y: y + size * LEAD + 8, w: Math.min(720, area.w), h: label.h + 4 }, label.paras);
     return;
   }
   const per = list.length <= 4 ? list.length : Math.ceil(list.length / 2);
   const rows = Math.ceil(list.length / per);
   const gap = 20;
-  const cw = (w - margin * 2 - gap * (per - 1)) / per;
+  const cw = (area.w - gap * (per - 1)) / per;
   const most = Math.min(rows > 1 ? 180 : 250, (h - gap * (rows - 1)) / rows);
   const size = [56, 50, 44, 38, 32, 28].find((z) => list.every((x) => textWidth(x.valor, z, true) <= cw - 36)) ?? 24;
   const label = (x: (typeof list)[number], z: number): Para[] => [one(x.texto, z, c.theme.ink), ...(x.nota ? [one(x.nota, z - 4, c.theme.muted, { gap: 4 })] : [])];
@@ -250,19 +250,57 @@ function quote(c: Ctx, s: SlideIR): void {
 }
 
 /** Índice de la presentación: números grandes y una línea por tema. */
-function agenda(c: Ctx, s: SlideIR, top: number) {
-  const { margin, w, foot } = SLIDE;
+function agenda(c: Ctx, s: SlideIR, area: Box) {
   const items = s.puntos;
   const cols = items.length > 6 ? 2 : 1;
   const per = Math.ceil(items.length / cols);
-  const cw = (w - margin * 2 - 40 * (cols - 1)) / cols;
-  const step = Math.min(76, (foot - top - 8) / per);
+  const cw = (area.w - 40 * (cols - 1)) / cols;
+  const step = Math.min(76, area.h / per);
   const size = [26, 24, 22, 20, 18, 16, 14].find((z) => items.every((t) => wrapText(plain(t), z, cw - 60).length * z * LEAD <= step - 8)) ?? 14;
   items.forEach((t, i) => {
-    const [x, y] = [margin + Math.floor(i / per) * (cw + 40), top + (i % per) * step];
+    const [x, y] = [area.x + Math.floor(i / per) * (cw + 40), area.y + (i % per) * step];
     text(c, "Número", { x, y, w: 48, h: step - 8 }, [one(String(i + 1), size + 6, c.theme.accent, { bold: true })], { anchor: "ctr" });
     text(c, "Tema", { x: x + 54, y, w: cw - 54, h: step - 8 }, [one(t, size, c.theme.ink)], { anchor: "ctr" });
   });
+}
+
+/** Lo que va debajo del título, en la caja que se le dé: la de Linky o la de la plantilla de la persona. */
+function body(c: Ctx, s: SlideIR, room: Box) {
+  // La conclusión va abajo, en su recuadro: es lo que la gente debe llevarse.
+  let bottom = room.y + room.h;
+  if (s.conclusion) {
+    const f = fit((size) => [one(s.conclusion!, size, c.theme.ink, { bold: true })], room.w - 36, 60, [18, 16, 15, 14]);
+    const bh = f.h + 18;
+    bottom -= bh;
+    c.els.push({ k: "box", name: "Recuadro", fill: c.theme.callout, x: room.x, y: bottom, w: room.w, h: bh });
+    c.els.push({ k: "box", name: "Acento", fill: c.theme.accent, x: room.x, y: bottom, w: 5, h: bh });
+    text(c, "Conclusión", { x: room.x + 20, y: bottom, w: room.w - 36, h: bh }, f.paras, { anchor: "ctr" });
+    bottom -= 14;
+  }
+  const area: Box = { ...room, h: bottom - room.y };
+  if (s.diseno === "agenda") agenda(c, s, area);
+  else if (s.cifras?.length) figures(c, s, area);
+  else if (s.columnas?.length) columns(c, s, area, s.diseno === "comparacion");
+  else if (!hasVisual(s)) points(c, s.puntos, area, s.puntos.length <= 3 ? 28 : 26);
+  else if (!s.puntos.length) visual(c, s, area);
+  else {
+    const tw = Math.min(330, area.w * 0.4);
+    const left = s.imagen?.alinear === "izquierda";
+    points(c, s.puntos, { ...area, x: left ? area.x + area.w - tw : area.x, w: tw }, 24);
+    visual(c, s, { ...area, x: left ? area.x : area.x + tw + 30, w: area.w - tw - 30 });
+  }
+}
+
+/** Solo el contenido de una lámina, para pegarlo en una presentación que ya tiene su diseño. */
+export function layoutBody(s: SlideIR, d: DocIR, room: Box): { els: SlideEl[]; issues: string[] } {
+  const c: Ctx = { d, theme: d.tema, lang: d.idioma, n: 1, els: [], issues: [] };
+  if (s.cita) {
+    const f = fit((size) => [one(`«${s.cita!.texto}»`, size, c.theme.ink, { italic: true })], room.w - 40, room.h - 50, [32, 28, 26, 24, 22, 20]);
+    text(c, "Cita", { x: room.x + 24, y: room.y + 8, w: room.w - 40, h: f.h + 4 }, f.paras);
+    c.els.push({ k: "box", name: "Acento", fill: c.theme.accent, x: room.x, y: room.y + 10, w: 6, h: f.h });
+    if (s.cita.autor) text(c, "Autor de la cita", { x: room.x + 24, y: room.y + f.h + 20, w: room.w - 40, h: 24 }, [one(`— ${s.cita.autor}`, 18, c.theme.muted)]);
+  } else body(c, s, room);
+  return { els: c.els, issues: c.issues };
 }
 
 export function layoutSlide(s: SlideIR, d: DocIR, index: number): LaidSlide {
@@ -285,29 +323,7 @@ export function layoutSlide(s: SlideIR, d: DocIR, index: number): LaidSlide {
     return done(c.theme.paper);
   }
   const top = heading(c, s);
-  const visualOnly = hasVisual(s) && !s.puntos.length;
-  // La conclusión va abajo, en su recuadro: es lo que la gente debe llevarse.
-  let bottom = foot - 8;
-  if (s.conclusion) {
-    const f = fit((size) => [one(s.conclusion!, size, c.theme.ink, { bold: true })], w - margin * 2 - 36, 60, [18, 16, 15, 14]);
-    const bh = f.h + 18;
-    bottom -= bh;
-    c.els.push({ k: "box", name: "Recuadro", fill: c.theme.callout, x: margin, y: bottom, w: w - margin * 2, h: bh });
-    c.els.push({ k: "box", name: "Acento", fill: c.theme.accent, x: margin, y: bottom, w: 5, h: bh });
-    text(c, "Conclusión", { x: margin + 20, y: bottom, w: w - margin * 2 - 36, h: bh }, f.paras, { anchor: "ctr" });
-    bottom -= 14;
-  }
-  const area: Box = { x: margin, y: top, w: w - margin * 2, h: bottom - top };
-  if (s.diseno === "agenda") agenda(c, s, top);
-  else if (s.cifras?.length) figures(c, s, top);
-  else if (s.columnas?.length) columns(c, s, top, s.diseno === "comparacion");
-  else if (visualOnly) visual(c, s, area);
-  else if (hasVisual(s)) {
-    const tw = 330;
-    const left = s.imagen?.alinear === "izquierda";
-    points(c, s.puntos, { ...area, x: left ? area.x + area.w - tw : area.x, w: tw }, 24);
-    visual(c, s, { ...area, x: left ? area.x : area.x + tw + 30, w: area.w - tw - 30 });
-  } else points(c, s.puntos, area, s.puntos.length <= 3 ? 28 : 26);
+  body(c, s, { x: margin, y: top, w: w - margin * 2, h: foot - 8 - top });
   footer(c);
   return done(c.theme.paper);
 }

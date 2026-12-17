@@ -1,0 +1,61 @@
+/**
+ * Abre y cambia un archivo que subió la persona, en un hilo aparte con tiempo y memoria acotados (ver files/isolate.ts): si está
+ * dañado o es una trampa, solo muere este hilo. Corre directo en Node: solo importa paquetes y archivos `.ts`.
+ */
+import { parentPort, workerData } from "node:worker_threads";
+import type { Change, Fragment } from "./common.ts";
+import type { ChartInfo } from "./charts.ts";
+import { contentOf, type Content } from "./content.ts";
+import { editExcel, excelCharts, outlineExcel, sheetData } from "./excel.ts";
+import { EditError, Package } from "./package.ts";
+import { editPdf, pdfInfo, type PdfJob } from "./pdf.ts";
+import { asPresentation, deckCharts, deckInfo, editPowerPoint, keepOnly, outlinePowerPoint, slideCount } from "./powerpoint.ts";
+import { hostLook, type HostLook } from "./theme.ts";
+import { editWord, outlineWord, wordCharts, wordWidth } from "./word.ts";
+
+export type OfficeKind = "docx" | "xlsx" | "pptx";
+export type EditJob =
+  | { op: "leer"; kind: OfficeKind; full?: boolean; only?: string }
+  | { op: "contenido"; kind: OfficeKind }
+  | { op: "datos"; kind: OfficeKind; sheet?: string }
+  | { op: "cambiar"; kind: OfficeKind; changes: Change[]; fragments: Array<Fragment | null>; /** Deja solo las láminas nuevas. */ template?: boolean }
+  | { op: "pdf"; job: PdfJob };
+export type Info = { look: HostLook; width?: number; charts: Array<ChartInfo & { ref: string }>; deck?: ReturnType<typeof deckInfo>; sheet?: ReturnType<typeof sheetData> };
+export type EditResult =
+  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[] }
+  | { ok: false; why: string };
+
+async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promise<EditResult> {
+  if (job.op === "pdf") return job.job.accion === "leer" ? { ok: true, ...(await pdfInfo(bytes)) } : { ok: true, ...(await editPdf(bytes, job.job, others)) };
+  const pkg = new Package(bytes);
+  if (job.op === "leer") return { ok: true, outline: outlineOf(pkg, job.kind, { full: job.full, only: job.only }) };
+  if (job.op === "contenido") return { ok: true, content: contentOf(pkg, job.kind) };
+  if (job.op === "datos")
+    return {
+      ok: true,
+      info: {
+        look: hostLook(pkg, job.kind),
+        charts: job.kind === "docx" ? wordCharts(pkg) : job.kind === "xlsx" ? excelCharts(pkg) : deckCharts(pkg),
+        ...(job.kind === "docx" ? { width: wordWidth(pkg) } : {}),
+        ...(job.kind === "pptx" ? { deck: deckInfo(pkg) } : {}),
+        ...(job.kind === "xlsx" ? { sheet: sheetData(pkg, job.sheet) } : {}),
+      },
+    };
+  let done: string[];
+  let pending = 0;
+  if (job.kind === "docx") done = editWord(pkg, job.changes, job.fragments);
+  else if (job.kind === "xlsx") ({ done, pending } = editExcel(pkg, job.changes, job.fragments));
+  else {
+    done = editPowerPoint(pkg, job.changes, job.fragments);
+    if (job.template) (keepOnly(pkg, job.changes.length), asPresentation(pkg));
+  }
+  const changed = pkg.changed();
+  return { ok: true, bytes: pkg.save(), done, pending, changed, outline: outlineOf(pkg, job.kind, {}), ...(job.kind === "pptx" ? { size: { unidad: "diapositiva", n: slideCount(pkg) } } : {}) };
+}
+const outlineOf = (pkg: Package, kind: OfficeKind, o: { full?: boolean; only?: string }) => (kind === "docx" ? outlineWord(pkg, o) : kind === "xlsx" ? outlineExcel(pkg, o) : outlinePowerPoint(pkg, o));
+
+const { bytes, job, others } = workerData as { bytes: Uint8Array; job: EditJob; others?: Uint8Array[] };
+run(bytes, job, others ?? []).then(
+  (r) => parentPort!.postMessage(r),
+  (e: Error) => parentPort!.postMessage({ ok: false, why: e instanceof EditError ? e.message : e.name === "BadXml" || /invalid|corrupt|parse/i.test(e.message) ? "el archivo está dañado o tiene una forma que no se puede cambiar sin riesgo" : `no se pudo cambiar: ${e.name}`, ...(process.env.LINKY_DEBUG_EDIT ? { stack: e.stack } : {}) } as EditResult),
+);

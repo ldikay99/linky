@@ -11,6 +11,7 @@ import type { Files } from "../files/files.js";
 import type { FileDoc, FileDocBody, UserRow } from "../store/db.js";
 import { buildDocument, contentOf, parseSpec, type Built } from "./build.js";
 import { ACTIONS, applyChanges, type Change } from "./change.js";
+import { changePdf, changeUploaded, contentUploaded, fromTemplate, outlineUploaded, type Edited, type Uploaded } from "./edit/index.js";
 import { readEmbedded } from "./ooxml.js";
 import { outline, pieces, readPieces, same, titleOf } from "./pieces.js";
 import { chartTable } from "./plain.js";
@@ -35,6 +36,7 @@ export const DOCUMENT_LABELS: Record<string, string> = {
   diagrama_crear: "Dibujando el diagrama",
   documento_cambiar: "Cambiando el documento",
   documento_leer: "Leyendo el documento",
+  pdf_cambiar: "Trabajando el PDF",
 };
 
 const MEDIA: Record<DocFormat, { mediaType: string; kind: FileKind }> = {
@@ -100,8 +102,16 @@ async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: Fil
   };
 }
 
-/** El documento pedido (o el último de la conversación) con su contenido, si lo armó Linky. */
-async function open(ctx: DocContext, id: unknown): Promise<{ id: string; name: string; doc: FileDoc | null; spec: DocSpec; who: { author: string; today?: string } }> {
+type Opened = { id: string; name: string; doc: FileDoc | null; spec: DocSpec; who: { author: string; today?: string } };
+/** El documento pedido, con su contenido: solo si lo armó Linky. */
+async function open(ctx: DocContext, id: unknown): Promise<Opened> {
+  const f = await openAny(ctx, id);
+  if ("file" in f) throw expected(`«${f.file.name}» lo subió la persona o se editó por fuera: no tiene piezas que traer. Léelo y usa sus datos.`, 422);
+  return f;
+}
+
+/** El documento pedido (o el último de la conversación): el que armó Linky, o el archivo de la persona tal cual. */
+async function openAny(ctx: DocContext, id: unknown): Promise<Opened | { file: Uploaded; doc: FileDoc | null }> {
   const wanted = typeof id === "string" && id.trim() ? id.trim() : await ctx.files.lastDocument(ctx.user.id, ctx.conversationId);
   if (!wanted) throw expected("En esta conversación todavía no hay un documento creado.", 404);
   const f = await ctx.files.read(ctx.user.id, wanted);
@@ -112,7 +122,7 @@ async function open(ctx: DocContext, id: unknown): Promise<{ id: string; name: s
   // Un documento anterior a las versiones, o uno de Linky que la persona volvió a subir sin cambios.
   const format = (["docx", "xlsx", "pptx"] as const).find((k) => MEDIA[k].mediaType === f.row.mediaType);
   const e = format && embedded(f.bytes, format);
-  if (!e) throw expected(`«${f.row.name}» no es un documento creado aquí: lo subió la persona o se editó por fuera.`, 422);
+  if (!e) return { file: { id: wanted, name: f.row.name, mediaType: f.row.mediaType, bytes: f.bytes }, doc };
   return { id: wanted, name: f.row.name, doc, spec: docSpec.parse(withCover(e.spec)), who: { author: e.autor, today: e.fecha } };
 }
 
@@ -171,8 +181,66 @@ async function newest(ctx: DocContext, id: string): Promise<{ id: string; versio
   return own && last && last.id !== id ? last : null;
 }
 
+const stale = (later: { version: number }, id: string) => `se cambió la última versión (${later.version}), no la del id ${id}; para partir de una anterior usa «volver»`;
+const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: process.env.LINKY_TZ || "America/Bogota" }).format(new Date());
+
+/** Guarda el archivo cambiado de la persona como versión nueva del suyo. */
+async function deliverEdited(r: Edited, file: Uploaded | null, ctx: DocContext, o: { name?: string; base?: string } = {}): Promise<DocOutcome> {
+  const base = fileBase((o.name ?? file!.name).replace(/\.[a-z0-9]{1,8}$/i, "").replace(/ v\d+$/, ""));
+  const own = file && file.name.toLowerCase().endsWith(`.${r.ext}`) ? await ctx.files.adopt(ctx.user.id, file.id) : null;
+  const made: Array<{ id: string; nombre: string; version: number }> = [];
+  for (const f of r.files) {
+    const body: FileDocBody = { v: 1, autor: authorOf(ctx.user), fecha: today(), formato: r.ext, cambios: r.done, ...(r.size && !f.part ? { medida: r.size } : {}) };
+    // Las partes de un archivo dividido son archivos nuevos, no versiones suyas.
+    const { row, version } = await ctx.files.saveGenerated(ctx.user.id, ctx.conversationId, f.part ? fileBase(`${base} - ${f.part}`) : base, r.ext, f.bytes, { from: f.part ? null : own, body });
+    ctx.deliver?.({ file: { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size }, version, format: r.ext as DocFormat, ...(r.size && !f.part ? { size: r.size } : {}), ...(r.done.length ? { changes: r.done.slice(0, 12) } : {}) });
+    made.push({ id: row.id, nombre: row.name, version });
+  }
+  const outline = r.outline.join("\n");
+  return { ok: true, text: JSON.stringify({ ...made[0], ...(made.length > 1 ? { archivos: made } : {}), ...(o.base ? { base: o.base } : {}), ...(r.size ? { tamano: `${r.size.n} ${r.size.unidad}${r.size.n === 1 ? "" : "s"}` } : {}), ...(r.done.length ? { cambios: r.done } : {}), ...(r.notes.length ? { avisos: r.notes } : {}), ...(outline ? { esquema: outline.slice(0, 6_000) } : {}) }) };
+}
+
+/** Un cambio sobre el archivo de la persona: en su sitio, conservando su diseño, o rehecho en otro formato. */
+async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Promise<DocOutcome> {
+  const later = await newest(ctx, named.id);
+  const next = later ? await openAny(ctx, later.id) : null;
+  const file = next && "file" in next ? next.file : named;
+  const base = later ? stale(later, named.id) : undefined;
+  const back = typeof input.volver === "number" ? Math.trunc(input.volver) : 0;
+  const changes = (Array.isArray(input.cambios) ? input.cambios : []) as Change[];
+  for (const [i, c] of changes.entries()) if (!c || !(ACTIONS as readonly string[]).includes(c.accion)) throw expected(`cambio ${i + 1}: «accion» debe ser ${ACTIONS.join(", ")}.`, 422);
+  const who = { author: authorOf(ctx.user), today: today(), image: imagesOf(ctx.files, ctx.user.id) };
+  const done: string[] = [];
+  let now = file;
+  if (back > 0) {
+    const old = await ctx.files.olderVersion(ctx.user.id, file.id, back);
+    const f = old && (await ctx.files.read(ctx.user.id, old.fileId));
+    if (!old || !f) throw expected("No hay una versión anterior de ese archivo.", 422);
+    now = { ...file, bytes: f.bytes };
+    done.push(`Se volvió a la versión ${old.version}`);
+  }
+  let r: Edited | null = null;
+  if (changes.length) {
+    for (const c of changes) if (c.accion === "agregar" && c.valores?.de && !c.valores.nodo) c.valores = await borrow(c.valores, ctx);
+    r = await changeUploaded(now, changes, who);
+    now = { ...now, bytes: r.files[0].bytes };
+  }
+  const ext = file.name.split(".").pop()!.toLowerCase();
+  const format = typeof input.formato === "string" && (DOC_FORMATS as readonly string[]).includes(input.formato) ? (input.formato as DocFormat) : null;
+  if (format && format !== ext) {
+    const { spec, lost } = await contentUploaded(now, format);
+    const built = await buildDocument(ensureAllTotals(parseSpec(format === "pptx" ? withCover(spec) : spec)), who);
+    built.notes.push(`Se rehízo con el contenido de «${file.name}»: el diseño original (letra, colores, espacios) no se conserva${lost.length ? `, y no pasaron ${lost.join(", ")}` : ""}. Díselo a la persona.`);
+    return deliver(built, ctx, { name: typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : file.name.replace(/\.[a-z0-9]{1,8}$/i, ""), changes: [...done, ...(r?.done ?? []), `Formato: de ${ext} a ${format}`] });
+  }
+  if (!r && !done.length && !input.nombre) throw expected("Di qué cambia: «cambios», «formato», «volver» o «nombre».", 422);
+  const out: Edited = { ext, files: [{ bytes: now.bytes }], outline: r?.outline ?? [], ...(r?.size ? { size: r.size } : {}), notes: r?.notes ?? [], done: [...done, ...(r?.done ?? [])] };
+  return deliverEdited(out, file, ctx, { ...(typeof input.nombre === "string" && input.nombre.trim() ? { name: input.nombre.trim() } : {}), ...(base ? { base } : {}) });
+}
+
 async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
-  const named = await open(ctx, input.id);
+  const named = await openAny(ctx, input.id);
+  if ("file" in named) return changeTheirs(input, named.file, ctx);
   const later = await newest(ctx, named.id);
   const from = later ? await open(ctx, later.id) : named;
   const changes = [...(Array.isArray(input.cambios) ? input.cambios : [])] as Change[];
@@ -216,12 +284,16 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const name = typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : plainName(from.name);
   if (input.nombre) spec = { ...spec, nombre: fileBase(name) };
   const b = await buildDocument(spec, { ...from.who, image: imagesOf(ctx.files, ctx.user.id) });
-  return deliver(b, ctx, { name, from: back > 0 && source ? { ...source, fileId: source.fromId ?? source.fileId } : (from.doc ?? null), changes: done, ...(later ? { base: `se cambió la última versión (${later.version}), no la del id ${named.id}; para partir de una anterior usa «volver»` } : {}) });
+  return deliver(b, ctx, { name, from: back > 0 && source ? { ...source, fileId: source.fromId ?? source.fileId } : (from.doc ?? null), changes: done, ...(later ? { base: stale(later, named.id) } : {}) });
 }
 
 async function read(input: Input, ctx: DocContext): Promise<DocOutcome> {
-  const d = await open(ctx, input.id);
+  const d = await openAny(ctx, input.id);
   const refs = Array.isArray(input.en) ? input.en.map(String) : [];
+  if ("file" in d) {
+    const later = await newest(ctx, d.file.id);
+    return { ok: true, text: JSON.stringify({ id: d.file.id, nombre: d.file.name, ...(later ? { ultimaVersion: later.id } : {}), esquema: (await outlineUploaded(d.file, refs)).join("\n") }).slice(0, 60_000) };
+  }
   const versions = await ctx.files.versions(ctx.user.id, d.id);
   const later = await newest(ctx, d.id);
   const content = refs.includes("doc") ? { contenido: d.spec } : refs.length ? { contenido: readPieces(d.spec, refs) } : {};
@@ -244,6 +316,17 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
   try {
     if (name === "documento_cambiar") return await change(input, ctx);
     if (name === "documento_leer") return await read(input, ctx);
+    if (name === "pdf_cambiar") {
+      const f = await openPdf(ctx, input.id);
+      return await deliverEdited(await changePdf(f, Array.isArray(input.pasos) ? (input.pasos as Input[]) : [], imagesOf(ctx.files, ctx.user.id)), f, ctx, typeof input.nombre === "string" && input.nombre.trim() ? { name: input.nombre.trim() } : {});
+    }
+    if (name === "presentacion_crear" && typeof input.plantilla === "string" && input.plantilla.trim()) {
+      const t = await openAny(ctx, input.plantilla);
+      if (!("file" in t)) throw expected("Esa presentación la creó Linky: cámbiala con documento_cambiar.", 422);
+      const deck = withCover(input) as { titulo?: unknown; nombre?: unknown; diapositivas?: Array<Record<string, unknown>> };
+      const r = await fromTemplate(t.file, deck.diapositivas ?? [], { author: authorOf(ctx.user), today: today(), image: imagesOf(ctx.files, ctx.user.id) });
+      return await deliverEdited(r, null, ctx, { name: String(deck.nombre ?? deck.titulo ?? "Presentación") });
+    }
     const asked = { ...input, formato: input.formato ?? DEFAULT[name] };
     if (Array.isArray(input.secciones)) for (const s of input.secciones as Array<{ bloques?: unknown }>) if (Array.isArray(s?.bloques)) s.bloques = await Promise.all(s.bloques.map((b: Record<string, unknown>) => (b?.de ? borrow(b, ctx) : b)));
     if (Array.isArray(input.diapositivas)) for (const s of input.diapositivas as Array<Record<string, unknown>>) for (const k of ["diagrama", "grafica", "imagen"]) {
@@ -261,6 +344,14 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
     if (e instanceof SpecError) return { ok: false, text: e.message };
     throw e;
   }
+}
+
+/** El PDF (o la imagen que entra como página) sobre el que se trabaja: el que se diga, o el último de la conversación. */
+async function openPdf(ctx: DocContext, id: unknown): Promise<Uploaded> {
+  const wanted = typeof id === "string" && id.trim() ? id.trim() : await ctx.files.lastDocument(ctx.user.id, ctx.conversationId);
+  const f = wanted ? await ctx.files.read(ctx.user.id, wanted) : null;
+  if (!f) throw expected(wanted ? "Documento no encontrado." : "Di el id del PDF.", 404);
+  return { id: wanted!, name: f.row.name, mediaType: f.row.mediaType, bytes: f.bytes };
 }
 
 /** La copia del pedido que viaja en un Word, Excel o PowerPoint, si el archivo sigue siendo el original. */

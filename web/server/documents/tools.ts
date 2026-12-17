@@ -179,7 +179,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   {
     name: "presentacion_crear",
     description: `Crea una presentación en PowerPoint (pptx): portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, gráficas, diagramas, imágenes, cierre y notas del orador. Una idea por lámina y poco texto: lo demás va en notas. Si devuelve avisos, corrígelos con documento_cambiar antes de responder. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
-    schema: object({ formato: pick(["pptx", "pdf"], "Si no dice, pptx."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
+    schema: object({ formato: pick(["pptx", "pdf"], "Si no dice, pptx."), plantilla: str("Id de una presentación o plantilla que subió la persona: las láminas salen con su diseño."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
   },
   {
     name: "diagrama_crear",
@@ -189,8 +189,8 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   {
     name: "documento_cambiar",
     description:
-      "Cambia un documento ya creado en la conversación sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
-      "Cada llamada crea una versión nueva y conserva la anterior; junta en una sola todos los cambios del pedido. Las piezas se nombran con la referencia del «esquema» que devuelven estas herramientas (doc, s2, s2.b3, h1, h1.g1, d4, d4.grafica) o con su título.",
+      "Cambia un documento de la conversación, creado aquí o subido por la persona (Word, Excel, PowerPoint, CSV, texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
+      "Cada llamada crea una versión nueva y conserva la anterior; junta en una sola todos los cambios del pedido. Las piezas se nombran con la referencia del «esquema» que devuelven estas herramientas (doc, s2, s2.b3, h1, h1.g1, d4, d4.grafica) o con su título. En un archivo subido, lee antes su esquema con documento_leer: p3, t1, i1 en Word; h1, h1!B2:C9 y h1.g1 en Excel, con las filas y columnas de la hoja; d3, d3.c1 y d3.t1 en PowerPoint; l12 en un texto.",
     schema: object({
       id: str("Id del documento; sin él, el último de la conversación."),
       cambios: list(
@@ -201,7 +201,7 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
             valores: {
               type: "object",
               additionalProperties: true,
-              description: `Según la acción. poner: los campos que cambian, con los nombres de las herramientas de crear (null quita uno). De una gráfica: ${SPEC_KEYS.look.filter((k) => k !== "fuente").join(", ")}; grafica es una de ${CHART_KINDS.join(", ")}; paleta, una de ${PALETTE_NAMES.join(", ")}; ancho y alto en cm. De doc: titulo, idioma (cámbialo si traduces el contenido), colorPrincipal, paleta, letra, orientacion, paginasMax, autoria. agregar: la pieza nueva completa (una hoja para llevarle una gráfica es solo {\"nombre\"}), o {"filas": [[…]], "lugar": fila}, o {"columna": {"titulo"}, "datos": […] o "formula": la de la fila 2, "lugar": letra}; una imagen: {"tipo": "imagen", "archivo": id, "alinear", "ancho", "alrededor", "pie"}; una pieza de otro documento o un diagrama ya hecho: {"de": id}; un paso de un diagrama: en = el nodo de al lado (s1.b1.aprobar), {"nodo": {"texto", "forma"}}, y las flechas se reacomodan; una flecha: {"enlace": {"de", "a", "texto"}}. quitar: nada, o {"filas": [3]}, o {"columnas": ["C"]}. celdas: {"B3": 25, "C3": "=A3*2"}. ordenar: {"columna": "B", "orden": "mayor"}.`,
+              description: `Según la acción. poner: los campos que cambian, con los nombres de las herramientas de crear (null quita uno). De una gráfica: ${SPEC_KEYS.look.filter((k) => k !== "fuente").join(", ")}; grafica es una de ${CHART_KINDS.join(", ")}; paleta, una de ${PALETTE_NAMES.join(", ")}; ancho y alto en cm. De un texto de un archivo subido: texto, negrita, cursiva, subrayado, color, tamano, letra, alinear, estilo. De unas celdas de Excel (en: h1!B2:B9), eso y fondo, formato o ancho; de su hoja: nombre, congelar, filtro. De una lámina: titulo, notas. De doc: titulo, idioma (cámbialo si traduces el contenido), colorPrincipal, paleta, letra, orientacion, paginasMax, autoria. agregar: la pieza nueva completa (una hoja para llevarle una gráfica es solo {\"nombre\"}), o {"filas": [[…]], "lugar": fila}, o {"columna": {"titulo"}, "datos": […] o "formula": la de la fila 2, "lugar": letra}; una imagen: {"tipo": "imagen", "archivo": id, "alinear", "ancho", "alrededor", "pie"}; la firma que entregó la persona: {"tipo": "firma", "firma": id}; una pieza de otro documento o un diagrama ya hecho: {"de": id}; un paso de un diagrama: en = el nodo de al lado (s1.b1.aprobar), {"nodo": {"texto", "forma"}}, y las flechas se reacomodan; una flecha: {"enlace": {"de", "a", "texto"}}. quitar: nada, o {"filas": [3]}, o {"columnas": ["C"]}. celdas: {"B3": 25, "C3": "=A3*2"}. ordenar: {"columna": "B", "orden": "mayor"}.`,
             },
             a: str("A dónde va lo que se mueve: junto a qué pieza o dentro de cuál."),
             antes: bool("En agregar y mover: antes de esa pieza, no después."),
@@ -219,8 +219,45 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   },
   {
     name: "documento_leer",
-    description: "Lee un documento creado en la conversación para seguirlo o corregirlo: su esquema (las referencias que usa documento_cambiar), sus versiones y, con «en», el contenido completo de unas piezas.",
+    description: "Lee un documento de la conversación, creado aquí o subido, para cambiarlo: su esquema (las referencias que usa documento_cambiar), sus versiones y, con «en», el contenido completo de unas piezas.",
     schema: object({ id: str("Id del documento; sin él, el último de la conversación."), en: list({ type: "string" }, "Referencias a leer completas, por ejemplo s1.b2 o h1; doc: todo.") }),
+  },
+  {
+    name: "pdf_cambiar",
+    description:
+      "Trabaja un PDF (subido o creado aquí) o convierte fotos en PDF, sin cambiar lo que dice: unir, dividir, dejar, quitar, ordenar o girar páginas, y poner encima un texto, un sello, una marca de agua, números de página, una imagen o la firma que entregó la persona. Para cambiar su texto, léelo y rehazlo con documento_crear, y di que el diseño cambia.",
+    schema: object(
+      {
+        id: str("Id del PDF o de la imagen; sin él, el último documento de la conversación."),
+        nombre: str("Nombre del archivo nuevo."),
+        pasos: list(
+          object(
+            {
+              accion: pick(["unir", "dividir", "dejar", "quitar", "ordenar", "girar", "poner"]),
+              paginas: list({ type: "integer" }, "Desde 1. Sin ellas, todas."),
+              archivos: list({ type: "string" }, "En unir: ids de PDF o imágenes, en orden."),
+              despues: int("En unir: tras qué página (0: al principio)."),
+              cada: int("En dividir: páginas por archivo."),
+              partes: { type: "array", items: { type: "array", items: { type: "integer" } }, description: "En dividir: las páginas de cada archivo." },
+              grados: int("En girar: 90 a la derecha, -90 a la izquierda, 180."),
+              tipo: pick(["texto", "sello", "marca_de_agua", "numeros", "imagen", "firma"], "En poner."),
+              texto: str("En números: «{n} de {total}»."),
+              archivo: str("Id de la imagen."),
+              firma: str("Id de la firma que entregó la persona."),
+              sobre: str("Encima de este texto de la página, por ejemplo el nombre bajo la línea de firma."),
+              lugar: str("arriba, abajo o centro, con izquierda o derecha."),
+              x: { type: "number", description: "cm desde la izquierda." },
+              y: { type: "number", description: "cm desde arriba." },
+              ancho: { type: "number", description: "cm." },
+              tamano: { type: "number", description: "De la letra, en puntos." },
+              color: str(),
+            },
+            ["accion"],
+          ),
+        ),
+      },
+      ["pasos"],
+    ),
   },
 ];
 

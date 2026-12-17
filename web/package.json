@@ -26,6 +26,7 @@
     "@ai-sdk/google-vertex": "5.0.142",
     "@ai-sdk/mistral": "4.0.88",
     "@ai-sdk/openai": "4.0.121",
+    "@cantoo/pdf-lib": "2.11.1",
     "@fastify/cookie": "11.1.5",
     "@fastify/helmet": "13.2.0",
     "@fastify/multipart": "10.1.9",

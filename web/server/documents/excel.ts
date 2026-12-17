@@ -181,7 +181,7 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
 export const SHEET_CHART = { ancho: 15.5, alto: 9.5 };
 
 /** Las gráficas de una hoja y, después, sus imágenes y diagramas, cada cosa con su esquina en su celda. */
-function drawingXml(sheet: SheetIR, o: { lang: Lang; theme: Theme; assets: Assets; rid: (file: string) => string }): string {
+export function drawingXml(sheet: SheetIR, o: { lang: Lang; theme: Theme; assets: Assets; rid: (file: string) => string }): string {
   const { lang } = o;
   const charts = sheet.graficas;
   const cm = (n: number) => Math.round(n * 360_000);
@@ -212,7 +212,7 @@ function drawingXml(sheet: SheetIR, o: { lang: Lang; theme: Theme; assets: Asset
 }
 
 /** Los datos de una gráfica como columnas de una hoja, para que sus referencias apunten a celdas de verdad. */
-function dataColumns(c: ChartIR, lang: Lang): { columnas: ColIR[]; filas: SheetCellIR[][]; refs: (sheet: string, offset: number) => ChartRefs } {
+export function dataColumns(c: ChartIR, lang: Lang): { columnas: ColIR[]; filas: SheetCellIR[][]; refs: (sheet: string, offset: number) => ChartRefs } {
   const d = chartData(c, lang);
   const cats = d.categorias;
   const n = Math.max(cats?.length ?? 0, ...d.columnas.map((x) => x.valores.length));
