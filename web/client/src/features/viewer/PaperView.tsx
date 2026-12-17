@@ -70,7 +70,7 @@ export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onRead
     const shown = () => {
       if (ready) return;
       ready = true;
-      loading.current!.hidden = true;
+      if (loading.current) loading.current.hidden = true;
       onReady();
     };
 

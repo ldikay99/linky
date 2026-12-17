@@ -202,15 +202,17 @@ export function GridView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady
 
     const paintNow = () => {
       frame = 0;
-      if (!models.length || stop.signal.aborted) return;
+      // Al cerrar, React suelta las referencias antes de limpiar este efecto: un cuadro ya pedido no debe tocar nada.
+      const fixed = pin.current;
+      if (!models.length || stop.signal.aborted || !fixed) return;
       const x = m();
       const k = scale.current;
       const hk = Math.min(1.4, Math.max(0.8, k));
       const [hw, hh] = [headW() * hk, HEAD_H * hk];
       const [vw, vh] = [box.clientWidth, box.clientHeight];
       // El dibujo se queda quieto en la ventana; lo que se mueve es lo que muestra.
-      pin.current!.style.width = `${vw}px`;
-      pin.current!.style.height = `${vh}px`;
+      fixed.style.width = `${vw}px`;
+      fixed.style.height = `${vh}px`;
       // Los paneles fijos nunca ocupan más de dos tercios de la pantalla (en un celular taparían todo).
       let [fr, fc] = x.sheet.freeze;
       if (x.y.start(fr) * k > vh * 0.66) fr = 0;
@@ -376,7 +378,8 @@ export function GridView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady
       const x = m();
       const [r, c] = x.sel;
       const cell = x.rows.get(r)?.get(c);
-      const [ref, text] = bar.current!.children;
+      if (!bar.current) return;
+      const [ref, text] = bar.current.children;
       ref.textContent = `${letters(c)}${r + 1}`;
       text.textContent = cell ? cell[2].replaceAll("\u0001", " ").trim() : "";
     };

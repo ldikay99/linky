@@ -93,7 +93,7 @@ export function PdfView({ att, data, zoom, onScale, onZoom, onPages, onNotes, on
       s.el.prepend(c);
       s.el.classList.add("is-drawn");
       if (mine && i === 0) {
-        waiting.current!.hidden = true;
+        if (waiting.current) waiting.current.hidden = true;
         onReady();
       }
       void layer(i);
