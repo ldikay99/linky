@@ -26,7 +26,7 @@ export const SHEET_TOOLS: Array<{ name: string; description: string; schema: Rec
   { name: "hojas", description: "Hojas de cálculo de Google que la persona vinculó o le compartieron: pestañas, columnas, qué filas son suyas y los últimos cambios con su estado e id. Solo lectura.", schema: object({}) },
   {
     name: "hoja_leer",
-    description: "Lee en vivo filas de una hoja de cálculo vinculada: número de fila y lo que se ve en cada columna. Solo trae las filas de la persona. Puede tardar hasta un minuto la primera vez.",
+    description: "Lee en vivo filas de una hoja de cálculo vinculada: número de fila y lo que se ve en cada columna. Solo trae las filas de la persona. La primera vez puede tardar hasta un minuto; de noche y en fin de semana, hasta tres.",
     schema: object({ ...WHERE, buscar: str("Palabras que debe tener la fila (vacío = todas)."), desde: { type: "number", description: "Desde qué fila." }, cantidad: { type: "number", description: "Cuántas filas (por defecto 60, máximo 200)." } }, ["hoja"]),
   },
   {

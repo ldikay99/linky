@@ -41,8 +41,10 @@ export class Gasto {
   get restan() {
     return this.topes.llamadas - this.llamadas;
   }
+  /** Lo que ya está anotado en la base, si es más: incluye revisiones, resúmenes y lecturas con otro proveedor. */
+  anotado = 0;
   get hoy() {
-    return this.antes + this.tokens;
+    return Math.max(this.antes + this.tokens, this.anotado);
   }
   /** Se llegó al consumo del día. */
   get agotado() {

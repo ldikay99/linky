@@ -220,6 +220,8 @@ export function createUso({ config, store, ai, files }: UsoDeps) {
   return {
     topes,
     empezar,
+    /** Pone al día el consumo del turno con lo anotado en la base. */
+    alDia: async (userId: string, g: Gasto): Promise<void> => void (g.anotado = await hoy(userId).catch(() => g.anotado)),
     textoTope,
     puerta,
     revisar,

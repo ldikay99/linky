@@ -1,0 +1,595 @@
+/*
+ * Visor de archivos: el marco (nombre, versiones, descargar), la barra de página, zoom y búsqueda, y lo que rodea a cada hoja.
+ * El papel mismo (Word, láminas, rejilla de Excel) lleva sus estilos en una raíz aparte (features/viewer/nodes.ts).
+ */
+.viewer {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+}
+.viewer__head {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.625rem 0.75rem 0.625rem 1rem;
+  background: var(--panel-head);
+  border-bottom: 1px solid var(--line-1);
+  flex: none;
+}
+.viewer__meta {
+  flex: 1;
+  min-width: 0;
+}
+.viewer__name {
+  margin: 0;
+  font-weight: 600;
+  font-size: var(--fs-sm);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.viewer__sub {
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.viewer__actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: none;
+}
+.viewer__download {
+  margin: 0 0.25rem;
+}
+
+.viewer__find {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.375rem 0.75rem;
+  background: var(--bg-3);
+  border-bottom: 1px solid var(--line-1);
+  flex: none;
+}
+.viewer__find > svg {
+  flex: none;
+  color: var(--text-3);
+}
+.viewer__find input {
+  flex: 1;
+  min-width: 0;
+  height: 2.125rem;
+  padding: 0 0.75rem;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--bg-1);
+  box-shadow: 0 0 0 1px var(--line-2) inset;
+  color: var(--text-1);
+  font-size: var(--fs-sm);
+}
+.viewer__find input::-webkit-search-cancel-button {
+  display: none;
+}
+.viewer__find input:focus-visible,
+.viewer__page input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.viewer__count {
+  min-width: 5.5rem;
+  text-align: center;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.viewer__note {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.25rem 0.5rem 0.25rem 0.875rem;
+  background: var(--warn-bg);
+  color: var(--text-1);
+  border-bottom: 1px solid var(--line-1);
+  flex: none;
+}
+.viewer__note p {
+  flex: 1;
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.45;
+}
+.viewer__note > svg {
+  flex: none;
+  color: var(--warn);
+}
+
+.viewer__body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg-1);
+  animation: fade-in var(--t-med);
+}
+.viewer__layer {
+  position: absolute;
+  inset: 0;
+}
+.viewer__layer[hidden] {
+  display: block;
+  visibility: hidden;
+}
+
+.viewer__bar {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 3rem;
+  padding: 0.25rem 0.75rem;
+  padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+  background: var(--panel-head);
+  border-top: 1px solid var(--line-1);
+  flex: none;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.viewer__zoom,
+.viewer__more,
+.viewer__page {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.viewer__more {
+  grid-column: 3;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.viewer__zoom {
+  grid-column: 2;
+}
+.viewer__pct {
+  min-width: 3.5rem;
+  height: 2rem;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.viewer__pct:hover {
+  background: var(--bg-5);
+}
+.viewer__zoom [aria-pressed="true"],
+.viewer__more [aria-expanded="true"] {
+  background: var(--bg-5);
+  color: var(--text-1);
+}
+.viewer__page input {
+  height: 1.875rem;
+  padding: 0 0.375rem;
+  border: 0;
+  border-radius: var(--r-xs);
+  background: var(--bg-1);
+  box-shadow: 0 0 0 1px var(--line-2) inset;
+  color: var(--text-1);
+  text-align: center;
+  font: inherit;
+}
+
+/* ---- lo que se desplaza */
+.v-scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.v-scroll:focus-visible,
+.v-grid__scroll:focus-visible {
+  outline: 2px solid var(--line-3);
+  outline-offset: -2px;
+}
+.v-wait {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--text-3);
+}
+.v-wait[hidden] {
+  display: none;
+}
+.v-paper__host {
+  width: fit-content;
+  min-width: 100%;
+  padding: 1.25rem 1.5rem 2rem;
+}
+
+/* ---- PDF */
+.v-pdf__pages {
+  width: fit-content;
+  min-width: 100%;
+  padding: 1.25rem 1.5rem 2rem;
+}
+.v-pdf__page {
+  position: relative;
+  margin: 0 auto;
+  background: #fff;
+  box-shadow: var(--shadow-2);
+  overflow: hidden;
+}
+.v-pdf__page + .v-pdf__page {
+  margin-top: 1rem;
+}
+.v-pdf__page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* La capa de texto de pdf.js: invisible, del tamaño exacto de cada renglón. */
+.v-pdf .textLayer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  transform-origin: 0 0;
+  text-size-adjust: none;
+  /* Lo que se marca se mezcla con la página: la letra de abajo conserva su contraste. */
+  mix-blend-mode: multiply;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.v-pdf .textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+.v-pdf .textLayer > :not(.markedContent),
+.v-pdf .textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.v-pdf .textLayer .markedContent {
+  display: contents;
+}
+.v-pdf .textLayer ::selection {
+  background: rgba(31, 95, 168, 0.35);
+}
+
+/* ---- imagen */
+.v-image {
+  display: grid;
+  place-items: center;
+  background: conic-gradient(var(--bg-3) 25%, var(--bg-1) 0 50%, var(--bg-3) 0 75%, var(--bg-1) 0) 0 0 / 1.25rem 1.25rem;
+}
+.v-image__room {
+  position: relative;
+  margin: 0.75rem;
+}
+.v-image img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  max-width: none;
+  user-select: none;
+}
+
+/* ---- rejilla */
+.v-grid {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.v-grid__bar {
+  display: flex;
+  align-items: center;
+  gap: 0.625rem;
+  height: 2rem;
+  padding: 0 0.75rem;
+  background: var(--bg-3);
+  border-bottom: 1px solid var(--line-1);
+  font-size: var(--fs-xs);
+  flex: none;
+}
+.v-grid__bar b {
+  min-width: 2.75rem;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.v-grid__bar span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+.v-grid__area {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: #fff;
+}
+.v-grid__area .v-wait {
+  background: var(--bg-1);
+}
+.v-grid__scroll {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.v-grid__pin {
+  position: sticky;
+  left: 0;
+  top: 0;
+  overflow: hidden;
+}
+.v-sheet__tabs {
+  flex: none;
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.375rem 0.5rem;
+  border-top: 1px solid var(--line-1);
+  overflow-x: auto;
+  background: var(--bg-3);
+}
+.v-sheet__tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  height: 1.875rem;
+  padding: 0 0.75rem;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+  white-space: nowrap;
+  flex: none;
+}
+.v-sheet__tabs button:hover {
+  background: var(--bg-4);
+}
+.v-sheet__tabs button.is-on {
+  background: var(--bg-6);
+  color: var(--text-1);
+  font-weight: 600;
+}
+.v-sheet__tabs i {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: var(--r-full);
+  box-shadow: 0 0 0 1px var(--line-2);
+}
+
+/* ---- texto */
+.v-text pre {
+  margin: 0;
+  padding: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.65;
+  content-visibility: auto;
+}
+.v-text pre:first-child {
+  padding-top: 0.75rem;
+}
+.v-text pre:last-child {
+  padding-bottom: 1.5rem;
+}
+.v-text__line {
+  display: block;
+  padding: 0 1.25rem 0 4.5rem;
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-1);
+}
+/* El número va como contenido de la regla: no se copia ni lo encuentra la búsqueda. */
+.v-text__n::before {
+  content: attr(data-n);
+  position: absolute;
+  left: 0;
+  width: 3.5rem;
+  text-align: right;
+  color: var(--text-4);
+}
+.v-text__rich {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 1.75rem 1.25rem 3rem;
+}
+
+/* ---- correo */
+.v-mail__paper {
+  max-width: 52rem;
+  margin: 1.25rem auto 2rem;
+  padding: 1.5rem clamp(1rem, 4vw, 2.25rem) 2rem;
+  background: #fff;
+  color: #1b2430;
+  border-radius: 0.25rem;
+  box-shadow: var(--shadow-2);
+}
+.v-mail__paper h2 {
+  margin: 0 0 0.75rem;
+  color: inherit;
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+.v-mail__paper dl {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0 0 0.875rem;
+  padding-bottom: 0.875rem;
+  border-bottom: 1px solid #d5dae1;
+  font-size: 0.8125rem;
+}
+.v-mail__paper dl div {
+  display: flex;
+  gap: 0.5rem;
+}
+.v-mail__paper dt {
+  width: 3.25rem;
+  flex: none;
+  color: #5b6572;
+}
+.v-mail__paper dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.v-mail__files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  margin: 0 0 1rem;
+  padding: 0;
+  list-style: none;
+}
+.v-mail__files li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--r-xs);
+  background: #eef0f3;
+  font-size: 0.8125rem;
+}
+pre.v-mail__body {
+  margin: 0;
+  font: 0.9375rem/1.55 Arial, sans-serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- contenido de un documento de Linky */
+.v-content,
+.v-content__zoom {
+  position: absolute;
+  inset: 0;
+}
+
+/* ---- audio, video y lo que no se puede mostrar */
+.v-media {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: 1.5rem;
+}
+.v-media video {
+  max-width: 100%;
+  max-height: 80dvh;
+  border-radius: var(--r-md);
+  background: #000;
+}
+.v-media audio {
+  width: min(30rem, 88vw);
+}
+.v-none {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 0.875rem;
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 1.5rem;
+  text-align: center;
+  color: var(--text-2);
+}
+
+::highlight(linky-find) {
+  background-color: #ffe08a;
+  color: #1b2430;
+}
+::highlight(linky-find-on) {
+  background-color: #ff9f1c;
+  color: #1b2430;
+}
+
+/* Sobre un PDF se marca sin tapar su letra: la de la capa de texto es otra. */
+.v-pdf .textLayer ::highlight(linky-find) {
+  background-color: #ffe08a;
+  color: transparent;
+}
+.v-pdf .textLayer ::highlight(linky-find-on) {
+  background-color: #ffb347;
+  color: transparent;
+}
+
+/* ---- celular */
+@media (max-width: 47.5em) {
+  .viewer__head {
+    padding: 0.5rem 0.375rem 0.5rem 0.625rem;
+    gap: 0.375rem;
+  }
+  .viewer__head > .att__icon {
+    display: none;
+  }
+  /* Si el nombre y los botones no caben en un renglón, los botones pasan al de abajo. */
+  .viewer__head {
+    flex-wrap: wrap;
+  }
+  .viewer__meta {
+    flex: 1 1 8.5rem;
+  }
+  .viewer__actions {
+    gap: 0;
+    margin-left: auto;
+  }
+  .viewer__bar {
+    padding: 0.25rem 0.375rem;
+    padding-bottom: max(0.25rem, env(safe-area-inset-bottom));
+    gap: 0.25rem;
+  }
+  .viewer__unit {
+    display: none;
+  }
+  .v-paper__host,
+  .v-pdf__pages {
+    padding: 0.5rem 0.5rem 1.25rem;
+  }
+  .v-mail__paper {
+    margin: 0.5rem;
+  }
+  .v-text__line {
+    padding: 0 0.75rem 0 3rem;
+  }
+  .v-text__n::before {
+    width: 2.25rem;
+  }
+}
+@media (max-width: 30em) {
+  .viewer__download {
+    padding: 0 0.5rem;
+  }
+  .viewer__versions .dd__label {
+    max-width: 5rem;
+  }
+  .viewer__pct {
+    min-width: 2.75rem;
+  }
+  .viewer__bar:has(.seg) .viewer__pages {
+    display: none;
+  }
+  .viewer__bar:has(.seg) {
+    grid-template-columns: auto 1fr;
+  }
+  .viewer__bar:has(.seg) .viewer__zoom {
+    grid-column: 1;
+  }
+  .viewer__bar:has(.seg) .viewer__more {
+    grid-column: 2;
+  }
+}

@@ -95,6 +95,8 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `memoria_guardar`, `memoria_borrar`, `memoria_buscar` | Memoria de la persona: guarda o cambia un recuerdo (`reemplaza`), lo olvida, y busca en recuerdos y en sus otros chats |
 | `otro_chat` | Trae lo que se habló en otro chat de la misma persona y le muestra el enlace |
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
+| `hoja_consultar` | Filtra, agrupa, suma, cuenta, promedia, ordena y cruza sobre todas las filas de un Excel, CSV u OpenDocument adjunto; devuelve cuántas revisó. Ver [preguntar sobre una hoja](../docs/MANUAL-DE-USO.md#preguntar-sobre-una-hoja) |
+| `archivo_leer` | Lee unas páginas de un PDF o documento largo, o busca un texto en todo él; las hojas escaneadas, con un proveedor que lea imágenes. Ver [documentos largos](../docs/MANUAL-DE-USO.md#documentos-largos-escaneados-y-fotos) |
 | `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, txt, Markdown, html, rtf), de datos (Excel, CSV, JSON, XML) o una presentación, con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
 | `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno ya creado, lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
 | `linky_reminders` | Días pendientes del registro (solo lectura); la franja de recordatorios de la web usa el mismo comando |
@@ -485,6 +487,7 @@ Límites de peticiones por minuto, por sesión o, sin sesión, por IP (detrás d
 | Crear cuenta o contraseña nueva (admin) | 30 |
 | Chat | 40 |
 | Subir adjunto | 60 |
+| Buscar dentro de un adjunto | 120 |
 | Transcribir (un trozo de dictado) | 30 |
 | Conectores | 10 a 30 |
 | Memoria: guardar / borrar toda | 30 / 5 |

@@ -1,5 +1,5 @@
 /** Texto plano, CSV/TSV y RTF. */
-import { MAX_COLS, MAX_ROWS, MAX_TEXT_CHARS, type Derived, type Sheet } from "./types.ts";
+import { BRIEF, MAX_TEXT_CHARS, type Derived, type Limits, type Sheet } from "./types.ts";
 
 /**
  * Decodifica texto por su contenido: BOM de UTF-8 o UTF-16, UTF-8 válido y, si no, Windows-1252 (los CSV de Excel en
@@ -23,33 +23,53 @@ export function decodeText(b: Uint8Array): string | null {
 }
 
 /** CSV/TSV con comillas (RFC 4180). */
-export function parseDelimited(text: string, sep: string, name: string): Sheet {
+export function parseDelimited(text: string, sep: string, name: string, lim: Limits = BRIEF): Sheet {
   const rows: string[][] = [];
   let row: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < text.length && rows.length <= MAX_ROWS; i++) {
-    const ch = text[i];
-    if (quoted) {
-      if (ch === '"' && text[i + 1] === '"') {
+  const push = (v: string) => {
+    if (row.length < lim.cols) row.push(v);
+  };
+  const stop = new RegExp(`[${sep === "\t" ? "\\t" : `\\${sep}`}\\r\\n]`, "g");
+  let i = 0;
+  while (i < text.length && rows.length <= lim.rows) {
+    let field = "";
+    if (text[i] === '"') {
+      // Entre comillas: hasta la que cierra; dos seguidas son una comilla del texto.
+      let from = i + 1;
+      for (;;) {
+        const q = text.indexOf('"', from);
+        if (q < 0) {
+          field += text.slice(from);
+          i = text.length;
+          break;
+        }
+        field += text.slice(from, q);
+        if (text[q + 1] !== '"') {
+          i = q + 1;
+          break;
+        }
         field += '"';
-        i++;
-      } else if (ch === '"') quoted = false;
-      else field += ch;
-    } else if (ch === '"') quoted = true;
-    else if (ch === sep) {
-      row.push(field);
-      field = "";
-    } else if (ch === "\n" || ch === "\r") {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      row.push(field);
-      rows.push(row.slice(0, MAX_COLS));
-      row = [];
-      field = "";
-    } else field += ch;
+        from = q + 2;
+      }
+    }
+    stop.lastIndex = i;
+    const m = stop.exec(text);
+    const end = m ? m.index : text.length;
+    field += text.slice(i, end);
+    push(field);
+    i = end;
+    if (!m) break;
+    if (m[0] === sep) {
+      i++;
+      if (i === text.length) push("");
+      continue;
+    }
+    i += m[0] === "\r" && text[i + 1] === "\n" ? 2 : 1;
+    rows.push(row);
+    row = [];
   }
-  if (field || row.length) rows.push([...row, field].slice(0, MAX_COLS));
-  return { name, rows: rows.slice(0, MAX_ROWS), truncated: rows.length > MAX_ROWS };
+  if (row.length) rows.push(row);
+  return { name, rows: rows.slice(0, lim.rows), truncated: rows.length > lim.rows };
 }
 
 /** El separador que más aparece en la primera línea (CSV de Excel en español usa «;»). */

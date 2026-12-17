@@ -37,7 +37,9 @@ type Texto = { type: "text"; text: string };
 /** Un adjunto tal como va en el mensaje. `cortado`: ya venía recortado; cuánto mide entero (0: no se sabe). `actual`: es del último mensaje. */
 export type AdjuntoEnviado = { id: string; nombre: string; actual: boolean; parte: Texto; cortado?: number };
 /** Lo que no se leyó completo. `leido` 0: no alcanzó. */
-export type SinLeer = { nombre: string; leido: number; total: number };
+export type SinLeer = { id: string; nombre: string; leido: number; total: number };
+/** Lo que el turno leyó a medias y lo que el asistente volvió a abrir con sus herramientas. `corto`: hubo que recortar textos. */
+export type Lecturas = { faltan: SinLeer[]; vistos: Set<string>; corto?: boolean };
 
 /** El id del adjunto lo pone Linky: quien escribió el archivo no lo conoce, así que no puede cerrar el bloque. */
 export function marcarAdjunto(id: string, text: string): string {
@@ -72,10 +74,10 @@ export function ajustarAdjuntos(adjuntos: AdjuntoEnviado[], max: number): SinLee
         const total = Math.max(a.cortado ?? 0, length);
         const ref = a.parte.text.split("\n", 1)[0].slice(0, 400);
         a.parte.text = leido
-          ? `${a.parte.text.slice(0, leido)}\n(Solo va el comienzo: ${formatCount(leido)} de ${formatCount(total)} caracteres. Di qué parte no leíste.)`
-          : `${ref}\n(No alcanzó a ir en este mensaje por el tope de texto de archivos. No lo has leído: dilo y no inventes su contenido.)`;
-        faltan.push({ nombre: a.nombre, leido, total });
-      } else if (a.cortado !== undefined) faltan.push({ nombre: a.nombre, leido: length, total: a.cortado });
+          ? `${a.parte.text.slice(0, leido)}\n(Solo va el comienzo: ${formatCount(leido)} de ${formatCount(total)} caracteres. Lee o consulta el resto con archivo_leer u hoja_consultar si hace falta, y di qué parte no leíste.)`
+          : `${ref}\n(No alcanzó a ir en este mensaje por el tope de texto de archivos. No lo has leído: ábrelo con archivo_leer u hoja_consultar si hace falta, o dilo. No inventes su contenido.)`;
+        faltan.push({ id: a.id, nombre: a.nombre, leido, total });
+      } else if (a.cortado !== undefined) faltan.push({ id: a.id, nombre: a.nombre, leido: length, total: a.cortado });
       left -= Math.min(cupo[i], a.parte.text.length);
     });
   }
@@ -97,9 +99,9 @@ export const pesoDe = (msgs: ModelMessage[]) => msgs.reduce((n, m) => n + (typeo
 const RESTO = 600;
 /**
  * Los mensajes de una llamada dentro de `max` caracteres: se recortan los resultados de herramientas, del más viejo al más nuevo, y
- * si no basta, los textos largos que no son del último mensaje. null: ya cabían.
+ * si no basta, los textos largos que no son del último mensaje (`textos`). null: ya cabían.
  */
-export function ajustarPaso(msgs: ModelMessage[], max: number): ModelMessage[] | null {
+export function ajustarPaso(msgs: ModelMessage[], max: number): { messages: ModelMessage[]; textos: boolean } | null {
   let sobra = pesoDe(msgs) - max;
   if (sobra <= 0) return null;
   const out = msgs.map((m) => (Array.isArray(m.content) ? { ...m, content: [...m.content] } : m)) as ModelMessage[];
@@ -121,9 +123,10 @@ export function ajustarPaso(msgs: ModelMessage[], max: number): ModelMessage[] |
   const nota = "\n…(recortado por tamaño: solo leíste hasta aquí; si hace falta el resto, vuelve a consultarlo con menos datos)";
   recortar("tool-result", out.length - 1, RESTO, nota);
   recortar("tool-result", out.length, RESTO, nota);
+  const textos = sobra > 0;
   recortar("text", ultimoUsuario, RESTO, "\n…(recortado por tamaño)");
   recortar("text", out.length, 4_000, "\n…(recortado por tamaño: dile a la persona que no leíste el resto)");
-  return out;
+  return { messages: out, textos };
 }
 
 // ---- lo que va a salir

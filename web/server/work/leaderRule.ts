@@ -77,7 +77,7 @@ export function leaderRule(deps: RuleDeps) {
         const falta = v.falta.join("; ") || (noHu ? "la HU donde va la Task" : "completar los criterios");
         if (before.length >= MAX_ASKS) return finish("fallida", { detail: [`Después de ${before.length} intentos, a la solicitud de ${nameOf(from)} todavía le falta: ${falta}.`] });
         // Lo escribió el modelo y lo lee otra persona: sin revisar, va la pregunta fija.
-        if (v.pregunta.trim() && deps.uso && (await deps.uso.revisar(leader.id, v.pregunta, "Mensaje a otra persona")) !== "bien") v.pregunta = "";
+        if (!noHu && deps.uso && (await deps.uso.revisar(leader.id, v.pregunta.trim() || falta, "Mensaje a otra persona")) !== "bien") v.pregunta = "A tu solicitud le falta información. Tu líder te cuenta qué necesita.";
         await people.sendAuto(leader, from, v.pregunta.trim() || `Para crearla falta: ${falta}.`);
         return finish("hecha", { detail: [`A la solicitud de ${nameOf(from)} le falta: ${falta}. Linky ya se lo preguntó.`] }, true);
       }

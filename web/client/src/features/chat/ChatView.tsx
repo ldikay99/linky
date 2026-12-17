@@ -54,6 +54,17 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
   const about = (p: ApprovalPart) => p.summary.find((l) => l.startsWith("Título: "))?.slice(8) ?? p.fields?.[0]?.value ?? p.summary[0] ?? "";
   const showWaiting = () => document.getElementById(`permiso-${waiting[0]?.id}`)?.scrollIntoView({ behavior: "smooth", block: "center" });
   const lastId = chat.messages[chat.messages.length - 1]?.id;
+  // El visor pasa de un archivo a otro por toda la conversación, en el orden en que aparecieron.
+  const messages = useRef(chat.messages);
+  messages.current = chat.messages;
+  const openFile = useCallback(
+    (a: Attachment, near: Attachment[]) => {
+      const seen = new Map<string, Attachment>();
+      for (const m of messages.current) for (const f of [...(m.attachments ?? []), ...(m.parts ?? []).flatMap((p) => (p.type === "file" ? [p.file] : []))]) seen.set(f.id, f);
+      onOpenFile(a, seen.has(a.id) ? [...seen.values()] : near);
+    },
+    [onOpenFile],
+  );
   // Para las tarjetas de Tasks: las fotos de la conversación y las demás tarjetas que esperan permiso (a donde se puede pasar una foto).
   const evidence = useMemo(() => {
     const seen = new Set<string>();
@@ -124,7 +135,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
         ) : (
           <div className="thread">
             {chat.messages.map((m) => (
-              <Message key={m.id} m={m} last={m.id === lastId} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={onOpenFile} onAction={onAction} evidence={evidence} onEvidence={chat.editEvidence} />
+              <Message key={m.id} m={m} last={m.id === lastId} streaming={chat.busy && m.id === lastId && m.role === "assistant"} busy={chat.busy} onDecide={chat.decide} onOpen={openFile} onAction={onAction} evidence={evidence} onEvidence={chat.editEvidence} />
             ))}
             {chat.busy && chat.messages[chat.messages.length - 1]?.role === "user" && (
               <div className="msg msg--assistant">

@@ -16,7 +16,9 @@ import { Schemas, firstError } from "../../shared/schemas.js";
 import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.js";
 import { expected, isExpected } from "../errors.js";
 import { DOCUMENT_LABELS, DOCUMENT_TOOLS, isDocumentTool, runDocumentTool, type Delivered } from "../documents/index.js";
+import type { Ai } from "../ai/providers.js";
 import type { Files } from "../files/files.js";
+import { FILE_LABELS, FILE_TOOLS, isFileTool, runFileTool } from "../files/tools.js";
 import { FIND_TOOL, type Selection, type ToolDoc } from "../ai/select.js";
 import { shortId, type Memory } from "../memory/memory.js";
 import { readOtherChat, searchEverywhere } from "../memory/otherChats.js";
@@ -111,6 +113,7 @@ export const LABELS: Record<string, string> = {
   ...SHEET_LABELS,
   ...WORK_LABELS,
   ...DOCUMENT_LABELS,
+  ...FILE_LABELS,
 };
 
 /** Escrituras que esperan aprobación y el preview que la persona debe haber visto. */
@@ -145,6 +148,8 @@ export type ToolContext = {
   conversationId: string;
   ws: Workspace;
   files: Files;
+  /** Para leer hojas escaneadas con quien tenga visión (ver files/pages.ts). */
+  ai?: Ai;
   memory: Memory;
   /** Para leer otros chats de la misma persona. */
   store?: Store;
@@ -288,6 +293,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   const { role } = ctx.user;
   if (!toolAllowed(name, role)) return { ok: false, text: "Esta herramienta no está disponible con tu rol." };
   if (isDocumentTool(name)) return runDocumentTool(name, input, ctx);
+  if (isFileTool(name)) return runFileTool(name, input, ctx);
   if (isWorkTool(name)) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? runWorkTool(name, input, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (isSheetTool(name)) out = await runSheetTool(name, input, ctx);
   else if (name === "azure_day_preview") {
@@ -783,6 +789,7 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   const { role } = ctx.user;
   for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
   for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
+  for (const w of FILE_TOOLS) add(w.name, w.description, w.schema);
   for (const w of DOCUMENT_TOOLS) add(w.name, w.description, w.schema);
   if (ctx.sheets) for (const w of SHEET_TOOLS) add(w.name, w.description, w.schema);
   for (const w of WORK_TOOLS) if (workToolAllowed(w.name, ctx.work, Boolean(ctx.requests))) add(w.name, w.description, w.schema);

@@ -2,6 +2,7 @@
  * Rutas de la API. Todas exigen sesión (ver auth.ts) y validan su entrada con las mismas reglas que la interfaz
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
+import { gunzipSync } from "node:zlib";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { UserRow } from "./store/db.js";
 import { transcribe } from "ai";
@@ -414,6 +415,28 @@ export function registerRoutes(
     const p = await files.preview(user(req).id, id).catch(() => ({ kind: "unsupported" as const, reason: MSG.filePreview }));
     if (!p) return bad(reply, MSG.fileNotFound, 404);
     return p;
+  });
+
+  // Vista fiel por partes: cada una en JSON ya comprimido o una imagen de adentro del archivo. Nunca HTML.
+  app.get<{ Params: { id: string; part: string } }>("/api/files/:id/view/:part", async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const p = /^(\d{1,5}|end|m\d{1,5}|r\d{1,4}\.\d{1,5})$/.test(req.params.part) ? await files.view(user(req).id, id, req.params.part) : null;
+    if (!p) return bad(reply, MSG.fileNotFound, 404);
+    const zipped = p.gzip && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""));
+    if (zipped) reply.header("Content-Encoding", "gzip");
+    return reply
+      .header("Content-Type", p.type)
+      .header("Cache-Control", "private, no-store")
+      .header("Vary", "Accept-Encoding")
+      .header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      .send(p.gzip && !zipped ? gunzipSync(p.bytes) : Buffer.from(p.bytes.buffer, p.bytes.byteOffset, p.bytes.byteLength));
+  });
+  app.get<{ Params: { id: string }; Querystring: { q?: string } }>("/api/files/:id/find", perMinute(120), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    if (!id) return;
+    const r = await files.findIn(user(req).id, id, String(req.query.q ?? "").slice(0, 200));
+    return r ?? bad(reply, MSG.fileNotFound, 404);
   });
 
   app.get<{ Params: { id: string } }>("/api/files/:id/versions", async (req, reply) => {

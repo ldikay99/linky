@@ -15,6 +15,7 @@ import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import { describeAttachment } from "../files/describe.js";
 import type { Files } from "../files/files.js";
+import { fileToolsFor } from "../files/tools.js";
 import { APPROVALS, LABELS, buildToolSet, cardFor, compact, pairsOf, runApproved, runTool, toolDocs, type ToolContext } from "../linky/tools.js";
 import { teamOf } from "../linky/access.js";
 import { clearEvidence } from "../linky/evidence.js";
@@ -27,7 +28,7 @@ import type { Sheets } from "../puente/sheets.js";
 import type { Work } from "../work/index.js";
 import type { Memory } from "../memory/memory.js";
 import type { StoredHistory, Store, UserRow } from "../store/db.js";
-import { ajustarAdjuntos, ajustarPaso, avisoSinLeer, marcar, marcarAdjunto, type AdjuntoEnviado } from "../uso/datos.js";
+import { ajustarAdjuntos, ajustarPaso, marcar, marcarAdjunto, type AdjuntoEnviado, type Lecturas } from "../uso/datos.js";
 import { usoDe, type Uso } from "../uso/index.js";
 import { textosDe } from "../uso/salientes.js";
 import { cierre, enteroDe, vigilar, type Vigilancia } from "../uso/turno.js";
@@ -113,9 +114,9 @@ export function trimOldResults(history: StoredHistory): void {
 
 /**
  * Convierte el historial guardado en mensajes del modelo; solo los últimos turnos llevan los bytes de adjuntos. El texto de los
- * adjuntos va marcado como información y cabe en `maxAdjuntos`: lo que no alcanzó se le dice a la persona (onAviso).
+ * adjuntos va marcado como información y cabe en `maxAdjuntos`: lo que no alcanzó queda en `lecturas`, para decírselo a la persona.
  */
-async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal: AbortSignal | undefined, maxAdjuntos: number, onAviso: (text: string) => void): Promise<ModelMessage[]> {
+async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal: AbortSignal | undefined, maxAdjuntos: number, lecturas: Lecturas): Promise<ModelMessage[]> {
   const adjuntos: AdjuntoEnviado[] = [];
   // Solo lo posterior al resumen: lo anterior viaja resumido en las instrucciones del sistema.
   trimOldResults(history);
@@ -147,17 +148,13 @@ async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal
       }
       // El archivo mismo si el proveedor lo lee; si no, su texto, y lo que no se pudo leer dicho tal cual (files/describe.ts).
       const described = await describeAttachment(deps, user.id, p, signal);
-      for (const parte of described) if (parte.type === "text") adjuntos.push({ id: p.id, nombre: p.name, actual: i === userIdx.at(-1), parte, cortado: await enteroDe(deps.files, user.id, p.id, parte.text) });
+      for (const parte of described) if (parte.type === "text") adjuntos.push({ id: p.id, nombre: p.name, actual: i === userIdx.at(-1), parte, cortado: await enteroDe(deps.files, user.id, p, parte.text) });
       parts.push(...described);
     }
     out.push({ role: "user", content: parts });
   }
-  const faltan = ajustarAdjuntos(adjuntos, maxAdjuntos);
+  lecturas.faltan = ajustarAdjuntos(adjuntos, maxAdjuntos);
   for (const a of adjuntos) a.parte.text = marcarAdjunto(a.id, a.parte.text);
-  // Una vez por conjunto de archivos: no se repite en cada mensaje.
-  const aviso = faltan.length ? avisoSinLeer(faltan) : "";
-  if (aviso && history.sinLeer !== aviso) onAviso(aviso);
-  history.sinLeer = aviso || undefined;
   return out;
 }
 
@@ -195,7 +192,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
     const conv = await deps.store.conversation(user.id, conversationId);
     if (!conv) throw expected(MSG.conversationNotFound, 404);
     const { transcript, history } = conv;
-    const ctx: ToolContext = { user, ...teamContext(deps, user), sheets: deps.sheets, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
+    const ctx: ToolContext = { user, ...teamContext(deps, user), sheets: deps.sheets, conversationId, ws: deps.workspaces.forUser(user), files: deps.files, ai: deps.ai, memory: deps.memory, store: deps.store, history, signal, evidenceUsed };
     scratch = ctx.ws;
     /** Cambia un permiso en el mensaje donde esté y avisa a la interfaz. */
     const patchApproval = (id: string, patch: Partial<ApprovalPart>) => {
@@ -298,12 +295,13 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       if (deps.ai.model) {
         const sink: Sink = { pushText, pushPart, patchTool, patchApproval, replace };
         const g = gasto!;
-        for (let round = 0; (await modelTurn(deps, user, ctx, history, sink, signal, { uso, gasto: g })) && !signal.aborted; round++) {
+        const v: Vigilancia = { uso, gasto: g, lecturas: { faltan: [], vistos: new Set() } };
+        for (let round = 0; (await modelTurn(deps, user, ctx, history, sink, signal, v)) && !signal.aborted; round++) {
           if (round < MAX_AUTO_ROUNDS && g.restan > 0 && !g.agotado) continue;
           if (g.restan > 0 && !g.agotado) pushPart({ type: "notice", tone: "info", text: "Hice varias escrituras seguidas y paré aquí.", action: "continue" });
           break;
         }
-        for (const n of signal.aborted ? [] : cierre(uso, user.id, g)) pushPart(n);
+        for (const n of signal.aborted ? [] : cierre(v, user.id, history)) pushPart(n);
       }
       else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool, patchApproval, replace });
     } catch (e) {
@@ -425,7 +423,7 @@ const partsOfUser = (history: StoredHistory) =>
     .flatMap((m) => m.content as Array<{ type: string }>);
 
 /** Un paso del modelo. true: pidió escrituras que ya se resolvieron sin preguntar y hay que dejarlo continuar. */
-async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: StoredHistory, sink: Sink, signal: AbortSignal, { uso, gasto }: Vigilancia): Promise<boolean> {
+async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: StoredHistory, sink: Sink, signal: AbortSignal, { uso, gasto, lecturas }: Vigilancia): Promise<boolean> {
   const started = new Map<string, number>();
   // La conversación deja lugar en la llamada para los adjuntos y los resultados que faltan.
   if (await compactHistory(deps, history, signal, user.id, Math.min(deps.config.ai.contextChars, Math.floor(gasto.topes.paso * 0.6)))) {
@@ -442,11 +440,11 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     vector,
   ]);
   const { permissionMode } = row ?? user;
-  const tools = marcar(vigilar(buildToolSet(ctx), uso, user.id));
-  const withFiles = partsOfUser(history).some((p) => p.type === "attachment");
+  const tools = marcar(vigilar(buildToolSet(ctx), uso, user.id, lecturas));
+  const attached = partsOfUser(history).filter((p) => p.type === "attachment") as unknown as Array<{ mediaType: string }>;
   const selection = (ctx.selection = select(history, toolDocs(tools), {
     pairs: pairsOf,
-    extra: [...(pending.length ? ["permiso_retirar", ...pending.map((p) => p.tool)] : []), ...(withFiles ? ["attachment_path"] : [])],
+    extra: [...(pending.length ? ["permiso_retirar", ...pending.map((p) => p.tool)] : []), ...(attached.length ? ["attachment_path", ...fileToolsFor(attached.map((a) => a.mediaType))] : [])],
     vector: q,
     embedder: deps.ai.embedder,
     onUsage: (n) => deps.ai.embedUsed?.(user.id, n),
@@ -457,21 +455,23 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}) });
   const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names, connections: deps.connections?.(user) });
-  const avisar = (text: string) => sink.pushPart({ type: "notice", tone: "warn", text });
   const cabe = Math.max(20_000, gasto.topes.paso - system.length);
   const vueltas = Math.min(deps.config.ai.maxSteps, gasto.restan);
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
     model: showOnly(deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!, selection.tools),
     system,
-    messages: await hydrate(history, deps, user, signal, gasto.topes.adjuntos, avisar),
+    messages: await hydrate(history, deps, user, signal, gasto.topes.adjuntos, lecturas),
     tools,
     // La que el modelo usó sin tenerla a la vista queda para los pasos siguientes.
-    prepareStep: ({ steps, messages }) => {
+    prepareStep: async ({ steps, messages }) => {
+      // Lo que otro proveedor leyó mientras tanto (hojas escaneadas) también es consumo de la persona.
+      if (steps.length) await uso.alDia(user.id, gasto);
       selection.open(steps.at(-1)?.toolCalls.map((c) => c.toolName) ?? []);
       // Lo que se envía de verdad en esta llamada, ya con adjuntos y resultados, cabe en su tope.
       const menos = ajustarPaso(messages, cabe);
-      return menos ? { messages: menos } : undefined;
+      if (menos?.textos) lecturas.corto = true;
+      return menos ? { messages: menos.messages } : undefined;
     },
     maxOutputTokens: gasto.topes.salida,
     stopWhen: [stepCountIs(vueltas), () => gasto.agotado],
