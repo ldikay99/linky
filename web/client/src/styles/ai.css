@@ -148,3 +148,9 @@
 .mem__text .tag {
   margin-left: 0.5rem;
 }
+.notice--continue {
+  align-items: center;
+}
+.notice--continue span {
+  flex: 1;
+}

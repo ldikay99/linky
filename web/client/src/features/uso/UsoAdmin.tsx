@@ -54,14 +54,14 @@ export function UsoAdmin({ open }: { open: boolean }) {
       >
         {TOPES.map((k) => (
           <Field key={k} label={TOPE_LABEL[k].nombre} hint={`${TOPE_LABEL[k].ayuda} Por defecto: ${formatCount(vista.porDefecto[k])}.`} error={errors[k]}>
-            {(id) => <Input id={id} type="number" inputMode="numeric" min={USO_TOPES[k].min} max={USO_TOPES[k].max} value={draft[k]} onChange={(e) => setDraft({ ...draft, [k]: e.target.value })} />}
+            {(id) => <Input id={id} type="number" inputMode="numeric" min={USO_TOPES[k].min} max={USO_TOPES[k].max} value={draft[k]} onChange={(e) => (setDraft({ ...draft, [k]: e.target.value }), setErrors(({ [k]: _, ...rest }) => rest))} />}
           </Field>
         ))}
         <div className="platform__actions">
           <Button variant="primary" icon="check" type="submit" disabled={!dirty} loading={busy}>
             Guardar topes
           </Button>
-          <Button variant="ghost" type="button" disabled={busy} onClick={() => setDraft(textos(vista.porDefecto))}>
+          <Button variant="ghost" type="button" disabled={busy} onClick={() => (setDraft(textos(vista.porDefecto)), setErrors({}))}>
             Volver a los de por defecto
           </Button>
         </div>

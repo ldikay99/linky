@@ -6,14 +6,16 @@ import { z } from "zod";
 import { USO_TOPES, formatCount } from "./limits.js";
 
 export type Tope = keyof typeof USO_TOPES;
-export const TOPES = Object.keys(USO_TOPES) as Tope[];
 export const TOPE_LABEL: Record<Tope, { nombre: string; ayuda: string }> = {
   diario: { nombre: "Tokens por persona y día", ayuda: "De entrada y de salida. 0: sin tope. Linky avisa al 80 %." },
   llamadas: { nombre: "Llamadas al modelo por mensaje", ayuda: "Cuántos pasos puede dar para contestar un mensaje." },
-  salida: { nombre: "Tokens por respuesta", ayuda: "Lo que puede escribir de una vez, con su razonamiento. No pases de lo que admite tu modelo." },
+  salida: { nombre: "Tokens por respuesta", ayuda: "Lo que puede escribir de una vez, con su razonamiento." },
   adjuntos: { nombre: "Caracteres de adjuntos", ayuda: "La suma del texto de los archivos que viajan al modelo." },
   paso: { nombre: "Caracteres por llamada", ayuda: "Instrucciones, conversación, adjuntos y resultados juntos." },
 };
+
+/** En el orden del panel. */
+export const TOPES = Object.keys(TOPE_LABEL) as Tope[];
 
 const tope = (k: Tope) => {
   const { min, max } = USO_TOPES[k];

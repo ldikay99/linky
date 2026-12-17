@@ -262,7 +262,7 @@ function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen }: { 
 function Notice({ part, old, onAction }: { part: NoticePart; old: boolean; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void }) {
   if (part.action === "continue") {
     return (
-      <div className={`notice notice--${part.tone}`}>
+      <div className={`notice notice--${part.tone} notice--continue`}>
         <Icon name="info" size={16} />
         <span>{part.text}</span>
         {!old && (
