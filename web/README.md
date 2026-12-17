@@ -67,7 +67,8 @@ Con la web publicada, los comandos corren con `LINKY_NO_BROWSER=1`: ninguno abre
 
 **Puente de Google.** `server/puente/` recibe las vueltas del Apps Script de cada persona (`POST /api/puente/*`). Esas rutas no
 llevan sesión: cada una exige una llave por persona (se guarda su huella) o un código de un solo uso, con límite por dirección y
-por persona. Lo leído queda cifrado en la base y llega a cada comando en un archivo cifrado que dura esa llamada.
+por persona. Si Google no alcanza al servidor, los mismos datos pasan por el navegador de la persona con su sesión
+(`/api/connectors/google/puente/join` y `lap`, `client/src/state/googlePage.ts`). Lo leído queda cifrado en la base y llega a cada comando en un archivo cifrado que dura esa llamada.
 
 **Ripor siempre conectado.** `server/puente/keepRipor.ts` usa la sesión de cada persona una vez al día para que no venza.
 
