@@ -116,7 +116,7 @@ export function Sheets() {
           }
         }}
       >
-        <Field label="Enlace de la hoja" error={error} hint={busy ? "Leyendo la hoja: puede tardar hasta un minuto." : "Pégalo como aparece en el navegador. Linky solo escribe en ella lo que apruebes."}>
+        <Field label="Enlace de la hoja" error={error} hint={busy ? "Leyendo la hoja: puede tardar hasta un minuto; de noche y en fin de semana, hasta tres." : "Pégalo como aparece en el navegador. Linky solo escribe en ella lo que apruebes."}>
           {(id) => (
             <Input
               id={id}

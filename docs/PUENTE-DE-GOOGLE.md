@@ -67,6 +67,8 @@ sequenceDiagram
   otra vez.
 - **Lo que se lee:** el calendario de 21 días atrás a 7 adelante dos veces al día; lo de hoy y los correos de hoy cada 10
   minutos en horas de trabajo y cada hora fuera de ellas. Un día más viejo se pide cuando hace falta y llega en un minuto.
+- **Descanso.** De 20:00 a 6:00 y en fin de semana el puente pregunta cada tres minutos. Lo que se pide entonces (un día o una hoja) espera
+  esa vuelta, y desde ahí se responde igual de rápido que en horario.
 - **Mientras alguien usa una hoja**, el puente pregunta cada 4 segundos (hasta una hora al día por persona).
 - **Sin señal por 15 minutos**, el conector lo dice y ofrece volver a conectar. Un servicio sin permiso aparece por su nombre.
 - **Se revoca** al desconectar, al desactivar la cuenta, al cambiar su correo y al borrar los datos: en la siguiente vuelta el
