@@ -39,7 +39,7 @@ const USAGE = `linky azure task <preview|apply|reconcile|target>
           (al avanzar de estado una Task sin Target Date, la completa con su día de inicio o con --target; el inicio se mueve con ella)
   target  --sprint [--set id=YYYY-MM-DD,id=…] [--org …]       vista previa: Target Date que falta en las Tasks del sprint y el inicio el mismo día
   target  --sprint --approve --snapshot <hash> [--preview archivo]   escribe lo aprobado
-  evidencias (en los dos): [--evidence "texto"] [--link url]… [--commit url]… [--image ruta.png]…
+  evidencias (en los dos): [--evidence "texto"] [--link url]… [--commit url]… [--image captura.png|video.mp4]…
   apply   --approve --snapshot <hash> [--preview archivo]      escribe lo que la persona aprobó
   reconcile [--preview archivo]                                verifica una escritura incierta
   --date YYYY-MM-DD  día del trabajo (inicio y entrega por defecto) · --org … · --mock (doble HTTP, sin Azure)`;
