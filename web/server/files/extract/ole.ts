@@ -25,11 +25,21 @@ const utf16 = (b: Uint8Array) => new TextDecoder("utf-16le").decode(b);
 // ---------------------------------------------------------------- Word 97-2003
 
 export function readDoc(bytes: Uint8Array): Derived {
+  const d = docMarks(bytes);
+  if (d.locked) return { notes: d.notes };
+  const text = d.text.replace(/\u0007/g, "\t").replace(/\t\n/g, "\n").replace(/\n{3,}/g, "\n\n");
+  const notes = d.pictures ? [`${d.pictures} imagen(es) u objeto(s) del documento no se leyeron.`] : [];
+  if (!text.trim()) notes.push("No se encontró texto en el documento de Word.");
+  return { text: clip(text), truncated: text.length > MAX_TEXT_CHARS, notes };
+}
+
+/** El texto con la marca (\u0007) que cierra cada celda y cada fila de una tabla. */
+export function docMarks(bytes: Uint8Array): { text: string; pictures: number; notes: string[]; locked?: boolean } {
   const c = open(bytes);
   const word = stream(c, "/WordDocument");
   if (!word || word.length < 0x1aa || word.readUInt16LE(0) !== 0xa5ec) throw new Rejected("damaged", "Sin flujo WordDocument");
   const flags = word.readUInt16LE(0x0a);
-  if (flags & 0x0100) return { notes: ["El documento de Word está protegido con contraseña: no se pudo leer."] };
+  if (flags & 0x0100) return { text: "", pictures: 0, locked: true, notes: ["El documento de Word está protegido con contraseña: no se pudo leer."] };
   const ccpText = word.readInt32LE(0x4c);
   const fcClx = word.readUInt32LE(0x1a2);
   const lcbClx = word.readUInt32LE(0x1a6);
@@ -43,10 +53,7 @@ export function readDoc(bytes: Uint8Array): Derived {
     const fcMac = Math.min(word.readUInt32LE(0x1c), word.length);
     if (fcMac > fcMin) raw = cp1252(word.subarray(fcMin, Math.min(fcMac, fcMin + (ccpText > 0 ? ccpText : fcMac - fcMin))));
   }
-  const { text, pictures } = cleanWord(raw);
-  const notes = pictures ? [`${pictures} imagen(es) u objeto(s) del documento no se leyeron.`] : [];
-  if (!text.trim()) notes.push("No se encontró texto en el documento de Word.");
-  return { text: clip(text), truncated: text.length > MAX_TEXT_CHARS, notes };
+  return { ...cleanWord(raw), notes: [] };
 }
 
 /** El texto de Word vive en «piezas» (CLX): cada una apunta a un trozo en 8 o 16 bits. */
@@ -97,12 +104,12 @@ function cleanWord(raw: string): { text: string; pictures: number } {
       if (stack.pop()) codeDepth--;
     } else if (codeDepth > 0) continue;
     else if (code === 0x0d || code === 0x0b) out += "\n";
-    else if (code === 0x07) out += "\t";
+    else if (code === 0x07) out += "\u0007";
     else if (code === 0x0c) out += "\n";
     else if (code === 0x01 || code === 0x08) pictures++;
     else if (code === 0x09 || code >= 0x20) out += ch;
   }
-  return { text: out.replace(/\t\n/g, "\n").replace(/\n{3,}/g, "\n\n"), pictures };
+  return { text: out, pictures };
 }
 
 // ---------------------------------------------------------------- Excel 97-2003 (BIFF8)

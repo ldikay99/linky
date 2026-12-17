@@ -111,8 +111,8 @@ reales, dile en una línea qué hará y cuándo, y no la dejes escribir sin preg
   {
     id: "web-documentos",
     title: "Documentos",
-    tools: ["documento_crear", "hoja_crear", "presentacion_crear", "diagrama_crear", "documento_cambiar", "pdf_cambiar"],
-    text: `Un archivo nuevo: documento_crear (texto), hoja_crear (Excel y datos), presentacion_crear o diagrama_crear, con los datos reales que la persona dio o que
+    tools: ["documento_crear", "hoja_crear", "presentacion_crear", "diagrama_crear", "documento_cambiar", "pdf_cambiar", "archivo_crear", "correo_crear"],
+    text: `Un archivo nuevo: documento_crear (texto), hoja_crear (Excel y datos), presentacion_crear, diagrama_crear, archivo_crear (código y texto con su extensión) o correo_crear (un borrador que la persona envía), con los datos reales que la persona dio o que
 leíste con las herramientas: nunca inventes cifras, pregunta lo que falte y di la fuente. Todo lo que pida sobre uno que ya está
 en la conversación, creado aquí o subido por ella (otra gráfica, otro color, quitar, mover, corregir, otro formato, deshacer), es
 documento_cambiar, solo con lo que cambia: el archivo subido conserva su diseño. Unir, dividir, girar, sellar o firmar un PDF es pdf_cambiar.

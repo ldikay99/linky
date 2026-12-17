@@ -4,14 +4,17 @@
  * adjunto cifrado de la persona en esa conversación (mismo almacén, cuota y borrado que los demás), anotado como versión de su
  * documento, y el chat muestra su tarjeta.
  */
-import { DOC_FORMATS, fileBase, type BlockIR, type DocFormat, type DocIR } from "../../shared/documents.js";
+import { DOC_FORMATS, DOC_LIMITS, fileBase, type BlockIR, type DocFormat, type DocIR } from "../../shared/documents.js";
 import type { Attachment, FileKind } from "../../shared/protocol.js";
 import { expected, isExpected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { FileDoc, FileDocBody, UserRow } from "../store/db.js";
 import { buildDocument, contentOf, parseSpec, type Built } from "./build.js";
 import { ACTIONS, applyChanges, type Change } from "./change.js";
-import { changePdf, changeUploaded, contentUploaded, fromTemplate, outlineUploaded, type Edited, type Uploaded } from "./edit/index.js";
+import { changePdf, changeUploaded, contentUploaded, editsInPlace, fromTemplate, kindOf, mailOf, outlineUploaded, remade, type Edited, type Uploaded } from "./edit/index.js";
+import { convertImage } from "./images/index.js";
+import { buildEml, type MailDraft, type MailFile } from "./mail.js";
+import { ODF_MIME } from "./odf/base.js";
 import { readEmbedded } from "./ooxml.js";
 import { outline, pieces, readPieces, same, titleOf } from "./pieces.js";
 import { chartTable } from "./plain.js";
@@ -26,7 +29,7 @@ export type { Built };
 type Input = Record<string, unknown>;
 export type DocOutcome = { ok: boolean; text: string };
 /** Lo que la tarjeta del chat necesita de un documento recién creado. */
-export type Delivered = { file: Attachment; version: number; format: DocFormat; /** Páginas, hojas o láminas reales. */ size?: { unidad: string; n: number }; /** Qué cambió frente a la versión anterior. */ changes?: string[] };
+export type Delivered = { file: Attachment; version: number; format: DocFormat; /** Páginas, hojas o láminas reales. */ size?: { unidad: string; n: number }; /** Qué cambió frente a la versión anterior. */ changes?: string[]; /** Una imagen de la persona en otro formato. */ photo?: true };
 export type DocContext = { user: Pick<UserRow, "id" | "name" | "email">; conversationId: string; files: Files; deliver?: (d: Delivered) => void };
 
 export const DOCUMENT_LABELS: Record<string, string> = {
@@ -37,6 +40,8 @@ export const DOCUMENT_LABELS: Record<string, string> = {
   documento_cambiar: "Cambiando el documento",
   documento_leer: "Leyendo el documento",
   pdf_cambiar: "Trabajando el PDF",
+  archivo_crear: "Escribiendo el archivo",
+  correo_crear: "Escribiendo el borrador del correo",
 };
 
 const MEDIA: Record<DocFormat, { mediaType: string; kind: FileKind }> = {
@@ -44,14 +49,21 @@ const MEDIA: Record<DocFormat, { mediaType: string; kind: FileKind }> = {
   xlsx: { mediaType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", kind: "sheet" },
   pptx: { mediaType: "application/vnd.openxmlformats-officedocument.presentationml.presentation", kind: "slides" },
   pdf: { mediaType: "application/pdf", kind: "pdf" },
+  odt: { mediaType: ODF_MIME.odt, kind: "doc" },
+  ods: { mediaType: ODF_MIME.ods, kind: "sheet" },
+  odp: { mediaType: ODF_MIME.odp, kind: "slides" },
   csv: { mediaType: "text/csv", kind: "text" },
+  tsv: { mediaType: "text/tab-separated-values", kind: "text" },
   md: { mediaType: "text/markdown", kind: "text" },
   txt: { mediaType: "text/plain", kind: "text" },
   html: { mediaType: "text/plain", kind: "text" },
   rtf: { mediaType: "application/rtf", kind: "doc" },
   json: { mediaType: "application/json", kind: "text" },
+  jsonl: { mediaType: "application/x-ndjson", kind: "text" },
   xml: { mediaType: "application/xml", kind: "text" },
   png: { mediaType: "image/png", kind: "image" },
+  jpg: { mediaType: "image/jpeg", kind: "image" },
+  webp: { mediaType: "image/webp", kind: "image" },
   svg: { mediaType: "image/svg+xml", kind: "image" },
 };
 export { MEDIA as DOCUMENT_MEDIA };
@@ -98,7 +110,7 @@ async function deliver(b: Built, ctx: DocContext, o: { name?: string; from?: Fil
   const unit = b.measure && `${b.measure.n} ${b.measure.n === 1 ? b.measure.unidad : `${b.measure.unidad}s`}`;
   return {
     ok: true,
-    text: JSON.stringify({ ...ids[0], ...(o.base ? { base: o.base } : {}), ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? (b.format === "png" || b.format === "svg" ? "una imagen" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
+    text: JSON.stringify({ ...ids[0], ...(o.base ? { base: o.base } : {}), ...(ids.length > 1 ? { archivos: ids } : {}), formato: b.format, tamano: unit ?? (/^(png|jpg|webp|svg)$/.test(b.format) ? "una imagen" : b.format === "odt" ? "las páginas las reparte el programa al abrirlo" : "sin páginas (es un archivo de texto)"), ...(o.changes.length ? { cambios: o.changes } : {}), ...(b.notes.length ? { avisos: b.notes } : {}), esquema: outline(b.spec, 60) }),
   };
 }
 
@@ -185,19 +197,19 @@ const stale = (later: { version: number }, id: string) => `se cambió la última
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: process.env.LINKY_TZ || "America/Bogota" }).format(new Date());
 
 /** Guarda el archivo cambiado de la persona como versión nueva del suyo. */
-async function deliverEdited(r: Edited, file: Uploaded | null, ctx: DocContext, o: { name?: string; base?: string } = {}): Promise<DocOutcome> {
+async function deliverEdited(r: Edited, file: Uploaded | null, ctx: DocContext, o: { name?: string; base?: string; correo?: MailDraft } = {}): Promise<DocOutcome> {
   const base = fileBase((o.name ?? file!.name).replace(/\.[a-z0-9]{1,8}$/i, "").replace(/ v\d+$/, ""));
   const own = file && file.name.toLowerCase().endsWith(`.${r.ext}`) ? await ctx.files.adopt(ctx.user.id, file.id) : null;
   const made: Array<{ id: string; nombre: string; version: number }> = [];
   for (const f of r.files) {
-    const body: FileDocBody = { v: 1, autor: authorOf(ctx.user), fecha: today(), formato: r.ext, cambios: r.done, ...(r.size && !f.part ? { medida: r.size } : {}) };
+    const body: FileDocBody = { v: 1, autor: authorOf(ctx.user), fecha: today(), formato: r.ext, cambios: r.done, ...(r.size && !f.part ? { medida: r.size } : {}), ...(o.correo ? { correo: o.correo } : {}) };
     // Las partes de un archivo dividido son archivos nuevos, no versiones suyas.
     const { row, version } = await ctx.files.saveGenerated(ctx.user.id, ctx.conversationId, f.part ? fileBase(`${base} - ${f.part}`) : base, r.ext, f.bytes, { from: f.part ? null : own, body });
-    ctx.deliver?.({ file: { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size }, version, format: r.ext as DocFormat, ...(r.size && !f.part ? { size: r.size } : {}), ...(r.done.length ? { changes: r.done.slice(0, 12) } : {}) });
+    ctx.deliver?.({ file: { id: row.id, name: row.name, mediaType: row.mediaType, kind: row.kind as FileKind, size: row.size }, version, format: r.ext as DocFormat, ...(row.kind === "image" ? { photo: true as const } : {}), ...(r.size && !f.part ? { size: r.size } : {}), ...(r.done.length ? { changes: r.done.slice(0, 12) } : {}) });
     made.push({ id: row.id, nombre: row.name, version });
   }
   const outline = r.outline.join("\n");
-  return { ok: true, text: JSON.stringify({ ...made[0], ...(made.length > 1 ? { archivos: made } : {}), ...(o.base ? { base: o.base } : {}), ...(r.size ? { tamano: `${r.size.n} ${r.size.unidad}${r.size.n === 1 ? "" : "s"}` } : {}), ...(r.done.length ? { cambios: r.done } : {}), ...(r.notes.length ? { avisos: r.notes } : {}), ...(outline ? { esquema: outline.slice(0, 6_000) } : {}) }) };
+  return { ok: true, text: JSON.stringify({ ...made[0], formato: r.ext, ...(made.length > 1 ? { archivos: made } : {}), ...(o.base ? { base: o.base } : {}), ...(r.size ? { tamano: `${r.size.n} ${r.size.unidad}${r.size.n === 1 ? "" : "s"}` } : {}), ...(r.done.length ? { cambios: r.done } : {}), ...(r.notes.length ? { avisos: r.notes } : {}), ...(outline ? { esquema: outline.slice(0, 6_000) } : {}) }) };
 }
 
 /** Pone el id de cada imagen en su lugar; una que no se pudo guardar sale del documento. */
@@ -218,6 +230,29 @@ function placeImages(x: unknown, ids: Map<string, string>): void {
   }
 }
 
+/** El contenido del archivo de la persona como documento de Linky. Sus imágenes quedan como adjuntos: así se puede seguir cambiando. */
+async function theirSpec(f: Uploaded, format: DocFormat, ctx: DocContext, save = true): Promise<{ spec: Record<string, unknown>; lost: string[] }> {
+  const { spec, lost, images } = await contentUploaded(f, format);
+  const ids = new Map<string, string>();
+  for (const [i, x] of images.entries()) {
+    if (!save) {
+      ids.set(`@${i + 1}`, "00000000-0000-4000-8000-000000000000");
+      continue;
+    }
+    const row = await ctx.files.save(ctx.user.id, x.name.split("/").pop()!, Buffer.from(x.bytes)).catch((e: unknown) => {
+      if (!isExpected(e)) throw e;
+      lost.push("una imagen");
+      return null;
+    });
+    if (row) ids.set(`@${i + 1}`, row.id);
+  }
+  if (save && ids.size) await ctx.files.link(ctx.user.id, ctx.conversationId, [...ids.values()]);
+  placeImages(spec, ids);
+  return { spec: (Array.isArray(spec.diapositivas) ? withCover(spec) : spec) as Record<string, unknown>, lost };
+}
+
+const IMAGE_TO: Partial<Record<DocFormat, "png" | "jpeg" | "webp">> = { png: "png", jpg: "jpeg", webp: "webp" };
+
 /** Un cambio sobre el archivo de la persona: en su sitio, conservando su diseño, o rehecho en otro formato. */
 async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Promise<DocOutcome> {
   const later = await newest(ctx, named.id);
@@ -237,29 +272,35 @@ async function changeTheirs(input: Input, named: Uploaded, ctx: DocContext): Pro
     now = { ...file, bytes: f.bytes };
     done.push(`Se volvió a la versión ${old.version}`);
   }
+  const ext = file.name.split(".").pop()!.toLowerCase();
+  const format = typeof input.formato === "string" && (DOC_FORMATS as readonly string[]).includes(input.formato) ? (input.formato as DocFormat) : null;
+  const rename = typeof input.nombre === "string" && input.nombre.trim() ? { name: input.nombre.trim() } : {};
   let r: Edited | null = null;
+  // Un Office viejo, o un OpenDocument con un cambio de fondo, se rehace con su contenido y sobre eso se cambia.
+  const target = remade(file);
+  if (changes.length && target && !editsInPlace(file, changes)) {
+    for (const c of changes) if (c.accion === "agregar" && c.valores?.de && !c.valores.nodo) c.valores = await borrow(c.valores, ctx);
+    const to = format ?? target;
+    const { spec, lost } = await theirSpec(now, to, ctx);
+    const next = applyChanges(ensureAllTotals(parseSpec(spec)), changes);
+    const built = await buildDocument(next.spec, who);
+    built.notes.push(`«${file.name}» ${to === ext ? "se rehízo con su contenido" : `es ${ext}, un formato que no se puede escribir: se entrega en ${to} con su contenido`}. No se conservan ${["la letra, los colores y los espacios originales", ...lost].join(", ")}. Díselo a la persona.`);
+    return deliver(built, ctx, { name: rename.name ?? plainName(file.name.replace(/\.[a-z0-9]{1,8}$/i, "")), from: to === ext ? await ctx.files.adopt(ctx.user.id, file.id) : null, changes: [...done, ...next.done, ...(to === ext ? [] : [`Formato: de ${ext} a ${to}`])], ...(base ? { base } : {}) });
+  }
+  const image = kindOf(file);
+  if (image && "image" in image && format && IMAGE_TO[format]) {
+    if (changes.length) throw expected("El dibujo de una imagen no se edita: solo su formato.", 422);
+    const out = await convertImage(now.bytes, file.name, { to: IMAGE_TO[format]! });
+    return deliverEdited({ ext: format, files: [{ bytes: out.bytes }], done: [`Formato: de ${ext} a ${format}`], outline: [], notes: [`${out.width} × ${out.height} pixeles.`] }, file, ctx, rename);
+  }
   if (changes.length) {
     for (const c of changes) if (c.accion === "agregar" && c.valores?.de && !c.valores.nodo) c.valores = await borrow(c.valores, ctx);
     r = await changeUploaded(now, changes, who);
     now = { ...now, bytes: r.files[0].bytes };
   }
-  const ext = file.name.split(".").pop()!.toLowerCase();
-  const format = typeof input.formato === "string" && (DOC_FORMATS as readonly string[]).includes(input.formato) ? (input.formato as DocFormat) : null;
   if (format && format !== ext && !(format === "html" && ext === "htm")) {
-    const { spec, lost, images } = await contentUploaded(now, format);
-    // Sus imágenes quedan como adjuntos de la conversación: así el documento nuevo se puede seguir cambiando.
-    const ids = new Map<string, string>();
-    for (const [i, x] of images.entries()) {
-      const row = await ctx.files.save(ctx.user.id, x.name.split("/").pop()!, Buffer.from(x.bytes)).catch((e: unknown) => {
-        if (!isExpected(e)) throw e;
-        lost.push("una imagen");
-        return null;
-      });
-      if (row) ids.set(`@${i + 1}`, row.id);
-    }
-    if (ids.size) await ctx.files.link(ctx.user.id, ctx.conversationId, [...ids.values()]);
-    placeImages(spec, ids);
-    const built = await buildDocument(ensureAllTotals(parseSpec(format === "pptx" ? withCover(spec) : spec)), who);
+    const { spec, lost } = await theirSpec(now, format, ctx);
+    const built = await buildDocument(ensureAllTotals(parseSpec(spec)), who);
     built.notes.push(`Se rehízo con el contenido de «${file.name}»: el diseño original (letra, colores, espacios) no se conserva${lost.length ? `, y no pasaron ${lost.join(", ")}` : ""}. Díselo a la persona.`);
     return deliver(built, ctx, { name: typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : file.name.replace(/\.[a-z0-9]{1,8}$/i, "").replace(/ v\d+$/, ""), changes: [...done, ...(r?.done ?? []), `Formato: de ${ext} a ${format}`] });
   }
@@ -322,7 +363,14 @@ async function read(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const refs = Array.isArray(input.en) ? input.en.map(String) : [];
   if ("file" in d) {
     const later = await newest(ctx, d.file.id);
-    return { ok: true, text: JSON.stringify({ id: d.file.id, nombre: d.file.name, ...(later ? { ultimaVersion: later.id } : {}), esquema: (await outlineUploaded(d.file, refs)).join("\n") }).slice(0, 60_000) };
+    const to = remade(d.file);
+    const own = { id: d.file.id, nombre: d.file.name, ...(later ? { ultimaVersion: later.id } : {}) };
+    if (to) {
+      const spec = ensureAllTotals(parseSpec((await theirSpec(d.file, to, ctx, false)).spec));
+      const content = refs.includes("doc") ? { contenido: spec } : refs.length ? { contenido: readPieces(spec, refs) } : {};
+      return { ok: true, text: JSON.stringify({ ...own, titulo: spec.titulo, esquema: outline(spec), ...content }).slice(0, 120_000) };
+    }
+    return { ok: true, text: JSON.stringify({ ...own, esquema: (await outlineUploaded(d.file, refs)).join("\n") }).slice(0, 60_000) };
   }
   const versions = await ctx.files.versions(ctx.user.id, d.id);
   const later = await newest(ctx, d.id);
@@ -346,6 +394,8 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
   try {
     if (name === "documento_cambiar") return await change(input, ctx);
     if (name === "documento_leer") return await read(input, ctx);
+    if (name === "archivo_crear") return await plainFile(input, ctx);
+    if (name === "correo_crear") return await mail(input, ctx);
     if (name === "pdf_cambiar") {
       const f = await openPdf(ctx, input.id);
       return await deliverEdited(await changePdf(f, Array.isArray(input.pasos) ? (input.pasos as Input[]) : [], imagesOf(ctx.files, ctx.user.id)), f, ctx, typeof input.nombre === "string" && input.nombre.trim() ? { name: input.nombre.trim() } : {});
@@ -374,6 +424,71 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
     if (e instanceof SpecError) return { ok: false, text: e.message };
     throw e;
   }
+}
+
+/** Lo que no se escribe como texto suelto: programas y accesos que el sistema abre solo, comprimidos y los que tienen su herramienta. */
+const RUNS = new Set("exe dll com scr pif msi msp cpl hta lnk url desktop jse vbe wsf wsh jar apk app dmg".split(" "));
+/** Formatos que no son texto: con texto adentro serían un archivo roto. */
+const BINARY = new Set("pages numbers key msg pdf heic heif avif tif tiff bmp ico gif raw cr2 cr3 nef arw dng orf rw2 raf mp3 wav m4a m4b aac ogg oga opus flac aiff amr mid midi mp4 m4v mov avi mkv mka webm wmv wma flv mpg mpeg 3gp ts ogv docm dotx dotm xlsm xltx xltm xlsb pptm potx ppsx ott ots otp dot xlt pot pps".split(" "));
+const PACKED = new Set("zip rar 7z tar gz tgz bz2 xz zst cab iso".split(" "));
+const OWN_TOOL: Record<string, string> = { ...Object.fromEntries(["docx", "doc", "odt", "pdf", "rtf"].map((x) => [x, "documento_crear"])), ...Object.fromEntries(["xlsx", "xls", "ods", "csv", "tsv"].map((x) => [x, "hoja_crear"])), ...Object.fromEntries(["pptx", "ppt", "odp"].map((x) => [x, "presentacion_crear"])), ...Object.fromEntries(["png", "jpg", "jpeg", "webp", "gif"].map((x) => [x, "diagrama_crear"])), eml: "correo_crear", msg: "correo_crear" };
+
+/** Código, configuración, datos o texto con su extensión, tal como se escribió. Se descarga y se ve como texto: aquí nunca se ejecuta. */
+async function plainFile(input: Input, ctx: DocContext): Promise<DocOutcome> {
+  const raw = String(input.nombre ?? "").split(/[\\/]/).pop()!.trim();
+  const m = /^(.+)\.([a-z0-9_+-]{1,8})$/i.exec(raw);
+  const content = typeof input.contenido === "string" ? input.contenido : "";
+  if (!m) throw expected("«nombre» lleva la extensión del archivo, por ejemplo consulta.sql o config.yaml.", 422);
+  const ext = m[2].toLowerCase();
+  if (RUNS.has(ext)) throw expected(`No se crean archivos .${ext}: el sistema los abre como programa. Si es código, usa la extensión de su lenguaje.`, 422);
+  if (PACKED.has(ext)) throw expected("No se crean comprimidos: entrega cada archivo por separado.", 422);
+  if (BINARY.has(ext)) throw expected(`Un .${ext} no es un archivo de texto: no se escribe así.`, 422);
+  if (OWN_TOOL[ext]) throw expected(`Un .${ext} se crea con ${OWN_TOOL[ext]}.`, 422);
+  if (!content.trim()) throw expected("«contenido» está vacío.", 422);
+  if (content.length > DOC_LIMITS.totalChars) throw expected(`El archivo pasa de ${DOC_LIMITS.totalChars.toLocaleString("es-CO")} caracteres: divídelo en varios.`, 422);
+  const notes: string[] = [];
+  if (ext === "json" || ext === "jsonl") {
+    try {
+      for (const l of ext === "json" ? [content] : content.split(/\r?\n/).filter((x) => x.trim())) JSON.parse(l);
+    } catch (e) {
+      throw expected(`El contenido no es un ${ext.toUpperCase()} válido: ${(e as Error).message.slice(0, 160)}`, 422);
+    }
+  }
+  return deliverEdited({ ext, files: [{ bytes: Buffer.from(content, "utf8") }], done: [], outline: [`${content.split(/\r?\n/).length} renglones`], notes }, null, ctx, { name: `${m[1]}.${ext}` });
+}
+
+/** Un borrador de correo (.eml). Con `id`, parte de uno que ya está en la conversación y cambia solo lo que se manda. */
+async function mail(input: Input, ctx: DocContext): Promise<DocOutcome> {
+  const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : typeof v === "string" ? v.split(/[,;]\s*(?=[^,;]*@)/) : []).map((x) => x.trim()).filter(Boolean);
+  let before: MailDraft = { asunto: "", texto: "" };
+  let from: Uploaded | null = null;
+  const notes = ["Es un borrador: no se envió. La persona lo descarga, lo abre en su correo, lo revisa y lo envía."];
+  if (typeof input.id === "string" && input.id.trim()) {
+    const o = await openAny(ctx, input.id);
+    if (!("file" in o)) throw expected(`«${o.name}» no es un correo.`, 422);
+    from = o.file;
+    if (o.doc?.body.correo) before = o.doc.body.correo;
+    else {
+      const m = await mailOf(o.file);
+      const get = (k: string) => m.head.find(([a]) => a === k)?.[1] ?? "";
+      before = { para: list(get("Para")), cc: list(get("Cc")), asunto: get("Asunto"), texto: m.text };
+      if (m.files.length) notes.push(`Los adjuntos de «${o.file.name}» no pasaron (${m.files.map((x) => x.name).join(", ").slice(0, 300)}): para llevarlos, la persona los adjunta en el chat.`);
+    }
+  }
+  const pick = (k: "para" | "cc" | "cco" | "adjuntos") => (input[k] === undefined ? before[k] : list(input[k]));
+  const draft: MailDraft = { asunto: typeof input.asunto === "string" ? input.asunto : before.asunto, texto: typeof input.texto === "string" ? input.texto : before.texto, ...Object.fromEntries((["para", "cc", "cco", "adjuntos"] as const).flatMap((k) => (pick(k)?.length ? [[k, pick(k)]] : []))) };
+  const files: MailFile[] = [];
+  for (const id of draft.adjuntos ?? []) {
+    const f = await ctx.files.read(ctx.user.id, id);
+    if (!f) throw expected(`No está el adjunto ${id}: usa el id de un archivo de esta cuenta.`, 422);
+    files.push({ name: f.row.name, mediaType: f.row.mediaType, bytes: f.bytes });
+  }
+  if (!draft.para?.length) notes.push("No lleva destinatario: dile que lo escriba al abrirlo.");
+  const bytes = buildEml(draft, files);
+  const same = from && /\.eml$/i.test(from.name) ? from : null;
+  const done = same ? (["para", "cc", "cco", "asunto", "texto", "adjuntos"] as const).filter((k) => input[k] !== undefined).map((k) => `Cambió ${{ para: "el destinatario", cc: "la copia", cco: "la copia oculta", asunto: "el asunto", texto: "el texto", adjuntos: "los adjuntos" }[k]}`) : [];
+  const name = typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : same ? same.name : draft.asunto || "Borrador";
+  return deliverEdited({ ext: "eml", files: [{ bytes }], done, outline: [`Para: ${draft.para?.join(", ") ?? "(sin destinatario)"}`, `Asunto: ${draft.asunto}`, ...files.map((f) => `Adjunto: ${f.name}`)], notes }, same, ctx, { name: same ? name : `${name.replace(/\.eml$/i, "")}.eml`, correo: draft });
 }
 
 /** El PDF (o la imagen que entra como página) sobre el que se trabaja: el que se diga, o el último de la conversación. */
@@ -405,7 +520,7 @@ export function documentPreview(bytes: Uint8Array, mediaType: string): DocIR | n
 }
 
 /** Formatos que se muestran desde su contenido; los de datos y texto se muestran como son, y el PDF con su visor. */
-const SHOWN = new Set(["docx", "xlsx", "pptx", "html", "rtf"]);
+const SHOWN = new Set(["docx", "xlsx", "pptx", "html", "rtf", "odt", "ods", "odp"]);
 
 /** La vista previa de un archivo anotado como versión de un documento. null: ese formato se muestra desde el archivo. */
 export function versionPreview(d: FileDoc): DocIR | null {

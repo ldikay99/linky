@@ -35,7 +35,7 @@ function kindOf(a: Attachment): Kind {
   return "paper";
 }
 /** Lo que arma Linky en estos formatos no tiene páginas ni hojas propias: se ve su contenido. */
-const CONTENT_ONLY = /^(md|txt|rtf|json|xml)$/;
+const CONTENT_ONLY = /^(md|txt|rtf|json|xml|odt|ods|odp)$/;
 /** Si el archivo tarda más que esto en mostrar algo, se ve su contenido mientras tanto. */
 const PATIENCE_MS = 2500;
 

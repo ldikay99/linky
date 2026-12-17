@@ -326,12 +326,16 @@ describe("pasar de un formato a otro", () => {
   const MUST = { secciones: ["Norte lidera con 38", "Sur crece", "Oriente"], hojas: ["Norte", "Sur", "Enero"], diapositivas: ["Norte lidera", "Oriente cae por inventario", "Tabla de ventas"] };
 
   it.each(Object.keys(shapes) as Array<keyof typeof shapes>)("desde %s a todos los formatos, sin perder el contenido", async (shape) => {
-    for (const formato of DOC_FORMATS.filter((f) => f !== "png" && f !== "svg")) {
+    for (const formato of DOC_FORMATS.filter((f) => !["png", "jpg", "webp", "svg"].includes(f))) {
       const b = await buildDocument({ ...shapes[shape](), formato }, who);
       let text: string;
       if (formato === "docx" || formato === "pptx" || formato === "xlsx") {
         const files = unzipSync(b.bytes);
         text = Object.entries(files).filter(([n]) => /document\.xml$|slides\/slide\d+\.xml$|sharedStrings\.xml$|workbook\.xml$/.test(n)).map(([, v]) => strFromU8(v).replace(/<sheet name="([^"]*)"/g, "$1<x").replace(/<[^>]+>/g, " ")).join(" ");
+      } else if (formato.startsWith("od")) {
+        // OpenDocument, leído con un analizador de XML: el texto de cada celda, párrafo y lámina.
+        const xml = new DOMParser().parseFromString(strFromU8(unzipSync(b.bytes)["content.xml"]), "text/xml");
+        text = ["text:h", "text:p"].flatMap((tag) => Array.from(xml.getElementsByTagName(tag))).map((p) => p.textContent).join(" ") + Array.from(xml.getElementsByTagName("table:table")).map((t) => t.getAttribute("table:name")).join(" ");
       } else text = formato === "pdf" ? (await pdfText(b.bytes)).join(" ") : b.files.map((f) => `${f.part ?? ""} ${f.bytes.toString("utf8")}`).join(" ");
       // En RTF las tildes van escapadas; en PDF los renglones se parten: se compara sin espacios.
       const flat = (s: string) => s.replace(/\\u(-?\d+)\?/g, (_, n) => String.fromCharCode(Number(n) & 0xffff)).replace(/\s+/g, "");
@@ -550,6 +554,6 @@ describe.each(BACKENDS)("versiones en %s", (backend) => {
       seen[formato] = p.kind;
       if (p.kind === "document" && formato === "rtf") expect(p.doc.secciones.flatMap((s) => s.bloques).some((b) => b.tipo === "grafica")).toBe(false);
     }
-    expect(seen).toEqual({ docx: "document", xlsx: "document", pptx: "document", html: "document", rtf: "document", pdf: "unsupported", csv: "sheet", md: "text", txt: "text", json: "text", xml: "text", png: "unsupported", svg: "unsupported" });
+    expect(seen).toEqual({ docx: "document", xlsx: "document", pptx: "document", html: "document", rtf: "document", pdf: "unsupported", csv: "sheet", md: "text", txt: "text", json: "text", xml: "text", png: "unsupported", svg: "unsupported", odt: "document", ods: "document", odp: "document", tsv: "sheet", jsonl: "text", jpg: "unsupported", webp: "unsupported" });
   });
 });

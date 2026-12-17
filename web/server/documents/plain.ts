@@ -271,6 +271,9 @@ export function buildJson(doc: DocIR): Buffer {
   return Buffer.from(`${JSON.stringify(value, null, 2)}\n`, "utf8");
 }
 
+/** JSON por líneas: un objeto por fila, como lo leen los programas de datos. Una hoja por archivo. */
+export const buildJsonl = (doc: DocIR, index = 0): Buffer => Buffer.from(rowsOf(doc.hojas[index]).map((r) => `${JSON.stringify(r)}\n`).join(""), "utf8");
+
 export function buildXml(doc: DocIR): Buffer {
   const lang = doc.idioma;
   const at = (k: string, v?: string) => (v ? ` ${k}="${esc(v)}"` : "");

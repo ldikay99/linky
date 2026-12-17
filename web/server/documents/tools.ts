@@ -5,7 +5,7 @@
  */
 import { PALETTE_NAMES } from "../../shared/colors.js";
 import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
-import { CHART_KINDS, CROPS, FONTS, SLIDE_LAYOUTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
+import { CHART_KINDS, CROPS, DOC_FORMATS, FONTS, SLIDE_LAYOUTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
 import { ACTIONS } from "./change.js";
 import { SPEC_KEYS } from "./spec.js";
 
@@ -168,28 +168,28 @@ const RULES =
 export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
   {
     name: "documento_crear",
-    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html) o RTF, con tablas y gráficas. Para uno que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
-    schema: object({ formato: pick(["docx", "pdf", "txt", "md", "html", "rtf"], "El que pida; si no dice, docx."), ...common, ...page, portada: object({ detalle: list({ type: "string" }, "Líneas bajo el título: para quién, periodo…") }), secciones: sections }, ["formato", "titulo", "secciones"]),
+    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html), RTF u OpenDocument (odt), con tablas y gráficas. Para uno que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    schema: object({ formato: pick(["docx", "pdf", "odt", "txt", "md", "html", "rtf"], "El que pida; si no dice, docx."), ...common, ...page, portada: object({ detalle: list({ type: "string" }, "Líneas bajo el título: para quién, periodo…") }), secciones: sections }, ["formato", "titulo", "secciones"]),
   },
   {
     name: "hoja_crear",
-    description: `Crea una hoja de cálculo o unos datos: Excel (xlsx) con formatos, fórmulas y gráficas, o CSV, JSON y XML. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
-    schema: object({ formato: pick(["xlsx", "csv", "json", "xml"], "El que pida; si no dice, xlsx."), ...common, hojas: list(sheet), separador: pick([",", ";", "\t"], "Solo csv.") }, ["formato", "titulo", "hojas"]),
+    description: `Crea una hoja de cálculo o unos datos: Excel (xlsx) con formatos, fórmulas y gráficas, OpenDocument (ods), o CSV, TSV, JSON, JSON por líneas (jsonl) y XML. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    schema: object({ formato: pick(["xlsx", "ods", "csv", "tsv", "json", "jsonl", "xml"], "El que pida; si no dice, xlsx."), ...common, hojas: list(sheet), separador: pick([",", ";", "\t"], "Solo csv.") }, ["formato", "titulo", "hojas"]),
   },
   {
     name: "presentacion_crear",
-    description: `Crea una presentación en PowerPoint (pptx), PDF o página web (html: un solo archivo que se pasa con teclado o dedo, se acomoda al celular y abre sin internet): portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, gráficas, diagramas, imágenes, cierre y notas del orador. Una idea por lámina y poco texto: lo demás va en notas. Si devuelve avisos, corrígelos con documento_cambiar antes de responder. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
-    schema: object({ formato: pick(["pptx", "pdf", "html"], "Si no dice, pptx."), plantilla: str("Id de una presentación o plantilla que subió la persona: las láminas salen con su diseño."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
+    description: `Crea una presentación en PowerPoint (pptx), PDF, OpenDocument (odp) o página web (html: un solo archivo que se pasa con teclado o dedo, se acomoda al celular y abre sin internet): portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, gráficas, diagramas, imágenes, cierre y notas del orador. Una idea por lámina y poco texto: lo demás va en notas. Si devuelve avisos, corrígelos con documento_cambiar antes de responder. Para una que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    schema: object({ formato: pick(["pptx", "pdf", "html", "odp"], "Si no dice, pptx."), plantilla: str("Id de una presentación o plantilla que subió la persona: las láminas salen con su diseño."), ...common, diapositivas: list(slide) }, ["formato", "titulo", "diapositivas"]),
   },
   {
     name: "diagrama_crear",
     description: `Dibuja un diagrama: de flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura. Describes los nodos y sus relaciones; la herramienta lo acomoda y lo muestra en el chat, y la persona lo descarga como imagen o PDF. Para ponerlo en un documento, documento_cambiar con agregar y «de». ${RULES}`,
-    schema: object({ formato: pick(["png", "svg", "pdf", "docx", "pptx"], "Si no dice, png."), nombre: str("Nombre del archivo."), ...diagramProps, colorPrincipal: common.colorPrincipal, letra: common.letra, idioma: common.idioma }, ["clase", "titulo", "nodos"]),
+    schema: object({ formato: pick(["png", "jpg", "webp", "svg", "pdf", "docx", "pptx"], "Si no dice, png."), nombre: str("Nombre del archivo."), ...diagramProps, colorPrincipal: common.colorPrincipal, letra: common.letra, idioma: common.idioma }, ["clase", "titulo", "nodos"]),
   },
   {
     name: "documento_cambiar",
     description:
-      "Cambia un documento de la conversación, creado aquí o subido por la persona (Word, Excel, PowerPoint, HTML, CSV, texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
+      "Cambia un documento de la conversación, creado aquí o subido por la persona (Word, Excel, PowerPoint, también los de antes de 2007; OpenDocument, HTML, CSV, código y texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
       "Cada llamada crea una versión nueva y conserva la anterior; junta en una sola todos los cambios del pedido. Las piezas se nombran con la referencia del «esquema» que devuelven estas herramientas (doc, s2, s2.b3, h1, h1.g1, d4, d4.grafica) o con su título. En un archivo subido, lee antes su esquema con documento_leer: p3, t1, i1 en Word; h1, h1!B2:C9 y h1.g1 en Excel, con las filas y columnas de la hoja; d3, d3.c1 y d3.t1 en PowerPoint; d3, d3.t1 y d3.i1 en una presentación HTML, o t4 e i1 en una página; l12 en un texto.",
     schema: object({
       id: str("Id del documento; sin él, el último de la conversación."),
@@ -211,10 +211,29 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
           ["accion"],
         ),
       ),
-      formato: pick(["docx", "pdf", "xlsx", "pptx", "csv", "txt", "md", "html", "rtf", "json", "xml", "png", "svg"], "Entrega el documento en este formato."),
+      formato: pick(DOC_FORMATS, "Entrega el documento en este formato. Una imagen subida pasa a png, jpg o webp."),
       solo: str("Entrega únicamente esta pieza (s1.b2, h1.g1), por ejemplo como imagen."),
       volver: int("Cuántas versiones atrás: 1 es la anterior."),
       nombre: str("Nombre nuevo del archivo."),
+    }),
+  },
+  {
+    name: "archivo_crear",
+    description: "Entrega código, configuración, un registro o datos en un archivo de texto con su extensión de verdad (py, js, ts, sql, yaml, css, json, log, ics…), tal como lo escribes. Se descarga y se ve como texto; no se ejecuta. Para cambiarlo después, documento_cambiar.",
+    schema: object({ nombre: str("Con su extensión: consulta.sql."), contenido: str("El archivo completo.") }, ["nombre", "contenido"]),
+  },
+  {
+    name: "correo_crear",
+    description: "Escribe un correo como borrador descargable (.eml), con sus adjuntos: la persona lo abre en su programa de correo, lo revisa y lo envía ella. No envía nada. Con «id» cambia un borrador hecho aquí o parte de un correo que subió la persona, y solo va lo que cambia.",
+    schema: object({
+      id: str("De un borrador o correo de la conversación, para partir de él."),
+      para: list({ type: "string" }, "Direcciones que dio la persona o que están en sus datos; no las inventes. Sin ellas, el borrador queda sin destinatario."),
+      cc: list({ type: "string" }),
+      cco: list({ type: "string" }, "Copia oculta."),
+      asunto: str(),
+      texto: str("El cuerpo. Párrafos separados por una línea en blanco; admite listas, **negrita** y [enlace](https://…)."),
+      adjuntos: list({ type: "string" }, "Ids de archivos de la conversación."),
+      nombre: str("Nombre del archivo (por defecto, el asunto)."),
     }),
   },
   {

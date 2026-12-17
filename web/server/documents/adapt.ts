@@ -9,7 +9,7 @@ import { placeCharts } from "./resolve.js";
 type Shape = "secciones" | "hojas" | "diapositivas";
 export const shapeOf = (d: Pick<DocIR, Shape>): Shape => (d.hojas.length ? "hojas" : d.diapositivas.length ? "diapositivas" : "secciones");
 /** Cómo describe su contenido cada formato (json y xml guardan cualquiera). */
-const NEEDS: Partial<Record<DocFormat, Shape>> = { docx: "secciones", pdf: "secciones", md: "secciones", txt: "secciones", html: "secciones", rtf: "secciones", xlsx: "hojas", csv: "hojas", pptx: "diapositivas" };
+const NEEDS: Partial<Record<DocFormat, Shape>> = { docx: "secciones", pdf: "secciones", md: "secciones", txt: "secciones", html: "secciones", rtf: "secciones", xlsx: "hojas", csv: "hojas", tsv: "hojas", jsonl: "hojas", pptx: "diapositivas", odt: "secciones", ods: "hojas", odp: "diapositivas" };
 
 export function adapt(d: DocIR): DocIR {
   const have = shapeOf(d);

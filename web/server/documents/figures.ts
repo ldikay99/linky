@@ -52,7 +52,7 @@ function tableScene(t: TableIR, theme: Theme, lang: Lang): Scene {
 }
 
 /** La figura con aire alrededor, su título arriba y su fuente abajo. */
-function framed(scene: Scene, theme: Theme, lang: Lang, title?: string, source?: string): Scene {
+export function framed(scene: Scene, theme: Theme, lang: Lang, title?: string, source?: string): Scene {
   const pad = 16;
   const width = Math.max(scene.width, title ? 220 : 0);
   const head = title ? wrapText(plain(title), 14, width, true) : [];

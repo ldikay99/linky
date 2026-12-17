@@ -341,7 +341,7 @@ describe("archivos pesados, dañados o maliciosos: ninguno tumba al servidor", (
     zipLimits.total = 1024 * 1024;
     onTestFinished(() => void (zipLimits.total = before));
     const e = await refused(files.save(user.id, "enorme.docx", real));
-    expect(e).toMatchObject({ statusCode: 413, message: MSG.fileHeavy("enorme.docx") });
+    expect(e).toMatchObject({ statusCode: 413, message: MSG.fileBomb("enorme.docx") });
     // El directorio central miente (declara mucho más de lo que cabe en lo comprimido): se rechaza como dañado.
     const forged = Buffer.from(real);
     const at = forged.indexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]), forged.length - 400);

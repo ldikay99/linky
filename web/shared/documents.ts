@@ -8,10 +8,13 @@ import { PALETTES, inkOn, mix, readable } from "./colors.js";
 
 import type { DiagramIR } from "./diagram/index.js";
 
-export const DOC_FORMATS = ["docx", "xlsx", "pptx", "pdf", "csv", "md", "txt", "html", "rtf", "json", "xml", "png", "svg"] as const;
+export const DOC_FORMATS = ["docx", "xlsx", "pptx", "pdf", "odt", "ods", "odp", "csv", "tsv", "md", "txt", "html", "rtf", "json", "jsonl", "xml", "png", "jpg", "webp", "svg"] as const;
 export type DocFormat = (typeof DOC_FORMATS)[number];
 /** Cómo se llama cada formato para la persona. */
-export const FORMAT_LABEL: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", csv: "CSV", md: "Markdown", txt: "Texto", html: "Página web", rtf: "Texto enriquecido", json: "JSON", xml: "XML", png: "Imagen PNG", svg: "Imagen SVG" };
+export const FORMAT_LABEL: Record<DocFormat, string> = { docx: "Word", xlsx: "Excel", pptx: "PowerPoint", pdf: "PDF", odt: "Texto OpenDocument", ods: "Hoja OpenDocument", odp: "Presentación OpenDocument", csv: "CSV", tsv: "TSV", md: "Markdown", txt: "Texto", html: "Página web", rtf: "Texto enriquecido", json: "JSON", jsonl: "JSON por líneas", xml: "XML", png: "Imagen PNG", jpg: "Imagen JPG", webp: "Imagen WebP", svg: "Imagen SVG" };
+
+/** El nombre de cualquier archivo entregado: el de su formato o, en código y datos, su extensión. */
+export const formatLabel = (f: string) => FORMAT_LABEL[f as DocFormat] ?? (f === "eml" ? "Borrador de correo" : f.toUpperCase());
 
 /** Cada límite acota tamaño, tiempo de armado o legibilidad: un documento fuera de ellos se rechaza antes de generarlo. */
 export const DOC_LIMITS = {

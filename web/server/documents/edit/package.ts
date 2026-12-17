@@ -134,7 +134,8 @@ export class Package {
     for (const n of order) {
       const b = this.bytes(n);
       // Las imágenes ya vienen comprimidas: volver a comprimirlas solo gasta tiempo.
-      if (b) out[n] = [b, { level: /\.(png|jpe?g|gif|mp4|m4a|mp3|zip|xlsx|docx|pptx)$/i.test(n) ? 0 : 6, mtime: new Date("1980-01-01T00:00:00") }];
+      // «mimetype» es como OpenDocument se reconoce sin abrirlo: va sin comprimir.
+      if (b) out[n] = [b, { level: n === "mimetype" || /\.(png|jpe?g|gif|mp4|m4a|mp3|zip|xlsx|docx|pptx)$/i.test(n) ? 0 : 6, mtime: new Date("1980-01-01T00:00:00") }];
     }
     return zipSync(out);
   }
