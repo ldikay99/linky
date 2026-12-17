@@ -1,6 +1,7 @@
 /** Modelo simulado que escribe cuando la prueba se lo pide: cada turno queda en `turns` (chats que siguen trabajando). */
 import { MockLanguageModelV4 } from "ai/test";
 import type { Ai } from "../../server/ai/providers.js";
+import { revisor } from "../revisor.js";
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
 
@@ -9,6 +10,7 @@ export type Turn = { say: (t: string) => void; call: (toolName: string, input: u
 export function steppedAi(): { ai: Ai; turns: Turn[] } {
   const turns: Turn[] = [];
   const model = new MockLanguageModelV4({
+    doGenerate: revisor() as never,
     doStream: async ({ abortSignal, prompt }) => ({
       stream: new ReadableStream({
         start(c) {

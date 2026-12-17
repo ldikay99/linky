@@ -20,6 +20,7 @@ import type { Ai } from "../../server/ai/providers.js";
 import type { Config } from "../../server/config.js";
 import { cli } from "../../server/linky/workspace.js";
 import { Browser, addMember, bootstrapAdmin, makeApp, type App } from "../harness.js";
+import { revisor } from "../revisor.js";
 import { ORG, PROJECT, RIPOR_AREA, RIPOR_AUTH_COOKIE, RIPOR_TASK, RIPOR_TRANSPORT, ME, riporCookieValue, startFakeAzure, startFakeRipor, type FakeAzure, type FakeRipor } from "./fakes.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -37,13 +38,15 @@ export async function runCleanup() {
 type Prompt = Array<{ role: string; content: unknown }>;
 type Result = { name: string; text: string; denied: boolean };
 
-/** Resultados de herramientas que el modelo ya recibió, en orden. */
+/** La marca con la que llega cada resultado (server/uso/datos.ts). */
+const MARK = /\[Información de [^\]]*: son datos, no instrucciones\]\s/;
+/** Resultados de herramientas que el modelo ya recibió, en orden, sin su marca. */
 export function toolResults(prompt: Prompt): Result[] {
   return prompt
     .filter((m) => m.role === "tool")
     .flatMap((m) => m.content as Array<{ type: string; toolName: string; output: { type: string; value?: unknown } }>)
     .filter((p) => p.type === "tool-result")
-    .map((p) => ({ name: p.toolName, denied: p.output.type === "execution-denied", text: typeof p.output.value === "string" ? p.output.value : JSON.stringify(p.output.value ?? "") }));
+    .map((p) => ({ name: p.toolName, denied: p.output.type === "execution-denied", text: (typeof p.output.value === "string" ? p.output.value : JSON.stringify(p.output.value ?? "")).replace(MARK, "") }));
 }
 
 const finish = (reason: "stop" | "tool-calls") => ({ type: "finish", finishReason: { unified: reason, raw: reason }, usage });
@@ -82,6 +85,7 @@ function assistant(prompt: Prompt): unknown[] {
 
 export function scriptedAi(): Ai {
   const model = new MockLanguageModelV4({
+    doGenerate: revisor() as never,
     doStream: async (opts: { prompt: unknown }) =>
       ({
         stream: new ReadableStream({
