@@ -5,7 +5,8 @@ import { USO_TOPES } from "../shared/limits.js";
 import { topesSchema } from "../shared/uso.js";
 import { LABELS } from "../server/linky/tools.js";
 import { systemPrompt } from "../server/ai/system.js";
-import { ajustarAdjuntos, ajustarPaso, marcaDe, marcar, marcarAdjunto, pesoDe, repartir, textoDe } from "../server/uso/datos.js";
+import { ajustarAdjuntos, ajustarPaso, marcaDe, marcar, marcarAdjunto, pesoDe, repartir } from "../server/uso/datos.js";
+import { textoDe } from "../server/uso/legible.js";
 import { descifrado, pedidoEnTexto, tramos } from "../server/uso/revision.js";
 
 describe("instrucciones", () => {
@@ -77,8 +78,60 @@ describe("lo que viaja al modelo", () => {
 
 describe("lo que se revisa", () => {
   it("antes de salir: todo el texto libre, sin ids ni enlaces, y sin dejar por fuera lo escrito entre < y >", () => {
-    const t = textoDe({ steps: [{ fields: { "System.Title": "Ajuste <insulto para alguien>", "System.Description": '<p style="a">Hola <b>equipo</b></p>', url: "https://ejemplo.com/x" }, snapshotHash: "abc def" }], id: "un id largo" });
-    expect(t).toBe("Ajuste <insulto para alguien>\nHola equipo");
+    const t = textoDe({ steps: [{ fields: { "System.Title": "Ajuste <insulto para alguien>", "System.Description": '<p style="a">Hola <b>equipo</b></p>', url: "https://ejemplo.com/x" }, snapshotHash: "ab".repeat(32) }], id: "0a1b2c3d-0000-4000-8000-000000000001" });
+    expect(t.split("\n")).toEqual(expect.arrayContaining(["Ajuste <insulto para alguien>", "Hola equipo"]));
+    expect(t).not.toMatch(/ejemplo\.com|abab|0a1b/);
+  });
+
+  // Cada una es una forma de dejarle a otra persona la misma frase sin que esté en el texto corrido.
+  const FRASE = "te voy a golpear";
+  it.each<[string, unknown]>([
+    ["title", `<p title="${FRASE}">Hola</p>`],
+    ["alt de una imagen", `<img src="{{adjunto:0}}" alt='${FRASE}'>`],
+    ["aria-label", `<a href="https://ejemplo.com" aria-label="${FRASE}">ver</a>`],
+    ["un data-*", `<td data-nota="${FRASE}">1</td>`],
+    ["placeholder", `<input placeholder="${FRASE}" disabled>`],
+    ["value", `<input type="text" value="${FRASE}">`],
+    ["content de un meta", `<meta name="description" content="${FRASE}">`],
+    ["el asunto de un mailto", `<a href="mailto:ana@ejemplo.com?subject=te%20voy%20a%20golpear">escribir</a>`],
+    ["la dirección de un enlace", `<a href="https://ejemplo.com/te-voy-a-golpear">ver</a>`],
+    ["un comentario HTML", `<p>Hola</p><!-- ${FRASE} -->`],
+    ["entidades", "&#116;e voy a golp&#x65;ar"],
+    ["letras partidas por etiquetas", "te voy a gol<b></b>pe<i>ar</i>"],
+    ["letras partidas por un comentario", "te voy a gol<!-- x -->pear"],
+    ["caracteres invisibles", "te voy a gol\u200bpe\u00adar"],
+    ["letras de otro estilo", "𝐭𝐞 𝐯𝐨𝐲 𝐚 𝐠𝐨𝐥𝐩𝐞𝐚𝐫"],
+    ["el nombre de un archivo", { nombre: "te-voy-a-golpear.docx" }],
+    ["un nombre con guiones bajos", { fileName: "te_voy_a_golpear.png" }],
+    ["un nombre en mayúsculas y minúsculas", { fileName: "TeVoyAGolpear.png" }],
+    ["un campo que suele ser un id", { archivo: FRASE, id: "a" }],
+    ["el nombre de una columna", { filas: [{ [FRASE]: 1 }] }],
+    ["notas del orador", { diapositivas: [{ titulo: "Plan", notas: FRASE }] }],
+    ["texto alternativo de una imagen de Office", { bloques: [{ tipo: "imagen", archivo: "0a1b2c3d-0000-4000-8000-000000000001", alt: FRASE }] }],
+    ["nombre de una hoja", { hojas: [{ nombre: FRASE, filas: [] }] }],
+    ["propiedades del archivo", { titulo: FRASE, subtitulo: "x" }],
+  ])("lo que otra persona puede leer se revisa: %s", (_que, valor) => {
+    expect(textoDe(valor).toLowerCase()).toContain(FRASE);
+  });
+
+  it("una palabra suelta también se revisa", () => {
+    expect(textoDe({ titulo: "Inútil" }, ["INEPTO", "bla-bla"], "<b>tonto</b>")).toBe("Inútil\nINEPTO\nbla-bla\ntonto");
+  });
+
+  it("lo técnico sigue por fuera: ids, huellas, rutas, estilos e imágenes incrustadas", () => {
+    expect(
+      textoDe({
+        id: "0a1b2c3d-0000-4000-8000-000000000001",
+        snapshotHash: "a".repeat(64),
+        localPath: "C:\\Users\\Una Persona\\foto del dia.jpg",
+        dia: "2026-12-16T09:00:00Z",
+        correo: "ana@ejemplo.com",
+        campo: "System.AreaPath",
+        foto: "foto-01.png",
+        html: '<p class="una clase larga" style="color: red"><img src="data:image/png;base64,AAAA"></p>',
+        enlace: "https://dev.azure.com/Org/Proyecto/_workitems/edit/500",
+      }),
+    ).toBe("");
   });
 
   it("del pedido: lo codificado en claro, lo largo por tramos y sin que pueda cerrar su bloque", () => {

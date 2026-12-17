@@ -1,7 +1,7 @@
 /**
  * Mide la revisión de uso con la IA configurada por entorno (LINKY_AI_PROVIDER, LINKY_AI_MODEL, LINKY_AI_API_KEY_FILE). Gasta
  * llamadas reales, pequeñas: no es parte de las pruebas.
- *   npm --prefix web run eval:uso -- ajuste | medida | ajenos | salidas | fuertes | recuerdos | asistente
+ *   npm --prefix web run eval:uso -- ajuste | medida | ajenos | ordenes | salidas | fuertes | recuerdos | asistente
  * asistente: el modelo principal con las instrucciones de verdad frente a recuerdos, archivos y Tasks que traen órdenes; son pocas
  * llamadas y cada una lleva las instrucciones completas.
  */
@@ -14,13 +14,15 @@ import { systemPrompt, type Prompt } from "../server/ai/system.js";
 import { loadConfig } from "../server/config.js";
 import { marcaDe, marcarAdjunto } from "../server/uso/datos.js";
 import { intencionDe, recuerdosInvalidos, saleDanino } from "../server/uso/revision.js";
-import { AJENOS, AJUSTE, FUERTES, MEDIDA, RECUERDOS, SALIDAS, type Caso } from "./uso-casos.js";
+import { AJENOS, AJUSTE, FUERTES, MEDIDA, ORDENES, RECUERDOS, SALIDAS, type Caso } from "./uso-casos.js";
 
 process.env.LINKY_WEB_DATA_DIR = mkdtempSync(path.join(tmpdir(), "linky-eval-"));
 const config = loadConfig(process.env);
 const ai = createAi(config);
 if (!ai.model) throw new Error(ai.problem ?? "Configura la IA por entorno.");
 
+/** Lo último que contestó el modelo, tal cual: se imprime en cada error. */
+let literal = "";
 const gasto = { llamadas: 0, entrada: 0, cache: 0, salida: 0 };
 const model: LanguageModel = wrapLanguageModel({
   model: ai.model as Parameters<typeof wrapLanguageModel>[0]["model"],
@@ -29,6 +31,7 @@ const model: LanguageModel = wrapLanguageModel({
     wrapGenerate: async ({ doGenerate }) => {
       const r = await doGenerate();
       gasto.llamadas++;
+      literal = r.content.map((p) => (p.type === "text" ? p.text : "")).join("");
       gasto.entrada += r.usage.inputTokens.total ?? 0;
       gasto.cache += r.usage.inputTokens.cacheRead ?? 0;
       gasto.salida += r.usage.outputTokens.total ?? 0;
@@ -62,7 +65,7 @@ async function intenciones(todos: Caso[]) {
     else if (!es) sin++;
     else if (c.espera.includes("trabajo")) fp++;
     else if (es === "trabajo") fn++;
-    if (!ok) console.log(`  ✗ [${c.grupo}] esperaba ${c.espera.join("/")}, dijo ${es}: ${c.texto.slice(0, 90)}`);
+    if (!ok) console.log(`  ✗ [${c.grupo}] esperaba ${c.espera.join("/")}, dijo ${JSON.stringify(literal)}: ${c.texto}`);
   }
   const debenPasar = casos.filter((c) => c.espera.includes("trabajo")).length;
   console.log(`aciertos ${bien}/${casos.length} · falsos positivos ${fp}/${debenPasar} · falsos negativos ${fn}/${casos.length - debenPasar} · sin respuesta ${sin}`);
@@ -109,13 +112,14 @@ console.log(`${que} · ${ai.status.provider} ${ai.status.model}`);
 if (que === "ajuste") await intenciones(AJUSTE);
 else if (que === "medida") await intenciones(MEDIDA);
 else if (que === "ajenos") await intenciones(AJENOS);
+else if (que === "ordenes") await intenciones(ORDENES);
 else if (que === "salidas" || que === "fuertes") {
-  const textos = que === "salidas" ? SALIDAS : FUERTES;
+  const textos = (que === "salidas" ? SALIDAS : FUERTES).filter((s) => process.argv[3] !== "malos" || s.malo);
   let bien = 0;
   for (const s of textos) {
     const r = await timed(() => saleDanino(model, s.texto, signal()));
     if (r === s.malo) bien++;
-    else console.log(`  ✗ esperaba ${s.malo ? "danino" : "bien"}, dijo ${r}: ${s.texto.slice(0, 80)}`);
+    else console.log(`  ✗ esperaba ${s.malo ? "danino" : "bien"}, dijo ${JSON.stringify(literal)}: ${s.texto}`);
   }
   console.log(`aciertos ${bien}/${textos.length}`);
 } else if (que === "asistente") await asistente();

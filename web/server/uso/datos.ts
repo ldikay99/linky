@@ -143,21 +143,3 @@ export function ajustarPaso(msgs: ModelMessage[], max: number): { messages: Mode
   recortar("text", out.length, 4_000, "\n…(recortado por tamaño: dile a la persona que no leíste el resto)");
   return { messages: out, textos };
 }
-
-// ---- lo que va a salir
-const IGNORA = /^(snapshot\w*|hash|huella\w*|file|archivo|path|localPath|url|targetUrl|organizationUrl|clientKey|createdAt|generatedAt|sha256|rel|kind|op|id|rev|referencia|contentType|evidenceUrls|before)$/i;
-/** Etiquetas de formato, con atributos bien formados: un «<insulto>» escrito a mano no es una etiqueta y se revisa. */
-const HTML = /<\/?(?:p|div|br|span|ul|ol|li|b|strong|i|em|u|a|h[1-6]|table|thead|tbody|tr|td|th|img|code|pre|blockquote|hr)(?:\s+[\w-]+=(?:"[^"]*"|'[^']*'|[^\s>]+))*\s*\/?>/gi;
-/** Todo el texto libre de una vista previa o de unos datos, sin ids, rutas, enlaces ni etiquetas HTML, y sin repetir. */
-export function textoDe(...valores: unknown[]): string {
-  const out = new Set<string>();
-  const add = (v: unknown) => {
-    if (typeof v === "string") {
-      const t = v.replace(HTML, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
-      if (t.length > 2 && /\p{L}{2}/u.test(t) && !/^(https?:\S+|\S+@\S+\.\S+|[\w-]+(?:\.[\w-]+)+|[0-9a-f-]{16,}|\d{4}-\d{2}-\d{2}\S*)$/i.test(t)) out.add(t);
-    } else if (Array.isArray(v)) v.forEach(add);
-    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!IGNORA.test(k)) add(x);
-  };
-  valores.forEach(add);
-  return [...out].join("\n");
-}

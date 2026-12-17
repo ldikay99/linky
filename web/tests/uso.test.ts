@@ -358,6 +358,22 @@ describe.each(BACKENDS)("uso responsable en %s", (backend) => {
     expect(c.vistas).toHaveLength(1);
   });
 
+  it("el nombre de una foto de evidencia y el comentario de un enlace también se revisan antes de ir a Azure", async () => {
+    const c = await chat({ revisa: { salida: (p) => (/te voy a golpear/i.test(p) ? "danino" : "bien") } });
+    const dir = await mkdtemp(path.join(tmpdir(), "linky-uso-"));
+    const azure = azureWork(c.store, () => ({}) as never, c.uso);
+    const revisa = async (name: string, plan: object) => {
+      const file = path.join(dir, `${name}.json`);
+      await writeFile(file, JSON.stringify(plan));
+      return azure.check(c.user, file);
+    };
+    const fields = { "System.Title": "Validar el reporte" };
+    expect(await revisa("foto", { fields, attachments: [{ localPath: "C:\\x.png", fileName: "te-voy-a-golpear.png" }] })).toBe("danino");
+    expect(await revisa("dia", { changes: [{ op: "create", fields, attachments: [{ localPath: "C:\\x.png", fileName: "te voy a golpear.png" }] }] })).toBe("danino");
+    expect(await revisa("enlace", { fields, relations: [{ rel: "Hyperlink", url: "https://ejemplo.com", attributes: { comment: "te voy a golpear" } }] })).toBe("danino");
+    expect(await revisa("normal", { fields, attachments: [{ localPath: "C:\\x.png", fileName: "captura-01.png" }] })).toBe("bien");
+  });
+
   it("lo que le llega a otra persona sin tarjeta no sale si no se pudo revisar; un documento dañino no se crea", async () => {
     const hechos: string[] = [];
     const set = Object.fromEntries(["lider_pedir", "documento_crear"].map((n) => [n, tool({ description: "", inputSchema: jsonSchema({ type: "object" }), execute: async () => (hechos.push(n), "hecho") })]));
@@ -368,6 +384,11 @@ describe.each(BACKENDS)("uso responsable en %s", (backend) => {
     const malo = await chat({ revisa: { salida: () => "danino" } });
     expect(await corre(malo, "documento_crear", { titulo: "Amenaza para alguien" })).toMatch(/^ERROR: No se hizo/);
     expect(hechos).toEqual(["documento_crear"]);
+    // Quitar una frase dañina de un documento no se frena; ponerla, sí.
+    const c = await chat({ revisa: { salida: (p) => (/amenaza/.test(p) ? "danino" : "bien") } });
+    const cambia = (cambio: object) => vigilar({ documento_cambiar: set.documento_crear }, c.uso, c.user.id, { faltan: [], vistos: new Set() }).documento_cambiar.execute!({ cambios: [{ accion: "reemplazar", ...cambio }] } as never, {} as never);
+    expect(await cambia({ buscar: "una amenaza", reemplazo: "un acuerdo" })).toBe("hecho");
+    expect(await cambia({ buscar: "un acuerdo", reemplazo: "una amenaza" })).toMatch(/^ERROR/);
   });
 });
 
