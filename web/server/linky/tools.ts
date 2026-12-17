@@ -94,6 +94,8 @@ export const LABELS: Record<string, string> = {
   dev_day: "Leyendo commits y PRs",
   github_status: "Revisando tu GitHub",
   github_emails: "Leyendo los correos de tus commits",
+  // No se ofrece en la web (se conecta en la tarjeta), pero el nombre queda por si aparece en un registro.
+  github_device: "Preparando el código de GitHub",
   dev_repos: "Leyendo repositorios",
   dev_azure: "Buscando tus repositorios en Azure",
   dev_add: "Vinculando el repositorio",

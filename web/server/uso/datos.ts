@@ -13,6 +13,7 @@ const DE: Array<[RegExp, string]> = [
   [/^calendar_/, "el calendario"],
   [/^mail_/, "el correo"],
   [/^dev_/, "los repositorios"],
+  [/^github_/, "GitHub"],
   [/^chat_/, "Google Chat"],
   [/^(hojas$|hoja_leer|hoja_preparar)/, "una hoja de cálculo"],
   [/^(mensajes|solicitudes)/, "mensajes de otras personas"],
