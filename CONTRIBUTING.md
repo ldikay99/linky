@@ -51,7 +51,7 @@ aprobación y la escritura. Verifica que cada escritura llega una sola vez con l
 con un rechazo o cancelando no se escribe nada, que cerrar la pestaña no corta una escritura aprobada y que los
 totales cumplen la jornada (lunes a jueves 8,5 h, viernes 8 h). `web/tests/ui-e2e.test.ts` hace lo mismo desde la
 interfaz compilada en Chrome o Edge sin ventana (sin ninguno de los dos, se salta); con
-`LINKY_E2E_SCREENSHOTS=<carpeta>` guarda una captura de cada paso y `LINKY_E2E_BROWSER=<programa>` usa otra versión de Chrome en las pruebas del visor. `web/tests/hours-e2e.test.ts` y `hours-ui.test.ts`
+`LINKY_E2E_SCREENSHOTS=<carpeta>` guarda una captura de cada paso y `LINKY_E2E_BROWSER=<programa>` usa otra versión de Chrome en las pruebas del visor. Con `LINKY_E2E_ARTIFACTS=<carpeta>`, cada prueba de interfaz que falla deja ahí su rastro (pasos con la página en cada uno, consola y red; se abre con `npx playwright show-trace`) y una captura de cada pestaña como quedó; en GitHub queda como artefacto de la corrida. `LINKY_E2E_REACT=desarrollo` las corre con React de desarrollo, que monta cada efecto dos veces y saca a la luz lo que no se limpia; `LINKY_E2E_DIST=<carpeta>` usa una interfaz ya compilada. `web/tests/hours-e2e.test.ts` y `hours-ui.test.ts`
 hacen lo mismo con el informe de horas del sprint (API y Chrome o Edge): horas por día contra el festivo, el viernes y
 los descuadres, el área del admin y su CSV.
 

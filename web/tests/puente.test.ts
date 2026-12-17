@@ -27,6 +27,7 @@ import { cleanup, runCleanup, walk } from "./e2e/day.js";
 import { LINKY, joinByBrowser, startGoogleApps, withMinutes, withPage, type SheetSeed } from "./e2e/googleApps.js";
 import { bridgeFiles } from "../server/puente/script.js";
 import { FAST, HOST, addMember, bootstrapAdmin, makeApp, type App, type Browser } from "./harness.js";
+import { randomToken, sha256 } from "../server/security/crypto.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, openTestStore } from "./stores.js";
 
 const GUARD = pathToFileURL(path.join(path.dirname(fileURLToPath(import.meta.url)), "e2e", "net-guard.mjs")).href;
@@ -202,6 +203,31 @@ describe("a cualquier hora, quien pide una hoja recibe su respuesta", () => {
 });
 
 describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
+  it("todas las personas llegan desde las mismas direcciones de Google: las vueltas de una no gastan las de otra", async () => {
+    const people = async (lapsPerMinute: number) => {
+      const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false, publicUrl: LINKY }, FAST, true, { puente: { lapsPerMinute } });
+      const admin = await bootstrapAdmin(a);
+      return Promise.all(
+        [[ANA, "Ana Pérez", "203.0.113.10"], [LUIS, "Luis Gómez", "203.0.113.11"]].map(async ([email, name, ip]) => {
+          const { user } = await addMember(a, admin, email, name, ip);
+          const key = `${user.id}.${randomToken()}`;
+          await a.store.saveBridge(user.id, sha256(key), { cuenta: email, version: 1, problemas: [] });
+          return async () => (await a.app.inject({ method: "POST", url: "/api/puente/vuelta", headers: { host: HOST, authorization: `Bearer ${key}` }, payload: { version: 1, entregas: [] }, remoteAddress: "34.116.22.10" })).statusCode;
+        }),
+      );
+    };
+    const [ana, luis] = await people(100_000);
+    const all: number[] = [];
+    while (all.length < 1_250) all.push(...(await Promise.all(Array.from({ length: 25 }, ana))));
+    expect(new Set(all)).toEqual(new Set([200]));
+    expect(await luis()).toBe(200);
+
+    // Cada una tiene su tope, y pasarse es cosa suya.
+    const [ana2, luis2] = await people(3);
+    expect([await ana2(), await ana2(), await ana2(), await ana2()]).toEqual([200, 200, 200, 429]);
+    expect(await luis2()).toBe(200);
+  }, 120_000);
+
   it("conecta con un código de un solo uso, lee Calendar y correos sin cuerpo, y al desconectar no queda nada", async () => {
     const { a, g, admin, browserUse } = await setup(backend);
     const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez");
@@ -613,17 +639,25 @@ describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) 
   it("no hay horas de descanso: de noche y en fin de semana se actualiza igual, porque la persona está usando Linky", async () => {
     const { a, g, admin } = await setup(backend, NIGHT, TUNEL);
     const { browser: ana } = await addMember(a, admin, ANA, "Ana Pérez");
-    let shift = 0;
+    // La hora de Linky es la de la prueba (las 21:00, y luego la medianoche), no la del equipo que la corre.
+    let at = NIGHT;
     const real = Date.now.bind(Date);
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + shift);
+    const from = real();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => at + real() - from);
     try {
       expect((await joinByBrowser(g, ana, ANA)).joined.status).toBe(200);
       const lap = async (entregas: unknown[] = []) => (await ana.req("POST", "/api/connectors/google/puente/lap", { correo: ANA, version: 2, entregas })).body as { tareas: Array<{ id: string; tipo: string }>; espera: number; pausa?: number };
       const answer = async (tareas: unknown[]) => (JSON.parse(await g.run(ANA, "atender", JSON.stringify(tareas))) as { entregas: unknown[] }).entregas;
       expect(await lap(await answer((await lap()).tareas))).toEqual({ tareas: [], espera: 30 });
-      shift = 11 * 60_000;
-      // Pasada la medianoche también vuelve a pedir el correo de ayer, para cerrar ese día: lo que importa es que pide.
-      expect([...new Set((await lap()).tareas.map((t) => t.tipo))]).toEqual(["calendario", "correo"]);
+      at += 11 * 60_000;
+      const later = (await lap()).tareas;
+      expect(later.map((t) => t.tipo)).toEqual(["calendario", "correo"]);
+      expect(await lap(await answer(later))).toEqual({ tareas: [], espera: 30 });
+      // Pasada la medianoche, el correo de ayer se completa una vez, desde lo último que se trajo: lo que llegó después de esa lectura.
+      at = Date.parse("2026-12-17T00:05:00-05:00");
+      const midnight = (await lap()).tareas;
+      expect(midnight.map((t) => t.id.split("|").slice(0, 2).join("|"))).toEqual(["cal|2026-12-17", "mail|2026-12-17", "mail|2026-12-16"]);
+      expect(await lap(await answer(midnight))).toEqual({ tareas: [], espera: 30 });
       // Lo pedido vence en el plazo corto (aquí, 20 s), sin sumarle el descanso de dos minutos del modo directo.
       const began = performance.now();
       expect((await ana.req("POST", "/api/sheets", { enlace: LINK })).body.error).toMatch(/Intenta de nuevo en un minuto/);

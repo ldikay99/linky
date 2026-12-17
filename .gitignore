@@ -9,6 +9,7 @@ node_modules
 .output
 .nitro
 dist
+dist-desarrollo
 .DS_Store
 *.tsbuildinfo
 .linky/

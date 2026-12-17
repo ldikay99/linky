@@ -4,13 +4,11 @@
  * la prueba no reciben ni una conexión. Sin Chrome ni Edge se salta. Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
 import { createSocket } from "node:dgram";
-import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer as http } from "node:http";
 import { createServer, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { PDFDocument } from "@cantoo/pdf-lib";
 import type { Browser as Chromium, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -23,27 +21,20 @@ import { hostil, REVEAL } from "./html-ejemplos.js";
 import { SAMPLES } from "./diagramas-ejemplos.js";
 import { DECK } from "./laminas-ejemplo.js";
 import { closeTestStores } from "./stores.js";
+import { buildUi, readyDist } from "./e2e/ui.js";
 
-const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 let browser: Chromium | null = null;
 let dist = "";
 let builtDir: string | null = null;
 
-function newest(dir: string): number {
-  return readdirSync(dir).reduce((m, n) => {
-    const s = statSync(path.join(dir, n));
-    return Math.max(m, s.isDirectory() ? newest(path.join(dir, n)) : s.mtimeMs);
-  }, 0);
-}
+/** La interfaz compilada: web/dist si está al día; si no, se compila en un temporal (ver e2e/ui.ts). */
 async function compiledUi(): Promise<string> {
-  const own = path.join(WEB, "dist");
-  const sources = Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")), statSync(path.join(WEB, "client", "index.html")).mtimeMs);
-  if (existsSync(path.join(own, "index.html")) && statSync(path.join(own, "index.html")).mtimeMs > sources) return own;
+  const own = readyDist();
+  if (own) return own;
   builtDir = await mkdtemp(path.join(tmpdir(), "linky-ui-"));
-  const { build } = await import("vite");
-  await build({ configFile: path.join(WEB, "vite.config.ts"), logLevel: "warn", build: { outDir: builtDir, emptyOutDir: true } });
+  await buildUi(builtDir);
   return builtDir;
 }
 beforeAll(async () => {

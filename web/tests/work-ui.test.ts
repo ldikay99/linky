@@ -3,18 +3,16 @@
  * en modo del área y Azure simulado (LINKY_AZURE_MODE=mock). Dos personas a la vez: lo que una hace le llega en vivo a la
  * otra. Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Browser as Chromium, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FAST, GOOD, ORIGIN, addMember, bootstrapAdmin, makeApp, type Workspaces } from "./harness.js";
 import { closeTestStores } from "./stores.js";
+import { buildUi, readyDist } from "./e2e/ui.js";
 
-const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
 
 let browser: Chromium | null = null;
@@ -22,20 +20,12 @@ let dist = "";
 let builtDir: string | null = null;
 const cleanup: Array<() => Promise<unknown>> = [];
 
-const newest = (dir: string): number =>
-  readdirSync(dir).reduce((m, n) => {
-    const s = statSync(path.join(dir, n));
-    return Math.max(m, s.isDirectory() ? newest(path.join(dir, n)) : s.mtimeMs);
-  }, 0);
-
-/** La interfaz compilada: web/dist si está al día con su código; si no, se compila en un temporal. */
+/** La interfaz compilada: web/dist si está al día; si no, se compila en un temporal (ver e2e/ui.ts). */
 async function compiledUi(): Promise<string> {
-  const own = path.join(WEB, "dist");
-  const index = path.join(own, "index.html");
-  if (existsSync(index) && statSync(index).mtimeMs > Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")))) return own;
+  const own = readyDist();
+  if (own) return own;
   builtDir = await mkdtemp(path.join(tmpdir(), "linky-ui-"));
-  const { build } = await import("vite");
-  await build({ configFile: path.join(WEB, "vite.config.ts"), logLevel: "warn", build: { outDir: builtDir, emptyOutDir: true } });
+  await buildUi(builtDir);
   return builtDir;
 }
 

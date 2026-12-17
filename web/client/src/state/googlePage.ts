@@ -17,6 +17,7 @@
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { GOOGLE_PAGE_ORIGIN, type BridgeStatus, type BrowserLap } from "../../../shared/puente";
+import { takeTurn } from "./turn";
 import { useLive } from "./useLive";
 
 /**
@@ -367,19 +368,12 @@ export function useGooglePage(opts: { on: boolean; userId: string; api: GoogleAp
     });
     page.current = p;
     window.addEventListener("message", p.onMessage);
-    const gone = new AbortController();
-    let release: () => void = () => undefined;
-    const lead = () => {
-      // El turno puede llegar cuando este efecto ya se limpió: si se lo quedara, nadie lo soltaría y Google no se retomaría.
-      if (gone.signal.aborted) return Promise.resolve();
+    const release = takeTurn("linky-google", () => {
       void p.resume();
-      return new Promise<void>((r) => (release = r));
-    };
-    if (navigator.locks) void navigator.locks.request("linky-google", { signal: gone.signal }, lead).catch(() => undefined);
-    else void lead();
+      return () => undefined;
+    });
     return () => {
       window.removeEventListener("message", p.onMessage);
-      gone.abort();
       release();
       p.leave();
       page.current = null;

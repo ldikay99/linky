@@ -6,6 +6,7 @@
 import { useEffect, useRef } from "react";
 import type { LiveEvent } from "../../../shared/work";
 import { api } from "../api";
+import { takeTurn } from "./turn";
 
 export type Live = LiveEvent | { tipo: "reconectado" };
 type Listener = (e: Live) => void;
@@ -62,24 +63,13 @@ export function useLiveConnection() {
     if (!navigator.locks || typeof BroadcastChannel === "undefined") return connect(deliver);
     const channel = new BroadcastChannel("linky-live");
     channel.onmessage = (m) => deliver(m.data as Live);
-    const gone = new AbortController();
-    let release: () => void = () => undefined;
-    navigator.locks
-      .request("linky-live", { signal: gone.signal }, () => {
-        const close = connect((e) => {
-          deliver(e);
-          channel.postMessage(e);
-        });
-        return new Promise<void>((done) => {
-          release = () => {
-            close();
-            done();
-          };
-        });
-      })
-      .catch(() => undefined); // se cerró antes de que le tocara
+    const release = takeTurn("linky-live", () =>
+      connect((e) => {
+        deliver(e);
+        channel.postMessage(e);
+      }),
+    );
     return () => {
-      gone.abort();
       release();
       channel.close();
     };

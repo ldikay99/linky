@@ -7,12 +7,10 @@
  * Sin Chrome ni Edge en el equipo la prueba se salta y lo dice.
  * Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas de la interfaz en cada paso.
  */
-import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import type { Browser as Chromium, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
@@ -20,8 +18,8 @@ import { assertNoRealNetwork, cleanup, expectAzureWrites, expectRiporWrite, prop
 import { ME } from "./e2e/fakes.js";
 import { steppedAi } from "./e2e/turns.js";
 import { closeTestStores } from "./stores.js";
+import { buildUi, readyDist } from "./e2e/ui.js";
 
-const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -30,23 +28,12 @@ let dist = "";
 let builtDir: string | null = null;
 let skipReason = "";
 
-/** Fecha de modificación más reciente bajo una carpeta. */
-function newest(dir: string): number {
-  return readdirSync(dir).reduce((m, n) => {
-    const p = path.join(dir, n);
-    const s = statSync(p);
-    return Math.max(m, s.isDirectory() ? newest(p) : s.mtimeMs);
-  }, 0);
-}
-
-/** La interfaz compilada: web/dist si está al día con el código de la interfaz; si no, se compila en un temporal. */
+/** La interfaz compilada: web/dist si está al día; si no, se compila en un temporal (ver e2e/ui.ts). */
 async function compiledUi(): Promise<string> {
-  const own = path.join(WEB, "dist");
-  const sources = Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")), statSync(path.join(WEB, "client", "index.html")).mtimeMs);
-  if (existsSync(path.join(own, "index.html")) && statSync(path.join(own, "index.html")).mtimeMs > sources) return own;
+  const own = readyDist();
+  if (own) return own;
   builtDir = await mkdtemp(path.join(tmpdir(), "linky-ui-"));
-  const { build } = await import("vite");
-  await build({ configFile: path.join(WEB, "vite.config.ts"), logLevel: "warn", build: { outDir: builtDir, emptyOutDir: true } });
+  await buildUi(builtDir);
   return builtDir;
 }
 

@@ -141,6 +141,7 @@ sequenceDiagram
 - **Descanso, solo en directo.** De 20:00 a 6:00 y en fin de semana el puente pregunta cada tres minutos. Lo que se pide entonces (un día o
   una hoja) espera esa vuelta, y desde ahí se responde igual de rápido que en horario. Por el navegador no hay descanso.
 - **Mientras alguien usa una hoja**, el puente pregunta cada 4 segundos (hasta una hora al día por persona).
+- **Cada persona tiene su límite:** 90 vueltas por minuto. Aunque todas lleguen desde las mismas direcciones de Google, las de una no gastan las de otra.
 - **Sin señal por 15 minutos**, el conector lo dice con su arreglo (por el navegador: **Actualizar Google**). Un servicio sin permiso aparece por su nombre.
 - **Se revoca** al desconectar, al desactivar la cuenta, al cambiar su correo y al borrar los datos: en directo, en la siguiente
   vuelta el puente borra la llave y su activador.
