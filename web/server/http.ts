@@ -77,7 +77,8 @@ export async function createHttp(config: Config, opts: { logger?: boolean; logSt
         connectSrc: ["'self'"],
         mediaSrc: ["'self'", "blob:"],
         workerSrc: ["'self'", "blob:"],
-        frameSrc: ["'self'"],
+        // La página del puente de Google, en un marco oculto (puente/). Quien puede hablarle a Linky lo decide el mensaje, no el marco.
+        frameSrc: config.ownMachine ? ["'self'"] : ["'self'", "https://script.google.com"],
         objectSrc: ["'none'"],
         baseUri: ["'none'"],
         formAction: ["'self'"],
@@ -86,10 +87,18 @@ export async function createHttp(config: Config, opts: { logger?: boolean; logSt
       },
     },
     crossOriginEmbedderPolicy: false,
+    crossOriginOpenerPolicy: { policy: "same-origin" },
     crossOriginResourcePolicy: { policy: "same-origin" },
     referrerPolicy: { policy: "no-referrer" },
     hsts: https ? { maxAge: 31536000, includeSubDomains: true } : false,
   });
+  // Para saludar a la pestaña de Google que abre (puente/), la página de Linky no puede quedar aislada de ella. Solo la página, solo en
+  // un servidor para otras personas; quien abra Linky sigue sin conservar su ventana.
+  if (!config.ownMachine) {
+    app.addHook("onSend", async (req, reply) => {
+      if (!req.url.startsWith("/api/") && String(reply.getHeader("content-type")).startsWith("text/html")) reply.header("Cross-Origin-Opener-Policy", "same-origin-allow-popups");
+    });
+  }
   // Micrófono solo para esta página (dictado); cámara, geolocalización y demás, apagados.
   app.addHook("onSend", async (_req, reply) => {
     reply.header("Permissions-Policy", "microphone=(self), camera=(), geolocation=(), payment=(), usb=(), interest-cohort=()");

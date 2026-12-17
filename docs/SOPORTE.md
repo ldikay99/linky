@@ -87,6 +87,7 @@ Para el servidor, quien administra revisa además `./servidor.sh estado` y los l
 | La ventana de `google login` no se cierra | Google pide confirmar la identidad | Complétalo en esa ventana; se cierra sola cuando Calendar carga |
 | «Sin Calendar» en la propuesta de horas | Sin sesión de Google ni dirección iCal donde corre Linky | Conecta Google en tu equipo o la dirección iCal en **Conectores → Google**; la propuesta cuenta 0 h de reuniones hasta entonces |
 | Google: «Sin señal» | El puente dejó de reportar por más de 15 minutos: la persona quitó el permiso, su activador se borró o Linky no se alcanza desde internet | **Volver a conectar Google**. Si les pasa a todas, revisa que la dirección pública responda y que el script siga compartido como Lector en la empresa |
+| Google: «Por actualizar» | Linky no está abierta o el navegador no deja usar Google en un marco oculto | **Actualizar Google** y dejar abierta la pestaña. Si el navegador bloquea ventanas emergentes, permitirlas para Linky |
 | Google: «Faltan permisos» | La persona dejó casillas sin marcar | **Volver a conectar Google** con todas marcadas |
 | Una hoja: «Es un archivo de Excel» | El archivo es `.xlsx` abierto en Google | **Archivo → Guardar como hoja de cálculo de Google** y vincular la copia |
 | Un cambio en una hoja «Sin confirmar» | Google no respondió si lo escribió | La persona mira la hoja y responde **Sí quedó** o **No quedó** en **Últimos cambios** |

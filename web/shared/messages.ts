@@ -123,6 +123,7 @@ export const MSG = {
   bridgeNotReady: "Quien administra Linky aún no ha publicado el puente de Google.",
   bridgeUrl: "Pega la dirección de la aplicación web de Apps Script: empieza por https://script.google.com y termina en /exec.",
   bridgeCode: "Ese código ya no sirve: vuelve a Linky y pulsa «Conectar» otra vez.",
+  bridgePaused: "Tus datos de Google se actualizan mientras tienes Linky abierta. Pulsa «Actualizar Google» en Conectores › Google.",
   bridgeAccount: (google: string, linky: string) => `Entraste a Google como ${google || "otra cuenta"} y tu cuenta de Linky es ${linky}. Vuelve a conectarlo con ${linky}.`,
   sheetLink: "Pega el enlace de una hoja de cálculo de Google.",
   sheetExcel: "Es un archivo de Excel abierto en Google y así no se puede editar desde Linky. Ábrelo, elige Archivo › Guardar como hoja de cálculo de Google y pega el enlace de la copia nueva.",

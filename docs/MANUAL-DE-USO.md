@@ -106,7 +106,7 @@ hay ventana; en **Conectores**:
 
 - **Google:** pulsa **Conectar Google**. En la pestaña que se abre elige tu cuenta de la empresa y acepta los permisos con todas
   las casillas marcadas. Linky lee tu calendario, de tus correos solo el asunto, las personas y la hora, y las hojas de cálculo
-  que vincules. Si solo quieres el calendario: *Configuración → tu calendario → Dirección secreta en formato iCal* en Calendar, y
+  que vincules. Según cómo entres a Linky, se actualiza siempre o mientras la tienes abierta: la tarjeta lo dice. Si solo quieres el calendario: *Configuración → tu calendario → Dirección secreta en formato iCal* en Calendar, y
   pégala.
 - **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
   Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.
@@ -633,6 +633,9 @@ Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
 
 **La ventana de `google login` no se cierra.** Google pidió confirmar tu identidad («Demuestra que eres tú»):
 complétalo en esa ventana. Se cierra sola cuando Calendar carga con tu sesión.
+
+**Google dice «Por actualizar».** Tus datos se actualizan mientras tienes Linky abierta: pulsa **Actualizar Google** y haz lo que
+diga la pestaña que se abre: dejarla abierta o cerrarla.
 
 **Google dice «Sin señal» o «Faltan permisos».** Pulsa **Volver a conectar Google** en **Conectores → Google** y deja marcadas
 todas las casillas.

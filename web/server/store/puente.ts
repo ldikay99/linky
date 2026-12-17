@@ -5,12 +5,12 @@
  */
 import { randomUUID } from "node:crypto";
 import type { BridgeEvent, BridgeMail } from "../../../agent/lib/google/bridge.js";
-import type { SheetBody, SheetShareBody } from "../../shared/puente.js";
+import type { BridgeMode, SheetBody, SheetShareBody } from "../../shared/puente.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { Run } from "./work.js";
 
 export type ConnectPurpose = "google" | "ripor";
-export type BridgeBody = { cuenta: string; version: number; problemas: string[] };
+export type BridgeBody = { cuenta: string; version: number; problemas: string[]; /** Sin él, directo. */ modo?: BridgeMode };
 export type BridgeRow = { keyHash: string; body: BridgeBody; connectedAt: number; seenAt: number };
 export type DataKind = "calendario" | "correo";
 export type DayData = { calendario: BridgeEvent[]; correo: BridgeMail[] };

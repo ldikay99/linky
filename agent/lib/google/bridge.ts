@@ -35,6 +35,8 @@ export type BridgeSnapshot = {
   visto: number;
   /** Dejó de reportar: lo guardado puede estar viejo. */
   atrasado: boolean;
+  /** Se actualiza por el navegador, mientras la persona tiene Linky abierta: atrasado no es una falla. */
+  navegador?: boolean;
   /** Servicios que Google no dejó leer. */
   problemas: string[];
   calendario: Record<string, BridgeEvent[]>;
@@ -50,7 +52,8 @@ export async function loadBridge(env: NodeJS.ProcessEnv = process.env): Promise<
   return JSON.parse(openSecret(Buffer.from(key, "base64"), NAME, await readFile(file, "utf8"))) as BridgeSnapshot;
 }
 
-const STOPPED = "tu Google dejó de enviarle datos a Linky; vuelve a conectarlo en Conectores › Google.";
+const stopped = (s: BridgeSnapshot) =>
+  s.navegador ? "Google se actualiza mientras Linky está abierta; pulsa «Actualizar Google» en Conectores › Google." : "tu Google dejó de enviarle datos a Linky; vuelve a conectarlo en Conectores › Google.";
 
 /** El día pedido; si el puente no lo ha traído, se dice por qué (nunca pasa por un día vacío). */
 function dayOf<T>(s: BridgeSnapshot, source: GoogleSource, days: Record<string, T[]>, ymd: string): T[] {
@@ -58,11 +61,11 @@ function dayOf<T>(s: BridgeSnapshot, source: GoogleSource, days: Record<string, 
   if (day) return day;
   if (s.problemas.includes(source)) throw new GoogleReadError("sesion", source, `${source}: Google no dio permiso para leerlo. Vuelve a conectarlo en Conectores › Google y deja marcadas todas las casillas.`);
   throw s.atrasado
-    ? new GoogleReadError("sesion", source, `${source}: ${STOPPED}`)
+    ? new GoogleReadError("sesion", source, `${source}: ${stopped(s)}`)
     : new GoogleReadError("lenta", source, `${source}: ese día aún no ha llegado de Google. Linky ya lo pidió: vuelve a intentarlo en un minuto.`);
 }
 
-export const bridgeNotice = (s: BridgeSnapshot): string | undefined => (s.atrasado ? `Los datos pueden estar atrasados: ${STOPPED}` : undefined);
+export const bridgeNotice = (s: BridgeSnapshot): string | undefined => (s.atrasado ? `Los datos pueden estar atrasados: ${stopped(s)}` : undefined);
 
 export function bridgeCalendarDay(s: BridgeSnapshot, ymd: string, timeZone: string): DayEvent[] {
   const at = (v: number | string) => (typeof v === "number" ? { utcMs: v, allDay: false } : { utcMs: Date.parse(`${v}T00:00:00Z`), allDay: true });

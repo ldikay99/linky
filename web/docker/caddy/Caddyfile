@@ -37,7 +37,8 @@
 		X-Content-Type-Options nosniff
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
-		Cross-Origin-Opener-Policy same-origin
+		# La página de Linky pone la suya (ver web/server/http.ts).
+		?Cross-Origin-Opener-Policy same-origin
 		?Content-Security-Policy "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
 		-Server
 		-Via

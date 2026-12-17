@@ -44,6 +44,8 @@ export type Check = {
   detail: string;
   fix?: string;
   fallo?: Fallo;
+  /** Solo el puente de Google: se actualiza por el navegador, mientras la persona tiene Linky abierta. */
+  navegador?: boolean;
   /** Cuenta con la que quedó conectado (nombre o correo). */
   cuenta?: string;
   /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */
@@ -227,6 +229,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
         ok: !bridge.atrasado && !denied.length,
         detail: bridgeNotice(bridge) ?? (denied.length ? `Google no dio permiso para ${denied.join(", ")}` : "Calendar, Gmail y Hojas de cálculo por el Puente de Linky"),
         cuenta: bridge.cuenta,
+        ...(bridge.navegador ? { navegador: true } : {}),
         ...(bridge.atrasado ? { fallo: "vencida" as const } : denied.length ? { fallo: "revisar" as const } : {}),
       });
     }

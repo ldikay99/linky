@@ -3,6 +3,7 @@ import type { Connector, ConnectorId, ConnectorsResponse, OnboardingStepId } fro
 import { MSG } from "../../../../shared/messages";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
+import { useGoogle } from "../../state/googlePage";
 import { useSession } from "../../state/session";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
@@ -589,6 +590,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
   const session = useSession();
   const interactive = session?.interactiveLogin !== false;
   const signIn = !interactive && session?.googleSignIn === true;
+  const google = useGoogle();
   const bridge = !interactive && !signIn && session?.googleBridge === true;
   const changed = () => onChanged([c.id]);
   const connected = c.state !== "disconnected" && c.state !== "optional";
@@ -671,7 +673,8 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                 )
               ) : bridge ? (
                 <>
-                  {(!c.googleBridge || c.error) && <BridgeConnect again={c.googleBridge} onDone={changed} />}
+                  {(!c.googleBridge || c.error || (c.googleByBrowser && google.state === "falta")) && <BridgeConnect again={c.googleBridge} paused={c.googleByBrowser && (!c.error || c.label === "Por actualizar")} onDone={changed} />}
+                  {c.googleByBrowser && !c.error && google.state !== "falta" && <p className="login-action__hint">{google.state === "conPestana" ? "Se actualiza mientras tienes Linky y la pestaña de Google abiertas." : "Se actualiza solo mientras tienes Linky abierta."}</p>}
                   {!c.googleBridge && !c.calendarIcal && (
                     <Otherwise label="Conectar solo el calendario">
                       <PasteConnect which="google" onDone={changed} />
@@ -711,7 +714,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
               {c.id === "google" && c.googleSession && logout("google")}
               {c.id === "google" && c.googleAccount && <Disconnect {...LOGOUT.google} run={api.googleDisconnect} onDone={changed} />}
               {c.id === "google" && c.googleBridge && (
-                <Disconnect title="Desconectar Google" message="Linky deja de leer tu calendario, tus correos y tus hojas de cálculo, y borra lo que había leído. Para quitar también el permiso en Google, entra a myaccount.google.com/permissions." done="Google desconectado." run={api.bridgeDisconnect} onDone={changed} />
+                <Disconnect title="Desconectar Google" message="Linky deja de leer tu calendario, tus correos y tus hojas de cálculo, y borra lo que había leído. Para quitar también el permiso en Google, entra a myaccount.google.com/permissions." done="Google desconectado." run={() => api.bridgeDisconnect().then(google.reset)} onDone={changed} />
               )}
               {c.id === "google" && c.calendarIcal && (
                 <Disconnect

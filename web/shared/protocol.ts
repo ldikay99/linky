@@ -338,6 +338,8 @@ export type Connector = {
   googleAccount?: boolean;
   /** Solo Google: conectado por el puente (Apps Script). */
   googleBridge?: boolean;
+  /** Solo Google: se actualiza por el navegador de la persona, mientras tiene Linky abierta. */
+  googleByBrowser?: boolean;
   /** Cuenta conectada (nombre, correo o chat). */
   account?: string;
   /** Vencimiento de la credencial (YYYY-MM-DD), si se conoce. */

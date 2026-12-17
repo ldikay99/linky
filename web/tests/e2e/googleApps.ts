@@ -13,14 +13,15 @@ export type SheetSeed = { gid: number; name: string; data?: unknown[][]; merges?
 export type SheetState = { cells: Record<string, unknown>; formats: unknown; conditional: unknown; merges: string[]; sheets: number };
 export type GoogleApps = Awaited<ReturnType<typeof startGoogleApps>>;
 
-export async function startGoogleApps(app: () => FastifyInstance) {
+/** `direct: false`: una dirección a la que Google no llega, con el manifiesto que le corresponde (sin salir a internet ni activadores). */
+export async function startGoogleApps(app: () => FastifyInstance, { linky = LINKY, direct = true }: { linky?: string; direct?: boolean } = {}) {
   const { port1, port2 } = new MessageChannel();
   const signal = new SharedArrayBuffer(4);
   const flag = new Int32Array(signal);
-  const worker = new Worker(path.join(HERE, "google-apps.worker.mjs"), { workerData: { file: PUENTE, port: port2, signal, linky: LINKY }, transferList: [port2] });
+  const worker = new Worker(path.join(HERE, "google-apps.worker.mjs"), { workerData: { file: PUENTE, port: port2, signal, linky }, transferList: [port2] });
   port1.on("message", (r: { url: string; method: string; headers?: Record<string, string>; contentType: string; payload: string }) => {
     void app()
-      .inject({ method: "POST", url: r.url.slice(LINKY.length), headers: { host: HOST, "content-type": r.contentType, ...r.headers }, payload: r.payload, remoteAddress: "34.116.22.10" })
+      .inject({ method: "POST", url: r.url.slice(linky.length), headers: { host: HOST, "content-type": r.contentType, ...r.headers }, payload: r.payload, remoteAddress: "34.116.22.10" })
       .then((x) => ({ status: x.statusCode, body: x.body }), () => ({ status: 500, body: "{}" }))
       .then((answer) => {
         port1.postMessage(answer);
@@ -41,7 +42,10 @@ export async function startGoogleApps(app: () => FastifyInstance) {
       calls.set(++n, { resolve: resolve as (v: unknown) => void, reject });
       worker.postMessage({ n, op, input });
     });
+  await call<void>("world", { direct });
   return {
+    page: (email: string, url: string) => call<{ html: string; frame: string }>("page", { email, url }),
+    run: (email: string, fn: string, ...args: unknown[]) => call<string>("run", { email, fn, args }),
     file: (f: { id: string; title: string; sheets?: SheetSeed[]; people?: string[]; excel?: boolean }) => call<void>("file", f),
     person: (p: { email: string; events?: unknown[]; mail?: unknown[]; scopes?: Record<string, boolean>; noAdvanced?: boolean; busy?: boolean }) => call<void>("person", p),
     open: (email: string, url: string) => call<string>("open", { email, url }),
@@ -66,6 +70,36 @@ export async function withMinutes<T>(g: GoogleApps, email: string, work: Promise
     while (on) {
       await g.tick(email);
       await new Promise((r) => setTimeout(r, 40));
+    }
+  })();
+  try {
+    return await work;
+  } finally {
+    on = false;
+    await loop;
+  }
+}
+
+export type BrowserPage = { correo: string; version: number };
+type Person = { req(method: "POST", url: string, body?: unknown): Promise<{ status: number; body: Record<string, unknown> }> };
+
+/** Lo que hace la interfaz al conectar por el navegador: abre la página y le entrega a Linky el código que ella trae. */
+export async function joinByBrowser(g: GoogleApps, p: Person, email: string) {
+  const { html, frame } = await g.page(email, String((await p.req("POST", "/api/connectors/google/puente/start")).body.url));
+  const data = JSON.parse(/\)\((\{"linky".*?\})\);<\/script>/.exec(html)![1]) as { linky: string; codigo: string; correo: string; version: number };
+  return { frame, data, joined: await p.req("POST", "/api/connectors/google/puente/join", { codigo: data.codigo, correo: data.correo, version: data.version }) };
+}
+
+/** Linky abierta con la página de Google al lado, mientras `work` espera. Devuelve también las tareas que pasaron. */
+export async function withPage<T>(g: GoogleApps, p: Person, email: string, work: Promise<T>): Promise<T> {
+  let on = true;
+  const loop = (async () => {
+    let entregas: unknown[] = [];
+    while (on) {
+      const r = await p.req("POST", "/api/connectors/google/puente/lap", { correo: email, version: 2, entregas });
+      const tareas = (r.body.tareas ?? []) as unknown[];
+      entregas = tareas.length ? (JSON.parse(await g.run(email, "atender", JSON.stringify(tareas))) as { entregas: unknown[] }).entregas : [];
+      if (!tareas.length) await new Promise((x) => setTimeout(x, 40));
     }
   })();
   try {

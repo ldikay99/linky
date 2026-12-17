@@ -28,6 +28,7 @@ import { Sidebar } from "./features/sidebar/Sidebar";
 import { FileViewer } from "./features/viewer/FileViewer";
 import { SessionContext } from "./state/session";
 import { useChat } from "./state/useChat";
+import { GooglePageContext, useGooglePage } from "./state/googlePage";
 import { useLiveConnection } from "./state/useLive";
 import { Isotype, Mascot } from "./ui/brand";
 import { Spinner, useToast } from "./ui/primitives";
@@ -67,6 +68,18 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const chat = useChat(onError);
   const connectors = useConnectors();
   const reminders = useReminders();
+  const refreshConnectors = connectors.refresh;
+  const googlePage = useGooglePage({
+    on: session.googleBridge && !session.googleSignIn,
+    userId: session.user.id,
+    api,
+    onConnected: (account) => {
+      toast("ok", `Google conectado como ${account}.`);
+      void refreshConnectors(["google"]);
+    },
+    onFailed: (m) => toast("error", m),
+    onChange: () => void refreshConnectors(["google"], false),
+  });
   const multi = session.tenancy === "multi";
   useLiveConnection();
   const people = usePeople(multi);
@@ -297,48 +310,54 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
 
   if (onboarding) {
     // "Terminar después" también cuenta como visto: la configuración sigue disponible en la barra lateral.
-    return <Onboarding session={session} startAt={onboardingAt} connectors={connectors} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />;
+    return (
+      <GooglePageContext.Provider value={googlePage}>
+        <Onboarding session={session} startAt={onboardingAt} connectors={connectors} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />
+      </GooglePageContext.Provider>
+    );
   }
 
   return (
-    <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
-      {sidebar}
-      <ChatView
-        chat={chat}
-        onMode={(m) => void onMode(m)}
-        banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setPanel({ id: "notices" })} />}
-        session={session}
-        sidebarCollapsed={collapsed}
-        onToggleSidebar={toggleSidebar}
-        onOpenFile={onOpenFile}
-        onAction={onAction}
-      />
-      <NoticesPanel open={showing("notices")} onClose={closePanel} notices={notices} reminders={reminders} onRegister={askChat} />
-      <UsoPanel open={showing("uso")} onClose={closePanel} />
-      <MemoryPanel open={showing("memory")} onClose={closePanel} />
-      <AzurePanel open={showing("azure")} onClose={closePanel} session={session} onAsk={askChat} onSchedule={(draft: Partial<AutomationDraft>) => setPanel({ id: "automations", draft })} onMessage={(start: MessageStart) => setPanel({ id: "messages", start })} />
-      {multi && <MessagesPanel open={showing("messages")} onClose={closePanel} session={session} people={people} notices={notices} start={panel?.id === "messages" ? panel.start : null} onPerson={onPerson} onAsk={askChat} onAutomate={(draft) => setPanel({ id: "automations", draft })} />}
-      <AutomationsPanel
-        open={showing("automations")}
-        onClose={closePanel}
-        session={session}
-        automations={automations}
-        people={people}
-        notices={notices}
-        onAsk={askChat}
-        onOpenChat={(id) => openLink({ tipo: "chat", id })}
-        initial={panel?.id === "automations" ? (panel.draft ?? null) : null}
-        focusId={panel?.id === "automations" ? panel.focus : undefined}
-      />
-      <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
-      {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}
-      {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
-      {multi && <PasswordDialog role={session.user.role} open={showing("password")} onClose={closePanel} />}
-      <NoticeCard notices={notices} />
-      <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
-      <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
-      {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
-    </div>
+    <GooglePageContext.Provider value={googlePage}>
+      <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
+        {sidebar}
+        <ChatView
+          chat={chat}
+          onMode={(m) => void onMode(m)}
+          banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setPanel({ id: "notices" })} />}
+          session={session}
+          sidebarCollapsed={collapsed}
+          onToggleSidebar={toggleSidebar}
+          onOpenFile={onOpenFile}
+          onAction={onAction}
+        />
+        <NoticesPanel open={showing("notices")} onClose={closePanel} notices={notices} reminders={reminders} onRegister={askChat} />
+        <UsoPanel open={showing("uso")} onClose={closePanel} />
+        <MemoryPanel open={showing("memory")} onClose={closePanel} />
+        <AzurePanel open={showing("azure")} onClose={closePanel} session={session} onAsk={askChat} onSchedule={(draft: Partial<AutomationDraft>) => setPanel({ id: "automations", draft })} onMessage={(start: MessageStart) => setPanel({ id: "messages", start })} />
+        {multi && <MessagesPanel open={showing("messages")} onClose={closePanel} session={session} people={people} notices={notices} start={panel?.id === "messages" ? panel.start : null} onPerson={onPerson} onAsk={askChat} onAutomate={(draft) => setPanel({ id: "automations", draft })} />}
+        <AutomationsPanel
+          open={showing("automations")}
+          onClose={closePanel}
+          session={session}
+          automations={automations}
+          people={people}
+          notices={notices}
+          onAsk={askChat}
+          onOpenChat={(id) => openLink({ tipo: "chat", id })}
+          initial={panel?.id === "automations" ? (panel.draft ?? null) : null}
+          focusId={panel?.id === "automations" ? panel.focus : undefined}
+        />
+        <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
+        {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}
+        {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
+        {multi && <PasswordDialog role={session.user.role} open={showing("password")} onClose={closePanel} />}
+        <NoticeCard notices={notices} />
+        <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
+        <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
+        {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
+      </div>
+    </GooglePageContext.Provider>
   );
 }
 

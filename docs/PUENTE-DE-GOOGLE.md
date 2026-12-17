@@ -12,21 +12,58 @@ navegador ni crear un proyecto de Google Cloud.
 
 Si «Continuar con Google» (OAuth) está configurado, tiene prioridad sobre el puente.
 
+## Dos maneras, según a dónde llega Google
+
+La persona no elige nada: pulsa **Conectar Google** y el puente prueba si Google alcanza a Linky.
+
+| | Directo | Por el navegador |
+|---|---|---|
+| Cuándo | Linky está publicada en internet con `https` | Linky se abre por un túnel o solo en la red interna (`linky.localhost`, `.local`, una IP privada) o Google no logra llegar |
+| Cómo viajan los datos | El puente llama a Linky cada minuto | La página del puente, abierta por Linky en el navegador de la persona, le pasa los datos con `postMessage` |
+| Se actualiza | Siempre | Mientras la persona tiene Linky abierta |
+
+Por el navegador, la primera vez se abre una pestaña de Google para aceptar los permisos. Después Linky usa un marco oculto y
+la pestaña avisa que ya se puede cerrar; si ese navegador no lo permite (cookies de terceros bloqueadas, varias cuentas de Google, sesión vencida), se queda con la
+pestaña y lo dice. Si se cierra, el botón **Actualizar Google** la abre otra vez.
+
 ## Publicar el puente (una vez)
 
-Linky debe estar publicada en internet con `https`. En **Personas → Plataforma → Puente de Google** están los mismos pasos con
-el código listo para copiar (ya trae la dirección de esa Linky).
+Lo hace una sola persona, con rol admin en Linky, en unos 10 minutos. Los demás solo pulsan **Conectar Google**.
 
-1. En `script.google.com`, con la cuenta de la empresa, crear un proyecto llamado «Puente de Linky».
-2. Reemplazar el contenido de `Código.gs` por `Puente.gs`.
-3. En **Configuración del proyecto**, marcar «Mostrar el archivo de manifiesto» y reemplazar `appsscript.json`.
-4. Guardar y, en **Compartir**, dejar el acceso general de la empresa como **Lector**. Google lo pide para que los activadores
-   corran por cada persona; el código es el mismo de este repositorio y no tiene secretos.
-5. **Implementar → Nueva implementación → Aplicación web**: ejecutar como el usuario que accede; acceso para todos en la
-   empresa. Pegar en Linky la dirección que termina en `/exec`.
+Antes de empezar, abre dos pestañas: en una, Linky en **Personas → Plataforma → Puente de Google**, que trae los botones para copiar
+el código con la dirección de esa Linky; en la otra, `script.google.com` con tu cuenta de la empresa (revisa la foto de arriba a la
+derecha; si tienes varias cuentas abiertas, usa una ventana de incógnito).
 
-Una versión nueva del puente se publica en **Implementar → Administrar implementaciones → Editar → Versión nueva**: la
-dirección no cambia. Quien no vea la mejora, o si cambian los permisos, pulsa **Volver a conectar Google**.
+1. **Crea el proyecto.** En `script.google.com` pulsa **Nuevo proyecto**. Arriba a la izquierda pulsa «Proyecto sin título», escribe
+   `Puente de Linky` y pulsa **Cambiar nombre**.
+2. **Pega el código.** Se ve un archivo, `Código.gs`, con unas líneas. Haz clic dentro, selecciona todo (`Ctrl` + `A`) y bórralo. En Linky
+   pulsa **Copiar Puente.gs**, vuelve y pega (`Ctrl` + `V`). Guarda con `Ctrl` + `S`.
+3. **Muestra el segundo archivo.** A la izquierda pulsa el engranaje, **Configuración del proyecto**, y marca **Mostrar el archivo de
+   manifiesto «appsscript.json» en el editor**.
+4. **Pega el segundo archivo.** A la izquierda pulsa **Editor** (`< >`) y abre `appsscript.json`. Borra todo, en Linky pulsa **Copiar
+   appsscript.json**, pega y guarda con `Ctrl` + `S`.
+5. **Solo si Linky lo pide: comparte.** Si el panel de Linky muestra este paso, pulsa **Compartir** (arriba a la derecha) y en «Acceso
+   general» elige tu empresa como **Lector**. Si no aparece en el panel, sáltalo.
+6. **Publica.** Arriba a la derecha pulsa **Implementar → Nueva implementación**. Junto a «Selecciona el tipo» pulsa el engranaje y elige
+   **Aplicación web**. Deja lo que ya viene: ejecutar como **Usuario que accede a la aplicación web**, y acceso para **Cualquier usuario de**
+   tu empresa. Pulsa **Implementar**.
+7. **Autoriza, si lo pide.** Pulsa **Autorizar acceso**, elige tu cuenta de la empresa, marca todas las casillas y pulsa **Continuar**.
+8. **Lleva la dirección a Linky.** Copia la **URL** de «Aplicación web», que termina en `/exec`. En Linky pégala en **Dirección de la
+   aplicación web** y pulsa **Guardar**. Debe decir «Publicado».
+9. **Pruébalo.** En **Conectores → Google** pulsa **Conectar Google**, acepta y espera a que diga «Conectado».
+
+Si algo no sale:
+
+| Qué ves | Qué hacer |
+|---|---|
+| Google dice que no tienes permiso o que el administrador lo bloqueó | Tu cuenta no puede publicar aplicaciones web: pide a quien administra Google en la empresa que permita Apps Script |
+| En el paso 6 solo aparece «Solo yo» o «Cualquiera» | El proyecto quedó en una cuenta personal: empieza de nuevo con la de la empresa |
+| Al guardar `appsscript.json`, un error | Quedó algo del texto anterior: borra todo y pega otra vez |
+| Linky dice «Pega la dirección de la aplicación web…» | Copiaste la de «Biblioteca» o la del editor: la correcta termina en `/exec` |
+
+**Una versión nueva.** Pega otra vez los dos archivos en el mismo proyecto y usa **Implementar → Administrar implementaciones → lápiz →
+Versión: Nueva versión → Implementar**: la dirección no cambia. Si cambia la dirección de Linky, el panel avisa y se hace esto mismo,
+porque el puente solo habla con la dirección que trae. Quien no vea la mejora pulsa **Volver a conectar Google**.
 
 ### Permisos que pide
 
@@ -35,8 +72,8 @@ dirección no cambia. Quien no vea la mejora, o si cambian los permisos, pulsa *
 | `calendar.readonly` | Leer los eventos |
 | `gmail.metadata` | Asunto, remitente, destinatarios y hora. Google no entrega el cuerpo ni los adjuntos con este permiso |
 | `spreadsheets` | Leer y escribir las hojas que la persona vincula |
-| `script.external_request` | Hablar con Linky; `urlFetchWhitelist` solo deja su dirección |
-| `script.scriptapp` | Programar la vuelta de cada minuto |
+| `script.external_request` | Solo en directo: hablar con Linky; `urlFetchWhitelist` solo deja su dirección |
+| `script.scriptapp` | Solo en directo: programar la vuelta de cada minuto |
 | `userinfo.email` | Comprobar que la cuenta de Google es la de Linky |
 
 Si el servicio avanzado de Calendar no está disponible, el puente usa `CalendarApp` con el mismo permiso. Si el de Gmail no lo
@@ -44,6 +81,8 @@ está, se quita de `enabledAdvancedServices` y se cambia `gmail.metadata` por `h
 puente sigue enviando lo mismo.
 
 ## Cómo funciona
+
+En directo:
 
 ```mermaid
 sequenceDiagram
@@ -62,21 +101,53 @@ sequenceDiagram
   end
 ```
 
-- **El puente siempre llama.** Linky nunca llama al puente, así que no se publica para «cualquiera».
+Por el navegador:
+
+```mermaid
+sequenceDiagram
+  participant S as Servidor de Linky
+  participant L as Linky en el navegador
+  participant G as Página del puente (como la persona)
+  L->>S: conectar
+  S-->>L: código (un uso, 10 minutos)
+  L->>G: abre la página con el código y la saluda
+  G->>L: hola: código y cuenta de Google
+  L->>S: código y cuenta, con la sesión de la persona
+  S->>S: ¿el código es suyo y el correo es el de su cuenta?
+  loop mientras Linky está abierta
+    L->>S: resultados de antes
+    S-->>L: qué leer o qué cambio aprobado aplicar
+    L->>G: postMessage → google.script.run
+    G-->>L: resultados
+  end
+```
+
+- **Solo se hablan Linky y su puente.** La página escribe únicamente a la dirección exacta de Linky y solo obedece mensajes de esa
+  dirección, de la misma ventana y con su código: un sitio que la abra o la incruste no recibe nada ni puede ordenar nada. Linky solo
+  escucha a páginas de Apps Script que abrió ella misma y les responde a esa ventana y a esa dirección.
+- **Google no puede tocar la ventana de Linky.** La pestaña se abre sin vínculo hacia ella (`opener` en `null`) y Linky saluda primero,
+  con un mensaje vacío; el marco oculto lleva `sandbox` sin permiso de navegación. Ni la página de Google ni el sitio al que esa pestaña
+  vaya después pueden leer Linky ni mandarla a otra dirección.
+- **Lo que trae el navegador es dato de la persona, no prueba.** El servidor lo valida igual, y en las hojas conserva la vista previa,
+  la aprobación, la huella de cada fila, el deshacer y lo que queda sin confirmar.
+- **Cabeceras.** Solo la página de Linky responde `Cross-Origin-Opener-Policy: same-origin-allow-popups` (el resto, `same-origin`): sin eso
+  no podría saludar a la pestaña que abre. Quien abra Linky desde otro sitio sigue sin conservar su ventana. `frame-src` admite
+  `https://script.google.com`.
+- **Linky nunca llama al puente**, así que no se publica para «cualquiera».
 - **Linky decide qué se hace**, de una lista fija (`hacer_` en `Puente.gs`): cambiar cada cuánto se lee algo no obliga a publicar
   otra vez.
 - **Lo que se lee:** el calendario de 21 días atrás a 7 adelante dos veces al día; lo de hoy y los correos de hoy cada 10
-  minutos en horas de trabajo y cada hora fuera de ellas. Un día más viejo se pide cuando hace falta y llega en un minuto.
-- **Descanso.** De 20:00 a 6:00 y en fin de semana el puente pregunta cada tres minutos. Lo que se pide entonces (un día o una hoja) espera
-  esa vuelta, y desde ahí se responde igual de rápido que en horario.
+  minutos; en directo, fuera de horas de trabajo, cada hora. Un día más viejo se pide cuando hace falta y llega en un minuto.
+- **Descanso, solo en directo.** De 20:00 a 6:00 y en fin de semana el puente pregunta cada tres minutos. Lo que se pide entonces (un día o
+  una hoja) espera esa vuelta, y desde ahí se responde igual de rápido que en horario. Por el navegador no hay descanso.
 - **Mientras alguien usa una hoja**, el puente pregunta cada 4 segundos (hasta una hora al día por persona).
-- **Sin señal por 15 minutos**, el conector lo dice y ofrece volver a conectar. Un servicio sin permiso aparece por su nombre.
-- **Se revoca** al desconectar, al desactivar la cuenta, al cambiar su correo y al borrar los datos: en la siguiente vuelta el
-  puente borra la llave y su activador.
+- **Sin señal por 15 minutos**, el conector lo dice con su arreglo (por el navegador: **Actualizar Google**). Un servicio sin permiso aparece por su nombre.
+- **Se revoca** al desconectar, al desactivar la cuenta, al cambiar su correo y al borrar los datos: en directo, en la siguiente
+  vuelta el puente borra la llave y su activador.
 
 ### Cuotas de Google
 
-Estimado por persona y día, contra los límites de una cuenta de Workspace. Cada persona gasta de las suyas: 40 personas no suman.
+Por el navegador no se gastan activadores ni llamadas a internet. En directo, estimado por persona y día, contra los límites de una cuenta de Workspace. Cada persona gasta de las suyas: 40 personas no suman.
 
 | Cuota | Límite | Uso |
 |---|---|---|
@@ -123,6 +194,8 @@ en ripor.co con la sesión iniciada.
 - **Una sesión para cada uno.** Supabase cambia el token de renovación en cada uso y cierra la sesión si uno viejo se repite. Con
   la misma sesión en el navegador y en Linky, uno de los dos cerraría la del otro. Por eso el botón la saca del navegador, sin
   «cerrar sesión» (eso la anularía): la persona vuelve a entrar y recibe otra.
+- Si el navegador no deja que una página de internet llame a una dirección de este equipo (aviso de red local de Chrome), el botón usa
+  un formulario en otra pestaña, que sí se permite.
 - La sesión debe tener el mismo correo que la cuenta de Linky.
 - **Se mantiene viva sola:** el servidor la usa una vez al día por persona. Cerca del vencimiento las peticiones van de a una
   entre todos los procesos, el token nuevo se guarda antes de usarlo y una falla no borra el que había. Si vence de verdad, llega
@@ -135,28 +208,29 @@ en ripor.co con la sesión iniciada.
 |---|---|
 | Script y manifiesto | `google/puente/` |
 | Conexión, vueltas y datos para los comandos | `web/server/puente/puente.ts` |
+| Por el navegador: quién abre, quién escucha y las vueltas | `web/client/src/state/googlePage.ts` |
 | Hojas | `web/server/puente/sheets.ts`, `web/server/linky/sheetTools.ts` |
 | Ripor: botón y sesión viva | `web/server/puente/ripor.ts`, `keepRipor.ts`, `agent/lib/ripor/http/session.ts` |
 | Lectura en los comandos | `agent/lib/google/bridge.ts`, `agent/lib/chat/webhook.ts` |
-| Pruebas con Apps Script y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
+| Pruebas con Apps Script y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
 
 ## Prueba real
 
-Con Linky publicada (por ejemplo, `https://linky.<ip-con-guiones>.sslip.io`) y dos cuentas: un líder y una persona de su equipo.
+Dos cuentas: un líder y una persona de su equipo. Los pasos 1 a 7 valen para las dos maneras.
 
-0. **Alcance.** Desde una red distinta a la del servidor, abrir `https://linky.<ip-con-guiones>.sslip.io/api/health`: debe responder
-   `{"ok":true,"base":"ok"}` sin avisos de certificado. Google llama desde internet y no acepta un certificado propio. En
-   **Personas → Plataforma → Puente de Google** no debe salir el aviso de que falta publicarla, y el código copiado debe traer esa
-   dirección en `LINKY` y en `urlFetchWhitelist`.
-1. **Puente.** Publicarlo con los pasos de arriba. Cada cuenta: **Conectar Google** y aceptar. Debe decir «Listo» y el conector,
-   «Conectado», con Calendar, Gmail y Hojas de cálculo en verde. En `script.google.com → Activadores` debe haber uno, `vuelta`.
-2. **Datos.** Pedir en el chat las reuniones y los correos de hoy, y las reuniones de hace 25 días. Comparar con Google.
-3. **Otra cuenta.** Pulsar **Conectar Google** y entrar con una cuenta distinta: debe rechazarla.
-4. **Hoja.** En una copia de una hoja real del equipo (en español, con fórmulas, estados 0 a 3 con formato condicional y celdas
+1. **Publicar.** Con los pasos de arriba. El panel debe decir cómo se actualizará según la dirección de Linky.
+2. **Conectar.** Cada cuenta pulsa **Conectar Google** y acepta. El conector debe decir «Conectado», con Calendar, Gmail y Hojas en
+   verde. Por el navegador, en menos de un minuto la pestaña dice «Ya puedes
+   cerrar esta pestaña»; si dice que se deje abierta, anotarlo: ese navegador no permite el marco oculto.
+3. **Datos.** Pedir en el chat las reuniones y los correos de hoy, y las reuniones de hace 25 días. Comparar con Google.
+4. **Otra cuenta.** Pulsar **Conectar Google** y entrar con una cuenta distinta: debe rechazarla.
+5. **Hoja.** En una copia de una hoja real del equipo (en español, con fórmulas, estados 0 a 3 con formato condicional y celdas
    combinadas), el líder la vincula y comparte las filas de la persona. Ella pide poner un 3, un texto como `1/2`, `007` y una
    fecha. Revisar que los valores, los colores y las fórmulas queden bien, y deshacer.
-5. **Conflicto.** Pedir un cambio y, antes de permitirlo, cambiar esa celda a mano: debe detenerse.
-6. **Chat.** El líder pega el enlace de un espacio de prueba para su equipo y la persona envía un mensaje.
-7. **Ripor.** Arrastrar el botón, pulsarlo en ripor.co y ver «Conectado». Entrar otra vez a Ripor en el navegador, usar los dos
-   al día siguiente y comprobar que ninguno se cerró. `ripor session --check` debe seguir activa.
-8. **Cierre.** Desconectar Google: en dos minutos el activador ya no está en `script.google.com → Activadores`.
+6. **Conflicto.** Pedir un cambio y, antes de permitirlo, cambiar esa celda a mano: debe detenerse.
+7. **Chat y Ripor.** El líder pega el enlace de un espacio de prueba y la persona envía un mensaje. Arrastrar el botón de Ripor,
+   pulsarlo en ripor.co y ver «Conectado»; entrar otra vez a Ripor en el navegador, usar los dos al día siguiente y comprobar que
+   ninguno se cerró.
+8. **Por el navegador.** Cerrar Linky 20 minutos y abrirla: los datos se ponen al día solos (o con **Actualizar Google**).
+9. **En directo.** Desde otra red, `/api/health` responde sin avisos de certificado. Con Linky cerrada, los datos siguen llegando. En
+   `script.google.com → Activadores` hay uno, `vuelta`, y al desconectar Google desaparece en dos minutos.
