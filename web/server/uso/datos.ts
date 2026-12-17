@@ -17,7 +17,7 @@ const DE: Array<[RegExp, string]> = [
   [/^(hojas$|hoja_leer|hoja_preparar)/, "una hoja de cálculo"],
   [/^(mensajes|solicitudes)/, "mensajes de otras personas"],
   [/^(memoria_buscar|otro_chat)/, "otras conversaciones"],
-  [/^(documento|archivo|attachment|hoja|presentacion|diagrama|pdf)_/, "un archivo"],
+  [/^(documento|archivo|attachment|hoja|presentacion|diagrama|pdf|correo)_/, "un archivo"],
 ];
 /** Las que solo traen texto de la propia Linky: sus reglas sí son instrucciones. */
 const PROPIAS = new Set(["herramientas_buscar", "memoria_guardar", "memoria_borrar", "permiso_retirar", "linky_welcome"]);
