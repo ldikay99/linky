@@ -217,6 +217,7 @@ mensaje. Sin cambios, los del entorno.
 | Tokens por respuesta, con su razonamiento | `LINKY_AI_MAX_OUTPUT_TOKENS` | 64.000 | 1.000 a 128.000 |
 | Caracteres de texto de adjuntos, sumados | `LINKY_AI_ATTACHMENT_CHARS` | 100.000 | 5.000 a 1.000.000 |
 | Caracteres por llamada: instrucciones, conversación, adjuntos y resultados | `LINKY_AI_STEP_CHARS` | 260.000 | 80.000 a 3.000.000 |
+| Segundos que dura un [video de evidencia](#videos-de-evidencia) | `LINKY_WEB_VIDEO_SECONDS` | 180 | 30 a 600 |
 
 - La descripción de las herramientas (unos 10.000 caracteres) va aparte del tope por llamada; una imagen o un PDF que el proveedor lee
   directo no cuenta como texto.
@@ -330,6 +331,22 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 - **Privacidad.** Solo estados y un texto corto: nunca tokens, sesiones ni el contenido de los registros. Cada consulta
   queda en la auditoría.
 - Ruta: `GET /api/admin/incorporacion` (solo admin; `?force=1` relee las herramientas). Sin tablas nuevas.
+
+## Videos de evidencia
+
+El navegador comprime cada video en un hilo aparte (`client/src/features/chat/video/`) y sube solo el resultado, un MP4 con H.264 y AAC. El
+servidor lo comprueba con los cuadros del archivo (`server/files/video.ts`) y ningún modelo lo recibe. Por qué así y con qué medidas:
+[ARQUITECTURA.md](../docs/ARQUITECTURA.md#videos-de-evidencia).
+
+| Límite | Valor |
+| --- | --- |
+| Original | 2 GB, en MP4, MOV, WebM, MKV o TS |
+| Duración | Tope **Segundos por video** del panel |
+| Resultado | El tamaño máximo por adjunto y 2560 px de lado |
+| Por mensaje | 2 |
+
+Dependencias: [Mediabunny](https://mediabunny.dev) y su codificador de AAC (MPL 2.0; este último trae una compilación de FFmpeg con licencia
+LGPL 2.1, en su propio hilo y sin cambios). Se descargan solo al elegir un video.
 
 ## Dictado
 
@@ -763,7 +780,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI, con credenciales ADC de Google Cloud (los compose no las montan). |
 | `LINKY_AI_CONTEXT_CHARS` | `140000` | Presupuesto de contexto por turno; lo más antiguo se resume. |
 | `LINKY_AI_MAX_STEPS` | `16` | Pasos seguidos del asistente antes de revisar si sigue. |
-| `LINKY_AI_DAILY_TOKENS`, `LINKY_AI_CALLS_PER_TURN`, `LINKY_AI_MAX_OUTPUT_TOKENS`, `LINKY_AI_ATTACHMENT_CHARS`, `LINKY_AI_STEP_CHARS` | [tabla](#topes-de-uso) | Topes de uso; lo que guarde el admin en el panel tiene prioridad. |
+| `LINKY_AI_DAILY_TOKENS`, `LINKY_AI_CALLS_PER_TURN`, `LINKY_AI_MAX_OUTPUT_TOKENS`, `LINKY_AI_ATTACHMENT_CHARS`, `LINKY_AI_STEP_CHARS`, `LINKY_WEB_VIDEO_SECONDS` | [tabla](#topes-de-uso) | Topes de uso; lo que guarde el admin en el panel tiene prioridad. |
 | `LINKY_EMBED_PROVIDER` | `auto` | Embeddings de la memoria: `openai`, `google`, `vertex`, `mistral` o `none`. `auto` usa el del proveedor de IA si lo tiene (no Anthropic ni DeepSeek). |
 | `LINKY_EMBED_MODEL` | según proveedor | `text-embedding-3-small`, `gemini-embedding-001`, `text-embedding-005` o `mistral-embed`. |
 | `LINKY_STT_PROVIDER` | `browser` | `openai` transcribe en el servidor (requiere `OPENAI_API_KEY`); `browser`, el dictado del navegador. |

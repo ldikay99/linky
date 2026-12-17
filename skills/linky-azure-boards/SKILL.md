@@ -210,7 +210,8 @@ Avanzar (`--id`):
 - La evidencia se agrega al final de la descripción; `--comment` va al historial.
 
 Evidencias: `--evidence` (texto), `--link` y `--commit` (enlaces) e `--image` (png, jpg, webp o gif dentro del límite
-del perfil). Cada imagen se sube como adjunto de Azure y queda en la descripción.
+del perfil; mp4, mov o webm de hasta 60 MB, que es lo que recibe Azure). Cada una se sube como adjunto: las imágenes se ven en la
+descripción y los videos quedan con su enlace.
 
 Reglas del área en el preview (`Regla del área <código>: … Arreglo: …`), antes de aplicar:
 

@@ -16,6 +16,10 @@ async function run(job: Job): Promise<{ result: JobResult; transfer: ArrayBuffer
     view(job.bytes, job.ext, (piece) => parentPort!.postMessage({ piece }));
     return { result: { ok: true, done: true }, transfer: [] };
   }
+  if (job.op === "video") {
+    const { readVideo } = await import("./video.ts");
+    return { result: { ok: true, video: await readVideo(job.bytes) }, transfer: [] };
+  }
   if (job.op === "page") {
     const { decodeText } = await import("./text.ts");
     const { makePage } = await import("../html/page.ts");

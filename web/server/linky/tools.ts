@@ -218,7 +218,7 @@ async function runDef(def: ToolDef, input: Record<string, unknown>, ctx: ToolCon
 function assertImagesInside(paths: unknown, root: string) {
   for (const p of Array.isArray(paths) ? paths : []) {
     const rel = path.relative(root, path.resolve(String(p)));
-    if (rel.startsWith("..") || path.isAbsolute(rel)) throw expected("Las fotos de evidencia deben venir de adjuntos (usa attachment_path).", 400);
+    if (rel.startsWith("..") || path.isAbsolute(rel)) throw expected("Las evidencias deben venir de adjuntos (usa attachment_path).", 400);
   }
 }
 
@@ -269,7 +269,7 @@ const evidenceRoot = (ctx: ToolContext) => rootOf(ctx.ws);
 /** Antes de leer las fotos de una Task o del día: si el turno que las descifró ya terminó, se vuelven a descifrar. */
 async function restoreEvidence(ctx: ToolContext, refs: EvidenceRef[]): Promise<ToolOutcome | null> {
   const lost = await restore(ctx.files, ctx.user.id, ctx.ws, refs, ctx.evidenceUsed);
-  return lost.length ? { ok: false, text: `ERROR: Ya no está disponible la foto de evidencia ${lost.map((l) => l.name).join(", ")}: la conversación o el adjunto se borraron. Pídele a la persona que la adjunte otra vez.` } : null;
+  return lost.length ? { ok: false, text: `ERROR: Ya no está disponible la evidencia ${lost.map((l) => l.name).join(", ")}: la conversación o el adjunto se borraron. Pídele a la persona que la adjunte otra vez.` } : null;
 }
 
 /** A qué va una Task: «Task #123 «título»» al actualizar, «Task nueva «título» bajo la HU #45» al crear. */
@@ -431,8 +431,8 @@ export async function rebuildTaskCard(ctx: ToolContext, oldHash: string, images:
   return { ok: true, hash, card };
 }
 
-/** Tipo de una foto de evidencia por su extensión (siempre JPEG, PNG, GIF o WebP: lo demás se convierte al subirlo). */
-const imageType = (name: string) => ({ png: "image/png", gif: "image/gif", webp: "image/webp" })[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ""] ?? "image/jpeg";
+/** Tipo de una evidencia por su extensión: una foto (JPEG, PNG, GIF o WebP, lo demás se convierte al subirlo) o un video. */
+const imageType = (name: string) => ({ png: "image/png", gif: "image/gif", webp: "image/webp", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm" })[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ""] ?? "image/jpeg";
 
 /** Líneas del preview para la tarjeta de aprobación. */
 export function summaryLines(text?: string): string[] {
@@ -637,7 +637,7 @@ function dayPreviewTool(role: Role) {
     name: "azure_day_preview",
     description:
       "Preview de crear/actualizar HU y Tasks del día en Azure (mismo JSON de día que `linky preview --day`: {date, partialDay?, activities:[...]}). " +
-      "Las fotos de evidencia (evidenceImages) deben ser rutas devueltas por attachment_path. Muestra humanSummary a la persona." +
+      "Las fotos y videos de evidencia (evidenceImages) deben ser rutas devueltas por attachment_path. Muestra humanSummary a la persona." +
       hu,
     schema: { type: "object", properties, required: ["day"], additionalProperties: false },
   };
@@ -746,7 +746,7 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
   {
     name: "attachment_path",
-    description: "Ruta local de un adjunto de la conversación (por id) para usarlo como evidencia (p. ej. evidenceImages de una Task).",
+    description: "Ruta local de una foto o un video adjunto en la conversación (por id) para usarlo como evidencia (p. ej. evidenceImages de una Task).",
     schema: { type: "object", properties: { id: { type: "string", description: "ID del adjunto." } }, required: ["id"], additionalProperties: false },
   },
 ];

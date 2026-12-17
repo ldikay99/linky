@@ -99,6 +99,11 @@ Calendar, correos del día y hojas de cálculo de cada persona, sin costo y sin 
 actualiza siempre; por un túnel o en la red interna, mientras cada persona la tiene abierta. Se publica una vez desde **Personas → Plataforma → Puente de Google**, donde están los pasos y el código;
 ahí mismo se ve cuántas personas están conectadas. Permisos, cuotas, hojas y prueba: [PUENTE-DE-GOOGLE.md](PUENTE-DE-GOOGLE.md).
 
+### Videos de evidencia
+
+Cada persona adjunta videos que su navegador comprime antes de subirlos, así que el servidor no hace ese trabajo. Cuánto pueden durar es un
+tope más de **Inteligencia artificial**: entre 30 y 600 segundos (180 de entrada, o `LINKY_WEB_VIDEO_SECONDS`); rige desde el siguiente video. Cada uno queda de hasta el tamaño máximo por adjunto y cuenta para la cuota de su dueño.
+
 ### Continuar con Google
 
 Conecta Calendar y Gmail con un clic y tiene prioridad sobre el puente. Lo activa quien administra el Google Cloud de la empresa:
@@ -227,7 +232,7 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 En **Inteligencia artificial**, debajo del consumo:
 
 - **Topes de uso:** tokens por persona y día (3.000.000 por defecto; 0, sin tope), llamadas por mensaje, tokens por respuesta, texto de
-  adjuntos y caracteres por llamada. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
+  adjuntos, caracteres por llamada y segundos por video. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
   al tope el asistente para y los paneles siguen funcionando.
 - **Lo que se frenó:** quién, cuándo, por qué y dónde, sin el texto. «Siguió sin revisar» quiere decir que el proveedor no contestó la
   revisión: si se repite, prueba su llave.

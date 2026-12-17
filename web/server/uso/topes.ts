@@ -2,7 +2,7 @@
  * Topes de uso: los que guardó el admin o, sin ellos, los del servidor (config.ts). Se leen en cada mensaje, así un cambio rige
  * de inmediato en todas las instancias.
  */
-import { TOPES, topesSchema, type Topes } from "../../shared/uso.js";
+import { TOPES, topesSchema, type Tope, type Topes } from "../../shared/uso.js";
 import type { Store } from "../store/db.js";
 
 const SETTING = "uso.topes";
@@ -17,6 +17,11 @@ export async function readTopes(store: Store, base: Topes): Promise<Topes> {
   } catch {
     return base;
   }
+}
+
+/** Uno solo, para quien no necesita los demás. */
+export async function readTope(store: Store, k: Tope, base: number): Promise<number> {
+  return (await readTopes(store, { [k]: base } as Topes))[k];
 }
 
 export const saveTopes = (store: Store, t: Topes) => store.setPlatformSetting(SETTING, JSON.stringify(t));

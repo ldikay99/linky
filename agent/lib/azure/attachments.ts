@@ -19,19 +19,39 @@ const EXT_MIME: Record<string, string> = {
   ".gif": "image/gif",
 };
 
-export async function prepareLocalImageAttachment(
+/** Los que abre cualquier equipo. Lo demás se exporta a MP4 (la web lo hace sola). */
+const VIDEO_MIME: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+  ".webm": "video/webm",
+};
+
+/** Lo que Azure DevOps recibe por adjunto: 60 MB. */
+const AZURE_ATTACHMENT_BYTES = 60 * 1024 * 1024;
+
+const videoPolicy = (policy: EvidencePolicy) => ({ allowed: policy.allowVideos ?? true, maxBytes: Math.min(policy.maxVideoBytes ?? AZURE_ATTACHMENT_BYTES, AZURE_ATTACHMENT_BYTES) });
+
+export const isVideoType = (contentType: string) => contentType.startsWith("video/");
+
+/** Una imagen o un video del equipo, listo para subirlo como evidencia. */
+export async function prepareLocalAttachment(
   localPath: string,
   policy: EvidencePolicy,
 ): Promise<PreparedAttachment> {
-  if (!policy.allowImages) throw new Error("La política no permite imágenes.");
-  const st = await stat(localPath);
-  if (st.size > policy.maxImageBytes) {
-    throw new Error(`Imagen supera límite de ${policy.maxImageBytes} bytes`);
-  }
   const ext = path.extname(localPath).toLowerCase();
-  const contentType = EXT_MIME[ext];
-  if (!contentType || !policy.allowedImageMime.includes(contentType)) {
-    throw new Error(`Tipo de imagen no permitido: ${ext || "(sin extensión)"}`);
+  const video = VIDEO_MIME[ext];
+  const st = await stat(localPath);
+  let contentType: string;
+  if (video) {
+    const { allowed, maxBytes } = videoPolicy(policy);
+    if (!allowed) throw new Error("La política no permite videos.");
+    if (st.size > maxBytes) throw new Error(`El video pesa ${Math.ceil(st.size / 1024 / 1024)} MB y el máximo son ${Math.floor(maxBytes / 1024 / 1024)} MB: comprímelo o recórtalo.`);
+    contentType = video;
+  } else {
+    if (!policy.allowImages) throw new Error("La política no permite imágenes.");
+    if (st.size > policy.maxImageBytes) throw new Error(`Imagen supera límite de ${policy.maxImageBytes} bytes`);
+    contentType = EXT_MIME[ext];
+    if (!contentType || !policy.allowedImageMime.includes(contentType)) throw new Error(`Tipo de imagen no permitido: ${ext || "(sin extensión)"}`);
   }
   const buf = await readFile(localPath);
   return {

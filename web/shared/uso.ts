@@ -1,5 +1,5 @@
 /**
- * Uso responsable del asistente: categorías de la revisión, topes que cambia el admin y lo que ven el panel y cada persona.
+ * Uso responsable del asistente: categorías de la revisión, topes que cambia el admin (también el de los videos) y lo que ven el panel y cada persona.
  * Igual en el servidor (que lo exige) y en la interfaz. Cómo funciona: docs/ARQUITECTURA.md (Uso responsable).
  */
 import { z } from "zod";
@@ -12,6 +12,7 @@ export const TOPE_LABEL: Record<Tope, { nombre: string; ayuda: string }> = {
   salida: { nombre: "Tokens por respuesta", ayuda: "Lo que puede escribir de una vez, con su razonamiento." },
   adjuntos: { nombre: "Caracteres de adjuntos", ayuda: "La suma del texto de los archivos que viajan al modelo." },
   paso: { nombre: "Caracteres por llamada", ayuda: "Instrucciones, conversación, adjuntos y resultados juntos." },
+  video: { nombre: "Segundos por video", ayuda: "Lo que puede durar un video de evidencia; uno más largo se recorta al adjuntarlo." },
 };
 
 /** En el orden del panel. */
@@ -22,7 +23,7 @@ const tope = (k: Tope) => {
   const error = `${TOPE_LABEL[k].nombre}: un número entero de ${formatCount(min)} a ${formatCount(max)}.`;
   return z.number({ error }).int({ error }).min(min, { error }).max(max, { error });
 };
-export const topesSchema = z.object({ salida: tope("salida"), adjuntos: tope("adjuntos"), paso: tope("paso"), llamadas: tope("llamadas"), diario: tope("diario") });
+export const topesSchema = z.object({ salida: tope("salida"), adjuntos: tope("adjuntos"), paso: tope("paso"), llamadas: tope("llamadas"), diario: tope("diario"), video: tope("video") });
 export type Topes = z.infer<typeof topesSchema>;
 
 /** Por qué se frenó algo. identidad: un recuerdo que quería cambiar quién es Linky o sus reglas. dudoso: la revisión contestó fuera de formato o lo que el mensaje le dictaba; sin_revisar: no respondió. */

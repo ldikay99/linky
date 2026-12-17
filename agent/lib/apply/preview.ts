@@ -4,7 +4,7 @@ import { escapeHtml } from "../azure/html.js";
 import { fieldYmd, START_DATE_REF, startDateAt, TARGET_DATE_REF, targetDateAt } from "../azure/targetDate.js";
 import { deliveryField, huParentNote, ruleNote } from "../azure/taskRules.js";
 import { todayYmd } from "../planning/dates.js";
-import { linkyClientKeyMarker, prepareLocalImageAttachment } from "../azure/attachments.js";
+import { linkyClientKeyMarker, prepareLocalAttachment } from "../azure/attachments.js";
 import { inferFromSiblings, pickWritableFields } from "../azure/fields.js";
 import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
 import { canTransition, rejectCloseIntents, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
@@ -99,7 +99,7 @@ export async function previewDayChanges(
     const evidenceBlock = [
       ...act.evidenceLinks.map((l) => `Link: ${l}`),
       ...act.meetingOrCallLinks.map((l) => `Reunión/llamada: ${l}`),
-      ...act.evidenceImages.map((i) => `Foto: ${i}`),
+      ...act.evidenceImages.map((i) => `${/\.(mp4|mov|webm)$/i.test(i) ? "Video" : "Foto"}: ${i}`),
     ].join("\n");
 
     const typeName = String(act.workItemType);
@@ -118,7 +118,7 @@ export async function previewDayChanges(
         continue;
       }
       try {
-        const prepared = await prepareLocalImageAttachment(img, profile.evidence);
+        const prepared = await prepareLocalAttachment(img, profile.evidence);
         attachmentPlans.push({
           localPath: prepared.localPath,
           fileName: prepared.fileName,

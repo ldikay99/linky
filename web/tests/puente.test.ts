@@ -622,7 +622,8 @@ describe.each(BACKENDS)("puente por el navegador de la persona (%s)", (backend) 
       const answer = async (tareas: unknown[]) => (JSON.parse(await g.run(ANA, "atender", JSON.stringify(tareas))) as { entregas: unknown[] }).entregas;
       expect(await lap(await answer((await lap()).tareas))).toEqual({ tareas: [], espera: 30 });
       shift = 11 * 60_000;
-      expect((await lap()).tareas.map((t) => t.tipo)).toEqual(["calendario", "correo"]);
+      // Pasada la medianoche también vuelve a pedir el correo de ayer, para cerrar ese día: lo que importa es que pide.
+      expect([...new Set((await lap()).tareas.map((t) => t.tipo))]).toEqual(["calendario", "correo"]);
       // Lo pedido vence en el plazo corto (aquí, 20 s), sin sumarle el descanso de dos minutos del modo directo.
       const began = performance.now();
       expect((await ana.req("POST", "/api/sheets", { enlace: LINK })).body.error).toMatch(/Intenta de nuevo en un minuto/);

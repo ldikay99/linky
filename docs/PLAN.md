@@ -8,7 +8,7 @@ lo describe y se quita de aquí.
 
 ## Archivos y documentos
 
-- [ ] Adjuntar a una Task un documento que no es imagen (Word, Excel, PowerPoint, PDF): hoy las Tasks reciben solo imágenes.
+- [ ] Adjuntar a una Task un documento que no es imagen (Word, Excel, PowerPoint, PDF): hoy las Tasks reciben imágenes y videos.
 
 ## Proveedores de IA
 

@@ -129,13 +129,12 @@ function isoBase(b: Uint8Array): Verdict | null {
   if (brand === "avif" || brand === "avis" || /avif|avis/.test(compat) && brand === "mif1") return ok({ mediaType: "image/avif", kind: "image", ext: "avif", convert: "avif" });
   if (["heic", "heix", "heim", "heis", "hevc", "hevx", "mif1", "msf1", "heif"].includes(brand)) return ok({ mediaType: "image/heic", kind: "image", ext: "heic", convert: "heic" });
   if (brand === "crx ") return ok({ mediaType: "image/x-canon-cr3", kind: "image", ext: "cr3", convert: "raw" });
-  if (brand === "M4A " || brand === "M4B ") return ok({ mediaType: "audio/mp4", kind: "audio", ext: "m4a" });
-  if (brand === "qt  ") return ok({ mediaType: "video/quicktime", kind: "video", ext: "mov" });
-  // mp4 y 3gp: puede ser solo audio; se mira si alguna pista es de video (manejador «vide»).
+  // Puede ser solo audio, también un .mov; y un .m4a puede traer imagen. Se mira si alguna pista es de video (manejador «vide»).
   const buf = Buffer.from(b.buffer, b.byteOffset, b.byteLength);
   let video = false;
   for (let from = 0, i = buf.indexOf("hdlr", from); i >= 0 && !video; from = i + 4, i = buf.indexOf("hdlr", from)) video = buf.toString("latin1", i + 12, i + 16) === "vide";
   const g3 = brand.startsWith("3g");
+  if (video && brand === "qt  ") return ok({ mediaType: "video/quicktime", kind: "video", ext: "mov" });
   if (video) return ok({ mediaType: g3 ? "video/3gpp" : "video/mp4", kind: "video", ext: g3 ? "3gp" : "mp4" });
   return ok({ mediaType: g3 ? "audio/3gpp" : "audio/mp4", kind: "audio", ext: g3 ? "3gp" : "m4a" });
 }
@@ -157,7 +156,7 @@ function media(b: Uint8Array): Sniffed | null {
     // WebM o Matroska: de video si declara algún códec de video; si no, de audio (el dictado del navegador es así).
     const head = ascii(b, 0, 65536);
     const mkv = head.includes("matroska");
-    const video = /V_(VP8|VP9|AV1|MPEG|MS|REAL|THEORA|UNCOMPRESSED)/.test(head);
+    const video = /V_[A-Z][A-Z0-9]/.test(head);
     return video ? (mkv ? { mediaType: "video/x-matroska", kind: "video", ext: "mkv" } : { mediaType: "video/webm", kind: "video", ext: "webm" }) : { mediaType: mkv ? "audio/x-matroska" : "audio/webm", kind: "audio", ext: mkv ? "mka" : "webm" };
   }
   if (startsWith(b, [0x30, 0x26, 0xb2, 0x75, 0x8e, 0x66, 0xcf, 0x11])) {

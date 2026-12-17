@@ -239,15 +239,13 @@ describe("documentos: se lee lo que se pueda y lo demás se dice tal cual", () =
   });
 });
 
-describe("audio y video: se guardan; se transcriben si el servidor puede, y si no se dice", () => {
+describe("audio: se guarda y se transcribe si el servidor puede, y si no se dice (los videos, en video.test.ts)", () => {
   const media: Array<[string, Buffer, string, string]> = [
     ["nota.wav", fx.wav(), "audio", "audio/wav"],
     ["cancion.mp3", fx.mp3, "audio", "audio/mpeg"],
     ["voz.ogg", fx.ogg, "audio", "audio/ogg"],
     ["voz.m4a", fx.mp4("soun", "M4A "), "audio", "audio/mp4"],
     ["solo-audio.mp4", fx.mp4("soun"), "audio", "audio/mp4"],
-    ["reunion.mp4", fx.mp4("vide"), "video", "video/mp4"],
-    ["clip.webm", fx.webm("V_VP9"), "video", "video/webm"],
     ["dictado.webm", fx.webm("A_OPUS"), "audio", "audio/webm"],
   ];
   it.each(media)("%s", async (name, bytes, kind, mediaType) => {
@@ -272,9 +270,9 @@ describe("audio y video: se guardan; se transcriben si el servidor puede, y si n
     const none = (await describeAttachment({ files, ai: blindAi({ dictation: "browser" }) }, user.id, { ...ref, id: (await files.save(user.id, "otra.wav", fx.wav())).id }))[0];
     expect((none as { text: string }).text).toContain("no tiene transcripción, así que no se pudo escuchar. No inventes su contenido.");
 
-    const video = await files.save(user.id, "reunion.mp4", fx.mp4("vide"));
+    const other = await files.save(user.id, "reunion.mp3", fx.mp3);
     const failing = blindAi({ dictation: "server", transcribe: async () => Promise.reject(new Error("proveedor caído")) });
-    const failed = (await describeAttachment({ files, ai: failing }, user.id, { id: video.id, name: video.name, mediaType: video.mediaType }))[0];
+    const failed = (await describeAttachment({ files, ai: failing }, user.id, { id: other.id, name: other.name, mediaType: other.mediaType }))[0];
     expect((failed as { text: string }).text).toContain("no se pudo transcribir ahora, así que no se pudo escuchar");
 
     const long = await files.save(user.id, "larga.wav", fx.wav(1));

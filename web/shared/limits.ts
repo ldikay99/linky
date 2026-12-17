@@ -39,6 +39,7 @@ export const LIMITS = {
  * - adjuntos: caracteres de texto de adjuntos que viajan, sumados todos. ~3,5 caracteres por token.
  * - paso: caracteres que viajan en cada llamada al modelo: instrucciones, conversación, adjuntos y resultados.
  * - llamadas: llamadas al modelo para contestar un mensaje.
+ * - video: segundos que puede durar un video de evidencia (no pasa por el modelo: shared/video.ts).
  * - diario: tokens por persona y día, de entrada y de salida. 0: sin tope.
  */
 export const USO_TOPES = {
@@ -46,6 +47,7 @@ export const USO_TOPES = {
   adjuntos: { def: 100_000, min: 5_000, max: 1_000_000 },
   paso: { def: 260_000, min: 80_000, max: 3_000_000 },
   llamadas: { def: 60, min: 4, max: 400 },
+  video: { def: 180, min: 30, max: 600 },
   diario: { def: 3_000_000, min: 0, max: 1_000_000_000 },
 } as const;
 /** Desde qué parte del tope diario se le avisa a la persona. */
