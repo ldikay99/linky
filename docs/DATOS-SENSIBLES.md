@@ -72,9 +72,12 @@ Docker (Linux) aplican `0600` y `0700`.
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Hojas de cálculo de Google | Las celdas aprobadas |
-| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio y el video, su transcripción si el servidor transcribe) y resultados de herramientas del turno; nunca secretos |
+| Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio, su transcripción si el servidor transcribe; de un video, solo su nombre, duración y peso) y resultados de herramientas del turno; nunca secretos |
 | Proveedor de embeddings (`LINKY_EMBED_PROVIDER`) | Texto de la memoria, de los fragmentos de conversación y de cada mensaje (para buscar recuerdos, herramientas y reglas) |
 | OpenAI, con `LINKY_STT_PROVIDER=openai` | Audio del dictado |
+
+Los videos se comprimen en el equipo de la persona: el original no llega a Linky. El resultado se guarda cifrado como los demás adjuntos, sin
+la ubicación, el modelo del teléfono ni las demás etiquetas de la grabación, y ni su imagen ni su sonido salen hacia un modelo.
 
 ## Cifrado
 

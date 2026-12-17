@@ -723,6 +723,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_OPEN_BROWSER` | `1` | Abre la web al arrancar (solo en loopback). |
 | `LINKY_WEB_OWNER_NAME` | usuario del sistema | Nombre de owner en modo `single`. |
 | `LINKY_WEB_MAX_UPLOAD_MB` | `25` | Tamaño máximo por adjunto. |
+| `LINKY_WEB_VIDEO_SECONDS` | `180` | Duración máxima de un video, entre 30 y 600 segundos, mientras el admin no ponga otra en el panel. |
 | `LINKY_WEB_FILE_QUOTA_MB`, `LINKY_WEB_FILE_QUOTA_COUNT` | `2048`, `5000` | Cuota de adjuntos por persona: espacio y número de archivos. |
 | `LINKY_WEB_FILE_RETENTION_DAYS` | `365` | Días que se guarda un adjunto desde la carga. |
 | `LINKY_WEB_MAX_PROCESOS` | dos por núcleo, mínimo 6, y los que quepan en la memoria del contenedor | Herramientas corriendo a la vez en todo el servidor. Al llegar al tope esperan turno y pasa primero quien menos tiene corriendo. Los [procesos calientes](../docs/ARQUITECTURA.md#procesos-calientes) que esperan caben en la misma memoria |

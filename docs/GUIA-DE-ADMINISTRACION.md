@@ -98,6 +98,12 @@ Calendar, correos del día y hojas de cálculo de cada persona, sin costo y sin 
 actualiza siempre; por un túnel o en la red interna, mientras cada persona la tiene abierta. Se publica una vez desde **Personas → Plataforma → Puente de Google**, donde están los pasos y el código;
 ahí mismo se ve cuántas personas están conectadas. Permisos, cuotas, hojas y prueba: [PUENTE-DE-GOOGLE.md](PUENTE-DE-GOOGLE.md).
 
+### Videos de evidencia
+
+Cada persona adjunta videos que su navegador comprime antes de subirlos, así que el servidor no hace ese trabajo. En **Personas → Plataforma →
+Videos de evidencia** eliges cuánto pueden durar, entre 30 segundos y 10 minutos (3 minutos de entrada, o `LINKY_WEB_VIDEO_SECONDS`); rige desde
+el siguiente video. Cada uno queda de hasta el tamaño máximo por adjunto y cuenta para la cuota de su dueño.
+
 ### Continuar con Google
 
 Conecta Calendar y Gmail con un clic y tiene prioridad sobre el puente. Lo activa quien administra el Google Cloud de la empresa:
