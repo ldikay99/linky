@@ -49,7 +49,7 @@ export async function editEvidence(deps: EvidenceDeps, user: UserRow, approvalId
     // Solo fotos de esta conversación: nunca un adjunto ajeno ni de otro chat.
     if (!(await store.conversationFiles(user.id, row.conversationId)).includes(change.attachmentId)) throw expected(MSG.fileNotFound, 404);
     const f = await store.file(user.id, change.attachmentId);
-    if (!f || f.kind !== "image") throw expected(MSG.evidenceOnlyImages, 422);
+    if (!f || (f.kind !== "image" && f.kind !== "video")) throw expected(MSG.evidenceOnlyImages, 422);
   }
 
   try {

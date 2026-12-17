@@ -8,6 +8,7 @@ import path from "node:path";
 import { z } from "zod";
 import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
 import { LIMITS } from "../shared/limits.js";
+import { VIDEO } from "../shared/video.js";
 import { parseChatWebhook } from "./backup/chat-alerts.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
@@ -40,6 +41,8 @@ const Env = z.object({
   LINKY_WEB_INTERACTIVE_LOGIN: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_OPEN_BROWSER: z.enum(["0", "1"]).default("1"),
   LINKY_WEB_MAX_UPLOAD_MB: z.coerce.number().min(1).max(100).default(LIMITS.uploadMbDefault),
+  /** Duración máxima de un video de evidencia, en segundos, mientras el admin no ponga otra en el panel. */
+  LINKY_WEB_VIDEO_SECONDS: z.coerce.number().int().min(VIDEO.seconds.min).max(VIDEO.seconds.max).default(VIDEO.seconds.default),
   /** Cuota de adjuntos por persona: espacio total (MB) y número de archivos. */
   LINKY_WEB_FILE_QUOTA_MB: z.coerce.number().min(1).max(1_048_576).default(2048),
   LINKY_WEB_FILE_QUOTA_COUNT: z.coerce.number().int().min(1).max(1_000_000).default(5000),
@@ -208,6 +211,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
     files: {
+      videoSeconds: e.LINKY_WEB_VIDEO_SECONDS,
       quota: { maxBytes: Math.round(e.LINKY_WEB_FILE_QUOTA_MB * 1024 * 1024), maxFiles: e.LINKY_WEB_FILE_QUOTA_COUNT },
       retentionMs: e.LINKY_WEB_FILE_RETENTION_DAYS * 86_400_000,
       orphanGraceMs: e.LINKY_WEB_FILE_ORPHAN_HOURS * 3600_000,

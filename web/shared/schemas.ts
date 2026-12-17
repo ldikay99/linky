@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { MSG } from "./messages.js";
 import { LIMITS } from "./limits.js";
+import { VIDEO } from "./video.js";
 import { passwordMessage, passwordProblem } from "./password.js";
 import { parseIcalAddress } from "../../agent/lib/calendar/ical.js";
 import { ASSIGNABLE_ROLES, PERMISSION_MODES } from "./roles.js";
@@ -74,6 +75,8 @@ export const Schemas = {
 
   /** Una foto de evidencia en la tarjeta de permiso de una Task: pasarla a otra (`to`: id de su permiso), quitarla (null) o agregarla a esta. */
   evidenceEdit: z.object({ attachmentId: id, to: id.nullable() }),
+
+  videoLimit: z.object({ seconds: z.number({ error: MSG.videoSeconds }).int({ error: MSG.videoSeconds }).min(VIDEO.seconds.min, { error: MSG.videoSeconds }).max(VIDEO.seconds.max, { error: MSG.videoSeconds }) }),
 
   rename: z.object({ title: z.string().trim().min(1, { error: MSG.titleEmpty }).max(LIMITS.titleChars, { error: MSG.titleTooLong }) }),
 

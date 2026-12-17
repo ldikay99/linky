@@ -24,6 +24,7 @@ import { KeyRing } from "../server/security/crypto.js";
 import type { FileRow, Store, UserRow } from "../server/store/db.js";
 import { migratePostgres } from "../server/store/postgres.js";
 import { SQLITE_FILE, migrateSqlite } from "../server/store/sqlite.js";
+import { fixture } from "./archivos-fixtures.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, newSchema, openTestStore, rawPool, type Backend, type TestStore } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -173,7 +174,7 @@ describe.each(BACKENDS)("adjuntos en %s", (backend) => {
       ["nota.rtf", Buffer.from("{\\rtf1\\ansi hola}"), "doc"],
       ["correo.eml", Buffer.from("From: a@ejemplo.com\r\nTo: b@ejemplo.com\r\nSubject: Hola\r\n\r\nTexto"), "email"],
       ["voz.wav", Buffer.concat([Buffer.from("RIFF\0\0\0\0WAVEfmt "), Buffer.alloc(64)]), "audio"],
-      ["clip.avi", Buffer.concat([Buffer.from("RIFF\0\0\0\0AVI LIST"), Buffer.alloc(64)]), "video"],
+      ["clip.webm", fixture("grabado.webm"), "video"],
     ];
     for (const [name, bytes, kind] of samples) {
       const saved = await files.save(a.id, name, bytes);

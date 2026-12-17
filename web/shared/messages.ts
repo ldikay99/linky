@@ -2,6 +2,7 @@
  * Mensajes de error de Linky: los mismos en el servidor y en la interfaz. Cortos, claros y sin detalles internos
  * (nada de rutas, trazas, tokens ni nombres de tablas). Los números salen de shared/limits.ts.
  */
+import { VIDEO, clockOf } from "./video.js";
 import { LIMITS, PASSWORD_MAX, formatCount } from "./limits.js";
 
 export const MSG = {
@@ -66,9 +67,23 @@ export const MSG = {
   fileArchive: (name: string, label: string, disguised?: string) =>
     `«${name}» es un comprimido (${label})${disguised ? `, aunque su nombre diga .${disguised}` : ""}. Los comprimidos no se adjuntan: ábrelo y adjunta cada archivo por separado.`,
   fileDamaged: (name: string) => `No se pudo leer «${name}»: parece dañado o incompleto.`,
-  evidenceNoCard: "Esa tarjeta ya no admite cambiar fotos.",
-  evidencePhotoMissing: "Esa foto ya no está en la tarjeta.",
-  evidenceOnlyImages: "Como evidencia solo van fotos o imágenes.",
+  videoLong: (name: string, seconds: number, max: number) => `«${name}» dura ${clockOf(seconds)} y el máximo es ${clockOf(max)}. Recorta la parte que sirve de evidencia.`,
+  tooManyVideos: `Máximo ${VIDEO.perMessage} videos por mensaje.`,
+  videoSeconds: `Entre ${clockOf(VIDEO.seconds.min)} y ${clockOf(VIDEO.seconds.max)}.`,
+  videoDamaged: (name: string) => `No se pudo abrir «${name}» como video: está dañado, incompleto o en un formato antiguo. Si lo puedes reproducir en tu equipo, expórtalo como MP4 y súbelo de nuevo.`,
+  videoCodec: (name: string, mb: number) => `Tu navegador no puede abrir el formato de «${name}» y así pesa demasiado. Expórtalo como MP4 (H.264) de menos de ${mb} MB, o inténtalo desde Chrome o Edge al día.`,
+  videoBrowser: (name: string, mb: number) => `Este navegador no puede comprimir «${name}». Ábrelo desde Chrome, Edge o Firefox al día, o súbelo ya en MP4 de menos de ${mb} MB.`,
+  videoStillBig: (name: string, mb: number) => `«${name}» no cabe en ${mb} MB sin que deje de leerse. Recorta la parte que sirve de evidencia.`,
+  videoHuge: (name: string) => `«${name}» pesa más de ${VIDEO.inputGb} GB, demasiado para abrirlo en el navegador. Recórtalo en tu equipo y súbelo de nuevo.`,
+  videoFailed: (name: string) => `No se pudo comprimir «${name}»: puede estar dañado. Tu archivo sigue intacto en tu equipo; reintenta o expórtalo de nuevo.`,
+  /** Lo que el servidor no puede comprobar no se guarda. */
+  videoFormat: (name: string) => `No se pudo comprobar «${name}»: está dañado o en un formato de video antiguo. Expórtalo como MP4 y súbelo de nuevo.`,
+  videoSide: (name: string) => `«${name}» pasa de ${VIDEO.longSide} píxeles de lado. Expórtalo en 1080p y súbelo de nuevo.`,
+  videoPending: "El video sigue comprimiéndose. Cuando termine lo envías en otro mensaje.",
+  videoDictation: "Los videos no se transcriben.",
+  evidenceNoCard: "Esa tarjeta ya no admite cambiar evidencias.",
+  evidencePhotoMissing: "Esa evidencia ya no está en la tarjeta.",
+  evidenceOnlyImages: "Como evidencia de una Task van fotos, imágenes o videos.",
   evidenceRebuild: (why: string) => `No se pudo rehacer la vista previa con ese cambio: ${why}`,
   fileUnreadable: (name: string) => `No se pudo convertir «${name}»: este formato de imagen no se puede leer. Expórtala como JPEG o PNG.`,
   fileUnseen: "No se pudo leer su contenido: el asistente no lo verá",
