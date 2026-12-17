@@ -10,6 +10,7 @@ import { getFile, seedFile } from "../../fileCache";
 import { Tooltip } from "../../ui/floating";
 import { Icon, kindIcon } from "../../ui/icons";
 import { IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
+import { SignaturePad } from "../documents/SignaturePad";
 import { optimizeImage } from "./optimize";
 import { PermissionPicker } from "./PermissionPicker";
 import { useVoice } from "./useVoice";
@@ -56,6 +57,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   const sendAfter = useRef(false);
   /** Tramo provisional del dictado [inicio, fin) dentro del texto: se resalta hasta que se confirma. */
   const [mark, setMark] = useState<[number, number] | null>(null);
+  const [signing, setSigning] = useState(false);
   const toast = useToast();
 
   const voice = useVoice(stt, {
@@ -357,6 +359,8 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
       )}
       <div className="composer__row">
         <IconButton icon="paperclip" label="Adjuntar evidencia" onClick={() => fileInput.current?.click()} />
+        <IconButton icon="signature" label="Dibujar mi firma" onClick={() => setSigning(true)} />
+        <SignaturePad open={signing} onClose={() => setSigning(false)} onDone={(f) => addFiles([f])} />
         <input
           ref={fileInput}
           type="file"

@@ -611,29 +611,29 @@ export const deckCharts = (pkg: Package) =>
 
 /** Las láminas con su título, sus puntos, su tabla o su gráfica y sus notas, para rehacerlas en otro formato. */
 export function deckContent(pkg: Package): Content {
-  const lost = { imagenes: 0, dibujos: 0, mas: 0 };
-  const diapositivas = slidesOf(pkg).map((s, i) => {
+  const lost = { imagenes: 0, dibujos: 0 };
+  const diapositivas = slidesOf(pkg).flatMap((s, i): Array<Record<string, unknown>> => {
     const e = pkg.commit(s.part);
     const rels = new Map(pkg.rels(s.part).map((r) => [r.id, r.part]));
     const all = shapes(e);
     const puntos = all.filter((x) => x.kind === "texto").flatMap((x) => textOf(e, x.node).split("\n").map((t) => t.trim()).filter(Boolean));
     const out: Record<string, unknown> = { titulo: titleOf(pkg, s).slice(0, 120) || puntos[0]?.slice(0, 120) || `Lámina ${i + 1}` };
     const cover = i === 0 && puntos.length <= 3 && all.every((x) => x.kind === "titulo" || x.kind === "texto" || x.kind === "imagen");
+    const visuals: Array<Record<string, unknown>> = [];
     for (const x of all) {
-      if (x.kind === "tabla" && !out.tabla) {
+      if (x.kind === "tabla") {
         const rows = x.node.all("a:tr").map((r) => r.kids("a:tc").map((c) => paras(e, c).join(" ").trim()));
         const wide = Math.max(1, ...rows.map((r) => r.length));
-        out.tabla = { columnas: Array.from({ length: wide }, (_, j) => ({ titulo: rows[0]?.[j] || `Columna ${j + 1}` })), filas: rows.slice(1).map((r) => Array.from({ length: wide }, (_, j) => (/^-?\d+(\.\d+)?$/.test(r[j] ?? "") ? Number(r[j]) : r[j] || null))) };
-      } else if (x.kind === "grafica" && !out.grafica && !out.tabla) {
+        visuals.push({ tabla: { columnas: Array.from({ length: wide }, (_, j) => ({ titulo: rows[0]?.[j] || `Columna ${j + 1}` })), filas: rows.slice(1).map((r) => Array.from({ length: wide }, (_, j) => (/^-?\d+(\.\d+)?$/.test(r[j] ?? "") ? Number(r[j]) : r[j] || null))) } });
+      } else if (x.kind === "grafica") {
         const part = rels.get(x.node.all("c:chart")[0].attr("r:id") ?? "");
         const g = part && chartSpec(pkg, part);
-        if (g) out.grafica = g;
+        if (g) visuals.push({ grafica: g });
         else lost.dibujos++;
       } else if (x.kind === "imagen") lost.imagenes++;
       else if (x.kind === "grupo") lost.dibujos++;
-      else if (x.kind === "tabla" || x.kind === "grafica") lost.mas++;
     }
-    if (cover) return { diseno: "portada", ...out, ...(puntos.length ? { subtitulo: puntos.join(" · ").slice(0, 200) } : {}) };
+    if (cover) return [{ diseno: "portada", ...out, ...(puntos.length ? { subtitulo: puntos.join(" · ").slice(0, 200) } : {}) }];
     const note = notesOf(pkg, s.part)[0];
     if (note) {
       const ne = pkg.commit(note);
@@ -641,7 +641,8 @@ export function deckContent(pkg: Package): Content {
       const text = body ? textOf(ne, body).trim() : "";
       if (text) out.notas = text.slice(0, 4_000);
     }
-    return { ...out, ...(puntos.length ? { puntos: puntos.slice(0, 12).map((t) => t.slice(0, 300)) } : {}) };
+    // Una lámina de Linky lleva un solo visual: los demás siguen en la de al lado, con el mismo título.
+    return [{ ...out, ...(puntos.length ? { puntos: puntos.slice(0, 12).map((t) => t.slice(0, 300)) } : {}), ...visuals[0] }, ...visuals.slice(1).map((v) => ({ titulo: out.titulo, ...v }))];
   });
-  return { diapositivas, lost: [...(lost.imagenes ? [`${lost.imagenes} imágenes`] : []), ...(lost.dibujos ? [`${lost.dibujos} dibujos`] : []), ...(lost.mas ? [`${lost.mas} tablas o gráficas de más en una misma lámina`] : [])] };
+  return { diapositivas, lost: [...(lost.imagenes ? [`${lost.imagenes} imágenes`] : []), ...(lost.dibujos ? [`${lost.dibujos} dibujos`] : [])] };
 }

@@ -8,7 +8,7 @@ import type { ChartInfo } from "./charts.ts";
 import { contentOf, type Content } from "./content.ts";
 import { editExcel, excelCharts, outlineExcel, sheetData } from "./excel.ts";
 import { EditError, Package } from "./package.ts";
-import { editPdf, pdfInfo, type PdfJob } from "./pdf.ts";
+import type { PdfJob } from "./pdf.ts";
 import { asPresentation, deckCharts, deckInfo, editPowerPoint, keepOnly, outlinePowerPoint, slideCount } from "./powerpoint.ts";
 import { hostLook, type HostLook } from "./theme.ts";
 import { editWord, outlineWord, wordCharts, wordWidth } from "./word.ts";
@@ -26,7 +26,11 @@ export type EditResult =
   | { ok: false; why: string };
 
 async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promise<EditResult> {
-  if (job.op === "pdf") return job.job.accion === "leer" ? { ok: true, ...(await pdfInfo(bytes)) } : { ok: true, ...(await editPdf(bytes, job.job, others)) };
+  if (job.op === "pdf") {
+    // La biblioteca de PDF pesa: se carga solo cuando hace falta, para que cambiar un Word no la espere.
+    const { editPdf, pdfInfo } = await import("./pdf.ts");
+    return job.job.accion === "leer" ? { ok: true, ...(await pdfInfo(bytes)) } : { ok: true, ...(await editPdf(bytes, job.job, others)) };
+  }
   const pkg = new Package(bytes);
   if (job.op === "leer") return { ok: true, outline: outlineOf(pkg, job.kind, { full: job.full, only: job.only }) };
   if (job.op === "contenido") return { ok: true, content: contentOf(pkg, job.kind) };

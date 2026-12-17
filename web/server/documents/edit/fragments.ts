@@ -51,7 +51,7 @@ export function normalizeLook(c: Change): Change {
   return { ...c, valores: out };
 }
 
-export type Source = { info: Info; kind: OfficeKind; author: string; today: string; image: ReadImage; /** Datos de otra hoja del mismo libro. */ sheet: (name: string) => Promise<Info["sheet"]>; notes: string[] };
+export type Source = { info: Info; kind: OfficeKind; author: string; today: string; image: ReadImage; /** El archivo como queda antes de este cambio, y la pieza nombrada como se llama ahí. */ before: (ref: string) => Promise<Info & { at: string }>; notes: string[] };
 
 /** El contenido resuelto con el aspecto del archivo. */
 async function resolved(spec: Values, s: Source): Promise<{ ir: DocIR; assets: Assets }> {
@@ -173,7 +173,7 @@ async function forSheet(c: Change, s: Source): Promise<Fragment> {
   const files: Files = {};
   let helper: Fragment["helper"];
   if (kind === "grafica") {
-    const data = (await s.sheet(typeof hoja === "string" ? hoja : (c.en ?? c.a ?? "")))!;
+    const data = (await s.before(typeof hoja === "string" ? hoja : (c.en ?? c.a ?? ""))).sheet!;
     const taken = new Set(data.names.map((n) => n.toLowerCase()));
     let extra = "Datos de gráficas";
     for (let i = 2; taken.has(extra.toLowerCase()); i++) extra = `Datos de gráficas ${i}`;
@@ -241,9 +241,9 @@ async function forSheet(c: Change, s: Source): Promise<Fragment> {
 async function redo(c: Change, s: Source): Promise<Fragment | null> {
   const v = c.valores ?? {};
   if (!Object.keys(v).some((k) => !IN_PLACE.has(k))) return null;
-  const ref = (c.en ?? "").toLowerCase().replace(/grafica$/, "g1");
-  const g: (ChartInfo & { ref: string }) | undefined = s.info.charts.find((x) => x.ref === ref);
-  if (!g) throw expected(`No existe la gráfica «${c.en}»: ${s.info.charts.length ? `están ${s.info.charts.map((x) => x.ref).join(", ")}` : "el archivo no tiene gráficas"}.`, 422);
+  const now = await s.before((c.en ?? "").replace(/grafica$/i, "g1"));
+  const g: (ChartInfo & { ref: string }) | undefined = now.charts.find((x) => x.ref === now.at.toLowerCase());
+  if (!g) throw expected(`No existe la gráfica «${c.en}»: ${now.charts.length ? `están ${now.charts.map((x) => x.ref).join(", ")}` : "el archivo no tiene gráficas"}.`, 422);
   if (!g.series.length) throw expected("Esa gráfica no guardó sus datos: ábrela y guárdala en Office, o quítala y agrega otra.", 422);
   const { ancho: _a, alto: _b, x: _x, y: _y, celda: _c, ...look } = v;
   const n = Math.max(g.categorias.length, ...g.series.map((x) => x.valores.length));

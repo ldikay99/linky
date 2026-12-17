@@ -27,6 +27,9 @@ function styles(pkg: Package): Map<string, { id: string; name: string }> {
 }
 const headingLevel = (name?: string) => Number(/^(?:heading|título|titulo) (\d)$/i.exec(name ?? "")?.[1] ?? (/^(?:title|título|titulo)$/i.test(name ?? "") ? 0.5 : 0));
 
+/** Un punto de lista lo es por su numeración propia o por su estilo («List Bullet»). */
+const isItem = (p: Node, names: ReturnType<typeof styles>) => Boolean(p.child("w:pPr")?.child("w:numPr")) || /^list (bullet|number)/i.test(names.get(`#${styleOf(p) ?? ""}`)?.name ?? "");
+
 /** Pone la marca a cada pieza del cuerpo. */
 function mark(pkg: Package) {
   const e = pkg.xml(DOC);
@@ -97,7 +100,7 @@ export function outlineWord(pkg: Package, o: { full?: boolean } = {}): string[] 
     } else {
       const text = textOf(e, n).replace(/\s+/g, " ").trim();
       const level = headingLevel(names.get(`#${styleOf(n) ?? ""}`)?.name);
-      if (text) out.push(`${ref} ${level ? (level < 1 ? "título" : `título ${level}`) : n.child("w:pPr")?.child("w:numPr") ? "punto" : "párrafo"}: ${o.full ? text : short(text, 70)}`);
+      if (text) out.push(`${ref} ${level ? (level < 1 ? "título" : `título ${level}`) : isItem(n, names) ? "punto" : "párrafo"}: ${o.full ? text : short(text, 70)}`);
     }
     for (const d of n.all("w:drawing")) {
       const id = d.attr("data-linky");
@@ -344,13 +347,13 @@ function add(pkg: Package, c: Change, f: Fragment | null, near: Node | null, bad
   const blocks = e.root.all("w:p").filter((p) => p.attr("data-linky"));
   const names = styles(pkg);
   const level = (p: Node) => headingLevel(names.get(`#${styleOf(p) ?? ""}`)?.name);
-  const plain = (p: Node) => !level(p) && Boolean(textOf(e, p).trim()) && !p.child("w:pPr")?.child("w:numPr");
+  const plain = (p: Node) => !level(p) && Boolean(textOf(e, p).trim()) && !isItem(p, names);
   const closest = (ok: (p: Node) => boolean) => {
     const from = at?.start ?? (c.antes ? 0 : e.src.length);
     return blocks.filter(ok).sort((a, b) => Math.abs(a.start - from) - Math.abs(b.start - from))[0];
   };
   // Lo nuevo se ve como lo de alrededor: copia el párrafo parecido más cercano.
-  const model = heading ? closest((p) => level(p) >= 1) : items ? closest((p) => Boolean(p.child("w:pPr")?.child("w:numPr"))) : closest(plain);
+  const model = heading ? closest((p) => level(p) >= 1) : items ? closest((p) => isItem(p, names)) : closest(plain);
   const pPr = model?.child("w:pPr");
   const rPr = model?.all("w:r").find((r) => r.child("w:t"))?.child("w:rPr");
   const props = pPr ? e.outer(pPr).replace(/<w:sectPr[\s\S]*?<\/w:sectPr>/g, "").replace(/<w:pageBreakBefore\/>/g, "") : "";

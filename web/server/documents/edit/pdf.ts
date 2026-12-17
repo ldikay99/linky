@@ -2,8 +2,17 @@
  * Lo que se puede hacer con un PDF ajeno sin rehacerlo: unir, dividir, ordenar, girar y quitar páginas, y poner encima un texto, un
  * sello, números de página o una imagen. Su contenido escrito no se cambia. Corre en el hilo aislado (ver worker.ts).
  */
-import { PDFDocument, StandardFonts, degrees, rgb, type PDFFont, type PDFPage } from "@cantoo/pdf-lib";
+import { createRequire } from "node:module";
+import path from "node:path";
+import type * as Lib from "@cantoo/pdf-lib";
 import { EditError } from "./package.ts";
+
+const require = createRequire(import.meta.url);
+// El paquete en un solo archivo: el hilo arranca en una décima de segundo en vez de leer cientos de módulos.
+const { PDFDocument, StandardFonts, degrees, rgb } = require(path.join(path.dirname(require.resolve("@cantoo/pdf-lib")), "../dist/pdf-lib.min.js")) as typeof Lib;
+type PDFDocument = Lib.PDFDocument;
+type PDFFont = Lib.PDFFont;
+type PDFPage = Lib.PDFPage;
 
 export type PdfMark = {
   tipo: "texto" | "sello" | "marca_de_agua" | "numeros" | "imagen";

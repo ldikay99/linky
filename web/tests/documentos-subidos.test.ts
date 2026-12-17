@@ -169,8 +169,9 @@ describe("Excel", () => {
     expect(o).toContain("B2=(='Ventas 2026'!D8) 1048");
     expect(xml(r.bytes, "xl/charts/chart1.xml")).toContain("<c:v>200</c:v>");
     expect(touched(f.bytes, r.bytes).filter((n) => /comments|styles|theme|drawing|table|vml/i.test(n))).toEqual([]);
-    // La que usa INDEX la calcula Excel al abrir, y se dice: no queda un valor viejo.
-    expect(r.notes).toEqual([expect.stringMatching(/^1 fórmula usa funciones que calcula Excel/)]);
+    // Las que usan INDEX e IFERROR las calcula Excel al abrir, y se dice: no queda un valor viejo.
+    expect(r.notes).toEqual([expect.stringMatching(/^2 fórmulas usan funciones que calcula Excel/)]);
+    expect(o).toContain("B5=(=IFERROR('Ventas 2026'!$B$4*1.1,0)) nada");
   });
 
   it("una fila nueva entra antes del total, copia fórmulas y formato, y el libro entero la incluye", async () => {
@@ -363,6 +364,8 @@ it("rehacer en otro formato lleva el contenido y dice qué no pasó", async () =
   const w = await contentUploaded(load("contrato.docx"), "pdf");
   expect(w.spec).toMatchObject({ titulo: "Contrato de servicios", secciones: [{ titulo: "" }, { titulo: "Objeto" }, { titulo: "Valor", bloques: expect.arrayContaining([expect.objectContaining({ tipo: "tabla" }), { tipo: "lista", items: ["Entregar el informe", "Asistir a las reuniones"], ordenada: false }]) }] });
   expect(JSON.stringify(w.spec)).toContain("**Empresa de Ejemplo**");
+  // Una lámina con tabla y gráfica se reparte en dos.
+  expect((await contentUploaded(load("balance.pptx"), "docx")).spec).toMatchObject({ diapositivas: [{ diseno: "portada" }, { notas: "Contar el caso del cliente nuevo." }, { titulo: "Cifras", grafica: {} }, { titulo: "Cifras", tabla: {} }] });
   expect(w.lost).toEqual(expect.arrayContaining(["1 imagen", "encabezados y pies de página"]));
   const x = await contentUploaded(load("ventas.xlsx"), "csv");
   expect(x.spec).toMatchObject({ hojas: [{ nombre: "Ventas 2026", totales: true, columnas: [{ titulo: "Región" }, { titulo: "Enero", formato: "moneda" }, {}, {}, { titulo: "Fecha", formato: "fecha" }] }, {}, {}] });

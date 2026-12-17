@@ -274,6 +274,39 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await viewer.locator("img").first().waitFor();
     await page.keyboard.press("Escape");
 
+    // La persona sube su contrato y dibuja su firma: las dos van en el mensaje y el contrato sale firmado, con su diseño.
+    const upload = async (act: () => Promise<unknown>) => {
+      const [r] = await Promise.all([page.waitForResponse((x) => x.url().endsWith("/api/files") && x.request().method() === "POST"), act()]);
+      expect(r.status()).toBe(200);
+      return ((await r.json()) as { id: string }).id;
+    };
+    const contract = await upload(() => page.locator('.composer input[type="file"]').setInputFiles(fileURLToPath(new URL("./fixtures/ajenos/contrato.docx", import.meta.url))));
+    await page.getByRole("button", { name: "Dibujar mi firma" }).click();
+    const pad = page.getByRole("dialog", { name: "Dibujar mi firma" });
+    await pad.waitFor();
+    expect(await pad.getByRole("button", { name: "Adjuntar" }).isDisabled()).toBe(true);
+    const draw = async (pg: Page, dialog: Locator) => {
+      await sleep(400); // la animación de entrada mueve el recuadro
+      const b = (await dialog.locator("canvas").boundingBox())!;
+      await pg.mouse.move(b.x + b.width * 0.2, b.y + b.height * 0.6);
+      await pg.mouse.down();
+      for (let i = 1; i <= 24; i++) await pg.mouse.move(b.x + b.width * (0.2 + i * 0.025), b.y + b.height * (0.55 - Math.sin(i / 1.6) * 0.28 * (1 - i / 34)));
+      await pg.mouse.up();
+    };
+    await draw(page, pad);
+    await shot(page, "dibujar-firma");
+    await pad.getByRole("button", { name: "Deshacer" }).click();
+    expect(await pad.getByRole("button", { name: "Adjuntar" }).isDisabled()).toBe(true);
+    await draw(page, pad);
+    const signature = await upload(() => pad.getByRole("button", { name: "Adjuntar" }).click());
+    await page.locator(".chip", { hasText: "mi-firma" }).waitFor();
+    await ask("Fírmalo con mi firma, encima de la línea", { id: contract, cambios: [{ accion: "agregar", en: "______________________", antes: true, valores: { tipo: "firma", firma: signature } }] }, "Firmado.", "documento_cambiar");
+    const signed = page.locator(".doc-card").last();
+    expect(await signed.innerText()).toMatch(/contrato v2\.docx[\s\S]*Versión 2/);
+    expect(await signed.innerText()).toContain("Firma: se agregó");
+    await signed.scrollIntoViewIfNeeded();
+    await shot(page, "contrato-firmado");
+
     // En un teléfono la tarjeta cabe y la vista previa no desborda.
     const phone = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 390, height: 800 } });
     cleanup.push(() => phone.close());
@@ -291,6 +324,12 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     await p2.locator(".doc-card").first().getByRole("button", { name: "Ver" }).click();
     await content(p2.getByRole("dialog", { name: "Visor de archivos" }), ".dv-page");
     await shot(p2, "telefono-vista-previa");
+    await p2.keyboard.press("Escape");
+    await p2.getByRole("button", { name: "Dibujar mi firma" }).click();
+    const small = p2.getByRole("dialog", { name: "Dibujar mi firma" });
+    await draw(p2, small);
+    expect(await p2.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await shot(p2, "telefono-dibujar-firma");
 
     expect(pageErrors).toEqual([]);
     expect(blocked).toEqual([]);

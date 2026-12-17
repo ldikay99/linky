@@ -12,7 +12,7 @@ import { fragmentFor, needsInfo, normalizeLook, type Source } from "./fragments.
 import { EditError } from "./package.js";
 import type { PdfJob, PdfMark, PdfStep } from "./pdf.js";
 import { closeText, editCsv, editText, openText, outlineCsv, outlineText, parseCsv, separatorOf } from "./plain.js";
-import type { EditJob, EditResult, OfficeKind } from "./worker.js";
+import type { EditJob, EditResult, Info, OfficeKind } from "./worker.js";
 
 export type Uploaded = { id: string; name: string; mediaType: string; bytes: Buffer };
 export type Kind = { office: OfficeKind } | { text: "csv" | "md" | "texto" } | { pdf: true } | { old: string } | null;
@@ -110,17 +110,23 @@ export async function changeUploaded(f: Uploaded, raw: Change[], who: { author: 
 async function build(f: Uploaded, kind: OfficeKind, changes: Change[], who: { author: string; today: string; image: ReadImage }, notes: string[]): Promise<Array<Fragment | null>> {
   const { info } = await ask(f, { op: "datos", kind });
   const out: Array<Fragment | null> = [];
-  // Una gráfica lee la hoja como queda después de los cambios que van antes que ella, no como llegó.
-  const sheet = async (raw: string) => {
+  // Una gráfica lee el libro como queda después de los cambios que van antes que ella, no como llegó. «h2» es siempre la segunda hoja
+  // del archivo original, aunque en la misma llamada se le cambie el nombre o el lugar.
+  const before = async (raw: string): Promise<Info & { at: string }> => {
     const i = out.length;
+    if (kind !== "xlsx") return { ...info!, at: raw };
     const names = info!.sheet!.names;
-    const first = /^h(\d+)/i.exec(raw.trim());
-    let name = first ? (names[Number(first[1]) - 1] ?? raw) : raw.replace(/!.*$/, "");
+    const ref = raw.trim().replace(/!.*$/, "");
+    const part = /\.[gi]\d+$/i.exec(ref)?.[0] ?? "";
+    const own = ref.slice(0, ref.length - part.length);
+    const first = /^h(\d+)$/i.exec(own);
+    let name = first ? (names[Number(first[1]) - 1] ?? own) : own;
     for (const c of changes.slice(0, i)) if (c.accion === "poner" && typeof c.valores?.nombre === "string" && [name.toLowerCase(), `h${names.indexOf(name) + 1}`].includes((c.en ?? "").toLowerCase())) name = c.valores.nombre;
     const now = i ? { ...f, bytes: Buffer.from((await ask(f, { op: "cambiar", kind, changes: changes.slice(0, i), fragments: out })).bytes!) } : f;
-    return (await ask(now, { op: "datos", kind, sheet: name })).info!.sheet;
+    const r = (await ask(now, { op: "datos", kind, sheet: name })).info!;
+    return { ...r, at: `h${r.sheet!.names.findIndex((x) => x.toLowerCase() === name.toLowerCase()) + 1}${part.toLowerCase()}` };
   };
-  const source: Source = { info: info!, kind, ...who, notes, sheet };
+  const source: Source = { info: info!, kind, ...who, notes, before };
   for (const [i, c] of changes.entries()) {
     try {
       out.push(await fragmentFor(c, source));
