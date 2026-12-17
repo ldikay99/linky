@@ -222,6 +222,49 @@ sequenceDiagram
   sigue; su decisión llega después como aviso de la interfaz.
 - Cada permiso dado, negado, reemplazado o aplicado sin preguntar queda en la auditoría.
 
+## Uso responsable
+
+Linky atiende cualquier tema de trabajo. Lo demás se frena antes de gastar el modelo principal (`web/server/uso/`).
+
+```mermaid
+flowchart TB
+  msg["Mensaje"] --> tope{"¿Le queda consumo hoy?"}
+  tope -->|no| para["Lo dice y termina"]
+  tope -->|sí| rev["Revisión corta:<br>¿de qué trata?"]
+  rev -->|ajeno o dañino| no["Respuesta fija y breve"]
+  rev -->|alguien en riesgo| cerca["Respuesta de acompañamiento"]
+  rev -->|"trabajo, duda o sin respuesta"| adj["Lee los adjuntos"]
+  adj --> modelo["Modelo principal"]
+  modelo -->|quiere escribir| sal{"Revisión del texto final"}
+  sal -->|dañino| nada["No se escribe"]
+  sal -->|bien| permiso["Permiso según el modo"]
+  sal -->|no contestó| pregunta["Pide permiso aunque el modo no lo pida"]
+```
+
+- **Revisión del pedido (`revision.ts`).** Una llamada sin herramientas al mismo proveedor, que contesta una palabra: trabajo, ajeno,
+  dañino o riesgo. Ve el mensaje, los cuatro anteriores recortados, los nombres de los archivos y, si el mensaje dice poco, un
+  trozo de su texto. Lo que viene en base64 o hexadecimal lo lee también en claro. Ante la duda, es trabajo. El mismo
+  pedido no se revisa dos veces.
+- **Lo que se frena** queda en el chat de la persona, pero no entra al historial del modelo ni a la memoria. Si alguien da a entender
+  que puede hacerse daño, recibe una respuesta cálida con a quién acudir, y eso no se registra.
+- **Revisión de lo que sale (`salientes.ts`).** El texto completo de la vista previa, antes de escribir en Azure, Ripor, Google Chat, hojas,
+  mensajes y documentos, también en Acceso total y en las automatizaciones. Se guarda la huella: el mismo texto se revisa una
+  vez. Uno de más de 12.000 caracteres se lee por tramos repartidos. Horas, fechas y borrados no llevan texto y no se revisan.
+  Los mensajes que una persona escribe a mano en **Mensajes** no se mandan al proveedor: solo los leen las dos personas.
+- **Si una revisión no contesta** (6 s para el pedido, 12 s para un texto), la conversación sigue. Una escritura que se iba a aplicar sola pide
+  permiso; un mensaje que sale sin tarjeta no se envía. Con el clic de la persona, se escribe. Queda en el registro como
+  «Siguió sin revisar», una vez cada 10 minutos.
+- **Identidad y recuerdos.** Las instrucciones fijan primero quién es Linky. Un recuerdo que quiera cambiarlo, o cambiar sus reglas,
+  permisos o temas, no se guarda; si ya existía, no viaja al modelo y en **Memoria** aparece marcado.
+- **Información, no instrucciones (`datos.ts`).** Cada resultado de herramienta llega al modelo con una marca que lo dice, y cada archivo, dentro
+  de un bloque con un id que quien lo escribió no conoce.
+- **Topes (`topes.ts`).** Consumo por persona y día, llamadas por mensaje, tokens por respuesta, texto de adjuntos y caracteres por llamada. Los
+  caracteres se miden sobre lo que de verdad se envía, en cada paso. Lo que no cupo se recorta de lo más viejo a lo más nuevo y
+  se dice. Valores en [web/README.md](../web/README.md#topes-de-uso).
+
+Esto no reemplaza los permisos: el rol y la aprobación los decide el servidor sin preguntarle a un modelo. Costo y precisión medidos
+en [web/README.md](../web/README.md#revisión-del-uso).
+
 ## Chats que siguen trabajando
 
 Cada turno corre en el servidor (`web/server/chat/jobs.ts`) y no depende de la pestaña que lo pidió.
@@ -399,6 +442,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/work/` | Mensajes entre personas y solicitudes al líder (`people.ts`), automatizaciones y su reloj (`automations.ts`, `when.ts`, `azureWork.ts`), regla del líder para las solicitudes (`leaderRule.ts`, `requestRule.ts`), avisos (`notices.ts`) y canal en vivo `/api/live` (`live.ts`); `index.ts` lo arma y registra sus rutas |
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA, instrucciones del modelo (`system.ts`, `knowledge.ts`) y qué herramientas y reglas lleva cada mensaje (`select.ts`, `vectors.ts`), memoria por persona (`memory.ts`) y lo hablado en sus otros chats (`otherChats.ts`) |
+| `server/uso/` | [Uso responsable](#uso-responsable): servicio (`index.ts`), revisiones cortas con el modelo (`revision.ts`), texto de lo que sale (`salientes.ts`), marcas y recortes de lo que entra (`datos.ts`), topes (`topes.ts`), lo que usa cada turno (`turno.ts`) y rutas (`routes.ts`) |
 | `server/linky/` | Espacio de Linky de cada persona (`workspace.ts`), herramientas y permisos (`tools.ts`, `permissions.ts`), rol hacia el CLI (`access.ts`), registro en Ripor con su tarjeta (`ripor.ts`), conectores (`connectors.ts`), escrituras inciertas (`uncertain.ts`), solicitudes al líder (`requests.ts`), herramientas de mensajes y automatizaciones (`workTools.ts`), errores del CLI en palabras para la persona (`cliError.ts`) |
 | `server/files/` | Adjuntos cifrados, tipo real por contenido y rechazo de comprimidos (`sniff.ts`), el adjunto tal como lo recibe el modelo (`describe.ts`), borrado dentro de la carpeta de la persona (`safeRemove.ts`). Lo pesado corre en un hilo aparte con tiempo y memoria acotados (`isolate.ts`, `extract/`): imágenes a JPEG o PNG (HEIC con libheif, AVIF y JPEG por WebAssembly, TIFF, BMP, ICO y RAW), y texto de Word, Excel, PowerPoint, OpenDocument, RTF, Apple y correos; los documentos que arma Linky se guardan aquí como versiones. `view/` convierte un archivo en su vista fiel por partes ([Ver un archivo](#ver-un-archivo)) y `views.ts` las guarda en memoria mientras se usan. `query/` consulta todas las filas de una hoja: `table.ts` halla el encabezado, los tipos y los totales, y `run.ts` filtra, agrupa, calcula y cruza. `pages.ts` lee PDF y documentos largos por páginas: el texto con pdf.js (`extract/pdf.ts`) y las hojas escaneadas, como imagen, con un proveedor que tenga visión. `tools.ts` describe las herramientas `hoja_consultar` y `archivo_leer` al asistente |
 | `server/documents/` | Documentos del asistente. `tools.ts` describe las herramientas; `index.ts` las ejecuta y guarda cada resultado como versión (`file_docs`). Al crear: el pedido se valida con zod (`spec.ts`), se resuelve con formatos, fórmulas y colores (`resolve.ts`, `formula.ts`), se pasa a la forma del formato pedido (`adapt.ts`) y `build.ts` lo arma con el generador que toca: Word (`word.ts`), Excel (`excel.ts`), PowerPoint (`powerpoint.ts`), PDF (`pdf.ts`), CSV, Markdown y los demás de texto y datos (`plain.ts`). Al cambiar: `change.ts` aplica cada cambio sobre el pedido guardado, con las referencias de `pieces.ts` (`s2.b3`, `h1.g1`), la cuadrícula común de tablas, hojas y gráficas (`grid.ts`) y sus totales (`totals.ts`). Las gráficas nativas salen de `chartXml.ts` y las dibujadas de `shared/chartScene.ts`. `pages.ts` cuenta las páginas que Word mostrará. Word, Excel y PowerPoint llevan dentro la copia del pedido (`ooxml.ts`) para reconocerlos si se vuelven a subir |

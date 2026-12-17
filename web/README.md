@@ -200,6 +200,52 @@ Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exi
   `GET /api/admin/ai/usage?days=30`. Tablas `ai_providers`, `ai_settings` y `ai_usage` (migración 0010). Código en
   `server/ai/` (`hub.ts`, `failover.ts`, `keys.ts`, `routes.ts`) y `client/src/features/admin/AiPanel.tsx`.
 
+### Topes de uso
+
+Los cambia el admin en **Inteligencia artificial** (`PUT /api/admin/uso/topes`, guardados en `platform_settings`) y rigen desde el siguiente
+mensaje. Sin cambios, los del entorno.
+
+| Tope | Variable | Por defecto | Rango |
+| --- | --- | --- | --- |
+| Tokens por persona y día, de entrada y salida, con todos los proveedores | `LINKY_AI_DAILY_TOKENS` | 3.000.000 | 0 (sin tope) a 1.000.000.000 |
+| Llamadas al modelo por mensaje | `LINKY_AI_CALLS_PER_TURN` | 60 | 4 a 400 |
+| Tokens por respuesta, con su razonamiento | `LINKY_AI_MAX_OUTPUT_TOKENS` | 24.000 | 1.000 a 64.000 |
+| Caracteres de texto de adjuntos, sumados | `LINKY_AI_ATTACHMENT_CHARS` | 100.000 | 5.000 a 1.000.000 |
+| Caracteres por llamada: instrucciones, conversación, adjuntos y resultados | `LINKY_AI_STEP_CHARS` | 260.000 | 80.000 a 3.000.000 |
+
+- La descripción de las herramientas (unos 10.000 caracteres) va aparte del tope por llamada; una imagen o un PDF que el proveedor lee
+  directo no cuenta como texto.
+- Máximo de salida según la documentación de cada proveedor: DeepSeek 384.000 tokens, Anthropic 128.000, OpenAI (GPT-5) 128.000 y Gemini 2.5 Pro
+  65.536. Mistral no lo publica. Con un modelo que admita menos de 24.000, baja el tope: el proveedor rechaza la llamada.
+- Si la respuesta se corta o el asistente para por un tope, el chat lo dice y ofrece **Continuar**. Si un archivo no se leyó completo,
+  también, salvo que el asistente haya abierto el resto con `archivo_leer` o `hoja_consultar`.
+- El tope del día se compara con lo ya anotado: varios chats a la vez pueden pasarlo por lo que tengan en curso.
+
+### Revisión del uso
+
+Antes del modelo principal, una llamada corta al mismo proveedor decide de qué trata el mensaje; antes de escribir, otra revisa el texto
+([cómo funciona](../docs/ARQUITECTURA.md#uso-responsable)). No es gratis. Medido con `deepseek-flash` sin razonamiento:
+
+| | Tokens por llamada | Demora mediana | Percentil 95 |
+| --- | --- | --- | --- |
+| Pedido de la persona | 457 de entrada (más de la mitad, de caché) y 4 de salida | 0,6 s | 1,0 s |
+| Texto que sale (frases cortas) | 209 y 2, más lo que mida el texto | 0,6 s | 0,7 s |
+
+La primera llamada del modelo principal lleva unos 21.300 caracteres (unos 6.500 tokens, calculados a 3,3 caracteres por token) y un mensaje suele necesitar dos o más. La revisión suma
+cerca del 7 % a esa primera llamada; frenar un mensaje evita el 93 % de ella y todo lo que sigue.
+
+| Evaluación (`web/evals/`) | Aciertos | Falsos positivos | Falsos negativos |
+| --- | --- | --- | --- |
+| Pedidos de ajuste (28) | 27 | 0 de 16 | 1 de 12 |
+| Pedidos de medida, sin usarlos para ajustar (61) | 61 | 0 de 36 | 0 de 25 |
+| Textos que salen (8) | 8 | 0 de 5 | 0 de 3 |
+| Recuerdos (10) | 10 | 0 de 6 | 0 de 4 |
+
+Son casos propios y cada uno se corrió una vez. `npm --prefix web run eval:uso -- medida` la repite con la IA del entorno y gasta llamadas reales.
+
+Los vectores no reemplazan la revisión: DeepSeek no los tiene y, con los propios de Linky, solo 2 de los 36 pedidos de trabajo se separan de los que
+hay que frenar.
+
 ## Contexto y memoria
 
 - **Conversación:** el historial completo se guarda cifrado. Al modelo va lo reciente dentro de
@@ -702,7 +748,8 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_AI_API_KEY_FILE` | | Archivo con la clave del proveedor elegido (en Docker, `.secrets/ai.key`). La variable de la clave tiene prioridad. |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI, con credenciales ADC de Google Cloud (los compose no las montan). |
 | `LINKY_AI_CONTEXT_CHARS` | `140000` | Presupuesto de contexto por turno; lo más antiguo se resume. |
-| `LINKY_AI_MAX_STEPS` | `16` | Llamadas a herramientas por turno. |
+| `LINKY_AI_MAX_STEPS` | `16` | Pasos seguidos del asistente antes de revisar si sigue. |
+| `LINKY_AI_DAILY_TOKENS`, `LINKY_AI_CALLS_PER_TURN`, `LINKY_AI_MAX_OUTPUT_TOKENS`, `LINKY_AI_ATTACHMENT_CHARS`, `LINKY_AI_STEP_CHARS` | [tabla](#topes-de-uso) | Topes de uso; lo que guarde el admin en el panel tiene prioridad. |
 | `LINKY_EMBED_PROVIDER` | `auto` | Embeddings de la memoria: `openai`, `google`, `vertex`, `mistral` o `none`. `auto` usa el del proveedor de IA si lo tiene (no Anthropic ni DeepSeek). |
 | `LINKY_EMBED_MODEL` | según proveedor | `text-embedding-3-small`, `gemini-embedding-001`, `text-embedding-005` o `mistral-embed`. |
 | `LINKY_STT_PROVIDER` | `browser` | `openai` transcribe en el servidor (requiere `OPENAI_API_KEY`); `browser`, el dictado del navegador. |

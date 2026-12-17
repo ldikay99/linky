@@ -132,12 +132,22 @@ Linky sigue trabajando aunque cambies de chat, recargues o cierres la pestaña; 
 Puedes tener todos los chats que quieras y hasta 3 trabajando a la vez. En la barra lateral, los tres puntos marcan los
 que están trabajando y el punto blanco, los que terminaron mientras mirabas otro. **Detener** para solo el chat abierto.
 
+### Para qué sirve el chat
+
+- Cualquier tema de tu trabajo: registrar el día, textos, documentos, análisis, código o aprender algo que necesites. Lo personal y lo
+  que pueda hacerle daño a alguien no lo atiende. Si frena algo que sí es de trabajo, escríbelo de nuevo y cuéntale para qué es.
+- Siempre es Linky: puedes pedirle otro tono, más detalle o que revise algo como un experto, no que sea otro personaje.
+- **Uso del asistente** (menú de tu cuenta) muestra cuánto llevas hoy, tu tope y qué queda registrado cuando algo se frena: tu nombre, la
+  fecha, el motivo y dónde, nunca lo que escribiste. Linky te avisa al 80 % del tope.
+- Si una respuesta queda cortada, pulsa **Continuar**.
+
 ### Lo que Linky recuerda de ti
 
 - Dile cómo te gusta trabajar (formato de las respuestas, etiquetas, a quién mencionar) y lo tiene en cuenta en todos tus chats.
 - Si cambias de idea, díselo: cambia el recuerdo en vez de guardar otro. También puedes pedirle que olvide algo.
 - Pregúntale por algo que hablaste en otro chat: te dice en cuál está, te deja el enlace para abrirlo y trae lo que necesitas.
-- En **Memoria** ves todo lo que recuerda y lo borras cuando quieras. Es solo tuyo: no usa nada de otras personas.
+- En **Memoria** ves todo lo que recuerda y lo borras cuando quieras. Es solo tuyo: no usa nada de otras personas. Un recuerdo no cambia
+  quién es Linky ni sus reglas: uno así no se guarda y, si ya estaba, aparece como «No se usa».
 
 ## Registrar tu día por chat
 
