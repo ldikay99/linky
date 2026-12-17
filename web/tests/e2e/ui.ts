@@ -20,6 +20,30 @@ const newest = (dir: string): number =>
 
 export type Ui = { browser: Chromium; dist: string; close(): Promise<void> };
 
+/**
+ * Con LINKY_E2E_REACT=desarrollo las pruebas de interfaz usan React de desarrollo: monta cada efecto dos veces, así que saca a la luz
+ * lo que no se limpia bien. Si no, lo mismo que se publica.
+ */
+export const DEV_REACT = process.env.LINKY_E2E_REACT?.trim() === "desarrollo";
+/** Una interfaz ya compilada para todas las pruebas (en GitHub, la de desarrollo se compila una sola vez). */
+const GIVEN = process.env.LINKY_E2E_DIST?.trim();
+
+/** La interfaz ya compilada que se pide: LINKY_E2E_DIST o, para la de producción, web/dist si está al día con el código. */
+export function readyDist(): string | null {
+  if (GIVEN) return GIVEN;
+  if (DEV_REACT) return null;
+  const index = path.join(WEB, "dist", "index.html");
+  const sources = Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")), statSync(path.join(WEB, "client", "index.html")).mtimeMs);
+  return existsSync(index) && statSync(index).mtimeMs > sources ? path.join(WEB, "dist") : null;
+}
+
+/** Compila la interfaz en `outDir`. El modo va explícito: sin él, dentro de Vitest (NODE_ENV=test) saldría React de desarrollo. */
+export async function buildUi(outDir: string, dev = DEV_REACT): Promise<void> {
+  const { build } = await import("vite");
+  const mode = dev ? "development" : "production";
+  await build({ configFile: path.join(WEB, "vite.config.ts"), mode, logLevel: "warn", define: { "process.env.NODE_ENV": JSON.stringify(mode) }, build: { outDir, emptyOutDir: true } });
+}
+
 /** null si este equipo no tiene Chrome ni Edge. Usa web/dist si está al día; si no, compila en un temporal. */
 export async function openUi(): Promise<Ui | null> {
   const pw = await import("playwright-core").catch(() => null);
@@ -29,13 +53,11 @@ export async function openUi(): Promise<Ui | null> {
     if (browser) break;
   }
   if (!browser) return null;
-  let dist = path.join(WEB, "dist");
   let built: string | null = null;
-  const sources = Math.max(newest(path.join(WEB, "client", "src")), newest(path.join(WEB, "shared")), statSync(path.join(WEB, "client", "index.html")).mtimeMs);
-  if (!existsSync(path.join(dist, "index.html")) || statSync(path.join(dist, "index.html")).mtimeMs <= sources) {
+  let dist = readyDist();
+  if (!dist) {
     dist = built = await mkdtemp(path.join(tmpdir(), "linky-ui-"));
-    const { build } = await import("vite");
-    await build({ configFile: path.join(WEB, "vite.config.ts"), logLevel: "warn", build: { outDir: built, emptyOutDir: true } });
+    await buildUi(built);
   }
   const open = browser;
   return {
