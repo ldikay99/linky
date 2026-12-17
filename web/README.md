@@ -327,6 +327,22 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
   queda en la auditoría.
 - Ruta: `GET /api/admin/incorporacion` (solo admin; `?force=1` relee las herramientas). Sin tablas nuevas.
 
+## Videos de evidencia
+
+El navegador comprime cada video en un hilo aparte (`client/src/features/chat/video/`) y sube solo el resultado, un MP4 con H.264 y AAC. El
+servidor lo comprueba con los cuadros del archivo (`server/files/video.ts`) y ningún modelo lo recibe. Por qué así y con qué medidas:
+[ARQUITECTURA.md](../docs/ARQUITECTURA.md#videos-de-evidencia).
+
+| Límite | Valor |
+| --- | --- |
+| Original | 2 GB, en MP4, MOV, WebM, MKV o TS |
+| Duración | Tope **Segundos por video** del panel |
+| Resultado | El tamaño máximo por adjunto y 2560 px de lado |
+| Por mensaje | 2 |
+
+Dependencias: [Mediabunny](https://mediabunny.dev) y su codificador de AAC (MPL 2.0; este último trae una compilación de FFmpeg con licencia
+LGPL 2.1, en su propio hilo y sin cambios). Se descargan solo al elegir un video.
+
 ## Dictado
 
 El micrófono del cuadro de mensaje (o `Ctrl`/`⌘` + `Shift` + `Espacio`) escribe en vivo donde está el cursor, sin

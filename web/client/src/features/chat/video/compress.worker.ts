@@ -140,6 +140,19 @@ async function encode(file: Blob, plan: VideoPlan, o: { software: boolean; redra
   }
 }
 
+/** ¿Se puede ver completo? Un archivo con cuadros rotos no se sube como si estuviera bien. */
+async function plays(file: Blob): Promise<boolean> {
+  const input = open(file);
+  try {
+    for await (const sample of new VideoSampleSink((await input.getPrimaryVideoTrack())!).samples()) sample.close();
+    return true;
+  } catch {
+    return false;
+  } finally {
+    input.dispose();
+  }
+}
+
 /** Ya pesa menos de lo que suele quedar un video comprimido: solo se limpia. */
 const LIGHT = { screen: 400_000, camera: 1_000_000 };
 
@@ -169,7 +182,9 @@ async function prepare({ file, maxBytes, maxSeconds, trim }: Extract<WorkerAsk, 
     webm = codec === "vp8" || codec === "vp9" || codec === "av1";
     // H.264 de 8 bits con AAC: abre en cualquier equipo tal como está.
     plain = codec === "avc" && /^avc1\.(42|4d|58|64)/i.test(full ?? "") && (audio === undefined || audio === "aac") && Math.max(width, height) <= VIDEO.longSide;
-    traits = { width, height, seconds, fps: Number.isFinite(stats.averagePacketRate) ? stats.averagePacketRate : 0, screen: opens && (await looksLikeScreen(track, from, seconds).catch(() => true)) };
+    // Cinco cuadros repartidos: si alguno no se puede abrir, el archivo está dañado y no vale la pena empezar.
+    const screen = opens && (await looksLikeScreen(track, from, seconds).catch(() => Promise.reject(new Fail("failed"))));
+    traits = { width, height, seconds, fps: Number.isFinite(stats.averagePacketRate) ? stats.averagePacketRate : 0, screen };
   } catch (e) {
     throw e instanceof Fail ? e : new Fail("unreadable");
   } finally {
@@ -214,6 +229,7 @@ async function prepare({ file, maxBytes, maxSeconds, trim }: Extract<WorkerAsk, 
     }
     if (best) break;
   }
+  if (!best && why === "failed" && weight <= maxBytes && !(await plays(file))) throw new Fail("failed");
   if (!best) return asIs(why);
   // Ya venía mejor comprimido de lo que se logra aquí: se queda el suyo.
   if (light && best.bytes.byteLength > file.size * 0.9) return asIs("failed");

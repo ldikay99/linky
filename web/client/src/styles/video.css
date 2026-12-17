@@ -1,9 +1,12 @@
 /* Recorte de un video antes de subirlo */
+.overlay__panel--modal:has(.trim) {
+  width: min(45rem, calc(100vw - 1.5rem));
+  max-width: none;
+}
 .trim {
   display: flex;
   flex-direction: column;
   gap: 14px;
-  width: min(720px, 92vw);
   padding: 18px;
 }
 .trim__head {

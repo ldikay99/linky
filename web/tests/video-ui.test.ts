@@ -79,7 +79,9 @@ async function open(ctx: TestContext, options: BrowserContextOptions = {}) {
   page.on("pageerror", (e) => errors.push(e.message));
   // Lo que de verdad sale del equipo de la persona.
   const uploads: number[] = [];
-  page.on("request", (r) => r.method() === "POST" && r.url().endsWith("/api/files") && uploads.push(Number(r.headers()["content-length"] ?? r.postDataBuffer()?.length ?? 0)));
+  page.on("requestfinished", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/api/files")) void r.response().then(async (x) => uploads.push(((await x!.json()) as { size?: number }).size ?? -1));
+  });
   const enter = async (p = page) => {
     await p.goto(origin);
     await p.getByLabel("Correo").fill("persona@ejemplo.com");
@@ -114,14 +116,14 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
     await chip.waitFor();
     expect(await chip.innerText()).toMatch(/revision del tablero\.mp4\s+[\d.,]+ (KB|MB) de [\d.,]+ MB · 0:40 · solo evidencia/);
     // Solo subió el resultado.
-    expect(w.uploads).toHaveLength(1);
+    await expect.poll(() => w.uploads.length).toBe(1);
     expect(w.uploads[0]).toBeLessThan(3 * MB);
     await shot(page, "video-2-listo");
 
     await chip.getByRole("button", { name: "Quitar sonido" }).click();
     await page.getByRole("button", { name: "Poner sonido" }).waitFor();
     await page.locator(".chip--done").waitFor();
-    expect(w.uploads).toHaveLength(2);
+    await expect.poll(() => w.uploads.length).toBe(2);
     expect(w.uploads[1]).toBeLessThan(w.uploads[0]);
 
     // Va como evidencia de una Task: la tarjeta lo muestra y se escribe solo con su permiso.
@@ -187,11 +189,11 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
     await dialog.getByRole("slider", { name: "Inicio" }).fill("48");
     expect(await dialog.getByText("Quedan 0:12").count()).toBe(1);
     await shot(page, "video-5-recortar");
-    expect(w.uploads).toHaveLength(before);
+    await expect.poll(() => w.uploads.length).toBe(before);
     await dialog.getByRole("button", { name: "Recortar y comprimir" }).click();
     await page.locator(".chip--done").waitFor();
     expect(await page.locator(".chip--done").innerText()).toContain("0:12 · solo evidencia");
-    expect(w.uploads).toHaveLength(before + 1);
+    await expect.poll(() => w.uploads.length).toBe(before + 1);
     expect(w.errors).toEqual([]);
   }, 300_000);
 
@@ -214,7 +216,7 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
     await w.box.fill("Dos videos del celular");
     await page.getByRole("button", { name: "Enviar" }).click();
     await page.locator(".msg--user .att").nth(1).waitFor();
-    const conv = (await w.a.store.conversations(w.user.id))[0].id;
+    const conv = (await w.a.store.conversationIds(w.user.id))[0];
     for (const id of await w.a.store.conversationFiles(w.user.id, conv)) {
       const { bytes } = (await w.files.read(w.user.id, id))!;
       for (const secret of ["+10.0000", "Telefono de prueba"]) expect(bytes.includes(secret)).toBe(false);
@@ -235,7 +237,7 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
     await input.setInputFiles([mp4("pesado.mp4", await videoOf(40, { fps: 5, pad: 150_000 }))]);
     await page.locator(".chip--error").waitFor();
     expect(await page.locator(".chip--error").innerText()).toContain(MSG.videoBrowser("pesado.mp4", 25));
-    expect(w.uploads).toHaveLength(1);
+    await expect.poll(() => w.uploads.length).toBe(1);
   }, 300_000);
 
   it("cancelar a mitad no deja nada subido ni trabajando, y en un celular (emulado) cabe todo", async (ctx) => {
