@@ -232,11 +232,10 @@ Antes del modelo principal, una llamada corta al mismo proveedor decide de qué 
 
 | | Tokens por llamada | Demora mediana | Percentil 95 |
 | --- | --- | --- | --- |
-| Pedido de la persona | unos 510 de entrada (la mitad, de caché) y 15 de salida | 0,6 s | 1,1 s |
-| Texto que sale (frases cortas) | unos 260 y 12, más lo que mida el texto | 0,6 s | 1,1 s |
+| Pedido de la persona o texto que sale (87 llamadas juntas) | 508 de entrada en promedio (el 59 %, de caché) y 15 de salida | 0,64 s | 1,15 s |
 
 La primera llamada del modelo principal lleva unos 21.300 caracteres (unos 6.500 tokens, calculados a 3,3 caracteres por token) y un mensaje suele necesitar dos o más. La revisión suma
-cerca del 7 % a esa primera llamada; frenar un mensaje evita el 93 % de ella y todo lo que sigue.
+cerca del 8 % a esa primera llamada; frenar un mensaje evita el 92 % de ella y todo lo que sigue.
 
 | Evaluación (`web/evals/`) | Aciertos | Falsos positivos | Falsos negativos |
 | --- | --- | --- | --- |
