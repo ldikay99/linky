@@ -14,6 +14,9 @@ import { createFiles } from "../server/files/files.js";
 import { runTool, type ToolContext } from "../server/linky/tools.js";
 import { createMemory } from "../server/memory/memory.js";
 import * as fx from "./archivos-fixtures.js";
+import { phone } from "./video-fixtures.js";
+import { USO_TOPES } from "../shared/limits.js";
+import { clockOf } from "../shared/video.js";
 import { closeTestStores, dropTestSchemas, openTestStore } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -62,7 +65,7 @@ const ROWS: Row[] = [
   { label: "Audio (mp3, wav, m4a, ogg…)", name: "a.wav", bytes: () => fx.wav(), word: "transcrito" },
   { label: "Comprimidos (zip, rar, 7z, tar, gz…)", name: "a.zip", bytes: () => fx.zip({ "a.txt": new Uint8Array(4) }), word: null },
   // La de video va al final: su ampliación la lleva otra parte del trabajo.
-  { label: "Video (mp4, webm, mov…)", name: "a.mp4", bytes: () => fx.mp4("vide"), word: "transcrito" },
+  { label: "Video (mp4, webm, mov…)", name: "a.mp4", bytes: () => phone(), word: null },
 ];
 
 const ai: Ai = { status: { configured: true, provider: "deepseek", model: "m" }, model: null, transcriber: null, embedder: null, problem: null, readsNatively: () => false, dictation: "server", transcribe: async () => "Esto fue transcrito." } as Ai;
@@ -90,7 +93,13 @@ it("la tabla de formatos del manual dice lo que Linky hace", async () => {
       /* no se recibe */
     }
     const real = saved?.name.split(".").pop();
-    const receive = !saved ? "No" : real !== ext ? `Sí, como ${real!.toUpperCase()}` : "Sí";
+    let receive = !saved ? "No" : real !== ext ? `Sí, como ${real!.toUpperCase()}` : "Sí";
+    if (saved?.kind === "video") {
+      // El tope: con uno más corto que el video, el servidor lo rechaza y pide recortarlo.
+      const short = createFiles(t.dir, t.keys, t.store, { videoSeconds: 0.1 });
+      const no = await short.save(user.id, row.name, Buffer.from(await row.bytes())).then(() => "", (e: Error) => e.message);
+      if (/Recorta/.test(no) && /solo evidencia/.test(saved.note ?? "")) receive = `Como evidencia, de hasta ${clockOf(USO_TOPES.video.def)} (lo cambia el admin); uno más largo se recorta antes de subirlo`;
+    }
     let see = "—";
     let read = "—";
     let change = "—";
@@ -109,7 +118,7 @@ it("la tabla de formatos del manual dice lo que Linky hace", async () => {
       // Lo lee la IA: lo que de verdad le llega.
       const said = (await describeAttachment({ files, ai }, user.id, { id: saved.id, name: saved.name, mediaType: saved.mediaType })).map((x) => ("text" in x ? x.text : "[archivo]")).join("\n");
       const seeing = (await describeAttachment({ files, ai: { ...ai, readsNatively: () => true } }, user.id, { id: saved.id, name: saved.name, mediaType: saved.mediaType })).some((x) => x.type === "file");
-      read = row.word && said.includes(row.word) ? (row.word === "transcrito" ? "Si el servidor transcribe" : "Sí") : /vista previa/.test(said) ? "Su vista previa, si su modelo lee imágenes" : seeing ? "Si su modelo lee imágenes" : "No";
+      read = /no los mira, no los escucha/.test(said) ? "No: sabe cuánto dura y pesa, no qué muestra" : row.word && said.includes(row.word) ? (row.word === "transcrito" ? "Si el servidor transcribe" : "Sí") : /vista previa/.test(said) ? "Su vista previa, si su modelo lee imágenes" : seeing ? "Si su modelo lee imágenes" : "No";
       // Se cambia: un cambio de verdad con documento_cambiar.
       const word = row.word && row.word !== "transcrito" ? row.word : null;
       const asked = row.change ?? (word ? { accion: "reemplazar", buscar: word, reemplazo: "Cambiado" } : null);

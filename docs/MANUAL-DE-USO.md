@@ -231,7 +231,7 @@ La tabla sale de una prueba que recorre un archivo de cada formato: si Linky cam
 | Correo de Outlook (.msg) | Sí | Como en su programa | Sí | Como borrador nuevo | No |
 | Audio (mp3, wav, m4a, ogg…) | Sí | Con el reproductor del navegador | Si el servidor transcribe | No | No |
 | Comprimidos (zip, rar, 7z, tar, gz…) | No | — | — | — | No |
-| Video (mp4, webm, mov…) | Sí | Con el reproductor del navegador | Si el servidor transcribe | No | No |
+| Video (mp4, webm, mov…) | Como evidencia, de hasta 3:00 (lo cambia el admin); uno más largo se recorta antes de subirlo | Con el reproductor del navegador | No: sabe cuánto dura y pesa, no qué muestra | No | No |
 <!-- /formatos -->
 
 Un archivo dañado, protegido con contraseña o demasiado pesado de procesar no tumba nada: si es una imagen se rechaza con

@@ -16,6 +16,7 @@ import { runTool, type ToolContext } from "../server/linky/tools.js";
 import { createMemory } from "../server/memory/memory.js";
 import { DECK } from "./laminas-ejemplo.js";
 import * as fx from "./archivos-fixtures.js";
+import { phone, videoOf } from "./video-fixtures.js";
 import { BACKENDS, closeTestStores, dropTestSchemas, openTestStore, type Backend } from "./stores.js";
 
 afterEach(closeTestStores);
@@ -254,4 +255,31 @@ describe("comprimidos y bombas: se siguen rechazando, y el mensaje dice qué hac
     const rows = Array.from({ length: 60_000 }, (_, i) => [`Sede ${i % 7}`, String(i), "Activo"]);
     expect(await refused("grande.xlsx", fx.xlsx(rows))).toBeNull();
   }, 60_000);
+});
+
+describe("los topes de las bombas y los de los videos no se pisan", () => {
+  it("un MP4 de 25 MB entra como video; uno con cajas tocadas nunca llega a la ruta de los documentos", async () => {
+    const { run, files, user, upload } = await setup("sqlite");
+    // Treinta cuadros con relleno: pesa 25 MB y se comprime muchísimo, como una bomba, pero no es un ZIP.
+    const big = await videoOf(30, { pad: 880_000 });
+    expect(big.length).toBeGreaterThan(25 * 1024 * 1024);
+    const ok = await files.save(user.id, "grabacion.mp4", big);
+    expect(ok).toMatchObject({ kind: "video", mediaType: "video/mp4" });
+    // Con nombre de documento sigue siendo un video: se mira el contenido.
+    const named = await upload("informe.docx", phone());
+    expect((await files.read(user.id, named))!.row).toMatchObject({ kind: "video", name: "informe.mp4" });
+    for (const [tool, input] of [["documento_cambiar", { id: named, cambios: [{ accion: "reemplazar", buscar: "a", reemplazo: "b" }] }], ["documento_leer", { id: named }], ["documento_cambiar", { id: named, formato: "pdf" }]] as const) expect((await run(tool, input)).ok, tool).toBe(false);
+    // Un MP4 con un ZIP pegado al final (un archivo con dos caras) se lee por su comienzo: video, no documento.
+    const twoFaced = Buffer.concat([phone(), fx.zip({ "[Content_Types].xml": strToU8("<Types/>"), "word/document.xml": strToU8("<w/>") })]);
+    expect(inspect(twoFaced, "x.docx")).toMatchObject({ ok: true, file: { kind: "video" } });
+    // Cajas con tamaños falsos: el video no se puede comprobar y se rechaza como video, sin abrirlo como otra cosa.
+    const broken = Buffer.from(phone());
+    const moov = broken.indexOf("moov") - 4;
+    broken.writeUInt32BE(0x7fffffff, moov);
+    const e = await files.save(user.id, "roto.mp4", broken).then(() => null, (x: Error & { statusCode?: number }) => x);
+    expect(e).toMatchObject({ statusCode: 422 });
+    expect(e!.message).toMatch(/como video|comprobar/);
+    // archivo_crear no escribe un .mp4 con texto adentro.
+    expect((await run("archivo_crear", { nombre: "video.mp4", contenido: "x" })).text).toMatch(/no es un archivo de texto/);
+  }, 120_000);
 });
