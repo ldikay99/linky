@@ -81,7 +81,7 @@ export function deckOf(doc: Doc): Deck | null {
   const body = first(doc, "body");
   if (!body) return null;
   const linky = all(body, (e) => e.tagName === "section" && classes(e).includes("lamina"));
-  if (linky.length && first(doc, "meta") && all(doc, (e) => e.tagName === "meta" && attr(e, "name") === "linky-laminas").length) return { kind: "Linky", slides: linky };
+  if (linky.length && first(doc, "meta") && all(doc, (e) => e.tagName === "meta" && attr(e, "name") === "laminas").length) return { kind: "Linky", slides: linky };
   const reveal = all(body, has("slides")).find((e) => direct(e, (x) => x.tagName === "section").length);
   if (reveal) {
     // Las pilas verticales de reveal son láminas una detrás de otra.

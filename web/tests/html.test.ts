@@ -53,6 +53,7 @@ describe("la que arma Linky", () => {
     const scripts = all(doc, (e) => e.tagName === "script");
     expect(scripts).toHaveLength(1);
     expect(html).toContain(`<script>${DECK_JS}</script>`);
+    expect(html).not.toMatch(/linky/i);
     const policy = attr(all(doc, (e) => attr(e, "http-equiv") === "Content-Security-Policy")[0], "content")!;
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain(hashOf(DECK_JS));
