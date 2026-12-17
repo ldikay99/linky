@@ -627,9 +627,9 @@ describe("borrado seguro de la carpeta de una persona", () => {
 
 describe("configuración de adjuntos", () => {
   it("cuota, retención y espera de huérfanos por entorno, con los valores documentados por defecto", () => {
-    expect(loadConfig({}).files).toEqual({ quota: { maxBytes: 2048 * 1024 * 1024, maxFiles: 5000 }, retentionMs: 365 * DAY, orphanGraceMs: DAY });
+    expect(loadConfig({}).files).toEqual({ videoSeconds: 180, quota: { maxBytes: 2048 * 1024 * 1024, maxFiles: 5000 }, retentionMs: 365 * DAY, orphanGraceMs: DAY });
     const c = loadConfig({ LINKY_WEB_FILE_QUOTA_MB: "10", LINKY_WEB_FILE_QUOTA_COUNT: "7", LINKY_WEB_FILE_RETENTION_DAYS: "30", LINKY_WEB_FILE_ORPHAN_HOURS: "2" });
-    expect(c.files).toEqual({ quota: { maxBytes: 10 * 1024 * 1024, maxFiles: 7 }, retentionMs: 30 * DAY, orphanGraceMs: 2 * HOUR });
+    expect(c.files).toEqual({ videoSeconds: 180, quota: { maxBytes: 10 * 1024 * 1024, maxFiles: 7 }, retentionMs: 30 * DAY, orphanGraceMs: 2 * HOUR });
     expect(() => loadConfig({ LINKY_WEB_FILE_QUOTA_COUNT: "0" })).toThrow();
   });
 
