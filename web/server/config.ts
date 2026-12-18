@@ -9,6 +9,7 @@ import { z } from "zod";
 import { recordSecretAccess } from "../../agent/lib/security/secretAudit.js";
 import { LIMITS, USO_TOPES } from "../shared/limits.js";
 import { parseChatWebhook } from "./backup/chat-alerts.js";
+import { parseEffort } from "./ai/claude.js";
 
 const Provider = z.enum(["none", "openai", "anthropic", "google", "vertex", "mistral", "deepseek"]);
 /** Variable de la clave de cada proveedor (Vertex usa la identidad de Google Cloud, no una clave). */
@@ -61,6 +62,8 @@ const Env = z.object({
   LINKY_AI_MODEL: z.string().optional(),
   /** Archivo con la clave del proveedor elegido (secreto de Docker). La variable de la clave, si está, tiene prioridad. */
   LINKY_AI_API_KEY_FILE: z.string().optional(),
+  /** Cuánto piensa Claude: un nivel para todos o por modelo («claude-sonnet-5-5=low,claude-opus-5-5=medium»); ver ai/claude.ts. */
+  LINKY_AI_EFFORT: z.string().optional(),
   LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(16),
   /** Presupuesto de contexto (caracteres) que se envía al modelo; lo más antiguo se resume. ~3,5 caracteres por token. */
   LINKY_AI_CONTEXT_CHARS: z.coerce.number().int().min(20_000).max(2_000_000).default(140_000),
@@ -249,6 +252,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     ai: {
       provider: e.LINKY_AI_PROVIDER,
       model: e.LINKY_AI_MODEL,
+      effort: parseEffort(e.LINKY_AI_EFFORT),
       maxSteps: e.LINKY_AI_MAX_STEPS,
       contextChars: e.LINKY_AI_CONTEXT_CHARS,
       topes: { salida: e.LINKY_AI_MAX_OUTPUT_TOKENS, adjuntos: e.LINKY_AI_ATTACHMENT_CHARS, paso: e.LINKY_AI_STEP_CHARS, llamadas: e.LINKY_AI_CALLS_PER_TURN, diario: e.LINKY_AI_DAILY_TOKENS, video: e.LINKY_WEB_VIDEO_SECONDS, audio: e.LINKY_WEB_AUDIO_SECONDS, transcripcion: e.LINKY_WEB_TRANSCRIBE_SECONDS },

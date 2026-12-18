@@ -4,13 +4,14 @@
  * el modo de la persona (linky/permissions.ts).
  */
 import { randomUUID } from "node:crypto";
-import { generateText, stepCountIs, streamText, type ModelMessage, type UserContent } from "ai";
+import { generateText, stepCountIs, streamText, type ModelMessage, type SystemModelMessage, type UserContent } from "ai";
 import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import type { Ai } from "../ai/providers.js";
 import { BASE_TOOLS, FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
-import { systemPrompt } from "../ai/system.js";
+import { CACHE } from "../ai/claude.js";
+import { systemParts } from "../ai/system.js";
 import { activeTopic } from "./topic.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
@@ -471,8 +472,13 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}), ...(d.photo ? { photo: d.photo } : {}) });
-  const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user), topic: activeTopic(history.messages, history.summarizedUpTo ?? 0) });
-  const cabe = Math.max(20_000, gasto.topes.paso - system.length);
+  const { fijo, resto } = systemParts({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user), topic: activeTopic(history.messages, history.summarizedUpTo ?? 0) });
+  // Lo fijo lleva su marca de caché: de un mensaje a otro (y entre personas del mismo rol) se reutiliza aunque cambie lo demás.
+  const system: SystemModelMessage[] = [
+    { role: "system", content: fijo, providerOptions: CACHE },
+    { role: "system", content: resto },
+  ];
+  const cabe = Math.max(20_000, gasto.topes.paso - fijo.length - resto.length);
   const vueltas = Math.min(deps.config.ai.maxSteps, gasto.restan);
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
@@ -491,6 +497,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
       return menos ? { messages: menos.messages } : undefined;
     },
     maxOutputTokens: gasto.topes.salida,
+    // Claude: la conversación también queda en caché, para el paso siguiente y el próximo mensaje (los demás lo ignoran).
+    providerOptions: CACHE,
     stopWhen: [stepCountIs(vueltas), () => gasto.agotado],
     abortSignal: signal,
   });

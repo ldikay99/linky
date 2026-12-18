@@ -19,6 +19,7 @@ import type { EmbeddingModel, LanguageModel, TranscriptionModel } from "ai";
 import type { AiPurpose } from "../../shared/ai.js";
 import type { AiStatus } from "../../shared/protocol.js";
 import type { Config, ProviderId } from "../config.js";
+import { effortFor, withEffort } from "./claude.js";
 
 const DEFAULT_MODEL: Record<Exclude<ProviderId, "none">, string> = {
   openai: "gpt-6.2-sol",
@@ -119,7 +120,7 @@ export function createAi(config: Config, env: NodeJS.ProcessEnv = process.env): 
       case "openai":
         return createOpenAI()(modelId);
       case "anthropic":
-        return createAnthropic()(modelId);
+        return withEffort(createAnthropic()(modelId), effortFor(modelId, config.ai.effort));
       case "google":
         return createGoogleGenerativeAI()(modelId);
       case "vertex":

@@ -49,6 +49,7 @@ import { todayIn } from "../chat/local.js";
 import { expected } from "../errors.js";
 import { readTopes } from "../uso/topes.js";
 import type { Config } from "../config.js";
+import { effortFor, withEffort, type Effort } from "./claude.js";
 import { newAiConnectionId, type AiConnectionRow, type AiSecret } from "../store/ai.js";
 import type { Store } from "../store/db.js";
 import { failoverModel, isV4, type Candidate } from "./failover.js";
@@ -90,7 +91,8 @@ const READ_CACHE = 300;
 /** Cada cuánto otra instancia revisa si cambió la configuración. */
 const WATCH_MS = 30_000;
 
-export function defaultFactory(fetchImpl?: Fetch): ProviderFactory {
+/** `effort`: lo que pide el entorno para Claude (LINKY_AI_EFFORT); sin eso, el de cada modelo (ai/claude.ts). */
+export function defaultFactory(fetchImpl?: Fetch, effort: Array<[string, Effort]> = []): ProviderFactory {
   return (row) => {
     const k = row.secret.apiKey;
     const f = fetchImpl ? { fetch: fetchImpl } : {};
@@ -101,7 +103,7 @@ export function defaultFactory(fetchImpl?: Fetch): ProviderFactory {
       }
       case "anthropic": {
         const p = createAnthropic({ apiKey: k, ...f });
-        return { chat: (m) => p(m) };
+        return { chat: (m) => withEffort(p(m), effortFor(m, effort)) };
       }
       case "gemini": {
         const p = createGoogleGenerativeAI({ apiKey: k, ...f });
@@ -174,7 +176,7 @@ export const isAiHub = (ai: Ai): ai is AiHub => (ai as Partial<AiHub>).isHub ===
 export function createAiHub(deps: AiHubDeps): AiHub {
   const env = deps.env ?? process.env;
   const base = deps.base ?? createAi(deps.config, env);
-  const factory = deps.factory ?? defaultFactory(deps.fetch);
+  const factory = deps.factory ?? defaultFactory(deps.fetch, deps.config.ai.effort);
   const { store } = deps;
   const readCache = new Map<string, string>();
   let stamp = "";

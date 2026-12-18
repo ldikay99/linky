@@ -6,9 +6,11 @@
  * Todo se agrega y nada se quita: lo que se trajo sigue a la vista, y las reglas viajan en el mensaje que las necesitó (parte
  * `rules`), no en las instrucciones. Así el comienzo se repite igual de un mensaje a otro y el proveedor lo reutiliza.
  * Esto no da permisos: el rol y la aprobación se revisan al ejecutar (linky/tools.ts).
+ * Con Claude, el comienzo se marca para su caché (ver showOnly y ai/claude.ts); los demás proveedores lo reutilizan solos.
  */
 import { cosineSimilarity, embedMany, wrapLanguageModel, type EmbeddingModel, type LanguageModel } from "ai";
 import { tokens } from "../memory/terms.js";
+import { CACHE } from "./claude.js";
 import type { StoredHistory } from "../store/db.js";
 import { sinComandos } from "../linky/sinComandos.js";
 import { SECTIONS, sectionText } from "./knowledge.js";
@@ -192,7 +194,10 @@ export function showOnly(model: LanguageModel, visible: () => string[]): Languag
       specificationVersion: "v4",
       transformParams: async ({ params }) => {
         const at = new Map(visible().map((n, i) => [n, i]));
-        return { ...params, tools: params.tools?.filter((t) => at.has(t.name)).sort((a, b) => at.get(a.name)! - at.get(b.name)!) };
+        const tools = params.tools?.filter((t) => at.has(t.name)).sort((a, b) => at.get(a.name)! - at.get(b.name)!);
+        // Las de base van primero y son las mismas en todos los chats: su marca de caché las reutiliza entre conversaciones.
+        const last = tools?.findLastIndex((t) => BASE_TOOLS.includes(t.name)) ?? -1;
+        return { ...params, tools: tools?.map((t, i) => (i === last && t.type === "function" ? { ...t, providerOptions: { ...t.providerOptions, ...CACHE } } : t)) };
       },
     },
   });
