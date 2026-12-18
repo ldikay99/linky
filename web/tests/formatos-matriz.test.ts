@@ -118,7 +118,7 @@ it("la tabla de formatos del manual dice lo que Linky hace", async () => {
       // Lo lee la IA: lo que de verdad le llega.
       const said = (await describeAttachment({ files, ai }, user.id, { id: saved.id, name: saved.name, mediaType: saved.mediaType })).map((x) => ("text" in x ? x.text : "[archivo]")).join("\n");
       const seeing = (await describeAttachment({ files, ai: { ...ai, readsNatively: () => true } }, user.id, { id: saved.id, name: saved.name, mediaType: saved.mediaType })).some((x) => x.type === "file");
-      read = /no los mira, no los escucha/.test(said) ? "No: sabe cuánto dura y pesa, no qué muestra" : row.word && said.includes(row.word) ? (row.word === "transcrito" ? "Si el servidor transcribe" : "Sí") : /vista previa/.test(said) ? "Su vista previa, si su modelo lee imágenes" : seeing ? "Si su modelo lee imágenes" : "No";
+      read = /no los mira, no los escucha/.test(said) ? "No: sabe cuánto dura y pesa, no qué muestra" : row.word && said.includes(row.word) ? (row.word === "transcrito" ? "Si el servidor transcribe" : "Sí") : /vista previa/.test(said) ? "Su vista previa, si su modelo lee imágenes" : seeing ? (saved.kind === "image" ? "Si su modelo lee imágenes; si no, el texto que traiga (OCR)" : "Si su modelo lee imágenes") : "No";
       // Se cambia: un cambio de verdad con documento_cambiar.
       const word = row.word && row.word !== "transcrito" ? row.word : null;
       const asked = row.change ?? (word ? { accion: "reemplazar", buscar: word, reemplazo: "Cambiado" } : null);

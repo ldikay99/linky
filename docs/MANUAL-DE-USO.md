@@ -236,10 +236,10 @@ La tabla sale de una prueba que recorre un archivo de cada formato: si Linky cam
 | XML | Sí | Como texto | Sí | Sí, en su sitio | Sí |
 | Código y configuración (py, js, ts, sql, yaml, css, log…) | Sí | Como texto | Sí | Sí, en su sitio | Sí, como texto |
 | SVG | Sí | Sí | Sí | Sí, en su sitio | Sí |
-| PNG | Sí | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | Sí |
-| JPG | Sí | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | Sí |
-| WebP | Sí | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | Sí |
-| HEIC, AVIF, TIFF, BMP e ICO | Sí, como JPG | Sí | Si su modelo lee imágenes | Pasa a PNG, JPG o WebP | No |
+| PNG | Sí | Sí | Si su modelo lee imágenes; si no, el texto que traiga (OCR) | Pasa a PNG, JPG o WebP | Sí |
+| JPG | Sí | Sí | Si su modelo lee imágenes; si no, el texto que traiga (OCR) | Pasa a PNG, JPG o WebP | Sí |
+| WebP | Sí | Sí | Si su modelo lee imágenes; si no, el texto que traiga (OCR) | Pasa a PNG, JPG o WebP | Sí |
+| HEIC, AVIF, TIFF, BMP e ICO | Sí, como JPG | Sí | Si su modelo lee imágenes; si no, el texto que traiga (OCR) | Pasa a PNG, JPG o WebP | No |
 | Correo (.eml) | Sí | Como en su programa | Sí | Como borrador nuevo | Como borrador |
 | Correo de Outlook (.msg) | Sí | Como en su programa | Sí | Como borrador nuevo | No |
 | Audio (mp3, wav, m4a, ogg…) | Sí | Con el reproductor del navegador | Si el servidor transcribe | No | No |
@@ -318,7 +318,9 @@ la de metas y dime quién no llegó». Linky revisa **todas las filas**, sin imp
 - **Un PDF escaneado** (hojas fotografiadas, sin texto) se lee hoja por hoja si tu administrador conectó un proveedor de IA que lea
   imágenes. Las primeras seis se leen al enviarlo; las demás, cuando las pidas.
 - **Una foto o una captura** se lee igual.
-- Si no hay un proveedor que lea imágenes, el asistente te dice qué páginas no pudo leer y qué hace falta. Tú sí las ves en el visor.
+- Si no hay un proveedor que lea imágenes (o ninguno pudo leerla en ese momento), Linky saca en su propio servidor el texto que
+  traen la foto o las hojas (OCR, en español), sin enviarlas a nadie. Es solo el texto: no firmas, sellos, fotos ni gráficas, y el
+  asistente lo sabe. Lo que no tenga texto legible te lo dice, con lo que hace falta. Tú sí las ves en el visor.
 
 ### Fotos y videos de evidencia en una Task
 

@@ -106,7 +106,7 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `otro_chat` | Trae lo que se habló en otro chat de la misma persona y le muestra el enlace |
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
 | `hoja_consultar` | Filtra, agrupa, suma, cuenta, promedia, ordena y cruza sobre todas las filas de un Excel, CSV u OpenDocument adjunto; devuelve cuántas revisó. Ver [preguntar sobre una hoja](../docs/MANUAL-DE-USO.md#preguntar-sobre-una-hoja) |
-| `archivo_leer` | Lee unas páginas de un PDF o documento largo, o busca un texto en todo él; las hojas escaneadas, con un proveedor que lea imágenes. Ver [documentos largos](../docs/MANUAL-DE-USO.md#documentos-largos-escaneados-y-fotos) |
+| `archivo_leer` | Lee unas páginas de un PDF o documento largo, o busca un texto en todo él; las hojas escaneadas, con un proveedor que lea imágenes o, sin él, con OCR en el servidor. Ver [documentos largos](../docs/MANUAL-DE-USO.md#documentos-largos-escaneados-y-fotos) |
 | `documento_crear`, `hoja_crear`, `presentacion_crear` | Un archivo nuevo de texto (Word, PDF, odt, txt, Markdown, html, rtf), de datos (Excel, ods, CSV, TSV, JSON, JSON por líneas, XML) o una presentación (PowerPoint, odp, PDF o un HTML que se acomoda a cada pantalla), con tablas y gráficas, como adjunto cifrado de la conversación; no escriben fuera de Linky, así que no piden permiso. Ver [documentos](../docs/MANUAL-DE-USO.md#documentos) |
 | `diagrama_crear` | De flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura, como imagen en el chat o dentro de un documento |
 | `documento_cambiar`, `documento_leer` | Cambia solo lo pedido de uno creado aquí o subido (Word, Excel, PowerPoint, HTML, CSV y texto, sin tocar su diseño), lo pasa a otro formato o vuelve a una versión anterior (cada cambio es una versión); lee su esquema, sus versiones y el contenido de sus piezas |
@@ -198,9 +198,9 @@ Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exi
   | Tarea | Primero | Si no hay o falla |
   | --- | --- | --- |
   | Conversación | El principal | El siguiente conectado (se puede apagar); si ninguno, acciones directas |
-  | Imágenes y PDF | El principal si los lee | Otro con visión los lee y su lectura entra como texto; si no, el texto que extrae Linky |
+  | Imágenes y PDF | El principal si los lee | Otro con visión los lee y su lectura entra como texto; si no, el texto que extrae Linky (de las fotos y hojas escaneadas, con OCR en el servidor) |
   | Memoria | Vectores del elegido (o el primero que los tenga: OpenAI, Gemini, Vertex) | Búsqueda por palabras (no se mezclan vectores de dos proveedores) |
-  | Dictado | Transcriptor del elegido (OpenAI, Gemini, Vertex) | El siguiente; si ninguno, el dictado del navegador |
+  | Dictado | Transcriptor del elegido (OpenAI, Gemini, Vertex) | El siguiente; si ninguno responde, el mismo dictado sigue con el del navegador |
 
   DeepSeek no lee imágenes ni tiene vectores: con Gemini u OpenAI conectados, ellos lo hacen por él.
 - **Saldo:** el de DeepSeek por su API (`/user/balance`); los demás no lo informan y el panel lo dice.
@@ -369,8 +369,9 @@ pisar lo escrito. `Esc` cancela, **Listo** termina y `Enter` envía cuando termi
   navegador lo corta.
 - **En el servidor** (el transcriptor que elige el admin: OpenAI, Gemini o Vertex; `LINKY_STT_PROVIDER=openai` por
   entorno): el audio se corta en las pausas y cada trozo se transcribe al cerrarse, en español, con el vocabulario de
-  Linky y lo ya dictado como contexto. Si un proveedor falla, sigue el siguiente. El audio no se guarda en disco ni en
-  registros.
+  Linky y lo ya dictado como contexto. Si un proveedor falla, sigue el siguiente; si fallan todos y el navegador trae
+  dictado, la misma sesión sigue con él sin cortar ni perder lo dicho (lo avisa una vez). El audio no se guarda en disco ni
+  en registros.
 
 Lógica común (pulido, unión de trozos, cortes) en `shared/dictation.ts`: muletillas y repeticiones fuera, «punto y
 aparte» y «nueva línea», mayúsculas y nombres como Azure, DevOps, HU, Task y Ripor.

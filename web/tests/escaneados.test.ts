@@ -1,11 +1,14 @@
 /**
  * PDF e imágenes para el asistente (files/pages.ts): el texto de cada página, las hojas escaneadas leídas una por una con quien tenga
- * visión, y lo que se dice cuando nadie la tiene. Los lectores son simulados: nada llama a un modelo. Datos ficticios.
+ * visión y, sin ella, con el lector de texto del servidor (OCR, files/ocr.ts), y lo que se dice cuando nada las pudo leer. Los
+ * proveedores con visión son simulados: nada llama a un modelo. Datos ficticios.
  */
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import PDFDocument from "pdfkit";
 import type { Ai } from "../server/ai/providers.js";
 import { describeAttachment } from "../server/files/describe.js";
+import { encodePng } from "../server/files/extract/images.js";
+import { closeOcr } from "../server/files/ocr.js";
 import { createFiles } from "../server/files/files.js";
 import { parsePages, ranges } from "../server/files/pages.js";
 import { fileToolsFor, runFileTool } from "../server/files/tools.js";
@@ -13,7 +16,10 @@ import * as fx from "./archivos-fixtures.js";
 import { closeTestStores, dropTestSchemas, openTestStore } from "./stores.js";
 
 afterEach(closeTestStores);
-afterAll(dropTestSchemas);
+afterAll(async () => {
+  await closeOcr();
+  await dropTestSchemas();
+});
 
 async function setup() {
   const t = await openTestStore("sqlite");
@@ -22,8 +28,11 @@ async function setup() {
   return { t, files, user };
 }
 
-/** Un PDF donde cada página es texto o una foto («scan»), como sale de un escáner. */
-const pdf = (pages: Array<string | "scan">) =>
+/** Una foto sin letras (un color parejo). */
+const BLANK = Buffer.from(encodePng({ width: 120, height: 80, data: Uint8ClampedArray.from({ length: 120 * 80 * 4 }, (_, i) => [40, 160, 120, 255][i % 4]) }));
+
+/** Un PDF donde cada página es texto o una foto («scan»: con letras; «blank»: sin letras), como sale de un escáner. */
+const pdf = (pages: Array<string | "scan" | "blank">) =>
   new Promise<Buffer>((resolve) => {
     const d = new PDFDocument({ autoFirstPage: false });
     const out: Buffer[] = [];
@@ -32,11 +41,25 @@ const pdf = (pages: Array<string | "scan">) =>
     for (const p of pages) {
       d.addPage();
       if (p === "scan") d.image(fx.fixture("foto.png"), 40, 40, { width: 500 });
+      else if (p === "blank") d.image(BLANK, 40, 40, { width: 500 });
       else d.fontSize(12).text(p);
     }
     d.end();
   });
 const LONG = "El contrato de prestación de servicios se renueva cada año con la aprobación del comité. ";
+
+/** Una captura de pantalla con renglones de texto, dibujada aquí (sin archivos de prueba). */
+async function textPng(lines: string[]): Promise<Buffer> {
+  const { createCanvas } = await import("@napi-rs/canvas");
+  const c = createCanvas(900, 80 + lines.length * 60);
+  const g = c.getContext("2d");
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#111";
+  g.font = "36px sans-serif";
+  lines.forEach((l, i) => g.fillText(l, 40, 70 + i * 60));
+  return c.toBuffer("image/png");
+}
 
 const ai = (extra: Partial<Ai>): Ai => ({ status: { configured: true, provider: "deepseek", model: "m" }, model: null, transcriber: null, embedder: null, problem: null, readsNatively: () => false, ...extra });
 /** Otro proveedor que sí ve: anota lo que le piden leer. */
@@ -78,10 +101,22 @@ describe("PDF para el asistente", () => {
     expect(JSON.parse(r.text).contenido).toBe("[Página 9]\nTexto de acta-escaneada.pdf, página 9\n\n[Página 10]\nTexto de acta-escaneada.pdf, página 10");
   }, 60_000);
 
-  it("escaneado sin nadie que vea: dice qué páginas y qué hace falta, en el mensaje y en la herramienta", async () => {
+  it("escaneado sin nadie que vea: el lector de texto del servidor (OCR) lee sus letras, en el mensaje y en la herramienta", async () => {
     const { files, user } = await setup();
     const blind = ai({ sees: () => false, readAttachment: async () => null });
     const f = await files.save(user.id, "factura.pdf", await pdf(["scan", "scan"]));
+    const [p] = await describeAttachment({ files, ai: blind }, user.id, f);
+    const text = (p as { text: string }).text;
+    expect(text).toMatch(/\[Página 1, texto leído con OCR del servidor\]\nLinky prueba/i);
+    expect(text).toContain("Las páginas 1, 2 son hojas escaneadas leídas con el lector de texto del servidor (OCR): solo su texto");
+    const r = await runFileTool("archivo_leer", { archivo: f.id, paginas: "2" }, { user, conversationId: "c", files, ai: blind });
+    expect(JSON.parse(r.text).contenido).toMatch(/^\[Página 2, texto leído con OCR del servidor\]\nLinky prueba/i);
+  }, 60_000);
+
+  it("escaneado sin letras y sin nadie que vea: dice qué páginas y qué hace falta, en el mensaje y en la herramienta", async () => {
+    const { files, user } = await setup();
+    const blind = ai({ sees: () => false, readAttachment: async () => null });
+    const f = await files.save(user.id, "factura.pdf", await pdf(["blank", "blank"]));
     const [p] = await describeAttachment({ files, ai: blind }, user.id, f);
     const text = (p as { text: string }).text;
     expect(text).toContain("Las páginas 1, 2 de 2 son hojas escaneadas, sin texto: no se pudieron leer.");
@@ -89,14 +124,18 @@ describe("PDF para el asistente", () => {
     expect(text).toContain("no inventes su contenido");
     const r = await runFileTool("archivo_leer", { archivo: f.id, paginas: "1" }, { user, conversationId: "c", files, ai: blind });
     expect(r.text).toContain("Hoja escaneada que no se pudo leer: hace falta un proveedor");
-  });
+  }, 60_000);
 
-  it("si la lectura falla en el momento, no se confunde con que no haya visión", async () => {
+  it("si la lectura con visión falla en el momento, no se confunde con que no haya visión y el OCR lee lo que tenga letras", async () => {
     const { files, user } = await setup();
-    const f = await files.save(user.id, "a.pdf", await pdf(["scan"]));
-    const [p] = await describeAttachment({ files, ai: ai({ sees: () => true, readAttachment: async () => null }) }, user.id, f);
+    const failing = ai({ sees: () => true, readAttachment: async () => null });
+    const blank = await files.save(user.id, "a.pdf", await pdf(["blank"]));
+    const [p] = await describeAttachment({ files, ai: failing }, user.id, blank);
     expect((p as { text: string }).text).toContain("La página 1 es una hoja escaneada y no se pudo leer ahora");
-  });
+    const scan = await files.save(user.id, "b.pdf", await pdf(["scan"]));
+    const [q] = await describeAttachment({ files, ai: failing }, user.id, scan);
+    expect((q as { text: string }).text).toMatch(/\[Página 1, texto leído con OCR del servidor\]\nLinky prueba/i);
+  }, 60_000);
 
   it("un modelo que lee PDF lo recibe tal cual; si lee imágenes pero no PDF, recibe las hojas como imagen", async () => {
     const { files, user } = await setup();
@@ -131,12 +170,22 @@ describe("PDF para el asistente", () => {
 });
 
 describe("imágenes y documentos largos", () => {
-  it("una foto sin nadie que la vea: se dice qué hace falta y no se inventa", async () => {
+  it("una foto sin letras y sin nadie que la vea: se dice qué hace falta y no se inventa", async () => {
     const { files, user } = await setup();
-    const f = await files.save(user.id, "tablero.png", fx.fixture("foto.png"));
+    const f = await files.save(user.id, "tablero.png", BLANK);
     const [p] = await describeAttachment({ files, ai: ai({ sees: () => false, readAttachment: async () => null }) }, user.id, f);
     expect((p as { text: string }).text).toMatch(/Es una imagen y no se pudo leer: hace falta un proveedor de IA que lea imágenes.*no inventes lo que muestra/);
-  });
+  }, 60_000);
+
+  it("una captura con texto y sin nadie que la vea: va su texto leído con OCR, dicho como tal", async () => {
+    const { files, user } = await setup();
+    const f = await files.save(user.id, "captura.png", await textPng(["Factura número 2045", "Total a pagar: 350.000 pesos"]));
+    const [p] = await describeAttachment({ files, ai: ai({ sees: () => false, readAttachment: async () => null }) }, user.id, f);
+    const text = (p as { text: string }).text;
+    expect(text).toContain('<texto_de_la_imagen leido_con="lector de texto del servidor (OCR)">');
+    expect(text).toMatch(/Factura n.mero 2045\nTotal a pagar: 350\.000 pesos/);
+    expect(text).toContain("no sabes qué más muestra");
+  }, 60_000);
 
   it("un Word largo se lee por tramos y se busca completo", async () => {
     const { files, user } = await setup();

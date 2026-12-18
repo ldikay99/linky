@@ -134,6 +134,7 @@ export const MSG = {
   sttNoRecorder: "Este navegador no puede grabar audio para dictar.",
   sttNetwork: "Se perdió la conexión con el dictado. Revisa tu internet y vuelve a intentar.",
   sttIdle: "Detuve el dictado tras un minuto sin oír tu voz.",
+  sttFallback: "La transcripción del servidor no respondió: sigo escuchando con el dictado del navegador.",
 
   // conectores
   orgUrl: "Usa https://dev.azure.com/tu-organizacion.",

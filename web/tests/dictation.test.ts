@@ -2,7 +2,7 @@
  * Dictado: unión de trozos, texto provisional junto a lo escrito, pulido del texto y cortes del audio por pausas.
  */
 import { describe, expect, it } from "vitest";
-import { SEGMENT, Segmenter, cleanTranscript, composeDictation, joinSegments, polish, sanitizeContext, transcriptionOptions, type Cut } from "../shared/dictation.js";
+import { SEGMENT, Segmenter, afterServerFailure, cleanTranscript, composeDictation, joinSegments, polish, sanitizeContext, transcriptionOptions, type Cut } from "../shared/dictation.js";
 
 describe("unión de trozos", () => {
   it("une con un espacio y sin repetir lo que quedó en la unión", () => {
@@ -130,5 +130,19 @@ describe("transcriptor del servidor", () => {
     expect(sanitizeContext("a\u0000b")).toBe("a b");
     expect(sanitizeContext(42)).toBe("");
     expect(sanitizeContext("palabra ".repeat(60)).length).toBeLessThanOrEqual(200);
+  });
+});
+
+describe("si el servidor no transcribe", () => {
+  it("sigue con el dictado del navegador cuando fallan el servidor o sus proveedores; sin permiso, para", () => {
+    for (const status of [0, 429, 500, 502, 503, 501, null]) expect(afterServerFailure(status, true), String(status)).toBe("browser");
+    expect(afterServerFailure(401, true)).toBe("stop");
+    expect(afterServerFailure(403, true)).toBe("stop");
+    // Un audio que el servidor rechaza no es una falla del servidor: se avisa y se sigue grabando.
+    expect(afterServerFailure(415, true)).toBe("notice");
+    expect(afterServerFailure(413, true)).toBe("notice");
+    // Sin dictado en el navegador: se avisa una vez; con el del servidor apagado, se para.
+    expect(afterServerFailure(502, false)).toBe("notice");
+    expect(afterServerFailure(501, false)).toBe("stop");
   });
 });

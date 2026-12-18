@@ -3,12 +3,13 @@
  * - "browser": reconocimiento del navegador en español, continuo y con texto provisional; si el navegador lo corta
  *   (silencio largo, ~1 minuto de uso) se reanuda solo sin perder lo dicho.
  * - "server": graba y corta el audio en las pausas (shared/dictation.ts › Segmenter); cada trozo se transcribe en
- *   cuanto se cierra, en paralelo, y el texto se agrega en orden. El audio solo vive en memoria.
+ *   cuanto se cierra, en paralelo, y el texto se agrega en orden. El audio solo vive en memoria. Si el servidor no puede
+ *   transcribir (sus proveedores fallan), la misma sesión sigue con el dictado del navegador sin perder lo ya dictado.
  *
  * El hook entrega lo dictado desde el último `rebase()` como (final, provisional); el cuadro decide dónde va.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CONTEXT_CHARS, DICTATION_LANGS, Segmenter, joinSegments } from "../../../../shared/dictation";
+import { CONTEXT_CHARS, DICTATION_LANGS, Segmenter, afterServerFailure, joinSegments } from "../../../../shared/dictation";
 import { MSG } from "../../../../shared/messages";
 import { ApiError, transcribe } from "../../api";
 
@@ -327,6 +328,27 @@ export function useVoice(
       .catch(() => undefined);
   };
 
+  /** El servidor no transcribe: se deja de grabar y la misma sesión sigue con el reconocimiento del navegador. */
+  const toBrowser = (s: Session) => {
+    if (run.current !== s || s.recog) return;
+    s.timers.forEach((t) => clearInterval(t));
+    s.timers = [];
+    const c = s.chunk;
+    s.chunk = undefined;
+    s.segmenter = undefined;
+    if (c && c.rec.state === "recording") {
+      c.keep = false;
+      c.rec.stop();
+    }
+    s.stream?.getTracks().forEach((t) => t.stop());
+    s.stream = undefined;
+    void s.ctx?.close().catch(() => undefined);
+    s.ctx = undefined;
+    s.activity = Date.now();
+    h.current.onInfo(MSG.sttFallback);
+    startBrowser(s);
+  };
+
   const startServer = async (s: Session) => {
     let stream: MediaStream;
     try {
@@ -352,7 +374,9 @@ export function useVoice(
           }
         } catch (e) {
           if (run.current !== s || s.abort.signal.aborted) return;
-          if (e instanceof ApiError && (e.status === 501 || e.status === 401 || e.status === 403)) return fail(s, e.message);
+          const next = afterServerFailure(e instanceof ApiError ? e.status : null, Boolean(recognitionCtor()));
+          if (next === "stop") return fail(s, (e as Error).message || MSG.sttUnavailable);
+          if (next === "browser" && s.live && !s.recog) return toBrowser(s);
           if (!s.errShown) {
             s.errShown = true; // un aviso por sesión, no uno por trozo
             h.current.onError((e as Error).message || MSG.sttUnavailable);

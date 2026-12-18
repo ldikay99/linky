@@ -184,6 +184,19 @@ export class Segmenter {
   }
 }
 
+/**
+ * Qué hacer cuando un trozo no se pudo transcribir en el servidor: sin permiso (401, 403), parar con su aviso; si falló el
+ * servidor o todos sus proveedores (sin red, 429 tras reintentar, 5xx o el dictado del servidor apagado) y el navegador trae
+ * el suyo, seguir con él sin cortar; si no, avisar una vez y seguir grabando (o parar, si el del servidor está apagado).
+ */
+export function afterServerFailure(status: number | null, browserDictation: boolean): "stop" | "browser" | "notice" {
+  if (status === 401 || status === 403) return "stop";
+  const serverSide = status === null || status === 0 || status === 429 || status >= 500;
+  if (serverSide && browserDictation) return "browser";
+  // Con el dictado del servidor apagado, los demás trozos fallarían igual.
+  return status === 501 ? "stop" : "notice";
+}
+
 // ---- transcriptor del servidor
 
 /** Vocabulario que se le da al transcriptor para que acierte con los nombres propios del trabajo. */

@@ -11,6 +11,7 @@ import { MSG } from "../shared/messages.js";
 import fastifyStatic from "@fastify/static";
 import type { FastifyReply } from "fastify";
 import { killAllChildren, warmUp } from "../../agent/lib/mcp/server.js";
+import { closeOcr } from "./files/ocr.js";
 import { createAiHub } from "./ai/hub.js";
 import { loadConfig, masterKeyWarnings } from "./config.js";
 import { createFiles } from "./files/files.js";
@@ -133,6 +134,7 @@ async function main() {
     // Primero los chats que trabajan (guardan lo que llevan y dejan terminar una escritura aprobada); luego, los procesos.
     await jobs.shutdown();
     killAllChildren();
+    await closeOcr();
     platform.stop();
     await app.close().catch(() => undefined);
     await stopSecretAccessLog().catch(() => undefined);

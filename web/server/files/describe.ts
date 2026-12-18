@@ -12,7 +12,8 @@ import { readableByVision } from "../ai/hub.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import type { Files } from "./files.js";
 import { formatSize, plainOf } from "./files.js";
-import { WHOLE_CHARS, describePdf, isImage, unseenImage } from "./pages.js";
+import { WHOLE_CHARS, describePdf, isImage, ocrText, unseenImage } from "./pages.js";
+import { ocrImage } from "./ocr.js";
 import { inspect, sniffAudio } from "./sniff.js";
 
 export type ModelPart = { type: "text"; text: string } | { type: "file"; data: Uint8Array; mediaType: string; filename: string };
@@ -96,7 +97,12 @@ export async function describeAttachment(deps: { files: Files; ai: Ai }, userId:
     if (said) return [{ type: "text", text: `${ref}\n<contenido leído por otro proveedor de IA>\n${said}\n</contenido>` }];
   }
 
-  if (isImage(p.mediaType)) return [{ type: "text", text: unseenImage(ai, ref) }];
+  if (isImage(p.mediaType)) {
+    // Plan B interno: nadie con visión la leyó; el lector del servidor saca el texto que trae (OCR).
+    const f = await files.read(userId, p.id);
+    const read = f ? await ocrImage(f.bytes, `${userId}:${p.id}`) : null;
+    return [{ type: "text", text: read ? ocrText(ref, read.text) : unseenImage(ai, ref) }];
+  }
   if (p.mediaType.startsWith("audio/")) return [{ type: "text", text: await audio(deps, userId, p, signal) }];
 
   // Una hoja corta va completa; de una larga, sus columnas y un ejemplo: lo demás se consulta con su herramienta.
