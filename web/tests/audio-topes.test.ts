@@ -195,7 +195,7 @@ describe("lo que se transcribe", () => {
     const hub = createAiHub({ config: loadConfig(env), store: t.store, env, fetch: fakeFetch(), factory: fakeFactory([]) });
     await hub.ready;
     const user = await t.store.createUser("Persona", null, "usuario");
-    await hub.connect("openai", { key: KEYS.openai }, user.id);
+    await hub.add({ provider: "openai", key: KEYS.openai }, user.id);
     const go = (seconds: number) => hub.transcribe!(user.id, new Uint8Array([1, 2, 3]), "audio/webm", "", new AbortController().signal, seconds);
     await go(10);
     const day = async () => (await t.store.aiUsage(new Date().toLocaleDateString("en-CA", { timeZone: "America/Bogota" }))).filter((r) => r.userId === user.id && r.purpose === "dictado");

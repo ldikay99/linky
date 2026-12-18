@@ -5,7 +5,8 @@
  */
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Prompt, LanguageModelV4StreamPart, LanguageModelV4Usage } from "@ai-sdk/provider";
 
-export type Candidate = { provider: string; modelId: string; model: LanguageModelV4; reads: (mediaType: string) => boolean };
+/** connection y name: la conexión del panel que la ofrece (varias pueden ser del mismo proveedor). */
+export type Candidate = { provider: string; modelId: string; connection?: string; name?: string; model: LanguageModelV4; reads: (mediaType: string) => boolean };
 export type Used = { input: number; output: number };
 export type UsageSink = (c: Candidate, used: Used) => void;
 

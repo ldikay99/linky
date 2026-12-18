@@ -10,6 +10,9 @@ export const KEYS = {
   deepseek: "sk-deepseek-prueba-1234567890abcd",
   gemini: "AIzaPruebaGemini-1234567890abcdef",
   anthropic: "sk-ant-prueba-1234567890abcdefghij",
+  /** Segundas llaves de proveedores que ya tienen una (varias conexiones por proveedor). */
+  gemini2: "AIzaPruebaGemini2-1234567890abcde",
+  deepseek2: "sk-deepseek-prueba2-1234567890abc",
 };
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -36,25 +39,25 @@ export function fakeFetch(log: string[] = []): typeof fetch {
 const usage = (i: number, o: number) => ({ inputTokens: { total: i, noCache: i, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: o, text: o, reasoning: 0 } });
 const stop = { unified: "stop" as const, raw: "stop" };
 
-export type Call = { provider: string; modelId: string; prompt: unknown };
-/** Modelos simulados por proveedor; los de `down` fallan como un proveedor caído. */
+export type Call = { provider: string; name?: string; modelId: string; prompt: unknown };
+/** Modelos simulados por proveedor; los de `down` (un proveedor o el nombre de una conexión) fallan como caídos. */
 export function fakeFactory(calls: Call[], down = new Set<string>()): ProviderFactory {
   return (row) => {
     const p = row.provider;
     const fail = () => {
-      if (down.has(p)) throw Object.assign(new Error(`${p} caído`), { statusCode: 503 });
+      if (down.has(p) || down.has(row.name)) throw Object.assign(new Error(`${p} caído`), { statusCode: 503 });
     };
     const chat = (modelId: string) =>
       new MockLanguageModelV4({
         provider: p,
         modelId,
         doGenerate: async (o) => {
-          calls.push({ provider: p, modelId, prompt: o.prompt });
+          calls.push({ provider: p, name: row.name, modelId, prompt: o.prompt });
           fail();
           return { content: [{ type: "text", text: `respuesta de ${p}` }], finishReason: stop, usage: usage(10, 5), warnings: [] };
         },
         doStream: async (o) => {
-          calls.push({ provider: p, modelId, prompt: o.prompt });
+          calls.push({ provider: p, name: row.name, modelId, prompt: o.prompt });
           fail();
           const parts = [{ type: "text-start", id: "a" }, { type: "text-delta", id: "a", delta: `respuesta de ${p}` }, { type: "text-end", id: "a" }, { type: "finish", finishReason: stop, usage: usage(100, 20) }];
           return { stream: new ReadableStream({ start: (c) => (parts.forEach((x) => c.enqueue(x as never)), c.close()) }) };

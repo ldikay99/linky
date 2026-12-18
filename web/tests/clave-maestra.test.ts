@@ -128,7 +128,7 @@ async function oneOfEach(store: OpenedStore, ana: string, luis: string) {
   const sheet = await store.addSheet(ana, { nombre: "Cronograma" } as never);
   await store.setSheetShares(ana, sheet, [{ toUser: luis, body: { permiso: "leer" } as never }]);
   await store.setChatSpace(ana, { url: "https://chat.google.com/room/x", name: "Equipo", team: true });
-  await store.saveAiProvider({ provider: "deepseek", secret: { apiKey: "sk-sintetica-0000000000" }, keyHint: "sk-…", location: null, model: "deepseek-chat", models: [], test: null, updatedBy: null });
+  await store.saveAiConnection({ id: "deepseek", provider: "deepseek", name: "DeepSeek", secret: { apiKey: "sk-sintetica-0000000000" }, keyHint: "sk-…", location: null, model: "deepseek-chat", models: [], test: null, updatedBy: null });
   return conv;
 }
 
@@ -143,7 +143,7 @@ describe.each(BACKENDS)("filas que no abren con la clave actual (%s)", (backend)
     const other = await open(baseOf(t), randomBytes(32));
     const bad = await other.unreadableRows();
     expect(bad.grupos.map((g) => g.tabla).sort()).toEqual(SEALED_TABLES.map((x) => x.table).sort());
-    expect(bad.grupos.find((g) => g.tabla === "ai_providers")?.persona).toBeNull();
+    expect(bad.grupos.find((g) => g.tabla === "ai_connections")?.persona).toBeNull();
   });
 
   it("las listas responden sin ellas, se registran una sola vez y el conector pide volver a conectar", async () => {
@@ -165,7 +165,7 @@ describe.each(BACKENDS)("filas que no abren con la clave actual (%s)", (backend)
     await other.addRequest({ fromUser: ana.id, toUser: luis.id, text: "de otra clave", items: [] });
     await other.setChatSpace(ana.id, { url: "https://chat.google.com/room/x", name: "Equipo", team: true });
     await other.saveBridge(ana.id, "huella", { cuenta: "ana@empresa.co", version: 1, problemas: [] });
-    await other.saveAiProvider({ provider: "deepseek", secret: { apiKey: "sk-sintetica-0000000000" }, keyHint: "sk-…", location: null, model: "deepseek-chat", models: [], test: null, updatedBy: null });
+    await other.saveAiConnection({ id: "deepseek", provider: "deepseek", name: "DeepSeek", secret: { apiKey: "sk-sintetica-0000000000" }, keyHint: "sk-…", location: null, model: "deepseek-chat", models: [], test: null, updatedBy: null });
 
     expect((await t.store.listConversations(ana.id)).map((c) => c.id)).toEqual([good]);
     expect(await t.store.listConversations(ana.id)).toHaveLength(1);
@@ -179,7 +179,7 @@ describe.each(BACKENDS)("filas que no abren con la clave actual (%s)", (backend)
     expect(await t.store.requests(ana.id, "enviadas")).toEqual([]);
     expect(await t.store.chatSpace(ana.id)).toBeNull();
     expect(await t.store.bridge(ana.id)).toBeNull();
-    expect(await t.store.aiProviders()).toMatchObject([{ provider: "deepseek", unreadable: true, secret: {} }]);
+    expect(await t.store.aiConnections()).toMatchObject([{ provider: "deepseek", unreadable: true, secret: {} }]);
     // Una vez por fila: la segunda lectura de conversaciones no vuelve a registrar; sin datos, solo tabla y conteos.
     const convNotes = notes.filter((n) => n.tabla === "conversations");
     expect(convNotes).toHaveLength(1);
@@ -215,7 +215,7 @@ describe.each(BACKENDS)("web:mantenimiento -- ilegibles (%s)", (backend) => {
     const good = await t.store.createConversation(ana.id, "buena");
     await other.createConversation(ana.id, "de otra clave");
     await other.addMemory({ id: randomUUID(), userId: ana.id, kind: "fact", conversationId: null, text: "de otra clave", vector: null });
-    await other.saveAiProvider({ provider: "deepseek", secret: { apiKey: "sk-sintetica-0000000000" }, keyHint: "sk-…", location: null, model: "deepseek-chat", models: [], test: null, updatedBy: null });
+    await other.saveAiConnection({ id: "deepseek", provider: "deepseek", name: "DeepSeek", secret: { apiKey: "sk-sintetica-0000000000" }, keyHint: "sk-…", location: null, model: "deepseek-chat", models: [], test: null, updatedBy: null });
     return { t, other, ana, good };
   }
 
@@ -226,7 +226,7 @@ describe.each(BACKENDS)("web:mantenimiento -- ilegibles (%s)", (backend) => {
     const dry = await runMantenimiento(["ilegibles"], { store: t.store, source: "file", backup });
     expect(dry.ok).toBe(true);
     expect(dry.lines.join("\n")).toContain("No abren con la clave actual: 3 fila(s).");
-    expect(dry.lines).toEqual(expect.arrayContaining(["  conversaciones · Ana <ana@empresa.co>: 1 de 2", "  memoria · Ana <ana@empresa.co>: 1 de 1", "  proveedores de IA · plataforma: 1 de 1"]));
+    expect(dry.lines).toEqual(expect.arrayContaining(["  conversaciones · Ana <ana@empresa.co>: 1 de 2", "  memoria · Ana <ana@empresa.co>: 1 de 1", "  conexiones de IA · plataforma: 1 de 1"]));
     expect(dry.lines.at(-1)).toContain("En seco: no se borró nada");
     expect(backups).toEqual([]);
     expect((await t.store.unreadableRows()).grupos).toHaveLength(3);

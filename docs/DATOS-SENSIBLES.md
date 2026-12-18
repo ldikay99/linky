@@ -27,7 +27,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Enlace entrante de un espacio de Google Chat | Secreto | Base de la web (`chat_spaces`) | AES-256-GCM con la clave de quien lo puso; solo `https://chat.googleapis.com`; no se vuelve a mostrar |
 | Dirección secreta iCal de Google Calendar | Secreto | Llavero o bóveda | Igual que el PAT; la web no la devuelve y su clave (`private-…`) se redacta de los errores. Quien la tiene lee el calendario: si se filtra, se restablece en Google Calendar |
 | Clave maestra de la web | Secreto | Llavero, variable de entorno o secreto de Docker (`.secrets/master.key`, `0600`) | Nunca en la base ni en los datos |
-| Llaves de los proveedores de IA (panel del admin) | Secreto | Base de la web (`ai_providers`) | AES-256-GCM con la clave de la plataforma derivada de la maestra y el proveedor como dato asociado; nunca vuelven a salir, solo su comienzo enmascarado |
+| Llaves de las conexiones de IA, varias por proveedor (panel del admin) | Secreto | Base de la web (`ai_connections`) | AES-256-GCM con la clave de la plataforma derivada de la maestra y la conexión como dato asociado; nunca vuelven a salir, solo su comienzo enmascarado |
 | Clave del proveedor de IA por entorno y contraseñas de PostgreSQL | Secreto | Variable de entorno o `.secrets/` (carpeta `0700`) | Fuera de git; montadas como secretos de Docker |
 | Contraseña de la web (`multi`) | Secreto | En la base, solo su hash | argon2id con sal por contraseña |
 | Contraseña inicial de una cuenta | Secreto | En la base, solo su hash (como cualquier contraseña) | La pone el admin o la genera `web:cuentas` y se muestra una vez; la persona la cambia al entrar (`users.must_change_password`) |

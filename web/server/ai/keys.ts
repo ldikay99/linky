@@ -95,7 +95,7 @@ export async function testKey(provider: AiProvider, secret: AiSecret, deps: { fe
 }
 
 /** Saldo del proveedor si su API lo informa (DeepSeek); si no, el aviso para revisarlo en su consola. */
-export async function balanceOf(provider: AiProvider, secret: AiSecret, deps: { fetch?: Fetch } = {}): Promise<AiBalance> {
+export async function balanceOf(provider: AiProvider, secret: AiSecret, deps: { fetch?: Fetch } = {}): Promise<Omit<AiBalance, "id" | "name">> {
   const base = { provider, label: AI_LABEL[provider] };
   if (!hasCap(provider, "balance")) return { ...base, available: null, balances: [], message: AI_MSG.noBalance };
   try {

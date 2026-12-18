@@ -40,17 +40,19 @@ async function hubOnStore(opts: { down?: Set<string>; env?: NodeJS.ProcessEnv; b
 }
 
 describe("panel de proveedores: solo el administrador", () => {
-  it("la persona recibe 403 en cada ruta de proveedores (ver, conectar, probar, quitar, elegir, saldo, consumo) y nunca ve una llave", async () => {
+  it("la persona recibe 403 en cada ruta de proveedores (ver, agregar, editar, probar, hacer principal, quitar, elegir, saldo, consumo) y nunca ve una llave", async () => {
     const calls: Call[] = [];
     const a = await makeApp("sqlite", "multi", {}, FAST, true, { aiFor: (store, config) => createAiHub({ config, store, fetch: fakeFetch(), factory: fakeFactory(calls) }) });
     const admin = await bootstrapAdmin(a);
     const { browser: member } = await addMember(a, admin, "miembro@empresa.co");
-    expect((await admin.req("POST", "/api/admin/ai/providers/deepseek", { key: KEYS.deepseek })).status).toBe(200);
+    expect((await admin.req("POST", "/api/admin/ai/connections", { provider: "deepseek", key: KEYS.deepseek })).status).toBe(200);
     const attempts: Array<["GET" | "POST" | "PATCH" | "DELETE", string, unknown?]> = [
       ["GET", "/api/admin/ai"],
-      ["POST", "/api/admin/ai/providers/openai", { key: KEYS.openai }],
-      ["POST", "/api/admin/ai/providers/deepseek/test"],
-      ["DELETE", "/api/admin/ai/providers/deepseek"],
+      ["POST", "/api/admin/ai/connections", { provider: "openai", key: KEYS.openai }],
+      ["PATCH", "/api/admin/ai/connections/deepseek", { name: "Otro nombre" }],
+      ["POST", "/api/admin/ai/connections/deepseek/test"],
+      ["POST", "/api/admin/ai/connections/deepseek/main"],
+      ["DELETE", "/api/admin/ai/connections/deepseek"],
       ["PATCH", "/api/admin/ai/settings", { chat: "deepseek", vision: "auto", embed: "auto", dictation: "auto", fallback: true }],
       ["GET", "/api/admin/ai/balance"],
       ["GET", "/api/admin/ai/usage"],
@@ -63,7 +65,7 @@ describe("panel de proveedores: solo el administrador", () => {
     }
     // Nada cambió por los intentos de la persona: sigue solo DeepSeek, con su llave.
     const view = (await admin.req("GET", "/api/admin/ai")).body as unknown as AiAdminView;
-    expect(view.providers.map((p) => p.id)).toEqual(["deepseek"]);
+    expect(view.connections.map((p) => p.id)).toEqual([expect.stringMatching(/^deepseek-[0-9a-f]{8}$/)]);
     // La sesión de la persona dice qué asistente hay, nunca la llave.
     const s = await member.req("GET", "/api/session");
     expect(s.body.ai).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
@@ -76,24 +78,24 @@ describe("panel de proveedores: solo el administrador", () => {
   it("la llave se prueba al guardarla: si el proveedor la rechaza no se guarda; si sirve, se guarda cifrada y solo se ve su comienzo", async () => {
     const a = await makeApp("sqlite", "multi", {}, FAST, true, { aiFor: (store, config) => createAiHub({ config, store, fetch: fakeFetch(), factory: fakeFactory([]) }) });
     const admin = await bootstrapAdmin(a);
-    const bad = await admin.req("POST", "/api/admin/ai/providers/openai", { key: "sk-otra-llave-que-no-sirve-000000" });
+    const bad = await admin.req("POST", "/api/admin/ai/connections", { provider: "openai", key: "sk-otra-llave-que-no-sirve-000000" });
     expect(bad.status).toBe(422);
     expect(bad.body.error).toBe(AI_MSG.rejected);
-    expect(((await admin.req("GET", "/api/admin/ai")).body as unknown as AiAdminView).providers).toEqual([]);
+    expect(((await admin.req("GET", "/api/admin/ai")).body as unknown as AiAdminView).connections).toEqual([]);
 
-    const ok = await admin.req("POST", "/api/admin/ai/providers/openai", { key: KEYS.openai });
+    const ok = await admin.req("POST", "/api/admin/ai/connections", { provider: "openai", key: KEYS.openai });
     expect(ok.status).toBe(200);
     expect(ok.raw).not.toContain(KEYS.openai);
     const view = ok.body.view as unknown as AiAdminView;
-    expect(view.providers[0]).toMatchObject({ id: "openai", keyHint: "sk-op••••••", model: "gpt-6.2-sol", test: { ok: true } });
-    expect(view.providers[0].models).toEqual(["gpt-6.2-sol", "gpt-6.1-terra"]); // solo los de conversación
+    expect(view.connections[0]).toMatchObject({ provider: "openai", name: "OpenAI", keyHint: "sk-op••••••", model: "gpt-6.2-sol", test: { ok: true } });
+    expect(view.connections[0].models).toEqual(["gpt-6.2-sol", "gpt-6.1-terra"]); // solo los de conversación
     expect(view.source).toBe("db");
     // En la base la llave no queda en claro (ni en el archivo de SQLite ni en la auditoría).
     const db = readFileSync(path.join(a.t.dir, "linky-web.db"));
     expect(db.includes(Buffer.from(KEYS.openai))).toBe(false);
     expect(JSON.stringify(await a.store.auditEntries(50))).not.toContain(KEYS.openai);
     // Volver a probar la guardada.
-    const again = await admin.req("POST", "/api/admin/ai/providers/openai/test", {});
+    const again = await admin.req("POST", `/api/admin/ai/connections/${view.connections[0].id}/test`, {});
     expect(again.body).toMatchObject({ ok: true });
   });
 });
@@ -101,12 +103,13 @@ describe("panel de proveedores: solo el administrador", () => {
 describe("proveedores: modelos sin reiniciar y plan B", () => {
   it("el admin cambia el modelo y el principal, y el chat lo usa en el acto", async () => {
     const { hub, calls, user } = await hubOnStore();
-    expect((await hub.connect("deepseek", { key: KEYS.deepseek }, user.id)).ok).toBe(true);
+    const added = await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
+    expect(added.ok).toBe(true);
     expect(hub.status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
-    expect((await hub.connect("deepseek", { model: "deepseek-v4-pro" }, user.id)).ok).toBe(true);
+    expect((await hub.edit(added.id!, { model: "deepseek-v4-pro" }, user.id)).ok).toBe(true);
     expect(hub.status.model).toBe("deepseek-v4-pro");
-    expect((await hub.connect("deepseek", { model: "no-existe" }, user.id)).ok).toBe(false);
-    await hub.connect("anthropic", { key: KEYS.anthropic }, user.id);
+    expect((await hub.edit(added.id!, { model: "no-existe" }, user.id)).ok).toBe(false);
+    await hub.add({ provider: "anthropic", key: KEYS.anthropic }, user.id);
     expect((await hub.saveSettings({ chat: "anthropic", vision: "auto", embed: "auto", dictation: "auto", fallback: true }, user.id)).ok).toBe(true);
     const r = await generateText({ model: hub.modelFor!(user.id, "chat")!, prompt: "hola" });
     expect(r.text).toBe("respuesta de anthropic");
@@ -117,8 +120,8 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
 
   it("si el principal falla, responde el siguiente conectado y el consumo queda a nombre de la persona con quien respondió", async () => {
     const { hub, t, user } = await hubOnStore({ down: new Set(["deepseek"]) });
-    await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);
-    await hub.connect("openai", { key: KEYS.openai }, user.id);
+    await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
+    await hub.add({ provider: "openai", key: KEYS.openai }, user.id);
     expect(hub.status.provider).toBe("deepseek");
     const r = await generateText({ model: hub.modelFor!(user.id, "chat")!, prompt: "hola" });
     expect(r.text).toBe("respuesta de openai");
@@ -131,12 +134,12 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
 
   it("imágenes: DeepSeek no las lee y otro proveedor con visión las lee por él; sin ninguno, plan B", async () => {
     const { hub, user, t, config, calls } = await hubOnStore();
-    await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);
+    await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
     expect(hub.readsNatively!("image/png")).toBe(false);
     const png = { id: "f1", name: "captura.png", mediaType: "image/png", bytes: new Uint8Array([0x89, 0x50, 0x4e, 0x47]) };
     expect(await hub.readAttachment!(user.id, png)).toBeNull(); // plan B: el texto que extrae Linky
 
-    await hub.connect("gemini", { key: KEYS.gemini }, user.id);
+    await hub.add({ provider: "gemini", key: KEYS.gemini }, user.id);
     expect(hub.status.provider).toBe("deepseek"); // el principal no cambia al conectar otro
     expect((await hub.view()).routes.vision).toMatchObject({ provider: "gemini", model: "gemini-3.8-flash" });
 
@@ -167,12 +170,12 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
 
   it("memoria: vectores del proveedor que los tiene; sin ninguno, búsqueda por palabras; el consumo se anota", async () => {
     const { hub, user, t } = await hubOnStore();
-    await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);
+    await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
     const memory = createMemory(t.store, () => hub.embedder, (u, n) => hub.embedUsed!(u, n));
     expect(hub.embedder).toBeNull();
     expect(memory.semantic).toBe(false);
     expect((await hub.view()).routes.embed).toMatchObject({ provider: null, fallback: "Búsqueda por palabras" });
-    await hub.connect("openai", { key: KEYS.openai }, user.id);
+    await hub.add({ provider: "openai", key: KEYS.openai }, user.id);
     expect(memory.semantic).toBe(true); // sin reiniciar
     expect((await memory.remember(user.id, "Prefiere las Tasks con título corto")).ok).toBe(true);
     await settle();
@@ -183,10 +186,10 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
 
   it("dictado: en el servidor si hay un proveedor que transcribe (y el siguiente si falla); si no, el del navegador", async () => {
     const { hub, user } = await hubOnStore({ down: new Set(["openai"]) });
-    await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);
+    await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
     expect(hub.dictation).toBe("browser");
-    await hub.connect("openai", { key: KEYS.openai }, user.id);
-    await hub.connect("gemini", { key: KEYS.gemini }, user.id);
+    await hub.add({ provider: "openai", key: KEYS.openai }, user.id);
+    await hub.add({ provider: "gemini", key: KEYS.gemini }, user.id);
     expect(hub.dictation).toBe("server");
     expect(await hub.transcribe!(user.id, new Uint8Array([1, 2, 3]), "audio/webm", "", new AbortController().signal, 3)).toBe("dictado con gemini");
     await hub.saveSettings({ chat: "deepseek", vision: "auto", embed: "auto", dictation: "browser", fallback: true }, user.id);
@@ -197,8 +200,8 @@ describe("proveedores: modelos sin reiniciar y plan B", () => {
 describe("saldo y consumo por persona", () => {
   it("saldo de DeepSeek por su API; los demás dicen dónde revisarlo", async () => {
     const { hub, user, log } = await hubOnStore();
-    await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);
-    await hub.connect("anthropic", { key: KEYS.anthropic }, user.id);
+    await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
+    await hub.add({ provider: "anthropic", key: KEYS.anthropic }, user.id);
     const b = await hub.balances();
     expect(b.find((x) => x.provider === "deepseek")).toMatchObject({ available: true, balances: [{ currency: "USD", total: 12.34 }], message: null });
     expect(b.find((x) => x.provider === "anthropic")).toMatchObject({ available: null, message: AI_MSG.noBalance });
@@ -211,7 +214,7 @@ describe("saldo y consumo por persona", () => {
     const a = await makeApp("sqlite", "multi", {}, FAST, true, { aiFor: (store, config) => (hub = createAiHub({ config, store, fetch: fakeFetch(), factory: fakeFactory(calls) })) });
     const admin = await bootstrapAdmin(a);
     const { user } = await addMember(a, admin, "ana@empresa.co", "Ana Pérez");
-    await admin.req("POST", "/api/admin/ai/providers/deepseek", { key: KEYS.deepseek });
+    await admin.req("POST", "/api/admin/ai/connections", { provider: "deepseek", key: KEYS.deepseek });
     await generateText({ model: hub.modelFor!(user.id, "chat")!, prompt: "registra mi día" });
     await generateText({ model: hub.modelFor!(user.id, "resumen")!, prompt: "resume" });
     await settle();
@@ -236,24 +239,24 @@ describe("compatibilidad: sin proveedores en la base siguen las variables de ent
     const config = loadConfig(env);
     expect(createAi(config, env).status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
     const calls: Call[] = [];
-    const mock = fakeFactory(calls)({ provider: "deepseek", secret: {}, keyHint: "", location: null, model: "deepseek-flash", models: [], test: null, updatedAt: 0, updatedBy: null }).chat("deepseek-flash");
+    const mock = fakeFactory(calls)({ id: "deepseek", name: "DeepSeek", provider: "deepseek", secret: {}, keyHint: "", location: null, model: "deepseek-flash", models: [], test: null, updatedAt: 0, updatedBy: null }).chat("deepseek-flash");
     const base: Ai = { ...createAi(config, env), model: mock };
     const hub = createAiHub({ config, store: t0.store, env, base, fetch: fakeFetch(), factory: fakeFactory(calls) });
     await hub.ready;
     const user = await t0.store.createUser("Dueña", null, "owner");
     expect(hub.status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
     const view = await hub.view();
-    expect(view).toMatchObject({ source: "env", env: { provider: "deepseek", model: "deepseek-flash" }, providers: [] });
+    expect(view).toMatchObject({ source: "env", env: { provider: "deepseek", model: "deepseek-flash" }, connections: [] });
     expect(view.routes.vision).toMatchObject({ provider: null, fallback: "El texto que Linky extrae de cada adjunto" });
     expect((await hub.balances())[0]).toMatchObject({ provider: "deepseek", balances: [{ currency: "USD", total: 12.34 }] });
     expect((await generateText({ model: hub.modelFor!(user.id, "chat")!, prompt: "hola" })).text).toBe("respuesta de deepseek");
     await settle();
     expect(await t0.store.aiUsage("2000-01-01")).toEqual([expect.objectContaining({ provider: "deepseek", model: "deepseek-flash", purpose: "chat" })]);
 
-    await hub.connect("gemini", { key: KEYS.gemini }, user.id);
+    await hub.add({ provider: "gemini", key: KEYS.gemini }, user.id);
     expect(hub.status).toEqual({ configured: true, provider: "gemini", model: "gemini-3.8-flash" });
     expect((await hub.view()).source).toBe("db");
-    await hub.disconnect("gemini");
+    await hub.remove((await hub.view()).connections[0].id);
     expect(hub.status).toEqual({ configured: true, provider: "deepseek", model: "deepseek-flash" });
     expect((await hub.view()).source).toBe("env");
   });
@@ -261,7 +264,7 @@ describe("compatibilidad: sin proveedores en la base siguen las variables de ent
   it("un solo proveedor por entorno: si ve imágenes también lee las hojas escaneadas; si no, se sabe", async () => {
     const reader = async (provider: "anthropic" | "deepseek") => {
       const calls: Call[] = [];
-      const model = fakeFactory(calls)({ provider, secret: {}, keyHint: "", location: null, model: "m", models: [], test: null, updatedAt: 0, updatedBy: null }).chat("m");
+      const model = fakeFactory(calls)({ id: provider, name: provider, provider, secret: {}, keyHint: "", location: null, model: "m", models: [], test: null, updatedAt: 0, updatedBy: null }).chat("m");
       const base: Ai = { status: { configured: true, provider, model: "m" }, model, transcriber: null, embedder: null, problem: null };
       const { hub, user } = await hubOnStore({ base });
       return { sees: hub.sees!("image/jpeg"), said: await hub.readAttachment!(user.id, { id: "f#p1", name: "acta.pdf, página 1", mediaType: "image/jpeg", bytes: new Uint8Array([0xff, 0xd8, 0xff]) }) };
@@ -272,14 +275,14 @@ describe("compatibilidad: sin proveedores en la base siguen las variables de ent
 
   it("con otra clave maestra las llaves guardadas no abren: sigue el entorno y el panel lo dice", async () => {
     const { hub, t, user } = await hubOnStore();
-    await hub.connect("deepseek", { key: KEYS.deepseek }, user.id);
+    await hub.add({ provider: "deepseek", key: KEYS.deepseek }, user.id);
     await t.store.close();
     const other = await openTestStore("sqlite", { dir: t.dir, keys: new KeyRing(randomBytes(32)) });
     const config = loadConfig({ LINKY_WEB_DATA_DIR: t.dir, LINKY_WEB_TENANCY: "single" });
     const again = createAiHub({ config, store: other.store, env: {}, fetch: fakeFetch(), factory: fakeFactory([]) });
     await again.ready;
     expect(again.status.configured).toBe(false);
-    expect((await again.view()).problem).toMatch(/No se pudieron leer los proveedores/);
+    expect((await again.view()).problem).toMatch(/No se pudieron leer las conexiones/);
   });
 
   it("LINKY_AI_PROVIDER=gemini es el mismo Gemini de siempre (google)", () => {

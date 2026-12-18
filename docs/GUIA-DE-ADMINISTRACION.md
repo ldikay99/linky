@@ -48,8 +48,12 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
    confianza (Windows, como administrador: `certutil -addstore -f Root linky-ca.crt`, o por directiva de grupo). Con un
    certificado de la empresa no se instala nada: copia `linky.crt` (con la cadena) y `linky.key` en `.secrets/tls/`, pon
    `LINKY_TLS="/certs/linky.crt /certs/linky.key"` en `.env.servidor` y vuelve a correr `./servidor.sh instalar`.
-3. **Inteligencia artificial.** Conecta el proveedor en el panel **Inteligencia artificial**, o en `.env.servidor` con la
-   clave en `.secrets/ai.key`. El panel manda sobre el archivo.
+3. **Inteligencia artificial.** Agrega las conexiones en el panel **Inteligencia artificial**, o en `.env.servidor` con la
+   clave en `.secrets/ai.key`. El panel manda sobre el archivo. Cada proveedor admite varias conexiones, cada una con su
+   nombre, llave y modelo (por ejemplo «Producción» y «Pruebas»): **Agregar**, **Editar** (una llave nueva se prueba antes
+   de reemplazar la guardada), **Hacer principal** y **Quitar** (con confirmación). La principal responde la conversación y
+   las demás la respaldan, en el orden de la lista, si falla por saldo, cuota, llave o caída. Cada conexión muestra su saldo
+   (donde el proveedor lo informa) y su consumo.
 4. **Google.** Publica el [puente](#puente-de-google) (sin Google Cloud) o activa [Continuar con Google](#continuar-con-google).
 5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
    núcleo; las demás esperan turno. Los procesos quedan listos un par de minutos para la misma persona (unos 80 MB cada uno) y salen

@@ -11,6 +11,7 @@ import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { openSecret as openVaultSecret } from "../../../agent/lib/security/vaultStore.js";
 import { PLATFORM, UnreadableError, type KeyRing, type MasterKey, type Purpose } from "../security/crypto.js";
+import { aiConnectionAad } from "./ai.js";
 import type { Run } from "./work.js";
 
 type Row = Record<string, unknown>;
@@ -67,7 +68,7 @@ export const SEALED_TABLES: SealedTable[] = [
   one("sheets", "hojas", "sheet"),
   one("sheet_shares", "hojas compartidas", "sheet-share", "from_user"),
   { table: "chat_spaces", label: "enlace de Google Chat", owner: "user_id", key: ["user_id"], cols: [{ col: "body", aad: (r) => `chat-space:${String(r.user_id)}` }] },
-  { table: "ai_providers", label: "proveedores de IA", owner: null, key: ["provider"], cols: [{ col: "secret", aad: (r) => `ai-provider:${String(r.provider)}`, purpose: "ai-keys" }] },
+  { table: "ai_connections", label: "conexiones de IA", owner: null, key: ["id"], cols: [{ col: "secret", aad: (r) => aiConnectionAad(String(r.id)), purpose: "ai-keys" }] },
 ];
 
 /** Sin persona (lo de la plataforma): no tiene dueña ni Row Level Security. */

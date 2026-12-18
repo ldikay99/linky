@@ -2,7 +2,7 @@
  * Cliente de la API: mismo origen, cookie de sesión (httpOnly) y encabezado CSRF en cada escritura.
  * Si la sesión venció o cambió el token CSRF, se renueva una vez y se reintenta (la persona no ve nada).
  */
-import type { AiAdminView, AiBalance, AiConnectInput, AiProvider, AiSettings, AiUsageReport } from "../../shared/ai";
+import type { AiAddInput, AiAdminView, AiBalance, AiConnectInput, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
@@ -135,9 +135,11 @@ export const api = {
   platform: () => request<PlatformHealth>("GET", "/api/admin/platform"),
   // Proveedores de IA (solo admin): la llave viaja una vez al guardarla y nunca vuelve.
   aiAdmin: () => request<AiAdminView>("GET", "/api/admin/ai"),
-  aiConnect: (p: AiProvider, input: AiConnectInput) => request<{ ok: true; message: string; view: AiAdminView }>("POST", `/api/admin/ai/providers/${p}`, input),
-  aiTest: (p: AiProvider) => request<{ ok: boolean; message: string; view: AiAdminView }>("POST", `/api/admin/ai/providers/${p}/test`, {}),
-  aiRemove: (p: AiProvider) => request<{ ok: true; view: AiAdminView }>("DELETE", `/api/admin/ai/providers/${p}`),
+  aiAdd: (input: AiAddInput) => request<{ ok: true; message: string; id: string; view: AiAdminView }>("POST", "/api/admin/ai/connections", input),
+  aiEdit: (id: string, input: AiConnectInput) => request<{ ok: true; message: string; view: AiAdminView }>("PATCH", `/api/admin/ai/connections/${id}`, input),
+  aiTest: (id: string) => request<{ ok: boolean; message: string; view: AiAdminView }>("POST", `/api/admin/ai/connections/${id}/test`, {}),
+  aiMain: (id: string) => request<{ ok: true; message: string; view: AiAdminView }>("POST", `/api/admin/ai/connections/${id}/main`, {}),
+  aiRemove: (id: string) => request<{ ok: true; view: AiAdminView }>("DELETE", `/api/admin/ai/connections/${id}`),
   aiSettings: (s: AiSettings) => request<{ ok: true; message: string; view: AiAdminView }>("PATCH", "/api/admin/ai/settings", s),
   aiBalance: () => request<AiBalance[]>("GET", "/api/admin/ai/balance"),
   aiUsage: (days: number) => request<AiUsageReport>("GET", `/api/admin/ai/usage?days=${days}`),

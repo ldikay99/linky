@@ -736,6 +736,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0015 | `file_docs` con cuerpo cifrado y llave compuesta a `files` | Lo mismo, con RLS, y los tipos de adjunto que faltaban en el `CHECK` de `files.kind` |
 | Migración 0017 | `connect_codes`, `google_bridges`, `google_data`, `google_tasks`, `sheets`, `sheet_shares`, `chat_spaces` y `platform_settings`; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS; `google.account` y `google.chat-webhook` en la lista fija de `secret_access.secret` |
 | Migración 0018 | Sin cambios | `github.token` en la lista fija de `secret_access.secret` |
+| Migración 0019 | `ai_connections` (varias conexiones de IA por proveedor, con nombre y orden) reemplaza a `ai_providers`, y `ai_usage` suma `connection` a su llave | Lo mismo, con `bigint`, `jsonb` y `timestamptz`; la llave de cada proveedor pasa tal cual como su primera conexión |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

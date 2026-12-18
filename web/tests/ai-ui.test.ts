@@ -1,7 +1,7 @@
 /**
  * Inteligencia artificial desde la interfaz compilada, en un Chrome o Edge sin ventana, con el servidor real y los
- * proveedores simulados (sin créditos ni red). El admin conecta DeepSeek y Gemini con su llave (se prueba al guardarla y
- * solo se ve su comienzo), cambia el modelo, ve quién hace cada tarea, el saldo y el consumo por persona; la persona no
+ * proveedores simulados (sin créditos ni red). El admin agrega varias conexiones (dos de DeepSeek y una de Gemini) con su llave (se prueba al guardarla y
+ * solo se ve su comienzo), las edita, hace principal a una, quita otra, ve quién hace cada tarea, el saldo y el consumo por conexión y por persona; la persona no
  * ve el panel. Sin Chrome ni Edge se salta. Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -125,33 +125,65 @@ describe("inteligencia artificial desde la interfaz (navegador sin ventana)", ()
     await page.locator("button.user-btn").click();
     await page.getByRole("menuitem", { name: "Inteligencia artificial" }).click();
     const panel = page.getByRole("dialog", { name: "Inteligencia artificial" });
-    const card = (name: string) => panel.locator(".ai-provider", { hasText: name });
+    const card = (name: string) => panel.locator(`.ai-provider[aria-label="${name}"]`);
+    const addBar = panel.locator(".ai-add");
+    /** Abre el formulario de una conexión nueva del proveedor. */
+    const startAdd = async (provider: string) => {
+      await choose(addBar.getByRole("combobox"), provider);
+      await addBar.getByRole("button", { name: "Agregar" }).click();
+    };
 
     // Una llave que el proveedor rechaza no se guarda.
-    await card("DeepSeek").getByRole("button", { name: "Conectar" }).click();
-    await panel.getByLabel("Llave de DeepSeek").fill("sk-llave-que-no-sirve-000000000");
-    await panel.getByRole("button", { name: "Guardar y probar" }).click();
+    await startAdd("DeepSeek");
+    const addForm = panel.getByRole("form", { name: "Agregar conexión de DeepSeek" });
+    await addForm.getByLabel("Nombre").fill("Producción");
+    await addForm.getByLabel("Llave de DeepSeek").fill("sk-llave-que-no-sirve-000000000");
+    await addForm.getByRole("button", { name: "Agregar" }).click();
     await panel.getByText("El proveedor rechazó la llave").waitFor();
+    expect(await panel.locator(".ai-provider").count()).toBe(0);
     // La buena se prueba, se guarda y solo se ve su comienzo.
-    await panel.getByLabel("Llave de DeepSeek").fill(KEYS.deepseek);
-    await panel.getByRole("button", { name: "Guardar y probar" }).click();
-    await card("DeepSeek").getByText("Llave válida: 2 modelos disponibles.").waitFor();
-    expect(await card("DeepSeek").innerText()).toContain("sk-de••••••");
-    await card("Gemini").getByRole("button", { name: "Conectar" }).click();
+    await addForm.getByLabel("Llave de DeepSeek").fill(KEYS.deepseek);
+    await addForm.getByRole("button", { name: "Agregar" }).click();
+    await card("Producción").getByText("Llave válida: 2 modelos disponibles.").waitFor();
+    expect(await card("Producción").innerText()).toContain("sk-de••••••");
+    expect(await card("Producción").innerText()).toContain("Principal");
+    // Una segunda de DeepSeek (otra llave, otro nombre) y una de Gemini sin nombre: queda de respaldo, en orden.
+    await startAdd("DeepSeek");
+    await panel.getByLabel("Nombre").fill("Pruebas");
+    await panel.getByLabel("Llave de DeepSeek").fill(KEYS.deepseek2);
+    await panel.getByRole("form").getByRole("button", { name: "Agregar" }).click();
+    await card("Pruebas").getByText("Respaldo 1").waitFor();
+    await startAdd("Gemini");
     await panel.getByLabel("Llave de Gemini").fill(KEYS.gemini);
-    await panel.getByRole("button", { name: "Guardar y probar" }).click();
-    await card("Gemini").getByText(/Llave válida/).waitFor();
+    await panel.getByRole("form").getByRole("button", { name: "Agregar" }).click();
+    await card("Gemini").getByText("Respaldo 2").waitFor();
     expect(await panel.innerText()).not.toContain(KEYS.deepseek);
     expect(await panel.innerText()).not.toContain(KEYS.gemini);
+    expect(await panel.locator(".ai-provider").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Producción", "Pruebas", "Gemini"]);
 
-    // Modelo de DeepSeek y tareas: DeepSeek conversa; Gemini lee las imágenes y hace la memoria.
-    await choose(card("DeepSeek").getByLabel("Modelo de conversación"), "deepseek-v4-pro");
-    await panel.getByText("Ahora: DeepSeek · deepseek-v4-pro").waitFor();
+    // Editar: una llave nueva mala no reemplaza la guardada; el nombre y el modelo sí cambian, sin reiniciar.
+    await card("Pruebas").getByRole("button", { name: "Editar" }).click();
+    const edit = panel.getByRole("form", { name: "Editar Pruebas" });
+    await edit.getByLabel("Llave de DeepSeek").fill("sk-llave-que-no-sirve-000000000");
+    await edit.getByRole("button", { name: "Guardar" }).click();
+    await edit.getByText("El proveedor rechazó la llave").waitFor();
+    await edit.getByLabel("Llave de DeepSeek").fill("");
+    await edit.getByLabel("Nombre").fill("Staging");
+    await choose(edit.getByLabel("Modelo de conversación"), "deepseek-v4-pro");
+    await edit.getByRole("button", { name: "Guardar" }).click();
+    await card("Staging").getByText("deepseek-v4-pro").waitFor();
+
+    // Hacer principal: pasa al primer lugar, la conversación la usa y la anterior queda de respaldo.
+    await card("Staging").getByRole("button", { name: "Hacer principal" }).click();
+    await panel.getByText("Ahora: Staging · deepseek-v4-pro").waitFor();
     expect(hub.status.model).toBe("deepseek-v4-pro"); // sin reiniciar
+    await card("Staging").getByText("Principal").waitFor();
+    await card("Producción").getByText("Respaldo 1").waitFor();
+    expect(await panel.locator(".ai-provider").evaluateAll((els) => els.map((e) => e.getAttribute("aria-label")))).toEqual(["Staging", "Producción", "Gemini"]);
     expect(await panel.locator(".platform__card", { hasText: "Leer imágenes y documentos" }).innerText()).toMatch(/Ahora:\s*Gemini/);
     expect(await panel.locator(".platform__card", { hasText: "Memoria" }).innerText()).toMatch(/Ahora:\s*Gemini/);
 
-    // Consumo de la persona y saldo.
+    // Consumo de la persona (por persona y por conexión) y saldo de cada conexión.
     const ana = (await a.store.userByEmail("ana@ejemplo.com"))!;
     await generateText({ model: hub.modelFor!(ana.id, "chat")!, prompt: "registra mi día" });
     await new Promise((r) => setTimeout(r, 50));
@@ -159,8 +191,17 @@ describe("inteligencia artificial desde la interfaz (navegador sin ventana)", ()
     const usage = panel.getByRole("table");
     await usage.getByRole("row", { name: /Ana Pérez/ }).waitFor();
     expect(await usage.getByRole("row", { name: /Ana Pérez/ }).innerText()).toMatch(/1\s+10\s+5/);
-    await panel.getByText("12,34 USD").waitFor();
+    await card("Staging").getByText("Consumo 7 días: 1 llamada, 15 tokens").waitFor();
+    await card("Producción").getByText("Consumo 7 días: sin uso").waitFor();
+    await card("Staging").getByText("Saldo 12,34 USD").waitFor();
     await shot(page, "ia-panel-admin");
+
+    // Quitar pide confirmación; al quitar la principal, la siguiente pasa a ser principal.
+    await card("Staging").getByRole("button", { name: "Quitar" }).click();
+    await page.getByRole("button", { name: "Quitar", exact: true }).last().click();
+    await card("Producción").getByText("Principal").waitFor();
+    expect(await card("Staging").count()).toBe(0);
+    expect(hub.status.model).toBe("deepseek-flash");
     await page.keyboard.press("Escape");
 
     // La persona no tiene el panel.

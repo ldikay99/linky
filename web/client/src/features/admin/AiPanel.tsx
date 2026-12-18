@@ -1,18 +1,21 @@
 /**
- * Inteligencia artificial (solo admin): conectar proveedores con su llave (se prueba al guardarla, va cifrada y no se
- * vuelve a mostrar), elegir qué usa cada tarea en toda la plataforma sin reiniciar, ver el saldo y el consumo por persona.
- * El servidor vuelve a validar el rol en cada ruta.
+ * Inteligencia artificial (solo admin): varias conexiones por proveedor (cada una con su nombre, su llave, su modelo, su
+ * prueba, su saldo y su consumo). Las acciones son las mismas en todas: Agregar, Editar (se prueba antes de reemplazar la
+ * llave), Hacer principal y Quitar. La principal responde y las demás respaldan en orden. También: qué usa cada tarea en
+ * toda la plataforma sin reiniciar y el consumo por persona. El servidor vuelve a validar el rol en cada ruta.
  */
 import { useCallback, useEffect, useState } from "react";
 import {
   AI_LABEL,
   AI_PROVIDERS,
   AI_PURPOSE_LABEL,
+  AI_MSG,
   aiConnectSchema,
   hasCap,
   type AiAdminView,
   type AiBalance,
   type AiCapability,
+  type AiConnectionView,
   type AiProvider,
   type AiRoute,
   type AiSettings,
@@ -32,7 +35,7 @@ const money = (n: number, currency: string) => `${n.toLocaleString("es-CO", { mi
 function RouteLine({ route }: { route: AiRoute }) {
   return route.provider ? (
     <p className="ai-route">
-      <Icon name="check" size={14} /> Ahora: <strong>{AI_LABEL[route.provider] ?? route.provider}</strong>
+      <Icon name="check" size={14} /> Ahora: <strong>{route.name ?? AI_LABEL[route.provider] ?? route.provider}</strong>
       {route.model ? <span className="muted"> · {route.model}</span> : null}
     </p>
   ) : (
@@ -42,27 +45,38 @@ function RouteLine({ route }: { route: AiRoute }) {
   );
 }
 
-/** Formulario para conectar un proveedor o cambiar su llave. */
-function ConnectForm({ provider, onDone, onCancel }: { provider: AiProvider; onDone: (v: AiAdminView, message: string) => void; onCancel: () => void }) {
+/** Agregar una conexión nueva de un proveedor o editar una que ya existe (la llave vacía conserva la guardada). */
+function ConnectionForm({ provider, existing, onDone, onCancel }: { provider: AiProvider; existing?: AiConnectionView; onDone: (v: AiAdminView, message: string) => void; onCancel: () => void }) {
+  const [name, setName] = useState(existing?.name ?? "");
   const [key, setKey] = useState("");
   const [credentials, setCredentials] = useState("");
-  const [location, setLocation] = useState("us-central1");
+  const [location, setLocation] = useState(existing?.location ?? "us-central1");
+  const [model, setModel] = useState(existing?.model ?? "");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const vertex = provider === "vertex";
+  const secretField = vertex ? "credentials" : "key";
 
   const save = async () => {
-    const v = aiConnectSchema.safeParse(vertex ? { credentials, location } : { key });
+    const fresh = vertex ? credentials.trim() : key.trim();
+    if (!existing && !fresh) return setErrors({ [secretField]: vertex ? AI_MSG.vertexJson : AI_MSG.keyRequired });
+    const input = {
+      ...(name.trim() ? { name } : {}),
+      ...(fresh ? (vertex ? { credentials } : { key }) : {}),
+      ...(vertex && (!existing || location !== existing.location) ? { location } : {}),
+      ...(existing && model && model !== existing.model ? { model } : {}),
+    };
+    const v = aiConnectSchema.safeParse(input);
     if (!v.success) return setErrors(fieldErrors(v.error));
     setErrors({});
     setBusy(true);
     try {
-      const r = await api.aiConnect(provider, v.data);
+      const r = existing ? await api.aiEdit(existing.id, v.data) : await api.aiAdd({ ...v.data, provider });
       setKey("");
       setCredentials("");
       onDone(r.view, r.message);
     } catch (e) {
-      setErrors({ [vertex ? "credentials" : "key"]: (e as Error).message });
+      setErrors({ [fresh ? secretField : "name"]: (e as Error).message });
     } finally {
       setBusy(false);
     }
@@ -71,15 +85,23 @@ function ConnectForm({ provider, onDone, onCancel }: { provider: AiProvider; onD
   return (
     <form
       className="ai-connect"
+      aria-label={existing ? `Editar ${existing.name}` : `Agregar conexión de ${AI_LABEL[provider]}`}
       onSubmit={(e) => {
         e.preventDefault();
         void save();
       }}
       noValidate
     >
+      <Field label="Nombre" hint={`Cómo la reconoces en el panel (por ejemplo «Producción» o «Pruebas»). Si lo dejas vacío, se llama ${AI_LABEL[provider]}.`} error={errors.name}>
+        {(id) => <Input id={id} value={name} onChange={(e) => setName(e.target.value)} maxLength={60} />}
+      </Field>
       {vertex ? (
         <>
-          <Field label="JSON de la cuenta de servicio" hint="Google Cloud › IAM › Cuentas de servicio › Claves. Se guarda cifrado." error={errors.credentials}>
+          <Field
+            label="JSON de la cuenta de servicio"
+            hint={existing ? "Déjalo vacío para conservar el guardado. Si lo cambias, se prueba antes de reemplazarlo." : "Google Cloud › IAM › Cuentas de servicio › Claves. Se guarda cifrado."}
+            error={errors.credentials}
+          >
             {(id) => <TextArea id={id} rows={4} value={credentials} spellCheck={false} onChange={(e) => setCredentials(e.target.value)} placeholder='{"type": "service_account", …}' />}
           </Field>
           <Field label="Región" error={errors.location}>
@@ -87,13 +109,22 @@ function ConnectForm({ provider, onDone, onCancel }: { provider: AiProvider; onD
           </Field>
         </>
       ) : (
-        <Field label={`Llave de ${AI_LABEL[provider]}`} hint="Se prueba con el proveedor al guardarla y se guarda cifrada. No se vuelve a mostrar." error={errors.key}>
-          {(id) => <SecretInput id={id} value={key} onChange={setKey} placeholder="Pega la llave aquí" />}
+        <Field
+          label={`Llave de ${AI_LABEL[provider]}`}
+          hint={existing ? "Déjala vacía para conservar la guardada. Si la cambias, se prueba antes de reemplazarla." : "Se prueba con el proveedor al guardarla y se guarda cifrada. No se vuelve a mostrar."}
+          error={errors.key}
+        >
+          {(id) => <SecretInput id={id} value={key} onChange={setKey} placeholder={existing ? "Sin cambios" : "Pega la llave aquí"} />}
+        </Field>
+      )}
+      {existing && (
+        <Field label="Modelo de conversación" error={errors.model}>
+          {(id) => <Select id={id} value={model} onChange={setModel} options={existing.models.map((m) => ({ value: m, label: m }))} />}
         </Field>
       )}
       <div className="ai-connect__actions">
         <Button variant="primary" icon="shield" type="submit" loading={busy}>
-          Guardar y probar
+          {existing ? "Guardar" : "Agregar"}
         </Button>
         <Button variant="ghost" type="button" onClick={onCancel} disabled={busy}>
           Cancelar
@@ -106,7 +137,9 @@ function ConnectForm({ provider, onDone, onCancel }: { provider: AiProvider; onD
 export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [view, setView] = useState<AiAdminView | null>(null);
   const [draft, setDraft] = useState<AiSettings | null>(null);
-  const [editing, setEditing] = useState<AiProvider | null>(null);
+  /** Qué formulario está abierto: agregar de un proveedor, o editar una conexión por su id. */
+  const [form, setForm] = useState<{ add: AiProvider } | { edit: string } | null>(null);
+  const [newProvider, setNewProvider] = useState<AiProvider>("gemini");
   const [balances, setBalances] = useState<AiBalance[] | null>(null);
   const [usage, setUsage] = useState<AiUsageReport | null>(null);
   const [days, setDays] = useState<"7" | "30" | "90">("30");
@@ -158,9 +191,18 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
     );
   }
 
-  const connected = view.providers.map((p) => p.id);
-  const able = (cap: AiCapability) => view.providers.filter((p) => hasCap(p.id, cap)).map((p) => ({ value: p.id as string, label: AI_LABEL[p.id] }));
+  const connected = [...new Set(view.connections.map((c) => c.provider))];
+  const able = (cap: AiCapability) => connected.filter((p) => hasCap(p, cap)).map((p) => ({ value: p as string, label: AI_LABEL[p] }));
   const dirty = JSON.stringify(draft) !== JSON.stringify(view.settings);
+  const backupAt = (id: string) => view.routes.backup.findIndex((b) => b.id === id) + 1;
+  const balanceOf = (id: string) => balances?.find((b) => b.id === id);
+  const usageOf = (id: string) => usage?.connections.find((c) => c.id === id);
+  const done = (v: AiAdminView, message: string) => {
+    apply(v);
+    setForm(null);
+    toast("ok", message);
+    loadBalances();
+  };
 
   return (
     <Overlay open={open} onClose={onClose} kind="sheet" label="Inteligencia artificial">
@@ -184,24 +226,31 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
           )}
           {view.source === "env" && view.env && (
             <p className="ai-note">
-              <Icon name="info" size={14} /> Hoy responde <strong>{AI_LABEL[view.env.provider as AiProvider] ?? view.env.provider}</strong> ({view.env.model}), configurado en el servidor. Si conectas un proveedor aquí,
+              <Icon name="info" size={14} /> Hoy responde <strong>{AI_LABEL[view.env.provider as AiProvider] ?? view.env.provider}</strong> ({view.env.model}), configurado en el servidor. Si agregas una conexión aquí,
               pasa a mandar lo que elijas en este panel.
             </p>
           )}
 
-          <h3 className="platform__title">Proveedores</h3>
+          <h3 className="platform__title">
+            Conexiones{" "}
+            <IconButton icon="refresh" size="sm" label="Actualizar saldo" onClick={loadBalances} />
+          </h3>
+          <p className="muted small">La principal responde primero; las demás, de respaldo en este orden, si falla por saldo, cuota o conexión.</p>
           <ul className="ai-providers">
-            {[...connected, ...AI_PROVIDERS.filter((x) => !connected.includes(x))].map((id) => {
-              const p = view.providers.find((x) => x.id === id);
+            {view.connections.map((p) => {
+              const isMain = view.main === p.id;
+              const bal = balanceOf(p.id);
+              const used = usageOf(p.id);
               return (
-                <li key={id} className={`ai-provider ${p ? "is-on" : ""}`}>
+                <li key={p.id} className={`ai-provider is-on`} aria-label={p.name}>
                   <div className="ai-provider__head">
                     <div>
-                      <strong>{AI_LABEL[id]}</strong>
-                      {(view.settings.chat ?? connected[0]) === id && p && <span className="tag">Principal</span>}
+                      <strong>{p.name}</strong>
+                      {isMain ? <span className="tag">Principal</span> : backupAt(p.id) > 0 ? <span className="tag tag--soft">Respaldo {backupAt(p.id)}</span> : null}
+                      <span className="tag tag--soft">{p.label}</span>
                       <div className="ai-provider__caps">
                         {(["vision", "pdf", "embed", "dictation", "balance"] as const)
-                          .filter((c) => hasCap(id, c))
+                          .filter((c) => hasCap(p.provider, c))
                           .map((c) => (
                             <span key={c} className="tag tag--soft">
                               {CAP[c]}
@@ -209,82 +258,85 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
                           ))}
                       </div>
                     </div>
-                    {!p && editing !== id && (
-                      <Button size="sm" icon="plus" onClick={() => setEditing(id)}>
-                        Conectar
-                      </Button>
-                    )}
                   </div>
-                  {p && (
-                    <div className="ai-provider__body">
-                      <p className="small">
-                        Llave: <code>{p.keyHint}</code>
-                        {p.location ? <span className="muted"> · {p.location}</span> : null}
+                  <div className="ai-provider__body">
+                    <p className="small">
+                      Llave: <code>{p.keyHint}</code>
+                      {p.location ? <span className="muted"> · {p.location}</span> : null}
+                      <span className="muted"> · {p.model}</span>
+                    </p>
+                    {p.test && (
+                      <p className={`small ${p.test.ok ? "platform__ok" : "platform__bad"}`}>
+                        <Icon name={p.test.ok ? "check" : "alert"} size={13} /> {p.test.message} <span className="muted">· probada {when(p.test.at)}</span>
                       </p>
-                      {p.test && (
-                        <p className={`small ${p.test.ok ? "platform__ok" : "platform__bad"}`}>
-                          <Icon name={p.test.ok ? "check" : "alert"} size={13} /> {p.test.message} <span className="muted">· probada {when(p.test.at)}</span>
-                        </p>
+                    )}
+                    <div className="ai-provider__meter small" aria-label={`Saldo y consumo de ${p.name}`}>
+                      {balances === null ? (
+                        <Spinner size={12} />
+                      ) : bal?.balances.length ? (
+                        bal.balances.map((x) => (
+                          <span key={x.currency} className={bal.available ? "platform__ok" : "platform__bad"}>
+                            Saldo {money(x.total, x.currency)}
+                            {bal.available === false ? " · sin saldo disponible" : ""}
+                          </span>
+                        ))
+                      ) : (
+                        <span className="muted">Saldo: {bal?.message ?? "sin dato"}</span>
                       )}
-                      <Field label="Modelo de conversación">
-                        {(fid) => (
-                          <Select id={fid} value={p.model} onChange={(model) => void run(`model:${id}`, () => api.aiConnect(id, { model }))} options={p.models.map((m) => ({ value: m, label: m }))} />
-                        )}
-                      </Field>
-                      <div className="ai-provider__actions">
-                        <Button size="sm" icon="refresh" loading={busy === `test:${id}`} onClick={() => void run(`test:${id}`, () => api.aiTest(id))}>
-                          Probar de nuevo
-                        </Button>
-                        <Button size="sm" variant="ghost" icon="pencil" onClick={() => setEditing(editing === id ? null : id)}>
-                          Cambiar llave
-                        </Button>
-                        {(view.settings.chat ?? connected[0]) !== id && (
-                          <Button size="sm" variant="ghost" icon="check" aria-label={`Hacer principal a ${AI_LABEL[id]}`} loading={busy === `main:${id}`} onClick={() => void run(`main:${id}`, async () => ({ ...(await api.aiSettings({ ...view.settings, chat: id })), message: `${AI_LABEL[id]} es ahora el proveedor principal.` }))}>
-                            Hacer principal
-                          </Button>
-                        )}
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          icon="trash"
-                          onClick={async () => {
-                            const ok = await confirm({ title: `Quitar ${AI_LABEL[id]}`, message: "Se borra su llave de Linky. Las tareas que lo usaban pasan al siguiente proveedor conectado o a su plan B.", confirmLabel: "Quitar", tone: "danger" });
-                            if (ok) await run(`rm:${id}`, () => api.aiRemove(id));
-                          }}
-                        >
-                          Quitar
-                        </Button>
-                      </div>
+                      <span className="muted"> · Consumo {days} días: {used ? `${num(used.calls)} ${used.calls === 1 ? "llamada" : "llamadas"}, ${num(used.inputTokens + used.outputTokens)} tokens` : "sin uso"}</span>
                     </div>
-                  )}
-                  {editing === id && (
-                    <ConnectForm
-                      provider={id}
-                      onCancel={() => setEditing(null)}
-                      onDone={(v, message) => {
-                        apply(v);
-                        setEditing(null);
-                        toast("ok", message);
-                        loadBalances();
-                      }}
-                    />
-                  )}
+                    <div className="ai-provider__actions">
+                      <Button size="sm" icon="refresh" loading={busy === `test:${p.id}`} onClick={() => void run(`test:${p.id}`, () => api.aiTest(p.id))}>
+                        Probar de nuevo
+                      </Button>
+                      <Button size="sm" variant="ghost" icon="pencil" aria-label={`Editar ${p.name}`} onClick={() => setForm("edit" in (form ?? {}) && (form as { edit: string }).edit === p.id ? null : { edit: p.id })}>
+                        Editar
+                      </Button>
+                      {!isMain && (
+                        <Button size="sm" variant="ghost" icon="check" aria-label={`Hacer principal a ${p.name}`} loading={busy === `main:${p.id}`} onClick={() => void run(`main:${p.id}`, () => api.aiMain(p.id))}>
+                          Hacer principal
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        icon="trash"
+                        aria-label={`Quitar ${p.name}`}
+                        onClick={async () => {
+                          const ok = await confirm({ title: `Quitar ${p.name}`, message: "Se borra su llave de Linky. Si era la principal, pasa a ser principal la siguiente; las tareas que la usaban siguen con otra conexión o con su plan B.", confirmLabel: "Quitar", tone: "danger" });
+                          if (ok) await run(`rm:${p.id}`, () => api.aiRemove(p.id));
+                        }}
+                      >
+                        Quitar
+                      </Button>
+                    </div>
+                  </div>
+                  {"edit" in (form ?? {}) && (form as { edit: string }).edit === p.id && <ConnectionForm provider={p.provider} existing={p} onCancel={() => setForm(null)} onDone={done} />}
                 </li>
               );
             })}
           </ul>
+          {view.connections.length === 0 && <p className="muted small">Aún no hay conexiones. Agrega la primera con la llave de un proveedor.</p>}
+          <div className="ai-add">
+            <span className="small">Otra conexión de</span>
+            <Select value={newProvider} onChange={(v) => setNewProvider(v as AiProvider)} options={AI_PROVIDERS.map((id) => ({ value: id as string, label: AI_LABEL[id] }))} />
+            <Button size="sm" icon="plus" onClick={() => setForm({ add: newProvider })}>
+              Agregar
+            </Button>
+          </div>
+          {form && "add" in form && <ConnectionForm key={form.add} provider={form.add} onCancel={() => setForm(null)} onDone={done} />}
 
           <h3 className="platform__title">Qué usa cada tarea</h3>
           {connected.length === 0 ? (
-            <p className="muted small">Conecta al menos un proveedor para elegir qué usa cada tarea.</p>
+            <p className="muted small">Agrega al menos una conexión para elegir qué usa cada tarea.</p>
           ) : (
             <div className="ai-tasks">
               <section className="platform__card">
                 <h3>Conversación</h3>
-                <Select value={(draft.chat ?? connected[0]) as string} onChange={(v) => setDraft({ ...draft, chat: v as AiProvider })} options={view.providers.map((p) => ({ value: p.id as string, label: `${AI_LABEL[p.id]} · ${p.model}` }))} />
-                <Switch checked={draft.fallback} onChange={(fallback) => setDraft({ ...draft, fallback })} label="Si falla, seguir con otro proveedor conectado" />
+                <Switch checked={draft.fallback} onChange={(fallback) => setDraft({ ...draft, fallback })} label="Si falla, seguir con las demás conexiones, en su orden" />
                 <RouteLine route={view.routes.chat} />
-                {view.routes.backup.length > 0 && <p className="muted small">Respaldo: {view.routes.backup.map((b) => AI_LABEL[b]).join(", ")}</p>}
+                {view.routes.backup.length > 0 && <p className="muted small">Respaldo: {view.routes.backup.map((b) => b.name).join(", ")}</p>}
+                <p className="muted small">La principal se cambia con «Hacer principal» en su conexión.</p>
               </section>
               <section className="platform__card">
                 <h3>Leer imágenes y documentos</h3>
@@ -309,34 +361,6 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
                 Guardar para toda la plataforma
               </Button>
               <span className="muted small">Se aplica de inmediato, sin reiniciar.</span>
-            </div>
-          )}
-
-          <h3 className="platform__title">
-            Saldo{" "}
-            <IconButton icon="refresh" size="sm" label="Actualizar saldo" onClick={loadBalances} />
-          </h3>
-          {balances === null ? (
-            <Spinner size={16} />
-          ) : balances.length === 0 ? (
-            <p className="muted small">Sin proveedores conectados.</p>
-          ) : (
-            <div className="platform__grid">
-              {balances.map((b) => (
-                <section key={b.provider} className="platform__card" aria-label={`Saldo de ${b.label}`}>
-                  <h3>{b.label}</h3>
-                  {b.balances.length ? (
-                    b.balances.map((x) => (
-                      <p key={x.currency} className={b.available ? "platform__ok" : "platform__bad"}>
-                        {money(x.total, x.currency)}
-                      </p>
-                    ))
-                  ) : (
-                    <p className="muted small">{b.message}</p>
-                  )}
-                  {b.available === false && <p className="platform__bad small">Sin saldo disponible</p>}
-                </section>
-              ))}
             </div>
           )}
 

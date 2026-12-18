@@ -70,11 +70,21 @@
 }
 .ai-provider__actions,
 .ai-connect__actions,
+.ai-add,
 .ai-usage__head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+.ai-add {
+  margin: 0.75rem 0;
+}
+.ai-provider__meter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.25rem;
 }
 .ai-providers {
   grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr));

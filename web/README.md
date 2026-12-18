@@ -72,7 +72,7 @@ principal · Desconectar) y siempre un botón para agregar otra. Cambiar el toke
 toca el anterior, y un token nuevo descarta el vencimiento del viejo. `POST /api/connectors/azure/primary` cambia la principal
 sin el token (`azure use`; solo organizaciones ya conectadas) y queda auditado como `connector.azure.primary`. `PATCH
 /api/admin/users/:id` también cambia `name` y `email` (el correo no se repite). Pendiente: GitHub no tiene cuenta principal
-y el proveedor de IA principal se elige en el mismo panel, sin varias llaves por proveedor.
+y el proveedor de IA principal se elige en el panel de IA, donde cada proveedor admite varias conexiones.
 
 **Puente de Google.** `server/puente/` recibe las vueltas del Apps Script de cada persona (`POST /api/puente/*`). Esas rutas no
 llevan sesión: cada una exige una llave por persona (se guarda su huella) o un código de un solo uso, con límite por dirección y
@@ -184,34 +184,43 @@ error de una persona no tumba el de las demás. Consultas y exportaciones del á
 ## Proveedores de IA
 
 **Inteligencia artificial** (menú de la cuenta, solo admin y owner) conecta OpenAI, Anthropic, Gemini,
-Vertex y DeepSeek, varios a la vez. Nadie más lo ve ni lo cambia: cada ruta exige el rol admin.
+Vertex y DeepSeek, y cada proveedor admite **varias conexiones** (por ejemplo una de pruebas y otra de producción, o dos
+proyectos de Gemini). Nadie más lo ve ni lo cambia: cada ruta exige el rol admin.
 
+- **Conexiones:** cada una tiene su nombre (único), su llave, su modelo, su última prueba, su saldo y su consumo. Las
+  acciones son las mismas en todas: **Agregar**, **Editar** (nombre, llave, región o modelo), **Hacer principal** y
+  **Quitar** (con confirmación). La lista va en el orden de uso: la primera es la principal y las demás la respaldan en ese
+  orden. **Hacer principal** la sube al primer lugar (y, si es de otro proveedor, la conversación pasa a ese proveedor).
 - **Llaves:** se prueban al guardarlas pidiendo la lista de modelos (sin gastar tokens); si el proveedor las rechaza, no
-  se guardan. Van cifradas en la base (AES-256-GCM, clave de la plataforma derivada de la maestra, AAD con el
-  proveedor) y nunca vuelven a salir: el panel muestra solo su comienzo enmascarado. Vertex usa el JSON de una cuenta
-  de servicio y su región. Cada lectura, escritura y borrado queda en los accesos a secretos (`ai.api-key:<proveedor>`).
-- **Modelos y tareas:** el modelo de cada proveedor sale de su lista; el admin elige el principal de la conversación y
-  quién lee imágenes y documentos, quién hace los vectores de la memoria y quién transcribe el dictado. Se aplica sin
-  reiniciar; con varias instancias, cada una recarga en 30 s.
+  se guardan. Al editar, una llave nueva se prueba antes de reemplazar y una mala deja intacta la guardada. Van cifradas
+  en la base (AES-256-GCM, clave de la plataforma derivada de la maestra, AAD con el id de la conexión: una llave copiada a
+  otra conexión no abre) y nunca vuelven a salir: el panel muestra solo su comienzo enmascarado. Vertex usa el JSON de una
+  cuenta de servicio y su región. Cada lectura, escritura y borrado queda en los accesos a secretos (`ai.api-key:<id>`).
+- **Modelos y tareas:** el modelo de cada conexión sale de su lista; el admin elige quién lee imágenes y documentos, quién
+  hace los vectores de la memoria y quién transcribe el dictado (por proveedor; dentro del proveedor, la primera conexión
+  en el orden). Se aplica sin reiniciar; con varias instancias, cada una recarga en 30 s.
 - **Lo mejor de cada uno y plan B:**
 
   | Tarea | Primero | Si no hay o falla |
   | --- | --- | --- |
-  | Conversación | El principal | El siguiente conectado (se puede apagar); si ninguno, acciones directas |
+  | Conversación | La conexión principal | La siguiente en el orden, del mismo proveedor o de otro, si la principal falla por saldo, cuota, llave o caída (se puede apagar); si ninguna, acciones directas |
   | Imágenes y PDF | El principal si los lee | Otro con visión los lee y su lectura entra como texto; si no, el texto que extrae Linky (de las fotos y hojas escaneadas, con OCR en el servidor) |
   | Memoria | Vectores del elegido (o el primero que los tenga: OpenAI, Gemini, Vertex) | Búsqueda por palabras (no se mezclan vectores de dos proveedores) |
   | Dictado | Transcriptor del elegido (OpenAI, Gemini, Vertex) | El siguiente; si ninguno responde, el mismo dictado sigue con el del navegador |
 
   DeepSeek no lee imágenes ni tiene vectores: con Gemini u OpenAI conectados, ellos lo hacen por él.
-- **Saldo:** el de DeepSeek por su API (`/user/balance`); los demás no lo informan y el panel lo dice.
-- **Consumo:** cada llamada suma llamadas y tokens por persona, día, proveedor, modelo y uso (conversación, resumen,
-  adjuntos, memoria, dictado). El admin ve el total por persona; nunca el contenido.
+- **Saldo:** el de cada conexión de DeepSeek por su API (`/user/balance`); los demás no lo informan y el panel lo dice.
+- **Consumo:** cada llamada suma llamadas y tokens por persona, día, proveedor, modelo, conexión y uso (conversación,
+  resumen, adjuntos, memoria, dictado). El admin ve el total por persona y por conexión; nunca el contenido. Los topes por
+  persona valen para todas las conexiones juntas.
 - **Sin proveedores en el panel** sigue la configuración por variables de entorno (`LINKY_AI_PROVIDER` y la llave en
   su variable o en `LINKY_AI_API_KEY_FILE`), con saldo y consumo igual. Al conectar uno en el panel, manda el panel; al
   quitarlos todos, vuelve el entorno.
-- Rutas (solo admin): `GET /api/admin/ai`, `POST /api/admin/ai/providers/:proveedor` (conectar, cambiar llave o
-  modelo), `POST …/:proveedor/test`, `DELETE …/:proveedor`, `PATCH /api/admin/ai/settings`, `GET /api/admin/ai/balance`,
-  `GET /api/admin/ai/usage?days=30`. Tablas `ai_providers`, `ai_settings` y `ai_usage` (migración 0010). Código en
+- Rutas (solo admin): `GET /api/admin/ai`, `POST /api/admin/ai/connections` (agregar), `PATCH …/connections/:id`
+  (editar), `POST …/connections/:id/test`, `POST …/connections/:id/main`, `DELETE …/connections/:id`,
+  `PATCH /api/admin/ai/settings`, `GET /api/admin/ai/balance`, `GET /api/admin/ai/usage?days=30`. Tablas
+  `ai_connections`, `ai_settings` y `ai_usage` (migraciones 0010 y 0019). La migración 0019 pasa la llave de cada proveedor
+  a su primera conexión (su id es el nombre del proveedor, el mismo cifrado y AAD) y deja primera a la principal. Código en
   `server/ai/` (`hub.ts`, `failover.ts`, `keys.ts`, `routes.ts`) y `client/src/features/admin/AiPanel.tsx`.
 
 ### Topes de uso
@@ -401,7 +410,7 @@ npm run docker:up   # crea los secretos que falten en .secrets/ y levanta el con
 | `postgres-admin.password`, `postgres.password` | Contraseñas de PostgreSQL |
 | `tls/` | Carpeta para el certificado del servidor del área |
 
-Los proveedores de IA se conectan en el panel **Inteligencia artificial**. Sin ninguno ahí, vale el `.env` junto a
+Las conexiones de IA se agregan en el panel **Inteligencia artificial**. Sin ninguno ahí, vale el `.env` junto a
 `docker-compose.yml` (`LINKY_AI_PROVIDER`, `LINKY_AI_MODEL`) con la clave en `.secrets/ai.key`. Al contenedor solo llegan las variables que declara `docker-compose.yml`; las demás
 toman su valor por defecto.
 
