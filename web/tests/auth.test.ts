@@ -454,7 +454,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     expect((await member.session()).body).toMatchObject({ interactiveLogin: false, tenancy: "multi" });
     // Ya no existe la búsqueda en carpetas: nada de rutas del servidor.
     const devRoutes = [...new Set(a.routes.map((r) => r.url).filter((u) => u.startsWith("/api/connectors/dev/")))];
-    expect(devRoutes.sort()).toEqual(["/api/connectors/dev/add", "/api/connectors/dev/azure", "/api/connectors/dev/azure/all", "/api/connectors/dev/disconnect", "/api/connectors/dev/remove", "/api/connectors/dev/repos"]);
+    expect(devRoutes.sort()).toEqual(["/api/connectors/dev/add", "/api/connectors/dev/azure", "/api/connectors/dev/azure/all", "/api/connectors/dev/disconnect", "/api/connectors/dev/evidence", "/api/connectors/dev/remove", "/api/connectors/dev/repos"]);
     for (const which of ["google", "ripor", "chat"]) {
       expect((await member.req("POST", `/api/connectors/${which}/login`)).body.error).toBe(MSG.noInteractiveLogin);
     }
