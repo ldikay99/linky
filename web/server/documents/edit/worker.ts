@@ -6,7 +6,7 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { Change, Fragment } from "./common.ts";
 import type { ChartInfo } from "./charts.ts";
 import { contentOf, type Content } from "./content.ts";
-import { editExcel, excelCharts, outlineExcel, sheetData } from "./excel.ts";
+import { bookGrid, editExcel, excelCharts, outlineExcel, sheetData, type BookSheet } from "./excel.ts";
 import type { Mail } from "../../files/extract/email.ts";
 import { EditError, Package } from "./package.ts";
 import type { PdfJob } from "./pdf.ts";
@@ -25,10 +25,12 @@ export type EditJob =
   | { op: "correo"; kind: "eml" | "msg" }
   | { op: "datos"; kind: OfficeKind; sheet?: string }
   | { op: "cambiar"; kind: OfficeKind; changes: Change[]; fragments: Array<Fragment | null>; /** Deja solo las láminas nuevas. */ template?: boolean }
-  | { op: "pdf"; job: PdfJob };
+  | { op: "pdf"; job: PdfJob }
+  /** Un Excel completo, celda por celda (Excel guardado en Drive). */
+  | { op: "libro" };
 export type Info = { look: HostLook; width?: number; charts: Array<ChartInfo & { ref: string }>; deck?: ReturnType<typeof deckInfo>; sheet?: ReturnType<typeof sheetData> };
 export type EditResult =
-  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; mail?: Mail; text?: string; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[] }
+  | { ok: true; bytes?: Uint8Array; files?: Array<{ bytes: Uint8Array; name: string; pages: number }>; done?: string[]; outline?: string[]; info?: Info; content?: Content; mail?: Mail; text?: string; size?: { unidad: string; n: number }; pending?: number; changed?: string[]; pages?: number; kept?: string[]; book?: BookSheet[] }
   | { ok: false; why: string };
 
 async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promise<EditResult> {
@@ -51,6 +53,7 @@ async function run(bytes: Uint8Array, job: EditJob, others: Uint8Array[]): Promi
   }
   if (job.op === "contenido" && (job.kind === "doc" || job.kind === "xls" || job.kind === "ppt" || job.kind === "rtf")) return { ok: true, content: (await import("./old.ts")).oldContent(bytes, job.kind) };
   const pkg = new Package(bytes);
+  if (job.op === "libro") return { ok: true, book: bookGrid(pkg) };
   if (job.op === "odf") {
     const { editOdf } = await import("./odf.ts");
     const r = editOdf(pkg, job.kind, job.changes);

@@ -13,13 +13,17 @@
  * - La llave de la persona vive en sus propiedades (UserProperties), nunca en este código.
  * - En las hojas solo cambia celdas aprobadas: revisa el límite y que nadie las cambió, escribe, compara y, si no quedó
  *   igual, lo devuelve como estaba. Nunca toca pestañas ni formatos.
+ * - Un Excel guardado en Drive lo baja y lo sube entero, como versión nueva del mismo archivo; el cambio lo arma y lo comprueba
+ *   Linky. Solo sube si Drive sigue teniendo el archivo que Linky vio (md5), y después lo baja otra vez para que Linky lo compare.
  */
 var LINKY = 'https://linky.example.com';
-var VERSION = 2;
+var VERSION = 3;
 var MAX_CELDAS = 200;
 var MAX_COLUMNAS = 150;
 var MAX_FILAS = 500;
 var MAX_CORREOS = 200;
+var MAX_EXCEL = 10 * 1024 * 1024;
+var XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
 // ---------------------------------------------------------------------------------------------------------- entradas
 
@@ -151,7 +155,7 @@ function pedir_(ruta, cuerpo, llave) {
 /** Una tarea de Linky. Solo existen estas. */
 function hacer_(t) {
   try {
-    var hacer = { calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_ }[t.tipo];
+    var hacer = { calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_, excel_bajar: excelBajar_, excel_subir: excelSubir_, excel_restaurar: excelRestaurar_ }[t.tipo];
     if (!hacer) return { id: t.id, error: { clase: 'desconocida', texto: 'El puente es de una versión anterior.' } };
     return { id: t.id, datos: hacer(t) };
   } catch (err) {
@@ -518,7 +522,8 @@ function hojaAplicar_(t) {
     var permiso = permiso_(hoja, t.limite, t.encabezado), titulos = encabezados_(hoja, t.encabezado);
     if (Object.keys(t.titulos || {}).some(function (c) { return (titulos[c - 1] || '') !== t.titulos[c]; })) return { estado: 'cambio', motivo: 'Las columnas de la hoja cambiaron de lugar o de nombre.' };
     var leidas = {}, cambio = [];
-    tramos_(t.celdas.map(function (x) { return x.f; })).forEach(function (r) {
+    var filas = t.celdas.map(function (x) { return x.f; }).concat(Object.keys(t.huellas || {}).map(Number));
+    tramos_(filas).forEach(function (r) {
       if (r.desde + r.cuantas - 1 > hoja.getMaxRows()) throw falla_('limite', 'La fila no existe en la hoja.');
       var d = leer_(hoja, r.desde, r.cuantas, zona);
       for (var i = 0; i < r.cuantas; i++) leidas[r.desde + i] = { d: d, i: i };
@@ -532,6 +537,11 @@ function hojaAplicar_(t) {
       if (m && (m.f !== x.f || m.c !== x.c)) throw falla_('limite', 'La celda ' + celda_(x) + ' está combinada (' + m.a1 + ').');
       if ((l.d.formulas[l.i][x.c - 1] || x.despues.tipo === 'formula') && !t.formulas) throw falla_('limite', 'La celda ' + celda_(x) + ' tiene una fórmula.');
       if (huella_(l.d, l.i) !== t.huellas[x.f] || (x.c <= l.d.columnas && !era_(l.d, l.i, x.c, x.antes))) cambio.push(celda_(x));
+    });
+    // Las filas que se comprobaron sin cambiarlas (la de la Task, por ejemplo) también deben seguir igual.
+    Object.keys(t.huellas || {}).forEach(function (f) {
+      var l = leidas[f];
+      if (l && huella_(l.d, l.i) !== t.huellas[f] && cambio.indexOf('fila ' + f) < 0) cambio.push('fila ' + f);
     });
     if (cambio.length) return { estado: 'cambio', motivo: 'Alguien cambió la hoja después de la vista previa.', celdas: cambio };
 
@@ -569,6 +579,77 @@ function hojaRevisar_(t) {
   if (!distintas_(hoja, t.celdas, zona, 'despues').length) return { estado: 'hecha' };
   if (!distintas_(hoja, t.celdas, zona, 'antes').length) return { estado: 'sin_aplicar' };
   return { estado: 'distinta' };
+}
+
+// ------------------------------------------------------------------------------------------------------ Excel en Drive
+
+function md5_(bytes) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, bytes).map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+/** Lo que Linky necesita saber del archivo: si es un Excel, su versión (md5 y revisión), quién lo guardó y si se puede editar. */
+function excelMeta_(id) {
+  if (typeof Drive === 'undefined') throw falla_('sin_drive', 'Al puente le falta el servicio de Drive: quien administra Linky debe publicar la versión nueva.');
+  var m;
+  try {
+    m = Drive.Files.get(id, { supportsAllDrives: true, fields: 'name,mimeType,md5Checksum,size,headRevisionId,modifiedTime,capabilities/canEdit,lastModifyingUser/displayName' });
+  } catch (err) {
+    var texto = String(err && err.message);
+    if (/insufficient|scope|permiso de google drive/i.test(texto)) throw falla_('permiso', 'Falta el permiso de Google Drive: pulsa Volver a conectar Google y acepta.');
+    if (/not found|no se encontr|permission|permiso|access|acceso/i.test(texto)) throw falla_('sin_permiso', 'Tu cuenta de Google no tiene acceso a este archivo.');
+    throw falla_('no_abre', 'Google no pudo abrir este archivo.');
+  }
+  if (m.mimeType === 'application/vnd.google-apps.spreadsheet') throw falla_('es_hoja', 'Es una hoja de cálculo de Google.');
+  if (m.mimeType !== XLSX) throw falla_('no_excel', 'Solo se editan archivos de Excel .xlsx.');
+  if (Number(m.size) > MAX_EXCEL) throw falla_('pesado', 'El archivo pesa más de 10 MB: Linky no lo edita por el puente.');
+  return {
+    nombre: m.name, md5: m.md5Checksum, revision: m.headRevisionId, modificado: m.modifiedTime, tamano: Number(m.size),
+    quien: m.lastModifyingUser && m.lastModifyingUser.displayName, puedeEditar: !!(m.capabilities && m.capabilities.canEdit)
+  };
+}
+
+/** El archivo y su versión. Si Linky ya tiene esa versión (`conocida`), solo la versión. */
+function excelBajar_(t) {
+  for (var i = 0; ; i++) {
+    var meta = excelMeta_(t.archivo);
+    if (t.conocida && t.conocida === meta.md5) return { meta: meta, igual: true };
+    var bytes = DriveApp.getFileById(t.archivo).getBlob().getBytes();
+    // Alguien lo guardó entre las dos lecturas: se lee otra vez.
+    if (md5_(bytes) === meta.md5) return { meta: meta, contenido: Utilities.base64Encode(bytes) };
+    if (i) throw falla_('google', 'El archivo cambió mientras se leía. Intenta de nuevo.');
+  }
+}
+
+/** Sube `contenido` como versión nueva del mismo archivo solo si Drive aún tiene la que vio Linky (`base`). */
+function subir_(t, base) {
+  if (!t.contenido) throw falla_('limite', 'Falta el archivo por subir.');
+  var bytes = Utilities.base64Decode(t.contenido);
+  if (md5_(bytes) !== t.md5) throw falla_('limite', 'El archivo llegó incompleto al puente. No se subió nada.');
+  var candado = LockService.getScriptLock(); // común a todas las personas: dos no suben a la vez
+  if (!candado.tryLock(20000)) throw falla_('ocupada', 'Otra persona está guardando este archivo. No se cambió nada.');
+  try {
+    var antes = excelMeta_(t.archivo);
+    if (antes.md5 !== base) return { estado: 'cambio', meta: antes };
+    if (!antes.puedeEditar) throw falla_('sin_permiso', 'Tu cuenta de Google puede ver este archivo, pero no editarlo.');
+    var r = Drive.Files.update({}, t.archivo, Utilities.newBlob(bytes, XLSX, antes.nombre), { supportsAllDrives: true, fields: 'md5Checksum,headRevisionId' });
+    return { estado: 'subida', subida: { md5: r.md5Checksum, revision: r.headRevisionId } };
+  } finally {
+    candado.releaseLock();
+  }
+}
+
+/** Sube el archivo que armó Linky y lo baja otra vez, para que Linky compare lo que quedó con lo aprobado. */
+function excelSubir_(t) {
+  var r = subir_(t, t.base);
+  if (r.estado !== 'subida') return r;
+  var ahora = excelBajar_({ archivo: t.archivo });
+  return { estado: 'subida', subida: r.subida, meta: ahora.meta, contenido: ahora.contenido };
+}
+
+/** Vuelve a dejar la versión anterior (la que manda Linky), solo si lo último sigue siendo lo que subió Linky (`si`). */
+function excelRestaurar_(t) {
+  var r = subir_(t, t.si);
+  return { estado: r.estado === 'subida' ? 'restaurada' : 'cambio', meta: r.estado === 'subida' ? excelMeta_(t.archivo) : r.meta };
 }
 
 // ----------------------------------------------------------------------------------------------------------- página

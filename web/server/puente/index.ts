@@ -5,7 +5,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { chatWebhookUrl } from "../../../agent/lib/chat/webhook.js";
 import { MSG } from "../../shared/messages.js";
-import { PuenteSchemas, SheetSchemas, googleCouldReach, type BridgeSetup } from "../../shared/puente.js";
+import { LAP_BODY_BYTES, PuenteSchemas, SheetSchemas, googleCouldReach, type BridgeSetup } from "../../shared/puente.js";
 import { leadsTeam } from "../../shared/roles.js";
 import { Schemas } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
@@ -48,7 +48,7 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
       // Todas las personas llegan desde las mismas direcciones de Google: el límite es de cada una, ya reconocida por su llave. Con uno
       // por IP, las vueltas de unas agotaban el de todas, y a cada script rechazado le toca esperar más de un minuto.
       config: { ownKey: true, rateLimit: { max: deps.limits?.lapsPerMinute ?? LAPS_PER_MINUTE, timeWindow: "1 minute", keyGenerator: (req) => `puente:${people.get(req)!.user.id}` } },
-      bodyLimit: 4 * 1024 * 1024,
+      bodyLimit: LAP_BODY_BYTES,
       onRequest: async (req, reply) => {
         const who = await puente.personOf(req.headers.authorization);
         if (!who) return reply.code(401).send({ revocada: true });
@@ -66,7 +66,7 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
     const body = parse(PuenteSchemas.canje, req.body, reply);
     return body && puente.join(req.user!, body);
   });
-  app.post("/api/connectors/google/puente/lap", { ...limited(120), bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => (await puente.browserLap(req.user!, req.body)) ?? bad(reply, MSG.tooMany, 429));
+  app.post("/api/connectors/google/puente/lap", { ...limited(120), bodyLimit: LAP_BODY_BYTES }, async (req, reply) => (await puente.browserLap(req.user!, req.body)) ?? bad(reply, MSG.tooMany, 429));
   app.post("/api/connectors/google/puente/disconnect", limited(10), async (req) => {
     await puente.disconnect(req.user!);
     connectors.forget(req.user!, "google");

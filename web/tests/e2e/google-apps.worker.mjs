@@ -5,6 +5,9 @@
  *
  * Las hojas se portan como una en español: un texto escrito que parece número, fecha o fórmula se convierte; una fórmula se
  * recalcula; una celda combinada que no es la primera pierde lo que se le escribe; validaciones y celdas protegidas lanzan error.
+ *
+ * Los archivos de Excel viven en Drive como bytes, con su md5 y sus revisiones. `world.mangle`: Drive guarda otra cosa en la siguiente
+ * subida; `world.saveAfter`: otra persona guarda justo después de la siguiente subida.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -36,6 +39,13 @@ const a1 = (f, c) => { let s = ""; for (let n = c; n > 0; n = Math.floor((n - 1)
 const cellAt = (ref) => { const m = /^([A-Z]+)(\d+)$/.exec(ref); return [Number(m[2]), [...m[1]].reduce((n, ch) => n * 26 + ch.charCodeAt(0) - 64, 0)]; };
 const pad = (n) => String(n).padStart(2, "0");
 const isDate = (v) => Object.prototype.toString.call(v) === "[object Date]";
+// Apps Script entrega los bytes como arreglos de números con signo.
+const signed = (buf) => Array.from(new Int8Array(buf.buffer, buf.byteOffset, buf.byteLength));
+const unsigned = (arr) => Buffer.from(Int8Array.from(arr).buffer);
+const md5 = (buf) => createHash("md5").update(buf).digest("hex");
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+/** Una versión nueva del Excel en Drive. */
+function save(f, bytes, by) { f.xlsx = Buffer.from(bytes); f.revisions.push({ id: `rev${f.revisions.length + 1}`, md5: md5(f.xlsx), by }); }
 const ymd = (d) => new Date(d.getTime() - 5 * 3600_000).toISOString();
 
 class Sheet {
@@ -108,8 +118,9 @@ function person(email) {
     Session: { getEffectiveUser: () => ({ getEmail: () => p.email }) },
     UrlFetchApp: { fetch: fetchSync },
     Utilities: {
-      sleep: (ms) => { p.offset += ms; world.slept = (world.slept ?? 0) + ms; }, Charset: { UTF_8: "utf8" }, DigestAlgorithm: { SHA_256: "sha256" },
-      computeDigest: (alg, t) => createHash(alg).update(t, "utf8").digest(), base64EncodeWebSafe: (b) => Buffer.from(b).toString("base64url"),
+      sleep: (ms) => { p.offset += ms; world.slept = (world.slept ?? 0) + ms; }, Charset: { UTF_8: "utf8" }, DigestAlgorithm: { SHA_256: "sha256", MD5: "md5" },
+      computeDigest: (alg, t) => signed(Array.isArray(t) ? createHash(alg).update(unsigned(t)).digest() : createHash(alg).update(t, "utf8").digest()), base64EncodeWebSafe: (b) => Buffer.from(b).toString("base64url"),
+      base64Encode: (b) => unsigned(b).toString("base64"), base64Decode: (s) => signed(Buffer.from(s, "base64")), newBlob: (bytes, type, name) => ({ bytes, type, name }),
       formatDate: (d, _z, f) => { const s = ymd(d); return f === "yyyy-MM-dd" ? s.slice(0, 10) : s.slice(0, 19); },
       parseDate: (s) => new Date(s.length > 10 ? `${s}-05:00` : `${s}T05:00:00Z`),
     },
@@ -122,6 +133,29 @@ function person(email) {
         if (!b || b.excel) throw new Error(`Service Spreadsheets failed while accessing document with id ${id}.`);
         if (b.people && !b.people.includes(email)) throw new Error("No tienes permiso para acceder al documento solicitado.");
         return { getName: () => b.title, getSpreadsheetTimeZone: () => "America/Bogota", getSpreadsheetLocale: () => "es_CO", getSheets: () => b.sheets.map(sheetApi) };
+      },
+    },
+    DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (!f?.xlsx) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx) }) }; } },
+    Drive: {
+      Files: {
+        get: (id) => {
+          denied("Drive");
+          const f = world.files[id];
+          if (!f || (f.people && !f.people.includes(email))) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`);
+          if (!f.xlsx) return { name: f.title, mimeType: "application/vnd.google-apps.spreadsheet" };
+          const last = f.revisions.at(-1);
+          return { name: f.title, mimeType: f.mime ?? XLSX, md5Checksum: last.md5, size: String(f.xlsx.length), headRevisionId: last.id, modifiedTime: "2026-01-01T00:00:00Z", capabilities: { canEdit: !(f.readers ?? []).includes(email) }, lastModifyingUser: { displayName: last.by } };
+        },
+        update: (_res, id, blob) => {
+          denied("Drive");
+          const f = world.files[id];
+          world.uploads = (world.uploads ?? 0) + 1;
+          save(f, world.mangle ?? unsigned(blob.bytes), email);
+          world.mangle = undefined;
+          const mine = f.revisions.at(-1);
+          if (world.saveAfter) (save(f, world.saveAfter.bytes, world.saveAfter.by), (world.saveAfter = undefined));
+          return { md5Checksum: mine.md5, headRevisionId: mine.id };
+        },
       },
     },
     Calendar: {
@@ -145,7 +179,11 @@ function person(email) {
 
 const strip = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, " ").trim();
 const ops = {
-  file: ({ id, title, sheets, people, excel }) => { const b = { title, people, excel }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); world.files[id] = b; },
+  file: ({ id, title, sheets, people, excel, xlsx, readers, mime }) => { const b = { title, people, excel, readers, mime, revisions: [] }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); if (xlsx) save(b, Buffer.from(xlsx, "base64"), "Persona Líder"); world.files[id] = b; },
+  // Un Excel en Drive: lo que tiene ahora y sus versiones; otra persona lo guarda; Drive guarda otra cosa en la siguiente subida.
+  drive: ({ id }) => { const f = world.files[id]; return { xlsx: f.xlsx.toString("base64"), md5: md5(f.xlsx), revisions: f.revisions.map((r) => ({ ...r })), uploads: world.uploads ?? 0 }; },
+  driveSave: ({ id, xlsx, by }) => save(world.files[id], Buffer.from(xlsx, "base64"), by),
+  driveNext: ({ mangle, saveAfter }) => { world.mangle = mangle ? Buffer.from(mangle, "base64") : undefined; world.saveAfter = saveAfter ? { bytes: Buffer.from(saveAfter.xlsx, "base64"), by: saveAfter.by } : undefined; },
   person: ({ email, ...rest }) => { const p = person(email); Object.assign(p, rest); },
   open: ({ email, url }) => { const q = new URL(url).searchParams; p0(email); return strip(vm.runInContext("doGet", person(email).ctx)({ parameter: Object.fromEntries(q) }).html); },
   // La página tal como la entrega Google, y una función del script llamada desde ella (google.script.run).

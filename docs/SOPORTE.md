@@ -89,7 +89,8 @@ Para el servidor, quien administra revisa además `./servidor.sh estado` y los l
 | Google: «Sin señal» | El puente dejó de reportar por más de 15 minutos: la persona quitó el permiso, su activador se borró o Linky no se alcanza desde internet | **Volver a conectar Google**. Si les pasa a todas, revisa que la dirección pública responda y que el script siga compartido como Lector en la empresa |
 | Google: «Por actualizar» | Linky no está abierta o el navegador no deja usar Google en un marco oculto | **Actualizar Google** y dejar abierta la pestaña. Si el navegador bloquea ventanas emergentes, permitirlas para Linky |
 | Google: «Faltan permisos» | La persona dejó casillas sin marcar | **Volver a conectar Google** con todas marcadas |
-| Una hoja: «Es un archivo de Excel» | El archivo es `.xlsx` abierto en Google | **Archivo → Guardar como hoja de cálculo de Google** y vincular la copia |
+| Un Excel de Drive: «hace falta la versión nueva del puente» o «Falta el permiso de Google Drive» | El puente publicado es anterior al Excel en Drive o la persona no aceptó Drive | El admin publica la versión nueva ([una versión nueva](PUENTE-DE-GOOGLE.md#publicar-el-puente-una-vez)) y la persona pulsa **Volver a conectar Google** |
+| Un Excel de Drive: «El archivo cambió desde la vista previa» | Alguien lo guardó entre la vista previa y el permiso | Pedir el cambio otra vez: la vista previa nueva lee la última versión |
 | Un cambio en una hoja «Sin confirmar» | Google no respondió si lo escribió | La persona mira la hoja y responde **Sí quedó** o **No quedó** en **Últimos cambios** |
 | El botón de Ripor «No encuentro tu sesión» | No hay sesión en ese navegador | Iniciar sesión en ripor.co y pulsarlo otra vez, o usar la otra forma |
 | «La dirección iCal ya no funciona» | Se restableció en Google Calendar | Copia la nueva y conéctala otra vez |

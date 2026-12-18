@@ -16,6 +16,7 @@ import type { PdfJob, PdfMark, PdfStep } from "./pdf.js";
 import { closeText, editCsv, editText, openText, outlineCsv, outlineText, parseCsv, separatorOf } from "./plain.js";
 import type { Mail } from "../../files/extract/email.js";
 import type { EditJob, EditResult, Info, OdfKind, OfficeKind, OldKind } from "./worker.js";
+import type { BookSheet } from "./excel.js";
 
 export type Uploaded = { id: string; name: string; mediaType: string; bytes: Buffer };
 export type Kind = { office: OfficeKind } | { text: "csv" | "md" | "texto" } | { web: true } | { pdf: true } | { old: OldKind } | { odf: OdfKind } | { mail: "eml" | "msg" } | { image: true } | null;
@@ -65,6 +66,15 @@ async function ask(f: Pick<Uploaded, "name" | "bytes">, job: EditJob, others: Ui
   }
   if (!r.ok) throw expected(`«${f.name}»: ${r.why}.`.replace(/\.\.$/, "."), 422);
   return r;
+}
+/** Un Excel guardado en Drive, celda por celda: se abre en el hilo aislado como cualquier archivo ajeno. */
+export async function workbookGrid(name: string, bytes: Buffer): Promise<BookSheet[]> {
+  return (await ask({ name, bytes }, { op: "libro" })).book ?? [];
+}
+/** Cambia celdas de un Excel ajeno sin tocar lo demás: formato, colores, combinadas, condicionales, validaciones y fórmulas. */
+export async function setWorkbookCells(name: string, bytes: Buffer, changes: Change[]): Promise<{ bytes: Buffer; pending: number }> {
+  const r = await ask({ name, bytes }, { op: "cambiar", kind: "xlsx", changes, fragments: changes.map(() => null) });
+  return { bytes: Buffer.from(r.bytes!), pending: r.pending ?? 0 };
 }
 const refuse = (f: Uploaded, k: Kind): never => {
   if (k && "old" in k) throw expected(`«${f.name}» está en un formato que no se escribe: se cambia rehaciéndolo con su contenido en ${remade(f)}.`, 422);

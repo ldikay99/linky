@@ -46,7 +46,10 @@ export async function startGoogleApps(app: () => FastifyInstance, { linky = LINK
   return {
     page: (email: string, url: string) => call<{ html: string; frame: string }>("page", { email, url }),
     run: (email: string, fn: string, ...args: unknown[]) => call<string>("run", { email, fn, args }),
-    file: (f: { id: string; title: string; sheets?: SheetSeed[]; people?: string[]; excel?: boolean }) => call<void>("file", f),
+    file: (f: { id: string; title: string; sheets?: SheetSeed[]; people?: string[]; excel?: boolean; /** Un Excel en Drive, en base64. */ xlsx?: string; readers?: string[]; mime?: string }) => call<void>("file", f),
+    drive: (id: string) => call<{ xlsx: string; md5: string; revisions: Array<{ id: string; md5: string; by: string }>; uploads: number }>("drive", { id }),
+    driveSave: (id: string, xlsx: string, by: string) => call<void>("driveSave", { id, xlsx, by }),
+    driveNext: (o: { mangle?: string; saveAfter?: { xlsx: string; by: string } }) => call<void>("driveNext", o),
     person: (p: { email: string; events?: unknown[]; mail?: unknown[]; scopes?: Record<string, boolean>; noAdvanced?: boolean; busy?: boolean }) => call<void>("person", p),
     open: (email: string, url: string) => call<string>("open", { email, url }),
     tick: (email: string, skip = 0) => call<number>("tick", { email, skip }),

@@ -1384,3 +1384,55 @@ export function sheetGrid(pkg: Package): Content {
   if (figs) lost.push(`${figs} ${figs === 1 ? "gráfica o imagen" : "gráficas o imágenes"}`);
   return { hojas, lost };
 }
+
+// ---- libro completo (Excel de Drive)
+export type BookValue = string | number | boolean | { fecha: string };
+/** `v`: valor (la fecha como AAAA-MM-DD); `t`: lo que se ve, si es otra cosa; `f`: la fórmula, con «=». */
+export type BookCell = { v: BookValue; t?: string; f?: string };
+export type BookSheet = { gid: number; name: string; hidden: boolean; rows: number; cols: number; cells: Record<string, BookCell>; merges: string[] };
+
+const pad2 = (n: number) => String(n).padStart(2, "0");
+/** Un número de serie de Excel como fecha, con hora solo si la tiene. */
+function dateOf(n: number): { fecha: string; texto: string } {
+  const d = new Date(Math.round((n - 25_569) * 86_400) * 1000);
+  const day = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  const time = d.getUTCHours() || d.getUTCMinutes() || d.getUTCSeconds() ? `T${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}:${pad2(d.getUTCSeconds())}` : "";
+  return { fecha: day + time, texto: `${pad2(d.getUTCDate())}/${pad2(d.getUTCMonth() + 1)}/${d.getUTCFullYear()}${time ? ` ${time.slice(1, 6)}` : ""}` };
+}
+
+/**
+ * Cada hoja con lo que tiene cada celda (valor, lo que se ve y la fórmula) y sus celdas combinadas: para leer un Excel guardado en
+ * Drive como se lee una hoja de Google y para comparar dos versiones celda por celda. `maxCells`: tope de celdas con algo.
+ */
+export function bookGrid(pkg: Package, maxCells = 400_000): BookSheet[] {
+  const book = new Book(pkg);
+  const styles = new StyleBook(pkg);
+  const ids = new Map(pkg.commit(WB).root.all("sheet").map((n) => [n.attr("r:id") ?? "", Number(n.attr("sheetId") ?? 0)]));
+  let total = 0;
+  return book.sheets().map((s) => {
+    const cells: Record<string, BookCell> = {};
+    let rows = 0, cols = 0;
+    for (const [r, line] of book.cells(s.part))
+      for (const [c, x] of line) {
+        if (x.value === null && !x.formula) continue;
+        if (++total > maxCells) throw new EditError("el libro tiene demasiadas celdas para leerlo completo");
+        rows = Math.max(rows, r);
+        cols = Math.max(cols, c);
+        const f = x.formula ? `=${x.formula}` : undefined;
+        const v = x.value ?? "";
+        const kind = typeof v === "number" ? styles.kind(x.style) : null;
+        let cell: BookCell;
+        if (typeof v === "number" && kind === "fecha") {
+          const d = dateOf(v);
+          cell = { v: { fecha: d.fecha }, t: d.texto };
+        } else if (typeof v === "number") {
+          const shown = kind === "porcentaje" ? `${String(Number((v * 100).toPrecision(12))).replace(".", ",")} %` : String(Number(v.toPrecision(15))).replace(".", ",");
+          cell = { v, ...(shown !== String(v) ? { t: shown } : {}) };
+        } else if (typeof v === "boolean") cell = { v, t: v ? "VERDADERO" : "FALSO" };
+        else cell = { v };
+        cells[`${r}:${c}`] = f ? { ...cell, f } : cell;
+      }
+    const merges = pkg.commit(s.part).root.all("mergeCell").flatMap((n) => (n.attr("ref") ? [n.attr("ref")!] : []));
+    return { gid: ids.get(s.rid) ?? 0, name: s.name, hidden: Boolean(s.state && s.state !== "visible"), rows, cols, cells, merges };
+  });
+}

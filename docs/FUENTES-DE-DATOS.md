@@ -80,8 +80,10 @@ defecto).
 ## Hojas de cálculo
 
 - **Conexión:** el puente, con el permiso de Google de cada persona.
-- **Lee:** pestañas, encabezados y las filas que le corresponden a la persona.
-- **Escribe:** las celdas aprobadas, con antes y después, y las puede deshacer. Nunca pestañas ni formatos.
+- **Lee:** pestañas, encabezados y las filas que le corresponden a la persona. De un Excel (.xlsx) en Drive, el archivo vinculado
+  completo, que se abre en el servidor; a la persona y al asistente solo llegan sus filas.
+- **Escribe:** las celdas aprobadas, con antes y después, y las puede deshacer. Nunca pestañas ni formatos. Un Excel en Drive, como
+  versión nueva del mismo archivo, comprobada celda por celda después de subirla.
 - **Guarda:** el enlace, las pestañas, con quién se comparte y los cambios de los últimos 30 días, cifrados en la base.
 
 ## Google Chat

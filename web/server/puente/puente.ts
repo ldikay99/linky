@@ -19,7 +19,7 @@ import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import { MSG } from "../../shared/messages.js";
-import { PUENTE, PuenteSchemas, googleCouldReach, type BridgeMode, type BridgeStatus, type BrowserLap } from "../../shared/puente.js";
+import { ExcelSchemas, PUENTE, PuenteSchemas, googleCouldReach, type BridgeMode, type BridgeStatus, type BrowserLap } from "../../shared/puente.js";
 import { expected } from "../errors.js";
 import type { Workspace } from "../linky/workspace.js";
 import { randomToken, safeEqual, sha256 } from "../security/crypto.js";
@@ -44,6 +44,11 @@ const EXPIRE_MS = 15 * 60_000, CHECK_MS = 7 * 60_000, MAX_CHECKS = 8;
 export const LAPS_PER_MINUTE = 90;
 /** Errores del script anteriores a cualquier escritura: se sabe que no quedó nada. */
 const BEFORE_WRITING = new Set(["limite", "sin_permiso", "excel", "no_abre", "sin_pestana", "ocupada", "desconocida"]);
+/** Un Excel de Drive que se está aplicando sin terminar en este tiempo quedó a medias (Linky se detuvo): se marca sin confirmar. */
+const EXCEL_STUCK_MS = 30 * 60_000;
+/** Tareas del Excel de Drive: van con el tipo de hoja que les toca en la base y su `op` le dice al script qué hacer. */
+const EXCEL_OPS = { excel_bajar: ExcelSchemas.bajar, excel_subir: ExcelSchemas.subir, excel_restaurar: ExcelSchemas.restaurar } as const;
+export type ExcelOp = keyof typeof EXCEL_OPS;
 /** Comandos que leen Calendar o Gmail. */
 const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure"]);
 
@@ -67,6 +72,9 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   const attentive = new Map<string, { until: number; day: string; laps: number }>();
   const laps = new Map<string, { minute: number; n: number }>();
   const waiting = new Map<string, Set<() => void>>();
+  /** Lo pesado (un Excel en base64) no pasa por la base: va en memoria a la tarea que lo lleva y vuelve de la que lo trae. */
+  const outbox = new Map<string, Record<string, unknown>>();
+  const inbox = new Map<string, string>();
 
   const today = () => todayYmd(new Date(now()));
   const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
@@ -249,30 +257,38 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
       wanted.get(user.id)?.delete(`mail|${a}`);
       return { service: "Gmail", ok: true };
     }
-    await settle(user, e);
-    return e.error?.clase === "permiso" ? { service: "Hojas de cálculo", ok: false } : e.error ? null : { service: "Hojas de cálculo", ok: true };
+    const service = (await settle(user, e)) ? "Google Drive" : "Hojas de cálculo";
+    return e.error?.clase === "permiso" ? { service, ok: false } : e.error ? null : { service, ok: true };
   }
 
-  /** Resultado de una tarea de hojas. Una entrega repetida no cambia nada: solo cuenta la primera. */
-  async function settle(user: UserRow, e: { id: string; datos?: unknown; error?: { clase: string; texto: string } }) {
+  /** Resultado de una tarea de hojas. Una entrega repetida no cambia nada: solo cuenta la primera. true: era de un Excel de Drive. */
+  async function settle(user: UserRow, e: { id: string; datos?: unknown; error?: { clase: string; texto: string } }): Promise<boolean> {
     const t = await store.googleTask(user.id, e.id);
-    if (!t || t.status !== "entregada") return;
+    if (!t || t.status !== "entregada") return false;
     if (t.kind !== "hoja_aplicar") {
-      const r = (t.kind === "hoja_info" ? PuenteSchemas.hojaInfo : PuenteSchemas.hojaLeer).safeParse(e.datos);
-      const value = r.success && !e.error ? (r.data as Record<string, unknown>) : { error: e.error ?? { clase: "google", texto: "Google respondió algo que Linky no reconoce." } };
-      await store.moveGoogleTask(user.id, t.id, "entregada", r.success && !e.error ? "hecha" : "fallida", value);
-      return;
+      const op = t.body.op as ExcelOp | undefined;
+      const r = (op ? EXCEL_OPS[op] : t.kind === "hoja_info" ? PuenteSchemas.hojaInfo : PuenteSchemas.hojaLeer).safeParse(e.datos);
+      let value = r.success && !e.error ? (r.data as Record<string, unknown>) : { error: e.error ?? { clase: "google", texto: "Google respondió algo que Linky no reconoce." } };
+      outbox.delete(t.id);
+      if (typeof value.contenido === "string") {
+        const { contenido, ...rest } = value;
+        inbox.set(t.id, contenido as string);
+        value = rest;
+      }
+      if (!(await store.moveGoogleTask(user.id, t.id, "entregada", r.success && !e.error ? "hecha" : "fallida", value))) inbox.delete(t.id);
+      return Boolean(op);
     }
     if (e.error) {
       // Antes de escribir: no quedó nada. Cualquier otro error pudo ser después: se revisa sin escribir (CHECK_MS).
       if (BEFORE_WRITING.has(e.error.clase) && !checks(t)) await store.moveGoogleTask(user.id, t.id, "entregada", "rechazada", { motivo: e.error.texto });
-      return;
+      return false;
     }
     const r = PuenteSchemas.hojaCambio.safeParse(e.datos);
-    if (!r.success) return;
+    if (!r.success) return false;
     const to = { hecha: "hecha", cambio: "cambio", rechazada: "rechazada", sin_aplicar: "rechazada", incierta: "incierta", distinta: "incierta" }[r.data.estado] as "hecha" | "cambio" | "rechazada" | "incierta";
     await store.moveGoogleTask(user.id, t.id, "entregada", to, { motivo: r.data.motivo ?? (r.data.estado === "sin_aplicar" ? "Google no alcanzó a escribir el cambio." : undefined), celdas: r.data.celdas });
     await store.audit(user.id, "sheets.applied", to);
+    return false;
   }
 
   /** Cuántas veces se ha revisado, sin escribir, un cambio entregado cuya respuesta no llegó. */
@@ -282,12 +298,26 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   async function sheetTasks(user: UserRow): Promise<Task[]> {
     const out: Task[] = [];
     const open = (await store.googleTasks(user.id, { status: ["pendiente", "entregada"], limit: 20 })).reverse();
+    let heavy = false;
     for (const t of open) {
+      // Un cambio en un Excel de Drive lo lleva el servidor paso a paso (excel.ts): nunca va entero al script.
+      if (t.kind === "hoja_aplicar" && t.body.excel) {
+        if (t.status === "entregada" && now() - (t.sentAt ?? 0) > EXCEL_STUCK_MS) await store.moveGoogleTask(user.id, t.id, "entregada", "incierta", { motivo: "Linky se detuvo mientras subía el archivo: mira en Drive si quedó." });
+        continue;
+      }
       if (t.status === "pendiente") {
+        const extra = outbox.get(t.id);
         if (now() - (t.sentAt ?? t.createdAt) > EXPIRE_MS) await store.moveGoogleTask(user.id, t.id, "pendiente", "vencida", { motivo: "Google no recogió el cambio a tiempo. No se escribió nada." });
-        else if (out.length < 5 && (await store.moveGoogleTask(user.id, t.id, "pendiente", "entregada"))) out.push({ ...t.body, id: t.id, tipo: t.kind });
+        // Un archivo completo por vuelta: así cabe en lo que reciben Google y Linky.
+        else if (out.length < 5 && !(heavy && extra) && (await store.moveGoogleTask(user.id, t.id, "pendiente", "entregada"))) {
+          heavy ||= Boolean(extra);
+          out.push({ ...t.body, ...extra, id: t.id, tipo: typeof t.body.op === "string" ? t.body.op : t.kind });
+        }
       } else if (now() - (t.sentAt ?? 0) > CHECK_MS) {
-        if (t.kind !== "hoja_aplicar") await store.moveGoogleTask(user.id, t.id, "entregada", "fallida", { error: { clase: "google", texto: "Google no respondió." } });
+        if (t.kind !== "hoja_aplicar") {
+          outbox.delete(t.id);
+          await store.moveGoogleTask(user.id, t.id, "entregada", "fallida", { error: { clase: "sin_respuesta", texto: "Google no respondió." } });
+        }
         else if (checks(t) >= MAX_CHECKS) await store.moveGoogleTask(user.id, t.id, "entregada", "incierta", { motivo: "Google no confirmó si el cambio quedó." });
         else if (await store.moveGoogleTask(user.id, t.id, "entregada", "entregada", { revisiones: checks(t) + 1 })) out.push({ ...t.body, id: t.id, tipo: "hoja_revisar" });
       }
@@ -357,18 +387,34 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   }
 
   // ------------------------------------------------------------------------------------------------- lo que usa Linky
-  /** Pide algo de una hoja y espera el resultado. null: Google no respondió a tiempo (sigue en la cola). */
-  async function ask(user: UserRow, kind: Exclude<GoogleTaskKind, "hoja_aplicar">, body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+  /** Pone una tarea para el script. `extra`: lo pesado, que va solo en memoria hasta que el script la recoge. */
+  async function send(user: UserRow, kind: Exclude<GoogleTaskKind, "hoja_aplicar">, body: Record<string, unknown>, extra?: Record<string, unknown>): Promise<string> {
     const row = await store.bridge(user.id);
     if (!row) throw expected("Conecta tu Google en Conectores › Google para leer hojas de cálculo.", 409);
     if (!answers(row)) throw expected(modeOf(row.body) === "navegador" ? MSG.bridgePaused : "Tu Google dejó de enviarle datos a Linky: vuelve a conectarlo en Conectores › Google.", 409);
     beAttentive(user.id);
-    const id = await store.addGoogleTask(user.id, kind, "pendiente", body);
+    if (!extra) return store.addGoogleTask(user.id, kind, "pendiente", body);
+    // Primero en memoria y luego en la cola: ninguna vuelta la recoge sin lo que lleva.
+    const id = await store.addGoogleTask(user.id, kind, "propuesta", body);
+    outbox.set(id, extra);
+    await store.moveGoogleTask(user.id, id, "propuesta", "pendiente");
+    return id;
+  }
+  /** Lo que trajo una tarea, con lo pesado (que se entrega una sola vez). null: aún no termina. */
+  const outcome = (t: GoogleTaskRow): GoogleTaskRow => {
+    const contenido = inbox.get(t.id);
+    inbox.delete(t.id);
+    return contenido === undefined ? t : { ...t, result: { ...t.result, contenido } };
+  };
+  /** Pide algo de una hoja y espera el resultado. */
+  async function ask(user: UserRow, kind: Exclude<GoogleTaskKind, "hoja_aplicar">, body: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const id = await send(user, kind, body);
     const t = await finished(user, id, signal);
-    if (!t) throw expected(`Google no respondió a tiempo. Intenta de nuevo en ${modeOf(row.body) === "directo" && quiet() ? "unos minutos" : "un minuto"}.`, 409);
-    const error = (t.result as { error?: { texto?: string } } | null)?.error;
-    if (t.status !== "hecha" || error) throw expected(error?.texto ?? "Google no respondió.", 409);
-    return t.result!;
+    if (!t) throw expected(`Google no respondió a tiempo. Intenta de nuevo en ${modeOf((await store.bridge(user.id))?.body) === "directo" && quiet() ? "unos minutos" : "un minuto"}.`, 409);
+    const done = outcome(t);
+    const error = (done.result as { error?: { texto?: string } } | null)?.error;
+    if (done.status !== "hecha" || error) throw expected(error?.texto ?? "Google no respondió.", 409);
+    return done.result!;
   }
   const finished = (user: UserRow, id: string, signal?: AbortSignal, ms?: number) =>
     until<GoogleTaskRow>(user.id, async () => {
@@ -441,5 +487,11 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
     return { env: { ...env, [BRIDGE_FILE_ENV]: file, [BRIDGE_KEY_ENV]: key.toString("base64") }, done: () => rm(file, { force: true }) };
   }
 
-  return { begin, exchange, join, browserLap, ready, personOf, disconnect, status, lap, ask, finished, beAttentive, chatSpaceOf, forCli, until };
+  /** Espera una tarea puesta con `send`; con lo pesado que trajo. null: no terminó en `ms`. */
+  const wait = async (user: UserRow, id: string, ms?: number, signal?: AbortSignal) => {
+    const t = await finished(user, id, signal, ms);
+    return t && outcome(t);
+  };
+
+  return { begin, exchange, join, browserLap, ready, personOf, disconnect, status, lap, ask, send, wait, finished, beAttentive, chatSpaceOf, forCli, until };
 }

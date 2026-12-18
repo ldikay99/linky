@@ -10,22 +10,26 @@ import { leadsTeam, roleCan } from "../../shared/roles.js";
 import { expected } from "../errors.js";
 import type { Store, UserRow } from "../store/db.js";
 import type { GoogleTaskRow } from "../store/puente.js";
+import { NATIVE_SHEET, createExcel, expectedIn } from "./excel.js";
 import type { Puente } from "./puente.js";
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
 
-type CellValue = { tipo: "texto" | "numero" | "fecha" | "si_no" | "vacio" | "formula"; valor: RawValue };
+export type CellValue = { tipo: "texto" | "numero" | "fecha" | "si_no" | "vacio" | "formula"; valor: RawValue };
 type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; despues: CellValue };
-/** Un cambio completo: lo que se firma, lo que recibe el script y lo que se muestra. */
-type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string };
-type Access = { id: string; archivo: string; titulo: string; de?: string; pestanas: Array<SheetTab & { limite: SheetLimit }> };
+/**
+ * Un cambio completo: lo que se firma, lo que recibe el script y lo que se muestra. `huellas`: las filas que deben seguir igual (las
+ * del cambio y las de `verificar`). `excel`: la versión del archivo de Drive que se vio (md5).
+ */
+export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string };
+type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit }> };
 /** `exacto`: al deshacer, el valor tal como estaba (un texto «5» no se vuelve número). */
 export type CellInput = { celda: string; valor?: unknown; formula?: string; exacto?: { tipo: CellValue["tipo"]; valor: RawValue } };
 
 const typeOf = (v: RawValue): CellValue["tipo"] => (v === "" ? "vacio" : typeof v === "number" ? "numero" : typeof v === "boolean" ? "si_no" : typeof v === "object" ? "fecha" : "texto");
 const show = (v: CellValue & { formula?: string }, text?: string) => (v.formula ? `${text ?? ""} (fórmula ${v.formula})`.trim() : v.tipo === "vacio" ? "vacía" : text !== undefined ? text : typeof v.valor === "object" ? v.valor.fecha : v.tipo === "si_no" ? (v.valor ? "sí" : "no") : v.tipo === "numero" ? String(v.valor).replace(".", ",") : String(v.valor));
-const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas])).digest("hex");
+const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null])).digest("hex");
 
 /** Lo que pide el asistente, como lo tomaría la hoja al escribirlo en la celda. */
 function valueOf(v: unknown): CellValue {
@@ -64,14 +68,17 @@ export function headerRow(sample: string[][]): number {
 }
 
 export type Sheets = ReturnType<typeof createSheets>;
+/** Cuánto espera quien aplica un cambio en un Excel de Drive antes de dejarlo corriendo solo. */
+const EXCEL_WAIT_MS = 150_000;
 
 export function createSheets(deps: { store: Store; puente: Puente }) {
   const { store, puente } = deps;
+  const excel = createExcel({ puente });
 
   /** Las hojas que la persona puede usar: las suyas (completas) y lo que su líder, o un admin, le compartió. */
   async function access(user: UserRow): Promise<Access[]> {
     const [own, shares] = await Promise.all([store.sheets(user.id), store.sheetShares(user.id)]);
-    const out: Access[] = own.map((s) => ({ id: s.id, archivo: s.body.archivo, titulo: s.body.titulo, pestanas: s.body.pestanas.map((p) => ({ ...p, limite: { tipo: "todo" } })) }));
+    const out: Access[] = own.map((s) => ({ id: s.id, archivo: s.body.archivo, titulo: s.body.titulo, ...(s.body.excel ? { excel: true } : {}), pestanas: s.body.pestanas.map((p) => ({ ...p, limite: { tipo: "todo" } })) }));
     for (const s of shares.filter((x) => x.toUser === user.id)) {
       const from = await store.userById(s.fromUser);
       // Quien la compartió ya no es su líder: deja de valer.
@@ -79,7 +86,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       const tab = { ...s.body.pestana, limite: s.body.limite };
       const known = out.find((x) => x.id === s.sheetId);
       if (known) known.pestanas.push(tab);
-      else out.push({ id: s.sheetId, archivo: s.body.archivo, titulo: s.body.titulo, de: nameOf(from), pestanas: [tab] });
+      else out.push({ id: s.sheetId, archivo: s.body.archivo, titulo: s.body.titulo, de: nameOf(from), ...(s.body.excel ? { excel: true } : {}), pestanas: [tab] });
     }
     return out;
   }
@@ -107,11 +114,16 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
   async function link(user: UserRow, enlace: string): Promise<SheetView> {
     const ref = sheetIdOf(enlace);
     if (!ref) throw expected(MSG.sheetLink, 400);
-    if (ref.excel) throw expected(MSG.sheetExcel, 409);
-    const info = PuenteSchemas.hojaInfo.parse(await puente.ask(user, "hoja_info", { archivo: ref.id }).catch((e: Error) => Promise.reject(/Excel/.test(e.message) ? expected(MSG.sheetExcel, 409) : e)));
+    // Un Excel guardado en Drive se edita en su sitio; un enlace de Drive puede ser también de una hoja de Google.
+    let isExcel = ref.excel;
+    const asSheet = async () => PuenteSchemas.hojaInfo.parse(await puente.ask(user, "hoja_info", { archivo: ref.id }));
+    const info = isExcel
+      ? await excel.info(user, ref.id).catch((e: Error) => (NATIVE_SHEET.test(e.message) ? ((isExcel = false), asSheet()) : Promise.reject(e)))
+      : await asSheet().catch((e: Error) => (/Excel/.test(e.message) ? ((isExcel = true), excel.info(user, ref.id)) : Promise.reject(e)));
     const body = {
       archivo: ref.id,
       titulo: info.titulo,
+      ...(isExcel ? { excel: true } : {}),
       pestanas: info.pestanas.map((p) => {
         const encabezado = headerRow(p.muestra);
         return { gid: p.gid, nombre: p.nombre, encabezado, columnas: encabezado ? p.muestra[encabezado - 1] : [], filas: p.filas };
@@ -132,7 +144,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const shares = people.map((p): { toUser: string; body: SheetShareBody } => {
       const tab = sheet.body.pestanas.find((t) => t.gid === p.gid);
       if (!tab) throw expected("Esa pestaña ya no está en la hoja.", 400);
-      return { toUser: p.persona, body: { archivo: sheet.body.archivo, titulo: sheet.body.titulo, pestana: { ...tab, encabezado: p.encabezado }, limite: p.limite } };
+      return { toUser: p.persona, body: { archivo: sheet.body.archivo, titulo: sheet.body.titulo, pestana: { ...tab, encabezado: p.encabezado }, limite: p.limite, ...(sheet.body.excel ? { excel: true } : {}) } };
     });
     await store.setSheetShares(user.id, id, shares);
     await store.audit(user.id, "sheets.shares", `${shares.length} personas`);
@@ -141,7 +153,8 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
   const DONE = { hecha: "Aplicado", cambio: "No se aplicó: la hoja cambió", rechazada: "No se aplicó", incierta: "Sin confirmar", vencida: "No se aplicó a tiempo", pendiente: "En cola", entregada: "Aplicando", propuesta: "Propuesta", fallida: "No se pudo" } as const;
   const changeView = (t: GoogleTaskRow): SheetChange => {
     const b = t.body as Change;
-    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha", porConfirmar: t.status === "incierta" };
+    const verificado = Array.isArray(t.result?.verificado) ? (t.result.verificado as string[]) : undefined;
+    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha", porConfirmar: t.status === "incierta", ...(verificado ? { verificado } : {}) };
   };
   const changes = async (user: UserRow, limit = 10) => (await store.googleTasks(user.id, { kind: "hoja_aplicar", status: ["pendiente", "entregada", "hecha", "cambio", "rechazada", "incierta", "vencida"], limit })).map(changeView);
 
@@ -152,7 +165,8 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       hojas: all.map((s) => ({
         id: s.id,
         titulo: s.titulo,
-        enlace: `https://docs.google.com/spreadsheets/d/${s.archivo}/edit`,
+        enlace: `https://docs.google.com/spreadsheets/d/${s.archivo}/edit${s.excel ? "?rtpof=true" : ""}`,
+        ...(s.excel ? { excel: true } : {}),
         pestanas: s.pestanas,
         ...(s.de ? { de: s.de } : { personas: shares.filter((x) => x.sheetId === s.id && x.fromUser === user.id).map((x) => ({ persona: x.toUser, nombre: names.get(x.toUser) ?? "Ya no está en tu equipo", gid: x.body.pestana.gid, limite: x.body.limite })) }),
       })),
@@ -162,8 +176,9 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     };
   }
 
-  const load = async (user: UserRow, sheet: Access, tab: Access["pestanas"][number], what: Record<string, unknown>, signal?: AbortSignal): Promise<SheetRead> =>
-    PuenteSchemas.hojaLeer.parse(await puente.ask(user, "hoja_leer", { archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite: tab.limite, ...what }, signal));
+  /** Filas en vivo: de Google por el puente o, si es un Excel de Drive, del archivo (`md5`: la versión que se leyó). */
+  const load = async (user: UserRow, sheet: Access, tab: Access["pestanas"][number], what: { filas?: number[]; buscar?: string; desde?: number; cantidad?: number }, signal?: AbortSignal): Promise<SheetRead & { md5?: string }> =>
+    sheet.excel ? excel.read(user, sheet.archivo, tab, what, signal) : PuenteSchemas.hojaLeer.parse(await puente.ask(user, "hoja_leer", { archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite: tab.limite, ...what }, signal));
 
   /** Filas de una pestaña, compactas: número de fila y, por letra de columna, lo que se ve en cada celda. */
   async function read(user: UserRow, q: { hoja: string; pestana?: string; buscar?: string; desde?: number; cantidad?: number }, signal?: AbortSignal) {
@@ -182,7 +197,11 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
   }
 
   /** Vista previa: lee las celdas en vivo, revisa los límites y guarda la propuesta. No escribe nada. */
-  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string }, signal?: AbortSignal): Promise<SheetPreview> {
+  /**
+   * `verificar`: celdas que deben decir algo para que el cambio valga (como «A12 = Task 598070»): se comprueban en la vista previa y su
+   * fila debe seguir igual al aplicar.
+   */
+  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string; verificar?: Array<{ celda: string; valor: unknown }> }, signal?: AbortSignal): Promise<SheetPreview> {
     const { sheet, tab } = await find(user, q.hoja, q.pestana);
     if (!q.cambios.length) throw expected("No hay celdas para cambiar.", 400);
     const cells = new Map<string, { f: number; c: number; input: CellInput }>();
@@ -193,10 +212,23 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     }
     if (cells.size > PUENTE.maxCells) throw expected(`Son ${cells.size} celdas: cambia hasta ${PUENTE.maxCells} a la vez.`, 400);
     const list = [...cells.values()].sort((a, b) => a.f - b.f || a.c - b.c);
-    const r = await load(user, sheet, tab, { filas: [...new Set(list.map((x) => x.f))] }, signal);
+    const checks = (q.verificar ?? []).slice(0, 50).map((v) => {
+      const at = parseCell(String(v.celda ?? ""));
+      if (!at || v.valor === undefined || v.valor === null) throw expected(`Para verificar, di la celda (como A12) y lo que debe decir.`, 400);
+      return { ...at, valor: String(v.valor).slice(0, 300) };
+    });
+    const r = await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f)])] }, signal);
     const rows = new Map(r.filas.map((x) => [x.n, x]));
     const header = (c: number) => r.encabezados[c - 1]?.trim() ?? "";
     const { limite } = tab;
+    for (const v of checks) {
+      const row = rows.get(v.f);
+      const a1 = `${columnName(v.c)}${v.f}`;
+      if (!row || "ajena" in row) throw expected(`La fila ${v.f} no es tuya: no se puede verificar ${a1}.`, 403);
+      const raw = row.v[v.c - 1] ?? "";
+      const seen = row.t[v.c] ?? (typeof raw === "object" ? raw.fecha : String(raw));
+      if (!expectedIn(seen === "" && raw === "" ? undefined : { v: raw, t: seen }, v.valor)) throw expected(`${a1} dice «${seen || "nada"}», no «${v.valor}». No se preparó el cambio: revisa que sea la fila correcta.`, 409);
+    }
     const key = limite.tipo === "filas" ? r.encabezados.findIndex((h) => plain(h) === plain(limite.columna)) + 1 : 0;
     const avisos: string[] = [], resumen: string[] = [], celdas: Cell[] = [];
     for (const { f, c, input } of list) {
@@ -224,12 +256,14 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
     const change: Change = {
       archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas),
-      huellas: Object.fromEntries(used((x) => x.f).map((f) => [f, (rows.get(f) as SheetReadRow).h])),
+      huellas: Object.fromEntries([...new Set([...used((x) => x.f), ...checks.map((x) => x.f)])].map((f) => [f, (rows.get(f) as SheetReadRow).h])),
+      ...(checks.length ? { verificar: checks } : {}),
+      ...(r.md5 ? { excel: { md5: r.md5 } } : {}),
       titulos: Object.fromEntries(tab.encabezado ? used((x) => x.c).map((c) => [c, r.encabezados[c - 1] ?? ""]) : []),
       hoja: r.titulo, pestana: r.pestana, resumen, avisos, ...(q.deshace ? { deshace: q.deshace } : {}),
     };
     const id = await store.addGoogleTask(user.id, "hoja_aplicar", "propuesta", change);
-    return { id, snapshotHash: hashOf(change), resumen: [`Hoja «${r.titulo}», pestaña «${r.pestana}»`, ...resumen], avisos };
+    return { id, snapshotHash: hashOf(change), resumen: [`${sheet.excel ? "Excel en Drive" : "Hoja"} «${r.titulo}», pestaña «${r.pestana}»`, ...resumen, ...checks.map((v) => `Comprobado: ${columnName(v.c)}${v.f} dice «${v.valor}»`)], avisos: [...avisos, ...(sheet.excel ? ["Se guarda como versión nueva del mismo archivo en Drive; antes y después se compara celda por celda."] : [])] };
   }
 
   /** Vista previa para deshacer un cambio aplicado: solo si las celdas siguen como quedaron. */
@@ -255,6 +289,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     if (!tab) return { ok: false, text: "Ya no tienes permiso sobre esas celdas. No se escribió nada.", outcome: ["No se escribió nada"] };
     const why = await puente.ready(user);
     if (why) return { ok: false, text: `${why} No se escribió nada.`, outcome: ["No se escribió nada"] };
+    if (b.excel) return applyExcel(user, t, b);
     if (!(await store.moveGoogleTask(user.id, id, "propuesta", "pendiente"))) return { ok: false, text: "Ese cambio ya se estaba aplicando.", outcome: ["Ya se estaba aplicando"] };
     puente.beAttentive(user.id);
     await store.audit(user.id, "sheets.apply", `${b.celdas.length} celdas`);
@@ -264,6 +299,30 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id, aplicado: b.resumen }), outcome: [`${b.celdas.length} celda${b.celdas.length === 1 ? "" : "s"} en «${b.hoja}»`] };
     if (done.status === "incierta") return { ok: false, uncertain: true, text: `No se pudo confirmar si el cambio quedó. ${reason} Pídele a la persona que mire la hoja antes de repetirlo.`, outcome: ["Sin confirmar: mira la hoja"] };
     return { ok: false, text: `No se escribió nada. ${reason}`.trim(), outcome: [DONE[done.status], ...(reason ? [reason] : [])] };
+  }
+
+  /** Un Excel de Drive: lo lleva el servidor paso a paso (excel.ts). Si tarda más que la espera, sigue solo y queda en «Últimos cambios». */
+  async function applyExcel(user: UserRow, t: GoogleTaskRow, b: Change) {
+    if (!(await store.moveGoogleTask(user.id, t.id, "propuesta", "entregada"))) return { ok: false, text: "Ese cambio ya se estaba aplicando.", outcome: ["Ya se estaba aplicando"] };
+    puente.beAttentive(user.id);
+    await store.audit(user.id, "sheets.apply", `${b.celdas.length} celdas, Excel en Drive`);
+    const work = excel
+      .apply(user, b)
+      .catch((): { status: "incierta"; result: Record<string, unknown> } => ({ status: "incierta", result: { motivo: "Algo falló mientras se aplicaba: mira el archivo en Drive antes de repetirlo." } }))
+      .then(async (o) => {
+        await store.moveGoogleTask(user.id, t.id, "entregada", o.status, o.result);
+        await store.audit(user.id, "sheets.applied", o.status);
+        return o;
+      });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const done = await Promise.race([work, new Promise<null>((r) => (timer = setTimeout(() => r(null), EXCEL_WAIT_MS)))]).finally(() => clearTimeout(timer));
+    if (!done) return { ok: false, uncertain: true, text: "El archivo se está subiendo a Drive y aún no hay respuesta. No lo repitas: mira cómo va con hojas.", outcome: ["Subiendo: Google aún no responde"] };
+    const reason = done.result.motivo ? String(done.result.motivo) : "";
+    const verificado = (done.result.verificado as string[] | undefined) ?? [];
+    const avisos = (done.result.avisos as string[] | undefined) ?? [];
+    if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id: t.id, aplicado: b.resumen, verificadoEnDrive: verificado, ...(avisos.length ? { avisos } : {}) }), outcome: [`${b.celdas.length} celda${b.celdas.length === 1 ? "" : "s"} en «${b.hoja}», comprobado en Drive`, ...verificado.slice(0, 5)] };
+    if (done.status === "incierta") return { ok: false, uncertain: true, text: `No se pudo confirmar si el cambio quedó. ${reason}`, outcome: ["Sin confirmar: mira el archivo"] };
+    return { ok: false, text: `${reason || "No se escribió nada."}`, outcome: [DONE[done.status], ...(reason ? [reason] : [])] };
   }
 
   /** Cambios sin confirmar: mientras haya, borrar los datos de la persona espera. */

@@ -42,6 +42,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Eventos del calendario | Personal confidencial | Solo en memoria durante la consulta; con el puente, base de la web (`google_data`); leídos con el navegador, 5 minutos en `<datos>/calendar-dia.json` | La exportación ZIP o el iCal se leen en memoria. Con el puente, AES-256-GCM con la clave de la persona; al comando llegan en un archivo cifrado con una llave de esa llamada, que se borra al terminar. El día leído con el navegador va con AES-256-GCM y una clave propia en el llavero o la bóveda de la persona (`0600`); pasados los 5 minutos no se usa y se descarta en la siguiente lectura |
 | Correos del día (asunto, personas, fragmento) | Personal confidencial | Solo en memoria durante la consulta; con el puente, base de la web (`google_data`), sin fragmento | Igual. El puente usa el permiso `gmail.metadata`: Google no le entrega el cuerpo. Sin el puente, el cuerpo completo solo se lee de los correos de Azure sobre el PAT |
 | Hojas de cálculo: vínculos, con quién se comparten, lecturas y cambios | Personal confidencial | Base de la web (`sheets`, `sheet_shares`, `google_tasks`) | AES-256-GCM con la clave de su dueña (lo compartido, con la de quien comparte; lo ven las dos) |
+| Excel guardado en Drive (el archivo vinculado) | Personal confidencial | Solo en memoria del servidor, el último leído de cada archivo; nunca en la base ni en disco | Se abre en el hilo aislado; a la persona y al asistente solo llegan sus filas |
 | Previews de escrituras (`last-*.json`; en la web, `preview-*.json` y `ripor-preview-*.json`) | Personal confidencial | `<datos>`; en la web, `scratch/` de la persona en `LINKY_WEB_DATA_DIR` | `0600`, escritura atómica |
 | Journal de Ripor (`ripor-journal.json`) y registro de operaciones de Azure (`idempotency.json`) | Personal confidencial | `<datos>` | `0600` |
 | Borradores de mensajes del día (`drafts/`) | Personal confidencial | `<datos>` | Carpeta `0700`, archivos `0600` |
@@ -75,6 +76,7 @@ Docker (Linux) aplican `0600` y `0700`.
 | Azure DevOps y Ripor | Lo que la persona aprueba en el preview |
 | Google Chat | El mensaje de inicio o cierre aprobado |
 | Hojas de cálculo de Google | Las celdas aprobadas |
+| Excel guardado en Drive | El archivo con las celdas aprobadas, como versión nueva del mismo archivo (o la versión anterior, si al comprobarlo no cuadra) |
 | GitHub | Solo consultas de lectura con el acceso de la persona. Linky solo lee: nunca crea, cambia ni borra nada en GitHub (el cliente bloquea cualquier escritura antes de enviarla) |
 | Proveedor de IA de la web | Mensajes, adjuntos enviados (o su texto leído y, de un PDF escaneado, la imagen de las hojas que se leen; el audio, su transcripción si el servidor transcribe; de un video, solo su nombre, duración y peso) y resultados de herramientas del turno; nunca secretos |
 | El mismo proveedor, para revisar el uso | Cada mensaje con un extracto de los anteriores, el texto que el asistente va a escribir o enviar, y los recuerdos. No los mensajes que una persona le escribe a otra a mano |

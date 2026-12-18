@@ -5,7 +5,7 @@ navegador ni crear un proyecto de Google Cloud.
 
 | Servicio | Cómo | Quién hace qué |
 |---|---|---|
-| Calendar, Gmail (asunto, personas y hora), Hojas | Puente de Linky: un Apps Script que corre como cada persona | El responsable lo publica una vez; cada quien pulsa **Conectar Google** y acepta |
+| Calendar, Gmail (asunto, personas y hora), Hojas y Excel en Drive | Puente de Linky: un Apps Script que corre como cada persona | El responsable lo publica una vez; cada quien pulsa **Conectar Google** y acepta |
 | Solo Calendar | Dirección secreta iCal | Cada quien la pega |
 | Google Chat | Enlace entrante (webhook) del espacio; solo envía | El líder lo pega una vez para su equipo, o cada quien el suyo |
 | Ripor | Un botón de un solo uso en la barra de favoritos | Cada quien lo arrastra y lo pulsa en ripor.co |
@@ -72,11 +72,12 @@ porque el puente solo habla con la dirección que trae. Quien no vea la mejora p
 | `calendar.readonly` | Leer los eventos |
 | `gmail.metadata` | Asunto, remitente, destinatarios y hora. Google no entrega el cuerpo ni los adjuntos con este permiso |
 | `spreadsheets` | Leer y escribir las hojas que la persona vincula |
+| `drive` | Bajar y subir un Excel (.xlsx) que la persona vincula, como versión nueva del mismo archivo. Solo se abre el archivo vinculado |
 | `script.external_request` | Solo en directo: hablar con Linky; `urlFetchWhitelist` solo deja su dirección |
 | `script.scriptapp` | Solo en directo: programar la vuelta de cada minuto |
 | `userinfo.email` | Comprobar que la cuenta de Google es la de Linky |
 
-Si el servicio avanzado de Calendar no está disponible, el puente usa `CalendarApp` con el mismo permiso. Si el de Gmail no lo
+El servicio avanzado de Drive (`Drive`, v3) sube el Excel sin salir a internet por `UrlFetchApp`. Si el servicio avanzado de Calendar no está disponible, el puente usa `CalendarApp` con el mismo permiso. Si el de Gmail no lo
 está, se quita de `enabledAdvancedServices` y se cambia `gmail.metadata` por `https://mail.google.com/`, que usa `GmailApp`; el
 puente sigue enviando lo mismo.
 
@@ -176,8 +177,42 @@ Por el navegador no se gastan activadores ni llamadas a internet. En directo, es
 | No se aplica tarde | Lo que Google no recoge en 15 minutos se vence sin escribirse |
 | Formatos, pestañas y fórmulas | No los toca. Una fórmula se reemplaza solo si la persona lo pide, y la tarjeta lo avisa |
 
-Un archivo de Excel abierto en Google no se puede editar así: **Archivo → Guardar como hoja de cálculo de Google** y se vincula
-la copia.
+### Excel guardado en Drive
+
+Un `.xlsx` en Drive (enlace con `rtpof=true` o de `drive.google.com`) se vincula igual y se edita **en su sitio**: el mismo archivo, con
+su id, sus permisos de compartido y su historial de versiones. Cada cambio queda como una versión nueva del archivo, con formato,
+colores, combinadas, formatos condicionales, validaciones y fórmulas intactos. Lo hace el editor de Excel de Linky, en el hilo aislado.
+
+```mermaid
+sequenceDiagram
+  participant L as Linky
+  participant G as Puente (como la persona)
+  participant D as Drive
+  L->>G: bajar (con el md5 que ya tiene)
+  G->>D: versión y archivo
+  G-->>L: md5 y archivo, o «sin cambios»
+  L->>L: ¿mismo md5 que la vista previa y cada celda como se vio? cambia solo lo aprobado y compara el libro entero
+  L->>G: subir (archivo nuevo y md5 que debe tener Drive)
+  G->>D: bajo el candado: si el md5 sigue igual, versión nueva; luego la baja otra vez
+  G-->>L: lo que quedó en Drive
+  L->>L: compara con la versión anterior, celda por celda en todas las pestañas
+  opt cambió algo más o falta algo
+    L->>G: restaurar la versión anterior, si lo último sigue siendo lo de Linky
+  end
+```
+
+| Garantía | Cómo |
+|---|---|
+| Solo lo que se vio | Al aplicar se baja el archivo actual: si su md5 no es el de la vista previa (alguien lo guardó, aunque sea en otra parte) o una celda, una fila o lo que se pidió comprobar (`verificar`, como la fila de la Task) no dice lo esperado, no se edita y se dice quién lo guardó y qué cambió. Se prepara otra vez |
+| No pisa a nadie | El script sube solo si Drive sigue teniendo el mismo md5, bajo el candado común del script |
+| Solo lo aprobado | Antes de subir y otra vez con lo que quedó en Drive, se compara el libro entero con el anterior: valores y fórmulas de todas las pestañas, pestañas y combinadas. Las fórmulas que solo dan otro resultado no cuentan |
+| Si algo no cuadra, como estaba | Si en Drive cambió algo más o falta algo, se sube otra vez la versión anterior. Si otra persona guardó después, no se restaura: queda «Sin confirmar» con lo que se vio |
+| Evidencia | **Últimos cambios** y la respuesta en el chat dicen qué celdas cambiaron en Drive, con su antes y después |
+| Una respuesta perdida | Se mira, sin escribir, qué md5 tiene Drive: el de antes (no subió), el de Linky (subió) o «Sin confirmar» |
+
+Con el archivo abierto en Excel o en Drive por otras personas: si alguien guarda entre la vista previa y el permiso, el cambio se
+detiene y se prepara otra vez; lo que tengan abierto sin guardar no se ve hasta que lo guardan. El archivo viaja completo en cada
+cambio: hasta 10 MB. Las fórmulas que Linky no sabe calcular toman su valor al abrir el archivo en Excel.
 
 ## Google Chat
 
@@ -211,9 +246,10 @@ en ripor.co con la sesión iniciada.
 | Conexión, vueltas y datos para los comandos | `web/server/puente/puente.ts` |
 | Por el navegador: quién abre, quién escucha y las vueltas | `web/client/src/state/googlePage.ts` |
 | Hojas | `web/server/puente/sheets.ts`, `web/server/linky/sheetTools.ts` |
+| Excel en Drive: bajar, comprobar, cambiar, subir y restaurar | `web/server/puente/excel.ts`; el libro celda por celda, `bookGrid` en `web/server/documents/edit/excel.ts` |
 | Ripor: botón y sesión viva | `web/server/puente/ripor.ts`, `keepRipor.ts`, `agent/lib/ripor/http/session.ts` |
 | Lectura en los comandos | `agent/lib/google/bridge.ts`, `agent/lib/chat/webhook.ts` |
-| Pruebas con Apps Script y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
+| Pruebas con Apps Script, Drive y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/excel-drive.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
 
 ## Prueba real
 
@@ -229,9 +265,12 @@ Dos cuentas: un líder y una persona de su equipo. Los pasos 1 a 7 valen para la
    combinadas), el líder la vincula y comparte las filas de la persona. Ella pide poner un 3, un texto como `1/2`, `007` y una
    fecha. Revisar que los valores, los colores y las fórmulas queden bien, y deshacer.
 6. **Conflicto.** Pedir un cambio y, antes de permitirlo, cambiar esa celda a mano: debe detenerse.
-7. **Chat y Ripor.** El líder pega el enlace de un espacio de prueba y la persona envía un mensaje. Arrastrar el botón de Ripor,
+7. **Excel en Drive.** Con una copia de un `.xlsx` real del equipo en Drive: vincularla, pedir un cambio con la fila de una Task
+   comprobada, permitirlo y revisar en Drive › Historial de versiones que hay una versión nueva del mismo archivo, con colores,
+   condicionales, combinadas y fórmulas. Repetir guardando el archivo desde Excel entre la vista previa y el permiso: debe detenerse.
+8. **Chat y Ripor.** El líder pega el enlace de un espacio de prueba y la persona envía un mensaje. Arrastrar el botón de Ripor,
    pulsarlo en ripor.co y ver «Conectado»; entrar otra vez a Ripor en el navegador, usar los dos al día siguiente y comprobar que
    ninguno se cerró.
-8. **Por el navegador.** Cerrar Linky 20 minutos y abrirla: los datos se ponen al día solos (o con **Actualizar Google**).
-9. **En directo.** Desde otra red, `/api/health` responde sin avisos de certificado. Con Linky cerrada, los datos siguen llegando. En
+9. **Por el navegador.** Cerrar Linky 20 minutos y abrirla: los datos se ponen al día solos (o con **Actualizar Google**).
+10. **En directo.** Desde otra red, `/api/health` responde sin avisos de certificado. Con Linky cerrada, los datos siguen llegando. En
    `script.google.com → Activadores` hay uno, `vuelta`, y al desconectar Google desaparece en dos minutos.

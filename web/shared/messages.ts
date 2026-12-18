@@ -151,7 +151,6 @@ export const MSG = {
   bridgePaused: "Tus datos de Google se actualizan mientras tienes Linky abierta. Pulsa «Actualizar Google» en Conectores › Google.",
   bridgeAccount: (google: string, linky: string) => `Entraste a Google como ${google || "otra cuenta"} y tu cuenta de Linky es ${linky}. Vuelve a conectarlo con ${linky}.`,
   sheetLink: "Pega el enlace de una hoja de cálculo de Google.",
-  sheetExcel: "Es un archivo de Excel abierto en Google y así no se puede editar desde Linky. Ábrelo, elige Archivo › Guardar como hoja de cálculo de Google y pega el enlace de la copia nueva.",
   sheetNotFound: "Esa hoja no está vinculada o ya no la compartes.",
   chatLink: "Pega el enlace del espacio: en Google Chat, Apps e integraciones › Webhooks. Empieza por https://chat.googleapis.com.",
   riporCode: "Ese botón ya se usó o venció. Vuelve a Linky, crea uno nuevo y arrástralo otra vez.",

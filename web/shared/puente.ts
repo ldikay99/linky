@@ -6,7 +6,7 @@ import { z } from "zod";
 import { MSG } from "./messages.js";
 
 export const PUENTE = {
-  version: 2,
+  version: 3,
   /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
   codeMs: 10 * 60_000,
   /** Sin noticias por más de esto, el puente dejó de funcionar. */
@@ -15,7 +15,11 @@ export const PUENTE = {
   browserS: 30,
   browserGoneMs: 150_000,
   maxCells: 200,
+  /** Un Excel de Drive más grande no se edita: viaja completo por el puente en cada cambio. */
+  maxExcelBytes: 10 * 1024 * 1024,
 } as const;
+/** Lo que cabe en una vuelta del puente: un Excel completo en base64 y lo demás. */
+export const LAP_BODY_BYTES = Math.ceil((PUENTE.maxExcelBytes * 4) / 3) + 4 * 1024 * 1024;
 
 /**
  * Cómo se hablan Linky y el puente. `directo`: Google alcanza a Linky por internet y la llama cada minuto. `navegador`: no la
@@ -79,6 +83,23 @@ export const PuenteSchemas = {
   hojaLeer: z.object({ titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
   hojaCambio: z.object({ estado: z.enum(["hecha", "cambio", "rechazada", "incierta", "sin_aplicar", "distinta"]), motivo: text(400).optional(), celdas: z.array(text(12)).max(200).optional() }),
 };
+const excelMeta = z.object({
+  nombre: text(300),
+  md5: z.string().regex(/^[0-9a-f]{32}$/),
+  revision: text(200).optional(),
+  modificado: text(40).optional(),
+  quien: text(200).optional(),
+  tamano: z.number().int().nonnegative(),
+  puedeEditar: z.boolean(),
+});
+const base64 = z.string().max(LAP_BODY_BYTES).regex(/^[A-Za-z0-9+/]*={0,2}$/);
+/** Excel guardado en Drive: lo que devuelve el puente al bajarlo, subirlo y restaurarlo. `contenido`: el archivo en base64. */
+export const ExcelSchemas = {
+  bajar: z.object({ meta: excelMeta, igual: z.boolean().optional(), contenido: base64.optional() }),
+  subir: z.object({ estado: z.enum(["subida", "cambio"]), meta: excelMeta, subida: z.object({ md5: z.string().regex(/^[0-9a-f]{32}$/), revision: text(200).optional() }).optional(), contenido: base64.optional() }),
+  restaurar: z.object({ estado: z.enum(["restaurada", "cambio"]), meta: excelMeta }),
+};
+export type ExcelMeta = z.infer<typeof excelMeta>;
 export type SheetRead = z.infer<typeof PuenteSchemas.hojaLeer>;
 export type SheetReadRow = Extract<SheetRead["filas"][number], { h: string }>;
 export type RawValue = z.infer<typeof raw>;
@@ -88,8 +109,9 @@ export type RawValue = z.infer<typeof raw>;
 /** Qué filas puede tocar alguien: todas las de la pestaña, o las que en una columna tienen su valor. */
 export type SheetLimit = { tipo: "todo" } | { tipo: "filas"; columna: string; valor: string };
 export type SheetTab = { gid: number; nombre: string; encabezado: number; columnas: string[]; filas: number };
-export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[] };
-export type SheetShareBody = { archivo: string; titulo: string; pestana: SheetTab; limite: SheetLimit };
+/** `excel`: un archivo .xlsx guardado en Drive; se edita en su sitio, como nueva versión del mismo archivo. */
+export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[]; excel?: boolean };
+export type SheetShareBody = { archivo: string; titulo: string; pestana: SheetTab; limite: SheetLimit; excel?: boolean };
 
 export type SheetView = {
   id: string;
@@ -97,10 +119,12 @@ export type SheetView = {
   enlace: string;
   /** De quién es, si la compartió otra persona. */
   de?: string;
+  /** Un archivo de Excel guardado en Drive. */
+  excel?: boolean;
   pestanas: Array<SheetTab & { limite: SheetLimit }>;
   personas?: Array<{ persona: string; nombre: string; gid: number; limite: SheetLimit }>;
 };
-export type SheetChange = { id: string; hoja: string; pestana: string; estado: string; detalle: string[]; motivo?: string; creado: number; deshacer: boolean; /** No se supo si quedó: la persona mira la hoja y lo dice. */ porConfirmar: boolean };
+export type SheetChange = { id: string; hoja: string; pestana: string; estado: string; detalle: string[]; motivo?: string; creado: number; deshacer: boolean; /** No se supo si quedó: la persona mira la hoja y lo dice. */ porConfirmar: boolean; /** Excel de Drive: lo que cambió de verdad, leído otra vez del archivo después de subirlo. */ verificado?: string[] };
 export type SheetsView = { hojas: SheetView[]; cambios: SheetChange[]; equipo: Array<{ id: string; nombre: string }>; conectado: boolean };
 export type SheetPreview = { id: string; snapshotHash: string; resumen: string[]; avisos: string[] };
 
@@ -130,7 +154,7 @@ export const SheetSchemas = {
   riporHandOff: z.object({ codigo: z.string().min(20).max(200), sesion: z.string().min(20).max(20_000) }),
 };
 
-/** Id del archivo de un enlace de Google Sheets; `excel` si es un archivo de Excel abierto en Google (no se puede editar así). */
+/** Id del archivo de un enlace de Google Sheets o de Drive; `excel` si es un archivo de Excel guardado en Drive. */
 export function sheetIdOf(enlace: string): { id: string; excel: boolean } | null {
   const v = enlace.trim();
   const u = URL.canParse(v) ? new URL(v) : null;

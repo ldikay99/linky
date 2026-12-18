@@ -743,8 +743,10 @@ todas las casillas.
 
 **¿Cómo trabajo con una hoja de cálculo?** Vincúlala con su enlace en **Conectores → Google → Hojas de cálculo** (o usa la que te
 compartió tu líder) y pídelo en el chat: «pon 3 en el martes de mi fila del cronograma». Ves el antes y el después, y en **Últimos
-cambios** puedes deshacerlo. Si alguien cambió la hoja entretanto, Linky se detiene y te lo dice. Un archivo de Excel abierto en
-Google primero se guarda como hoja de cálculo de Google (*Archivo → Guardar como*).
+cambios** puedes deshacerlo. Si alguien cambió la hoja entretanto, Linky se detiene y te lo dice. Un Excel (.xlsx) guardado en Drive
+se vincula igual con su enlace y se edita en su sitio: queda como versión nueva del mismo archivo, con su formato, y **Últimos
+cambios** muestra lo que Linky comprobó en Drive celda por celda. Puedes pedir que compruebe algo antes, como «solo si la fila 12 es
+la de la Task 598070».
 
 **Soy líder: ¿cómo comparto la hoja con mi equipo?** En esa misma sección, **Equipo**: elige la persona, la pestaña y si puede
 cambiarla toda o solo las filas con su nombre. También debe tener permiso de edición en Google.

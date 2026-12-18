@@ -357,7 +357,7 @@ describe.each(BACKENDS)("puente de Google (%s)", (backend) => {
     await connect(g, luis, LUIS);
 
     expect((await lider.req("POST", "/api/sheets", { enlace: "https://example.com/x" })).body.error).toBe(MSG.sheetLink);
-    expect((await lider.req("POST", "/api/sheets", { enlace: "https://docs.google.com/spreadsheets/d/1ArchivoDeExcelCorto012345678901/edit?rtpof=true&sd=true" })).body.error).toBe(MSG.sheetExcel);
+    expect((await withMinutes(g, LIDER, lider.req("POST", "/api/sheets", { enlace: "https://docs.google.com/spreadsheets/d/1ArchivoDeExcelCorto012345678901/edit?rtpof=true&sd=true" }))).body.error).toMatch(/no tiene acceso a este archivo/);
     const linked = await withMinutes(g, LIDER, lider.req("POST", "/api/sheets", { enlace: LINK }));
     expect(linked.body, linked.raw).toMatchObject({ titulo: "Cronograma de Datos", pestanas: [{ gid: 7, nombre: "Diciembre", encabezado: 2, columnas: ["Proyecto", "Responsable", "Lunes", "Martes", "Total", "Entrega"] }, { gid: 8 }] });
     const id = String(linked.body.id);
@@ -688,9 +688,9 @@ describe("piezas", () => {
     const manifest = async (o: string) => JSON.parse((await bridgeFiles(o)).find((f) => f.nombre === "appsscript.json")!.contenido) as { oauthScopes: string[]; urlFetchWhitelist?: string[]; webapp: unknown };
     const direct = await manifest(LINKY), tunnel = await manifest(TUNEL);
     expect(direct.urlFetchWhitelist).toEqual([`${LINKY}/`]);
-    expect(direct.oauthScopes).toHaveLength(6);
+    expect(direct.oauthScopes).toHaveLength(7);
     expect(tunnel.urlFetchWhitelist).toBeUndefined();
-    expect(tunnel.oauthScopes.map((s) => s.split("/").pop())).toEqual(["calendar.readonly", "gmail.metadata", "spreadsheets", "userinfo.email"]);
+    expect(tunnel.oauthScopes.map((s) => s.split("/").pop())).toEqual(["calendar.readonly", "gmail.metadata", "spreadsheets", "drive", "userinfo.email"]);
     expect(tunnel.webapp).toEqual(direct.webapp);
     expect((await bridgeFiles(TUNEL))[0].contenido).toContain(`var LINKY = '${TUNEL}';`);
   });

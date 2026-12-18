@@ -89,7 +89,7 @@ export function Sheets() {
           }
         }}
       >
-        <Field label="Enlace de la hoja" error={error} hint={busy ? "Leyendo la hoja: puede tardar hasta un minuto; de noche y en fin de semana, hasta tres." : "Pégalo como aparece en el navegador. Linky solo escribe en ella lo que apruebes."}>
+        <Field label="Enlace de la hoja" error={error} hint={busy ? "Leyendo la hoja: puede tardar hasta un minuto; de noche y en fin de semana, hasta tres." : "Pégalo como aparece en el navegador: una hoja de Google o un Excel (.xlsx) guardado en Drive, que se edita en su sitio. Linky solo escribe lo que apruebes."}>
           {(id) => (
             <Input
               id={id}
@@ -147,7 +147,7 @@ function SheetItem({ sheet, team, onChanged }: { sheet: SheetView; team: SheetsV
     }
   };
   const people = sheet.personas?.length ?? 0;
-  const about = sheet.de ? `De ${sheet.de} · ${sheet.pestanas.map((p) => `${p.nombre}: ${limitText(p.limite)}`).join(" · ")}` : `${count(sheet.pestanas.length, "pestaña", "pestañas")}${people ? ` · con ${count(people, "persona", "personas")}` : ""}`;
+  const about = `${sheet.excel ? "Excel en Drive · " : ""}${sheet.de ? `De ${sheet.de} · ${sheet.pestanas.map((p) => `${p.nombre}: ${limitText(p.limite)}`).join(" · ")}` : `${count(sheet.pestanas.length, "pestaña", "pestañas")}${people ? ` · con ${count(people, "persona", "personas")}` : ""}`}`;
   return (
     <li className="sheets__item">
       <div className="sheets__head">
@@ -292,6 +292,7 @@ function ChangeItem({ change, onChanged }: { change: SheetChange; onChanged: () 
         {change.detalle.slice(0, 3).join(" · ")}
         {change.detalle.length > 3 ? ` y ${change.detalle.length - 3} más` : ""}
         <small>{[change.estado, `${change.hoja}, ${change.pestana}`, when(change.creado), change.motivo].filter(Boolean).join(" · ")}</small>
+        {!!change.verificado?.length && <small>Comprobado en Drive: {change.verificado.slice(0, 5).join(" · ")}{change.verificado.length > 5 ? ` y ${change.verificado.length - 5} más` : ""}</small>}
       </span>
       {change.deshacer && (
         <Button size="sm" variant="ghost" loading={busy} onClick={() => void undo()}>
