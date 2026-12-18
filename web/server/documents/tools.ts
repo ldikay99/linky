@@ -164,7 +164,7 @@ const slide = object(
 
 const RULES =
   "Los datos salen de la persona o de las herramientas: no inventes cifras ni rellenes huecos; si falta uno, pregúntalo, y pon la fuente cuando aplique. " +
-  "La interfaz muestra la tarjeta con Ver y Descargar: no repitas el contenido en el chat; di en una o dos líneas qué incluye, con el tamaño que devuelve la herramienta.";
+  "La interfaz muestra la tarjeta con su vista previa, Ver y Descargar: no repitas el contenido en el chat; di en una o dos líneas qué incluye, con el tamaño que devuelve la herramienta.";
 
 export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
   {

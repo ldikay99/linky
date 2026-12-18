@@ -272,7 +272,9 @@ Usa Chrome, Edge o Firefox al día; Chrome y Edge son los que más comprimen. En
 
 ### Ver un archivo
 
-Toca el archivo en el chat, o **Ver** en un documento que armó Linky. Se ve como en su programa, sin descargarlo:
+En el chat cada archivo ya se ve en miniatura: la primera página de un PDF o un Word, la primera lámina, las primeras filas de una
+hoja, la página web, la imagen o las primeras líneas de un texto. Lo que entrega Linky trae la vista previa en su tarjeta; lo que
+adjuntas, en su recuadro. Tócalo, o **Ver** en un documento que armó Linky, y se abre completo, como en su programa, sin descargarlo:
 
 | Archivo | Cómo se ve |
 |---|---|
@@ -459,8 +461,8 @@ la pestaña **Área** muestra a todas las personas por día y exporta un CSV par
 ## Documentos
 
 Pídelos en el chat con lo que necesitas: «Hazme un informe del sprint en Word con una tabla de horas por persona y una
-gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cuántas páginas, hojas o diapositivas tiene, **Ver** y
-**Descargar**. [Ver](#ver-un-archivo) abre el archivo real, por páginas, pestañas o láminas.
+gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cuántas páginas, hojas o diapositivas tiene, su vista
+previa, **Ver** y **Descargar**. La vista previa o [Ver](#ver-un-archivo) abren el archivo real, por páginas, pestañas o láminas.
 
 | Formato | Qué lleva |
 |---|---|

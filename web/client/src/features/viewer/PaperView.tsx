@@ -16,7 +16,7 @@ const SLIDE_CSS = `
 .say p{margin:4px 0 0}
 `;
 
-export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady, onFail, onMore, handle }: ViewProps) {
+export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onReady, onFail, onMore, handle, preview }: ViewProps) {
   const scroller = useRef<HTMLDivElement>(null);
   const host = useRef<HTMLDivElement>(null);
   const loading = useRef<HTMLDivElement>(null);
@@ -32,7 +32,8 @@ export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onRead
     const stop = new AbortController();
     const media = mediaOf(att.id, stop.signal);
     const paint = new Painter(media.get);
-    const root = paperRoot(out, paint, SLIDE_CSS);
+    // En la miniatura solo cuenta la primera hoja: las demás no se muestran y se deja de armar apenas está.
+    const root = paperRoot(out, paint, SLIDE_CSS + (preview ? ".frame~.frame,.say{display:none}.frame{margin:0 auto}" : ""));
     let unit = "Página";
     let total = 0;
     let more = true;
@@ -78,6 +79,10 @@ export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onRead
       total = n;
       tell();
       if (n > 1) shown();
+      if (n > 1 && preview) {
+        pager.stop();
+        stop.abort();
+      }
     });
     const slide = (s: Slide, p: SlidesPart, i: number) => {
       const frame = document.createElement("div");
@@ -123,11 +128,12 @@ export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onRead
         width.current = p.w;
         if (!i) apply();
         const from = root.querySelectorAll(".frame").length;
-        p.slides.forEach((s, j) => slide(s, p, from + j));
+        (preview ? p.slides.slice(0, 1) : p.slides).forEach((s, j) => slide(s, p, from + j));
         total = from + p.slides.length;
         more = p.more;
         tell();
         shown();
+        if (preview) return false;
       } else {
         const first = p.items.find((x) => "s" in x);
         if (!i && first && "s" in first) {
@@ -135,6 +141,10 @@ export function PaperView({ att, zoom, onScale, onZoom, onPages, onNotes, onRead
           apply();
         }
         await pager.add(p.items);
+        if (preview && stop.signal.aborted) {
+          shown();
+          return false;
+        }
         if (!p.more && !stop.signal.aborted) pager.finish();
         more = p.more;
         tell();

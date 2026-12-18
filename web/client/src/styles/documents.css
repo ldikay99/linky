@@ -317,3 +317,22 @@
   align-items: center;
   gap: 1.5rem;
 }
+
+/* La vista previa de lo que entregó la asistente: la primera página, lámina u hoja, viva y quieta; clic abre el visor. */
+.doc-card__preview {
+  flex-basis: 100%;
+  max-width: 26rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  box-shadow: 0 0 0 1px var(--line-1);
+  cursor: zoom-in;
+  overflow: hidden;
+}
+.doc-card__preview:focus-visible {
+  box-shadow: var(--ring);
+}
+.doc-card__preview:hover .thumb {
+  background: var(--bg-4);
+}

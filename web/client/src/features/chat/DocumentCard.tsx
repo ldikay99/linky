@@ -5,11 +5,15 @@ import type { Attachment, FilePart } from "../../../../shared/protocol";
 import { api } from "../../api";
 import { Icon, kindIcon } from "../../ui/icons";
 import { Button, formatBytes } from "../../ui/primitives";
+import { FileThumb, lookOf } from "./FileThumb";
 
 /** «3 páginas», «1 hoja»: lo que de verdad ocupa el documento. */
 export const pagesText = (p: { unidad: string; n: number }) => `${p.n} ${p.n === 1 ? p.unidad : `${p.unidad}s`}`;
 
-/** Un documento que Linky armó: nombre, tamaño, Ver (visor) y Descargar. Otra versión es otra tarjeta, con lo que cambió. */
+/**
+ * Un documento que Linky armó: nombre, tamaño, Ver (visor) y Descargar, con su vista previa: la imagen tal cual o la primera página,
+ * lámina u hoja en miniatura viva (FileThumb). Clic en ella abre el visor. Otra versión es otra tarjeta, con lo que cambió.
+ */
 export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Attachment) => void }) {
   const { file, format, version, pages, changes, photo } = part;
   // Un diagrama o una gráfica como imagen se ve ahí mismo, y se descarga en el formato que sirva.
@@ -48,10 +52,16 @@ export function DocumentCard({ part, onOpen }: { part: FilePart; onOpen: (a: Att
           </a>
         )}
       </div>
-      {picture && (
+      {picture ? (
         <button type="button" className="doc-card__figure" onClick={() => onOpen(file)} aria-label={`Ver ${file.name} más grande`}>
           <img src={api.fileUrl(file.id)} alt={file.name} loading="lazy" />
         </button>
+      ) : (
+        lookOf(file) !== "icon" && (
+          <button type="button" className="doc-card__preview" onClick={() => onOpen(file)} aria-label={`Abrir ${file.name}`}>
+            <FileThumb att={file} size="card" />
+          </button>
+        )
       )}
       {changes && changes.length > 0 && (
         <ul className="doc-card__changes" aria-label="Qué cambió">

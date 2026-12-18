@@ -272,7 +272,14 @@ async function framed(page: Page): Promise<string[]> {
   }, "data-linky-lamina");
   if (got.ran) bad.push("se ejecutó en el marco");
   if (got.origin !== "null") bad.push(`el marco tiene el origen ${got.origin}`);
-  if (page.frames().length !== 3) bad.push(`${page.frames().length} marcos`);
+  // Las miniaturas del chat (?ligera=1) van en su propio par de marcos, igual de encerradas: no cuentan como marcos que abrió la página.
+  const light = page.frames().filter((x) => /ligera=1/.test(x.url()));
+  if (page.frames().length - light.length !== 3) bad.push(`${page.frames().length - light.length} marcos`);
+  for (const x of light.filter((y) => /\/page\/vista\?ligera=1$/.test(y.url()))) {
+    const t = await x.evaluate(() => ({ ran: (window as unknown as { __malo?: number }).__malo ?? null, origin: window.origin }));
+    if (t.ran) bad.push("se ejecutó en la miniatura");
+    if (t.origin !== "null") bad.push(`la miniatura tiene el origen ${t.origin}`);
+  }
   return [...bad, ...got.out];
 }
 /** Las mismas trampas en una página suelta y en una presentación, que es donde corre el guion de Linky. */

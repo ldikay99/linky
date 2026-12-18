@@ -540,7 +540,12 @@ sequenceDiagram
   almacenamiento. Sus guiones **nunca** corren: aun con la red cerrada, el navegador deja salir datos por WebRTC y por la consulta del
   nombre al navegar. Las láminas las pasa un guion fijo de Linky, admitido por su huella (`html/player.ts`; en las que arma Linky,
   `documents/web/script.ts`). Va en un marco dentro de otro: la política de Linky admite un marco de Google y la de en medio no. La
-  interfaz dice siempre, encima, que es un archivo y no Linky.
+  interfaz dice siempre, encima, que es un archivo y no Linky. Se guarda como `text/html`, clase `html`, pero la dirección del
+  archivo la entrega como texto: solo se ve como página en su marco. El visor la pide de una vez, la muestra cuando cargó y terminó
+  de entrar, y la esconde apenas empieza a salir: una página con muchos desenfoques no se repinta en cada cuadro de la animación.
+- **Vista previa en el chat** (`chat/FileThumb.tsx`): las mismas vistas, en modo miniatura (solo la primera página, lámina, hoja o
+  tramo, sin texto que elegir, sin foco ni clics) en un recuadro fijo. Se arma cuando queda cerca de la pantalla un momento y una sola
+  vez, de a dos a la vez. Una página va en el mismo marco aislado, quieta y sin desenfoques ni filtros (`?ligera=1`).
 - **Word** no guarda dónde termina cada página: `paginate.ts` mide el texto en pantalla y lo reparte, por ratos cortos para que se pueda
   leer mientras tanto. Las gráficas se dibujan con `shared/chartScene.ts`, el mismo pintor de los documentos de Linky.
 - **Excel** llega por bloques de 200 filas y la rejilla solo dibuja las celdas a la vista. Buscar recorre todas las filas en el servidor.

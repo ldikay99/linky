@@ -3,7 +3,7 @@
 <img src="../docs/assets/linky-mascota.svg" alt="Linky, la mascota de LinkTIC" width="96" align="right">
 
 La interfaz web de Linky: un chat que usa las mismas herramientas y reglas del CLI y el MCP, con conectores cifrados,
-adjuntos de cualquier formato con visor (imágenes, PDF, documentos, hojas, correos, audio y video; los comprimidos se rechazan), documentos de Word, Excel, PowerPoint, OpenDocument, PDF, texto, datos, código y borradores de correo con tablas y gráficas que el asistente arma, cambia de a una cosa y entrega con Ver y Descargar, dictado por voz, memoria por persona y aprobación de escrituras con
+adjuntos de cualquier formato con visor (imágenes, PDF, documentos, hojas, correos, audio y video; los comprimidos se rechazan), documentos de Word, Excel, PowerPoint, OpenDocument, PDF, texto, datos, código y borradores de correo con tablas y gráficas que el asistente arma, cambia de a una cosa y entrega con su vista previa, Ver y Descargar (lo que adjunta la persona también va en miniatura), dictado por voz, memoria por persona y aprobación de escrituras con
 la tarjeta **Permitir / No permitir** y modos de permiso. La mascota de LinkTIC acompaña la bienvenida, el chat (mira hacia arriba mientras piensa) y los estados
 vacíos (`client/src/ui/brand.tsx`; la misma figura en [docs/assets/linky-mascota.svg](../docs/assets/linky-mascota.svg)).
 Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITECTURA.md).

@@ -274,7 +274,7 @@ export const api = {
 
   /** Lo que se sabe de un HTML, y la dirección de su marco aislado. */
   filePage: (id: string, signal?: AbortSignal) => request<PageInfo>("GET", `/api/files/${id}/page`, undefined, signal),
-  filePageUrl: (id: string) => `/api/files/${id}/page/marco`,
+  filePageUrl: (id: string, light = false) => `/api/files/${id}/page/marco${light ? "?ligera=1" : ""}`,
   versions: (id: string) => request<{ versions: FileVersion[] }>("GET", `/api/files/${id}/versions`),
   /** Una parte de la vista fiel (ver shared/fileView.ts) y las imágenes de adentro del archivo. */
   viewPart: <T>(id: string, part: string, signal?: AbortSignal) => request<T>("GET", `/api/files/${id}/view/${part}`, undefined, signal),

@@ -664,3 +664,86 @@ pre.v-mail__body {
 .overlay:not(.is-open) .v-web__frame {
   visibility: hidden;
 }
+
+/* ---- miniatura en el chat (features/chat/FileThumb.tsx): las mismas vistas, quietas, en un recuadro fijo */
+.thumb {
+  position: relative;
+  overflow: hidden;
+  background: var(--bg-3);
+  contain: strict;
+  /* Va dentro de un botón: el texto de la vista no hereda su centrado. */
+  text-align: left;
+}
+.thumb--card {
+  width: 100%;
+  height: 13.5rem;
+  border-radius: var(--r-md);
+}
+.thumb--tile {
+  width: 8.25rem;
+  height: 6rem;
+  border-radius: var(--r-md);
+}
+.thumb--chip {
+  flex: none;
+  width: 2.375rem;
+  height: 2.375rem;
+  border-radius: 0.5625rem;
+}
+.thumb__icon {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.thumb__live {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--t-med);
+}
+.thumb__live[style] {
+  inset: auto;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.thumb.is-ready .thumb__live {
+  opacity: 1;
+}
+.thumb .v-scroll,
+.thumb .v-grid__scroll {
+  overflow: hidden;
+}
+.thumb .v-wait,
+.thumb .v-sheet__tabs,
+.thumb .v-grid__bar {
+  display: none;
+}
+.thumb .v-paper__host,
+.thumb .v-pdf__pages {
+  padding: 0.5rem;
+}
+.thumb .v-pdf__page {
+  box-shadow: none;
+}
+.thumb--image img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.thumb__page {
+  position: absolute;
+  left: 0;
+  top: 0;
+  transform-origin: 0 0;
+}
+.thumb__page iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #fff;
+}

@@ -5,7 +5,9 @@ import { cachedUrl, getFile } from "../../fileCache";
 import { Isotype, Mascot } from "../../ui/brand";
 import { Icon, kindIcon } from "../../ui/icons";
 import { copyText as copyToClipboard, Markdown } from "../../ui/Markdown";
+import { api } from "../../api";
 import { DocumentCard } from "./DocumentCard";
+import { FileThumb, lookOf } from "./FileThumb";
 import { MODE_LABEL } from "./PermissionPicker";
 import { Button, IconButton, Spinner, formatBytes, useToast } from "../../ui/primitives";
 import { Dropdown } from "../../ui/select";
@@ -309,24 +311,31 @@ function useFileUrl(id: string, enabled: boolean) {
   return url;
 }
 
-/** Al pasar el puntero se adelanta la descarga (y el visor de PDF), así abrir es inmediato. */
-function warmUp(att: Attachment) {
+/** Al pasar el puntero se adelanta la descarga (y el visor de PDF, o la página ya preparada en el servidor), así abrir es inmediato. */
+export function warmUp(att: Attachment) {
+  if (lookOf(att) === "web") return void api.filePage(att.id).catch(() => undefined);
   void getFile(att.id).catch(() => undefined);
   if (att.kind === "pdf") void import("pdfjs-dist").catch(() => undefined);
 }
 
+/** Lo que adjuntó la persona: la foto, o la miniatura viva de su primera página con el nombre y el tamaño. */
 export function AttachmentTile({ att, onOpen }: { att: Attachment; onOpen: (a: Attachment) => void }) {
   const isImg = att.kind === "image" && /^image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml|x-icon)$/.test(att.mediaType);
   const url = useFileUrl(att.id, isImg);
+  const drawn = !isImg && lookOf(att) !== "icon";
   return (
-    <button type="button" className={`att ${isImg ? "att--image" : ""}`} onClick={() => onOpen(att)} onPointerEnter={() => warmUp(att)} onFocus={() => warmUp(att)} title={att.name}>
+    <button type="button" className={`att ${isImg ? "att--image" : ""} ${drawn ? "att--doc" : ""}`} onClick={() => onOpen(att)} onPointerEnter={() => warmUp(att)} onFocus={() => warmUp(att)} title={att.name}>
       {isImg ? (
         url ? <img src={url} alt={att.name} decoding="async" /> : <span className="att__loading" aria-hidden="true" />
       ) : (
         <>
-          <span className={`att__icon att__icon--${att.kind}`}>
-            <Icon name={kindIcon(att.kind)} size={20} />
-          </span>
+          {drawn ? (
+            <FileThumb att={att} size="tile" />
+          ) : (
+            <span className={`att__icon att__icon--${att.kind}`}>
+              <Icon name={kindIcon(att.kind)} size={20} />
+            </span>
+          )}
           <span className="att__meta">
             <span className="att__name">{att.name}</span>
             <span className="att__sub">{formatBytes(att.size)}</span>

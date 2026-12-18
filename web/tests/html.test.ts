@@ -12,6 +12,7 @@ import { encodePng } from "../server/files/extract/images.js";
 import { createFiles } from "../server/files/files.js";
 import { makePage } from "../server/files/html/page.js";
 import { cleanCss } from "../server/files/html/css.js";
+import { LIGHT_CSS, lighten } from "../server/files/pageRoutes.js";
 import { all, attr, deckOf, open, textOf } from "../server/files/html/dom.js";
 import { PLAYER_JS } from "../server/files/html/player.js";
 import { framePolicy, pagePolicy } from "../server/files/pageRoutes.js";
@@ -264,5 +265,13 @@ describe.each(BACKENDS)("en la conversación, en %s", (backend) => {
     expect(await files.page(b.id, row.id)).toBeNull();
     await files.forget(a.id, [row.id]);
     expect((await files.page(a.id, row.id))!.info.deck!.n).toBe(4);
+  });
+});
+
+describe("la página en miniatura (?ligera=1)", () => {
+  it("lleva al comienzo de su cabeza el estilo que apaga desenfoques, filtros y animaciones; sin cabeza, tras el doctype", () => {
+    expect(lighten('<!doctype html><html><head><style>.a{backdrop-filter:blur(9px)}</style></head><body></body></html>')).toBe(`<!doctype html><html><head>${LIGHT_CSS}<style>.a{backdrop-filter:blur(9px)}</style></head><body></body></html>`);
+    expect(lighten("<!DOCTYPE html><p>Hola</p>")).toBe(`<!DOCTYPE html>${LIGHT_CSS}<p>Hola</p>`);
+    expect(LIGHT_CSS).toMatch(/backdrop-filter:none!important.*filter:none!important.*animation:none!important/);
   });
 });

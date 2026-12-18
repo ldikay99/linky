@@ -34,6 +34,8 @@ export type ViewProps = {
   /** Llegó más contenido (para repetir una búsqueda en curso). */
   onMore: () => void;
   handle: RefObject<ViewHandle>;
+  /** Miniatura del chat: solo la primera página, lámina, hoja o tramo, sin texto que elegir. */
+  preview?: boolean;
 };
 
 export const ZOOM_MIN = 0.25, ZOOM_MAX = 5;

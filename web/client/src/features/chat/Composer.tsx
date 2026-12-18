@@ -15,6 +15,7 @@ import { SignaturePad } from "../documents/SignaturePad";
 import { optimizeImage } from "./optimize";
 import { PermissionPicker } from "./PermissionPicker";
 import { useVoice } from "./useVoice";
+import { FileThumb, lookOf } from "./FileThumb";
 import { TrimDialog } from "./video/TrimDialog";
 import { VideoError, isVideo, prepareVideo, withoutAudio, type VideoProgress } from "./video/video";
 
@@ -422,6 +423,8 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
               <button type="button" className="chip__body" onClick={() => p.att && onOpen(p.att)} disabled={!p.att} title={p.error ?? p.file.name}>
                 {p.thumb || p.convertedUrl ? (
                   <img src={p.convertedUrl ?? p.thumb} alt="" className="chip__thumb" decoding="async" />
+                ) : p.att && p.status === "done" && lookOf(p.att) !== "icon" && lookOf(p.att) !== "web" ? (
+                  <FileThumb att={p.att} size="chip" />
                 ) : (
                   <span className="chip__icon">
                     <Icon name={kindIcon(p.att?.kind ?? (p.video ? "video" : "file"))} size={18} />

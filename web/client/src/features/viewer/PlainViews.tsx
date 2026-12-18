@@ -144,7 +144,7 @@ function useTextual({ zoom, onScale, onZoom, handle }: ViewProps, paper: number)
 
 /** Texto y código con números de línea, por tramos; Markdown, con su formato. */
 export function TextView(props: ViewProps) {
-  const { att, onReady, onFail, onNotes, onMore, handle } = props;
+  const { att, onReady, onFail, onNotes, onMore, handle, preview } = props;
   const { box, k } = useTextual(props, 900);
   const [parts, setParts] = useState<Array<{ from: number; lines: string[] }> | null>(null);
   const [rich, setRich] = useState<string | null>(null);
@@ -163,6 +163,7 @@ export function TextView(props: ViewProps) {
       setParts([...all]);
       if (!i) onReady();
       else onMore();
+      if (preview) return false;
     }).catch((e) => !stop.signal.aborted && (all.length ? onNotes([reasonOf(e)]) : onFail(reasonOf(e))));
     return () => stop.abort();
   }, [att.id]); // eslint-disable-line react-hooks/exhaustive-deps

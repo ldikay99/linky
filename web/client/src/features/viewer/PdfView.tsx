@@ -16,7 +16,7 @@ const PT = 96 / 72;
 /** Páginas dibujadas a la vez: las lejanas sueltan su memoria. */
 const KEEP = 12;
 
-export function PdfView({ att, data, zoom, onScale, onZoom, onPages, onNotes, onReady, onFail, onMore, handle }: ViewProps & { data?: () => Promise<Uint8Array> }) {
+export function PdfView({ att, data, zoom, onScale, onZoom, onPages, onNotes, onReady, onFail, onMore, handle, preview }: ViewProps & { data?: () => Promise<Uint8Array> }) {
   const scroller = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const waiting = useRef<HTMLDivElement>(null);
@@ -96,7 +96,7 @@ export function PdfView({ att, data, zoom, onScale, onZoom, onPages, onNotes, on
         if (waiting.current) waiting.current.hidden = true;
         onReady();
       }
-      void layer(i);
+      if (!preview) void layer(i);
       const at = recent.indexOf(i);
       if (at >= 0) recent.splice(at, 1);
       recent.push(i);
@@ -147,7 +147,7 @@ export function PdfView({ att, data, zoom, onScale, onZoom, onPages, onNotes, on
         doc = (await opened.promise) as unknown as Doc;
         if (!alive) return;
         const first = (await doc.getPage(1)).getViewport({ scale: PT });
-        for (let i = 0; i < doc.numPages; i++) {
+        for (let i = 0; i < (preview ? 1 : doc.numPages); i++) {
           const el = document.createElement("div");
           el.className = "v-pdf__page";
           el.dataset.page = String(i + 1);
