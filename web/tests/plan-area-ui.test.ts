@@ -136,7 +136,7 @@ describe("plan del área en la interfaz", () => {
       await choose(create.getByLabel("Persona"), who);
       await create.getByLabel("Nombre de la pestaña").fill(tab);
       await create.getByRole("button", { name: "Crear pestaña" }).click();
-      await panel.getByRole("list", { name: "Pestañas del plan" }).getByText(tab, { exact: true }).waitFor();
+      await panel.getByRole("list", { name: "Pestañas del plan" }).getByText(`Pestaña «${tab}»`).waitFor();
     }
     await part(panel, "2-lider-pestanas-por-persona");
     const book = await workbookGrid("p.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));
