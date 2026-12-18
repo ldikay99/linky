@@ -250,7 +250,7 @@ describe.each(BACKENDS)("migración 0019: una base con llaves del formato anteri
       ["otro", "modelo-viejo", "chat", 1, 5, 1], // de un proveedor que ya no está
     ] as const;
     const old = await tempDir(`linky-mig-${backend}-v18-`);
-    for (const f of readdirSync(path.join(MIGRATIONS, backend)).filter((n) => !n.startsWith("0019_"))) cpSync(path.join(MIGRATIONS, backend, f), path.join(old, f));
+    for (const f of readdirSync(path.join(MIGRATIONS, backend)).filter((n) => Number.parseInt(n, 10) < 19)) cpSync(path.join(MIGRATIONS, backend, f), path.join(old, f));
     const dir = await tempDir("linky-ai-mig-");
     let schema: string | undefined;
 
@@ -285,7 +285,9 @@ describe.each(BACKENDS)("migración 0019: una base con llaves del formato anteri
     }
 
     const t = await openTestStore(backend, { dir, keys, schema });
-    expect(t.store.migration.applied).toEqual([19]);
+    // Desde la 18 se aplican la 0019 y todas las que vinieron después, sin depender de cuál sea la última.
+    const nuevas = readdirSync(path.join(MIGRATIONS, backend)).map((n) => Number.parseInt(n, 10)).filter((n) => n >= 19).sort((x, y) => x - y);
+    expect(t.store.migration.applied).toEqual(nuevas);
     const rows = await t.store.aiConnections();
     // La principal (gemini) va primero; el resto, por proveedor. Ninguna llave se perdió ni quedó ilegible.
     expect(rows.map((r) => r.id)).toEqual(["gemini", "deepseek", "openai"]);
