@@ -150,7 +150,8 @@ describe("Google por el navegador de la persona", () => {
     await w.card(page).getByRole("button", { name: "Desconectar" }).click();
     await page.getByRole("dialog", { name: "Desconectar Google" }).getByRole("button", { name: "Desconectar" }).click();
     await w.card(page).getByRole("button", { name: "Conectar Google" }).waitFor();
-    expect(page.frames().some((f) => f.url().startsWith("https://script.google.com"))).toBe(false);
+    // La tarjeta cambia con el aviso del servidor y el marco se suelta cuando llega la respuesta de desconectar: apenas después.
+    await expect.poll(() => page.frames().some((f) => f.url().startsWith("https://script.google.com")), { timeout: 10_000 }).toBe(false);
   }, 240_000);
 
   it("si el navegador no deja usar Google en un marco, la pestaña basta: sobrevive a recargar Linky y al cerrarla se dice qué hacer", async (ctx) => {
