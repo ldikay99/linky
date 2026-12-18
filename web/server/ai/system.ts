@@ -92,7 +92,7 @@ export type Prompt = {
   summary?: string;
   mode?: PermissionMode;
   pending?: Array<{ id: string; title: string; summary: string }>;
-  /** Todas las herramientas de su rol (solo los nombres). */
+  /** Las demás herramientas de su rol (solo los nombres): las de base siempre están a la vista. */
   tools?: string[];
   /** Estado de sus conectores según la última revisión. */
   connections?: string[];

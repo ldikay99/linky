@@ -196,9 +196,9 @@ export function showOnly(model: LanguageModel, visible: () => string[]): Languag
   });
 }
 
-/** Reglas que ya van en los mensajes que se envían. */
+/** Reglas que ya van en los mensajes que se envían (las de antes del corte de lo viejo ya no viajan: ver trimOldResults). */
 const messageRules = (history: StoredHistory) =>
-  (history.messages as Message[]).slice(history.summarizedUpTo ?? 0).flatMap((m) => partsOf(m).flatMap((p) => (p.type === "rules" ? ((p as unknown as RulesPart).ids ?? []) : [])));
+  (history.messages as Message[]).slice(Math.max(history.summarizedUpTo ?? 0, history.trimmedUpTo ?? 0)).flatMap((m) => partsOf(m).flatMap((p) => (p.type === "rules" ? ((p as unknown as RulesPart).ids ?? []) : [])));
 const merge = (xs: string[]) => [...new Set(xs)];
 const size = (ids: string[]) => ids.reduce((n, id) => n + SECTIONS[ruleAt.get(id)!].text.length, 0);
 function fit(ids: string[]): string[] {

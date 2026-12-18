@@ -9,7 +9,7 @@ import { LIMITS } from "../../shared/limits.js";
 import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import type { Ai } from "../ai/providers.js";
-import { FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
+import { BASE_TOOLS, FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
 import { systemPrompt } from "../ai/system.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
@@ -104,11 +104,20 @@ function trimResult(p: ToolResult): ToolResult {
   if (p.type !== "tool-result" || p.toolName === FIND_TOOL || typeof value !== "string" || value.length <= TRIMMED_CHARS) return p;
   return { ...p, output: { ...p.output, value: `${value.slice(0, TRIMMED_CHARS)}\n…(resultado anterior recortado; vuelve a consultarlo si lo necesitas)` } };
 }
-/** Avanza el recorte por tramos, no en cada mensaje: así el comienzo que el proveedor reutiliza casi nunca cambia. */
+/** Lo que ocupan las reglas que viajan con un mensaje de la persona (se guardan solo sus ids). */
+const rulesSize = (m: { role: string; content: unknown }) =>
+  m.role === "user" && Array.isArray(m.content) ? (m.content as StoredUserPart[]).reduce((n, p) => n + (p.type === "rules" && p.ids.length ? rulesText(p.ids).length : 0), 0) : 0;
+
+/**
+ * Avanza el recorte por tramos, no en cada mensaje: así el comienzo que el proveedor reutiliza casi nunca cambia. Antes del
+ * corte, los resultados de herramientas van recortados y las reglas que acompañaron cada pedido ya no viajan (si vuelven a
+ * hacer falta, se traen de nuevo con el mensaje que las necesita).
+ */
 export function trimOldResults(history: StoredHistory): void {
   const msgs = history.messages as Array<{ role: string; content: unknown }>;
   const from = history.summarizedUpTo ?? 0;
-  const sent = msgs.slice(from).reduce((n, m, i) => n + msgSize(m.role === "tool" && from + i < (history.trimmedUpTo ?? 0) ? { ...m, content: (m.content as ToolResult[]).map(trimResult) } : m), 0);
+  const cut = history.trimmedUpTo ?? 0;
+  const sent = msgs.slice(from).reduce((n, m, i) => n + (from + i < cut ? msgSize(m.role === "tool" ? { ...m, content: (m.content as ToolResult[]).map(trimResult) } : m) : msgSize(m) + rulesSize(m)), 0);
   if (sent <= TRIM_AT_CHARS) return;
   const turn = msgs.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= from).at(-TRIM_KEEP_TURNS);
   if (turn !== undefined) history.trimmedUpTo = Math.max(history.trimmedUpTo ?? 0, turn);
@@ -140,7 +149,7 @@ async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal
         continue;
       }
       if (p.type === "rules") {
-        if (p.ids.length) parts.push({ type: "text", text: `[Reglas de Linky para este pedido]\n${rulesText(p.ids)}` });
+        if (p.ids.length && from + i >= (history.trimmedUpTo ?? 0)) parts.push({ type: "text", text: `[Reglas de Linky para este pedido]\n${rulesText(p.ids)}` });
         continue;
       }
       const ref = `[Adjunto id=${p.id} nombre="${p.name}" tipo=${p.mediaType}]`;
@@ -447,6 +456,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   const { permissionMode } = row ?? user;
   const tools = marcar(vigilar(buildToolSet(ctx), uso, user.id, lecturas, () => gasto.cuidado));
   const attached = partsOfUser(history).filter((p) => p.type === "attachment") as unknown as Array<{ mediaType: string }>;
+  // El corte va antes de elegir las reglas: las que quedan antes de él ya no viajan y pueden volver con este mensaje.
+  trimOldResults(history);
   const selection = (ctx.selection = select(history, toolDocs(tools), {
     pairs: pairsOf,
     extra: [...(pending.length ? ["permiso_retirar", ...pending.map((p) => p.tool)] : []), ...(attached.length ? ["attachment_path", ...fileToolsFor(attached.map((a) => a.mediaType))] : [])],
@@ -459,7 +470,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}), ...(d.photo ? { photo: d.photo } : {}) });
-  const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names, connections: deps.connections?.(user) });
+  const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user) });
   const cabe = Math.max(20_000, gasto.topes.paso - system.length);
   const vueltas = Math.min(deps.config.ai.maxSteps, gasto.restan);
   const result = streamText({
