@@ -37,6 +37,8 @@ erDiagram
   users ||--o{ automation_runs : "tiene historial"
   users ||--o{ notices : "recibe"
   automations ||--o{ automation_runs : "registra"
+  users ||--o{ automation_templates : "guarda"
+  automation_templates ||--o{ automation_template_shares : "se comparte"
   conversations ||--o{ approvals : "pide"
   conversations ||--o{ memories : "se indexa en"
   memories ||--o{ memory_terms : "sus términos"
@@ -186,6 +188,21 @@ erDiagram
     bytea body "cifrado"
     bigint created_at
     bigint settled_at
+  }
+  automation_templates {
+    uuid id PK
+    uuid user_id FK
+    bytea body "cifrado"
+    bigint created_at
+    bigint updated_at
+  }
+  automation_template_shares {
+    uuid id PK
+    uuid template_id FK
+    uuid from_user FK
+    uuid to_user FK
+    bytea body "cifrado con la clave de quien comparte"
+    bigint created_at
   }
   notices {
     uuid id PK
@@ -519,6 +536,34 @@ Historial de cada vez que corrió (o pidió permiso) una automatización.
 Tope: se conservan las 60 ejecuciones más recientes de cada automatización. Las que están `corriendo` o `espera` no se
 borran al pasar de 60.
 
+### automation_templates — plantillas de automatización
+
+Las plantillas propias de cada persona (las de fábrica son datos del servidor, no están aquí).
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `user_id` | `uuid` | no | FK `users`, cascada | no |
+| `body` | `bytea` | no | Nombre, descripción, ícono, la automatización que crea y si está compartida con su equipo | sí |
+| `created_at`, `updated_at` | `bigint` | no | Epoch en ms | no |
+
+Índice `automation_templates_of (user_id, created_at)`. RLS con `solo_la_persona`. Tope: 60 por persona.
+
+### automation_template_shares — plantillas compartidas
+
+Una copia por persona del equipo de cada plantilla que un líder (o admin) comparte.
+
+| Columna | Tipo | Nulo | Restricción y uso | Cifrado |
+|---|---|---|---|---|
+| `id` | `uuid` | no | PK | no |
+| `template_id` | `uuid` | no | FK `automation_templates`, cascada | no |
+| `from_user`, `to_user` | `uuid` | no | FK `users`, cascada; distintos | no |
+| `body` | `bytea` | no | La plantilla como la ve el equipo, con la clave de quien comparte | sí |
+| `created_at` | `bigint` | no | Epoch en ms | no |
+
+Índices `automation_template_shares_to (to_user, created_at)` y `automation_template_shares_from (from_user, template_id)`.
+RLS: la ven las dos personas; solo quien comparte la crea, la cambia o la quita.
+
 ### notices — avisos
 
 Lo que Linky le avisa a la persona (mensaje nuevo, solicitud, recordatorio, resultado de una automatización).
@@ -737,6 +782,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0017 | `connect_codes`, `google_bridges`, `google_data`, `google_tasks`, `sheets`, `sheet_shares`, `chat_spaces` y `platform_settings`; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` para los tiempos y RLS; `google.account` y `google.chat-webhook` en la lista fija de `secret_access.secret` |
 | Migración 0018 | Sin cambios | `github.token` en la lista fija de `secret_access.secret` |
 | Migración 0019 | `ai_connections` (varias conexiones de IA por proveedor, con nombre y orden) reemplaza a `ai_providers`, y `ai_usage` suma `connection` a su llave | Lo mismo, con `bigint`, `jsonb` y `timestamptz`; la llave de cada proveedor pasa tal cual como su primera conexión |
+| Migración 0020 | `automation_templates` y `automation_template_shares` con cuerpo cifrado; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` y RLS: `solo_la_persona` en las plantillas; en las compartidas, las ven quien comparte y quien recibe, y solo quien comparte escribe |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

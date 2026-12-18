@@ -53,6 +53,8 @@ export const SEALED_TABLES: SealedTable[] = [
   one("automations", "automatizaciones", "automation"),
   one("automation_runs", "ejecuciones de automatizaciones", "automation-run"),
   one("notices", "avisos", "notice"),
+  one("automation_templates", "plantillas de automatización", "automation-template"),
+  one("automation_template_shares", "plantillas compartidas", "automation-template-share", "from_user"),
   { table: "google_bridges", label: "conexión con Google", owner: "user_id", key: ["user_id"], cols: [{ col: "body", aad: (r) => `google-bridge:${String(r.user_id)}` }] },
   { table: "google_data", label: "lo leído de Google", owner: "user_id", key: ["user_id", "kind", "day"], cols: [{ col: "body", aad: (r) => `google-data:${String(r.kind)}:${String(r.day)}` }] },
   {

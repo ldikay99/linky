@@ -136,6 +136,8 @@ aunque se cierre la pestaña: cortarla a mitad la dejaría incierta.
 | `automatizacion_guardar` | Los datos de la llamada | Guardar automatización |
 | `automatizacion_borrar` | Los datos de la llamada | Borrar automatización |
 | `automatizacion_permitir` | La ejecución que espera permiso, como la guardó el servidor | Permitir: (nombre de la automatización) |
+| `plantilla_usar` | La plantilla, como la guarda el servidor | Usar plantilla: (su nombre) |
+| `plantilla_guardar` | La automatización de la persona | Guardar como plantilla |
 
 Las evidencias de una Task (fotos, videos y documentos PDF, Word, Excel, PowerPoint, OpenDocument o CSV) salen de los
 adjuntos de la conversación (`attachment_path`); una ruta fuera de ellos se rechaza.
@@ -348,6 +350,8 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 | `GET`, `POST /api/automations` · `PUT`, `DELETE /api/automations/:id` | Listar, crear, cambiar y borrar automatizaciones |
 | `POST /api/automations/:id/active` · `POST /api/automations/:id/run` · `GET /api/automations/:id/runs` | Pausar o reanudar, correr ahora y su historial |
 | `POST /api/automations/runs/:id` | Decidir una ejecución que espera permiso: `aplicar` o `descartar` |
+| `GET`, `POST /api/automation-templates` · `PUT`, `DELETE /api/automation-templates/:id` | Plantillas (de fábrica, propias y las que comparte el líder); crear una (o desde una automatización con `automatizacion`), cambiarla y borrarla. Las de fábrica (`fabrica:…`) no se cambian |
+| `POST /api/automation-templates/:id/use` · `POST /api/automation-templates/:id/share` | Crear con un clic la automatización de la plantilla (con `dia` y `hora` si le faltan); compartirla con el equipo |
 
 - **Reloj.** Revisa las automatizaciones cada 15 s y se detiene con el servidor. Una vez atrasada más de una hora queda
   `omitida`, no corre sola y la persona decide si la ejecuta ahora; un recordatorio llega igual y dice que llegó tarde.

@@ -132,6 +132,19 @@ export const automationSchema = z
   .refine((a) => a.cuando.tipo === "cambio" || (a.hacer.tipo !== "azure" && a.hacer.tipo !== "hoja") || Boolean(a.hacer.que), { error: "Elige al menos una HU o Task.", path: ["hacer", "que"] })
   .refine((a) => !a.desde || !a.hasta || a.desde <= a.hasta, { error: "La fecha final va después de la inicial.", path: ["hasta"] });
 
+/** Íconos de una plantilla (los de la interfaz). */
+export const TEMPLATE_ICONS = ["bolt", "play", "check", "bell", "chat", "inbox", "boards", "sheet", "clock"] as const;
+/** Id de una plantilla: una de fábrica (`fabrica:…`) o una guardada en la base. */
+const templateId = z.string().regex(/^(fabrica:[a-z0-9-]{1,40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i, { error: MSG.invalid });
+
+/** Una plantilla propia: cómo se llama, qué dice y la automatización que crea al usarla. */
+export const templateSchema = z.object({
+  titulo: text(120),
+  texto: z.string().trim().max(300, { error: MSG.tooLong(300) }).default(""),
+  icono: z.enum(TEMPLATE_ICONS).default("bolt"),
+  draft: automationSchema,
+});
+
 export const WorkSchemas = {
   automation: automationSchema,
   automationActive: z.object({ activa: z.boolean({ error: MSG.invalid }) }),
@@ -140,6 +153,13 @@ export const WorkSchemas = {
   messagesQuery: z.object({ before: z.coerce.number().int().positive().optional() }),
   noticesRead: z.object({ ids: z.array(id).max(200).optional() }),
   byId: z.object({ id }),
+  template: templateSchema,
+  /** Guardar como plantilla una automatización propia. */
+  templateFrom: z.object({ automatizacion: id, titulo: text(120).optional(), compartir: z.boolean().default(false) }),
+  templateId: z.object({ id: templateId }),
+  templateShare: z.object({ compartir: z.boolean({ error: MSG.invalid }) }),
+  /** Lo que falta para usarla, dicho en el mismo lugar (p. ej. el día y la hora de una que corre una vez). */
+  templateUse: z.object({ dia: day.optional(), hora: hour.optional() }).default({}),
 };
 
 export type AutomationWhen = z.infer<typeof whenSchema>;
@@ -185,6 +205,27 @@ export type Automation = AutomationInput & {
   esperan: number;
   creada: number;
 };
+/** De dónde viene: de fábrica (no se cambia ni se borra), propia o compartida por su líder. */
+export type TemplateOrigin = "fabrica" | "mia" | "compartida";
+/** Lo que hay que decir para usarla: una que corre una vez y su hora ya pasó pide el día y la hora. */
+export type TemplateGap = "dia" | "hora";
+export type AutomationTemplate = {
+  id: string;
+  origen: TemplateOrigin;
+  titulo: string;
+  texto: string;
+  icono: (typeof TEMPLATE_ICONS)[number];
+  draft: AutomationDraft;
+  /** Propia: la ve y usa su equipo. */
+  compartida?: boolean;
+  /** Compartida: quién la compartió. */
+  de?: string;
+  falta: TemplateGap[];
+  /** Ya tiene una automatización creada con ella. */
+  usada: boolean;
+};
+export type TemplatesView = { plantillas: AutomationTemplate[]; /** Puede compartir las suyas con su equipo. */ comparte: boolean };
+
 export type AutomationsView = { automatizaciones: Automation[]; zona: string; /** Hay un proveedor de IA conectado. */ ia: boolean };
 
 // ---- personas y mensajes

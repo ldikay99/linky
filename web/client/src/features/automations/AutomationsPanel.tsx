@@ -4,8 +4,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionInfo } from "../../../../shared/protocol";
-import { roleCan } from "../../../../shared/roles";
-import type { Automation, AutomationDraft, AutomationRun } from "../../../../shared/work";
+import type { Automation, AutomationDraft, AutomationRun, AutomationTemplate, TemplatesView } from "../../../../shared/work";
 import { api } from "../../api";
 import { useLive } from "../../state/useLive";
 import { EmptyState } from "../../ui/brand";
@@ -19,7 +18,7 @@ import type { Notices } from "../notices/useNotices";
 import { AutomationEditor } from "./AutomationEditor";
 import { ReviewMessage } from "../reports/ReviewPanel";
 import { toForm, type Form } from "./form";
-import { TEMPLATES } from "./templates";
+import { TemplateList, type TemplateActions } from "./TemplateList";
 import type { Automations } from "./useAutomations";
 import { RUN_LABEL, doWords, nextWords, whenWords } from "./words";
 
@@ -106,7 +105,7 @@ function History({ a, onOpenChat }: { a: Automation; onOpenChat: (id: string) =>
   );
 }
 
-type RowActions = { onEdit: () => void; onCopy: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void };
+type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void };
 
 function Row({ a, focused, running, actions }: { a: Automation; focused: boolean; running: boolean; actions: RowActions }) {
   const [menu, setMenu] = useState(false);
@@ -121,6 +120,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
   const items: MenuItem[] = [
     { id: "edit", label: "Editar", icon: "pencil", onSelect: actions.onEdit },
     { id: "copy", label: "Duplicar", icon: "copy", onSelect: actions.onCopy },
+    { id: "template", label: "Guardar como plantilla", icon: "bolt", onSelect: actions.onTemplate },
     { id: "history", label: history ? "Ocultar historial" : "Ver historial", icon: "clock", onSelect: () => setHistory((h) => !h) },
     { id: "sep", separator: true },
     { id: "del", label: "Borrar", icon: "trash", danger: true, onSelect: actions.onDelete },
@@ -140,7 +140,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
         </label>
       </header>
       <p className="auto__what">
-        <strong>{whenWords(a.cuando)}.</strong> {doWords(a.hacer)}.
+        <strong>{whenWords(a.cuando)}.</strong> {doWords(a.hacer).replace(/\.+$/, "")}.
       </p>
       <footer className="auto__foot">
         <span className="muted small">
@@ -165,7 +165,8 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
   );
 }
 
-type Editing = { id: string | null; form: Form };
+/** Lo que se edita: una automatización o, con `plantilla`, una plantilla propia (su descripción e ícono aparte). */
+type Editing = { id: string | null; form: Form; plantilla?: { texto: string; icono: AutomationTemplate["icono"] } };
 
 export function AutomationsPanel({
   open,
@@ -198,6 +199,9 @@ export function AutomationsPanel({
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [wish, setWish] = useState("");
+  const [templates, setTemplates] = useState<TemplatesView | null>(null);
+  const [made, setMade] = useState<string | null>(null);
+  const loadTemplates = useCallback(() => api.automationTemplates().then(setTemplates, () => setTemplates({ plantillas: [], comparte: false })), []);
   const toast = useToast();
   const confirm = useConfirm();
   const list = view?.automatizaciones ?? [];
@@ -223,8 +227,11 @@ export function AutomationsPanel({
   useEffect(() => {
     if (open) void loadWaiting();
   }, [open, loadWaiting]);
+  useEffect(() => {
+    if (open) void loadTemplates();
+  }, [open, loadTemplates]);
   useLive((e) => {
-    if (open && e.tipo === "cambio" && e.de === "automatizaciones") void loadWaiting();
+    if (open && e.tipo === "cambio" && e.de === "automatizaciones") void Promise.all([loadWaiting(), loadTemplates()]);
   });
 
   const attempt = async (key: string, fn: () => Promise<unknown>) => {
@@ -243,6 +250,14 @@ export function AutomationsPanel({
     setSaving(true);
     setSaveError(null);
     try {
+      if (editing?.plantilla) {
+        const body = { titulo: d.nombre, texto: editing.plantilla.texto.trim(), icono: editing.plantilla.icono, draft: d };
+        await (editing.id ? api.updateTemplate(editing.id, body) : api.createTemplate(body));
+        setEditing(null);
+        toast("ok", "Plantilla guardada.");
+        await loadTemplates();
+        return;
+      }
       const a = editing?.id ? await api.updateAutomation(editing.id, d) : await api.createAutomation(d);
       setEditing(null);
       toast("ok", a.proxima ? `Guardada. Corre ${nextWords(a.proxima)}.` : "Guardada.");
@@ -276,8 +291,31 @@ export function AutomationsPanel({
     await attempt(a.id, () => api.deleteAutomation(a.id));
   };
 
-  const leads = roleCan(session.user.role).teamView && session.tenancy === "multi";
-  const templates = TEMPLATES.filter((t) => (!t.leader || leads) && (!t.ai || view?.ia) && !list.some((a) => a.nombre === t.draft.nombre));
+  // Plantillas: usar crea la automatización ya lista; duplicar y editar abren el editor de la plantilla.
+  const templateActions: TemplateActions = {
+    onUse: (t, extra) =>
+      attempt(t.id, async () => {
+        const a = await api.useTemplate(t.id, extra);
+        setMade(a.id);
+        toast("ok", a.proxima ? `«${a.nombre}» lista: corre ${nextWords(a.proxima)}.` : `«${a.nombre}» lista y activa.`);
+        await loadTemplates();
+      }),
+    onDuplicate: (t) => edit({ id: null, form: toForm({ ...t.draft, nombre: `${t.titulo} (copia)` }), plantilla: { texto: t.texto, icono: t.icono } }),
+    onEdit: (t) => edit({ id: t.id, form: toForm({ ...t.draft, nombre: t.titulo }), plantilla: { texto: t.texto, icono: t.icono } }),
+    onShare: (t, compartir) =>
+      void attempt(t.id, async () => {
+        await api.shareTemplate(t.id, compartir);
+        toast("ok", compartir ? "Tu equipo ya la ve y la puede usar." : "Dejaste de compartirla.");
+        await loadTemplates();
+      }),
+    onDelete: async (t) => {
+      if (!(await confirm({ title: "Borrar la plantilla", message: `«${t.titulo}» se borra${t.compartida ? " y tu equipo deja de verla" : ""}. Las automatizaciones creadas con ella se quedan.`, confirmLabel: "Borrar", tone: "danger" }))) return;
+      await attempt(t.id, async () => {
+        await api.deleteTemplate(t.id);
+        await loadTemplates();
+      });
+    },
+  };
   const team = (people.view?.hilos ?? []).map((t) => t.persona).filter((p) => p.miEquipo);
   const nameOf = (id: string) => list.find((a) => a.id === id)?.nombre ?? "Automatización";
 
@@ -287,7 +325,7 @@ export function AutomationsPanel({
         <header className="sheet__head">
           <div>
             <h2 tabIndex={-1} data-autofocus>
-              {editing ? (editing.id ? "Editar automatización" : "Nueva automatización") : "Automatizaciones"}
+              {editing ? (editing.plantilla ? (editing.id ? "Editar plantilla" : "Nueva plantilla") : editing.id ? "Editar automatización" : "Nueva automatización") : "Automatizaciones"}
             </h2>
             <p className="sheet__sub">
               <Icon name="bolt" size={13} /> Linky lo hace a la hora que digas y te avisa.
@@ -311,6 +349,7 @@ export function AutomationsPanel({
               serverError={saveError}
               onSave={(d) => void save(d)}
               onCancel={() => edit(null)}
+              template={editing.plantilla ? { texto: editing.plantilla.texto, onTexto: (texto) => setEditing({ ...editing, plantilla: { ...editing.plantilla!, texto } }) } : undefined}
             />
           ) : (
             <>
@@ -358,11 +397,17 @@ export function AutomationsPanel({
                       <Row
                         key={a.id}
                         a={a}
-                        focused={a.id === focusId}
+                        focused={a.id === focusId || a.id === made}
                         running={busy === a.id || a.ultima?.estado === "corriendo"}
                         actions={{
                           onEdit: () => edit({ id: a.id, form: toForm(clean(a), a.vistas) }),
                           onCopy: () => edit({ id: null, form: toForm({ ...clean(a), nombre: `${a.nombre} (copia)`, sinPreguntar: false }, a.vistas) }),
+                          onTemplate: () =>
+                            void attempt(a.id, async () => {
+                              const t = await api.templateFrom(a.id);
+                              toast("ok", `Guardada como plantilla «${t.titulo}».`);
+                              await loadTemplates();
+                            }),
                           onRun: () => void run(a),
                           onToggle: (v) => void attempt(a.id, () => api.toggleAutomation(a.id, v)),
                           onDelete: () => void remove(a),
@@ -373,20 +418,7 @@ export function AutomationsPanel({
                   </section>
                 )
               )}
-              {view && templates.length > 0 && (
-                <section className="auto-templates" aria-label="Para empezar">
-                  <h3 className="work-h3">Para empezar</h3>
-                  {templates.map((t) => (
-                    <button key={t.id} type="button" className="auto-kind" onClick={() => edit({ id: null, form: toForm(t.draft) })}>
-                      <Icon name={t.icon} size={18} />
-                      <span>
-                        <strong>{t.title}</strong>
-                        <span>{t.text}</span>
-                      </span>
-                    </button>
-                  ))}
-                </section>
-              )}
+              {templates && <TemplateList view={templates} busy={busy} actions={templateActions} />}
             </>
           )}
         </div>

@@ -118,6 +118,8 @@ criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene h
 | Correr cuando cambie de estado una de otra persona | No | Sí, de su equipo | Sí |
 | Escribir en una hoja de cálculo vinculada por cada HU o Task | Sí, en lo que su hoja le deja cambiar | Sí | Sí |
 | Atender solicitudes del equipo con la regla del líder (solo `multi`) | No | Sí | Sí |
+| Plantillas: usar las de fábrica de su rol, guardar, editar y borrar las propias | Sí | Sí | Sí |
+| Plantillas: compartir las propias (su equipo las ve y las usa, no las cambia; solo `multi`) | No | Con su equipo | Con todas las personas |
 
 Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se guarda.
 
@@ -228,6 +230,8 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Guardar una automatización que escribirá en Azure sin preguntar (autorizada por la persona, o regla del líder en modo `crear`) | Pide permiso | Aplica |
 | Borrar una automatización (`automatizacion_borrar`) | Pide permiso | Pide permiso |
 | Permitir lo que una automatización dejó esperando (`automatizacion_permitir`); no permitirlo aplica | Pide permiso | Pide permiso |
+| Crear una automatización con una plantilla (`plantilla_usar`) | Como guardar una automatización | Como guardar una automatización |
+| Guardar una automatización como plantilla (`plantilla_guardar`); compartiéndola con el equipo | Aplica; compartiendo, pide permiso | Aplica |
 
 El modo no amplía lo que el rol permite: el rol y el CLI se revisan igual antes de escribir. En los dos modos hay vista
 previa y la tarjeta queda en el chat con lo que se escribió.

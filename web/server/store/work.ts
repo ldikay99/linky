@@ -13,7 +13,8 @@ export type MessageRow = MessageBody & { id: string; fromUser: string; toUser: s
 export type ThreadRow = { other: string; last: MessageRow; unread: number };
 
 /** `seen`: las HU y Tasks elegidas como estaban al guardar. `estados`: la fase de cada una la última vez que se miró (disparador «cuando cambie de estado»). */
-export type AutomationBody = AutomationInput & { seen: Automation["vistas"]; estados?: Record<string, Automation["vistas"][number]["fase"]> };
+/** `plantilla`: la plantilla con la que se creó. */
+export type AutomationBody = AutomationInput & { seen: Automation["vistas"]; estados?: Record<string, Automation["vistas"][number]["fase"]>; plantilla?: string };
 export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
 /** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */
 export type RunBody = {
@@ -42,6 +43,13 @@ export type RunRow = { id: string; userId: string; automationId: string; status:
 export type NoticeBody = { title: string; text: string; link: NoticeLink | null; run?: string };
 export type NoticeRow = NoticeBody & { id: string; kind: NoticeKind; createdAt: number; readAt: number | null };
 
+/** Una plantilla propia: lo que se muestra y la automatización que crea. `compartida`: su equipo la ve y la usa. */
+export type TemplateBody = { titulo: string; texto: string; icono: string; draft: AutomationInput; compartida: boolean };
+export type TemplateRow = { id: string; userId: string; body: TemplateBody; createdAt: number; updatedAt: number };
+/** La copia que recibe cada persona del equipo. */
+export type TemplateShareBody = Omit<TemplateBody, "compartida">;
+export type TemplateShareRow = { id: string; templateId: string; fromUser: string; toUser: string; body: TemplateShareBody };
+
 export interface WorkStore {
   // ---- mensajes (los ven solo quien escribe y quien recibe)
   addMessage(m: MessageBody & { fromUser: string; toUser: string; auto?: boolean }): Promise<MessageRow>;
@@ -68,6 +76,17 @@ export interface WorkStore {
   /** De la más reciente a la más antigua. */
   runs(userId: string, opts?: { automationId?: string; status?: RunStatus; limit?: number }): Promise<RunRow[]>;
 
+  // ---- plantillas de automatización (las de fábrica no están en la base)
+  addTemplate(userId: string, body: TemplateBody): Promise<string>;
+  updateTemplate(userId: string, id: string, body: TemplateBody): Promise<boolean>;
+  templates(userId: string): Promise<TemplateRow[]>;
+  template(userId: string, id: string): Promise<TemplateRow | null>;
+  deleteTemplate(userId: string, id: string): Promise<boolean>;
+  /** Reemplaza las copias que la persona comparte de una plantilla (vacío: deja de compartirla). */
+  setTemplateShares(userId: string, templateId: string, toUsers: string[], body: TemplateShareBody): Promise<void>;
+  /** Las que le comparten a la persona, de la más reciente a la más antigua. */
+  templateShares(userId: string): Promise<TemplateShareRow[]>;
+
   // ---- avisos
   addNotice(userId: string, kind: NoticeKind, body: NoticeBody): Promise<NoticeRow>;
   notices(userId: string, limit?: number): Promise<NoticeRow[]>;
@@ -93,6 +112,12 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
   const automation = json<AutomationBody>("automation");
   const runBody = json<RunBody>("automation-run");
   const notice = json<NoticeBody>("notice");
+  const template = json<TemplateBody>("automation-template");
+  const templateShare = json<TemplateShareBody>("automation-template-share");
+  const toTemplate = (userId: string, r: Row): TemplateRow => {
+    const id = String(r.id);
+    return { id, userId, body: template.open(userId, id, r.body), createdAt: Number(r.created_at), updatedAt: Number(r.updated_at) };
+  };
 
   const toMessage = (r: Row): MessageRow => {
     const [id, fromUser] = [String(r.id), String(r.from_user)];
@@ -201,6 +226,38 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
       if (status) where.push(`status = $${params.push(status)}`);
       return readable("automation_runs", (await run(userId, `SELECT * FROM automation_runs WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT $2`, params)).rows, (r) => toRun(userId, r));
     },
+
+    async addTemplate(userId, body) {
+      const id = randomUUID();
+      const at = tick();
+      await run(userId, "INSERT INTO automation_templates (id, user_id, body, created_at, updated_at) VALUES ($1, $2, $3, $4, $4)", [id, userId, template.seal(userId, id, body), at]);
+      return id;
+    },
+    updateTemplate: async (userId, id, body) =>
+      UUID.test(id) && (await run(userId, "UPDATE automation_templates SET body = $3, updated_at = $4 WHERE user_id = $1 AND id = $2", [userId, id, template.seal(userId, id, body), Date.now()])).count === 1,
+    templates: async (userId) => readable("automation_templates", (await run(userId, "SELECT * FROM automation_templates WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200", [userId])).rows, (r) => toTemplate(userId, r)),
+    async template(userId, id) {
+      if (!UUID.test(id)) return null;
+      const r = (await run(userId, "SELECT * FROM automation_templates WHERE user_id = $1 AND id = $2", [userId, id])).rows[0];
+      return readableOne("automation_templates", r, (r) => toTemplate(userId, r));
+    },
+    deleteTemplate: async (userId, id) => UUID.test(id) && (await run(userId, "DELETE FROM automation_templates WHERE user_id = $1 AND id = $2", [userId, id])).count === 1,
+    async setTemplateShares(userId, templateId, toUsers, body) {
+      if (!UUID.test(templateId)) return;
+      await run(userId, "DELETE FROM automation_template_shares WHERE from_user = $1 AND template_id = $2", [userId, templateId]);
+      for (const to of toUsers.filter((u) => UUID.test(u) && u !== userId)) {
+        const id = randomUUID();
+        await run(userId, "INSERT INTO automation_template_shares (id, template_id, from_user, to_user, body, created_at) VALUES ($1, $2, $3, $4, $5, $6)", [id, templateId, userId, to, templateShare.seal(userId, id, body), tick()]);
+      }
+    },
+    templateShares: async (userId) =>
+      readable("automation_template_shares", (await run(userId, "SELECT * FROM automation_template_shares WHERE to_user = $1 ORDER BY created_at DESC LIMIT 500", [userId])).rows, (r) => ({
+        id: String(r.id),
+        templateId: String(r.template_id),
+        fromUser: String(r.from_user),
+        toUser: String(r.to_user),
+        body: templateShare.open(String(r.from_user), String(r.id), r.body),
+      })),
 
     async addNotice(userId, kind, body) {
       const id = randomUUID();

@@ -1,0 +1,259 @@
+/**
+ * Plantillas de automatización. Las de fábrica son datos del servidor: se ven y se usan, no se cambian ni se borran.
+ * Las propias se guardan cifradas en la base; las de un líder pueden ser compartidas con su equipo, que las ve y las usa
+ * (cada persona recibe una copia cifrada con la clave del líder). Usar una crea con un clic la automatización de la
+ * persona, ya configurada y suya; si a la plantilla le falta algo (el día y la hora de una que ya pasó), se pide ahí.
+ */
+import type { FastifyInstance } from "fastify";
+import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "../../shared/criteria.js";
+import { leadsTeam, roleCan, type Tenancy } from "../../shared/roles.js";
+import { WorkSchemas, automationSchema, type AutomationDraft, type AutomationInput, type AutomationTemplate, type TemplateGap, type TemplatesView, TEMPLATE_ICONS } from "../../shared/work.js";
+import type { Ai } from "../ai/providers.js";
+import { expected } from "../errors.js";
+import { parse } from "../http.js";
+import type { Store, UserRow } from "../store/db.js";
+import type { TemplateBody, TemplateRow } from "../store/work.js";
+import type { Automations } from "./automations.js";
+import type { Live } from "./live.js";
+import { nextRun } from "./when.js";
+
+type Icon = (typeof TEMPLATE_ICONS)[number];
+type Factory = { id: string; icono: Icon; titulo: string; texto: string; leader?: boolean; ai?: boolean; multi?: boolean; draft: AutomationDraft };
+
+const week = { tipo: "semanal" as const, dias: [1, 2, 3, 4, 5], saltarFestivos: true };
+const GONE = "Esa plantilla ya no existe.";
+const MAX_PER_USER = 60;
+const SYNC_MS = 5 * 60_000;
+
+/** Las de fábrica: puntos de partida que sirven a cualquiera, listos para usar con un clic. */
+export const FACTORY: Factory[] = [
+  {
+    id: "arrancar",
+    icono: "play",
+    titulo: "Arrancar mis Tasks del día",
+    texto: "Cada mañana pasa a En curso las que empiezan hoy.",
+    draft: { nombre: "Arrancar mis Tasks del día", cuando: { ...week, hora: "08:30" }, hacer: { tipo: "azure", que: { filtro: { tipo: "task", estado: "planeado", fecha: "inicia_hoy", persona: "yo" } }, cambios: { estado: "en_curso" } } },
+  },
+  {
+    id: "entregar",
+    icono: "check",
+    titulo: "Recordarme entregar",
+    texto: "A las 17:00, para cerrar el día con las Tasks al día.",
+    draft: { nombre: "Recordarme entregar", cuando: { ...week, hora: "17:00" }, hacer: { tipo: "recordar", texto: "Revisa las Tasks con entrega hoy: sube la evidencia y pásalas a Entregado." } },
+  },
+  {
+    id: "registrar",
+    icono: "bell",
+    titulo: "Recordarme registrar el día",
+    texto: "Antes de salir, para dejar Ripor y Azure completos.",
+    draft: { nombre: "Recordarme registrar el día", cuando: { ...week, hora: "17:30" }, hacer: { tipo: "recordar", texto: "Registra tu día en Ripor y deja Azure al día." } },
+  },
+  {
+    id: "resumen",
+    icono: "chat",
+    titulo: "Resumen del sprint los lunes",
+    texto: "Linky te dice cómo va y qué tienes para la semana.",
+    ai: true,
+    draft: { nombre: "Resumen del sprint", cuando: { tipo: "semanal", dias: [1], hora: "08:00", saltarFestivos: true }, hacer: { tipo: "pedido", texto: "Dime cómo va mi sprint: qué entregué, qué tengo en curso, qué está atrasado y qué me toca esta semana. Sin cambiar nada." } },
+  },
+  {
+    id: "solicitudes",
+    icono: "inbox",
+    titulo: "Atender solicitudes de mi equipo",
+    texto: "Si la solicitud cumple tus criterios, Linky prepara o crea la HU o la Task.",
+    leader: true,
+    ai: true,
+    multi: true,
+    draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" } },
+  },
+  {
+    id: "revision",
+    icono: "check",
+    titulo: "Revisión Azure del equipo",
+    texto: "Cada mañana, el mensaje de cada persona y las listas para cerrar.",
+    leader: true,
+    draft: { nombre: "Revisión Azure del equipo", cuando: { ...week, hora: "08:00" }, hacer: { tipo: "revision" } },
+  },
+];
+
+const FACTORY_PREFIX = "fabrica:";
+const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
+
+export type Templates = ReturnType<typeof createTemplates>;
+
+export function createTemplates(deps: { store: Store; automations: Automations; live: Live; ai: Ai; tenancy: Tenancy; now?: () => number }) {
+  const { store, automations, live } = deps;
+  const now = deps.now ?? Date.now;
+  const synced = new Map<string, number>();
+  const changed = (userId: string) => live.publish(userId, { tipo: "cambio", de: "automatizaciones" });
+  /** Comparte con su equipo quien lo tiene en el servidor del área. */
+  const shares = (u: UserRow) => deps.tenancy === "multi" && roleCan(u.role).teamView;
+
+  /** Lo que hay que decir para usarla hoy. */
+  const gaps = (d: AutomationInput): TemplateGap[] => (d.cuando.tipo === "una_vez" && nextRun(d, now()) === null ? ["dia", "hora"] : []);
+
+  /** La de fábrica que esta persona puede usar (por su rol, el modo del servidor y si hay IA). */
+  function factoryFor(u: UserRow) {
+    const can = roleCan(u.role);
+    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)));
+  }
+
+  /** Su equipo: a quien tiene a cargo; un admin, a todas las personas. */
+  async function team(u: UserRow): Promise<string[]> {
+    const can = roleCan(u.role);
+    return (await store.listUsers()).filter((x) => x.id !== u.id && !x.disabledAt && (can.everyone || x.leaderId === u.id)).map((x) => x.id);
+  }
+  /** Las copias de su equipo quedan como la plantilla está hoy (y llegan a quien entró al equipo después). */
+  async function syncShares(u: UserRow, t: TemplateRow) {
+    const { compartida, ...copy } = t.body;
+    await store.setTemplateShares(u.id, t.id, compartida && shares(u) ? await team(u) : [], copy);
+  }
+
+  async function list(u: UserRow): Promise<TemplatesView> {
+    const [mine, received, autos] = await Promise.all([store.templates(u.id), store.templateShares(u.id), store.automations(u.id)]);
+    const used = new Set(autos.map((a) => a.body.plantilla).filter(Boolean));
+    // Quien entró a su equipo después también las recibe: se ponen al día cada pocos minutos, al mirarlas.
+    if (shares(u) && now() - (synced.get(u.id) ?? 0) > SYNC_MS) {
+      synced.set(u.id, now());
+      for (const t of mine.filter((x) => x.body.compartida)) await syncShares(u, t);
+    }
+    const out: AutomationTemplate[] = factoryFor(u).map((f) => {
+      const draft = automationSchema.parse(f.draft);
+      return { id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta: gaps(draft), usada: used.has(`${FACTORY_PREFIX}${f.id}`) };
+    });
+    for (const t of mine) out.push({ id: t.id, origen: "mia", titulo: t.body.titulo, texto: t.body.texto, icono: t.body.icono as Icon, draft: t.body.draft, compartida: t.body.compartida, falta: gaps(t.body.draft), usada: used.has(t.id) });
+    // Solo vale lo que compartió quien sigue siendo su líder (o un admin).
+    const people = new Map((await store.listUsers()).map((x) => [x.id, x]));
+    for (const s of received) {
+      const from = people.get(s.fromUser);
+      if (!from || from.disabledAt || !(u.leaderId === from.id || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
+      out.push({ id: s.templateId, origen: "compartida", titulo: s.body.titulo, texto: s.body.texto, icono: s.body.icono as Icon, draft: s.body.draft, de: nameOf(from), falta: gaps(s.body.draft), usada: used.has(s.templateId) });
+    }
+    return { plantillas: out, comparte: shares(u) };
+  }
+
+  /** Una que la persona puede usar: de fábrica, suya o compartida con ella. */
+  async function find(u: UserRow, id: string): Promise<AutomationTemplate> {
+    const t = (await list(u)).plantillas.find((x) => x.id === id);
+    if (!t) throw expected(GONE, 404);
+    return t;
+  }
+  async function mineRow(u: UserRow, id: string): Promise<TemplateRow> {
+    const t = await store.template(u.id, id);
+    if (!t) throw expected(id.startsWith(FACTORY_PREFIX) ? "Las plantillas de fábrica no se cambian: duplícala para hacer la tuya." : GONE, id.startsWith(FACTORY_PREFIX) ? 409 : 404);
+    return t;
+  }
+
+  /** La automatización que crea, con lo que faltaba. */
+  async function draftFor(u: UserRow, id: string, extra: { dia?: string; hora?: string } = {}): Promise<{ template: AutomationTemplate; input: AutomationInput }> {
+    const template = await find(u, id);
+    const base = automationSchema.parse(template.draft);
+    if (template.falta.length && !(extra.dia && extra.hora)) throw expected("Di el día y la hora en que debe correr.", 409);
+    const cuando = base.cuando.tipo === "una_vez" && extra.dia && extra.hora ? { ...base.cuando, dia: extra.dia, hora: extra.hora } : base.cuando.tipo !== "una_vez" && extra.hora && "hora" in base.cuando ? { ...base.cuando, hora: extra.hora } : base.cuando;
+    return { template, input: automationSchema.parse({ ...base, cuando, activa: true }) };
+  }
+
+  /** Un clic: la automatización de la persona, ya configurada, activa y suya. */
+  async function use(u: UserRow, id: string, extra: { dia?: string; hora?: string } = {}) {
+    const { input } = await draftFor(u, id, extra);
+    const a = await automations.save(u, input, undefined, id);
+    await store.audit(u.id, "template.used", id.startsWith(FACTORY_PREFIX) ? id : "propia o compartida");
+    changed(u.id);
+    return a;
+  }
+
+  async function create(u: UserRow, body: Omit<TemplateBody, "compartida"> & { compartida?: boolean }): Promise<AutomationTemplate> {
+    if ((await store.templates(u.id)).length >= MAX_PER_USER) throw expected(`Llegaste a ${MAX_PER_USER} plantillas: borra alguna que ya no uses.`, 409);
+    if (body.compartida && !shares(u)) throw expected("Compartir plantillas es para quien tiene un equipo en el servidor del área.", 409);
+    const id = await store.addTemplate(u.id, { ...body, compartida: Boolean(body.compartida) });
+    const row = (await store.template(u.id, id))!;
+    if (row.body.compartida) await syncShares(u, row);
+    await store.audit(u.id, "template.saved", row.body.compartida ? "compartida" : "propia");
+    changed(u.id);
+    return find(u, id);
+  }
+
+  /** «Guardar como plantilla» una automatización propia. */
+  async function fromAutomation(u: UserRow, automationId: string, titulo?: string, compartir = false): Promise<AutomationTemplate> {
+    const a = await automations.one(u, automationId);
+    const { nombre, cuando, hacer, sinPreguntar, desde, hasta } = a;
+    const draft = automationSchema.parse({ nombre, cuando, hacer, sinPreguntar, desde, hasta, activa: true });
+    return create(u, { titulo: titulo?.trim() || nombre, texto: "", icono: ICON_OF[hacer.tipo] ?? "bolt", draft, compartida: compartir });
+  }
+
+  async function update(u: UserRow, id: string, body: Omit<TemplateBody, "compartida">): Promise<AutomationTemplate> {
+    const t = await mineRow(u, id);
+    await store.updateTemplate(u.id, id, { ...body, compartida: t.body.compartida });
+    await syncShares(u, (await store.template(u.id, id))!);
+    await store.audit(u.id, "template.saved", "cambiada");
+    changed(u.id);
+    return find(u, id);
+  }
+
+  async function share(u: UserRow, id: string, compartir: boolean): Promise<AutomationTemplate> {
+    if (compartir && !shares(u)) throw expected("Compartir plantillas es para quien tiene un equipo en el servidor del área.", 409);
+    const t = await mineRow(u, id);
+    await store.updateTemplate(u.id, id, { ...t.body, compartida: compartir });
+    await syncShares(u, (await store.template(u.id, id))!);
+    await store.audit(u.id, compartir ? "template.shared" : "template.unshared");
+    changed(u.id);
+    for (const to of await team(u)) changed(to);
+    return find(u, id);
+  }
+
+  async function remove(u: UserRow, id: string): Promise<void> {
+    await mineRow(u, id);
+    if (!(await store.deleteTemplate(u.id, id))) throw expected(GONE, 404);
+    await store.audit(u.id, "template.deleted");
+    changed(u.id);
+  }
+
+  return {
+    list,
+    find,
+    draftFor,
+    use,
+    create,
+    fromAutomation,
+    update,
+    share,
+    remove,
+    register(app: FastifyInstance) {
+      const perMinute = (max: number) => ({ config: { rateLimit: { max, timeWindow: "1 minute" } } });
+      app.get("/api/automation-templates", perMinute(120), async (req) => list(req.user!));
+      app.post("/api/automation-templates", perMinute(30), async (req, reply) => {
+        const raw = (req.body ?? {}) as Record<string, unknown>;
+        if ("automatizacion" in raw) {
+          const b = parse(WorkSchemas.templateFrom, raw, reply);
+          return b ? fromAutomation(req.user!, b.automatizacion, b.titulo, b.compartir) : undefined;
+        }
+        const b = parse(WorkSchemas.template, raw, reply);
+        return b ? create(req.user!, b) : undefined;
+      });
+      app.put("/api/automation-templates/:id", perMinute(30), async (req, reply) => {
+        const p = parse(WorkSchemas.templateId, req.params, reply);
+        const b = p && parse(WorkSchemas.template, req.body, reply);
+        return p && b ? update(req.user!, p.id, b) : undefined;
+      });
+      app.delete("/api/automation-templates/:id", perMinute(30), async (req, reply) => {
+        const p = parse(WorkSchemas.templateId, req.params, reply);
+        if (!p) return;
+        await remove(req.user!, p.id);
+        return { ok: true };
+      });
+      app.post("/api/automation-templates/:id/share", perMinute(30), async (req, reply) => {
+        const p = parse(WorkSchemas.templateId, req.params, reply);
+        const b = p && parse(WorkSchemas.templateShare, req.body, reply);
+        return p && b ? share(req.user!, p.id, b.compartir) : undefined;
+      });
+      app.post("/api/automation-templates/:id/use", perMinute(30), async (req, reply) => {
+        const p = parse(WorkSchemas.templateId, req.params, reply);
+        const b = p && parse(WorkSchemas.templateUse, req.body ?? {}, reply);
+        return p && b ? use(req.user!, p.id, b) : undefined;
+      });
+    },
+  };
+}
+
+/** El ícono que le toca a una plantilla guardada desde una automatización. */
+const ICON_OF: Partial<Record<AutomationInput["hacer"]["tipo"], Icon>> = { recordar: "bell", azure: "boards", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check" };

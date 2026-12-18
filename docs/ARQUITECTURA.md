@@ -381,9 +381,20 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
 | `automatizacion_borrar` | Borra una automatización (pausarla es guardarla con `activa` en `false`) | Tarjeta en cualquier modo |
 | `automatizacion_ejecutar` | Corre una automatización ya, sin esperar su hora | No; un cambio en Azure pide permiso como a su hora |
 | `automatizacion_permitir` | Aplica o descarta una ejecución que espera permiso (`automatizaciones` las lista en `esperanPermiso`) | Aplicar: tarjeta en cualquier modo; descartar, no |
+| `plantillas` | Las plantillas que la persona puede usar, con lo que hace cada una y lo que le falta | No |
+| `plantilla_usar` | Crea con una plantilla la automatización de la persona (con `dia` y `hora` si le faltan) | Como `automatizacion_guardar` |
+| `plantilla_guardar` | Guarda una automatización propia como plantilla; `compartir`, con su equipo | Tarjeta solo si la comparte y su modo es Normal |
 
 Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una automatización no recibe
-`automatizacion_guardar`, `automatizacion_borrar`, `automatizacion_ejecutar` ni `automatizacion_permitir`.
+`automatizacion_guardar`, `automatizacion_borrar`, `automatizacion_ejecutar`, `automatizacion_permitir`, `plantilla_usar` ni
+`plantilla_guardar`.
+
+- **Plantillas (`templates.ts`).** Las de fábrica son datos del servidor (`FACTORY`, con id `fabrica:…`), filtradas por rol,
+  modo `multi` y si hay IA; no se cambian ni se borran. Las propias van en `automation_templates`, cifradas con la clave de
+  su dueña. Compartir una crea una copia por persona del equipo en `automation_template_shares`, cifrada con la clave de quien
+  comparte; se rehacen al cambiarla y, al listar, cada pocos minutos (para quien entró al equipo después). Una copia solo
+  vale si quien la compartió sigue siendo su líder. Usar una pasa su borrador por `automations.save` con el id de la
+  plantilla (`plantilla` en la automatización: así se sabe que «ya la usas»).
 
 ## Velocidad con muchas personas
 

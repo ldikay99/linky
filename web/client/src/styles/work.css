@@ -606,6 +606,45 @@
   display: flex;
   gap: 2px;
 }
+/* Plantillas: la misma tarjeta, con su origen y «Usar» a la vista */
+.auto__name--plain {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.auto__name--plain:hover {
+  text-decoration: none;
+}
+.auto__name--plain svg {
+  flex: none;
+  color: var(--text-3);
+}
+.auto__actions .btn {
+  margin-right: 0.25rem;
+}
+.template-tag.is-mia {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+.template-tag.is-compartida {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+.template-group {
+  display: grid;
+  gap: 0.5rem;
+}
+.template-group__title {
+  margin: 0.375rem 0 0;
+  font-size: var(--fs-xs);
+  font-weight: 560;
+  letter-spacing: 0.02em;
+  color: var(--text-3);
+}
+.template-ask {
+  display: grid;
+  gap: 0.375rem;
+}
 .run-tag.is-hecha {
   background: var(--ok-bg);
   color: var(--ok);

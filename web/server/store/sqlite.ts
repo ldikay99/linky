@@ -380,7 +380,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         db.prepare("DELETE FROM reminders WHERE user_id = ?").run(userId);
         db.prepare("DELETE FROM reminder_prefs WHERE user_id = ?").run(userId);
         db.prepare("DELETE FROM leader_requests WHERE from_user = ?").run(userId);
-        for (const t of ["automation_runs", "automations", "notices"]) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
+        for (const t of ["automation_runs", "automations", "automation_templates", "notices"]) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
         db.prepare("DELETE FROM people_messages WHERE from_user = ?").run(userId);
         for (const t of ["connect_codes", "google_bridges", "google_data", "google_tasks", "sheets", "chat_spaces"]) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(userId);
         db.exec("COMMIT");

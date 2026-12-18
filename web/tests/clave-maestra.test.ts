@@ -121,6 +121,8 @@ async function oneOfEach(store: OpenedStore, ana: string, luis: string) {
   const auto = await store.addAutomation(ana, { nombre: "x", activa: true } as never, null);
   await store.addRun(ana, auto, "hecha", { detail: [] });
   await store.addNotice(ana, "recordatorio", { title: "t", text: "x", link: null });
+  const template = await store.addTemplate(ana, { titulo: "Plantilla", texto: "", icono: "bolt", draft: { nombre: "x" } as never, compartida: true });
+  await store.setTemplateShares(ana, template, [luis], { titulo: "Plantilla", texto: "", icono: "bolt", draft: { nombre: "x" } as never });
   await store.saveBridge(ana, "huella", { cuenta: "ana@empresa.co", version: 1, problemas: [] });
   await store.putGoogleDay(ana, "calendario", "2026-12-14", []);
   const task = await store.addGoogleTask(ana, "hoja_leer", "pendiente", { hoja: "x" });

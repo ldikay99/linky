@@ -183,16 +183,13 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     const me = await enter("persona.demo@ejemplo.com");
     await nav(me, "Automatizaciones").click();
     const panel = me.getByRole("dialog", { name: "Automatizaciones" });
-    await panel.getByText("Para empezar").waitFor();
+    await panel.getByRole("group", { name: "De fábrica" }).waitFor();
     // Un usuario no ve la plantilla del líder.
     expect(await panel.getByText("Atender solicitudes de mi equipo").count()).toBe(0);
 
-    // De una plantilla, en dos clics.
-    await panel.getByRole("button", { name: /Arrancar mis Tasks del día/ }).click();
-    await panel.getByRole("status").getByText("De lunes a viernes a las 08:30, menos festivos.").waitFor();
-    await shot(me, "linky-programadas-18-1-editor");
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
-    await panel.locator(".auto", { hasText: "Arrancar mis Tasks del día" }).getByText(/Próxima:/).waitFor();
+    // De una plantilla, en un clic: queda creada y activa.
+    await panel.getByRole("button", { name: "Usar Arrancar mis Tasks del día" }).click();
+    await panel.locator(".auto:not(.auto--template)", { hasText: "Arrancar mis Tasks del día" }).getByText(/Próxima:/).waitFor();
 
     // Un recordatorio para una hora: los errores salen junto a su campo.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();

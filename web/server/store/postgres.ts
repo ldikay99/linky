@@ -511,7 +511,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
         await db.query("DELETE FROM reminders WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM reminder_prefs WHERE user_id = $1", [userId]);
         await db.query("DELETE FROM leader_requests WHERE from_user = $1", [userId]);
-        for (const t of ["automation_runs", "automations", "notices"]) await db.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
+        for (const t of ["automation_runs", "automations", "automation_templates", "notices"]) await db.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
         await db.query("DELETE FROM people_messages WHERE from_user = $1", [userId]);
         for (const t of ["connect_codes", "google_bridges", "google_data", "google_tasks", "sheets", "chat_spaces"]) await db.query(`DELETE FROM ${t} WHERE user_id = $1`, [userId]);
         return { conversations, memories, files };

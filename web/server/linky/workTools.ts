@@ -6,7 +6,7 @@ import { z } from "zod";
 import type { ApprovalCard } from "../../shared/protocol.js";
 import { firstError } from "../../shared/schemas.js";
 import { WorkSchemas, automationSchema } from "../../shared/work.js";
-import { isExpected } from "../errors.js";
+import { expected, isExpected } from "../errors.js";
 import type { UserRow } from "../store/db.js";
 import type { Work } from "../work/index.js";
 import { describe, whenText } from "../work/when.js";
@@ -32,6 +32,9 @@ export const WORK_LABELS: Record<string, string> = {
   automatizacion_borrar: "Borrando la automatización",
   automatizacion_ejecutar: "Ejecutando la automatización",
   automatizacion_permitir: "Decidiendo lo que espera tu permiso",
+  plantillas: "Revisando las plantillas",
+  plantilla_usar: "Creando la automatización desde la plantilla",
+  plantilla_guardar: "Guardando la plantilla",
 };
 
 export const WORK_APPROVALS: Record<string, string> = {
@@ -39,6 +42,8 @@ export const WORK_APPROVALS: Record<string, string> = {
   automatizacion_guardar: "Guardar automatización",
   automatizacion_borrar: "Borrar automatización",
   automatizacion_permitir: "Permitir lo que programaste",
+  plantilla_usar: "Usar plantilla",
+  plantilla_guardar: "Guardar como plantilla",
 };
 
 export const WORK_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
@@ -72,14 +77,36 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
     description: "Decide una ejecución que espera permiso (las lista automatizaciones en esperanPermiso): aplicar escribe en Azure lo que muestra, descartar la deja sin hacer. Solo cuando la persona lo pide.",
     schema: object({ ejecucion: str("ID de la ejecución que espera permiso."), decision: { type: "string", enum: ["aplicar", "descartar"], description: "aplicar o descartar." } }, ["ejecucion", "decision"]),
   },
+  {
+    name: "plantillas",
+    description: "Plantillas de automatización que la persona puede usar: de fábrica, las suyas y las que le compartió su líder, con lo que hace cada una y lo que falta para usarla. Solo lectura.",
+    schema: object({}),
+  },
+  {
+    name: "plantilla_usar",
+    description: "Crea con una plantilla la automatización de la persona, ya configurada y activa (queda suya y la puede cambiar). Si la plantilla dice que falta el día y la hora, pregúntalos y mándalos.",
+    schema: object({ id: str("ID de la plantilla (de plantillas)."), dia: str("YYYY-MM-DD, solo si falta."), hora: str("HH:MM, solo si falta o si la persona pide otra hora.") }, ["id"]),
+  },
+  {
+    name: "plantilla_guardar",
+    description: "Guarda como plantilla propia una automatización de la persona, para usarla otra vez. compartir (solo líder o admin): su equipo la ve y la usa, sin cambiarla.",
+    schema: object({ automatizacion: str("ID de la automatización."), titulo: str("Nombre de la plantilla (vacío: el de la automatización)."), compartir: { type: "boolean", description: "Compartirla con su equipo." } }, ["automatizacion"]),
+  },
 ];
 const NAMES = new Set(WORK_TOOLS.map((t) => t.name));
 export const isWorkTool = (name: string) => NAMES.has(name);
 /** Sin otras personas (modo single) no hay mensajes; un turno lanzado por una automatización no maneja automatizaciones. */
 export function workToolAllowed(name: string, work: Work | undefined, multi: boolean): boolean {
   if (!work) return false;
-  return name.startsWith("mensaje") ? multi : !work.scheduled || name === "automatizaciones";
+  return name.startsWith("mensaje") ? multi : !work.scheduled || name === "automatizaciones" || name === "plantillas";
 }
+
+/** El día y la hora que la persona dijo para una plantilla (los demás campos no se toman del modelo). */
+const extraOf = (input: Input) => {
+  const p = WorkSchemas.templateUse.safeParse({ ...(typeof input.dia === "string" && input.dia ? { dia: input.dia } : {}), ...(typeof input.hora === "string" && input.hora ? { hora: input.hora } : {}) });
+  if (!p.success) throw expected(firstError(p.error), 400);
+  return p.data;
+};
 
 const OFF: Outcome = { ok: false, text: "Esta herramienta no está disponible aquí." };
 const message = (e: unknown) => {
@@ -118,6 +145,16 @@ export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise
         }),
       };
     }
+    if (name === "plantillas") {
+      const v = await work.templates.list(user);
+      return {
+        ok: true,
+        text: JSON.stringify({
+          puedeCompartir: v.comparte,
+          plantillas: v.plantillas.map((t) => ({ id: t.id, origen: t.origen, titulo: t.titulo, texto: t.texto, queHace: describe(automationSchema.parse(t.draft)).slice(1), ...(t.de ? { de: t.de } : {}), ...(t.compartida ? { compartida: true } : {}), ...(t.falta.length ? { falta: t.falta } : {}), ...(t.usada ? { yaLaUsa: true } : {}) })),
+        }),
+      };
+    }
     if (name === "automatizacion_ejecutar") {
       const r = await work.automations.runNow(user, String(input.id ?? ""));
       return { ok: r.estado !== "fallida", text: JSON.stringify(r) };
@@ -144,6 +181,16 @@ export async function workCard(name: string, input: Input, ctx: Ctx): Promise<Wo
     if (name === "automatizacion_borrar") {
       const a = await work.automations.one(user, String(input.id ?? ""));
       return { title, summary: describe(a), key: `automatizacion:${a.id}`, backing: { ask: "Es un borrado.", always: true } };
+    }
+    if (name === "plantilla_usar") {
+      const { template, input: draft } = await work.templates.draftFor(user, String(input.id ?? ""), extraOf(input));
+      return { title: `Usar plantilla: ${template.titulo}`, summary: describe(draft, await work.automations.names()), key: `plantilla:${template.id}`, backing: { ask: work.automations.unattended(draft) ? `Después escribirá en ${draft.hacer.tipo === "hoja" ? "la hoja" : "Azure"} sin volver a preguntarte.` : null } };
+    }
+    if (name === "plantilla_guardar") {
+      const a = await work.automations.one(user, String(input.automatizacion ?? ""));
+      const compartir = input.compartir === true;
+      const titulo = typeof input.titulo === "string" && input.titulo.trim() ? input.titulo.trim() : a.nombre;
+      return { title, summary: [`Plantilla «${titulo}»`, ...describe(a).slice(1), ...(compartir ? ["Compartida con tu equipo: la ven y la usan, no la cambian"] : [])], key: `plantilla-de:${a.id}`, backing: { ask: compartir ? "La verá y la podrá usar tu equipo." : null } };
     }
     if (name === "automatizacion_permitir") {
       const { run, automation } = await work.automations.waitingOne(user, String(input.ejecucion ?? ""));
@@ -183,6 +230,15 @@ export async function applyWork(name: string, input: Input, ctx: Ctx): Promise<O
     if (name === "automatizacion_borrar") {
       await work.automations.remove(user, String(input.id ?? ""));
       return { ok: true, text: "Automatización borrada.", outcome: ["Borrada"] };
+    }
+    if (name === "plantilla_usar") {
+      const a = await work.templates.use(user, String(input.id ?? ""), extraOf(input));
+      const next = a.proxima ? `Próxima vez: ${new Intl.DateTimeFormat("es-CO", { timeZone: (await work.automations.list(user)).zona, dateStyle: "full", timeStyle: "short" }).format(a.proxima)}` : "Activa";
+      return { ok: true, text: JSON.stringify({ id: a.id, nombre: a.nombre, siguiente: next }), outcome: ["Creada y activa", next] };
+    }
+    if (name === "plantilla_guardar") {
+      const t = await work.templates.fromAutomation(user, String(input.automatizacion ?? ""), typeof input.titulo === "string" ? input.titulo : undefined, input.compartir === true);
+      return { ok: true, text: JSON.stringify({ id: t.id, titulo: t.titulo, compartida: Boolean(t.compartida) }), outcome: [`Plantilla «${t.titulo}» guardada`, ...(t.compartida ? ["Compartida con tu equipo"] : [])] };
     }
     if (name === "automatizacion_permitir") {
       const decision = input.decision === "aplicar" ? "aplicar" : "descartar";

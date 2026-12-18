@@ -104,7 +104,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   async function viewOf(user: UserRow, a: AutomationRow, who: (id: string) => string | undefined): Promise<Automation> {
     const [[last], waiting] = await Promise.all([store.runs(user.id, { automationId: a.id, limit: 1 }), store.runs(user.id, { automationId: a.id, status: "espera", limit: 50 })]);
-    const { seen, estados: _estados, ...body } = a.body;
+    const { seen, estados: _estados, plantilla: _plantilla, ...body } = a.body;
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
     return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt };
@@ -350,12 +350,14 @@ export function createAutomations(deps: AutomationDeps) {
   /** ¿Escribe en Azure sin volver a preguntar? Autorizarlo es decisión de la persona. */
   const unattended = (a: AutomationInput) => ((a.hacer.tipo === "azure" || a.hacer.tipo === "hoja") && a.sinPreguntar) || (a.hacer.tipo === "solicitud" && a.hacer.modo === "crear");
 
-  async function save(user: UserRow, input: AutomationInput, id?: string): Promise<Automation> {
+  /** `plantilla`: la plantilla de la que sale (al cambiarla, se conserva la que tenía). */
+  async function save(user: UserRow, input: AutomationInput, id?: string, plantilla?: string): Promise<Automation> {
     if (!id && (await store.automations(user.id)).length >= MAX_PER_USER) throw expected(`Llegaste a ${MAX_PER_USER} automatizaciones: borra alguna que ya no uses.`, 409);
     const { seen, next, estados } = await prepare(user, input);
-    const body = { ...input, seen, ...(estados ? { estados } : {}) };
-    if (id) {
-      const before = await row(user, id);
+    const before = id ? await row(user, id) : null;
+    const from = plantilla ?? before?.body.plantilla;
+    const body = { ...input, seen, ...(estados ? { estados } : {}), ...(from ? { plantilla: from } : {}) };
+    if (id && before) {
       if (!(await store.updateAutomation(user.id, id, body, next))) throw expected(GONE, 404);
       // Una propuesta de la versión anterior ya no es lo que la persona programó: no queda esperando.
       if (before.body.hacer.tipo === "azure" || before.body.hacer.tipo === "hoja") await dropWaiting(user, id, "La cambiaste antes de decidir: esta propuesta ya no aplica.");

@@ -132,7 +132,7 @@ function ItemPicker({ first, picked, onChange }: { /** El sprint en curso, ya le
   );
 }
 
-export function AutomationEditor({ form: f, onForm, editing, session, team, ai, saving, serverError, onSave, onCancel }: {
+export function AutomationEditor({ form: f, onForm, editing, session, team, ai, saving, serverError, onSave, onCancel, template }: {
   form: Form;
   onForm: (f: Form) => void;
   editing: boolean;
@@ -145,6 +145,8 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
   serverError: string | null;
   onSave: (d: AutomationDraft) => void;
   onCancel: () => void;
+  /** Se edita una plantilla: su descripción, y se guarda como plantilla (no corre). */
+  template?: { texto: string; onTexto: (t: string) => void };
 }) {
   const can = roleCan(session.user.role);
   const set = (patch: Partial<Form>) => onForm({ ...f, ...patch });
@@ -451,9 +453,14 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
           </Step>
 
           <Step n={f.clase === "solicitud" ? 3 : 4} title="Antes de guardar">
-            <Field label="Nombre" error={err("nombre")} hint="Opcional: si lo dejas vacío, Linky le pone uno.">
+            <Field label={template ? "Nombre de la plantilla" : "Nombre"} error={err("nombre")} hint="Opcional: si lo dejas vacío, Linky le pone uno.">
               {(id) => <Input id={id} maxLength={120} value={f.nombre} onChange={(e) => set({ nombre: e.target.value })} />}
             </Field>
+            {template && (
+              <Field label="Descripción" hint="Opcional: lo que se lee en la lista de plantillas.">
+                {(id) => <Input id={id} maxLength={300} value={template.texto} onChange={(e) => template.onTexto(e.target.value)} />}
+              </Field>
+            )}
             {(f.clase === "solicitud" || f.cuando !== "una_vez") && (
               <details className="auto-more" open={Boolean(f.desde || f.hasta)}>
                 <summary>{f.clase === "solicitud" ? "Solo entre unas fechas (por ejemplo, tus vacaciones)" : "Solo entre unas fechas"}</summary>
@@ -467,7 +474,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
               <div className="auto-words" role="status">
                 <Icon name="bolt" size={16} />
                 <p>
-                  <strong>{whenWords(parsed.data.cuando)}.</strong> {doWords(parsed.data.hacer)}.
+                  <strong>{whenWords(parsed.data.cuando)}.</strong> {doWords(parsed.data.hacer).replace(/\.+$/, "")}.
                   {(parsed.data.desde || parsed.data.hasta) && ` Vale${parsed.data.desde ? ` desde el ${parsed.data.desde}` : ""}${parsed.data.hasta ? ` hasta el ${parsed.data.hasta}` : ""}.`}
                 </p>
               </div>
@@ -486,7 +493,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
           Cancelar
         </Button>
         <Button variant="primary" type="submit" loading={saving} disabled={!f.clase}>
-          {editing ? "Guardar cambios" : "Guardar y activar"}
+          {template ? "Guardar plantilla" : editing ? "Guardar cambios" : "Guardar y activar"}
         </Button>
       </div>
     </form>

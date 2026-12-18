@@ -105,6 +105,13 @@ azure_ceco (internal=true para productos propios del área) y propón el título
 reales, dile en una línea qué hará y cuándo, y no la dejes escribir sin preguntar si no lo pidió.`,
   },
   {
+    id: "web-plantillas",
+    title: "Plantillas de automatización",
+    tools: ["plantillas", "plantilla_usar", "plantilla_guardar"],
+    text: `Si lo que pide se parece a una plantilla (plantillas), úsala con plantilla_usar en vez de armar la automatización desde cero; si le falta
+el día y la hora, pregúntalos. Para repetir una automatización suya otra vez o pasarla a su equipo, plantilla_guardar (compartir solo si lo pidió).`,
+  },
+  {
     id: "web-mensajes",
     title: "Mensajes con otras personas",
     tools: ["mensajes", "mensaje_enviar"],
