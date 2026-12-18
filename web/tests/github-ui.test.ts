@@ -1,6 +1,7 @@
 /**
  * «Conectar con GitHub» en la interfaz compilada, en un Chrome o Edge real sin ventana, con el GitHub simulado: el botón, el código
- * grande para copiar, la conexión y la cuenta en la tarjeta; sin client_id, directo el token. Nada sale a github.com.
+ * grande para copiar, la conexión y la cuenta en la tarjeta; sin client_id, directo el token; los repos que no cuentan como
+ * evidencia. Nada sale a github.com.
  * Sin Chrome ni Edge se salta. Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
 import { afterAll, afterEach, beforeAll, describe, expect, it, type TestContext } from "vitest";
@@ -96,6 +97,25 @@ describe("GitHub en la interfaz (navegador sin ventana)", () => {
     await page.getByText("GitHub conectado como persona-demo.").waitFor();
     await card.locator(".pill", { hasText: "Conectado" }).waitFor({ timeout: 60_000 });
     await shot(page, "github-3-token");
+    expect(errors).toEqual([]);
+  }, 240_000);
+
+  it("«No usar como evidencia»: un repo personal se marca desde la tarjeta y se puede volver a usar", async (ctx) => {
+    process.env.LINKY_GITHUB_CLIENT_ID = "";
+    const { page, card, errors } = await open(ctx);
+    await card.getByPlaceholder("Pega tu token").fill("ghp_tokensinteticodeprueba");
+    await card.getByRole("button", { name: "Conectar de forma segura" }).click();
+    await card.locator(".pill", { hasText: "Conectado" }).waitFor({ timeout: 60_000 });
+    await card.getByText("No usar como evidencia").waitFor();
+    await card.getByLabel("Repo que no cuenta como evidencia").fill("persona-demo/notas-privadas");
+    await card.getByRole("button", { name: "No usar", exact: true }).click();
+    await page.getByText("persona-demo/notas-privadas ya no se usa como evidencia.").waitFor();
+    await card.locator(".evidence .dev__name", { hasText: "persona-demo/notas-privadas" }).waitFor();
+    await card.locator(".evidence").scrollIntoViewIfNeeded();
+    await page.locator(".toast").last().waitFor({ state: "detached", timeout: 15_000 });
+    await shot(page, "github-4-no-usar-como-evidencia");
+    await card.getByRole("button", { name: "Volver a usar persona-demo/notas-privadas como evidencia" }).click();
+    await card.locator(".evidence .dev__name").waitFor({ state: "detached" });
     expect(errors).toEqual([]);
   }, 240_000);
 });

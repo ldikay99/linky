@@ -490,6 +490,14 @@ export function createConnectors() {
     return r;
   }
 
+  /** Qué repos no cuentan como evidencia (de Azure o de GitHub): sin cambio, la regla actual. */
+  async function devEvidence(user: UserRow, ws: Workspace, change?: { exclude?: string; include?: string; all?: boolean }) {
+    const args = ["dev", "evidence", ...(change?.exclude ? [`--exclude=${change.exclude}`] : []), ...(change?.include ? [`--include=${change.include}`] : []), ...(change?.all ? ["--all"] : [])];
+    const r = await cli(ws, args, { timeoutMs: 60_000 });
+    if (change) invalidate(user, "dev", "github");
+    return r;
+  }
+
   /** Quita todos los repositorios vinculados (en Azure no se toca nada). */
   async function devDisconnect(user: UserRow, ws: Workspace) {
     const r = await cli(ws, ["dev", "remove", "--all"], { timeoutMs: 60_000 });
@@ -532,7 +540,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
+  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */

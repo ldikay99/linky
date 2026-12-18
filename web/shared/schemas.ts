@@ -116,6 +116,8 @@ export const Schemas = {
 
   devAdd: z.object({ repo: text(LIMITS.pathChars) }),
   devRemove: z.object({ repo: text(LIMITS.pathChars) }),
+  /** Repos que no cuentan como evidencia: uno a la vez (marcar o volver a usar), o todo vuelve a contar. */
+  devEvidence: z.union([z.object({ exclude: text(LIMITS.pathChars) }), z.object({ include: text(LIMITS.pathChars) }), z.object({ all: z.literal(true) })]),
 
   meeting: z.object({ title: text(300), action: z.enum(["confirm", "ignore"]) }),
 

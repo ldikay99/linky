@@ -134,11 +134,12 @@ vista previa. Si quedó sin confirmar, no la repitas: la persona mira la hoja. L
   {
     id: "web-repos",
     title: "Repositorios",
-    tools: ["dev_azure", "dev_day", "github_status"],
+    tools: ["dev_azure", "dev_day", "dev_evidence", "github_status"],
     text: `Salen de Azure Repos con el token de la persona (dev_azure busca y vincula los suyos) y de GitHub, con cada cuenta que conectó (de empresa o
 personal, en repos suyos o de otros); no se leen carpetas del equipo. dev_day los une sin repetir: cada commit y PR dice su fuente y las
 Tasks o HU que nombra (AB#123, o el número de una Task de ese día). Si una evidencia es de un repo privado (privado=true), dilo al
-proponerla: el enlace solo lo abre quien tenga acceso.`,
+proponerla: el enlace solo lo abre quien tenga acceso. Cuando diga que un repo es personal o cuáles son de trabajo, fíjalo con dev_evidence
+(además del recuerdo): así dev_day ya no los trae. También se cambia en Conectores › Repositorios.`,
   },
   {
     id: "web-github",

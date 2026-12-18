@@ -114,6 +114,8 @@ const hoursQuery = (sprint: string, force: boolean) => {
 };
 
 /** Cuenta nueva: la crea el admin con una contraseña inicial que la persona cambia al entrar. */
+/** Qué repos cuentan como evidencia (dev evidence). */
+export type EvidenceRules = { noUsarComoEvidencia: string[]; soloEstosComoEvidencia: string[]; nota: string };
 export type NewPerson = { name: string; email: string; role: AssignableRole; password: string; leaderId: string | null; teamTag: string | null };
 export type PersonPatch = { name?: string; email?: string; role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null };
 
@@ -209,6 +211,8 @@ export const api = {
   githubEmail: (input: { login: string; host: string; add?: string; remove?: string }) => request<{ ok: true }>("POST", "/api/connectors/github/emails", input),
   devDisconnect: () => request<{ ok: true }>("POST", "/api/connectors/dev/disconnect", {}),
   devRemove: (repo: string) => request<{ ok: true }>("POST", "/api/connectors/dev/remove", { repo }),
+  devEvidence: () => request<{ ok: true; data: EvidenceRules | null }>("GET", "/api/connectors/dev/evidence"),
+  setDevEvidence: (change: { exclude: string } | { include: string } | { all: true }) => request<{ ok: true; data: EvidenceRules | null }>("POST", "/api/connectors/dev/evidence", change),
 
   onboardingDraft: () => request<OnboardingDraft>("GET", "/api/onboarding/draft"),
   saveOnboardingDraft: (draft: OnboardingDraft) => request<{ ok: true }>("PUT", "/api/onboarding/draft", draft),

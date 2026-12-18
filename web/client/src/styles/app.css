@@ -4135,3 +4135,29 @@ body:has(.chat__composer) .toasts {
     flex: 1 1 auto;
   }
 }
+.evidence {
+  display: grid;
+  gap: 0.5rem;
+}
+.evidence__title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.evidence__only {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.evidence__add {
+  display: flex;
+  gap: 0.5rem;
+}
+.evidence__add input {
+  flex: 1;
+  min-width: 0;
+}

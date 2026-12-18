@@ -15,6 +15,7 @@
     "mantenimiento": "tsx server/mantenimiento.ts",
     "test": "vitest run",
     "eval:uso": "tsx evals/uso.ts",
+    "eval:contexto": "tsx evals/contexto.ts",
     "typecheck": "tsc -p tsconfig.json",
     "audit": "npm audit"
   },

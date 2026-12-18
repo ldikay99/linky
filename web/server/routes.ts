@@ -647,6 +647,20 @@ export function registerRoutes(
     return { ok: true };
   });
 
+  app.get("/api/connectors/dev/evidence", perMinute(30), async (req, reply) => {
+    const r = await connectors.devEvidence(user(req), ws(req));
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true, data: r.json ?? null };
+  });
+
+  app.post("/api/connectors/dev/evidence", perMinute(30), async (req, reply) => {
+    const body = parse(Schemas.devEvidence, req.body, reply);
+    if (!body) return;
+    const r = await connectors.devEvidence(user(req), ws(req), body);
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true, data: r.json ?? null };
+  });
+
   app.post("/api/connectors/dev/disconnect", perMinute(10), async (req, reply) => {
     const r = await connectors.devDisconnect(user(req), ws(req));
     await store.audit(user(req).id, "connector.dev.disconnect", r.ok ? "ok" : "error");

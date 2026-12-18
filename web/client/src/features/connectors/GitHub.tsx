@@ -9,6 +9,7 @@ import { api } from "../../api";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, SecretInput, useToast } from "../../ui/primitives";
 import { AccountRow, Disconnect, Otherwise } from "./Connectors";
+import { EvidenceRepos, useEvidence } from "./Evidence";
 import "../../styles/github.css";
 
 const hostOf = (url: string) => (url.trim() ? new URL(url.trim()).host : "github.com");
@@ -263,6 +264,7 @@ export function GitHubSection({ c, onChanged }: { c: Connector; onChanged: () =>
   const [editing, setEditing] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const accounts = c.githubAccounts ?? [];
+  const evidence = useEvidence();
   const urlCheck = Schemas.githubUrl.safeParse(url);
   const enterprise = (
     <Otherwise label="Usar GitHub Enterprise">
@@ -315,6 +317,7 @@ export function GitHubSection({ c, onChanged }: { c: Connector; onChanged: () =>
         </ul>
       )}
       {accounts.length > 0 && <Emails onChanged={onChanged} />}
+      {accounts.length > 0 && <EvidenceRepos evidence={evidence} />}
       {accounts.length === 0 || adding ? (
         <>
           <ConnectOptions c={c} url={target} onDone={done} onCancel={accounts.length ? () => setAdding(false) : undefined} />

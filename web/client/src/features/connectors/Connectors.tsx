@@ -10,6 +10,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { BridgeConnect, ChatSpace, Sheets } from "./Google";
 import { RiporButton } from "./RiporButton";
 import { GitHubSection } from "./GitHub";
+import { useEvidence } from "./Evidence";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch", github: "code" };
@@ -510,7 +511,7 @@ export function LoginAction({ which, label, onDone }: { which: "google" | "ripor
   );
 }
 
-type AzRepo = { id: string; nombre: string; proyecto: string; organizacion: string; url: string; vinculado?: boolean };
+type AzRepo = { id: string; nombre: string; proyecto: string; organizacion: string; url: string; vinculado?: boolean; evidencia?: boolean };
 type DevData = { azure?: AzRepo[]; repos?: string[] };
 
 /**
@@ -524,6 +525,7 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
   const [adding, setAdding] = useState(false);
   const toast = useToast();
   const confirm = useConfirm();
+  const evidence = useEvidence();
   const load = useCallback(async () => {
     try {
       const r = await api.devRepos();
@@ -598,6 +600,14 @@ export function DevRepos({ onChange }: { onChange?: () => void }) {
                   {r.proyecto} · {r.organizacion}
                 </small>
               </span>
+              <Switch
+                checked={r.evidencia !== false}
+                label="Evidencia"
+                onChange={async (on) => {
+                  const ok = await evidence.change(on ? { include: r.nombre } : { exclude: r.nombre }, on ? `${r.nombre} vuelve a contar como evidencia.` : `${r.nombre} ya no se usa como evidencia.`);
+                  if (ok) await changed();
+                }}
+              />
               <IconButton icon="x" size="sm" label="Quitar" onClick={() => void remove(r.id, r.nombre)} />
             </li>
           ))}

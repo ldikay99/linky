@@ -101,6 +101,7 @@ export const LABELS: Record<string, string> = {
   dev_repos: "Leyendo repositorios",
   dev_azure: "Buscando tus repositorios en Azure",
   dev_add: "Vinculando el repositorio",
+  dev_evidence: "Revisando qué repos cuentan como evidencia",
   chat_read: "Leyendo el chat de reporte",
   chat_draft: "Redactando mensaje",
   chat_send: "Enviando a Google Chat",

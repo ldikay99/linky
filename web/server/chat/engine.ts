@@ -11,6 +11,7 @@ import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessa
 import type { Ai } from "../ai/providers.js";
 import { BASE_TOOLS, FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
 import { systemPrompt } from "../ai/system.js";
+import { activeTopic } from "./topic.js";
 import type { Config } from "../config.js";
 import { expected, isExpected } from "../errors.js";
 import { describeAttachment } from "../files/describe.js";
@@ -470,7 +471,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}), ...(d.photo ? { photo: d.photo } : {}) });
-  const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user) });
+  const system = systemPrompt({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user), topic: activeTopic(history.messages, history.summarizedUpTo ?? 0) });
   const cabe = Math.max(20_000, gasto.topes.paso - system.length);
   const vueltas = Math.min(deps.config.ai.maxSteps, gasto.restan);
   const result = streamText({
