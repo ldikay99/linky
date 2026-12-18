@@ -210,8 +210,9 @@ Avanzar (`--id`):
 - La evidencia se agrega al final de la descripción; `--comment` va al historial.
 
 Evidencias: `--evidence` (texto), `--link` y `--commit` (enlaces) e `--image` (png, jpg, webp o gif dentro del límite
-del perfil; mp4, mov o webm de hasta 60 MB, que es lo que recibe Azure). Cada una se sube como adjunto: las imágenes se ven en la
-descripción y los videos quedan con su enlace.
+del perfil; mp4, mov o webm, y documentos pdf, docx, xlsx, pptx, doc, xls, ppt, odt, ods, odp o csv, de hasta 60 MB, que es lo
+que recibe Azure). Cada una se sube como adjunto: las imágenes se ven en la descripción y los videos y documentos quedan con su
+enlace. Un documento cuyo contenido no es lo que dice su extensión, o un formato con macros, se bloquea en el preview.
 
 Reglas del área en el preview (`Regla del área <código>: … Arreglo: …`), antes de aplicar:
 
@@ -222,8 +223,8 @@ Reglas del área en el preview (`Regla del área <código>: … Arreglo: …`), 
   (`CECO`, con el título corregido; la Task se registra igual), Task ya entregada sin fecha de entrega real
   (`E2`, arreglo `--delivery-date`) o con inicio y entrega en días distintos que el cambio no toca.
 
-El apply se rechaza sin escribir si el preview se editó, si la huella no es la aprobada, si hay `blockers`, si una
-imagen cambió o si la Task cambió en Azure después del preview. Repetir un apply hecho no duplica.
+El apply se rechaza sin escribir si el preview se editó, si la huella no es la aprobada, si hay `blockers`, si un
+adjunto cambió o si la Task cambió en Azure después del preview. Repetir un apply hecho no duplica.
 
 ## Reglas del área sobre el sprint y arreglo en lote
 

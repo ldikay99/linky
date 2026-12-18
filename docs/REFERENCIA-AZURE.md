@@ -25,9 +25,11 @@ proceso se leen en ejecución: ningún campo propio de un equipo está fijo en e
 
 ## Adjuntos
 
-Las imágenes de evidencia (png, jpg, webp o gif, hasta 5 MB por defecto: `evidence` del perfil) se suben con
-`POST /<proyecto>/_apis/wit/attachments`, se enlazan al work item con la relación `AttachedFile` y se muestran en la
-descripción.
+Las evidencias se suben con `POST /<proyecto>/_apis/wit/attachments` y se enlazan al work item con la relación
+`AttachedFile`. Las imágenes (png, jpg, webp o gif, hasta 5 MB por defecto: `evidence` del perfil) se muestran en la
+descripción; los videos (mp4, mov, webm) y los documentos (pdf, docx, xlsx, pptx, doc, xls, ppt, odt, ods, odp, csv),
+de hasta 60 MB, quedan con su enlace. Un documento se revisa por su contenido (PDF, zip de Office u OpenDocument, OLE de
+Office antiguo o texto) y el perfil puede apagarlos (`allowDocuments`, `maxDocumentBytes`).
 
 ## Ejemplos
 

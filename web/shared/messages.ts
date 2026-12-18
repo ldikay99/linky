@@ -90,7 +90,7 @@ export const MSG = {
   videoDictation: "Los videos no se transcriben.",
   evidenceNoCard: "Esa tarjeta ya no admite cambiar evidencias.",
   evidencePhotoMissing: "Esa evidencia ya no está en la tarjeta.",
-  evidenceOnlyImages: "Como evidencia de una Task van fotos, imágenes o videos.",
+  evidenceOnlyImages: "Como evidencia de una Task van fotos, videos o documentos (PDF, Word, Excel, PowerPoint, OpenDocument, CSV).",
   evidenceRebuild: (why: string) => `No se pudo rehacer la vista previa con ese cambio: ${why}`,
   fileUnreadable: (name: string) => `No se pudo convertir «${name}»: este formato de imagen no se puede leer. Expórtala como JPEG o PNG.`,
   fileUnseen: "No se pudo leer su contenido: el asistente no lo verá",

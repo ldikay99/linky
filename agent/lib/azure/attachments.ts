@@ -26,23 +26,64 @@ const VIDEO_MIME: Record<string, string> = {
   ".webm": "video/webm",
 };
 
+/** Documentos: van como adjunto y con su enlace en la descripción. Sin macros ni ejecutables. */
+const DOCUMENT_MIME: Record<string, string> = {
+  ".pdf": "application/pdf",
+  ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  ".doc": "application/msword",
+  ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ".xls": "application/vnd.ms-excel",
+  ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  ".ppt": "application/vnd.ms-powerpoint",
+  ".odt": "application/vnd.oasis.opendocument.text",
+  ".ods": "application/vnd.oasis.opendocument.spreadsheet",
+  ".odp": "application/vnd.oasis.opendocument.presentation",
+  ".csv": "text/csv",
+};
+
 /** Lo que Azure DevOps recibe por adjunto: 60 MB. */
 const AZURE_ATTACHMENT_BYTES = 60 * 1024 * 1024;
 
 const videoPolicy = (policy: EvidencePolicy) => ({ allowed: policy.allowVideos ?? true, maxBytes: Math.min(policy.maxVideoBytes ?? AZURE_ATTACHMENT_BYTES, AZURE_ATTACHMENT_BYTES) });
+const documentPolicy = (policy: EvidencePolicy) => ({ allowed: policy.allowDocuments ?? true, maxBytes: Math.min(policy.maxDocumentBytes ?? AZURE_ATTACHMENT_BYTES, AZURE_ATTACHMENT_BYTES) });
 
 export const isVideoType = (contentType: string) => contentType.startsWith("video/");
+export const isImageType = (contentType: string) => contentType.startsWith("image/");
+/** Ni imagen ni video: Word, Excel, PowerPoint, PDF… */
+export const isDocumentType = (contentType: string) => !isImageType(contentType) && !isVideoType(contentType);
 
-/** Una imagen o un video del equipo, listo para subirlo como evidencia. */
+/** Cómo se llama un adjunto por su nombre: Video, Documento o Imagen. */
+export function attachmentKind(fileName: string): "Video" | "Documento" | "Imagen" {
+  const ext = path.extname(fileName.split(/[?#]/)[0]).toLowerCase();
+  return VIDEO_MIME[ext] ? "Video" : DOCUMENT_MIME[ext] ? "Documento" : "Imagen";
+}
+
+/** El contenido es lo que dice la extensión: PDF, Office u OpenDocument (zip), Office antiguo (OLE) o texto. */
+function looksLike(ext: string, head: Uint8Array): boolean {
+  const starts = (...b: number[]) => b.every((x, i) => head[i] === x);
+  if (ext === ".pdf") return starts(0x25, 0x50, 0x44, 0x46);
+  if ([".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp"].includes(ext)) return starts(0x50, 0x4b, 0x03, 0x04);
+  if ([".doc", ".xls", ".ppt"].includes(ext)) return starts(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1);
+  return !head.includes(0);
+}
+
+/** Una imagen, un video o un documento del equipo, listo para subirlo como evidencia. */
 export async function prepareLocalAttachment(
   localPath: string,
   policy: EvidencePolicy,
 ): Promise<PreparedAttachment> {
   const ext = path.extname(localPath).toLowerCase();
   const video = VIDEO_MIME[ext];
+  const document = DOCUMENT_MIME[ext];
   const st = await stat(localPath);
   let contentType: string;
-  if (video) {
+  if (document) {
+    const { allowed, maxBytes } = documentPolicy(policy);
+    if (!allowed) throw new Error("La política no permite documentos.");
+    if (!st.size) throw new Error("El documento está vacío.");
+    if (st.size > maxBytes) throw new Error(`El documento pesa ${Math.ceil(st.size / 1024 / 1024)} MB y el máximo son ${Math.floor(maxBytes / 1024 / 1024)} MB.`);
+    contentType = document;
+  } else if (video) {
     const { allowed, maxBytes } = videoPolicy(policy);
     if (!allowed) throw new Error("La política no permite videos.");
     if (st.size > maxBytes) throw new Error(`El video pesa ${Math.ceil(st.size / 1024 / 1024)} MB y el máximo son ${Math.floor(maxBytes / 1024 / 1024)} MB: comprímelo o recórtalo.`);
@@ -51,9 +92,10 @@ export async function prepareLocalAttachment(
     if (!policy.allowImages) throw new Error("La política no permite imágenes.");
     if (st.size > policy.maxImageBytes) throw new Error(`Imagen supera límite de ${policy.maxImageBytes} bytes`);
     contentType = EXT_MIME[ext];
-    if (!contentType || !policy.allowedImageMime.includes(contentType)) throw new Error(`Tipo de imagen no permitido: ${ext || "(sin extensión)"}`);
+    if (!contentType || !policy.allowedImageMime.includes(contentType)) throw new Error(`Tipo de archivo no permitido: ${ext || "(sin extensión)"}. Van imágenes, videos (MP4, MOV, WebM) o documentos (PDF, Word, Excel, PowerPoint, OpenDocument, CSV).`);
   }
   const buf = await readFile(localPath);
+  if (document && !looksLike(ext, buf.subarray(0, 4096))) throw new Error(`El contenido no es un ${ext.slice(1).toUpperCase()}: revisa el archivo.`);
   return {
     fileName: path.basename(localPath),
     contentType,

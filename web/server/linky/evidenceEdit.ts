@@ -3,8 +3,9 @@
  * Task (o HU) que también espera permiso, o agrega una foto de la conversación. La vista previa de cada tarjeta tocada
  * se rehace con sus fotos nuevas (otra huella), y el permiso sigue siendo el mismo: se permite lo que la tarjeta muestra.
  */
+import { taskEvidenceOk } from "../../shared/evidence.js";
 import { MSG } from "../../shared/messages.js";
-import type { ApprovalPart, EvidenceEdit } from "../../shared/protocol.js";
+import type { ApprovalPart, EvidenceEdit, FileKind } from "../../shared/protocol.js";
 import { expected } from "../errors.js";
 import type { Files } from "../files/files.js";
 import type { Memory } from "../memory/memory.js";
@@ -49,7 +50,7 @@ export async function editEvidence(deps: EvidenceDeps, user: UserRow, approvalId
     // Solo fotos de esta conversación: nunca un adjunto ajeno ni de otro chat.
     if (!(await store.conversationFiles(user.id, row.conversationId)).includes(change.attachmentId)) throw expected(MSG.fileNotFound, 404);
     const f = await store.file(user.id, change.attachmentId);
-    if (!f || (f.kind !== "image" && f.kind !== "video")) throw expected(MSG.evidenceOnlyImages, 422);
+    if (!f || !taskEvidenceOk(f.kind as FileKind, f.name)) throw expected(MSG.evidenceOnlyImages, 422);
   }
 
   try {

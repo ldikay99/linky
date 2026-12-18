@@ -14,7 +14,7 @@ import { noDatesError } from "../planning/noDates.js";
 import { sha256Hex } from "../security/hash.js";
 import { errorLine } from "../security/redact.js";
 import type { EvidencePolicy, FieldMeta, LinkyProfile, ProcessMeta } from "../types.js";
-import { attachmentRelationPatch, isVideoType, linkyClientKeyMarker, prepareLocalAttachment } from "./attachments.js";
+import { attachmentKind, attachmentRelationPatch, isDocumentType, isImageType, isVideoType, linkyClientKeyMarker, prepareLocalAttachment } from "./attachments.js";
 import { childWorkItemIds, createHttpAzureClient, type AzureClient, type JsonPatch, type WorkItem } from "./client.js";
 import { commonlyFilledButMissing, fieldUsage } from "./fieldUsage.js";
 import { fieldsToJsonPatch, pickWritableFields } from "./fields.js";
@@ -238,7 +238,7 @@ function commitLabel(url: string): string {
   return m ? `Commit ${m[1].slice(0, 8)}` : url;
 }
 
-/** Bloque de evidencia (HTML): texto, enlaces, commits, imágenes y videos ({{adjunto:N}} se reemplaza al subirlos). Azure no reproduce videos en la descripción: van como enlace. */
+/** Bloque de evidencia (HTML): texto, enlaces, commits, imágenes, videos y documentos ({{adjunto:N}} se reemplaza al subirlos). Azure no reproduce videos ni documentos en la descripción: van como enlace. */
 function evidenceHtml(ev: TaskEvidence, images: PlannedAttachment[]): string {
   const links = (ev.links ?? []).map((l) => `<li><a href="${escapeHtml(l)}">${escapeHtml(l)}</a></li>`);
   const commits = (ev.commits ?? []).map((c) => `<li><a href="${escapeHtml(c)}">${escapeHtml(commitLabel(c))}</a></li>`);
@@ -246,9 +246,9 @@ function evidenceHtml(ev: TaskEvidence, images: PlannedAttachment[]): string {
     ev.text?.trim() ? `<div><b>Evidencia:</b> ${escapeHtml(ev.text.trim())}</div>` : links.length || commits.length || images.length ? "<div><b>Evidencia:</b></div>" : "",
     links.length || commits.length ? `<ul>${[...links, ...commits].join("")}</ul>` : "",
     ...images.map((img, i) =>
-      isVideoType(img.contentType)
-        ? `<div><a href="{{adjunto:${i}}}">Video: ${escapeHtml(img.fileName)}</a></div>`
-        : `<div><img src="{{adjunto:${i}}}" alt="${escapeHtml(img.fileName)}"></div>`,
+      isImageType(img.contentType)
+        ? `<div><img src="{{adjunto:${i}}}" alt="${escapeHtml(img.fileName)}"></div>`
+        : `<div><a href="{{adjunto:${i}}}">${isVideoType(img.contentType) ? "Video" : "Documento"}: ${escapeHtml(img.fileName)}</a></div>`,
     ),
   ];
   return parts.join("");
@@ -263,7 +263,7 @@ async function planImages(paths: string[], policy: EvidencePolicy, blockers: str
       const prepared = await prepareLocalAttachment(p, policy);
       out.push({ localPath: prepared.localPath, fileName: prepared.fileName, contentType: prepared.contentType, byteLength: prepared.byteLength, sha256: sha256Hex(prepared.bytes) });
     } catch (e) {
-      blockers.push(`${/\.(mp4|mov|webm)$/i.test(p) ? "Video" : "Imagen"} ${p}: ${(e as Error).message}`);
+      blockers.push(`${attachmentKind(p)} ${p}: ${(e as Error).message}`);
     }
   }
   return out;
@@ -553,9 +553,17 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   });
 }
 
+/** Lo que quedó adjunto, en una línea. */
+function attachedLine(files: PlannedAttachment[]): string {
+  const n = (k: (ct: string) => boolean) => files.filter((f) => k(f.contentType)).length;
+  const parts = [[n(isImageType), "imagen(es)"], [n(isVideoType), "video(s)"], [n(isDocumentType), "documento(s)"]].filter(([c]) => c).map(([c, w]) => `${c} ${w}`);
+  return `${parts.join(", ")} adjunto(s) en la Task y en su descripción.`;
+}
+
 function evidenceSummary(ev: TaskEvidence, images: PlannedAttachment[]): string {
   const videos = images.filter((i) => isVideoType(i.contentType));
-  const pictures = images.filter((i) => !isVideoType(i.contentType));
+  const pictures = images.filter((i) => isImageType(i.contentType));
+  const documents = images.filter((i) => isDocumentType(i.contentType));
   const list = (files: PlannedAttachment[]) => files.map((i) => `${i.fileName}, ${Math.ceil(i.byteLength / 1024)} KB`).join("; ");
   return [
     ev.text?.trim() ? `"${clip(ev.text.trim(), 160)}"` : "",
@@ -563,6 +571,7 @@ function evidenceSummary(ev: TaskEvidence, images: PlannedAttachment[]): string 
     ev.commits?.length ? `${ev.commits.length} commit(s)` : "",
     pictures.length ? `${pictures.length} imagen(es) (${list(pictures)}) que se suben como adjunto y se ven en la descripción` : "",
     videos.length ? `${videos.length} video(s) (${list(videos)}) que se suben como adjunto, con su enlace en la descripción` : "",
+    documents.length ? `${documents.length} documento(s) (${list(documents)}) que se suben como adjunto, con su enlace en la descripción` : "",
   ]
     .filter(Boolean)
     .join("; ");
@@ -812,7 +821,7 @@ export async function applyTaskPreview(
     });
     await markCompleted(preview.clientKey, item.id, ctx.dataDir);
     detalle.push(...preview.campos.map((c) => `${c.campo}: ${c.valor}`));
-    if (preview.attachments.length) detalle.push(`${preview.attachments.length} imagen(es) adjunta(s) y visibles en la descripción.`);
+    if (preview.attachments.length) detalle.push(attachedLine(preview.attachments));
     return { ok: true, accion: "update", workItemId: id, url: editUrl(preview, id), detalle };
   }
 
@@ -834,7 +843,7 @@ export async function applyTaskPreview(
     id = created.id;
     rev = created.rev;
     detalle.push(`Task #${id} creada bajo la HU #${preview.parentId}.`);
-    if (preview.attachments.length) detalle.push(`${preview.attachments.length} imagen(es) adjunta(s) y visibles en la descripción.`);
+    if (preview.attachments.length) detalle.push(attachedLine(preview.attachments));
   }
   if (id && preview.transition) {
     const key = `${preview.clientKey}::estado::${preview.transition.to}`;

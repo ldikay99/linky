@@ -23,7 +23,7 @@ import { createMemory } from "../server/memory/memory.js";
 import { createWorkspaces } from "../server/linky/workspace.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { openStore } from "../server/store/db.js";
-import { fixture } from "./archivos-fixtures.js";
+import { docx, fixture, pdfOf, rtf } from "./archivos-fixtures.js";
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
 const finish = (reason: "stop" | "tool-calls") => ({ type: "finish", finishReason: { unified: reason, raw: reason }, usage });
@@ -170,6 +170,42 @@ describe("fotos de evidencia ligadas a la Task de su tarjeta", () => {
 
     // Una tarjeta ya resuelta no admite cambios.
     expect(await fails(editEvidence(edit, user, cardB.id, { attachmentId: a.id, to: null }))).toEqual({ status: 409, message: MSG.approvalDone });
+  }, 180_000);
+
+  it("un PDF o un Word va a la Task igual que una foto: en la tarjeta con su ícono, se agrega antes de permitir y queda adjunto", async () => {
+    const { deps, store, files, user, responses, ws, edit } = await setup();
+    const pdf = await files.save(user.id, "informe-final.pdf", pdfOf("Informe de cierre"));
+    const word = await files.save(user.id, "acta.docx", docx(["Acta de la reunión de cierre."]));
+    const other = await files.save(user.id, "carta.rtf", Buffer.from(rtf));
+    const dir = path.join(ws.scratchDir, "evidence");
+    responses.push(
+      calls(["s1", "azure_style", { kind: "task", title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo.", mention: "Responsable Demo" }]),
+      calls(["a1", "attachment_path", { id: pdf.id }]),
+      calls(["p1", "azure_task_preview", task("Documentar el cierre del tablero - Datos", path.join(dir, pdf.id, pdf.name))]),
+      (seen) => calls(["w1", "azure_task_apply", { snapshot: hashes(seen)[0] }]),
+      say("Revisa la tarjeta."),
+    );
+    const conv = await store.createConversation(user.id, "Nueva conversación");
+    await store.linkFiles(user.id, conv, [pdf.id, word.id, other.id]);
+    const events = await turn(deps, user, conv, { kind: "message", text: "crea la Task con el informe", attachments: [] });
+    const [card] = events.flatMap((e) => (e.type === "part" && e.part.type === "approval" ? [e.part] : []));
+    expect(card.evidence).toEqual([{ id: pdf.id, name: "informe-final.pdf", mediaType: "application/pdf" }]);
+    expect(card.summary.join("\n")).toMatch(/1 documento\(s\) \(informe-final\.pdf/);
+
+    const added = (await editEvidence(edit, user, card.id, { attachmentId: word.id, to: card.id }))[0] as ApprovalPart;
+    expect(added.evidence?.map((e) => e.mediaType)).toEqual(["application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"]);
+    expect(added.summary.join("\n")).toMatch(/2 documento\(s\)/);
+    // Un formato que Azure no recibe como evidencia no se ofrece ni se agrega.
+    const fails = (p: Promise<unknown>) => p.then(() => null, (e: Error & { statusCode?: number }) => ({ status: e.statusCode, message: e.message }));
+    expect(await fails(editEvidence(edit, user, card.id, { attachmentId: other.id, to: card.id }))).toEqual({ status: 422, message: MSG.evidenceOnlyImages });
+
+    const second = await turn(deps, user, conv, { kind: "approval", approvalId: card.id, approve: true });
+    const upd = second.find((e) => e.type === "part-update" && e.id === card.id) as Extract<StreamEvent, { type: "part-update" }>;
+    expect(upd.patch, String((upd.patch as { result?: string }).result)).toMatchObject({ status: "approved" });
+    const result = JSON.parse(String((upd.patch as { result: string }).result));
+    expect(result).toMatchObject({ ok: true, accion: "create" });
+    expect(result.detalle.join(" ")).toMatch(/2 documento\(s\) adjunto\(s\) en la Task/);
+    expect(leftovers(dir)).toBe(0);
   }, 180_000);
 
   it("el plan del día muestra cada foto con la actividad a la que va, sin permitir cambiarla ahí", () => {

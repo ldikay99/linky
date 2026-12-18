@@ -68,15 +68,15 @@ persona que revise el día en Ripor.`,
     title: "Crear o cambiar una Task",
     tools: ["azure_task_preview"],
     text: `Una Task bajo una HU, o su estado, horas y evidencias: azure_task_preview y luego azure_task_apply. Toda Task lleva entrega planeada
-(Target Date) el mismo día de su inicio y dentro del sprint. Para usar una foto o un video adjunto como evidencia, pide su ruta con
-attachment_path y ponla en images. Si un preview trae "Regla del área …" en blockers o avisos, explícalo y aplica su
+(Target Date) el mismo día de su inicio y dentro del sprint. Para usar una foto, un video o un documento adjunto (PDF, Word, Excel,
+PowerPoint) como evidencia, pide su ruta con attachment_path y ponla en images: queda adjunto a la Task. Si un preview trae "Regla del área …" en blockers o avisos, explícalo y aplica su
 arreglo antes de seguir.`,
   },
   {
     id: "web-dia",
     title: "Plan completo del día en Azure",
     tools: ["azure_day_preview"],
-    text: `Varias HU y Tasks del día a la vez: azure_day_preview y luego azure_day_apply. Las fotos y videos de cada actividad van en evidenceImages con la ruta
+    text: `Varias HU y Tasks del día a la vez: azure_day_preview y luego azure_day_apply. Las fotos, videos y documentos de cada actividad van en evidenceImages con la ruta
 que devuelve attachment_path.`,
   },
   {

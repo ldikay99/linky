@@ -212,8 +212,62 @@ describe("azure task: un video como evidencia", () => {
     expect(await blockers(huge)).toMatch(/pesa 61 MB y el máximo son 60 MB/);
     const old = path.join(dir, "antiguo.avi");
     await writeFile(old, Buffer.alloc(64));
-    expect(await blockers(old)).toMatch(/Tipo de imagen no permitido: \.avi/);
+    expect(await blockers(old)).toMatch(/Tipo de archivo no permitido: \.avi/);
     expect(az.writes()).toEqual([]);
+  });
+});
+
+describe("azure task: un documento como evidencia", () => {
+  /** Un PDF y un Word mínimos: lo que importa es su encabezado (el núcleo revisa que sean lo que dicen). */
+  const PDF = Buffer.concat([Buffer.from("%PDF-1.7\n"), Buffer.alloc(4096, 0x20)]);
+  const DOCX = Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(2048, 1)]);
+
+  it("Word, Excel, PowerPoint o PDF van con la misma vista previa y aprobación: adjuntos a la Task y con su enlace en la descripción", async () => {
+    const { az, ctx, img, dir, apply } = await setup();
+    const pdf = path.join(dir, "informe.pdf");
+    const docx = path.join(dir, "acta.docx");
+    await writeFile(pdf, PDF);
+    await writeFile(docx, DOCX);
+    const p = await previewTaskUpdate({ id: 4102, addHours: 1, evidence: { images: [img, pdf, docx] } }, ctx);
+    expect(p.blockers).toEqual([]);
+    expect(p.mostrarAlUsuario.join("\n")).toMatch(/1 imagen\(es\) \(captura\.png, 1 KB\).*2 documento\(s\) \(informe\.pdf, 5 KB; acta\.docx, 3 KB\) que se suben como adjunto, con su enlace en la descripción/);
+    expect(az.writes()).toEqual([]);
+    const r = await apply(p);
+    expect(r.detalle.join(" ")).toMatch(/1 imagen\(es\), 2 documento\(s\) adjunto\(s\)/);
+    const uploads = az.writes().filter((w) => /_apis\/wit\/attachments/.test(w.path));
+    expect(uploads).toHaveLength(3);
+    const [patch] = patches(az, 4102);
+    const description = String(patchValue(patch.body, "System.Description"));
+    expect(description).toMatch(/<a href="https:[^"]+">Documento: informe\.pdf<\/a>/);
+    expect(description).toMatch(/<a href="https:[^"]+">Documento: acta\.docx<\/a>/);
+    expect(description).not.toMatch(/<img[^>]+informe/);
+    expect((patch.body as Array<{ path: string; value: { rel?: string } }>).filter((x) => x.value?.rel === "AttachedFile")).toHaveLength(3);
+  });
+
+  it("una Task nueva también lo lleva; lo que no es lo que dice, va vacío, pasa de 60 MB o no lo permite el perfil se frena en la vista previa", async () => {
+    const { az, ctx, dir, apply } = await setup();
+    const pdf = path.join(dir, "informe.pdf");
+    await writeFile(pdf, PDF);
+    const made = await previewTaskCreate({ parentId: 4100, title: "Documentar el cierre del tablero - Datos", description: "Se documentó el cierre del tablero.", estimate: 1, evidence: { images: [pdf] } }, ctx);
+    expect(made.blockers).toEqual([]);
+    await apply(made);
+    expect(az.writes().filter((w) => /_apis\/wit\/attachments/.test(w.path))).toHaveLength(1);
+
+    const blockers = async (file: string, policy = ctx.evidencePolicy) => (await previewTaskUpdate({ id: 4102, addHours: 1, evidence: { images: [file] } }, { ...ctx, evidencePolicy: policy })).blockers.join();
+    const fake = path.join(dir, "programa.pdf");
+    await writeFile(fake, Buffer.from("MZ\x90\x00 no es un PDF"));
+    expect(await blockers(fake)).toMatch(/^Documento .*programa\.pdf: El contenido no es un PDF/);
+    const empty = path.join(dir, "vacio.xlsx");
+    await writeFile(empty, Buffer.alloc(0));
+    expect(await blockers(empty)).toMatch(/El documento está vacío/);
+    expect(await blockers(pdf, { ...ctx.evidencePolicy, allowDocuments: false })).toMatch(/no permite documentos/);
+    expect(await blockers(pdf, { ...ctx.evidencePolicy, maxDocumentBytes: 1024 })).toMatch(/pesa 1 MB y el máximo son 0 MB/);
+    const huge = path.join(dir, "enorme.pptx");
+    await writeFile(huge, Buffer.concat([Buffer.from([0x50, 0x4b, 0x03, 0x04]), Buffer.alloc(61 * 1024 * 1024)]));
+    expect(await blockers(huge)).toMatch(/pesa 62 MB y el máximo son 60 MB/);
+    const macro = path.join(dir, "macros.xlsm");
+    await writeFile(macro, DOCX);
+    expect(await blockers(macro)).toMatch(/Tipo de archivo no permitido: \.xlsm/);
   });
 });
 

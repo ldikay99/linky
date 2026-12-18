@@ -11,6 +11,7 @@ import { jsonSchema, tool, type ToolSet } from "ai";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../../../agent/lib/azure/states.js";
 import { errorOutput } from "../../../agent/lib/cli/output.js";
 import { TOOLS, jsonSchema as linkySchema, type ToolDef } from "../../../agent/lib/mcp/tools.js";
+import { evidenceType } from "../../shared/evidence.js";
 import type { ApprovalCard } from "../../shared/protocol.js";
 import { Schemas, firstError } from "../../shared/schemas.js";
 import { TEAM_TOOLS, asksLeader, roleCan, type Role } from "../../shared/roles.js";
@@ -436,8 +437,8 @@ export async function rebuildTaskCard(ctx: ToolContext, oldHash: string, images:
   return { ok: true, hash, card };
 }
 
-/** Tipo de una evidencia por su extensión: una foto (JPEG, PNG, GIF o WebP, lo demás se convierte al subirlo) o un video. */
-const imageType = (name: string) => ({ png: "image/png", gif: "image/gif", webp: "image/webp", mp4: "video/mp4", mov: "video/quicktime", webm: "video/webm" })[/\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase() ?? ""] ?? "image/jpeg";
+/** Tipo de una evidencia por su extensión: foto, video o documento (shared/evidence.ts). */
+const imageType = (name: string) => evidenceType(name).mediaType;
 
 /** Líneas del preview para la tarjeta de aprobación. */
 export function summaryLines(text?: string): string[] {
@@ -644,7 +645,7 @@ function dayPreviewTool(role: Role) {
     name: "azure_day_preview",
     description:
       "Preview de crear/actualizar HU y Tasks del día en Azure (mismo JSON de día que `linky preview --day`: {date, partialDay?, activities:[...]}). " +
-      "Las fotos y videos de evidencia (evidenceImages) deben ser rutas devueltas por attachment_path. Muestra humanSummary a la persona." +
+      "Las fotos, videos y documentos (PDF, Word, Excel, PowerPoint) de evidencia (evidenceImages) deben ser rutas devueltas por attachment_path. Muestra humanSummary a la persona." +
       hu,
     schema: { type: "object", properties, required: ["day"], additionalProperties: false },
   };
@@ -753,7 +754,7 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
   {
     name: "attachment_path",
-    description: "Ruta local de una foto o un video adjunto en la conversación (por id) para usarlo como evidencia (p. ej. evidenceImages de una Task).",
+    description: "Ruta local de una foto, un video o un documento (PDF, Word, Excel, PowerPoint, OpenDocument, CSV) adjunto en la conversación (por id) para usarlo como evidencia de una Task (images de azure_task_preview, evidenceImages del plan del día).",
     schema: { type: "object", properties: { id: { type: "string", description: "ID del adjunto." } }, required: ["id"], additionalProperties: false },
   },
 ];

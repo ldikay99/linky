@@ -6,10 +6,6 @@ Lo que el código no hace todavía. El alcance de la versión del área está en
 aprobación de hoy, en [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Al terminar cada punto se actualiza el documento que
 lo describe y se quita de aquí.
 
-## Archivos y documentos
-
-- [ ] Adjuntar a una Task un documento que no es imagen (Word, Excel, PowerPoint, PDF): hoy las Tasks reciben imágenes y videos.
-
 ## Velocidad, tokens y memoria
 
 - [ ] Si llegan a la vez más personas de las que tienen un proceso caliente, las demás esperan a que arranque el suyo: medir en el

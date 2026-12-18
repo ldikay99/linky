@@ -76,6 +76,9 @@ export type EvidencePolicy = {
   /** Videos como adjunto. Un perfil guardado antes de que existieran no los trae: valen los de `videoPolicy`. */
   allowVideos?: boolean;
   maxVideoBytes?: number;
+  /** Documentos (Word, Excel, PowerPoint, PDF, OpenDocument, CSV) como adjunto. Sin el campo, valen los de `documentPolicy`. */
+  allowDocuments?: boolean;
+  maxDocumentBytes?: number;
   requireAccessNote: boolean;
 };
 

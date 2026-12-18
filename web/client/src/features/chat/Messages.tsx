@@ -1,3 +1,4 @@
+import { evidenceType } from "../../../../shared/evidence";
 import { memo, useEffect, useId, useState } from "react";
 import type { ApprovalPart, Attachment, EvidenceEdit, NoticePart, ToolPart, UiMessage } from "../../../../shared/protocol";
 import { cachedUrl, getFile } from "../../fileCache";
@@ -69,7 +70,7 @@ function FieldValue({ value }: { value: string }) {
 /** Lo que una tarjeta de Task necesita saber de la conversación para cambiar sus fotos: las fotos y las otras tarjetas pendientes. */
 export type EvidenceContext = { photos: Attachment[]; cards: ApprovalPart[] };
 
-/** Las evidencias (fotos y videos) de una Task: a qué Task van, y antes de permitir se pasan a otra, se quitan o se agregan. */
+/** Las evidencias (fotos, videos y documentos) de una Task: a qué Task van, y antes de permitir se pasan a otra, se quitan o se agregan. */
 function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPart; ctx: EvidenceContext; onEdit: (approvalId: string, change: EvidenceEdit) => Promise<void>; onOpen: (a: Attachment, all: Attachment[]) => void; locked: boolean }) {
   const items = part.evidence ?? [];
   const [working, setWorking] = useState(false);
@@ -84,7 +85,7 @@ function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPa
       setWorking(false);
     }
   };
-  const asAttachment = (e: { id: string; name: string; mediaType: string }): Attachment => ctx.photos.find((p) => p.id === e.id) ?? { id: e.id, name: e.name, mediaType: e.mediaType, kind: e.mediaType.startsWith("video/") ? "video" : "image", size: 0 };
+  const asAttachment = (e: { id: string; name: string; mediaType: string }): Attachment => ctx.photos.find((p) => p.id === e.id) ?? { id: e.id, name: e.name, mediaType: e.mediaType, kind: evidenceType(e.name).kind, size: 0 };
   if (!items.length && !editable) return null;
   return (
     <div className="approval__evidence" aria-label="Evidencias">
@@ -121,12 +122,13 @@ function EvidencePanel({ part, ctx, onEdit, onOpen, locked }: { part: ApprovalPa
   );
 }
 
+/** Una foto se ve en miniatura; un video o un documento, con su ícono. Al tocarlo se abre en el visor. */
 function EvidenceThumb({ photo, onOpen }: { photo: Attachment; onOpen: (a: Attachment) => void }) {
-  const video = photo.kind === "video";
-  const url = useFileUrl(photo.id, !video);
+  const image = photo.kind === "image";
+  const url = useFileUrl(photo.id, image);
   return (
     <button type="button" className="evidence__thumb" onClick={() => onOpen(photo)} aria-label={`Abrir ${photo.name}`}>
-      {video ? <Icon name="video" size={22} /> : url ? <img src={url} alt="" decoding="async" /> : <span className="att__loading" aria-hidden="true" />}
+      {!image ? <Icon name={kindIcon(photo.kind)} size={22} /> : url ? <img src={url} alt="" decoding="async" /> : <span className="att__loading" aria-hidden="true" />}
     </button>
   );
 }
