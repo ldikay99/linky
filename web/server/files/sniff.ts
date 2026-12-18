@@ -47,8 +47,10 @@ const TEXT_TYPE: Record<string, string> = {
   xml: "application/xml",
   yaml: "text/yaml",
   yml: "text/yaml",
-  html: "text/plain", // se muestra como texto, nunca se interpreta
-  htm: "text/plain",
+  // Una página se guarda como lo que es; nunca se entrega para que el navegador la interprete en Linky: se ve en el marco aislado
+  // (pageRoutes.ts) y la dirección del archivo la entrega como texto.
+  html: "text/html",
+  htm: "text/html",
   log: "text/plain",
 };
 
@@ -240,7 +242,7 @@ export function inspect(b: Uint8Array, name: string): Verdict {
     const lower = head.toLowerCase();
     if (ext === "svg" || lower.startsWith("<svg") || (lower.startsWith("<?xml") && lower.includes("<svg"))) return ok({ mediaType: "image/svg+xml", kind: "image", ext: "svg" });
     if (ext === "eml" || (head.match(EMAIL_HEAD) ?? []).length >= 3) return ok({ mediaType: "message/rfc822", kind: "email", ext: "eml" });
-    return ok({ mediaType: TEXT_TYPE[ext] ?? "text/plain", kind: "text", ext: ext || "txt" });
+    return ok({ mediaType: TEXT_TYPE[ext] ?? "text/plain", kind: ext === "html" || ext === "htm" ? "html" : "text", ext: ext || "txt" });
   }
   return { ok: false, why: "unsupported" };
 }

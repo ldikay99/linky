@@ -5,7 +5,7 @@ import type { PermissionMode, Role, Tenancy } from "./roles.js";
 import type { Schemas } from "./schemas.js";
 
 /** doc: OpenDocument, RTF, Pages, Numbers y Keynote. */
-export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text" | "email" | "audio" | "video" | "doc";
+export type FileKind = "image" | "pdf" | "word" | "sheet" | "slides" | "text" | "html" | "email" | "audio" | "video" | "doc";
 
 export type Attachment = {
   id: string;

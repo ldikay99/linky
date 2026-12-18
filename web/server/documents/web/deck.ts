@@ -4,7 +4,7 @@
  * contenido siempre entra escapado; el guion es fijo (script.ts) y la página lleva su propia política: nada sale ni entra de la red.
  */
 import { contrast, inkOn, mix, readable } from "../../../shared/colors.js";
-import { chartScene, sceneToSvg } from "../../../shared/chartScene.js";
+import { chartScene, onTheme, sceneToSvg } from "../../../shared/chartScene.js";
 import { diagramAlt, diagramLetter, fitDiagram, type DiagramIR } from "../../../shared/diagram/index.js";
 import { diagramScene } from "../../../shared/diagram/scene.js";
 import { CROPS, DOC_TEXT, chartAlt, formatValue, parseInline, plain, type ChartIR, type DocIR, type ImageIR, type Lang, type SlideIR, type TableIR, type Theme } from "../../../shared/documents.js";
@@ -60,7 +60,7 @@ class Deck {
     const upright = c.grafica === "columnas" && (n > 6 || (n > 4 && longest > 9));
     const tall: ChartIR = upright ? { ...c, grafica: "barras", ejeX: c.ejeX, ejeY: c.ejeY } : c;
     const size: Record<Shape, [number, number]> = { amplia: half ? [400, 250] : [540, 205], baja: half ? [300, 165] : [400, 145], angosta: [196, tall.grafica === "barras" ? Math.max(230, 70 + n * (c.apilada ? 22 : 14 * Math.max(1.6, c.series.length))) : 240] };
-    return `<div class="figura">${this.variants((s) => ({ svg: sceneToSvg(chartScene({ ...(s === "angosta" ? tall : c), ...(s === "baja" && n * c.series.length > 14 ? { etiquetas: false } : {}), ancho: undefined, alto: undefined }, size[s][0], size[s][1], this.lang), alt) }))}</div>`;
+    return `<div class="figura">${this.variants((s) => ({ svg: sceneToSvg(onTheme(chartScene({ ...(s === "angosta" ? tall : c), ...(s === "baja" && n * c.series.length > 14 ? { etiquetas: false } : {}), ancho: undefined, alto: undefined }, size[s][0], size[s][1], this.lang), this.theme), alt) }))}</div>`;
   }
 
   /** Un mapa o un organigrama en una pantalla angosta se lee mejor como esquema: una rama debajo de otra, sin desplazarse. */

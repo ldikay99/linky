@@ -5,7 +5,7 @@
  */
 import { PALETTE_NAMES } from "../../shared/colors.js";
 import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
-import { CHART_KINDS, CROPS, DOC_FORMATS, FONTS, SLIDE_LAYOUTS, LABEL_KINDS, LEGENDS } from "../../shared/documents.js";
+import { CHART_KINDS, CROPS, DOC_FORMATS, FONTS, SLIDE_LAYOUTS, LABEL_KINDS, LEGENDS, TEMAS } from "../../shared/documents.js";
 import { ACTIONS } from "./change.js";
 import { SPEC_KEYS } from "./spec.js";
 
@@ -106,6 +106,7 @@ const common = {
   colores: list(color, "De las gráficas."),
   paleta: pick(PALETTE_NAMES, "Colores de las gráficas."),
   letra: pick(FONTS),
+  tema: pick(TEMAS, "Fondo del documento en PDF y HTML: oscuro, o vidrio (degradado oscuro con tarjetas translúcidas, para «glass», «moderno», «más estilo»). En los demás formatos queda claro."),
   autoria: bool("false: sin autor ni fecha."),
 };
 const page = { orientacion: pick(["vertical", "horizontal"]), paginasMax: int("Páginas como máximo, si lo pide: la letra y los espacios se ajustan.") };
@@ -168,7 +169,7 @@ const RULES =
 export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
   {
     name: "documento_crear",
-    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html), RTF u OpenDocument (odt), con tablas y gráficas. Para uno que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
+    description: `Crea un documento de texto (informe, carta, acta, propuesta, manual) en Word (docx), PDF, texto (txt), Markdown (md), página web (html), RTF u OpenDocument (odt), con tablas y gráficas. Una gráfica es un bloque: {"tipo": "grafica", "grafica": "columnas", "titulo": "…", "categorias": ["Ene", "Feb"], "series": [{"nombre": "Ventas", "valores": [12, 15]}], "ejeY": "Millones"}. El aspecto va en tema (claro, oscuro, vidrio) y paleta. Para uno que ya existe en la conversación, también en otro formato, usa documento_cambiar. ${RULES}`,
     schema: object({ formato: pick(["docx", "pdf", "odt", "txt", "md", "html", "rtf"], "El que pida; si no dice, docx."), ...common, ...page, portada: object({ detalle: list({ type: "string" }, "Líneas bajo el título: para quién, periodo…") }), secciones: sections }, ["formato", "titulo", "secciones"]),
   },
   {
@@ -183,13 +184,13 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
   },
   {
     name: "diagrama_crear",
-    description: `Dibuja un diagrama: de flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura. Describes los nodos y sus relaciones; la herramienta lo acomoda y lo muestra en el chat, y la persona lo descarga como imagen o PDF. Para ponerlo en un documento, documento_cambiar con agregar y «de». ${RULES}`,
-    schema: object({ formato: pick(["png", "jpg", "webp", "svg", "pdf", "docx", "pptx"], "Si no dice, png."), nombre: str("Nombre del archivo."), ...diagramProps, colorPrincipal: common.colorPrincipal, letra: common.letra, idioma: common.idioma }, ["clase", "titulo", "nodos"]),
+    description: `Dibuja un diagrama: de flujo, con carriles, de secuencia, entidad-relación, organigrama, línea de tiempo, Gantt, mapa mental o arquitectura. Describes los nodos y sus relaciones; la herramienta lo acomoda y lo muestra en el chat, y la persona lo descarga como imagen o PDF. Ejemplo: {"clase": "flujo", "titulo": "Aprobación", "nodos": [{"id": "a", "texto": "Recibir"}, {"id": "b", "texto": "¿Completa?", "forma": "decision"}], "enlaces": [{"de": "a", "a": "b"}]}. Una gráfica de datos (barras, líneas, torta) como imagen: grafica, categorias y series en vez de clase y nodos. Para ponerlo en un documento, documento_cambiar con agregar y «de». ${RULES}`,
+    schema: object({ formato: pick(["png", "jpg", "webp", "svg", "pdf", "docx", "pptx"], "Si no dice, png."), nombre: str("Nombre del archivo."), ...diagramProps, grafica: pick(CHART_KINDS, "Solo si es una gráfica de datos, con categorias y series."), categorias: list({ type: "string" }), series: list(series), colorPrincipal: common.colorPrincipal, paleta: common.paleta, letra: common.letra, idioma: common.idioma }, ["titulo"]),
   },
   {
     name: "documento_cambiar",
     description:
-      "Cambia un documento de la conversación, creado aquí o subido por la persona (Word, Excel, PowerPoint, también los de antes de 2007; OpenDocument, HTML, CSV, código y texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
+      "Cambia un documento de la conversación, creado aquí o subido por la persona (Word, Excel, PowerPoint, también los de antes de 2007; OpenDocument, HTML, CSV, código y texto), sin volver a escribirlo: solo lo que se pide; lo demás queda igual. Más estilo, «glass» u oscuro: {\"tema\": \"vidrio\"} u \"oscuro\" (fondo oscuro en PDF y HTML), y paleta. Sirve para el tipo, los colores, el orden o el tamaño de una gráfica, textos, filas, celdas, secciones, hojas o diapositivas, para pasarlo a otro formato (con «formato»), para sacar una gráfica, tabla o diagrama como imagen (formato png con «solo») y para volver a una versión anterior (con «volver»). " +
       "Cada llamada crea una versión nueva y conserva la anterior; junta en una sola todos los cambios del pedido. Las piezas se nombran con la referencia del «esquema» que devuelven estas herramientas (doc, s2, s2.b3, h1, h1.g1, d4, d4.grafica) o con su título. En un archivo subido, lee antes su esquema con documento_leer: p3, t1, i1 en Word; h1, h1!B2:C9 y h1.g1 en Excel, con las filas y columnas de la hoja; d3, d3.c1 y d3.t1 en PowerPoint; d3, d3.t1 y d3.i1 en una presentación HTML, o t4 e i1 en una página; l12 en un texto.",
     schema: object({
       id: str("Id del documento; sin él, el último de la conversación."),
@@ -215,11 +216,13 @@ export const DOCUMENT_TOOLS: Array<{ name: string; description: string; schema: 
       solo: str("Entrega únicamente esta pieza (s1.b2, h1.g1), por ejemplo como imagen."),
       volver: int("Cuántas versiones atrás: 1 es la anterior."),
       nombre: str("Nombre nuevo del archivo."),
+      tema: common.tema,
+      paleta: common.paleta,
     }),
   },
   {
     name: "archivo_crear",
-    description: "Entrega código, configuración, un registro o datos en un archivo de texto con su extensión de verdad (py, js, ts, sql, yaml, css, json, log, ics…), tal como lo escribes. Se descarga y se ve como texto; no se ejecuta. Para cambiarlo después, documento_cambiar.",
+    description: "Entrega código, configuración, un registro o datos en un archivo de texto con su extensión de verdad (py, js, ts, sql, yaml, css, json, log, ics…), tal como lo escribes. Se descarga y se ve como texto (un .html, como página aislada y sin guiones); no se ejecuta. Un informe o una gráfica con estilo no se escriben a mano aquí: documento_crear, con tema «vidrio» u «oscuro». Para cambiarlo después, documento_cambiar.",
     schema: object({ nombre: str("Con su extensión: consulta.sql."), contenido: str("El archivo completo.") }, ["nombre", "contenido"]),
   },
   {

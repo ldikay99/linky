@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { PALETTE_NAMES, parseColor } from "../../shared/colors.js";
 import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
-import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, SLIDE_LAYOUTS, parseIsoDate } from "../../shared/documents.js";
+import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, SLIDE_LAYOUTS, TEMAS, parseIsoDate } from "../../shared/documents.js";
 
 const text = (max: number) => z.string({ error: "debe ser texto" }).trim().min(1, { error: "no puede estar vacío" }).max(max, { error: `máximo ${max} caracteres` });
 const bool = z.boolean({ error: "debe ser verdadero o falso" });
@@ -132,10 +132,10 @@ const link = z
   .object({ de: ref, a: ref, texto: z.string().trim().max(200).optional(), punteada: bool.optional(), deCard: z.string().trim().max(10).optional(), aCard: z.string().trim().max(10).optional(), sinFlecha: bool.optional(), color: color.optional() })
   .strict();
 const diagramShape = {
-  clase: z.enum(DIAGRAM_KINDS, { error: `debe ser ${DIAGRAM_KINDS.join(", ")}` }),
+  clase: z.enum(DIAGRAM_KINDS, { error: `debe ser ${DIAGRAM_KINDS.join(", ")} (una gráfica de barras, líneas o torta no es un diagrama: va con grafica, categorias y series)` }),
   titulo: text(L.titleChars).optional(),
   direccion: z.enum(["abajo", "derecha"], { error: "debe ser abajo o derecha" }).optional(),
-  nodos: z.array(node).min(1, { error: "faltan los nodos" }).max(L.diagramNodes, { error: `máximo ${L.diagramNodes} nodos: divídelo en varios diagramas` }),
+  nodos: z.array(node, { error: (i) => (i.input === undefined ? 'faltan los nodos: [{"id": "a", "texto": "Recibir"}, {"id": "b", "texto": "Aprobar"}]' : "debe ser una lista de nodos {id, texto}") }).min(1, { error: "faltan los nodos" }).max(L.diagramNodes, { error: `máximo ${L.diagramNodes} nodos: divídelo en varios diagramas` }),
   enlaces: z.array(link).max(L.diagramNodes * 3).optional(),
   grupos: z.array(z.object({ id: ref, texto: text(80), color: color.optional() }).strict()).max(20).optional(),
   ancho: cm(4, 60).optional(),
@@ -260,6 +260,7 @@ export const docSpec = z
     colores: colors.optional(),
     paleta: palette.optional(),
     letra: z.enum(FONTS, { error: `debe ser ${FONTS.join(", ")}` }).optional(),
+    tema: z.enum(TEMAS, { error: `debe ser ${TEMAS.join(", ")}` }).optional(),
     autoria: bool.optional(),
     orientacion: z.enum(["vertical", "horizontal"], { error: "debe ser vertical u horizontal" }).optional(),
     paginasMax: z.int().min(1).max(400).optional(),
@@ -323,7 +324,15 @@ export function describeIssues(error: z.ZodError, max = 3): string {
   return [...new Set(out)].slice(0, max).join("; ");
 }
 
-const words = (i: { code?: string; message: string; keys?: string[] }) => (i.code === "unrecognized_keys" && i.keys ? `no lleva ${i.keys.map((k) => `«${k}»`).join(", ")}: quítalo o usa el campo que corresponde` : i.message);
+/** Lo que espera cada tipo, dicho para corregirlo en una vuelta. */
+const EXPECTED: Record<string, string> = { array: "una lista [ … ]", object: "un objeto { … }", string: "texto", number: "un número", int: "un número entero", boolean: "true o false" };
+const words = (i: { code?: string; message: string; keys?: string[]; expected?: string; input?: unknown; values?: unknown[] }) => {
+  if (i.code === "unrecognized_keys" && i.keys) return `no lleva ${i.keys.map((k) => `«${k}»`).join(", ")}: quítalo o usa el campo que corresponde`;
+  // Los mensajes que zod trae de fábrica (en inglés) pasan a español con lo que falta o lo que se espera.
+  if (i.code === "invalid_type" && /expected|invalid input/i.test(i.message)) return i.input === undefined ? `falta (es obligatorio: ${EXPECTED[i.expected ?? ""] ?? i.expected})` : `debe ser ${EXPECTED[i.expected ?? ""] ?? i.expected}`;
+  if (i.code === "invalid_value" && /expected|invalid option/i.test(i.message) && i.values?.length) return `debe ser ${i.values.map(String).join(", ")}`;
+  return i.message;
+};
 
 const where = (path: PropertyKey[], rest: PropertyKey[], message: string) => {
   const p = [...path, ...rest].map((k) => (typeof k === "number" ? `[${k + 1}]` : String(k))).join(".").replace(/\.\[/g, "[");

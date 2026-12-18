@@ -4,8 +4,8 @@
  * geometría que la vista previa (shared/chartScene.ts). Letra Helvetica (viene con el PDF, no se incrusta nada).
  */
 import PDFDocument from "pdfkit";
-import { DOC_TEXT, SIGN, formatValue, imageBox, parseInline, type BlockIR, type DocIR, type ImageIR, type Lang, type Run, type SignerIR, type TableIR } from "../../shared/documents.js";
-import { chartScene, type Scene } from "../../shared/chartScene.js";
+import { DOC_TEXT, SIGN, formatValue, imageBox, parseInline, type BlockIR, type DocIR, type ImageIR, type Lang, type Run, type SignerIR, type TableIR, type Theme } from "../../shared/documents.js";
+import { chartScene, onTheme, type Scene } from "../../shared/chartScene.js";
 import { fitDiagram, type DiagramIR } from "../../shared/diagram/index.js";
 import { diagramScene } from "../../shared/diagram/scene.js";
 import { CHART_SCALE, SLIDE, layoutSlide, type Para } from "../../shared/slides.js";
@@ -141,6 +141,30 @@ function placePicture(pdf: Doc, a: Asset, x: number, top: number, w: number, h: 
 }
 
 /** El archivo y sus páginas. `scale` encoge letra y espacios para que quepa en las páginas pedidas. */
+/**
+ * El fondo de una página con tema oscuro o de vidrio: color liso, o degradado con dos brillos suaves. Va antes de todo lo demás.
+ */
+function backdrop(pdf: Doc, th: Theme, w: number, h: number) {
+  if (!th.tono || th.tono === "claro") return;
+  if (th.tono === "vidrio" && th.fondo?.length) {
+    const g = pdf.linearGradient(0, 0, w * 0.35, h);
+    th.fondo.forEach((c, i, all) => g.stop(i / Math.max(1, all.length - 1), hex(c)));
+    pdf.rect(0, 0, w, h).fill(g);
+    for (const [x, y, r, c] of [[w * 0.12, h * 0.06, w * 0.42, th.series[1] ?? th.accent], [w * 0.95, h * 0.45, w * 0.36, th.series[2] ?? th.accent]] as const) pdf.circle(x, y, r).fillColor(hex(c)).fillOpacity(0.12).fill().fillOpacity(1);
+  } else pdf.rect(0, 0, w, h).fillColor(hex(th.paper)).fill();
+}
+
+/** Tarjeta detrás de una figura: translúcida en vidrio; blanca bajo un diagrama, que conserva sus colores claros. */
+function card(pdf: Doc, th: Theme, x: number, y: number, w: number, h: number, light = false) {
+  if (!th.tono || th.tono === "claro") return;
+  if (light || th.tono !== "vidrio") {
+    pdf.roundedRect(x, y, w, h, 10).fillColor(light ? "#FFFFFF" : hex(th.zebra)).fill();
+    return;
+  }
+  pdf.roundedRect(x, y, w, h, 10).fillColor("#FFFFFF").fillOpacity(0.07).fill().fillOpacity(1);
+  pdf.roundedRect(x, y, w, h, 10).lineWidth(0.7).strokeColor("#FFFFFF").strokeOpacity(0.22).stroke().strokeOpacity(1);
+}
+
 export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, assets: Assets = new Map()): Promise<{ bytes: Buffer; pages: number }> {
   const PALETTE = doc.tema;
   const PAGE = pageOf(doc, k < 0.9 ? 54 : 64, k < 0.9 ? 50 : 64, k < 0.9 ? 60 : 70);
@@ -189,6 +213,7 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, 
   };
   const newPage = () => {
     pdf.addPage();
+    backdrop(pdf, PALETTE, PAGE.w, PAGE.h);
     y = M.top;
     float = null;
   };
@@ -360,7 +385,8 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, 
     const { laid, w, h } = fitDiagram(d, figureRoom(PAGE), { theme: PALETTE, lang });
     need(h + (d.fuente ? 26 : 8) + (d.titulo ? 24 : 0));
     caption(d.titulo, 0);
-    paint(diagramScene(laid, PALETTE.paper), aligned(d.alinear, w), y, w / laid.width);
+    card(pdf, PALETTE, aligned(d.alinear, w) - 6, y - 4, w + 12, h + 8, true);
+    paint(diagramScene(laid, PALETTE.tono && PALETTE.tono !== "claro" ? "FFFFFF" : PALETTE.paper), aligned(d.alinear, w), y, w / laid.width);
     y += h + 4;
   };
 
@@ -422,12 +448,14 @@ export async function buildPdf(doc: IR, created: Date, deadline: number, k = 1, 
     const { w: cw, h } = chartBox(b, PAGE, k);
     need(h + (b.fuente ? 26 : 8) + (b.titulo ? 24 : 0));
     caption(b.titulo, 0);
-    paint(chartScene(b, cw, h, lang, measure), aligned(b.alinear, cw), y);
+    card(pdf, PALETTE, aligned(b.alinear, cw) - 8, y - 4, cw + 16, h + 10);
+    paint(onTheme(chartScene(b, cw, h, lang, measure), PALETTE), aligned(b.alinear, cw), y);
     y += h + 4;
   };
 
   // ---- portada o encabezado
   pdf.addPage();
+  backdrop(pdf, PALETTE, PAGE.w, PAGE.h);
   pdf.info.Keywords = "";
   if (doc.portada) {
     y = PAGE.landscape ? 150 : 230;
@@ -563,7 +591,7 @@ export async function buildDeckPdf(doc: DocIR, created: Date, deadline: number, 
       } else if (el.k === "chart") {
         // La misma letra que en la lámina: se dibuja a escala para que se lea desde lejos.
         const k = CHART_SCALE;
-        paintScene(pdf, chartScene(el.chart, el.w / k, el.h / k, lang, measure), el.x, el.y, k);
+        paintScene(pdf, onTheme(chartScene(el.chart, el.w / k, el.h / k, lang, measure), theme), el.x, el.y, k);
       } else if (el.k === "diagram") {
         const { laid: l } = fitDiagram(el.diagram, { w: el.w + 1, h: el.h + 1 }, { theme, lang, grow: 4 });
         paintScene(pdf, diagramScene(l, theme.paper), el.x, el.y, el.w / l.width);

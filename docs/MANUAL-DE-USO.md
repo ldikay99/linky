@@ -480,6 +480,10 @@ gráfica». Linky arma el archivo y el chat muestra su tarjeta con el nombre, cu
 cascada; apiladas o al 100 %. Puedes pedir colores por nombre o código (por serie o por punto), el orden, las etiquetas, los
 porcentajes, la leyenda, los nombres de los ejes y el tamaño.
 
+**Estilo:** «más estilo», «tipo glass», «modo oscuro» o «colores vivos» cambian el tema y la paleta. En PDF y página web, el tema
+oscuro y el de vidrio (degradado oscuro con tarjetas translúcidas, liviano de abrir) ponen el fondo oscuro; en Word, Excel y
+PowerPoint el papel queda blanco y el tema aviva los colores.
+
 **Presentaciones:** pídelas con los datos, un documento o una hoja del chat («hazme 6 láminas con esto»). La letra se ajusta a lo que
 lleva cada lámina; si algo no cabe, Linky lo reparte o te lo dice. En PDF sale una página por lámina, sin las notas.
 

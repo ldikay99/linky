@@ -30,7 +30,7 @@ function kindOf(a: Attachment): Kind {
   if (a.kind === "email") return "mail";
   if (a.mediaType.startsWith("application/vnd.apple.")) return "apple";
   if (a.kind === "sheet" || /^text\/(csv|tab-separated-values)$/.test(a.mediaType) || /^(csv|tsv)$/.test(ext(a.name))) return "grid";
-  if (/^html?$/.test(ext(a.name))) return "web";
+  if (a.kind === "html" || /^html?$/.test(ext(a.name))) return "web";
   if (a.kind === "text") return "text";
   return "paper";
 }

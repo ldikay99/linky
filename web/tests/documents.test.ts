@@ -483,7 +483,7 @@ describe("validación de lo que manda el asistente", () => {
     await bad({ formato: "xlsx", titulo: "T" }, /hojas: falta el contenido/);
     await bad({ formato: "pptx", titulo: "T" }, /diapositivas: falta el contenido/);
     await bad({ ...base, separador: ";" }, /separador es solo para CSV/);
-    await bad({ ...base, campoInventado: 1 }, /no lleva «(campoInventado|items)»/);
+    await bad({ ...base, campoInventado: [1] }, /no lleva «(campoInventado|items)»/);
     await bad({ formato: "docx" }, /titulo/);
     await bad("texto", /./);
     await bad(null, /./);

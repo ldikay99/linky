@@ -428,8 +428,10 @@ export function registerRoutes(
     // Un SVG se muestra escrito de nuevo solo con lo que dibuja; la descarga es el archivo tal como llegó.
     const drawn = disposition === "inline" && f.row.mediaType === "image/svg+xml" ? await files.view(user(req).id, id, "m0") : undefined;
     if (drawn === null) return bad(reply, MSG.fileOpen, 415);
+    // Una página nunca se interpreta en la dirección de Linky: a la vista va como texto (la página se ve en su marco aislado).
+    const type = disposition === "inline" && /^text\/html/i.test(f.row.mediaType) ? "text/plain; charset=utf-8" : f.row.mediaType;
     return reply
-      .header("Content-Type", f.row.mediaType)
+      .header("Content-Type", type)
       .header("Content-Disposition", `${disposition}; filename*=UTF-8''${encodeURIComponent(f.row.name)}`)
       .header("Cache-Control", "private, no-store")
       .header("X-Content-Type-Options", "nosniff")

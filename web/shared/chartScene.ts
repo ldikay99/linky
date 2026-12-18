@@ -5,7 +5,7 @@
  */
 import { contrast } from "./colors.js";
 import { textWidth } from "./metrics.js";
-import { PALETTE, chartColor, formatChartValue, formatValue, isRound, legendOf, seriesKind, type ChartIR, type Lang } from "./documents.js";
+import { PALETTE, chartColor, formatChartValue, formatValue, isRound, legendOf, seriesKind, type ChartIR, type Lang, type Theme } from "./documents.js";
 
 export type Prim =
   | { k: "rect"; x: number; y: number; w: number; h: number; fill: string; opacity?: number }
@@ -25,6 +25,24 @@ const INK = hex(PALETTE.ink);
 const MUTED = hex(PALETTE.muted);
 const GRID = hex(PALETTE.lineSoft);
 const AXIS = hex(PALETTE.line);
+
+/**
+ * La misma gráfica sobre un fondo oscuro: los textos, la cuadrícula y los ejes toman la tinta del tema, y los bordes blancos que
+ * separan porciones, el color del fondo. Un texto encima de una barra clara conserva la tinta oscura que ya tenía. Sin tema oscuro, igual.
+ */
+export function onTheme(scene: Scene, theme: Pick<Theme, "tono" | "ink" | "muted" | "line" | "lineSoft" | "paper">): Scene {
+  if (!theme.tono || theme.tono === "claro") return scene;
+  const map: Record<string, string> = { [INK]: hex(theme.ink), [MUTED]: hex(theme.muted), [GRID]: hex(theme.lineSoft), [AXIS]: hex(theme.line), "#FFFFFF": hex(theme.paper) };
+  const boxes = scene.items.filter((p): p is Extract<Prim, { k: "rect" }> => p.k === "rect" && contrast(p.fill.slice(1), "FFFFFF") < 3);
+  const over = (p: Extract<Prim, { k: "text" }>) => boxes.some((b) => p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h);
+  const items = scene.items.map((p): Prim => {
+    if (p.k === "text") return p.fill === "#FFFFFF" || over(p) ? p : { ...p, fill: map[p.fill] ?? p.fill };
+    if (p.k === "line") return { ...p, stroke: map[p.stroke] ?? p.stroke };
+    if (p.k === "path" || p.k === "circle") return p.stroke ? { ...p, stroke: map[p.stroke] ?? p.stroke } : p;
+    return p;
+  });
+  return { ...scene, items };
+}
 
 /** Marcas «redondas» del eje: de `min` a `max` en pasos de 1, 2, 5 por potencia de diez. */
 function niceTicks(min: number, max: number, count = 5, integer = false): { ticks: number[]; lo: number; hi: number } {

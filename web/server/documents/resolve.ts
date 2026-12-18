@@ -4,6 +4,7 @@
  * error, una gráfica con otro número de valores) se rechaza aquí, antes de armar el archivo, con una frase que dice dónde.
  */
 import {
+  DARK_FORMATS,
   DOC_LIMITS as L,
   colLetter,
   colNumber,
@@ -347,7 +348,9 @@ const resolveDiagram = (d: DiagramSpec): DiagramIR => ({ ...d, enlaces: d.enlace
 export function resolveDoc(spec: DocSpec, who: { author: string; today: string; sizes?: Sizes }): DocIR {
   const idioma: Lang = spec.idioma ?? "es";
   const cover = spec.portada ? { detalle: spec.portada === true ? [] : (spec.portada.detalle ?? []) } : null;
-  const theme = makeTheme({ principal: spec.colorPrincipal, colores: spec.colores ?? (spec.paleta ? [...PALETTES[spec.paleta as PaletteName]] : undefined), letra: spec.letra });
+  // El fondo oscuro solo existe en PDF y HTML; en los demás formatos el tema deja sus colores vivos sobre papel blanco.
+  const dark = spec.tema && spec.tema !== "claro" ? spec.tema : undefined;
+  const theme = makeTheme({ principal: spec.colorPrincipal, colores: spec.colores ?? (spec.paleta ? [...PALETTES[spec.paleta as PaletteName]] : dark && !DARK_FORMATS.has(spec.formato) ? [...PALETTES.viva] : undefined), letra: spec.letra, ...(dark && DARK_FORMATS.has(spec.formato) ? { tono: dark } : {}) });
   const look: Look = { theme, lang: idioma };
   const ir: DocIR = { v: 1, formato: spec.formato, titulo: spec.titulo, ...(spec.subtitulo ? { subtitulo: spec.subtitulo } : {}), autor: who.author, idioma, fecha: who.today, portada: cover, tema: theme, autoria: spec.autoria ?? true, orientacion: spec.orientacion ?? "vertical", ...(spec.orientacion ? { orientacionPedida: true } : {}), ...(spec.paginasMax ? { paginasMax: spec.paginasMax } : {}), secciones: [], hojas: [], diapositivas: [] };
   let charts = 0;

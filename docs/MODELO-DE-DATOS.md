@@ -361,7 +361,7 @@ es un HMAC con la clave `files-mac` de la persona y el blob es aleatorio. La tab
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
 | `name` | `bytea` | no | nombre original | sí |
 | `media_type` | `text` | no | tipo real verificado por contenido; hasta 255 | no |
-| `kind` | `text` | no | `image`, `pdf`, `word`, `sheet`, `slides`, `text`, `email`, `audio`, `video` o `doc` (OpenDocument, RTF y Apple) | no |
+| `kind` | `text` | no | `image`, `pdf`, `word`, `sheet`, `slides`, `text`, `html` (página: `text/html`), `email`, `audio`, `video` o `doc` (OpenDocument, RTF y Apple) | no |
 | `size` | `bigint` | no | mayor que 0 | no |
 | `blob` | `text` | sí | nombre del archivo en disco: 64 caracteres hexadecimales aleatorios; único | no |
 | `digest` | `text` | sí | huella: HMAC-SHA256 del contenido con la clave `files-mac` de la persona | HMAC |
@@ -783,6 +783,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0018 | Sin cambios | `github.token` en la lista fija de `secret_access.secret` |
 | Migración 0019 | `ai_connections` (varias conexiones de IA por proveedor, con nombre y orden) reemplaza a `ai_providers`, y `ai_usage` suma `connection` a su llave | Lo mismo, con `bigint`, `jsonb` y `timestamptz`; la llave de cada proveedor pasa tal cual como su primera conexión |
 | Migración 0020 | `automation_templates` y `automation_template_shares` con cuerpo cifrado; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` y RLS: `solo_la_persona` en las plantillas; en las compartidas, las ven quien comparte y quien recibe, y solo quien comparte escribe |
+| Migración 0021 | Sin cambios (la clase de un adjunto no tiene `CHECK`) | `html` en el `CHECK` de `files.kind` |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

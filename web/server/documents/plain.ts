@@ -6,7 +6,7 @@
 import { diagramAlt, diagramName, diagramText, fitDiagram } from "../../shared/diagram/index.js";
 import { diagramScene } from "../../shared/diagram/scene.js";
 import { DOC_TEXT, chartAlt, chartName, formatValue, imageBox, parseInline, plain, type BlockIR, type ChartIR, type DocIR, type Lang, type Scalar, type TableIR } from "../../shared/documents.js";
-import { chartScene, sceneToSvg } from "../../shared/chartScene.js";
+import { chartScene, onTheme, sceneToSvg } from "../../shared/chartScene.js";
 import { assetKey, type Assets } from "./images/index.js";
 import { esc } from "./ooxml.js";
 
@@ -115,7 +115,7 @@ export function buildHtml(doc: DocIR, assets: Assets = new Map()): Buffer {
       .join("")}</tbody></table></div>`;
   const chart = (c: ChartBlock) => {
     const w = c.ancho ? Math.min(760, (c.ancho * 96) / 2.54) : 760;
-    return sceneToSvg(chartScene(c, w, c.alto ? (c.alto * 96) / 2.54 : c.grafica === "torta" || c.grafica === "dona" ? 340 : 380, lang), chartAlt(c, lang));
+    return sceneToSvg(onTheme(chartScene(c, w, c.alto ? (c.alto * 96) / 2.54 : c.grafica === "torta" || c.grafica === "dona" ? 340 : 380, lang), th), chartAlt(c, lang));
   };
   const source = (s?: string) => (s ? `<p class="fuente">${t.source}: ${inline(s)}</p>` : "");
   const block = (b: BlockIR): string => {
@@ -133,7 +133,7 @@ export function buildHtml(doc: DocIR, assets: Assets = new Map()): Buffer {
       case "diagrama": {
         const { laid, w } = fitDiagram(b, { w: 760, h: 900 }, { theme: th, lang });
         const svg = sceneToSvg(diagramScene(laid), diagramAlt(b, lang)).replace(/ width="[^"]*" height="[^"]*"/, ` style="max-width:${Math.round(w * 1.15)}px;display:block;margin:0 auto"`);
-        return `<figure>${b.titulo ? `<figcaption>${inline(b.titulo)}</figcaption>` : ""}${svg}${source(b.fuente)}</figure>`;
+        return `<figure class="diagrama">${b.titulo ? `<figcaption>${inline(b.titulo)}</figcaption>` : ""}${svg}${source(b.fuente)}</figure>`;
       }
       case "imagen": {
         const a = assets.get(assetKey(b.archivo));
@@ -155,6 +155,7 @@ export function buildHtml(doc: DocIR, assets: Assets = new Map()): Buffer {
   };
   const c = (x: string) => `#${x}`;
   const css = `body{margin:0;background:#fff;color:${c(th.ink)};font:16px/1.6 "${th.font}",Calibri,"Segoe UI",Arial,sans-serif}main{max-width:50rem;margin:0 auto;padding:2.5rem 1.25rem}h1{color:${c(th.title)};font-size:2rem;line-height:1.2;margin:0 0 .5rem}h2{color:${c(th.title)};font-size:1.4rem;border-bottom:1px solid ${c(th.line)};padding-bottom:.3rem;margin:2.2rem 0 .8rem}h3{font-size:1.1rem;margin:1.5rem 0 .5rem}.sub{font-size:1.15rem;color:${c(th.muted)};margin:0 0 .5rem}.autor,.fuente{color:${c(th.muted)};font-size:.85rem}figure{margin:1.5rem 0}figcaption{font-weight:700;margin-bottom:.5rem}svg{width:100%;height:auto}.tabla{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.95rem}th{background:${c(th.head)};color:${c(th.headInk)};text-align:left}th,td{padding:.45rem .65rem;border-bottom:1px solid ${c(th.lineSoft)}}tbody tr:nth-child(even){background:${c(th.zebra)}}.total td{font-weight:700;border-top:2px solid ${c(th.ink)}}.r{text-align:right}.c{text-align:center}.j{text-align:justify}.destacado,.nota{border-left:4px solid ${c(th.accent)};background:${c(th.callout)};padding:.75rem 1rem}.nota{background:${c(th.note)};border-color:#B8A21E;color:${c(th.muted)}}a{color:${c(th.accent)}}.firmas{display:flex;flex-wrap:wrap;gap:2rem;clear:both;margin:2rem 0}.firmas>div{flex:1 1 11rem;max-width:16rem;display:flex;flex-direction:column}.firmas span{color:${c(th.muted)};font-size:.9rem}.trazo{height:4.2rem;display:flex;align-items:flex-end;border-bottom:1px solid ${c(th.ink)};margin-bottom:.3rem}.trazo img{max-height:4rem;max-width:90%}h2{clear:both}.salto{border:0;break-after:page}@media print{main{padding:0}}`;
+  const css2 = th.tono && th.tono !== "claro" ? darkCss(th) : "";
   const body = [
     `<h1>${inline(doc.titulo)}</h1>`,
     doc.subtitulo ? `<p class="sub">${inline(doc.subtitulo)}</p>` : "",
@@ -162,7 +163,19 @@ export function buildHtml(doc: DocIR, assets: Assets = new Map()): Buffer {
     doc.autoria ? `<p class="autor">${t.by} ${esc(doc.autor)} · ${formatValue(doc.fecha, "fecha", 0, lang)}</p>` : "",
     ...doc.secciones.map((s) => `<section>${s.titulo ? `<h2>${inline(s.titulo)}</h2>` : ""}${s.bloques.map(block).join("\n")}</section>`),
   ];
-  return Buffer.from(`<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(plain(doc.titulo))}</title>\n<style>${css}</style>\n</head>\n<body>\n<main>\n${body.filter(Boolean).join("\n")}\n</main>\n</body>\n</html>\n`, "utf8");
+  return Buffer.from(`<!doctype html>\n<html lang="${lang}">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>${esc(plain(doc.titulo))}</title>\n<style>${css}${css2}</style>\n</head>\n<body>\n<main>\n${body.filter(Boolean).join("\n")}\n</main>\n</body>\n</html>\n`, "utf8");
+}
+
+/**
+ * Fondo oscuro o de vidrio. El vidrio es liviano a propósito: degradado fijo y tarjetas translúcidas con borde claro y sombra, sin
+ * backdrop-filter ni filtros de desenfoque, que cuestan en cada cuadro y traban los equipos sin tarjeta de video.
+ */
+function darkCss(th: DocIR["tema"]): string {
+  const c = (x: string) => `#${x}`;
+  const glass = th.tono === "vidrio";
+  const bg = glass && th.fondo ? `radial-gradient(ellipse at 12% 0%,${c(th.series[1] ?? th.accent)}33 0,transparent 55%),radial-gradient(ellipse at 95% 30%,${c(th.series[2] ?? th.accent)}26 0,transparent 50%),linear-gradient(160deg,${th.fondo.map(c).join(",")})` : c(th.paper);
+  const card = glass ? "background:linear-gradient(160deg,rgba(255,255,255,.10),rgba(255,255,255,.03));border:1px solid rgba(255,255,255,.16);border-radius:18px;box-shadow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.14)" : `background:${c(th.zebra)};border:1px solid ${c(th.line)};border-radius:12px`;
+  return `html{background:${c(th.paper)}}body{background:${bg};background-attachment:fixed;min-height:100vh}h1{${glass ? `text-shadow:0 0 28px ${c(th.accent)}66;` : ""}}figure{${card};padding:1rem 1.25rem}figure.diagrama svg{background:#fff;border-radius:12px}.tabla{border-radius:12px}th{background:${glass ? "rgba(255,255,255,.12)" : c(th.head)}}tbody tr:nth-child(even){background:${glass ? "rgba(255,255,255,.04)" : c(th.zebra)}}.destacado,.nota{${card};border-left:4px solid ${c(th.accent)}}.trazo img{background:#fff;border-radius:6px}@media print{body{background:${c(th.paper)}}}`;
 }
 
 // ---- texto enriquecido

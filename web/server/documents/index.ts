@@ -18,6 +18,7 @@ import { ODF_MIME } from "./odf/base.js";
 import { readEmbedded } from "./ooxml.js";
 import { outline, pieces, readPieces, same, titleOf } from "./pieces.js";
 import { chartTable } from "./plain.js";
+import { graficaDe, isChartRequest, relaxValues, temaDe } from "./lenient.js";
 import { SpecError, resolveDoc } from "./resolve.js";
 import { SPEC_KEYS, docSpec, type BlockSpec, type DocSpec } from "./spec.js";
 import { DOCUMENT_TOOLS, MODEL_KEYS } from "./tools.js";
@@ -56,7 +57,7 @@ const MEDIA: Record<DocFormat, { mediaType: string; kind: FileKind }> = {
   tsv: { mediaType: "text/tab-separated-values", kind: "text" },
   md: { mediaType: "text/markdown", kind: "text" },
   txt: { mediaType: "text/plain", kind: "text" },
-  html: { mediaType: "text/plain", kind: "text" },
+  html: { mediaType: "text/html", kind: "html" },
   rtf: { mediaType: "application/rtf", kind: "doc" },
   json: { mediaType: "application/json", kind: "text" },
   jsonl: { mediaType: "application/x-ndjson", kind: "text" },
@@ -89,10 +90,19 @@ const imagesOf = (files: Files, userId: string) => async (id: string) => {
   return f && { name: f.row.name, mediaType: f.row.mediaType, bytes: f.bytes };
 };
 
-/** Un diagrama solo es un documento de una pieza: así se cambia, se versiona y se pasa a otro formato como los demás. */
-function diagramDoc(input: Input): Input {
-  const { formato, nombre, colorPrincipal, letra, idioma, ...d } = input;
-  const look = Object.fromEntries(Object.entries({ nombre, colorPrincipal, letra, idioma }).filter(([, v]) => v !== undefined));
+/**
+ * Un diagrama solo es un documento de una pieza: así se cambia, se versiona y se pasa a otro formato como los demás. Si lo que llegó
+ * son datos de una gráfica (categorías y series, o una clase que es un tipo de gráfica), se arma la gráfica y se avisa.
+ */
+function diagramDoc(input: Input, notes: string[]): Input {
+  const { formato, nombre, colorPrincipal, letra, idioma, tema, paleta, ...d } = input;
+  const look = Object.fromEntries(Object.entries({ nombre, colorPrincipal, letra, idioma, tema, paleta }).filter(([, v]) => v !== undefined));
+  if (isChartRequest(d)) {
+    const { clase, nodos: _n, enlaces: _e, grupos: _g, direccion: _d, tipo: _t, ...c } = d;
+    const grafica = typeof c.grafica === "string" ? c.grafica : (graficaDe(clase) ?? "columnas");
+    notes.push(`Llegaron datos de una gráfica a diagrama_crear: se armó como gráfica de ${graficaDe(grafica) ?? grafica}. En un documento va como bloque «grafica».`);
+    return { formato, titulo: d.titulo, autoria: false, ...look, secciones: [{ titulo: "", bloques: [{ ...c, tipo: "grafica", grafica }] }] };
+  }
   return { formato, titulo: d.titulo, autoria: false, ...look, secciones: [{ titulo: "", bloques: [{ tipo: "diagrama", ...d }] }] };
 }
 
@@ -140,6 +150,8 @@ async function openAny(ctx: DocContext, id: unknown): Promise<Opened | { file: U
 
 /** Campos de todo el documento que se pueden cambiar sueltos. */
 const WHOLE = new Set(SPEC_KEYS.doc.filter((k) => !["formato", "nombre", "secciones", "hojas", "diapositivas"].includes(k)));
+/** El aspecto de todo el documento, con su nombre o con otra palabra. */
+const LOOK_FIELDS = new Set(["tema", "paleta", "estilo", "plantilla", "apariencia", "look", "theme", "style", "modo", "aspecto"]);
 
 /** El nombre del documento sin la versión ni la extensión. */
 const plainName = (name: string) => name.replace(EXTENSION, "").replace(/ v\d+$/, "");
@@ -314,9 +326,23 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   if ("file" in named) return changeTheirs(input, named.file, ctx);
   const later = await newest(ctx, named.id);
   const from = later ? await open(ctx, later.id) : named;
-  const changes = [...(Array.isArray(input.cambios) ? input.cambios : [])] as Change[];
-  // Un campo de todo el documento puesto junto a «formato» (las páginas, el color) es un cambio del documento.
-  const loose = Object.entries(input).filter(([k]) => WHOLE.has(k));
+  const relaxedNotes: string[] = [];
+  const wholeLook: Record<string, unknown> = {};
+  const changes = (Array.isArray(input.cambios) ? input.cambios : []).map((c: Change, i: number) => {
+    if (!c || c.accion !== "poner" || !c.valores || typeof c.valores !== "object") return c;
+    const onDoc = !c.en || c.en.trim().toLowerCase() === "doc";
+    const r = relaxValues(c.valores, onDoc, ` (cambio ${i + 1})`);
+    relaxedNotes.push(...r.notes);
+    // El aspecto pedido sobre una pieza («la gráfica, tipo glass») es el tema de todo el documento: la pieza se queda con su paleta.
+    const tema = onDoc ? null : Object.entries(c.valores).filter(([k]) => LOOK_FIELDS.has(k) && !(k === "estilo" && ["normal", "destacado", "nota"].includes(String(c.valores![k])))).map(([, v]) => temaDe(v)).find((t) => t && t !== "claro");
+    if (tema) wholeLook.tema = tema;
+    return { ...c, valores: r.value };
+  }) as Change[];
+  // Un campo de todo el documento puesto junto a «formato» (las páginas, el color, el tema) es un cambio del documento; también
+  // el aspecto dicho con otra palabra (estilo, plantilla).
+  const top = relaxValues(Object.fromEntries(Object.entries(input).filter(([k]) => LOOK_FIELDS.has(k))), true, "");
+  relaxedNotes.push(...top.notes);
+  const loose = Object.entries({ ...wholeLook, ...Object.fromEntries(Object.entries(input).filter(([k]) => !LOOK_FIELDS.has(k))), ...top.value }).filter(([k]) => WHOLE.has(k));
   if (loose.length) changes.push({ accion: "poner", en: "doc", valores: Object.fromEntries(loose) });
   for (const [i, c] of changes.entries()) if (!c || !(ACTIONS as readonly string[]).includes(c.accion)) throw expected(`cambio ${i + 1}: «accion» debe ser ${ACTIONS.join(", ")}.`, 422);
   let spec = from.spec;
@@ -355,6 +381,7 @@ async function change(input: Input, ctx: DocContext): Promise<DocOutcome> {
   const name = typeof input.nombre === "string" && input.nombre.trim() ? input.nombre.trim() : plainName(from.name);
   if (input.nombre) spec = { ...spec, nombre: fileBase(name) };
   const b = await buildDocument(spec, { ...from.who, image: imagesOf(ctx.files, ctx.user.id) });
+  b.notes.unshift(...relaxedNotes);
   return deliver(b, ctx, { name, from: back > 0 && source ? { ...source, fileId: source.fromId ?? source.fileId } : (from.doc ?? null), changes: done, ...(later ? { base: stale(later, named.id) } : {}) });
 }
 
@@ -400,7 +427,8 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
       const f = await openPdf(ctx, input.id);
       return await deliverEdited(await changePdf(f, Array.isArray(input.pasos) ? (input.pasos as Input[]) : [], imagesOf(ctx.files, ctx.user.id)), f, ctx, typeof input.nombre === "string" && input.nombre.trim() ? { name: input.nombre.trim() } : {});
     }
-    if (name === "presentacion_crear" && typeof input.plantilla === "string" && input.plantilla.trim()) {
+    // «plantilla» es el id de una presentación subida; una palabra («glass», «moderna») es el aspecto y la entiende lenient.ts.
+    if (name === "presentacion_crear" && typeof input.plantilla === "string" && /^[0-9a-f-]{36}$/i.test(input.plantilla.trim())) {
       const t = await openAny(ctx, input.plantilla);
       if (!("file" in t)) throw expected("Esa presentación la creó Linky: cámbiala con documento_cambiar.", 422);
       const deck = withCover(input) as { titulo?: unknown; nombre?: unknown; diapositivas?: Array<Record<string, unknown>> };
@@ -416,8 +444,10 @@ export async function runDocumentTool(name: string, input: Input, ctx: DocContex
         s[k] = piece;
       }
     }
-    const spec = ensureAllTotals(parseSpec(name === "diagrama_crear" ? diagramDoc(asked) : withCover(asked)));
+    const notes: string[] = [];
+    const spec = ensureAllTotals(parseSpec(name === "diagrama_crear" ? diagramDoc(asked, notes) : withCover(asked), notes));
     const b = await buildDocument(spec, { image: imagesOf(ctx.files, ctx.user.id), author: authorOf(ctx.user) });
+    b.notes.unshift(...notes.filter((n) => !b.notes.includes(n)));
     return await deliver(b, ctx, { changes: [] });
   } catch (e) {
     if (isExpected(e)) return { ok: false, text: e.message };
@@ -447,6 +477,9 @@ async function plainFile(input: Input, ctx: DocContext): Promise<DocOutcome> {
   if (!content.trim()) throw expected("«contenido» está vacío.", 422);
   if (content.length > DOC_LIMITS.totalChars) throw expected(`El archivo pasa de ${DOC_LIMITS.totalChars.toLocaleString("es-CO")} caracteres: divídelo en varios.`, 422);
   const notes: string[] = [];
+  // Una página hecha a mano con muchos desenfoques se ve lenta en equipos sin tarjeta de video.
+  const blurs = /^html?$/.test(ext) ? (content.match(/backdrop-filter\s*:\s*blur|filter\s*:\s*blur/gi) ?? []).length : 0;
+  if (blurs >= 3) notes.push(`La página lleva ${blurs} desenfoques (backdrop-filter o filter: blur): pesan al abrirla y al moverla. El mismo aspecto, liviano: documento_crear o documento_cambiar con tema «vidrio».`);
   if (ext === "json" || ext === "jsonl") {
     try {
       for (const l of ext === "json" ? [content] : content.split(/\r?\n/).filter((x) => x.trim())) JSON.parse(l);

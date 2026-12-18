@@ -57,7 +57,7 @@ export const FILE_LABELS: Record<string, string> = { hoja_consultar: "Consultand
 const NAMES = new Set(FILE_TOOLS.map((t) => t.name));
 export const isFileTool = (name: string) => NAMES.has(name);
 /** Las que conviene tener a la vista según lo que hay adjunto. */
-export const fileToolsFor = (types: string[]): string[] => [...(types.some((t) => /spreadsheet|excel|csv|tab-separated/.test(t)) ? ["hoja_consultar"] : []), ...(types.some((t) => /pdf|word|presentation|powerpoint|opendocument\.text|rtf|text\/plain/.test(t)) ? ["archivo_leer"] : [])];
+export const fileToolsFor = (types: string[]): string[] => [...(types.some((t) => /spreadsheet|excel|csv|tab-separated/.test(t)) ? ["hoja_consultar"] : []), ...(types.some((t) => /pdf|word|presentation|powerpoint|opendocument\.text|rtf|text\/plain|text\/html/.test(t)) ? ["archivo_leer"] : [])];
 
 type Ctx = { user: { id: string }; conversationId: string; files: Files; ai?: Ai; signal?: AbortSignal };
 const NO_AI: Ai = { status: { configured: false, provider: null, model: null }, model: null, transcriber: null, embedder: null, problem: null, readsNatively: () => false };

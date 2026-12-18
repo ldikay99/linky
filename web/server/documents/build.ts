@@ -3,7 +3,7 @@
  * medidas reales (páginas, hojas o láminas) para que nadie diga un número distinto. Si la persona pidió un máximo de páginas, la
  * letra y los espacios se encogen hasta donde se siga leyendo bien.
  */
-import { DOC_LIMITS, type DocFormat, type DocIR } from "../../shared/documents.js";
+import { DARK_FORMATS, DOC_LIMITS, FORMAT_LABEL, type DocFormat, type DocIR } from "../../shared/documents.js";
 import { expected } from "../errors.js";
 import { diagramLetter, fitDiagram } from "../../shared/diagram/index.js";
 import { slideIssues } from "../../shared/slides.js";
@@ -24,6 +24,7 @@ import { buildPptx } from "./powerpoint.js";
 import { SpecError, resolveDoc, type Sizes } from "./resolve.js";
 import { figurePng, figureSvg, figuresOf } from "./figures.js";
 import { convertImage, loadAssets, type Assets, type ReadImage } from "./images/index.js";
+import { parseLenient, relaxInput } from "./lenient.js";
 import { describeIssues, docSpec, type DocSpec } from "./spec.js";
 import { buildDocx } from "./word.js";
 
@@ -52,10 +53,15 @@ const gate = createGate(DOC_LIMITS.concurrent);
 const TZ = () => process.env.LINKY_TZ || "America/Bogota";
 const today = () => new Intl.DateTimeFormat("en-CA", { timeZone: TZ() }).format(new Date());
 
-/** El pedido ya validado o un error esperado con la frase que el asistente corrige. */
-export function parseSpec(input: unknown): DocSpec {
-  const parsed = docSpec.safeParse(input);
+/**
+ * El pedido ya validado o un error esperado con la frase que el asistente corrige. Antes entiende los sinónimos y quita los campos
+ * sobrantes inofensivos (lenient.ts); lo que hizo queda en `notes` para que el asistente lo sepa.
+ */
+export function parseSpec(input: unknown, notes?: string[]): DocSpec {
+  const relaxed = relaxInput(input);
+  const parsed = parseLenient(docSpec, relaxed.value);
   if (!parsed.success) throw expected(describeIssues(parsed.error), 422);
+  notes?.push(...relaxed.notes, ...parsed.notes);
   return parsed.data;
 }
 
@@ -89,7 +95,9 @@ const SCALES = [1, 0.95, 0.9, 0.86, 0.82, 0.78];
 
 /** Valida, resuelve y arma el archivo. Lanza un error esperado (con la frase para corregir) si el contenido no sirve. */
 export async function buildDocument(input: unknown, who: { author: string; today?: string; image?: ReadImage }): Promise<Built> {
-  const spec = parseSpec(input);
+  const relaxed: string[] = [];
+  const spec = parseSpec(input, relaxed);
+  if (spec.tema && spec.tema !== "claro" && !DARK_FORMATS.has(spec.formato)) relaxed.push(`El tema «${spec.tema}» (fondo oscuro) se ve en PDF y en página web; en ${FORMAT_LABEL[spec.formato]} el papel queda blanco y el tema solo aviva los colores. Díselo a la persona si lo pidió.`);
   const assets: Assets = await loadAssets(spec, who.image);
   return gate(async () => {
     const deadline = Date.now() + DOC_LIMITS.buildMs;
@@ -103,7 +111,7 @@ export async function buildDocument(input: unknown, who: { author: string; today
     await breathe();
     const created = new Date();
     const payload = { v: 1, autor: who.author, fecha: ir.fecha, spec };
-    const notes: string[] = [];
+    const notes: string[] = [...relaxed];
     let files: BuiltFile[] = [];
     let measure: Measure | null = null;
     const pages = (n: number): Measure => ({ unidad: "página", n });

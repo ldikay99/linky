@@ -48,7 +48,7 @@ const DERIVED_CACHE_BYTES = 24 * 1024 * 1024;
 /** Tablas de las hojas consultadas hace poco. */
 const TABLES_CACHE_BYTES = 96 * 1024 * 1024;
 /** Documentos que se leen por páginas o por tramos. */
-const READABLE: ReadonlySet<FileKind> = new Set(["pdf", "word", "slides", "doc", "text", "email"]);
+const READABLE: ReadonlySet<FileKind> = new Set(["pdf", "word", "slides", "doc", "text", "html", "email"]);
 /** Lo que se puede consultar fila por fila. */
 const SHEETS = /^(xlsx|xls|ods|csv|tsv)$/;
 /** Documentos que se leen al subirlos: así la persona sabe ya si el asistente podrá verlos. */
@@ -569,7 +569,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
     if (!d) return { kind: "unsupported", reason: r.failure === "heavy" ? MSG.fileHeavy(row.name) : MSG.fileOpen };
     if (d.html) return { kind: "html", html: d.html }; // el cliente lo sanea (DOMPurify) antes de mostrarlo
     if (d.sheets?.length) return { kind: "sheet", sheets: d.sheets };
-    if (d.text) return { kind: "text", text: d.text, language: row.kind === "text" ? extOf(row.name) || "txt" : "txt", truncated: Boolean(d.truncated) };
+    if (d.text) return { kind: "text", text: d.text, language: row.kind === "text" || row.kind === "html" ? extOf(row.name) || "txt" : "txt", truncated: Boolean(d.truncated) };
     if (d.preview?.mediaType.startsWith("image/")) return { kind: "image", mediaType: d.preview.mediaType, base64: Buffer.from(d.preview.bytes).toString("base64"), note: d.notes.join(" ") };
     return { kind: "unsupported", reason: d.notes[0] ?? MSG.filePreview };
   }

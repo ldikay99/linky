@@ -236,7 +236,17 @@ export type Theme = {
   note: string;
   paper: string;
   font: string;
+  /** claro: papel blanco. oscuro y vidrio: fondo oscuro (vidrio, con degradado y tarjetas translúcidas). Solo en PDF y HTML. */
+  tono?: Tono;
+  /** Vidrio: los colores del degradado del fondo, de arriba a abajo. */
+  fondo?: string[];
 };
+
+/** Los temas del documento. Los demás formatos (Word, Excel, PowerPoint) quedan claros: su papel es blanco. */
+export const TEMAS = ["claro", "oscuro", "vidrio"] as const;
+export type Tono = (typeof TEMAS)[number];
+/** Formatos que se ven con fondo oscuro. */
+export const DARK_FORMATS: ReadonlySet<string> = new Set(["pdf", "html"]);
 
 export const FONT = "Calibri";
 export const FONTS = ["Calibri", "Arial", "Times New Roman", "Georgia", "Verdana", "Cambria", "Segoe UI", "Courier New"] as const;
@@ -258,8 +268,20 @@ const BASE: Theme = {
   font: FONT,
 };
 
-/** Los colores del documento a partir de lo que se pidió: un color principal, unos colores para las gráficas y una letra. */
-export function makeTheme(o: { principal?: string; colores?: string[]; letra?: string } = {}): Theme {
+/** Fondo oscuro sobrio y fondo «de vidrio»: tinta clara, líneas tenues y series vivas que se leen sobre lo oscuro. */
+const DARK: Record<Exclude<Tono, "claro">, Omit<Theme, "font">> = {
+  oscuro: { series: ["38BDF8", "FBBF24", "34D399", "A78BFA", "FB7185", "22D3EE", "F472B6", "A3E635"], head: "1E3A5F", headInk: "FFFFFF", title: "F8FAFC", accent: "7DD3FC", ink: "E2E8F0", muted: "94A3B8", line: "334155", lineSoft: "1E293B", zebra: "162033", callout: "1A2B45", note: "2B2614", paper: "0F172A", tono: "oscuro" },
+  vidrio: { series: ["38BDF8", "818CF8", "F472B6", "34D399", "FBBF24", "A78BFA", "FB7185", "22D3EE"], head: "312E81", headInk: "FFFFFF", title: "FFFFFF", accent: "A5B4FC", ink: "EEF2FF", muted: "B4BEDF", line: "3B4470", lineSoft: "262D52", zebra: "161C3A", callout: "1C2350", note: "2A2440", paper: "0B1020", tono: "vidrio", fondo: ["0B1020", "1E1B4B", "0F2A44"] },
+};
+
+/** Los colores del documento a partir de lo que se pidió: un color principal, unos colores para las gráficas, una letra y el tema. */
+export function makeTheme(o: { principal?: string; colores?: string[]; letra?: string; tono?: Tono } = {}): Theme {
+  if (o.tono && o.tono !== "claro") {
+    const d: Theme = { ...DARK[o.tono], font: o.letra ?? FONT, ...(o.colores?.length ? { series: o.colores } : {}) };
+    if (!o.principal) return d;
+    const p = o.principal;
+    return { ...d, head: p, headInk: inkOn(p), accent: readable(p, d.paper, 4.5), title: readable(p, d.paper, 7), series: o.colores?.length ? o.colores : [readable(p, d.paper, 3), ...d.series].slice(0, 10) };
+  }
   const t: Theme = { ...BASE, series: o.colores?.length ? o.colores : [...BASE.series], font: o.letra ?? FONT };
   if (!o.principal) return t;
   const p = o.principal;

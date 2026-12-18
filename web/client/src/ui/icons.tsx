@@ -332,6 +332,7 @@ export function kindIcon(kind: string): IconName {
     case "slides":
       return "slides";
     case "text":
+    case "html":
       return "code";
     case "audio":
       return "audio";
