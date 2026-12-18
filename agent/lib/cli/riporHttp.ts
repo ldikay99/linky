@@ -450,7 +450,11 @@ export async function autoDraftPayload(a: Argv, profile: RiporProfile, dataDir?:
   return { ...draftPayloadFromFlags(argvHelpers(argv), profile), avisos: s.avisos };
 }
 
-/** `ripor month`: días laborables del mes que faltan o están incompletos (festivos y fines de semana no se exigen). */
+/**
+ * `ripor month`: días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen).
+ * También dice qué falta en Azure con la misma regla que `reminders`: quien pregunta por Ripor se entera de lo que no
+ * cuadra en Azure y ninguna de las dos respuestas contradice a la otra. Azure no se lee con `--solo-ripor`.
+ */
 export async function cmdRiporMonth(a: Argv, dataDir?: string) {
   const profile = requireRiporSetup(await loadOrEmptyRiporProfile(dataDir));
   const { classifyMonth, monthDays } = await import("../ripor/month.js");
@@ -459,6 +463,7 @@ export async function cmdRiporMonth(a: Argv, dataDir?: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(monthYm)) throw new Error(`--month inválido: ${monthYm} (formato YYYY-MM).`);
   const { adapter } = await openRiporHttpFresh(profile);
   const days = monthDays(monthYm).filter((d) => d <= today);
+  const azureSide = a.has("--solo-ripor") ? Promise.resolve(null) : azureMonth(days, monthYm, today, profile, dataDir);
   const reportedByDay: Record<string, number> = {};
   for (let i = 0; i < days.length; i += 6) {
     const chunk = days.slice(i, i + 6);
@@ -468,6 +473,7 @@ export async function cmdRiporMonth(a: Argv, dataDir?: string) {
     });
   }
   const month = classifyMonth({ monthYm, todayYmd: today, reportedByDay, schedule: profile.schedule, extraHolidays: profile.extraHolidays });
+  const azure = await azureSide;
 
   let sugerencias: Array<Record<string, unknown>> | undefined;
   if (a.has("--suggest") && month.totales.diasPendientes.length) {
@@ -483,9 +489,31 @@ export async function cmdRiporMonth(a: Argv, dataDir?: string) {
   }
   printJson({
     mes: monthYm,
+    alcance: azure ? "Ripor (los días de arriba); Azure va aparte, en `azure`" : "Solo Ripor",
     resumen: month.totales,
+    ...(azure ? { azure } : {}),
     dias: month.dias.filter((d) => d.estado !== "futuro"),
     sugerencias,
     siguientes: month.totales.diasPendientes.map((d) => `npm run linky -- ripor preview --auto --date ${d}`),
   });
+}
+
+/** Lo que falta en Azure del mes, con la regla de `reminders`. Nunca falla: si Azure no responde, lo dice. */
+async function azureMonth(days: string[], monthYm: string, today: string, profile: RiporProfile, dataDir?: string) {
+  const { classifyMonth } = await import("../ripor/month.js");
+  const { azureHoursReader } = await import("./hoursReaders.js");
+  try {
+    const reader = await azureHoursReader(dataDir);
+    if (!reader) return { estado: "sin_conectar", nota: "Azure no está conectado: no se pudo ver qué falta ahí." };
+    const hours = await reader(days);
+    const month = classifyMonth({ monthYm, todayYmd: today, reportedByDay: hours, schedule: profile.schedule, extraHolidays: profile.extraHolidays });
+    const pendientes = month.dias.filter((d) => d.estado === "falta" || d.estado === "incompleto").map((d) => ({ fecha: d.fecha, esperado: d.esperado, reportado: d.reportado }));
+    return {
+      estado: "ok",
+      diasPendientes: pendientes,
+      nota: pendientes.length ? `En Azure faltan horas completadas en ${pendientes.length} día(s): ${pendientes.map((d) => d.fecha).join(", ")}. Cuéntalo aunque Ripor esté completo.` : "En Azure las horas completadas cuadran con la jornada.",
+    };
+  } catch (e) {
+    return { estado: "error", nota: `No se pudo leer Azure: ${errorLine(e, 160)}. Lo de Ripor sigue siendo válido.` };
+  }
 }

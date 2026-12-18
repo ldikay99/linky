@@ -65,8 +65,11 @@ técnico en `docs/REFERENCIA-RIPOR.md`.
 ## Mes completo y festivos
 
 ```bash
-npm run linky -- ripor month [--month YYYY-MM] [--suggest]
+npm run linky -- ripor month [--month YYYY-MM] [--suggest] [--solo-ripor]
 ```
+
+Los días de `dias` y `resumen` son de Ripor; `azure` trae aparte lo que falta en Azure con la misma regla que `reminders`.
+Si preguntan por Ripor y en Azure falta algo, dilo (`--solo-ripor` no lo lee).
 
 - Laborable: lunes a viernes que no es festivo de Colombia (calculados sin red) ni `extraHolidays` del perfil.
   Sábados, domingos y festivos no se exigen ni se llenan; si hay horas reportadas ahí, salen como `extra` y se

@@ -3,8 +3,6 @@
  * programarlo con el programador de tareas del sistema o para que la web lo consulte por persona. La regla está
  * en reminders/pending.ts; los lectores de Ripor y Azure se arman aquí con la conexión de la persona.
  */
-import { readCompletedHours } from "../azure/activity.js";
-import { loadAzureOrgs } from "../azure/orgs.js";
 import { collectReminders, type HoursReader } from "../reminders/collect.js";
 import { reminderPrompt } from "../reminders/pending.js";
 import { workTimeZone } from "../planning/schedule.js";
@@ -12,7 +10,7 @@ import { ymdInTimeZone } from "../planning/dates.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { errorLine } from "../security/redact.js";
-import { resolveAzureAccess } from "./azureCmd.js";
+import { azureHoursReader } from "./hoursReaders.js";
 import { openRiporHttpFresh } from "./riporHttp.js";
 import { dateArg, type Argv } from "./args.js";
 import { printJson } from "./output.js";
@@ -51,15 +49,7 @@ export async function runReminders(a: Argv, dataDir?: string): Promise<void> {
     };
   }
 
-  // La jornada es del día completo: las horas de todas las organizaciones conectadas se suman.
-  const orgs = (await loadAzureOrgs(dataDir)).orgs;
-  const azure: HoursReader = orgs.length
-    ? async (days) => {
-        const accesses = await Promise.all(orgs.map((o) => resolveAzureAccess({ org: o.organizationUrl, dataDir })));
-        const perOrg = await Promise.all(accesses.map((acc) => readCompletedHours({ organizationUrl: acc.organizationUrl, auth: acc.auth, days })));
-        return Object.fromEntries(days.map((d) => [d, perOrg.reduce((s, h) => s + (h[d] ?? 0), 0)]));
-      }
-    : null;
+  const azure = await azureHoursReader(dataDir);
 
   const r = await collectReminders({ todayYmd: today, includeToday, ripor, azure, schedule: rp?.schedule, extraHolidays: rp?.extraHolidays, describeError: (e) => errorLine(e, 160) });
   printJson({

@@ -169,7 +169,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `report rules [--sprint] [--org] [--leader-tags]` | `report_rules` | Cada regla del área sobre el sprint (E1, E2, E5, E7, E8, E10, A1, A3, A4, A5, A7, A8, MISMO_DIA, TARGET_SPRINT, CECO): cumple o no cumple, lo afectado y el arreglo; solo lectura |
 | `report team-review [--leader-tags] [--project] [--tag] [--exclude] [--date \| --as-of] [--fresh]` | `report_team_review` | «Revisión Azure» de todo el equipo (líder y admin): por persona y proyecto, «Listas para cerrar» por líder y el texto de cada mensaje para Chat; solo lectura, no publica |
 | `ripor list` | `ripor_list` | Reportes de un día |
-| `ripor month [--suggest]` | `ripor_month` | Días laborables del mes sin reporte completo |
+| `ripor month [--suggest] [--solo-ripor]` | `ripor_month` | Días laborables del mes sin reporte completo, y lo que falta en Azure |
 | `ripor suggest` | `ripor_suggest` | Descripción, evidencia y horas sustentadas desde Azure |
 | `ripor preview` / `ripor apply` | `ripor_preview` / `ripor_apply` | Crear o editar el reporte de un día |
 | `ripor delete-preview --date --id` | `ripor_delete_preview` | Preview de borrado (se aplica con `ripor apply --delete-confirmed`) |

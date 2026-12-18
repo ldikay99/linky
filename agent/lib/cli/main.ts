@@ -470,7 +470,7 @@ const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   ($
   catalog [--from-date YYYY-MM-DD | --recent] [--raw-out f]   proyectos, tareas y transportes (con un día ya reportado: IDs exactos; --recent busca el último)
   setup --answers <json> [--project …] [--task …] [--transporte …]   guarda el proyecto de ÁREA y los valores por defecto
   list [--date]                                    reportes de un día
-  month [--month YYYY-MM] [--suggest]              días laborables pendientes del mes
+  month [--month YYYY-MM] [--suggest] [--solo-ripor]  días laborables pendientes del mes (y lo que falta en Azure)
   suggest [--date] [--org …]                       descripción, evidencia y horas sustentadas desde Azure
   preview [--date] (--auto | --notes … --evidence …) [--hours h] [--sustained h] [--transporte …] [--task …]
           [--update <id>] [--under-hours "<motivo>"] [--trabajo-extra] [--draft <json>] [--out f]
