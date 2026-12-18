@@ -11,6 +11,7 @@ import { automationSchema, dayNote, type AutomationDraft, type PersonRef, type W
 import { api } from "../../api";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
+import { AiRulesFields } from "./AiRulesFields";
 import { toDraft, type Form, type Kind, type PickedItem } from "./form";
 import { DAYS, PHASES, doWords, whenWords } from "./words";
 
@@ -18,9 +19,11 @@ const KINDS: Array<{ id: Kind; icon: IconName; title: string; text: string; lead
   { id: "recordar", icon: "bell", title: "Recordarme algo", text: "Un aviso con el texto que escribas." },
   { id: "azure", icon: "boards", title: "Mover o cambiar HU y Tasks", text: "Estado, sprint, persona o etiquetas, a la hora que digas." },
   { id: "hoja", icon: "sheet", title: "Actualizar una hoja de cálculo", text: "Pone valores en las filas de cada HU o Task, sin IA." },
+  { id: "plan", icon: "rows", title: "Mantener mi pestaña del plan", text: "Tu fila de cada Task bajo su HU y el estado de cada semana, sin IA." },
   { id: "pedido", icon: "chat", title: "Pedirle algo a Linky", text: "Un resumen, revisar algo o preparar tu registro." },
   { id: "solicitud", icon: "inbox", title: "Atender solicitudes de mi equipo", text: "Crear la HU o la Task cuando la solicitud cumpla tus criterios.", leader: true },
   { id: "revision", icon: "check", title: "Revisión Azure del equipo", text: "El mensaje de cada persona y las listas para cerrar, listos para Chat.", leader: true },
+  { id: "pestanas", icon: "sheet", title: "Crear las pestañas del plan", text: "La pestaña de quien llegue a tu equipo, copiada de la pestaña modelo.", leader: true },
 ];
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -218,7 +221,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
   /** A cuáles HU o Tasks: las que cumplan un filtro o unas elegidas; con «cuando cambie de estado», las que cambiaron. */
   const targets =
     f.cuando === "cambio" ? (
-      <p className="field__hint">Se aplica a cada {f.cambio.objeto === "hu" ? "HU" : "Task"} que pase a «{PHASES[f.cambio.a]}».</p>
+      <p className="field__hint">Se aplica a cada {f.cambio.objeto === "hu" ? "HU" : "Task"} que pase a «{f.cambio.a ? PHASES[f.cambio.a] : "otro estado"}».</p>
     ) : (
       <>
                 <Choice label="Cuáles" value={f.que} onChange={(que) => set({ que })} options={[{ value: "filtro", label: "Las que cumplan" }, { value: "items", label: "Elegirlas yo" }]} />
@@ -260,7 +263,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
       <Step n={1} title="¿Qué quieres?">
         <div className="auto-kinds" role="radiogroup" aria-label="Qué quieres">
           {KINDS.filter((k) => !k.leader || (can.teamView && session.tenancy === "multi")).map((k) => (
-            <button key={k.id} type="button" role="radio" aria-checked={f.clase === k.id} className={`auto-kind ${f.clase === k.id ? "is-on" : ""}`} onClick={() => (setErrs({}), set({ clase: k.id }))}>
+            <button key={k.id} type="button" role="radio" aria-checked={f.clase === k.id} className={`auto-kind ${f.clase === k.id ? "is-on" : ""}`} onClick={() => (setErrs({}), set({ clase: k.id, ...(k.id === "plan" ? { cuando: "cambio" as const } : k.id === "pestanas" && f.cuando === "cambio" ? { cuando: "semanal" as const } : {}) }))}>
               <Icon name={k.icon} size={18} />
               <span>
                 <strong>{k.title}</strong>
@@ -275,14 +278,20 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
         <>
           {f.clase !== "solicitud" && (
             <Step n={2} title="¿Cuándo?">
-              <Choice label="Cada cuánto" value={f.cuando} onChange={(cuando) => set({ cuando })} options={[{ value: "una_vez", label: "Una vez" }, { value: "semanal", label: "Se repite" }, { value: "cambio", label: "Cuando cambie de estado" }]} />
-              {f.cuando === "cambio" && (
+              <Choice
+                label="Cada cuánto"
+                value={f.cuando}
+                onChange={(cuando) => set({ cuando })}
+                options={[{ value: "una_vez", label: "Una vez" }, { value: "semanal", label: "Se repite" }, ...(f.clase === "pestanas" ? [] : [{ value: "cambio" as const, label: f.clase === "plan" ? "Cuando cambien mis Tasks" : "Cuando cambie de estado" }])]}
+              />
+              {f.cuando === "cambio" && f.clase === "plan" && <p className="field__hint">Cuando una Task tuya del sprint cambie de estado o aparezca una nueva. Linky lo revisa cada pocos minutos, y en seguida si el cambio lo hizo Linky.</p>}
+              {f.cuando === "cambio" && f.clase !== "plan" && (
                 <>
                   <div className="form-grid">
                     <Field label="Qué mirar">{(id) => <Select id={id} value={f.cambio.objeto} onChange={(objeto) => set({ cambio: { ...f.cambio, objeto } })} options={[{ value: "task", label: "Tasks del sprint" }, { value: "hu", label: "HU del sprint" }]} />}</Field>
                     {can.teamView && <Field label="De quién">{(id) => <Select id={id} value={f.cambio.persona} onChange={(persona) => set({ cambio: { ...f.cambio, persona } })} options={withCurrent([{ value: "yo", label: "Mías" }, ...people], f.cambio.persona)} />}</Field>}
                     <Field label="Cuando pase de">{(id) => <Select id={id} value={f.cambio.de} onChange={(de) => set({ cambio: { ...f.cambio, de } })} options={[{ value: "", label: "Cualquier estado" }, ...allPhases]} />}</Field>
-                    <Field label="A" error={err("cuando.a")}>{(id) => <Select id={id} value={f.cambio.a} onChange={(a) => set({ cambio: { ...f.cambio, a } })} options={allPhases} />}</Field>
+                    <Field label="A" error={err("cuando.a")}>{(id) => <Select id={id} value={f.cambio.a} onChange={(a) => set({ cambio: { ...f.cambio, a } })} options={[...(f.cambio.a ? [] : [{ value: "" as const, label: "Elige un estado" }]), ...allPhases]} />}</Field>
                   </div>
                   <p className="field__hint">Linky lo revisa cada pocos minutos, y en seguida si el cambio lo hizo Linky. Cada cambio corre una sola vez.</p>
                 </>
@@ -316,17 +325,66 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
             </Step>
           )}
 
-          <Step n={f.clase === "solicitud" ? 2 : 3} title={f.clase === "azure" ? "¿Qué cambia?" : f.clase === "hoja" ? "¿Qué pone en la hoja?" : f.clase === "solicitud" ? "¿Qué debe traer la solicitud?" : f.clase === "pedido" ? "¿Qué le pides?" : f.clase === "revision" ? "¿Qué arma?" : "¿Qué te recuerda?"}>
+          <Step n={f.clase === "solicitud" ? 2 : 3} title={f.clase === "azure" ? "¿Qué cambia?" : f.clase === "hoja" ? "¿Qué pone en la hoja?" : f.clase === "plan" ? "¿Qué hace en tu pestaña?" : f.clase === "pestanas" ? "¿De quiénes?" : f.clase === "solicitud" ? "¿Qué debe traer la solicitud?" : f.clase === "pedido" ? "¿Qué le pides?" : f.clase === "revision" ? "¿Qué arma?" : "¿Qué te recuerda?"}>
             {f.clase === "revision" && (
               <p className="muted small">
                 Revisa en Azure las reglas del área para cada persona de tu equipo y deja el texto de cada mensaje (personas, listas para cerrar y el general) en esta
                 automatización. Solo lee: no cambia nada en Azure y todavía no publica en Chat.
               </p>
             )}
+            {f.clase === "plan" && (
+              <>
+                <div className="auto-flow">
+                  <p>
+                    <Icon name="rows" size={15} /> Si una Task tuya no tiene fila, la agrega bajo el Hito de su HU, con el formato y las fórmulas de las demás (y el Hito, si la HU es nueva).
+                  </p>
+                  <p>
+                    <Icon name="calendar" size={15} /> Pone en cada semana el código de su estado (planeado, en curso, terminado o atrasado), los que definió tu líder.
+                  </p>
+                  <p>
+                    <Icon name="tag" size={15} /> Escribe el número de la Task en Observación. Lo demás de tu pestaña no lo toca: lo puedes cambiar tú.
+                  </p>
+                </div>
+                <div className="auto-ask">
+                  <Switch checked={f.sinPreguntar} onChange={(sinPreguntar) => set({ sinPreguntar })} label="Aplicar sin preguntarme" />
+                  <p className="field__hint">{f.sinPreguntar ? "Autorizas ahora estos cambios: se escriben en tu pestaña y te avisa qué quedó." : "Linky prepara la vista previa con cada fila y celda; si tu modo de permiso lo pide, la permites con un clic desde el aviso."}</p>
+                </div>
+              </>
+            )}
+
+            {f.clase === "pestanas" && (
+              <>
+                <Group label="Personas" hint={f.pestanasPersonas.length ? undefined : "Sin marcar a nadie, crea la de quien de tu equipo aún no tenga."}>
+                  <div className="auto-presets">
+                    {team.map((p) => {
+                      const on = f.pestanasPersonas.includes(p.id);
+                      return (
+                        <button key={p.id} type="button" aria-pressed={on} className={on ? "is-on" : ""} onClick={() => set({ pestanasPersonas: on ? f.pestanasPersonas.filter((x) => x !== p.id) : [...f.pestanasPersonas, p.id] })}>
+                          {p.nombre}
+                        </button>
+                      );
+                    })}
+                    {!team.length && <span className="muted small">Aún no tienes personas a cargo.</span>}
+                  </div>
+                </Group>
+                <p className="field__hint">Cada pestaña es una copia de la pestaña modelo de tu hoja del plan, con el nombre de la persona, y se comparte solo con ella.</p>
+                <div className="auto-ask">
+                  <Switch checked={f.sinPreguntar} onChange={(sinPreguntar) => set({ sinPreguntar })} label="Aplicar sin preguntarme" />
+                  <p className="field__hint">{f.sinPreguntar ? "Autorizas ahora crear esas pestañas: te avisa cuáles quedaron." : "Te llega un aviso con las pestañas que va a crear y las permites con un clic."}</p>
+                </div>
+              </>
+            )}
+
             {(f.clase === "recordar" || f.clase === "pedido") && (
               <Field label={f.clase === "recordar" ? "Texto del aviso" : "Pedido"} error={err("hacer.texto")} hint={f.clase === "pedido" ? "Linky lo hace en un chat nuevo y te avisa al terminar. Si hay algo por escribir en Azure o Ripor, sigue tu modo de permiso." : undefined}>
                 {(id) => <TextArea id={id} rows={f.clase === "pedido" ? 5 : 2} maxLength={f.clase === "pedido" ? 4000 : 500} value={f.texto} onChange={(e) => set({ texto: e.target.value })} placeholder={f.clase === "pedido" ? "Dime qué Tasks tengo atrasadas y qué me falta para entregarlas" : "Subir la evidencia de la Task"} />}
               </Field>
+            )}
+            {f.clase === "pedido" && (
+              <details className="auto-more" open={Boolean(f.reglas.contexto || Object.values(f.reglas.formato).some(Boolean))}>
+                <summary>Reglas para la IA</summary>
+                <AiRulesFields value={f.reglas} onChange={(reglas) => set({ reglas })} />
+              </details>
             )}
 
             {f.clase === "azure" && (
@@ -443,11 +501,18 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                       {!team.length && <span className="muted small">Aún no tienes personas a cargo.</span>}
                   </div>
                 </Group>
-                <div className="form-grid">
-                  <Field label="En qué sprint">{(id) => <Select id={id} value={f.sprint} onChange={(sprint) => set({ sprint })} options={withCurrent([{ value: "actual", label: "El que esté en curso" }, { value: "siguiente", label: "El siguiente" }, ...sprints], f.sprint)} />}</Field>
-                  <Field label="Etiquetas" hint="Separadas por coma. Vacío, las de siempre.">{(id) => <Input id={id} value={f.etiquetas} onChange={(e) => set({ etiquetas: e.target.value })} />}</Field>
-                </div>
                 <Switch checked={f.conTasks} onChange={(conTasks) => set({ conTasks })} label="Con la HU, crear también las Tasks que describa" />
+                <AiRulesFields
+                  solicitud
+                  value={f.reglas}
+                  onChange={(reglas) => set({ reglas })}
+                  extra={
+                    <div className="form-grid">
+                      <Field label="En qué sprint">{(id) => <Select id={id} value={f.sprint} onChange={(sprint) => set({ sprint })} options={withCurrent([{ value: "actual", label: "El que esté en curso" }, { value: "siguiente", label: "El siguiente" }, ...sprints], f.sprint)} />}</Field>
+                      <Field label="Etiquetas" hint="Separadas por coma. Vacío, las de siempre." error={Object.keys(errs).some((k) => k.startsWith("hacer.etiquetas")) ? "Revisa las etiquetas." : null}>{(id) => <Input id={id} value={f.etiquetas} onChange={(e) => set({ etiquetas: e.target.value })} />}</Field>
+                    </div>
+                  }
+                />
               </>
             )}
           </Step>

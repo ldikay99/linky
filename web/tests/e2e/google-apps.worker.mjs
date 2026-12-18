@@ -81,7 +81,19 @@ class Sheet {
     this.cells.set(`${f}:${c}`, { v: value });
   }
   last(i) { return Math.max(0, ...[...this.cells.keys()].map((k) => Number(k.split(":")[i]))); }
+  /** Como Google: las filas de abajo se corren y las fórmulas que las nombran también (un rango que termina justo antes no crece). */
+  insertRows(at, n) {
+    this.cells = new Map([...this.cells].map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f >= at ? f + n : f}:${c}`, v.formula ? { formula: shiftRows(v.formula, at, n) } : v]; }));
+    this.rows += n;
+  }
+  deleteRows(start, n) {
+    const last = start + n - 1;
+    this.cells = new Map([...this.cells].filter(([k]) => { const f = Number(k.split(":")[0]); return f < start || f > last; }).map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f > last ? f - n : f}:${c}`, v.formula ? { formula: shiftRows(v.formula, start, -n) } : v]; }));
+    this.rows -= n;
+  }
 }
+/** Corre las filas de las referencias de una fórmula al insertar (n > 0) o quitar (n < 0) filas desde `at`. */
+const shiftRows = (formula, at, n) => formula.replace(/(\$?[A-Z]{1,3}\$?)(\d+)/g, (_, col, row) => { const r = Number(row); return col + (n > 0 ? (r >= at ? r + n : r) : r >= at - n ? r + n : r >= at ? at - 1 : r); });
 
 const range = (s, f, c, h, w) => {
   const grid = (fn) => Array.from({ length: h }, (_, i) => Array.from({ length: w }, (_, j) => fn(f + i, c + j)));
@@ -89,10 +101,15 @@ const range = (s, f, c, h, w) => {
     getValues: () => grid((x, y) => s.raw(x, y)), getDisplayValues: () => grid((x, y) => s.text(x, y)), getFormulas: () => grid((x, y) => s.cells.get(`${x}:${y}`)?.formula ?? ""),
     getDisplayValue: () => s.text(f, c), getRow: () => f, getColumn: () => c, getNumRows: () => h, getNumColumns: () => w, getA1Notation: () => `${a1(f, c)}:${a1(f + h - 1, c + w - 1)}`,
     getMergedRanges: () => s.merges.map((m) => m.split(":").map(cellAt)).filter(([a, b]) => a[0] < f + h && b[0] >= f && a[1] < c + w && b[1] >= c).map(([a, b]) => range(s, a[0], a[1], b[0] - a[0] + 1, b[1] - a[1] + 1)),
+    copyTo: (dest, type) => { world.formatCopies = [...(world.formatCopies ?? []), { from: f, to: dest.getRow(), type }]; },
     setValue: (v) => { world.writes = (world.writes ?? 0) + 1; world.onWrite?.(s, f, c); s.write(f, c, v); }, setFormula: (v) => { if (/;/.test(v)) throw new Error("Error de análisis de fórmula."); s.write(f, c, v); }, clearContent: () => s.write(f, c, ""),
   };
 };
 const sheetApi = (s) => ({
+  insertRowsAfter: (after, n) => { if (world.insertFails) throw new Error("Error de servicio: Hojas de cálculo"); s.insertRows(after + 1, n); },
+  deleteRows: (start, n) => s.deleteRows(start, n),
+  setName: (name) => { s.name = name; return sheetApi(s); },
+  copyTo: (book) => { const b = book.__b; const gid = Math.max(...b.sheets.map((x) => x.gid)) + 1000; const copy = new Sheet(b, { gid, name: `Copia de ${s.name}`, maxRows: s.rows, maxCols: s.cols, merges: [...s.merges], formats: s.formats, conditional: s.conditional }); copy.cells = new Map([...s.cells].map(([k, v]) => [k, { ...v }])); b.sheets.push(copy); return sheetApi(copy); },
   getSheetId: () => s.gid, getName: () => s.name, getType: () => "GRID", getLastRow: () => s.last(0), getLastColumn: () => s.last(1), getMaxRows: () => s.rows, getMaxColumns: () => s.cols,
   getRange: (f, c, h = 1, w = 1) => { if (f < 1 || c < 1 || f + h - 1 > s.rows || c + w - 1 > s.cols) throw new Error("Las coordenadas del intervalo están fuera de las dimensiones de la hoja."); return range(s, f, c, h, w); },
 });
@@ -127,12 +144,13 @@ function person(email) {
     HtmlService: { createHtmlOutput: (html) => { const o = { html, setTitle: () => o, addMetaTag: () => o, setXFrameOptionsMode: (m) => ((o.frame = m), o) }; return o; }, XFrameOptionsMode: { ALLOWALL: "ALLOWALL" } },
     SpreadsheetApp: {
       flush: () => undefined,
+      CopyPasteType: { PASTE_FORMAT: "PASTE_FORMAT" },
       openById: (id) => {
         denied("SpreadsheetApp");
         const b = world.files[id];
         if (!b || b.excel) throw new Error(`Service Spreadsheets failed while accessing document with id ${id}.`);
         if (b.people && !b.people.includes(email)) throw new Error("No tienes permiso para acceder al documento solicitado.");
-        return { getName: () => b.title, getSpreadsheetTimeZone: () => "America/Bogota", getSpreadsheetLocale: () => "es_CO", getSheets: () => b.sheets.map(sheetApi) };
+        return { __b: b, getName: () => b.title, getSpreadsheetTimeZone: () => "America/Bogota", getSpreadsheetLocale: () => "es_CO", getSheets: () => b.sheets.map(sheetApi), deleteSheet: (h) => void (b.sheets = b.sheets.filter((x) => x.gid !== h.getSheetId())) };
       },
     },
     DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (!f?.xlsx) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx) }) }; } },
@@ -196,6 +214,7 @@ const ops = {
   log: () => world.log.splice(0),
   put: ({ id, gid, cell, value }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); s.put(...cellAt(cell), value); if (value === "") s.cells.delete(cellAt(cell).join(":")); },
   insertRow: ({ id, gid, before }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); s.cells = new Map([...s.cells].map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f >= before ? f + 1 : f}:${c}`, v]; })); },
+  sheets: ({ id }) => world.files[id].sheets.map((x) => ({ gid: x.gid, name: x.name })),
   read: ({ id, gid }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); return { cells: Object.fromEntries([...s.cells].map(([k, v]) => [a1(...k.split(":").map(Number)), v.formula ?? (isDate(v.v) ? { fecha: ymd(v.v).slice(0, 10) } : v.v)])), formats: s.formats, conditional: s.conditional, merges: s.merges, sheets: world.files[id].sheets.length }; },
 };
 function p0(email) { person(email).offset = 0; }

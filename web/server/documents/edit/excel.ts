@@ -320,6 +320,9 @@ export function editExcel(pkg: Package, changes: Change[], fragments: Array<Frag
       case "quitar":
         done.push(...remove(book, sheet, t.figure, v, bad));
         break;
+      case "copiar":
+        done.push(copySheet(book, sheet, v, bad));
+        break;
       case "mover": {
         const to = find(c.a, bad).sheet;
         if (to.rid === sheet.rid) bad("ya está ahí");
@@ -438,9 +441,9 @@ const attrRefs = (value: string, s: Shift, grow: boolean) =>
     .join(" ");
 
 /** Abre o cierra espacio en una hoja y corre todo lo que apunta a ella. */
-function shift(book: Book, sheet: Sheet, axis: "row" | "col", at: number, n: number, bad: Bad) {
+function shift(book: Book, sheet: Sheet, axis: "row" | "col", at: number, n: number, bad: Bad, crecer?: number) {
   const { pkg } = book;
-  const s: Shift = { sheet: sheet.name, axis, at, n };
+  const s: Shift = { sheet: sheet.name, axis, at, n, ...(crecer ? { crecer } : {}) };
   const sheets = book.sheets();
   for (const other of sheets) if ([...book.cells(other.part).values()].some((l) => [...l.values()].some((x) => x.node.child("f")?.attr("t") === "shared"))) plainFormulas(book, other);
   if (axis === "row" && n > 0 && book.used(sheet.part).rows + n > MAX_ROW) bad("la hoja no tiene más filas");
@@ -657,15 +660,21 @@ function add(book: Book, styles: StyleBook, sheet: Sheet, c: Change, f: Fragment
     const at = typeof v.lugar === "number" ? Math.max(1, Math.trunc(v.lugar)) : (total ?? used.rows + 1);
     const head = book.header(sheet.part);
     const firstCol = Math.min(...(book.cells(sheet.part).get(head)?.keys() ?? [1]));
-    shift(book, sheet, "row", at, list.length, bad);
-    // Lo nuevo copia el formato y las fórmulas de la fila de datos de al lado.
-    const model = at - 1 > head ? at - 1 : at + list.length <= used.rows + list.length ? at + list.length : 0;
-    const cells = new Map(book.cells(sheet.part).get(model) ?? []);
-    const modelRow = book.pkg.commit(sheet.part).find("sheetData")!.kids("row").find((r) => Number(r.attr("r")) === model);
-    const attrs = modelRow ? modelRow.attrs.replace(/\s(r|spans|hidden|collapsed)\s*=\s*"[^"]*"/g, "") : "";
+    shift(book, sheet, "row", at, list.length, bad, typeof v.crecer === "number" ? v.crecer : undefined);
+    // Lo nuevo copia el formato y las fórmulas de la fila de datos de al lado, o de la que se diga («como», una por fila o una para
+    // todas, numerada como antes de insertar).
+    const likes = (Array.isArray(v.como) ? v.como : [v.como]).map((x) => (typeof x === "number" && Number.isInteger(x) && x >= 1 ? (x >= at ? x + list.length : x) : 0));
+    const near = at - 1 > head ? at - 1 : at + list.length <= used.rows + list.length ? at + list.length : 0;
+    const rowsXml = book.pkg.commit(sheet.part).find("sheetData")!.kids("row");
+    const modelOf = (i: number) => {
+      const model = likes[Math.min(i, likes.length - 1)] || near;
+      const line = rowsXml.find((r) => Number(r.attr("r")) === model);
+      return { model, cells: new Map(book.cells(sheet.part).get(model) ?? []), attrs: line ? line.attrs.replace(/\s(r|spans|hidden|collapsed)\s*=\s*"[^"]*"/g, "") : "" };
+    };
     const xml = list
       .map((r, i) => {
         const row = at + i;
+        const { model, cells, attrs } = modelOf(i);
         const values = new Map<number, unknown>();
         if (Array.isArray(r)) r.forEach((x, j) => values.set(firstCol + j, x));
         else if (r && typeof r === "object") for (const [k, x] of Object.entries(r)) values.set(column(book, sheet, k, bad), x);
@@ -788,6 +797,40 @@ function addSheet(book: Book, styles: StyleBook, near: Sheet, c: Change, bad: Ba
   pkg.commit(WB);
   book.dirty.push({ sheet: name, c0: null, c1: null, r0: null, r1: null });
   return `Hoja «${name}»: se agregó`;
+}
+
+/**
+ * Una hoja nueva igual a otra (celdas, fórmulas, formato, combinadas, anchos, formato condicional y validaciones), a su derecha.
+ * Lo que vive en otras partes del archivo (tablas, dibujos, notas, controles) no se copia.
+ */
+function copySheet(book: Book, model: Sheet, v: Record<string, unknown>, bad: Bad): string {
+  const { pkg } = book;
+  const name = String(v.nombre ?? "").trim();
+  if (!name || name.length > 31 || /[\\/?*[\]:]/.test(name)) bad("el nombre de una hoja lleva hasta 31 letras, sin \\ / ? * [ ] :");
+  if (book.sheets().some((s) => s.name.toLowerCase() === name.toLowerCase())) bad(`ya hay una hoja «${name}»`);
+  const xml = pkg
+    .commit(model.part)
+    .save()
+    .replace(/<tableParts\b[^>]*\/>|<tableParts\b[\s\S]*?<\/tableParts>/g, "")
+    .replace(/<(drawing|legacyDrawing|legacyDrawingHF|picture)\b[^>]*\/>/g, "")
+    .replace(/<(oleObjects|controls)\b[\s\S]*?<\/\1>/g, "")
+    .replace(/<hyperlink\b[^>]*\br:id="[^"]*"[^>]*\/>/g, "")
+    .replace(/<hyperlinks>\s*<\/hyperlinks>/g, "")
+    .replace(/\stabSelected="(1|true)"/g, "");
+  const part = pkg.fresh("xl/worksheets/sheet", "xml");
+  pkg.write(part, xml);
+  pkg.addType(part, "application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml");
+  const rid = pkg.addRel(WB, "worksheet", part.slice("xl/".length));
+  const e = pkg.commit(WB);
+  const all = e.root.all("sheet");
+  const id = Math.max(0, ...all.map((s) => Number(s.attr("sheetId")))) + 1;
+  const node = all.find((s) => s.attr("r:id") === model.rid)!;
+  const index = all.indexOf(node) + 1;
+  e.after(node, `<sheet name="${xmlText(name)}" sheetId="${id}" r:id="${rid}"/>`);
+  renumber(e, (i) => (i >= index ? i + 1 : i));
+  pkg.commit(WB);
+  book.dirty.push({ sheet: name, c0: null, c1: null, r0: null, r1: null });
+  return `Hoja «${name}»: copia de «${model.name}»`;
 }
 
 /** Los nombres propios de una hoja y la pestaña abierta se guardan por posición: si cambia el orden, cambian con él. */

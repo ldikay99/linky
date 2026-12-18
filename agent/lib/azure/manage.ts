@@ -38,6 +38,8 @@ export type Action = {
   sprint?: string;
   /** HU bajo la que va la Task. */
   hu?: number;
+  /** Feature bajo la que va una HU nueva. */
+  feature?: number;
   etiquetas?: string[];
   quitar_etiquetas?: string[];
   /** Otros campos por su nombre visible o su referencia. */
@@ -533,9 +535,11 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
       ? [like]
       : await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = ${quote(type)} ORDER BY [System.Id] DESC`, 5).then(readAll, () => []);
     const area = like?.fields[REF.area] ?? mostCommon(recent, REF.area)?.value;
+    if (a.feature && /user story|historia|task|tarea/i.test(typeOf(await read(a.feature)))) throw new Blocked(`#${a.feature} no es una Feature: la HU va bajo una Feature.`);
     const step = await create({
       project,
       type,
+      parentId: a.feature,
       refs: recent,
       fields: {
         [REF.title]: title,

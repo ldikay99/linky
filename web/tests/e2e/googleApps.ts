@@ -54,11 +54,12 @@ export async function startGoogleApps(app: () => FastifyInstance, { linky = LINK
     open: (email: string, url: string) => call<string>("open", { email, url }),
     tick: (email: string, skip = 0) => call<number>("tick", { email, skip }),
     state: (email: string) => call<{ props: Record<string, string>; triggers: number; slept: number; mailCalls: number }>("state", { email }),
-    world: (patch: { net?: "ok" | "caida" | "pierde"; deleteTriggerFails?: number; scriptLocked?: boolean }) => call<void>("world", patch),
+    world: (patch: { net?: "ok" | "caida" | "pierde"; deleteTriggerFails?: number; scriptLocked?: boolean; insertFails?: boolean }) => call<void>("world", patch),
     log: () => call<Array<{ url: string; payload: string; auth?: string }>>("log"),
     put: (id: string, gid: number, cell: string, value: unknown) => call<void>("put", { id, gid, cell, value }),
     insertRow: (id: string, gid: number, before: number) => call<void>("insertRow", { id, gid, before }),
     read: (id: string, gid: number) => call<SheetState>("read", { id, gid }),
+    sheets: (id: string) => call<Array<{ gid: number; name: string }>>("sheets", { id }),
     close: async () => {
       port1.close();
       await worker.terminate();

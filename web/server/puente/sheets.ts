@@ -5,16 +5,20 @@
  */
 import { createHash } from "node:crypto";
 import { MSG } from "../../shared/messages.js";
-import { PUENTE, PuenteSchemas, columnName, parseCell, sheetIdOf, type RawValue, type SheetChange, type SheetLimit, type SheetPreview, type SheetRead, type SheetReadRow, type SheetShareBody, type SheetTab, type SheetView, type SheetsView } from "../../shared/puente.js";
+import { PUENTE, PuenteSchemas, columnName, parseCell, sheetIdOf, type RawValue, type SheetBody, type SheetChange, type SheetLimit, type SheetPreview, type SheetRead, type SheetReadRow, type SheetShareBody, type SheetTab, type SheetView, type SheetsView } from "../../shared/puente.js";
+import { suggestPlan as suggestFrom, type PlanFormat, type PlanSuggestion, type PlanTabAction } from "../../shared/plan.js";
 import { leadsTeam, roleCan } from "../../shared/roles.js";
+import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import { expected } from "../errors.js";
 import type { Store, UserRow } from "../store/db.js";
 import type { GoogleTaskRow } from "../store/puente.js";
 import { NATIVE_SHEET, createExcel, expectedIn } from "./excel.js";
+import { newRowLine, type PlanInsert } from "./plan.js";
 import type { Puente } from "./puente.js";
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
+const plainName = (s: string) => s.trim().toLowerCase();
 
 export type CellValue = { tipo: "texto" | "numero" | "fecha" | "si_no" | "vacio" | "formula"; valor: RawValue };
 type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; despues: CellValue };
@@ -22,14 +26,18 @@ type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; des
  * Un cambio completo: lo que se firma, lo que recibe el script y lo que se muestra. `huellas`: las filas que deben seguir igual (las
  * del cambio y las de `verificar`). `excel`: la versión del archivo de Drive que se vio (md5).
  */
-export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string };
-type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit }> };
+export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string; /** Filas nuevas (plan del área), de abajo hacia arriba, después de escribir las celdas. */ insertar?: PlanInsert[] };
+/** `plan`: la pestaña es la de la persona en el plan del área (o la propia del líder en su plan). */
+type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit; plan?: PlanFormat }>; planDe?: { personas: Array<{ persona: string; gid: number }>; formato: PlanFormat } };
 /** `exacto`: al deshacer, el valor tal como estaba (un texto «5» no se vuelve número). */
 export type CellInput = { celda: string; valor?: unknown; formula?: string; exacto?: { tipo: CellValue["tipo"]; valor: RawValue } };
 
 const typeOf = (v: RawValue): CellValue["tipo"] => (v === "" ? "vacio" : typeof v === "number" ? "numero" : typeof v === "boolean" ? "si_no" : typeof v === "object" ? "fecha" : "texto");
 const show = (v: CellValue & { formula?: string }, text?: string) => (v.formula ? `${text ?? ""} (fórmula ${v.formula})`.trim() : v.tipo === "vacio" ? "vacía" : text !== undefined ? text : typeof v.valor === "object" ? v.valor.fecha : v.tipo === "si_no" ? (v.valor ? "sí" : "no") : v.tipo === "numero" ? String(v.valor).replace(".", ",") : String(v.valor));
-const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null])).digest("hex");
+const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null, ...(c.insertar?.length ? [c.insertar] : [])])).digest("hex");
+/** Versión del puente de Google que sabe insertar filas y cambiar pestañas. */
+const PLAN_BRIDGE = 4;
+export const NEW_BRIDGE = "Para el plan del área hace falta la versión nueva del puente de Google: quien administra Linky la publica en Personas › Plataforma › Puente de Google y luego cada persona pulsa Volver a conectar Google.";
 
 /** Lo que pide el asistente, como lo tomaría la hoja al escribirlo en la celda. */
 function valueOf(v: unknown): CellValue {
@@ -78,12 +86,24 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
   /** Las hojas que la persona puede usar: las suyas (completas) y lo que su líder, o un admin, le compartió. */
   async function access(user: UserRow): Promise<Access[]> {
     const [own, shares] = await Promise.all([store.sheets(user.id), store.sheetShares(user.id)]);
-    const out: Access[] = own.map((s) => ({ id: s.id, archivo: s.body.archivo, titulo: s.body.titulo, ...(s.body.excel ? { excel: true } : {}), pestanas: s.body.pestanas.map((p) => ({ ...p, limite: { tipo: "todo" } })) }));
+    const out: Access[] = own.map((s) => {
+      const plan = s.body.plan;
+      // El líder también puede tener su pestaña en su propio plan.
+      const mine = plan?.personas.find((p) => p.persona === user.id);
+      return {
+        id: s.id,
+        archivo: s.body.archivo,
+        titulo: s.body.titulo,
+        ...(s.body.excel ? { excel: true } : {}),
+        ...(plan ? { planDe: plan } : {}),
+        pestanas: s.body.pestanas.map((p) => ({ ...p, limite: { tipo: "todo" as const }, ...(mine?.gid === p.gid ? { plan: plan!.formato, encabezado: plan!.formato.encabezado } : {}) })),
+      };
+    });
     for (const s of shares.filter((x) => x.toUser === user.id)) {
       const from = await store.userById(s.fromUser);
       // Quien la compartió ya no es su líder: deja de valer.
       if (!from || from.disabledAt || !(user.leaderId === from.id || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
-      const tab = { ...s.body.pestana, limite: s.body.limite };
+      const tab = { ...s.body.pestana, limite: s.body.limite, ...(s.body.plan ? { plan: s.body.plan } : {}) };
       const known = out.find((x) => x.id === s.sheetId);
       if (known) known.pestanas.push(tab);
       else out.push({ id: s.sheetId, archivo: s.body.archivo, titulo: s.body.titulo, de: nameOf(from), ...(s.body.excel ? { excel: true } : {}), pestanas: [tab] });
@@ -130,8 +150,12 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       }),
     };
     const had = (await store.sheets(user.id)).find((s) => s.body.archivo === ref.id);
-    const id = had ? had.id : await store.addSheet(user.id, body);
-    if (had) await store.saveSheet(user.id, id, body);
+    const full: SheetBody = had?.body.plan ? { ...body, plan: had.body.plan } : body;
+    const id = had ? had.id : await store.addSheet(user.id, full);
+    if (had) {
+      await store.saveSheet(user.id, id, full);
+      if (full.plan) await syncPlanShares(user, id, full);
+    }
     await store.audit(user.id, "sheets.link", had ? "actualizada" : "vinculada");
     return (await view(user)).hojas.find((h) => h.id === id)!;
   }
@@ -146,29 +170,136 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       if (!tab) throw expected("Esa pestaña ya no está en la hoja.", 400);
       return { toUser: p.persona, body: { archivo: sheet.body.archivo, titulo: sheet.body.titulo, pestana: { ...tab, encabezado: p.encabezado }, limite: p.limite, ...(sheet.body.excel ? { excel: true } : {}) } };
     });
-    await store.setSheetShares(user.id, id, shares);
+    await store.setSheetShares(user.id, id, [...shares, ...planShares(sheet.body)]);
     await store.audit(user.id, "sheets.shares", `${shares.length} personas`);
+  }
+
+  // ---------------------------------------------------------------------------------------------- plan del área
+  /** Lo que comparte el plan: a cada persona, su pestaña completa, con el formato. */
+  const planShares = (body: SheetBody): Array<{ toUser: string; body: SheetShareBody }> =>
+    (body.plan?.personas ?? []).flatMap((p) => {
+      const tab = body.pestanas.find((t) => t.gid === p.gid);
+      return tab ? [{ toUser: p.persona, body: { archivo: body.archivo, titulo: body.titulo, pestana: { ...tab, encabezado: body.plan!.formato.encabezado }, limite: { tipo: "todo" as const }, plan: body.plan!.formato, ...(body.excel ? { excel: true } : {}) } }] : [];
+    }).filter((x) => x.toUser);
+  async function syncPlanShares(user: UserRow, id: string, body: SheetBody) {
+    const others = (await store.sheetShares(user.id)).filter((x) => x.fromUser === user.id && x.sheetId === id && !x.body.plan).map((x) => ({ toUser: x.toUser, body: x.body }));
+    // El líder no se comparte a sí mismo: su pestaña ya es suya.
+    await store.setSheetShares(user.id, id, [...others, ...planShares(body).filter((x) => x.toUser !== user.id)]);
+  }
+  /** Solo el líder (o un admin) y solo en una hoja suya. */
+  async function leaderSheet(user: UserRow, id: string) {
+    if (!leadsTeam(user.role)) throw expected("El plan del área lo configura el líder.", 403);
+    const s = (await store.sheets(user.id)).find((x) => x.id === id);
+    if (!s) throw expected(MSG.sheetNotFound, 404);
+    return s;
+  }
+  /** Pestañas con sus primeras filas, leídas ahora. */
+  const liveInfo = async (user: UserRow, body: SheetBody) => (body.excel ? excel.info(user, body.archivo) : PuenteSchemas.hojaInfo.parse(await puente.ask(user, "hoja_info", { archivo: body.archivo })));
+
+  /** Propone el formato desde la pestaña modelo. */
+  async function suggestPlan(user: UserRow, id: string, gid: number): Promise<PlanSuggestion> {
+    const s = await leaderSheet(user, id);
+    const tab = (await liveInfo(user, s.body)).pestanas.find((p) => p.gid === gid);
+    if (!tab) throw expected("Esa pestaña ya no está en la hoja.", 404);
+    return suggestFrom(tab.muestra, gid, todayYmd(new Date()));
+  }
+
+  async function setPlan(user: UserRow, id: string, formato: PlanFormat | null): Promise<SheetView> {
+    const s = await leaderSheet(user, id);
+    if (formato && !s.body.pestanas.some((p) => p.gid === formato.modelo)) throw expected("Esa pestaña modelo ya no está en la hoja: vuelve a vincularla.", 400);
+    const others = (await store.sheets(user.id)).find((x) => x.id !== id && x.body.plan);
+    if (formato && others) throw expected(`«${others.body.titulo}» ya es la hoja del plan de tu área: quítale el plan antes de usar otra.`, 409);
+    const { plan: _old, ...rest } = s.body;
+    const body: SheetBody = formato ? { ...rest, plan: { formato, personas: s.body.plan?.personas ?? [] } } : rest;
+    await store.saveSheet(user.id, id, body);
+    await syncPlanShares(user, id, body);
+    await store.audit(user.id, "sheets.plan", formato ? "formato" : "quitado");
+    return (await view(user)).hojas.find((h) => h.id === id)!;
+  }
+
+  /** Crear (desde la pestaña modelo), renombrar o borrar una pestaña del plan. Solo el líder; el cambio lo hace su Google. */
+  async function planTab(user: UserRow, id: string, a: PlanTabAction): Promise<SheetView> {
+    const s = await leaderSheet(user, id);
+    const plan = s.body.plan;
+    if (!plan) throw expected("Primero define el formato del plan.", 409);
+    const why = await puente.ready(user);
+    if (why) throw expected(why, 409);
+    const tabs = s.body.pestanas;
+    const tab = a.accion === "crear" ? null : tabs.find((t) => t.gid === a.gid);
+    if (a.accion !== "crear" && !tab) throw expected("Esa pestaña ya no está en la hoja.", 404);
+    if (a.accion !== "borrar" && tabs.some((t) => t.gid !== tab?.gid && plainName(t.nombre) === plainName(a.nombre))) throw expected(`Ya hay una pestaña «${a.nombre}».`, 409);
+    let personas = plan.personas;
+    if (a.accion === "crear") {
+      if (a.persona !== user.id && !(await team(user)).some((u) => u.id === a.persona)) throw expected(MSG.forbidden, 403);
+      const has = personas.find((p) => p.persona === a.persona && tabs.some((t) => t.gid === p.gid));
+      if (has) throw expected(`Esa persona ya tiene su pestaña «${tabs.find((t) => t.gid === has.gid)!.nombre}».`, 409);
+    }
+    if (a.accion === "borrar" && a.gid === plan.formato.modelo) throw expected("La pestaña modelo no se borra: es de la que salen las demás.", 409);
+    const op = a.accion === "crear" ? { accion: "copiar" as const, modelo: plan.formato.modelo, antes: tabs.find((t) => t.gid === plan.formato.modelo)?.nombre ?? "", nombre: a.nombre } : a.accion === "renombrar" ? { accion: "renombrar" as const, gid: a.gid, antes: tab!.nombre, nombre: a.nombre } : { accion: "borrar" as const, gid: a.gid, antes: tab!.nombre };
+    const done = await tabOp(user, s.body, op);
+    if (a.accion === "crear") personas = [...personas.filter((p) => p.persona !== a.persona), { persona: a.persona, gid: done.gid }];
+    if (a.accion === "borrar") personas = personas.filter((p) => p.gid !== a.gid);
+    // Las pestañas como quedaron, leídas otra vez.
+    const info = await liveInfo(user, s.body);
+    const pestanas = info.pestanas.map((p) => {
+      const was = tabs.find((t) => t.gid === p.gid);
+      const encabezado = was?.encabezado || headerRow(p.muestra);
+      return { gid: p.gid, nombre: p.nombre, encabezado, columnas: encabezado ? (p.muestra[encabezado - 1] ?? []) : [], filas: p.filas };
+    });
+    const body: SheetBody = { ...s.body, pestanas, plan: { ...plan, personas: personas.filter((p) => pestanas.some((t) => t.gid === p.gid)) } };
+    await store.saveSheet(user.id, id, body);
+    await syncPlanShares(user, id, body);
+    await store.audit(user.id, "sheets.plan.tab", a.accion);
+    return (await view(user)).hojas.find((h) => h.id === id)!;
+  }
+
+  type TabOp = { accion: "copiar"; modelo: number; antes: string; nombre: string } | { accion: "renombrar"; gid: number; antes: string; nombre: string } | { accion: "borrar"; gid: number; antes: string };
+  async function tabOp(user: UserRow, body: SheetBody, op: TabOp): Promise<{ gid: number; nombre: string }> {
+    if (body.excel) return excel.tabs(user, body.archivo, op);
+    try {
+      return PuenteSchemas.pestana.parse(await puente.ask(user, "hoja_leer", { op: "pestana_cambiar", archivo: body.archivo, ...op }));
+    } catch (e) {
+      throw /versión anterior/.test((e as Error).message) ? expected(NEW_BRIDGE, 409) : e;
+    }
+  }
+
+  /** La pestaña de la persona en el plan del área, completa, con su formato. null: aún no tiene. */
+  async function planOf(user: UserRow, signal?: AbortSignal): Promise<{ hoja: string; archivo: string; titulo: string; pestana: string; gid: number; formato: PlanFormat; titulos: string[]; filas: SheetReadRow[] } | null> {
+    for (const s of await access(user)) {
+      const tab = s.pestanas.find((t) => t.plan);
+      if (!tab) continue;
+      const r = await load(user, s, tab, { desde: tab.encabezado + 1, cantidad: 500 }, signal);
+      return { hoja: s.id, archivo: s.archivo, titulo: r.titulo, pestana: r.pestana, gid: tab.gid, formato: tab.plan!, titulos: r.encabezados, filas: r.filas.filter((x): x is SheetReadRow => "h" in x) };
+    }
+    return null;
   }
 
   const DONE = { hecha: "Aplicado", cambio: "No se aplicó: la hoja cambió", rechazada: "No se aplicó", incierta: "Sin confirmar", vencida: "No se aplicó a tiempo", pendiente: "En cola", entregada: "Aplicando", propuesta: "Propuesta", fallida: "No se pudo" } as const;
   const changeView = (t: GoogleTaskRow): SheetChange => {
     const b = t.body as Change;
     const verificado = Array.isArray(t.result?.verificado) ? (t.result.verificado as string[]) : undefined;
-    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha", porConfirmar: t.status === "incierta", ...(verificado ? { verificado } : {}) };
+    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha" && !b.insertar?.length, porConfirmar: t.status === "incierta", ...(verificado ? { verificado } : {}) };
   };
   const changes = async (user: UserRow, limit = 10) => (await store.googleTasks(user.id, { kind: "hoja_aplicar", status: ["pendiente", "entregada", "hecha", "cambio", "rechazada", "incierta", "vencida"], limit })).map(changeView);
 
   async function view(user: UserRow): Promise<SheetsView> {
     const [all, shares, mates, cambios, st] = await Promise.all([access(user), store.sheetShares(user.id), team(user), changes(user), puente.status(user)]);
-    const names = new Map(mates.map((u) => [u.id, nameOf(u)]));
+    const names = new Map([...mates, user].map((u) => [u.id, nameOf(u)]));
+    const planOf = (s: Access): SheetView["plan"] => {
+      if (s.planDe) return { formato: s.planDe.formato, personas: s.planDe.personas.map((p) => ({ persona: p.persona, nombre: names.get(p.persona) ?? "Ya no está en tu equipo", gid: p.gid, pestana: s.pestanas.find((t) => t.gid === p.gid)?.nombre ?? "Ya no está en la hoja" })) };
+      const t = s.pestanas.find((x) => x.plan);
+      return t ? { formato: t.plan!, suya: { gid: t.gid, pestana: t.nombre } } : undefined;
+    };
     return {
       hojas: all.map((s) => ({
         id: s.id,
         titulo: s.titulo,
         enlace: `https://docs.google.com/spreadsheets/d/${s.archivo}/edit${s.excel ? "?rtpof=true" : ""}`,
         ...(s.excel ? { excel: true } : {}),
-        pestanas: s.pestanas,
-        ...(s.de ? { de: s.de } : { personas: shares.filter((x) => x.sheetId === s.id && x.fromUser === user.id).map((x) => ({ persona: x.toUser, nombre: names.get(x.toUser) ?? "Ya no está en tu equipo", gid: x.body.pestana.gid, limite: x.body.limite })) }),
+        pestanas: s.pestanas.map(({ plan: _p, ...t }) => t),
+        ...(planOf(s) ? { plan: planOf(s) } : {}),
+        // Las pestañas del plan se comparten solas: aquí van las que el líder compartió a mano.
+        ...(s.de ? { de: s.de } : { personas: shares.filter((x) => x.sheetId === s.id && x.fromUser === user.id && !x.body.plan).map((x) => ({ persona: x.toUser, nombre: names.get(x.toUser) ?? "Ya no está en tu equipo", gid: x.body.pestana.gid, limite: x.body.limite })) }),
       })),
       cambios,
       equipo: mates.map((u) => ({ id: u.id, nombre: nameOf(u) })),
@@ -201,9 +332,11 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
    * `verificar`: celdas que deben decir algo para que el cambio valga (como «A12 = Task 598070»): se comprueban en la vista previa y su
    * fila debe seguir igual al aplicar.
    */
-  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string; verificar?: Array<{ celda: string; valor: unknown }> }, signal?: AbortSignal): Promise<SheetPreview> {
+  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string; verificar?: Array<{ celda: string; valor: unknown }>; insertar?: PlanInsert[] }, signal?: AbortSignal): Promise<SheetPreview> {
     const { sheet, tab } = await find(user, q.hoja, q.pestana);
-    if (!q.cambios.length) throw expected("No hay celdas para cambiar.", 400);
+    const insertar = q.insertar ?? [];
+    if (!q.cambios.length && !insertar.length) throw expected("No hay celdas para cambiar.", 400);
+    if (insertar.length && !sheet.excel && ((await store.bridge(user.id))?.body.version ?? 0) < PLAN_BRIDGE) throw expected(NEW_BRIDGE, 409);
     const cells = new Map<string, { f: number; c: number; input: CellInput }>();
     for (const x of q.cambios) {
       const at = parseCell(String(x.celda ?? ""));
@@ -217,7 +350,8 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       if (!at || v.valor === undefined || v.valor === null) throw expected(`Para verificar, di la celda (como A12) y lo que debe decir.`, 400);
       return { ...at, valor: String(v.valor).slice(0, 300) };
     });
-    const r = await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f)])] }, signal);
+    const anchors = insertar.flatMap((x) => [x.despues, x.despues + 1, ...x.filas.map((y) => y.como)]);
+    const r = await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f), ...anchors])] }, signal);
     const rows = new Map(r.filas.map((x) => [x.n, x]));
     const header = (c: number) => r.encabezados[c - 1]?.trim() ?? "";
     const { limite } = tab;
@@ -252,15 +386,24 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       const who = row.v.map((v, i) => (i + 1 === c ? "" : (row.t[i + 1] ?? (typeof v === "string" ? v : "")))).find((v) => v.trim());
       resumen.push(`${a1}${header(c) ? ` · ${header(c)}` : ""}${who ? ` · ${who.slice(0, 60)}` : ""}: ${show(antes, row.t[c] ?? (antes.formula ? String(value) : undefined))} → ${despues.tipo === "formula" ? String(despues.valor) : show(despues)}`);
     }
-    if (!celdas.length) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
+    for (const x of insertar) {
+      for (const n of [x.despues, ...x.filas.map((y) => y.como)]) {
+        const row = rows.get(n);
+        if (n <= tab.encabezado || !row || "ajena" in row) throw expected(`La fila ${n} no es tuya: no se agregan filas ahí.`, 403);
+      }
+      const lines = x.filas.map((y) => newRowLine(y, r.encabezados));
+      resumen.push(`${x.filas.length === 1 ? "Fila nueva" : `${x.filas.length} filas nuevas`} después de la ${x.despues}, con el formato y las fórmulas de la ${[...new Set(x.filas.map((y) => y.como))].join(" y la ")}: ${lines.join(" | ")}`);
+    }
+    if (!celdas.length && !insertar.length) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
     const change: Change = {
       archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas),
-      huellas: Object.fromEntries([...new Set([...used((x) => x.f), ...checks.map((x) => x.f)])].map((f) => [f, (rows.get(f) as SheetReadRow).h])),
+      huellas: Object.fromEntries([...new Set([...used((x) => x.f), ...checks.map((x) => x.f), ...anchors])].map((f) => [f, (rows.get(f) as SheetReadRow).h])),
       ...(checks.length ? { verificar: checks } : {}),
       ...(r.md5 ? { excel: { md5: r.md5 } } : {}),
       titulos: Object.fromEntries(tab.encabezado ? used((x) => x.c).map((c) => [c, r.encabezados[c - 1] ?? ""]) : []),
       hoja: r.titulo, pestana: r.pestana, resumen, avisos, ...(q.deshace ? { deshace: q.deshace } : {}),
+      ...(insertar.length ? { insertar } : {}),
     };
     const id = await store.addGoogleTask(user.id, "hoja_aplicar", "propuesta", change);
     return { id, snapshotHash: hashOf(change), resumen: [`${sheet.excel ? "Excel en Drive" : "Hoja"} «${r.titulo}», pestaña «${r.pestana}»`, ...resumen, ...checks.map((v) => `Comprobado: ${columnName(v.c)}${v.f} dice «${v.valor}»`)], avisos: [...avisos, ...(sheet.excel ? ["Se guarda como versión nueva del mismo archivo en Drive; antes y después se compara celda por celda."] : [])] };
@@ -271,6 +414,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const t = await store.googleTask(user.id, id);
     if (!t || t.kind !== "hoja_aplicar" || t.status !== "hecha") throw expected("Ese cambio no existe o no se aplicó.", 404);
     const b = t.body as Change;
+    if (b.insertar?.length) throw expected("Un cambio que agregó filas se deshace en la hoja: borra esas filas allá.", 409);
     const p = await prepare(user, { hoja: `https://docs.google.com/spreadsheets/d/${b.archivo}/edit`, pestana: b.pestana, deshace: id, formulas: b.formulas, cambios: b.celdas.map((x) => ({ celda: `${columnName(x.c)}${x.f}`, ...(x.antes.formula ? { formula: x.antes.formula } : { exacto: { tipo: x.antes.tipo, valor: x.antes.valor } }) })) }, signal);
     const now = (await store.googleTask(user.id, p.id))!.body as Change;
     const moved = b.celdas.filter((x) => x.despues.tipo !== "formula" && !now.celdas.some((y) => y.f === x.f && y.c === x.c && JSON.stringify(y.antes.valor) === JSON.stringify(x.despues.valor)));
@@ -334,5 +478,5 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     await store.audit(user.id, "sheets.confirm", quedo ? "quedó" : "no quedó");
   };
 
-  return { view, link, confirm, setShares, read, prepare, prepareUndo, apply, changes, uncertain, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
+  return { view, link, confirm, setShares, read, prepare, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
 }

@@ -102,6 +102,8 @@ aplicación de la misma máquina ya use el 443: a ella se sigue llegando igual d
 Calendar, correos del día y hojas de cálculo de cada persona, sin costo y sin Google Cloud. Si Linky está publicada en internet se
 actualiza siempre; por un túnel o en la red interna, mientras cada persona la tiene abierta. Se publica una vez desde **Personas → Plataforma → Puente de Google**, donde están los pasos y el código;
 ahí mismo se ve cuántas personas están conectadas. Permisos, cuotas, hojas y prueba: [PUENTE-DE-GOOGLE.md](PUENTE-DE-GOOGLE.md).
+El [plan del área](MANUAL-DE-USO.md#plan-de-trabajo-del-área) (pestañas por persona y filas nuevas) necesita la versión 4 del puente:
+al actualizar Linky, publica la versión nueva del script en el mismo proyecto y cada persona pulsa **Volver a conectar Google**.
 
 ### Videos de evidencia
 

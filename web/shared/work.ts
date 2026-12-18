@@ -4,8 +4,11 @@
  *
  * Una automatización es «cuándo» + «qué hacer». Cuándo: un día y hora, ciertos días de la semana, cuando una HU o Task
  * cambia de estado o cuando llega una solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks,
- * escribir en una hoja de cálculo, pedirle algo al asistente, atender la solicitud con los criterios del líder o armar la
- * «Revisión Azure» del equipo.
+ * escribir en una hoja de cálculo, mantener la pestaña de la persona en el plan del área, crear las pestañas del plan (líder),
+ * pedirle algo al asistente, atender la solicitud con los criterios del líder o armar la «Revisión Azure» del equipo.
+ *
+ * Las que usan IA (atender solicitudes y pedirle algo a Linky) llevan «Reglas para la IA»: qué sabe, qué puede tocar y qué formato
+ * sigue. Las escribe quien la crea (el líder, en las de su equipo) y la IA las recibe tal cual, separadas de lo que escribe la persona.
  */
 import { z } from "zod";
 import { holidayName } from "../../agent/lib/ripor/holidays.js";
@@ -47,8 +50,8 @@ export const whenSchema = z.discriminatedUnion("tipo", [
     objeto: z.enum(["task", "hu"]).default("task"),
     persona: z.string().trim().min(1).max(LIMITS.emailChars).default("yo"),
     items: z.array(item).max(100, { error: MSG.invalid }).default([]),
-    /** A qué estado pasa y, si se dice, desde cuál. */
-    a: z.enum(WORK_PHASES, { error: "Elige a qué estado pasa." }),
+    /** A qué estado pasa y, si se dice, desde cuál. Sin `a`: cualquier cambio de estado, y también una nueva. */
+    a: z.enum(WORK_PHASES, { error: "Elige a qué estado pasa." }).optional(),
     de: z.enum(WORK_PHASES).optional(),
   }),
 ]);
@@ -79,6 +82,34 @@ export const changesSchema = z
   })
   .refine((c) => Object.values(c).some((v) => v !== undefined && (!Array.isArray(v) || v.length > 0)), { error: "Di qué debe cambiar." });
 
+/** Lo que una automatización con IA puede crear o cambiar. Borrar, nunca. */
+export const AI_CAN = { crearHu: "Crear HU", clonarHu: "Clonar una HU que ya existe", crearTask: "Crear Tasks en una HU que ya existe", pestana: "Crear la pestaña de la persona en el plan del área (desde la pestaña modelo)" } as const;
+const longText = (max: number) => z.string().trim().max(max, { error: MSG.tooLong(max) }).default("");
+/**
+ * «Reglas para la IA»: lo que sabe (contexto del área), lo que puede tocar y el formato que sigue. Visibles para el equipo del líder
+ * (solo lectura); la IA las recibe como reglas, nunca lo que escribe la persona.
+ */
+export const aiRulesSchema = z.object({
+  contexto: longText(4_000),
+  puede: z.object({ crearHu: z.boolean().default(true), clonarHu: z.boolean().default(false), crearTask: z.boolean().default(true), pestana: z.boolean().default(false) }).default({ crearHu: true, clonarHu: false, crearTask: true, pestana: false }),
+  formato: z
+    .object({
+      /** Cómo se escribe el título de una HU (p. ej. HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>, que diga QUÉ se desarrolla). */
+      tituloHu: longText(1_000),
+      /** Centro de costo que lleva el título. */
+      ceco: z.string().trim().max(20, { error: MSG.tooLong(20) }).default(""),
+      /** La Feature bajo la que va la HU. */
+      feature: z.number({ error: MSG.invalid }).int().positive().max(2_147_483_647).nullable().default(null),
+      descripcionHu: longText(1_000),
+      tituloTask: longText(1_000),
+      /** Cómo se escriben las filas en la hoja del plan (además del formato que definió el líder en la hoja). */
+      hoja: longText(1_000),
+    })
+    .default({ tituloHu: "", ceco: "", feature: null, descripcionHu: "", tituloTask: "", hoja: "" }),
+});
+export type AiRules = z.infer<typeof aiRulesSchema>;
+export const EMPTY_AI_RULES: AiRules = aiRulesSchema.parse({});
+
 export const doSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("recordar"), texto: text(500) }),
   /** `que`: a cuáles; con «cuando cambie de estado», las que cambiaron. */
@@ -95,7 +126,11 @@ export const doSchema = z.discriminatedUnion("tipo", [
     buscar: z.object({ columna: text(120), contiene: text(300).default("{numero}") }),
     poner: z.array(z.object({ columna: text(120), valor: z.string().trim().max(500, { error: MSG.tooLong(500) }) })).min(1, { error: "Di qué poner." }).max(10, { error: MSG.invalid }),
   }),
-  z.object({ tipo: z.literal("pedido"), texto: text(4_000) }),
+  z.object({ tipo: z.literal("pedido"), texto: text(4_000), reglas: aiRulesSchema.optional() }),
+  /** Mantener la pestaña propia del plan del área al día con las HU y Tasks (filas, estados por semana y número de Task). */
+  z.object({ tipo: z.literal("plan") }),
+  /** Líder: crear desde la pestaña modelo la pestaña de quien de su equipo aún no tiene (o de las personas elegidas). */
+  z.object({ tipo: z.literal("pestanas"), personas: z.array(id).max(200).default([]) }),
   /** «Revisión Azure» del equipo (líder y admin): se arma a su hora y queda como vista previa; aún no se publica. */
   z.object({ tipo: z.literal("revision") }),
   z.object({
@@ -113,6 +148,7 @@ export const doSchema = z.discriminatedUnion("tipo", [
     etiquetas: z.array(tag).max(10).default([]),
     /** Crear también las Tasks que la solicitud describa. */
     conTasks: z.boolean().default(false),
+    reglas: aiRulesSchema.default(EMPTY_AI_RULES),
   }),
 ]);
 
@@ -129,6 +165,7 @@ export const automationSchema = z
     hasta: day.nullable().default(null),
   })
   .refine((a) => (a.cuando.tipo === "solicitud") === (a.hacer.tipo === "solicitud"), { error: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] })
+  .refine((a) => a.cuando.tipo !== "cambio" || Boolean(a.cuando.a) || a.hacer.tipo === "plan", { error: "Elige a qué estado pasa.", path: ["cuando", "a"] })
   .refine((a) => a.cuando.tipo === "cambio" || (a.hacer.tipo !== "azure" && a.hacer.tipo !== "hoja") || Boolean(a.hacer.que), { error: "Elige al menos una HU o Task.", path: ["hacer", "que"] })
   .refine((a) => !a.desde || !a.hasta || a.desde <= a.hasta, { error: "La fecha final va después de la inicial.", path: ["hasta"] });
 
@@ -227,6 +264,8 @@ export type AutomationTemplate = {
 export type TemplatesView = { plantillas: AutomationTemplate[]; /** Puede compartir las suyas con su equipo. */ comparte: boolean };
 
 export type AutomationsView = { automatizaciones: Automation[]; zona: string; /** Hay un proveedor de IA conectado. */ ia: boolean };
+/** Las reglas con que el líder atiende las solicitudes de quien mira (solo lectura). */
+export type LeaderRulesView = { automatizacion: string; criterios: string; criteriosTask: string; modo: "crear" | "preparar"; sprint: string; etiquetas: string[]; reglas: AiRules };
 
 // ---- personas y mensajes
 export type PersonRef = {
@@ -259,7 +298,7 @@ export type PeopleView = {
   sinLeer: number;
 };
 /** `atiende`: es el líder de quien mira y tiene una regla activa que revisa sus solicitudes al llegar. */
-export type PeopleConversation = { persona: PersonRef; mensajes: PeopleMessage[]; hayMas: boolean; atiende?: boolean };
+export type PeopleConversation = { persona: PersonRef; mensajes: PeopleMessage[]; hayMas: boolean; atiende?: boolean; /** Con `atiende`: las reglas con que se revisan sus solicitudes. */ reglas?: LeaderRulesView };
 
 // ---- avisos
 export type NoticeKind = "mensaje" | "solicitud" | "recordatorio" | "automatizacion" | "cuenta";

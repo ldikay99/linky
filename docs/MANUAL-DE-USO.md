@@ -18,11 +18,12 @@ si algo falla, al [procedimiento de soporte](SOPORTE.md).
 11. [Documentos](#documentos)
 12. [Mensajes](#mensajes)
 13. [Automatizaciones](#automatizaciones)
-14. [Avisos](#avisos)
-15. [Alertas](#alertas)
-16. [Reglas del área en Azure](#reglas-del-área-en-azure)
-17. [Reglas de la jornada](#reglas-de-la-jornada)
-18. [Preguntas frecuentes](#preguntas-frecuentes)
+14. [Plan de trabajo del área](#plan-de-trabajo-del-área)
+15. [Avisos](#avisos)
+16. [Alertas](#alertas)
+17. [Reglas del área en Azure](#reglas-del-área-en-azure)
+18. [Reglas de la jornada](#reglas-de-la-jornada)
+19. [Preguntas frecuentes](#preguntas-frecuentes)
 
 ## Qué es Linky
 
@@ -620,13 +621,16 @@ tuya y la cambias como cualquier otra. Si a la plantilla le falta algo (una que 
 | **Mover o cambiar HU y Tasks** | Cambia estado, sprint, persona, etiquetas o agrega un comentario a las HU o Tasks que cumplan lo que eliges | Pasar a En curso las Tasks que empiezan hoy |
 | **Actualizar una hoja de cálculo** | Sin IA: por cada HU o Task, busca las filas donde una columna tenga su número (o su título) y pone los valores que digas. La hoja se vincula antes en **Conectores › Google › Hojas de cálculo** | Poner la columna Avance en 2 cuando una Task pase a Entregado |
 | **Pedirle algo a Linky** | Corre como un chat más, con tus mismos permisos | Un resumen del sprint los lunes |
-| **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios | Crear la HU o la Task si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
+| **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios y tus **Reglas para la IA** | Crear la HU o la Task si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
+| **Mantener mi pestaña del plan** | Sin IA: pone al día tu pestaña del [plan del área](#plan-de-trabajo-del-área) con tus HU y Tasks | Al pasar una Task a En curso, su semana queda en 3 |
+| **Crear las pestañas del plan** | Solo líder, admin y owner. Sin IA: crea desde la pestaña modelo la pestaña de quien llega a tu equipo | Cada mañana a las 7:30 |
 
 **Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora (de Colombia) y, si quieres, **Saltar
 los festivos de Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Si eliges **Una vez**
 un sábado, domingo o festivo, el editor lo dice y corre igual. Las de solicitud corren cuando llega una.
 Con **Cuando cambie de estado** eliges qué mirar (tus Tasks o HU del sprint en curso; un líder, también las de su equipo) y a
-qué estado pasan; lo que hace se aplica a las que cambiaron. Linky lo revisa cada pocos minutos, y en seguida si el cambio
+qué estado pasan; lo que hace se aplica a las que cambiaron. **Mantener mi pestaña del plan** corre con cualquier cambio de tus
+Tasks, también cuando aparece una nueva. Linky lo revisa cada pocos minutos, y en seguida si el cambio
 lo hizo Linky; cada cambio corre una sola vez.
 
 **Permisos.**
@@ -652,6 +656,18 @@ personas; sin ninguna, atiende a todo tu equipo. Necesita un proveedor de IA con
 para hacerlas a mano. Lo demás, o lo que no se pudo resolver, le queda al líder en **Mensajes**. El
 historial de la automatización guarda cada revisión: de quién era, qué faltaba y qué se creó.
 
+**Reglas para la IA.** Las automatizaciones que usan IA (atender solicitudes y pedirle algo a Linky) tienen esta sección, que la IA
+recibe tal cual, aparte de lo que escribe la persona:
+
+| Parte | Qué va | Ejemplo |
+|---|---|---|
+| **Qué sabe** | El contexto del área: lo que la IA da por sabido y no pregunta | «Área de datos: tableros y consultas para servicio al cliente» |
+| **Qué puede tocar** | Crear HU, clonar una HU que ya existe, crear Tasks en una HU que ya existe y crear la pestaña del plan de quien pide. **Nunca borra** | Sin «Clonar», una solicitud de clonar te queda en Mensajes |
+| **Formato a seguir** | Título de la HU (que diga **qué** se desarrolla), CECO, Feature, descripción, título de cada Task, filas de la hoja; en solicitudes, también sprint y etiquetas | `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, CECO 242 |
+
+Tu equipo ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de tu líder para tus solicitudes**). Con **Crear la
+pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su HU o su Task.
+
 **Editor.** Después de elegir el tipo, **Antes de guardar** pide un **Nombre** (opcional) y termina con **Guardar y
 activar** o **Guardar cambios**. Si hay un proveedor de IA conectado, en la parte baja de la lista puedes describirla en
 una frase y pulsar **Que Linky la cree**.
@@ -666,6 +682,35 @@ una frase y pulsar **Que Linky la cree**.
 - Si Linky estuvo apagado más de una hora a la hora de una automatización, no corre sola: queda en **No corrió** y decides
   si la ejecutas con **Ejecutar ahora**. Un recordatorio sí te llega, con la nota de que llegó tarde. Si se perdieron
   varias veces, queda una sola y sigue en su próxima fecha.
+
+## Plan de trabajo del área
+
+El plan del área es una hoja de Google o un Excel en Drive con **una pestaña por persona**: una fila de **Hito** por HU (su número va
+en Observación) y, debajo, una fila de **Tarea** por Task («- Tarea: <número>. …»), con columnas de semanas donde cada celda dice
+cómo va esa semana. Linky mantiene la pestaña de cada persona sin que nadie la llene a mano.
+
+**El líder** (o admin), en **Conectores › Google › Hojas de cálculo**, vincula la hoja y abre **Plan del área**:
+
+1. Elige la **Pestaña modelo** (la que copian las demás: títulos, una fila de Hito y una de Tarea, vacías, con su formato y sus
+   fórmulas) y pulsa **Proponer formato**. Linky reconoce cada columna por su título y las semanas por S1, S2… bajo los meses.
+2. Revisa **Qué columna es qué**, cómo se escriben Hito y Tarea en la columna Tipo, las **Semanas** (desde, hasta y el lunes de la
+   primera) y los códigos: **1** planeado, **3** en curso, **2** terminado, **0** atrasado. **Guardar formato**.
+3. En **Crear la pestaña de una persona** elige a alguien de su equipo y el nombre: Linky copia la pestaña modelo en la misma hoja y
+   se la comparte. Desde la lista **Pestañas del plan** las renombra o las borra (pide confirmación). La modelo no se borra.
+
+**Cada persona** ve **Tu pestaña del plan** con el formato que definió su líder y usa la plantilla **Mantener mi pestaña del plan**.
+Con cada cambio de sus Tasks, Linky:
+
+| Cuando | En su pestaña |
+|---|---|
+| Se crea una Task | Su fila bajo el Hito de su HU: usa una fila de Tarea vacía o agrega una al final del bloque, con el formato y las fórmulas de las otras; las sumas del Hito y el avance general la incluyen |
+| Su HU no tiene Hito | El Hito (con el número de la HU) y sus Tareas, después del último bloque |
+| Pasa a En curso, se entrega o se vence | El código en las semanas que dura, y el del Hito según sus Tareas |
+| Hay una fila con el título de la Task y sin número | Le escribe la Observación con el número |
+
+Cada cambio muestra el antes y el después y, en modo Normal, espera tu permiso; antes de escribir comprueba que las filas sigan como
+se vieron y, después, que solo cambió lo aprobado (si no, lo devuelve como estaba). En tu pestaña puedes cambiar lo que quieras;
+crear, renombrar o borrar pestañas es solo del líder.
 
 ## Avisos
 

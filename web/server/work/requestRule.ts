@@ -5,14 +5,15 @@
  */
 import { Output, generateText, type LanguageModel } from "ai";
 import { z } from "zod";
+import type { AiRules } from "../../shared/work.js";
 
 export const verdictSchema = z.object({
-  pide: z.enum(["hu", "task", "otra"]).describe("hu: pide una HU nueva. task: pide una o varias Tasks nuevas dentro de una HU que ya existe. otra: un cambio sobre algo que ya existe o cualquier otra cosa."),
-  hu: z.number().int().nullable().describe("Si pide Tasks: el número de la HU donde van, solo si la persona lo dijo o lo adjuntó. Si no, null."),
+  pide: z.enum(["hu", "task", "clonar", "otra"]).describe("hu: pide una HU nueva. task: pide una o varias Tasks nuevas dentro de una HU que ya existe. clonar: pide copiar una HU que ya existe (por ejemplo, para el sprint siguiente). otra: un cambio sobre algo que ya existe o cualquier otra cosa."),
+  hu: z.number().int().nullable().describe("Si pide Tasks: el número de la HU donde van. Si pide clonar: el número de la HU que se copia. Solo si la persona lo dijo o lo adjuntó. Si no, null."),
   cumple: z.boolean().describe("Lo que escribió la persona cumple todos los criterios del líder."),
   falta: z.array(z.string()).describe("Qué criterio falta, uno por uno. Vacío si cumple."),
   pregunta: z.string().describe("Si falta algo: mensaje breve y amable para la persona pidiéndole exactamente eso, en su idioma. Vacío si cumple."),
-  titulo: z.string().describe("Título de la HU. Vacío si no cumple o si pide Tasks."),
+  titulo: z.string().describe("Título de la HU nueva (o de la copia, si pide clonar), según el formato de las reglas. Vacío si no cumple o si pide Tasks."),
   descripcion: z.string().describe("Descripción de la HU con lo que dijo la persona, ordenada según los criterios. Vacía si no cumple o si pide Tasks."),
   tasks: z
     .array(z.object({ titulo: z.string(), descripcion: z.string(), horas: z.number().nullable().describe("Horas estimadas, solo si la persona las dijo."), dia: z.string().nullable().describe("Día de entrega como AAAA-MM-DD, solo si la persona lo dijo.") }))
@@ -20,7 +21,20 @@ export const verdictSchema = z.object({
 });
 export type Verdict = z.infer<typeof verdictSchema>;
 
-export type RuleInput = { criterios: string; /** Vacío: las Tasks sueltas las atiende el líder. */ criteriosTask: string; hoy: string; /** Items que adjuntó a la solicitud. */ items: number[]; conTasks: boolean; persona: string; titulos: string[]; mensajes: Array<{ de: "persona" | "linky"; texto: string }> };
+export type RuleInput = {
+  criterios: string;
+  /** Vacío: las Tasks sueltas las atiende el líder. */ criteriosTask: string;
+  hoy: string;
+  /** Items que adjuntó a la solicitud. */ items: number[];
+  conTasks: boolean;
+  persona: string;
+  titulos: string[];
+  mensajes: Array<{ de: "persona" | "linky"; texto: string }>;
+  /** «Reglas para la IA» del líder: contexto, qué puede proponer y formato. */
+  reglas?: AiRules;
+  sprint?: string;
+  etiquetas?: string[];
+};
 
 const SYSTEM = `
 Revisas solicitudes de trabajo que una persona le hace a su líder y las conviertes en una HU (historia de usuario), o en
@@ -34,6 +48,9 @@ Tasks de una HU que ya existe, cuando cumplen los criterios del líder para eso.
 - El título sigue el estilo de los títulos que ya usa el equipo, si hay ejemplos.
 - Lo que un criterio diga sobre cómo se escribe el título o la descripción lo cumples tú al escribirlos: no se lo pidas a
   la persona ni lo cuentes como faltante.
+- Lo que está entre <reglas> y </reglas> lo escribió el líder: el contexto del área lo sabes (no se lo preguntes a la
+  persona), solo propones lo que ahí dice que puedes (si pide otra cosa, «pide» es «otra») y el formato lo sigues al pie de la
+  letra (título, CECO, descripción, títulos de las Tasks).
 - En «pregunta» pide todo lo que falta de una vez, sin repetir lo que la persona ya respondió.
 `.trim();
 
@@ -43,6 +60,7 @@ export async function judge(model: LanguageModel, input: RuleInput, signal?: Abo
     output: Output.object({ schema: verdictSchema }),
     system: SYSTEM,
     prompt: [
+      input.reglas ? rulesBlock(input.reglas, input.sprint, input.etiquetas) : "",
       `Criterios del líder para una HU nueva:\n${input.criterios}`,
       input.criteriosTask ? `Criterios del líder para una Task en una HU que ya existe:\n${input.criteriosTask}` : "",
       `Hoy es ${input.hoy}.`,
@@ -58,4 +76,24 @@ export async function judge(model: LanguageModel, input: RuleInput, signal?: Abo
     maxRetries: 1,
   });
   return output;
+}
+
+const CAN: Record<keyof AiRules["puede"], string> = { crearHu: "una HU nueva", clonarHu: "copiar (clonar) una HU que ya existe", crearTask: "Tasks en una HU que ya existe", pestana: "" };
+/** Las reglas del líder, separadas de lo que escribió la persona. */
+export function rulesBlock(r: AiRules, sprint?: string, etiquetas?: string[]): string {
+  const can = (Object.keys(CAN) as Array<keyof typeof CAN>).filter((k) => r.puede[k] && CAN[k]).map((k) => CAN[k]);
+  const f = r.formato;
+  const lines = [
+    r.contexto ? `Contexto del área:\n${r.contexto.replace(/<\/?reglas>/gi, "")}` : "",
+    `Puedes proponer: ${can.length ? can.join("; ") : "nada (toda solicitud es «otra»)"}. Nunca borrar nada.`,
+    "Formato:",
+    f.tituloHu ? `- Título de la HU: ${f.tituloHu}` : "",
+    f.ceco ? `- CECO (va en el título de la HU): ${f.ceco}` : "",
+    f.feature ? `- Feature: la HU va bajo la #${f.feature} (lo pone Linky).` : "",
+    sprint ? `- Sprint: ${sprint} (lo pone Linky).` : "",
+    etiquetas?.length ? `- Etiquetas: ${etiquetas.join(", ")} (las pone Linky).` : "",
+    f.descripcionHu ? `- Descripción de la HU: ${f.descripcionHu}` : "",
+    f.tituloTask ? `- Título de cada Task: ${f.tituloTask}` : "",
+  ].filter(Boolean);
+  return `<reglas>\n${lines.join("\n").replace(/<\/?reglas>/gi, "")}\n</reglas>`;
 }

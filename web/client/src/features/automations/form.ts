@@ -1,5 +1,5 @@
 /** El editor como lo llena la persona, y su paso a lo que valida y guarda el servidor (shared/work.ts). */
-import type { Automation, AutomationDraft, WorkPhase } from "../../../../shared/work";
+import { EMPTY_AI_RULES, aiRulesSchema, type AiRules, type Automation, type AutomationDraft, type WorkPhase } from "../../../../shared/work";
 import { EXAMPLE_TASK_CRITERIA } from "../messages/criteria";
 import { changeWords, doWords } from "./words";
 
@@ -12,8 +12,8 @@ export type Form = {
   clase: Kind | null;
   texto: string;
   cuando: "una_vez" | "semanal" | "cambio";
-  /** «Cuando cambie de estado»: qué se mira y a qué estado pasa. */
-  cambio: { objeto: "task" | "hu"; persona: string; a: WorkPhase; de: WorkPhase | "" };
+  /** «Cuando cambie de estado»: qué se mira y a qué estado pasa (vacío: cualquier cambio, solo para el plan). */
+  cambio: { objeto: "task" | "hu"; persona: string; a: WorkPhase | ""; de: WorkPhase | "" };
   /** Escribir en una hoja: dónde, qué filas y qué poner. */
   hoja: { hoja: string; pestana: string; columna: string; contiene: string; poner: Array<{ columna: string; valor: string }>; solo: WorkPhase | "" };
   dia: string;
@@ -37,7 +37,18 @@ export type Form = {
   sprint: string;
   etiquetas: string;
   conTasks: boolean;
+  /** «Reglas para la IA» (atender solicitudes y pedirle algo a Linky). */
+  reglas: AiRules;
+  /** Crear las pestañas del plan: de quiénes (vacío: quien aún no tenga). */
+  pestanasPersonas: string[];
   activa: boolean;
+};
+
+/** ¿Hay alguna regla escrita o un permiso distinto del de partida? */
+export const hasRules = (r: AiRules) => Boolean(r.contexto.trim() || Object.values(r.formato).some((v) => (typeof v === "string" ? v.trim() : v)) || JSON.stringify(r.puede) !== JSON.stringify(EMPTY_AI_RULES.puede));
+const cloneRules = (r?: unknown): AiRules => {
+  const p = aiRulesSchema.safeParse(r ?? {});
+  return p.success ? p.data : structuredClone(EMPTY_AI_RULES);
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");
@@ -53,7 +64,7 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
     clase: h?.tipo ?? null,
     texto: "",
     cuando: c?.tipo === "una_vez" ? "una_vez" : c?.tipo === "semanal" ? "semanal" : c?.tipo === "cambio" ? "cambio" : "una_vez",
-    cambio: c?.tipo === "cambio" ? { objeto: c.objeto ?? "task", persona: c.persona ?? "yo", a: c.a, de: c.de ?? "" } : { objeto: "task", persona: "yo", a: "entregado", de: "" },
+    cambio: c?.tipo === "cambio" ? { objeto: c.objeto ?? "task", persona: c.persona ?? "yo", a: c.a ?? "", de: c.de ?? "" } : { objeto: "task", persona: "yo", a: "entregado", de: "" },
     hoja: { hoja: "", pestana: "", columna: "Observación", contiene: "{numero}", poner: [{ columna: "", valor: "" }], solo: "" },
     dia: c?.tipo === "una_vez" ? c.dia : ymd(now),
     hora: c && (c.tipo === "una_vez" || c.tipo === "semanal") ? c.hora : `${pad(now.getHours())}:00`,
@@ -74,6 +85,8 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
     sprint: "actual",
     etiquetas: "",
     conTasks: false,
+    reglas: cloneRules(h?.tipo === "solicitud" || h?.tipo === "pedido" ? h.reglas : undefined),
+    pestanasPersonas: h?.tipo === "pestanas" ? [...(h.personas ?? [])] : [],
     activa: a?.activa ?? true,
   };
   if (h?.tipo === "recordar" || h?.tipo === "pedido") f.texto = h.texto;
@@ -92,7 +105,20 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
 /** Sin nombre escrito, lo dice lo que hace. */
 export function autoName(d: AutomationDraft): string {
   const h = d.hacer;
-  const s = h.tipo === "azure" ? changeWords(h.cambios) : h.tipo === "solicitud" ? "Atender solicitudes de mi equipo" : h.tipo === "revision" ? "Revisión Azure del equipo" : h.tipo === "hoja" ? `Actualizar la hoja ${h.hoja}` : h.texto;
+  const s =
+    h.tipo === "azure"
+      ? changeWords(h.cambios)
+      : h.tipo === "solicitud"
+        ? "Atender solicitudes de mi equipo"
+        : h.tipo === "revision"
+          ? "Revisión Azure del equipo"
+          : h.tipo === "hoja"
+            ? `Actualizar la hoja ${h.hoja}`
+            : h.tipo === "plan"
+              ? "Mantener mi pestaña del plan"
+              : h.tipo === "pestanas"
+                ? "Crear las pestañas del plan"
+                : h.texto;
   return (s || doWords(h)).replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
@@ -113,9 +139,13 @@ export function toDraft(f: Form): AutomationDraft {
           },
         }
       : f.clase === "solicitud"
-        ? { tipo: "solicitud", criterios: f.criterios, criteriosTask: f.atiendeTasks ? f.criteriosTask : "", modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks }
+        ? { tipo: "solicitud", criterios: f.criterios, criteriosTask: f.atiendeTasks ? f.criteriosTask : "", modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks, reglas: f.reglas }
         : f.clase === "revision"
           ? { tipo: "revision" }
+          : f.clase === "plan"
+            ? { tipo: "plan" }
+            : f.clase === "pestanas"
+              ? { tipo: "pestanas", personas: f.pestanasPersonas }
           : f.clase === "hoja"
             ? {
                 tipo: "hoja",
@@ -126,20 +156,24 @@ export function toDraft(f: Form): AutomationDraft {
                 buscar: { columna: f.hoja.columna, contiene: f.hoja.contiene || "{numero}" },
                 poner: f.hoja.poner.filter((p) => p.columna.trim()),
               }
-            : { tipo: f.clase === "pedido" ? "pedido" : "recordar", texto: f.texto };
+            : f.clase === "pedido"
+              ? { tipo: "pedido", texto: f.texto, ...(hasRules(f.reglas) ? { reglas: f.reglas } : {}) }
+              : { tipo: "recordar", texto: f.texto };
   const draft: AutomationDraft = {
     nombre: f.nombre.trim(),
     cuando:
       f.clase === "solicitud"
         ? { tipo: "solicitud" }
-        : f.cuando === "cambio"
-          ? { tipo: "cambio", objeto: f.cambio.objeto, persona: f.cambio.persona, a: f.cambio.a, ...(f.cambio.de ? { de: f.cambio.de } : {}) }
+        : f.cuando === "cambio" && f.clase === "plan"
+          ? { tipo: "cambio", objeto: "task", persona: "yo" }
+          : f.cuando === "cambio"
+            ? { tipo: "cambio", objeto: f.cambio.objeto, persona: f.cambio.persona, ...(f.cambio.a ? { a: f.cambio.a } : {}), ...(f.cambio.de ? { de: f.cambio.de } : {}) }
           : f.cuando === "una_vez"
             ? { tipo: "una_vez", dia: f.dia, hora: f.hora }
             : { tipo: "semanal", dias: f.dias, hora: f.hora, saltarFestivos: f.saltarFestivos },
     hacer,
     activa: f.activa,
-    sinPreguntar: (f.clase === "azure" || f.clase === "hoja") && f.sinPreguntar,
+    sinPreguntar: (f.clase === "azure" || f.clase === "hoja" || f.clase === "plan" || f.clase === "pestanas") && f.sinPreguntar,
     desde: f.desde || null,
     hasta: f.hasta || null,
   };

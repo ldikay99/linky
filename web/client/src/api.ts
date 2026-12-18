@@ -12,6 +12,7 @@ import type { Automation, AutomationDraft, AutomationRun, AutomationTemplate, Au
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import type { BridgeSetup, BridgeStatus, BrowserLap, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
+import type { PlanFormatInput, PlanSuggestion, PlanTabAction } from "../../shared/plan";
 import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, FileVersion, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit, LoginAttemptEntry } from "../../shared/protocol";
 
 let csrf = "";
@@ -188,6 +189,10 @@ export const api = {
   linkSheet: (enlace: string) => request<SheetView>("POST", "/api/sheets", { enlace }),
   unlinkSheet: (id: string) => request<{ ok: true }>("DELETE", `/api/sheets/${id}`),
   shareSheet: (id: string, body: { personas: Array<{ persona: string; gid: number; encabezado: number; limite: SheetLimit }> }) => request<SheetsView>("PUT", `/api/sheets/${id}/shares`, body),
+  suggestPlan: (id: string, gid: number) => request<PlanSuggestion>("GET", `/api/sheets/${id}/plan/sugerido?gid=${gid}`),
+  savePlan: (id: string, formato: PlanFormatInput) => request<SheetView>("PUT", `/api/sheets/${id}/plan`, { formato }),
+  removePlan: (id: string) => request<SheetView>("DELETE", `/api/sheets/${id}/plan`),
+  planTab: (id: string, body: PlanTabAction) => request<SheetView>("POST", `/api/sheets/${id}/plan/pestanas`, body),
   undoSheetChange: (id: string) => request<SheetPreview>("POST", `/api/sheets/changes/${id}/undo`, {}),
   applySheetChange: (id: string, snapshot: string) => request<{ ok: true }>("POST", `/api/sheets/changes/${id}/apply`, { snapshot }),
   confirmSheetChange: (id: string, quedo: boolean) => request<{ ok: true }>("POST", `/api/sheets/changes/${id}/confirm`, { quedo }),

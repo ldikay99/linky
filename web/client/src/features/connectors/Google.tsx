@@ -5,9 +5,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SheetChange, SheetLimit, SheetView, SheetsView } from "../../../../shared/puente";
 import { SheetSchemas } from "../../../../shared/puente";
+import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { useGoogle } from "../../state/googlePage";
+import { useSession } from "../../state/session";
+import { PlanMine, PlanPanel } from "./PlanPanel";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, SecretInput, Select, Spinner, Switch, useConfirm, useToast } from "../../ui/primitives";
 
@@ -135,6 +138,9 @@ export function Sheets() {
 
 function SheetItem({ sheet, team, onChanged }: { sheet: SheetView; team: SheetsView["equipo"]; onChanged: () => Promise<void> }) {
   const [sharing, setSharing] = useState(false);
+  const [planning, setPlanning] = useState(false);
+  const session = useSession();
+  const leads = Boolean(session && roleCan(session.user.role).teamView && !sheet.de);
   const confirm = useConfirm();
   const toast = useToast();
   const unlink = async () => {
@@ -147,7 +153,7 @@ function SheetItem({ sheet, team, onChanged }: { sheet: SheetView; team: SheetsV
     }
   };
   const people = sheet.personas?.length ?? 0;
-  const about = `${sheet.excel ? "Excel en Drive · " : ""}${sheet.de ? `De ${sheet.de} · ${sheet.pestanas.map((p) => `${p.nombre}: ${limitText(p.limite)}`).join(" · ")}` : `${count(sheet.pestanas.length, "pestaña", "pestañas")}${people ? ` · con ${count(people, "persona", "personas")}` : ""}`}`;
+  const about = `${sheet.excel ? "Excel en Drive · " : ""}${sheet.plan?.personas ? "Plan del área · " : ""}${sheet.de ? `De ${sheet.de} · ${sheet.pestanas.map((p) => `${p.nombre}: ${limitText(p.limite)}`).join(" · ")}` : `${count(sheet.pestanas.length, "pestaña", "pestañas")}${people ? ` · con ${count(people, "persona", "personas")}` : ""}`}`;
   return (
     <li className="sheets__item">
       <div className="sheets__head">
@@ -158,13 +164,20 @@ function SheetItem({ sheet, team, onChanged }: { sheet: SheetView; team: SheetsV
           </a>
           <small>{about}</small>
         </span>
+        {leads && (
+          <Button size="sm" variant="ghost" icon="rows" aria-expanded={planning} onClick={() => (setPlanning((v) => !v), setSharing(false))}>
+            Plan del área
+          </Button>
+        )}
         {!sheet.de && !!team.length && (
-          <Button size="sm" variant="ghost" icon="people" aria-expanded={sharing} onClick={() => setSharing((v) => !v)}>
+          <Button size="sm" variant="ghost" icon="people" aria-expanded={sharing} onClick={() => (setSharing((v) => !v), setPlanning(false))}>
             Equipo
           </Button>
         )}
         {!sheet.de && <IconButton icon="x" size="sm" label="Quitar" onClick={() => void unlink()} />}
       </div>
+      {sheet.plan?.suya && <PlanMine plan={sheet.plan} />}
+      {planning && session && <PlanPanel sheet={sheet} team={team} session={session} onChanged={onChanged} />}
       {sharing && <Shares sheet={sheet} team={team} onChanged={onChanged} />}
     </li>
   );

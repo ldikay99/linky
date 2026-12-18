@@ -6,7 +6,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import type { SessionInfo } from "../../../../shared/protocol";
 import { LIMITS } from "../../../../shared/limits";
 import { ROLE_LABEL, roleCan } from "../../../../shared/roles";
-import type { AutomationDraft, PeopleMessage, PeopleThread, PersonRef } from "../../../../shared/work";
+import type { AutomationDraft, LeaderRulesView, PeopleMessage, PeopleThread, PersonRef } from "../../../../shared/work";
+import { AiRulesView } from "../automations/AiRulesFields";
 import { api } from "../../api";
 import { useLive } from "../../state/useLive";
 import { EmptyState } from "../../ui/brand";
@@ -182,6 +183,7 @@ function Conversation({
   const [more, setMore] = useState(false);
   /** Una regla de su líder revisa las solicitudes al llegar. */
   const [attended, setAttended] = useState(false);
+  const [rules, setRules] = useState<LeaderRulesView | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [items, setItems] = useState<number[]>([]);
@@ -211,6 +213,7 @@ function Conversation({
       const r = await api.peopleMessages(other);
       keep.current = "end";
       setAttended(Boolean(r.atiende));
+      setRules(r.reglas ?? null);
       setList((old) => {
         // Se conservan los anteriores que ya había cargado.
         const first = r.mensajes[0]?.creado ?? Infinity;
@@ -350,6 +353,7 @@ function Conversation({
           <Icon name="chat" size={14} /> Linky revisa las solicitudes que le haces a {person.nombre.split(" ")[0]}: te dice qué falta y te avisa cuando la HU o la Task quede.
         </p>
       )}
+      {attended && rules && <LeaderRules rules={rules} />}
       <form
         className="talk__write"
         onSubmit={(e) => {
@@ -526,5 +530,37 @@ export function MessagesPanel({
         </div>
       </div>
     </Overlay>
+  );
+}
+
+/** Las reglas con que su líder revisa sus solicitudes: solo lectura. */
+function LeaderRules({ rules }: { rules: LeaderRulesView }) {
+  return (
+    <details className="talk__rules">
+      <summary>
+        <Icon name="shield" size={14} /> Reglas de tu líder para tus solicitudes
+      </summary>
+      <dl className="ai-rules ai-rules--view">
+        <dt>Para una HU nueva</dt>
+        <dd>{rules.criterios}</dd>
+        {rules.criteriosTask && (
+          <>
+            <dt>Para una Task en una HU que ya existe</dt>
+            <dd>{rules.criteriosTask}</dd>
+          </>
+        )}
+        <dt>Cuando cumple</dt>
+        <dd>{rules.modo === "crear" ? "Se crea en Azure a tu nombre." : "Queda lista y tu líder la aprueba."}</dd>
+        <dt>Sprint</dt>
+        <dd>{rules.sprint === "actual" ? "El que esté en curso" : rules.sprint === "siguiente" ? "El siguiente" : rules.sprint}</dd>
+        {!!rules.etiquetas.length && (
+          <>
+            <dt>Etiquetas</dt>
+            <dd>{rules.etiquetas.join(", ")}</dd>
+          </>
+        )}
+      </dl>
+      <AiRulesView value={rules.reglas} />
+    </details>
   );
 }

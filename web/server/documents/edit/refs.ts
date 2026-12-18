@@ -4,7 +4,9 @@
  */
 import { colLetter, colNumber } from "./common.ts";
 
-export type Shift = { sheet: string; axis: "row" | "col"; /** Primera fila o columna que se corre. */ at: number; /** Cuántas: negativo si se quitan. */ n: number };
+export type Shift = { sheet: string; axis: "row" | "col"; /** Primera fila o columna que se corre. */ at: number; /** Cuántas: negativo si se quitan. */ n: number; /** Al insertar, solo crecen los rangos que empiezan antes de esta fila o columna. */ crecer?: number };
+/** Si un rango que termina justo donde se inserta crece: siempre, nunca o solo si empieza antes de cierta fila o columna. */
+export type Grow = boolean | number;
 /** De un cuadro de celdas: las que sean null son «toda la fila» o «toda la columna». */
 export type Box = { c0: number | null; r0: number | null; c1: number | null; r1: number | null };
 
@@ -24,9 +26,9 @@ export const sheetName = (raw: string) => raw.replace(/!$/, "").replace(/^'([\s\
 export const quoteSheet = (s: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(s) && !/^[A-Za-z]{1,3}\d+$/.test(s) ? s : `'${s.replace(/'/g, "''")}'`);
 
 /** Un rango después de insertar o quitar. null: todo lo que nombraba se quitó. `grow`: si termina justo donde se inserta, lo incluye. */
-export function shiftSpan(lo: number, hi: number, s: Pick<Shift, "at" | "n">, grow = false): [number, number] | null {
+export function shiftSpan(lo: number, hi: number, s: Pick<Shift, "at" | "n">, grow: Grow = false): [number, number] | null {
   if (s.n > 0) {
-    if (grow && hi === s.at - 1 && lo < hi) return [lo, hi + s.n];
+    if (grow !== false && hi === s.at - 1 && lo < hi && (grow === true || lo < grow)) return [lo, hi + s.n];
     return [lo >= s.at ? lo + s.n : lo, hi >= s.at ? hi + s.n : hi];
   }
   const gone = -s.n;
@@ -36,7 +38,7 @@ export function shiftSpan(lo: number, hi: number, s: Pick<Shift, "at" | "n">, gr
 }
 
 /** Corre una referencia suelta («B2», «$A$1:C9», «A:A»). */
-export function shiftRef(ref: string, s: Shift, grow = false): string | null {
+export function shiftRef(ref: string, s: Shift, grow: Grow = false): string | null {
   const [a, b] = ref.split(":");
   const x = end(a);
   const y = b === undefined ? null : end(b);
@@ -55,11 +57,14 @@ export function shiftRef(ref: string, s: Shift, grow = false): string | null {
 const mapRefs = (formula: string, fn: (ref: string, sheet: string | null, prefix: string) => string) =>
   formula.replace(TOKEN, (whole, prefix: string | undefined, ref: string | undefined) => (ref ? fn(ref, prefix ? sheetName(prefix) : null, prefix ?? "") : whole));
 
-/** La fórmula después de correr las celdas de una hoja. `own`: la hoja donde está escrita. */
-export function shiftFormula(formula: string, own: string, s: Shift): string {
+/**
+ * La fórmula después de correr las celdas de una hoja. `own`: la hoja donde está escrita. `grow`: un rango que termina justo donde se
+ * inserta crece (como lo deja Linky en un Excel); sin él, como lo hace Google Sheets.
+ */
+export function shiftFormula(formula: string, own: string, s: Shift, grow: Grow = s.crecer ?? true): string {
   return mapRefs(formula, (ref, sheet, prefix) => {
     if ((sheet ?? own).toLowerCase() !== s.sheet.toLowerCase()) return prefix + ref;
-    const r = shiftRef(ref, s, true);
+    const r = shiftRef(ref, s, grow);
     return r === null ? `${prefix}#REF!` : prefix + r;
   });
 }

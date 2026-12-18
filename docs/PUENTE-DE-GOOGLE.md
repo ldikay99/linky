@@ -177,6 +177,18 @@ Por el navegador no se gastan activadores ni llamadas a internet. En directo, es
 | No se aplica tarde | Lo que Google no recoge en 15 minutos se vence sin escribirse |
 | Formatos, pestañas y fórmulas | No los toca. Una fórmula se reemplaza solo si la persona lo pide, y la tarjeta lo avisa |
 
+### Plan de trabajo del área
+
+La hoja del plan (de Google o un Excel en Drive) tiene una pestaña por persona ([manual](MANUAL-DE-USO.md#plan-de-trabajo-del-área)).
+Dos cosas más que en una hoja cualquiera, con la versión 4 del puente:
+
+| Qué | Quién | Cómo |
+|---|---|---|
+| Crear (copia de la pestaña modelo), renombrar o borrar una pestaña | Solo el líder, en su hoja del plan | Bajo el candado común. Comprueba que la pestaña se llame como se vio. En un Excel, el libro nuevo se compara con el anterior: solo cambió esa pestaña; si no, no se sube, y si en Drive quedó otra cosa, se restaura |
+| Filas nuevas en la pestaña de la persona | Su Linky, con su permiso | Las filas de la vista previa (la de antes, la de después y la que da el formato) deben seguir iguales. Se insertan de abajo hacia arriba con el formato y las fórmulas de su fila modelo, y las sumas que terminan justo antes crecen (las de un Hito nuevo no entran en las del Hito de arriba). Si una fila no queda como se aprobó, se quitan y las celdas vuelven a como estaban |
+
+Un puente de una versión anterior no inserta filas ni toca pestañas: Linky no lo intenta y pide publicar la versión nueva.
+
 ### Excel guardado en Drive
 
 Un `.xlsx` en Drive (enlace con `rtpof=true` o de `drive.google.com`) se vincula igual y se edita **en su sitio**: el mismo archivo, con
@@ -246,10 +258,11 @@ en ripor.co con la sesión iniciada.
 | Conexión, vueltas y datos para los comandos | `web/server/puente/puente.ts` |
 | Por el navegador: quién abre, quién escucha y las vueltas | `web/client/src/state/googlePage.ts` |
 | Hojas | `web/server/puente/sheets.ts`, `web/server/linky/sheetTools.ts` |
+| Plan del área: qué cambiar en la pestaña de cada persona | `web/server/puente/plan.ts`, `web/shared/plan.ts` |
 | Excel en Drive: bajar, comprobar, cambiar, subir y restaurar | `web/server/puente/excel.ts`; el libro celda por celda, `bookGrid` en `web/server/documents/edit/excel.ts` |
 | Ripor: botón y sesión viva | `web/server/puente/ripor.ts`, `keepRipor.ts`, `agent/lib/ripor/http/session.ts` |
 | Lectura en los comandos | `agent/lib/google/bridge.ts`, `agent/lib/chat/webhook.ts` |
-| Pruebas con Apps Script, Drive y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/excel-drive.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
+| Pruebas con Apps Script, Drive y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/excel-drive.test.ts`, `web/tests/plan-area.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
 
 ## Prueba real
 

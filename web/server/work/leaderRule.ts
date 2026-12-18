@@ -2,6 +2,9 @@
  * Atiende las solicitudes que le llegan a un líder con su propia regla: si cumple los criterios, la HU (o la Task dentro de
  * una HU que ya existe) se crea, o queda lista para que el líder la apruebe, a nombre de quien la pidió; si falta algo, se lo pregunta a la persona en el mismo chat y
  * vuelve a revisar cuando responde. Lo que pide otra cosa o no se pudo resolver le queda al líder en Mensajes.
+ * Las «Reglas para la IA» del líder dicen qué sabe, qué puede proponer (crear o clonar una HU, crear Tasks; nunca borrar) y con
+ * qué formato; lo que sus reglas no dejan, le queda al líder. Si lo permiten, quien pide sin tener pestaña en el plan del área
+ * recibe la suya, copiada de la pestaña modelo.
  */
 import type { LanguageModel } from "ai";
 import type { AzureApplied } from "../../shared/protocol.js";
@@ -34,6 +37,8 @@ export type RuleDeps = {
   judge?: (model: LanguageModel, input: RuleInput) => Promise<Verdict>;
   log?: { warn(o: unknown, msg: string): void };
   uso?: Uso;
+  /** Crea la pestaña del plan de la persona si aún no tiene. El nombre de la pestaña, o null si ya tenía o no se pudo. */
+  ensureTab?: (leader: UserRow, from: UserRow) => Promise<string | null>;
 };
 
 export function leaderRule(deps: RuleDeps) {
@@ -65,16 +70,20 @@ export function leaderRule(deps: RuleDeps) {
       const talk = (await store.messages(leader.id, from.id, { limit: 30 })).filter((m) => m.createdAt >= request.createdAt && m.requestId !== request.id && (m.fromUser === from.id || m.auto)).reverse();
       const mensajes: RuleInput["mensajes"] = [{ de: "persona", texto: request.text }, ...talk.map((m) => ({ de: m.fromUser === from.id ? ("persona" as const) : ("linky" as const), texto: m.text }))];
       const titulos = await azure.find(leader, ["--type=hu", "--state=todos", "--days=60"]).then((r) => r.slice(0, 8).map((x) => x.titulo), () => []);
-      const v = await decide(model, { criterios: rule.criterios, criteriosTask: rule.criteriosTask, hoy: todayYmd(new Date(deps.now())), items: request.items, conTasks: rule.conTasks, persona: nameOf(from), titulos, mensajes });
+      const reglas = rule.reglas;
+      const v = await decide(model, { criterios: rule.criterios, criteriosTask: rule.criteriosTask, hoy: todayYmd(new Date(deps.now())), items: request.items, conTasks: rule.conTasks, persona: nameOf(from), titulos, mensajes, reglas, sprint: rule.sprint, etiquetas: rule.etiquetas });
       const task = v.pide === "task";
-      if (v.pide === "otra" || (task && !rule.criteriosTask)) return finish("nada", { detail: [`${nameOf(from)} pide ${task ? "una Task en una HU que ya existe" : "otra cosa, no una HU nueva"}: te espera en Mensajes.`] }, true);
-      // La HU de una Task la confirma Azure con el alcance del líder: un número que no es suyo, o no es una HU abierta, no sirve.
-      const huId = task && v.hu ? v.hu : null;
+      const clone = v.pide === "clonar";
+      // Lo que sus reglas no dejan a la IA le queda al líder.
+      const allowed = v.pide === "hu" ? reglas.puede.crearHu : task ? reglas.puede.crearTask && Boolean(rule.criteriosTask) : clone ? reglas.puede.clonarHu : false;
+      if (!allowed) return finish("nada", { detail: [`${nameOf(from)} pide ${task ? "una Task en una HU que ya existe" : clone ? "clonar una HU" : v.pide === "hu" ? "una HU nueva, que tus reglas no dejan crear a la IA" : "otra cosa, no una HU nueva"}: te espera en Mensajes.`] }, true);
+      // La HU de una Task (o la que se clona) la confirma Azure con el alcance del líder: un número que no es suyo, o no es una HU abierta, no sirve.
+      const huId = (task || clone) && v.hu ? v.hu : null;
       const hu = huId && v.cumple ? await azure.openHu(leader, huId) : null;
-      const noHu = task && v.cumple && !hu;
-      if (noHu) v.pregunta = huId ? `No encontré una HU abierta con el número ${huId}. ¿En cuál HU va la Task?` : "¿En cuál HU va la Task? Escríbeme su número.";
-      if (!v.cumple || noHu || (task ? !v.tasks.some((t) => t.titulo.trim()) : !v.titulo.trim())) {
-        const falta = v.falta.join("; ") || (noHu ? "la HU donde va la Task" : "completar los criterios");
+      const noHu = (task || clone) && v.cumple && !hu;
+      if (noHu) v.pregunta = huId ? `No encontré una HU abierta con el número ${huId}. ${clone ? "¿Cuál HU se copia?" : "¿En cuál HU va la Task?"}` : clone ? "¿Cuál HU se copia? Escríbeme su número." : "¿En cuál HU va la Task? Escríbeme su número.";
+      if (!v.cumple || noHu || (task ? !v.tasks.some((t) => t.titulo.trim()) : !clone && !v.titulo.trim())) {
+        const falta = v.falta.join("; ") || (noHu ? (clone ? "la HU que se copia" : "la HU donde va la Task") : "completar los criterios");
         if (before.length >= MAX_ASKS) return finish("fallida", { detail: [`Después de ${before.length} intentos, a la solicitud de ${nameOf(from)} todavía le falta: ${falta}.`] });
         // Lo escribió el modelo y lo lee otra persona: sin revisar, va la pregunta fija.
         if (!noHu && deps.uso && (await deps.uso.revisar(leader.id, v.pregunta.trim() || falta, "Mensaje a otra persona")) !== "bien") v.pregunta = "A tu solicitud le falta información. Tu líder te cuenta qué necesita.";
@@ -84,10 +93,15 @@ export function leaderRule(deps: RuleDeps) {
       if (!from.email) return finish("fallida", { detail: [`${nameOf(from)} no tiene correo en Linky: no se le puede asignar.`] });
       const email = from.email;
       const tasks = task || rule.conTasks ? v.tasks.filter((t) => t.titulo.trim()).slice(0, 20).map((t) => ({ titulo: t.titulo.trim().slice(0, 250), ...(t.descripcion.trim() ? { descripcion: t.descripcion } : {}), ...(t.horas ? { estimado: t.horas } : {}), ...(task ? { persona: email, ...(t.dia && /^\d{4}-\d{2}-\d{2}$/.test(t.dia) ? { dia: t.dia } : {}) } : {}) })) : [];
-      const what = task ? (tasks.length > 1 ? "Las Tasks" : "La Task") : "La HU";
+      const what = task ? (tasks.length > 1 ? "Las Tasks" : "La Task") : clone ? "La copia de la HU" : "La HU";
       const many = task && tasks.length > 1;
+      const tags = rule.etiquetas.length ? { etiquetas: rule.etiquetas } : {};
       const { plan, blocked } = await azure.preview(leader, [
-        task ? { accion: "crear_task", hu: hu!.id, tasks, ...(rule.etiquetas.length ? { etiquetas: rule.etiquetas } : {}) } : { accion: "crear_hu", titulo: v.titulo.trim().slice(0, 250), descripcion: v.descripcion, persona: email, sprint: rule.sprint, ...(rule.etiquetas.length ? { etiquetas: rule.etiquetas } : {}), ...(tasks.length ? { tasks } : {}) },
+        task
+          ? { accion: "crear_task", hu: hu!.id, tasks, ...tags }
+          : clone
+            ? { accion: "clonar", ids: [hu!.id], ...(v.titulo.trim() ? { titulo: v.titulo.trim().slice(0, 250) } : {}), persona: email, sprint: rule.sprint, ...tags }
+            : { accion: "crear_hu", titulo: v.titulo.trim().slice(0, 250), descripcion: v.descripcion, persona: email, sprint: rule.sprint, ...tags, ...(reglas.formato.feature ? { feature: reglas.formato.feature } : {}), ...(tasks.length ? { tasks } : {}) },
       ]);
       if (!plan) {
         await people.sendAuto(leader, from, "Tu solicitud ya tiene todo. La termina de crear tu líder.");
@@ -96,7 +110,7 @@ export function leaderRule(deps: RuleDeps) {
       const twin = plan.avisos.find((x) => /^Ya existe/.test(x)) ?? ((await azure.check(leader, plan.file)) === "sin_revisar" ? "No se pudo revisar su contenido en este momento." : undefined);
       if (rule.modo === "preparar" || twin) {
         await people.sendAuto(leader, from, `Tu solicitud ya tiene todo. ${what} ${many ? "quedaron listas y esperan" : "quedó lista y espera"} la aprobación de tu líder.`);
-        return finish("espera", { detail: [...plan.lines, ...plan.avisos], file: plan.file, snapshot: plan.snapshot, ...(task ? { tasks: true } : {}), why: twin ?? `${nameOf(from)} pidió ${task ? "una Task" : "una HU"} y cumple tus criterios.` });
+        return finish("espera", { detail: [...plan.lines, ...plan.avisos, ...(reglas.puede.pestana ? await tabNote(leader, from) : [])], file: plan.file, snapshot: plan.snapshot, ...(task ? { tasks: true } : {}), why: twin ?? `${nameOf(from)} pidió ${task ? "una Task" : clone ? "clonar una HU" : "una HU"} y cumple tus criterios.` });
       }
       const r = await azure.apply(leader, plan.file, plan.snapshot);
       await close(leader, from, request.id, r, task);
@@ -107,9 +121,18 @@ export function leaderRule(deps: RuleDeps) {
     }
   }
 
+  /** Lo que dirá la vista previa si la persona aún no tiene pestaña en el plan. */
+  const tabNote = async (_leader: UserRow, _from: UserRow) => (deps.ensureTab ? ["Si aún no tiene pestaña en el plan del área, se le crea desde la pestaña modelo."] : []);
+
   /** Ya en Azure: la solicitud queda hecha y la persona recibe el número. `tasks`: pidió Tasks, no una HU. */
   async function close(leader: UserRow, from: UserRow, requestId: string, r: AzureApplied, tasks = false): Promise<void> {
     const made = r.resultados.flatMap((x) => (x.ok && x.id ? [x.id] : []));
+    // Sus reglas dejan crear la pestaña del plan de quien pide: si aún no tiene, la recibe.
+    const rule = made.length && deps.ensureTab ? await ruleFor(leader, from) : null;
+    if (rule?.body.hacer.tipo === "solicitud" && rule.body.hacer.reglas.puede.pestana) {
+      const tab = await deps.ensureTab!(leader, from).catch(() => null);
+      if (tab) await people.sendAuto(leader, from, `Tu líder te creó tu pestaña «${tab}» en el plan del área: Linky la mantiene con tus HU y Tasks.`);
+    }
     if (tasks) {
       if (!made.length) return;
       const ids = made.map((i) => `#${i}`).join(", ");
@@ -140,6 +163,12 @@ export function leaderRule(deps: RuleDeps) {
   };
 
   people.incoming.attends = async (leader, from) => Boolean(await ruleFor(leader, from));
+  people.incoming.rules = async (leader, from) => {
+    const a = await ruleFor(leader, from);
+    if (a?.body.hacer.tipo !== "solicitud") return null;
+    const h = a.body.hacer;
+    return { automatizacion: a.body.nombre, criterios: h.criterios, criteriosTask: h.criteriosTask, modo: h.modo, sprint: h.sprint, etiquetas: h.etiquetas, reglas: h.reglas };
+  };
   people.incoming.request = (leader, from, request) => inOrder(leader.id, () => attend(leader, from, request));
   people.incoming.message = (leader, from) =>
     inOrder(leader.id, async () => {

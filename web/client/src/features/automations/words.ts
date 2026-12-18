@@ -24,6 +24,7 @@ export function whenWords(w: AutomationWhen | WhenDraft): string {
   if (w.tipo === "cambio") {
     const items = w.items ?? [];
     const what = items.length ? `la ${list(items.map((i) => `#${i}`))}` : `una ${w.objeto === "hu" ? "HU" : "Task"} ${!w.persona || w.persona === "yo" ? "tuya" : `de ${w.persona}`}`;
+    if (!w.a) return items.length ? `Cuando ${what} cambie de estado` : `Cuando cambie de estado o aparezca ${w.objeto === "hu" ? "una HU" : "una Task"} ${!w.persona || w.persona === "yo" ? "tuya" : `de ${w.persona}`}`;
     return `Cuando ${what} pase${w.de ? ` de «${PHASES[w.de]}»` : ""} a «${PHASES[w.a]}»`;
   }
   const dias = [...w.dias].sort();
@@ -58,6 +59,8 @@ export function doWords(h: AutomationDo | DoDraft): string {
   if (h.tipo === "recordar") return `Te recuerda: ${clip(h.texto)}`;
   if (h.tipo === "pedido") return `Le pide a Linky: ${clip(h.texto)}`;
   if (h.tipo === "azure") return `${changeWords(h.cambios)} ${targetWords(h.que)}`;
+  if (h.tipo === "plan") return "Mantiene tu pestaña del plan del área: la fila de cada Task bajo su HU, el estado de cada semana y el número de la Task";
+  if (h.tipo === "pestanas") return `Crea desde la pestaña modelo la pestaña del plan de ${h.personas?.length ? `${h.personas.length} ${h.personas.length === 1 ? "persona elegida" : "personas elegidas"}` : "quien de tu equipo aún no tenga"}`;
   if (h.tipo === "revision") return "Arma la «Revisión Azure» de tu equipo: el mensaje de cada persona y las listas para cerrar (vista previa; no publica)";
   if (h.tipo === "hoja") {
     const put = list(h.poner.map((p) => `«${p.columna}» en ${p.valor ? `«${clip(p.valor, 40)}»` : "blanco"}`));

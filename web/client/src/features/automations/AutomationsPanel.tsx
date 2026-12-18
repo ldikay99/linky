@@ -153,7 +153,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
           </button>
         )}
         <span className="auto__actions">
-          {a.cuando.tipo !== "solicitud" && a.cuando.tipo !== "cambio" && <IconButton icon="play" size="sm" label="Ejecutar ahora" disabled={running} onClick={actions.onRun} />}
+          {a.cuando.tipo !== "solicitud" && (a.cuando.tipo !== "cambio" || a.hacer.tipo === "plan") && <IconButton icon="play" size="sm" label="Ejecutar ahora" disabled={running} onClick={actions.onRun} />}
           <span ref={more}>
             <IconButton icon="more" size="sm" label={`Más acciones de ${a.nombre}`} tooltip={false} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} />
           </span>

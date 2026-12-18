@@ -47,7 +47,7 @@ const BEFORE_WRITING = new Set(["limite", "sin_permiso", "excel", "no_abre", "si
 /** Un Excel de Drive que se está aplicando sin terminar en este tiempo quedó a medias (Linky se detuvo): se marca sin confirmar. */
 const EXCEL_STUCK_MS = 30 * 60_000;
 /** Tareas del Excel de Drive: van con el tipo de hoja que les toca en la base y su `op` le dice al script qué hacer. */
-const EXCEL_OPS = { excel_bajar: ExcelSchemas.bajar, excel_subir: ExcelSchemas.subir, excel_restaurar: ExcelSchemas.restaurar } as const;
+const EXCEL_OPS = { excel_bajar: ExcelSchemas.bajar, excel_subir: ExcelSchemas.subir, excel_restaurar: ExcelSchemas.restaurar, pestana_cambiar: PuenteSchemas.pestana } as const;
 export type ExcelOp = keyof typeof EXCEL_OPS;
 /** Comandos que leen Calendar o Gmail. */
 const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure"]);
@@ -276,7 +276,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
         value = rest;
       }
       if (!(await store.moveGoogleTask(user.id, t.id, "entregada", r.success && !e.error ? "hecha" : "fallida", value))) inbox.delete(t.id);
-      return Boolean(op);
+      return Boolean(op) && op !== "pestana_cambiar";
     }
     if (e.error) {
       // Antes de escribir: no quedó nada. Cualquier otro error pudo ser después: se revisa sin escribir (CHECK_MS).

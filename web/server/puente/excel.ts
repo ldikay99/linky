@@ -15,6 +15,7 @@ import { createHash } from "node:crypto";
 import { ExcelSchemas, PUENTE, columnName, parseCell, type ExcelMeta, type RawValue, type SheetLimit, type SheetRead, type SheetReadRow } from "../../shared/puente.js";
 import { setWorkbookCells, workbookGrid } from "../documents/edit/index.js";
 import type { BookCell, BookSheet } from "../documents/edit/excel.js";
+import { copyFormula, renameSheet, shiftFormula, shiftRef, type Shift } from "../documents/edit/refs.js";
 import { expected, isExpected } from "../errors.js";
 import type { UserRow } from "../store/db.js";
 import type { Puente } from "./puente.js";
@@ -169,6 +170,107 @@ export function checkOnly(change: Change, sheetGid: number, before: BookSheet[],
   return { ok: true, verificado, recalculadas: d.recalculadas };
 }
 
+/**
+ * El libro como debe quedar con un cambio del plan del área: las celdas aprobadas y, de abajo hacia arriba, las filas nuevas (las de
+ * abajo se corren, las fórmulas que las nombran también, las nuevas copian las fórmulas de su fila modelo y los rangos que terminan
+ * justo antes crecen según `crecer`).
+ */
+export function expectedBook(change: Change, gid: number, before: BookSheet[]): BookSheet[] {
+  const book = before.map((x) => ({ ...x, cells: { ...x.cells }, merges: [...x.merges] }));
+  const sheet = book.find((x) => x.gid === gid);
+  if (!sheet) return book;
+  for (const x of change.celdas) {
+    const key = `${x.f}:${x.c}`;
+    if (x.despues.tipo === "vacio") delete sheet.cells[key];
+    else sheet.cells[key] = x.despues.tipo === "formula" ? { v: "", f: String(x.despues.valor) } : { v: x.despues.valor };
+  }
+  for (const ins of change.insertar ?? []) {
+    const at = ins.despues + 1, n = ins.filas.length;
+    const sh: Shift = { sheet: sheet.name, axis: "row", at, n, ...(ins.crecer ? { crecer: ins.crecer } : {}) };
+    for (const b of book) for (const [k, x] of Object.entries(b.cells)) if (x.f) b.cells[k] = { ...x, f: shiftFormula(x.f, b.name, sh) };
+    const moved: Record<string, BookCell> = {};
+    for (const [k, x] of Object.entries(sheet.cells)) {
+      const [f, c] = k.split(":").map(Number);
+      moved[`${f >= at ? f + n : f}:${c}`] = x;
+    }
+    sheet.cells = moved;
+    sheet.merges = sheet.merges.map((m) => shiftRef(m, sh) ?? m);
+    sheet.rows += n;
+    ins.filas.forEach((row, i) => {
+      const r = at + i;
+      const model = row.comoAhora >= at ? row.comoAhora + n : row.comoAhora;
+      for (const [k, x] of Object.entries(sheet.cells)) {
+        const [f, c] = k.split(":").map(Number);
+        if (f === model && x.f) sheet.cells[`${r}:${c}`] = { v: "", f: copyFormula(x.f, r - model, 0) };
+      }
+      for (const [c, v] of Object.entries(row.valores)) if (v.tipo !== "vacio") sheet.cells[`${r}:${c}`] = { v: v.valor };
+    });
+  }
+  return book;
+}
+
+/** Con filas nuevas: el libro quedó exactamente como `expectedBook`, salvo los resultados de las fórmulas. */
+export function checkPlan(change: Change, gid: number, before: BookSheet[], after: BookSheet[]): { ok: true; verificado: string[]; recalculadas: number } | { ok: false; sobra: string[]; falta: string[] } {
+  const want = expectedBook(change, gid, before);
+  const sobra: string[] = [], falta: string[] = [];
+  if (want.map((x) => `${x.gid}:${x.name}`).join("|") !== after.map((x) => `${x.gid}:${x.name}`).join("|")) sobra.push("las pestañas");
+  let recalculadas = 0;
+  for (const w of want) {
+    const a = after.find((x) => x.gid === w.gid);
+    if (!a) continue;
+    if ([...w.merges].sort().join() !== [...a.merges].sort().join()) sobra.push(`las celdas combinadas de «${w.name}»`);
+    for (const key of new Set([...Object.keys(w.cells), ...Object.keys(a.cells)])) {
+      const x = w.cells[key], y = a.cells[key];
+      const [f, c] = key.split(":").map(Number);
+      const where = `${w.name}!${a1(f, c)}`;
+      if (x?.f || y?.f) {
+        if (!x?.f || !y?.f || normFormula(x.f) !== normFormula(y.f)) (x?.f ? falta : sobra).push(where);
+        else if (JSON.stringify(value(x)) !== JSON.stringify(value(y))) recalculadas++;
+        continue;
+      }
+      if (JSON.stringify(value(x)) !== JSON.stringify(value(y))) (value(x) !== "" ? falta : sobra).push(where);
+    }
+  }
+  if (sobra.length || falta.length) return { ok: false, sobra, falta };
+  const name = after.find((x) => x.gid === gid)?.name ?? "";
+  const added = (change.insertar ?? []).reduce((n, x) => n + x.filas.length, 0);
+  const verificado = [...change.celdas.map((x) => `${name}!${a1(x.f, x.c)}: ${x.antes.formula ?? (x.antes.tipo === "vacio" ? "vacía" : typeof x.antes.valor === "object" ? x.antes.valor.fecha : String(x.antes.valor))} → ${typeof x.despues.valor === "object" ? x.despues.valor.fecha : String(x.despues.valor) || "vacía"}`), ...(added ? [`${name}: ${added === 1 ? "1 fila nueva" : `${added} filas nuevas`}, con su formato y sus fórmulas`] : [])];
+  return { ok: true, verificado, recalculadas };
+}
+
+export type TabChange = { accion: "copiar"; modelo: number; antes: string; nombre: string } | { accion: "renombrar"; gid: number; antes: string; nombre: string } | { accion: "borrar"; gid: number; antes: string };
+
+/** Después de crear, renombrar o borrar una pestaña: solo cambió eso. El resultado: la pestaña como quedó, o qué está mal. */
+export function checkTabs(op: TabChange, before: BookSheet[], after: BookSheet[]): { ok: true; gid: number; nombre: string } | { ok: false; motivo: string } {
+  const sameCells = (a: BookSheet, b: BookSheet, from?: string, to?: string) => {
+    if ([...a.merges].sort().join() !== [...b.merges].sort().join()) return false;
+    for (const key of new Set([...Object.keys(a.cells), ...Object.keys(b.cells)])) {
+      const x = a.cells[key], y = b.cells[key];
+      if (x?.f || y?.f) {
+        if (!x?.f || !y?.f || normFormula(from ? renameSheet(x.f, from, to!) : x.f) !== normFormula(y.f)) return false;
+      } else if (JSON.stringify(value(x)) !== JSON.stringify(value(y))) return false;
+    }
+    return true;
+  };
+  const target = op.accion === "copiar" ? op.modelo : op.gid;
+  const source = before.find((x) => x.gid === target);
+  if (!source) return { ok: false, motivo: "Esa pestaña ya no está en el archivo." };
+  const kept = before.filter((x) => !(op.accion === "borrar" && x.gid === op.gid));
+  for (const b of kept) {
+    const a = after.find((x) => x.gid === b.gid);
+    const name = op.accion === "renombrar" && b.gid === op.gid ? op.nombre : b.name;
+    if (!a || a.name !== name || !sameCells(b, a, op.accion === "renombrar" ? op.antes : undefined, op.accion === "renombrar" ? op.nombre : undefined)) return { ok: false, motivo: `La pestaña «${b.name}» no quedó igual.` };
+  }
+  const fresh = after.filter((x) => !before.some((b) => b.gid === x.gid));
+  if (op.accion !== "copiar") {
+    if (fresh.length || after.length !== kept.length) return { ok: false, motivo: "Cambiaron otras pestañas." };
+    return { ok: true, gid: target, nombre: op.accion === "renombrar" ? op.nombre : source.name };
+  }
+  if (fresh.length !== 1 || fresh[0].name !== op.nombre || after.length !== before.length + 1) return { ok: false, motivo: "La pestaña nueva no quedó." };
+  if (!sameCells(source, fresh[0])) return { ok: false, motivo: "La pestaña nueva no quedó igual a la modelo." };
+  return { ok: true, gid: fresh[0].gid, nombre: fresh[0].name };
+}
+
 /** Lo que se escribe en la celda, como lo entiende el editor de Excel. */
 function toExcel(x: CellValue): unknown {
   if (x.tipo === "vacio") return null;
@@ -316,20 +418,26 @@ export function createExcel(deps: { puente: Puente }) {
     let edited: Loaded;
     let pending = 0;
     try {
-      const r = await setWorkbookCells(base.meta.nombre, base.bytes, [{ accion: "celdas", en: sheet.name, valores: { celdas: Object.fromEntries(c.celdas.map((x) => [a1(x.f, x.c), toExcel(x.despues)])) } }]);
+      const edits = [
+        ...(c.celdas.length ? [{ accion: "celdas", en: sheet.name, valores: { celdas: Object.fromEntries(c.celdas.map((x) => [a1(x.f, x.c), toExcel(x.despues)])) } }] : []),
+        // Las filas nuevas, de abajo hacia arriba, con el formato y las fórmulas de su fila modelo.
+        ...(c.insertar ?? []).map((ins) => ({ accion: "agregar", en: sheet.name, valores: { filas: ins.filas.map((r) => Object.fromEntries(Object.entries(r.valores).map(([col, v]) => [columnName(Number(col)), toExcel(v)]))), lugar: ins.despues + 1, como: ins.filas.map((r) => r.comoAhora), ...(ins.crecer ? { crecer: ins.crecer } : {}) } })),
+      ];
+      const r = await setWorkbookCells(base.meta.nombre, base.bytes, edits);
       pending = r.pending;
       edited = { meta: base.meta, bytes: r.bytes, book: await workbookGrid(base.meta.nombre, r.bytes) };
     } catch (e) {
       return { status: "rechazada", result: { motivo: `No se pudo armar el cambio: ${isExpected(e) ? (e as Error).message : "el archivo tiene una forma que Linky no cambia sin riesgo"}. No se subió nada.` } };
     }
     if (edited.bytes.length > PUENTE.maxExcelBytes) return { status: "rechazada", result: { motivo: "El archivo quedaría demasiado grande para subirlo por el puente. No se subió nada." } };
-    const local = checkOnly(c, c.gid, base.book, edited.book);
+    const check = c.insertar?.length ? checkPlan : checkOnly;
+    const local = check(c, c.gid, base.book, edited.book);
     if (!local.ok) return { status: "rechazada", result: { motivo: `El cambio tocaba más de lo aprobado (${[...local.sobra, ...local.falta].slice(0, 5).join(", ")}). No se subió nada.` } };
 
     const up = await upload(user, c.archivo, base.meta.md5, edited.bytes);
     if (up.status !== "subida") return up;
     remember(`${user.id}:${c.archivo}`, up.after);
-    const after = checkOnly(c, c.gid, base.book, up.after.book);
+    const after = check(c, c.gid, base.book, up.after.book);
     const notes = [...(pending ? [`${pending} ${pending === 1 ? "fórmula se calcula" : "fórmulas se calculan"} al abrir el archivo en Excel.`] : [])];
     if (after.ok) return { status: "hecha", result: { verificado: after.verificado, recalculadas: after.recalculadas, version: up.after.meta.revision, ...(notes.length ? { avisos: notes } : {}) } };
 
@@ -350,7 +458,35 @@ export function createExcel(deps: { puente: Puente }) {
     return { status: "incierta", result: { motivo: `Al revisar el archivo después de subirlo había diferencias con lo aprobado (${odd.join(", ")}) y no se pudo restaurar la versión anterior: ábrelo en Drive › Historial de versiones.` } };
   }
 
-  return { info, read, apply, stillAsSeen };
+  /** Crea (copia de la modelo), renombra o borra una pestaña, comprobado antes de subir y otra vez en Drive. */
+  async function tabs(user: UserRow, archivo: string, op: TabChange): Promise<{ gid: number; nombre: string }> {
+    const base = await load(user, archivo);
+    const target = base.book.find((x) => x.gid === (op.accion === "copiar" ? op.modelo : op.gid));
+    if (!target) throw expected("Esa pestaña ya no está en el archivo.", 409);
+    if (target.name !== op.antes) throw expected(`La pestaña ahora se llama «${target.name}»: vuelve a vincular la hoja.`, 409);
+    const edit = op.accion === "copiar" ? { accion: "copiar", en: target.name, valores: { nombre: op.nombre } } : op.accion === "renombrar" ? { accion: "poner", en: target.name, valores: { nombre: op.nombre } } : { accion: "quitar", en: target.name };
+    let bytes: Buffer;
+    try {
+      bytes = (await setWorkbookCells(base.meta.nombre, base.bytes, [edit])).bytes;
+    } catch (e) {
+      throw expected(`No se pudo ${op.accion === "copiar" ? "crear" : op.accion} la pestaña: ${isExpected(e) ? (e as Error).message : "el archivo tiene una forma que Linky no cambia sin riesgo"}. No se subió nada.`, 409);
+    }
+    const local = checkTabs(op, base.book, await workbookGrid(base.meta.nombre, bytes));
+    if (!local.ok) throw expected(`${local.motivo} No se subió nada.`, 409);
+    if (bytes.length > PUENTE.maxExcelBytes) throw expected("El archivo quedaría demasiado grande para subirlo por el puente. No se subió nada.", 409);
+    const up = await upload(user, archivo, base.meta.md5, bytes);
+    if (up.status !== "subida") throw expected(String(up.result.motivo ?? "No se subió nada."), 409);
+    remember(`${user.id}:${archivo}`, up.after);
+    const after = checkTabs(op, base.book, up.after.book);
+    if (after.ok) return { gid: after.gid, nombre: after.nombre };
+    if (await restore(user, archivo, up.after.meta.md5, base)) {
+      cache.delete(`${user.id}:${archivo}`);
+      throw expected(`Al revisar el archivo después de subirlo: ${after.motivo} Se restauró la versión anterior.`, 409);
+    }
+    throw expected(`Al revisar el archivo después de subirlo: ${after.motivo} No se pudo restaurar la versión anterior: ábrelo en Drive › Historial de versiones.`, 409);
+  }
+
+  return { info, read, apply, stillAsSeen, tabs };
 }
 
 /** ¿La celda dice lo esperado? Se compara lo que se ve y el valor, sin tildes ni mayúsculas. */

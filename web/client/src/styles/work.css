@@ -931,3 +931,68 @@
   color: var(--text-2);
   font-size: var(--fs-xs);
 }
+/* ---- reglas para la IA */
+.ai-rules {
+  display: grid;
+  gap: 0.875rem;
+  padding: 0.875rem 1rem;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+}
+.ai-rules header {
+  display: grid;
+  gap: 0.25rem;
+}
+.ai-rules h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.ai-rules__can {
+  display: grid;
+  gap: 0.5rem;
+}
+.ai-rules .field__hint svg {
+  vertical-align: -1px;
+}
+.ai-rules--view {
+  padding: 0;
+  background: none;
+  gap: 0.25rem;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.ai-rules--view dl {
+  margin: 0;
+  display: grid;
+  gap: 0.25rem;
+}
+.ai-rules--view dt {
+  font-weight: 600;
+  color: var(--text-2);
+}
+.ai-rules--view dd {
+  margin: 0 0 0.375rem;
+  white-space: pre-wrap;
+}
+.talk__rules {
+  padding: 0.5rem 1rem;
+  border-top: 1px solid var(--line-1);
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.talk__rules summary {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+.talk__rules[open] {
+  max-height: 40vh;
+  overflow: auto;
+}
+.talk__rules[open] summary {
+  margin-bottom: 0.5rem;
+}

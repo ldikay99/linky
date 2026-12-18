@@ -31,6 +31,8 @@ export type RunBody = {
   messages?: Array<{ para: string; texto: string }>;
   /** Un cambio de hoja que espera permiso: su vista previa y su huella. */
   sheet?: { id: string; snapshot: string };
+  /** Pestañas del plan que esperan permiso para crearse: la hoja y, por persona, el nombre. */
+  tabs?: { sheet: string; list: Array<{ persona: string; nombre: string }> };
   /** Los permisos que dejó un pedido al asistente en su chat. */
   approvals?: string[];
   /** Cuántas veces se le recordó que espera permiso, y la última. */

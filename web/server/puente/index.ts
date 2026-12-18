@@ -7,6 +7,7 @@ import { chatWebhookUrl } from "../../../agent/lib/chat/webhook.js";
 import { MSG } from "../../shared/messages.js";
 import { LAP_BODY_BYTES, PuenteSchemas, SheetSchemas, googleCouldReach, type BridgeSetup } from "../../shared/puente.js";
 import { leadsTeam } from "../../shared/roles.js";
+import { PlanSchemas } from "../../shared/plan.js";
 import { Schemas } from "../../shared/schemas.js";
 import type { Config } from "../config.js";
 import { bad, parse } from "../http.js";
@@ -93,6 +94,26 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
     if (!(await sheets.remove(req.user!, id))) return bad(reply, MSG.sheetNotFound, 404);
     await store.audit(req.user!.id, "sheets.unlink");
     return { ok: true };
+  });
+  // ---- plan de trabajo del área (líder)
+  app.get<{ Params: { id: string } }>("/api/sheets/:id/plan/sugerido", limited(20), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    const q = id && parse(PlanSchemas.suggest, req.query, reply);
+    return id && q ? sheets.suggestPlan(req.user!, id, q.gid) : undefined;
+  });
+  app.put<{ Params: { id: string } }>("/api/sheets/:id/plan", limited(30), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    const body = id && parse(PlanSchemas.format, req.body, reply);
+    return id && body ? sheets.setPlan(req.user!, id, body.formato) : undefined;
+  });
+  app.delete<{ Params: { id: string } }>("/api/sheets/:id/plan", limited(30), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    return id ? sheets.setPlan(req.user!, id, null) : undefined;
+  });
+  app.post<{ Params: { id: string } }>("/api/sheets/:id/plan/pestanas", limited(10), async (req, reply) => {
+    const id = parse(Schemas.id, req.params.id, reply);
+    const body = id && parse(PlanSchemas.tab, req.body, reply);
+    return id && body ? sheets.planTab(req.user!, id, body) : undefined;
   });
   app.post<{ Params: { id: string } }>("/api/sheets/changes/:id/undo", limited(20), async (req, reply) => {
     const id = parse(Schemas.id, req.params.id, reply);

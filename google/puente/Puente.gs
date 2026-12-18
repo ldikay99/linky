@@ -12,12 +12,13 @@
  * - Linky dice qué hacer de una lista fija (hacer_). Nada de lo que llega se ejecuta como código.
  * - La llave de la persona vive en sus propiedades (UserProperties), nunca en este código.
  * - En las hojas solo cambia celdas aprobadas: revisa el límite y que nadie las cambió, escribe, compara y, si no quedó
- *   igual, lo devuelve como estaba. Nunca toca pestañas ni formatos.
+ *   igual, lo devuelve como estaba. En el plan del área, además, inserta las filas aprobadas con el formato y las fórmulas de
+ *   otra fila, y crea (copiando la pestaña modelo), renombra o borra pestañas cuando lo pide el líder.
  * - Un Excel guardado en Drive lo baja y lo sube entero, como versión nueva del mismo archivo; el cambio lo arma y lo comprueba
  *   Linky. Solo sube si Drive sigue teniendo el archivo que Linky vio (md5), y después lo baja otra vez para que Linky lo compare.
  */
 var LINKY = 'https://linky.example.com';
-var VERSION = 3;
+var VERSION = 4;
 var MAX_CELDAS = 200;
 var MAX_COLUMNAS = 150;
 var MAX_FILAS = 500;
@@ -155,7 +156,7 @@ function pedir_(ruta, cuerpo, llave) {
 /** Una tarea de Linky. Solo existen estas. */
 function hacer_(t) {
   try {
-    var hacer = { calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_, excel_bajar: excelBajar_, excel_subir: excelSubir_, excel_restaurar: excelRestaurar_ }[t.tipo];
+    var hacer = { calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_, excel_bajar: excelBajar_, excel_subir: excelSubir_, excel_restaurar: excelRestaurar_, pestana_cambiar: pestanaCambiar_ }[t.tipo];
     if (!hacer) return { id: t.id, error: { clase: 'desconocida', texto: 'El puente es de una versión anterior.' } };
     return { id: t.id, datos: hacer(t) };
   } catch (err) {
@@ -514,7 +515,8 @@ function distintas_(hoja, celdas, zona, lado) {
 
 /** Escribe las celdas aprobadas. Todo o nada: si algo no queda como se aprobó, se devuelve lo que había. */
 function hojaAplicar_(t) {
-  if (!t.celdas.length || t.celdas.length > MAX_CELDAS) throw falla_('limite', 'Demasiadas celdas para un solo cambio.');
+  var insertar = t.insertar || [];
+  if ((!t.celdas.length && !insertar.length) || t.celdas.length > MAX_CELDAS) throw falla_('limite', 'Demasiadas celdas para un solo cambio.');
   var candado = LockService.getScriptLock(); // común a todas las personas: dos no escriben a la vez
   if (!candado.tryLock(20000)) throw falla_('ocupada', 'Otra persona está escribiendo. No se cambió nada.');
   try {
@@ -544,6 +546,11 @@ function hojaAplicar_(t) {
       if (l && huella_(l.d, l.i) !== t.huellas[f] && cambio.indexOf('fila ' + f) < 0) cambio.push('fila ' + f);
     });
     if (cambio.length) return { estado: 'cambio', motivo: 'Alguien cambió la hoja después de la vista previa.', celdas: cambio };
+    insertar.forEach(function (x) {
+      [x.despues].concat(x.filas.map(function (y) { return y.como; })).forEach(function (f) {
+        if (f <= t.encabezado || f > hoja.getMaxRows() || !permiso.puede(f)) throw falla_('limite', 'La fila ' + f + ' está fuera de lo que esta persona puede cambiar.');
+      });
+    });
 
     var escritas = [], motivo = '';
     try {
@@ -556,7 +563,28 @@ function hojaAplicar_(t) {
       motivo = String((err && err.message) || err).slice(0, 300);
     }
     var mal = motivo ? [] : distintas_(hoja, t.celdas, zona, 'despues');
-    if (!motivo && !mal.length) return { estado: 'hecha' };
+    if (!motivo && !mal.length) {
+      if (!insertar.length) return { estado: 'hecha' };
+      // Las filas nuevas, de abajo hacia arriba; si algo no queda como se aprobó, se quitan y las celdas vuelven a como estaban.
+      var hechas = [];
+      try {
+        insertar.forEach(function (x) { insertar_(hoja, x, zona); hechas.push(x); });
+        SpreadsheetApp.flush();
+      } catch (err) {
+        motivo = String((err && err.message) || err).slice(0, 300);
+      }
+      var nuevas = motivo ? [] : nuevasDistintas_(hoja, insertar, zona);
+      if (!motivo && !nuevas.length) return { estado: 'hecha' };
+      hechas.slice().reverse().forEach(function (x) {
+        try {
+          hoja.deleteRows(x.despues + 1, x.filas.length);
+        } catch (err) {
+          // se comprueba abajo
+        }
+      });
+      SpreadsheetApp.flush();
+      if (!motivo) motivo = 'Google guardó otra cosa en las filas nuevas (' + nuevas.slice(0, 5).join(', ') + ').';
+    }
     escritas.forEach(function (x) {
       try {
         escribir_(hoja.getRange(x.f, x.c), x.antes.formula ? { tipo: 'formula', valor: x.antes.formula } : x.antes, zona);
@@ -573,8 +601,68 @@ function hojaAplicar_(t) {
   }
 }
 
+/** Filas nuevas después de `despues`, con el formato y las fórmulas de su fila modelo, y las fórmulas que deben crecer. */
+function insertar_(hoja, x, zona) {
+  var at = x.despues + 1, n = x.filas.length, columnas = Math.min(MAX_COLUMNAS, hoja.getMaxColumns());
+  hoja.insertRowsAfter(x.despues, n);
+  x.filas.forEach(function (fila, i) {
+    var modelo = fila.comoAhora >= at ? fila.comoAhora + n : fila.comoAhora;
+    hoja.getRange(modelo, 1, 1, columnas).copyTo(hoja.getRange(at + i, 1, 1, columnas), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+    Object.keys(fila.formulas || {}).forEach(function (c) { hoja.getRange(at + i, Number(c)).setFormula(fila.formulas[c]); });
+    Object.keys(fila.valores || {}).forEach(function (c) { escribir_(hoja.getRange(at + i, Number(c)), fila.valores[c], zona); });
+  });
+  (x.extender || []).forEach(function (e) { hoja.getRange(e.f, e.c).setFormula(e.formula); });
+}
+
+/** Celdas de las filas nuevas que no dicen lo aprobado, donde quedaron (las de arriba corrieron a las de abajo). */
+function nuevasDistintas_(hoja, insertar, zona) {
+  var mal = [];
+  insertar.forEach(function (x, k) {
+    var arriba = insertar.slice(k + 1).reduce(function (n, y) { return n + y.filas.length; }, 0);
+    var desde = x.despues + 1 + arriba, d = leer_(hoja, desde, x.filas.length, zona);
+    x.filas.forEach(function (fila, i) {
+      Object.keys(fila.valores || {}).forEach(function (c) { if (!igual_(d, i, Number(c), fila.valores[c])) mal.push(celda_({ f: desde + i, c: Number(c) })); });
+      Object.keys(fila.formulas || {}).forEach(function (c) { if (!igual_(d, i, Number(c), { tipo: 'formula' })) mal.push(celda_({ f: desde + i, c: Number(c) })); });
+    });
+  });
+  return mal;
+}
+
+/** Solo el líder, en la hoja del plan del área: crea una pestaña copiando la modelo, la renombra o la borra. Nada más. */
+function pestanaCambiar_(t) {
+  var candado = LockService.getScriptLock();
+  if (!candado.tryLock(20000)) throw falla_('ocupada', 'Otra persona está escribiendo. No se cambió nada.');
+  try {
+    var libro = abrir_(t.archivo), nombre = String(t.nombre || '');
+    var otra = function () { return nombre && libro.getSheets().some(function (h) { return plano_(h.getName()) === plano_(nombre); }); };
+    if (t.accion === 'copiar') {
+      var modelo = pestana_(libro, t.modelo);
+      if (modelo.getName() !== t.antes) throw falla_('limite', 'La pestaña modelo ahora se llama «' + modelo.getName() + '».');
+      if (otra()) throw falla_('limite', 'Ya hay una pestaña «' + nombre + '».');
+      var nueva = modelo.copyTo(libro).setName(nombre);
+      return { gid: nueva.getSheetId(), nombre: nueva.getName() };
+    }
+    var hoja = pestana_(libro, t.gid);
+    if (hoja.getName() !== t.antes) throw falla_('limite', 'La pestaña ahora se llama «' + hoja.getName() + '».');
+    if (t.accion === 'renombrar') {
+      if (otra()) throw falla_('limite', 'Ya hay una pestaña «' + nombre + '».');
+      hoja.setName(nombre);
+      return { gid: t.gid, nombre: hoja.getName() };
+    }
+    if (t.accion === 'borrar') {
+      libro.deleteSheet(hoja);
+      return { gid: t.gid, nombre: t.antes, borrada: true };
+    }
+    throw falla_('limite', 'Acción desconocida.');
+  } finally {
+    candado.releaseLock();
+  }
+}
+
 /** Sin escribir: cómo quedó un cambio cuya respuesta no llegó a Linky. */
 function hojaRevisar_(t) {
+  // Con filas nuevas, las celdas pudieron correrse: lo mira la persona.
+  if ((t.insertar || []).length) return { estado: 'distinta' };
   var libro = abrir_(t.archivo), hoja = pestana_(libro, t.gid), zona = libro.getSpreadsheetTimeZone();
   if (!distintas_(hoja, t.celdas, zona, 'despues').length) return { estado: 'hecha' };
   if (!distintas_(hoja, t.celdas, zona, 'antes').length) return { estado: 'sin_aplicar' };

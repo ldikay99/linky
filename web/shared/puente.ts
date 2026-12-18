@@ -4,9 +4,10 @@
  */
 import { z } from "zod";
 import { MSG } from "./messages.js";
+import type { PlanBody, PlanFormat, PlanView } from "./plan.js";
 
 export const PUENTE = {
-  version: 3,
+  version: 4,
   /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
   codeMs: 10 * 60_000,
   /** Sin noticias por más de esto, el puente dejó de funcionar. */
@@ -81,6 +82,8 @@ export const PuenteSchemas = {
     pestanas: z.array(z.object({ gid: z.number().int().nonnegative(), nombre: text(200), filas: z.number().int().nonnegative(), columnas: z.number().int().nonnegative(), muestra: z.array(z.array(text(300)).max(200)).max(15) })).max(60),
   }),
   hojaLeer: z.object({ titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
+  /** Crear, renombrar o borrar una pestaña (solo el líder, en la hoja del plan del área). */
+  pestana: z.object({ gid: z.number().int().nonnegative(), nombre: text(200), borrada: z.boolean().optional() }),
   hojaCambio: z.object({ estado: z.enum(["hecha", "cambio", "rechazada", "incierta", "sin_aplicar", "distinta"]), motivo: text(400).optional(), celdas: z.array(text(12)).max(200).optional() }),
 };
 const excelMeta = z.object({
@@ -110,8 +113,9 @@ export type RawValue = z.infer<typeof raw>;
 export type SheetLimit = { tipo: "todo" } | { tipo: "filas"; columna: string; valor: string };
 export type SheetTab = { gid: number; nombre: string; encabezado: number; columnas: string[]; filas: number };
 /** `excel`: un archivo .xlsx guardado en Drive; se edita en su sitio, como nueva versión del mismo archivo. */
-export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[]; excel?: boolean };
-export type SheetShareBody = { archivo: string; titulo: string; pestana: SheetTab; limite: SheetLimit; excel?: boolean };
+export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[]; excel?: boolean; /** Es la hoja del plan de trabajo del área. */ plan?: PlanBody };
+/** `plan`: la pestaña es la de la persona en el plan del área, con su formato. */
+export type SheetShareBody = { archivo: string; titulo: string; pestana: SheetTab; limite: SheetLimit; excel?: boolean; plan?: PlanFormat };
 
 export type SheetView = {
   id: string;
@@ -123,6 +127,8 @@ export type SheetView = {
   excel?: boolean;
   pestanas: Array<SheetTab & { limite: SheetLimit }>;
   personas?: Array<{ persona: string; nombre: string; gid: number; limite: SheetLimit }>;
+  /** El plan de trabajo del área. */
+  plan?: PlanView;
 };
 export type SheetChange = { id: string; hoja: string; pestana: string; estado: string; detalle: string[]; motivo?: string; creado: number; deshacer: boolean; /** No se supo si quedó: la persona mira la hoja y lo dice. */ porConfirmar: boolean; /** Excel de Drive: lo que cambió de verdad, leído otra vez del archivo después de subirlo. */ verificado?: string[] };
 export type SheetsView = { hojas: SheetView[]; cambios: SheetChange[]; equipo: Array<{ id: string; nombre: string }>; conectado: boolean };

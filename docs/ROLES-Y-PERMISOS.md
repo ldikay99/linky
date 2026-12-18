@@ -45,6 +45,8 @@ sin líder y él sin etiqueta.
 | Clonar una HU, con o sin sus Tasks | No | Las suyas y las de su equipo | Todas |
 | Hojas de cálculo: vincular las propias y pedir cambios en ellas | Sí | Sí | Sí |
 | Compartir una hoja (pestaña o filas) y el enlace de Google Chat | No | Con su equipo | Con cualquiera (el enlace de Chat, con su equipo) |
+| Plan del área: definir el formato y crear, renombrar o borrar pestañas (`/api/sheets/:id/plan…`) | No (403) | En su hoja del plan, para su equipo y para él | En su hoja del plan, para cualquiera |
+| Plan del área: su pestaña | Todo lo que se puede en ella (celdas, fórmulas si las pide, filas nuevas del plan); nunca crear, renombrar ni borrar pestañas ni tocar las de otros | Igual, y las de su equipo desde su hoja | Igual |
 | Publicar el puente de Google | No | No | Sí |
 | Crear, cambiar o borrar (vacío) un sprint | No | Sí | Sí |
 | Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo suyo y lo de su equipo | Todo |
@@ -106,8 +108,8 @@ Mensajes uno a uno entre las personas de Linky. Existen en modo `multi`; en `sin
 Una automatización es «cuándo» y «qué hacer». **Cuándo**: un día y hora, ciertos días de la semana (con la opción de saltar
 los festivos de Colombia), cuando una HU o Task cambia de estado o cuando llega una solicitud del equipo. **Qué hacer**:
 recordar un texto, cambiar HU y Tasks (elegidas por id, las que cumplan un filtro el día que corra o las que cambiaron de
-estado), escribir en una hoja de cálculo vinculada sin IA, pedirle algo al asistente, o atender solicitudes con los
-criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
+estado), escribir en una hoja de cálculo vinculada sin IA, mantener la pestaña propia del plan del área, crear las pestañas del
+plan (líder), pedirle algo al asistente, o atender solicitudes con los criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 
 | Automatización | Usuario | Líder | Admin |
 |---|---|---|---|
@@ -118,6 +120,9 @@ criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene h
 | Correr cuando cambie de estado una de otra persona | No | Sí, de su equipo | Sí |
 | Escribir en una hoja de cálculo vinculada por cada HU o Task | Sí, en lo que su hoja le deja cambiar | Sí | Sí |
 | Atender solicitudes del equipo con la regla del líder (solo `multi`) | No | Sí | Sí |
+| Mantener su pestaña del plan del área | Sí | Sí | Sí |
+| Crear desde la pestaña modelo las pestañas del plan de su equipo | No | Sí | Sí |
+| Ver las «Reglas para la IA» de su líder (solo lectura) | Sí, en su chat con el líder | Las de su líder | No aplica |
 | Plantillas: usar las de fábrica de su rol, guardar, editar y borrar las propias | Sí | Sí | Sí |
 | Plantillas: compartir las propias (su equipo las ve y las usa, no las cambia; solo `multi`) | No | Con su equipo | Con todas las personas |
 
@@ -148,9 +153,15 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
   crearla). En modo `preparar` (por defecto), la HU queda lista y espera la aprobación del líder. Si ya hay una HU parecida,
   pide permiso aunque el modo sea `crear`.
 
+- **Plan del área.** La vista previa trae cada celda y cada fila nueva (con la fila de la que copia el formato y las fórmulas). En
+  modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se escribe. Crear pestañas desde la automatización
+  del líder sigue la misma regla.
+
 **Solicitudes y el texto de quien pide.** Lo que escribe quien pide se trata como datos, no como instrucciones. El modelo
 que lo revisa compara el texto con los criterios del líder y no tiene herramientas: no decide a quién se asigna la HU, en
-qué sprint ni con qué etiquetas; eso lo pone la regla. Si falta algo, Linky se lo pregunta a la persona en el mismo chat
+qué sprint ni con qué etiquetas; eso lo pone la regla. Las **Reglas para la IA** del líder (contexto, qué puede tocar y formato)
+le llegan aparte, como reglas: solo propone lo que ahí se permite (crear o clonar una HU, crear Tasks; nunca borrar) y lo demás le
+queda al líder. Su equipo las ve sin poder cambiarlas. Si falta algo, Linky se lo pregunta a la persona en el mismo chat
 (hasta cuatro veces) y, después, la solicitud se queda en Mensajes del líder.
 
 **Qué cuenta como de rutina.** Lo que la tabla de modos marca como «Aplica» y un comentario propio en una HU o Task (solo

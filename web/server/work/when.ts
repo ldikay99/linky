@@ -2,7 +2,7 @@
 import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
-import { dayNote, type AutomationInput, type AutomationTarget, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
+import { AI_CAN, dayNote, type AiRules, type AutomationInput, type AutomationTarget, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
 
 const DAYS = ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos"];
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -63,6 +63,7 @@ export function whenText(w: AutomationWhen): string {
   if (w.tipo === "solicitud") return "Cuando alguien de tu equipo te haga una solicitud";
   if (w.tipo === "cambio") {
     const what = w.items.length ? join(w.items.map((i) => `#${i}`)) : `una ${w.objeto === "hu" ? "HU" : "Task"} ${/^yo$/i.test(w.persona) ? "tuya" : `de ${w.persona}`} del sprint en curso`;
+    if (!w.a) return `Cuando ${w.items.length ? `${what} cambie de estado` : `cambie de estado o aparezca ${what}`}`;
     return `Cuando ${what} pase${w.de ? ` de ${PHASE_LABEL[w.de]}` : ""} a ${PHASE_LABEL[w.a]}`;
   }
   if (w.tipo === "una_vez") return `El ${day(w.dia)} a las ${w.hora}`;
@@ -78,12 +79,15 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
   const h = a.hacer;
   if (h.tipo === "recordar") out.push(`Recordar: ${h.texto}`);
   else if (h.tipo === "pedido") out.push(`Pedirle a Linky: ${h.texto}`);
+  else if (h.tipo === "plan") out.push("Mantener tu pestaña del plan del área al día con tus HU y Tasks: la fila de cada Task bajo su HU, el estado de cada semana y el número de la Task");
+  else if (h.tipo === "pestanas") out.push(`Crear desde la pestaña modelo la pestaña del plan de ${h.personas.length ? join(h.personas.map((p) => nameOf(p) ?? "una persona")) : "quien de tu equipo aún no tenga"}`);
   else if (h.tipo === "revision") out.push("Armar la «Revisión Azure» del equipo: el mensaje de cada persona, las listas para cerrar y el general (vista previa; no se publica)");
   else if (h.tipo === "solicitud") {
     out.push(`Si la solicitud cumple los criterios, ${h.modo === "crear" ? "crear la HU en Azure" : "dejar lista la HU para que la apruebes"}${h.conTasks ? " con sus Tasks" : ""} en el sprint ${h.sprint}. Si falta algo, preguntárselo a la persona.`);
     out.push(`Criterios: ${h.criterios}`);
     out.push(h.criteriosTask ? `Para una Task en una HU que ya existe: ${h.criteriosTask}` : "Una Task en una HU que ya existe la sigue atendiendo el líder");
     if (h.personas.length) out.push(`Solo de: ${join(h.personas.map((p) => nameOf(p) ?? "una persona"))}`);
+    out.push(...rulesText(h.reglas));
   } else if (h.tipo === "hoja") {
     out.push(`En la hoja «${h.hoja}»${h.pestana ? `, pestaña «${h.pestana}»` : ""}, por cada una de ${targetText(h.que)}${h.solo ? ` que esté en ${PHASE_LABEL[h.solo]}` : ""}: en las filas donde «${h.buscar.columna}» contenga «${h.buscar.contiene}», poner ${join(h.poner.map((p) => `«${p.columna}» = «${p.valor}»`))}`);
   } else {
@@ -98,7 +102,24 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
     ].filter(Boolean);
     out.push(`${what}: ${join(changes)}`);
   }
-  if (a.sinPreguntar && (h.tipo === "azure" || h.tipo === "hoja")) out.push("Se aplica sin volver a preguntar");
+  if (h.tipo === "pedido" && h.reglas) out.push(...rulesText(h.reglas));
+  if (a.sinPreguntar && (h.tipo === "azure" || h.tipo === "hoja" || h.tipo === "plan" || h.tipo === "pestanas")) out.push("Se aplica sin volver a preguntar");
   if (a.desde || a.hasta) out.push(`Vigente${a.desde ? ` desde el ${day(a.desde)}` : ""}${a.hasta ? ` hasta el ${day(a.hasta)}` : ""}`);
+  return out;
+}
+
+/** Las «Reglas para la IA» en palabras. */
+export function rulesText(r: AiRules): string[] {
+  const out: string[] = [];
+  const can = (Object.keys(AI_CAN) as Array<keyof typeof AI_CAN>).filter((k) => r.puede[k]).map((k) => AI_CAN[k].toLowerCase());
+  out.push(`La IA puede: ${can.length ? join(can) : "nada sin ti"}; nunca borra`);
+  if (r.contexto) out.push(`Lo que sabe: ${r.contexto}`);
+  const f = r.formato;
+  if (f.tituloHu) out.push(`Título de la HU: ${f.tituloHu}`);
+  if (f.ceco) out.push(`CECO: ${f.ceco}`);
+  if (f.feature) out.push(`Feature: #${f.feature}`);
+  if (f.descripcionHu) out.push(`Descripción de la HU: ${f.descripcionHu}`);
+  if (f.tituloTask) out.push(`Título de la Task: ${f.tituloTask}`);
+  if (f.hoja) out.push(`Filas de la hoja: ${f.hoja}`);
   return out;
 }

@@ -57,6 +57,13 @@ export const FACTORY: Factory[] = [
     draft: { nombre: "Resumen del sprint", cuando: { tipo: "semanal", dias: [1], hora: "08:00", saltarFestivos: true }, hacer: { tipo: "pedido", texto: "Dime cómo va mi sprint: qué entregué, qué tengo en curso, qué está atrasado y qué me toca esta semana. Sin cambiar nada." } },
   },
   {
+    id: "plan",
+    icono: "sheet",
+    titulo: "Mantener mi pestaña del plan",
+    texto: "Cuando cambian tus Tasks, Linky pone al día tu pestaña del plan del área.",
+    draft: { nombre: "Mantener mi pestaña del plan", cuando: { tipo: "cambio", objeto: "task", persona: "yo" }, hacer: { tipo: "plan" } },
+  },
+  {
     id: "solicitudes",
     icono: "inbox",
     titulo: "Atender solicitudes de mi equipo",
@@ -65,6 +72,14 @@ export const FACTORY: Factory[] = [
     ai: true,
     multi: true,
     draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" } },
+  },
+  {
+    id: "pestanas",
+    icono: "sheet",
+    titulo: "Crear las pestañas del plan",
+    texto: "Cada mañana, la pestaña de quien llegue a tu equipo, desde la pestaña modelo.",
+    leader: true,
+    draft: { nombre: "Crear las pestañas del plan", cuando: { ...week, hora: "07:30" }, hacer: { tipo: "pestanas" } },
   },
   {
     id: "revision",
@@ -256,4 +271,4 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
 }
 
 /** El ícono que le toca a una plantilla guardada desde una automatización. */
-const ICON_OF: Partial<Record<AutomationInput["hacer"]["tipo"], Icon>> = { recordar: "bell", azure: "boards", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check" };
+const ICON_OF: Partial<Record<AutomationInput["hacer"]["tipo"], Icon>> = { recordar: "bell", azure: "boards", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", plan: "sheet", pestanas: "sheet" };
