@@ -65,6 +65,7 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
   const h = a.hacer;
   if (h.tipo === "recordar") out.push(`Recordar: ${h.texto}`);
   else if (h.tipo === "pedido") out.push(`Pedirle a Linky: ${h.texto}`);
+  else if (h.tipo === "revision") out.push("Armar la «Revisión Azure» del equipo: el mensaje de cada persona, las listas para cerrar y el general (vista previa; no se publica)");
   else if (h.tipo === "solicitud") {
     out.push(`Si la solicitud cumple los criterios, ${h.modo === "crear" ? "crear la HU en Azure" : "dejar lista la HU para que la apruebes"}${h.conTasks ? " con sus Tasks" : ""} en el sprint ${h.sprint}. Si falta algo, preguntárselo a la persona.`);
     out.push(`Criterios: ${h.criterios}`);

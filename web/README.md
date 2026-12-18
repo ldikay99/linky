@@ -30,7 +30,7 @@ Arquitectura y flujo de una petición en [docs/ARQUITECTURA.md](../docs/ARQUITEC
 <sub>Capturas en modo <code>multi</code> con una persona de prueba, Azure DevOps y Ripor simulados.</sub>
 
 **Contenido:** [Modos](#modos) · [Herramientas y aprobaciones](#herramientas-y-aprobaciones) ·
-[Informe de horas](#informe-de-horas) · [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
+[Informe de horas](#informe-de-horas) · [Revisión Azure](#revisión-azure) · [Contexto y memoria](#contexto-y-memoria) · [Dictado](#dictado) · [En el equipo](#en-el-equipo-de-la-persona) ·
 [Docker](#docker) · [Servidor del área](#servidor-del-área) · [Cuentas y acceso](#cuentas-y-acceso) ·
 [Mensajes y automatizaciones](#mensajes-automatizaciones-y-avisos) ·
 [Base de datos](#base-de-datos) · [Respaldos y restauración](#respaldos-y-restauración) · [Variables de entorno](#variables-de-entorno)
@@ -180,6 +180,23 @@ sin Azure o descuadrados salen resaltados. Es el comando `report hours` del CLI,
 Los tres aceptan `?sprint=<nombre>` y `force=1` (leer de nuevo). El servidor corre el CLI con el espacio de cada
 persona, de a tres, y guarda cada resultado 5 minutos; la persona sin Azure conectado sale como «sin conectar» y un
 error de una persona no tumba el de las demás. Consultas y exportaciones del área quedan en la auditoría.
+
+## Revisión Azure
+
+**Revisión Azure** en la barra lateral (líder y admin). Es el comando `report team-review`: las reglas del área sobre
+cada persona del equipo, en todos los proyectos donde tiene Tasks, con el texto exacto de cada mensaje para Google Chat
+(por persona, «Listas para cerrar» por líder y el general) y un botón para copiarlo. Un líder ve su equipo (su etiqueta
+y las personas a su cargo); admin y owner, el área. Solo lectura: no escribe en Azure y todavía no publica en Chat.
+
+| Quién | Qué hace | Ruta |
+| --- | --- | --- |
+| Líder, admin | La revisión con sus mensajes (`force=1`: leer de nuevo; si no, la lectura de los últimos 5 minutos) | `GET /api/team/review` |
+| Admin | Ajustes del área: etiquetas de líder válidas, a quién no revisar y el proyecto del área | `GET`, `PUT /api/admin/review/settings` |
+
+Las etiquetas válidas son las que anota el admin más las de los líderes con cuenta; llegan también a cada persona en
+`LINKY_ACCESS` (regla E7 de su informe de reglas). La automatización **Revisión Azure del equipo** la arma a su hora y
+deja cada mensaje en su registro; cuando se conecte el envío a Chat (`TeamReviewPublisher` en `server/review.ts`), saldrá
+por ahí. Cada consulta y cada cambio de ajustes quedan en la auditoría.
 
 ## Proveedores de IA
 

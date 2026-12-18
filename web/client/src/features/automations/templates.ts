@@ -54,4 +54,12 @@ export const TEMPLATES: Template[] = [
     ai: true,
     draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" } },
   },
+  {
+    id: "revision",
+    icon: "check",
+    title: "Revisión Azure del equipo",
+    text: "Cada mañana, el mensaje de cada persona y las listas para cerrar.",
+    leader: true,
+    draft: { nombre: "Revisión Azure del equipo", cuando: { ...week, dias: [1, 2, 3, 4, 5], hora: "08:00" }, hacer: { tipo: "revision" } },
+  },
 ];

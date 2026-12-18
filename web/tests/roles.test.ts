@@ -94,21 +94,22 @@ describe.each(BACKENDS)("roles en %s", (backend) => {
 
   it("el CLI recibe el alcance del rol en cada llamada: usuario solo lo suyo; líder su etiqueta y los correos de su equipo", async () => {
     const { a, admin, lider, ana, luis } = await area();
-    expect(JSON.parse(await accessEnv(a.store, ana.user.id))).toEqual({ role: "usuario" });
-    expect(JSON.parse(await accessEnv(a.store, lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: ["ana@empresa.co"] });
+    // Todas las cuentas activas reciben las etiquetas de líder válidas del área (regla E7).
+    expect(JSON.parse(await accessEnv(a.store, ana.user.id))).toEqual({ role: "usuario", leaderTags: ["DAVIS DIAZ"] });
+    expect(JSON.parse(await accessEnv(a.store, lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: ["ana@empresa.co"], leaderTags: ["DAVIS DIAZ"] });
     await admin.req("PATCH", `/api/admin/users/${ana.user.id}`, { disabled: true });
-    expect(JSON.parse(await accessEnv(a.store, lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: [] });
+    expect(JSON.parse(await accessEnv(a.store, lider.user.id))).toEqual({ role: "lider", teamTag: "DAVIS DIAZ", team: [], leaderTags: ["DAVIS DIAZ"] });
     // Una cuenta desactivada o que no existe: el alcance más estrecho.
     expect(JSON.parse(await accessEnv(a.store, ana.user.id))).toEqual({ role: "usuario" });
     expect(JSON.parse(await accessEnv(a.store, "00000000-0000-4000-8000-000000000000"))).toEqual({ role: "usuario" });
     // Admin: todas las personas activas y las etiquetas de los líderes.
     const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
-    expect(JSON.parse(await accessEnv(a.store, adminId))).toEqual({ role: "admin", team: ["davis@empresa.co", "luis@empresa.co"], tags: ["DAVIS DIAZ"] });
+    expect(JSON.parse(await accessEnv(a.store, adminId))).toEqual({ role: "admin", team: ["davis@empresa.co", "luis@empresa.co"], tags: ["DAVIS DIAZ"], leaderTags: ["DAVIS DIAZ"] });
     // El espacio de Linky lo lee al llamar al CLI: si el admin cambia el rol, rige ya.
     const ws = a.workspaces.forUser((await a.store.userById(luis.user.id))!);
-    expect(JSON.parse(await ws.access!())).toEqual({ role: "usuario" });
+    expect(JSON.parse(await ws.access!())).toEqual({ role: "usuario", leaderTags: ["DAVIS DIAZ"] });
     await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role: "lider", teamTag: "LUIS G" });
-    expect(JSON.parse(await ws.access!())).toEqual({ role: "lider", teamTag: "LUIS G", team: [] });
+    expect(JSON.parse(await ws.access!())).toEqual({ role: "lider", teamTag: "LUIS G", team: [], leaderTags: ["DAVIS DIAZ", "LUIS G"] });
   });
 
   it("una cuenta nueva entra con usuario y contraseña inicial, no hay enlaces, y la persona la cambia", async () => {

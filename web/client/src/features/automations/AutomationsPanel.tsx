@@ -17,6 +17,7 @@ import type { People } from "../messages/usePeople";
 import { NotifyOffer, ago } from "../notices/Notices";
 import type { Notices } from "../notices/useNotices";
 import { AutomationEditor } from "./AutomationEditor";
+import { ReviewMessage } from "../reports/ReviewPanel";
 import { toForm, type Form } from "./form";
 import { TEMPLATES } from "./templates";
 import type { Automations } from "./useAutomations";
@@ -36,6 +37,14 @@ function RunDetail({ run, onOpenChat }: { run: AutomationRun; onOpenChat: (id: s
             </li>
           ))}
         </ul>
+      )}
+      {!!run.mensajes?.length && (
+        <details className="review-run">
+          <summary>Ver los {run.mensajes.length} mensajes</summary>
+          {run.mensajes.map((m, i) => (
+            <ReviewMessage key={i} para={m.para} texto={m.texto} />
+          ))}
+        </details>
       )}
       {run.conversacion && (
         <button type="button" className="reminder__more" onClick={() => onOpenChat(run.conversacion!)}>

@@ -18,6 +18,7 @@ const KINDS: Array<{ id: Kind; icon: IconName; title: string; text: string; lead
   { id: "azure", icon: "boards", title: "Mover o cambiar HU y Tasks", text: "Estado, sprint, persona o etiquetas, a la hora que digas." },
   { id: "pedido", icon: "chat", title: "Pedirle algo a Linky", text: "Un resumen, revisar algo o preparar tu registro." },
   { id: "solicitud", icon: "inbox", title: "Atender solicitudes de mi equipo", text: "Crear la HU o la Task cuando la solicitud cumpla tus criterios.", leader: true },
+  { id: "revision", icon: "check", title: "Revisión Azure del equipo", text: "El mensaje de cada persona y las listas para cerrar, listos para Chat.", leader: true },
 ];
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
@@ -239,7 +240,13 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
             </Step>
           )}
 
-          <Step n={f.clase === "solicitud" ? 2 : 3} title={f.clase === "azure" ? "¿Qué cambia?" : f.clase === "solicitud" ? "¿Qué debe traer la solicitud?" : f.clase === "pedido" ? "¿Qué le pides?" : "¿Qué te recuerda?"}>
+          <Step n={f.clase === "solicitud" ? 2 : 3} title={f.clase === "azure" ? "¿Qué cambia?" : f.clase === "solicitud" ? "¿Qué debe traer la solicitud?" : f.clase === "pedido" ? "¿Qué le pides?" : f.clase === "revision" ? "¿Qué arma?" : "¿Qué te recuerda?"}>
+            {f.clase === "revision" && (
+              <p className="muted small">
+                Revisa en Azure las reglas del área para cada persona de tu equipo y deja el texto de cada mensaje (personas, listas para cerrar y el general) en esta
+                automatización. Solo lee: no cambia nada en Azure y todavía no publica en Chat.
+              </p>
+            )}
             {(f.clase === "recordar" || f.clase === "pedido") && (
               <Field label={f.clase === "recordar" ? "Texto del aviso" : "Pedido"} error={err("hacer.texto")} hint={f.clase === "pedido" ? "Linky lo hace en un chat nuevo y te avisa al terminar. Si hay algo por escribir en Azure o Ripor, sigue tu modo de permiso." : undefined}>
                 {(id) => <TextArea id={id} rows={f.clase === "pedido" ? 5 : 2} maxLength={f.clase === "pedido" ? 4000 : 500} value={f.texto} onChange={(e) => set({ texto: e.target.value })} placeholder={f.clase === "pedido" ? "Dime qué Tasks tengo atrasadas y qué me falta para entregarlas" : "Subir la evidencia de la Task"} />}

@@ -36,6 +36,7 @@ import { registerPuente, type Google } from "./puente/index.js";
 import { BRIDGE_URL, type PuenteLimits } from "./puente/puente.js";
 import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
+import { createTeamReview } from "./review.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
 import type { AutomationDeps } from "./work/automations.js";
 import { createWork, registerWorkRoutes, type Work } from "./work/index.js";
@@ -98,11 +99,13 @@ export function registerRoutes(
   watchServerErrors(app, platform);
   const jobs = createJobs();
   // Mensajes, automatizaciones y avisos. Un pedido programado corre como un chat más de la persona.
+  const review = createTeamReview({ store, workspaceFor: (u) => workspaces.forUser(u) });
   const work: Work = createWork({
     store,
     tenancy: config.tenancy,
     ai,
     uso,
+    review,
     workspaceFor: (u) => workspaces.forUser(u),
     log: app.log,
     ...deps.workOptions,
@@ -710,6 +713,7 @@ export function registerRoutes(
   registerWorkRoutes(app, work);
   registerAzureRoutes(app, { store, workspaces, requests: work.people.requests, uso });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
+  review.register(app);
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });

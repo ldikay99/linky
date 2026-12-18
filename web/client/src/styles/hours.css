@@ -346,3 +346,57 @@
 .team-tag .hours-who {
   display: inline;
 }
+
+/* ---------- Revisión Azure del equipo ---------- */
+.review-settings {
+  flex: 1;
+  font-size: var(--fs-sm);
+}
+.review-settings summary {
+  cursor: pointer;
+  color: var(--text-2);
+}
+.review-settings__body {
+  display: grid;
+  gap: 0.625rem;
+  padding: 0.625rem 0 0.25rem;
+}
+.review-group {
+  display: grid;
+  gap: 0.5rem;
+}
+.review-group h3 {
+  margin: 0.25rem 0 0;
+  font-size: var(--fs-sm);
+}
+.review-msg {
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+  padding: 0.5rem 0.75rem 0.625rem;
+}
+.review-msg header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-size: var(--fs-xs);
+  color: var(--text-2);
+}
+.review-msg pre {
+  margin: 0.25rem 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  line-height: 1.55;
+  color: var(--text-1);
+}
+.review-run {
+  display: grid;
+  gap: 0.5rem;
+  font-size: var(--fs-sm);
+}
+.review-run summary {
+  cursor: pointer;
+}

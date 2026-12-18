@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import type { ConnectorState, ConversationSummary, SessionInfo } from "../../../../shared/protocol";
 import { MSG } from "../../../../shared/messages";
-import { ROLE_LABEL, canManagePeople, isAdmin } from "../../../../shared/roles";
+import { ROLE_LABEL, canManagePeople, isAdmin, roleCan } from "../../../../shared/roles";
 import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { EmptyState, Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
@@ -140,6 +140,7 @@ export function Sidebar({
   onAutomations,
   automationsCount,
   onHours,
+  onReview,
   onOnboarding,
   onDeleteData,
   onDataStatus,
@@ -178,6 +179,8 @@ export function Sidebar({
   /** Ejecuciones que esperan permiso. */
   automationsCount: number;
   onHours: () => void;
+  /** Revisión Azure del equipo (líder y admin). */
+  onReview: () => void;
   onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
   /** Escrituras inciertas sin conciliar: mientras haya, no se puede borrar (el servidor responde 409). */
@@ -309,6 +312,7 @@ export function Sidebar({
           {multi && <Nav icon="people" label="Mensajes" count={messagesCount} counted="sin leer" tipOff={tipOff} onClick={onMessages} />}
           <Nav icon="bolt" label="Automatizaciones" count={automationsCount} counted="por permitir" tipOff={tipOff} onClick={onAutomations} />
           <Nav icon="clock" label="Informe de horas" tipOff={tipOff} onClick={onHours} />
+          {roleCan(session.user.role).teamView && <Nav icon="check" label="Revisión Azure" tipOff={tipOff} onClick={onReview} />}
           <Nav icon="bell" label="Avisos" count={noticesCount} counted="pendientes" tipOff={tipOff} onClick={onNotices} />
           <Nav icon="plug" label="Conectores" tipOff={tipOff} onClick={onConnectors}>
             <StatusDot state={connectorsState} />

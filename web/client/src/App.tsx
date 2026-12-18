@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, NoticePart, OnboardingStepId, PermissionMode, SessionInfo } from "../../shared/protocol";
 import type { AutomationDraft, Notice, NoticeLink } from "../../shared/work";
-import { canManagePeople, isAdmin } from "../../shared/roles";
+import { canManagePeople, isAdmin, roleCan } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
 import { AiPanel } from "./features/admin/AiPanel";
 import { PeoplePanel } from "./features/admin/PeoplePanel";
@@ -14,6 +14,7 @@ import { ChatView } from "./features/chat/ChatView";
 import { MemoryPanel } from "./features/memory/MemoryPanel";
 import { AzurePanel } from "./features/azure/AzurePanel";
 import { HoursPanel } from "./features/reports/HoursPanel";
+import { ReviewPanel } from "./features/reports/ReviewPanel";
 import { ReminderBanner, useReminders } from "./features/reminders/Reminders";
 import { AutomationsPanel } from "./features/automations/AutomationsPanel";
 import { useAutomations } from "./features/automations/useAutomations";
@@ -58,7 +59,7 @@ function Locked({ message }: { message: string }) {
 
 /** Un panel a la vez: abrir otro cierra el que estaba. Cada uno puede abrirse con algo ya puesto. */
 type Panel =
-  | { id: "connectors" | "memory" | "hours" | "notices" | "admin" | "ai" | "azure" | "password" | "uso" }
+  | { id: "connectors" | "memory" | "hours" | "review" | "notices" | "admin" | "ai" | "azure" | "password" | "uso" }
   | { id: "messages"; start: MessageStart | null }
   | { id: "automations"; draft?: Partial<AutomationDraft>; focus?: string };
 
@@ -256,6 +257,10 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setPanel({ id: "hours" });
           closeMobile();
         }}
+        onReview={() => {
+          setPanel({ id: "review" });
+          closeMobile();
+        }}
         onOnboarding={() => {
           setOnboardingAt(undefined);
           setOnboarding(true);
@@ -349,6 +354,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           focusId={panel?.id === "automations" ? panel.focus : undefined}
         />
         <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
+        {roleCan(session.user.role).teamView && <ReviewPanel open={showing("review")} onClose={closePanel} session={session} />}
         {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}
         {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
         {multi && <PasswordDialog role={session.user.role} open={showing("password")} onClose={closePanel} />}

@@ -26,6 +26,7 @@ import { azureWork, dropPlan, outcomeOf } from "./azureWork.js";
 import { leaderRule } from "./leaderRule.js";
 import type { Live } from "./live.js";
 import type { Notices } from "./notices.js";
+import type { TeamReviewService } from "../review.js";
 import type { People } from "./people.js";
 import type { RuleInput, Verdict } from "./requestRule.js";
 import { PHASE_LABEL, nextRun } from "./when.js";
@@ -51,6 +52,8 @@ export type AutomationDeps = {
   log?: { warn(o: unknown, msg: string): void };
   /** Topes y revisión de lo que sale (uso/index.ts). */
   uso?: Uso;
+  /** «Revisión Azure» del equipo (review.ts). */
+  review?: TeamReviewService;
 };
 
 export type Automations = ReturnType<typeof createAutomations>;
@@ -173,6 +176,17 @@ export function createAutomations(deps: AutomationDeps) {
     };
   }
 
+  /** Arma la «Revisión Azure» del equipo; sin publicador conectado queda como vista previa. */
+  async function teamReview(user: UserRow): Promise<Done> {
+    if (!deps.review) return { status: "fallida", body: { detail: ["La revisión del equipo no está disponible en este servidor."] } };
+    const view = await deps.review.run(user, { force: true });
+    const messages = view.mensajes.map((m) => ({ para: m.tipo === "general" ? "Todo el equipo" : (m.destinatario?.nombre ?? ""), texto: m.texto }));
+    const sent = await deps.review.publish(view.mensajes);
+    const r = view.resumen;
+    const summary = `${view.mensajes.length} mensajes: ${r.conPendientes} de ${r.personas} personas con algo por corregir, ${view.lideres.filter((l) => l.mensaje).length} listas para cerrar y el general.`;
+    return { status: "hecha", body: { detail: [summary, ...sent.detalle], messages } };
+  }
+
   /** Corre una automatización y deja su registro. */
   async function execute(user: UserRow, a: AutomationRow, manual = false): Promise<RunRow> {
     const h = a.body.hacer;
@@ -182,6 +196,7 @@ export function createAutomations(deps: AutomationDeps) {
     try {
       if (h.tipo === "recordar") d = { status: "hecha", body: { detail: [h.texto] } };
       else if (h.tipo === "azure") d = await changeAzure(user, a, manual);
+      else if (h.tipo === "revision") d = await teamReview(user);
       else if (h.tipo === "pedido") d = await askLinky(user, a, h.texto, (conversationId) => store.updateRun(user.id, run.id, "corriendo", "corriendo", { detail: ["Trabajando en el chat."], conversationId }));
       else d = { status: "nada", body: { detail: ["Corre sola cuando llega una solicitud de tu equipo."] }, quiet: true };
     } catch (e) {
@@ -200,6 +215,7 @@ export function createAutomations(deps: AutomationDeps) {
     const h = input.hacer;
     const can = roleCan(user.role);
     if (h.tipo === "solicitud" && (!can.teamView || !(await people.active()).length)) throw expected("Atender solicitudes es para quien tiene un equipo en el servidor del área.", 409);
+    if (h.tipo === "revision" && !can.teamView) throw expected("La revisión del equipo es para líder y admin.", 409);
     if (h.tipo === "azure" && "filtro" in h.que && !/^yo$/i.test(h.que.filtro.persona) && !can.teamWrites) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
     if (h.tipo === "azure" && h.cambios.estado === "cerrado" && !can.close) throw expected("Cerrar le corresponde a tu líder: elige otro estado.", 409);
     const next = nextRun(input, now());

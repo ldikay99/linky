@@ -5,6 +5,7 @@
 import type { AiAddInput, AiAdminView, AiBalance, AiConnectInput, AiSettings, AiUsageReport } from "../../shared/ai";
 import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
+import type { ReviewSettings, TeamReviewView } from "../../shared/review";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
 import type { GridHit, PageInfo } from "../../shared/fileView";
 import type { Automation, AutomationDraft, AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
@@ -252,6 +253,9 @@ export const api = {
   readNotices: (ids?: string[]) => request<NoticesView>("POST", "/api/notices/read", ids ? { ids } : {}),
   testNotice: () => request<{ ok: true }>("POST", "/api/notices/test", {}),
   teamTags: () => request<{ etiquetas: TeamTag[] }>("GET", "/api/team/tags"),
+  teamReview: (force = false) => request<TeamReviewView>("GET", `/api/team/review${force ? "?force=1" : ""}`),
+  reviewSettings: () => request<{ ajustes: ReviewSettings; etiquetas: string[] }>("GET", "/api/admin/review/settings"),
+  saveReviewSettings: (s: ReviewSettings) => request<{ ajustes: ReviewSettings; etiquetas: string[] }>("PUT", "/api/admin/review/settings", s),
   teamHoursCsvUrl: (sprint = "") => `/api/admin/reports/hours.csv${hoursQuery(sprint, false)}`,
   reminders: () => request<ReminderView>("GET", "/api/reminders"),
   setReminderSettings: (patch: { enabled?: boolean; hour?: string }) => request<ReminderView>("PATCH", "/api/reminders/settings", patch),

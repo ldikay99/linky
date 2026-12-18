@@ -85,7 +85,7 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
 /** Sin nombre escrito, lo dice lo que hace. */
 export function autoName(d: AutomationDraft): string {
   const h = d.hacer;
-  const s = h.tipo === "azure" ? changeWords(h.cambios) : h.tipo === "solicitud" ? "Atender solicitudes de mi equipo" : h.texto;
+  const s = h.tipo === "azure" ? changeWords(h.cambios) : h.tipo === "solicitud" ? "Atender solicitudes de mi equipo" : h.tipo === "revision" ? "Revisión Azure del equipo" : h.texto;
   return (s || doWords(h)).replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
@@ -105,7 +105,9 @@ export function toDraft(f: Form): AutomationDraft {
         }
       : f.clase === "solicitud"
         ? { tipo: "solicitud", criterios: f.criterios, criteriosTask: f.atiendeTasks ? f.criteriosTask : "", modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks }
-        : { tipo: f.clase ?? "recordar", texto: f.texto };
+        : f.clase === "revision"
+          ? { tipo: "revision" }
+          : { tipo: f.clase ?? "recordar", texto: f.texto };
   const draft: AutomationDraft = {
     nombre: f.nombre.trim(),
     cuando: f.clase === "solicitud" ? { tipo: "solicitud" } : f.cuando === "una_vez" ? { tipo: "una_vez", dia: f.dia, hora: f.hora } : { tipo: "semanal", dias: f.dias, hora: f.hora, saltarFestivos: f.saltarFestivos },

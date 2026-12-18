@@ -76,6 +76,7 @@ export const LABELS: Record<string, string> = {
   azure_hours_apply: "Registrando horas en Azure",
   report_hours: "Armando el informe de horas del sprint",
   report_rules: "Revisando las reglas del área en el sprint",
+  report_team_review: "Armando la Revisión Azure del equipo",
   azure_task_preview: "Preparando la Task en Azure",
   azure_task_apply: "Registrando la Task en Azure",
   azure_task_target: "Revisando la entrega planeada de tus Tasks",

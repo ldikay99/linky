@@ -26,6 +26,8 @@ export type RunBody = {
   tasks?: boolean;
   file?: string;
   snapshot?: string;
+  /** Revisión Azure del equipo: cada mensaje como se publicaría. */
+  messages?: Array<{ para: string; texto: string }>;
 };
 export type RunRow = { id: string; userId: string; automationId: string; status: RunStatus; body: RunBody; createdAt: number; settledAt: number | null };
 
@@ -218,6 +220,7 @@ export const publicRun = (r: RunRow, nameOf: (id: string) => string | undefined)
   ...(r.body.why ? { porque: r.body.why } : {}),
   ...(r.body.conversationId ? { conversacion: r.body.conversationId } : {}),
   ...(r.body.personId ? { persona: nameOf(r.body.personId) ?? "Cuenta eliminada" } : {}),
+  ...(r.body.messages?.length ? { mensajes: r.body.messages } : {}),
   creada: r.createdAt,
   resuelta: r.settledAt,
 });

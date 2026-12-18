@@ -3,8 +3,8 @@
  * interfaz, lo que pide el asistente y lo que guarda el servidor.
  *
  * Una automatización es «cuándo» + «qué hacer». Cuándo: un día y hora, ciertos días de la semana o cuando llega una
- * solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks, pedirle algo al asistente o atender la
- * solicitud con los criterios del líder.
+ * solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks, pedirle algo al asistente, atender la
+ * solicitud con los criterios del líder o armar la «Revisión Azure» del equipo.
  */
 import { z } from "zod";
 import { LIMITS } from "./limits.js";
@@ -63,6 +63,8 @@ export const doSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("recordar"), texto: text(500) }),
   z.object({ tipo: z.literal("azure"), que: targetSchema, cambios: changesSchema }),
   z.object({ tipo: z.literal("pedido"), texto: text(4_000) }),
+  /** «Revisión Azure» del equipo (líder y admin): se arma a su hora y queda como vista previa; aún no se publica. */
+  z.object({ tipo: z.literal("revision") }),
   z.object({
     tipo: z.literal("solicitud"),
     /** Lo que debe traer una solicitud para convertirse en HU, en palabras del líder. */
@@ -131,6 +133,8 @@ export type AutomationRun = {
   conversacion?: string;
   /** De quién era la solicitud atendida. */
   persona?: string;
+  /** Revisión Azure del equipo: el texto de cada mensaje, como se publicaría. */
+  mensajes?: Array<{ para: string; texto: string }>;
   creada: number;
   resuelta: number | null;
 };

@@ -48,4 +48,4 @@ export const roleCan = (r: Role) => ({
 export const asksLeader = (r: Role) => r === "usuario" || r === "lider";
 
 /** Herramientas del chat que no recibe un usuario (las de equipo). */
-export const TEAM_TOOLS = ["equipo_horas", "azure_team"] as const;
+export const TEAM_TOOLS = ["equipo_horas", "azure_team", "report_team_review"] as const;

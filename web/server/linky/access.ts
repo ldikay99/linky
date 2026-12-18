@@ -11,9 +11,11 @@
  * El CLI recibe el alcance en LINKY_ACCESS (ver agent/lib/azure/scope.ts); el modelo no puede tocar esa variable.
  */
 import { isAdmin, leadsTeam, type Role } from "../../shared/roles.js";
+import { areaLeaderTags, reviewSettings } from "../review.js";
 import type { Store, UserRow } from "../store/db.js";
 
-export type AccessStore = Pick<Store, "userById" | "listUsers">;
+/** Con `platformSetting`, también las etiquetas de líder válidas del área (regla E7). */
+export type AccessStore = Pick<Store, "userById" | "listUsers"> & Partial<Pick<Store, "platformSetting">>;
 
 /** Personas activas del equipo: las que tiene a cargo un líder, todas para admin, nadie para usuario. */
 export async function teamOf(store: AccessStore, who: UserRow): Promise<UserRow[]> {
@@ -25,9 +27,15 @@ export async function teamOf(store: AccessStore, who: UserRow): Promise<UserRow[
 export async function accessEnv(store: AccessStore | undefined, userId: string): Promise<string> {
   const u = store ? await store.userById(userId) : null;
   const role: Role = u && !u.disabledAt ? u.role : "usuario";
-  if (!u || !leadsTeam(role)) return JSON.stringify({ role });
+  // Sin cuenta activa, el alcance más estrecho: ni siquiera las etiquetas del área.
+  const leaderTags = u && !u.disabledAt && store?.platformSetting ? await areaLeaderTags(store as Pick<Store, "platformSetting" | "listUsers">).catch(() => []) : [];
+  const area = leaderTags.length ? { leaderTags } : {};
+  if (!u || !leadsTeam(role)) return JSON.stringify({ role, ...area });
   const team = (await teamOf(store!, u)).map((m) => m.email).filter((e): e is string => Boolean(e));
   // Admin: las etiquetas de todos los líderes, para ver quién etiqueta a cada uno.
   const tags = isAdmin(u) ? (await store!.listUsers()).filter((x) => !x.disabledAt && x.teamTag && x.id !== u.id).map((x) => x.teamTag!) : [];
-  return JSON.stringify({ role, ...(u.teamTag ? { teamTag: u.teamTag } : {}), team, ...(tags.length ? { tags } : {}) });
+  // Revisión Azure del equipo: a quién no revisar y el proyecto del área, iguales en el panel y en el chat.
+  const s = store!.platformSetting ? await reviewSettings(store as Pick<Store, "platformSetting">).catch(() => null) : null;
+  const review = s && (s.excluir.length || s.proyecto) ? { review: { exclude: s.excluir, ...(s.proyecto ? { project: s.proyecto } : {}) } } : {};
+  return JSON.stringify({ role, ...(u.teamTag ? { teamTag: u.teamTag } : {}), team, ...(tags.length ? { tags } : {}), ...area, ...review });
 }
