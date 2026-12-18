@@ -1,6 +1,6 @@
 /**
  * Plantillas de automatización desde la interfaz compilada, en un Chrome o Edge sin ventana, con el servidor real del área,
- * Azure simulado y un modelo simulado: un clic crea la automatización; una propia se guarda, se comparte y se duplica; la
+ * Azure simulado y un modelo simulado: «Usar» abre el editor lleno y al guardar queda la automatización; una propia se guarda, se comparte y se duplica; la
  * persona del equipo ve la del líder y la usa sin poder cambiarla; desde el chat también. Sin Chrome ni Edge se salta. Con
  * LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
@@ -40,7 +40,7 @@ const calls = (...c: Array<[string, string, unknown]>) => [...c.map(([id, toolNa
 const say = (t: string) => [{ type: "text-start", id: "t" }, { type: "text-delta", id: "t", delta: t }, { type: "text-end", id: "t" }, finish("stop")];
 
 describe("plantillas de automatización (navegador sin ventana)", () => {
-  it("un clic crea la automatización; la propia se guarda, se comparte y se duplica; el equipo la usa sin cambiarla; y desde el chat", async (ctx) => {
+  it("«Usar» abre el editor lleno y al guardar queda la automatización; la propia se guarda, se comparte y se duplica; el equipo la usa sin cambiarla; y desde el chat", async (ctx) => {
     if (!ui) {
       process.stdout.write("\n  Plantillas en la interfaz: prueba saltada (no hay Chrome ni Edge en este equipo).\n");
       ctx.skip();
@@ -102,14 +102,23 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     await factory.scrollIntoViewIfNeeded();
     await shot(lead.page, "linky-plantillas-1-de-fabrica");
 
-    // 2. Un clic: la automatización queda creada, activa y suya.
+    // 2. «Usar» abre el editor lleno con la plantilla: se revisa, se cambia si se quiere y se guarda.
     await factory.getByRole("button", { name: "Usar Recordarme entregar" }).click();
+    await lead.panel.getByRole("heading", { name: "Nueva automatización" }).waitFor();
+    await lead.panel.getByText("Desde la plantilla «Recordarme entregar»").waitFor();
+    expect(await lead.panel.getByLabel("Texto del aviso").inputValue()).toMatch(/sube la evidencia/);
+    expect(await lead.panel.getByLabel("Hora").inputValue()).toBe("17:00");
+    // Aún no se crea nada: queda al guardar.
+    expect(await a.store.automations(camila.user.id)).toEqual([]);
+    await lead.panel.getByText("Desde la plantilla «Recordarme entregar»").scrollIntoViewIfNeeded();
+    await shot(lead.page, "linky-plantillas-2-usar-abre-el-editor");
+    await lead.panel.getByRole("button", { name: "Guardar y activar" }).click();
     const made = lead.panel.locator(".auto:not(.auto--template)", { hasText: "Recordarme entregar" });
     await made.getByText(/Próxima:/).waitFor();
     await factory.locator(".auto--template", { hasText: "Recordarme entregar" }).getByText("Ya la usas").waitFor();
     await made.scrollIntoViewIfNeeded();
     await lead.page.locator(".toast").first().waitFor({ state: "detached" });
-    await shot(lead.page, "linky-plantillas-2-creada-en-un-clic");
+    await shot(lead.page, "linky-plantillas-2-guardada");
 
     // 3. Guardarla como plantilla propia y compartirla con su equipo.
     await made.getByRole("button", { name: /Más acciones de Recordarme entregar/ }).click();
@@ -146,22 +155,26 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     expect(await member.page.getByRole("menuitem").allInnerTexts()).toEqual(["Duplicar"]);
     await member.page.keyboard.press("Escape");
     await shared.getByRole("button", { name: "Usar Recordarme entregar" }).click();
+    await member.panel.getByRole("button", { name: "Guardar y activar" }).click();
     await member.panel.locator(".auto:not(.auto--template)", { hasText: "Recordarme entregar" }).getByText(/Próxima:/).waitFor();
     await shared.scrollIntoViewIfNeeded();
     await member.page.locator(".toast").first().waitFor({ state: "detached" });
     await shot(member.page, "linky-plantillas-5-la-del-lider");
     expect((await a.store.automations(jonathan.user.id)).map((x) => x.body.nombre)).toEqual(["Recordarme entregar"]);
 
-    // 6. Una que corre una vez y ya pasó: «Usar» pide el día y la hora ahí mismo.
+    // 6. Una que corre una vez y ya pasó: «Usar» abre el editor con el día marcado como faltante.
     await a.store.addTemplate(jonathan.user.id, { titulo: "Entregar el informe", texto: "Un aviso para el día de la entrega.", icono: "bell", draft: { nombre: "Entregar el informe", cuando: { tipo: "una_vez", dia: "2025-03-03", hora: "09:00" }, hacer: { tipo: "recordar", texto: "Entrega el informe." }, activa: true, sinPreguntar: false, desde: null, hasta: null }, compartida: false });
     await member.panel.getByRole("button", { name: "Cerrar", exact: true }).click();
     await member.page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
     const once = member.panel.getByRole("group", { name: "Tus plantillas" }).locator(".auto--template", { hasText: "Entregar el informe" });
     await once.getByRole("button", { name: "Usar Entregar el informe" }).click();
-    await once.getByText("Esta corre una sola vez y su hora ya pasó: di cuándo.").waitFor();
-    await once.getByLabel("Día").fill("2031-03-05");
-    await once.getByLabel("Hora").fill("10:00");
-    await once.getByRole("button", { name: "Usar Entregar el informe" }).click();
+    await member.panel.getByText("Falta elegir el día en que corre.").waitFor();
+    await member.panel.getByText("Elige un día.").waitFor();
+    await member.page.locator(".toast").first().waitFor({ state: "detached" }).catch(() => undefined);
+    await shot(member.page, "linky-plantillas-6-falta-el-dia");
+    await member.panel.getByLabel("Día").fill("2031-03-05");
+    await member.panel.getByLabel("Hora").fill("10:00");
+    await member.panel.getByRole("button", { name: "Guardar y activar" }).click();
     await member.panel.locator(".auto:not(.auto--template)", { hasText: "Entregar el informe" }).waitFor();
     expect((await a.store.automations(jonathan.user.id)).find((x) => x.body.nombre === "Entregar el informe")?.body.cuando).toMatchObject({ dia: "2031-03-05", hora: "10:00" });
     await member.panel.getByRole("button", { name: "Cerrar", exact: true }).click();
@@ -173,7 +186,7 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     await member.page.getByText("quedó activa de lunes a viernes a las 17:30").waitFor();
     expect((await a.store.automations(jonathan.user.id)).map((x) => x.body.nombre)).toContain("Recordarme registrar el día");
     await member.page.locator(".toast").first().waitFor({ state: "detached" });
-    await shot(member.page, "linky-plantillas-6-desde-el-chat");
+    await shot(member.page, "linky-plantillas-7-desde-el-chat");
     expect(errors).toEqual([]);
   }, 400_000);
 });

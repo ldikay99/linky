@@ -603,9 +603,9 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
 Una automatización hace algo a una hora que eliges, o cuando llega una solicitud. Está en **Automatizaciones** (barra
 lateral): arriba **Esperan tu permiso**, luego **Las tuyas** y **Plantillas**.
 
-**Plantillas.** Cada una tiene **Usar** a la vista: un clic crea tu automatización ya configurada y activa; desde ahí es
-tuya y la cambias como cualquier otra. Si a la plantilla le falta algo (una que corre una sola vez y su hora ya pasó),
-**Usar** pide el día y la hora en la misma tarjeta y **Crear** la deja lista. Las que ya usaste dicen **Ya la usas**.
+**Plantillas.** Cada una tiene **Usar** a la vista: abre el editor ya lleno con la plantilla; la revisas, cambias lo que
+quieras y **Guardar y activar** la deja como tuya. Si le falta algo (una que corre una sola vez y su hora ya pasó), queda
+marcado en el editor. Las que ya usaste dicen **Ya la usas**.
 
 - **De fábrica**: las trae Linky según tu rol (las de líder solo para líder y admin; las que usan IA, con un proveedor
   conectado). Se usan y se duplican; no se cambian ni se borran.

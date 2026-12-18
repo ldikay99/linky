@@ -165,8 +165,11 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
   );
 }
 
-/** Lo que se edita: una automatización o, con `plantilla`, una plantilla propia (su descripción e ícono aparte). */
-type Editing = { id: string | null; form: Form; plantilla?: { texto: string; icono: AutomationTemplate["icono"] } };
+/**
+ * Lo que se edita: una automatización o, con `plantilla`, una plantilla propia (su descripción e ícono aparte). `desde`: la
+ * plantilla que se está usando (al guardar, la automatización queda ligada a ella).
+ */
+type Editing = { id: string | null; form: Form; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean } };
 
 export function AutomationsPanel({
   open,
@@ -258,7 +261,11 @@ export function AutomationsPanel({
         await loadTemplates();
         return;
       }
-      const a = editing?.id ? await api.updateAutomation(editing.id, d) : await api.createAutomation(d);
+      const a = editing?.id ? await api.updateAutomation(editing.id, d) : editing?.desde ? await api.useTemplate(editing.desde.id, { draft: d }) : await api.createAutomation(d);
+      if (editing?.desde) {
+        setMade(a.id);
+        void loadTemplates();
+      }
       setEditing(null);
       toast("ok", a.proxima ? `Guardada. Corre ${nextWords(a.proxima)}.` : "Guardada.");
       await refresh();
@@ -291,15 +298,14 @@ export function AutomationsPanel({
     await attempt(a.id, () => api.deleteAutomation(a.id));
   };
 
-  // Plantillas: usar crea la automatización ya lista; duplicar y editar abren el editor de la plantilla.
+  // Plantillas: usar abre el editor lleno con la plantilla (lo que falte se marca ahí); duplicar y editar abren el de la plantilla.
   const templateActions: TemplateActions = {
-    onUse: (t, extra) =>
-      attempt(t.id, async () => {
-        const a = await api.useTemplate(t.id, extra);
-        setMade(a.id);
-        toast("ok", a.proxima ? `«${a.nombre}» lista: corre ${nextWords(a.proxima)}.` : `«${a.nombre}» lista y activa.`);
-        await loadTemplates();
-      }),
+    onUse: (t) => {
+      const form = toForm({ ...t.draft, nombre: t.draft.nombre || t.titulo, activa: true });
+      // Una que corre una vez y su hora ya pasó: el día queda por elegir.
+      if (t.falta.length) form.dia = "";
+      edit({ id: null, form, desde: { id: t.id, titulo: t.titulo, falta: t.falta.length > 0 } });
+    },
     onDuplicate: (t) => edit({ id: null, form: toForm({ ...t.draft, nombre: `${t.titulo} (copia)` }), plantilla: { texto: t.texto, icono: t.icono } }),
     onEdit: (t) => edit({ id: t.id, form: toForm({ ...t.draft, nombre: t.titulo }), plantilla: { texto: t.texto, icono: t.icono } }),
     onShare: (t, compartir) =>
@@ -350,6 +356,7 @@ export function AutomationsPanel({
               onSave={(d) => void save(d)}
               onCancel={() => edit(null)}
               template={editing.plantilla ? { texto: editing.plantilla.texto, onTexto: (texto) => setEditing({ ...editing, plantilla: { ...editing.plantilla!, texto } }) } : undefined}
+              from={editing.desde}
             />
           ) : (
             <>

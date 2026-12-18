@@ -263,7 +263,7 @@ export const api = {
   updateTemplate: (id: string, t: { titulo: string; texto: string; icono: AutomationTemplate["icono"]; draft: AutomationDraft }) => request<AutomationTemplate>("PUT", `/api/automation-templates/${encodeURIComponent(id)}`, t),
   deleteTemplate: (id: string) => request<{ ok: true }>("DELETE", `/api/automation-templates/${encodeURIComponent(id)}`),
   shareTemplate: (id: string, compartir: boolean) => request<AutomationTemplate>("POST", `/api/automation-templates/${encodeURIComponent(id)}/share`, { compartir }),
-  useTemplate: (id: string, extra: { dia?: string; hora?: string } = {}) => request<Automation>("POST", `/api/automation-templates/${encodeURIComponent(id)}/use`, extra),
+  useTemplate: (id: string, extra: { dia?: string; hora?: string; draft?: AutomationDraft } = {}) => request<Automation>("POST", `/api/automation-templates/${encodeURIComponent(id)}/use`, extra),
   decideRun: (runId: string, decision: "aplicar" | "descartar") => request<AutomationRun>("POST", `/api/automations/runs/${runId}`, { decision }),
   notices: () => request<NoticesView>("GET", "/api/notices"),
   readNotices: (ids?: string[]) => request<NoticesView>("POST", "/api/notices/read", ids ? { ids } : {}),

@@ -195,8 +195,11 @@ export const WorkSchemas = {
   templateFrom: z.object({ automatizacion: id, titulo: text(120).optional(), compartir: z.boolean().default(false) }),
   templateId: z.object({ id: templateId }),
   templateShare: z.object({ compartir: z.boolean({ error: MSG.invalid }) }),
-  /** Lo que falta para usarla, dicho en el mismo lugar (p. ej. el día y la hora de una que corre una vez). */
-  templateUse: z.object({ dia: day.optional(), hora: hour.optional() }).default({}),
+  /**
+   * Usarla: la automatización como la dejó la persona en el editor (`draft`, que parte de la plantilla), o la plantilla tal
+   * cual con lo que le falte (el día y la hora de una que corre una vez; así la usa el asistente).
+   */
+  templateUse: z.object({ dia: day.optional(), hora: hour.optional(), draft: automationSchema.optional() }).default({}),
 };
 
 export type AutomationWhen = z.infer<typeof whenSchema>;

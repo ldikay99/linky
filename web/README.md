@@ -355,7 +355,7 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 | `POST /api/automations/:id/active` · `POST /api/automations/:id/run` · `GET /api/automations/:id/runs` | Pausar o reanudar, correr ahora y su historial |
 | `POST /api/automations/runs/:id` | Decidir una ejecución que espera permiso: `aplicar` o `descartar` |
 | `GET`, `POST /api/automation-templates` · `PUT`, `DELETE /api/automation-templates/:id` | Plantillas (de fábrica, propias y las que comparte el líder); crear una (o desde una automatización con `automatizacion`), cambiarla y borrarla. Las de fábrica (`fabrica:…`) no se cambian |
-| `POST /api/automation-templates/:id/use` · `POST /api/automation-templates/:id/share` | Crear con un clic la automatización de la plantilla (con `dia` y `hora` si le faltan); compartirla con el equipo |
+| `POST /api/automation-templates/:id/use` · `POST /api/automation-templates/:id/share` | Crear la automatización de la plantilla: la revisada en el editor (`draft`) o la plantilla tal cual (con `dia` y `hora` si le faltan); compartirla con el equipo |
 
 - **Reloj.** Revisa las automatizaciones cada 15 s y se detiene con el servidor. Una vez atrasada más de una hora queda
   `omitida`, no corre sola y la persona decide si la ejecuta ahora; un recordatorio llega igual y dice que llegó tarde.

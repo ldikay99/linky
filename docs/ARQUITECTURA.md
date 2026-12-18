@@ -399,8 +399,9 @@ Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una au
   modo `multi` y si hay IA; no se cambian ni se borran. Las propias van en `automation_templates`, cifradas con la clave de
   su dueña. Compartir una crea una copia por persona del equipo en `automation_template_shares`, cifrada con la clave de quien
   comparte; se rehacen al cambiarla y, al listar, cada pocos minutos (para quien entró al equipo después). Una copia solo
-  vale si quien la compartió sigue siendo su líder. Usar una pasa su borrador por `automations.save` con el id de la
-  plantilla (`plantilla` en la automatización: así se sabe que «ya la usas»).
+  vale si quien la compartió sigue siendo su líder. En la interfaz, «Usar» abre el editor con el borrador de la plantilla y
+  al guardar lo manda a `/use` como `draft`; el asistente la usa tal cual (con `dia` y `hora` si le faltan). Las dos pasan
+  por `automations.save` con el id de la plantilla (`plantilla` en la automatización: así se sabe que «ya la usas»).
 
 ## Velocidad con muchas personas
 

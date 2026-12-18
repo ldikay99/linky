@@ -1,8 +1,9 @@
 /**
  * Plantillas de automatización. Las de fábrica son datos del servidor: se ven y se usan, no se cambian ni se borran.
  * Las propias se guardan cifradas en la base; las de un líder pueden ser compartidas con su equipo, que las ve y las usa
- * (cada persona recibe una copia cifrada con la clave del líder). Usar una crea con un clic la automatización de la
- * persona, ya configurada y suya; si a la plantilla le falta algo (el día y la hora de una que ya pasó), se pide ahí.
+ * (cada persona recibe una copia cifrada con la clave del líder). En la interfaz, «Usar» abre el editor lleno con la
+ * plantilla: la persona la revisa, la cambia si quiere y al guardar queda su automatización (ligada a la plantilla). El
+ * asistente la usa tal cual, con el día y la hora si le faltan.
  */
 import type { FastifyInstance } from "fastify";
 import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "../../shared/criteria.js";
@@ -168,9 +169,9 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
     return { template, input: automationSchema.parse({ ...base, cuando, activa: true }) };
   }
 
-  /** Un clic: la automatización de la persona, ya configurada, activa y suya. */
-  async function use(u: UserRow, id: string, extra: { dia?: string; hora?: string } = {}) {
-    const { input } = await draftFor(u, id, extra);
+  /** La automatización de la persona, suya y ligada a la plantilla: la que revisó en el editor o la plantilla tal cual. */
+  async function use(u: UserRow, id: string, extra: { dia?: string; hora?: string; draft?: AutomationInput } = {}) {
+    const input = extra.draft ? (await find(u, id), extra.draft) : (await draftFor(u, id, extra)).input;
     const a = await automations.save(u, input, undefined, id);
     await store.audit(u.id, "template.used", id.startsWith(FACTORY_PREFIX) ? id : "propia o compartida");
     changed(u.id);

@@ -84,6 +84,14 @@ describe.each(BACKENDS)("plantillas de automatización en %s", (backend) => {
     const once = (await ana.browser.req("POST", "/api/automation-templates", { titulo: "Entrega del informe", draft: { ...remind, cuando: { tipo: "una_vez", dia: "2025-01-10", hora: "09:00" } } })).body as unknown as AutomationTemplate;
     expect(once.falta).toEqual(["dia", "hora"]);
     expect((await ana.browser.req("POST", `/api/automation-templates/${once.id}/use`, {})).status).toBe(409);
+    // Desde el editor: llega la automatización como la dejó la persona, se valida igual y queda ligada a la plantilla.
+    expect((await ana.browser.req("POST", `/api/automation-templates/${once.id}/use`, { draft: { ...remind, cuando: { tipo: "una_vez", dia: "2025-01-10", hora: "09:00" } } })).status).toBe(409);
+    expect((await ana.browser.req("POST", `/api/automation-templates/${once.id}/use`, { draft: { ...remind, cuando: { tipo: "una_vez", dia: "", hora: "09:00" } } })).status).toBe(400);
+    const edited = (await ana.browser.req("POST", `/api/automation-templates/${once.id}/use`, { draft: { ...remind, nombre: "Informe revisado", cuando: { tipo: "una_vez", dia: "2031-02-03", hora: "08:15" } } })).body as unknown as Automation;
+    expect(edited).toMatchObject({ nombre: "Informe revisado", cuando: { dia: "2031-02-03", hora: "08:15" }, activa: true });
+    expect((await view(ana)).plantillas.find((t) => t.id === once.id)).toMatchObject({ usada: true });
+    // Con un draft, la plantilla igual tiene que ser una que la persona puede usar.
+    expect((await luis.browser.req("POST", `/api/automation-templates/${once.id}/use`, { draft: remind })).status).toBe(404);
     const later = (await ana.browser.req("POST", `/api/automation-templates/${once.id}/use`, { dia: "2031-02-04", hora: "10:30" })).body as unknown as Automation;
     expect(later).toMatchObject({ cuando: { tipo: "una_vez", dia: "2031-02-04", hora: "10:30" }, proxima: expect.any(Number) });
 

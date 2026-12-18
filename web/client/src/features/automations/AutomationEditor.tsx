@@ -135,7 +135,7 @@ function ItemPicker({ first, picked, onChange }: { /** El sprint en curso, ya le
   );
 }
 
-export function AutomationEditor({ form: f, onForm, editing, session, team, ai, saving, serverError, onSave, onCancel, template }: {
+export function AutomationEditor({ form: f, onForm, editing, session, team, ai, saving, serverError, onSave, onCancel, template, from }: {
   form: Form;
   onForm: (f: Form) => void;
   editing: boolean;
@@ -150,10 +150,16 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
   onCancel: () => void;
   /** Se edita una plantilla: su descripción, y se guarda como plantilla (no corre). */
   template?: { texto: string; onTexto: (t: string) => void };
+  /** Se está usando una plantilla: se dice de cuál y lo que le falta queda marcado desde el principio. */
+  from?: { titulo: string; falta: boolean };
 }) {
   const can = roleCan(session.user.role);
   const set = (patch: Partial<Form>) => onForm({ ...f, ...patch });
-  const [errs, setErrs] = useState<Record<string, string>>({});
+  const [errs, setErrs] = useState<Record<string, string>>(() => {
+    if (!from?.falta || !f.clase) return {};
+    const p = automationSchema.safeParse(toDraft(f));
+    return p.success ? {} : fieldErrors(p.error);
+  });
   const [board, setBoard] = useState<AzureBoard | null>(null);
   const [boardError, setBoardError] = useState<string | null>(null);
   const body = useRef<HTMLFormElement>(null);
@@ -260,6 +266,11 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
         submit();
       }}
     >
+      {from && (
+        <p className="auto-from" role="status">
+          <Icon name="bolt" size={15} /> Desde la plantilla «{from.titulo}»: revísala, cambia lo que quieras y guárdala.{from.falta ? " Falta elegir el día en que corre." : ""}
+        </p>
+      )}
       <Step n={1} title="¿Qué quieres?">
         <div className="auto-kinds" role="radiogroup" aria-label="Qué quieres">
           {KINDS.filter((k) => !k.leader || (can.teamView && session.tenancy === "multi")).map((k) => (
