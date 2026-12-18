@@ -7,7 +7,7 @@ personas: [manual de uso](MANUAL-DE-USO.md); para incidentes: [soporte](SOPORTE.
 ## Contenido
 
 1. [Instalación en el servidor](#instalación-en-el-servidor)
-   · [Publicar en internet](#publicar-en-internet)
+   · [Entrar por túnel](#entrar-por-túnel) · [Publicar en internet](#publicar-en-internet)
 2. [Cuentas](#cuentas)
 3. [Roles](#roles)
 4. [Secretos y clave maestra](#secretos-y-clave-maestra)
@@ -83,6 +83,20 @@ variables: [web/README.md](../web/README.md#envservidor). En Windows con Docker 
 ([pasos](../web/README.md#instalar)).
 
 Si otro programa ya usa los puertos 443 u 80, instala en otros: `--puerto 8443 --puerto-http 8080`.
+
+### Entrar por túnel
+
+Si la máquina no tiene IP pública ni puertos abiertos, se entra con un túnel SSH que reenvía el puerto de Linky. El proxy
+solo atiende la red interna, así que el reenvío debe salir desde la propia máquina (`-L`), no con un túnel directo al puerto
+de Linky. En Google Cloud, con permiso de IAP sobre la máquina:
+
+```bash
+gcloud compute ssh <máquina> --zone <zona> --project <proyecto> --tunnel-through-iap -- -N -L 8443:<LINKY_SERVER_IP>:8443
+```
+
+Mientras la ventana siga abierta, Linky está en `https://<LINKY_SERVER_NAME>:8443` (por ejemplo `https://linky.localhost:8443`;
+los navegadores resuelven `*.localhost` al propio equipo). El puerto local debe ser el mismo de `LINKY_HTTPS_PORT`. Con la CA
+propia, instala `linky-ca.crt` una vez para que el navegador no avise del certificado.
 
 ### Publicar en internet
 
