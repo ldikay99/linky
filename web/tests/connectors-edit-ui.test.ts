@@ -97,13 +97,23 @@ describe("conectores: editar, no solo desconectar (navegador sin ventana)", () =
     await token.fill(B2);
     await az.getByRole("button", { name: "Probar y guardar" }).click();
     await page.getByText("Token de OrgDos actualizado.").waitFor();
+    // Cada acción deja un solo aviso.
+    expect(await page.locator(".toast").count()).toBe(1);
     expect(await token.count()).toBe(0);
+    // El mismo aviso pulsado otra vez reemplaza al anterior en vez de apilarse.
+    await row("OrgDos").getByRole("button", { name: /Cambiar token/ }).click();
+    await token.fill(B2);
+    await az.getByRole("button", { name: "Probar y guardar" }).click();
+    await token.waitFor({ state: "detached" });
+    expect(await page.locator(".toast", { hasText: "Token de OrgDos actualizado." }).count()).toBe(1);
     azure.accepts.OrgDos.delete(B1);
     azure.used.OrgDos.length = 0;
 
     // Hacer principal, sin pegar el token otra vez.
     await row("OrgDos").getByRole("button", { name: /Hacer principal/ }).click();
     await page.getByText("OrgDos es ahora tu organización principal.").waitFor();
+    // Los avisos de acciones distintas conviven (máximo unos segundos); el mismo no se repite.
+    expect(await page.locator(".toast", { hasText: "OrgDos es ahora tu organización principal." }).count()).toBe(1);
     await row("OrgDos").locator(".orgs__tag", { hasText: "Principal" }).waitFor();
     await row("OrgUno").locator(".orgs__tag").waitFor({ state: "detached" });
     expect(await row("OrgUno").getByRole("button", { name: /Hacer principal/ }).count()).toBe(1);
@@ -116,15 +126,20 @@ describe("conectores: editar, no solo desconectar (navegador sin ventana)", () =
     await az.getByRole("button", { name: "Agregar organización" }).waitFor();
 
     // Una organización que no responde: sigue conectada y ofrece revisar de nuevo y cambiar el token.
+    // Los avisos de lo anterior se van solos antes de seguir (así la pantalla no los trae encimados).
+    await page.locator(".toast").first().waitFor({ state: "detached", timeout: 15_000 });
     azure.down.add("OrgUno");
     await az.getByRole("button", { name: "Revisar", exact: true }).click();
     await row("OrgUno").getByText("No respondió", { exact: true }).waitFor();
     await row("OrgUno").getByRole("button", { name: "Revisar de nuevo" }).waitFor();
     expect(await row("OrgUno").getByRole("button", { name: /Cambiar token/ }).count()).toBe(1);
     expect(await row("OrgUno").getByText(/Tu token sigue guardado/).count()).toBe(1);
+    // Revisar no avisa nada: solo cambia el estado de la fila.
+    expect(await page.locator(".toast").count()).toBe(0);
     await shot(page, "conectores-3-no-respondio");
     azure.down.delete("OrgUno");
     await row("OrgUno").getByRole("button", { name: "Revisar de nuevo" }).click();
+    expect(await page.locator(".toast").count()).toBe(0);
     await row("OrgUno").getByText("No respondió", { exact: true }).waitFor({ state: "detached" });
     await az.getByText("No respondió", { exact: true }).waitFor({ state: "detached" });
 

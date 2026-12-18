@@ -195,7 +195,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
   const push = useCallback((tone: Toast["tone"], text: string) => {
     const id = Date.now() + Math.random();
-    setToasts((t) => [...t.slice(-3), { id, tone, text }]);
+    // El mismo aviso pulsado otra vez reemplaza al anterior en vez de apilarse.
+    setToasts((t) => [...t.filter((x) => x.text !== text).slice(-3), { id, tone, text }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "error" ? 7000 : 4200);
   }, []);
   return (
