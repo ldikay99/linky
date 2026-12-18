@@ -54,6 +54,25 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
    de reemplazar la guardada), **Hacer principal** y **Quitar** (con confirmación). La principal responde la conversación y
    las demás la respaldan, en el orden de la lista, si falla por saldo, cuota, llave o caída. Cada conexión muestra su saldo
    (donde el proveedor lo informa) y su consumo.
+
+   **Modelo recomendado para el servidor del área: Anthropic, `claude-sonnet-5-5` con effort `low`.** En `.env.servidor`:
+   `LINKY_AI_PROVIDER=anthropic`, `LINKY_AI_MODEL=claude-sonnet-5-5`, `LINKY_AI_EFFORT=low`, y la llave en
+   `.secrets/ai.key`. `LINKY_AI_EFFORT` acepta un valor para todos (`low`) o por modelo (`claude-opus-5-5=medium`).
+   Medido con las instrucciones y las herramientas reales de Linky, en pedidos de un paso (qué me falta en Ripor, revisar
+   mi día, detalle de una Task, buscar una HU), dos corridas:
+
+   | Modelo (effort) | Herramienta y argumentos bien a la primera | Tiempo por llamada | Costo por llamada con caché |
+   |---|---|---|---|
+   | `claude-sonnet-5-5` (low) | 20 de 20 | 0,5 a 0,8 s | ~US$ 0,0016 |
+   | `claude-haiku-5-5` (low) | 20 de 20 | 0,7 a 1,5 s | ~US$ 0,00015 |
+   | `claude-opus-5-5` (low) | 20 de 20 | 1,6 a 2,0 s | ~US$ 0,0032 |
+   | `deepseek-flash` (referencia) | 20 de 20 | 0,9 a 2,3 s | — |
+
+   Sonnet es el más rápido con el mismo acierto; Haiku cuesta unas diez veces menos y conviene para tareas internas
+   (revisión de uso, resúmenes, revisor de solicitudes) cuando se separen del chat; Opus no mejora el acierto y cuesta el
+   doble. La caché de Anthropic queda activa (instrucciones fijas, herramientas base y conversación): desde la segunda
+   llamada se lee de caché casi todo el prefijo. Falta medir pedidos de varios pasos (repartir horas, crear Tasks,
+   documentos con gráficas, hojas) antes de cambiar este valor por defecto.
 4. **Google.** Publica el [puente](#puente-de-google) (sin Google Cloud) o activa [Continuar con Google](#continuar-con-google).
 5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
    núcleo; las demás esperan turno. Los procesos quedan listos un par de minutos para la misma persona (unos 80 MB cada uno) y salen
