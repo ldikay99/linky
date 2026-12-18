@@ -33,7 +33,7 @@ export function loadAzureOrgs(dataDir?: string): Promise<AzureOrgRegistry> {
 
 export async function registerAzureOrg(
   entry: AzureOrgEntry,
-  opts: { primary?: boolean; dataDir?: string },
+  opts: { primary?: boolean; dataDir?: string; /** Con un token nuevo, el vencimiento del anterior ya no vale. */ newToken?: boolean },
 ): Promise<AzureOrgRegistry> {
   const organizationUrl = validateOrganizationUrl(entry.organizationUrl).organizationUrl;
   const reg = await loadAzureOrgs(opts.dataDir);
@@ -41,8 +41,8 @@ export async function registerAzureOrg(
   const prev = reg.orgs.find((o) => orgKey(o.organizationUrl) === orgKey(organizationUrl));
   const next: AzureOrgRegistry = {
     primary: opts.primary || !reg.primary ? organizationUrl : reg.primary,
-    // Conservar el vencimiento ya informado si esta vez no se indicó.
-    orgs: [...others, { ...entry, organizationUrl, expiresOn: entry.expiresOn ?? prev?.expiresOn }],
+    // Conservar el vencimiento ya informado si esta vez no se indicó (salvo que el token sea otro).
+    orgs: [...others, { ...entry, organizationUrl, label: entry.label ?? prev?.label, expiresOn: entry.expiresOn ?? (opts.newToken ? undefined : prev?.expiresOn) }],
   };
   await writePrivateJson(registryPath(opts.dataDir), next);
   return next;

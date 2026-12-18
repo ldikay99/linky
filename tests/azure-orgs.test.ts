@@ -15,4 +15,22 @@ describe("registro de organizaciones Azure", () => {
     expect(empty).toEqual({ primary: undefined, orgs: [] });
     expect((await loadAzureOrgs(dir)).orgs).toEqual([]);
   });
+
+  it("con un token nuevo el vencimiento del anterior ya no vale, pero la etiqueta y la principal se conservan", async () => {
+    const dir = await tempDir("linky-orgs-");
+    const uno = "https://dev.azure.com/Uno";
+    await registerAzureOrg({ organizationUrl: uno, auth: "pat", label: "Empresa", expiresOn: "2030-01-31" }, { primary: true, dataDir: dir });
+    await registerAzureOrg({ organizationUrl: "https://dev.azure.com/Dos", auth: "pat" }, { dataDir: dir });
+    // Un cambio que no es de token (p. ej. la principal) conserva el vencimiento.
+    const same = await registerAzureOrg({ organizationUrl: uno, auth: "pat" }, { dataDir: dir });
+    expect(same.orgs.find((o) => o.organizationUrl === uno)).toMatchObject({ label: "Empresa", expiresOn: "2030-01-31" });
+    const changed = await registerAzureOrg({ organizationUrl: uno, auth: "pat" }, { dataDir: dir, newToken: true });
+    const row = changed.orgs.find((o) => o.organizationUrl === uno)!;
+    expect(row.expiresOn).toBeUndefined();
+    expect(row.label).toBe("Empresa");
+    expect(changed.primary).toBe(uno);
+    // Si la persona indica el vencimiento del token nuevo, ese es el que queda.
+    const dated = await registerAzureOrg({ organizationUrl: uno, auth: "pat", expiresOn: "2031-02-28" }, { dataDir: dir, newToken: true });
+    expect(dated.orgs.find((o) => o.organizationUrl === uno)?.expiresOn).toBe("2031-02-28");
+  });
 });

@@ -198,7 +198,7 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
                   <div className="ai-provider__head">
                     <div>
                       <strong>{AI_LABEL[id]}</strong>
-                      {view.settings.chat === id && <span className="tag">Principal</span>}
+                      {(view.settings.chat ?? connected[0]) === id && p && <span className="tag">Principal</span>}
                       <div className="ai-provider__caps">
                         {(["vision", "pdf", "embed", "dictation", "balance"] as const)
                           .filter((c) => hasCap(id, c))
@@ -238,6 +238,11 @@ export function AiPanel({ open, onClose }: { open: boolean; onClose: () => void 
                         <Button size="sm" variant="ghost" icon="pencil" onClick={() => setEditing(editing === id ? null : id)}>
                           Cambiar llave
                         </Button>
+                        {(view.settings.chat ?? connected[0]) !== id && (
+                          <Button size="sm" variant="ghost" icon="check" aria-label={`Hacer principal a ${AI_LABEL[id]}`} loading={busy === `main:${id}`} onClick={() => void run(`main:${id}`, async () => ({ ...(await api.aiSettings({ ...view.settings, chat: id })), message: `${AI_LABEL[id]} es ahora el proveedor principal.` }))}>
+                            Hacer principal
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="danger"

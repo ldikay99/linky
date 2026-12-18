@@ -105,6 +105,20 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     if (!u) return;
     if (body.leaderId !== undefined && !(await leaderOk(body.leaderId, u.id))) return bad(reply, MSG.leaderInvalid);
     const changes: string[] = [];
+    if (body.email !== undefined && body.email !== u.email) {
+      const taken = await store.userByEmail(body.email);
+      if (taken && taken.id !== u.id) return bad(reply, MSG.emailTaken, 409);
+    }
+    const who: UserPatch = {};
+    if (body.name !== undefined && body.name !== u.name) {
+      who.name = body.name;
+      changes.push("nombre");
+    }
+    if (body.email !== undefined && body.email !== u.email) {
+      who.email = body.email;
+      changes.push("correo");
+    }
+    if (Object.keys(who).length) await store.updateUser(u.id, who);
     if (body.role && body.role !== u.role) {
       // Pasa a administrar: la clave que tenía pudo ser más corta, así que pone una nueva al entrar.
       const promoted = isAdmin({ role: body.role }) && !isAdmin(u);

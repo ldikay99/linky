@@ -7,8 +7,8 @@ import type { Connector, GitHubDeviceStart } from "../../../../shared/protocol";
 import { Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
-import { Button, Field, IconButton, Input, SecretInput, StatusDot, useToast } from "../../ui/primitives";
-import { Disconnect, Otherwise, Reveal } from "./Connectors";
+import { Button, Field, IconButton, Input, SecretInput, useToast } from "../../ui/primitives";
+import { AccountRow, Disconnect, Otherwise } from "./Connectors";
 import "../../styles/github.css";
 
 const hostOf = (url: string) => (url.trim() ? new URL(url.trim()).host : "github.com");
@@ -228,9 +228,40 @@ function Emails({ onChanged }: { onChanged: () => void }) {
 }
 
 const STATE = { connected: "", expired: "Su acceso no funciona", unanswered: "No respondió" } as const;
+const HELP = {
+  expired: "El acceso venció o lo revocaron. Usa «Cambiar acceso» para conectarla de nuevo.",
+  unanswered: "GitHub no respondió al revisar esta cuenta. Tu acceso sigue guardado: prueba «Revisar de nuevo» y, si sigue igual, «Cambiar acceso».",
+} as const;
+
+/** Conectar una cuenta (nueva o para reemplazar el acceso de una conectada): código de la aplicación o token. */
+function ConnectOptions({ c, url, onDone, onCancel, again }: { c: Connector; url: string; onDone: () => void; onCancel?: () => void; again?: string }) {
+  return (
+    <div className={again ? "orgs__edit" : undefined}>
+      {again && <p className="login-action__hint">Conecta de nuevo {again}: el acceso nuevo reemplaza al anterior. Si entras con otra cuenta, queda como una cuenta más.</p>}
+      {/* El código es de la aplicación de Linky en github.com; con un GitHub Enterprise, token. */}
+      {c.githubDevice && !url ? (
+        <>
+          <DeviceConnect url={url} onDone={onDone} />
+          <Otherwise label="Usar un token en su lugar">
+            <TokenConnect url={url} onDone={onDone} />
+          </Otherwise>
+        </>
+      ) : (
+        <TokenConnect url={url} onDone={onDone} />
+      )}
+      {onCancel && (
+        <Button variant="ghost" size="sm" onClick={onCancel}>
+          Cancelar
+        </Button>
+      )}
+    </div>
+  );
+}
 
 export function GitHubSection({ c, onChanged }: { c: Connector; onChanged: () => void }) {
   const [url, setUrl] = useState("");
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
   const accounts = c.githubAccounts ?? [];
   const urlCheck = Schemas.githubUrl.safeParse(url);
   const enterprise = (
@@ -241,6 +272,11 @@ export function GitHubSection({ c, onChanged }: { c: Connector; onChanged: () =>
     </Otherwise>
   );
   const target = urlCheck.success ? url : "";
+  const done = () => {
+    setEditing(null);
+    setAdding(false);
+    onChanged();
+  };
   return (
     <>
       <p className="login-action__hint gh-readonly">
@@ -249,36 +285,48 @@ export function GitHubSection({ c, onChanged }: { c: Connector; onChanged: () =>
       </p>
       {accounts.length > 0 && (
         <ul className="orgs">
-          {accounts.map((a) => (
-            <li key={`${a.host}/${a.login}`}>
-              <span className="orgs__main">
-                <span className="orgs__name">
-                  <StatusDot state={a.state === "connected" ? "connected" : "attention"} />
-                  {a.login}
-                  {a.host !== "github.com" && <span className="orgs__tag">{a.host}</span>}
-                </span>
-                <small>{[STATE[a.state], a.state === "connected" ? a.detail : undefined, a.expiresOn && `vence el ${longDate(a.expiresOn)}`].filter(Boolean).join(" · ")}</small>
-              </span>
-              <Disconnect size="sm" title={`Desconectar ${a.login}`} message="Linky borra el acceso de esta cuenta y deja de leer su GitHub. Para quitarlo también en GitHub: Settings → Applications." done={`${a.login} desconectada.`} run={() => api.disconnectGitHub(a.login, a.host)} onDone={onChanged} />
-            </li>
-          ))}
+          {accounts.map((a) => {
+            const key = `${a.host}/${a.login}`;
+            return (
+              <AccountRow
+                key={key}
+                state={a.state}
+                name={a.login}
+                tag={a.host !== "github.com" ? a.host : undefined}
+                detail={[STATE[a.state], a.state === "connected" ? a.detail : undefined, a.expiresOn && `vence el ${longDate(a.expiresOn)}`].filter(Boolean).join(" · ")}
+                help={a.state === "connected" ? undefined : HELP[a.state]}
+                actions={
+                  <>
+                    {a.state === "unanswered" && (
+                      <Button size="sm" icon="refresh" onClick={onChanged}>
+                        Revisar de nuevo
+                      </Button>
+                    )}
+                    <Button size="sm" variant={a.state === "expired" ? "primary" : "ghost"} icon="pencil" aria-label={`Cambiar acceso de ${a.login}`} aria-expanded={editing === key} onClick={() => setEditing(editing === key ? null : key)}>
+                      Cambiar acceso
+                    </Button>
+                    <Disconnect size="sm" title={`Desconectar ${a.login}`} message="Linky borra el acceso de esta cuenta y deja de leer su GitHub. Para quitarlo también en GitHub: Settings → Applications." done={`${a.login} desconectada.`} run={() => api.disconnectGitHub(a.login, a.host)} onDone={onChanged} />
+                  </>
+                }
+                editor={editing === key ? <ConnectOptions c={c} url={a.host === "github.com" ? "" : `https://${a.host}`} onDone={done} onCancel={() => setEditing(null)} again={`la cuenta ${a.login}`} /> : undefined}
+              />
+            );
+          })}
         </ul>
       )}
       {accounts.length > 0 && <Emails onChanged={onChanged} />}
-      <Reveal label="Conectar otra cuenta" hidden={accounts.length > 0 && accounts.every((a) => a.state !== "expired")}>
-        {/* El código es de la aplicación de Linky en github.com; con un GitHub Enterprise, token. */}
-        {c.githubDevice && !target ? (
-          <>
-            <DeviceConnect url={target} onDone={onChanged} />
-            <Otherwise label="Usar un token en su lugar">
-              <TokenConnect url={target} onDone={onChanged} />
-            </Otherwise>
-          </>
-        ) : (
-          <TokenConnect url={target} onDone={onChanged} />
-        )}
-        {enterprise}
-      </Reveal>
+      {accounts.length === 0 || adding ? (
+        <>
+          <ConnectOptions c={c} url={target} onDone={done} onCancel={accounts.length ? () => setAdding(false) : undefined} />
+          {enterprise}
+        </>
+      ) : (
+        <div className="conn__row">
+          <Button variant="ghost" icon="plus" onClick={() => setAdding(true)}>
+            Agregar cuenta
+          </Button>
+        </div>
+      )}
     </>
   );
 }

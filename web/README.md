@@ -65,6 +65,15 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 
 Con la web publicada, los comandos corren con `LINKY_NO_BROWSER=1`: ninguno abre un navegador.
 
+**Editar lo conectado.** Cada conector admite, además de desconectar, reemplazar su credencial y refrescar su estado; los que
+guardan varias cuentas (organizaciones de Azure, cuentas de GitHub) las listan con sus acciones (`AccountRow`: Cambiar · Hacer
+principal · Desconectar) y siempre un botón para agregar otra. Cambiar el token de una organización es el mismo `POST
+/api/connectors/azure` con la organización ya puesta: el CLI lo prueba con Azure antes de guardarlo, así que un token malo no
+toca el anterior, y un token nuevo descarta el vencimiento del viejo. `POST /api/connectors/azure/primary` cambia la principal
+sin el token (`azure use`; solo organizaciones ya conectadas) y queda auditado como `connector.azure.primary`. `PATCH
+/api/admin/users/:id` también cambia `name` y `email` (el correo no se repite). Pendiente: GitHub no tiene cuenta principal
+y el proveedor de IA principal se elige en el mismo panel, sin varias llaves por proveedor.
+
 **Puente de Google.** `server/puente/` recibe las vueltas del Apps Script de cada persona (`POST /api/puente/*`). Esas rutas no
 llevan sesión: cada una exige una llave por persona (se guarda su huella) o un código de un solo uso, con límite por dirección y
 por persona. Si Google no alcanza al servidor, los mismos datos pasan por el navegador de la persona con su sesión

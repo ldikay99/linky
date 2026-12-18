@@ -545,6 +545,16 @@ export function registerRoutes(
     return { ok: true };
   });
 
+  app.post("/api/connectors/azure/primary", perMinute(10), async (req, reply) => {
+    const body = parse(Schemas.azureDisconnect, req.body, reply);
+    if (!body) return;
+    const r = await connectors.setAzurePrimary(user(req), ws(req), body.organizationUrl);
+    hours.invalidate(user(req).id);
+    await store.audit(user(req).id, "connector.azure.primary", r.ok ? "ok" : "error");
+    if (!r.ok) return bad(reply, cliError(r.text), 422);
+    return { ok: true };
+  });
+
   // Sin ventana (sirven también en el servidor del área): la sesión de Ripor pegada y la dirección iCal de Calendar.
   app.post("/api/connectors/ripor/session", perMinute(10), async (req, reply) => {
     const body = parse(Schemas.riporSession, req.body, reply);

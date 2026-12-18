@@ -68,10 +68,10 @@ export function useConnectors() {
   return { data, items, busy, error, load, refresh, aggregate };
 }
 
-export function AzureConnect({ onDone, compact }: { onDone?: () => void; compact?: boolean }) {
+export function AzureConnect({ onDone, onCancel, compact, primaryDefault = true }: { onDone?: () => void; onCancel?: () => void; compact?: boolean; /** Con otras organizaciones ya conectadas, la nueva no pasa a ser la principal sin que la persona lo pida. */ primaryDefault?: boolean }) {
   const [org, setOrg] = useState("https://dev.azure.com/");
   const [pat, setPat] = useState("");
-  const [primary, setPrimary] = useState(true);
+  const [primary, setPrimary] = useState(primaryDefault);
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState<{ org?: boolean; pat?: boolean }>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -121,6 +121,65 @@ export function AzureConnect({ onDone, compact }: { onDone?: () => void; compact
         <Button type="submit" variant="primary" icon="lock" loading={busy}>
           Conectar de forma segura
         </Button>
+        {onCancel && (
+          <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
+            Cancelar
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}
+
+/** Cambiar el token de una organización ya conectada: se comprueba con Azure antes de reemplazar el guardado. */
+function AzureTokenForm({ org, onDone, onCancel }: { org: OrgView; onDone: () => void; onCancel: () => void }) {
+  const [pat, setPat] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [touched, setTouched] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const toast = useToast();
+  const check = Schemas.azureConnect.safeParse({ organizationUrl: org.organizationUrl, pat, primary: org.primary });
+  const errors = check.success ? {} : fieldErrors(check.error);
+  return (
+    <form
+      className="form form--compact orgs__edit"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault();
+        setTouched(true);
+        if (!check.success) return;
+        setBusy(true);
+        setServerError(null);
+        try {
+          await api.connectAzure(check.data.organizationUrl, check.data.pat, org.primary);
+          setPat("");
+          toast("ok", `Token de ${org.name} actualizado.`);
+          onDone();
+        } catch (err) {
+          setServerError(`${(err as Error).message} Tu token anterior sigue guardado.`);
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <Field
+        label={`Token nuevo para ${org.name}`}
+        error={(touched ? errors.pat : null) ?? serverError}
+        hint={
+          <>
+            Créalo en Azure: <em>User settings → Personal access tokens</em>, con <strong>Full access</strong> y <strong>90 días</strong>. Linky lo prueba antes de reemplazar el actual.
+          </>
+        }
+      >
+        {(id) => <SecretInput id={id} value={pat} onChange={(v) => { setPat(v); setServerError(null); }} placeholder="Pega el token nuevo" aria-invalid={!!((touched ? errors.pat : null) ?? serverError)} autoFocus />}
+      </Field>
+      <div className="form__actions">
+        <Button type="submit" variant="primary" icon="lock" loading={busy}>
+          Probar y guardar
+        </Button>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancelar
+        </Button>
       </div>
     </form>
   );
@@ -158,33 +217,113 @@ export function Disconnect({ title, message, done, run, onDone, label = "Descone
   );
 }
 
+type OrgView = NonNullable<Connector["orgs"]>[number];
 const ORG_STATE = { connected: "", expired: "El token no funciona", unanswered: "No respondió" } as const;
+const ORG_HELP = {
+  expired: "El token venció o lo revocaron. Crea uno nuevo en Azure y pégalo en «Cambiar token».",
+  unanswered: "Azure no respondió al revisar esta organización. Tu token sigue guardado: prueba «Revisar de nuevo» y, si sigue igual, «Cambiar token».",
+} as const;
 
-function AzureOrgs({ orgs, onChanged }: { orgs: NonNullable<Connector["orgs"]>; onChanged: () => void }) {
-  if (!orgs.length) return null;
+/** Una cuenta o conexión de una lista: su estado y, a la derecha, sus acciones (Cambiar · Hacer principal · Desconectar). */
+export function AccountRow({ state, name, tag, detail, help, actions, editor }: { state: "connected" | "expired" | "unanswered"; name: string; tag?: string; detail?: string; help?: string; actions: ReactNode; editor?: ReactNode }) {
   return (
-    <ul className="orgs">
-      {orgs.map((o) => (
-        <li key={o.organizationUrl}>
-          <span className="orgs__main">
-            <span className="orgs__name">
-              <StatusDot state={o.state === "connected" ? "connected" : "attention"} />
-              {o.name}
-              {o.primary && <span className="orgs__tag">Principal</span>}
-            </span>
-            <small>{[ORG_STATE[o.state], o.account, o.expiresOn && `vence el ${longDate(o.expiresOn)}`].filter(Boolean).join(" · ")}</small>
-          </span>
-          <Disconnect
-            size="sm"
-            title={`Desconectar ${o.name}`}
-            message="Linky borra el token de esta organización y deja de leerla. Puedes conectarla de nuevo cuando quieras."
-            done={`${o.name} desconectada.`}
-            run={() => api.disconnectAzure(o.organizationUrl)}
-            onDone={onChanged}
-          />
-        </li>
-      ))}
-    </ul>
+    <li className="orgs__item">
+      <span className="orgs__main">
+        <span className="orgs__name">
+          <StatusDot state={state === "connected" ? "connected" : "attention"} />
+          {name}
+          {tag && <span className="orgs__tag">{tag}</span>}
+        </span>
+        {detail && <small>{detail}</small>}
+        {help && <small className="orgs__help">{help}</small>}
+      </span>
+      <span className="orgs__actions">{actions}</span>
+      {editor}
+    </li>
+  );
+}
+
+/** Las organizaciones de Azure: cada una con sus acciones, y siempre un botón para agregar otra. */
+function AzureOrgs({ orgs, onChanged, onRecheck, rechecking }: { orgs: OrgView[]; onChanged: () => void; onRecheck: () => void; rechecking: boolean }) {
+  const [editing, setEditing] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const toast = useToast();
+  const done = () => {
+    setEditing(null);
+    setAdding(false);
+    onChanged();
+  };
+  return (
+    <>
+      {orgs.length > 0 && (
+        <ul className="orgs">
+          {orgs.map((o) => (
+            <AccountRow
+              key={o.organizationUrl}
+              state={o.state}
+              name={o.name}
+              tag={o.primary ? "Principal" : undefined}
+              detail={[ORG_STATE[o.state], o.account, o.expiresOn && `vence el ${longDate(o.expiresOn)}`].filter(Boolean).join(" · ")}
+              help={o.state === "connected" ? undefined : ORG_HELP[o.state]}
+              actions={
+                <>
+                  {o.state === "unanswered" && (
+                    <Button size="sm" icon="refresh" loading={rechecking} onClick={onRecheck}>
+                      Revisar de nuevo
+                    </Button>
+                  )}
+                  <Button size="sm" variant={o.state === "expired" ? "primary" : "ghost"} icon="pencil" aria-label={`Cambiar token de ${o.name}`} aria-expanded={editing === o.organizationUrl} onClick={() => setEditing(editing === o.organizationUrl ? null : o.organizationUrl)}>
+                    Cambiar token
+                  </Button>
+                  {!o.primary && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      icon="check"
+                      aria-label={`Hacer principal a ${o.name}`}
+                      loading={busy === o.organizationUrl}
+                      onClick={async () => {
+                        setBusy(o.organizationUrl);
+                        try {
+                          await api.setAzurePrimary(o.organizationUrl);
+                          toast("ok", `${o.name} es ahora tu organización principal.`);
+                          onChanged();
+                        } catch (e) {
+                          toast("error", (e as Error).message);
+                        } finally {
+                          setBusy(null);
+                        }
+                      }}
+                    >
+                      Hacer principal
+                    </Button>
+                  )}
+                  <Disconnect
+                    size="sm"
+                    title={`Desconectar ${o.name}`}
+                    message={`Linky borra el token de esta organización y deja de leerla.${o.primary && orgs.length > 1 ? " La principal pasa a ser otra de las conectadas." : ""} Puedes conectarla de nuevo cuando quieras.`}
+                    done={`${o.name} desconectada.`}
+                    run={() => api.disconnectAzure(o.organizationUrl)}
+                    onDone={onChanged}
+                  />
+                </>
+              }
+              editor={editing === o.organizationUrl ? <AzureTokenForm org={o} onDone={done} onCancel={() => setEditing(null)} /> : undefined}
+            />
+          ))}
+        </ul>
+      )}
+      {orgs.length === 0 || adding ? (
+        <AzureConnect compact primaryDefault={orgs.length === 0} onDone={done} onCancel={orgs.length ? () => setAdding(false) : undefined} />
+      ) : (
+        <div className="conn__row">
+          <Button variant="ghost" icon="plus" onClick={() => setAdding(true)}>
+            Agregar organización
+          </Button>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -290,12 +429,12 @@ function PasteConnect({ which, onDone }: { which: "google" | "ripor"; onDone?: (
 }
 
 /** Va a Google y vuelve a esta misma página ya conectado (ver googleReturn.ts). */
-function GoogleSignIn({ again }: { again?: boolean }) {
+function GoogleSignIn({ again, quiet }: { again?: boolean; quiet?: boolean }) {
   const [busy, setBusy] = useState(false);
   const toast = useToast();
   return (
     <Button
-      variant="primary"
+      variant={quiet ? "ghost" : "primary"}
       icon="external"
       loading={busy}
       onClick={async () => {
@@ -654,10 +793,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                   </Button>
                 </div>
               )}
-              <AzureOrgs orgs={c.orgs ?? []} onChanged={() => onChanged(["azure", "dev"])} />
-              <Reveal label="Conectar otra organización o cambiar el token" hidden={!!c.orgs?.length && c.orgs.every((o) => o.state !== "expired") && c.label !== "Por vencer"}>
-                <AzureConnect compact onDone={() => onChanged(["azure", "dev"])} />
-              </Reveal>
+              <AzureOrgs orgs={c.orgs ?? []} onChanged={() => onChanged(["azure", "dev"])} onRecheck={changed} rechecking={busy} />
             </>
           )}
           {c.id === "google" && (
@@ -667,14 +803,18 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                   <LoginAction which="google" label={c.googleSession ? "Volver a iniciar sesión" : "Iniciar sesión con Google"} onDone={() => onChanged(["google", "ripor", "chat"])} />
                 </div>
               ) : signIn ? (
-                (!c.googleAccount || c.error) && (
-                  <div className="conn__row">
-                    <GoogleSignIn again={c.googleAccount} />
-                  </div>
-                )
+                <div className="conn__row">
+                  <GoogleSignIn again={c.googleAccount} quiet={c.googleAccount && !c.error} />
+                </div>
               ) : bridge ? (
                 <>
-                  {(!c.googleBridge || c.error || (c.googleByBrowser && google.state === "falta")) && <BridgeConnect again={c.googleBridge} paused={c.googleByBrowser && (!c.error || c.label === "Por actualizar")} onDone={changed} />}
+                  {!c.googleBridge || c.error || (c.googleByBrowser && google.state === "falta") ? (
+                    <BridgeConnect again={c.googleBridge} paused={c.googleByBrowser && (!c.error || c.label === "Por actualizar")} onDone={changed} />
+                  ) : (
+                    <Reveal label="Volver a conectar Google" hidden>
+                      <BridgeConnect again onDone={changed} />
+                    </Reveal>
+                  )}
                   {c.googleByBrowser && !c.error && google.state !== "falta" && <p className="login-action__hint">{google.state === "conPestana" ? "Se actualiza mientras tienes Linky y la pestaña de Google abiertas." : "Se actualiza solo mientras tienes Linky abierta."}</p>}
                   {!c.googleBridge && !c.calendarIcal && (
                     <Otherwise label="Conectar solo el calendario">
@@ -684,7 +824,13 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                   {c.googleBridge && <Sheets />}
                 </>
               ) : (
-                (!c.calendarIcal || c.error) && <PasteConnect which="google" onDone={changed} />
+                !c.calendarIcal || c.error ? (
+                  <PasteConnect which="google" onDone={changed} />
+                ) : (
+                  <Reveal label="Cambiar la dirección iCal" hidden>
+                    <PasteConnect which="google" onDone={changed} />
+                  </Reveal>
+                )
               )}
               {!interactive && !signIn && !bridge && <LocalOnly text={MSG.googleLocalOnly} />}
             </>

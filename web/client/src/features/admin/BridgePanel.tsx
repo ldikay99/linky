@@ -4,7 +4,7 @@ import type { BridgeSetup } from "../../../../shared/puente";
 import { SheetSchemas } from "../../../../shared/puente";
 import { api } from "../../api";
 import { Icon } from "../../ui/icons";
-import { Button, Field, Input, Spinner, useToast } from "../../ui/primitives";
+import { Button, Field, Input, Spinner, useConfirm, useToast } from "../../ui/primitives";
 
 function Copy({ file }: { file: BridgeSetup["archivos"][number] }) {
   const [done, setDone] = useState(false);
@@ -34,6 +34,7 @@ export function BridgePanel({ active }: { active: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const toast = useToast();
+  const confirm = useConfirm();
   const load = useCallback(async () => {
     try {
       const r = await api.bridgeSetup();
@@ -126,6 +127,29 @@ export function BridgePanel({ active }: { active: boolean }) {
           <Button type="submit" variant="primary" loading={busy} disabled={url.trim() === (s.url ?? "") && !s.cambio}>
             Guardar
           </Button>
+          {s.url && (
+            <Button
+              type="button"
+              variant="ghost"
+              icon="trash"
+              disabled={busy}
+              onClick={async () => {
+                if (!(await confirm({ title: "Quitar el puente de Google", message: "Las personas dejan de recibir su calendario, correos y hojas por el puente hasta que publiques otro. Su cuenta de Google no se toca.", confirmLabel: "Quitar", tone: "danger" }))) return;
+                setBusy(true);
+                try {
+                  await api.saveBridge("");
+                  toast("ok", "Puente quitado.");
+                  await load();
+                } catch (err) {
+                  setError((err as Error).message);
+                } finally {
+                  setBusy(false);
+                }
+              }}
+            >
+              Quitar puente
+            </Button>
+          )}
         </div>
       </form>
     </section>

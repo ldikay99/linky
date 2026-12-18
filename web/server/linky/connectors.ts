@@ -419,6 +419,13 @@ export function createConnectors() {
     return r;
   }
 
+  /** Cambia la organización principal sin tocar el token: la organización ya está conectada. */
+  async function setAzurePrimary(user: UserRow, ws: Workspace, organizationUrl: string) {
+    const r = await cli(ws, ["azure", "use", "--org", organizationUrl.trim().replace(/\/$/, "")], { timeoutMs: 60_000 });
+    forget(user, "azure", "dev");
+    return r;
+  }
+
   /** Reuniones de un día o, con `weeks`, cada título de las últimas semanas con cuántas veces aparece. */
   async function meetings(ws: Workspace, q: { date?: string; weeks?: number }): Promise<{ items: MeetingItem[]; error?: string }> {
     const r = await cli(ws, ["calendar", "meetings", ...(q.date ? ["--date", q.date] : []), ...(q.weeks ? ["--weeks", String(q.weeks)] : [])], { timeoutMs: 180_000 });
@@ -511,7 +518,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
+  return { status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */

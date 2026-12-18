@@ -75,7 +75,12 @@ Puedes **Terminar después**: la configuración sigue en la barra lateral (**Con
 ## Conectar Azure, Google y Ripor
 
 Abre **Conectores** en la barra lateral. Cada uno muestra su cuenta, el vencimiento del token y cuándo se revisó, y se
-refresca (**Revisar**) o se desconecta por su lado. Antes de guardar una credencial, Linky comprueba que sirva.
+refresca (**Revisar**), se actualiza o se desconecta por su lado. Antes de guardar una credencial, Linky comprueba que sirva.
+
+En todas las listas de cuentas (organizaciones de Azure, cuentas de GitHub) cada fila trae sus acciones: **Cambiar token**
+(o **Cambiar acceso**), **Hacer principal** (donde hay una principal) y **Desconectar** (con confirmación), y debajo siempre
+un botón para **Agregar** otra. Cambiar el token se prueba con el servicio antes de reemplazar el guardado: si falla, el
+anterior sigue sirviendo. Una cuenta en «No respondió» sigue guardada: ofrece **Revisar de nuevo** y **Cambiar token**.
 
 | Estado | Qué significa |
 |---|---|
@@ -96,6 +101,10 @@ refresca (**Revisar**) o se desconecta por su lado. Antes de guardar una credenc
    El token se guarda cifrado y no se vuelve a mostrar.
 3. Si la tarjeta dice **Falta configurar**, pulsa **Configuración inicial** y responde lo que falte.
 
+Para otra organización, **Agregar organización**. Para cambiar el token de una conectada: **Cambiar token** en su fila (ya
+trae la organización), pega el nuevo y **Probar y guardar**. **Hacer principal** cambia la organización por defecto sin pegar
+el token otra vez; **Desconectar** la quita, y si era la principal pasa a serlo otra.
+
 Linky lee el vencimiento del token del correo que Azure envía al crearlo y te avisa 7 días antes: no lo anotas tú.
 Detalle de permisos: [PERMISOS-PAT.md](PERMISOS-PAT.md).
 
@@ -111,6 +120,10 @@ hay ventana; en **Conectores**:
 - **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
   Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.
 - **Google Chat** (opcional): pega el enlace del espacio (*Apps e integraciones → Webhooks*), o usa el que puso tu líder.
+  **Cambiar espacio** pone otro enlace o nombre; **Desconectar** lo quita.
+- **GitHub** (opcional, varias cuentas): **Cambiar acceso** vuelve a conectar una cuenta con el código o un token nuevo, y
+  **Agregar cuenta** suma otra, de empresa o personal. Ya conectado, **Volver a conectar Google** y **Cambiar la dirección iCal**
+  siguen a la mano.
 
 Lo que pegas se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu equipo:
 
@@ -711,8 +724,8 @@ Acceso total, todo menos borrar. El modo lo eliges tú y cada escritura queda a 
 **¿Quién ve mis conversaciones y tokens?** Solo tú. Están cifrados por persona; el administrador gestiona cuentas y
 consulta auditoría, no tu contenido ([ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md)).
 
-**Mi token de Azure venció o falló.** Crea uno nuevo (Full access, 90 días) y conéctalo otra vez en **Conectores →
-Azure DevOps**, o con `npm run linky -- azure connect --org <url>`.
+**Mi token de Azure venció o falló.** Crea uno nuevo (Full access, 90 días) y pégalo en **Conectores →
+Azure DevOps → Cambiar token** de esa organización, o con `npm run linky -- azure connect --org <url>`.
 
 **La propuesta de horas dice «Sin Calendar».** Linky no pudo leer tu Calendar: las reuniones cuentan 0 h. Haz
 `google login` en tu equipo o conecta Google en **Conectores → Google**, y pide la propuesta de nuevo.

@@ -114,7 +114,7 @@ const hoursQuery = (sprint: string, force: boolean) => {
 
 /** Cuenta nueva: la crea el admin con una contraseña inicial que la persona cambia al entrar. */
 export type NewPerson = { name: string; email: string; role: AssignableRole; password: string; leaderId: string | null; teamTag: string | null };
-export type PersonPatch = { role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null };
+export type PersonPatch = { name?: string; email?: string; role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null };
 
 export const api = {
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
@@ -164,6 +164,7 @@ export const api = {
   connector: (id: ConnectorId, force = false) => request<Connector>("GET", `/api/connectors/${id}${force ? "?force=1" : ""}`),
   connectorNotices: () => request<{ problems: string[]; checkedAt: number }>("GET", "/api/connectors/avisos"),
   connectAzure: (organizationUrl: string, pat: string, primary: boolean) => request<{ ok: true; user: string | null }>("POST", "/api/connectors/azure", { organizationUrl, pat, primary }),
+  setAzurePrimary: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/primary", { organizationUrl }),
   disconnectAzure: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/disconnect", { organizationUrl }),
   login: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/login`, {}),
   logoutConnector: (which: "google" | "ripor" | "chat") => request<{ ok: true }>("POST", `/api/connectors/${which}/logout`, {}),

@@ -65,7 +65,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     await saveOrgPat(store, organizationUrl, pat);
     const reg = await registerAzureOrg(
       { organizationUrl, auth: "pat", label: a.arg("--label"), expiresOn: a.arg("--expires") },
-      { primary: a.has("--primary"), dataDir },
+      { primary: a.has("--primary"), dataDir, newToken: true },
     );
     // Vencimiento: si no se indicó, leerlo del correo que Azure envía al crear el token (sin preguntar).
     let vence = a.arg("--expires");

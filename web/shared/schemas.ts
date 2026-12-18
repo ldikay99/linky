@@ -138,6 +138,8 @@ export const Schemas = {
     }),
   patchUser: z
     .object({
+      name: text(LIMITS.nameChars).optional(),
+      email: email.optional(),
       role: role.optional(),
       disabled: z.boolean().optional(),
       leaderId: id.nullable().optional(),

@@ -8,6 +8,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { passwordMessage, passwordMin, passwordProblem } from "../../../../shared/password";
 import type { AdminReminder, AdminUser, AuditEntry, LoginAttemptEntry, LoginResult, SecretAccessEntry, SessionInfo } from "../../../../shared/protocol";
 import { ASSIGNABLE_ROLES, ROLE_LABEL, leadsTeam, type AssignableRole } from "../../../../shared/roles";
+import { MSG } from "../../../../shared/messages";
 import { LIMITS, Schemas, fieldErrors, firstError } from "../../../../shared/schemas";
 import { ApiError, api, type PersonPatch } from "../../api";
 import { EmptyState } from "../../ui/brand";
@@ -87,6 +88,39 @@ function RoleEditor({ person, people, fixed, onSave }: { person: AdminUser; peop
   );
 }
 
+/** Nombre y correo de una cuenta. */
+function PersonData({ person, onSave, onCancel }: { person: AdminUser; onSave: (patch: PersonPatch) => Promise<void>; onCancel: () => void }) {
+  const [name, setName] = useState(person.name);
+  const [email, setEmail] = useState(person.email ?? "");
+  const [busy, setBusy] = useState(false);
+  const check = Schemas.patchUser.safeParse({ name, email });
+  const dirty = name.trim() !== person.name || email.trim().toLowerCase() !== (person.email ?? "");
+  return (
+    <form
+      className="person__area form-grid form-grid--go"
+      noValidate
+      onSubmit={async (e) => {
+        e.preventDefault();
+        if (!check.success || !dirty) return;
+        setBusy(true);
+        await onSave({ name: check.data.name, email: check.data.email });
+        setBusy(false);
+      }}
+    >
+      <Field label="Nombre" error={name.trim() ? null : MSG.required}>{(id) => <Input id={id} value={name} maxLength={LIMITS.nameChars} onChange={(e) => setName(e.target.value)} />}</Field>
+      <Field label="Correo" error={check.success || !email ? null : MSG.emailInvalid}>{(id) => <Input id={id} type="email" value={email} maxLength={LIMITS.emailChars} onChange={(e) => setEmail(e.target.value)} />}</Field>
+      <div className="form-go">
+        <Button type="submit" variant="secondary" icon="check" disabled={!check.success || !dirty} loading={busy}>
+          Guardar datos
+        </Button>
+        <Button type="button" variant="ghost" onClick={onCancel} disabled={busy}>
+          Cancelar
+        </Button>
+      </div>
+    </form>
+  );
+}
+
 /** Contraseña nueva que pone el admin (la persona la cambia al entrar). */
 function PasswordReset({ person, onDone }: { person: AdminUser; onDone: () => void }) {
   const [password, setPassword] = useState("");
@@ -140,6 +174,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
   const [resetting, setResetting] = useState<string | null>(null);
+  const [editingData, setEditingData] = useState<string | null>(null);
   const toast = useToast();
   const confirm = useConfirm();
 
@@ -168,8 +203,10 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
       await fn();
       toast("ok", ok);
       await load();
+      return true;
     } catch (e) {
       toast("error", (e as Error).message);
+      return false;
     }
   };
 
@@ -303,6 +340,9 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                               Desbloquear
                             </Button>
                           )}
+                          <Button size="sm" variant="ghost" icon="pencil" aria-label={`Editar datos de ${p.name || p.email}`} aria-expanded={editingData === p.id} onClick={() => setEditingData(editingData === p.id ? null : p.id)}>
+                            Editar datos
+                          </Button>
                           {!p.disabled && p.email && !self && (
                             <Button size="sm" icon="lock" onClick={() => setResetting(resetting === p.id ? null : p.id)}>
                               Contraseña nueva
@@ -329,7 +369,8 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                             </Button>
                           )}
                         </div>
-                        <RoleEditor key={`${p.id}:${p.role}:${p.leaderId}:${p.teamTag}`} person={p} people={people} fixed={fixed} onSave={(patch) => act(() => api.updatePerson(p.id, patch), "Cuenta actualizada.")} />
+                        <RoleEditor key={`${p.id}:${p.role}:${p.leaderId}:${p.teamTag}`} person={p} people={people} fixed={fixed} onSave={async (patch) => void (await act(() => api.updatePerson(p.id, patch), "Cuenta actualizada."))} />
+                        {editingData === p.id && <PersonData person={p} onCancel={() => setEditingData(null)} onSave={async (patch) => { if (await act(() => api.updatePerson(p.id, patch), "Datos actualizados.")) setEditingData(null); }} />}
                         {resetting === p.id && <PasswordReset person={p} onDone={() => (setResetting(null), void load())} />}
                       </li>
                     );

@@ -346,8 +346,8 @@ export function ChatSpace({ onDone }: { onDone: () => void }) {
           {s.propio ? `Linky escribe en «${s.nombre}» con tu nombre${s.equipo ? ", y tu equipo también" : ""}.` : `Tu líder conectó «${s.nombre}» para el equipo: Linky escribe ahí con tu nombre.`} No puede leer los mensajes.
         </p>
         <div className="conn__row">
-          <Button variant="ghost" icon="plus" onClick={() => setOpen(true)}>
-            Usar otro espacio
+          <Button variant="ghost" icon="pencil" onClick={() => setOpen(true)}>
+            Cambiar espacio
           </Button>
           {s.propio && (
             <Button variant="ghost" icon="logout" loading={busy} onClick={() => void change(api.removeChatSpace, "Google Chat desconectado.")}>

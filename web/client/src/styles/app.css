@@ -3290,6 +3290,7 @@ body:has(.chat__composer) .toasts {
 }
 .orgs li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.625rem;
@@ -3297,6 +3298,25 @@ body:has(.chat__composer) .toasts {
   border-radius: var(--r-sm);
   background: var(--bg-2);
   font-size: var(--fs-sm);
+}
+.orgs__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  align-items: center;
+  margin-left: auto;
+}
+.orgs__edit {
+  flex: 1 0 100%;
+  padding: 0.5rem 0.25rem 0.375rem;
+  border-top: 1px solid var(--line-1);
+  margin-top: 0.25rem;
+  display: grid;
+  gap: 0.5rem;
+}
+.orgs__main small.orgs__help {
+  color: var(--text-2);
+  white-space: normal;
 }
 .orgs__name {
   display: inline-flex;
