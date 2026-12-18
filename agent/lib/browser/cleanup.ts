@@ -4,7 +4,7 @@
  * Windows, macOS y Linux.
  */
 import { execFile, execFileSync } from "node:child_process";
-import { access, rm } from "node:fs/promises";
+import { access, lstat, rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { linkyDataDir } from "../security/paths.js";
@@ -12,10 +12,22 @@ import { openBrowserCount, sharedBrowserProfileDir } from "./shared.js";
 
 export type OrphanProcess = { pid: number; name: string };
 
+const profileDirs = (dataDir?: string) => [sharedBrowserProfileDir(dataDir), path.join(linkyDataDir(dataDir), "browser-profiles", "google-chat")];
+
 function linkyProfileDirs(dataDir?: string): string[] {
-  return [sharedBrowserProfileDir(dataDir), path.join(linkyDataDir(dataDir), "browser-profiles", "google-chat")].map((d) =>
-    d.toLowerCase().replace(/\\/g, "/"),
-  );
+  return profileDirs(dataDir).map((d) => d.toLowerCase().replace(/\\/g, "/"));
+}
+
+/** Lo que Chrome deja en la carpeta del perfil mientras la usa (`lockfile` en Windows; `Singleton*` en macOS y Linux). */
+const LOCKS = ["lockfile", "SingletonLock", "SingletonSocket", "SingletonCookie"];
+
+/**
+ * ¿Algún perfil de Linky tiene la marca de un Chrome que lo usa (o que se cerró a la fuerza)? Sin ella no puede haber un
+ * navegador de Linky vivo y no hace falta listar los procesos del sistema (en Windows, PowerShell tarda de 1 a 12 s).
+ */
+export async function profileInUse(dataDir?: string): Promise<boolean> {
+  const marks = profileDirs(dataDir).flatMap((d) => LOCKS.map((f) => path.join(d, f)));
+  return (await Promise.all(marks.map((m) => lstat(m).then(() => true, () => false)))).some(Boolean);
 }
 
 /**
@@ -52,6 +64,7 @@ async function listProcesses(): Promise<Array<{ pid: number; name: string; cmd: 
 
 /** Procesos de navegador que usan el perfil de Linky (excluye este proceso). */
 export async function findOrphanBrowsers(dataDir?: string): Promise<OrphanProcess[]> {
+  if (!(await profileInUse(dataDir))) return [];
   const dirs = linkyProfileDirs(dataDir);
   return (await listProcesses())
     .filter((p) => p.pid !== process.pid)

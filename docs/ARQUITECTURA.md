@@ -366,9 +366,10 @@ Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una au
 - **Navegador.** Solo hace fila quien lo usa de principio a fin (Google Chat, Gmail, descargas). En las demás consultas el
   núcleo da el turno del navegador a la parte que lo necesita.
 - **Conexiones al abrir la interfaz.** `doctor --no-browser`: comprobaciones a la vez, sin navegador (la sesión de Google es
-  la última vista, `browser/googleState.ts`) y sin frenar el chat. **Revisar** sí la comprueba. Nada detiene el proceso: la
-  lista de navegadores huérfanos (PowerShell en Windows) se espera a la par de Azure, playwright-core solo se ubica (no se
-  carga) y `git fetch` para saber si hay arreglos nuevos corre a lo sumo cada 10 minutos por copia de Linky.
+  la última vista, `browser/googleState.ts`) y sin frenar el chat. **Revisar** sí la comprueba. Nada detiene el proceso: los
+  procesos del sistema (PowerShell en Windows, de 1 a 12 s) solo se listan si un perfil de Linky tiene la marca de un Chrome
+  que lo usa, y entonces a la par de Azure; playwright-core solo se ubica (no se carga) y `git fetch` para saber si hay arreglos
+  nuevos corre a lo sumo cada 10 minutos por copia de Linky.
 - **Azure.** Consultas independientes a la vez, con un tope por organización (`AZURE_PARALLEL`). Las horas de un mes leen el
   historial de cada item una sola vez (`readCompletedHours`). Lo que solo depende del proyecto (estados, HU del proyecto) se
   pide apenas se sabe el proyecto, a la par de lo demás.

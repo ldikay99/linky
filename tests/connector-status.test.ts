@@ -2,7 +2,7 @@
  * Estado real de cada conexión y lo que el onboarding deduce: \`doctor --only\` distingue "nunca conectado", "venció" y
  * "no respondió"; la deducción sale de Azure sin guardar nada. Sin red: Azure y Google son simulados.
  */
-import { mkdtemp } from "node:fs/promises";
+import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +12,7 @@ import { probeIcal } from "../agent/lib/calendar/ical.js";
 import { addMeetingRule, loadMeetingRules } from "../agent/lib/calendar/meetings.js";
 import { disconnectChat, loadChatConfig, loadChatPreferences, saveChatConfig } from "../agent/lib/chat/config.js";
 import { fetchAtMostEvery, runDoctor } from "../agent/lib/cli/doctorCmd.js";
+import { findOrphanBrowsers, profileInUse } from "../agent/lib/browser/cleanup.js";
 import { deduceFromAzure } from "../agent/lib/onboarding/deduce.js";
 import { resolveRiporSecretStore } from "../agent/lib/ripor/http/session.js";
 import { rememberGoogleSession } from "../agent/lib/browser/googleState.js";
@@ -26,6 +27,19 @@ afterEach(() => {
 });
 
 describe("doctor por partes", () => {
+  it("sin marca de Chrome en los perfiles de Linky no hay navegadores huérfanos que buscar (no se listan los procesos)", async () => {
+    const dataDir = await dir();
+    expect(await profileInUse(dataDir)).toBe(false);
+    const t0 = performance.now();
+    expect(await findOrphanBrowsers(dataDir)).toEqual([]);
+    expect(performance.now() - t0).toBeLessThan(500); // en Windows, listar los procesos tarda segundos
+    // Con la marca (un Chrome que lo usa o que se cerró a la fuerza) sí se buscan.
+    const profile = path.join(dataDir, "browser-profiles", "linky");
+    await mkdir(profile, { recursive: true });
+    await writeFile(path.join(profile, process.platform === "win32" ? "lockfile" : "SingletonLock"), "");
+    expect(await profileInUse(dataDir)).toBe(true);
+  });
+
   it("las actualizaciones de Linky se consultan al remoto a lo sumo cada 10 minutos por copia (en la web lo pide cada persona)", async () => {
     const root = path.join(tmpdir(), `copia-de-linky-${Date.now()}-${Math.random()}`);
     let fetches = 0;
