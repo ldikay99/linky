@@ -1,9 +1,11 @@
 /**
  * Una página pesada («tipo vidrio»: degradados, seis backdrop-filter y sombras con brillo) en el visor real, en Chrome o Edge sin ventana:
  * abrir y cerrar no traban la pantalla. Mide cuánto tarda en verse y en irse, y el cuadro más largo de la interfaz mientras tanto.
- * Con LINKY_E2E_MEDIDA=<archivo> agrega ahí las medidas (ms, mediana de cinco páginas abiertas por primera vez). Sin Chrome ni Edge se salta.
+ * Con LINKY_E2E_SCREENSHOTS=<carpeta>, una captura de la página en el visor. Con LINKY_E2E_MEDIDA=<archivo> agrega ahí las medidas (ms, mediana de cinco páginas abiertas por primera vez). Sin Chrome ni Edge se salta.
  */
 import { appendFileSync } from "node:fs";
+import { mkdir } from "node:fs/promises";
+import path from "node:path";
 import type { Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { cleanup, runCleanup } from "./e2e/day.js";
@@ -12,6 +14,7 @@ import { FAST, GOOD, ORIGIN, bootstrapAdmin, makeApp } from "./harness.js";
 import { VIDRIO } from "./html-ejemplos.js";
 import { closeTestStores } from "./stores.js";
 
+const SHOTS = process.env.LINKY_E2E_SCREENSHOTS?.trim();
 let ui: Ui | null = null;
 beforeAll(async () => {
   ui = await openUi();
@@ -87,6 +90,10 @@ describe("una página pesada en el visor", () => {
       await viewer.locator(".v-web__frame").waitFor({ state: "visible" });
       const t1 = await twoFrames(page);
       open.push(t1 - t0);
+      if (SHOTS && n === names[0]) {
+        await mkdir(SHOTS, { recursive: true });
+        await page.screenshot({ path: path.join(SHOTS, "linky-html-vidrio-en-el-visor.png") });
+      }
       await page.waitForTimeout(500);
       openJank.push(await framesSince(page, t0));
       const t2 = await now(page);
