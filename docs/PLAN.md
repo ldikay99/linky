@@ -12,3 +12,10 @@ lo describe y se quita de aquí.
   servidor del área cuántos de repuesto convienen.
 - [ ] Comprobar con cada proveedor conectado que el asistente trae con `herramientas_buscar` lo que no tiene a la vista y cambia un
   recuerdo en vez de duplicarlo.
+
+## Plan de trabajo del área
+
+- [ ] Probarlo con la hoja real del área: publicar la versión 4 del puente, definir el formato desde su pestaña modelo y revisar con
+  una persona que su fila, sus semanas y las sumas de su Hito queden como las llenaba la persona a mano.
+- [ ] Insertar o borrar filas y columnas a pedido de la persona en su pestaña (hoy el chat cambia celdas; las filas nuevas las agrega
+  el plan).

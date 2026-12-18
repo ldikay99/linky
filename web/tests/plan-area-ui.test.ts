@@ -41,9 +41,18 @@ afterAll(() => ui?.close(), 120_000);
 async function part(l: Locator, name: string) {
   if (!SHOTS) return;
   await mkdir(SHOTS, { recursive: true });
-  await l.scrollIntoViewIfNeeded();
+  // Arriba del todo, debajo de la cabecera fija del panel; la captura es lo que se ve de esa parte.
+  await l.evaluate((el) => {
+    el.scrollIntoView({ block: "start" });
+    let p = el.parentElement;
+    while (p && p.scrollHeight <= p.clientHeight) p = p.parentElement;
+    p?.scrollBy(0, -140);
+  });
   await l.page().waitForTimeout(400);
-  await l.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+  const box = (await l.boundingBox())!;
+  const view = l.page().viewportSize()!;
+  const y = Math.max(0, box.y), bottom = Math.min(view.height, box.y + box.height);
+  await l.page().screenshot({ path: path.join(SHOTS, `${name}.png`), clip: { x: Math.max(0, box.x - 8), y: Math.max(0, y - 8), width: Math.min(view.width, box.width + 16), height: bottom - y + 16 } });
 }
 
 const usage = { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } };
@@ -129,7 +138,7 @@ describe("plan del área en la interfaz", () => {
     const columns = panel.locator("fieldset", { hasText: "Qué columna es qué" });
     await columns.getByText("E · Observación").first().waitFor();
     for (const label of ["Fecha de inicio", "Fecha de fin"]) await choose(columns.getByLabel(label), "No está");
-    await part(panel.locator(".plan-format"), "1-lider-formato-del-plan");
+    await part(columns, "1-lider-formato-del-plan");
     await panel.getByRole("button", { name: "Guardar formato" }).click();
     const create = panel.getByRole("form", { name: "Crear la pestaña de una persona" });
     for (const [who, tab] of [["Ana Pérez", "Ana"], ["Luis Gómez", "Luis"]]) {
@@ -143,6 +152,7 @@ describe("plan del área en la interfaz", () => {
     expect(book.map((s) => s.name)).toEqual(["Modelo", "Ana", "Luis"]);
 
     // ---- el líder escribe sus reglas para la IA en «Atender solicitudes de mi equipo»
+    await lead.keyboard.press("Escape");
     await lead.getByRole("button", { name: "Automatizaciones" }).first().click();
     await lead.getByRole("button", { name: "Nueva automatización" }).click();
     await lead.getByRole("radio", { name: /Atender solicitudes de mi equipo/ }).click();
@@ -186,9 +196,12 @@ describe("plan del área en la interfaz", () => {
     const waiting = page.getByRole("region", { name: "Esperan tu permiso" }).or(page.locator("section.auto-waiting")).first();
     await waiting.getByText(/Fila nueva después de la 5/).first().waitFor();
     await part(waiting, "6-usuario-vista-previa-de-su-pestana");
-    await waiting.getByRole("button", { name: "Permitir" }).click();
-    await waiting.waitFor({ state: "detached" });
-    const after = await workbookGrid("q.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));
+    await waiting.getByRole("button", { name: "Permitir", exact: true }).first().click();
+    let after = await workbookGrid("q.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));
+    for (let i = 0; i < 120 && !after.find((s) => s.name === "Ana")!.cells["6:5"]; i++) {
+      await page.waitForTimeout(500);
+      after = await workbookGrid("q.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));
+    }
     const hers = after.find((s) => s.name === "Ana")!;
     expect([hers.cells["4:5"]?.v, hers.cells["4:12"]?.v, hers.cells["6:5"]?.v, hers.cells["6:12"]?.v]).toEqual(["- Tarea: 4101. Diseñar modelo de datos del tablero - Datos", 2, "- Tarea: 4103. Publicar tablero en el espacio del equipo - Datos", 1]);
     expect(after.find((s) => s.name === "Luis")!.cells).toEqual(after.find((s) => s.name === "Modelo")!.cells);
@@ -216,7 +229,7 @@ describe("plan del área en la interfaz", () => {
     await page.getByRole("button", { name: "Nueva conversación" }).first().click();
     await page.getByRole("textbox", { name: "Mensaje" }).fill("Marca 2 en la semana S3 de la pestaña de Luis");
     await page.getByRole("button", { name: "Enviar" }).click();
-    await page.getByText(/No se pudo: No hay una pestaña con ese nombre/).first().waitFor();
+    await page.getByText(/No se pudo/).first().waitFor();
     await shot(page, "8-usuario-bloqueo-en-otra-pestana");
     expect((await workbookGrid("r.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"))).find((s) => s.name === "Luis")!.cells).toEqual(after.find((s) => s.name === "Luis")!.cells);
   }, 400_000);

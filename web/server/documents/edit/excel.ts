@@ -800,7 +800,7 @@ function addSheet(book: Book, styles: StyleBook, near: Sheet, c: Change, bad: Ba
 }
 
 /**
- * Una hoja nueva igual a otra (celdas, fórmulas, formato, combinadas, anchos, formato condicional y validaciones), a su derecha.
+ * Una hoja nueva igual a otra (celdas, fórmulas, formato, combinadas, anchos, formato condicional y validaciones), al final.
  * Lo que vive en otras partes del archivo (tablas, dibujos, notas, controles) no se copia.
  */
 function copySheet(book: Book, model: Sheet, v: Record<string, unknown>, bad: Bad): string {
@@ -824,10 +824,8 @@ function copySheet(book: Book, model: Sheet, v: Record<string, unknown>, bad: Ba
   const e = pkg.commit(WB);
   const all = e.root.all("sheet");
   const id = Math.max(0, ...all.map((s) => Number(s.attr("sheetId")))) + 1;
-  const node = all.find((s) => s.attr("r:id") === model.rid)!;
-  const index = all.indexOf(node) + 1;
-  e.after(node, `<sheet name="${xmlText(name)}" sheetId="${id}" r:id="${rid}"/>`);
-  renumber(e, (i) => (i >= index ? i + 1 : i));
+  // Al final, como la copia de Google Sheets.
+  e.append(e.find("sheets")!, `<sheet name="${xmlText(name)}" sheetId="${id}" r:id="${rid}"/>`);
   pkg.commit(WB);
   book.dirty.push({ sheet: name, c0: null, c1: null, r0: null, r1: null });
   return `Hoja «${name}»: copia de «${model.name}»`;
