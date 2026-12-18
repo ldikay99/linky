@@ -10,6 +10,7 @@
 import { cosineSimilarity, embedMany, wrapLanguageModel, type EmbeddingModel, type LanguageModel } from "ai";
 import { tokens } from "../memory/terms.js";
 import type { StoredHistory } from "../store/db.js";
+import { sinComandos } from "../linky/sinComandos.js";
 import { SECTIONS, sectionText } from "./knowledge.js";
 import { createIndex, passages } from "./vectors.js";
 
@@ -101,7 +102,8 @@ export function queryOf(history: Pick<StoredHistory, "messages">): string {
   return `${asked} ${said.slice(-TAIL_CHARS)}`.trim();
 }
 
-export const rulesText = (ids: string[]) => ids.flatMap((id) => (ruleAt.has(id) ? [sectionText(SECTIONS[ruleAt.get(id)!])] : [])).join("\n\n");
+/** Las reglas escritas para el CLI traen sus comandos: en la web llegan al modelo como la herramienta equivalente (ver linky/sinComandos.ts). */
+export const rulesText = (ids: string[]) => sinComandos(ids.flatMap((id) => (ruleAt.has(id) ? [sectionText(SECTIONS[ruleAt.get(id)!])] : [])).join("\n\n"));
 
 export type Selection = {
   /** A la vista, en orden. */

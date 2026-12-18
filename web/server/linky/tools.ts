@@ -26,6 +26,7 @@ import { readOtherChat, searchEverywhere } from "../memory/otherChats.js";
 import type { EvidenceRef, Store, StoredHistory, TaskCard, UserRow } from "../store/db.js";
 import { evidenceRoot as rootOf, materialize, refsOf, restore } from "./evidence.js";
 import type { Backing } from "./permissions.js";
+import { paraElModelo } from "./sinComandos.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Work } from "../work/index.js";
 import type { Requests } from "./requests.js";
@@ -184,8 +185,12 @@ const MEMORY_REFUSED: Record<string, string> = {
   "no existe": "No hay un recuerdo de la persona con ese id. Los ids están en «Recuerdos» o en memoria_buscar.",
 };
 
-/** El JSON de las herramientas viene con sangrías para leerlo una persona: al modelo le sobran. */
-export const compact = (s: string) => {
+/**
+ * Lo que una herramienta le entrega al modelo: sin los comandos del CLI (en la web no existen: ver sinComandos.ts) y, si es JSON,
+ * sin las sangrías que sobran.
+ */
+export const compact = (raw: string) => {
+  const s = paraElModelo(raw);
   if (!/^\s*[[{]/.test(s)) return s;
   try {
     return JSON.stringify(JSON.parse(s));
