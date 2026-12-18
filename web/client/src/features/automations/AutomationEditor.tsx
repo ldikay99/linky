@@ -4,6 +4,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AzureBoard, SessionInfo } from "../../../../shared/protocol";
+import type { SheetsView } from "../../../../shared/puente";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
 import { automationSchema, dayNote, type AutomationDraft, type PersonRef, type WorkPhase } from "../../../../shared/work";
@@ -16,6 +17,7 @@ import { DAYS, PHASES, doWords, whenWords } from "./words";
 const KINDS: Array<{ id: Kind; icon: IconName; title: string; text: string; leader?: boolean }> = [
   { id: "recordar", icon: "bell", title: "Recordarme algo", text: "Un aviso con el texto que escribas." },
   { id: "azure", icon: "boards", title: "Mover o cambiar HU y Tasks", text: "Estado, sprint, persona o etiquetas, a la hora que digas." },
+  { id: "hoja", icon: "sheet", title: "Actualizar una hoja de cálculo", text: "Pone valores en las filas de cada HU o Task, sin IA." },
   { id: "pedido", icon: "chat", title: "Pedirle algo a Linky", text: "Un resumen, revisar algo o preparar tu registro." },
   { id: "solicitud", icon: "inbox", title: "Atender solicitudes de mi equipo", text: "Crear la HU o la Task cuando la solicitud cumpla tus criterios.", leader: true },
   { id: "revision", icon: "check", title: "Revisión Azure del equipo", text: "El mensaje de cada persona y las listas para cerrar, listos para Chat.", leader: true },
@@ -151,7 +153,20 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
   const [boardError, setBoardError] = useState<string | null>(null);
   const body = useRef<HTMLFormElement>(null);
 
-  const needsBoard = (f.clase === "azure" || f.clase === "solicitud") && !board;
+  const needsBoard = (f.clase === "azure" || f.clase === "solicitud" || f.clase === "hoja" || f.cuando === "cambio") && !board;
+  const [sheets, setSheets] = useState<SheetsView | null>(null);
+  const needsSheets = f.clase === "hoja" && !sheets;
+  useEffect(() => {
+    if (!needsSheets) return;
+    let gone = false;
+    api.sheets().then(
+      (v) => !gone && setSheets(v),
+      () => !gone && setSheets({ hojas: [], cambios: [], equipo: [], conectado: false }),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [needsSheets]);
   useEffect(() => {
     if (!needsBoard) return;
     let gone = false;
@@ -181,12 +196,54 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
   const people = (board?.personas ?? []).filter((p) => p.correo && p.correo !== board?.yo.correo).map((p) => ({ value: p.correo!, label: p.nombre }));
   const withCurrent = (opts: Array<{ value: string; label: string }>, v: string) => (v && !opts.some((o) => o.value === v) ? [...opts, { value: v, label: v }] : opts);
   const phases = (Object.keys(PHASES) as WorkPhase[]).filter((p) => p !== "cerrado" || can.close).map((p) => ({ value: p, label: PHASES[p] }));
+  const allPhases = (Object.keys(PHASES) as WorkPhase[]).map((p) => ({ value: p, label: PHASES[p] }));
+  const sheet = sheets?.hojas.find((h) => h.titulo === f.hoja.hoja);
+  const tab = sheet?.pestanas.find((p) => p.nombre === f.hoja.pestana) ?? (sheet?.pestanas.length === 1 ? sheet.pestanas[0] : undefined);
+  const columns = (tab?.columnas ?? []).filter((c) => c.trim()).map((c) => ({ value: c, label: c }));
+  const setHoja = (patch: Partial<Form["hoja"]>) => set({ hoja: { ...f.hoja, ...patch } });
+  const column = (label: string, value: string, onChange: (v: string) => void, error?: string | null) => (
+    <Field label={label} error={error} hint={columns.length ? undefined : "El título de la columna o su letra (O, P…)."}>
+      {(id) => (columns.length ? <Select id={id} value={value} onChange={onChange} options={withCurrent([{ value: "", label: "Elige una columna" }, ...columns], value)} /> : <Input id={id} value={value} maxLength={120} onChange={(e) => onChange(e.target.value)} />)}
+    </Field>
+  );
   const sprints = (board?.sprints ?? []).map((s) => ({ value: s.nombre, label: `${s.nombre}${s.actual ? " (actual)" : ""}` }));
 
   const PRESETS: Array<{ id: string; label: string; on: boolean; apply: Partial<Form> }> = [
     { id: "arrancar", label: "Mis Tasks planeadas que empiezan ese día → En curso", on: f.filtro.estado === "planeado" && f.filtro.fecha === "inicia_hoy" && f.cambios.estado === "en_curso", apply: { filtro: { tipo: "task", estado: "planeado", fecha: "inicia_hoy", persona: "yo" }, cambios: { ...f.cambios, estado: "en_curso" } } },
     { id: "entregar", label: "Mis Tasks en curso con entrega ese día → Entregado", on: f.filtro.estado === "en_curso" && f.filtro.fecha === "entrega_hoy" && f.cambios.estado === "entregado", apply: { filtro: { tipo: "task", estado: "en_curso", fecha: "entrega_hoy", persona: "yo" }, cambios: { ...f.cambios, estado: "entregado" } } },
   ];
+
+  /** A cuáles HU o Tasks: las que cumplan un filtro o unas elegidas; con «cuando cambie de estado», las que cambiaron. */
+  const targets =
+    f.cuando === "cambio" ? (
+      <p className="field__hint">Se aplica a cada {f.cambio.objeto === "hu" ? "HU" : "Task"} que pase a «{PHASES[f.cambio.a]}».</p>
+    ) : (
+      <>
+                <Choice label="Cuáles" value={f.que} onChange={(que) => set({ que })} options={[{ value: "filtro", label: "Las que cumplan" }, { value: "items", label: "Elegirlas yo" }]} />
+                {f.que === "filtro" ? (
+                  <>
+                    <div className="auto-presets">
+                      {PRESETS.map((p) => (
+                        <button key={p.id} type="button" aria-pressed={p.on} className={p.on ? "is-on" : ""} onClick={() => set(p.apply)}>
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="form-grid">
+                      <Field label="Cuáles">{(id) => <Select id={id} value={f.filtro.tipo} onChange={(tipo) => set({ filtro: { ...f.filtro, tipo } })} options={[{ value: "task", label: "Tasks" }, { value: "hu", label: "HU" }]} />}</Field>
+                      {can.teamWrites && <Field label="De quién">{(id) => <Select id={id} value={f.filtro.persona} onChange={(persona) => set({ filtro: { ...f.filtro, persona } })} options={withCurrent([{ value: "yo", label: "Mías" }, ...people], f.filtro.persona)} />}</Field>}
+                      <Field label="Que estén">{(id) => <Select id={id} value={f.filtro.estado} onChange={(estado) => set({ filtro: { ...f.filtro, estado } })} options={(Object.keys(PHASES) as WorkPhase[]).filter((p) => p !== "cerrado").map((p) => ({ value: p, label: PHASES[p] }))} />}</Field>
+                      <Field label="Y que">{(id) => <Select id={id} value={f.filtro.fecha} onChange={(fecha) => set({ filtro: { ...f.filtro, fecha } })} options={[{ value: "inicia_hoy", label: "Empiecen ese día" }, { value: "entrega_hoy", label: "Se entreguen ese día" }, { value: "vencidas", label: "Tengan la entrega vencida" }, { value: "cualquiera", label: "Tengan cualquier fecha" }]} />}</Field>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <ItemPicker first={board} picked={f.items} onChange={(items) => set({ items })} />
+                    {err("hacer.que", "hacer.que.items") && <p className="field__error">Elige al menos una HU o Task.</p>}
+                  </>
+                )}
+      </>
+    );
 
   return (
     <form
@@ -216,7 +273,18 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
         <>
           {f.clase !== "solicitud" && (
             <Step n={2} title="¿Cuándo?">
-              <Choice label="Cada cuánto" value={f.cuando} onChange={(cuando) => set({ cuando })} options={[{ value: "una_vez", label: "Una vez" }, { value: "semanal", label: "Se repite" }]} />
+              <Choice label="Cada cuánto" value={f.cuando} onChange={(cuando) => set({ cuando })} options={[{ value: "una_vez", label: "Una vez" }, { value: "semanal", label: "Se repite" }, { value: "cambio", label: "Cuando cambie de estado" }]} />
+              {f.cuando === "cambio" && (
+                <>
+                  <div className="form-grid">
+                    <Field label="Qué mirar">{(id) => <Select id={id} value={f.cambio.objeto} onChange={(objeto) => set({ cambio: { ...f.cambio, objeto } })} options={[{ value: "task", label: "Tasks del sprint" }, { value: "hu", label: "HU del sprint" }]} />}</Field>
+                    {can.teamView && <Field label="De quién">{(id) => <Select id={id} value={f.cambio.persona} onChange={(persona) => set({ cambio: { ...f.cambio, persona } })} options={withCurrent([{ value: "yo", label: "Mías" }, ...people], f.cambio.persona)} />}</Field>}
+                    <Field label="Cuando pase de">{(id) => <Select id={id} value={f.cambio.de} onChange={(de) => set({ cambio: { ...f.cambio, de } })} options={[{ value: "", label: "Cualquier estado" }, ...allPhases]} />}</Field>
+                    <Field label="A" error={err("cuando.a")}>{(id) => <Select id={id} value={f.cambio.a} onChange={(a) => set({ cambio: { ...f.cambio, a } })} options={allPhases} />}</Field>
+                  </div>
+                  <p className="field__hint">Linky lo revisa cada pocos minutos, y en seguida si el cambio lo hizo Linky. Cada cambio corre una sola vez.</p>
+                </>
+              )}
               {f.cuando === "semanal" && (
                 <div className="field">
                   <div className="auto-days" role="group" aria-label="Días">
@@ -232,6 +300,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                   {err("cuando.dias") && <p className="field__error">{err("cuando.dias")}</p>}
                 </div>
               )}
+              {f.cuando !== "cambio" && (
               <div className="form-grid">
                 {f.cuando === "una_vez" && (
                   <Field label="Día" error={err("cuando.dia")} hint={/^\d{4}-\d{2}-\d{2}$/.test(f.dia) ? dayNote(f.dia) : null}>
@@ -240,11 +309,12 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                 )}
                 <Field label="Hora" error={err("cuando.hora")}>{(id) => <Input id={id} type="time" value={f.hora} onChange={(e) => set({ hora: e.target.value })} />}</Field>
               </div>
+              )}
               {f.cuando === "semanal" && <Switch checked={f.saltarFestivos} onChange={(saltarFestivos) => set({ saltarFestivos })} label="Saltar los festivos de Colombia" />}
             </Step>
           )}
 
-          <Step n={f.clase === "solicitud" ? 2 : 3} title={f.clase === "azure" ? "¿Qué cambia?" : f.clase === "solicitud" ? "¿Qué debe traer la solicitud?" : f.clase === "pedido" ? "¿Qué le pides?" : f.clase === "revision" ? "¿Qué arma?" : "¿Qué te recuerda?"}>
+          <Step n={f.clase === "solicitud" ? 2 : 3} title={f.clase === "azure" ? "¿Qué cambia?" : f.clase === "hoja" ? "¿Qué pone en la hoja?" : f.clase === "solicitud" ? "¿Qué debe traer la solicitud?" : f.clase === "pedido" ? "¿Qué le pides?" : f.clase === "revision" ? "¿Qué arma?" : "¿Qué te recuerda?"}>
             {f.clase === "revision" && (
               <p className="muted small">
                 Revisa en Azure las reglas del área para cada persona de tu equipo y deja el texto de cada mensaje (personas, listas para cerrar y el general) en esta
@@ -264,29 +334,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                     <Icon name="alert" size={14} /> {boardError}
                   </p>
                 )}
-                <Choice label="Cuáles" value={f.que} onChange={(que) => set({ que })} options={[{ value: "filtro", label: "Las que cumplan" }, { value: "items", label: "Elegirlas yo" }]} />
-                {f.que === "filtro" ? (
-                  <>
-                    <div className="auto-presets">
-                      {PRESETS.map((p) => (
-                        <button key={p.id} type="button" aria-pressed={p.on} className={p.on ? "is-on" : ""} onClick={() => set(p.apply)}>
-                          {p.label}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="form-grid">
-                      <Field label="Cuáles">{(id) => <Select id={id} value={f.filtro.tipo} onChange={(tipo) => set({ filtro: { ...f.filtro, tipo } })} options={[{ value: "task", label: "Tasks" }, { value: "hu", label: "HU" }]} />}</Field>
-                      {can.teamWrites && <Field label="De quién">{(id) => <Select id={id} value={f.filtro.persona} onChange={(persona) => set({ filtro: { ...f.filtro, persona } })} options={withCurrent([{ value: "yo", label: "Mías" }, ...people], f.filtro.persona)} />}</Field>}
-                      <Field label="Que estén">{(id) => <Select id={id} value={f.filtro.estado} onChange={(estado) => set({ filtro: { ...f.filtro, estado } })} options={(Object.keys(PHASES) as WorkPhase[]).filter((p) => p !== "cerrado").map((p) => ({ value: p, label: PHASES[p] }))} />}</Field>
-                      <Field label="Y que">{(id) => <Select id={id} value={f.filtro.fecha} onChange={(fecha) => set({ filtro: { ...f.filtro, fecha } })} options={[{ value: "inicia_hoy", label: "Empiecen ese día" }, { value: "entrega_hoy", label: "Se entreguen ese día" }, { value: "vencidas", label: "Tengan la entrega vencida" }, { value: "cualquiera", label: "Tengan cualquier fecha" }]} />}</Field>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <ItemPicker first={board} picked={f.items} onChange={(items) => set({ items })} />
-                    {err("hacer.que", "hacer.que.items") && <p className="field__error">Elige al menos una HU o Task.</p>}
-                  </>
-                )}
+                {targets}
                 <div className="form-grid">
                   <Field label="Pasar a" error={err("hacer.cambios")}>{(id) => <Select id={id} value={f.cambios.estado} onChange={(estado) => set({ cambios: { ...f.cambios, estado } })} options={[{ value: "", label: "No cambiar el estado" }, ...phases]} />}</Field>
                   <Field label="Mover al sprint">{(id) => <Select id={id} value={f.cambios.sprint} onChange={(sprint) => set({ cambios: { ...f.cambios, sprint } })} options={withCurrent([{ value: "", label: "No mover" }, { value: "siguiente", label: "El siguiente" }, ...sprints], f.cambios.sprint)} />}</Field>
@@ -305,6 +353,49 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                     {f.sinPreguntar
                       ? "Autorizas ahora este cambio exacto: a esa hora se aplica en Azure y te avisa qué quedó. Si algo no está como esperabas, no lo toca y te pregunta."
                       : "Si tu modo de permiso lo pide, te llega un aviso y lo apruebas con un clic. Nada se borra nunca solo."}
+                  </p>
+                </div>
+              </>
+            )}
+
+            {f.clase === "hoja" && (
+              <>
+                {sheets && !sheets.hojas.length && (
+                  <p className="hours-note hours-note--warn">
+                    <Icon name="alert" size={14} /> Aún no tienes hojas vinculadas: vincúlala con su enlace en Conectores › Google › Hojas de cálculo.
+                  </p>
+                )}
+                <div className="form-grid">
+                  <Field label="Hoja" error={err("hacer.hoja")}>
+                    {(id) => (sheets?.hojas.length ? <Select id={id} value={f.hoja.hoja} onChange={(hoja) => setHoja({ hoja, pestana: "" })} options={withCurrent([{ value: "", label: "Elige una hoja" }, ...sheets.hojas.map((h) => ({ value: h.titulo, label: h.titulo }))], f.hoja.hoja)} /> : <Input id={id} value={f.hoja.hoja} maxLength={300} onChange={(e) => setHoja({ hoja: e.target.value })} placeholder="Nombre o enlace de la hoja" />)}
+                  </Field>
+                  <Field label="Pestaña">
+                    {(id) => (sheet ? <Select id={id} value={f.hoja.pestana} onChange={(pestana) => setHoja({ pestana })} options={withCurrent([{ value: "", label: sheet.pestanas.length > 1 ? "Elige una pestaña" : (sheet.pestanas[0]?.nombre ?? "La única") }, ...(sheet.pestanas.length > 1 ? sheet.pestanas.map((p) => ({ value: p.nombre, label: p.nombre })) : [])], f.hoja.pestana)} /> : <Input id={id} value={f.hoja.pestana} maxLength={120} onChange={(e) => setHoja({ pestana: e.target.value })} />)}
+                  </Field>
+                </div>
+                {targets}
+                <div className="form-grid">
+                  <Field label="Solo si está en">{(id) => <Select id={id} value={f.hoja.solo} onChange={(solo) => setHoja({ solo })} options={[{ value: "", label: "Cualquier estado" }, ...allPhases]} />}</Field>
+                </div>
+                <div className="form-grid">
+                  {column("Busca la fila donde la columna", f.hoja.columna, (columna) => setHoja({ columna }), err("hacer.buscar.columna"))}
+                  <Field label="Contenga">{(id) => <Select id={id} value={f.hoja.contiene} onChange={(contiene) => setHoja({ contiene })} options={withCurrent([{ value: "{numero}", label: "Su número" }, { value: "{titulo}", label: "Su título" }], f.hoja.contiene)} />}</Field>
+                </div>
+                {f.hoja.poner.map((p, i) => (
+                  <div className="form-grid" key={i}>
+                    {column(i ? "Y en la columna" : "Pon en la columna", p.columna, (columna) => setHoja({ poner: f.hoja.poner.map((x, k) => (k === i ? { ...x, columna } : x)) }), i ? null : err("hacer.poner"))}
+                    <Field label="El valor" hint={i ? undefined : "{numero}, {titulo} y {estado} se cambian por los de cada una."}>{(id) => <Input id={id} value={p.valor} maxLength={500} onChange={(e) => setHoja({ poner: f.hoja.poner.map((x, k) => (k === i ? { ...x, valor: e.target.value } : x)) })} />}</Field>
+                  </div>
+                ))}
+                {f.hoja.poner.length < 3 && (
+                  <Button size="sm" variant="ghost" type="button" icon="plus" onClick={() => setHoja({ poner: [...f.hoja.poner, { columna: "", valor: "" }] })}>
+                    Otra columna
+                  </Button>
+                )}
+                <div className="auto-ask">
+                  <Switch checked={f.sinPreguntar} onChange={(sinPreguntar) => set({ sinPreguntar })} label="Aplicar sin preguntarme" />
+                  <p className="field__hint">
+                    {f.sinPreguntar ? "Autorizas ahora este cambio: se escribe en la hoja y te avisa qué quedó." : "Linky prepara la vista previa con el antes y el después de cada celda; si tu modo de permiso lo pide, la permites con un clic desde el aviso."}
                   </p>
                 </div>
               </>
@@ -363,7 +454,7 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
             <Field label="Nombre" error={err("nombre")} hint="Opcional: si lo dejas vacío, Linky le pone uno.">
               {(id) => <Input id={id} maxLength={120} value={f.nombre} onChange={(e) => set({ nombre: e.target.value })} />}
             </Field>
-            {(f.clase === "solicitud" || f.cuando === "semanal") && (
+            {(f.clase === "solicitud" || f.cuando !== "una_vez") && (
               <details className="auto-more" open={Boolean(f.desde || f.hasta)}>
                 <summary>{f.clase === "solicitud" ? "Solo entre unas fechas (por ejemplo, tus vacaciones)" : "Solo entre unas fechas"}</summary>
                 <div className="form-grid">

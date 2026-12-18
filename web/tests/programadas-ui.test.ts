@@ -179,4 +179,116 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await expect.poll(async () => (await docs.locator("pre").allTextContents()).join(" "), { timeout: 120_000 }).toMatch(/2 documento\(s\) adjunto\(s\) en la Task/);
     expect(pageErrors).toEqual([]);
   }, 400_000);
+  it("hoja sin IA cuando una Task cambia de estado, y un pedido programado que se permite desde el aviso", async (ctx) => {
+    if (!ui) ctx.skip();
+    const port = await freePort();
+    const origin = `http://127.0.0.1:${port}`;
+    const script: Array<unknown[] | ((seen: string) => unknown[])> = [];
+    let n = 0;
+    const model = new MockLanguageModelV4({
+      doStream: async (opts: { prompt: unknown }) =>
+        ({
+          stream: new ReadableStream({
+            start(c) {
+              const r = script[Math.min(n++, script.length - 1)];
+              for (const p of typeof r === "function" ? r(JSON.stringify(opts.prompt)) : r) c.enqueue(p);
+              c.close();
+            },
+          }),
+        }) as never,
+    });
+    const ai: Ai = { status: { configured: true, provider: "anthropic", model: "simulado" }, model, transcriber: null, embedder: null, problem: null };
+    // La hoja vinculada se lee y se escribe por el puente de Google: aquí, uno de mentiras con la vista previa de siempre.
+    const prepared: string[][] = [];
+    const sheets = {
+      read: async () => ({ hoja: "Seguimiento del área", pestana: "Avance", columnas: { A: "Actividad", B: "Observación", O: "Avance" }, filas: [{ fila: 7, A: "Consulta de solicitudes por canal", B: "Task 4101", O: "1" }], ultimaFila: 9 }),
+      prepare: async (_u: unknown, q: { cambios: Array<{ celda: string; valor?: unknown }> }) => {
+        const resumen = ["Hoja «Seguimiento del área», pestaña «Avance»", ...q.cambios.map((c) => `${c.celda} · Avance · Consulta de solicitudes por canal: 1 → ${String(c.valor)}`)];
+        prepared.push(resumen);
+        return { id: `vista-${prepared.length}`, snapshotHash: `huella-${prepared.length}`, resumen, avisos: [] };
+      },
+      apply: async () => ({ ok: true, text: "{}", outcome: ["1 celda en «Seguimiento del área»"] }),
+    };
+    let work!: Work;
+    const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, undefined, true, { staticDir: ui!.dist, ai, onRoutes: (r) => (work = r.work), workOptions: { sheets: () => sheets as never } });
+    await a.app.listen({ host: "127.0.0.1", port });
+    cleanup.push(() => a.app.close());
+    const admin = await bootstrapAdmin(a);
+    const { user } = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras");
+    await a.store.updateUser(user.id, { onboarded: true });
+    await a.store.forgetDevices(user.id);
+    await a.store.addSheet(user.id, { archivo: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd", titulo: "Seguimiento del área", pestanas: [{ gid: 0, nombre: "Avance", encabezado: 1, columnas: ["Actividad", "Observación", "Responsable", "Avance"], filas: 40 }] });
+    const me = (await a.store.userById(user.id))!;
+
+    const context = await ui!.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1280, height: 1000 } });
+    cleanup.push(() => context.close());
+    const page: Page = await context.newPage();
+    page.setDefaultTimeout(120_000);
+    const pageErrors: string[] = [];
+    page.on("pageerror", (e) => pageErrors.push(e.message));
+    await page.goto(origin);
+    await page.getByLabel("Correo").fill("persona.demo@ejemplo.com");
+    await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);
+    await page.getByRole("button", { name: "Entrar" }).click();
+    await page.getByRole("textbox", { name: "Mensaje" }).waitFor();
+
+    // 6. El editor: cuando una Task pase a Entregado, en la hoja, en su fila, la columna Avance en 2.
+    await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
+    const panel = page.getByRole("dialog", { name: "Automatizaciones" });
+    await panel.getByRole("button", { name: "Nueva automatización" }).click();
+    await panel.getByRole("radio", { name: /Actualizar una hoja de cálculo/ }).click();
+    await panel.getByRole("radio", { name: "Cuando cambie de estado" }).click();
+    await panel.getByLabel("A", { exact: true }).click();
+    await page.getByRole("option", { name: "Entregado" }).click();
+    await panel.getByLabel("Hoja", { exact: true }).click();
+    await page.getByRole("option", { name: "Seguimiento del área" }).click();
+    await panel.getByLabel("Busca la fila donde la columna").click();
+    await page.getByRole("option", { name: "Observación" }).click();
+    await panel.getByLabel("Pon en la columna").click();
+    await page.getByRole("option", { name: "Avance" }).click();
+    await panel.getByLabel("El valor").fill("2");
+    await panel.getByLabel("Nombre").fill("Avance al entregar");
+    await panel.getByRole("status").getByText(/Cuando una Task tuya pase a «Entregado»/).waitFor();
+    await panel.getByRole("status").scrollIntoViewIfNeeded();
+    await shot(page, "linky-programadas-18b-6-hoja-al-cambiar-de-estado");
+    await panel.getByRole("button", { name: "Guardar y activar" }).click();
+    const rule = panel.locator(".auto", { hasText: "Avance al entregar" });
+    await rule.getByText("Atenta a los cambios de estado").waitFor();
+    expect(await rule.getByRole("button", { name: "Ejecutar ahora" }).count()).toBe(0);
+
+    // La #4102 estaba en curso la vez anterior y ahora está entregada: la vista previa de la hoja espera permiso.
+    const saved = (await a.store.automations(me.id)).find((x) => x.body.nombre === "Avance al entregar")!;
+    expect(saved.body.cuando).toMatchObject({ tipo: "cambio", a: "entregado" });
+    await a.store.updateAutomation(me.id, saved.id, { ...saved.body, estados: { ...saved.body.estados, 4101: "en_curso" } }, null);
+    work.automations.nudge(me.id);
+    await work.automations.tick();
+    await work.automations.idle();
+    const wait = panel.locator(".auto-wait", { hasText: "Avance al entregar" });
+    await wait.getByText("O7 · Avance").waitFor();
+    await shot(page, "linky-programadas-18b-7-hoja-espera-permiso");
+    await wait.getByRole("button", { name: "Permitir", exact: true }).click();
+    await wait.waitFor({ state: "detached" });
+    await panel.getByRole("button", { name: "Cerrar", exact: true }).click();
+
+    // 8. Un pedido programado deja lista la vista previa de una Task: se permite desde Avisos, sin abrir el chat.
+    script.push(
+      calls(["t1", "azure_task_preview", { id: 4102, hours: 1, evidence: "Consulta revisada con el equipo" }]),
+      (seen) => calls(["w1", "azure_task_apply", { snapshot: hashes(seen).at(-1) }]),
+      say("Listo: la #4102 quedó con su hora."),
+    );
+    const ask = await work.automations.save(me, automationSchema.parse({ nombre: "Registrar la hora de la consulta", cuando: weekly([1, 2, 3, 4, 5], "17:30"), hacer: { tipo: "pedido", texto: "Suma una hora a la #4102 con la evidencia de hoy." } }));
+    await work.automations.runNow(me, ask.id);
+    await work.automations.idle();
+    expect((await a.store.runs(me.id, { automationId: ask.id }))[0]).toMatchObject({ status: "espera" });
+    await page.locator(".nav-btn", { hasText: "Avisos" }).click();
+    const notices = page.getByRole("dialog", { name: "Avisos" });
+    const item = notices.locator("li", { hasText: "Registrar la hora de la consulta" }).first();
+    await item.getByRole("button", { name: "Permitir", exact: true }).waitFor();
+    await shot(page, "linky-programadas-18b-8-permitir-desde-el-aviso");
+    await item.getByRole("button", { name: "Permitir", exact: true }).click();
+    await expect.poll(async () => (await a.store.runs(me.id, { automationId: ask.id }))[0]?.status, { timeout: 120_000 }).toBe("hecha");
+    expect((await a.store.runs(me.id, { automationId: ask.id }))[0].body.detail).toEqual(["Listo: la #4102 quedó con su hora."]);
+    await item.getByRole("button", { name: "Permitir", exact: true }).waitFor({ state: "detached" });
+    expect(pageErrors).toEqual([]);
+  }, 400_000);
 });

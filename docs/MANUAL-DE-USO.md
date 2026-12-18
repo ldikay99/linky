@@ -602,12 +602,16 @@ un proveedor conectado.
 |---|---|---|
 | **Recordarme algo** | Un aviso con el texto que escribes | Revisar las Tasks con entrega hoy |
 | **Mover o cambiar HU y Tasks** | Cambia estado, sprint, persona, etiquetas o agrega un comentario a las HU o Tasks que cumplan lo que eliges | Pasar a En curso las Tasks que empiezan hoy |
+| **Actualizar una hoja de cálculo** | Sin IA: por cada HU o Task, busca las filas donde una columna tenga su número (o su título) y pone los valores que digas. La hoja se vincula antes en **Conectores › Google › Hojas de cálculo** | Poner la columna Avance en 2 cuando una Task pase a Entregado |
 | **Pedirle algo a Linky** | Corre como un chat más, con tus mismos permisos | Un resumen del sprint los lunes |
 | **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios | Crear la HU o la Task si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
 
 **Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora (de Colombia) y, si quieres, **Saltar
 los festivos de Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Si eliges **Una vez**
 un sábado, domingo o festivo, el editor lo dice y corre igual. Las de solicitud corren cuando llega una.
+Con **Cuando cambie de estado** eliges qué mirar (tus Tasks o HU del sprint en curso; un líder, también las de su equipo) y a
+qué estado pasan; lo que hace se aplica a las que cambiaron. Linky lo revisa cada pocos minutos, y en seguida si el cambio
+lo hizo Linky; cada cambio corre una sola vez.
 
 **Permisos.**
 
@@ -615,6 +619,9 @@ un sábado, domingo o festivo, el editor lo dice y corre igual. Las de solicitud
   **Esperan tu permiso**, con **Permitir** o **No permitir**.
 - Con **Aplicar sin preguntarme** autorizas ese cambio exacto: a esa hora se aplica y Linky te avisa qué quedó. Si una HU
   o Task ya no está como estaba al programarla (otro estado u otra persona), no la toca y te pregunta.
+- En una hoja, Linky arma la vista previa con el antes y el después de cada celda; en modo Normal espera tu permiso.
+- Si un **Pedirle algo a Linky** deja una vista previa por permitir, queda en **Esperan tu permiso** con lo que hará.
+- El aviso de algo que espera permiso trae **Permitir** y **No permitir**: lo decides ahí, sin abrir el panel ni el chat.
 - Lo que espera tu permiso también lo puedes decidir en el chat («permite la automatización que quedó esperando»): Linky
   muestra la tarjeta con lo que hará. Si no lo decides, te lo recuerda cada 4 horas en horario laboral, hasta tres veces.
 - Si editas una automatización que cambia HU o Tasks, lo que esperaba tu permiso queda en **No permitida**: la próxima
@@ -635,7 +642,8 @@ una frase y pulsar **Que Linky la cree**.
 
 **Cada automatización.**
 
-- El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las de solicitud).
+- El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las de solicitud ni a las
+  de cambio de estado).
 - **Más acciones**: **Editar**, **Duplicar**, **Ver historial** y **Borrar** (pide confirmación).
 - Cada ejecución queda con su estado: **En curso**, **Hecha**, **Espera tu permiso**, **Nada que cambiar**, **No se pudo**,
   **No corrió** o **No permitida**. **Abrir el chat** lleva a la conversación donde Linky la hizo.

@@ -12,8 +12,8 @@ export type MessageBody = { text: string; items: number[]; requestId?: string };
 export type MessageRow = MessageBody & { id: string; fromUser: string; toUser: string; auto: boolean; createdAt: number; readAt: number | null };
 export type ThreadRow = { other: string; last: MessageRow; unread: number };
 
-/** `seen`: las HU y Tasks elegidas como estaban al guardar. */
-export type AutomationBody = AutomationInput & { seen: Automation["vistas"] };
+/** `seen`: las HU y Tasks elegidas como estaban al guardar. `estados`: la fase de cada una la última vez que se miró (disparador «cuando cambie de estado»). */
+export type AutomationBody = AutomationInput & { seen: Automation["vistas"]; estados?: Record<string, Automation["vistas"][number]["fase"]> };
 export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
 /** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */
 export type RunBody = {
@@ -28,13 +28,18 @@ export type RunBody = {
   snapshot?: string;
   /** Revisión Azure del equipo: cada mensaje como se publicaría. */
   messages?: Array<{ para: string; texto: string }>;
+  /** Un cambio de hoja que espera permiso: su vista previa y su huella. */
+  sheet?: { id: string; snapshot: string };
+  /** Los permisos que dejó un pedido al asistente en su chat. */
+  approvals?: string[];
   /** Cuántas veces se le recordó que espera permiso, y la última. */
   reminders?: number;
   remindedAt?: number;
 };
 export type RunRow = { id: string; userId: string; automationId: string; status: RunStatus; body: RunBody; createdAt: number; settledAt: number | null };
 
-export type NoticeBody = { title: string; text: string; link: NoticeLink | null };
+/** `run`: la ejecución que espera permiso y se permite desde el aviso. */
+export type NoticeBody = { title: string; text: string; link: NoticeLink | null; run?: string };
 export type NoticeRow = NoticeBody & { id: string; kind: NoticeKind; createdAt: number; readAt: number | null };
 
 export interface WorkStore {

@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import type { Notice, NoticeKind } from "../../../../shared/work";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
-import { Button, IconButton, Overlay, Switch } from "../../ui/primitives";
+import { Button, IconButton, Overlay, Switch, useToast } from "../../ui/primitives";
 import { ReminderSettings, type RemindersState } from "../reminders/Reminders";
 import { saying, type Notices } from "./useNotices";
 
@@ -27,11 +27,42 @@ export function ago(ms: number): string {
 
 const CARD_MS = 9_000;
 
+/** Permitir o no, desde el aviso, lo que una automatización dejó esperando. */
+function Decide({ n, notices }: { n: Notice; notices: Notices }) {
+  const toast = useToast();
+  const [busy, setBusy] = useState<"aplicar" | "descartar" | null>(null);
+  if (!n.ejecucion || n.leido) return null;
+  const go = async (d: "aplicar" | "descartar") => {
+    setBusy(d);
+    try {
+      const r = await notices.decide(n, d);
+      if (d === "descartar") toast("ok", "Listo: no se hizo.");
+      else if (r.estado === "hecha") toast("ok", "Listo, quedó aplicado.");
+      else if (r.estado === "espera") toast("ok", "Linky preparó otra vista previa: te espera en Automatizaciones.");
+      else toast("error", r.detalle[0] ?? "No se pudo aplicar.");
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  return (
+    <span className="notice__decide">
+      <Button size="sm" variant="ghost" disabled={busy !== null} loading={busy === "descartar"} onClick={() => void go("descartar")}>
+        No permitir
+      </Button>
+      <Button size="sm" variant="primary" disabled={busy !== null} loading={busy === "aplicar"} onClick={() => void go("aplicar")}>
+        Permitir
+      </Button>
+    </span>
+  );
+}
+
 /** Un aviso que llega mientras la persona está en Linky. El recordatorio se queda hasta que lo atienda o lo cierre. */
 export function NoticeCard({ notices }: { notices: Notices }) {
   const { card, closeCard, openNotice } = notices;
   useEffect(() => {
-    if (!card || card.clase === "recordatorio") return;
+    if (!card || card.clase === "recordatorio" || card.ejecucion) return;
     const t = window.setTimeout(closeCard, CARD_MS);
     return () => window.clearTimeout(t);
   }, [card, closeCard]);
@@ -48,6 +79,7 @@ export function NoticeCard({ notices }: { notices: Notices }) {
         </span>
       </button>
       <IconButton icon="x" size="sm" label="Cerrar aviso" onClick={closeCard} />
+      <Decide n={card} notices={notices} />
     </div>
   );
 }
@@ -114,7 +146,7 @@ function BrowserSettings({ notices }: { notices: Notices }) {
   );
 }
 
-function Row({ n, onOpen }: { n: Notice; onOpen: () => void }) {
+function Row({ n, onOpen, notices }: { n: Notice; onOpen: () => void; notices: Notices }) {
   return (
     <li>
       <button type="button" className={`notice-row ${n.leido ? "" : "is-new"}`} onClick={onOpen}>
@@ -128,6 +160,7 @@ function Row({ n, onOpen }: { n: Notice; onOpen: () => void }) {
         <time dateTime={new Date(n.creado).toISOString()}>{ago(n.creado)}</time>
         {!n.leido && <span className="sr-only">Sin leer</span>}
       </button>
+      <Decide n={n} notices={notices} />
     </li>
   );
 }
@@ -174,7 +207,7 @@ export function NoticesPanel({ open, onClose, notices, reminders, onRegister }: 
             {list.length ? (
               <ul>
                 {shown.map((n) => (
-                  <Row key={n.id} n={n} onOpen={() => (n.enlace ? (onClose(), openNotice(n)) : openNotice(n))} />
+                  <Row key={n.id} n={n} notices={notices} onOpen={() => (n.enlace ? (onClose(), openNotice(n)) : openNotice(n))} />
                 ))}
               </ul>
             ) : (

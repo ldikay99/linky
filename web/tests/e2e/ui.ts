@@ -41,7 +41,15 @@ export function readyDist(): string | null {
 export async function buildUi(outDir: string, dev = DEV_REACT): Promise<void> {
   const { build } = await import("vite");
   const mode = dev ? "development" : "production";
-  await build({ configFile: path.join(WEB, "vite.config.ts"), mode, logLevel: "warn", define: { "process.env.NODE_ENV": JSON.stringify(mode) }, build: { outDir, emptyOutDir: true } });
+  // El plugin de React elige su JSX por NODE_ENV del proceso: dentro de Vitest es «test» y saldría jsxDEV en una
+  // interfaz de producción, que no arranca.
+  const prev = process.env.NODE_ENV;
+  process.env.NODE_ENV = mode;
+  try {
+    await build({ configFile: path.join(WEB, "vite.config.ts"), mode, logLevel: "warn", define: { "process.env.NODE_ENV": JSON.stringify(mode) }, build: { outDir, emptyOutDir: true } });
+  } finally {
+    process.env.NODE_ENV = prev;
+  }
 }
 
 /** null si este equipo no tiene Chrome ni Edge. Usa web/dist si está al día; si no, compila en un temporal. */

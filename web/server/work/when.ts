@@ -2,7 +2,7 @@
 import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
-import { dayNote, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
+import { dayNote, type AutomationInput, type AutomationTarget, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
 
 const DAYS = ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos"];
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -25,7 +25,7 @@ const weekday = (ymd: string) => new Date(`${ymd}T12:00:00Z`).getUTCDay() || 7;
 /** La próxima vez después de `after`, o null si ya no hay (o si no depende de la hora). */
 export function nextRun(a: Pick<AutomationInput, "cuando" | "desde" | "hasta">, after: number): number | null {
   const w = a.cuando;
-  if (w.tipo === "solicitud") return null;
+  if (w.tipo === "solicitud" || w.tipo === "cambio") return null;
   if (w.tipo === "una_vez") {
     const at = instantOf(w.dia, w.hora);
     return at > after && (!a.desde || w.dia >= a.desde) && (!a.hasta || w.dia <= a.hasta) ? at : null;
@@ -52,8 +52,19 @@ const day = (ymd: string) => `${Number(ymd.slice(8))} de ${MONTHS[Number(ymd.sli
 export const PHASE_LABEL: Record<WorkPhase | "removido", string> = { planeado: "Planeado", en_curso: "En curso", entregado: "Entregado", cerrado: "Cerrado", removido: "Removido" };
 const DATE = { inicia_hoy: " que empiezan ese día", entrega_hoy: " con entrega ese día", vencidas: " con la entrega vencida", cualquiera: "" };
 
+/** Las HU o Tasks de un cambio, en palabras; sin `que`, las que cambiaron de estado. */
+function targetText(q: AutomationTarget | undefined): string {
+  if (!q) return "las que cambiaron";
+  if ("items" in q) return join(q.items.map((i) => `#${i}`));
+  return `${q.filtro.tipo === "hu" ? "Las HU" : "Las Tasks"} ${/^yo$/i.test(q.filtro.persona) ? "propias" : `de ${q.filtro.persona}`} en ${PHASE_LABEL[q.filtro.estado]}${DATE[q.filtro.fecha]}`;
+}
+
 export function whenText(w: AutomationWhen): string {
   if (w.tipo === "solicitud") return "Cuando alguien de tu equipo te haga una solicitud";
+  if (w.tipo === "cambio") {
+    const what = w.items.length ? join(w.items.map((i) => `#${i}`)) : `una ${w.objeto === "hu" ? "HU" : "Task"} ${/^yo$/i.test(w.persona) ? "tuya" : `de ${w.persona}`} del sprint en curso`;
+    return `Cuando ${what} pase${w.de ? ` de ${PHASE_LABEL[w.de]}` : ""} a ${PHASE_LABEL[w.a]}`;
+  }
   if (w.tipo === "una_vez") return `El ${day(w.dia)} a las ${w.hora}`;
   const days = w.dias.join() === "1,2,3,4,5" ? "De lunes a viernes" : w.dias.length === 7 ? "Todos los días" : `Los ${join(w.dias.map((d) => DAYS[d]))}`;
   return `${days} a las ${w.hora}${w.saltarFestivos ? ", menos los festivos" : ""}`;
@@ -73,12 +84,11 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
     out.push(`Criterios: ${h.criterios}`);
     out.push(h.criteriosTask ? `Para una Task en una HU que ya existe: ${h.criteriosTask}` : "Una Task en una HU que ya existe la sigue atendiendo el líder");
     if (h.personas.length) out.push(`Solo de: ${join(h.personas.map((p) => nameOf(p) ?? "una persona"))}`);
+  } else if (h.tipo === "hoja") {
+    out.push(`En la hoja «${h.hoja}»${h.pestana ? `, pestaña «${h.pestana}»` : ""}, por cada una de ${targetText(h.que)}${h.solo ? ` que esté en ${PHASE_LABEL[h.solo]}` : ""}: en las filas donde «${h.buscar.columna}» contenga «${h.buscar.contiene}», poner ${join(h.poner.map((p) => `«${p.columna}» = «${p.valor}»`))}`);
   } else {
     const c = h.cambios;
-    const what =
-      "items" in h.que
-        ? join(h.que.items.map((i) => `#${i}`))
-        : `${h.que.filtro.tipo === "hu" ? "Las HU" : "Las Tasks"} ${/^yo$/i.test(h.que.filtro.persona) ? "propias" : `de ${h.que.filtro.persona}`} en ${PHASE_LABEL[h.que.filtro.estado]}${DATE[h.que.filtro.fecha]}`;
+    const what = targetText(h.que);
     const changes = [
       c.estado ? `pasar a ${PHASE_LABEL[c.estado]}` : "",
       c.sprint ? `mover al sprint ${c.sprint}` : "",
@@ -88,7 +98,7 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
     ].filter(Boolean);
     out.push(`${what}: ${join(changes)}`);
   }
-  if (a.sinPreguntar && h.tipo === "azure") out.push("Se aplica sin volver a preguntar");
+  if (a.sinPreguntar && (h.tipo === "azure" || h.tipo === "hoja")) out.push("Se aplica sin volver a preguntar");
   if (a.desde || a.hasta) out.push(`Vigente${a.desde ? ` desde el ${day(a.desde)}` : ""}${a.hasta ? ` hasta el ${day(a.hasta)}` : ""}`);
   return out;
 }

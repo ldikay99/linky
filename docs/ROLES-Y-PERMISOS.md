@@ -104,8 +104,9 @@ Mensajes uno a uno entre las personas de Linky. Existen en modo `multi`; en `sin
 ## Automatizaciones
 
 Una automatización es «cuándo» y «qué hacer». **Cuándo**: un día y hora, ciertos días de la semana (con la opción de saltar
-los festivos de Colombia) o cuando llega una solicitud del equipo. **Qué hacer**: recordar un texto, cambiar HU y Tasks
-(elegidas por id, o las que cumplan un filtro el día que corra), pedirle algo al asistente, o atender solicitudes con los
+los festivos de Colombia), cuando una HU o Task cambia de estado o cuando llega una solicitud del equipo. **Qué hacer**:
+recordar un texto, cambiar HU y Tasks (elegidas por id, las que cumplan un filtro el día que corra o las que cambiaron de
+estado), escribir en una hoja de cálculo vinculada sin IA, pedirle algo al asistente, o atender solicitudes con los
 criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 
 | Automatización | Usuario | Líder | Admin |
@@ -113,6 +114,9 @@ criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene h
 | Recordar o pedirle algo al asistente | Sí | Sí | Sí |
 | Cambiar HU y Tasks propias (filtro «propias» o sus ids) | Sí | Sí | Sí |
 | Cambiar HU y Tasks de otra persona, o cerrarlas | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Correr cuando cambie de estado una HU o Task propia | Sí | Sí | Sí |
+| Correr cuando cambie de estado una de otra persona | No | Sí, de su equipo | Sí |
+| Escribir en una hoja de cálculo vinculada por cada HU o Task | Sí, en lo que su hoja le deja cambiar | Sí | Sí |
 | Atender solicitudes del equipo con la regla del líder (solo `multi`) | No | Sí | Sí |
 
 Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se guarda.
@@ -130,8 +134,14 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
 - **Lo que espera permiso.** Se decide en **Esperan tu permiso** o en el chat (`automatizacion_permitir`, con tarjeta en
   cualquier modo). Linky lo recuerda cada 4 horas en horario laboral (lunes a viernes de 7 a 18, sin festivos), hasta tres
   veces. Editar una automatización que cambia HU o Tasks descarta la propuesta que esperaba.
-- **Pedido al asistente.** Corre como un chat más de la persona, con sus permisos. Lo que deje esperando queda en ese chat,
-  y la ejecución dice que dejó algo esperando.
+- **Hoja de cálculo.** La vista previa del puente (antes y después de cada celda, los límites de la pestaña) se arma a su
+  hora. En modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se escribe. Al aplicar, el puente
+  no escribe si la fila cambió desde la vista previa.
+- **Pedido al asistente.** Corre como un chat más de la persona, con sus permisos. Si deja una vista previa por permitir
+  (Azure, Ripor, una hoja), la ejecución queda en espera y se permite desde el aviso, el panel o el chat, igual que tocar
+  **Permitir** en la tarjeta del chat.
+- **Desde el aviso.** Un aviso de algo que espera permiso trae **Permitir** y **No permitir**: es la misma decisión del
+  panel, de la persona y sobre lo que muestra la vista previa.
 - **Regla del líder.** En modo `crear`, la HU se crea en Azure sin preguntar (la persona que la programó lo autorizó al
   crearla). En modo `preparar` (por defecto), la HU queda lista y espera la aprobación del líder. Si ya hay una HU parecida,
   pide permiso aunque el modo sea `crear`.

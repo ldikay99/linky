@@ -11,7 +11,11 @@ export type Form = {
   nombre: string;
   clase: Kind | null;
   texto: string;
-  cuando: "una_vez" | "semanal";
+  cuando: "una_vez" | "semanal" | "cambio";
+  /** «Cuando cambie de estado»: qué se mira y a qué estado pasa. */
+  cambio: { objeto: "task" | "hu"; persona: string; a: WorkPhase; de: WorkPhase | "" };
+  /** Escribir en una hoja: dónde, qué filas y qué poner. */
+  hoja: { hoja: string; pestana: string; columna: string; contiene: string; poner: Array<{ columna: string; valor: string }>; solo: WorkPhase | "" };
   dia: string;
   hora: string;
   dias: number[];
@@ -48,9 +52,11 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
     nombre: a?.nombre ?? "",
     clase: h?.tipo ?? null,
     texto: "",
-    cuando: c?.tipo === "una_vez" ? "una_vez" : c?.tipo === "semanal" ? "semanal" : "una_vez",
+    cuando: c?.tipo === "una_vez" ? "una_vez" : c?.tipo === "semanal" ? "semanal" : c?.tipo === "cambio" ? "cambio" : "una_vez",
+    cambio: c?.tipo === "cambio" ? { objeto: c.objeto ?? "task", persona: c.persona ?? "yo", a: c.a, de: c.de ?? "" } : { objeto: "task", persona: "yo", a: "entregado", de: "" },
+    hoja: { hoja: "", pestana: "", columna: "Observación", contiene: "{numero}", poner: [{ columna: "", valor: "" }], solo: "" },
     dia: c?.tipo === "una_vez" ? c.dia : ymd(now),
-    hora: c && c.tipo !== "solicitud" ? c.hora : `${pad(now.getHours())}:00`,
+    hora: c && (c.tipo === "una_vez" || c.tipo === "semanal") ? c.hora : `${pad(now.getHours())}:00`,
     dias: c?.tipo === "semanal" ? [...c.dias] : [1, 2, 3, 4, 5],
     saltarFestivos: c?.tipo === "semanal" ? (c.saltarFestivos ?? true) : true,
     que: "filtro",
@@ -71,8 +77,9 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
     activa: a?.activa ?? true,
   };
   if (h?.tipo === "recordar" || h?.tipo === "pedido") f.texto = h.texto;
-  if (h?.tipo === "azure") {
-    f.cambios = { estado: h.cambios.estado ?? "", sprint: h.cambios.sprint ?? "", persona: h.cambios.persona ?? "", etiquetas: (h.cambios.etiquetas ?? []).join(", "), comentario: h.cambios.comentario ?? "" };
+  if (h?.tipo === "azure") f.cambios = { estado: h.cambios.estado ?? "", sprint: h.cambios.sprint ?? "", persona: h.cambios.persona ?? "", etiquetas: (h.cambios.etiquetas ?? []).join(", "), comentario: h.cambios.comentario ?? "" };
+  if (h?.tipo === "hoja") f.hoja = { hoja: h.hoja, pestana: h.pestana ?? "", columna: h.buscar.columna, contiene: h.buscar.contiene ?? "{numero}", poner: h.poner.map((p) => ({ columna: p.columna, valor: p.valor })), solo: h.solo ?? "" };
+  if ((h?.tipo === "azure" || h?.tipo === "hoja") && h.que) {
     if ("items" in h.que) {
       f.que = "items";
       f.items = h.que.items.map((id) => vistas.find((v) => v.id === id) ?? { id, titulo: "", estado: "" });
@@ -85,16 +92,18 @@ export function toForm(a?: Partial<AutomationDraft> | null, vistas: Automation["
 /** Sin nombre escrito, lo dice lo que hace. */
 export function autoName(d: AutomationDraft): string {
   const h = d.hacer;
-  const s = h.tipo === "azure" ? changeWords(h.cambios) : h.tipo === "solicitud" ? "Atender solicitudes de mi equipo" : h.tipo === "revision" ? "Revisión Azure del equipo" : h.texto;
+  const s = h.tipo === "azure" ? changeWords(h.cambios) : h.tipo === "solicitud" ? "Atender solicitudes de mi equipo" : h.tipo === "revision" ? "Revisión Azure del equipo" : h.tipo === "hoja" ? `Actualizar la hoja ${h.hoja}` : h.texto;
   return (s || doWords(h)).replace(/\s+/g, " ").trim().slice(0, 80);
 }
 
 export function toDraft(f: Form): AutomationDraft {
+  // Con «cuando cambie de estado», lo que cambia son las que cambiaron: no se eligen aparte.
+  const que = f.cuando === "cambio" ? undefined : f.que === "items" ? { items: f.items.map((i) => i.id) } : { filtro: f.filtro };
   const hacer: AutomationDraft["hacer"] =
     f.clase === "azure"
       ? {
           tipo: "azure",
-          que: f.que === "items" ? { items: f.items.map((i) => i.id) } : { filtro: f.filtro },
+          que,
           cambios: {
             ...(f.cambios.estado ? { estado: f.cambios.estado } : {}),
             ...(f.cambios.sprint.trim() ? { sprint: f.cambios.sprint.trim() } : {}),
@@ -107,13 +116,30 @@ export function toDraft(f: Form): AutomationDraft {
         ? { tipo: "solicitud", criterios: f.criterios, criteriosTask: f.atiendeTasks ? f.criteriosTask : "", modo: f.modo, personas: f.personas, sprint: f.sprint, etiquetas: splitTags(f.etiquetas), conTasks: f.conTasks }
         : f.clase === "revision"
           ? { tipo: "revision" }
-          : { tipo: f.clase ?? "recordar", texto: f.texto };
+          : f.clase === "hoja"
+            ? {
+                tipo: "hoja",
+                hoja: f.hoja.hoja,
+                pestana: f.hoja.pestana,
+                que,
+                ...(f.hoja.solo ? { solo: f.hoja.solo } : {}),
+                buscar: { columna: f.hoja.columna, contiene: f.hoja.contiene || "{numero}" },
+                poner: f.hoja.poner.filter((p) => p.columna.trim()),
+              }
+            : { tipo: f.clase === "pedido" ? "pedido" : "recordar", texto: f.texto };
   const draft: AutomationDraft = {
     nombre: f.nombre.trim(),
-    cuando: f.clase === "solicitud" ? { tipo: "solicitud" } : f.cuando === "una_vez" ? { tipo: "una_vez", dia: f.dia, hora: f.hora } : { tipo: "semanal", dias: f.dias, hora: f.hora, saltarFestivos: f.saltarFestivos },
+    cuando:
+      f.clase === "solicitud"
+        ? { tipo: "solicitud" }
+        : f.cuando === "cambio"
+          ? { tipo: "cambio", objeto: f.cambio.objeto, persona: f.cambio.persona, a: f.cambio.a, ...(f.cambio.de ? { de: f.cambio.de } : {}) }
+          : f.cuando === "una_vez"
+            ? { tipo: "una_vez", dia: f.dia, hora: f.hora }
+            : { tipo: "semanal", dias: f.dias, hora: f.hora, saltarFestivos: f.saltarFestivos },
     hacer,
     activa: f.activa,
-    sinPreguntar: f.clase === "azure" && f.sinPreguntar,
+    sinPreguntar: (f.clase === "azure" || f.clase === "hoja") && f.sinPreguntar,
     desde: f.desde || null,
     hasta: f.hasta || null,
   };

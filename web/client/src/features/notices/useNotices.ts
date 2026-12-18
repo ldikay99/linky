@@ -55,6 +55,17 @@ export function useNotices(onOpen: (link: NoticeLink) => void, inView: (n: Notic
     [read],
   );
 
+  /** Lo que espera permiso se decide desde el mismo aviso: un clic y queda aplicado (o descartado). */
+  const decide = useCallback(
+    async (n: Notice, decision: "aplicar" | "descartar") => {
+      setCard((c) => (c?.id === n.id ? null : c));
+      const done = await api.decideRun(n.ejecucion!, decision);
+      await read([n.id]);
+      return done;
+    },
+    [read],
+  );
+
   const arrive = useCallback(
     async (n: Notice) => {
       if (kept(n)) setView((v) => (v && !v.avisos.some((a) => a.id === n.id) ? { avisos: [n, ...v.avisos], sinLeer: v.sinLeer + 1 } : v));
@@ -105,5 +116,5 @@ export function useNotices(onOpen: (link: NoticeLink) => void, inView: (n: Notic
     }
   }, [toast]);
 
-  return { view, unread, apart, refresh, read, openNotice, card, closeCard: useCallback(() => setCard(null), []), prefs, change, allowed, enable, test, recheck: useCallback(() => setAllowed(permission()), []) };
+  return { view, unread, apart, refresh, read, openNotice, decide, card, closeCard: useCallback(() => setCard(null), []), prefs, change, allowed, enable, test, recheck: useCallback(() => setAllowed(permission()), []) };
 }

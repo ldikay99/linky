@@ -352,7 +352,8 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 - **Reloj.** Revisa las automatizaciones cada 15 s y se detiene con el servidor. Una vez atrasada más de una hora queda
   `omitida`, no corre sola y la persona decide si la ejecuta ahora; un recordatorio llega igual y dice que llegó tarde.
   Si se perdieron varias, queda una sola y sigue en su próxima fecha. Lo que espera permiso se recuerda cada 4 h en
-  horario laboral, hasta tres veces.
+  horario laboral, hasta tres veces. Las de «cuando cambie de estado» se miran cada 3 min por persona (y en seguida
+  después de una escritura en Azure hecha desde Linky).
 - **Reinicio.** Las ejecuciones que quedaron `corriendo` pasan a `fallida`; las que esperan permiso siguen esperando.
 - **Un proceso.** El canal en vivo (`/api/live`) vive en el proceso del servidor: sus eventos no llegan a las pestañas de
   otro proceso. Los datos están en la base, así que lo que no llegó en vivo aparece al recargar.

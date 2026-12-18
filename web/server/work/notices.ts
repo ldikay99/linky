@@ -10,7 +10,7 @@ import type { Store } from "../store/db.js";
 import type { NoticeBody, NoticeRow } from "../store/work.js";
 import type { Live } from "./live.js";
 
-const view = (n: NoticeRow): Notice => ({ id: n.id, clase: n.kind, titulo: n.title, texto: n.text, enlace: n.link, creado: n.createdAt, leido: n.readAt !== null });
+const view = (n: NoticeRow): Notice => ({ id: n.id, clase: n.kind, titulo: n.title, texto: n.text, enlace: n.link, creado: n.createdAt, leido: n.readAt !== null, ...(n.run ? { ejecucion: n.run } : {}) });
 const clip = (s: string, n = 400) => (s.length > n ? `${s.slice(0, n)}…` : s);
 
 export type Notices = ReturnType<typeof createNotices>;

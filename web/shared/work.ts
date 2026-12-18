@@ -2,9 +2,10 @@
  * Trabajo entre personas y en el tiempo: mensajes, automatizaciones y avisos. Los mismos esquemas validan lo que envía la
  * interfaz, lo que pide el asistente y lo que guarda el servidor.
  *
- * Una automatización es «cuándo» + «qué hacer». Cuándo: un día y hora, ciertos días de la semana o cuando llega una
- * solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks, pedirle algo al asistente, atender la
- * solicitud con los criterios del líder o armar la «Revisión Azure» del equipo.
+ * Una automatización es «cuándo» + «qué hacer». Cuándo: un día y hora, ciertos días de la semana, cuando una HU o Task
+ * cambia de estado o cuando llega una solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks,
+ * escribir en una hoja de cálculo, pedirle algo al asistente, atender la solicitud con los criterios del líder o armar la
+ * «Revisión Azure» del equipo.
  */
 import { z } from "zod";
 import { holidayName } from "../../agent/lib/ripor/holidays.js";
@@ -40,6 +41,16 @@ export const whenSchema = z.discriminatedUnion("tipo", [
     saltarFestivos: z.boolean().default(true),
   }),
   z.object({ tipo: z.literal("solicitud") }),
+  z.object({
+    tipo: z.literal("cambio"),
+    /** Qué se mira: Tasks o HU del sprint en curso, de quién (yo o el correo de alguien del equipo), o unas elegidas. */
+    objeto: z.enum(["task", "hu"]).default("task"),
+    persona: z.string().trim().min(1).max(LIMITS.emailChars).default("yo"),
+    items: z.array(item).max(100, { error: MSG.invalid }).default([]),
+    /** A qué estado pasa y, si se dice, desde cuál. */
+    a: z.enum(WORK_PHASES, { error: "Elige a qué estado pasa." }),
+    de: z.enum(WORK_PHASES).optional(),
+  }),
 ]);
 
 /** Qué HU y Tasks: unas elegidas, o las que cumplan el filtro el día que corra. */
@@ -70,7 +81,20 @@ export const changesSchema = z
 
 export const doSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("recordar"), texto: text(500) }),
-  z.object({ tipo: z.literal("azure"), que: targetSchema, cambios: changesSchema }),
+  /** `que`: a cuáles; con «cuando cambie de estado», las que cambiaron. */
+  z.object({ tipo: z.literal("azure"), que: targetSchema.optional(), cambios: changesSchema }),
+  z.object({
+    tipo: z.literal("hoja"),
+    /** Una hoja vinculada (nombre o enlace) y su pestaña. */
+    hoja: text(300),
+    pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""),
+    que: targetSchema.optional(),
+    /** Solo las HU o Tasks que estén en este estado. */
+    solo: z.enum(WORK_PHASES).optional(),
+    /** Las filas: las que en esta columna (letra o título) contengan el texto. {numero}, {titulo} y {estado} son los de cada HU o Task. */
+    buscar: z.object({ columna: text(120), contiene: text(300).default("{numero}") }),
+    poner: z.array(z.object({ columna: text(120), valor: z.string().trim().max(500, { error: MSG.tooLong(500) }) })).min(1, { error: "Di qué poner." }).max(10, { error: MSG.invalid }),
+  }),
   z.object({ tipo: z.literal("pedido"), texto: text(4_000) }),
   /** «Revisión Azure» del equipo (líder y admin): se arma a su hora y queda como vista previa; aún no se publica. */
   z.object({ tipo: z.literal("revision") }),
@@ -98,13 +122,14 @@ export const automationSchema = z
     cuando: whenSchema,
     hacer: doSchema,
     activa: z.boolean().default(true),
-    /** La persona autorizó de antemano este cambio exacto: se aplica sin preguntar aunque su modo sea Normal. */
+    /** La persona autorizó de antemano este cambio exacto (Azure u hoja): se aplica sin preguntar aunque su modo sea Normal. */
     sinPreguntar: z.boolean().default(false),
     /** Vigencia (p. ej. los días que el líder no está). */
     desde: day.nullable().default(null),
     hasta: day.nullable().default(null),
   })
   .refine((a) => (a.cuando.tipo === "solicitud") === (a.hacer.tipo === "solicitud"), { error: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] })
+  .refine((a) => a.cuando.tipo === "cambio" || (a.hacer.tipo !== "azure" && a.hacer.tipo !== "hoja") || Boolean(a.hacer.que), { error: "Elige al menos una HU o Task.", path: ["hacer", "que"] })
   .refine((a) => !a.desde || !a.hasta || a.desde <= a.hasta, { error: "La fecha final va después de la inicial.", path: ["hasta"] });
 
 export const WorkSchemas = {
@@ -121,6 +146,9 @@ export type AutomationWhen = z.infer<typeof whenSchema>;
 export type AutomationTarget = z.infer<typeof targetSchema>;
 export type AutomationChanges = z.infer<typeof changesSchema>;
 export type AutomationDo = z.infer<typeof doSchema>;
+/** Lo que hace a cada HU o Task una regla de hoja: {numero}, {titulo} y {estado} por los suyos. */
+export const fillItem = (template: string, it: { id: number; titulo: string; estado: string }) => template.replace(/\{numero\}/g, String(it.id)).replace(/\{titulo\}/g, it.titulo).replace(/\{estado\}/g, it.estado);
+
 /** Lo que envía la interfaz (los valores por defecto se pueden omitir). */
 export type AutomationDraft = z.input<typeof automationSchema>;
 export type AutomationInput = z.infer<typeof automationSchema>;
@@ -201,7 +229,8 @@ export type NoticeLink =
   | { tipo: "chat"; id: string }
   | { tipo: "recordatorios" }
   | { tipo: "conectores" };
-export type Notice = { id: string; clase: NoticeKind; titulo: string; texto: string; enlace: NoticeLink | null; creado: number; leido: boolean };
+/** `ejecucion`: lo que espera permiso: se permite desde el mismo aviso. */
+export type Notice = { id: string; clase: NoticeKind; titulo: string; texto: string; enlace: NoticeLink | null; creado: number; leido: boolean; ejecucion?: string };
 export type NoticesView = { avisos: Notice[]; sinLeer: number };
 
 /** Lo que llega en vivo a la persona (GET /api/live, SSE). Salvo el aviso y el mensaje, solo dice qué volver a leer. */

@@ -11,6 +11,8 @@ import { askReason } from "../server/linky/permissions.js";
 import { LABELS, buildToolSet, cardFor, runApproved, runTool, type ToolContext } from "../server/linky/tools.js";
 import { registerRoutes } from "../server/routes.js";
 import { createLive } from "../server/work/live.js";
+import type { AutomationDeps } from "../server/work/automations.js";
+import { expected } from "../server/errors.js";
 import { judge, type RuleInput, type Verdict } from "../server/work/requestRule.js";
 import { describe as inWords, instantOf, nextRun } from "../server/work/when.js";
 import { FAST, addMember, bootstrapAdmin, makeApp, type App, type Workspaces } from "./harness.js";
@@ -65,7 +67,7 @@ describe("cuándo corre", () => {
 
 describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) => {
   /** `verdicts`: lo que responde el revisor simulado, una por revisión. */
-  async function area(verdicts: Verdict[] = []) {
+  async function area(verdicts: Verdict[] = [], extra: Partial<AutomationDeps> = {}) {
     const clock = { t: Date.now() };
     const seen: RuleInput[] = [];
     const events = new Map<string, LiveEvent[]>();
@@ -80,6 +82,7 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
           seen.push(input);
           return verdicts.shift()!;
         },
+        ...extra,
       },
       onRoutes: (r) => (work = r.work),
     });
@@ -268,6 +271,154 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     expect(await at("2027-01-18T15:00:00Z")).toBe(3); // lunes
     expect(await at("2027-01-19T15:00:00Z")).toBe(3); // ya no insiste
     await work.automations.idle();
+  }, 120_000);
+
+  /** Una hoja vinculada de mentiras: lo que lee el puente, las vistas previas que se piden y lo que se aplica. */
+  function fakeSheets() {
+    const rows = [
+      { fila: 2, A: "Consulta por canal", B: "Va en la #4102", O: "" },
+      { fila: 3, A: "Tablero del equipo", B: "4103", O: "1" },
+      { fila: 4, A: "Sin Task", B: "", O: "" },
+    ];
+    const prepared: Array<{ hoja: string; pestana?: string; cambios: Array<{ celda: string; valor?: unknown }> }> = [];
+    const applied: string[] = [];
+    const sheets = {
+      read: async (_u: unknown, q: { pestana?: string; buscar?: string }) => ({ hoja: "Seguimiento del área", pestana: q.pestana ?? "Datos", columnas: { A: "Actividad", B: "Observación", O: "Avance" }, filas: rows.filter((r) => !q.buscar || Object.values(r).some((v) => String(v).includes(q.buscar!))), ultimaFila: 4 }),
+      prepare: async (_u: unknown, q: (typeof prepared)[number]) => {
+        const changes = q.cambios.filter((c) => rows.find((r) => `O${r.fila}` === c.celda)?.O !== String(c.valor));
+        if (!changes.length) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
+        prepared.push(q);
+        return { id: `vista-${prepared.length}`, snapshotHash: `huella-${prepared.length}`, resumen: ["Hoja «Seguimiento del área», pestaña «Datos»", ...changes.map((c) => `${c.celda} · Avance: vacía → ${String(c.valor)}`)], avisos: [] };
+      },
+      apply: async (_u: unknown, id: string, snapshot: string) => {
+        applied.push(`${id}:${snapshot}`);
+        return { ok: true, text: "{}", outcome: ["Escrito en «Seguimiento del área»"] };
+      },
+    };
+    return { sheets: sheets as unknown as ReturnType<NonNullable<AutomationDeps["sheets"]>>, prepared, applied };
+  }
+
+  it("hoja sin IA: en las filas con el número de cada Task pone el valor, con vista previa; en Normal espera permiso, en Acceso total o autorizada se aplica", async () => {
+    const fake = fakeSheets();
+    const { a, ana } = await area([], { sheets: () => fake.sheets });
+    const body = (extra: object = {}) => ({ ...remind, nombre: "Avance en la hoja", hacer: { tipo: "hoja", hoja: "Seguimiento del área", pestana: "Datos", que: { items: [4102, 4103] }, buscar: { columna: "Observación", contiene: "{numero}" }, poner: [{ columna: "O", valor: "2" }] }, ...extra });
+    const made = (await ana.browser.req("POST", "/api/automations", body())).body as unknown as Automation;
+    const run = async (id: string) => (await ana.browser.req("POST", `/api/automations/${id}/run`)).body as unknown as AutomationRun;
+    const waiting = await run(made.id);
+    expect(waiting).toMatchObject({ estado: "espera", porque: expect.stringMatching(/hoja de cálculo/), detalle: ["Hoja «Seguimiento del área», pestaña «Datos»", "O2 · Avance: vacía → 2", "O3 · Avance: vacía → 2"] });
+    expect(fake.prepared[0]).toMatchObject({ hoja: "Seguimiento del área", pestana: "Datos", cambios: [{ celda: "O2", valor: "2" }, { celda: "O3", valor: "2" }] });
+    expect(fake.applied).toEqual([]);
+    // Se permite desde el aviso: trae la ejecución.
+    const notices = (await ana.browser.req("GET", "/api/notices")).body as unknown as NoticesView;
+    expect(notices.avisos[0]).toMatchObject({ titulo: "Necesita tu permiso: Avance en la hoja", ejecucion: waiting.id, enlace: { tipo: "automatizacion", id: made.id } });
+    expect((await ana.browser.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" })).body).toMatchObject({ estado: "hecha" });
+    expect(fake.applied).toEqual(["vista-1:huella-1"]);
+
+    // En Acceso total no pregunta; tampoco si la persona lo autorizó.
+    await a.store.updateUser(ana.user.id, { permissionMode: "total" });
+    expect(await run(made.id)).toMatchObject({ estado: "hecha", detalle: ["Hoja «Seguimiento del área», pestaña «Datos»", "O2 · Avance: vacía → 2", "O3 · Avance: vacía → 2"] });
+    await a.store.updateUser(ana.user.id, { permissionMode: "normal" });
+    const trusted = (await ana.browser.req("POST", "/api/automations", body({ sinPreguntar: true, hacer: { ...body().hacer, poner: [{ columna: "Avance", valor: "{estado}" }] } }))).body as unknown as Automation;
+    expect(await run(trusted.id)).toMatchObject({ estado: "hecha" });
+    // {estado} es el de cada Task, como lo dice Azure.
+    expect(fake.prepared.at(-1)!.cambios.map((c) => c.celda)).toEqual(["O2", "O3"]);
+    expect(fake.prepared.at(-1)!.cambios.every((c) => typeof c.valor === "string" && c.valor && !c.valor.includes("{"))).toBe(true);
+    // Solo las que estén en un estado: ninguna, nada que hacer. Una columna que no existe se dice.
+    const only = (await ana.browser.req("POST", "/api/automations", body({ hacer: { ...body().hacer, solo: "cerrado" } }))).body as unknown as Automation;
+    expect(await run(only.id)).toMatchObject({ estado: "nada" });
+    const wrong = (await ana.browser.req("POST", "/api/automations", body({ hacer: { ...body().hacer, buscar: { columna: "Comentarios", contiene: "{numero}" } } }))).body as unknown as Automation;
+    expect(await run(wrong.id)).toMatchObject({ estado: "fallida", detalle: [expect.stringMatching(/no tiene una columna «Comentarios»/)] });
+    // Ya estaba así: no se escribe nada.
+    const same = (await ana.browser.req("POST", "/api/automations", body({ hacer: { ...body().hacer, que: { items: [4103] }, poner: [{ columna: "O", valor: "1" }] } }))).body as unknown as Automation;
+    expect(await run(same.id)).toMatchObject({ estado: "nada" });
+  }, 120_000);
+
+  it("sin el puente de hojas, una automatización de hoja no se guarda", async () => {
+    const { ana } = await area([], { sheets: () => undefined });
+    const r = await ana.browser.req("POST", "/api/automations", { ...remind, hacer: { tipo: "hoja", hoja: "Seguimiento", que: { items: [4102] }, buscar: { columna: "B" }, poner: [{ columna: "O", valor: "2" }] } });
+    expect(r).toMatchObject({ status: 409 });
+  });
+
+  it("cuando una Task cambia de estado: corre una sola vez por cambio, mira lo de su rol y no se ejecuta a mano", async () => {
+    const fake = fakeSheets();
+    const { a, work, clock, ana, lider } = await area([], { sheets: () => fake.sheets });
+    const body = { nombre: "Al entregar, avance en la hoja", cuando: { tipo: "cambio", objeto: "task", a: "en_curso" }, hacer: { tipo: "hoja", hoja: "Seguimiento del área", buscar: { columna: "Observación" }, poner: [{ columna: "O", valor: "2" }] } };
+    const made = (await ana.browser.req("POST", "/api/automations", body)).body as unknown as Automation;
+    expect(made).toMatchObject({ proxima: null, activa: true });
+    const me = await row(a, ana.user.id);
+    const saved = (await a.store.automation(me.id, made.id))!;
+    expect(saved.body.estados?.["4102"]).toBe("en_curso");
+    // Nada cambió: mirar no corre nada.
+    clock.t += 10 * 60_000;
+    await work.automations.tick();
+    expect(JSON.parse((await ana.browser.req("GET", `/api/automations/${made.id}/runs`)).raw)).toEqual([]);
+    // La #4102 estaba en Planeado la vez anterior y ahora está En curso: corre con ella, una sola vez.
+    await a.store.updateAutomation(me.id, made.id, { ...saved.body, estados: { ...saved.body.estados, 4102: "planeado" } }, null);
+    clock.t += 10 * 60_000;
+    await work.automations.tick();
+    await work.automations.idle();
+    clock.t += 10 * 60_000;
+    await work.automations.tick();
+    await work.automations.idle();
+    const runs = JSON.parse((await ana.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    expect(runs).toMatchObject([{ estado: "espera", detalle: ["Hoja «Seguimiento del área», pestaña «Datos»", "O2 · Avance: vacía → 2"] }]);
+    expect(fake.prepared).toHaveLength(1);
+    // Un cambio hecho desde Linky se mira en seguida, sin esperar los minutos de siempre.
+    const now = (await a.store.automation(me.id, made.id))!;
+    await a.store.updateAutomation(me.id, made.id, { ...now.body, estados: { ...now.body.estados, 4102: "planeado" } }, null);
+    await work.automations.tick();
+    expect(fake.prepared).toHaveLength(1);
+    work.automations.nudge(ana.user.id);
+    await work.automations.tick();
+    await work.automations.idle();
+    expect(fake.prepared).toHaveLength(2);
+    // No se corre a mano; lo de otra persona solo lo mira quien tiene equipo.
+    expect((await ana.browser.req("POST", `/api/automations/${made.id}/run`)).status).toBe(409);
+    expect((await ana.browser.req("POST", "/api/automations", { ...body, cuando: { ...body.cuando, persona: "otra@ejemplo.com" } })).status).toBe(409);
+    expect((await lider.browser.req("POST", "/api/automations", { ...body, hacer: { tipo: "recordar", texto: "Revisa lo entregado." }, cuando: { ...body.cuando, persona: "responsable.demo@ejemplo.com" } })).status).toBe(200);
+    // Una que vigila unas elegidas que no puede ver no se guarda.
+    expect((await ana.browser.req("POST", "/api/automations", { ...body, cuando: { ...body.cuando, items: [9999] } })).status).toBe(409);
+  }, 120_000);
+
+  it("un pedido que deja una vista previa por permitir queda en espera y se permite desde el aviso, aunque Linky prepare otra después", async () => {
+    const decided: string[] = [];
+    let chained = false;
+    let app!: App;
+    const addPending = async (userId: string, conversationId: string) => {
+      const id = crypto.randomUUID();
+      await app.store.addApproval({ id, userId, conversationId, toolCallId: `t-${id}`, toolName: "hoja_aplicar", input: {} });
+      return id;
+    };
+    const { a, ana } = await area([], {
+      runChat: async (u, conversationId) => {
+        await addPending(u.id, conversationId);
+        return { said: "Preparé el cambio de la hoja.", waiting: 1 };
+      },
+      decideChat: async (u, conversationId, approvalId, approve) => {
+        decided.push(`${approve ? "sí" : "no"}`);
+        await app.store.settleApproval(u.id, approvalId, approve ? "approved" : "rejected");
+        if (approve && !chained) {
+          chained = true;
+          await addPending(u.id, conversationId);
+          return { said: "Falta otra celda." };
+        }
+        return { said: approve ? "Quedó escrito en la hoja." : "" };
+      },
+    });
+    app = a;
+    const made = (await ana.browser.req("POST", "/api/automations", { ...remind, nombre: "Pedir el avance", hacer: { tipo: "pedido", texto: "Pon el avance de mis Tasks en la hoja." } })).body as unknown as Automation;
+    await ana.browser.req("POST", `/api/automations/${made.id}/run`);
+    const view = async () => JSON.parse((await ana.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    await expect.poll(async () => (await view())[0]?.estado).toBe("espera");
+    const [waiting] = await view();
+    expect(waiting).toMatchObject({ porque: expect.stringMatching(/vista previa lista/), detalle: ["Preparé el cambio de la hoja."], conversacion: expect.any(String) });
+    const notices = (await ana.browser.req("GET", "/api/notices")).body as unknown as NoticesView;
+    expect(notices.avisos[0]).toMatchObject({ ejecucion: waiting.id, enlace: { tipo: "automatizacion", id: made.id } });
+    // Permitir: Linky siguió y preparó otra; queda esperando con la nueva, lista para permitir.
+    expect((await ana.browser.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" })).body).toMatchObject({ estado: "espera", porque: expect.stringMatching(/otra vista previa/) });
+    expect((await ana.browser.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" })).body).toMatchObject({ estado: "hecha", detalle: ["Quedó escrito en la hoja."] });
+    expect(decided).toEqual(["sí", "sí"]);
+    expect((await ana.browser.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" })).status).toBe(409);
   }, 120_000);
 
   it("un usuario automatiza solo lo suyo: ni lo de otra persona, ni cerrar, ni atender solicitudes", async () => {

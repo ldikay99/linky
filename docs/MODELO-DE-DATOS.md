@@ -493,9 +493,9 @@ Lo que la persona programó: cuándo corre y qué hace. Un registro por automati
 |---|---|---|---|---|
 | `id` | `uuid` | no | PK | no |
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
-| `body` | `bytea` | no | Nombre, cuándo, qué hacer, vigencia y las HU y Tasks elegidas tal como estaban al guardarla | sí |
+| `body` | `bytea` | no | Nombre, cuándo, qué hacer, vigencia, las HU y Tasks elegidas tal como estaban al guardarla y, en las de «cuando cambie de estado», la fase de cada una la última vez que se miró | sí |
 | `active` | `integer` | no | `0` o `1`; por defecto `1` | no |
-| `next_run_at` | `bigint` | sí | Epoch en ms de la próxima vez; nulo si no corre sola (pausada, solicitudes o sin fechas futuras) | no |
+| `next_run_at` | `bigint` | sí | Epoch en ms de la próxima vez; nulo si no corre a una hora (pausada, solicitudes, cambio de estado o sin fechas futuras) | no |
 | `created_at`, `updated_at` | `bigint` | no | Epoch en ms | no |
 
 Índice `automations_next (user_id, active, next_run_at)`. El reloj toma cada vez con un `UPDATE` que solo cambia
@@ -512,7 +512,7 @@ Historial de cada vez que corrió (o pidió permiso) una automatización.
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
 | `automation_id` | `uuid` | no | FK `automations`, cascada | no |
 | `status` | `text` | no | `corriendo`, `hecha`, `espera`, `nada`, `fallida`, `omitida` o `descartada` | no |
-| `body` | `bytea` | no | Qué pasó, el motivo del permiso, la conversación del asistente, la persona de una solicitud y, si espera permiso, el archivo de la vista previa y su huella | sí |
+| `body` | `bytea` | no | Qué pasó, el motivo del permiso, la conversación del asistente, la persona de una solicitud, cuántas veces se recordó y, si espera permiso, lo que se permite: el archivo de la vista previa de Azure y su huella, la vista previa de la hoja y su huella, o los permisos que dejó el pedido en su chat | sí |
 | `created_at`, `settled_at` | `bigint` | no, sí | Epoch en ms; `settled_at` vacío mientras corre o espera | no |
 
 Índice `automation_runs_of (user_id, automation_id, created_at)`. RLS con `solo_la_persona`.
@@ -528,7 +528,7 @@ Lo que Linky le avisa a la persona (mensaje nuevo, solicitud, recordatorio, resu
 | `id` | `uuid` | no | PK | no |
 | `user_id` | `uuid` | no | FK `users`, cascada | no |
 | `kind` | `text` | no | `mensaje`, `solicitud`, `recordatorio` o `automatizacion` | no |
-| `body` | `bytea` | no | Título, texto y a dónde lleva el aviso al tocarlo | sí |
+| `body` | `bytea` | no | Título, texto, a dónde lleva el aviso al tocarlo y, si algo espera permiso, la ejecución que se permite desde él | sí |
 | `created_at`, `read_at` | `bigint` | no, sí | Epoch en ms; `read_at` vacío mientras no se lea | no |
 
 Índice `notices_of (user_id, created_at)`. RLS con `solo_la_persona`. Tope: 200 avisos por persona; al guardar uno

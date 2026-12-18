@@ -505,6 +505,13 @@ export const cardFor = async (name: string, ctx: ToolContext, input: Record<stri
  * pestaña: cortarla a mitad dejaría la escritura incierta (hecha en Azure o Ripor pero sin confirmar en Linky).
  */
 export async function runApproved(name: string, approval: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
+  const out = await writeApproved(name, approval, turnCtx);
+  // Un cambio en Azure hecho desde Linky se nota en seguida en las automatizaciones «cuando cambie de estado».
+  if (out.ok && name.startsWith("azure_")) turnCtx.work?.automations.nudge(turnCtx.user.id);
+  return out;
+}
+
+async function writeApproved(name: string, approval: Record<string, unknown>, turnCtx: ToolContext): Promise<ToolOutcome> {
   const ctx: ToolContext = { ...turnCtx, signal: undefined };
   // El rol se revisa otra vez antes de escribir (además, el CLI lo exige con LINKY_ACCESS).
   const denied = await roleDenies(name, ctx, approval);

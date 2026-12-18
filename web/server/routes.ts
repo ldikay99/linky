@@ -86,7 +86,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: { now?: () => number; judge?: AutomationDeps["judge"] }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">>; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -108,26 +108,39 @@ export function registerRoutes(
     review,
     workspaceFor: (u) => workspaces.forUser(u),
     log: app.log,
-    ...deps.workOptions,
+    sheets: () => sheets,
     async runChat(u, conversationId, text) {
-      await jobs.room(u.id);
-      let said = "";
-      await jobs.start(
-        u.id,
-        conversationId,
-        async (emit, signal, live) => {
-          try {
-            await runTurn({ ...deps, hours, sheets, work: { ...work, scheduled: true } }, (await store.userById(u.id)) ?? u, conversationId, { kind: "message", text, attachments: [] }, emit, signal, live);
-          } catch (e) {
-            if (!isExpected(e)) app.log.error(e);
-            emit({ type: "done" });
-          }
-        },
-        (e) => void (e.type === "text" && (said += e.delta)),
-      ).ended;
+      const said = await scheduledTurn(u, conversationId, { kind: "message", text, attachments: [] });
       return { said, waiting: (await store.pendingApprovals(u.id, conversationId)).length };
     },
+    // Permitir desde el aviso es lo mismo que tocar Permitir en la tarjeta del chat.
+    decideChat: async (u, conversationId, approvalId, approve) => ({ said: await scheduledTurn(u, conversationId, { kind: "approval", approvalId, approve }) }),
+    // Las pruebas cambian el reloj, el revisor, las hojas y los turnos programados.
+    ...deps.workOptions,
   });
+  /** Un turno de la persona lanzado por una automatización: corre como un chat de trabajo más y devuelve lo que dijo. */
+  async function scheduledTurn(u: UserRow, conversationId: string, input: TurnInput): Promise<string> {
+    await jobs.room(u.id);
+    let said = "";
+    let failure: unknown = null;
+    await jobs.start(
+      u.id,
+      conversationId,
+      async (emit, signal, live) => {
+        try {
+          await runTurn({ ...deps, hours, sheets, work: { ...work, scheduled: true } }, (await store.userById(u.id)) ?? u, conversationId, input, emit, signal, live);
+        } catch (e) {
+          if (!isExpected(e)) app.log.error(e);
+          else failure = e;
+          emit({ type: "done" });
+        }
+      },
+      (e) => void (e.type === "text" && (said += e.delta)),
+    ).ended;
+    // Un permiso que ya se decidió en el chat se dice como tal.
+    if (failure && input.kind === "approval") throw failure;
+    return said;
+  }
   const google: Google = registerPuente(app, { config, store, workspaces, connectors, limits: deps.puente, onNeed: (id) => work.live.publish(id, { tipo: "cambio", de: "google" }) });
   // En el equipo de una persona Google no alcanza a Linky: sin puente no hay hojas.
   const sheets = config.ownMachine ? undefined : google.sheets;

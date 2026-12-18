@@ -144,7 +144,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
       </p>
       <footer className="auto__foot">
         <span className="muted small">
-          {!a.activa ? "En pausa" : a.proxima ? `Próxima: ${nextWords(a.proxima)}` : a.cuando.tipo === "solicitud" ? "Atenta a las solicitudes" : "Sin más fechas"}
+          {!a.activa ? "En pausa" : a.proxima ? `Próxima: ${nextWords(a.proxima)}` : a.cuando.tipo === "solicitud" ? "Atenta a las solicitudes" : a.cuando.tipo === "cambio" ? "Atenta a los cambios de estado" : "Sin más fechas"}
           {a.sinPreguntar && " · Sin preguntar"}
         </span>
         {last && (
@@ -153,7 +153,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
           </button>
         )}
         <span className="auto__actions">
-          {a.cuando.tipo !== "solicitud" && <IconButton icon="play" size="sm" label="Ejecutar ahora" disabled={running} onClick={actions.onRun} />}
+          {a.cuando.tipo !== "solicitud" && a.cuando.tipo !== "cambio" && <IconButton icon="play" size="sm" label="Ejecutar ahora" disabled={running} onClick={actions.onRun} />}
           <span ref={more}>
             <IconButton icon="more" size="sm" label={`Más acciones de ${a.nombre}`} tooltip={false} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} />
           </span>

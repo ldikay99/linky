@@ -27,7 +27,7 @@ export type RuleDeps = {
   people: People;
   ai: Ai;
   azure: ReturnType<typeof azureWork>;
-  report: (leader: UserRow, a: AutomationRow, d: { status: RunStatus; body: RunBody; quiet?: boolean }) => Promise<void>;
+  report: (leader: UserRow, a: AutomationRow, d: { status: RunStatus; body: RunBody; quiet?: boolean }, runId?: string) => Promise<void>;
   track: <T>(p: Promise<T>) => Promise<T>;
   stopped: () => boolean;
   now: () => number;
@@ -52,9 +52,9 @@ export function leaderRule(deps: RuleDeps) {
     if (!a || a.body.hacer.tipo !== "solicitud") return;
     const rule = a.body.hacer;
     const finish = async (status: RunStatus, body: RunBody, quiet = false) => {
-      await store.addRun(leader.id, a.id, status, { personId: from.id, requestId: request.id, ...body });
+      const run = await store.addRun(leader.id, a.id, status, { personId: from.id, requestId: request.id, ...body });
       await store.audit(leader.id, "automation.request", status);
-      await report(leader, a, { status, body, quiet });
+      await report(leader, a, { status, body, quiet }, run.id);
     };
     const model = deps.ai.modelFor?.(leader.id, "chat") ?? deps.ai.model;
     if (!model) return finish("fallida", { detail: [`No hay una inteligencia artificial conectada: la solicitud de ${nameOf(from)} te espera en Mensajes.`] });

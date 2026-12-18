@@ -60,8 +60,8 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
   {
     name: "automatizacion_guardar",
     description:
-      "Crea o cambia una automatización: algo que Linky hace solo, en un día y hora, ciertos días de la semana o cuando llega una solicitud del equipo (líder). " +
-      "Puede recordar algo, cambiar HU y Tasks (elegidas por id, o las que cumplan un filtro el día que corra), correr un pedido al asistente o convertir solicitudes en HU, o en Tasks de una HU que ya existe (criteriosTask), con los criterios del líder. " +
+      "Crea o cambia una automatización: algo que Linky hace solo, en un día y hora, ciertos días de la semana, cuando una HU o Task cambia de estado (cuando.tipo cambio; las que cambiaron son a las que se aplica, sin que) o cuando llega una solicitud del equipo (líder). " +
+      "Puede recordar algo, cambiar HU y Tasks (elegidas por id, o las que cumplan un filtro el día que corra), escribir en una hoja de cálculo vinculada sin IA (hoja: en las filas donde una columna contenga {numero} o {titulo} de cada HU o Task, poner valores), correr un pedido al asistente o convertir solicitudes en HU, o en Tasks de una HU que ya existe (criteriosTask), con los criterios del líder. " +
       "sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle.",
     schema: automationJson,
   },
@@ -162,7 +162,7 @@ export async function workCard(name: string, input: Input, ctx: Ctx): Promise<Wo
     const p = automationSchema.safeParse(rest);
     if (!p.success) return blocked(`${p.error.issues[0].path.join(".")}: ${firstError(p.error)}`);
     if (id) await work.automations.one(user, String(id));
-    return { title: id ? "Cambiar automatización" : title, summary: describe(p.data, await work.automations.names()), key: `automatizacion:${String(id || p.data.nombre.toLowerCase())}`, backing: { ask: work.automations.unattended(p.data) ? "Después escribirá en Azure sin volver a preguntarte." : null } };
+    return { title: id ? "Cambiar automatización" : title, summary: describe(p.data, await work.automations.names()), key: `automatizacion:${String(id || p.data.nombre.toLowerCase())}`, backing: { ask: work.automations.unattended(p.data) ? `Después escribirá en ${p.data.hacer.tipo === "hoja" ? "la hoja" : "Azure"} sin volver a preguntarte.` : null } };
   } catch (e) {
     return blocked(message(e));
   }

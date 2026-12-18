@@ -333,7 +333,20 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
   hora de atraso (Linky estuvo apagado), la ejecución queda `omitida`, avisa y no corre sola; un recordatorio sí llega,
   con la nota de que llegó tarde. Las veces perdidas no se acumulan: `claimAutomation` salta a la próxima fecha. Cada
   5 min, en horario laboral de Colombia, `remindUser` recuerda lo que sigue en `espera` (cada 4 h, hasta tres veces; la
-  cuenta va en la ejecución). Un pedido al asistente no
+  cuenta va en la ejecución). Su aviso lleva la ejecución (`ejecucion`): la interfaz la permite desde el mismo aviso con
+  `POST /api/automations/runs/:id`.
+- **Cuando cambie de estado.** Cada 3 min por persona (`WATCH_MS`; `nudge` lo adelanta tras una escritura en Azure hecha
+  desde Linky), `watchOne` lee con `azure find` lo que mira (sus elegidas, o las del sprint en curso de quien diga) y lo
+  compara con `estados`, la fase de cada una la vez anterior, guardada cifrada en la automatización. Primero guarda lo de
+  ahora y después corre con las que cambiaron: una transición no corre dos veces, y si la persona editó la automatización
+  mientras tanto, gana su cambio.
+- **Hojas (`changeSheet`).** Sin IA: por cada HU o Task (hasta 30 por vez) lee la pestaña por el puente con `buscar`, toma
+  las filas cuya columna contiene su número o título y arma las celdas con `{numero}`, `{titulo}` y `{estado}`. La vista
+  previa y la escritura son las del puente (`sheets.prepare` y `sheets.apply`, con la huella y la revisión de que la fila
+  no cambió); la que espera permiso guarda su id y su huella.
+- **Pedido que deja un permiso.** Si el turno programado deja tarjetas pendientes, la ejecución queda en `espera` con sus
+  ids (`approvals`) y lo que muestran. Permitirla corre `decideChat`, el mismo turno de aprobación del chat (en `routes.ts`);
+  si Linky prepara otra vista previa al seguir, la ejecución vuelve a esperar con la nueva. Un pedido al asistente no
   retrasa a las demás personas. Estados de una ejecución: `corriendo`, `hecha`, `espera` (pide permiso), `nada` (no había
   qué cambiar), `fallida`, `omitida` y `descartada`.
 - **Reinicio.** Al arrancar, `recover()` pasa a `fallida` las ejecuciones que quedaron en `corriendo`, con el detalle de

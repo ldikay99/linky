@@ -21,6 +21,11 @@ export const dayWords = (ymd: string) => {
 export function whenWords(w: AutomationWhen | WhenDraft): string {
   if (w.tipo === "solicitud") return "Cuando llegue una solicitud de tu equipo";
   if (w.tipo === "una_vez") return `El ${dayWords(w.dia)} a las ${w.hora}`;
+  if (w.tipo === "cambio") {
+    const items = w.items ?? [];
+    const what = items.length ? `la ${list(items.map((i) => `#${i}`))}` : `una ${w.objeto === "hu" ? "HU" : "Task"} ${!w.persona || w.persona === "yo" ? "tuya" : `de ${w.persona}`}`;
+    return `Cuando ${what} pase${w.de ? ` de «${PHASES[w.de]}»` : ""} a «${PHASES[w.a]}»`;
+  }
   const dias = [...w.dias].sort();
   const days = dias.length === 7 ? "Todos los días" : isWeek(dias) ? "De lunes a viernes" : `Cada ${list(dias.map((d) => DAYS[d - 1]))}`;
   return `${days} a las ${w.hora}${w.saltarFestivos === false ? "" : ", menos festivos"}`;
@@ -29,6 +34,7 @@ export function whenWords(w: AutomationWhen | WhenDraft): string {
 const FASES: Record<WorkPhase, string> = { planeado: "planeadas", en_curso: "en curso", entregado: "entregadas", cerrado: "cerradas" };
 
 export function targetWords(t: AutomationTarget | Extract<DoDraft, { tipo: "azure" }>["que"]): string {
+  if (!t) return "las que cambiaron";
   if ("items" in t) return t.items.length > 4 ? `${t.items.length} HU o Tasks elegidas` : `${t.items.length > 1 ? "las" : "la"} ${list(t.items.map((i) => `#${i}`))}`;
   const f = { tipo: "task" as const, fecha: "cualquiera" as const, persona: "yo", ...t.filtro };
   const what = f.tipo === "hu" ? "HU" : "Tasks";
@@ -53,6 +59,10 @@ export function doWords(h: AutomationDo | DoDraft): string {
   if (h.tipo === "pedido") return `Le pide a Linky: ${clip(h.texto)}`;
   if (h.tipo === "azure") return `${changeWords(h.cambios)} ${targetWords(h.que)}`;
   if (h.tipo === "revision") return "Arma la «Revisión Azure» de tu equipo: el mensaje de cada persona y las listas para cerrar (vista previa; no publica)";
+  if (h.tipo === "hoja") {
+    const put = list(h.poner.map((p) => `«${p.columna}» en ${p.valor ? `«${clip(p.valor, 40)}»` : "blanco"}`));
+    return `En la hoja «${h.hoja}»${h.pestana ? ` (${h.pestana})` : ""}, para ${targetWords(h.que)}${h.solo ? ` en «${PHASES[h.solo]}»` : ""}: en las filas donde «${h.buscar.columna}» tenga ${h.buscar.contiene ?? "{numero}"}, pone ${put}`.replace(/\{numero\}/g, "su número").replace(/\{titulo\}/g, "su título").replace(/\{estado\}/g, "su estado");
+  }
   return h.modo === "crear" ? `Revisa la solicitud con tus criterios y, si los cumple, crea la HU${h.criteriosTask ? " o la Task" : ""} en Azure` : `Revisa la solicitud con tus criterios y, si los cumple, te deja la HU${h.criteriosTask ? " o la Task" : ""} lista para aprobar`;
 }
 

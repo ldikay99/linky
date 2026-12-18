@@ -4,7 +4,10 @@
  * - Un cambio en Azure pasa por la misma vista previa del panel. Se aplica solo si es de rutina para el modo de permiso de
  *   la persona o si ella lo autorizó al crearla (`sinPreguntar`); si no, queda esperando su permiso.
  * - Si una HU o Task elegida ya no está como cuando se programó, siempre se pregunta.
- * - Un pedido al asistente corre como un chat más, con sus mismos permisos.
+ * - Un cambio en una hoja de cálculo pasa por la vista previa del puente; sin `sinPreguntar`, en modo Normal espera permiso.
+ * - Un pedido al asistente corre como un chat más, con sus mismos permisos; lo que deje esperando se permite desde el aviso.
+ * - «Cuando cambie de estado» mira las HU y Tasks cada pocos minutos (y en seguida tras un cambio hecho desde Linky) y
+ *   guarda la fase de cada una antes de correr: una misma transición no corre dos veces.
  * Cada ejecución se toma una sola vez en la base: reiniciar el servidor no la repite.
  */
 import type { FastifyInstance } from "fastify";
@@ -14,7 +17,9 @@ import { holidayName } from "../../../agent/lib/ripor/holidays.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import type { AzureRow } from "../../shared/protocol.js";
 import { roleCan } from "../../shared/roles.js";
-import { WorkSchemas, type Automation, type AutomationInput, type AutomationRun, type AutomationsView, type RunStatus } from "../../shared/work.js";
+import { WorkSchemas, fillItem, type Automation, type AutomationInput, type AutomationRun, type AutomationTarget, type AutomationsView, type RunStatus } from "../../shared/work.js";
+import type { ApprovalPart } from "../../shared/protocol.js";
+import type { Sheets } from "../puente/sheets.js";
 import type { Ai } from "../ai/providers.js";
 import { expected, isExpected } from "../errors.js";
 import { parse } from "../http.js";
@@ -30,7 +35,7 @@ import type { Notices } from "./notices.js";
 import type { TeamReviewService } from "../review.js";
 import type { People } from "./people.js";
 import type { RuleInput, Verdict } from "./requestRule.js";
-import { PHASE_LABEL, nextRun } from "./when.js";
+import { PHASE_LABEL, inForce, nextRun } from "./when.js";
 
 /** Con más retraso que esto (Linky estuvo apagado) ya no corre sola: se avisa y la persona decide. Un recordatorio llega igual. */
 const LATE_MS = 60 * 60_000;
@@ -39,6 +44,10 @@ const REMIND_MS = 4 * 60 * 60_000;
 const MAX_REMINDERS = 3;
 const WORK_HOURS = [7, 18] as const;
 const REMIND_CHECK_MS = 5 * 60_000;
+/** Cada cuánto se mira si una HU o Task cambió de estado (y en seguida después de un cambio hecho desde Linky). */
+const WATCH_MS = 3 * 60_000;
+/** HU o Tasks por ejecución en una hoja: cada una es una búsqueda en la hoja. */
+const MAX_SHEET_ITEMS = 30;
 const TICK_MS = 15_000;
 const MAX_PER_USER = 60;
 const PARALLEL = 4;
@@ -60,10 +69,18 @@ export type AutomationDeps = {
   uso?: Uso;
   /** «Revisión Azure» del equipo (review.ts). */
   review?: TeamReviewService;
+  /** Hojas de cálculo por el puente; sin él, las automatizaciones de hoja no corren. */
+  sheets?: () => Pick<Sheets, "read" | "prepare" | "apply"> | undefined;
+  /** Decide un permiso que dejó un pedido programado en su chat, como si la persona tocara Permitir o No permitir. */
+  decideChat?: (user: UserRow, conversationId: string, approvalId: string, approve: boolean) => Promise<{ said: string }>;
 };
 
 export type Automations = ReturnType<typeof createAutomations>;
 type Done = { status: RunStatus; body: RunBody; quiet?: boolean };
+/** ¿Hay algo que permitir en esta ejecución? */
+const decidable = (b: RunBody) => Boolean((b.file && b.snapshot) || b.sheet || b.approvals?.length);
+const itemLine = (r: AzureRow) => `#${r.id} «${r.titulo}» (${PHASE_LABEL[r.fase]})`;
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 export function createAutomations(deps: AutomationDeps) {
   const { store, live, notices, people } = deps;
@@ -87,7 +104,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   async function viewOf(user: UserRow, a: AutomationRow, who: (id: string) => string | undefined): Promise<Automation> {
     const [[last], waiting] = await Promise.all([store.runs(user.id, { automationId: a.id, limit: 1 }), store.runs(user.id, { automationId: a.id, status: "espera", limit: 50 })]);
-    const { seen, ...body } = a.body;
+    const { seen, estados: _estados, ...body } = a.body;
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
     return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt };
@@ -105,39 +122,51 @@ export function createAutomations(deps: AutomationDeps) {
 
   // ---- resultado de una ejecución
   const TITLE: Partial<Record<RunStatus, string>> = { espera: "Necesita tu permiso", fallida: "No se pudo completar", omitida: "No alcanzó a correr" };
-  async function report(user: UserRow, a: AutomationRow, d: Done) {
+  async function report(user: UserRow, a: AutomationRow, d: Done, runId?: string) {
     changed(user.id);
     if (d.quiet) return;
+    const ask = d.status === "espera" && decidable(d.body);
     await notices.send(user.id, a.body.hacer.tipo === "recordar" && d.status === "hecha" ? "recordatorio" : "automatizacion", {
       title: TITLE[d.status] ? `${TITLE[d.status]}: ${a.body.nombre}` : a.body.nombre,
       text: [d.body.why, ...d.body.detail].filter(Boolean).join(" "),
-      link: d.body.conversationId ? { tipo: "chat", id: d.body.conversationId } : { tipo: "automatizacion", id: a.id },
+      // Lo que espera permiso lleva al panel (y se permite desde el mismo aviso); lo demás, al chat donde quedó.
+      link: d.body.conversationId && !ask ? { tipo: "chat", id: d.body.conversationId } : { tipo: "automatizacion", id: a.id },
+      ...(ask && runId ? { run: runId } : {}),
     });
   }
   const rule = leaderRule({ store, people, ai: deps.ai, azure, report, track, stopped: () => stopped, now, judge: deps.judge, log: deps.log, uso: deps.uso });
 
   // ---- qué hacer
-  async function changeAzure(user: UserRow, a: AutomationRow, manual: boolean): Promise<Done> {
+  /** Las HU o Tasks de una ejecución: las que cambiaron de estado, las elegidas o las que cumplen el filtro hoy. */
+  async function itemsFor(user: UserRow, que: AutomationTarget | undefined, event: AzureRow[] | undefined, notes: string[]): Promise<AzureRow[]> {
+    if (event) return event;
+    if (!que) throw expected("Elige al menos una HU o Task.", 409);
+    if ("items" in que) {
+      const rows = await azure.find(user, [`--ids=${que.items.join(",")}`, "--state=todos"]);
+      for (const id of que.items) if (!rows.some((r) => r.id === id)) notes.push(`#${id} ya no está o no la puedes ver.`);
+      return rows;
+    }
+    const today = ymdInTimeZone(now(), workTimeZone());
+    const f = que.filtro;
+    const rows = await azure.find(user, [`--type=${f.tipo}`, `--state=${f.estado}`, `--person=${f.persona}`]);
+    if (f.fecha === "inicia_hoy") return rows.filter((r) => r.inicio === today);
+    if (f.fecha === "entrega_hoy") return rows.filter((r) => r.entrega === today);
+    if (f.fecha === "vencidas") return rows.filter((r) => r.entrega && r.entrega < today);
+    return rows;
+  }
+
+  async function changeAzure(user: UserRow, a: AutomationRow, manual: boolean, event?: AzureRow[]): Promise<Done> {
     const h = a.body.hacer;
     if (h.tipo !== "azure") throw new Error("No es un cambio en Azure.");
-    const today = ymdInTimeZone(now(), workTimeZone());
     const notes: string[] = [];
     let drift: string | null = null;
-    let rows: AzureRow[];
-    if ("items" in h.que) {
-      rows = await azure.find(user, [`--ids=${h.que.items.join(",")}`, "--state=todos"]);
-      for (const id of h.que.items) if (!rows.some((r) => r.id === id)) notes.push(`#${id} ya no está o no la puedes ver.`);
+    let rows = await itemsFor(user, h.que, event, notes);
+    if (!event && h.que && "items" in h.que) {
       for (const r of rows) {
         const was = a.body.seen.find((s) => s.id === r.id);
         if (was && was.fase !== r.fase && r.fase !== h.cambios.estado) drift ??= `#${r.id} cambió desde que la programaste: estaba en ${PHASE_LABEL[was.fase]} y ahora está en ${PHASE_LABEL[r.fase]}.`;
         if (was?.persona && was.persona !== r.persona && !h.cambios.persona) drift ??= `#${r.id} cambió desde que la programaste: era de ${was.persona} y ahora es de ${r.persona}.`;
       }
-    } else {
-      const f = h.que.filtro;
-      rows = await azure.find(user, [`--type=${f.tipo}`, `--state=${f.estado}`, `--person=${f.persona}`]);
-      if (f.fecha === "inicia_hoy") rows = rows.filter((r) => r.inicio === today);
-      if (f.fecha === "entrega_hoy") rows = rows.filter((r) => r.entrega === today);
-      if (f.fecha === "vencidas") rows = rows.filter((r) => r.entrega && r.entrega < today);
     }
     const cambios = Object.fromEntries(Object.entries(h.cambios).filter(([, v]) => v !== undefined && (!Array.isArray(v) || v.length)));
     if (Object.keys(cambios).join() === "estado") {
@@ -145,7 +174,7 @@ export function createAutomations(deps: AutomationDeps) {
       rows = rows.filter((r) => r.fase !== h.cambios.estado);
     }
     // Las que se repiten no avisan cuando no había nada que hacer.
-    const nothing = (text: string): Done => ({ status: "nada", body: { detail: notes.length ? notes : [text] }, quiet: a.body.cuando.tipo !== "una_vez" && !manual });
+    const nothing = quietly(a, manual, notes);
     if (!rows.length) return nothing("No había ninguna que cambiar.");
 
     const actionsFor = (l: AzureRow[]) => l.map((r) => ({ accion: "cambiar", ids: [r.id], ...cambios }));
@@ -164,7 +193,65 @@ export function createAutomations(deps: AutomationDeps) {
     if (!why && (await azure.check(user, plan.file)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";
     if (why) return { status: "espera", body: { detail: [...plan.lines, ...plan.avisos, ...notes], why, file: plan.file, snapshot: plan.snapshot } };
     const r = await azure.apply(user, plan.file, plan.snapshot);
+    nudge(user.id);
     return { status: r.resultados.some((x) => x.ok) ? "hecha" : "fallida", body: { detail: [...outcomeOf(r), ...notes] } };
+  }
+
+  /** «No había nada que hacer»: las que se repiten no avisan. */
+  const quietly = (a: AutomationRow, manual: boolean, notes: string[]) => (text: string): Done => ({ status: "nada", body: { detail: notes.length ? notes : [text] }, quiet: a.body.cuando.tipo !== "una_vez" && !manual });
+
+  /** Escribe en una hoja, sin IA: por cada HU o Task, las filas donde una columna contiene su número (o su título) y lo que se pone en ellas. */
+  async function changeSheet(user: UserRow, a: AutomationRow, manual: boolean, event?: AzureRow[]): Promise<Done> {
+    const h = a.body.hacer;
+    if (h.tipo !== "hoja") throw new Error("No es un cambio en una hoja.");
+    const sheets = deps.sheets?.();
+    if (!sheets) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
+    const notes: string[] = [];
+    const nothing = quietly(a, manual, notes);
+    let rows = await itemsFor(user, h.que, event, notes);
+    if (h.solo) rows = rows.filter((r) => r.fase === h.solo);
+    if (!rows.length) return nothing("No había ninguna HU o Task para buscar en la hoja.");
+    if (rows.length > MAX_SHEET_ITEMS) notes.push(`Se buscaron las primeras ${MAX_SHEET_ITEMS} de ${rows.length}; las demás, en la próxima.`);
+    const pestana = h.pestana || undefined;
+    const cells = new Map<string, { celda: string; valor: string }>();
+    for (const it of rows.slice(0, MAX_SHEET_ITEMS)) {
+      const needle = fillItem(h.buscar.contiene, it);
+      const read = await sheets.read(user, { hoja: h.hoja, pestana, buscar: needle, cantidad: 200 });
+      const column = (name: string) => {
+        const byTitle = Object.entries(read.columnas).find(([, t]) => plain(t) === plain(name))?.[0];
+        const letter = byTitle ?? (/^[A-Z]{1,3}$/i.test(name.trim()) ? name.trim().toUpperCase() : undefined);
+        if (!letter) throw expected(`La pestaña «${read.pestana}» no tiene una columna «${name}». Las que hay: ${Object.values(read.columnas).join(", ")}.`, 409);
+        return letter;
+      };
+      const key = column(h.buscar.columna);
+      const hits = read.filas.filter((f) => plain(String((f as Record<string, unknown>)[key] ?? "")).includes(plain(needle)));
+      if (!hits.length) notes.push(`#${it.id}: ninguna fila tiene «${needle}» en «${h.buscar.columna}».`);
+      for (const f of hits) for (const put of h.poner) {
+        const celda = `${column(put.columna)}${f.fila}`;
+        if (!cells.has(celda)) cells.set(celda, { celda, valor: fillItem(put.valor, it) });
+      }
+    }
+    if (!cells.size) return nothing("No había filas que cambiar.");
+    let preview: Awaited<ReturnType<typeof sheets.prepare>>;
+    try {
+      preview = await sheets.prepare(user, { hoja: h.hoja, pestana, cambios: [...cells.values()] });
+    } catch (e) {
+      if (isExpected(e) && /ya tiene esos valores/.test((e as Error).message)) return nothing("La hoja ya estaba así.");
+      throw e;
+    }
+    const mode = (await store.userById(user.id))?.permissionMode ?? "normal";
+    const why = a.body.sinPreguntar || mode === "total" ? null : "Escribe en una hoja de cálculo que pueden usar otras personas.";
+    const detail = [...preview.resumen, ...preview.avisos, ...notes];
+    if (why) return { status: "espera", body: { detail, why, sheet: { id: preview.id, snapshot: preview.snapshotHash } } };
+    const r = await sheets.apply(user, preview.id, preview.snapshotHash);
+    return { status: r.ok ? "hecha" : "fallida", body: { detail: [...(r.ok ? preview.resumen : r.outcome), ...notes] } };
+  }
+
+  /** Lo que muestran las tarjetas de permiso que quedaron en un chat. */
+  async function cardsIn(user: UserRow, conversationId: string, ids: string[]): Promise<string[]> {
+    const c = await store.conversation(user.id, conversationId);
+    const parts = (c?.transcript ?? []).flatMap((m) => m.parts ?? []).filter((p): p is ApprovalPart => p.type === "approval" && ids.includes(p.id));
+    return parts.flatMap((p) => [p.title, ...p.summary.slice(0, 8)]);
   }
 
   async function askLinky(user: UserRow, a: AutomationRow, text: string, started: (conversationId: string) => Promise<unknown>): Promise<Done> {
@@ -172,16 +259,25 @@ export function createAutomations(deps: AutomationDeps) {
     const conversationId = await store.createConversation(user.id, a.body.nombre.slice(0, 120));
     await started(conversationId);
     const r = await deps.runChat(user, conversationId, text);
-    const said = r.said.replace(/\s+/g, " ").trim();
+    const said = clipSaid(r.said);
+    if (r.waiting && deps.decideChat) {
+      // La vista previa ya está hecha: se permite desde el aviso o el panel, sin abrir el chat.
+      const approvals = await store.pendingApprovals(user.id, conversationId);
+      return { status: "espera", body: { detail: [...(await cardsIn(user, conversationId, approvals)), ...(said ? [said] : [])], conversationId, approvals, why: "Dejó la vista previa lista: permítela aquí o en el chat." } };
+    }
     return {
       status: said || r.waiting ? "hecha" : "fallida",
       body: {
-        detail: [said ? (said.length > 600 ? `${said.slice(0, 600)}…` : said) : "Linky no alcanzó a responder."],
+        detail: [said || "Linky no alcanzó a responder."],
         conversationId,
         ...(r.waiting ? { why: "Dejó algo esperando tu permiso en el chat." } : {}),
       },
     };
   }
+  const clipSaid = (s: string) => {
+    const t = s.replace(/\s+/g, " ").trim();
+    return t.length > 600 ? `${t.slice(0, 600)}…` : t;
+  };
 
   /** Arma la «Revisión Azure» del equipo; sin publicador conectado queda como vista previa. */
   async function teamReview(user: UserRow): Promise<Done> {
@@ -195,16 +291,18 @@ export function createAutomations(deps: AutomationDeps) {
   }
 
   /** Corre una automatización y deja su registro. */
-  async function execute(user: UserRow, a: AutomationRow, manual = false): Promise<RunRow> {
+  async function execute(user: UserRow, a: AutomationRow, manual = false, event?: AzureRow[]): Promise<RunRow> {
     const h = a.body.hacer;
     const run = await store.addRun(user.id, a.id, "corriendo", { detail: [] });
     changed(user.id);
     let d: Done;
+    const moved = event?.length ? `Cambiaron de estado: ${event.map(itemLine).join(", ")}.` : "";
     try {
-      if (h.tipo === "recordar") d = { status: "hecha", body: { detail: [h.texto] } };
-      else if (h.tipo === "azure") d = await changeAzure(user, a, manual);
+      if (h.tipo === "recordar") d = { status: "hecha", body: { detail: [h.texto, ...(moved ? [moved] : [])] } };
+      else if (h.tipo === "azure") d = await changeAzure(user, a, manual, event);
+      else if (h.tipo === "hoja") d = await changeSheet(user, a, manual, event);
       else if (h.tipo === "revision") d = await teamReview(user);
-      else if (h.tipo === "pedido") d = await askLinky(user, a, h.texto, (conversationId) => store.updateRun(user.id, run.id, "corriendo", "corriendo", { detail: ["Trabajando en el chat."], conversationId }));
+      else if (h.tipo === "pedido") d = await askLinky(user, a, moved ? `${h.texto}\n\n${moved}` : h.texto, (conversationId) => store.updateRun(user.id, run.id, "corriendo", "corriendo", { detail: ["Trabajando en el chat."], conversationId }));
       else d = { status: "nada", body: { detail: ["Corre sola cuando llega una solicitud de tu equipo."] }, quiet: true };
     } catch (e) {
       if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "una automatización falló");
@@ -212,41 +310,56 @@ export function createAutomations(deps: AutomationDeps) {
     }
     await store.updateRun(user.id, run.id, "corriendo", d.status, d.body);
     await store.audit(user.id, "automation.run", `${h.tipo}: ${d.status}`);
-    await report(user, a, d);
+    await report(user, a, d, run.id);
     return { ...run, status: d.status, body: d.body, settledAt: d.status === "espera" ? null : now() };
   }
 
   // ---- cambios
   /** Comprueba lo que el esquema no puede y guarda cómo están hoy las HU y Tasks elegidas. */
-  async function prepare(user: UserRow, input: AutomationInput): Promise<{ seen: Automation["vistas"]; next: number | null }> {
+  async function prepare(user: UserRow, input: AutomationInput): Promise<{ seen: Automation["vistas"]; next: number | null; estados?: AutomationRow["body"]["estados"] }> {
     const h = input.hacer;
+    const w = input.cuando;
     const can = roleCan(user.role);
+    const que = h.tipo === "azure" || h.tipo === "hoja" ? h.que : undefined;
     if (h.tipo === "solicitud" && (!can.teamView || !(await people.active()).length)) throw expected("Atender solicitudes es para quien tiene un equipo en el servidor del área.", 409);
     if (h.tipo === "revision" && !can.teamView) throw expected("La revisión del equipo es para líder y admin.", 409);
-    if (h.tipo === "azure" && "filtro" in h.que && !/^yo$/i.test(h.que.filtro.persona) && !can.teamWrites) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
+    if (que && "filtro" in que && !/^yo$/i.test(que.filtro.persona) && !(h.tipo === "azure" ? can.teamWrites : can.teamView)) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
+    if (w.tipo === "cambio" && !w.items.length && !/^yo$/i.test(w.persona) && !can.teamView) throw expected("Con tu rol solo puedes mirar lo tuyo.", 409);
     if (h.tipo === "azure" && h.cambios.estado === "cerrado" && !can.close) throw expected("Cerrar le corresponde a tu líder: elige otro estado.", 409);
+    if (h.tipo === "hoja" && !deps.sheets?.()) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);
     const next = nextRun(input, now());
-    if (input.activa && input.cuando.tipo !== "solicitud" && next === null) throw expected(input.cuando.tipo === "una_vez" ? "Esa hora ya pasó: elige otra." : "Con esas fechas no corre ningún día.", 409);
-    if (h.tipo !== "azure" || !("items" in h.que)) return { seen: [], next };
+    if (input.activa && w.tipo !== "solicitud" && w.tipo !== "cambio" && next === null) throw expected(w.tipo === "una_vez" ? "Esa hora ya pasó: elige otra." : "Con esas fechas no corre ningún día.", 409);
+    // Lo que se mira queda como está hoy: solo un cambio de ahí en adelante la dispara.
+    const estados = w.tipo === "cambio" ? Object.fromEntries((await watched(user, w)).map((r) => [r.id, r.fase])) : undefined;
+    if (w.tipo === "cambio" && w.items.length) {
+      const missing = w.items.filter((id) => !(estados ?? {})[id]);
+      if (missing.length) throw expected(`No encontré ${missing.map((i) => `#${i}`).join(", ")} entre lo que puedes ver en Azure.`, 409);
+    }
+    if (h.tipo !== "azure" || !h.que || !("items" in h.que)) return { seen: [], next, estados };
     const ids = h.que.items;
     const rows = await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"]);
     const missing = ids.filter((id) => !rows.some((r) => r.id === id));
     if (missing.length) throw expected(`No encontré ${missing.map((i) => `#${i}`).join(", ")} entre lo que puedes ver en Azure.`, 409);
-    return { seen: rows.map((r) => ({ id: r.id, titulo: r.titulo, estado: r.estado, fase: r.fase, persona: r.persona })), next };
+    return { seen: rows.map((r) => ({ id: r.id, titulo: r.titulo, estado: r.estado, fase: r.fase, persona: r.persona })), next, estados };
   }
 
+  /** Lo que mira «cuando cambie de estado»: unas elegidas, o las del sprint en curso de quien diga. */
+  const watched = (user: UserRow, w: Extract<AutomationInput["cuando"], { tipo: "cambio" }>) =>
+    azure.find(user, w.items.length ? [`--ids=${w.items.join(",")}`, "--state=todos"] : [`--type=${w.objeto}`, "--state=todos", `--person=${w.persona}`, "--sprint=actual"]);
+
   /** ¿Escribe en Azure sin volver a preguntar? Autorizarlo es decisión de la persona. */
-  const unattended = (a: AutomationInput) => (a.hacer.tipo === "azure" && a.sinPreguntar) || (a.hacer.tipo === "solicitud" && a.hacer.modo === "crear");
+  const unattended = (a: AutomationInput) => ((a.hacer.tipo === "azure" || a.hacer.tipo === "hoja") && a.sinPreguntar) || (a.hacer.tipo === "solicitud" && a.hacer.modo === "crear");
 
   async function save(user: UserRow, input: AutomationInput, id?: string): Promise<Automation> {
     if (!id && (await store.automations(user.id)).length >= MAX_PER_USER) throw expected(`Llegaste a ${MAX_PER_USER} automatizaciones: borra alguna que ya no uses.`, 409);
-    const { seen, next } = await prepare(user, input);
+    const { seen, next, estados } = await prepare(user, input);
+    const body = { ...input, seen, ...(estados ? { estados } : {}) };
     if (id) {
       const before = await row(user, id);
-      if (!(await store.updateAutomation(user.id, id, { ...input, seen }, next))) throw expected(GONE, 404);
+      if (!(await store.updateAutomation(user.id, id, body, next))) throw expected(GONE, 404);
       // Una propuesta de la versión anterior ya no es lo que la persona programó: no queda esperando.
-      if (before.body.hacer.tipo === "azure") await dropWaiting(user, id, "La cambiaste antes de decidir: esta propuesta ya no aplica.");
-    } else id = await store.addAutomation(user.id, { ...input, seen }, next);
+      if (before.body.hacer.tipo === "azure" || before.body.hacer.tipo === "hoja") await dropWaiting(user, id, "La cambiaste antes de decidir: esta propuesta ya no aplica.");
+    } else id = await store.addAutomation(user.id, body, next);
     await store.audit(user.id, "automation.saved", `${input.hacer.tipo}${unattended(input) ? ", sin preguntar" : ""}`);
     changed(user.id);
     return one(user, id);
@@ -254,7 +367,8 @@ export function createAutomations(deps: AutomationDeps) {
 
   async function dropWaiting(user: UserRow, id: string, why: string) {
     for (const r of await store.runs(user.id, { automationId: id, status: "espera", limit: 100 })) {
-      const { file, snapshot: _s, ...body } = r.body;
+      if (r.body.approvals) continue; // un permiso del chat sigue en su chat
+      const { file, snapshot: _s, sheet: _h, ...body } = r.body;
       if (await store.updateRun(user.id, r.id, "espera", "descartada", { ...body, why: undefined, detail: [why, ...body.detail] })) {
         if (file) await dropPlan(file);
       }
@@ -271,7 +385,7 @@ export function createAutomations(deps: AutomationDeps) {
   /** Una ejecución que espera permiso, con su automatización. */
   async function waitingOne(user: UserRow, runId: string): Promise<{ run: AutomationRun; automation: Automation }> {
     const r = await store.run(user.id, runId);
-    if (!r || r.status !== "espera" || !r.body.file) throw expected("Esa ejecución no espera permiso.", 404);
+    if (!r || r.status !== "espera" || !decidable(r.body)) throw expected("Esa ejecución no espera permiso.", 404);
     return { run: publicRun(r, await names()), automation: await one(user, r.automationId) };
   }
 
@@ -279,7 +393,10 @@ export function createAutomations(deps: AutomationDeps) {
     const a = await row(user, id);
     const next = nextRun(a.body, now());
     if (activa && a.body.cuando.tipo === "una_vez" && next === null) throw expected("Esa hora ya pasó: edítala y elige otra.", 409);
-    await store.updateAutomation(user.id, id, { ...a.body, activa }, next);
+    // Al reanudar, lo que cambió mientras estaba en pausa no la dispara: se mira desde ahora.
+    const w = a.body.cuando;
+    const estados = activa && !a.body.activa && w.tipo === "cambio" ? Object.fromEntries((await watched(user, w)).map((r) => [r.id, r.fase])) : a.body.estados;
+    await store.updateAutomation(user.id, id, { ...a.body, activa, ...(estados ? { estados } : {}) }, next);
     changed(user.id);
     return one(user, id);
   }
@@ -294,6 +411,7 @@ export function createAutomations(deps: AutomationDeps) {
   const busy = new Set<string>();
   async function runNow(user: UserRow, id: string): Promise<AutomationRun> {
     const a = await row(user, id);
+    if (a.body.cuando.tipo === "cambio") throw expected("Corre sola cuando una HU o Task cambia de estado.", 409);
     if (busy.has(id)) throw expected("Ya está corriendo.", 409);
     busy.add(id);
     const done = track(execute(user, a, true)).finally(() => busy.delete(id));
@@ -311,11 +429,18 @@ export function createAutomations(deps: AutomationDeps) {
     const run = await store.run(user.id, runId);
     const a = run && (await store.automation(user.id, run.automationId));
     if (!run || !a) throw expected("Esa ejecución ya no existe.", 404);
-    const { file, snapshot, ...body } = run.body;
-    if (!file || !snapshot || !(await store.updateRun(user.id, runId, "espera", decision === "aplicar" ? "corriendo" : "descartada", body))) throw expected("Ya se decidió sobre esto.", 409);
+    const { file, snapshot, sheet, approvals, ...body } = run.body;
+    if (!decidable(run.body) || !(await store.updateRun(user.id, runId, "espera", decision === "aplicar" ? "corriendo" : "descartada", body))) throw expected("Ya se decidió sobre esto.", 409);
     await notices.seen(user.id, (n) => n.link?.tipo === "automatizacion" && n.link.id === a.id);
+    // Un permiso que la persona ya decidió en el chat no se decide otra vez.
+    const decideAll = async (approve: boolean) => {
+      let said = "";
+      for (const id of approvals ?? []) said = (await deps.decideChat!(user, body.conversationId!, id, approve).catch((e: unknown) => (isExpected(e) ? { said: "" } : Promise.reject(e)))).said || said;
+      return said;
+    };
     if (decision === "descartar") {
-      await dropPlan(file);
+      if (file) await dropPlan(file);
+      if (approvals?.length) await track(decideAll(false));
       await store.audit(user.id, "automation.rejected");
       changed(user.id);
       return publicRun({ ...run, body, status: "descartada", settledAt: now() }, await names());
@@ -323,18 +448,38 @@ export function createAutomations(deps: AutomationDeps) {
     let status: RunStatus = "fallida";
     let next: RunBody;
     try {
-      const r = await track(azure.apply(user, file, snapshot));
-      status = r.resultados.some((x) => x.ok) ? "hecha" : "fallida";
-      next = { ...body, detail: outcomeOf(r), why: undefined };
-      const from = body.personId ? await store.userById(body.personId) : null;
-      if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks);
+      if (sheet) {
+        const r = await track(deps.sheets!()!.apply(user, sheet.id, sheet.snapshot));
+        status = r.ok ? "hecha" : "fallida";
+        next = { ...body, detail: r.ok ? body.detail.filter((l) => !/^Hoja «/.test(l)) : r.outcome, why: undefined };
+      } else if (approvals?.length) {
+        const said = await track(decideAll(true));
+        // Al seguir, Linky pudo preparar otra vista previa: queda esperando igual, lista para permitir.
+        const left = await store.pendingApprovals(user.id, body.conversationId!);
+        if (left.length) {
+          status = "espera";
+          next = { ...body, approvals: left, detail: [...(await cardsIn(user, body.conversationId!, left)), ...(said ? [clipSaid(said)] : [])], why: "Linky preparó otra vista previa: permítela también." };
+        } else {
+          status = "hecha";
+          next = { ...body, detail: [clipSaid(said) || "Listo: quedó aplicado."], why: undefined };
+        }
+        nudge(user.id);
+      } else {
+        const r = await track(azure.apply(user, file!, snapshot!));
+        status = r.resultados.some((x) => x.ok) ? "hecha" : "fallida";
+        next = { ...body, detail: outcomeOf(r), why: undefined };
+        nudge(user.id);
+        const from = body.personId ? await store.userById(body.personId) : null;
+        if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks);
+      }
     } catch (e) {
       if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "no se pudo aplicar una automatización");
       next = { ...body, detail: [isExpected(e) ? (e as Error).message : "No se pudo aplicar. Ejecútala otra vez."], why: undefined };
     }
     await store.updateRun(user.id, runId, "corriendo", status, next);
+    if (status === "espera") await report(user, a, { status, body: next }, runId);
     changed(user.id);
-    return publicRun({ ...run, body: next, status, settledAt: now() }, await names());
+    return publicRun({ ...run, body: next, status, settledAt: status === "espera" ? null : now() }, await names());
   }
 
   // ---- reloj
@@ -361,7 +506,48 @@ export function createAutomations(deps: AutomationDeps) {
       if (a.body.hacer.tipo !== "pedido") await run;
     }
     if (remindNow) await remindUser(user);
+    if (now() - (lastWatch.get(user.id) ?? 0) >= WATCH_MS) {
+      lastWatch.set(user.id, now());
+      n += await watchUser(user);
+    }
     return n;
+  }
+
+  // ---- «cuando cambie de estado»
+  const lastWatch = new Map<string, number>();
+  /** Que la próxima pasada mire ya: un cambio hecho desde Linky se nota sin esperar. */
+  function nudge(userId: string) {
+    lastWatch.delete(userId);
+  }
+  async function watchUser(user: UserRow): Promise<number> {
+    let n = 0;
+    for (const a of await store.automations(user.id)) {
+      if (stopped) break;
+      if (!a.body.activa || a.body.cuando.tipo !== "cambio" || !inForce(a.body, now())) continue;
+      try {
+        n += await watchOne(user, a);
+      } catch (e) {
+        if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "no se pudo mirar si algo cambió de estado");
+      }
+    }
+    return n;
+  }
+  /** Compara con lo que vio la última vez; guarda lo de ahora antes de correr, así una transición corre una sola vez. */
+  async function watchOne(user: UserRow, a: AutomationRow): Promise<number> {
+    const w = a.body.cuando;
+    if (w.tipo !== "cambio") return 0;
+    const rows = await watched(user, w);
+    const before = a.body.estados;
+    const nowSeen = Object.fromEntries(rows.map((r) => [r.id, r.fase]));
+    const moved = before ? rows.filter((r) => r.fase === w.a && before[r.id] && before[r.id] !== w.a && (!w.de || before[r.id] === w.de)) : [];
+    // Si la persona la cambió mientras se miraba, gana su cambio.
+    const fresh = await store.automation(user.id, a.id);
+    if (!fresh || !fresh.body.activa || JSON.stringify(fresh.body.cuando) !== JSON.stringify(w) || JSON.stringify(fresh.body.estados) !== JSON.stringify(before)) return 0;
+    const body = { ...fresh.body, estados: nowSeen };
+    if (!(await store.updateAutomation(user.id, a.id, body, fresh.nextRunAt))) return 0;
+    if (!moved.length) return 0;
+    await track(execute(user, { ...fresh, body }, false, moved));
+    return 1;
   }
   /** ¿Es hora laboral en Colombia? Fuera de ella no se insiste. */
   function workingNow(): boolean {
@@ -435,6 +621,7 @@ export function createAutomations(deps: AutomationDeps) {
     runs,
     waiting,
     waitingOne,
+    nudge,
     tick,
     recover,
     unattended,
