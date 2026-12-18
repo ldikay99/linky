@@ -89,11 +89,13 @@ mover, cerrar o cambiar sprints: azure_manage_preview con todas las acciones del
   {
     id: "web-reglas",
     title: "Reglas del área sobre el sprint",
-    tools: ["report_rules", "azure_task_target"],
-    text: `report_rules da el estado de cada regla en el sprint. Explica en palabras simples lo que falle (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT,
-ENTREGA_REAL). E5, A4 y MISMO_DIA se arreglan con azure_task_target (vista previa) y azure_task_target_apply. E8 y A7 no se
-inventan: se resuelven con entregas o Tasks reales. Una HU con código mal formado (CECO): azure_ceco (internal=true para
-productos propios del área) y propón el título corregido.`,
+    tools: ["report_rules", "report_team_review", "azure_task_target"],
+    text: `report_rules da el estado de cada regla en el sprint (E1, E2, E5, E7, E8, E10, A1, A3, A4, A5, A7, A8, MISMO_DIA, TARGET_SPRINT,
+CECO). Explica en palabras simples lo que falle; E10 es informativa. E5, A4 y MISMO_DIA se arreglan con azure_task_target (vista
+previa) y azure_task_target_apply; E1, E2, A1, A3 y A5 con azure_task_preview; E7 y A8 con azure_manage_preview. Evidencias,
+fechas, horas, E8 y A7 no se inventan: se resuelven con entregas o Tasks reales. Una HU con código mal formado (CECO):
+azure_ceco (internal=true para productos propios del área) y propón el título corregido. La revisión de todo el equipo
+(líder y admin) es report_team_review: solo lectura, con el texto de cada mensaje.`,
   },
   {
     id: "web-automatizaciones",

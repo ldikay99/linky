@@ -656,7 +656,7 @@ export async function previewTaskUpdate(req: TaskUpdateRequest, ctx: TaskContext
   if (df && !changes.has(REF.state) && !req.deliveryDate && !fieldYmd(item.fields[df.referenceName])) {
     const category = meta.states.find((st) => st.name === currentState)?.category ?? "";
     if (/resolved/i.test(category)) {
-      avisos.push(ruleNote("ENTREGA_REAL", `#${req.id} está ${currentState} sin ${df.name}: el área no cuenta esa entrega (E8).`, `--delivery-date <YYYY-MM-DD> en este preview, con el día real de la entrega (si no se sabe, preguntarlo).`));
+      avisos.push(ruleNote("E2", `#${req.id} está ${currentState} sin ${df.name}: el área no la deja cerrar y no cuenta esa entrega (E8).`, `--delivery-date <YYYY-MM-DD> en este preview, con el día real de la entrega (si no se sabe, preguntarlo).`));
     }
   }
 

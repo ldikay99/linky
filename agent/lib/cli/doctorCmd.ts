@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { AzureSessionExpiredError } from "../azure/client.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { checkHuCeco } from "../azure/cecoHus.js";
+import { resolveLeaderTags } from "./reportCmd.js";
 import { checkSprintRules } from "../azure/sprintRules.js";
 import { todayYmd } from "../planning/dates.js";
 import { lastGoogleSession, rememberGoogleSession } from "../browser/googleState.js";
@@ -178,15 +179,17 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
   }
 
   if (want("avisos") && reg.orgs.length) {
-    // Reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL). Informativo: no hace fallar el diagnóstico.
+    // Reglas del área sobre el sprint actual (AREA_RULES). Informativo: no hace fallar el diagnóstico.
     checks.push(
       attempt("azure sprint", async () => {
         const access = await resolveAzureAccess({ dataDir: opts.dataDir });
         const rp0 = await loadRiporProfile(opts.dataDir);
-        const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays });
+        const r = await checkSprintRules({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: todayYmd(), extraHolidays: rp0?.extraHolidays, leaderTags: await resolveLeaderTags(null, opts.dataDir) });
         if (!r.sprints.length) return { ok: true, detail: r.avisos[0] ?? "Sin sprint actual con Tasks suyas" };
-        if (!r.hallazgos.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área sobre el sprint (detalle: report rules)` };
-        return { ok: false, detail: r.hallazgos.map((h) => h.mensaje).join(" | "), fix: [...new Set(r.hallazgos.map((h) => h.arreglo))].join(" · ") };
+        // E10 es informativa: no cuenta como incumplimiento.
+        const found = r.hallazgos.filter((h) => h.nivel !== "info");
+        if (!found.length) return { ok: true, detail: `${r.sprints.map((s) => `${s.sprint} (${s.tasks} Tasks)`).join(", ")}: cumple las reglas del área sobre el sprint (detalle: report rules)` };
+        return { ok: false, detail: found.map((h) => h.mensaje).join(" | "), fix: [...new Set(found.map((h) => h.arreglo))].join(" · ") };
       }),
     );
     // Regla del área: HU con código mal formado o centro de costo que no corresponde. Informativo.

@@ -29,7 +29,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   github: ["connect", "device", "status", "emails", "disconnect"],
   google: ["connect", "disconnect", "login", "logout", "status"],
   secrets: ["audit"],
-  report: ["hours", "rules"],
+  report: ["hours", "rules", "team-review"],
 };
 
 /**

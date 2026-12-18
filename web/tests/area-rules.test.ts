@@ -17,14 +17,14 @@ describe("reglas del área desde el chat", () => {
       reglas: [
         { codigo: "E5", regla: "Toda Task entregada tiene entrega planeada.", estado: "no cumple", hallazgos: [{ mensaje: "E5: #4101." }], arreglo: "azure task target --sprint" },
         { codigo: "A4", regla: "Planeación y En Curso con entrega planeada.", estado: "cumple", hallazgos: [] },
-        { codigo: "ENTREGA_REAL", regla: "Fecha de entrega real.", estado: "no aplica", hallazgos: [] },
+        { codigo: "A5", regla: "Solo las entregadas tienen entrega real.", estado: "no aplica", hallazgos: [] },
         { codigo: "CECO", regla: "Código de las HU.", estado: "sin leer", hallazgos: [], nota: "sin red" },
       ],
     })!;
     expect(text).toMatch(/^1 regla\(s\) del área sin cumplir en Sprint 12 \(Proyecto Demo\)\./);
     expect(text).toContain("- **E5** · **No cumple**: Toda Task entregada tiene entrega planeada.\n  E5: #4101.\n  Arreglo: azure task target --sprint");
     expect(text).toContain("- **A4** · Cumple");
-    expect(text).toContain("- **ENTREGA_REAL** · No aplica");
+    expect(text).toContain("- **A5** · No aplica");
     expect(text).toContain("- **CECO** · Sin leer: Código de las HU. (sin red)");
   });
 });

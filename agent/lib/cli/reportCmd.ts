@@ -2,14 +2,19 @@
  * Informes de solo lectura del sprint:
  *   `report hours`: horas por día, Azure DevOps contra Ripor y contra la jornada. Si Ripor no carga, sale con Azure
  *   y `errores` dice por qué.
- *   `report rules`: cumplimiento de cada regla del área (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL, CECO)
- *   con lo afectado y el arreglo. Cada fuente falla por separado.
+ *   `report rules`: cumplimiento de cada regla del área (AREA_RULES) con lo afectado y el arreglo. Cada fuente falla
+ *   por separado.
+ *   `report team-review`: la «Revisión Azure» de todo el equipo (líder y admin), con el texto de cada mensaje listo
+ *   para Chat. No publica nada.
  */
 import { checkHuCeco, type HuCecoFinding } from "../azure/cecoHus.js";
-import { createFakeAzure, DEMO_ORG } from "../azure/fakeHttp.js";
+import { createFakeAzure, DEMO_ORG, DEMO_TODAY } from "../azure/fakeHttp.js";
 import { mapLimited } from "../azure/http.js";
 import { readSprintHours } from "../azure/sprintHours.js";
+import { writeScope, type WriteScope } from "../azure/scope.js";
 import { checkSprintRules, type SprintRulesReport } from "../azure/sprintRules.js";
+import { cachedTeamReview, reviewMessages } from "../azure/teamReview.js";
+import { loadProfile } from "../profile/store.js";
 import { buildHoursReport, daysInRange } from "../report/hours.js";
 import { buildRulesReport } from "../report/rules.js";
 import { assertYmd, todayYmd } from "../planning/dates.js";
@@ -21,10 +26,79 @@ import type { Argv } from "./args.js";
 import { LinkyError, printJson, printUsage } from "./output.js";
 import { openRiporHttpFresh, requireRiporSetup } from "./riporHttp.js";
 
-const USAGE = `linky report <hours|rules>
+const USAGE = `linky report <hours|rules|team-review>
   hours [--sprint <nombre o ruta>] [--org <url>]   horas del sprint por día: Azure, Ripor, jornada y diferencias (por defecto, el sprint actual)
-  rules [--sprint <nombre o ruta>] [--org <url>]   cumplimiento de cada regla del área (cumple / no cumple), lo afectado y el arreglo
-        --mock [--today YYYY-MM-DD]: Azure simulado (sin red)`;
+  rules [--sprint <nombre o ruta>] [--org <url>] [--leader-tags "A,B"]   cumplimiento de cada regla del área (cumple / no cumple), lo afectado y el arreglo
+        --mock [--today YYYY-MM-DD]: Azure simulado (sin red)
+  team-review [--leader-tags "A,B"] [--project <proyecto del área>] [--sprint <nombre>] [--tag <etiqueta>] [--people a@x,b@x]
+        [--exclude a@x,…] [--no-azure-team] [--date YYYY-MM-DD] [--fresh] [--org <url>] [--mock]
+        «Revisión Azure» de todo el equipo (líder y admin): por persona y proyecto, «Listas para cerrar» por líder y el
+        texto de cada mensaje listo para Chat. Solo lectura; no publica nada`;
+
+const list = (v: string | undefined) =>
+  (v ?? "")
+    .split(/[,;]/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+
+/**
+ * Etiquetas de líder válidas del área (regla E7): --leader-tags, la lista del administrador (web, en LINKY_ACCESS), las
+ * etiquetas de líder que conoce el rol o, sin nada de eso, la etiqueta del líder del perfil de la persona.
+ */
+export async function resolveLeaderTags(a: Argv | null, dataDir?: string, scope: WriteScope | null = writeScope()): Promise<string[]> {
+  const asked = list(a?.arg("--leader-tags"));
+  if (asked.length) return asked;
+  if (scope?.leaderTags?.length) return scope.leaderTags;
+  const known = [...(scope?.teamTag ? [scope.teamTag] : []), ...(scope?.tags ?? [])];
+  if (known.length) return [...new Set(known)];
+  const tag = (await loadProfile(dataDir).catch(() => null))?.responsibility?.responsibleTag?.trim();
+  return tag ? [tag] : [];
+}
+
+/** `report team-review`: la revisión de todo el equipo, sin publicar. */
+async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
+  const scope = writeScope();
+  if (scope?.role === "usuario") throw new LinkyError("La revisión del equipo es de los roles líder y admin.");
+  const mock = a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock";
+  const today = assertYmd(a.arg("--date") ?? a.arg("--today") ?? (mock ? DEMO_TODAY : todayYmd()), "--date");
+  let onlyTag = a.arg("--tag")?.trim();
+  let people = list(a.arg("--people"));
+  if (scope?.role === "lider") {
+    // Un líder revisa su equipo: quienes llevan su etiqueta y las personas a su cargo.
+    if (!scope.teamTag) throw new LinkyError("No tienes etiqueta de equipo: pídele al admin que te la ponga en Personas.");
+    if (onlyTag && onlyTag.toLowerCase() !== scope.teamTag.toLowerCase()) throw new LinkyError(`Solo revisas tu equipo (${scope.teamTag}).`);
+    onlyTag = scope.teamTag;
+    people = [...new Set([...people, ...scope.team])];
+  }
+  const leaderTags = mock && !a.arg("--leader-tags") ? ["Equipo Datos"] : await resolveLeaderTags(a, dataDir, scope);
+  if (!leaderTags.length) throw new LinkyError("Falta la lista de etiquetas de líder del área.", 'npm run linky -- report team-review --leader-tags "NOMBRE LÍDER,OTRO LÍDER"');
+  const access = mock ? { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: createFakeAzure().fetch } : await resolveAzureAccess({ org: a.arg("--org"), dataDir });
+  const extraHolidays = (await loadRiporProfile(dataDir))?.extraHolidays;
+  const review = await cachedTeamReview({
+    organizationUrl: access.organizationUrl,
+    auth: access.auth,
+    fetchImpl: "fetchImpl" in access ? access.fetchImpl : undefined,
+    todayYmd: today,
+    leaderTags,
+    extraHolidays,
+    areaProject: a.arg("--project") ?? scope?.review?.project,
+    sprint: a.arg("--sprint"),
+    onlyTag,
+    people,
+    exclude: a.has("--exclude") ? list(a.arg("--exclude")) : (scope?.review?.exclude ?? []),
+    azureTeam: !a.has("--no-azure-team"),
+    dataDir,
+    force: a.has("--fresh"),
+  });
+  const mensajes = reviewMessages(review);
+  printJson({
+    ...(mock ? { modo: "mock" } : {}),
+    organizacion: access.organizationUrl,
+    ...review,
+    mensajes,
+    publicacion: "Vista previa: Linky no la publica todavía. Cada mensaje trae su texto exacto para Chat.",
+  });
+}
 
 /** `report rules`: cada regla del área con su estado sobre el sprint (por defecto el actual). Solo lectura. */
 async function runRulesReport(a: Argv, dataDir?: string): Promise<void> {
@@ -33,13 +107,14 @@ async function runRulesReport(a: Argv, dataDir?: string): Promise<void> {
   // --today solo en --mock: fija "hoy" para probar sin depender del calendario real.
   const today = mock && a.arg("--today") ? assertYmd(a.arg("--today")!, "--today") : todayYmd();
   const extraHolidays = (await loadRiporProfile(dataDir))?.extraHolidays;
+  const leaderTags = await resolveLeaderTags(a, dataDir);
   const base = { organizationUrl: access.organizationUrl, auth: access.auth, fetchImpl: "fetchImpl" in access ? access.fetchImpl : undefined };
   const errores: Record<string, string> = {};
 
   let sprintRules: SprintRulesReport | null = null;
   let ceco: HuCecoFinding[] | null = null;
   await Promise.all([
-    checkSprintRules({ ...base, todayYmd: today, sprint: a.arg("--sprint"), extraHolidays })
+    checkSprintRules({ ...base, todayYmd: today, sprint: a.arg("--sprint"), extraHolidays, leaderTags })
       .then((r) => (sprintRules = r))
       .catch((e: unknown) => (errores.sprint = errorLine(e, 200))),
     checkHuCeco(base)
@@ -47,8 +122,8 @@ async function runRulesReport(a: Argv, dataDir?: string): Promise<void> {
       .catch((e: unknown) => (errores.ceco = errorLine(e, 200))),
   ]);
   const sr = sprintRules as SprintRulesReport | null;
-  const report = buildRulesReport({ hallazgos: sr?.hallazgos ?? [], sprints: sr ? sr.sprints : null, ceco, errores });
-  const pendientes = report.reglas.filter((r) => r.estado === "no cumple");
+  const report = buildRulesReport({ hallazgos: sr?.hallazgos ?? [], sprints: sr ? sr.sprints : null, ceco, errores, sinEvaluar: sr?.sinEvaluar });
+  const pendientes = report.reglas.filter((r) => r.estado === "no cumple" && r.nivel !== "info");
   printJson({
     ...(mock ? { modo: "mock" } : {}),
     organizacion: access.organizationUrl,
@@ -84,6 +159,7 @@ async function riporHoursByDay(adapter: RiporAdapter, days: string[]): Promise<R
 
 export async function runReportCommand(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
   if (sub === "rules") return runRulesReport(a, dataDir);
+  if (sub === "team-review") return runTeamReview(a, dataDir);
   if (sub !== "hours") return printUsage(USAGE, sub);
   const today = todayYmd();
   const sprintArg = a.arg("--sprint");

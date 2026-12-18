@@ -15,7 +15,7 @@ import { jsonHash } from "../security/hash.js";
 
 /**
  * Campos que las reglas del área exigen al avanzar un work item y que le faltan: Target Date (el día de su inicio;
- * E5/A4) y, al entregarlo, la fecha de entrega real del día del plan (ENTREGA_REAL/E8), si el proceso los tiene.
+ * E5/A4) y, al entregarlo, la fecha de entrega real del día del plan (E2/E8), si el proceso los tiene.
  * `desired`: lo que ya se va a escribir (no se pisa).
  */
 function areaFieldsOnAdvance(

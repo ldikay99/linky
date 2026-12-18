@@ -104,10 +104,12 @@ describe("reglas del área sobre el sprint (E5, A4, E8, A7)", () => {
     const r = await checkSprintRules({ organizationUrl: DEMO_ORG, auth, todayYmd: "2026-11-27", fetchImpl: az.fetch });
     expect(r.sprints).toEqual([{ proyecto: "Proyecto Demo", sprint: "Sprint 12", inicio: "2026-11-16", fin: "2026-12-04", tasks: 3, entregaReal: true }]);
     const by = Object.fromEntries(r.hallazgos.map((h) => [h.codigo, h]));
-    expect(Object.keys(by).sort()).toEqual(["A4", "A7", "E5", "E8"]);
+    expect(Object.keys(by).sort()).toEqual(["A3", "A4", "A7", "E1", "E5", "E8"]);
     expect(by.E5.mensaje).toBe("Tareas entregadas que no se pueden cerrar — E5: sin entrega planeada (1 tarea): #4101.");
     expect(by.E5.tasks).toEqual([4101]);
-    expect(by.A4.mensaje).toMatch(/^Alertas en tareas en Planeación o En Curso — A4: falta entrega planeada \(2 tareas\): #4102, #4103\.$/);
+    expect(by.A4.mensaje).toBe("Alertas en tareas en Planeación o En Curso — A4: falta entrega planeada o inicio planeado (2 tareas): #4102 (falta entrega planeada), #4103 (falta entrega planeada).");
+    expect(by.A3.mensaje).toBe("Alertas en tareas en Planeación o En Curso — A3: inicio planeado ya pasado y siguen en planeación (1 tarea): #4103 (inicio planeado 2026-11-21 ya pasó y sigue en planeación).");
+    expect(by.E1.mensaje).toBe("Tareas entregadas que no se pueden cerrar — E1: sin evidencia (1 tarea): #4101 (sin comentarios con enlace, imagen ni línea Artefactos).");
     // El 16-11 es festivo (Independencia de Cartagena trasladada): no cuenta. Solo hubo entrega el 18-11.
     expect(by.E8.mensaje).toBe("E8: días hábiles sin ninguna entrega: 17-11, 19-11, 20-11, 23-11, 24-11, 25-11, 26-11");
     expect(by.A7.mensaje).toBe("A7: días hábiles que faltan del sprint sin ninguna tarea planeada (Target Date): 27-11, 30-11, 01-12, 02-12, 03-12, 04-12");
@@ -128,6 +130,7 @@ describe("reglas del área sobre el sprint (E5, A4, E8, A7)", () => {
         "System.Title": "Planeada",
         "System.AssignedTo": "persona.demo@ejemplo.com",
         "System.State": "En Planeación",
+        [START]: "2026-12-02T12:00:00Z",
         [TARGET]: "2026-12-02T22:00:00Z",
       },
     });
@@ -139,7 +142,7 @@ describe("reglas del área sobre el sprint (E5, A4, E8, A7)", () => {
 
   it("un sprint al día no reporta nada y un sprint ya pasado no pide planear", () => {
     const sprint = { project: "P", name: "S", path: "P\\S", start: "2026-11-17", finish: "2026-11-19" };
-    const task = (id: number, delivered: string, target: string) => ({ id, rev: 1, title: "t", state: "Entregado", category: "Resolved", project: "P", iteration: "P\\S", start: delivered, target, delivered, url: "" });
+    const task = (id: number, delivered: string, target: string) => ({ id, rev: 1, title: "t", state: "Entregado", category: "Resolved", project: "P", iteration: "P\\S", start: delivered, target, delivered, completedWork: 2, url: "" });
     const snapshot = { sprint, tasks: [task(1, "2026-11-17", "2026-11-17"), task(2, "2026-11-18", "2026-11-18"), task(3, "2026-11-19", "2026-11-19")] };
     expect(evaluateSprintRules({ todayYmd: "2026-11-19", snapshot })).toEqual([]);
     // Un día de más sin entrega real: el 19 todavía no pasó el día, así que no es E8; el 18 sí.
@@ -150,8 +153,8 @@ describe("reglas del área sobre el sprint (E5, A4, E8, A7)", () => {
     const { az } = await setup();
     const r = await checkSprintRules({ organizationUrl: DEMO_ORG, auth, todayYmd: "2026-11-27", fetchImpl: az.fetch });
     const alerts = buildAlerts({ todayYmd: "2026-11-27", nowHHmm: "10:00", laborableHoy: true, pats: [], tareasEnCurso: [], reglasSprint: r.hallazgos });
-    expect(alerts.filter((a) => a.area === "azure").map((a) => a.mensaje.match(/E5|A4|E8|A7/)?.[0]).sort()).toEqual(["A4", "A7", "E5", "E8"]);
-    expect(alerts[0]).toMatchObject({ nivel: "alta", accion: expect.stringMatching(/azure task target --sprint/) });
+    expect(alerts.filter((a) => a.area === "azure").map((a) => a.mensaje.match(/\b[EA]\d+\b/)?.[0]).sort()).toEqual(["A3", "A4", "A7", "E1", "E5", "E8"]);
+    expect(alerts.find((a) => /E5:/.test(a.mensaje))).toMatchObject({ nivel: "alta", accion: expect.stringMatching(/azure task target --sprint/) });
   });
 });
 
@@ -197,10 +200,10 @@ describe("azure task target --sprint: arreglo en lote con aprobación", () => {
     expect(after.avisos.join()).toMatch(/Nada que arreglar/);
     expect(hashTargetPreview(after)).toBe(after.snapshotHash);
 
-    // Y con el lote hecho las reglas E5 y A4 desaparecen.
+    // Y con el lote hecho las reglas E5 y A4 desaparecen; la #4102 (entrega el 19, sigue en curso) queda vencida (A1).
     const rules = await checkSprintRules({ ...base });
-    expect(rules.hallazgos.map((h) => h.codigo)).toEqual(["E8", "A7"]);
-    expect(rules.hallazgos[1].dias).toEqual(["2026-11-27", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
+    expect(rules.hallazgos.map((h) => h.codigo)).toEqual(["E1", "A1", "E8", "A7"]);
+    expect(rules.hallazgos.find((h) => h.codigo === "A7")!.dias).toEqual(["2026-11-27", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
   });
 
   it("si una Task cambió desde el preview no la pisa; --set inválido o ajeno al sprint bloquea", async () => {

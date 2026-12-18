@@ -4,8 +4,9 @@
  * en lote de Target Date (`azure task target --sprint`).
  */
 import { isYmd, utcYmdDaysAgo } from "../planning/dates.js";
-import { createAzureReader, type AzureCredentials } from "./http.js";
+import { createAzureReader, type AzureCredentials, type WorkItemFields } from "./http.js";
 import { DELIVERY_DATE_REF, fieldYmd, START_DATE_REF, TARGET_DATE_REF } from "./targetDate.js";
+import { readEvidence, type TaskEvidence } from "./taskEvidence.js";
 
 export type SprintInfo = { project: string; name: string; path: string; start: string; finish: string };
 
@@ -23,6 +24,16 @@ export type SprintTask = {
   target?: string;
   delivered?: string;
   url: string;
+  /** Etiquetas (System.Tags), tal como están. */
+  tags?: string[];
+  /** Horas reales (Completed Work); undefined si está vacío. */
+  completedWork?: number;
+  /** Día en que pasó a Entregado (Resolved Date; si falta y está entregada, el último cambio de estado). */
+  resolved?: string;
+  /** Evidencia de la entrega (solo se lee de las entregadas, si se pidió). */
+  evidence?: TaskEvidence;
+  /** Persona asignada. */
+  assignee?: { nombre: string; correo?: string };
 };
 
 export type SprintSnapshot = {
@@ -35,6 +46,63 @@ export type SprintSnapshot = {
 type Node = { name: string; attributes?: { startDate?: string; finishDate?: string }; children?: Node[] };
 
 const wiqlText = (s: string) => `'${s.replace(/'/g, "''")}'`;
+/** Campos de una Task que leen las reglas del área (sin la entrega real, que no todo proceso tiene). */
+export const TASK_RULE_FIELDS = [
+  "System.Title",
+  "System.State",
+  "System.TeamProject",
+  "System.IterationPath",
+  "System.AssignedTo",
+  "System.Tags",
+  START_DATE_REF,
+  TARGET_DATE_REF,
+  "Microsoft.VSTS.Scheduling.CompletedWork",
+  "Microsoft.VSTS.Common.ResolvedDate",
+  "Microsoft.VSTS.Common.StateChangeDate",
+];
+
+/** Una Task leída con TASK_RULE_FIELDS (y la entrega real, si vino). `category`: la de su estado en su proyecto. */
+export function toSprintTask(w: WorkItemFields, category: string, url: string): SprintTask {
+  const f = w.fields;
+  const who = f["System.AssignedTo"] as { displayName?: string; uniqueName?: string } | string | undefined;
+  const assignee = typeof who === "object" && who ? { nombre: who.displayName || who.uniqueName || "", ...(who.uniqueName ? { correo: who.uniqueName } : {}) } : typeof who === "string" && who ? { nombre: who } : undefined;
+  const work = Number(f["Microsoft.VSTS.Scheduling.CompletedWork"]);
+  const resolved = fieldYmd(f["Microsoft.VSTS.Common.ResolvedDate"]) ?? (/resolved/i.test(category) ? fieldYmd(f["Microsoft.VSTS.Common.StateChangeDate"]) : undefined);
+  return {
+    id: w.id,
+    rev: w.rev,
+    title: String(f["System.Title"] ?? ""),
+    state: String(f["System.State"] ?? ""),
+    category,
+    project: String(f["System.TeamProject"] ?? ""),
+    iteration: String(f["System.IterationPath"] ?? ""),
+    start: fieldYmd(f[START_DATE_REF]),
+    target: fieldYmd(f[TARGET_DATE_REF]),
+    delivered: fieldYmd(f[DELIVERY_DATE_REF]),
+    url,
+    tags: String(f["System.Tags"] ?? "")
+      .split(";")
+      .map((t) => t.trim())
+      .filter(Boolean),
+    ...(f["Microsoft.VSTS.Scheduling.CompletedWork"] != null && Number.isFinite(work) ? { completedWork: work } : {}),
+    ...(resolved ? { resolved } : {}),
+    ...(assignee?.nombre ? { assignee } : {}),
+  };
+}
+
+/** Lee en lotes de 200 con la entrega real; si el proceso no tiene ese campo, sin él (`deliveryField` false). */
+export async function readTaskRows(az: ReturnType<typeof createAzureReader>, ids: number[], fields: string[] = TASK_RULE_FIELDS): Promise<{ rows: WorkItemFields[]; deliveryField: boolean }> {
+  const parts = Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => ids.slice(i * 200, (i + 1) * 200));
+  let deliveryField = true;
+  const read = (withDelivery: boolean) => Promise.all(parts.map((p) => az.workItemsBatch(p, withDelivery ? [...fields, DELIVERY_DATE_REF] : fields))).then((r) => r.flat());
+  // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
+  const rows = await read(true).catch(() => {
+    deliveryField = false;
+    return read(false);
+  });
+  return { rows, deliveryField };
+}
+
 const dateOnly = (v: unknown) => (typeof v === "string" && isYmd(v.slice(0, 10)) ? v.slice(0, 10) : undefined);
 
 /** Iteraciones con fechas de un proyecto (ruta como la usan los work items: Proyecto\Sprint). */
@@ -109,6 +177,8 @@ export async function readSprintTasks(input: {
   projects?: string[];
   /** Nombre o ruta de un sprint; sin él, el que está en curso hoy. */
   sprint?: string;
+  /** También la evidencia de las entregadas (comentarios y descripción). */
+  withEvidence?: boolean;
   fetchImpl?: typeof fetch;
 }): Promise<{ sprints: SprintSnapshot[]; avisos: string[]; projects: string[] }> {
   const az = createAzureReader(input);
@@ -130,29 +200,15 @@ export async function readSprintTasks(input: {
         "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
           `AND [System.IterationPath] = ${wiqlText(sprint.path)} ORDER BY [System.Id]`,
       );
-      const core = ["System.Title", "System.State", "System.TeamProject", "System.IterationPath", START_DATE_REF, TARGET_DATE_REF];
-      // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
-      let deliveryField = true;
-      const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => {
-        deliveryField = false;
-        return az.workItemsBatch(ids, core);
-      });
+      const { rows, deliveryField } = await readTaskRows(az, ids);
       const cats = await categories;
       const tasks = rows
-        .map<SprintTask>((w) => ({
-          id: w.id,
-          rev: w.rev,
-          title: String(w.fields["System.Title"] ?? ""),
-          state: String(w.fields["System.State"] ?? ""),
-          category: cats.get(String(w.fields["System.State"])) ?? "",
-          project: sprint.project,
-          iteration: sprint.path,
-          start: fieldYmd(w.fields[START_DATE_REF]),
-          target: fieldYmd(w.fields[TARGET_DATE_REF]),
-          delivered: fieldYmd(w.fields[DELIVERY_DATE_REF]),
-          url: az.editUrl(sprint.project, w.id),
-        }))
+        .map((w) => ({ ...toSprintTask(w, cats.get(String(w.fields["System.State"])) ?? "", az.editUrl(sprint.project, w.id)), project: sprint.project, iteration: sprint.path }))
         .filter((t) => !/removed/i.test(t.category));
+      if (input.withEvidence) {
+        const evidence = await readEvidence(az, sprint.project, tasks.filter((t) => /resolved/i.test(t.category)).map((t) => t.id));
+        for (const t of tasks) if (evidence.has(t.id)) t.evidence = evidence.get(t.id);
+      }
       return { sprint, tasks, deliveryField };
     }),
   );

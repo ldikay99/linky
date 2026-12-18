@@ -15,8 +15,12 @@ import { LinkyError } from "../cli/output.js";
 export const ROLES = ["owner", "admin", "lider", "usuario"] as const;
 export type Role = (typeof ROLES)[number];
 
-/** teamTag: su etiqueta de equipo en Azure. team: correos de su equipo. tags (admin): las etiquetas de los líderes. */
-export type WriteScope = { role: Role; teamTag?: string; team: string[]; tags?: string[] };
+/**
+ * teamTag: su etiqueta de equipo en Azure. team: correos de su equipo. tags (admin): las etiquetas de los líderes.
+ * leaderTags (todos los roles): las etiquetas de líder válidas del área que definió el administrador (regla E7).
+ * review (líder y admin): a quién no revisar y el proyecto del área en la «Revisión Azure» del equipo.
+ */
+export type WriteScope = { role: Role; teamTag?: string; team: string[]; tags?: string[]; leaderTags?: string[]; review?: { exclude: string[]; project?: string } };
 /** Usuario de la credencial (connectionData). */
 export type Identity = { id?: string; uniqueName?: string; displayName?: string };
 
@@ -25,12 +29,17 @@ export const ACCESS_ENV = "LINKY_ACCESS";
 export function parseScope(raw: string | undefined): WriteScope | null {
   if (raw === undefined || raw.trim() === "") return null;
   try {
-    const v = JSON.parse(raw) as { role?: unknown; teamTag?: unknown; team?: unknown; tags?: unknown };
+    const v = JSON.parse(raw) as { role?: unknown; teamTag?: unknown; team?: unknown; tags?: unknown; leaderTags?: unknown; review?: { exclude?: unknown; project?: unknown } };
     const role = ROLES.includes(v.role as Role) ? (v.role as Role) : "usuario";
     const teamTag = role !== "usuario" && typeof v.teamTag === "string" && v.teamTag.trim() ? v.teamTag.trim() : undefined;
     const team = role !== "usuario" && Array.isArray(v.team) ? v.team.filter((x): x is string => typeof x === "string" && x.includes("@")) : [];
     const tags = (role === "admin" || role === "owner") && Array.isArray(v.tags) ? v.tags.filter((x): x is string => typeof x === "string" && Boolean(x.trim())) : [];
-    return { role, teamTag, team, ...(tags.length ? { tags } : {}) };
+    const leaderTags = Array.isArray(v.leaderTags) ? v.leaderTags.filter((x): x is string => typeof x === "string" && Boolean(x.trim())).map((x) => x.trim()) : [];
+    const r = role !== "usuario" && v.review && typeof v.review === "object" ? v.review : null;
+    const review = r
+      ? { exclude: Array.isArray(r.exclude) ? r.exclude.filter((x): x is string => typeof x === "string" && Boolean(x.trim())) : [], ...(typeof r.project === "string" && r.project.trim() ? { project: r.project.trim() } : {}) }
+      : null;
+    return { role, teamTag, team, ...(tags.length ? { tags } : {}), ...(leaderTags.length ? { leaderTags } : {}), ...(review ? { review } : {}) };
   } catch {
     return { role: "usuario", team: [] };
   }

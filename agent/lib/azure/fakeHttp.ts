@@ -9,6 +9,8 @@ export const DEMO_ORG = "https://dev.azure.com/EjemploOrg";
 export const DEMO_PROJECT = "Proyecto Demo";
 /** Un segundo proyecto, sin sprints con fechas. */
 export const DEMO_OTHER = "Proyecto Anexo";
+/** «Hoy» de los datos de ejemplo (dentro del Sprint 12): lo usa `report team-review --mock` si no se indica --date. */
+export const DEMO_TODAY = "2026-11-27";
 
 export type FakeAzureRequest = { method: string; url: string; path: string; body?: unknown; bytes?: Uint8Array };
 type Fault = { method?: string; path: RegExp; result: "network" | number; when: "before" | "after" };
@@ -18,6 +20,8 @@ export type FakeAzure = {
   requests: FakeAzureRequest[];
   items: Map<number, WorkItem>;
   attachments: Map<string, { fileName: string; bytes: Uint8Array }>;
+  /** Comentarios (HTML) de cada work item. */
+  comments: Map<number, string[]>;
   /** Escrituras (POST/PATCH/DELETE), sin lecturas WIQL. */
   writes(): FakeAzureRequest[];
   /** Falla la próxima petición que coincida: antes de procesarla o después (el servidor escribió y la respuesta se perdió). */
@@ -168,6 +172,8 @@ function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
   const where = /WHERE ([\s\S]*?)(?: ORDER BY |$)/.exec(query)?.[1] ?? "";
   const textOf = (i: WorkItem, ref: string) => {
     if (ref === "System.Id") return String(i.id);
+    const level = /^System\.IterationLevel(\d)$/.exec(ref);
+    if (level) return String(i.fields["System.IterationPath"] ?? "").split("\\")[Number(level[1]) - 1] ?? "";
     const v = i.fields[ref];
     return v && typeof v === "object" ? String((v as { uniqueName?: string }).uniqueName ?? "") : String(v ?? "");
   };
@@ -226,6 +232,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
   const orgPath = new URL(org).pathname.replace(/\/$/, "");
   const items = seed(org);
   const attachments = new Map<string, { fileName: string; bytes: Uint8Array }>();
+  const comments = new Map<number, string[]>();
   const requests: FakeAzureRequest[] = [];
   const faults: Fault[] = [];
   let nextId = 4200;
@@ -273,6 +280,11 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     }
     if (p === "/_apis/projects") return json({ value: [{ name: DEMO_PROJECT }, { name: DEMO_OTHER }] });
     if (/^\/_apis\/projects\/[^/]+\/teams$/.test(p)) return json({ value: [{ name: "Equipo Datos" }, { name: "Otro equipo" }] });
+    const proj = /^\/_apis\/projects\/([^/]+)$/.exec(p);
+    if (proj) return json({ name: proj[1], defaultTeam: { id: "equipo-datos", name: "Equipo Datos" } });
+    if (/^\/_apis\/projects\/[^/]+\/teams\/equipo-datos\/members$/.test(p)) {
+      return json({ value: [{ identity: { ...PERSONA } }, { identity: { displayName: "Responsable Demo", uniqueName: "responsable.demo@ejemplo.com" } }, { identity: { displayName: "[Proyecto]\\Equipo", uniqueName: "vstfs:///grupo", isContainer: true } }] });
+    }
     const board = /^\/[^/]+\/([^/]+)\/_apis\/work\/teamsettings\/iterations$/.exec(p);
     if (board) {
       if (method === "POST") return json({ id: (req.body as { id?: string }).id });
@@ -330,7 +342,9 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       else iterations[at] = { ...iterations[at], ...(b.name ? { name: b.name } : {}), ...days };
       return method === "DELETE" ? new Response(null, { status: 204 }) : json({ identifier: `iteracion-${b.name ?? node[1]}`, name: b.name ?? node[1] });
     }
-    if (/^workItems\/\d+\/comments$/i.test(rest)) return json({ comments: [] });
+    const commented = /^workItems\/(\d+)\/comments$/i.exec(rest);
+    if (commented && method === "GET") return json({ comments: (comments.get(Number(commented[1])) ?? []).map((text, k) => ({ id: k + 1, text })) });
+    if (commented) return json({ id: 1 });
     const create = /^workitems\/\$(.+)$/.exec(rest);
     if (create && method === "POST") {
       const id = nextId++;
@@ -383,6 +397,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     requests,
     items,
     attachments,
+    comments,
     writes: () => requests.filter((r) => r.method !== "GET" && !r.path.endsWith("/wiql") && !r.path.endsWith("/workitemsbatch")),
     failNext: (f) => faults.push({ ...f, when: f.when ?? "before" }),
   };

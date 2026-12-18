@@ -220,7 +220,7 @@ Reglas del área en el preview (`Regla del área <código>: … Arreglo: …`), 
   día con `--field "System.IterationPath=…"`).
 - **Avisan**: entrega planeada en fin de semana o festivo (la persona pudo trabajarlo), HU padre con código mal formado
   (`CECO`, con el título corregido; la Task se registra igual), Task ya entregada sin fecha de entrega real
-  (`ENTREGA_REAL`, arreglo `--delivery-date`) o con inicio y entrega en días distintos que el cambio no toca.
+  (`E2`, arreglo `--delivery-date`) o con inicio y entrega en días distintos que el cambio no toca.
 
 El apply se rechaza sin escribir si el preview se editó, si la huella no es la aprobada, si hay `blockers`, si una
 imagen cambió o si la Task cambió en Azure después del preview. Repetir un apply hecho no duplica.
@@ -231,19 +231,26 @@ imagen cambió o si la Task cambió en Azure después del preview. Repetir un ap
 códigos que reporta el área, cada uno con su arreglo. `npm run linky -- report rules [--sprint …]` (`report_rules`) da
 el estado de cada regla (cumple, no cumple, no aplica, sin leer), lo afectado y el arreglo; solo lee.
 
-- **E5**: Tasks entregadas sin Target Date (no se pueden cerrar). **A4**: Tasks en Planeación o En Curso sin Target Date.
-  Arreglo: `azure task target --sprint`.
-- **E8**: días hábiles ya pasados del sprint sin ninguna entrega real. No se inventa: si ese día se entregó una Task,
-  se registra su entrega real con `azure task preview --id <Task> --state entregado --delivery-date <día>`.
+- Entregadas que no se pueden cerrar: **E1** sin evidencia (enlace, imagen o línea «Artefactos» en un comentario o la
+  descripción; arreglo `azure task preview --id <Task> --link … | --image … | --evidence "Artefactos: …"`, nunca
+  inventada), **E2** sin fecha de entrega real u horas reales (`--delivery-date <día real> --completed <h>`), **E5** sin
+  Target Date (`azure task target --sprint`), **E7** sin la etiqueta de un líder del área (`azure manage preview`).
+- En Planeación o En Curso: **A1** vencida, **A3** inicio pasado y sigue en planeación, **A4** sin inicio o entrega
+  planeada (`azure task target --sprint`), **A5** con entrega real sin estar entregada, **A8** sin sprint
+  (`azure manage preview` con la acción mover), y **E7**.
+- **E8**: días hábiles ya pasados del sprint sin ninguna entrega, y entregas pasadas a Entregado después de su día. No se
+  inventa: si ese día se entregó una Task, se registra su entrega real con
+  `azure task preview --id <Task> --state entregado --delivery-date <día>`. **E10** (informativa): entrega real distinta
+  del día en que pasó a Entregado.
 - **A7**: días hábiles que faltan del sprint sin ninguna Task con Target Date ese día. Se planea con `--target` al
   crear la Task o moviendo la entrega de una existente con `azure task target --sprint --set <id>=<YYYY-MM-DD>`.
 - **MISMO_DIA**: Tasks con inicio y entrega planeada en días distintos. Arreglo: `azure task target --sprint`.
 - **TARGET_SPRINT**: entrega planeada fuera del sprint o en día no hábil. Arreglo: `azure task target --sprint --set <id>=<día>`.
-- **ENTREGA_REAL**: Tasks entregadas sin fecha de entrega real (si el proceso tiene el campo). Arreglo:
-  `azure task preview --id <Task> --delivery-date <día real>`.
 - Días hábiles: lunes a viernes sin festivos de Colombia.
 - **CECO**: HU con código mal formado (dos códigos seguidos) o centro de costo que no corresponde; propone el título
   corregido. Corregirlo en Azure requiere que su política permita refinar HU; si no, se pide al responsable.
+- Líder y admin: `npm run linky -- report team-review` (`report_team_review`) da la «Revisión Azure» de todo el equipo con
+  el texto de cada mensaje para Chat. Solo lectura: no se publica ni se corrige nada por la persona revisada.
 
 ```bash
 npm run linky -- azure task target --sprint [--set id=YYYY-MM-DD,id=YYYY-MM-DD]       # vista previa (no escribe)

@@ -72,7 +72,7 @@ const DEFINITIONS: ToolDef[] = [
     timeoutMs: 270_000,
     toArgs: (p) => build(["day"], p, { date: "date", all: "all", mail: "mail" }),
   },
-  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), token de Azure (PAT) por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO, cada una con su arreglo; el estado de cada regla está en report_rules), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
+  { name: "linky_alerts", description: "Avisos proactivos: Ripor pendiente (hoy y mes), token de Azure (PAT) por vencer, Tasks estancadas, reglas del área sobre el sprint actual (E1, E2, E5, E7, E8, E10, A1, A3, A4, A5, A7, A8, MISMO_DIA, TARGET_SPRINT y CECO, cada una con su arreglo; el estado de cada regla está en report_rules), eventos sin clasificar, navegadores huérfanos.", properties: {}, browser: true, timeoutMs: 270_000, toArgs: () => ["alerts"] },
   {
     name: "linky_reminders",
     description:
@@ -455,12 +455,36 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "report_rules",
     description:
-      "Informe de cumplimiento de las reglas del área sobre un sprint (por defecto el actual): E5, A4, E8, A7, MISMO_DIA (inicio y entrega planeada el mismo día), " +
-      "TARGET_SPRINT (entrega planeada en día hábil del sprint), ENTREGA_REAL (fecha de entrega real) y CECO (código de las HU). Cada regla con su estado " +
-      "(cumple, no cumple, no aplica, sin leer), lo afectado y el arreglo exacto. Solo lectura.",
-    properties: { sprint: str("Nombre o ruta del sprint (por defecto el actual)."), org: str("Organización Azure (por defecto la principal).") },
+      "Informe de cumplimiento de las reglas del área sobre un sprint (por defecto el actual): entregadas E1 (evidencia), E2 (entrega real y horas reales), " +
+      "E5 (entrega planeada), E7 (etiqueta de líder); E8 (entregas por día), E10 (informativa); abiertas A1 (vencidas), A3 (inicio pasado en planeación), " +
+      "A4 (inicio y entrega planeada), A5 (entrega real sin entregar), A7 (días sin planear), A8 (sin sprint); MISMO_DIA, TARGET_SPRINT y CECO (código de las HU). " +
+      "Cada regla con su estado (cumple, no cumple, no aplica, sin leer), lo afectado y el arreglo exacto. Solo lectura.",
+    properties: {
+      sprint: str("Nombre o ruta del sprint (por defecto el actual)."),
+      org: str("Organización Azure (por defecto la principal)."),
+      leader_tags: str("Etiquetas de líder válidas, separadas por coma (por defecto, las que definió el administrador)."),
+    },
     timeoutMs: 180_000,
-    toArgs: (p) => build(["report", "rules"], p, { sprint: "sprint", org: "org" }),
+    toArgs: (p) => build(["report", "rules"], p, { sprint: "sprint", org: "org", leader_tags: "leader-tags" }),
+  },
+  {
+    name: "report_team_review",
+    description:
+      "«Revisión Azure» de todo el equipo (líder: su equipo; admin: el área): por persona, en todos los proyectos donde tiene Tasks, lo que no cumple las reglas " +
+      "del área agrupado por proyecto y sprint, sus Tasks sin sprint, «Listas para cerrar» por líder y el texto exacto de cada mensaje para Google Chat (mensajes). " +
+      "Solo lectura: no publica nada.",
+    properties: {
+      leader_tags: str("Etiquetas de líder válidas, separadas por coma (por defecto, las que definió el administrador)."),
+      project: str("Proyecto del área (por defecto, el que más Tasks etiquetadas tiene)."),
+      sprint: str("Sprint del proyecto del área (por defecto el actual)."),
+      tag: str("Solo el equipo de esta etiqueta de líder."),
+      exclude: str("Correos o nombres que no se revisan, separados por coma (cuentas de servicio, personas que ya no están)."),
+      date: DATE,
+      fresh: bool("true para no usar la lectura de los últimos minutos."),
+      org: str("Organización Azure (por defecto la principal)."),
+    },
+    timeoutMs: 270_000,
+    toArgs: (p) => build(["report", "team-review"], p, { leader_tags: "leader-tags", project: "project", sprint: "sprint", tag: "tag", exclude: "exclude", date: "date", fresh: "fresh", org: "org" }),
   },
   {
     name: "azure_delete",

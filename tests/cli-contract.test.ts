@@ -71,18 +71,25 @@ describe("contrato de salida del CLI", () => {
     expect(mock.code).toBe(0);
     const reglas = mock.json.reglas as Array<{ codigo: string; estado: string; arreglo?: string }>;
     expect(Object.fromEntries(reglas.map((r) => [r.codigo, r.estado]))).toEqual({
+      E1: "no cumple",
+      E2: "cumple",
       E5: "no cumple",
-      A4: "no cumple",
+      E7: "no aplica",
       E8: "no cumple",
+      E10: "cumple",
+      A1: "cumple",
+      A3: "no cumple",
+      A4: "no cumple",
+      A5: "cumple",
       A7: "no cumple",
+      A8: "cumple",
       MISMO_DIA: "cumple",
       TARGET_SPRINT: "cumple",
-      ENTREGA_REAL: "cumple",
       CECO: "cumple",
     });
     expect(reglas.filter((r) => r.estado === "no cumple").every((r) => (r.arreglo ?? "").length > 20)).toBe(true);
     expect(mock.json).toMatchObject({ modo: "mock", hoy: "2026-11-27", cumpleTodo: false, sprints: [{ proyecto: "Proyecto Demo", sprint: "Sprint 12", inicio: "2026-11-16", fin: "2026-12-04", tasks: 3 }] });
-    expect(mock.json.siguiente).toMatch(/^Reglas por corregir: E5, A4, E8, A7\./);
+    expect(mock.json.siguiente).toMatch(/^Reglas por corregir: E1, E5, E8, A3, A4, A7\./);
     expect(real.code).toBe(1);
     expectError(real.json);
     expect(real.json.error).toMatch(/azure connect --org/);

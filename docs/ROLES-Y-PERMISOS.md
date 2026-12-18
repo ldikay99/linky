@@ -38,6 +38,7 @@ sin líder y él sin etiqueta.
 | Su chat, memoria, adjuntos, conectores, recordatorios e informe de horas | Sí | Sí | Sí |
 | Horas del equipo (`GET /api/team/reports/hours`, herramienta `equipo_horas`) | 403 | Su equipo | Todas las personas |
 | Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | Su etiqueta | La de todos los líderes |
+| Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Su equipo (su etiqueta y las personas a su cargo) | El área |
 | Crear HU (`allow_hu_create` lo fija el servidor por rol) | No | Para él o su equipo | Para cualquiera |
 | Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo asignado a él y las HU donde tiene Tasks | Lo suyo y lo de su equipo | Todo |
 | PR y commits (`azure_code`) | Los suyos | Los suyos y los de las personas a su cargo | Los de todos |
@@ -58,6 +59,7 @@ sin líder y él sin etiqueta.
 | Personas, Plataforma, Incorporación, Registro diario, Ingresos, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
 | Topes de uso del asistente, duración de los videos y registro de lo que se frenó (`/api/admin/uso`) | 403 | 403 | Sí |
 | Informe de horas del área y su CSV | 403 | 403 | Sí |
+| Ajustes de la Revisión Azure: etiquetas de líder válidas, a quién no revisar, proyecto del área | 403 | 403 | Sí |
 | Asignar rol, persona a cargo y etiqueta | 403 | 403 | Sí (su propio rol no) |
 | Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | Sí, salvo la suya y la de owner (409) |
 | Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 |

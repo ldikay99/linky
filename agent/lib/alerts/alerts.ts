@@ -18,7 +18,7 @@ export function buildAlerts(input: {
   avisosAzure?: Array<{ organization: string; expiresOn: string }>;
   tareasEnCurso: Array<{ id: number; titulo: string; desde?: string }>;
   /** Reglas del área sobre el sprint actual (E5, A4, E8, A7), cada una con su arreglo. */
-  reglasSprint?: Array<{ codigo: string; nivel: "alta" | "media"; mensaje: string; arreglo: string }>;
+  reglasSprint?: Array<{ codigo: string; nivel: "alta" | "media" | "info"; mensaje: string; arreglo: string }>;
   diasEstancada?: number;
   eventosSinClasificar?: number;
   huerfanos?: number;

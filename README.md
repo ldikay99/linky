@@ -166,7 +166,8 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure hours` / `azure hours --apply` | `azure_hours` / `azure_hours_apply` | Propuesta de horas reales por Task y su registro |
 | `azure delete --id` | `azure_delete` | Envía un work item a la papelera de Azure |
 | `report hours [--sprint] [--org]` | `report_hours` | Horas del sprint por día: completadas en Azure, reportadas en Ripor, esperadas según la jornada y diferencias; solo lectura |
-| `report rules [--sprint] [--org]` | `report_rules` | Cada regla del área sobre el sprint (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL, CECO): cumple o no cumple, lo afectado y el arreglo; solo lectura |
+| `report rules [--sprint] [--org] [--leader-tags]` | `report_rules` | Cada regla del área sobre el sprint (E1, E2, E5, E7, E8, E10, A1, A3, A4, A5, A7, A8, MISMO_DIA, TARGET_SPRINT, CECO): cumple o no cumple, lo afectado y el arreglo; solo lectura |
+| `report team-review [--leader-tags] [--project] [--tag] [--exclude] [--date] [--fresh]` | `report_team_review` | «Revisión Azure» de todo el equipo (líder y admin): por persona y proyecto, «Listas para cerrar» por líder y el texto de cada mensaje para Chat; solo lectura, no publica |
 | `ripor list` | `ripor_list` | Reportes de un día |
 | `ripor month [--suggest]` | `ripor_month` | Días laborables del mes sin reporte completo |
 | `ripor suggest` | `ripor_suggest` | Descripción, evidencia y horas sustentadas desde Azure |

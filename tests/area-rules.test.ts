@@ -113,9 +113,9 @@ describe("avanzar o planear una Task: reglas del área antes de aplicar", () => 
 
     delete az.items.get(4101)!.fields[DELIVERY];
     const q = await previewTaskUpdate({ id: 4101, addHours: 1 }, ctx);
-    expect(q.avisos.join("\n")).toMatch(/Regla del área ENTREGA_REAL: #4101 está Entregado sin Fecha de Entrega Real: el área no cuenta esa entrega \(E8\)\. Arreglo: --delivery-date <YYYY-MM-DD>/);
+    expect(q.avisos.join("\n")).toMatch(/Regla del área E2: #4101 está Entregado sin Fecha de Entrega Real: el área no la deja cerrar y no cuenta esa entrega \(E8\)\. Arreglo: --delivery-date <YYYY-MM-DD>/);
     const r = await previewTaskUpdate({ id: 4101, addHours: 1, deliveryDate: "2026-11-18" }, ctx);
-    expect(r.avisos.join()).not.toMatch(/ENTREGA_REAL/);
+    expect(r.avisos.join()).not.toMatch(/Regla del área E2/);
     expect(r.fields[DELIVERY]).toBe("2026-11-18T22:00:00.000Z");
   });
 });
@@ -141,7 +141,7 @@ describe("azure task target --sprint: inicio y entrega planeada el mismo día", 
   });
 });
 
-describe("reglas del área sobre el sprint: MISMO_DIA, TARGET_SPRINT y ENTREGA_REAL", () => {
+describe("reglas del área sobre el sprint: MISMO_DIA, TARGET_SPRINT y E2", () => {
   const sprint = { project: "P", name: "S", path: "P\\S", start: "2026-11-16", finish: "2026-11-27" };
   const task = (id: number, over: Partial<SprintTask>): SprintTask => ({ id, rev: 1, title: "t", state: "En Curso", category: "InProgress", project: "P", iteration: "P\\S", url: "", ...over });
 
@@ -150,7 +150,7 @@ describe("reglas del área sobre el sprint: MISMO_DIA, TARGET_SPRINT y ENTREGA_R
       task(1, { start: "2026-11-18", target: "2026-11-20" }),
       task(2, { start: "2026-11-21", target: "2026-11-21" }), // sábado
       task(3, { start: "2026-11-30", target: "2026-11-30" }), // fuera del sprint
-      task(4, { state: "Entregado", category: "Resolved", start: "2026-11-17", target: "2026-11-17" }), // sin entrega real
+      task(4, { state: "Entregado", category: "Resolved", start: "2026-11-17", target: "2026-11-17", completedWork: 2 }), // sin entrega real
       task(5, { state: "Cerrado", category: "Completed", start: "2026-11-16", target: "2026-11-30" }),
     ];
     const by = (f: SprintFinding[]) => Object.fromEntries(f.map((x) => [x.codigo, x]));
@@ -160,9 +160,9 @@ describe("reglas del área sobre el sprint: MISMO_DIA, TARGET_SPRINT y ENTREGA_R
     expect(all.TARGET_SPRINT).toMatchObject({ tasks: [2, 3] });
     expect(all.TARGET_SPRINT.mensaje).toBe("TARGET_SPRINT: entrega planeada fuera del sprint (16-11 a 27-11) o en día no hábil (2 tareas): #2 (21-11, día no hábil), #3 (30-11, fuera del sprint).");
     expect(all.TARGET_SPRINT.arreglo).toMatch(/--set <id>=<YYYY-MM-DD>/);
-    expect(all.ENTREGA_REAL).toMatchObject({ tasks: [4] });
-    expect(all.ENTREGA_REAL.arreglo).toMatch(/--delivery-date <YYYY-MM-DD>/);
-    expect(by(evaluateSprintRules({ todayYmd: "2026-11-19", snapshot: { sprint, tasks, deliveryField: false } })).ENTREGA_REAL).toBeUndefined();
+    expect(all.E2).toMatchObject({ tasks: [4], mensaje: "Tareas entregadas que no se pueden cerrar — E2: falta entrega real u horas reales (1 tarea): #4 (falta entrega real)." });
+    expect(all.E2.arreglo).toMatch(/--delivery-date <YYYY-MM-DD>/);
+    expect(by(evaluateSprintRules({ todayYmd: "2026-11-19", snapshot: { sprint, tasks, deliveryField: false } })).E2).toBeUndefined();
   });
 });
 
@@ -170,19 +170,27 @@ describe("informe de cumplimiento por regla", () => {
   it("cada regla del área con su estado, lo afectado y el arreglo, desde el sprint de ejemplo", async () => {
     const az = createFakeAzure();
     const sr = await checkSprintRules({ organizationUrl: DEMO_ORG, auth, todayYmd: "2026-11-27", fetchImpl: az.fetch });
-    const r = buildRulesReport({ hallazgos: sr.hallazgos, sprints: sr.sprints, ceco: [] });
+    const r = buildRulesReport({ hallazgos: sr.hallazgos, sprints: sr.sprints, ceco: [], sinEvaluar: sr.sinEvaluar });
     expect(r.reglas.map((x) => x.codigo)).toEqual(AREA_RULES.map((x) => x.codigo));
     expect(Object.fromEntries(r.reglas.map((x) => [x.codigo, x.estado]))).toEqual({
+      E1: "no cumple",
+      E2: "cumple",
       E5: "no cumple",
-      A4: "no cumple",
+      E7: "no aplica",
       E8: "no cumple",
+      E10: "cumple",
+      A1: "cumple",
+      A3: "no cumple",
+      A4: "no cumple",
+      A5: "cumple",
       A7: "no cumple",
+      A8: "cumple",
       MISMO_DIA: "cumple",
       TARGET_SPRINT: "cumple",
-      ENTREGA_REAL: "cumple",
       CECO: "cumple",
     });
-    expect(r.resumen).toEqual({ cumple: 4, "no cumple": 4, "no aplica": 0, "sin leer": 0 });
+    expect(r.resumen).toEqual({ cumple: 8, "no cumple": 6, "no aplica": 1, "sin leer": 0 });
+    expect(r.reglas.find((x) => x.codigo === "E7")?.nota).toMatch(/--leader-tags/);
     expect(r.cumpleTodo).toBe(false);
     const e5 = r.reglas.find((x) => x.codigo === "E5")!;
     expect(e5).toMatchObject({ nivel: "alta", hallazgos: [{ sprint: "Sprint 12 (Proyecto Demo)", tasks: [4101] }] });
@@ -190,15 +198,17 @@ describe("informe de cumplimiento por regla", () => {
     expect(r.reglas.find((x) => x.codigo === "A7")!.hallazgos[0].dias).toEqual(["2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]);
   });
 
-  it("sin el campo de entrega real no aplica; una fuente que no carga queda «sin leer» y no cuenta como cumplida", () => {
+  it("sin el campo de entrega real, A5 no aplica; una fuente que no carga queda «sin leer» y no cuenta como cumplida", () => {
     const ceco = [{ codigo: "CECO" as const, nivel: "media" as const, mensaje: "HU con código mal formado…", hus: [{ id: 7, titulo: "HU_1_ID_242_242_X", problemas: ["Dos códigos"], tituloCorregido: "HU_1_ID_242_X" }], arreglo: "azure ceco" }];
     const a = buildRulesReport({ hallazgos: [], sprints: [{ entregaReal: false }], ceco });
-    expect(a.reglas.find((x) => x.codigo === "ENTREGA_REAL")).toMatchObject({ estado: "no aplica" });
+    expect(a.reglas.find((x) => x.codigo === "A5")).toMatchObject({ estado: "no aplica" });
+    expect(a.reglas.find((x) => x.codigo === "E2")?.nota).toMatch(/solo se revisan las horas reales/);
     expect(a.reglas.find((x) => x.codigo === "CECO")).toMatchObject({ estado: "no cumple", hallazgos: [{ hus: [{ id: 7, tituloCorregido: "HU_1_ID_242_X" }] }], arreglo: "azure ceco" });
     expect(a.reglas.find((x) => x.codigo === "E5")?.estado).toBe("cumple");
 
     const b = buildRulesReport({ hallazgos: [], sprints: null, ceco: null, errores: { sprint: "401", ceco: "sin red" } });
-    expect(b.reglas.every((x) => x.estado === "sin leer")).toBe(true);
+    // A8 (Tasks sin sprint) se lee aparte del sprint.
+    expect(b.reglas.filter((x) => x.codigo !== "A8").every((x) => x.estado === "sin leer")).toBe(true);
     expect(b.reglas.find((x) => x.codigo === "E5")?.nota).toBe("401");
     expect(b.cumpleTodo).toBe(false);
   });

@@ -697,14 +697,37 @@ El área revisa cada día tus Tasks del sprint en Azure. Linky cuida esas reglas
 
 | Regla | Qué pide |
 |---|---|
+| E1 | Toda Task entregada tiene evidencia: un comentario o la descripción con un enlace, una imagen o una línea «Artefactos» (una mención a una persona no cuenta) |
+| E2 | Toda Task entregada tiene fecha de entrega real y horas reales (Completed Work) |
 | E5 | Toda Task entregada tiene entrega planeada (Target Date) |
-| A4 | Toda Task en Planeación o En Curso tiene entrega planeada |
-| E8 | Cada día hábil ya pasado del sprint tiene al menos una entrega |
+| E7 | Toda Task abierta o entregada lleva la etiqueta de un líder del área |
+| E8 | Cada día hábil ya pasado del sprint tiene al menos una entrega, pasada a Entregado ese mismo día |
+| E10 | La fecha de entrega real coincide con el día en que la pasaste a Entregado (informativa) |
+| A1 | Ninguna Task en Planeación o En Curso con la entrega planeada ya pasada |
+| A3 | Ninguna Task sigue en Planeación con el inicio planeado ya pasado |
+| A4 | Toda Task en Planeación o En Curso tiene inicio y entrega planeada |
+| A5 | Solo las Tasks entregadas tienen fecha de entrega real |
 | A7 | Cada día hábil que falta del sprint tiene al menos una Task planeada |
+| A8 | Toda Task en Planeación o En Curso está en un sprint de su proyecto |
 | MISMO_DIA | Inicio y entrega planeada de cada Task el mismo día |
 | TARGET_SPRINT | Entrega planeada en un día hábil del sprint de la Task |
-| ENTREGA_REAL | Toda Task entregada tiene fecha de entrega real (si tu equipo usa ese campo) |
 | CECO | HU titulada `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, con un solo centro de costo |
+
+Una entrega cuenta el día de su fecha de entrega real (sin ella, el día en que pasó a Entregado). Si la pasaste a
+Entregado después y ese día no tiene otra entrega a tiempo, el día cuenta pero sale en «Entregas registradas tarde»
+(E8); si ya tenía otra, la diferencia sale en E10. Las etiquetas de líder válidas (E7) las define el administrador; en
+la terminal van con `--leader-tags "NOMBRE LÍDER,OTRO LÍDER"` y, sin ellas, cuenta la etiqueta del líder de tu perfil.
+
+### Revisión Azure del equipo (líder y admin)
+
+`npm run linky -- report team-review` (en la web, **Revisión Azure**; en el chat, `report_team_review`) arma la
+revisión que el área publica cada día en Google Chat: un mensaje por persona con lo que debe corregir, agrupado por
+proyecto y sprint (y sus Tasks sin sprint), «Listas para cerrar» para cada líder (las Tasks con su etiqueta en Entregado
+que cumplen todo) y el mensaje general. Cada mensaje trae su texto exacto. Un líder revisa su equipo (su etiqueta y las
+personas a su cargo); el admin, el área. Se lee con tu credencial: lo que no puedes ver en Azure no aparece. Solo lee y
+todavía no publica en Chat. En la web, el admin anota las etiquetas de líder válidas, a quién no revisar (cuentas de
+servicio, personas que ya no están) y el proyecto del área; la automatización «Revisión Azure del equipo» la arma a su
+hora y deja los mensajes en su registro.
 
 ## Reglas de la jornada
 

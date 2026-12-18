@@ -102,11 +102,19 @@ flowchart TB
   En la web cada persona lo corre con su propio espacio; para el área, el servidor lo corre una vez por persona activa
   (de a tres, con el resultado guardado 5 minutos) y solo el admin ve el resultado de todas. No escribe en Azure ni en
   Ripor.
-- **Las reglas del área** (E5, A4, E8, A7, MISMO_DIA, TARGET_SPRINT, ENTREGA_REAL y CECO) se evalúan en dos puntos. Al
-  escribir, los previews de Tasks (`azure task preview`, `azure task target`, `preview` del día) bloquean lo que
-  dejaría la Task mal con certeza (inicio y entrega planeada en días distintos, entrega planeada fuera de su sprint) y
-  avisan lo que puede ser legítimo (día no hábil, HU padre con código mal formado). Sobre el sprint, `sprintRules.ts`
-  y `cecoHus.ts` alimentan `alerts`, `doctor` y `report rules` (solo lectura, una fila por regla con su estado).
+- **Las reglas del área** (`AREA_RULES` en `sprintRules.ts`, con los códigos del área: E1, E2, E5, E7, E8, E10, A1,
+  A3, A4, A5, A7, A8, y las propias MISMO_DIA, TARGET_SPRINT y CECO) se evalúan en tres puntos. Al escribir, los
+  previews de Tasks (`azure task preview`, `azure task target`, `preview` del día) bloquean lo que dejaría la Task mal
+  con certeza (inicio y entrega planeada en días distintos, entrega planeada fuera de su sprint) y avisan lo que puede
+  ser legítimo (día no hábil, HU padre con código mal formado, entregada sin entrega real). Sobre el sprint de la
+  persona, `sprintRules.ts` (problemas por Task con `taskIssues`, días con `deliveryDays`), `taskEvidence.ts` (E1:
+  enlace, imagen o línea «Artefactos» en un comentario o la descripción) y `cecoHus.ts` alimentan `alerts`, `doctor` y
+  `report rules`. Sobre todo el equipo, `teamReview.ts` arma la «Revisión Azure» (`report team-review`): personas del
+  área (Tasks con etiqueta de líder en 60 días, el equipo de Azure del proyecto del área y las que se indiquen), sus
+  Tasks en el sprint actual de cada proyecto y las que no tienen sprint, en unas pocas WIQL y lecturas de 200 en 200,
+  con los comentarios solo de las entregadas y el resultado guardado 5 minutos en `~/.linky/cache/revision-equipo/`.
+  Devuelve el texto exacto de cada mensaje; publicarlo es aparte (`TeamReviewPublisher`). Las etiquetas de líder
+  válidas (E7) las define el admin en la web y llegan a cada persona en `LINKY_ACCESS`.
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.
   Los inicios de sesión abren una ventana una vez; Calendar, Gmail, Chat y la renovación de Ripor corren sin ventana.
   En el servidor del área nunca se abre (`LINKY_NO_BROWSER`): Ripor usa la sesión que entrega la persona desde ripor.co, y Google la

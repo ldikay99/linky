@@ -4,6 +4,7 @@
 import { buildAlerts } from "../alerts/alerts.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { checkHuCeco, type HuCecoFinding } from "../azure/cecoHus.js";
+import { resolveLeaderTags } from "./reportCmd.js";
 import { checkSprintRules, type SprintFinding } from "../azure/sprintRules.js";
 import { findOrphanBrowsers } from "../browser/cleanup.js";
 import { browserForbidden, openSharedBrowser } from "../browser/shared.js";
@@ -94,14 +95,14 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
     let reglasSprint: Array<SprintFinding | HuCecoFinding> = [];
     try {
       const { organizationUrl, auth } = await resolveAzureAccess({ dataDir });
-      // A la vez. Las reglas del área (sprint: E5, A4, E8, A7; HU: centro de costo) fallan por separado de las Tasks.
+      // A la vez. Las reglas del área (sprint y Tasks sin sprint; HU: centro de costo) fallan por separado de las Tasks.
       const failed = (source: string) => (e: unknown) => {
         errores[source] = errorLine(e, 160);
         return [];
       };
       const [open, sprint, ceco] = await Promise.all([
         myOpenTasks({ organizationUrl, auth }),
-        checkSprintRules({ organizationUrl, auth, todayYmd: today, extraHolidays: rp?.extraHolidays }).then((r) => r.hallazgos, failed("sprint")),
+        checkSprintRules({ organizationUrl, auth, todayYmd: today, extraHolidays: rp?.extraHolidays, leaderTags: await resolveLeaderTags(null, dataDir) }).then((r) => r.hallazgos, failed("sprint")),
         checkHuCeco({ organizationUrl, auth }).catch(failed("ceco")),
       ]);
       tareas = open.filter((t) => t.category === "InProgress").map((t) => ({ id: t.id, titulo: t.title, desde: t.stateChangedAt }));
