@@ -372,11 +372,25 @@ export function createConnectors() {
     return c ? [`${c.name}: ${c.details.join(" ") || (c.state === "connected" ? "conectado" : "sin conectar")}`] : [];
   });
 
+  /** Lecturas del vencimiento que siguen en segundo plano (las pruebas y el apagado las esperan). */
+  const expiries = new Set<Promise<unknown>>();
+  const settled = () => Promise.allSettled([...expiries]).then(() => undefined);
+
+  /**
+   * Valida y guarda el token sin hacer esperar a la persona por el correo de Azure (leerlo puede tardar medio minuto): el
+   * vencimiento se lee después, en segundo plano y en su cola, solo si tiene Google conectado.
+   */
   async function connectAzure(user: UserRow, ws: Workspace, input: { organizationUrl: string; pat: string; primary: boolean }) {
-    const args = ["azure", "connect", "--org", input.organizationUrl.trim().replace(/\/$/, "")];
+    const org = input.organizationUrl.trim().replace(/\/$/, "");
+    const args = ["azure", "connect", "--org", org, "--no-mail"];
     if (input.primary) args.push("--primary");
     const r = await cli(ws, args, { timeoutMs: 180_000, env: { LINKY_AZURE_PAT_INPUT: input.pat.trim() } });
     invalidate(user, "azure", "dev");
+    if (r.ok && of(user).get("google")?.state === "connected") {
+      const later = serializedFor(user.id, () => cli(ws, ["azure", "expires", "--from-mail", "--org", org], { timeoutMs: 180_000 }));
+      expiries.add(later);
+      void later.then((x) => x.ok && invalidate(user, "azure"), () => undefined).finally(() => expiries.delete(later));
+    }
     return r;
   }
 
@@ -518,7 +532,7 @@ export function createConnectors() {
     return r;
   }
 
-  return { status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
+  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devDisconnect, saveProfile };
 }
 
 /** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */

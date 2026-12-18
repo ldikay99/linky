@@ -3,7 +3,9 @@
 ## De dónde sale la fecha
 
 1. `azure connect` la lee del correo que Azure envía al crear el token ("personal access token", remitente
-   `azuredevops@microsoft.com`) con la sesión de Google del navegador de Linky. No se le pregunta a la persona.
+   `azuredevops@microsoft.com`) con la sesión de Google del navegador de Linky. No se le pregunta a la persona. En la web
+   el token se valida y se guarda sin esperar el correo (`--no-mail`): la fecha se lee después, en segundo plano, si la
+   persona tiene Google conectado.
 2. `npm run linky -- azure expires --from-mail` la vuelve a leer para todas las organizaciones conectadas.
 3. Si la persona la sabe: `azure connect --expires YYYY-MM-DD` o `azure expires --org <url> --date YYYY-MM-DD`.
 

@@ -51,7 +51,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   const orgArg = a.arg("--org");
 
   if (sub === "connect") {
-    if (!orgArg) throw new Error("azure connect --org https://dev.azure.com/<org> [--primary] [--label <nombre>]");
+    if (!orgArg) throw new Error("azure connect --org https://dev.azure.com/<org> [--primary] [--label <nombre>] [--expires YYYY-MM-DD | --no-mail]");
     const organizationUrl = validateOrganizationUrl(orgArg).organizationUrl;
     // PAT: entrada oculta; en entornos sin TTY, variable explícita LINKY_AZURE_PAT_INPUT (no se persiste en disco).
     const fromEnv = process.env.LINKY_AZURE_PAT_INPUT?.trim();
@@ -67,9 +67,10 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
       { organizationUrl, auth: "pat", label: a.arg("--label"), expiresOn: a.arg("--expires") },
       { primary: a.has("--primary"), dataDir, newToken: true },
     );
-    // Vencimiento: si no se indicó, leerlo del correo que Azure envía al crear el token (sin preguntar).
+    // Vencimiento: si no se indicó, leerlo del correo que Azure envía al crear el token (sin preguntar). Con --no-mail lo
+    // lee después quien llama (la web, con `azure expires --from-mail`, sin hacer esperar a la persona).
     let vence = a.arg("--expires");
-    if (!vence) {
+    if (!vence && !a.has("--no-mail")) {
       try {
         const { applyPatExpiriesFromMail } = await import("./patMailCmd.js");
         vence = (await applyPatExpiriesFromMail(dataDir, organizationUrl)).actualizados[0]?.vence;
