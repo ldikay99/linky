@@ -11,7 +11,7 @@ import { Message } from "./Messages";
 
 const SUGGESTIONS: Array<{ icon: IconName; title: string; text: string }> = [
   { icon: "clock", title: "Revisa mi día", text: "Revisa todo lo que hice hoy y dime qué me falta registrar." },
-  { icon: "calendar", title: "Ripor del mes", text: "¿Qué días me faltan en Ripor este mes?" },
+  { icon: "calendar", title: "Días por registrar", text: "¿Qué días me faltan por registrar este mes?" },
   { icon: "boards", title: "Registrar en Azure", text: "Registra mi día de ayer en Azure con lo que hice." },
   { icon: "plug", title: "Mis conexiones", text: "Revisa el estado de mis conexiones." },
 ];

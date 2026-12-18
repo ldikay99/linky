@@ -328,8 +328,12 @@ La regla es una sola (`agent/lib/reminders/pending.ts`) y la usan el CLI, el MCP
   Colombia, solo días laborables), ejecuta `reminders` con sus propios conectores. Reintenta a los 30 minutos si una
   fuente falló y, mientras haya días abiertos, vuelve a revisar cada hora para quitarlos cuando el día queda completo.
   Una fuente que no responde no borra ni inventa recordatorios. El planificador se detiene con el servidor.
-- **Recordatorio.** Uno por persona y día. Al entrar, la franja sobre el chat muestra el día pendiente y **Registrar con
-  Linky** abre una conversación con el pedido ya escrito; registrar sigue pasando por preview y aprobación.
+- **Recordatorio.** Uno por persona y día. Al entrar, una línea sobre el chat dice cuántos días faltan y dónde («2 días por
+  registrar · Azure»); no empuja la conversación. Al pulsarla se abre encima la lista, con cada día, su fuente y
+  **Registrar con Linky**, que abre una conversación con el pedido ya escrito; registrar sigue pasando por preview y
+  aprobación. La **X** la oculta por hoy (vuelve sola si cambian los días pendientes) y **Escape** cierra la lista.
+  La pregunta del chat sobre Ripor del mes (`ripor_month`) trae aparte lo que falta en Azure con la misma regla, para
+  que el asistente nunca diga «completo» de una fuente sin contar lo de la otra.
   **Avisos**, en la barra lateral, activa o apaga el aviso, cambia la hora y permite **Revisar ahora**.
 - **Administración.** **Personas → Registro diario** muestra por persona cuántos días tiene pendientes y cuáles (sin
   el contenido de sus registros). Solo lectura: nada escribe en Azure ni en Ripor ni se envía fuera de la web.

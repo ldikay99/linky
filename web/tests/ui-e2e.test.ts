@@ -425,9 +425,11 @@ describe("recordatorio del registro diario en la interfaz (navegador sin ventana
 
     const banner = page.getByRole("status", { name: "Recordatorio del registro diario" });
     await banner.waitFor({ timeout: 30_000 });
-    await banner.getByText("Te faltan 2 días por registrar este mes").waitFor();
-    await banner.getByText("miércoles 4 de noviembre").waitFor();
+    await banner.getByText("2 días por registrar").waitFor();
     await shot(page, "recordatorio-1-franja");
+    await banner.getByRole("button", { name: /Ver los días/ }).click();
+    await banner.getByText("miércoles 4 de noviembre").waitFor();
+    await shot(page, "recordatorio-1-franja-abierta");
 
     await banner.getByRole("button", { name: "Registrar con Linky" }).last().click();
     await until("el pedido del recordatorio", () => sent.length === 1, 30_000);

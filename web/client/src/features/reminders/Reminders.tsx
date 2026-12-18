@@ -85,44 +85,116 @@ function Sources({ item }: { item: ReminderItem }) {
   );
 }
 
-const SHOWN = 3;
+const HIDE_KEY = "linky.recordatorios.oculto";
+/** El día de hoy en el equipo de la persona (AAAA-MM-DD). */
+const localDay = () => new Date().toLocaleDateString("en-CA");
+/** Qué días y de qué fuente: si cambia, lo que se ocultó ya no es lo mismo y la franja vuelve. */
+const keyOf = (items: ReminderItem[]) => items.map((r) => `${r.day}:${r.reasons.join("+")}`).join(",");
 
-/** Franja sobre el chat: solo aparece si hay días pendientes y desaparece sola cuando el día queda completo. */
+function hiddenKey(): string | null {
+  try {
+    const v = JSON.parse(localStorage.getItem(HIDE_KEY) ?? "null") as { day?: string; key?: string } | null;
+    return v?.day === localDay() ? (v.key ?? null) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Las fuentes de todos los días juntas ("Azure", "Ripor y Azure"), en el orden de siempre. */
+function allSources(items: ReminderItem[]): string {
+  const set = new Set(items.flatMap((r) => r.reasons));
+  return (["ripor", "azure"] as const).filter((s) => set.has(s)).map((s) => SOURCE[s]).join(" y ");
+}
+
+/**
+ * Franja sobre el chat: una sola línea discreta («2 días por registrar · Azure») que no empuja la conversación. Al pulsarla
+ * se abre encima, con cada día y su botón. Se oculta por hoy y vuelve si cambian los días pendientes; desaparece sola
+ * cuando el día queda completo.
+ */
 export function ReminderBanner({ state, onRegister, onOpenSettings }: { state: RemindersState; onRegister: (prompt: string) => void; onOpenSettings: () => void }) {
-  const [expanded, setExpanded] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [hidden, setHidden] = useState<string | null>(hiddenKey);
+  const root = useRef<HTMLElement>(null);
   const { view } = state;
-  if (!view?.enabled || !view.reminders.length) return null;
-  const items = expanded ? view.reminders : view.reminders.slice(0, SHOWN);
-  const rest = view.reminders.length - items.length;
+  const shown = Boolean(view?.enabled && view.reminders.length);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => !root.current?.contains(e.target as Node) && setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.stopPropagation();
+      setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown, true);
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      document.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  if (!view || !shown) return null;
+  const key = keyOf(view.reminders);
+  if (hidden === key) return null;
   const n = view.reminders.length;
+  const hide = () => {
+    try {
+      localStorage.setItem(HIDE_KEY, JSON.stringify({ day: localDay(), key }));
+    } catch {
+      /* sin almacenamiento: se oculta solo mientras la página siga abierta */
+    }
+    setOpen(false);
+    setHidden(key);
+  };
+  const title = n === 1 ? `Falta registrar el ${view.reminders[0].label}` : `${n} días por registrar`;
   return (
-    <section className="reminder" role="status" aria-label="Recordatorio del registro diario">
-      <span className="reminder__icon">
-        <Icon name="bell" size={18} />
-      </span>
-      <div className="reminder__body">
-        <p className="reminder__title">{n === 1 ? `Te falta registrar el ${view.reminders[0].label}` : `Te faltan ${n} días por registrar este mes`}</p>
-        <ul className="reminder__days">
-          {items.map((r) => (
-            <li key={r.id}>
-              <span className="reminder__day">{r.label}</span>
-              <Sources item={r} />
-              <Button size="sm" variant="primary" icon="arrowRight" onClick={() => onRegister(r.prompt)}>
-                Registrar con Linky
-              </Button>
-            </li>
-          ))}
-        </ul>
-        {rest > 0 && (
-          <button type="button" className="reminder__more" onClick={() => setExpanded(true)}>
-            Ver {rest} más
-          </button>
-        )}
+    <section ref={root} className={`reminder ${open ? "is-open" : ""}`} role="status" aria-label="Recordatorio del registro diario">
+      <div className="reminder__bar">
+        <span className="reminder__icon">
+          <Icon name="bell" size={14} />
+        </span>
+        <button type="button" className="reminder__summary" aria-expanded={open} aria-label={`Ver los días por registrar: ${title}`} onClick={() => setOpen((v) => !v)}>
+          <span className="reminder__title">{title}</span>
+          <span className="reminder__where">{allSources(view.reminders)}</span>
+          <span className="reminder__chev">
+            <Icon name="chevronDown" size={14} />
+          </span>
+        </button>
+        <IconButton icon="x" size="sm" label="Ocultar por hoy" side="bottom" onClick={hide} />
       </div>
-      <div className="reminder__actions">
-        <IconButton icon="refresh" size="sm" label="Revisar de nuevo" side="bottom" onClick={() => void state.check()} disabled={state.checking} />
-        <IconButton icon="sliders" size="sm" label="Configurar recordatorios" side="bottom" onClick={onOpenSettings} />
-      </div>
+      {open && (
+        <div className="reminder__pop">
+          <ul className="reminder__days">
+            {view.reminders.map((r) => (
+              <li key={r.id}>
+                <span className="reminder__day">{r.label}</span>
+                <Sources item={r} />
+                <Button
+                  size="sm"
+                  variant="primary"
+                  icon="arrowRight"
+                  onClick={() => {
+                    setOpen(false);
+                    onRegister(r.prompt);
+                  }}
+                >
+                  Registrar con Linky
+                </Button>
+              </li>
+            ))}
+          </ul>
+          <div className="reminder__foot">
+            <span className="reminder__checked">{view.checkedAt ? `Revisado ${when(view.checkedAt)}` : ""}</span>
+            <Button size="sm" variant="ghost" icon="refresh" loading={state.checking} onClick={() => void state.check()}>
+              Revisar de nuevo
+            </Button>
+            <Button size="sm" variant="ghost" icon="sliders" onClick={() => (setOpen(false), onOpenSettings())}>
+              Configurar
+            </Button>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -390,7 +390,7 @@ npm run linky -- ripor month --suggest         # días laborables pendientes del
 npm run linky -- ripor preview --auto --date <día pendiente>
 ```
 
-En el chat: «¿Qué me falta en Ripor este mes?». Se registra un día a la vez, cada uno con su aprobación. Sábados,
+En el chat: «¿Qué me falta en Ripor este mes?». Linky también te dice si en Azure falta algo. Se registra un día a la vez, cada uno con su aprobación. Sábados,
 domingos y festivos de Colombia no se exigen; si trabajaste uno, pídelo para esa fecha.
 
 <p align="center">
@@ -688,7 +688,7 @@ Linky, aparece una tarjeta. Un recordatorio se queda hasta que lo atiendas o lo 
   y festivos no se exigen. Solo lee: nada se registra sin tu aprobación.
 - **Días pendientes** muestra cada día con **Registrar con Linky**, que abre el chat con el pedido escrito. **Revisar
   ahora** vuelve a mirar Ripor y Azure.
-- Al entrar al chat también aparece una franja con el día pendiente.
+- Al entrar al chat también aparece una línea («2 días por registrar · Azure»): al pulsarla ves cada día y su botón; la **X** la oculta por hoy.
 
 **En tu equipo (CLI o MCP).** `npm run linky -- reminders` (`linky_reminders`) devuelve los días pendientes y el texto
 del recordatorio. Solo lee. Para recibir el aviso cada tarde, programa esta orden desde la carpeta de Linky:
