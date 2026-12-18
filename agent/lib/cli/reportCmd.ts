@@ -7,6 +7,7 @@
  */
 import { checkHuCeco, type HuCecoFinding } from "../azure/cecoHus.js";
 import { createFakeAzure, DEMO_ORG } from "../azure/fakeHttp.js";
+import { mapLimited } from "../azure/http.js";
 import { readSprintHours } from "../azure/sprintHours.js";
 import { checkSprintRules, type SprintRulesReport } from "../azure/sprintRules.js";
 import { buildHoursReport, daysInRange } from "../report/hours.js";
@@ -62,16 +63,22 @@ async function runRulesReport(a: Argv, dataDir?: string): Promise<void> {
   });
 }
 
-/** Horas reportadas en Ripor por día, de `days` (lecturas de a 6). */
-async function riporHoursByDay(days: string[], dataDir?: string): Promise<Record<string, number>> {
+/** Días de Ripor que se leen a la vez. */
+const RIPOR_PARALLEL = 6;
+
+type RiporAdapter = Awaited<ReturnType<typeof openRiporHttpFresh>>["adapter"];
+
+/** Abre Ripor (sesión comprobada o renovada); va a la par con la lectura de Azure. */
+async function openRipor(dataDir?: string): Promise<RiporAdapter> {
   const profile = requireRiporSetup(await loadRiporProfile(dataDir));
-  const { adapter } = await openRiporHttpFresh(profile);
+  return (await openRiporHttpFresh(profile)).adapter;
+}
+
+/** Horas reportadas en Ripor por día, de `days` (de a RIPOR_PARALLEL). */
+async function riporHoursByDay(adapter: RiporAdapter, days: string[]): Promise<Record<string, number>> {
   const out: Record<string, number> = {};
-  for (let i = 0; i < days.length; i += 6) {
-    const chunk = days.slice(i, i + 6);
-    const res = await Promise.all(chunk.map((d) => adapter.reportsForDate(d)));
-    chunk.forEach((d, k) => (out[d] = res[k].reduce((s, r) => s + (Number.isFinite(r.hours) ? r.hours : 0), 0)));
-  }
+  const res = await mapLimited(days, (d) => adapter.reportsForDate(d), RIPOR_PARALLEL);
+  days.forEach((d, k) => (out[d] = res[k].reduce((s, r) => s + (Number.isFinite(r.hours) ? r.hours : 0), 0)));
   return out;
 }
 
@@ -82,20 +89,30 @@ export async function runReportCommand(sub: string | undefined, a: Argv, dataDir
   const sprintArg = a.arg("--sprint");
   const access = await resolveAzureAccess({ org: a.arg("--org"), dataDir });
 
+  // Ripor se abre ya y sus días se leen apenas Azure dice las fechas del sprint, mientras Azure lee el historial de las Tasks.
+  const errores: Record<string, string> = {};
+  const ripor = openRipor(dataDir);
+  ripor.catch(() => undefined);
+  let riporJob: Promise<Record<string, number> | null> | undefined;
+  const readRipor = (start: string, finish: string) =>
+    ripor
+      .then((adapter) => riporHoursByDay(adapter, daysInRange(start, finish < today ? finish : today)))
+      .catch((e: unknown) => {
+        errores.ripor = errorLine(e, 200);
+        return null;
+      });
+
   let azure;
   try {
-    azure = await readSprintHours({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: today, sprint: sprintArg });
+    azure = await readSprintHours({ organizationUrl: access.organizationUrl, auth: access.auth, todayYmd: today, sprint: sprintArg, onSprint: (s) => (riporJob = readRipor(s.start, s.finish)) });
   } catch (e) {
+    await Promise.allSettled([ripor, riporJob]); // nada de Ripor queda a medias al salir
     throw new LinkyError(`No se pudo leer el sprint en Azure: ${errorLine(e, 200)}`, "npm run linky -- doctor");
   }
 
   const { start, finish } = azure.sprint;
-  const errores: Record<string, string> = {};
   const riporProfile = await loadRiporProfile(dataDir);
-  const riporByDay = await riporHoursByDay(daysInRange(start, finish < today ? finish : today), dataDir).catch((e: unknown) => {
-    errores.ripor = errorLine(e, 200);
-    return null;
-  });
+  const riporByDay = await (riporJob ?? readRipor(start, finish));
 
   const core = buildHoursReport({
     start,

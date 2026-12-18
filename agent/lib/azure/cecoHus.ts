@@ -136,12 +136,21 @@ export type HuCecoFinding = {
  */
 export async function checkHuCeco(input: { organizationUrl: string; auth: AzureCredentials; project?: string; fetchImpl?: typeof fetch }): Promise<HuCecoFinding[]> {
   const az = createAzureReader(input);
-  const mine = (await candidateParentHus(input)).filter((h) => h.tusTasks > 0 && /^HU[_-]/i.test(h.titulo));
+  // Las HU de cada proyecto se leen apenas se sabe en qué proyectos trabaja, a la vez que se buscan sus HU.
+  const read = new Map<string, Promise<HuRow[]>>();
+  const husOf = (p: string) => {
+    const known = read.get(p) ?? read.set(p, projectHus(az, p)).get(p)!;
+    known.catch(() => undefined);
+    return known;
+  };
+  const onProjects = (list: string[]) => list.filter((p) => !input.project || p === input.project).forEach(husOf);
+  const mine = (await candidateParentHus({ ...input, onProjects })).filter((h) => h.tusTasks > 0 && /^HU[_-]/i.test(h.titulo));
   if (!mine.length) return [];
   const projects = [...new Set(mine.map((h) => h.proyecto))].filter((p) => !input.project || p === input.project);
+  const everyProject = await Promise.all(projects.map(husOf));
   const out: HuCecoFinding[] = [];
-  for (const p of projects) {
-    const all = await projectHus(az, p);
+  for (const [i, p] of projects.entries()) {
+    const all = everyProject[i];
     const counts = validCodeCounts(all);
     const area = areaCecoFromProject(p);
     const bad = mine

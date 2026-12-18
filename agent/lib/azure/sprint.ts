@@ -122,36 +122,39 @@ export async function readSprintTasks(input: {
     projects = [...new Set(batch.map((w) => String(w.fields["System.TeamProject"] ?? "")).filter(Boolean))];
   }
   const { sprints, avisos } = await currentSprints(az, projects, input.todayYmd, input.sprint);
-  const out: SprintSnapshot[] = [];
-  for (const sprint of sprints) {
-    const ids = await az.wiqlIds(
-      "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
-        `AND [System.IterationPath] = ${wiqlText(sprint.path)} ORDER BY [System.Id]`,
-    );
-    const core = ["System.Title", "System.State", "System.TeamProject", "System.IterationPath", START_DATE_REF, TARGET_DATE_REF];
-    // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
-    let deliveryField = true;
-    const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => {
-      deliveryField = false;
-      return az.workItemsBatch(ids, core);
-    });
-    const cats = await az.stateCategories(sprint.project, "Task").catch(() => new Map<string, string>());
-    const tasks = rows
-      .map<SprintTask>((w) => ({
-        id: w.id,
-        rev: w.rev,
-        title: String(w.fields["System.Title"] ?? ""),
-        state: String(w.fields["System.State"] ?? ""),
-        category: cats.get(String(w.fields["System.State"])) ?? "",
-        project: sprint.project,
-        iteration: sprint.path,
-        start: fieldYmd(w.fields[START_DATE_REF]),
-        target: fieldYmd(w.fields[TARGET_DATE_REF]),
-        delivered: fieldYmd(w.fields[DELIVERY_DATE_REF]),
-        url: az.editUrl(sprint.project, w.id),
-      }))
-      .filter((t) => !/removed/i.test(t.category));
-    out.push({ sprint, tasks, deliveryField });
-  }
+  // Cada sprint (uno por proyecto) a la vez, y en cada uno los estados del proyecto mientras se leen sus Tasks.
+  const out = await Promise.all(
+    sprints.map(async (sprint): Promise<SprintSnapshot> => {
+      const categories = az.stateCategories(sprint.project, "Task").catch(() => new Map<string, string>());
+      const ids = await az.wiqlIds(
+        "SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] = @Me AND [System.WorkItemType] = 'Task' " +
+          `AND [System.IterationPath] = ${wiqlText(sprint.path)} ORDER BY [System.Id]`,
+      );
+      const core = ["System.Title", "System.State", "System.TeamProject", "System.IterationPath", START_DATE_REF, TARGET_DATE_REF];
+      // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
+      let deliveryField = true;
+      const rows = await az.workItemsBatch(ids, [...core, DELIVERY_DATE_REF]).catch(() => {
+        deliveryField = false;
+        return az.workItemsBatch(ids, core);
+      });
+      const cats = await categories;
+      const tasks = rows
+        .map<SprintTask>((w) => ({
+          id: w.id,
+          rev: w.rev,
+          title: String(w.fields["System.Title"] ?? ""),
+          state: String(w.fields["System.State"] ?? ""),
+          category: cats.get(String(w.fields["System.State"])) ?? "",
+          project: sprint.project,
+          iteration: sprint.path,
+          start: fieldYmd(w.fields[START_DATE_REF]),
+          target: fieldYmd(w.fields[TARGET_DATE_REF]),
+          delivered: fieldYmd(w.fields[DELIVERY_DATE_REF]),
+          url: az.editUrl(sprint.project, w.id),
+        }))
+        .filter((t) => !/removed/i.test(t.category));
+      return { sprint, tasks, deliveryField };
+    }),
+  );
   return { sprints: out, avisos, projects };
 }

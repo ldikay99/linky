@@ -3,12 +3,16 @@
  * sesión vencida, cambio de página, alternativa de la vista del día y cierre del navegador.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { deflateRawSync } from "node:zlib";
 import { asGoogleError, GoogleReadError, isSignedOutUrl, retryGoogle } from "../agent/lib/browser/googleRead.js";
 import { chipHasTime, eventsFromChips, parseEventChip, parseTimeRange } from "../agent/lib/calendar/agenda.js";
 import { readCalendarDay } from "../agent/lib/calendar/export.js";
 import { gmailDay } from "../agent/lib/mail/gmail.js";
 import { isServiceLoaded } from "../agent/lib/cli/googleCmd.js";
+import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
+import { tempDir } from "./support/tempDir.js";
 
 const SIGNIN = "https://accounts.google.com/v3/signin/identifier?continue=x";
 const DAY = "2026-11-23";
@@ -373,6 +377,34 @@ describe("readCalendarDay", () => {
     expect(err.kind).toBe("lenta");
     expect(err.message).toMatch(/^Calendar: Google no respondió a tiempo \(exportación y vista del día\)/);
     expect(state.closed).toBe(1);
+  });
+
+  it("el día leído con el navegador se guarda unos minutos: no vuelve a abrirlo y aplica las reglas de ahora", async () => {
+    const dataDir = await tempDir();
+    const store = Object.assign(createFakeSecretStore(), { backend: "keyring" as const }); // guarda entre lecturas, como el llavero
+    let opened = 0;
+    const read = async (rules?: { version: 1; meetings: string[]; ignore: string[] }, more?: { otherDays: string[] }) => {
+      const { ctx } = fakeContext({ responses: [OK] });
+      const open = async () => (opened++, ctx as unknown as import("playwright-core").BrowserContext);
+      return readCalendarDay({ dateYmd: DAY, dataDir, timeZone: "America/Bogota", rules, ...more, deps: { ...deps(ctx).deps, openBrowser: open, dayCache: store } });
+    };
+    const first = await read();
+    expect(first.events[0].reunion).toBeNull();
+    // En disco va cifrado: ni el título ni el enlace de la reunión se leen en el archivo.
+    const saved = readFileSync(path.join(dataDir, "calendar-dia.json"), "utf8");
+    expect(saved).not.toMatch(/seguimiento|meet\.google/);
+    advance(60_000);
+    // Otra lectura del mismo día un minuto después: sin navegador, y la reunión que la persona confirmó ya cuenta.
+    const again = await read({ version: 1, meetings: ["reunion de seguimiento"], ignore: [] });
+    expect(opened).toBe(1);
+    expect(again.fuente).toBe("exportacion");
+    expect(again.events.map((e) => [e.title, e.reunion])).toEqual([["Reunión de seguimiento", true]]);
+    // Otro pedido (más días) es otra lectura; y pasados los minutos, se vuelve a leer.
+    await read(undefined, { otherDays: ["2026-11-20"] });
+    expect(opened).toBe(2);
+    advance(5 * 60_000);
+    await read();
+    expect(opened).toBe(3);
   });
 
   it("la vista del día cambió (eventos sin hora legible): lo dice en vez de devolver un día vacío", async () => {

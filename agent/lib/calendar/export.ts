@@ -29,8 +29,9 @@ import { holidayName } from "../ripor/holidays.js";
 import { workTimeZone } from "../planning/schedule.js";
 import { googleCalendarDays, googleLink, type GoogleLink } from "../google/api.js";
 import { bridgeCalendarDay, bridgeNotice, loadBridge } from "../google/bridge.js";
-import { openSecretStore } from "../security/secretStore.js";
+import { openSecretStore, type SecretStore } from "../security/secretStore.js";
 import { fetchIcal, loadIcalAddress, type IcalAddress } from "./ical.js";
+import { cachedCalendarDay, calendarCacheKey, rememberCalendarDay } from "./dayCache.js";
 
 const EXPORT_URL = "https://calendar.google.com/calendar/exporticalzip";
 
@@ -179,6 +180,8 @@ export type CalendarDeps = BrowserDeps & {
   fetch?: typeof fetch;
   /** Cuenta conectada por OAuth (por defecto, la de la persona; con otras dependencias simuladas, ninguna). */
   google?: () => Promise<GoogleLink | null>;
+  /** Almacén con la clave del día guardado unos minutos (sin dependencias simuladas, el de la persona). */
+  dayCache?: SecretStore;
 };
 
 type ReadInput = {
@@ -202,6 +205,12 @@ export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
   const deps = input.deps ?? {};
   const api = await readByApi(input).catch((e) => readIcalInstead(e, input));
   if (api) return api;
+  // Lo leído con el navegador hace unos minutos sirve igual (dayCache.ts); con dependencias simuladas, solo si traen su almacén.
+  const cache = input.deps ? (deps.dayCache ?? null) : await openSecretStore().catch(() => null);
+  const key = calendarCacheKey(input);
+  const now = deps.now ?? Date.now;
+  const saved = cache ? await cachedCalendarDay(cache, input.dataDir, key, input.rules, now()) : null;
+  if (saved) return saved;
   let context: Ctx;
   try {
     context = await (deps.openBrowser ?? openSharedBrowser)({ headless: true, dataDir: input.dataDir });
@@ -209,7 +218,9 @@ export async function readCalendarDay(input: ReadInput): Promise<CalendarDay> {
     return readIcalInstead(e, input);
   }
   try {
-    return await readWithBrowser(context, input);
+    const day = await readWithBrowser(context, input);
+    if (cache) await rememberCalendarDay(cache, input.dataDir, key, day, now());
+    return day;
   } catch (e) {
     if (e instanceof GoogleReadError && e.kind === "sesion") return readIcalInstead(e, input);
     throw e;

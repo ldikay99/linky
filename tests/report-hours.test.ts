@@ -223,6 +223,14 @@ describe("readSprintHours: horas de Azure por día", () => {
     expect(r.avisos.join(" ")).toMatch(/2 h de estas Tasks se registraron fuera de las fechas del sprint/);
   });
 
+  it("dice las fechas del sprint apenas las sabe, antes de leer el historial de las Tasks (Ripor se lee a la vez)", async () => {
+    const { fetchImpl, calls } = fakeAzure();
+    let seen: { start: string; finish: string; updatesBefore: number } | null = null;
+    await readSprintHours({ organizationUrl: ORG, auth, todayYmd: "2026-12-10", fetchImpl, onSprint: (s) => (seen = { start: s.start, finish: s.finish, updatesBefore: calls.filter((c) => /\/updates/.test(c)).length }) });
+    expect(seen).toEqual({ ...SPRINT, updatesBefore: 0 });
+    expect(calls.some((c) => /\/updates/.test(c))).toBe(true);
+  });
+
   it("un sprint que no existe es un error que lo dice", async () => {
     const { fetchImpl } = fakeAzure();
     await expect(readSprintHours({ organizationUrl: ORG, auth, todayYmd: "2026-12-10", sprint: "Sprint 99", fetchImpl })).rejects.toThrow(/no tiene un sprint llamado Sprint 99/);

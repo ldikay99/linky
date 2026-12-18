@@ -35,18 +35,18 @@ export async function readSprintHours(input: {
   projects?: string[];
   timeZone?: string;
   fetchImpl?: typeof fetch;
+  /** Se llama apenas se conocen las fechas del sprint, antes de leer el historial de cada Task (para leer otra fuente a la vez). */
+  onSprint?: (sprint: SprintInfo) => void;
 }): Promise<SprintHours> {
   const timeZone = input.timeZone ?? workTimeZone();
   const az = createAzureReader(input);
   const [{ authenticatedUser: me }, { sprints, avisos, projects }] = await Promise.all([az.connectionData(), readSprintTasks(input)]);
 
   const list: SprintListItem[] = [];
-  for (const p of projects) {
-    try {
-      for (const s of await projectIterations(az, p)) if (s.start <= input.todayYmd) list.push({ nombre: s.name, proyecto: p, inicio: s.start, fin: s.finish, actual: input.todayYmd <= s.finish });
-    } catch {
-      /* el aviso de readSprintTasks ya dice que no se leyeron los sprints de ese proyecto */
-    }
+  // Ya leídas por readSprintTasks (con la red real se piden una sola vez por comando).
+  const iterations = await Promise.all(projects.map((p) => projectIterations(az, p).catch(() => [] as SprintInfo[])));
+  for (const [i, p] of projects.entries()) {
+    for (const s of iterations[i]) if (s.start <= input.todayYmd) list.push({ nombre: s.name, proyecto: p, inicio: s.start, fin: s.finish, actual: input.todayYmd <= s.finish });
   }
   const sprintsDisponibles = list.sort((a, b) => b.inicio.localeCompare(a.inicio)).slice(0, 12);
 
@@ -56,13 +56,18 @@ export async function readSprintHours(input: {
   const start = sprints.map((s) => s.sprint.start).sort()[0];
   const finish = sprints.map((s) => s.sprint.finish).sort().at(-1)!;
   const sprint: SprintInfo = { ...sprints[0].sprint, start, finish };
+  input.onSprint?.(sprint);
   if (sprints.length > 1) avisos.push(`El sprint está en ${sprints.length} proyectos (${sprints.map((s) => s.sprint.project).join(", ")}): las horas se suman.`);
 
   const azureByDay: Record<string, number> = {};
   const tasks: SprintTaskHours[] = [];
   let outside = 0;
+  // El historial de todas las Tasks (de todos los proyectos) en una sola cola.
+  const all = sprints.flatMap((snap) => snap.tasks);
+  const read = await mapLimited(all, (t) => az.get<{ value: Update[] }>(`/_apis/wit/workItems/${t.id}/updates?api-version=7.1`));
+  let at = 0;
   for (const snap of sprints) {
-    const history = await mapLimited(snap.tasks, (t) => az.get<{ value: Update[] }>(`/_apis/wit/workItems/${t.id}/updates?api-version=7.1`));
+    const history = read.slice(at, (at += snap.tasks.length));
     snap.tasks.forEach((t, k) => {
       let total = 0;
       for (const u of history[k].value) {

@@ -158,9 +158,10 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
   });
 
   const [ripor, azure, browser] = await Promise.all([riporJob, azureJob, browserJob]);
+  // Después de lo demás: un navegador que abrió este mismo comando no es huérfano.
   let huerfanos = 0;
   try {
-    huerfanos = findOrphanBrowsers(dataDir).length;
+    huerfanos = (await findOrphanBrowsers(dataDir)).length;
   } catch (e) {
     errores.procesos = errorLine(e, 160);
   }

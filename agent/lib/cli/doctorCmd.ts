@@ -4,6 +4,11 @@
  * Las comprobaciones corren a la vez y salen siempre en el mismo orden: el total es lo que tarde la más lenta.
  */
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
+import { stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { AzureSessionExpiredError } from "../azure/client.js";
@@ -77,7 +82,7 @@ async function attempt(area: string, fn: () => Promise<Omit<Check, "area">>): Pr
  * Sesión de Ripor comprobada contra Ripor. Vencida, se renueva sola con la sesión de Google del navegador de Linky; sin
  * abrirlo (`browser: false`) solo se dice si esa renovación será posible.
  */
-async function checkRiporSession(dataDir: string | undefined, browser: boolean): Promise<Omit<Check, "area">> {
+async function checkRiporSession(dataDir: string | undefined, browser: boolean, beforeBrowser?: Promise<unknown> | null): Promise<Omit<Check, "area">> {
   const store = await resolveRiporSecretStore();
   const s = describeRiporSession(await loadRiporSession(store));
   const fix = "npm run linky -- ripor login";
@@ -92,6 +97,7 @@ async function checkRiporSession(dataDir: string | undefined, browser: boolean):
     if (falloDe(e) !== "vencida") return { ...good, ok: false, detail: `Ripor no respondió: ${errorLine(e, 160)}`, fallo: "sin_respuesta" };
     // Sin navegador, sin sesión de Google o si Ripor pide algo más, no se puede renovar: entonces sí venció.
     if (browser) {
+      await beforeBrowser;
       const renewed = await import("./riporHttp.js").then((m) => m.openRiporHttpFresh(profile)).then(() => true, () => false);
       if (renewed) return good;
     } else if ((await lastGoogleSession(dataDir))?.ok) return { ...good, detail: "sesión vencida; se renueva sola con tu sesión de Google al usarla" };
@@ -114,7 +120,8 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
     if (!browserForbidden()) {
       checks.push(
         attempt("navegador", async () => {
-          await import("playwright-core");
+          // Solo se ubica: cargarlo ocupa el proceso un segundo y no hace falta para saber que está instalado.
+          createRequire(import.meta.url).resolve("playwright-core");
           return { ok: true, detail: "playwright-core instalado (solo para logins y Google)" };
         }),
       );
@@ -127,6 +134,17 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
       }),
     );
   }
+
+  // Procesos huérfanos (navegadores de Linky que quedaron vivos). Empieza ya y corre a la vez que lo demás; lo que abre
+  // un navegador espera a que termine: ese navegador es de este comando y no debe contarse como huérfano.
+  const processes = want("avisos")
+    ? attempt("procesos", async () => {
+        const orphans = await findOrphanBrowsers(opts.dataDir);
+        return orphans.length
+          ? { ok: false, detail: `${orphans.length} navegador(es) de Linky huérfanos`, fix: "npm run linky -- cleanup" }
+          : { ok: true, detail: "sin navegadores huérfanos" };
+      })
+    : null;
 
   const reg = await loadAzureOrgs(opts.dataDir);
   if (want("azure")) {
@@ -191,20 +209,11 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
         ? { area: "ripor setup", ok: true, detail: `${rp.areaProject?.label} · ${rp.defaultTaskLabel} · ${rp.defaultTransport?.label}` }
         : { area: "ripor setup", ok: false, detail: "Sin setup de Ripor", fix: "npm run linky -- ripor catalog --from-date <día ya reportado> && ripor setup --answers …", fallo: "falta" },
     );
-    checks.push(attempt("ripor sesión", () => checkRiporSession(opts.dataDir, !opts.skipBrowser)));
+    checks.push(attempt("ripor sesión", () => checkRiporSession(opts.dataDir, !opts.skipBrowser, processes)));
     const journal = riporJournalBlocksMutations(await loadRiporJournal(opts.dataDir));
     checks.push({ area: "ripor journal", ok: !journal.blocked, detail: journal.blocked ? journal.reason! : "sin operaciones pendientes", ...(journal.blocked ? { fix: "npm run linky -- ripor reconcile", fallo: "revisar" as const } : {}) });
   }
 
-  // Procesos huérfanos (navegadores de Linky que quedaron vivos).
-  const processes = want("avisos")
-    ? attempt("procesos", async () => {
-        const orphans = findOrphanBrowsers(opts.dataDir);
-        return orphans.length
-          ? { ok: false, detail: `${orphans.length} navegador(es) de Linky huérfanos`, fix: "npm run linky -- cleanup" }
-          : { ok: true, detail: "sin navegadores huérfanos" };
-      })
-    : null;
   if (processes) checks.push(processes);
 
   // Google: Calendar por la dirección iCal (sin navegador) y la sesión del navegador (Gmail, Chat, Calendar completo).
@@ -350,6 +359,22 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
   return { ok: done.filter((c) => !informative.has(c.area) && !c.area.startsWith("github ")).every((c) => c.ok), checks: done };
 }
 
+/** Entre una consulta al repo remoto y la siguiente: `git fetch` tarda unos segundos y en la web lo pide cada persona. */
+const FETCH_EVERY_MS = 10 * 60_000;
+
+/**
+ * Trae lo nuevo del remoto si la última vez fue hace más de FETCH_EVERY_MS (marca en la carpeta temporal, por copia de
+ * Linky). Lo que falta por traer se cuenta siempre contra lo último traído.
+ */
+export async function fetchAtMostEvery(root: string, fetchNow: () => Promise<unknown>): Promise<boolean> {
+  const mark = path.join(os.tmpdir(), `linky-fetch-${createHash("sha256").update(root).digest("hex").slice(0, 12)}`);
+  const last = await stat(mark).then((s) => s.mtimeMs, () => 0);
+  if (Date.now() - last < FETCH_EVERY_MS) return false;
+  await fetchNow();
+  await writeFile(mark, "").catch(() => undefined);
+  return true;
+}
+
 /** ¿Hay arreglos nuevos de Linky en el repo remoto? (quien clonó no se entera solo). Solo lectura: git fetch. */
 export async function linkyUpdateCheck(): Promise<Check> {
   const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -360,7 +385,7 @@ export async function linkyUpdateCheck(): Promise<Check> {
     return { area: "linky", ok: true, detail: "sin rama remota que seguir (no se comprueban actualizaciones)" };
   }
   try {
-    await git(["fetch", "--quiet"]);
+    await fetchAtMostEvery(root, () => git(["fetch", "--quiet"]));
     const behind = Number(await git(["rev-list", "--count", "HEAD..@{u}"], 5_000));
     return behind > 0
       ? { area: "linky", ok: false, detail: `Hay ${behind} cambio(s) nuevo(s) de Linky (arreglos y mejoras)`, fix: "git pull && npm install (con aprobación de la persona)" }

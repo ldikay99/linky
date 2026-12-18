@@ -3,9 +3,10 @@
  * Solo toca procesos que usan EL PERFIL DE LINKY; nunca el navegador personal de la persona.
  * Windows, macOS y Linux.
  */
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { access, rm } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
 import { linkyDataDir } from "../security/paths.js";
 import { openBrowserCount, sharedBrowserProfileDir } from "./shared.js";
 
@@ -17,10 +18,14 @@ function linkyProfileDirs(dataDir?: string): string[] {
   );
 }
 
-/** Lista procesos (pid, nombre, línea de comando) del sistema. */
-function listProcesses(): Array<{ pid: number; name: string; cmd: string }> {
+/**
+ * Lista procesos (pid, nombre, línea de comando) del sistema. En Windows, PowerShell tarda de 1 a 4 s: se espera sin
+ * detener el proceso, así las demás comprobaciones (Azure, Ripor) avanzan mientras tanto.
+ */
+async function listProcesses(): Promise<Array<{ pid: number; name: string; cmd: string }>> {
+  const run = promisify(execFile);
   if (process.platform === "win32") {
-    const json = execFileSync(
+    const { stdout: json } = await run(
       "powershell.exe",
       [
         "-NoProfile",
@@ -37,7 +42,7 @@ function listProcesses(): Array<{ pid: number; name: string; cmd: string }> {
     const parsed = JSON.parse(clean) as Array<{ ProcessId: number; Name: string; CommandLine: string }> | { ProcessId: number; Name: string; CommandLine: string };
     return (Array.isArray(parsed) ? parsed : [parsed]).map((p) => ({ pid: p.ProcessId, name: p.Name, cmd: p.CommandLine }));
   }
-  const out = execFileSync("ps", ["-axo", "pid=,comm=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  const { stdout: out } = await run("ps", ["-axo", "pid=,comm=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
   return out
     .split("\n")
     .map((l) => /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(l))
@@ -46,9 +51,9 @@ function listProcesses(): Array<{ pid: number; name: string; cmd: string }> {
 }
 
 /** Procesos de navegador que usan el perfil de Linky (excluye este proceso). */
-export function findOrphanBrowsers(dataDir?: string): OrphanProcess[] {
+export async function findOrphanBrowsers(dataDir?: string): Promise<OrphanProcess[]> {
   const dirs = linkyProfileDirs(dataDir);
-  return listProcesses()
+  return (await listProcesses())
     .filter((p) => p.pid !== process.pid)
     .filter((p) => /chrome|msedge|chromium|headless_shell/i.test(p.name))
     .filter((p) => {
@@ -81,11 +86,11 @@ async function exists(p: string): Promise<boolean> {
 
 export async function cleanupLinkyBrowsers(dataDir?: string): Promise<{ killed: OrphanProcess[]; locksRemoved: string[]; skipped?: string }> {
   if (openBrowserCount() > 0) return { killed: [], locksRemoved: [], skipped: "Este proceso tiene navegadores abiertos." };
-  const orphans = findOrphanBrowsers(dataDir);
+  const orphans = await findOrphanBrowsers(dataDir);
   for (const o of orphans) killTree(o.pid);
   // Bloqueos que Chrome deja si se cerró a la fuerza (solo si ya no queda ningún proceso del perfil).
   const locksRemoved: string[] = [];
-  if (!findOrphanBrowsers(dataDir).length) {
+  if (!(await findOrphanBrowsers(dataDir)).length) {
     const profile = sharedBrowserProfileDir(dataDir);
     for (const f of ["SingletonLock", "SingletonSocket", "SingletonCookie", "lockfile"]) {
       const p = path.join(profile, f);

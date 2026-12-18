@@ -11,7 +11,7 @@ import { readCalendarDay } from "../agent/lib/calendar/export.js";
 import { probeIcal } from "../agent/lib/calendar/ical.js";
 import { addMeetingRule, loadMeetingRules } from "../agent/lib/calendar/meetings.js";
 import { disconnectChat, loadChatConfig, loadChatPreferences, saveChatConfig } from "../agent/lib/chat/config.js";
-import { runDoctor } from "../agent/lib/cli/doctorCmd.js";
+import { fetchAtMostEvery, runDoctor } from "../agent/lib/cli/doctorCmd.js";
 import { deduceFromAzure } from "../agent/lib/onboarding/deduce.js";
 import { resolveRiporSecretStore } from "../agent/lib/ripor/http/session.js";
 import { rememberGoogleSession } from "../agent/lib/browser/googleState.js";
@@ -26,6 +26,19 @@ afterEach(() => {
 });
 
 describe("doctor por partes", () => {
+  it("las actualizaciones de Linky se consultan al remoto a lo sumo cada 10 minutos por copia (en la web lo pide cada persona)", async () => {
+    const root = path.join(tmpdir(), `copia-de-linky-${Date.now()}-${Math.random()}`);
+    let fetches = 0;
+    const fetchNow = async () => void fetches++;
+    expect(await fetchAtMostEvery(root, fetchNow)).toBe(true);
+    expect(await fetchAtMostEvery(root, fetchNow)).toBe(false);
+    expect(fetches).toBe(1);
+    // Si el remoto no contesta, la próxima revisión lo intenta de nuevo.
+    const other = `${root}-2`;
+    await expect(fetchAtMostEvery(other, async () => Promise.reject(new Error("sin red")))).rejects.toThrow("sin red");
+    expect(await fetchAtMostEvery(other, fetchNow)).toBe(true);
+  });
+
   it("solo revisa lo pedido y nunca conectado es «falta», no un error", async () => {
     const dataDir = await dir();
     const r = await runDoctor({ dataDir, skipBrowser: true, only: ["chat", "dev"] });
