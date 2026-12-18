@@ -399,8 +399,48 @@ export type CodeInput = Access & {
   dias: number;
   /** abiertos (por defecto) | todos. */
   estado?: string;
+  /** Solo este repo (nombre): además, sus ramas, la principal y en cuáles subió cambios la persona. */
+  repo?: string;
   scope: WriteScope | null;
 };
+
+type RepoApi = { id: string; name: string; isDisabled?: boolean; defaultBranch?: string; project?: { name: string } };
+const branchName = (ref?: string) => (ref ?? "").replace(/^refs\/heads\//, "");
+
+/** El repo nombrado entre los de un proyecto: igual (sin mayúsculas) o, si no, el único que lo contiene. */
+export function pickRepo<T extends { name: string }>(repos: T[], wanted: string): T[] {
+  const w = wanted.trim().toLowerCase().replace(/^.*\/_git\//, "").replace(/\.git$/, "").split("/").pop()!;
+  const same = repos.filter((r) => r.name.toLowerCase() === w);
+  if (same.length) return same;
+  return repos.filter((r) => r.name.toLowerCase().includes(w));
+}
+
+/** El proyecto nombrado entre los de la organización: igual, o el único que empieza o contiene lo pedido («004», «sgdea»). */
+export async function resolveProjectName(input: Access, wanted: string): Promise<string> {
+  const w = wanted.trim().toLowerCase();
+  let names: string[];
+  try {
+    names = (await createAzureReader(input).get<{ value: Array<{ name: string }> }>("/_apis/projects?$top=500&api-version=7.1", 1)).value.map((p) => p.name);
+  } catch {
+    return wanted; // sin la lista, se usa tal cual y Azure dirá si no existe
+  }
+  const exact = names.find((n) => n.toLowerCase() === w);
+  if (exact) return exact;
+  const starts = names.filter((n) => n.toLowerCase().startsWith(w));
+  if (starts.length === 1) return starts[0];
+  const has = names.filter((n) => n.toLowerCase().includes(w));
+  if (has.length === 1) return has[0];
+  if (has.length > 1) throw new LinkyError(`«${wanted}» coincide con varios proyectos: ${has.slice(0, 8).join(", ")}. Usa el nombre completo.`);
+  throw new LinkyError(`No hay un proyecto «${wanted}» en ${input.organizationUrl}. Proyectos: ${names.slice(0, 12).join(", ")}${names.length > 12 ? "…" : ""}.`);
+}
+
+/** Proyectos donde está un repo con ese nombre (buscado en toda la organización). */
+export async function projectsOfRepo(input: Access, wanted: string): Promise<string[]> {
+  const all = (await createAzureReader(input).get<{ value: RepoApi[] }>("/_apis/git/repositories?api-version=7.1")).value.filter((r) => !r.isDisabled);
+  const found = pickRepo(all, wanted);
+  if (!found.length) throw new LinkyError(`No encontré el repo «${wanted}» en ${input.organizationUrl}.`);
+  return [...new Set(found.map((r) => r.project?.name ?? ""))].filter(Boolean);
+}
 
 type PrApi = { pullRequestId: number; title: string; status: string; isDraft?: boolean; creationDate: string; closedDate?: string; sourceRefName: string; targetRefName: string; repository: { id: string; name: string }; createdBy?: { displayName?: string }; reviewers?: Array<{ displayName?: string; vote: number }> };
 const VOTE: Record<string, string> = { "10": "aprobó", "5": "aprobó con sugerencias", "0": "sin votar", "-5": "espera cambios", "-10": "rechazó" };
@@ -422,11 +462,15 @@ export async function personCode(input: CodeInput) {
     const p = encodeURIComponent(project);
     const list = (by: "creatorId" | "reviewerId") =>
       az.get<{ value: PrApi[] }>(`/${p}/_apis/git/pullrequests?searchCriteria.${by}=${who.id}&searchCriteria.status=${status}&$top=100&api-version=7.1`).then((r) => r.value, () => [] as PrApi[]);
-    const [mine, review, repos] = await Promise.all([
+    const [allMine, allReview, allRepos] = await Promise.all([
       list("creatorId"),
       list("reviewerId"),
-      az.get<{ value: Array<{ id: string; name: string; isDisabled?: boolean }> }>(`/${p}/_apis/git/repositories?api-version=7.1`).then((r) => r.value.filter((x) => !x.isDisabled), () => []),
+      az.get<{ value: RepoApi[] }>(`/${p}/_apis/git/repositories?api-version=7.1`).then((r) => r.value.filter((x) => !x.isDisabled), () => [] as RepoApi[]),
     ]);
+    const repos = input.repo ? pickRepo(allRepos, input.repo) : allRepos;
+    const inRepo = (x: PrApi) => repos.some((r) => r.id === x.repository.id || r.name === x.repository.name);
+    const mine = input.repo ? allMine.filter(inRepo) : allMine;
+    const review = input.repo ? allReview.filter(inRepo) : allReview;
     const pr = (x: PrApi) => ({
       id: x.pullRequestId,
       titulo: x.title,
@@ -449,10 +493,32 @@ export async function personCode(input: CodeInput) {
           )
         ).flat()
       : [];
-    return { creados: mine.filter(recent).map(pr), porRevisar: review.filter((x) => x.status === "active").map(pr), commits };
+    // Con un repo pedido: sus ramas, la principal y en cuáles subió cambios la persona (por sus pushes del periodo).
+    const ramas = input.repo
+      ? await mapLimited(repos, async (r) => {
+          const pushes = await az
+            .get<{ value: Array<{ date: string; refUpdates?: Array<{ name: string }> }> }>(`/${p}/_apis/git/repositories/${r.id}/pushes?searchCriteria.pusherId=${who.id}&searchCriteria.fromDate=${from}&searchCriteria.includeRefUpdates=true&$top=200&api-version=7.1`, 1)
+            .then((x) => x.value, () => []);
+          const byBranch = new Map<string, { rama: string; pushes: number; ultimo: string }>();
+          for (const push of pushes)
+            for (const u of push.refUpdates ?? []) {
+              if (!u.name.startsWith("refs/heads/")) continue;
+              const b = byBranch.get(u.name) ?? { rama: branchName(u.name), pushes: 0, ultimo: "" };
+              b.pushes++;
+              if (push.date > b.ultimo) b.ultimo = push.date.slice(0, 10);
+              byBranch.set(u.name, b);
+            }
+          const targets = [...new Set(allMine.filter((x) => x.repository.id === r.id).map((x) => branchName(x.targetRefName)))];
+          return { repo: r.name, proyecto: project, ramaPrincipal: branchName(r.defaultBranch), ramasDondeSubio: [...byBranch.values()].sort((a, b) => b.ultimo.localeCompare(a.ultimo)), destinosDeSusPr: targets };
+        })
+      : [];
+    return { creados: mine.filter(recent).map(pr), porRevisar: review.filter((x) => x.status === "active").map(pr), commits, ramas };
   });
+  const ramas = perProject.flatMap((x) => x.ramas);
+  if (input.repo && !ramas.length) throw new LinkyError(`No encontré el repo «${input.repo}» en ${input.projects.join(", ")}.`);
   return {
     persona: who.displayName ?? who.uniqueName ?? "",
+    ...(input.repo ? { repos: ramas, nota: "ramaPrincipal es la rama por defecto del repo; destinosDeSusPr, a dónde integró sus cambios. La de despliegue suele ser una de esas: dilo así si no hay más datos." } : {}),
     creados: perProject.flatMap((x) => x.creados),
     porRevisar: perProject.flatMap((x) => x.porRevisar),
     commits: perProject.flatMap((x) => x.commits).sort((a, b) => b.dia.localeCompare(a.dia)).slice(0, 100),

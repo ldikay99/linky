@@ -1,5 +1,5 @@
 /** PRs de Azure Repos creados o cerrados por la persona en un día (evidencia de desarrollo). */
-import { createAzureReader, type AzureCredentials } from "../azure/http.js";
+import { createAzureReader, mapLimited, type AzureCredentials } from "../azure/http.js";
 import { zonedToUtc } from "../calendar/ics.js";
 import { DAY_MS } from "../planning/dates.js";
 
@@ -36,6 +36,7 @@ export async function azurePullRequestsOn(input: {
   dateYmd: string;
   timeZone: string;
   fetchImpl?: typeof fetch;
+  timeoutMs?: number;
 }): Promise<PullRequestItem[]> {
   const az = createAzureReader(input);
   const org = az.organizationUrl;
@@ -44,8 +45,8 @@ export async function azurePullRequestsOn(input: {
   const start = zonedToUtc(y, m, d, 0, 0, 0, input.timeZone);
   const end = start + DAY_MS;
   const inDay = (iso?: string) => Boolean(iso) && Date.parse(iso!) >= start && Date.parse(iso!) < end;
-  const out: PullRequestItem[] = [];
-  for (const project of input.projects) {
+  const perProject = await mapLimited(input.projects, async (project) => {
+    const out: PullRequestItem[] = [];
     const p = encodeURIComponent(project);
     const data = await az.get<{
       value: Array<{ pullRequestId: number; title: string; status: string; creationDate?: string; closedDate?: string; repository: { name: string } }>;
@@ -65,6 +66,7 @@ export async function azurePullRequestsOn(input: {
         event,
       });
     }
-  }
-  return out;
+    return out;
+  });
+  return perProject.flat();
 }

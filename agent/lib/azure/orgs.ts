@@ -31,6 +31,55 @@ export function loadAzureOrgs(dataDir?: string): Promise<AzureOrgRegistry> {
   return readJsonFileOr<AzureOrgRegistry>(registryPath(dataDir), { orgs: [] });
 }
 
+const ORG_NAME = /^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?$/;
+
+/**
+ * La organización como la nombre quien llama (la persona o el asistente): su dirección, la dirección de algo dentro de ella
+ * (un proyecto, un repo), «dev.azure.com/org», «org.visualstudio.com», su nombre o su etiqueta. Devuelve la dirección de la
+ * organización; lo que no se reconoce vuelve tal cual, para que la validación diga qué formato se espera.
+ */
+export function resolveOrgInput(raw: string, reg: AzureOrgRegistry): string {
+  const t = raw.trim();
+  if (!t) return raw;
+  const withScheme = /^[a-z]+:\/\//i.test(t) ? t : /^(dev\.azure\.com\/|[a-z0-9-]+\.visualstudio\.com)/i.test(t) ? `https://${t}` : null;
+  if (withScheme) {
+    try {
+      const u = new URL(withScheme);
+      const host = u.hostname.toLowerCase();
+      if (u.protocol === "https:" && !u.username && !u.password && host === "dev.azure.com") {
+        const org = decodeURIComponent(u.pathname.split("/").filter(Boolean)[0] ?? "");
+        if (ORG_NAME.test(org)) return known(reg, org) ?? `https://dev.azure.com/${org}`;
+      }
+      if (u.protocol === "https:" && !u.username && !u.password && /^[a-z0-9-]+\.visualstudio\.com$/.test(host)) return known(reg, host.split(".")[0]) ?? `https://${host}`;
+    } catch {
+      /* no es una dirección */
+    }
+    return raw;
+  }
+  const byLabel = reg.orgs.find((o) => o.label && o.label.trim().toLowerCase() === t.toLowerCase());
+  if (byLabel) return byLabel.organizationUrl;
+  if (ORG_NAME.test(t)) return known(reg, t) ?? `https://dev.azure.com/${t}`;
+  return raw;
+}
+
+/** La dirección registrada de esa organización (con su forma: dev.azure.com o visualstudio.com). */
+function known(reg: AzureOrgRegistry, name: string): string | undefined {
+  return reg.orgs.find((o) => orgKey(o.organizationUrl) === name.toLowerCase())?.organizationUrl;
+}
+
+/** `--org` del CLI ya resuelto (ver resolveOrgInput): todos los comandos reciben la dirección de la organización. */
+export async function normalizeOrgArgv(argv: string[], dataDir?: string): Promise<void> {
+  const at = argv.findIndex((t) => t === "--org" || t.startsWith("--org="));
+  if (at < 0) return;
+  const inline = argv[at].startsWith("--org=");
+  const value = inline ? argv[at].slice("--org=".length) : argv[at + 1];
+  if (!value || value.startsWith("--")) return;
+  const resolved = resolveOrgInput(value, await loadAzureOrgs(dataDir));
+  if (resolved === value) return;
+  if (inline) argv[at] = `--org=${resolved}`;
+  else argv[at + 1] = resolved;
+}
+
 export async function registerAzureOrg(
   entry: AzureOrgEntry,
   opts: { primary?: boolean; dataDir?: string; /** Con un token nuevo, el vencimiento del anterior ya no vale. */ newToken?: boolean },

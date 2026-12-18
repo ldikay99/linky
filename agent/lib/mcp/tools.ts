@@ -4,6 +4,7 @@
  */
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents } from "../azure/states.js";
 import { canClose, writeScope } from "../azure/scope.js";
+import { dateFromWords, monthFromWords, todayYmd } from "../planning/dates.js";
 
 type Prop = {
   type: string;
@@ -31,7 +32,7 @@ const str = (description: string): Prop => ({ type: "string", description });
 const bool = (description: string): Prop => ({ type: "boolean", description });
 const num = (description: string): Prop => ({ type: "number", description });
 const YMD = "^\\d{4}-\\d{2}-\\d{2}$";
-const DATE: Prop = { type: "string", pattern: YMD, description: "Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada)." };
+const DATE: Prop = { type: "string", pattern: YMD, description: "Fecha YYYY-MM-DD (por defecto hoy en la zona de la jornada); «ayer» o «el lunes» también sirven." };
 const DAY: Prop = {
   type: "object",
   description: "JSON del día: {date, partialDay?, activities[]} (formato en skills/linky-azure-boards/SKILL.md). Sin fechas en las descripciones.",
@@ -205,8 +206,8 @@ const DEFINITIONS: ToolDef[] = [
   },
 
   { name: "azure_orgs", description: "Organizaciones Azure conectadas, cuál es la principal y su estado.", properties: {}, toArgs: () => ["azure", "orgs"] },
-  { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización (por defecto la principal)."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
-  { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización (por defecto la principal)."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
+  { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
+  { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
   {
     name: "azure_projects",
     description: "Proyectos de Azure que ve la persona en todas sus organizaciones conectadas, cuántas HU y Tasks tiene por entregar en cada uno y cuáles son. Úsalo cuando hable de otro proyecto o de todos. Solo lectura.",
@@ -231,14 +232,14 @@ const DEFINITIONS: ToolDef[] = [
       limit: num("Máximo de resultados (50 por defecto, hasta 200)."),
       all_projects: bool("Buscar en todos los proyectos de la organización."),
       project: str("Proyecto (por defecto el del perfil)."),
-      org: str("Organización (por defecto la principal)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },
     toArgs: (p) => build(["azure", "find"], p, { text: "text", type: "type", state: "state", person: "person", sprint: "sprint", tag: "tag", hu: "hu", ids: "ids", days: "days", unassigned: "unassigned", limit: "limit", all_projects: "all-projects", project: "project", org: "org" }),
   },
   {
     name: "azure_item",
     description: "Todo de una HU o Task: cada campo lleno, sus Tasks, comentarios, y los PR y commits enlazados. Úsalo antes de refinar, clonar o cerrar. Solo lectura.",
-    properties: { id: str("ID del item."), org: str("Organización (por defecto la principal).") },
+    properties: { id: str("ID del item."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
     required: ["id"],
     toArgs: (p) => build(["azure", "item"], p, { id: "id", org: "org" }),
   },
@@ -246,15 +247,15 @@ const DEFINITIONS: ToolDef[] = [
     name: "azure_board",
     description:
       "Tablero de un sprint: cada HU con sus Tasks, la carga de cada persona (abiertas, horas estimadas y hechas) y la lista de sprints con fechas. De la persona, de su equipo o de todos según su rol. Solo lectura.",
-    properties: { sprint: str("Nombre del sprint (vacío = el actual; «todos» = el proyecto completo)."), person: str("Solo lo de esta persona: correo o parte del nombre."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización (por defecto la principal).") },
+    properties: { sprint: str("Nombre del sprint (vacío = el actual; «todos» = el proyecto completo)."), person: str("Solo lo de esta persona: correo o parte del nombre."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
     toArgs: (p) => build(["azure", "board"], p, { sprint: "sprint", person: "person", project: "project", org: "org" }),
   },
   {
     name: "azure_code",
-    description: "Código en Azure Repos de una persona: PR abiertos que creó, PR que le toca revisar (con el voto de cada quien) y sus commits. De otra persona solo lo ven su líder y el admin. Solo lectura.",
-    properties: { person: str("Correo de la persona (vacío = la de la sesión)."), days: num("Días hacia atrás para los commits (14 por defecto)."), all: bool("Incluir también los PR completados y abandonados."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización (por defecto la principal).") },
+    description: "Código en Azure Repos de una persona: PR abiertos que creó, PR que le toca revisar (con el voto de cada quien) y sus commits. Con repo, además las ramas de ese repo donde subió cambios y la principal. De otra persona solo lo ven su líder y el admin. Solo lectura.",
+    properties: { person: str("Correo de la persona (vacío = la de la sesión)."), days: num("Días hacia atrás para los commits (14 por defecto)."), all: bool("Incluir también los PR completados y abandonados."), project: str("Proyecto: nombre o parte única de él (por defecto el del perfil, o el del repo)."), repo: str("Solo este repo (nombre): suma sus ramas, la principal y en cuáles subió cambios la persona."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
     timeoutMs: 180_000,
-    toArgs: (p) => build(["azure", "code"], p, { person: "person", days: "days", all: "all", project: "project", org: "org" }),
+    toArgs: (p) => build(["azure", "code"], p, { person: "person", days: "days", all: "all", project: "project", repo: "repo", org: "org" }),
   },
   {
     name: "azure_manage_preview",
@@ -272,7 +273,7 @@ const DEFINITIONS: ToolDef[] = [
     properties: {
       actions: { type: "array", items: { type: "object" }, description: "Acciones, en orden. Lo que una crea (un sprint) lo pueden usar las siguientes." },
       project: str("Proyecto (por defecto el del perfil)."),
-      org: str("Organización (por defecto la principal)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },
     required: ["actions"],
     timeoutMs: 180_000,
@@ -293,7 +294,7 @@ const DEFINITIONS: ToolDef[] = [
     name: "azure_team",
     description:
       "Quién etiqueta a un líder en Azure: las HU y Tasks que llevan su etiqueta, agrupadas por persona, y quién de su equipo no tiene ninguna. Un líder ve la suya; un admin, la de todos los líderes. Solo lectura.",
-    properties: { tag: str("Etiqueta a consultar (vacío = la tuya o, para un admin, las de todos los líderes)."), all: bool("true para incluir lo cerrado."), org: str("Organización (por defecto la principal).") },
+    properties: { tag: str("Etiqueta a consultar (vacío = la tuya o, para un admin, las de todos los líderes)."), all: bool("true para incluir lo cerrado."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
     toArgs: (p) => build(["azure", "team"], p, { tag: "tag", all: "all", org: "org" }),
   },
   {
@@ -305,7 +306,7 @@ const DEFINITIONS: ToolDef[] = [
       topic: str("Tema de la HU."),
       internal: bool("true si es trabajo interno del área (no es de ningún cliente)."),
       project: str("Proyecto de Azure (por defecto el del perfil)."),
-      org: str("Organización (por defecto la principal)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },
     required: ["topic"],
     toArgs: (p) => build(["azure", "ceco"], p, { topic: "topic", internal: "internal", project: "project", org: "org" }),
@@ -314,7 +315,7 @@ const DEFINITIONS: ToolDef[] = [
     name: "azure_fields",
     description:
       "Cada campo que el equipo llena en un tipo (Task, User Story…), leído de items reales de referencia: obligatorio, valores permitidos, cuántos lo llenan y un ejemplo de formato. Usar ANTES de crear o refinar.",
-    properties: { type: str("Tipo de work item (p. ej. Task, User Story)."), parent: num("HU cuyas hijas sirven de referencia."), like: str("IDs de referencia separados por coma."), org: str("Organización (por defecto la principal).") },
+    properties: { type: str("Tipo de work item (p. ej. Task, User Story)."), parent: num("HU cuyas hijas sirven de referencia."), like: str("IDs de referencia separados por coma."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
     toArgs: (p) => build(["azure", "fields"], p, { type: "type", parent: "parent", like: "like", org: "org" }),
   },
   {
@@ -362,7 +363,7 @@ const DEFINITIONS: ToolDef[] = [
       commits: { type: "array", items: { type: "string" }, description: "Enlaces a commits." },
       images: { type: "array", items: { type: "string" }, description: "Rutas locales de imágenes, videos (mp4, mov, webm) o documentos (pdf, docx, xlsx, pptx, doc, xls, ppt, odt, ods, odp, csv): se suben como adjunto; las imágenes se ven en la descripción y los videos y documentos quedan con su enlace." },
       comment: str("Comentario para el historial (solo con id)."),
-      org: str("Organización (por defecto la principal)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },
     timeoutMs: 180_000,
     toArgs: (p) =>
@@ -413,7 +414,7 @@ const DEFINITIONS: ToolDef[] = [
     properties: {
       sprint: bool("Siempre true: actúa sobre el sprint actual."),
       set: str("Fechas fijadas: id=YYYY-MM-DD,id=YYYY-MM-DD (también para Tasks que ya tienen una)."),
-      org: str("Organización (por defecto la principal)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },
     required: ["sprint"],
     timeoutMs: 180_000,
@@ -511,10 +512,23 @@ const DEFINITIONS: ToolDef[] = [
   { name: "mail_day", description: "Correos del día (enviados por defecto) como evidencia. Solo lectura.", properties: { date: DATE, box: { type: "string", enum: ["sent", "received", "all"], description: "Bandeja." } }, browser: true, timeoutMs: 150_000, toArgs: (p) => build(["mail", "day"], { ...p, received: p.box === "received", all: p.box === "all" }, { date: "date", received: "received", all: "all" }) },
   { name: "dev_day", description: "Commits (con enlace, fuente y Tasks: AB# o el número de una Task del día) y PRs del día, de Azure Repos y de GitHub, sin repetir. privado=true: solo lo abre quien tenga acceso. Solo si la persona desarrolla.", properties: { date: DATE }, toArgs: (p) => build(["dev", "day"], p, { date: "date" }) },
   { name: "dev_repos", description: "Repos vinculados para evidencia de desarrollo (de Azure y, en el CLI, carpetas locales).", properties: {}, toArgs: () => ["dev", "repos"] },
-  { name: "dev_azure", description: "Busca con el token de Azure los repos donde la persona subió cambios (últimos 60 días) y los vincula como evidencia. Con all=true solo lista todos los repos que su token ve, sin vincular.", properties: { all: bool("Solo listar todos los repos, sin vincular."), org: str("URL de una organización (por defecto todas las conectadas).") }, timeoutMs: 120_000, toArgs: (p) => build(["dev", "azure"], p, { all: "all", org: "org" }) },
+  { name: "dev_azure", description: "Busca con el token de Azure los repos donde la persona subió cambios (últimos 60 días) y los vincula como evidencia. Con all=true solo lista todos los repos que su token ve, sin vincular.", properties: { all: bool("Solo listar todos los repos, sin vincular."), org: str("Organización: su nombre o dirección (por defecto todas las conectadas).") }, timeoutMs: 120_000, toArgs: (p) => build(["dev", "azure"], p, { all: "all", org: "org" }) },
   { name: "github_device", description: "«Conectar con GitHub»: sin check, devuelve el código corto y el enlace que la persona abre para autorizar; con check=true, revisa si ya autorizó (respeta el intervalo que devuelve). Ve todo lo de la cuenta, público y privado; Linky solo lee: nunca crea, cambia ni borra nada en GitHub. Varias cuentas por persona.", properties: { check: bool("Revisar si la persona ya autorizó."), url: str("Dirección de GitHub Enterprise (por defecto github.com).") }, toArgs: (p) => build(["github", "device"], p, { check: "check", url: "url" }) },
   { name: "github_status", description: "Cuentas de GitHub conectadas: si su acceso funciona, cuándo vence, si alcanza lo privado, lo que un token no alcanza y cuántas búsquedas quedan.", properties: {}, toArgs: () => ["github", "status"] },
   { name: "github_emails", description: "Correos con que la persona hace commits en cada cuenta de GitHub (los verificados y los que agregó). Con add o remove cambia los agregados: solo si la persona lo pidió.", properties: { account: str("Login de la cuenta (si hay varias)."), add: str("Correo a agregar."), remove: str("Correo a quitar.") }, toArgs: (p) => build(["github", "emails"], p, { account: "account", add: "add", remove: "remove" }) },
+  {
+    name: "dev_evidence",
+    description:
+      "Qué repos cuentan como evidencia del trabajo (Azure Repos y GitHub). Sin parámetros, la regla actual. Cuando la persona diga que un repo es personal o " +
+      "cuáles son de trabajo, fíjalo aquí: dev_day, linky_day y azure_hours dejan fuera lo demás. Un repo va como «dueño/nombre», «nombre» o su dirección.",
+    properties: {
+      exclude: { type: "array", items: { type: "string" }, description: "Repos que no cuentan como evidencia (personales)." },
+      include: { type: "array", items: { type: "string" }, description: "Repos que vuelven a contar." },
+      only: { type: "array", items: { type: "string" }, description: "De GitHub, solo estos cuentan (reemplaza la lista); los de Azure ya son los vinculados." },
+      all: bool("Todos vuelven a contar (borra las dos listas)."),
+    },
+    toArgs: (p) => build(["dev", "evidence"], p, { exclude: "exclude", include: "include", only: "only", all: "all" }),
+  },
   { name: "dev_add", description: "Vincula un repo de Azure como evidencia (id, proyecto/nombre o nombre). Solo si la persona lo pidió.", properties: { repo: str("Id, proyecto/nombre o nombre del repo.") }, required: ["repo"], toArgs: (p) => build(["dev", "add"], p, { repo: "repo" }) },
 
   { name: "chat_status", description: "Chat de reporte configurado y sus plantillas (opcional: solo si el área reporta en Google Chat).", properties: {}, toArgs: () => ["chat", "status"] },
@@ -582,10 +596,33 @@ function checkParams(t: ToolDef, p: Record<string, unknown>): void {
   }
 }
 
+const MONTH = "^\\d{4}-(0[1-9]|1[0-2])$";
+/** Un número de work item como lo escribe una persona: «#123», «AB#123», «HU 123», «Task #123». */
+const ID_KEYS = new Set(["id", "hu", "parent", "task", "meetings_task"]);
+const ONE_ID = /^\s*(?:(?:ab|hu|task|tarea|bug)\s*)?#?\s*(\d+)\s*$/i;
+
+/**
+ * Lo que el asistente suele mandar distinto de como lo pide el esquema, ya en su forma: fechas en palabras («ayer», «el lunes»,
+ * DD/MM/YYYY), meses («este mes», «diciembre») e ids con «#» o «AB#». Lo que no se entiende queda igual y la validación lo dice.
+ */
+export function normalizeParams(t: ToolDef, p: Record<string, unknown>, today = todayYmd()): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...p };
+  for (const [key, v] of Object.entries(p)) {
+    const prop = t.properties[key];
+    if (!prop || typeof v !== "string") continue;
+    if (prop.pattern === YMD) out[key] = dateFromWords(v, today) ?? v;
+    else if (prop.pattern === MONTH) out[key] = monthFromWords(v, today) ?? v;
+    else if ((prop.type === "number" || ID_KEYS.has(key)) && ONE_ID.test(v)) out[key] = ONE_ID.exec(v)![1];
+    else if ((key === "ids" || key === "like") && v.split(/[,;\s]+/).filter(Boolean).every((x) => ONE_ID.test(x) || /^(ab|hu|task|tarea|bug)$/i.test(x))) out[key] = (v.match(/\d+/g) ?? []).join(",");
+  }
+  return out;
+}
+
 /** Herramientas con sus parámetros validados antes de armar los argumentos (lo usan el MCP y la web). */
 export const TOOLS: ToolDef[] = DEFINITIONS.map((t) => ({
   ...t,
-  toArgs: (p) => {
+  toArgs: (raw) => {
+    const p = normalizeParams(t, raw);
     t.check?.(p);
     checkParams(t, p);
     return t.toArgs(p);

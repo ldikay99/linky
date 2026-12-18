@@ -48,9 +48,9 @@ describe("contrato de salida del CLI", () => {
   }, 90_000);
 
   it("entradas inválidas fallan antes de tocar servicios, con un mensaje que dice el formato", async () => {
-    const [date, task] = await Promise.all([cli(["mail", "day", "--date", "ayer"]), cli(["azure", "task", "preview", "--mock"])]);
+    const [date, task] = await Promise.all([cli(["mail", "day", "--date", "pronto"]), cli(["azure", "task", "preview", "--mock"])]);
     expectError(date.json);
-    expect(date.json.error).toMatch(/--date inválida: ayer \(formato YYYY-MM-DD\)/);
+    expect(date.json.error).toMatch(/--date inválida: pronto \(formato YYYY-MM-DD\)/);
     expectError(task.json);
     expect(task.json.siguiente).toMatch(/^npm run linky -- azure task preview --parent/);
   }, 90_000);

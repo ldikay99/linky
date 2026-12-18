@@ -336,7 +336,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
           [--tag …] [--hu <id>] [--ids 1,2] [--days n] [--unassigned] [--limit 50] [--all-projects]   buscar HU y Tasks (lo tuyo, lo de tu equipo o todo, según tu rol)
   item    --id <n>                                        todo de una HU o Task: campos, Tasks, comentarios, PR y commits
   board   [--sprint …|todos] [--person …] [--project …] [--org …]   tablero del sprint: HU con sus Tasks, carga por persona y los demás sprints
-  code    [--person <correo>] [--days 14] [--all]         PR creados y por revisar, y commits (en Azure Repos)
+  code    [--person <correo>] [--days 14] [--all] [--repo <nombre>]   PR creados y por revisar, y commits; con --repo, sus ramas
   manage  preview --actions '<JSON>' | apply --approve --snapshot <hash>   crear, clonar, cambiar, mover y cerrar HU, Tasks y sprints
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)
   team    [--org …] [--tag "ETIQUETA"] [--all]           quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona

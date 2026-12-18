@@ -159,7 +159,7 @@ describe("el trabajo de un día", () => {
     // En la caché no hay tokens.
     const { readdir } = await import("node:fs/promises");
     const dir = path.join(dataDir, "cache", "github");
-    for (const f of await readdir(dir)) expect(await readFile(path.join(dir, f), "utf8")).not.toMatch(/ghp_|github_pat_|gho_/);
+    for (const f of await readdir(dir, { recursive: true })) if (f.endsWith(".json")) expect(await readFile(path.join(dir, f), "utf8")).not.toMatch(/ghp_|github_pat_|gho_/);
   });
 
   it("si GitHub pide esperar, lo dice con los minutos; si el token no sirve, también", async () => {

@@ -90,7 +90,8 @@ describe("argumentos del CLI", () => {
     expect(a.has("--auto")).toBe(true);
     expect(a.has("--date")).toBe(true);
     expect(dateArg(a)).toBe("2026-11-04");
-    expect(() => dateArg(argvHelpers(["node", "main", "--date", "ayer"]))).toThrow(/--date inválida/);
+    expect(() => dateArg(argvHelpers(["node", "main", "--date", "pronto"]))).toThrow(/--date inválida/);
+    expect(dateArg(argvHelpers(["node", "main", "--date", "ayer"]), new Date("2026-11-05T15:00:00Z"))).toBe("2026-11-04");
   });
 });
 

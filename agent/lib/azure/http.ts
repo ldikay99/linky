@@ -31,7 +31,7 @@ export function azureJsonHeaders(auth: AzureCredentials): Record<string, string>
 export async function azureFetch(
   doFetch: typeof fetch,
   url: string,
-  init: { method?: string; headers: Record<string, string>; body?: unknown },
+  init: { method?: string; headers: Record<string, string>; body?: unknown; timeoutMs?: number },
 ): Promise<Response> {
   const hasBody = init.body !== undefined;
   const res = await doFetch(url, {
@@ -39,7 +39,7 @@ export async function azureFetch(
     headers: hasBody ? { ...init.headers, "content-type": "application/json" } : init.headers,
     body: hasBody ? JSON.stringify(init.body) : undefined,
     redirect: "manual",
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    signal: AbortSignal.timeout(init.timeoutMs ?? TIMEOUT_MS),
   });
   assertAzureAuthenticated(res);
   return res;
@@ -51,12 +51,13 @@ export async function azureReadJson<T>(
   headers: Record<string, string>,
   body?: unknown,
   attempts = READ_ATTEMPTS,
+  timeoutMs?: number,
 ): Promise<T> {
   const where = `Azure ${new URL(url).pathname}`;
   let lastError: unknown;
   for (let i = 0; i < attempts; i++) {
     try {
-      const res = await azureFetch(doFetch, url, { headers, body });
+      const res = await azureFetch(doFetch, url, { headers, body, timeoutMs });
       if (res.status === 429 || res.status >= 500) throw new Error(`HTTP ${res.status}`);
       if (!res.ok) throw new AzureHttpError(`${where}: HTTP ${res.status} ${(await res.text()).slice(0, 200)}`);
       return (await res.json()) as T;
@@ -95,13 +96,16 @@ export async function mapLimited<T, R>(items: T[], fn: (x: T) => Promise<R>, par
 const steady = new Map<string, Promise<unknown>>();
 const STEADY = /^\/_apis\/connectionData|\/classificationnodes\/|\/workitemtypes\/[^/]+\/states/;
 
-/** Lecturas de una organización. `path` empieza con "/" (relativo a la organización) o es una URL completa. */
-export function createAzureReader(input: { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch }) {
+/**
+ * Lecturas de una organización. `path` empieza con "/" (relativo a la organización) o es una URL completa. `timeoutMs`: lo
+ * que se espera cada respuesta (por defecto 30 s); quien no puede quedarse esperando a una organización caída lo baja.
+ */
+export function createAzureReader(input: { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch; timeoutMs?: number }) {
   const organizationUrl = validateOrganizationUrl(input.organizationUrl).organizationUrl;
   const doFetch = input.fetchImpl ?? fetch;
   const headers = azureJsonHeaders(input.auth);
   const url = (path: string) => (/^https:\/\//i.test(path) ? path : `${organizationUrl}${path}`);
-  const read = <T>(path: string, attempts?: number) => azureReadJson<T>(doFetch, url(path), headers, undefined, attempts);
+  const read = <T>(path: string, attempts?: number) => azureReadJson<T>(doFetch, url(path), headers, undefined, attempts, input.timeoutMs);
   const get = <T>(path: string, attempts?: number): Promise<T> => {
     if (input.fetchImpl || !STEADY.test(path)) return read<T>(path, attempts);
     const key = `${JSON.stringify(headers)} ${url(path)}`;
@@ -112,7 +116,7 @@ export function createAzureReader(input: { organizationUrl: string; auth: AzureC
     p.catch(() => steady.delete(key)); // un error no se queda guardado
     return p;
   };
-  const post = <T>(path: string, body: unknown) => azureReadJson<T>(doFetch, url(path), headers, body);
+  const post = <T>(path: string, body: unknown) => azureReadJson<T>(doFetch, url(path), headers, body, undefined, input.timeoutMs);
   return {
     organizationUrl,
     get,

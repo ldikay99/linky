@@ -11,7 +11,7 @@ import { workItemRefs, type Commit } from "./git.js";
 /** Repo de Azure vinculado como evidencia. `org` es la URL de la organización. */
 export type AzureRepoRef = { org: string; project: string; id: string; name: string; webUrl: string };
 
-type Access = { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch };
+type Access = { organizationUrl: string; auth: AzureCredentials; fetchImpl?: typeof fetch; timeoutMs?: number };
 type RepoApi = { id: string; name: string; webUrl?: string; isDisabled?: boolean; project: { name: string } };
 
 const repoPath = (r: { project: string; id: string }) => `/${encodeURIComponent(r.project)}/_apis/git/repositories/${r.id}`;
@@ -68,33 +68,36 @@ export async function azureCommitsOn(input: Access & { repos: AzureRepoRef[]; da
   // Lo escrito ese día puede subirse después: se miran 3 días de pushes y se filtra por fecha del commit o del push.
   const until = end + 2 * DAY_MS;
   const inDay = (iso?: string) => Boolean(iso) && Date.parse(iso!) >= start && Date.parse(iso!) < end;
+  // Primero los pushes de cada repo y luego el detalle de todos, con el mismo tope de consultas a la vez: un repo con muchos
+  // pushes no deja esperando a los demás.
   const perRepo = await mapLimited(input.repos, async (r) => {
     const pushes = await az.get<{ value: Array<{ pushId: number; date: string }> }>(
       `${repoPath(r)}/pushes?searchCriteria.pusherId=${user.id}&searchCriteria.fromDate=${new Date(start).toISOString()}&searchCriteria.toDate=${new Date(until).toISOString()}&$top=100&api-version=7.1`,
     );
+    return pushes.value.map((p) => ({ r, p }));
+  });
+  const details = await mapLimited(perRepo.flat(), async ({ r, p }) => {
+    const detail = await az.get<{ commits?: PushCommit[] }>(`${repoPath(r)}/pushes/${p.pushId}?api-version=7.1`);
     const out: Commit[] = [];
-    for (const p of pushes.value) {
-      const detail = await az.get<{ commits?: PushCommit[] }>(`${repoPath(r)}/pushes/${p.pushId}?api-version=7.1`);
-      for (const c of detail.commits ?? []) {
-        const message = (c.comment ?? "").split("\n")[0].trim();
-        if (MERGE_RE.test(message)) continue;
-        if (emails.size && c.author?.email && !emails.has(c.author.email.toLowerCase())) continue;
-        if (!inDay(c.author?.date) && !inDay(p.date)) continue;
-        out.push({
-          repo: r.name,
-          sha: c.commitId,
-          short: c.commitId.slice(0, 7),
-          time: c.author?.date ?? p.date,
-          message,
-          url: `${r.webUrl}/commit/${c.commitId}`,
-          workItems: workItemRefs(message, true),
-        });
-      }
+    for (const c of detail.commits ?? []) {
+      const message = (c.comment ?? "").split("\n")[0].trim();
+      if (MERGE_RE.test(message)) continue;
+      if (emails.size && c.author?.email && !emails.has(c.author.email.toLowerCase())) continue;
+      if (!inDay(c.author?.date) && !inDay(p.date)) continue;
+      out.push({
+        repo: r.name,
+        sha: c.commitId,
+        short: c.commitId.slice(0, 7),
+        time: c.author?.date ?? p.date,
+        message,
+        url: `${r.webUrl}/commit/${c.commitId}`,
+        workItems: workItemRefs(message, true),
+      });
     }
     return out;
   });
   const seen = new Set<string>();
-  return perRepo
+  return details
     .flat()
     .filter((c) => (seen.has(c.sha) ? false : (seen.add(c.sha), true)))
     .sort((a, b) => a.time.localeCompare(b.time));

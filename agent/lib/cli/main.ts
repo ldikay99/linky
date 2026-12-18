@@ -28,7 +28,7 @@ import { patReminderFor } from "../security/patLifecycle.js";
 import { linkyDataDir } from "../security/paths.js";
 import { patStatusLabel, readAzurePat } from "../security/secrets.js";
 import { createSessionSecretStore, type SecretStore } from "../security/secretStore.js";
-import { readOrgPat } from "../azure/orgs.js";
+import { normalizeOrgArgv, readOrgPat } from "../azure/orgs.js";
 import { parseVaultKey } from "../security/vaultStore.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview } from "../types.js";
@@ -518,6 +518,8 @@ const GROUPS: Record<string, (sub: string | undefined) => Promise<void>> = {
 };
 
 async function main() {
+  // La organización puede llegar por su nombre o su etiqueta (así la suele nombrar el asistente): se resuelve una vez aquí.
+  await normalizeOrgArgv(process.argv, dataDir);
   const cmd = process.argv[2];
   const sub = has("--help") ? undefined : process.argv[3];
   const group = cmd ? GROUPS[cmd] : undefined;

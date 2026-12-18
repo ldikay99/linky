@@ -155,7 +155,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure find [--text --type --state --person --sprint …]` | `azure_find` | Busca HU y Tasks: las de la persona, las de su equipo o todas, según su rol |
 | `azure item --id` | `azure_item` | Todo de una HU o Task: campos, Tasks, comentarios, PR y commits |
 | `azure board [--sprint --person]` | `azure_board` | Tablero del sprint con la carga de cada persona y la lista de sprints |
-| `azure code [--person --days]` | `azure_code` | PR creados y por revisar, y commits, en Azure Repos |
+| `azure code [--person --days --repo]` | `azure_code` | PR creados y por revisar, y commits, en Azure Repos; con `--repo`, sus ramas, la principal y dónde subió cambios la persona |
 | `azure manage preview` / `apply` | `azure_manage_preview` / `azure_manage_apply` | Crear, clonar, cambiar, asignar, mover y cerrar HU y Tasks, y crear, cambiar o borrar sprints |
 | `azure team [--tag] [--all]` | `azure_team` | Quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona |
 | `azure ceco --topic [--internal]` | `azure_ceco` | CECO a proponer para una HU (del área o el de sus HU previas), con el título corregido si hay códigos mal formados |
@@ -181,6 +181,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `calendar download` | `calendar_download` | Descarga adjuntos de reuniones a `~/.linky/evidence/<fecha>/` |
 | `mail day [--received \| --all]` | `mail_day` | Correos del día (enviados por defecto) |
 | `dev day` / `dev repos` | `dev_day` / `dev_repos` | Commits y PRs del día; repos vinculados |
+| `dev evidence [--exclude --include --only --all]` | `dev_evidence` | Qué repos cuentan como evidencia: los personales no se leen ni se muestran |
 | `dev azure [--all]` / `dev add` | `dev_azure` / `dev_add` | Busca con el token de Azure los repos donde subiste cambios y los vincula; vincula otro |
 | `github connect [--url …]` | — (inicio de sesión) | «Conectar con GitHub»: muestra un código y espera la autorización (ve todo lo de la cuenta); `--token` conecta con un token con entrada oculta (ve lo que el token permita). Linky solo lee: nunca crea, cambia ni borra nada en GitHub |
 | `github device [--check]` | `github_device` | Lo mismo para el asistente: devuelve el código y el enlace, y revisa si ya se autorizó |
@@ -195,6 +196,10 @@ Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|
 `calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
 `google connect|disconnect` («Continuar con Google» de la web), `chat login|disconnect|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure),
 `onboarding` (con `--deduce`, lo que se sabe de la persona por su Azure, sin guardar nada), `browser setup|status`, `mcp`, `mcp-config`.
+
+`--org` acepta la dirección de la organización, su nombre o su etiqueta; `--project`, el nombre o una parte única de él; `--date`,
+YYYY-MM-DD, DD/MM/YYYY, «hoy», «ayer» o un día de la semana («el lunes»: el último que pasó). Las herramientas MCP igual, y los ids
+con «#» o «AB#».
 
 Las herramientas de escritura (`azure_day_apply`, `azure_task_apply`, `azure_task_target_apply`, `azure_hours_apply`, `ripor_apply`,
 `ripor_gate`, `chat_send`, y `azure_delete` con `approved`) exigen `approved: true` y el `snapshot` del preview.

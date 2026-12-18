@@ -2,7 +2,7 @@
  * Argumentos del CLI. Cada valor se pasa como `--flag valor` o `--flag=valor`. El servidor MCP y la web usan
  * `--flag=valor`: así un valor que empieza con "--" (p. ej. un texto "--approve") nunca se lee como otra opción.
  */
-import { assertYmd, todayYmd } from "../planning/dates.js";
+import { assertYmd, dateFromWords, todayYmd } from "../planning/dates.js";
 
 export type Argv = {
   /** Primer valor de la opción, o undefined si falta o está vacío. */
@@ -30,9 +30,11 @@ export function argvHelpers(argv: readonly string[] = process.argv): Argv {
   };
 }
 
-/** `--date` validado (YYYY-MM-DD); por defecto, hoy en la zona de la jornada. */
+/** `--date` validado (YYYY-MM-DD, o «ayer», «el lunes», DD/MM/YYYY…: ver dateFromWords); por defecto, hoy en la zona de la jornada. */
 export function dateArg(a: Argv, now: Date = new Date()): string {
-  return assertYmd(a.arg("--date") ?? todayYmd(now), "--date");
+  const raw = a.arg("--date");
+  if (!raw) return todayYmd(now);
+  return assertYmd(dateFromWords(raw, todayYmd(now)) ?? raw, "--date");
 }
 
 /** Directorio de datos: --data-dir o LINKY_DATA_DIR (por defecto ~/.linky, ver security/paths.ts). */

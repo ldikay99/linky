@@ -11,8 +11,11 @@ import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { zonedToUtc } from "../calendar/ics.js";
 import type { AzureRepoRef } from "./azureRepos.js";
 
-/** `repos`: carpetas locales (solo CLI en el equipo de la persona). `azure`: repos de Azure Repos leídos con el token. */
-export type DevConfig = { version: 1; repos: string[]; authorEmails: string[]; azure?: AzureRepoRef[] };
+/**
+ * `repos`: carpetas locales (solo CLI en el equipo de la persona). `azure`: repos de Azure Repos leídos con el token.
+ * `noEvidence` / `onlyEvidence`: repos que no cuentan como evidencia, o los únicos que cuentan (ver evidence.ts).
+ */
+export type DevConfig = { version: 1; repos: string[]; authorEmails: string[]; azure?: AzureRepoRef[]; noEvidence?: string[]; onlyEvidence?: string[] };
 export type Commit = {
   repo: string;
   sha: string;

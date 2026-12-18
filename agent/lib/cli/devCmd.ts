@@ -6,7 +6,10 @@
  */
 import { execFileSync } from "node:child_process";
 import { loadAzureOrgs } from "../azure/orgs.js";
+import { createAzureReader } from "../azure/http.js";
 import { azureCommitsOn, findMyAzureRepos, listAzureRepos, type AzureRepoRef } from "../dev/azureRepos.js";
+import { readDayCache, writeDayCache } from "../dev/dayCache.js";
+import { changeEvidence, countsAsEvidence, evidenceRules, rulesKey } from "../dev/evidence.js";
 import { commitsOn, defaultAuthorEmails, findRepos, hasRecentCommits, loadDevConfig, saveDevConfig, webBaseFromRemote, type Commit, type DevConfig } from "../dev/git.js";
 import { azureProjectsFromBases, azurePullRequestsOn, type PullRequestItem } from "../dev/prs.js";
 import { boardRefs, githubDayFor, loadGitHubAccounts, readGitHubToken } from "../dev/github.js";
@@ -40,15 +43,42 @@ async function targetOrgs(a: Argv, dataDir?: string): Promise<string[]> {
   return orgs;
 }
 
+/** Lo que se espera a una organización de Azure: primero si responde y luego cada consulta; una caída no frena el día. */
+const ORG_PROBE_MS = 8_000;
+const ORG_READ_MS = 15_000;
+const ORG_DEADLINE_MS = 30_000;
+
+/** El resultado de `work`, o un error claro si no terminó a tiempo (lo que siga pendiente se descarta). */
+function withDeadline<T>(work: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${what} no respondió en ${Math.round(ms / 1000)} s: falta lo de ahí; vuelve a intentarlo más tarde.`)), ms);
+    timer.unref?.();
+  });
+  return Promise.race([work, late]).finally(() => clearTimeout(timer));
+}
+
+type DevDay = { commits: Commit[]; prs: PullRequestItem[]; errores: string[]; avisos?: string[]; omitidos?: string };
+
 /**
  * Commits + PRs del día de Azure Repos, de GitHub y de carpetas locales (lo usan `dev day`, `linky day` y la propuesta de horas).
  * `known`: Tasks y HU del día, para relacionar commits que nombran su número sin AB#. undefined si la persona no activó nada.
+ * Solo los repos que cuentan como evidencia (evidence.ts); Azure y GitHub a la vez, y una organización que no responde se
+ * dice sin esperarla. Cada fuente guarda el día en caché (dayCache.ts).
  */
-export async function devDay(dateYmd: string, dataDir?: string, opts: { known?: number[]; fetchImpl?: typeof fetch } = {}): Promise<{ commits: Commit[]; prs: PullRequestItem[]; errores: string[]; avisos?: string[] } | undefined> {
+export async function devDay(
+  dateYmd: string,
+  dataDir?: string,
+  opts: { known?: number[]; fetchImpl?: typeof fetch; /** Pruebas: Azure simulado y sus esperas. */ azureFetch?: typeof fetch; waits?: { probeMs: number; readMs: number; deadlineMs: number } } = {},
+): Promise<DevDay | undefined> {
+  const waits = opts.waits ?? { probeMs: ORG_PROBE_MS, readMs: ORG_READ_MS, deadlineMs: ORG_DEADLINE_MS };
   const cfg = (await loadDevConfig(dataDir)) ?? emptyConfig();
-  const azureRepos = cfg.azure ?? [];
+  const rules = evidenceRules(cfg);
+  const counts = (repo: string) => countsAsEvidence(rules, repo);
+  const linked = (repo: string) => countsAsEvidence(rules, repo, { linked: true });
+  const azureRepos = (cfg.azure ?? []).filter((r) => linked(r.name) && linked(`${r.project}/${r.name}`));
   const accounts = await loadGitHubAccounts(dataDir);
-  if (!cfg.repos.length && !azureRepos.length && !accounts.length) return undefined;
+  if (!cfg.repos.length && !(cfg.azure ?? []).length && !accounts.length) return undefined;
   const tz = workTimeZone();
   const errores: string[] = [];
   const avisos: string[] = [];
@@ -56,33 +86,51 @@ export async function devDay(dateYmd: string, dataDir?: string, opts: { known?: 
   const bases = [...cfg.repos.map(remoteBase).filter((b): b is string => Boolean(b)), ...azureRepos.map((r) => r.webUrl)];
   const prs: PullRequestItem[] = [];
   const reg = await loadAzureOrgs(dataDir);
-  await Promise.all(
+  const azureJob = Promise.all(
     reg.orgs.map(async (o) => {
       const mine = azureRepos.filter((r) => sameOrg(r.org, o.organizationUrl));
       const projects = azureProjectsFromBases(bases, o.organizationUrl);
       if (!projects.length && !mine.length) return;
+      const key = JSON.stringify([mine.map((r) => r.id).sort(), projects.sort(), cfg.authorEmails]);
+      const source = `azure-${orgName(o.organizationUrl).toLowerCase()}`;
       try {
-        const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir });
-        const [found, opened] = await Promise.all([
-          mine.length ? azureCommitsOn({ ...access, repos: mine, dateYmd, timeZone: tz, authorEmails: cfg.authorEmails }) : [],
-          projects.length ? azurePullRequestsOn({ organizationUrl: access.organizationUrl, auth: access.auth, projects, dateYmd, timeZone: tz }) : [],
-        ]);
-        commits.push(...found.map((c) => ({ ...c, source: "azure" as const })));
-        prs.push(...opened.map((p) => ({ ...p, source: "azure" as const })));
+        const cached = await readDayCache<{ commits: Commit[]; prs: PullRequestItem[] }>(source, dateYmd, key, tz, dataDir);
+        const day =
+          cached ??
+          (await withDeadline(
+            (async () => {
+              const access = await resolveAzureAccess({ org: o.organizationUrl, dataDir });
+              // ¿Responde? Una sola vez y con poco tiempo: una organización caída no deja esperando el resto del día.
+              const read = { organizationUrl: access.organizationUrl, auth: access.auth, fetchImpl: opts.azureFetch, timeoutMs: waits.readMs };
+              await createAzureReader({ ...read, timeoutMs: waits.probeMs }).connectionData(1);
+              const [found, opened] = await Promise.all([
+                mine.length ? azureCommitsOn({ ...read, repos: mine, dateYmd, timeZone: tz, authorEmails: cfg.authorEmails }) : [],
+                projects.length ? azurePullRequestsOn({ ...read, projects, dateYmd, timeZone: tz }) : [],
+              ]);
+              const value = { commits: found.map((c) => ({ ...c, source: "azure" as const })), prs: opened.map((p) => ({ ...p, source: "azure" as const })) };
+              await writeDayCache(source, dateYmd, key, value, dataDir);
+              return value;
+            })(),
+            waits.deadlineMs,
+            `Azure ${orgName(o.organizationUrl)}`,
+          ));
+        commits.push(...day.commits);
+        prs.push(...day.prs);
       } catch (e) {
         errores.push(`${o.organizationUrl}: ${errorLine(e)}`);
       }
     }),
   );
   // GitHub: cada cuenta con su token, en cualquier repo donde la persona trabajó.
-  if (accounts.length) {
+  const githubJob = (async () => {
+    if (!accounts.length) return;
     const store = await resolveRiporSecretStore();
     await Promise.all(
       accounts.map(async (account) => {
         try {
           const token = await readGitHubToken(store, account);
           if (!token) throw new Error("falta su token: conéctala de nuevo (github connect)");
-          const day = await githubDayFor({ account, token, dateYmd, timeZone: tz, known: opts.known, fetchImpl: opts.fetchImpl, dataDir });
+          const day = await githubDayFor({ account, token, dateYmd, timeZone: tz, known: opts.known, fetchImpl: opts.fetchImpl, dataDir, counts, rules: rulesKey(rules) });
           commits.push(...day.commits);
           prs.push(...day.prs);
           avisos.push(...day.avisos);
@@ -91,17 +139,28 @@ export async function devDay(dateYmd: string, dataDir?: string, opts: { known?: 
         }
       }),
     );
-  }
+  })();
+  await Promise.all([azureJob, githubJob]);
+  // Lo local y lo que ya venía guardado de antes de marcar un repo también pasa por las reglas.
+  const kept = commits.filter((c) => (c.source === "github" ? counts : linked)(c.repo));
+  const keptPrs = prs.filter((p) => (p.source === "github" ? counts : linked)(p.repo));
   // Un mismo commit puede venir de una copia local, de Azure y de GitHub (un espejo): uno solo, con lo que sepa cada fuente.
   const bySha = new Map<string, Commit>();
-  for (const c of commits) {
+  for (const c of kept) {
     const before = bySha.get(c.sha);
     const workItems = [...new Set([...(before?.workItems ?? []), ...c.workItems, ...boardRefs(`${c.message}\n${c.branch ?? ""}`, opts.known)])];
     bySha.set(c.sha, before ? { ...c, ...before, url: before.url ?? c.url, workItems } : { ...c, workItems });
   }
   const seenPr = new Set<string>();
-  const uniquePrs = prs.filter((p) => (seenPr.has(`${p.url}:${p.event}`) ? false : (seenPr.add(`${p.url}:${p.event}`), true)));
-  return { commits: [...bySha.values()].sort((a, b) => a.time.localeCompare(b.time)), prs: uniquePrs, errores, ...(avisos.length ? { avisos } : {}) };
+  const uniquePrs = keptPrs.filter((p) => (seenPr.has(`${p.url}:${p.event}`) ? false : (seenPr.add(`${p.url}:${p.event}`), true)));
+  const reglas = rules.onlyEvidence.length || rules.noEvidence.length;
+  return {
+    commits: [...bySha.values()].sort((a, b) => a.time.localeCompare(b.time)),
+    prs: uniquePrs,
+    errores,
+    ...(avisos.length ? { avisos } : {}),
+    ...(reglas ? { omitidos: "Solo los repos que la persona usa como evidencia: los demás no se leen ni se muestran." } : {}),
+  };
 }
 
 /**
@@ -115,6 +174,7 @@ export function devView(dev: NonNullable<Awaited<ReturnType<typeof devDay>>>, kn
     prs: dev.prs.map((p) => ({ id: p.id, titulo: p.title, evento: p.event, repo: p.repo, url: p.url, tasks: tasks(p.workItems, p.title), fuente: p.source ?? "azure", ...(p.account ? { cuenta: p.account } : {}), ...(p.privado ? { privado: true } : {}) })),
     ...(dev.errores.length ? { errores: dev.errores } : {}),
     ...(dev.avisos?.length ? { avisos: dev.avisos } : {}),
+    ...(dev.omitidos ? { evidencia: dev.omitidos } : {}),
   };
 }
 
@@ -142,6 +202,17 @@ async function linkMine(a: Argv, dataDir?: string) {
   await saveDevConfig({ ...cfg, azure }, dataDir);
   printJson({ organizaciones: resumen, vinculados: azure.map(show), ...(errores.length ? { errores } : {}) });
 }
+
+/** Las reglas de evidencia como las ve la persona. */
+const evidenceView = (rules: ReturnType<typeof evidenceRules>) => ({
+  noUsarComoEvidencia: rules.noEvidence,
+  soloEstosComoEvidencia: rules.onlyEvidence,
+  nota: rules.onlyEvidence.length
+    ? "De GitHub solo cuentan los repos de soloEstosComoEvidencia; de Azure, los vinculados menos los de noUsarComoEvidencia."
+    : rules.noEvidence.length
+      ? "Cuentan todos menos los de noUsarComoEvidencia."
+      : "Todos los repos cuentan como evidencia.",
+});
 
 const show = (r: AzureRepoRef) => ({ id: r.id, nombre: r.name, proyecto: r.project, organizacion: orgName(r.org), url: r.webUrl });
 
@@ -202,7 +273,17 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
   }
   if (sub === "repos") {
     const cfg = await loadDevConfig(dataDir);
-    printJson({ azure: (cfg?.azure ?? []).map(show), repos: cfg?.repos ?? [], correosAutor: cfg?.authorEmails ?? [] });
+    const rules = evidenceRules(cfg);
+    printJson({ azure: (cfg?.azure ?? []).map((r) => ({ ...show(r), evidencia: countsAsEvidence(rules, r.name, { linked: true }) })), repos: cfg?.repos ?? [], correosAutor: cfg?.authorEmails ?? [], ...evidenceView(rules) });
+    return;
+  }
+  if (sub === "evidence") {
+    const cfg = (await loadDevConfig(dataDir)) ?? emptyConfig();
+    const change = { exclude: a.all("--exclude"), include: a.all("--include"), only: a.all("--only"), all: a.has("--all") };
+    const changing = change.all || change.exclude.length || change.include.length || change.only.length;
+    const rules = changing ? changeEvidence(evidenceRules(cfg), change) : evidenceRules(cfg);
+    if (changing) await saveDevConfig({ ...cfg, noEvidence: rules.noEvidence, onlyEvidence: rules.onlyEvidence }, dataDir);
+    printJson({ ...(changing ? { guardado: true } : {}), ...evidenceView(rules) });
     return;
   }
   if (sub === "remove") {
@@ -232,12 +313,13 @@ export async function runDevCommand(sub: string | undefined, a: Argv, dataDir?: 
     printJson({ fecha: dateYmd, ...devView(r) });
     return;
   }
-  printUsage(`linky dev <azure|add|scan|repos|remove|day>   (opcional: solo si la persona desarrolla)
+  printUsage(`linky dev <azure|add|scan|repos|remove|evidence|day>   (opcional: solo si la persona desarrolla)
   azure [--days 60] [--org <url>]          busca en Azure (con tu token) los repos donde subiste cambios y los vincula
   azure --all [--org <url>]                todos los repos de Azure que tu token ve, con cuáles están vinculados
   add --repo "<id|proyecto/nombre|nombre>"  vincular otro repo de Azure
   repos                                     repos vinculados (mostrar a la persona)
   remove --repo "<id|nombre|ruta>"           quitar un repo que no es de trabajo
+  evidence [--exclude <repo>] [--include <repo>] [--only "<a,b>"] [--all]   repos que no cuentan como evidencia (de Azure o GitHub)
   day  [--date YYYY-MM-DD]                  commits (con enlace y Tasks AB#) y PRs del día, de Azure Repos y GitHub
   scan --root "<carpeta>" [--email <correo>] [--days 60]   repos en carpetas locales (solo CLI, repos fuera de Azure)`, sub);
 }

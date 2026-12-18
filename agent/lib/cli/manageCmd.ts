@@ -7,7 +7,7 @@
  */
 import path from "node:path";
 import { resolveAzureAccess } from "../azure/access.js";
-import { findItems, itemDetail, orgProjects, personCode, sprintBoard, type ProjectRow, type Row } from "../azure/explore.js";
+import { findItems, itemDetail, orgProjects, personCode, projectsOfRepo, resolveProjectName, sprintBoard, type ProjectRow, type Row } from "../azure/explore.js";
 import { loadAzureOrgs, orgKey } from "../azure/orgs.js";
 import { createFakeAzure, DEMO_ORG, DEMO_PROJECT } from "../azure/fakeHttp.js";
 import { previewManage, type Action, type ManagePreview } from "../azure/manage.js";
@@ -78,7 +78,11 @@ export async function runAzureProjects(a: Argv, dataDir?: string): Promise<void>
 export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: Argv, dataDir?: string): Promise<void> {
   const acc = await access(a, a.arg("--org"), dataDir);
   const profile = await loadProfile(dataDir);
-  const project = a.arg("--project") ?? (acc.mock ? DEMO_PROJECT : a.arg("--org") ? undefined : profile?.azure.project);
+  // El proyecto puede llegar por parte de su nombre («004», «sgdea»); con solo el repo, se busca dónde está.
+  const asked = a.arg("--project");
+  const repo = sub === "code" ? a.arg("--repo") : undefined;
+  const repoProjects = !asked && repo && !acc.mock ? await projectsOfRepo(acc, repo) : undefined;
+  const project = asked && !acc.mock ? await resolveProjectName(acc, asked) : (asked ?? repoProjects?.[0] ?? (acc.mock ? DEMO_PROJECT : a.arg("--org") ? undefined : profile?.azure.project));
   const scope = writeScope();
   const base = { ...acc, scope, todayYmd: todayYmd() };
   if (sub === "item") {
@@ -113,7 +117,7 @@ export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: A
     printJson(await sprintBoard({ ...base, project, sprint: a.arg("--sprint"), persona: a.arg("--person") }));
     return;
   }
-  printJson(await personCode({ ...base, projects: [project], persona: a.arg("--person"), dias: Math.min(int(a, "--days") ?? 14, 120), estado: a.has("--all") ? "todos" : undefined }));
+  printJson(await personCode({ ...base, projects: repoProjects ?? [project], persona: a.arg("--person"), dias: Math.min(int(a, "--days") ?? 14, 120), estado: a.has("--all") ? "todos" : undefined, repo }));
 }
 
 export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {

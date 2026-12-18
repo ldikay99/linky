@@ -7,7 +7,9 @@
  * - Linky solo lee: nunca crea, cambia ni borra nada en GitHub. El candado está aquí (`assertGitHubReadOnly`): toda petición pasa
  *   por él y solo salen GET y HEAD a la API, más los dos POST del acceso por dispositivo; GraphQL, solo consultas.
  * - Sin topes propios: los límites son los de la API. Se respetan sus encabezados (espera y reintenta), cada día queda en caché
- *   (5 minutos si es hoy) y las consultas repetidas van con ETag (If-None-Match), que no gastan cuota.
+ *   (ver `dayCacheMs`), las consultas repetidas van con ETag (If-None-Match), que no gastan cuota, y lo que no cambia (los commits
+ *   entre dos versiones) se guarda para siempre.
+ * - Las consultas de un día van a la vez, y nada se pide de los repos que la persona no usa como evidencia (evidence.ts).
  */
 import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
@@ -167,16 +169,18 @@ export function createGitHubClient(input: { host: string; token: string; fetchIm
   const now = input.now ?? Date.now;
   const etagFile = (url: string) => (input.etagDir ? path.join(input.etagDir, `${createHash("sha256").update(url).digest("hex").slice(0, 32)}.json`) : null);
 
-  async function request(method: string, pathAndQuery: string, body?: unknown): Promise<Reply> {
+  /** `immutable`: la respuesta nunca cambia (los commits entre dos versiones): si ya está guardada, no se pregunta. */
+  async function request(method: string, pathAndQuery: string, body?: unknown, opts: { immutable?: boolean } = {}): Promise<Reply> {
     const url = `${base}${pathAndQuery}`;
     const init = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
     assertGitHubReadOnly(url, init);
     const file = method === "GET" ? etagFile(url) : null;
     const saved = file ? await readFile(file, "utf8").then((t) => JSON.parse(t) as { etag: string; json: unknown }, () => null) : null;
+    if (saved && opts.immutable) return { status: 200, json: saved.json, headers: new Headers() };
     for (let attempt = 0; ; attempt++) {
       const res = await doFetch(url, {
         ...init,
-        headers: { Authorization: `Bearer ${input.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "linky", ...(saved ? { "If-None-Match": saved.etag } : {}) },
+        headers: { Authorization: `Bearer ${input.token}`, Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "linky", ...(saved?.etag ? { "If-None-Match": saved.etag } : {}) },
         // Una redirección podría llevarse el token a otro sitio: no se sigue.
         redirect: "error",
         signal: AbortSignal.timeout(20_000),
@@ -194,14 +198,14 @@ export function createGitHubClient(input: { host: string; token: string; fetchIm
         continue;
       }
       const etag = res.headers.get("etag");
-      if (file && etag && res.status === 200) {
+      if (file && (etag || opts.immutable) && res.status === 200) {
         await mkdir(path.dirname(file), { recursive: true, mode: 0o700 }).catch(() => undefined);
-        await writeFile(file, JSON.stringify({ etag, json }), { mode: 0o600 }).catch(() => undefined);
+        await writeFile(file, JSON.stringify({ etag: etag ?? "", json }), { mode: 0o600 }).catch(() => undefined);
       }
       return { status: res.status, json, headers: res.headers };
     }
   }
-  const get = (pathAndQuery: string) => request("GET", pathAndQuery);
+  const get = (pathAndQuery: string, opts?: { immutable?: boolean }) => request("GET", pathAndQuery, undefined, opts);
   async function ok(pathAndQuery: string): Promise<Reply> {
     const r = await get(pathAndQuery);
     if (r.status >= 400) throw new Error(`GitHub respondió ${r.status} en ${pathAndQuery.split("?")[0]}`);
@@ -286,18 +290,26 @@ type GhEvent = { type: string; created_at: string; public?: boolean; repo: { nam
 
 const ymd = (iso: string, tz: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: tz });
 
-/** Lo de una cuenta en un día. `known`: Tasks y HU del día, para relacionar números sin AB#. */
-export async function githubDayFor(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; known?: number[]; fetchImpl?: typeof fetch; dataDir?: string; now?: () => number; sleep?: (ms: number) => Promise<void> }): Promise<GitHubDay> {
+/**
+ * Lo de una cuenta en un día. `known`: Tasks y HU del día, para relacionar números sin AB#. `counts`: si un repo cuenta como
+ * evidencia (los demás no se piden ni se devuelven); `rules`: su huella, para no reutilizar lo guardado con otras reglas.
+ */
+export async function githubDayFor(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; known?: number[]; fetchImpl?: typeof fetch; dataDir?: string; now?: () => number; sleep?: (ms: number) => Promise<void>; counts?: (repo: string) => boolean; rules?: string }): Promise<GitHubDay> {
   const { account: a, dateYmd, timeZone } = input;
-  const cached = await readCache(a, dateYmd, timeZone, input.dataDir, input.now);
+  const key = `${emailsKey(a)}|${input.rules ?? ""}`;
+  const cached = await readCache(a, dateYmd, timeZone, key, input.dataDir, input.now);
   const raw = cached ?? (await fetchDay(input));
-  if (!cached) await writeCache(a, dateYmd, raw, input.dataDir);
+  if (!cached) await writeCache(a, dateYmd, raw, key, input.dataDir, input.now);
   return relate(raw, a, input.known ?? []);
 }
 
 type RawDay = { commits: Array<Omit<Commit, "workItems"> & { branch?: string }>; prs: Array<Omit<PullRequestItem, "workItems"> & { text: string }>; avisos: string[] };
 
-async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; fetchImpl?: typeof fetch; dataDir?: string; sleep?: (ms: number) => Promise<void> }): Promise<RawDay> {
+/** Consultas a la vez por cuenta: GitHub pide no lanzar muchas en paralelo (límite secundario). */
+const GITHUB_PARALLEL = 6;
+
+async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd: string; timeZone: string; fetchImpl?: typeof fetch; dataDir?: string; sleep?: (ms: number) => Promise<void>; counts?: (repo: string) => boolean }): Promise<RawDay> {
+  const counts = input.counts ?? (() => true);
   const { account: a, dateYmd, timeZone } = input;
   const gh = createGitHubClient({ host: a.host, token: input.token, fetchImpl: input.fetchImpl, etagDir: path.join(cacheDir(input.dataDir), "etag", safeKey(a)), sleep: input.sleep });
   const [y, m, d] = dateYmd.split("-").map(Number);
@@ -321,51 +333,73 @@ async function fetchDay(input: { account: GitHubAccount; token: string; dateYmd:
     }
   }
 
+  // Las tres fuentes a la vez: búsqueda de commits, eventos y PR por búsqueda.
   // 1) Búsqueda de commits: por su cuenta y por cada correo agregado que GitHub no asocia a la cuenta. Solo ve la rama principal.
   const queries = [`author:${a.login}`, ...a.extraEmails.map((e) => `author-email:${e}`)];
-  for (const q of queries) {
-    for await (const p of pages<SearchCommit>(`/search/commits?q=${encodeURIComponent(`${q} author-date:${range}`)}&sort=author-date`, (j) => (j as { items?: SearchCommit[] } | null)?.items ?? null)) {
-      if (p.status === 200) p.items.forEach(fromSearch);
-      else if (p.status !== 422) avisos.push(`La búsqueda de commits de ${a.login} respondió ${p.status}.`);
-    }
-  }
+  const searched = Promise.all(
+    queries.map(async (q) => {
+      const found: SearchCommit[] = [];
+      for await (const p of pages<SearchCommit>(`/search/commits?q=${encodeURIComponent(`${q} author-date:${range}`)}&sort=author-date`, (j) => (j as { items?: SearchCommit[] } | null)?.items ?? null)) {
+        if (p.status === 200) found.push(...p.items);
+        else if (p.status !== 422) avisos.push(`La búsqueda de commits de ${a.login} respondió ${p.status}.`);
+      }
+      return found;
+    }),
+  );
 
   // 2) Eventos: los push a cualquier rama (también privados, si el token es de la persona) y los PR que abrió, revisó o fusionó.
   // Vienen del más nuevo al más viejo: se deja de pedir cuando ya pasaron el día.
-  const events: GhEvent[] = [];
-  for await (const p of pages<GhEvent>(`/users/${encodeURIComponent(a.login)}/events`, (j) => (Array.isArray(j) ? (j as GhEvent[]) : null))) {
-    events.push(...p.items);
-    if (p.items.some((e) => e.created_at < from.toISOString())) break;
-  }
-  const prs = new Map<string, RawDay["prs"][number]>();
-  for (const e of events.filter((x) => inDay(x.created_at))) {
-    if (e.type === "PushEvent") {
-      const branch = e.payload.ref?.replace(/^refs\/heads\//, "");
-      let list = e.payload.commits;
-      // GitHub ya no siempre manda los commits en el evento: se piden entre el antes y el después.
-      if (!list?.length && e.payload.before && e.payload.head && !/^0+$/.test(e.payload.before)) {
-        const r = await gh.get(`/repos/${e.repo.name}/compare/${e.payload.before}...${e.payload.head}`);
-        const got = (r.json as { commits?: Array<{ sha: string; commit: { message: string; author?: { email?: string; date?: string } } }> } | null)?.commits ?? [];
-        list = got.map((c) => ({ sha: c.sha, message: c.commit.message, author: { email: c.commit.author?.email } }));
-      }
-      for (const c of list ?? []) {
-        if (c.author?.email && !mine.has(c.author.email.toLowerCase())) continue;
-        add({ repo: e.repo.name, sha: c.sha, short: c.sha.slice(0, 8), time: commits.get(c.sha)?.time || e.created_at, message: c.message.split("\n")[0], url: `${webBase(a.host)}/${e.repo.name}/commit/${c.sha}`, source: "github", privado: e.public === false, ...(branch ? { branch } : {}) });
-      }
-    } else if (e.type === "PullRequestEvent" || e.type === "PullRequestReviewEvent") {
-      const pr = e.payload.pull_request;
-      if (!pr) continue;
-      const event: PullRequestItem["event"] | null = e.type === "PullRequestReviewEvent" ? "revisado" : e.payload.action === "opened" ? "creado" : e.payload.action === "closed" ? (pr.merged ? "fusionado" : "cerrado") : null;
-      if (event) prs.set(`${pr.html_url}:${event}`, { id: pr.number, title: pr.title, status: pr.merged ? "merged" : e.payload.action ?? "", repo: e.repo.name, project: e.repo.name.split("/")[0], url: pr.html_url, event, source: "github", privado: e.public === false, text: `${pr.title}\n${pr.head?.ref ?? ""}\n${pr.body ?? ""}` });
+  const listed = (async () => {
+    const events: GhEvent[] = [];
+    for await (const p of pages<GhEvent>(`/users/${encodeURIComponent(a.login)}/events`, (j) => (Array.isArray(j) ? (j as GhEvent[]) : null))) {
+      events.push(...p.items);
+      if (p.items.some((e) => e.created_at < from.toISOString())) break;
     }
-  }
+    return events.filter((x) => inDay(x.created_at) && counts(x.repo.name));
+  })();
 
   // 3) PR por búsqueda, para los días que los eventos ya no alcanzan (GitHub guarda 90 días y 300 eventos).
-  for (const [q, kind] of [[`type:pr author:${a.login} updated:${range}`, "autor"], [`type:pr reviewed-by:${a.login} updated:${range}`, "revisor"]] as const) {
-    const found: SearchIssue[] = [];
-    for await (const p of pages<SearchIssue>(`/search/issues?q=${encodeURIComponent(q)}`, (j) => (j as { items?: SearchIssue[] } | null)?.items ?? null)) found.push(...p.items);
+  const prSearch = Promise.all(
+    ([[`type:pr author:${a.login} updated:${range}`, "autor"], [`type:pr reviewed-by:${a.login} updated:${range}`, "revisor"]] as const).map(async ([q, kind]) => {
+      const found: SearchIssue[] = [];
+      for await (const p of pages<SearchIssue>(`/search/issues?q=${encodeURIComponent(q)}`, (j) => (j as { items?: SearchIssue[] } | null)?.items ?? null)) found.push(...p.items);
+      return { kind, found };
+    }),
+  );
+
+  const [byAuthor, events, byPrSearch] = await Promise.all([searched, listed, prSearch]);
+  for (const it of byAuthor.flat()) if (counts(it.repository.full_name)) fromSearch(it);
+
+  // GitHub ya no siempre manda los commits en el evento: se piden entre el antes y el después (no cambian: quedan guardados).
+  const pushes = events.filter((e) => e.type === "PushEvent");
+  const lists = await mapLimit(pushes, GITHUB_PARALLEL, async (e) => {
+    let list = e.payload.commits;
+    if (!list?.length && e.payload.before && e.payload.head && !/^0+$/.test(e.payload.before)) {
+      const r = await gh.get(`/repos/${e.repo.name}/compare/${e.payload.before}...${e.payload.head}`, { immutable: true });
+      const got = (r.json as { commits?: Array<{ sha: string; commit: { message: string; author?: { email?: string; date?: string } } }> } | null)?.commits ?? [];
+      list = got.map((c) => ({ sha: c.sha, message: c.commit.message, author: { email: c.commit.author?.email } }));
+    }
+    return list ?? [];
+  });
+  pushes.forEach((e, i) => {
+    const branch = e.payload.ref?.replace(/^refs\/heads\//, "");
+    for (const c of lists[i]) {
+      if (c.author?.email && !mine.has(c.author.email.toLowerCase())) continue;
+      add({ repo: e.repo.name, sha: c.sha, short: c.sha.slice(0, 8), time: commits.get(c.sha)?.time || e.created_at, message: c.message.split("\n")[0], url: `${webBase(a.host)}/${e.repo.name}/commit/${c.sha}`, source: "github", privado: e.public === false, ...(branch ? { branch } : {}) });
+    }
+  });
+  const prs = new Map<string, RawDay["prs"][number]>();
+  for (const e of events) {
+    if (e.type !== "PullRequestEvent" && e.type !== "PullRequestReviewEvent") continue;
+    const pr = e.payload.pull_request;
+    if (!pr) continue;
+    const event: PullRequestItem["event"] | null = e.type === "PullRequestReviewEvent" ? "revisado" : e.payload.action === "opened" ? "creado" : e.payload.action === "closed" ? (pr.merged ? "fusionado" : "cerrado") : null;
+    if (event) prs.set(`${pr.html_url}:${event}`, { id: pr.number, title: pr.title, status: pr.merged ? "merged" : e.payload.action ?? "", repo: e.repo.name, project: e.repo.name.split("/")[0], url: pr.html_url, event, source: "github", privado: e.public === false, text: `${pr.title}\n${pr.head?.ref ?? ""}\n${pr.body ?? ""}` });
+  }
+  for (const { kind, found } of byPrSearch) {
     for (const it of found) {
       const repo = it.repository_url.split("/repos/")[1] ?? "";
+      if (!counts(repo)) continue;
       const merged = it.pull_request?.merged_at;
       const events: Array<PullRequestItem["event"]> = kind === "revisor" ? ["revisado"] : [...(inDay(it.created_at) ? (["creado"] as const) : []), ...(merged && inDay(merged) ? (["fusionado"] as const) : !merged && inDay(it.closed_at) ? (["cerrado"] as const) : [])];
       for (const event of events) {
@@ -385,25 +419,47 @@ function relate(raw: RawDay, a: GitHubAccount, known: number[]): GitHubDay {
 
 // ---- caché en disco (sin secretos: commits y PR ya visibles para la persona)
 
-const TODAY_MS = 5 * 60_000;
-const PAST_MS = 24 * 3_600_000;
+/**
+ * Cuánto sirve lo guardado de un día: hoy, 5 minutos; los dos días siguientes, una hora (lo escrito ese día aún puede subirse);
+ * después, siempre (un día pasado ya no cambia).
+ */
+export function dayCacheMs(dateYmd: string, timeZone: string, nowMs: number): number {
+  const today = new Date(nowMs).toLocaleDateString("en-CA", { timeZone });
+  if (dateYmd >= today) return 5 * 60_000;
+  const days = Math.round((Date.parse(`${today}T12:00:00Z`) - Date.parse(`${dateYmd}T12:00:00Z`)) / 86_400_000);
+  return days <= 2 ? 3_600_000 : Number.POSITIVE_INFINITY;
+}
+
+/** Aplica `fn` a todos con un máximo a la vez; el resultado conserva el orden. */
+async function mapLimit<T, R>(items: T[], parallel: number, fn: (x: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++;
+      out[i] = await fn(items[i]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(parallel, items.length) }, worker));
+  return out;
+}
 const safeKey = (a: { host: string; login: string }) => accountKey(a).replace(/[^a-z0-9._-]/gi, "_");
 const cacheFile = (a: GitHubAccount, dateYmd: string, dataDir?: string) => path.join(cacheDir(dataDir), `${safeKey(a)}-${dateYmd}.json`);
 
-async function readCache(a: GitHubAccount, dateYmd: string, timeZone: string, dataDir?: string, now = Date.now): Promise<RawDay | null> {
+async function readCache(a: GitHubAccount, dateYmd: string, timeZone: string, key: string, dataDir?: string, now = Date.now): Promise<RawDay | null> {
   try {
     const j = JSON.parse(await readFile(cacheFile(a, dateYmd, dataDir), "utf8")) as { at: number; day: RawDay; emails: string };
-    const today = new Date(now()).toLocaleDateString("en-CA", { timeZone }) === dateYmd;
-    if (j.emails !== emailsKey(a) || now() - j.at > (today ? TODAY_MS : PAST_MS)) return null;
+    // Vale según cuándo se guardó: lo leído el mismo día o poco después vence; lo leído con el día ya cerrado, no.
+    if (j.emails !== key || now() - j.at > dayCacheMs(dateYmd, timeZone, j.at)) return null;
     return j.day;
   } catch {
     return null;
   }
 }
-async function writeCache(a: GitHubAccount, dateYmd: string, day: RawDay, dataDir?: string) {
+async function writeCache(a: GitHubAccount, dateYmd: string, day: RawDay, key: string, dataDir?: string, now = Date.now) {
   try {
     await mkdir(cacheDir(dataDir), { recursive: true, mode: 0o700 });
-    await writeFile(cacheFile(a, dateYmd, dataDir), JSON.stringify({ at: Date.now(), emails: emailsKey(a), day }), { mode: 0o600 });
+    await writeFile(cacheFile(a, dateYmd, dataDir), JSON.stringify({ at: now(), emails: key, day }), { mode: 0o600 });
   } catch {
     /* sin caché se vuelve a pedir la próxima vez */
   }

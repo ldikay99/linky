@@ -25,7 +25,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   calendar: ["day", "meetings", "confirm", "ignore", "download", "connect", "disconnect"],
   mail: ["day"],
   chat: ["login", "disconnect", "status", "read", "template", "draft", "send", "reconcile"],
-  dev: ["azure", "add", "scan", "repos", "remove", "day"],
+  dev: ["azure", "add", "scan", "repos", "remove", "evidence", "day"],
   github: ["connect", "device", "status", "emails", "disconnect"],
   google: ["connect", "disconnect", "login", "logout", "status"],
   secrets: ["audit"],
