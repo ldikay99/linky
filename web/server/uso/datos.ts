@@ -18,6 +18,7 @@ const DE: Array<[RegExp, string]> = [
   [/^(hojas$|hoja_leer|hoja_preparar)/, "una hoja de cálculo"],
   [/^(mensajes|solicitudes)/, "mensajes de otras personas"],
   [/^(memoria_buscar|otro_chat)/, "otras conversaciones"],
+  [/^plantilla/, "plantillas de automatización de su equipo"],
   [/^(documento|archivo|attachment|hoja|presentacion|diagrama|pdf|correo)_/, "un archivo"],
 ];
 /** Las que solo traen texto de la propia Linky: sus reglas sí son instrucciones. */
