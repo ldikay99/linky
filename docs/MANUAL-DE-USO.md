@@ -740,10 +740,11 @@ El área revisa cada día tus Tasks del sprint en Azure. Linky cuida esas reglas
 | TARGET_SPRINT | Entrega planeada en un día hábil del sprint de la Task |
 | CECO | HU titulada `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, con un solo centro de costo |
 
-Una entrega cuenta el día de su fecha de entrega real (sin ella, el día en que pasó a Entregado) y es a tiempo si la
-pasaste a Entregado hasta 24 horas después de esa fecha y hora (una entrega real de un día a las 17:00 vale hasta las
-17:00 del día siguiente). Un día cubierto solo por entregas tardías cuenta, pero sale en «Entregas registradas tarde»
-(E8) con una sola Task, la primera que pasaste a Entregado; si el día ya tenía otra a tiempo, la tardía sale en E10. Las
+Un día hábil está al día si ese día pasaste alguna Task a Entregado en Azure (para medir cuenta el día de esa
+transición). Si ese día no pasaste nada a Entregado pero tienes Tasks con entrega real ese día, el día cuenta y sale en
+«Entregas registradas tarde» (E8) con una sola Task, la primera que pasaste a Entregado; sin ninguna de las dos, sale en
+«días hábiles sin ninguna entrega». E10 (informativa) lista las Tasks que siguen en Entregado con la entrega real en
+otro día, salvo la que ya salió como tarde; en «Listas para cerrar» van con esa nota. Las
 Tasks sin sprint (A8) son las creadas o cambiadas desde el inicio del sprint actual: una Task vieja olvidada en la raíz de
 otro proyecto no se reporta. Las etiquetas de líder válidas (E7) las define el administrador; en
 la terminal van con `--leader-tags "NOMBRE LÍDER,OTRO LÍDER"` y, sin ellas, cuenta la etiqueta del líder de tu perfil.
@@ -755,8 +756,9 @@ revisión que el área publica cada día en Google Chat: un mensaje por persona 
 proyecto y sprint (y sus Tasks sin sprint), «Listas para cerrar» para cada líder (las Tasks con su etiqueta en Entregado
 que cumplen todo) y el mensaje general. Cada mensaje trae su texto exacto. Un líder revisa su equipo (su etiqueta y las
 personas a su cargo); el admin, el área. Se lee con tu credencial: lo que no puedes ver en Azure no aparece. Solo lee y
-todavía no publica en Chat. Con `--date` de un día pasado, Azure se lee como estaba al final de ese día (`--as-of
-YYYY-MM-DDTHH:mm` para otra hora de Colombia): nada de lo que pasó después entra en la revisión. En la web, el admin anota las etiquetas de líder válidas, a quién no revisar (cuentas de
+todavía no publica en Chat. Con `--date` de un día pasado, Azure se lee como estaba ese día a las 11:00 de Colombia, la hora a la que el área la
+publica (`--as-of YYYY-MM-DDTHH:mm` para otra hora): nada de lo que pasó después entra en la revisión. «Listas para
+cerrar» incluye también las que el líder ya cerró ese mismo día. En la web, el admin anota las etiquetas de líder válidas, a quién no revisar (cuentas de
 servicio, personas que ya no están) y el proyecto del área; la automatización «Revisión Azure del equipo» la arma a su
 hora y deja los mensajes en su registro.
 

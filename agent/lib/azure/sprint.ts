@@ -33,6 +33,8 @@ export type SprintTask = {
   /** Fecha y hora (ISO) de la entrega real y del paso a Entregado: miden si se registró tarde (E8, E10). */
   deliveredAt?: string;
   resolvedAt?: string;
+  /** Día en que se cerró (Closed Date). */
+  closed?: string;
   /** Evidencia de la entrega (solo se lee de las entregadas, si se pidió). */
   evidence?: TaskEvidence;
   /** Persona asignada. */
@@ -62,6 +64,7 @@ export const TASK_RULE_FIELDS = [
   "Microsoft.VSTS.Scheduling.CompletedWork",
   "Microsoft.VSTS.Common.ResolvedDate",
   "Microsoft.VSTS.Common.StateChangeDate",
+  "Microsoft.VSTS.Common.ClosedDate",
 ];
 
 /** Una Task leída con TASK_RULE_FIELDS (y la entrega real, si vino). `category`: la de su estado en su proyecto. */
@@ -95,6 +98,7 @@ export function toSprintTask(w: WorkItemFields, category: string, url: string): 
     ...(resolved ? { resolved } : {}),
     ...(deliveredAt ? { deliveredAt } : {}),
     ...(resolvedAt ? { resolvedAt } : {}),
+    ...(fieldYmd(f["Microsoft.VSTS.Common.ClosedDate"]) ? { closed: fieldYmd(f["Microsoft.VSTS.Common.ClosedDate"]) } : {}),
     ...(assignee?.nombre ? { assignee } : {}),
   };
 }

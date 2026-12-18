@@ -33,7 +33,7 @@ const USAGE = `linky report <hours|rules|team-review>
         --mock [--today YYYY-MM-DD]: Azure simulado (sin red)
   team-review [--leader-tags "A,B"] [--project <proyecto del área>] [--sprint <nombre>] [--tag <etiqueta>] [--people a@x,b@x]
         [--exclude a@x,…] [--no-azure-team] [--date YYYY-MM-DD | --as-of YYYY-MM-DDTHH:mm] [--fresh] [--org <url>] [--mock]
-        Con un día pasado, Azure como estaba al final de ese día (--as-of: a esa hora de Colombia)
+        Con un día pasado, Azure como estaba ese día a las 11:00 de Colombia (--as-of: a otra hora)
         «Revisión Azure» de todo el equipo (líder y admin): por persona y proyecto, «Listas para cerrar» por líder y el
         texto de cada mensaje listo para Chat. Solo lectura; no publica nada`;
 
@@ -57,6 +57,9 @@ export async function resolveLeaderTags(a: Argv | null, dataDir?: string, scope:
   return tag ? [tag] : [];
 }
 
+/** Hora a la que el área publica la revisión del día: el corte de una revisión de un día pasado. */
+const REVIEW_HOUR = "11:00";
+
 /** Instante (ISO) de una fecha y hora de la zona de la jornada, al final de ese minuto. */
 function zonedIso(ymd: string, hhmm: string): string {
   const guess = Date.parse(`${ymd}T${hhmm}:59Z`);
@@ -69,11 +72,12 @@ async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
   const scope = writeScope();
   if (scope?.role === "usuario") throw new LinkyError("La revisión del equipo es de los roles líder y admin.");
   const mock = a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock";
-  // Una revisión de un día pasado ve Azure como estaba al final de ese día (o a la hora de --as-of): sin hechos posteriores.
+  // Una revisión de un día pasado ve Azure como estaba a la hora en que el área la publica (11:00 de Colombia) o a la de
+  // --as-of: sin hechos posteriores.
   const asOfArg = a.arg("--as-of");
   if (asOfArg && !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(asOfArg)) throw new LinkyError(`--as-of inválido: ${asOfArg} (formato YYYY-MM-DD o YYYY-MM-DDTHH:mm, hora de Colombia).`);
   const today = assertYmd(asOfArg?.slice(0, 10) ?? a.arg("--date") ?? a.arg("--today") ?? (mock ? DEMO_TODAY : todayYmd()), "--date");
-  const asOf = mock ? undefined : asOfArg ? zonedIso(today, asOfArg.slice(11) || "23:59") : today < todayYmd() ? zonedIso(today, "23:59") : undefined;
+  const asOf = mock ? undefined : asOfArg ? zonedIso(today, asOfArg.slice(11) || REVIEW_HOUR) : today < todayYmd() ? zonedIso(today, REVIEW_HOUR) : undefined;
   let onlyTag = a.arg("--tag")?.trim();
   let people = list(a.arg("--people"));
   if (scope?.role === "lider") {

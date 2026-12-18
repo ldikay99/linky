@@ -30,8 +30,8 @@ export const AREA_RULES: ReadonlyArray<{ codigo: AreaRuleCode; regla: string }> 
   { codigo: "E2", regla: "Toda Task entregada tiene fecha de entrega real (Custom.FechadeEntregaReal) y horas reales (Completed Work)." },
   { codigo: "E5", regla: "Toda Task entregada tiene entrega planeada (Target Date); sin ella no se puede cerrar." },
   { codigo: "E7", regla: "Toda Task abierta o entregada lleva la etiqueta de un líder del área (la lista la define el administrador)." },
-  { codigo: "E8", regla: "Cada día hábil ya pasado del sprint tiene al menos una entrega, pasada a Entregado en Azure ese mismo día." },
-  { codigo: "E10", regla: "La fecha de entrega real coincide con el día en que la Task pasó a Entregado (informativo)." },
+  { codigo: "E8", regla: "Cada día hábil ya pasado del sprint tiene al menos una Task pasada a Entregado en Azure ese mismo día." },
+  { codigo: "E10", regla: "Las Tasks en Entregado tienen la entrega real el mismo día en que pasaron a Entregado (informativo)." },
   { codigo: "A1", regla: "Ninguna Task en Planeación o En Curso tiene su entrega planeada ya pasada." },
   { codigo: "A3", regla: "Ninguna Task sigue en Planeación con su inicio planeado ya pasado." },
   { codigo: "A4", regla: "Toda Task en Planeación o En Curso tiene inicio y entrega planeada (Start Date y Target Date)." },
@@ -143,66 +143,50 @@ export const issuesLine = (issues: TaskIssue[]) => issues.map((i) => `${i.codigo
 export type DeliveryDays = {
   /** E8: días hábiles ya pasados sin ninguna entrega. */
   sinEntrega: string[];
-  /** E8: días que solo cuentan por entregas pasadas a Entregado después de ese día. */
+  /** E8: días en que nada pasó a Entregado, cubiertos por una entrega real de ese día registrada después (una por día). */
   tarde: Array<{ dia: string; tasks: Array<{ id: number; titulo: string; pasadaEl: string }> }>;
-  /** E10: entrega real distinta del día en que pasó a Entregado, en días que ya tenían otra entrega a tiempo. */
+  /** E10: Tasks en Entregado con la entrega real en otro día que el de su paso a Entregado. */
   distinta: Array<{ id: number; titulo: string; puso: string; pasadaEl: string }>;
   /** A7: días hábiles que faltan sin ninguna Task planeada. */
   sinPlan: string[];
 };
 
-/** Pasar a Entregado hasta 24 horas después de la fecha y hora de la entrega real es a tiempo (criterio del área). */
-export const LATE_MS = 24 * 3_600_000;
-
-/** Fecha y hora de un día sin hora: 17:00 de Colombia, como Linky escribe la entrega real. */
-const at = (iso: string | undefined, ymd: string | undefined) => (iso ? Date.parse(iso) : ymd ? Date.parse(`${ymd}T22:00:00Z`) : NaN);
-
 /**
- * Cuánto después de su entrega real pasó a Entregado (ms); NaN si falta alguna de las dos. Negativo: la pasó antes.
- */
-export const registrationDelay = (t: SprintTask) => at(t.resolvedAt, t.resolved) - at(t.deliveredAt, t.delivered);
-
-/**
- * Entregas por día del sprint, como las cuenta el área:
- * - Una entrega cuenta el día de su fecha de entrega real (sin ella, el día en que pasó a Entregado).
- * - Es «a tiempo» si pasó a Entregado hasta 24 h después de la fecha y hora de su entrega real.
- * - Día sin ninguna entrega: E8. Día cubierto solo por entregas tardías: cuenta, pero va en «registradas tarde» (E8)
- *   con una sola Task, la primera que se pasó a Entregado. Las demás tardías de ese día no se repiten.
- * - Tardía en un día que ya tenía otra a tiempo (o fuera de los días hábiles ya pasados): E10, informativa.
+ * Entregas por día del sprint, como las cuenta el área (verificado contra su reporte):
+ * - Un día hábil ya pasado está al día si ese día alguna Task de la persona pasó a Entregado (para medir cuenta el día
+ *   de esa transición, cualquiera que sea su fecha de entrega real).
+ * - Si ese día nada pasó a Entregado pero hay Tasks con entrega real ese día, el día cuenta y va en «Entregas registradas
+ *   tarde» (E8) con una sola: la primera de ellas que pasó a Entregado.
+ * - Sin ninguna de las dos: «días hábiles sin ninguna entrega» (E8).
+ * - E10 (informativa): Tasks que siguen en Entregado con la entrega real en un día distinto del día en que pasaron a
+ *   Entregado, salvo la que ya sale en «registradas tarde». Las cerradas ya no se informan.
  */
 export function deliveryDays(input: { todayYmd: string; snapshot: SprintSnapshot; extraHolidays?: string[] }): DeliveryDays {
   const { todayYmd, snapshot } = input;
   const { sprint, tasks } = snapshot;
   const holidays = input.extraHolidays ?? [];
   const done = tasks.filter(isDone);
-  const dayOf = (t: SprintTask) => t.delivered ?? t.resolved;
-  const differs = (t: SprintTask) => {
-    const d = registrationDelay(t);
-    return Boolean(t.delivered && t.resolved && t.delivered !== t.resolved) && Math.abs(d) > LATE_MS;
-  };
-  const isLate = (t: SprintTask) => differs(t) && registrationDelay(t) > 0;
-  const counted = new Set(done.map(dayOf).filter((d): d is string => Boolean(d)));
-  const onTime = new Set(done.filter((t) => !isLate(t)).map(dayOf).filter((d): d is string => Boolean(d)));
+  const resolvedDays = new Set(done.map((t) => t.resolved).filter((d): d is string => Boolean(d)));
   const lastPast = shiftYmd(todayYmd, -1);
   const past = businessDays(sprint.start, lastPast < sprint.finish ? lastPast : sprint.finish, holidays);
-  const pastSet = new Set(past);
+  const when = (t: SprintTask) => (t.resolvedAt ? Date.parse(t.resolvedAt) : Date.parse(`${t.resolved}T23:59:59Z`));
 
-  // Días cubiertos solo por entregas tardías: la primera que se pasó a Entregado.
-  const lateDay = (t: SprintTask) => isLate(t) && pastSet.has(t.delivered!) && !onTime.has(t.delivered!);
-  const first = new Map<string, SprintTask>();
-  for (const t of done.filter(lateDay)) {
-    const f = first.get(t.delivered!);
-    if (!f || at(t.resolvedAt, t.resolved) < at(f.resolvedAt, f.resolved) || (at(t.resolvedAt, t.resolved) === at(f.resolvedAt, f.resolved) && t.id < f.id)) first.set(t.delivered!, t);
+  const sinEntrega: string[] = [];
+  const tarde: DeliveryDays["tarde"] = [];
+  for (const day of past) {
+    if (resolvedDays.has(day)) continue;
+    const late = done.filter((t) => t.delivered === day && t.resolved).sort((a, b) => when(a) - when(b) || a.id - b.id);
+    if (late.length) tarde.push({ dia: day, tasks: [{ id: late[0].id, titulo: late[0].title, pasadaEl: late[0].resolved! }] });
+    else if (!done.some((t) => t.delivered === day)) sinEntrega.push(day);
   }
+  const listed = new Set(tarde.map((d) => d.tasks[0].id));
   const planned = new Set(tasks.map((t) => t.target).filter((d): d is string => Boolean(d)));
   const from = todayYmd > sprint.start ? todayYmd : sprint.start;
   return {
-    sinEntrega: past.filter((d) => !counted.has(d)),
-    tarde: [...first]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(([dia, t]) => ({ dia, tasks: [{ id: t.id, titulo: t.title, pasadaEl: t.resolved! }] })),
-    distinta: done
-      .filter((t) => differs(t) && !lateDay(t))
+    sinEntrega,
+    tarde,
+    distinta: tasks
+      .filter((t) => isDelivered(t) && t.delivered && t.resolved && t.delivered !== t.resolved && !listed.has(t.id))
       .sort((a, b) => a.id - b.id)
       .map((t) => ({ id: t.id, titulo: t.title, puso: t.delivered!, pasadaEl: t.resolved! })),
     sinPlan: businessDays(from, sprint.finish, holidays).filter((d) => !planned.has(d)),

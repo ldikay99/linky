@@ -73,44 +73,42 @@ describe("reglas del área por Task", () => {
 });
 
 describe("días del sprint: E8, E10 y A7", () => {
-  // Casos medidos en el reporte real del área (Tasks y fechas ficticias, mismas horas).
-  const late = (id: number, real: string, resolved: string, over: Partial<SprintTask> = {}) =>
-    entregada({ id, title: `Tarea ${id}`, delivered: real.slice(0, 10), deliveredAt: real, resolved: resolved.slice(0, 10), resolvedAt: resolved, ...over });
+  // Los casos del reporte real del área, con Tasks ficticias y las mismas fechas y horas.
+  const done = (id: number, real: string | undefined, resolved: string, over: Partial<SprintTask> = {}) =>
+    entregada({ id, title: `Tarea ${id}`, delivered: real?.slice(0, 10), deliveredAt: real, resolved: resolved.slice(0, 10), resolvedAt: resolved, ...over });
 
-  it("a tiempo es pasar a Entregado hasta 24 h después de la entrega real; un día cubierto solo por tardías sale una vez, con la primera", () => {
+  it("un día está al día si algo pasó a Entregado ese día; si no, cuenta por su entrega real pero sale «tarde», una vez, con la primera", () => {
+    const cerrada = { state: "4. Cerrado", category: "Completed" };
     const tasks = [
-      // 07-12: tres registradas dos y tres días después → E8 tarde, solo la primera que se pasó a Entregado.
-      late(1, "2026-12-07T22:00:00Z", "2026-12-09T21:51:59Z"),
-      late(2, "2026-12-07T22:00:00Z", "2026-12-09T21:51:56Z"),
-      late(3, "2026-12-07T22:00:00Z", "2026-12-10T16:02:42Z"),
-      // 09-12: pasada a Entregado la mañana siguiente (17 h después) → a tiempo, ni E8 ni E10.
-      late(4, "2026-12-09T22:00:00Z", "2026-12-10T15:20:03Z"),
-      entregada({ id: 5, delivered: "2026-12-10", resolved: "2026-12-10" }),
-      entregada({ id: 6, delivered: "2026-12-11", resolved: "2026-12-11" }),
-      // 14-12: 24 h y un minuto después → tardía, y es la única del día → E8 tarde.
-      late(7, "2026-12-14T15:54:00Z", "2026-12-15T15:55:11Z"),
-      // 15-12: una a tiempo (sin entrega real, cuenta el día en que pasó a Entregado) y otra 40 h después → E10.
-      entregada({ id: 8, delivered: undefined, resolved: "2026-12-15", resolvedAt: "2026-12-15T20:00:00Z" }),
-      late(9, "2026-12-15T05:00:00Z", "2026-12-16T21:40:29Z", { state: "4. Cerrado", category: "Completed" }),
-      task({ id: 10, start: "2026-12-17", target: "2026-12-17" }),
+      // 07-12: nada pasó a Entregado ese día; dos con entrega real del 07 registradas el 09 → tarde, solo la primera.
+      done(1, "2026-12-07T22:00:00Z", "2026-12-09T21:51:59Z", cerrada),
+      done(2, "2026-12-07T22:00:00Z", "2026-12-09T21:51:56Z", cerrada),
+      // 09-12: la del 09 se registró el 10, pero el 09 ya pasaron a Entregado las del 07 → al día. El 10, al día por ella.
+      done(3, "2026-12-09T22:00:00Z", "2026-12-10T15:20:03Z", cerrada),
+      // 11-12: nada → E8 sin entrega.
+      // 14-12: registrada el 15 y nada más pasó a Entregado el 14 → tarde.
+      done(4, "2026-12-14T15:54:00Z", "2026-12-15T15:55:11Z", cerrada),
+      // 15-12: una sin entrega real pasada a Entregado el 15 → al día; otra del 15 registrada el 16 sigue en Entregado → E10.
+      done(5, undefined, "2026-12-15T15:59:00Z", cerrada),
+      done(6, "2026-12-15T05:00:00Z", "2026-12-16T21:40:29Z"),
+      // 16-12: al día por la #6; la del 16 registrada el 17 ya está cerrada → ni tarde ni E10.
+      done(7, "2026-12-16T23:06:00Z", "2026-12-17T13:31:52Z", cerrada),
+      task({ id: 8, start: "2026-12-17", target: "2026-12-17" }),
     ];
     const d = deliveryDays({ todayYmd: "2026-12-17", snapshot: { sprint: SPRINT, tasks } });
-    // 08-12 es festivo en Colombia; el 16 no tiene ninguna entrega.
-    expect(d.sinEntrega).toEqual(["2026-12-16"]);
+    // 08-12 es festivo en Colombia.
+    expect(d.sinEntrega).toEqual(["2026-12-11"]);
     expect(d.tarde).toEqual([
       { dia: "2026-12-07", tasks: [{ id: 2, titulo: "Tarea 2", pasadaEl: "2026-12-09" }] },
-      { dia: "2026-12-14", tasks: [{ id: 7, titulo: "Tarea 7", pasadaEl: "2026-12-15" }] },
+      { dia: "2026-12-14", tasks: [{ id: 4, titulo: "Tarea 4", pasadaEl: "2026-12-15" }] },
     ]);
-    expect(d.distinta).toEqual([{ id: 9, titulo: "Tarea 9", puso: "2026-12-15", pasadaEl: "2026-12-16" }]);
+    expect(d.distinta).toEqual([{ id: 6, titulo: "Tarea 6", puso: "2026-12-15", pasadaEl: "2026-12-16" }]);
     expect(d.sinPlan).toEqual(["2026-12-18"]);
   });
 
-  it("sin hora (solo el día), la entrega real vale a las 17:00 de Colombia: el día siguiente es a tiempo, dos días después es tarde", () => {
-    const d = deliveryDays({
-      todayYmd: "2026-12-12",
-      snapshot: { sprint: SPRINT, tasks: [entregada({ id: 1, delivered: "2026-12-09", resolved: "2026-12-10" }), entregada({ id: 2, delivered: "2026-12-10", resolved: "2026-12-12" })] },
-    });
-    expect(d.tarde).toEqual([{ dia: "2026-12-10", tasks: [{ id: 2, titulo: "Tarea ficticia", pasadaEl: "2026-12-12" }] }]);
+  it("la que sale «tarde» y sigue en Entregado no se repite en E10", () => {
+    const d = deliveryDays({ todayYmd: "2026-12-17", snapshot: { sprint: { ...SPRINT, start: "2026-12-15" }, tasks: [done(1, "2026-12-15T23:10:00Z", "2026-12-16T13:18:17Z")] } });
+    expect(d.tarde).toEqual([{ dia: "2026-12-15", tasks: [{ id: 1, titulo: "Tarea 1", pasadaEl: "2026-12-16" }] }]);
     expect(d.distinta).toEqual([]);
   });
 });
@@ -122,11 +120,14 @@ function exampleReview(): TeamReview {
     entregada({ id: 501, title: "Dashboard de control ficticio", delivered: undefined, resolved: "2026-12-16", evidence: { ok: false, comentarios: 1 } }),
     task({ id: 502, title: "Esquema para mapa ficticio", start: "2026-12-17", target: "2026-12-17", tags: [] }),
     entregada({ id: 503, title: "Tablero de capacitación ficticio", delivered: "2026-12-14", deliveredAt: "2026-12-14T15:54:00Z", resolved: "2026-12-15", resolvedAt: "2026-12-15T15:55:11Z", start: "2026-12-14", target: "2026-12-14" }),
-    entregada({ id: 504, title: "Ajustes de tablero ficticio", delivered: "2026-12-15", deliveredAt: "2026-12-15T05:00:00Z", resolved: "2026-12-16", resolvedAt: "2026-12-16T21:40:29Z", start: "2026-12-15", target: "2026-12-15", state: "4. Cerrado", category: "Completed" }),
+    entregada({ id: 504, title: "Ajustes de tablero ficticio", delivered: "2026-12-15", deliveredAt: "2026-12-15T05:00:00Z", resolved: "2026-12-16", resolvedAt: "2026-12-16T21:40:29Z", start: "2026-12-15", target: "2026-12-15" }),
     entregada({ id: 505, title: "Validación ficticia", delivered: undefined, resolved: "2026-12-15", start: "2026-12-15", target: "2026-12-15", state: "4. Cerrado", category: "Completed" }),
     entregada({ id: 506, title: "Carga ficticia", delivered: "2026-12-09", resolved: "2026-12-09", start: "2026-12-09", target: "2026-12-09" }),
     entregada({ id: 507, title: "Consulta ficticia", delivered: "2026-12-10", resolved: "2026-12-10", start: "2026-12-10", target: "2026-12-10", state: "4. Cerrado", category: "Completed" }),
     entregada({ id: 508, title: "Informe ficticio", delivered: "2026-12-11", resolved: "2026-12-11", start: "2026-12-11", target: "2026-12-11", state: "4. Cerrado", category: "Completed" }),
+    // Cerradas: una el día de la revisión (sigue en «Listas para cerrar») y otra el día anterior (ya no).
+    entregada({ id: 509, title: "Cierre de hoy ficticio", delivered: "2026-12-16", resolved: "2026-12-16", start: "2026-12-16", target: "2026-12-16", state: "4. Cerrado", category: "Completed", closed: "2026-12-17" }),
+    entregada({ id: 510, title: "Cierre de ayer ficticio", delivered: "2026-12-16", resolved: "2026-12-16", start: "2026-12-16", target: "2026-12-16", state: "4. Cerrado", category: "Completed", closed: "2026-12-16" }),
     // De otra persona, lista para cerrar.
     entregada({ id: 601, title: "Modelo ficticio", tags: ["BETO JEFE"], assignee: { nombre: "Persona Dos", correo: "persona.dos@ejemplo.com" }, delivered: "2026-12-16", resolved: "2026-12-16", start: "2026-12-16", target: "2026-12-16" }),
   ];
@@ -193,7 +194,7 @@ describe("mensajes de la revisión", () => {
   it("«Listas para cerrar» por líder: entregadas con su etiqueta que cumplen todo; y el general", () => {
     const r = exampleReview();
     expect(r.lideres.map((l) => [l.etiqueta, l.tareas.map((t) => t.id)])).toEqual([
-      ["ANA LIDER", [503, 506]],
+      ["ANA LIDER", [503, 504, 506, 509]],
       ["BETO JEFE", [601]],
     ]);
     expect(r.lideres[1].mensaje).toBe(
@@ -202,7 +203,9 @@ describe("mensajes de la revisión", () => {
     const msgs = reviewMessages(r);
     expect(msgs.map((m) => m.tipo)).toEqual(["persona", "persona", "persona", "lider", "lider", "general"]);
     expect(msgs.at(-1)).toEqual({ tipo: "general", texto: "Favor no olvidar crear sus tareas !" });
-    expect(r.resumen).toMatchObject({ personas: 4, sinTareas: 1, listasParaCerrar: 3 });
+    expect(r.resumen).toMatchObject({ personas: 4, sinTareas: 1, listasParaCerrar: 5 });
+    // La que tiene la entrega real en otro día va con su nota E10.
+    expect(r.lideres[0].mensaje).toContain("• #504 Ajustes de tablero ficticio — Persona Uno (E10: puso 15-12, pasó a Entregado el 16-12)");
   });
 });
 

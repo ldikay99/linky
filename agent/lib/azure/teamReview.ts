@@ -51,7 +51,7 @@ export type PersonReview = {
 };
 export type LeaderReview = {
   etiqueta: string;
-  tareas: Array<{ proyecto: string; sprint: string; id: number; titulo: string; persona: string }>;
+  tareas: Array<{ proyecto: string; sprint: string; id: number; titulo: string; persona: string; /** E10, informativa. */ nota?: string }>;
   mensaje: string | null;
 };
 export type TeamReview = {
@@ -191,11 +191,21 @@ export function buildTeamReview(d: TeamReviewData): TeamReview {
   // Listas para cerrar: entregadas, con la evidencia leída y sin ningún problema.
   const leaders = d.leaders?.length ? d.leaders : d.leaderTags;
   const sprintName = new Map(d.sprints.map((s) => [s.path.toLowerCase(), s.name]));
-  const ready = d.tasks.filter((t) => isDelivered(t) && t.evidence && !taskIssues(t, ctx).length);
+  // Listas para cerrar: en Entregado, o cerradas el mismo día de la revisión (el líder pudo cerrar alguna antes de
+  // publicarla), con la evidencia leída y sin ningún problema.
+  const asDelivered = (t: SprintTask): SprintTask => ({ ...t, category: "Resolved" });
+  const ready = d.tasks.filter((t) => (isDelivered(t) || (/completed/i.test(t.category) && t.closed === d.todayYmd && t.resolved)) && t.evidence && !taskIssues(asDelivered(t), ctx).length);
   const lideres: LeaderReview[] = leaders.map((etiqueta) => {
     const tareas = ready
       .filter((t) => (t.tags ?? []).some((x) => sameTag(x, etiqueta)))
-      .map((t) => ({ proyecto: t.project, sprint: sprintName.get(t.iteration.toLowerCase()) ?? t.iteration.split("\\").pop() ?? "", id: t.id, titulo: t.title, persona: t.assignee?.nombre ?? "Sin asignar" }))
+      .map((t) => ({
+        proyecto: t.project,
+        sprint: sprintName.get(t.iteration.toLowerCase()) ?? t.iteration.split("\\").pop() ?? "",
+        id: t.id,
+        titulo: t.title,
+        persona: t.assignee?.nombre ?? "Sin asignar",
+        ...(t.delivered && t.resolved && t.delivered !== t.resolved ? { nota: `E10: puso ${ddmm(t.delivered)}, pasó a Entregado el ${ddmm(t.resolved)}` } : {}),
+      }))
       .sort((a, b) => a.proyecto.localeCompare(b.proyecto) || a.sprint.localeCompare(b.sprint) || a.persona.localeCompare(b.persona, "es") || a.id - b.id);
     const r: LeaderReview = { etiqueta, tareas, mensaje: null };
     r.mensaje = leaderMessage(r, d.todayYmd);
@@ -278,7 +288,7 @@ export function leaderMessage(l: LeaderReview, todayYmd: string): string | null 
   for (const t of l.tareas) {
     const g = `${t.proyecto} · ${t.sprint}`;
     if (g !== group) lines.push((group = g));
-    lines.push(`• #${t.id} ${t.titulo} — ${t.persona}`);
+    lines.push(`• #${t.id} ${t.titulo} — ${t.persona}${t.nota ? ` (${t.nota})` : ""}`);
   }
   return lines.join("\n");
 }
@@ -424,8 +434,8 @@ export async function readTeamReview(input: TeamReviewInput): Promise<TeamReview
     })
     .filter((t) => !/removed/i.test(t.category));
 
-  // 4. Evidencia de las entregadas (comentarios y descripción).
-  const delivered = tasks.filter(isDelivered);
+  // 4. Evidencia de las entregadas y de las cerradas el día de la revisión (comentarios y descripción).
+  const delivered = tasks.filter((t) => isDelivered(t) || (/completed/i.test(t.category) && t.closed === input.todayYmd));
   for (const p of [...new Set(delivered.map((t) => t.project))]) {
     const ev = await readEvidence(az, p, delivered.filter((t) => t.project === p).map((t) => t.id), asOf);
     for (const t of delivered) if (t.project === p && ev.has(t.id)) t.evidence = ev.get(t.id);

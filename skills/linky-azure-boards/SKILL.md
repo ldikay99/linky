@@ -241,9 +241,9 @@ el estado de cada regla (cumple, no cumple, no aplica, sin leer), lo afectado y 
   (`azure manage preview` con la acción mover), y **E7**.
 - **E8**: días hábiles ya pasados del sprint sin ninguna entrega, y entregas pasadas a Entregado después de su día. No se
   inventa: si ese día se entregó una Task, se registra su entrega real con
-  `azure task preview --id <Task> --state entregado --delivery-date <día>`. A tiempo es pasar a Entregado hasta 24 h
-  después de la entrega real; un día cubierto solo por tardías sale una vez, con la primera. **E10** (informativa):
-  tardía en un día que ya tenía otra a tiempo.
+  `azure task preview --id <Task> --state entregado --delivery-date <día>`. Un día está al día si ese día algo pasó a Entregado;
+  si no, y hay entregas reales de ese día, sale «tarde» una vez, con la primera. **E10** (informativa): Tasks que siguen
+  en Entregado con la entrega real en otro día que el de su paso a Entregado.
 - **A7**: días hábiles que faltan del sprint sin ninguna Task con Target Date ese día. Se planea con `--target` al
   crear la Task o moviendo la entrega de una existente con `azure task target --sprint --set <id>=<YYYY-MM-DD>`.
 - **MISMO_DIA**: Tasks con inicio y entrega planeada en días distintos. Arreglo: `azure task target --sprint`.
