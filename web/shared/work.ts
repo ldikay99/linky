@@ -7,6 +7,7 @@
  * solicitud con los criterios del líder o armar la «Revisión Azure» del equipo.
  */
 import { z } from "zod";
+import { holidayName } from "../../agent/lib/ripor/holidays.js";
 import { LIMITS } from "./limits.js";
 import { MSG } from "./messages.js";
 
@@ -16,6 +17,14 @@ const day = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 
 const hour = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { error: MSG.hhmm });
 const item = z.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
 const tag = z.string().trim().min(1).max(100, { error: MSG.tooLong(100) }).refine((v) => !v.includes(";"), { error: MSG.teamTag });
+
+/** Si ese día no es laborable (sábado, domingo o festivo de Colombia), en palabras; si lo es, null. */
+export function dayNote(ymd: string): string | null {
+  const wd = new Date(`${ymd}T12:00:00Z`).getUTCDay();
+  if (wd === 6 || wd === 0) return `Ese día es ${wd === 6 ? "sábado" : "domingo"}: corre igual.`;
+  const h = holidayName(ymd);
+  return h ? `Ese día es festivo (${h}): corre igual.` : null;
+}
 
 export const WORK_PHASES = ["planeado", "en_curso", "entregado", "cerrado"] as const;
 export type WorkPhase = (typeof WORK_PHASES)[number];
@@ -141,7 +150,7 @@ export type AutomationRun = {
 export type Automation = AutomationInput & {
   id: string;
   /** Las HU y Tasks elegidas como estaban al guardarla: si ya no están así, se pregunta antes de cambiarlas. */
-  vistas: Array<{ id: number; titulo: string; estado: string; fase: WorkPhase | "removido" }>;
+  vistas: Array<{ id: number; titulo: string; estado: string; fase: WorkPhase | "removido"; /** A quién estaba asignada. */ persona?: string }>;
   proxima: number | null;
   ultima: AutomationRun | null;
   /** Ejecuciones que esperan permiso. */

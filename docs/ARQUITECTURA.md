@@ -176,7 +176,7 @@ sequenceDiagram
 | Hojas de cálculo y Excel en Drive (web) | `hoja_preparar` | `hoja_aplicar` | `google_tasks`, por cambio | El puente la revisa sin escribir (el Excel, por su md5 en Drive); si no se sabe, la persona lo confirma en Conectores |
 
 Las escrituras de Azure llevan la revisión leída en el preview: si el work item cambió entretanto, Azure las rechaza.
-`azure task apply` también compara la huella de cada imagen adjunta.
+`azure task apply` también compara la huella de cada adjunto (imagen, video o documento).
 
 ### Aprobación en la web
 
@@ -330,7 +330,10 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
 - **Automatizaciones (`automations.ts`).** Un reloj cada 15 s (`TICK_MS`) revisa a las personas activas, de cuatro en
   cuatro. Cada vez que toca, `store.claimAutomation` cambia `next_run_at` con una condición (solo si todavía tiene el
   valor que se leyó): aunque dos procesos corran el reloj, una vez se corre una sola vez. Si la vez llega con más de una
-  hora de atraso (Linky estuvo apagado), la ejecución queda `omitida`, avisa y no corre sola. Un pedido al asistente no
+  hora de atraso (Linky estuvo apagado), la ejecución queda `omitida`, avisa y no corre sola; un recordatorio sí llega,
+  con la nota de que llegó tarde. Las veces perdidas no se acumulan: `claimAutomation` salta a la próxima fecha. Cada
+  5 min, en horario laboral de Colombia, `remindUser` recuerda lo que sigue en `espera` (cada 4 h, hasta tres veces; la
+  cuenta va en la ejecución). Un pedido al asistente no
   retrasa a las demás personas. Estados de una ejecución: `corriendo`, `hecha`, `espera` (pide permiso), `nada` (no había
   qué cambiar), `fallida`, `omitida` y `descartada`.
 - **Reinicio.** Al arrancar, `recover()` pasa a `fallida` las ejecuciones que quedaron en `corriendo`, con el detalle de
@@ -339,7 +342,8 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
 - **Cambios en Azure (`azureWork.ts`).** Usa el CLI de la persona, con su credencial y su alcance: `azure find --ids`
   para las HU y Tasks elegidas y `azure manage preview` para la propuesta. La propuesta se guarda en la carpeta de
   trabajo de la persona y se aplica con `azure manage apply --approve --snapshot`, igual que el panel. Si una HU o Task
-  elegida cambió desde que se programó (otra fase), se pregunta.
+  elegida cambió desde que se programó (otra fase u otra persona), se pregunta; al aplicar, la revisión del item
+  (`If-Match`) frena lo que cambió después de la propuesta. Editar la automatización descarta lo que esperaba.
 - **Solicitudes al líder (`leaderRule.ts`, `requestRule.ts`).** Cuando llega una solicitud, la regla activa del líder
   (o la de todo su equipo) la revisa. El modelo solo devuelve datos (si pide una HU o Tasks de una HU que ya existe,
   si cumple los criterios, qué falta y los textos); no tiene herramientas. El servidor decide: comprueba en Azure la HU de
@@ -361,9 +365,10 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
 | `automatizacion_guardar` | Crea o cambia una automatización completa (`id` para cambiarla) | Tarjeta solo si autoriza escribir en Azure sin preguntar y su modo es Normal |
 | `automatizacion_borrar` | Borra una automatización (pausarla es guardarla con `activa` en `false`) | Tarjeta en cualquier modo |
 | `automatizacion_ejecutar` | Corre una automatización ya, sin esperar su hora | No; un cambio en Azure pide permiso como a su hora |
+| `automatizacion_permitir` | Aplica o descarta una ejecución que espera permiso (`automatizaciones` las lista en `esperanPermiso`) | Aplicar: tarjeta en cualquier modo; descartar, no |
 
 Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una automatización no recibe
-`automatizacion_guardar`, `automatizacion_borrar` ni `automatizacion_ejecutar`.
+`automatizacion_guardar`, `automatizacion_borrar`, `automatizacion_ejecutar` ni `automatizacion_permitir`.
 
 ## Velocidad con muchas personas
 

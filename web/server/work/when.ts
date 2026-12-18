@@ -2,7 +2,7 @@
 import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
-import type { AutomationInput, AutomationWhen, WorkPhase } from "../../shared/work.js";
+import { dayNote, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
 
 const DAYS = ["", "lunes", "martes", "miércoles", "jueves", "viernes", "sábados", "domingos"];
 const MONTHS = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -62,6 +62,8 @@ export function whenText(w: AutomationWhen): string {
 /** La automatización completa, una línea por cosa: es lo que la persona aprueba. */
 export function describe(a: AutomationInput, nameOf: (id: string) => string | undefined = () => undefined): string[] {
   const out = [a.nombre, whenText(a.cuando)];
+  const note = a.cuando.tipo === "una_vez" ? dayNote(a.cuando.dia) : null;
+  if (note) out.push(note);
   const h = a.hacer;
   if (h.tipo === "recordar") out.push(`Recordar: ${h.texto}`);
   else if (h.tipo === "pedido") out.push(`Pedirle a Linky: ${h.texto}`);

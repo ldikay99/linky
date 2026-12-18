@@ -322,10 +322,12 @@ la de metas y dime quién no llegó». Linky revisa **todas las filas**, sin imp
   traen la foto o las hojas (OCR, en español), sin enviarlas a nadie. Es solo el texto: no firmas, sellos, fotos ni gráficas, y el
   asistente lo sabe. Lo que no tenga texto legible te lo dice, con lo que hace falta. Tú sí las ves en el visor.
 
-### Fotos y videos de evidencia en una Task
+### Fotos, videos y documentos de evidencia en una Task
 
-Cuando Linky prepara una Task con evidencias, la tarjeta de permiso muestra **cada foto y cada video** con su nombre y **a qué Task
-o HU va**. Antes de permitir puedes **quitar** una, **pasarla a otra Task** que también espera permiso o **agregar**
+Cuando Linky prepara una Task con evidencias, la tarjeta de permiso muestra **cada foto, video o documento** con su nombre y **a qué
+Task o HU va**: las fotos en miniatura y los documentos con su ícono; al tocarlos se abren en el visor. Van como documento PDF,
+Word, Excel, PowerPoint, OpenDocument y CSV (hasta 60 MB, lo que recibe Azure): quedan adjuntos a la Task y con su enlace en la
+descripción. Pídelo como una foto: «adjunta el informe a la Task». Antes de permitir puedes **quitar** una, **pasarla a otra Task** que también espera permiso o **agregar**
 otra de la conversación; la vista previa se rehace con ese cambio y **Permitir** escribe exactamente lo que ves.
 
 <p align="center">
@@ -555,7 +557,8 @@ Súbelos y di qué cambia. Linky toca solo eso: el diseño, las macros y lo dem�
 - **Si lo editas fuera de Linky** y lo subes otra vez, se sigue cambiando como cualquier archivo que subes.
 - **Tamaño.** Hasta 12 MB; 1.000 filas por tabla, 5.000 por hoja, 40 gráficas, 12 hojas y 60 diapositivas. Si algo pasa
   de ahí, Linky te lo dice y propone repartirlo.
-- Las Tasks de Azure solo reciben imágenes como adjunto; un documento se comparte descargándolo.
+- Para dejarlo en una Task de Azure, pídele a Linky que lo adjunte: va con la misma tarjeta que las fotos (ver
+  [evidencia en una Task](#fotos-videos-y-documentos-de-evidencia-en-una-task)).
 
 ## Mensajes
 
@@ -602,15 +605,20 @@ un proveedor conectado.
 | **Pedirle algo a Linky** | Corre como un chat más, con tus mismos permisos | Un resumen del sprint los lunes |
 | **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios | Crear la HU o la Task si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
 
-**Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora y, si quieres, **Saltar los festivos de
-Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Las de solicitud corren cuando llega una.
+**Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora (de Colombia) y, si quieres, **Saltar
+los festivos de Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Si eliges **Una vez**
+un sábado, domingo o festivo, el editor lo dice y corre igual. Las de solicitud corren cuando llega una.
 
 **Permisos.**
 
 - Los cambios en Azure se aplican sin preguntar cuando son de rutina para tu modo de permiso. Lo demás espera en
   **Esperan tu permiso**, con **Permitir** o **No permitir**.
 - Con **Aplicar sin preguntarme** autorizas ese cambio exacto: a esa hora se aplica y Linky te avisa qué quedó. Si una HU
-  o Task ya no está como estaba al programarla, no la toca y te pregunta.
+  o Task ya no está como estaba al programarla (otro estado u otra persona), no la toca y te pregunta.
+- Lo que espera tu permiso también lo puedes decidir en el chat («permite la automatización que quedó esperando»): Linky
+  muestra la tarjeta con lo que hará. Si no lo decides, te lo recuerda cada 4 horas en horario laboral, hasta tres veces.
+- Si editas una automatización que cambia HU o Tasks, lo que esperaba tu permiso queda en **No permitida**: la próxima
+  vez corre con lo nuevo.
 - Nada se borra solo.
 
 **Solicitudes (la regla del líder).** En **Tus criterios para una HU** escribes lo que debe traer una solicitud. Con **Atender también Tasks
@@ -632,7 +640,8 @@ una frase y pulsar **Que Linky la cree**.
 - Cada ejecución queda con su estado: **En curso**, **Hecha**, **Espera tu permiso**, **Nada que cambiar**, **No se pudo**,
   **No corrió** o **No permitida**. **Abrir el chat** lleva a la conversación donde Linky la hizo.
 - Si Linky estuvo apagado más de una hora a la hora de una automatización, no corre sola: queda en **No corrió** y decides
-  si la ejecutas con **Ejecutar ahora**.
+  si la ejecutas con **Ejecutar ahora**. Un recordatorio sí te llega, con la nota de que llegó tarde. Si se perdieron
+  varias veces, queda una sola y sigue en su próxima fecha.
 
 ## Avisos
 

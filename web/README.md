@@ -101,7 +101,7 @@ El modelo usa las herramientas MCP de Linky (`agent/lib/mcp/tools.ts`) más las 
 | `azure_day_preview`, `azure_day_apply` | Plan del día; reemplazan las del MCP para guardar el preview en el espacio de la persona |
 | `azure_delete_confirm` | Envía a la papelera el work item mostrado con `azure_delete` (mismo id y su `snapshot`) |
 | `permiso_retirar` | Retira un permiso pendiente que ya no aplica (no escribe nada) |
-| `attachment_path` | Ruta de un adjunto de la conversación para usarlo como foto de evidencia |
+| `attachment_path` | Ruta de un adjunto de la conversación para usarlo como evidencia de una Task (foto, video o documento) |
 | `memoria_guardar`, `memoria_borrar`, `memoria_buscar` | Memoria de la persona: guarda o cambia un recuerdo (`reemplaza`), lo olvida, y busca en recuerdos y en sus otros chats |
 | `otro_chat` | Trae lo que se habló en otro chat de la misma persona y le muestra el enlace |
 | `herramientas_buscar` | Pone a la vista otras herramientas y sus reglas. Cada mensaje lleva solo las que hacen falta ([cómo se eligen](../docs/ARQUITECTURA.md#herramientas-y-reglas-según-lo-que-se-pide)) |
@@ -135,9 +135,10 @@ aunque se cierre la pestaña: cortarla a mitad la dejaría incierta.
 | `mensaje_enviar` | Los datos de la llamada (sin vista previa de Azure) | Enviar mensaje |
 | `automatizacion_guardar` | Los datos de la llamada | Guardar automatización |
 | `automatizacion_borrar` | Los datos de la llamada | Borrar automatización |
+| `automatizacion_permitir` | La ejecución que espera permiso, como la guardó el servidor | Permitir: (nombre de la automatización) |
 
-Las fotos de evidencia de una Task salen de los adjuntos de la conversación (`attachment_path`); una ruta fuera de
-ellos se rechaza.
+Las evidencias de una Task (fotos, videos y documentos PDF, Word, Excel, PowerPoint, OpenDocument o CSV) salen de los
+adjuntos de la conversación (`attachment_path`); una ruta fuera de ellos se rechaza.
 
 **Ripor** (`server/linky/ripor.ts`): las reglas son las del núcleo (sin fechas en la descripción, jornada de 8,5 h
 lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview con bloqueos no queda para aprobar.
@@ -349,7 +350,9 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 | `POST /api/automations/runs/:id` | Decidir una ejecución que espera permiso: `aplicar` o `descartar` |
 
 - **Reloj.** Revisa las automatizaciones cada 15 s y se detiene con el servidor. Una vez atrasada más de una hora queda
-  `omitida`, no corre sola y la persona decide si la ejecuta ahora.
+  `omitida`, no corre sola y la persona decide si la ejecuta ahora; un recordatorio llega igual y dice que llegó tarde.
+  Si se perdieron varias, queda una sola y sigue en su próxima fecha. Lo que espera permiso se recuerda cada 4 h en
+  horario laboral, hasta tres veces.
 - **Reinicio.** Las ejecuciones que quedaron `corriendo` pasan a `fallida`; las que esperan permiso siguen esperando.
 - **Un proceso.** El canal en vivo (`/api/live`) vive en el proceso del servidor: sus eventos no llegan a las pestañas de
   otro proceso. Los datos están en la base, así que lo que no llegó en vivo aparece al recargar.

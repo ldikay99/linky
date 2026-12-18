@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AzureBoard, SessionInfo } from "../../../../shared/protocol";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
-import { automationSchema, type AutomationDraft, type PersonRef, type WorkPhase } from "../../../../shared/work";
+import { automationSchema, dayNote, type AutomationDraft, type PersonRef, type WorkPhase } from "../../../../shared/work";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
@@ -233,7 +233,11 @@ export function AutomationEditor({ form: f, onForm, editing, session, team, ai, 
                 </div>
               )}
               <div className="form-grid">
-                {f.cuando === "una_vez" && <Field label="Día" error={err("cuando.dia")}>{(id) => <Input id={id} type="date" value={f.dia} onChange={(e) => set({ dia: e.target.value })} />}</Field>}
+                {f.cuando === "una_vez" && (
+                  <Field label="Día" error={err("cuando.dia")} hint={/^\d{4}-\d{2}-\d{2}$/.test(f.dia) ? dayNote(f.dia) : null}>
+                    {(id) => <Input id={id} type="date" value={f.dia} onChange={(e) => set({ dia: e.target.value })} />}
+                  </Field>
+                )}
                 <Field label="Hora" error={err("cuando.hora")}>{(id) => <Input id={id} type="time" value={f.hora} onChange={(e) => set({ hora: e.target.value })} />}</Field>
               </div>
               {f.cuando === "semanal" && <Switch checked={f.saltarFestivos} onChange={(saltarFestivos) => set({ saltarFestivos })} label="Saltar los festivos de Colombia" />}

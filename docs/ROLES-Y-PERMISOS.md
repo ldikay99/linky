@@ -124,8 +124,12 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
   Las automatizaciones no borran.
 - **«Aplicar sin preguntarme».** La persona lo autoriza al crear la automatización, y entonces se aplica sin preguntar,
   aunque su modo sea Normal. Autorizarlo es decisión de la persona: cuando lo guarda el asistente, la tarjeta lo muestra.
-- **HU o Task que cambió.** Si una HU o Task elegida ya no está en la fase en que estaba al programarla, siempre se pregunta,
-  aunque tenga «Aplicar sin preguntarme».
+- **HU o Task que cambió.** Si una HU o Task elegida ya no está en la fase en que estaba al programarla o la tiene otra
+  persona, siempre se pregunta, aunque tenga «Aplicar sin preguntarme». Al permitirla, Azure rechaza el cambio si el item
+  cambió después de la propuesta.
+- **Lo que espera permiso.** Se decide en **Esperan tu permiso** o en el chat (`automatizacion_permitir`, con tarjeta en
+  cualquier modo). Linky lo recuerda cada 4 horas en horario laboral (lunes a viernes de 7 a 18, sin festivos), hasta tres
+  veces. Editar una automatización que cambia HU o Tasks descarta la propuesta que esperaba.
 - **Pedido al asistente.** Corre como un chat más de la persona, con sus permisos. Lo que deje esperando queda en ese chat,
   y la ejecución dice que dejó algo esperando.
 - **Regla del líder.** En modo `crear`, la HU se crea en Azure sin preguntar (la persona que la programó lo autorizó al
@@ -213,6 +217,7 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Guardar una automatización | Aplica | Aplica |
 | Guardar una automatización que escribirá en Azure sin preguntar (autorizada por la persona, o regla del líder en modo `crear`) | Pide permiso | Aplica |
 | Borrar una automatización (`automatizacion_borrar`) | Pide permiso | Pide permiso |
+| Permitir lo que una automatización dejó esperando (`automatizacion_permitir`); no permitirlo aplica | Pide permiso | Pide permiso |
 
 El modo no amplía lo que el rol permite: el rol y el CLI se revisan igual antes de escribir. En los dos modos hay vista
 previa y la tarjeta queda en el chat con lo que se escribió.

@@ -31,12 +31,14 @@ export const WORK_LABELS: Record<string, string> = {
   automatizacion_guardar: "Guardando la automatización",
   automatizacion_borrar: "Borrando la automatización",
   automatizacion_ejecutar: "Ejecutando la automatización",
+  automatizacion_permitir: "Decidiendo lo que espera tu permiso",
 };
 
 export const WORK_APPROVALS: Record<string, string> = {
   mensaje_enviar: "Enviar mensaje",
   automatizacion_guardar: "Guardar automatización",
   automatizacion_borrar: "Borrar automatización",
+  automatizacion_permitir: "Permitir lo que programaste",
 };
 
 export const WORK_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
@@ -65,6 +67,11 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
   },
   { name: "automatizacion_borrar", description: "Borra una automatización de la persona. Para pausarla, automatizacion_guardar con activa en false.", schema: object({ id: str("ID de la automatización.") }, ["id"]) },
   { name: "automatizacion_ejecutar", description: "Corre ahora una automatización de la persona, sin esperar su hora. Un cambio en Azure pide permiso igual que a su hora.", schema: object({ id: str("ID de la automatización.") }, ["id"]) },
+  {
+    name: "automatizacion_permitir",
+    description: "Decide una ejecución que espera permiso (las lista automatizaciones en esperanPermiso): aplicar escribe en Azure lo que muestra, descartar la deja sin hacer. Solo cuando la persona lo pide.",
+    schema: object({ ejecucion: str("ID de la ejecución que espera permiso."), decision: { type: "string", enum: ["aplicar", "descartar"], description: "aplicar o descartar." } }, ["ejecucion", "decision"]),
+  },
 ];
 const NAMES = new Set(WORK_TOOLS.map((t) => t.name));
 export const isWorkTool = (name: string) => NAMES.has(name);
@@ -100,7 +107,16 @@ export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise
       const all = await work.automations.list(user);
       const list = id ? all.automatizaciones.filter((a) => a.id === id) : all.automatizaciones;
       const historial = id && list.length ? await work.automations.runs(user, id) : undefined;
-      return { ok: true, text: JSON.stringify({ zona: all.zona, automatizaciones: list.map(({ vistas, ...a }) => ({ ...a, cuandoEnPalabras: whenText(a.cuando), proxima: a.proxima ? new Date(a.proxima).toISOString() : null, items: vistas })), ...(historial ? { historial } : {}) }) };
+      const esperan = (await work.automations.waiting(user)).filter((r) => !id || r.automatizacion === id);
+      return {
+        ok: true,
+        text: JSON.stringify({
+          zona: all.zona,
+          automatizaciones: list.map(({ vistas, ...a }) => ({ ...a, cuandoEnPalabras: whenText(a.cuando), proxima: a.proxima ? new Date(a.proxima).toISOString() : null, items: vistas })),
+          ...(esperan.length ? { esperanPermiso: esperan.map((r) => ({ ejecucion: r.id, automatizacion: r.automatizacion, porque: r.porque, detalle: r.detalle, ...(r.persona ? { persona: r.persona } : {}) })) } : {}),
+          ...(historial ? { historial } : {}),
+        }),
+      };
     }
     if (name === "automatizacion_ejecutar") {
       const r = await work.automations.runNow(user, String(input.id ?? ""));
@@ -129,6 +145,19 @@ export async function workCard(name: string, input: Input, ctx: Ctx): Promise<Wo
       const a = await work.automations.one(user, String(input.id ?? ""));
       return { title, summary: describe(a), key: `automatizacion:${a.id}`, backing: { ask: "Es un borrado.", always: true } };
     }
+    if (name === "automatizacion_permitir") {
+      const { run, automation } = await work.automations.waitingOne(user, String(input.ejecucion ?? ""));
+      const apply = input.decision === "aplicar";
+      if (!apply && input.decision !== "descartar") return blocked("decision: aplicar o descartar.");
+      return {
+        // Sin `fields`, la tarjeta muestra cada línea de lo que hará; el porqué va en su subtítulo.
+        title: `${apply ? "Permitir" : "No permitir"}: ${automation.nombre}`,
+        summary: [...run.detalle, ...(run.persona ? [`Solicitud de ${run.persona}`] : [])],
+        key: `automatizacion-ejecucion:${run.id}`,
+        // Permitirla es justo lo que quedó pendiente: se pregunta en cualquier modo.
+        backing: apply ? { ask: run.porque ?? "Escribe en Azure.", always: true } : { ask: null },
+      };
+    }
     const { id, ...rest } = input;
     const p = automationSchema.safeParse(rest);
     if (!p.success) return blocked(`${p.error.issues[0].path.join(".")}: ${firstError(p.error)}`);
@@ -154,6 +183,11 @@ export async function applyWork(name: string, input: Input, ctx: Ctx): Promise<O
     if (name === "automatizacion_borrar") {
       await work.automations.remove(user, String(input.id ?? ""));
       return { ok: true, text: "Automatización borrada.", outcome: ["Borrada"] };
+    }
+    if (name === "automatizacion_permitir") {
+      const decision = input.decision === "aplicar" ? "aplicar" : "descartar";
+      const r = await work.automations.settle(user, String(input.ejecucion ?? ""), decision);
+      return { ok: r.estado !== "fallida", text: JSON.stringify(r), outcome: decision === "aplicar" ? r.detalle : ["No se hizo"] };
     }
     const { id, ...rest } = input;
     const p = automationSchema.safeParse(rest);

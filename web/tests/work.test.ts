@@ -144,7 +144,7 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     expect((await ana.browser.req("GET", "/api/notices")).body).toMatchObject({ sinLeer: 1, avisos: [{ texto: "Primero entrega la 4101." }] });
   });
 
-  it("un recordatorio corre a su hora una sola vez y avisa; con Linky apagado a esa hora, lo dice en vez de correr tarde", async () => {
+  it("un recordatorio corre a su hora una sola vez y avisa; con Linky apagado a esa hora llega tarde y lo dice", async () => {
     const { work, clock, ana, luis } = await area();
     clock.t = Date.parse("2026-12-16T21:00:00Z"); // 16:00 en Colombia
     const make = (hora: string) => ana.browser.req("POST", "/api/automations", { ...remind, cuando: { tipo: "una_vez", dia: "2026-12-16", hora } });
@@ -166,7 +166,30 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     clock.t = Date.parse("2026-12-17T01:00:00Z");
     await work.automations.tick();
     const runs = (await ana.browser.req("GET", `/api/automations/${late.id}/runs`)).raw;
-    expect(JSON.parse(runs)).toMatchObject([{ estado: "omitida" }]);
+    expect(JSON.parse(runs)).toMatchObject([{ estado: "hecha", detalle: ["Revisar mis Tasks.", expect.stringMatching(/Llegó tarde: Linky estaba apagado/)] }]);
+  });
+
+  it("con Linky apagado varios días, lo que se repite queda una sola vez como «No corrió» y sigue en su próxima fecha", async () => {
+    const { work, clock, ana } = await area();
+    clock.t = Date.parse("2027-01-12T13:00:00Z"); // martes, 08:00 en Colombia
+    const body = { nombre: "Empezar el día", cuando: { tipo: "semanal", dias: [1, 2, 3, 4, 5], hora: "08:30" }, hacer: { tipo: "azure", que: { filtro: { estado: "planeado", fecha: "inicia_hoy" } }, cambios: { estado: "en_curso" } } };
+    const made = (await ana.browser.req("POST", "/api/automations", body)).body as unknown as Automation;
+    expect(made.proxima).toBe(Date.parse("2027-01-12T13:30:00Z"));
+    // Vuelve el viernes a las 10:00: el martes, miércoles, jueves y viernes ya pasaron.
+    clock.t = Date.parse("2027-01-15T15:00:00Z");
+    expect(await work.automations.tick()).toBe(1);
+    expect(await work.automations.tick()).toBe(0);
+    const runs = JSON.parse((await ana.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    expect(runs).toMatchObject([{ estado: "omitida", detalle: [expect.stringMatching(/apagado a la hora programada/)] }]);
+    const view = (await ana.browser.req("GET", "/api/automations")).body as unknown as AutomationsView;
+    expect(view.automatizaciones[0].proxima).toBe(Date.parse("2027-01-18T13:30:00Z"));
+  });
+
+  it("una vez en sábado o festivo se puede, y se dice; lo que se repite se salta los festivos", () => {
+    const once = (dia: string) => inWords(parse({ ...remind, cuando: { tipo: "una_vez", dia, hora: "09:00" } }));
+    expect(once("2026-12-19")).toContain("Ese día es sábado: corre igual.");
+    expect(once("2026-12-25")).toContain("Ese día es festivo (Navidad): corre igual.");
+    expect(once("2026-12-18").some((l) => l.startsWith("Ese día"))).toBe(false);
   });
 
   it("cambiar Tasks: de rutina se aplica, lo demás espera permiso y se decide una sola vez; autorizada, no pregunta", async () => {
@@ -206,6 +229,44 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     expect(await run(none.id)).toMatchObject({ estado: "nada" });
     // Algo que no existe o no puede ver no se guarda.
     expect((await lider.browser.req("POST", "/api/automations", azure({ items: [9999] }, { estado: "en_curso" }))).status).toBe(409);
+    await work.automations.idle();
+  }, 120_000);
+
+  it("antes de cambiar revisa a quién está asignada; editarla descarta la propuesta vieja; lo pendiente se recuerda en horario laboral", async () => {
+    const { a, work, clock, lider } = await area();
+    const create = async (body: object) => (await lider.browser.req("POST", "/api/automations", body)).body as unknown as Automation;
+    const run = async (id: string) => (await lider.browser.req("POST", `/api/automations/${id}/run`)).body as unknown as AutomationRun;
+    const me = await row(a, lider.user.id);
+
+    const trusted = await create({ ...remind, sinPreguntar: true, hacer: { tipo: "azure", que: { items: [4103] }, cambios: { estado: "en_curso" } } });
+    expect(trusted.vistas[0].persona).toBeTruthy();
+    const saved = (await a.store.automation(me.id, trusted.id))!;
+    await a.store.updateAutomation(me.id, trusted.id, { ...saved.body, seen: [{ ...saved.body.seen[0], persona: "Otra Persona" }] }, saved.nextRunAt);
+    const asked = await run(trusted.id);
+    expect(asked).toMatchObject({ estado: "espera", porque: expect.stringMatching(/era de Otra Persona/) });
+
+    // Cambiarla deja sin efecto la propuesta que esperaba: no se puede permitir algo que ya no es lo programado.
+    expect((await lider.browser.req("PUT", `/api/automations/${trusted.id}`, { ...remind, hacer: { tipo: "azure", que: { items: [4103] }, cambios: { estado: "en_curso", comentario: "Arranca hoy." } } })).status).toBe(200);
+    const after = JSON.parse((await lider.browser.req("GET", `/api/automations/${trusted.id}/runs`)).raw) as AutomationRun[];
+    expect(after[0]).toMatchObject({ id: asked.id, estado: "descartada", detalle: [expect.stringMatching(/La cambiaste antes de decidir/), ...asked.detalle] });
+    expect((await lider.browser.req("POST", `/api/automations/runs/${asked.id}`, { decision: "aplicar" })).status).toBe(409);
+
+    // Entregar espera permiso; se recuerda cada 4 h en horario laboral de Colombia, hasta tres veces.
+    const deliver = await create({ ...remind, nombre: "Entregar lo del día", hacer: { tipo: "azure", que: { filtro: { estado: "en_curso" } }, cambios: { estado: "entregado" } } });
+    expect(await run(deliver.id)).toMatchObject({ estado: "espera" });
+    const reminders = async () => ((await lider.browser.req("GET", "/api/notices")).body as unknown as NoticesView).avisos.filter((n) => n.titulo === "Sigue esperando tu permiso: Entregar lo del día").length;
+    const at = async (iso: string) => {
+      clock.t = Date.parse(iso);
+      await work.automations.tick();
+      return reminders();
+    };
+    expect(await at("2027-01-13T15:00:00Z")).toBe(1); // miércoles 10:00
+    expect(await at("2027-01-13T15:06:00Z")).toBe(1); // todavía no
+    expect(await at("2027-01-13T19:10:00Z")).toBe(2); // 14:10
+    expect(await at("2027-01-14T01:00:00Z")).toBe(2); // 20:00: fuera de horario
+    expect(await at("2027-01-16T15:00:00Z")).toBe(2); // sábado
+    expect(await at("2027-01-18T15:00:00Z")).toBe(3); // lunes
+    expect(await at("2027-01-19T15:00:00Z")).toBe(3); // ya no insiste
     await work.automations.idle();
   }, 120_000);
 
@@ -315,9 +376,31 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     expect(tools).toContain("automatizaciones");
     expect(tools.filter((t) => t.startsWith("automatizacion_"))).toEqual([]);
     expect((await runApproved("automatizacion_borrar", { id }, { ...ctx, work: { ...work, scheduled: true } })).ok).toBe(false);
-    for (const t of ["mensajes", "mensaje_enviar", "automatizacion_guardar"]) expect(LABELS[t]).toBeTruthy();
+    for (const t of ["mensajes", "mensaje_enviar", "automatizacion_guardar", "automatizacion_permitir"]) expect(LABELS[t]).toBeTruthy();
     expect(lider.user.id).toBeTruthy();
   });
+
+  it("el asistente ve lo que espera permiso y lo permite solo con la tarjeta, aun en Acceso total", async () => {
+    const { a, work, lider } = await area();
+    const user = await row(a, lider.user.id);
+    const ctx: ToolContext = { user, requests: work.people.requests, work, conversationId: "c", ws: a.workspaces.forUser(user), files: {} as never, memory: {} as never, history: { messages: [], previews: {} } };
+    const made = (await lider.browser.req("POST", "/api/automations", { ...remind, hacer: { tipo: "azure", que: { filtro: { estado: "en_curso" } }, cambios: { estado: "entregado" } } })).body as unknown as Automation;
+    const waiting = (await lider.browser.req("POST", `/api/automations/${made.id}/run`)).body as unknown as AutomationRun;
+    const seen = JSON.parse((await runTool("automatizaciones", {}, ctx)).text) as { esperanPermiso: Array<{ ejecucion: string; detalle: string[] }> };
+    expect(seen.esperanPermiso).toMatchObject([{ ejecucion: waiting.id, detalle: waiting.detalle }]);
+    // Sin la tarjeta no se aplica nada.
+    expect((await runTool("automatizacion_permitir", { ejecucion: waiting.id, decision: "aplicar" }, ctx)).ok).toBe(false);
+    const card = await cardFor("automatizacion_permitir", ctx, { ejecucion: waiting.id, decision: "aplicar" });
+    expect(card).toMatchObject({ title: "Permitir: Cerrar el día", summary: waiting.detalle });
+    expect(await askReason("total", "automatizacion_permitir", ctx.history, card.backing)).toBeTruthy();
+    const no = await cardFor("automatizacion_permitir", ctx, { ejecucion: waiting.id, decision: "descartar" });
+    expect(await askReason("normal", "automatizacion_permitir", ctx.history, no.backing)).toBeNull();
+    expect((await cardFor("automatizacion_permitir", ctx, { ejecucion: "00000000-0000-4000-8000-000000000000", decision: "aplicar" })).blocked).toMatch(/no espera permiso/);
+    const done = await runApproved("automatizacion_permitir", { ejecucion: waiting.id, decision: "aplicar" }, ctx);
+    expect(done).toMatchObject({ ok: true, outcome: [expect.stringContaining("#4102")] });
+    expect((await runApproved("automatizacion_permitir", { ejecucion: waiting.id, decision: "aplicar" }, ctx)).ok).toBe(false);
+    await work.automations.idle();
+  }, 120_000);
 
   it("un reinicio a mitad de una ejecución la deja como fallida, y el borrado de datos se lleva todo", async () => {
     const { store } = await openTestStore(backend);

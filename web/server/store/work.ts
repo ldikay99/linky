@@ -28,6 +28,9 @@ export type RunBody = {
   snapshot?: string;
   /** Revisión Azure del equipo: cada mensaje como se publicaría. */
   messages?: Array<{ para: string; texto: string }>;
+  /** Cuántas veces se le recordó que espera permiso, y la última. */
+  reminders?: number;
+  remindedAt?: number;
 };
 export type RunRow = { id: string; userId: string; automationId: string; status: RunStatus; body: RunBody; createdAt: number; settledAt: number | null };
 

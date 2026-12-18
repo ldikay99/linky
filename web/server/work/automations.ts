@@ -10,6 +10,7 @@
 import type { FastifyInstance } from "fastify";
 import type { LanguageModel } from "ai";
 import { ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
+import { holidayName } from "../../../agent/lib/ripor/holidays.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import type { AzureRow } from "../../shared/protocol.js";
 import { roleCan } from "../../shared/roles.js";
@@ -31,8 +32,13 @@ import type { People } from "./people.js";
 import type { RuleInput, Verdict } from "./requestRule.js";
 import { PHASE_LABEL, nextRun } from "./when.js";
 
-/** Con más retraso que esto (Linky estuvo apagado) ya no corre sola: se avisa y la persona decide. */
+/** Con más retraso que esto (Linky estuvo apagado) ya no corre sola: se avisa y la persona decide. Un recordatorio llega igual. */
 const LATE_MS = 60 * 60_000;
+/** Lo que espera permiso se recuerda cada tanto, en horario laboral, unas pocas veces. */
+const REMIND_MS = 4 * 60 * 60_000;
+const MAX_REMINDERS = 3;
+const WORK_HOURS = [7, 18] as const;
+const REMIND_CHECK_MS = 5 * 60_000;
 const TICK_MS = 15_000;
 const MAX_PER_USER = 60;
 const PARALLEL = 4;
@@ -124,6 +130,7 @@ export function createAutomations(deps: AutomationDeps) {
       for (const r of rows) {
         const was = a.body.seen.find((s) => s.id === r.id);
         if (was && was.fase !== r.fase && r.fase !== h.cambios.estado) drift ??= `#${r.id} cambió desde que la programaste: estaba en ${PHASE_LABEL[was.fase]} y ahora está en ${PHASE_LABEL[r.fase]}.`;
+        if (was?.persona && was.persona !== r.persona && !h.cambios.persona) drift ??= `#${r.id} cambió desde que la programaste: era de ${was.persona} y ahora es de ${r.persona}.`;
       }
     } else {
       const f = h.que.filtro;
@@ -225,7 +232,7 @@ export function createAutomations(deps: AutomationDeps) {
     const rows = await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"]);
     const missing = ids.filter((id) => !rows.some((r) => r.id === id));
     if (missing.length) throw expected(`No encontré ${missing.map((i) => `#${i}`).join(", ")} entre lo que puedes ver en Azure.`, 409);
-    return { seen: rows.map((r) => ({ id: r.id, titulo: r.titulo, estado: r.estado, fase: r.fase })), next };
+    return { seen: rows.map((r) => ({ id: r.id, titulo: r.titulo, estado: r.estado, fase: r.fase, persona: r.persona })), next };
   }
 
   /** ¿Escribe en Azure sin volver a preguntar? Autorizarlo es decisión de la persona. */
@@ -235,11 +242,37 @@ export function createAutomations(deps: AutomationDeps) {
     if (!id && (await store.automations(user.id)).length >= MAX_PER_USER) throw expected(`Llegaste a ${MAX_PER_USER} automatizaciones: borra alguna que ya no uses.`, 409);
     const { seen, next } = await prepare(user, input);
     if (id) {
+      const before = await row(user, id);
       if (!(await store.updateAutomation(user.id, id, { ...input, seen }, next))) throw expected(GONE, 404);
+      // Una propuesta de la versión anterior ya no es lo que la persona programó: no queda esperando.
+      if (before.body.hacer.tipo === "azure") await dropWaiting(user, id, "La cambiaste antes de decidir: esta propuesta ya no aplica.");
     } else id = await store.addAutomation(user.id, { ...input, seen }, next);
     await store.audit(user.id, "automation.saved", `${input.hacer.tipo}${unattended(input) ? ", sin preguntar" : ""}`);
     changed(user.id);
     return one(user, id);
+  }
+
+  async function dropWaiting(user: UserRow, id: string, why: string) {
+    for (const r of await store.runs(user.id, { automationId: id, status: "espera", limit: 100 })) {
+      const { file, snapshot: _s, ...body } = r.body;
+      if (await store.updateRun(user.id, r.id, "espera", "descartada", { ...body, why: undefined, detail: [why, ...body.detail] })) {
+        if (file) await dropPlan(file);
+      }
+    }
+    await notices.seen(user.id, (n) => n.link?.tipo === "automatizacion" && n.link.id === id);
+  }
+
+  /** Lo que espera permiso, de la más reciente a la más antigua. */
+  async function waiting(user: UserRow): Promise<AutomationRun[]> {
+    const [l, who] = await Promise.all([store.runs(user.id, { status: "espera", limit: 50 }), names()]);
+    return l.map((r) => publicRun(r, who));
+  }
+
+  /** Una ejecución que espera permiso, con su automatización. */
+  async function waitingOne(user: UserRow, runId: string): Promise<{ run: AutomationRun; automation: Automation }> {
+    const r = await store.run(user.id, runId);
+    if (!r || r.status !== "espera" || !r.body.file) throw expected("Esa ejecución no espera permiso.", 404);
+    return { run: publicRun(r, await names()), automation: await one(user, r.automationId) };
   }
 
   async function toggle(user: UserRow, id: string, activa: boolean): Promise<Automation> {
@@ -313,7 +346,12 @@ export function createAutomations(deps: AutomationDeps) {
       if (!(await store.claimAutomation(user.id, a.id, planned, nextRun(a.body, now())))) continue;
       n++;
       if (now() - planned > LATE_MS) {
-        const d: Done = { status: "omitida", body: { detail: ["Linky estaba apagado a esa hora. Puedes ejecutarla ahora."] } };
+        // Un recordatorio sirve aunque llegue tarde; lo demás no corre solo fuera de su hora.
+        const h = a.body.hacer;
+        const d: Done =
+          h.tipo === "recordar"
+            ? { status: "hecha", body: { detail: [h.texto, "Llegó tarde: Linky estaba apagado a la hora programada."] } }
+            : { status: "omitida", body: { detail: ["Linky estaba apagado a la hora programada. Puedes ejecutarla ahora."] } };
         await store.addRun(user.id, a.id, d.status, d.body);
         await report(user, a, d);
         continue;
@@ -322,13 +360,40 @@ export function createAutomations(deps: AutomationDeps) {
       const run = track(execute(user, a));
       if (a.body.hacer.tipo !== "pedido") await run;
     }
+    if (remindNow) await remindUser(user);
     return n;
   }
+  /** ¿Es hora laboral en Colombia? Fuera de ella no se insiste. */
+  function workingNow(): boolean {
+    const t = now();
+    const day = ymdInTimeZone(t, workTimeZone());
+    const wd = new Date(`${day}T12:00:00Z`).getUTCDay();
+    const hour = Number(new Intl.DateTimeFormat("en-GB", { timeZone: workTimeZone(), hour: "2-digit", hourCycle: "h23" }).format(t));
+    return wd !== 0 && wd !== 6 && !holidayName(day) && hour >= WORK_HOURS[0] && hour < WORK_HOURS[1];
+  }
+  /** Recuerda lo que sigue esperando permiso, sin insistir de más. */
+  async function remindUser(user: UserRow) {
+    for (const r of await store.runs(user.id, { status: "espera", limit: 50 })) {
+      const count = r.body.reminders ?? 0;
+      if (count >= MAX_REMINDERS || now() - (r.body.remindedAt ?? r.createdAt) < REMIND_MS) continue;
+      const a = await store.automation(user.id, r.automationId);
+      if (!a || !(await store.updateRun(user.id, r.id, "espera", "espera", { ...r.body, reminders: count + 1, remindedAt: now() }))) continue;
+      await notices.send(user.id, "automatizacion", {
+        title: `Sigue esperando tu permiso: ${a.body.nombre}`,
+        text: [r.body.why, ...r.body.detail].filter(Boolean).join(" "),
+        link: { tipo: "automatizacion", id: a.id },
+      });
+    }
+  }
+  let lastRemind = 0;
+  let remindNow = false;
   /** Una pasada: corre lo que ya tocaba de todas las personas activas. */
   async function tick(): Promise<number> {
     if (ticking || stopped) return 0;
     ticking = true;
     let n = 0;
+    remindNow = now() - lastRemind >= REMIND_CHECK_MS && workingNow();
+    if (remindNow) lastRemind = now();
     try {
       const users = (await store.listUsers()).filter((u) => !u.disabledAt);
       const worker = async () => {
@@ -368,6 +433,8 @@ export function createAutomations(deps: AutomationDeps) {
     runNow,
     settle,
     runs,
+    waiting,
+    waitingOne,
     tick,
     recover,
     unattended,
