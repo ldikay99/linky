@@ -113,6 +113,8 @@ flowchart TB
   área (Tasks con etiqueta de líder en 60 días, el equipo de Azure del proyecto del área y las que se indiquen), sus
   Tasks en el sprint actual de cada proyecto y las que no tienen sprint, en unas pocas WIQL y lecturas de 200 en 200,
   con los comentarios solo de las entregadas y el resultado guardado 5 minutos en `~/.linky/cache/revision-equipo/`.
+  Una revisión pasada consulta Azure en ese momento (`ASOF` en WIQL, `asOf` en las lecturas en lote y comentarios
+  hasta el corte).
   Devuelve el texto exacto de cada mensaje; publicarlo es aparte (`TeamReviewPublisher`). Las etiquetas de líder
   válidas (E7) las define el admin en la web y llegan a cada persona en `LINKY_ACCESS`.
 - **El navegador de Linky** es un perfil propio de Chrome o Edge (`~/.linky/browser-profiles/linky`), uno a la vez.

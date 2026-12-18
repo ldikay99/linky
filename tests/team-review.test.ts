@@ -73,22 +73,45 @@ describe("reglas del área por Task", () => {
 });
 
 describe("días del sprint: E8, E10 y A7", () => {
-  it("un día sin entrega es E8; una entrega pasada tarde a Entregado cuenta el día pero queda en E8 si era la única, si no es E10", () => {
+  // Casos medidos en el reporte real del área (Tasks y fechas ficticias, mismas horas).
+  const late = (id: number, real: string, resolved: string, over: Partial<SprintTask> = {}) =>
+    entregada({ id, title: `Tarea ${id}`, delivered: real.slice(0, 10), deliveredAt: real, resolved: resolved.slice(0, 10), resolvedAt: resolved, ...over });
+
+  it("a tiempo es pasar a Entregado hasta 24 h después de la entrega real; un día cubierto solo por tardías sale una vez, con la primera", () => {
     const tasks = [
-      entregada({ id: 1, delivered: "2026-12-09", resolved: "2026-12-09" }),
-      entregada({ id: 2, delivered: "2026-12-10", resolved: undefined, state: "4. Cerrado", category: "Completed" }),
-      entregada({ id: 3, delivered: undefined, resolved: "2026-12-11" }),
-      entregada({ id: 4, title: "Tablero ficticio", delivered: "2026-12-14", resolved: "2026-12-15" }), // única del 14: tarde
-      entregada({ id: 5, delivered: "2026-12-15", resolved: "2026-12-15" }),
-      entregada({ id: 6, title: "Ajuste ficticio", delivered: "2026-12-15", resolved: "2026-12-16" }), // el 15 ya tenía otra: E10
-      task({ id: 7, start: "2026-12-17", target: "2026-12-17" }),
+      // 07-12: tres registradas dos y tres días después → E8 tarde, solo la primera que se pasó a Entregado.
+      late(1, "2026-12-07T22:00:00Z", "2026-12-09T21:51:59Z"),
+      late(2, "2026-12-07T22:00:00Z", "2026-12-09T21:51:56Z"),
+      late(3, "2026-12-07T22:00:00Z", "2026-12-10T16:02:42Z"),
+      // 09-12: pasada a Entregado la mañana siguiente (17 h después) → a tiempo, ni E8 ni E10.
+      late(4, "2026-12-09T22:00:00Z", "2026-12-10T15:20:03Z"),
+      entregada({ id: 5, delivered: "2026-12-10", resolved: "2026-12-10" }),
+      entregada({ id: 6, delivered: "2026-12-11", resolved: "2026-12-11" }),
+      // 14-12: 24 h y un minuto después → tardía, y es la única del día → E8 tarde.
+      late(7, "2026-12-14T15:54:00Z", "2026-12-15T15:55:11Z"),
+      // 15-12: una a tiempo (sin entrega real, cuenta el día en que pasó a Entregado) y otra 40 h después → E10.
+      entregada({ id: 8, delivered: undefined, resolved: "2026-12-15", resolvedAt: "2026-12-15T20:00:00Z" }),
+      late(9, "2026-12-15T05:00:00Z", "2026-12-16T21:40:29Z", { state: "4. Cerrado", category: "Completed" }),
+      task({ id: 10, start: "2026-12-17", target: "2026-12-17" }),
     ];
     const d = deliveryDays({ todayYmd: "2026-12-17", snapshot: { sprint: SPRINT, tasks } });
-    // 08-12 es festivo en Colombia; el 16 cuenta por la #6 aunque su fecha real sea otra.
-    expect(d.sinEntrega).toEqual(["2026-12-07", "2026-12-16"]);
-    expect(d.tarde).toEqual([{ dia: "2026-12-14", tasks: [{ id: 4, titulo: "Tablero ficticio", pasadaEl: "2026-12-15" }] }]);
-    expect(d.distinta).toEqual([{ id: 6, titulo: "Ajuste ficticio", puso: "2026-12-15", pasadaEl: "2026-12-16" }]);
+    // 08-12 es festivo en Colombia; el 16 no tiene ninguna entrega.
+    expect(d.sinEntrega).toEqual(["2026-12-16"]);
+    expect(d.tarde).toEqual([
+      { dia: "2026-12-07", tasks: [{ id: 2, titulo: "Tarea 2", pasadaEl: "2026-12-09" }] },
+      { dia: "2026-12-14", tasks: [{ id: 7, titulo: "Tarea 7", pasadaEl: "2026-12-15" }] },
+    ]);
+    expect(d.distinta).toEqual([{ id: 9, titulo: "Tarea 9", puso: "2026-12-15", pasadaEl: "2026-12-16" }]);
     expect(d.sinPlan).toEqual(["2026-12-18"]);
+  });
+
+  it("sin hora (solo el día), la entrega real vale a las 17:00 de Colombia: el día siguiente es a tiempo, dos días después es tarde", () => {
+    const d = deliveryDays({
+      todayYmd: "2026-12-12",
+      snapshot: { sprint: SPRINT, tasks: [entregada({ id: 1, delivered: "2026-12-09", resolved: "2026-12-10" }), entregada({ id: 2, delivered: "2026-12-10", resolved: "2026-12-12" })] },
+    });
+    expect(d.tarde).toEqual([{ dia: "2026-12-10", tasks: [{ id: 2, titulo: "Tarea ficticia", pasadaEl: "2026-12-12" }] }]);
+    expect(d.distinta).toEqual([]);
   });
 });
 
@@ -98,8 +121,8 @@ function exampleReview(): TeamReview {
   const tasks = [
     entregada({ id: 501, title: "Dashboard de control ficticio", delivered: undefined, resolved: "2026-12-16", evidence: { ok: false, comentarios: 1 } }),
     task({ id: 502, title: "Esquema para mapa ficticio", start: "2026-12-17", target: "2026-12-17", tags: [] }),
-    entregada({ id: 503, title: "Tablero de capacitación ficticio", delivered: "2026-12-14", resolved: "2026-12-15", start: "2026-12-14", target: "2026-12-14" }),
-    entregada({ id: 504, title: "Ajustes de tablero ficticio", delivered: "2026-12-15", resolved: "2026-12-16", start: "2026-12-15", target: "2026-12-15", state: "4. Cerrado", category: "Completed" }),
+    entregada({ id: 503, title: "Tablero de capacitación ficticio", delivered: "2026-12-14", deliveredAt: "2026-12-14T15:54:00Z", resolved: "2026-12-15", resolvedAt: "2026-12-15T15:55:11Z", start: "2026-12-14", target: "2026-12-14" }),
+    entregada({ id: 504, title: "Ajustes de tablero ficticio", delivered: "2026-12-15", deliveredAt: "2026-12-15T05:00:00Z", resolved: "2026-12-16", resolvedAt: "2026-12-16T21:40:29Z", start: "2026-12-15", target: "2026-12-15", state: "4. Cerrado", category: "Completed" }),
     entregada({ id: 505, title: "Validación ficticia", delivered: undefined, resolved: "2026-12-15", start: "2026-12-15", target: "2026-12-15", state: "4. Cerrado", category: "Completed" }),
     entregada({ id: 506, title: "Carga ficticia", delivered: "2026-12-09", resolved: "2026-12-09", start: "2026-12-09", target: "2026-12-09" }),
     entregada({ id: 507, title: "Consulta ficticia", delivered: "2026-12-10", resolved: "2026-12-10", start: "2026-12-10", target: "2026-12-10", state: "4. Cerrado", category: "Completed" }),
@@ -224,6 +247,23 @@ describe("lectura en Azure (doble HTTP)", () => {
     const solo = await readTeamReview({ organizationUrl: DEMO_ORG, auth: { pat: "doble" }, fetchImpl: az.fetch, todayYmd: "2026-11-27", leaderTags: ["Equipo Datos", "Otro Líder"], onlyTag: "Equipo Datos", exclude: ["otra.persona@ejemplo.com"] });
     expect(solo.personas.map((p) => p.persona.nombre)).toEqual(["Persona Demo"]);
     expect(solo.lideres.map((l) => l.etiqueta)).toEqual(["Equipo Datos"]);
+  });
+
+  it("una revisión pasada consulta Azure como estaba (ASOF), sin comentarios posteriores; sin sprint solo lo cambiado en el sprint", async () => {
+    const az = world();
+    const base = az.items.get(4202)!;
+    // Una Task vieja olvidada en la raíz de otro proyecto no es trabajo del sprint: no sale.
+    az.items.set(4203, { id: 4203, rev: 1, fields: { ...base.fields, "System.Title": "Vieja sin sprint", "System.ChangedDate": "2026-09-24T15:30:30Z" }, relations: [] });
+    az.comments.set(4101, [{ text: "Artefactos: tablero publicado", createdDate: "2026-11-28T15:00:00Z" }]);
+    const asOf = "2026-11-28T04:59:59.000Z";
+    const r = await readTeamReview({ organizationUrl: DEMO_ORG, auth: { pat: "doble" }, fetchImpl: az.fetch, todayYmd: "2026-11-27", leaderTags: ["Equipo Datos"], asOf });
+    const wiql = az.requests.filter((q) => q.path.endsWith("/wiql")).map((q) => String((q.body as { query: string }).query));
+    expect(wiql.every((q) => q.endsWith(`ASOF '${asOf}'`))).toBe(true);
+    expect(az.requests.filter((q) => q.path.endsWith("/workitemsbatch")).every((q) => (q.body as { asOf?: string }).asOf === asOf)).toBe(true);
+    const demo = r.personas.find((p) => p.persona.nombre === "Persona Demo")!;
+    // El comentario con la evidencia se escribió después del corte: E1 sigue.
+    expect(demo.sprints[0].entregadas[0].problemas.map((x) => x.codigo)).toEqual(["E1", "E5"]);
+    expect(demo.sinSprint.flatMap((p) => p.grupos.flatMap((g) => g.tasks.map((t) => t.id)))).toEqual([4202]);
   });
 
   it("caché corta: la segunda lectura en minutos no vuelve a Azure; --fresh sí", async () => {

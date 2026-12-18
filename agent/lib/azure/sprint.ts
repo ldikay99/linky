@@ -30,6 +30,9 @@ export type SprintTask = {
   completedWork?: number;
   /** Día en que pasó a Entregado (Resolved Date; si falta y está entregada, el último cambio de estado). */
   resolved?: string;
+  /** Fecha y hora (ISO) de la entrega real y del paso a Entregado: miden si se registró tarde (E8, E10). */
+  deliveredAt?: string;
+  resolvedAt?: string;
   /** Evidencia de la entrega (solo se lee de las entregadas, si se pidió). */
   evidence?: TaskEvidence;
   /** Persona asignada. */
@@ -67,7 +70,11 @@ export function toSprintTask(w: WorkItemFields, category: string, url: string): 
   const who = f["System.AssignedTo"] as { displayName?: string; uniqueName?: string } | string | undefined;
   const assignee = typeof who === "object" && who ? { nombre: who.displayName || who.uniqueName || "", ...(who.uniqueName ? { correo: who.uniqueName } : {}) } : typeof who === "string" && who ? { nombre: who } : undefined;
   const work = Number(f["Microsoft.VSTS.Scheduling.CompletedWork"]);
-  const resolved = fieldYmd(f["Microsoft.VSTS.Common.ResolvedDate"]) ?? (/resolved/i.test(category) ? fieldYmd(f["Microsoft.VSTS.Common.StateChangeDate"]) : undefined);
+  const resolvedRaw = f["Microsoft.VSTS.Common.ResolvedDate"] ?? (/resolved/i.test(category) ? f["Microsoft.VSTS.Common.StateChangeDate"] : undefined);
+  const resolved = fieldYmd(resolvedRaw);
+  const iso = (v: unknown) => (typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : undefined);
+  const deliveredAt = iso(f[DELIVERY_DATE_REF]);
+  const resolvedAt = iso(resolvedRaw);
   return {
     id: w.id,
     rev: w.rev,
@@ -86,15 +93,20 @@ export function toSprintTask(w: WorkItemFields, category: string, url: string): 
       .filter(Boolean),
     ...(f["Microsoft.VSTS.Scheduling.CompletedWork"] != null && Number.isFinite(work) ? { completedWork: work } : {}),
     ...(resolved ? { resolved } : {}),
+    ...(deliveredAt ? { deliveredAt } : {}),
+    ...(resolvedAt ? { resolvedAt } : {}),
     ...(assignee?.nombre ? { assignee } : {}),
   };
 }
 
-/** Lee en lotes de 200 con la entrega real; si el proceso no tiene ese campo, sin él (`deliveryField` false). */
-export async function readTaskRows(az: ReturnType<typeof createAzureReader>, ids: number[], fields: string[] = TASK_RULE_FIELDS): Promise<{ rows: WorkItemFields[]; deliveryField: boolean }> {
+/**
+ * Lee en lotes de 200 con la entrega real; si el proceso no tiene ese campo, sin él (`deliveryField` false). Con `asOf`
+ * (ISO), cada Task como estaba en ese momento.
+ */
+export async function readTaskRows(az: ReturnType<typeof createAzureReader>, ids: number[], fields: string[] = TASK_RULE_FIELDS, asOf?: string): Promise<{ rows: WorkItemFields[]; deliveryField: boolean }> {
   const parts = Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => ids.slice(i * 200, (i + 1) * 200));
   let deliveryField = true;
-  const read = (withDelivery: boolean) => Promise.all(parts.map((p) => az.workItemsBatch(p, withDelivery ? [...fields, DELIVERY_DATE_REF] : fields))).then((r) => r.flat());
+  const read = (withDelivery: boolean) => Promise.all(parts.map((p) => az.workItemsBatch(p, withDelivery ? [...fields, DELIVERY_DATE_REF] : fields, asOf))).then((r) => r.flat());
   // Un proceso sin el campo de entrega real rechaza la consulta con ese campo: se repite sin él.
   const rows = await read(true).catch(() => {
     deliveryField = false;
@@ -102,6 +114,9 @@ export async function readTaskRows(az: ReturnType<typeof createAzureReader>, ids
   });
   return { rows, deliveryField };
 }
+
+/** Cláusula WIQL para consultar como estaba Azure en un momento (va al final, después de ORDER BY). */
+export const wiqlAsOf = (asOf?: string) => (asOf ? ` ASOF '${new Date(asOf).toISOString()}'` : "");
 
 const dateOnly = (v: unknown) => (typeof v === "string" && isYmd(v.slice(0, 10)) ? v.slice(0, 10) : undefined);
 

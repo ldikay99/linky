@@ -132,10 +132,10 @@ export function createAzureReader(input: { organizationUrl: string; auth: AzureC
       const r = await post<{ workItems: Array<{ id: number }> }>(`/_apis/wit/wiql?api-version=7.1&$top=${top}`, { query });
       return r.workItems.map((w) => w.id);
     },
-    /** Campos de hasta 200 work items en una sola consulta. */
-    async workItemsBatch(ids: number[], fields: string[]): Promise<WorkItemFields[]> {
+    /** Campos de hasta 200 work items en una sola consulta; con `asOf` (ISO), como estaban en ese momento. */
+    async workItemsBatch(ids: number[], fields: string[], asOf?: string): Promise<WorkItemFields[]> {
       if (!ids.length) return [];
-      const r = await post<{ value: WorkItemFields[] }>("/_apis/wit/workitemsbatch?api-version=7.1", { ids: ids.slice(0, 200), fields });
+      const r = await post<{ value: WorkItemFields[] }>("/_apis/wit/workitemsbatch?api-version=7.1", { ids: ids.slice(0, 200), fields, ...(asOf ? { asOf } : {}) });
       return r.value;
     },
     /** Estado → categoría (Proposed, InProgress, Resolved, Completed, Removed) de un tipo en un proyecto. */

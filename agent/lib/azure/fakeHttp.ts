@@ -20,8 +20,8 @@ export type FakeAzure = {
   requests: FakeAzureRequest[];
   items: Map<number, WorkItem>;
   attachments: Map<string, { fileName: string; bytes: Uint8Array }>;
-  /** Comentarios (HTML) de cada work item. */
-  comments: Map<number, string[]>;
+  /** Comentarios (HTML) de cada work item; con `createdDate`, cuándo se escribió. */
+  comments: Map<number, Array<string | { text: string; createdDate: string }>>;
   /** Escrituras (POST/PATCH/DELETE), sin lecturas WIQL. */
   writes(): FakeAzureRequest[];
   /** Falla la próxima petición que coincida: antes de procesarla o después (el servidor escribió y la respuesta se perdió). */
@@ -169,7 +169,8 @@ async function readBody(init?: RequestInit): Promise<{ body?: unknown; bytes?: U
 
 /** Las condiciones de WIQL que Linky usa: igual, IN, CONTAINS, UNDER y comparaciones, unidas por AND (y OR entre paréntesis). */
 function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
-  const where = /WHERE ([\s\S]*?)(?: ORDER BY |$)/.exec(query)?.[1] ?? "";
+  // ASOF (consultar el pasado): el doble no guarda historia, responde con lo de ahora.
+  const where = /WHERE ([\s\S]*?)(?: ORDER BY | ASOF |$)/.exec(query)?.[1] ?? "";
   const textOf = (i: WorkItem, ref: string) => {
     if (ref === "System.Id") return String(i.id);
     const level = /^System\.IterationLevel(\d)$/.exec(ref);
@@ -184,8 +185,8 @@ function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
     const values = raw.startsWith("(") ? [...raw.matchAll(/'((?:[^']|'')*)'|(\d+)/g)].map((x) => x[1] ?? x[2]) : [raw.replace(/^'|'$/g, "")];
     const list = values.map((v) => v.replace(/''/g, "'").toLowerCase());
     const have = textOf(i, m[1]).toLowerCase();
-    // El doble no guarda cuándo cambió cada item: todos cuentan como recientes.
-    if (m[1] === "System.ChangedDate") return true;
+    // Sin System.ChangedDate guardado, el item cuenta como reciente.
+    if (m[1] === "System.ChangedDate" && !have) return true;
     if (m[2] === "NOT IN") return !list.includes(have);
     if (m[2] === "CONTAINS") return have.includes(list[0]);
     if (m[2] === "UNDER") return have === list[0] || have.startsWith(`${list[0]}\\`);
@@ -232,7 +233,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
   const orgPath = new URL(org).pathname.replace(/\/$/, "");
   const items = seed(org);
   const attachments = new Map<string, { fileName: string; bytes: Uint8Array }>();
-  const comments = new Map<number, string[]>();
+  const comments = new Map<number, Array<string | { text: string; createdDate: string }>>();
   const requests: FakeAzureRequest[] = [];
   const faults: Fault[] = [];
   let nextId = 4200;
@@ -343,7 +344,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       return method === "DELETE" ? new Response(null, { status: 204 }) : json({ identifier: `iteracion-${b.name ?? node[1]}`, name: b.name ?? node[1] });
     }
     const commented = /^workItems\/(\d+)\/comments$/i.exec(rest);
-    if (commented && method === "GET") return json({ comments: (comments.get(Number(commented[1])) ?? []).map((text, k) => ({ id: k + 1, text })) });
+    if (commented && method === "GET") return json({ comments: (comments.get(Number(commented[1])) ?? []).map((c, k) => ({ id: k + 1, ...(typeof c === "string" ? { text: c } : c) })) });
     if (commented) return json({ id: 1 });
     const create = /^workitems\/\$(.+)$/.exec(rest);
     if (create && method === "POST") {

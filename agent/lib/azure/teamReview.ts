@@ -14,12 +14,12 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { utcYmdDaysAgo } from "../planning/dates.js";
+import { shiftYmd } from "../planning/dates.js";
 import { linkyDataDir } from "../security/paths.js";
 import { writePrivateJson } from "../storage/jsonFile.js";
 import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader } from "./http.js";
 import { assigneeOf } from "./scope.js";
-import { currentSprints, readTaskRows, toSprintTask, type SprintInfo, type SprintTask } from "./sprint.js";
+import { currentSprints, readTaskRows, toSprintTask, wiqlAsOf, type SprintInfo, type SprintTask } from "./sprint.js";
 import { ddmm, deliveryDays, hasLeaderTag, isDelivered, isOpen, issuesLine, readUnsprintedTasks, taskIssues, type DeliveryDays, type TaskIssue } from "./sprintRules.js";
 import { readEvidence } from "./taskEvidence.js";
 
@@ -338,6 +338,8 @@ export type TeamReviewInput = {
   exclude?: string[];
   /** false: no sumar el equipo de Azure del proyecto del área. */
   azureTeam?: boolean;
+  /** Revisión de un momento pasado (ISO): Azure como estaba entonces, sin hechos posteriores. */
+  asOf?: string;
   fetchImpl?: typeof fetch;
 };
 
@@ -347,14 +349,17 @@ export async function readTeamReview(input: TeamReviewInput): Promise<TeamReview
   const avisos: string[] = [];
   const tags = input.onlyTag ? [input.onlyTag] : input.leaderTags;
   if (!tags.length) throw new Error("Falta la lista de etiquetas de líder del área (--leader-tags).");
+  const { asOf } = input;
+  const ASOF = wiqlAsOf(asOf);
+  const since = (days: number) => shiftYmd(input.todayYmd, -days);
 
   // 1. Personas del área: quienes tienen Tasks con la etiqueta de un líder.
   const tagged = await az.wiqlIds(
     `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND (${tags.map((t) => `[System.Tags] CONTAINS ${wiqlText(t)}`).join(" OR ")}) ` +
-      `AND [System.ChangedDate] >= '${utcYmdDaysAgo(TAGGED_DAYS)}' ORDER BY [System.ChangedDate] DESC`,
+      `AND [System.ChangedDate] >= '${since(TAGGED_DAYS)}' ORDER BY [System.ChangedDate] DESC${ASOF}`,
     20000,
   );
-  const taggedRows = (await mapLimited(chunks(tagged, 200), (c) => az.workItemsBatch(c, ["System.AssignedTo", "System.Tags", "System.TeamProject"]))).flat();
+  const taggedRows = (await mapLimited(chunks(tagged, 200), (c) => az.workItemsBatch(c, ["System.AssignedTo", "System.Tags", "System.TeamProject"], asOf))).flat();
   const roster = new Map<string, ReviewPerson>();
   const projectCount = new Map<string, number>();
   for (const r of taggedRows) {
@@ -385,8 +390,8 @@ export async function readTeamReview(input: TeamReviewInput): Promise<TeamReview
   }
 
   // 2. Proyectos donde trabajan y su sprint actual.
-  const recent = await wiqlByPeople(az, emails, (inList) => `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND [System.AssignedTo] ${inList} AND [System.ChangedDate] >= '${utcYmdDaysAgo(RECENT_DAYS)}'`);
-  const recentRows = (await mapLimited(chunks(recent, 200), (c) => az.workItemsBatch(c, ["System.TeamProject"]))).flat();
+  const recent = await wiqlByPeople(az, emails, (inList) => `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND [System.AssignedTo] ${inList} AND [System.ChangedDate] >= '${since(RECENT_DAYS)}' ORDER BY [System.Id]${ASOF}`);
+  const recentRows = (await mapLimited(chunks(recent, 200), (c) => az.workItemsBatch(c, ["System.TeamProject"], asOf))).flat();
   const projects = [...new Set([...(areaProject ? [areaProject] : []), ...recentRows.map((r) => String(r.fields["System.TeamProject"] ?? "")).filter(Boolean)])];
   const [area, others] = await Promise.all([
     areaProject ? currentSprints(az, [areaProject], input.todayYmd, input.sprint) : Promise.resolve({ sprints: [], avisos: [] }),
@@ -395,14 +400,19 @@ export async function readTeamReview(input: TeamReviewInput): Promise<TeamReview
   avisos.push(...area.avisos, ...others.avisos.filter((a) => !/no tiene un sprint con fechas/.test(a)));
   const sprints = [...area.sprints, ...others.sprints];
 
-  // 3. Sus Tasks en esos sprints y las que no tienen sprint.
+  // 3. Sus Tasks en esos sprints y las que no tienen sprint, creadas o cambiadas desde el inicio del sprint del área.
+  const sinceYmd = area.sprints[0]?.start ?? since(14);
   const [inSprint, unsprinted] = await Promise.all([
     sprints.length
-      ? wiqlByPeople(az, emails, (inList) => `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND [System.AssignedTo] ${inList} AND [System.IterationPath] IN (${sprints.map((s) => wiqlText(s.path)).join(", ")})`)
+      ? wiqlByPeople(
+          az,
+          emails,
+          (inList) => `SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND [System.AssignedTo] ${inList} AND [System.IterationPath] IN (${sprints.map((s) => wiqlText(s.path)).join(", ")}) ORDER BY [System.Id]${ASOF}`,
+        )
       : Promise.resolve([]),
-    Promise.all(chunks(emails, PEOPLE_PER_QUERY).map((c) => readUnsprintedTasks(az, `IN (${c.map(wiqlText).join(", ")})`))).then((l) => l.flat()),
+    Promise.all(chunks(emails, PEOPLE_PER_QUERY).map((c) => readUnsprintedTasks(az, `IN (${c.map(wiqlText).join(", ")})`, { sinceYmd, asOf }))).then((l) => l.flat()),
   ]);
-  const { rows, deliveryField } = await readTaskRows(az, inSprint);
+  const { rows, deliveryField } = await readTaskRows(az, inSprint, undefined, asOf);
   const cats = new Map<string, Map<string, string>>();
   await mapLimited([...new Set(rows.map((r) => String(r.fields["System.TeamProject"] ?? "")))], async (p) => {
     cats.set(p, await az.stateCategories(p, "Task").catch(() => new Map<string, string>()));
@@ -417,7 +427,7 @@ export async function readTeamReview(input: TeamReviewInput): Promise<TeamReview
   // 4. Evidencia de las entregadas (comentarios y descripción).
   const delivered = tasks.filter(isDelivered);
   for (const p of [...new Set(delivered.map((t) => t.project))]) {
-    const ev = await readEvidence(az, p, delivered.filter((t) => t.project === p).map((t) => t.id));
+    const ev = await readEvidence(az, p, delivered.filter((t) => t.project === p).map((t) => t.id), asOf);
     for (const t of delivered) if (t.project === p && ev.has(t.id)) t.evidence = ev.get(t.id);
   }
   const unread = delivered.filter((t) => !t.evidence).length;

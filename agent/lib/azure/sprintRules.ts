@@ -17,9 +17,9 @@
  * del sprint). La regla CECO (código de las HU) está en cecoHus.ts. Días hábiles: lunes a viernes sin festivos de
  * Colombia; los días se cuentan en la zona de la jornada. Cada hallazgo trae su arreglo exacto.
  */
-import { shiftYmd, utcYmdDaysAgo } from "../planning/dates.js";
+import { shiftYmd } from "../planning/dates.js";
 import { createAzureReader, type AzureCredentials, type AzureReader } from "./http.js";
-import { readSprintTasks, readTaskRows, toSprintTask, type SprintSnapshot, type SprintTask } from "./sprint.js";
+import { readSprintTasks, readTaskRows, toSprintTask, wiqlAsOf, type SprintSnapshot, type SprintTask } from "./sprint.js";
 import { isBusinessDay } from "./targetDate.js";
 
 export type AreaRuleCode = "E1" | "E2" | "E5" | "E7" | "E8" | "E10" | "A1" | "A3" | "A4" | "A5" | "A7" | "A8" | "MISMO_DIA" | "TARGET_SPRINT" | "CECO";
@@ -151,10 +151,24 @@ export type DeliveryDays = {
   sinPlan: string[];
 };
 
+/** Pasar a Entregado hasta 24 horas después de la fecha y hora de la entrega real es a tiempo (criterio del área). */
+export const LATE_MS = 24 * 3_600_000;
+
+/** Fecha y hora de un día sin hora: 17:00 de Colombia, como Linky escribe la entrega real. */
+const at = (iso: string | undefined, ymd: string | undefined) => (iso ? Date.parse(iso) : ymd ? Date.parse(`${ymd}T22:00:00Z`) : NaN);
+
 /**
- * Entregas por día del sprint. Una entrega cuenta el día de su fecha de entrega real (o, sin ella, el día en que pasó a
- * Entregado). Si pasó a Entregado después de su fecha real y ese día no tiene otra entrega a tiempo, el día cuenta
- * pero queda en «registradas tarde» (E8); si el día ya tenía otra, la diferencia es solo informativa (E10).
+ * Cuánto después de su entrega real pasó a Entregado (ms); NaN si falta alguna de las dos. Negativo: la pasó antes.
+ */
+export const registrationDelay = (t: SprintTask) => at(t.resolvedAt, t.resolved) - at(t.deliveredAt, t.delivered);
+
+/**
+ * Entregas por día del sprint, como las cuenta el área:
+ * - Una entrega cuenta el día de su fecha de entrega real (sin ella, el día en que pasó a Entregado).
+ * - Es «a tiempo» si pasó a Entregado hasta 24 h después de la fecha y hora de su entrega real.
+ * - Día sin ninguna entrega: E8. Día cubierto solo por entregas tardías: cuenta, pero va en «registradas tarde» (E8)
+ *   con una sola Task, la primera que se pasó a Entregado. Las demás tardías de ese día no se repiten.
+ * - Tardía en un día que ya tenía otra a tiempo (o fuera de los días hábiles ya pasados): E10, informativa.
  */
 export function deliveryDays(input: { todayYmd: string; snapshot: SprintSnapshot; extraHolidays?: string[] }): DeliveryDays {
   const { todayYmd, snapshot } = input;
@@ -162,25 +176,33 @@ export function deliveryDays(input: { todayYmd: string; snapshot: SprintSnapshot
   const holidays = input.extraHolidays ?? [];
   const done = tasks.filter(isDone);
   const dayOf = (t: SprintTask) => t.delivered ?? t.resolved;
-  const differs = (t: SprintTask) => Boolean(t.delivered && t.resolved && t.delivered !== t.resolved);
+  const differs = (t: SprintTask) => {
+    const d = registrationDelay(t);
+    return Boolean(t.delivered && t.resolved && t.delivered !== t.resolved) && Math.abs(d) > LATE_MS;
+  };
+  const isLate = (t: SprintTask) => differs(t) && registrationDelay(t) > 0;
   const counted = new Set(done.map(dayOf).filter((d): d is string => Boolean(d)));
-  const onTime = new Set(done.filter((t) => !differs(t)).map(dayOf).filter((d): d is string => Boolean(d)));
+  const onTime = new Set(done.filter((t) => !isLate(t)).map(dayOf).filter((d): d is string => Boolean(d)));
   const lastPast = shiftYmd(todayYmd, -1);
   const past = businessDays(sprint.start, lastPast < sprint.finish ? lastPast : sprint.finish, holidays);
   const pastSet = new Set(past);
 
-  const late = done.filter((t) => differs(t) && t.resolved! > t.delivered! && pastSet.has(t.delivered!) && !onTime.has(t.delivered!));
-  const byDay = new Map<string, DeliveryDays["tarde"][number]["tasks"]>();
-  for (const t of late.sort((a, b) => a.delivered!.localeCompare(b.delivered!) || a.id - b.id)) {
-    byDay.set(t.delivered!, [...(byDay.get(t.delivered!) ?? []), { id: t.id, titulo: t.title, pasadaEl: t.resolved! }]);
+  // Días cubiertos solo por entregas tardías: la primera que se pasó a Entregado.
+  const lateDay = (t: SprintTask) => isLate(t) && pastSet.has(t.delivered!) && !onTime.has(t.delivered!);
+  const first = new Map<string, SprintTask>();
+  for (const t of done.filter(lateDay)) {
+    const f = first.get(t.delivered!);
+    if (!f || at(t.resolvedAt, t.resolved) < at(f.resolvedAt, f.resolved) || (at(t.resolvedAt, t.resolved) === at(f.resolvedAt, f.resolved) && t.id < f.id)) first.set(t.delivered!, t);
   }
   const planned = new Set(tasks.map((t) => t.target).filter((d): d is string => Boolean(d)));
   const from = todayYmd > sprint.start ? todayYmd : sprint.start;
   return {
     sinEntrega: past.filter((d) => !counted.has(d)),
-    tarde: [...byDay].map(([dia, l]) => ({ dia, tasks: l })),
+    tarde: [...first]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dia, t]) => ({ dia, tasks: [{ id: t.id, titulo: t.title, pasadaEl: t.resolved! }] })),
     distinta: done
-      .filter((t) => differs(t) && !late.includes(t))
+      .filter((t) => differs(t) && !lateDay(t))
       .sort((a, b) => a.id - b.id)
       .map((t) => ({ id: t.id, titulo: t.title, puso: t.delivered!, pasadaEl: t.resolved! })),
     sinPlan: businessDays(from, sprint.finish, holidays).filter((d) => !planned.has(d)),
@@ -311,17 +333,19 @@ export function unsprintedFindings(tasks: SprintTask[]): SprintFinding[] {
 
 
 /**
- * Tasks sin sprint (en la raíz de iteraciones de su proyecto) de quien se indique, sin cerrar ni removidas.
- * `assigned`: condición WIQL sobre System.AssignedTo («= @Me» o «IN ('a@x', …)»).
+ * Tasks sin sprint (en la raíz de iteraciones de su proyecto) de quien se indique, sin cerrar ni removidas, creadas o
+ * cambiadas desde `sinceYmd` (el inicio del sprint actual: una Task vieja olvidada en la raíz de otro proyecto no es
+ * trabajo del sprint, como no la reporta el área). `assigned`: condición WIQL sobre System.AssignedTo («= @Me» o
+ * «IN ('a@x', …)»). Con `asOf`, como estaba Azure en ese momento.
  */
-export async function readUnsprintedTasks(az: AzureReader, assigned: string, sinceDays = 365): Promise<SprintTask[]> {
+export async function readUnsprintedTasks(az: AzureReader, assigned: string, opts: { sinceYmd: string; asOf?: string }): Promise<SprintTask[]> {
   const ids = await az.wiqlIds(
     `SELECT [System.Id] FROM WorkItems WHERE [System.AssignedTo] ${assigned} AND [System.WorkItemType] = 'Task' AND [System.IterationLevel2] = '' ` +
-      `AND [System.ChangedDate] >= '${utcYmdDaysAgo(sinceDays)}' ORDER BY [System.Id]`,
+      `AND [System.ChangedDate] >= '${opts.sinceYmd}' ORDER BY [System.Id]${wiqlAsOf(opts.asOf)}`,
     2000,
   );
   if (!ids.length) return [];
-  const { rows } = await readTaskRows(az, ids);
+  const { rows } = await readTaskRows(az, ids, undefined, opts.asOf);
   const cats = new Map<string, Promise<Map<string, string>>>();
   const catOf = (p: string) => {
     if (!cats.has(p)) cats.set(p, az.stateCategories(p, "Task").catch(() => new Map<string, string>()));
@@ -362,13 +386,13 @@ export async function checkSprintRules(input: {
   const az = createAzureReader(input);
   const sinEvaluar: SprintRulesReport["sinEvaluar"] = {};
   if (!input.leaderTags?.length) sinEvaluar.E7 = NO_LEADER_TAGS;
-  const [{ sprints, avisos }, unsprinted] = await Promise.all([
-    readSprintTasks({ ...input, withEvidence: true }),
-    readUnsprintedTasks(az, "= @Me").catch((e: Error) => {
-      sinEvaluar.A8 = `No se pudieron leer las Tasks sin sprint: ${e.message}`;
-      return [];
-    }),
-  ]);
+  const { sprints, avisos } = await readSprintTasks({ ...input, withEvidence: true });
+  // Sin sprint: lo creado o cambiado desde el inicio de su sprint actual (sin sprint, las dos últimas semanas).
+  const sinceYmd = sprints.map((s) => s.sprint.start).sort()[0] ?? shiftYmd(input.todayYmd, -14);
+  const unsprinted = await readUnsprintedTasks(az, "= @Me", { sinceYmd }).catch((e: Error) => {
+    sinEvaluar.A8 = `No se pudieron leer las Tasks sin sprint: ${e.message}`;
+    return [];
+  });
   return {
     hallazgos: [...sprints.flatMap((snapshot) => evaluateSprintRules({ todayYmd: input.todayYmd, snapshot, extraHolidays: input.extraHolidays, leaderTags: input.leaderTags })), ...unsprintedFindings(unsprinted)],
     sprints: sprints.map((s) => ({ proyecto: s.sprint.project, sprint: s.sprint.name, inicio: s.sprint.start, fin: s.sprint.finish, tasks: s.tasks.length, entregaReal: s.deliveryField !== false })),

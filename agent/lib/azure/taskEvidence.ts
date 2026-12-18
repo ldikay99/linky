@@ -29,21 +29,25 @@ export function isEvidence(text: string | undefined | null): boolean {
     .some((l) => /^\s*[-*•]?\s*artefactos?\b/i.test(l));
 }
 
-/** Evidencia de cada Task (comentarios y descripción). Si una no se puede leer, no aparece en el resultado. */
-export async function readEvidence(az: AzureReader, project: string, ids: number[]): Promise<Map<number, TaskEvidence>> {
+/**
+ * Evidencia de cada Task (comentarios y descripción). Si una no se puede leer, no aparece en el resultado. Con `asOf`
+ * (ISO), solo lo que existía en ese momento.
+ */
+export async function readEvidence(az: AzureReader, project: string, ids: number[], asOf?: string): Promise<Map<number, TaskEvidence>> {
   const out = new Map<number, TaskEvidence>();
   if (!ids.length) return out;
   const desc = new Map<number, string>();
   for (let i = 0; i < ids.length; i += 200) {
-    const rows = await az.workItemsBatch(ids.slice(i, i + 200), ["System.Description"]).catch(() => []);
+    const rows = await az.workItemsBatch(ids.slice(i, i + 200), ["System.Description"], asOf).catch(() => []);
     for (const r of rows) desc.set(r.id, String(r.fields["System.Description"] ?? ""));
   }
   await mapLimited(ids, async (id) => {
     const r = await az
-      .get<{ comments?: Array<{ text?: string }> }>(`/${encodeURIComponent(project)}/_apis/wit/workItems/${id}/comments?api-version=7.1-preview.4&$top=200`)
+      .get<{ comments?: Array<{ text?: string; createdDate?: string }> }>(`/${encodeURIComponent(project)}/_apis/wit/workItems/${id}/comments?api-version=7.1-preview.4&$top=200`)
       .catch(() => null);
     if (!r) return;
-    const comments = (r.comments ?? []).map((c) => c.text ?? "");
+    const cut = asOf ? Date.parse(asOf) : Infinity;
+    const comments = (r.comments ?? []).filter((c) => !c.createdDate || Date.parse(c.createdDate) <= cut).map((c) => c.text ?? "");
     out.set(id, { ok: isEvidence(desc.get(id)) || comments.some(isEvidence), comentarios: comments.length });
   });
   return out;

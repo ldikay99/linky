@@ -14,6 +14,7 @@ import { readSprintHours } from "../azure/sprintHours.js";
 import { writeScope, type WriteScope } from "../azure/scope.js";
 import { checkSprintRules, type SprintRulesReport } from "../azure/sprintRules.js";
 import { cachedTeamReview, reviewMessages } from "../azure/teamReview.js";
+import { workTimeZone } from "../planning/schedule.js";
 import { loadProfile } from "../profile/store.js";
 import { buildHoursReport, daysInRange } from "../report/hours.js";
 import { buildRulesReport } from "../report/rules.js";
@@ -31,7 +32,8 @@ const USAGE = `linky report <hours|rules|team-review>
   rules [--sprint <nombre o ruta>] [--org <url>] [--leader-tags "A,B"]   cumplimiento de cada regla del área (cumple / no cumple), lo afectado y el arreglo
         --mock [--today YYYY-MM-DD]: Azure simulado (sin red)
   team-review [--leader-tags "A,B"] [--project <proyecto del área>] [--sprint <nombre>] [--tag <etiqueta>] [--people a@x,b@x]
-        [--exclude a@x,…] [--no-azure-team] [--date YYYY-MM-DD] [--fresh] [--org <url>] [--mock]
+        [--exclude a@x,…] [--no-azure-team] [--date YYYY-MM-DD | --as-of YYYY-MM-DDTHH:mm] [--fresh] [--org <url>] [--mock]
+        Con un día pasado, Azure como estaba al final de ese día (--as-of: a esa hora de Colombia)
         «Revisión Azure» de todo el equipo (líder y admin): por persona y proyecto, «Listas para cerrar» por líder y el
         texto de cada mensaje listo para Chat. Solo lectura; no publica nada`;
 
@@ -55,12 +57,23 @@ export async function resolveLeaderTags(a: Argv | null, dataDir?: string, scope:
   return tag ? [tag] : [];
 }
 
+/** Instante (ISO) de una fecha y hora de la zona de la jornada, al final de ese minuto. */
+function zonedIso(ymd: string, hhmm: string): string {
+  const guess = Date.parse(`${ymd}T${hhmm}:59Z`);
+  const wall = new Intl.DateTimeFormat("sv-SE", { timeZone: workTimeZone(), year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(guess);
+  return new Date(guess - (Date.parse(`${wall.replace(" ", "T")}Z`) - guess)).toISOString();
+}
+
 /** `report team-review`: la revisión de todo el equipo, sin publicar. */
 async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
   const scope = writeScope();
   if (scope?.role === "usuario") throw new LinkyError("La revisión del equipo es de los roles líder y admin.");
   const mock = a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock";
-  const today = assertYmd(a.arg("--date") ?? a.arg("--today") ?? (mock ? DEMO_TODAY : todayYmd()), "--date");
+  // Una revisión de un día pasado ve Azure como estaba al final de ese día (o a la hora de --as-of): sin hechos posteriores.
+  const asOfArg = a.arg("--as-of");
+  if (asOfArg && !/^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(asOfArg)) throw new LinkyError(`--as-of inválido: ${asOfArg} (formato YYYY-MM-DD o YYYY-MM-DDTHH:mm, hora de Colombia).`);
+  const today = assertYmd(asOfArg?.slice(0, 10) ?? a.arg("--date") ?? a.arg("--today") ?? (mock ? DEMO_TODAY : todayYmd()), "--date");
+  const asOf = mock ? undefined : asOfArg ? zonedIso(today, asOfArg.slice(11) || "23:59") : today < todayYmd() ? zonedIso(today, "23:59") : undefined;
   let onlyTag = a.arg("--tag")?.trim();
   let people = list(a.arg("--people"));
   if (scope?.role === "lider") {
@@ -87,6 +100,7 @@ async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
     people,
     exclude: a.has("--exclude") ? list(a.arg("--exclude")) : (scope?.review?.exclude ?? []),
     azureTeam: !a.has("--no-azure-team"),
+    ...(asOf ? { asOf } : {}),
     dataDir,
     force: a.has("--fresh"),
   });
@@ -94,6 +108,7 @@ async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
   printJson({
     ...(mock ? { modo: "mock" } : {}),
     organizacion: access.organizationUrl,
+    ...(asOf ? { corte: asOf } : {}),
     ...review,
     mensajes,
     publicacion: "Vista previa: Linky no la publica todavía. Cada mensaje trae su texto exacto para Chat.",
