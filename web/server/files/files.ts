@@ -576,6 +576,7 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
 
   /** Páginas HTML ya preparadas para verse: la interfaz las pide dos o tres veces seguidas. */
   const pages = new Map<string, { info: PageInfo; html: string; used: number }>();
+  const pagesBusy = new Map<string, Promise<{ info: PageInfo; html: string } | null>>();
   /** Un HTML listo para su marco aislado. null: no es de la persona, no existe o no es una página. */
   async function page(userId: string, id: string): Promise<{ info: PageInfo; html: string } | null> {
     const row = await store.file(userId, id);
@@ -586,16 +587,24 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       hit.used = now();
       return hit;
     }
-    const bytes = await openRow(row);
-    if (!bytes) return null;
-    const r = await isolate.run<JobResult>({ op: "page", bytes, trusted: hashOf(DECK_JS) }, { timeoutMs: 30_000 }).catch((e: unknown) => {
-      if (e instanceof IsolateError) throw expected(e.reason === "crash" ? MSG.fileOpen : MSG.fileViewHeavy, 422);
-      throw e;
-    });
-    if (!r.ok || !("page" in r)) throw expected(MSG.fileOpen, 422);
-    pages.set(key, { ...r.page, used: now() });
-    for (const [k, v] of pages) if (k !== key && (now() - v.used > 10 * 60_000 || pages.size > 12)) pages.delete(k);
-    return r.page;
+    // Lo que se sabe de la página y la página misma se piden a la vez: se prepara una sola vez para las dos.
+    let busy = pagesBusy.get(key);
+    if (!busy) {
+      busy = (async () => {
+        const bytes = await openRow(row);
+        if (!bytes) return null;
+        const r = await isolate.run<JobResult>({ op: "page", bytes, trusted: hashOf(DECK_JS) }, { timeoutMs: 30_000 }).catch((e: unknown) => {
+          if (e instanceof IsolateError) throw expected(e.reason === "crash" ? MSG.fileOpen : MSG.fileViewHeavy, 422);
+          throw e;
+        });
+        if (!r.ok || !("page" in r)) throw expected(MSG.fileOpen, 422);
+        pages.set(key, { ...r.page, used: now() });
+        for (const [k, v] of pages) if (k !== key && (now() - v.used > 10 * 60_000 || pages.size > 12)) pages.delete(k);
+        return r.page;
+      })().finally(() => pagesBusy.delete(key));
+      pagesBusy.set(key, busy);
+    }
+    return busy;
   }
 
   /** Una parte de la vista fiel del archivo (ver shared/fileView.ts). null: no es suyo, no existe o no hay esa parte. */

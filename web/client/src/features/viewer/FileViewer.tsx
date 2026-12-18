@@ -92,7 +92,8 @@ function View({ att, versions, open, position, onGo, onClose, onVersion }: { att
 
   // Lo que armó Linky también se puede ver desde su contenido; y si el archivo falla o tarda, eso se ve primero.
   useEffect(() => {
-    if (!made || kind === "pdf") return;
+    // Un PDF y una página web no tienen otra vista de su contenido: no se le pide nada más al servidor mientras se abren.
+    if (!made || kind === "pdf" || kind === "web") return;
     let alive = true;
     void api.preview(att.id).then((p) => alive && p.kind === "document" && setDoc(p.doc), () => undefined).finally(() => alive && setAsked(true));
     return () => {

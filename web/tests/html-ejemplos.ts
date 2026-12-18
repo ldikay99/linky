@@ -71,3 +71,33 @@ export const hostil = (web: string, stun: string, linky: string) => {
 <noscript><img src="${web}/sinjs"></noscript><template><img src="${web}/plantilla"></template></div>
 </body></html>`;
 };
+
+/**
+ * Una página «tipo vidrio» como la que arma un asistente a mano: fondo degradado oscuro, seis paneles con backdrop-filter (14 a 22 px),
+ * sombras con brillo y barras. Es la que más le cuesta al navegador: sirve para medir abrir y cerrar el visor y la miniatura del chat.
+ */
+export const VIDRIO = `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Avance del trimestre</title><style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;font-family:Segoe UI,Arial,sans-serif;color:#eef2ff;background:radial-gradient(circle at 15% 20%,#6d28d9 0,transparent 40%),radial-gradient(circle at 85% 10%,#0ea5e9 0,transparent 38%),radial-gradient(circle at 60% 90%,#db2777 0,transparent 42%),linear-gradient(135deg,#0b1020,#111827 55%,#1e1b4b);padding:48px}
+h1{margin:0 0 8px;font-size:40px;letter-spacing:-.5px;text-shadow:0 0 24px rgba(129,140,248,.7)}p.sub{margin:0 0 32px;color:#c7d2fe}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:24px}
+.glass{position:relative;padding:24px;border-radius:24px;background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.04));border:1px solid rgba(255,255,255,.22);box-shadow:0 8px 32px rgba(0,0,0,.45),0 0 40px rgba(99,102,241,.35),inset 0 1px 0 rgba(255,255,255,.35)}
+.b1{backdrop-filter:blur(14px) saturate(160%)}.b2{backdrop-filter:blur(16px) saturate(170%)}.b3{backdrop-filter:blur(18px) saturate(180%)}
+.b4{backdrop-filter:blur(20px) saturate(150%)}.b5{backdrop-filter:blur(22px) saturate(190%)}.b6{backdrop-filter:blur(22px) saturate(200%)}
+.big{grid-column:span 2}.kpi{font-size:44px;font-weight:700;text-shadow:0 0 18px rgba(56,189,248,.8)}.lbl{color:#c7d2fe;font-size:14px}
+.bars{display:flex;align-items:flex-end;gap:14px;height:220px;margin-top:16px}
+.bar{flex:1;border-radius:12px 12px 4px 4px;background:linear-gradient(180deg,#38bdf8,#6366f1);box-shadow:0 0 22px rgba(56,189,248,.6)}
+.bar span{display:block;margin-top:-22px;text-align:center;font-size:13px}
+.blob{position:fixed;width:340px;height:340px;border-radius:50%;filter:blur(60px);opacity:.55}
+</style></head><body>
+<div class="blob" style="left:-80px;top:120px;background:#8b5cf6"></div><div class="blob" style="right:-60px;bottom:40px;background:#ec4899"></div>
+<h1>Avance del trimestre</h1><p class="sub">Solicitudes atendidas por mes · datos de ejemplo</p>
+<div class="grid">
+<section class="glass b1"><div class="lbl">Atendidas</div><div class="kpi">1 284</div></section>
+<section class="glass b2"><div class="lbl">A tiempo</div><div class="kpi">92 %</div></section>
+<section class="glass b3"><div class="lbl">Pendientes</div><div class="kpi">37</div></section>
+<section class="glass b4 big"><div class="lbl">Por mes</div><div class="bars">
+<div class="bar" style="height:55%"><span>Ene</span></div><div class="bar" style="height:68%"><span>Feb</span></div><div class="bar" style="height:61%"><span>Mar</span></div>
+<div class="bar" style="height:79%"><span>Abr</span></div><div class="bar" style="height:88%"><span>May</span></div><div class="bar" style="height:96%"><span>Jun</span></div></div></section>
+<section class="glass b5"><div class="lbl">Satisfacción</div><div class="kpi">4,6</div><p class="lbl">de 5, en 312 encuestas</p></section>
+<section class="glass b6 big"><div class="lbl">Lo que sigue</div><p>Cerrar las pendientes de junio y repartir la carga del equipo de soporte entre las dos sedes.</p></section>
+</div></body></html>`;

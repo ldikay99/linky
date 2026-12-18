@@ -642,10 +642,25 @@ pre.v-mail__body {
   flex: 1;
   min-height: 0;
 }
+/* La página se pinta una vez, quieta: oculta mientras carga y mientras el visor entra, y oculta apenas el visor empieza a salir. */
+.v-web__stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  contain: strict;
+}
 .v-web__frame {
   flex: 1;
   width: 100%;
   min-height: 0;
   border: 0;
   background: #fff;
+  visibility: hidden;
+}
+.v-web__stage.is-shown .v-web__frame {
+  visibility: visible;
+}
+.overlay:not(.is-open) .v-web__frame {
+  visibility: hidden;
 }

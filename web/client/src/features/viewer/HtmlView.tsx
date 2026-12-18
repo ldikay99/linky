@@ -1,19 +1,29 @@
 /**
  * Un HTML como página o como código. La página es de otra persona: se ve en un marco aislado (server/files/pageRoutes.ts) y encima
  * siempre queda dicho que es un archivo, también en pantalla completa, para que nada de adentro pase por Linky.
+ *
+ * Una página con muchos desenfoques (backdrop-filter, filter: blur) y sombras con brillo cuesta en cada cuadro en que algo encima se
+ * mueve: el marco se pide de una vez (sin esperar lo que se sabe de la página), pero se muestra cuando ya cargó y el visor terminó de
+ * entrar, y se esconde apenas empieza a salir (viewer.css). Así la animación del visor no repinta la página en cada cuadro.
  */
 import { useEffect, useRef, useState } from "react";
 import type { PageInfo } from "../../../../shared/fileView";
 import { ApiError, api } from "../../api";
 import { MSG } from "../../../../shared/messages";
 import { Icon } from "../../ui/icons";
-import { IconButton } from "../../ui/primitives";
+import { IconButton, Spinner } from "../../ui/primitives";
 import { TextView } from "./PlainViews";
 import type { ViewProps } from "./load";
+
+/** Lo que tarda el visor en entrar, con un margen: antes, la página no se pinta. */
+const ENTER_MS = 240;
 
 export function HtmlView(props: ViewProps) {
   const { att, onFail, onReady } = props;
   const [info, setInfo] = useState<PageInfo | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  /** El visor ya terminó de entrar (su animación dura 220 ms). */
+  const [settled, setSettled] = useState(false);
   const [mode, setMode] = useState<"page" | "code">("page");
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -24,8 +34,15 @@ export function HtmlView(props: ViewProps) {
     );
     return () => stop.abort();
   }, [att.id]); // eslint-disable-line react-hooks/exhaustive-deps
-  if (!info) return null;
-  const said = notesOf(info);
+  useEffect(() => {
+    const t = setTimeout(() => setSettled(true), ENTER_MS);
+    return () => clearTimeout(t);
+  }, []);
+  // Volver de «Código» a «Página» carga el marco otra vez.
+  useEffect(() => {
+    if (mode === "code") setLoaded(false);
+  }, [mode]);
+  const said = info ? notesOf(info) : [];
   return (
     <div className="v-web" ref={box}>
       <div className="v-web__bar">
@@ -38,7 +55,7 @@ export function HtmlView(props: ViewProps) {
         <div className="seg" role="group" aria-label="Cómo se ve el archivo">
           {(["page", "code"] as const).map((m) => (
             <button key={m} type="button" className={mode === m ? "is-on" : ""} aria-pressed={mode === m} onClick={() => setMode(m)}>
-              {m === "page" ? (info.deck ? "Láminas" : "Página") : "Código"}
+              {m === "page" ? (info?.deck ? "Láminas" : "Página") : "Código"}
             </button>
           ))}
         </div>
@@ -52,7 +69,25 @@ export function HtmlView(props: ViewProps) {
           ))}
         </details>
       )}
-      {mode === "page" ? <iframe className="v-web__frame" title={`Contenido de ${att.name}`} src={api.filePageUrl(att.id)} referrerPolicy="no-referrer" onLoad={onReady} /> : (
+      {mode === "page" ? (
+        <div className={`v-web__stage ${loaded && settled ? "is-shown" : ""}`}>
+          {!(loaded && settled) && (
+            <div className="v-wait">
+              <Spinner size={26} />
+            </div>
+          )}
+          <iframe
+            className="v-web__frame"
+            title={`Contenido de ${att.name}`}
+            src={api.filePageUrl(att.id)}
+            referrerPolicy="no-referrer"
+            onLoad={() => {
+              setLoaded(true);
+              onReady();
+            }}
+          />
+        </div>
+      ) : (
         <div className="v-web__code">
           <TextView {...props} />
         </div>
