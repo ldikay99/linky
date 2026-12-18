@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { AutomationInput, AutomationRun, NoticeKind, NoticeLink, RunStatus, Automation } from "../../shared/work.js";
 import type { KeyRing } from "../security/crypto.js";
+import { readable, readableOne } from "./unreadable.js";
 
 export type MessageBody = { text: string; items: number[]; requestId?: string };
 export type MessageRow = MessageBody & { id: string; fromUser: string; toUser: string; auto: boolean; createdAt: number; readAt: number | null };
@@ -118,7 +119,7 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
         "SELECT * FROM people_messages WHERE ((from_user = $1 AND to_user = $2) OR (from_user = $2 AND to_user = $1)) AND created_at < $3 ORDER BY created_at DESC LIMIT $4",
         [userId, other, before ?? Number.MAX_SAFE_INTEGER, limit],
       );
-      return rows.map(toMessage);
+      return readable("people_messages", rows, toMessage);
     },
     async threads(userId) {
       const { rows } = await run(
@@ -128,7 +129,9 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
         [userId],
       );
       const seen = new Set<string>();
-      return rows.flatMap((r) => (seen.has(String(r.other)) ? [] : (seen.add(String(r.other)), [{ other: String(r.other), last: toMessage(r), unread: Number(r.unread) }])));
+      // Un hilo cuyo último mensaje no abre con la clave actual no aparece (ver unreadable.ts).
+      const fresh = rows.filter((r) => !seen.has(String(r.other)) && seen.add(String(r.other)));
+      return readable("people_messages", fresh, (r) => ({ other: String(r.other), last: toMessage(r), unread: Number(r.unread) }));
     },
     readMessages: async (userId, from) => (UUID.test(from) ? (await run(userId, "UPDATE people_messages SET read_at = $3 WHERE to_user = $1 AND from_user = $2 AND read_at IS NULL", [userId, from, Date.now()])).count : 0),
 
@@ -140,15 +143,15 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
     },
     updateAutomation: async (userId, id, body, nextRunAt) =>
       UUID.test(id) && (await run(userId, "UPDATE automations SET body = $3, active = $4, next_run_at = $5, updated_at = $6 WHERE id = $2 AND user_id = $1", [userId, id, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, Date.now()])).count === 1,
-    automations: async (userId) => (await run(userId, "SELECT * FROM automations WHERE user_id = $1 ORDER BY created_at DESC", [userId])).rows.map((r) => toAutomation(userId, r)),
+    automations: async (userId) => readable("automations", (await run(userId, "SELECT * FROM automations WHERE user_id = $1 ORDER BY created_at DESC", [userId])).rows, (r) => toAutomation(userId, r)),
     async automation(userId, id) {
       if (!UUID.test(id)) return null;
       const r = (await run(userId, "SELECT * FROM automations WHERE user_id = $1 AND id = $2", [userId, id])).rows[0];
-      return r ? toAutomation(userId, r) : null;
+      return readableOne("automations", r, (r) => toAutomation(userId, r));
     },
     deleteAutomation: async (userId, id) => UUID.test(id) && (await run(userId, "DELETE FROM automations WHERE user_id = $1 AND id = $2", [userId, id])).count === 1,
     dueAutomations: async (userId, now) =>
-      (await run(userId, "SELECT * FROM automations WHERE user_id = $1 AND active = 1 AND next_run_at IS NOT NULL AND next_run_at <= $2 ORDER BY next_run_at", [userId, now])).rows.map((r) => toAutomation(userId, r)),
+      readable("automations", (await run(userId, "SELECT * FROM automations WHERE user_id = $1 AND active = 1 AND next_run_at IS NOT NULL AND next_run_at <= $2 ORDER BY next_run_at", [userId, now])).rows, (r) => toAutomation(userId, r)),
     claimAutomation: async (userId, id, expected, next) =>
       (await run(userId, "UPDATE automations SET next_run_at = $4 WHERE user_id = $1 AND id = $2 AND active = 1 AND next_run_at = $3", [userId, id, expected, next])).count === 1,
 
@@ -178,7 +181,7 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
     async run(userId, id) {
       if (!UUID.test(id)) return null;
       const r = (await run(userId, "SELECT * FROM automation_runs WHERE user_id = $1 AND id = $2", [userId, id])).rows[0];
-      return r ? toRun(userId, r) : null;
+      return readableOne("automation_runs", r, (r) => toRun(userId, r));
     },
     async runs(userId, { automationId, status, limit = 50 } = {}) {
       if (automationId && !UUID.test(automationId)) return [];
@@ -186,7 +189,7 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
       const where = ["user_id = $1"];
       if (automationId) where.push(`automation_id = $${params.push(automationId)}`);
       if (status) where.push(`status = $${params.push(status)}`);
-      return (await run(userId, `SELECT * FROM automation_runs WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT $2`, params)).rows.map((r) => toRun(userId, r));
+      return readable("automation_runs", (await run(userId, `SELECT * FROM automation_runs WHERE ${where.join(" AND ")} ORDER BY created_at DESC LIMIT $2`, params)).rows, (r) => toRun(userId, r));
     },
 
     async addNotice(userId, kind, body) {
@@ -196,7 +199,7 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
       await run(userId, "DELETE FROM notices WHERE user_id = $1 AND id NOT IN (SELECT id FROM notices WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2)", [userId, KEEP_NOTICES]);
       return { id, kind, ...body, createdAt: at, readAt: null };
     },
-    notices: async (userId, limit = 50) => (await run(userId, "SELECT * FROM notices WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", [userId, limit])).rows.map((r) => toNotice(userId, r)),
+    notices: async (userId, limit = 50) => readable("notices", (await run(userId, "SELECT * FROM notices WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", [userId, limit])).rows, (r) => toNotice(userId, r)),
     unreadNotices: async (userId) => Number((await run(userId, "SELECT COUNT(*) AS n FROM notices WHERE user_id = $1 AND read_at IS NULL", [userId])).rows[0].n),
     async readNotices(userId, ids) {
       const valid = ids?.filter((i) => UUID.test(i));

@@ -156,6 +156,21 @@ export function loadStorageConfig(env: NodeJS.ProcessEnv = process.env) {
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"]);
 
+const within = (file: string, dir: string) => {
+  const rel = path.relative(dir, file);
+  return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+};
+
+/** Avisos sobre dónde está la clave maestra: dentro de la carpeta de datos o de respaldos viaja con lo que cifra. */
+export function masterKeyWarnings(config: Pick<Config, "masterKeyFile" | "dataDir" | "respaldo">): string[] {
+  const file = config.masterKeyFile;
+  if (!file) return [];
+  const dir = within(file, config.respaldo.dir) ? config.respaldo.dir : within(file, config.dataDir) ? config.dataDir : null;
+  return dir
+    ? [`La clave maestra (${file}) está dentro de ${dir}: quien copie esa carpeta se lleva la clave junto con lo que cifra. Muévela fuera de los datos y de los respaldos, y guarda una copia aparte.`]
+    : [];
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
   const e = Env.parse(env);
   // La lectura de la clave maestra se audita al usarla (resolveMasterKey); aquí solo se sabe de dónde viene.
@@ -214,6 +229,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     database,
     masterKey: e.LINKY_WEB_MASTER_KEY,
     masterKeySource,
+    /** Archivo de la clave maestra, si llega por archivo (para avisar si queda junto a los datos o los respaldos). */
+    masterKeyFile: e.LINKY_WEB_MASTER_KEY_FILE ? path.resolve(e.LINKY_WEB_MASTER_KEY_FILE) : null,
     secretBackend: e.LINKY_WEB_SECRET_BACKEND,
     // En un servidor la ventana se abriría allá, no en el equipo de la persona. En su equipo, solo para owner.
     interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && ownMachine,

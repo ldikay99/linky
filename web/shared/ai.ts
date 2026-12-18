@@ -58,6 +58,7 @@ export const AI_MSG = {
   unreachable: "No se pudo comunicar con el proveedor. Revisa la conexión e inténtalo de nuevo.",
   unexpected: "El proveedor respondió algo inesperado. Inténtalo de nuevo.",
   noBalance: "Este proveedor no informa el saldo por su API; revísalo en su consola.",
+  reconnect: "La llave guardada no abre con la clave maestra actual: vuelve a conectar este proveedor.",
 } as const;
 
 const modelId = z.string().trim().min(1, { error: AI_MSG.model }).max(120, { error: AI_MSG.model }).regex(/^[A-Za-z0-9._:/@-]+$/, { error: AI_MSG.model });

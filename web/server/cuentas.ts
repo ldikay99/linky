@@ -94,7 +94,8 @@ async function main() {
   // Accesos a secretos de esta herramienta (clave maestra): a la auditoría de la web.
   startSecretAccessLog();
   const config = loadConfig();
-  const store = await openStore(config.dataDir, new KeyRing(await resolveMasterKey(config.masterKey, config.masterKeySource)), config.database);
+  const master = await resolveMasterKey(config.masterKey, config.masterKeySource);
+  const store = await openStore(config.dataDir, new KeyRing(master.key), config.database, master);
   try {
     await attachSecretAccessLog(store);
     const r = await runCuentas(process.argv.slice(2), { config, store });

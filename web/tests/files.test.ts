@@ -131,10 +131,10 @@ describe.each(BACKENDS)("adjuntos en %s", (backend) => {
     expect(walk(filesDir(t)).map((p) => p.split(path.sep)[0])).toEqual(expect.arrayContaining([dir]));
     expect(new Set(walk(filesDir(t)).map((p) => p.split(path.sep)[0])).size).toBe(2);
 
-    // Un byte alterado no abre.
+    // Un byte alterado no abre: no se entrega (como si no estuviera) y no tumba a quien lo pide.
     raw[raw.length - 1] ^= 1;
     writeFileSync(path.join(filesDir(t), onDisk[0]), raw);
-    await expect(files.read(a.id, row.id)).rejects.toThrow();
+    expect(await files.read(a.id, row.id)).toBeNull();
   });
 
   it("aislamiento: otra persona no lee, no enlaza ni purga los adjuntos ajenos", async () => {

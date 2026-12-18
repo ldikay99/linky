@@ -12,7 +12,7 @@ import fastifyStatic from "@fastify/static";
 import type { FastifyReply } from "fastify";
 import { killAllChildren, warmUp } from "../../agent/lib/mcp/server.js";
 import { createAiHub } from "./ai/hub.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, masterKeyWarnings } from "./config.js";
 import { createFiles } from "./files/files.js";
 import { sweepEvidence } from "./linky/evidence.js";
 import { createHttp } from "./http.js";
@@ -26,6 +26,7 @@ import { createAuth } from "./security/auth.js";
 import { KeyRing, resolveMasterKey } from "./security/crypto.js";
 import { attachSecretAccessLog, startSecretAccessLog, stopSecretAccessLog } from "./security/secretAccess.js";
 import { openStore } from "./store/db.js";
+import { onUnreadable } from "./store/unreadable.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(HERE, "../dist");
@@ -34,8 +35,10 @@ async function main() {
   // Accesos a secretos de este proceso y de sus llamadas al CLI: a la auditoría de la web (ver security/secretAccess.ts).
   startSecretAccessLog();
   const config = loadConfig();
-  const keys = new KeyRing(await resolveMasterKey(config.masterKey, config.masterKeySource));
-  const store = await openStore(config.dataDir, keys, config.database);
+  // La clave se comprueba contra la base antes de servir nada: sin la suya, la web no arranca (ver store/keyCheck.ts).
+  const master = await resolveMasterKey(config.masterKey, config.masterKeySource);
+  const keys = new KeyRing(master.key);
+  const store = await openStore(config.dataDir, keys, config.database, master);
   await attachSecretAccessLog(store, (e) => process.stderr.write(`No se pudo registrar un acceso a secretos: ${e.message}\n`));
   const files = createFiles(config.dataDir, keys, store, { maxUploadBytes: config.maxUploadBytes, ...config.files });
   const workspaces = createWorkspaces(config, keys, store);
@@ -49,6 +52,11 @@ async function main() {
   const platform = createPlatform(config, store);
 
   const app = await createHttp(config);
+  // Filas que no abren con la clave actual: se omiten en las lecturas y van al log una vez, con su conteo.
+  onUnreadable((n) => app.log.warn({ tabla: n.tabla, filas: n.nuevas, total: n.total }, "filas cifradas que no abren con la clave maestra actual: se omiten (npm run web:mantenimiento -- ilegibles)"));
+  if (store.keyCheck?.estado === "nueva") app.log.info("clave maestra nueva para una base vacía: guardada en el llavero del sistema; guarda una copia aparte");
+  if (store.keyCheck?.estado === "muestra") app.log.info({ probadas: store.keyCheck.probadas }, "clave maestra comprobada con los datos de la base; desde ahora se comprueba con su testigo");
+  for (const w of masterKeyWarnings(config)) app.log.warn(w);
   // Memoria anterior al índice de términos: indexada al abrir el almacén. Solo conteos en el log.
   if (store.reindexed.indexed) app.log.info({ memoria: store.reindexed }, "memoria indexada para la búsqueda en la base");
   if (store.reindexed.failed) app.log.warn({ memoria: store.reindexed }, "algunas filas de memoria no se pudieron indexar; se reintenta en el próximo arranque");

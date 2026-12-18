@@ -10,6 +10,7 @@
 #   ./servidor.sh publicar --ip <pública> [--nombre <nombre>] [--si]
 #   ./servidor.sh despublicar
 #   ./servidor.sh empacar <archivo>      (en otro equipo: compila esta versión y la guarda para --imagenes)
+#   ./servidor.sh ilegibles [--si]       (filas que no abren con la clave maestra; con --si, respaldo y las borra)
 set -Eeuo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")"
 
@@ -334,7 +335,36 @@ revisar() {
   elif publicado; then bien "Certificado de la red interna: CA propia"
   else bien "Certificado: CA propia (hay que instalar linky-ca.crt en los equipos)"; fi
   if publicado; then revisar_publicado; fi
+  revisar_clave
   [ "$FALLAS" -eq 0 ]
+}
+
+# ¿$1 está dentro de $2 (o es la misma carpeta)?
+dentro() { case "$(realpath -m "$1")/" in "$(realpath -m "$2")"/*) return 0 ;; *) return 1 ;; esac; }
+
+# Dónde está la clave maestra, su huella (para comparar con la copia guardada aparte) y que no viaje con la base.
+# $1=instalada: ya debería existir.
+revisar_clave() {
+  local dir clave huella d
+  dir="$(secretos)"; clave="$dir/master.key"
+  paso "Clave maestra"
+  if [ ! -s "$clave" ]; then
+    if [ "${1:-}" = instalada ]; then mal "Falta $clave: sin ella Linky no arranca. Ponla de nuevo desde la copia guardada aparte (una clave nueva no abre los datos)."
+    else bien "Aún no hay: ./servidor.sh instalar la crea en $clave"; fi
+    return 0
+  fi
+  huella="$(sha256sum "$clave" 2>/dev/null | cut -c1-16 || true)"
+  bien "En $clave${huella:+ (huella sha256 $huella)}"
+  printf '%s\n' "    Guarda una copia fuera de esta máquina y lejos de los respaldos: sin ella no se abren los datos ni los respaldos." \
+    "    Para comprobar que tu copia es la misma: sha256sum <copia> empieza por la misma huella."
+  for d in "$(valor LINKY_RESPALDOS_DIR)" "$COPIAS"; do
+    [ -n "$d" ] || continue
+    if dentro "$clave" "$d" || dentro "$d" "$dir"; then mal "La clave ($dir) y los respaldos o copias de la base ($d) quedan en la misma carpeta: quien copie una se lleva la otra. Sepáralas."; fi
+  done
+  if dentro "$dir" "$PWD" && [ -d "$COPIAS" ] && dentro "$COPIAS" "$PWD"; then
+    aviso "Si respaldas la carpeta $PWD entera, excluye $dir: ahí está la clave, junto a las copias de la base de $COPIAS."
+  fi
+  return 0
 }
 
 revisar_certificado() {
@@ -397,6 +427,7 @@ configurar() {
 salud() { compose exec -T linky-web node -e "fetch('http://127.0.0.1:4780/api/health').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"; }
 cuentas() { compose exec -T linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/cuentas.ts "$@"; }
 respaldos() { compose exec -T linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/respaldos.ts "$@"; }
+mantenimiento() { compose exec -T linky-web node /app/web/node_modules/tsx/dist/cli.mjs /app/web/server/mantenimiento.ts "$@"; }
 
 instalar() {
   local nombre='' ip='' correo='' persona='' https='' http=''
@@ -532,6 +563,7 @@ estado() {
   paso "Versión: $(git log -1 --format='%h %s')"
   salud && bien "Linky y su base responden" || mal "Linky no responde: docker compose --env-file $ENV_FILE -f compose.servidor.yml logs --tail 100 linky-web"
   if publicado; then revisar_publicado; fi
+  revisar_clave instalada
   respaldos lista || true
   [ "$FALLAS" -eq 0 ]
 }
@@ -547,5 +579,6 @@ case "$orden" in
   publicar) publicar "$@" ;;
   despublicar) despublicar ;;
   empacar) empacar "$@" ;;
-  *) sed -n '2,12s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; [ -z "$orden" ] || exit 1 ;;
+  ilegibles) mantenimiento ilegibles "$@" ;;
+  *) sed -n '2,13s/^# \{0,1\}//p' "${BASH_SOURCE[0]}"; [ -z "$orden" ] || exit 1 ;;
 esac

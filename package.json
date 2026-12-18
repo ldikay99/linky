@@ -31,6 +31,7 @@
     "web:test:pg": "node web/scripts/test-postgres.mjs",
     "web:cuentas": "npm --prefix web run cuentas --",
     "web:respaldos": "npm --prefix web run respaldos --",
+    "web:mantenimiento": "npm --prefix web run mantenimiento --",
     "docker:init": "node web/scripts/docker-init.mjs",
     "docker:up": "node web/scripts/docker-init.mjs && docker compose up -d --build",
     "db:up": "node web/scripts/docker-init.mjs && docker compose --profile postgres up -d --wait postgres",

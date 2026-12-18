@@ -12,6 +12,7 @@
     "start": "tsx server/index.ts",
     "cuentas": "tsx server/cuentas.ts",
     "respaldos": "tsx server/respaldos.ts",
+    "mantenimiento": "tsx server/mantenimiento.ts",
     "test": "vitest run",
     "eval:uso": "tsx evals/uso.ts",
     "typecheck": "tsc -p tsconfig.json",

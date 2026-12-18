@@ -180,6 +180,18 @@ Reglas:
 
 - **No cambies ni pierdas `master.key`.** Cambiarla deja ilegibles los datos cifrados; un respaldo sin ella no se
   puede leer. Guárdala aparte de los respaldos, en un lugar con acceso restringido ([DATOS-SENSIBLES.md](DATOS-SENSIBLES.md#claves)).
+  `./servidor.sh revisar` y `estado` dicen dónde está, su huella (para comprobar la copia con `sha256sum`) y marcan
+  si queda en la misma carpeta que los respaldos o las copias de la base.
+- **Linky comprueba la clave al arrancar.** La base guarda un testigo cifrado con su clave: si falta la clave o llega
+  otra, la web no arranca y el log dice cómo ponerla (`LINKY_WEB_MASTER_KEY_FILE=<archivo>` o `LINKY_WEB_MASTER_KEY`).
+  Nunca crea una clave nueva sobre una base con datos cifrados.
+- **Filas que no abren** (datos cifrados con otra clave): las listas las omiten y el log las cuenta una vez. Para
+  verlas por tabla y persona, `./servidor.sh ilegibles` (en seco); para borrarlas tras un respaldo, `./servidor.sh ilegibles --si`.
+  Una conexión cuya credencial no abre (proveedor de IA, Google, enlace de Chat, PAT o sesión de la bóveda) aparece
+  como sin conectar: se vuelve a conectar y se reemplaza.
+- **Si la clave original se perdió**, lo cifrado con ella no se recupera: `./servidor.sh ilegibles --adoptar-clave --si`
+  respalda, borra lo que no abre y deja la clave actual como la de la base. En el equipo de una persona, lo mismo con
+  `npm run web:mantenimiento -- ilegibles …`.
 - `.secrets/` está fuera de git. No copies su contenido a chats, tickets ni correos.
 - Cada lectura, escritura y borrado de un secreto queda registrado sin su valor: **Personas → Secretos** en la web, o
   `npm run linky -- secrets audit` fuera de ella.
@@ -192,7 +204,7 @@ Reglas:
 
 ```bash
 ./servidor.sh actualizar    # respalda, compila la versión nueva y la pone en marcha
-./servidor.sh estado        # servicios, versión y respaldos
+./servidor.sh estado        # servicios, versión, clave maestra y respaldos
 ./servidor.sh volver --si   # vuelve a la versión anterior y a su base
 ```
 
@@ -285,7 +297,8 @@ En la web, **Personas → Plataforma** tiene **Respaldar ahora** y **Probar el �
 | `linky-servidor_linky-respaldos` | Respaldos automáticos; con `LINKY_RESPALDOS_DIR` van a una carpeta de otro disco |
 | `linky-servidor_proxy-data` | CA interna y certificados emitidos |
 
-La clave maestra se respalda aparte y nunca junto con los datos.
+La clave maestra se respalda aparte y nunca junto con los datos: si respaldas la carpeta de Linky entera, excluye
+`.secrets/` (ahí está la clave, junto a las copias de la base de `.copias-servidor/`).
 
 ## Monitoreo
 

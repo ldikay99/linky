@@ -108,6 +108,8 @@ Para el servidor, quien administra revisa además `./servidor.sh estado` y los l
 | Web: error 429 | Demasiadas peticiones en un minuto | Espera un minuto y reintenta |
 | Web no abre o no carga | Servicio caído o certificado | Admin: `npm run servidor:ps`, logs de `linky-web` y `proxy`; certificado: [instalación](GUIA-DE-ADMINISTRACION.md#instalación-en-el-servidor) |
 | La web no arranca tras actualizar | Falta la clave maestra o la base es de una versión más nueva | Admin: la clave en `.secrets/master.key`; la base no puede ir hacia atrás: restaurar con [Respaldos](GUIA-DE-ADMINISTRACION.md#respaldos) |
+| La web no arranca: «no llegó su clave maestra» o «no abre los datos cifrados» | Falta la clave de la base o llegó otra (p. ej. el llavero del sistema se reinició) | Poner la original con `LINKY_WEB_MASTER_KEY_FILE=<archivo>`; Linky no crea otra sobre datos existentes ([Secretos y clave maestra](GUIA-DE-ADMINISTRACION.md#secretos-y-clave-maestra)) |
+| Faltan conversaciones o recuerdos, o un conector pide volver a conectar | Datos cifrados con otra clave maestra: se omiten | Admin: `npm run web:mantenimiento -- ilegibles` (en el servidor, `./servidor.sh ilegibles`) los lista; con `--si`, respaldo y los borra |
 | Una Task o el reporte de Ripor se registró mal | Error de la propuesta | No lo edites a mano: pide corregir con un preview nuevo (`ripor preview --update <id>`, `azure task preview --id <Task>`) |
 
 ## Escalamiento

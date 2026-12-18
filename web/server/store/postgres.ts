@@ -14,6 +14,8 @@ import { latestVersion, loadMigrations, pending, type Applied, type MigrationRes
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import { accessStore } from "./access.js";
+import { readable, readableOne } from "./unreadable.js";
+import { keyStore } from "./keyCheck.js";
 import { postgresAiStore } from "./ai.js";
 import { workStore, type Run } from "./work.js";
 import { puenteStore } from "./puente.js";
@@ -223,6 +225,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     digest: r.digest ? String(r.digest) : null,
     createdAt: ms(r.created_at),
   });
+  const docKey = (r: Row) => String(r.file_id);
   const toDoc = (userId: string, r: Row): FileDoc => ({
     fileId: String(r.file_id),
     userId,
@@ -285,6 +288,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     ...postgresAiStore(pool, keys),
     ...workStore(runAs, keys),
     ...puenteStore(runAs, keys),
+    ...keyStore(runAs, keys),
 
     async audit(userId, action, detail) {
       await pool.query("INSERT INTO audit (user_id, action, detail, at) VALUES ($1, $2, $3, $4)", [userId && isUuid(userId) ? userId : null, action, detail ?? null, at()]);
@@ -439,7 +443,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     listConversations: (userId) =>
       asUser(userId, async (db) => {
         const rows = (await db.query("SELECT id, title, updated_at FROM conversations WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 200", [userId])).rows as Row[];
-        return rows.map((r) => ({ id: String(r.id), title: sealed.title.open(userId, String(r.id), buf(r.title)), updatedAt: ms(r.updated_at) }));
+        return readable("conversations", rows, (r) => ({ id: String(r.id), title: sealed.title.open(userId, String(r.id), buf(r.title)), updatedAt: ms(r.updated_at) }));
       }),
     createConversation: (userId, title) =>
       asUser(userId, async (db) => {
@@ -459,13 +463,17 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (!isUuid(id)) return null;
       return asUser(userId, async (db) => {
         const r = (await db.query("SELECT title, transcript, history, updated_at FROM conversations WHERE id = $1 AND user_id = $2", [id, userId])).rows[0] as Row | undefined;
-        if (!r) return null;
-        return {
-          title: sealed.title.open(userId, id, buf(r.title)),
-          transcript: sealed.transcript.open(userId, id, buf(r.transcript)),
-          history: sealed.history.open(userId, id, buf(r.history)),
-          updatedAt: ms(r.updated_at),
-        };
+        return readableOne(
+          "conversations",
+          r,
+          (r) => ({
+            title: sealed.title.open(userId, id, buf(r.title)),
+            transcript: sealed.transcript.open(userId, id, buf(r.transcript)),
+            history: sealed.history.open(userId, id, buf(r.history)),
+            updatedAt: ms(r.updated_at),
+          }),
+          () => id,
+        );
       });
     },
     async saveConversation(userId, id, data) {
@@ -536,7 +544,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (!isUuid(id)) return null;
       return asUser(userId, async (db) => {
         const r = (await db.query("SELECT * FROM files WHERE id = $1 AND user_id = $2", [id, userId])).rows[0] as Row | undefined;
-        return r ? toFile(userId, r) : null;
+        return readableOne("files", r, (r) => toFile(userId, r));
       });
     },
     fileUsage: (userId) => asUser(userId, (db) => fileUsage(db, userId)),
@@ -569,12 +577,12 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (!isUuid(fileId)) return null;
       return asUser(userId, async (db) => {
         const r = (await db.query("SELECT * FROM file_docs WHERE user_id = $1 AND file_id = $2", [userId, fileId])).rows[0] as Row | undefined;
-        return r ? toDoc(userId, r) : null;
+        return readableOne("file_docs", r, (r) => toDoc(userId, r), docKey);
       });
     },
     async fileVersions(userId, rootId) {
       if (!isUuid(rootId)) return [];
-      return asUser(userId, async (db) => ((await db.query("SELECT * FROM file_docs WHERE user_id = $1 AND root_id = $2 ORDER BY created_at, version", [userId, rootId])).rows as Row[]).map((r) => toDoc(userId, r)));
+      return asUser(userId, async (db) => readable("file_docs", (await db.query("SELECT * FROM file_docs WHERE user_id = $1 AND root_id = $2 ORDER BY created_at, version", [userId, rootId])).rows as Row[], (r) => toDoc(userId, r), docKey));
     },
     async purgeFiles(userId, rule) {
       const only = rule.only ? uuids(rule.only) : null;
@@ -594,7 +602,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       return rows.map((r) => ({ id: String(r.id), blob: r.blob ? String(r.blob) : null }));
     },
     legacyFiles: (userId) =>
-      asUser(userId, async (db) => ((await db.query("SELECT * FROM files WHERE user_id = $1 AND blob IS NULL", [userId])).rows as Row[]).map((r) => toFile(userId, r))),
+      asUser(userId, async (db) => readable("files", (await db.query("SELECT * FROM files WHERE user_id = $1 AND blob IS NULL", [userId])).rows as Row[], (r) => toFile(userId, r))),
     async upgradeFile(userId, id, blob, digest, keepUnlinked) {
       if (!isUuid(id)) return false;
       const r = await asUser(userId, (db) =>
@@ -655,7 +663,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
             ? await db.query("SELECT * FROM memories WHERE user_id = $1 AND kind = $2 ORDER BY created_at DESC LIMIT $3", [userId, kind, limit])
             : await db.query("SELECT * FROM memories WHERE user_id = $1 ORDER BY created_at DESC LIMIT $2", [userId, limit])
         ).rows as Row[];
-        return rows.map((r) => toMemory(userId, r));
+        return readable("memories", rows, (r) => toMemory(userId, r));
       }),
     async searchMemories(userId, query, opts) {
       const terms = queryTerms(sealed, userId, query);
@@ -690,13 +698,13 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
               [userId, kind, exclude, terms, limit, Math.max(0, Math.floor(opts.offset ?? 0))],
             )
           ).rows as Row[];
-          for (const r of rows) out.push({ ...toMemory(userId, r), lexical: Number(r.score) });
+          out.push(...readable("memories", rows, (r) => ({ ...toMemory(userId, r), lexical: Number(r.score) })));
         }
         if (recent) {
           const seen = new Set(out.map((c) => c.id));
           const rows = (await db.query(`SELECT m.* FROM memories m WHERE ${filter} AND m.vector IS NOT NULL ORDER BY m.created_at DESC, m.id LIMIT $4`, [userId, kind, exclude, recent]))
             .rows as Row[];
-          for (const r of rows) if (!seen.has(String(r.id))) out.push({ ...toMemory(userId, r), lexical: 0 });
+          out.push(...readable("memories", rows.filter((r) => !seen.has(String(r.id))), (r) => ({ ...toMemory(userId, r), lexical: 0 })));
         }
         return out;
       });
@@ -767,8 +775,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (!isUuid(id)) return null;
       return asUser(userId, async (db) => {
         const r = (await db.query("SELECT * FROM approvals WHERE id = $1 AND user_id = $2", [id, userId])).rows[0] as Row | undefined;
-        if (!r) return null;
-        return {
+        return readableOne("approvals", r, (r) => ({
           id,
           userId,
           conversationId: String(r.conversation_id),
@@ -776,7 +783,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
           toolName: String(r.tool_name),
           input: sealed.approvalInput.open(userId, id, buf(r.input)),
           status: String(r.status),
-        };
+        }));
       });
     },
     async updateApproval(userId, id, input) {
@@ -822,7 +829,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     requests: (userId, box, limit = 100) =>
       asUser(userId, async (db) => {
         const { rows } = await db.query(`SELECT * FROM leader_requests WHERE ${box === "recibidas" ? "to_user" : "from_user"} = $1 ORDER BY status <> 'pendiente', created_at DESC LIMIT $2`, [userId, limit]);
-        return (rows as Row[]).map((r): RequestRow => {
+        return readable("leader_requests", rows as Row[], (r): RequestRow => {
           const [id, fromUser] = [String(r.id), String(r.from_user)];
           return {
             id,

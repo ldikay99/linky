@@ -24,7 +24,8 @@ import { documentPreview, versionPreview } from "../documents/index.js";
 import { DECK_JS, hashOf } from "../documents/web/script.js";
 import { documentText } from "../documents/text.js";
 import { expected } from "../errors.js";
-import type { KeyRing } from "../security/crypto.js";
+import { UnreadableError, type KeyRing } from "../security/crypto.js";
+import { noteUnreadable } from "../store/unreadable.js";
 import type { FileDoc, FileDocBody, FileQuota, FileRef, FileRow, FileUsage, Store } from "../store/db.js";
 import { isUuid } from "../store/types.js";
 import { createViews, type ViewReply } from "./views.js";
@@ -327,6 +328,8 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
       return keys.open(row.userId, "files", aad, await readFile(file));
     } catch (e) {
       if (isMissing(e)) return null;
+      // Cifrado con otra clave maestra: no está para quien lo pide (404), y queda en el registro una vez.
+      if (e instanceof UnreadableError) return (noteUnreadable("adjuntos (contenido)", [row.id]), null);
       throw e;
     }
   }

@@ -121,7 +121,11 @@ la ubicación, el modelo del teléfono ni las demás etiquetas de la grabación,
 ### Claves
 
 - Clave maestra de 32 bytes: por `LINKY_WEB_MASTER_KEY`, por archivo (`LINKY_WEB_MASTER_KEY_FILE`) o, en el equipo de
-  la persona, por el llavero del sistema (se crea la primera vez).
+  la persona, por el llavero del sistema (se crea solo si la base no tiene nada cifrado).
+- Al arrancar, la clave se comprueba contra un testigo cifrado en la base (o, en una base anterior, contra una muestra
+  de sus filas): sin clave con datos cifrados, o con otra clave, la web no arranca. Las filas que no abren con la clave
+  actual se omiten en las lecturas y se cuentan en el log sin datos; `npm run web:mantenimiento -- ilegibles` las lista
+  y, con `--si`, las borra tras un respaldo.
 - En modo `multi` o con bóveda, la web no arranca sin clave maestra por entorno.
 - `docker:init` la crea una sola vez con `0600`, no la imprime y no la reemplaza: cambiarla deja ilegibles los datos.
 - Las claves derivadas viven en la memoria del proceso; la de la bóveda pasa al CLI por `LINKY_VAULT_KEY` en cada

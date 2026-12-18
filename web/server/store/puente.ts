@@ -8,6 +8,7 @@ import type { BridgeEvent, BridgeMail } from "../../../agent/lib/google/bridge.j
 import type { BridgeMode, SheetBody, SheetShareBody } from "../../shared/puente.js";
 import type { KeyRing } from "../security/crypto.js";
 import type { Run } from "./work.js";
+import { readable, readableOne } from "./unreadable.js";
 
 export type ConnectPurpose = "google" | "ripor";
 export type BridgeBody = { cuenta: string; version: number; problemas: string[]; /** Sin él, directo. */ modo?: BridgeMode };
@@ -103,7 +104,8 @@ export function puenteStore(run: Run, keys: KeyRing): PuenteStore {
     async bridge(userId) {
       if (!UUID.test(userId)) return null;
       const r = (await run(userId, "SELECT * FROM google_bridges WHERE user_id = $1", [userId])).rows[0];
-      return r ? { keyHash: String(r.key_hash), body: bridge.open(userId, userId, r.body), connectedAt: Number(r.connected_at), seenAt: Number(r.seen_at) } : null;
+      // Sin abrir con la clave actual cuenta como no enlazado: la persona vuelve a conectar y la fila se reemplaza.
+      return readableOne("google_bridges", r, (r) => ({ keyHash: String(r.key_hash), body: bridge.open(userId, userId, r.body), connectedAt: Number(r.connected_at), seenAt: Number(r.seen_at) }), () => userId);
     },
     async saveBridge(userId, keyHash, body) {
       await run(userId, "INSERT INTO google_bridges (user_id, key_hash, body, connected_at, seen_at) VALUES ($1, $2, $3, $4, $4) ON CONFLICT (user_id) DO UPDATE SET key_hash = excluded.key_hash, body = excluded.body, connected_at = excluded.connected_at, seen_at = excluded.seen_at", [userId, keyHash, bridge.seal(userId, userId, body), Date.now()]);
@@ -130,7 +132,7 @@ export function puenteStore(run: Run, keys: KeyRing): PuenteStore {
     async googleDays(userId, kind, days) {
       if (!days.length) return [];
       const { rows } = await run(userId, `SELECT * FROM google_data WHERE user_id = $1 AND kind = $2 AND day IN (${list(days, 3)})`, [userId, kind, ...days]);
-      return rows.map((r) => ({ day: String(r.day), items: day.open(userId, `${kind}:${String(r.day)}`, r.body) as never, readAt: Number(r.read_at) }));
+      return readable("google_data", rows, (r) => ({ day: String(r.day), items: day.open(userId, `${kind}:${String(r.day)}`, r.body) as never, readAt: Number(r.read_at) }), (r) => `${userId}:${kind}:${String(r.day)}`);
     },
     googleDaysRead: async (userId, kind) => new Map((await run(userId, "SELECT day, read_at FROM google_data WHERE user_id = $1 AND kind = $2", [userId, kind])).rows.map((r) => [String(r.day), Number(r.read_at)])),
 
@@ -142,12 +144,12 @@ export function puenteStore(run: Run, keys: KeyRing): PuenteStore {
     async googleTask(userId, id) {
       if (!UUID.test(id)) return null;
       const r = (await run(userId, "SELECT * FROM google_tasks WHERE user_id = $1 AND id = $2", [userId, id])).rows[0];
-      return r ? toTask(userId, r) : null;
+      return readableOne("google_tasks", r, (r) => toTask(userId, r));
     },
     async googleTasks(userId, { kind, status, limit = 20 }) {
       const params: unknown[] = [userId, limit, ...status];
       const only = kind ? ` AND kind = $${params.push(kind)}` : "";
-      return (await run(userId, `SELECT * FROM google_tasks WHERE user_id = $1 AND status IN (${list(status, 3)})${only} ORDER BY created_at DESC LIMIT $2`, params)).rows.map((r) => toTask(userId, r));
+      return readable("google_tasks", (await run(userId, `SELECT * FROM google_tasks WHERE user_id = $1 AND status IN (${list(status, 3)})${only} ORDER BY created_at DESC LIMIT $2`, params)).rows, (r) => toTask(userId, r));
     },
     async moveGoogleTask(userId, id, from, to, value) {
       if (!UUID.test(id)) return false;
@@ -163,7 +165,7 @@ export function puenteStore(run: Run, keys: KeyRing): PuenteStore {
       return id;
     },
     saveSheet: async (userId, id, body) => UUID.test(id) && (await run(userId, "UPDATE sheets SET body = $3, updated_at = $4 WHERE user_id = $1 AND id = $2", [userId, id, sheet.seal(userId, id, body), Date.now()])).count === 1,
-    sheets: async (userId) => (await run(userId, "SELECT * FROM sheets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100", [userId])).rows.map((r) => ({ id: String(r.id), userId, body: sheet.open(userId, String(r.id), r.body), updatedAt: Number(r.updated_at) })),
+    sheets: async (userId) => readable("sheets", (await run(userId, "SELECT * FROM sheets WHERE user_id = $1 ORDER BY created_at DESC LIMIT 100", [userId])).rows, (r) => ({ id: String(r.id), userId, body: sheet.open(userId, String(r.id), r.body), updatedAt: Number(r.updated_at) })),
     deleteSheet: async (userId, id) => UUID.test(id) && (await run(userId, "DELETE FROM sheets WHERE user_id = $1 AND id = $2", [userId, id])).count === 1,
     async setSheetShares(userId, sheetId, shares) {
       await run(userId, "DELETE FROM sheet_shares WHERE from_user = $1 AND sheet_id = $2", [userId, sheetId]);
@@ -173,11 +175,12 @@ export function puenteStore(run: Run, keys: KeyRing): PuenteStore {
       }
     },
     sheetShares: async (userId) =>
-      (await run(userId, "SELECT * FROM sheet_shares WHERE from_user = $1 OR to_user = $1 ORDER BY created_at DESC LIMIT 1000", [userId])).rows.map((r) => ({ id: String(r.id), sheetId: String(r.sheet_id), fromUser: String(r.from_user), toUser: String(r.to_user), body: share.open(String(r.from_user), String(r.id), r.body) })),
+      readable("sheet_shares", (await run(userId, "SELECT * FROM sheet_shares WHERE from_user = $1 OR to_user = $1 ORDER BY created_at DESC LIMIT 1000", [userId])).rows, (r) => ({ id: String(r.id), sheetId: String(r.sheet_id), fromUser: String(r.from_user), toUser: String(r.to_user), body: share.open(String(r.from_user), String(r.id), r.body) })),
 
     async chatSpace(userId) {
       const r = (await run(userId, "SELECT body FROM chat_spaces WHERE user_id = $1", [userId])).rows[0];
-      return r ? space.open(userId, userId, r.body) : null;
+      // Sin abrir con la clave actual: sin enlace, hasta que la persona lo vuelva a poner.
+      return readableOne("chat_spaces", r, (r) => space.open(userId, userId, r.body), () => userId);
     },
     async setChatSpace(userId, body) {
       if (!body) return void (await run(userId, "DELETE FROM chat_spaces WHERE user_id = $1", [userId]));

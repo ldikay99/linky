@@ -19,6 +19,17 @@ export type Purpose = "data" | "files" | "files-mac" | "memory-mac" | "vault" | 
 /** Dueño de lo que es de toda la plataforma (no de una persona) al derivar su clave. */
 export const PLATFORM = "plataforma";
 
+/**
+ * Un dato cifrado que no abre con la clave actual: otra clave maestra o un dato dañado. Las lecturas de listas lo saltan
+ * (store/unreadable.ts); cualquier otro error sigue siendo un error.
+ */
+export class UnreadableError extends Error {
+  constructor(message = "El dato cifrado no abre con la clave maestra actual.") {
+    super(message);
+    this.name = "UnreadableError";
+  }
+}
+
 export class KeyRing {
   readonly #master: Buffer;
   readonly #cache = new Map<string, Buffer>();
@@ -47,11 +58,15 @@ export class KeyRing {
   }
 
   open(userId: string, purpose: Purpose, aad: string, sealed: Buffer): Buffer {
-    if (sealed[0] !== VERSION) throw new Error("Versión de cifrado desconocida.");
+    if (sealed[0] !== VERSION) throw new UnreadableError("Versión de cifrado desconocida.");
     const d = createDecipheriv("aes-256-gcm", this.key(userId, purpose), sealed.subarray(1, 13));
     d.setAAD(Buffer.from(aad, "utf8"));
     d.setAuthTag(sealed.subarray(13, 29));
-    return Buffer.concat([d.update(sealed.subarray(29)), d.final()]);
+    try {
+      return Buffer.concat([d.update(sealed.subarray(29)), d.final()]);
+    } catch {
+      throw new UnreadableError();
+    }
   }
 
   /** HMAC-SHA256 en hexadecimal con la clave de la persona: huella que solo se puede calcular con su clave. */
@@ -79,20 +94,27 @@ export function safeEqual(a: string, b: string): boolean {
 }
 
 /**
- * Clave maestra: variable de entorno, archivo (secreto de Docker) o, en modo single, el llavero del sistema (se crea
- * la primera vez). Pasa por el servicio de secretos de Linky: cada lectura o creación queda en la auditoría.
+ * Clave maestra y de dónde salió. `save` solo existe si el llavero no tenía ninguna: es una clave nueva que todavía no
+ * se guardó. Se guarda únicamente si la base no tiene nada cifrado (ver store/keyCheck.ts): sobre datos existentes,
+ * una clave nueva los dejaría ilegibles.
  */
-export async function resolveMasterKey(fromEnv: string | undefined, source: "env" | "file" = "env"): Promise<Buffer> {
+export type MasterKey = { key: Buffer; source: "env" | "file" | "keyring"; save?: () => Promise<void> };
+
+/**
+ * Clave maestra: variable de entorno, archivo (secreto de Docker) o, en el equipo de la persona, el llavero del sistema.
+ * Nunca se crea aquí: si el llavero no la tiene, llega una nueva sin guardar y la comprobación contra la base decide.
+ * Pasa por el servicio de secretos de Linky: cada lectura o creación queda en la auditoría.
+ */
+export async function resolveMasterKey(fromEnv: string | undefined, source: "env" | "file" = "env"): Promise<MasterKey> {
   if (fromEnv) {
     const k = Buffer.from(fromEnv.trim(), "base64");
     recordSecretAccess("web.master-key", "read", k.length === 32 ? "ok" : "error", source);
     if (k.length !== 32) throw new Error("LINKY_WEB_MASTER_KEY debe ser de 32 bytes en base64.");
-    return k;
+    return { key: k, source };
   }
   const keyring = auditedSecretStore(await createOsKeyringSecretStore());
   const stored = await keyring.get(WEB_MASTER_KEY.service, WEB_MASTER_KEY.account);
-  if (stored) return Buffer.from(stored, "base64");
+  if (stored) return { key: Buffer.from(stored, "base64"), source: "keyring" };
   const k = randomBytes(32);
-  await keyring.set(WEB_MASTER_KEY.service, WEB_MASTER_KEY.account, k.toString("base64"));
-  return k;
+  return { key: k, source: "keyring", save: () => keyring.set(WEB_MASTER_KEY.service, WEB_MASTER_KEY.account, k.toString("base64")) };
 }

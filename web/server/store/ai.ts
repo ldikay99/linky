@@ -7,7 +7,8 @@
 import type pg from "pg";
 import type { DatabaseSync } from "node:sqlite";
 import { AI_DEFAULT_SETTINGS, AI_PROVIDERS, aiSettingsSchema, type AiProvider, type AiPurpose, type AiSettings } from "../../shared/ai.js";
-import { PLATFORM, type KeyRing } from "../security/crypto.js";
+import { PLATFORM, UnreadableError, type KeyRing } from "../security/crypto.js";
+import { noteUnreadable } from "./unreadable.js";
 
 /** Llave del proveedor (o credenciales de la cuenta de servicio en Vertex). Nunca sale de la web. */
 export type AiSecret = { apiKey?: string; credentials?: Record<string, unknown>; project?: string };
@@ -21,6 +22,8 @@ export type AiProviderRow = {
   test: { ok: boolean; at: number; message: string } | null;
   updatedAt: number;
   updatedBy: string | null;
+  /** La llave guardada no abre con la clave maestra actual: el proveedor no se usa y hay que volver a conectarlo. */
+  unreadable?: true;
 };
 export type NewAiUsage = { userId: string; day: string; provider: string; model: string; purpose: AiPurpose; inputTokens: number; outputTokens: number };
 export type AiUsageEntry = NewAiUsage & { calls: number };
@@ -53,12 +56,22 @@ function parseSettings(raw: unknown): AiSettings {
   return r.success ? r.data : AI_DEFAULT_SETTINGS;
 }
 
+/** Una llave que no abre con la clave actual se marca (`unreadable`) en vez de tumbar la lista: el panel pide reconectarla. */
 function toRow(keys: KeyRing, r: Row, num: (v: unknown) => number): AiProviderRow | null {
   if (!isProvider(r.provider)) return null;
+  const provider = r.provider;
   const models = typeof r.models === "string" ? (JSON.parse(r.models) as unknown) : r.models;
+  let secret: AiSecret | null = null;
+  try {
+    secret = openSecret(keys, provider, r.secret as Uint8Array);
+  } catch (e) {
+    if (!(e instanceof UnreadableError)) throw e;
+    noteUnreadable("ai_providers", [provider]);
+  }
   return {
-    provider: r.provider,
-    secret: openSecret(keys, r.provider, r.secret as Uint8Array),
+    provider,
+    secret: secret ?? {},
+    ...(secret ? {} : { unreadable: true as const }),
     keyHint: String(r.key_hint),
     location: r.location ? String(r.location) : null,
     model: String(r.model),

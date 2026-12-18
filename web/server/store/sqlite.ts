@@ -12,6 +12,8 @@ import { latestVersion, loadMigrations, pending, type Applied, type MigrationRes
 import { BM25 } from "../memory/terms.js";
 import { memoryIndex, queryTerms, sealer, type MemoryIndex } from "./sealed.js";
 import { accessStore } from "./access.js";
+import { readable, readableOne } from "./unreadable.js";
+import { keyStore } from "./keyCheck.js";
 import { sqliteAiStore } from "./ai.js";
 import { workStore, type Run } from "./work.js";
 import { puenteStore } from "./puente.js";
@@ -105,6 +107,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     digest: r.digest ? String(r.digest) : null,
     createdAt: Number(r.created_at),
   });
+  const docKey = (r: Row) => String(r.file_id);
   const toDoc = (userId: string, r: Row): FileDoc => ({
     fileId: String(r.file_id),
     userId,
@@ -179,6 +182,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     ...sqliteAiStore(db, keys),
     ...workStore(run, keys),
     ...puenteStore(run, keys),
+    ...keyStore(run, keys),
 
     async audit(userId, action, detail) {
       db.prepare("INSERT INTO audit (user_id, action, detail, at) VALUES (?, ?, ?, ?)").run(userId, action, detail ?? null, now());
@@ -322,7 +326,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     // ---- conversaciones
     async listConversations(userId) {
       const rows = db.prepare("SELECT id, title, updated_at FROM conversations WHERE user_id = ? ORDER BY updated_at DESC LIMIT 200").all(userId) as Row[];
-      return rows.map((r) => ({ id: String(r.id), title: sealed.title.open(userId, String(r.id), buf(r.title)), updatedAt: Number(r.updated_at) }));
+      return readable("conversations", rows, (r) => ({ id: String(r.id), title: sealed.title.open(userId, String(r.id), buf(r.title)), updatedAt: Number(r.updated_at) }));
     },
     async createConversation(userId, title) {
       const id = randomUUID();
@@ -340,13 +344,12 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async conversation(userId, id) {
       const r = db.prepare("SELECT * FROM conversations WHERE id = ? AND user_id = ?").get(id, userId) as Row | undefined;
-      if (!r) return null;
-      return {
+      return readableOne("conversations", r, (r) => ({
         title: sealed.title.open(userId, id, buf(r.title)),
         transcript: sealed.transcript.open(userId, id, buf(r.transcript)),
         history: sealed.history.open(userId, id, buf(r.history)),
         updatedAt: Number(r.updated_at),
-      };
+      }));
     },
     async saveConversation(userId, id, data) {
       db.prepare("UPDATE conversations SET transcript = ?, history = ?, updated_at = ? WHERE id = ? AND user_id = ?").run(
@@ -412,7 +415,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async file(userId, id) {
       const r = db.prepare("SELECT * FROM files WHERE id = ? AND user_id = ?").get(id, userId) as Row | undefined;
-      return r ? toFile(userId, r) : null;
+      return readableOne("files", r, (r) => toFile(userId, r));
     },
     fileUsage: async (userId) => fileUsage(userId),
     async linkFiles(userId, conversationId, fileIds) {
@@ -433,9 +436,9 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async fileDoc(userId, fileId) {
       const r = db.prepare("SELECT * FROM file_docs WHERE user_id = ? AND file_id = ?").get(userId, fileId) as Row | undefined;
-      return r ? toDoc(userId, r) : null;
+      return readableOne("file_docs", r, (r) => toDoc(userId, r), docKey);
     },
-    fileVersions: async (userId, rootId) => (db.prepare("SELECT * FROM file_docs WHERE user_id = ? AND root_id = ? ORDER BY created_at, version").all(userId, rootId) as Row[]).map((r) => toDoc(userId, r)),
+    fileVersions: async (userId, rootId) => readable("file_docs", db.prepare("SELECT * FROM file_docs WHERE user_id = ? AND root_id = ? ORDER BY created_at, version").all(userId, rootId) as Row[], (r) => toDoc(userId, r), docKey),
     async purgeFiles(userId, rule) {
       const only = rule.only ? " AND id IN (SELECT value FROM json_each(?))" : "";
       const params: Array<string | number> = [userId, rule.expireBefore, rule.orphanBefore];
@@ -448,7 +451,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         .all(...params) as Row[];
       return rows.map((r) => ({ id: String(r.id), blob: r.blob ? String(r.blob) : null }));
     },
-    legacyFiles: async (userId) => (db.prepare("SELECT * FROM files WHERE user_id = ? AND blob IS NULL").all(userId) as Row[]).map((r) => toFile(userId, r)),
+    legacyFiles: async (userId) => readable("files", db.prepare("SELECT * FROM files WHERE user_id = ? AND blob IS NULL").all(userId) as Row[], (r) => toFile(userId, r)),
     async upgradeFile(userId, id, blob, digest, keepUnlinked) {
       const r = db
         .prepare("UPDATE files SET blob = ?, digest = ?, sha256 = NULL, keep_unlinked = ? WHERE id = ? AND user_id = ? AND blob IS NULL")
@@ -497,7 +500,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
           ? db.prepare("SELECT * FROM memories WHERE user_id = ? AND kind = ? ORDER BY created_at DESC LIMIT ?").all(userId, kind, limit)
           : db.prepare("SELECT * FROM memories WHERE user_id = ? ORDER BY created_at DESC LIMIT ?").all(userId, limit)
       ) as Row[];
-      return rows.map((r) => toMemory(userId, r));
+      return readable("memories", rows, (r) => toMemory(userId, r));
     },
     async searchMemories(userId, query, opts) {
       const terms = queryTerms(sealed, userId, query);
@@ -528,12 +531,12 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
              ORDER BY sc.score DESC, m.created_at DESC, m.id LIMIT $limit OFFSET $offset`,
           )
           .all({ ...params, terms: JSON.stringify(terms.map((t) => t.toString("hex"))), limit, offset: Math.max(0, Math.floor(opts.offset ?? 0)) }) as Row[];
-        for (const r of rows) out.push({ ...toMemory(userId, r), lexical: Number(r.score) });
+        out.push(...readable("memories", rows, (r) => ({ ...toMemory(userId, r), lexical: Number(r.score) })));
       }
       if (recent) {
         const seen = new Set(out.map((c) => c.id));
         const rows = db.prepare(`SELECT m.* FROM memories m WHERE ${filter} AND m.vector IS NOT NULL ORDER BY m.created_at DESC, m.id LIMIT $recent`).all({ ...params, recent }) as Row[];
-        for (const r of rows) if (!seen.has(String(r.id))) out.push({ ...toMemory(userId, r), lexical: 0 });
+        out.push(...readable("memories", rows.filter((r) => !seen.has(String(r.id))), (r) => ({ ...toMemory(userId, r), lexical: 0 })));
       }
       return out;
     },
@@ -594,8 +597,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async approval(userId, id) {
       const r = db.prepare("SELECT * FROM approvals WHERE id = ? AND user_id = ?").get(id, userId) as Row | undefined;
-      if (!r) return null;
-      return {
+      return readableOne("approvals", r, (r) => ({
         id,
         userId,
         conversationId: String(r.conversation_id),
@@ -603,7 +605,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
         toolName: String(r.tool_name),
         input: sealed.approvalInput.open(userId, id, buf(r.input)),
         status: String(r.status),
-      };
+      }));
     },
     async updateApproval(userId, id, input) {
       const r = db.prepare("UPDATE approvals SET input = ? WHERE id = ? AND user_id = ? AND status = 'pending'").run(sealed.approvalInput.seal(userId, id, input), id, userId);
@@ -635,7 +637,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async requests(userId, box, limit = 100) {
       const rows = db.prepare(`SELECT * FROM leader_requests WHERE ${box === "recibidas" ? "to_user" : "from_user"} = ? ORDER BY status <> 'pendiente', created_at DESC LIMIT ?`).all(userId, limit) as Row[];
-      return rows.map((r): RequestRow => {
+      return readable("leader_requests", rows, (r): RequestRow => {
         const [id, fromUser] = [String(r.id), String(r.from_user)];
         return {
           id,

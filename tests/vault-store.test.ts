@@ -32,6 +32,18 @@ describe("bóveda cifrada de secretos", () => {
     expect(openSecret(key, "a::b", sealed)).toBe("x");
   });
 
+  it("una entrada cifrada con otra clave se lee como ausente (hay que volver a conectar) y al guardarla solo cambia esa", async () => {
+    const dir = await tempDir("linky-vault-");
+    const file = path.join(dir, "vault.json");
+    await createVaultSecretStore(randomBytes(32), file).set("linky-azure-devops", "pat", "de-la-clave-anterior");
+    const now = createVaultSecretStore(randomBytes(32), file);
+    await now.set("linky-ripor", "session", "de-la-clave-actual");
+    expect(await now.get("linky-azure-devops", "pat")).toBeNull();
+    await now.set("linky-azure-devops", "pat", "nuevo");
+    expect(await now.get("linky-azure-devops", "pat")).toBe("nuevo");
+    expect(await now.get("linky-ripor", "session")).toBe("de-la-clave-actual");
+  });
+
   it("rechaza claves que no son de 32 bytes", () => {
     expect(parseVaultKey(undefined)).toBeNull();
     expect(() => parseVaultKey(Buffer.alloc(16).toString("base64"))).toThrow();

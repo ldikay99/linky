@@ -128,6 +128,8 @@ type Dictator = { provider: AiProvider; modelId: string; model: TranscriptionMod
 type State = {
   source: "db" | "env" | "none";
   rows: AiProviderRow[];
+  /** Conectados cuya llave no abre con la clave maestra actual: no se usan y el panel pide reconectarlos. */
+  stale: AiProviderRow[];
   settings: AiSettings;
   status: AiStatus;
   problem: string | null;
@@ -176,6 +178,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     return {
       source: base.status.configured || base.status.provider ? "env" : "none",
       rows: [],
+      stale: [],
       settings: AI_DEFAULT_SETTINGS,
       status: base.status,
       problem: base.problem,
@@ -219,6 +222,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     return {
       source: "db",
       rows,
+      stale: [],
       settings: { ...settings, chat: main },
       status: { configured: chat.length > 0, provider: main, model: row(main).model },
       problem: null,
@@ -235,11 +239,18 @@ export function createAiHub(deps: AiHubDeps): AiHub {
 
   async function reload() {
     try {
-      let rows: AiProviderRow[];
+      let all: AiProviderRow[];
       let settings: AiSettings;
-      [rows, settings, stamp] = await Promise.all([store.aiProviders(), store.aiSettings(), store.aiStamp()]);
-      for (const r of rows) recordSecretAccess(`ai.api-key:${r.provider}`, "read", "ok", "db");
+      [all, settings, stamp] = await Promise.all([store.aiProviders(), store.aiSettings(), store.aiStamp()]);
+      const rows = all.filter((r) => !r.unreadable);
+      const stale = all.filter((r) => r.unreadable);
+      for (const r of all) recordSecretAccess(`ai.api-key:${r.provider}`, "read", r.unreadable ? "error" : "ok", "db");
       state = rows.length ? dbState(rows, settings) : envState();
+      if (stale.length) {
+        const names = stale.map((r) => AI_LABEL[r.provider]).join(", ");
+        const meanwhile = rows.length ? "" : " Mientras, se usa la configuración del entorno.";
+        state = { ...state, stale, problem: `No se pudieron leer los proveedores de IA guardados (${names}): su llave no abre con la clave maestra actual. Vuelve a conectarlos en este panel.${meanwhile}` };
+      }
     } catch {
       // Llaves ilegibles (otra clave maestra), base caída o un proveedor que no arranca: sigue lo del entorno.
       state = { ...envState(), problem: "No se pudieron leer los proveedores de IA guardados; se usa la configuración del entorno." };
@@ -327,14 +338,14 @@ export function createAiHub(deps: AiHubDeps): AiHub {
       source: s.source,
       env: base.status.provider ? { provider: envName(base.status.provider), model: base.status.model ?? "" } : null,
       problem: s.problem,
-      providers: s.rows.map((r) => ({
+      providers: [...s.rows, ...s.stale].map((r) => ({
         id: r.provider,
         label: AI_LABEL[r.provider],
         keyHint: r.keyHint,
         location: r.location,
         model: r.model,
         models: r.models.includes(r.model) ? r.models : [r.model, ...r.models],
-        test: r.test,
+        test: r.unreadable ? { ok: false, at: r.updatedAt, message: AI_MSG.reconnect } : r.test,
         capabilities: [...AI_CAPS[r.provider]],
         updatedAt: r.updatedAt,
       })),
@@ -359,9 +370,12 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     return prev?.secret ?? AI_MSG.keyRequired;
   }
 
+  /** Los conectados cuya llave abre: uno ilegible cuenta como no conectado (se reconecta con su llave). */
+  const readableProviders = async () => (await store.aiProviders()).filter((r) => !r.unreadable);
+
   async function connect(provider: AiProvider, input: AiConnectInput, by: string) {
     await ready;
-    const prev = (await store.aiProviders()).find((r) => r.provider === provider);
+    const prev = (await readableProviders()).find((r) => r.provider === provider);
     const secret = secretOf(provider, input, prev);
     if (typeof secret === "string") return { ok: false, message: secret };
     const location = provider === "vertex" ? (input.location ?? prev?.location ?? "us-central1") : null;
@@ -395,6 +409,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     await ready;
     const prev = (await store.aiProviders()).find((r) => r.provider === provider);
     if (!prev) return { ok: false, message: AI_MSG.notConnected };
+    if (prev.unreadable) return { ok: false, message: AI_MSG.reconnect };
     const test = await testKey(provider, prev.secret, deps);
     await store.saveAiProvider({ ...prev, models: test.ok ? test.models : prev.models, test: { ok: test.ok, at: Date.now(), message: test.message }, updatedBy: by });
     await reload();
@@ -415,7 +430,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
 
   async function saveSettings(s: AiSettings, by: string) {
     await ready;
-    const connected = (await store.aiProviders()).map((r) => r.provider);
+    const connected = (await readableProviders()).map((r) => r.provider);
     const check = (v: string, cap: "vision" | "embed" | "dictation", what: string) =>
       AI_PROVIDERS.includes(v as AiProvider) ? (!connected.includes(v as AiProvider) ? AI_MSG.notConnected : !hasCap(v as AiProvider, cap) ? AI_MSG.noCap(what) : null) : null;
     const problem =

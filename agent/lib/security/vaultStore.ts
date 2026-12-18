@@ -49,7 +49,14 @@ export function createVaultSecretStore(key: Buffer, file: string): SecretStore {
     async get(service, account) {
       const name = id(service, account);
       const sealed = (await load())[name];
-      return sealed ? openSecret(key, name, sealed) : null;
+      if (!sealed) return null;
+      try {
+        return openSecret(key, name, sealed);
+      } catch {
+        // Cifrado con otra clave (la web cambió de clave maestra) o dañado: es como no tenerlo y la persona vuelve a
+        // conectar; el `set` de entonces reemplaza solo esta entrada.
+        return null;
+      }
     },
     async delete(service, account) {
       await withLock(file, async () => {

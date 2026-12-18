@@ -10,6 +10,7 @@ import type { RiporShown } from "../linky/ripor.js";
 import type { AccessStore } from "./access.js";
 import type { AiStore } from "./ai.js";
 import type { WorkStore } from "./work.js";
+import type { KeyStore } from "./keyCheck.js";
 
 export type { Role };
 /**
@@ -168,7 +169,7 @@ export type DatabaseConfig = {
 };
 
 /** Incluye los proveedores de IA y el consumo por persona (ai.ts), el trabajo entre personas (work.ts) y lo de Google (puente.ts). */
-export interface Store extends AccessStore, AiStore, WorkStore, PuenteStore {
+export interface Store extends AccessStore, AiStore, WorkStore, PuenteStore, KeyStore {
   readonly backend: "sqlite" | "postgres";
   close(): Promise<void>;
 

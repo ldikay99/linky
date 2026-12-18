@@ -476,9 +476,10 @@ defecto; `servidor:up` crea los secretos con `docker-init`, que las lee del ento
 
 | Comando | Qué hace |
 | --- | --- |
-| `./servidor.sh revisar` | Dice si la máquina sirve: programas, memoria, disco, red, DNS, puertos y certificado. |
+| `./servidor.sh revisar` | Dice si la máquina sirve: programas, memoria, disco, red, DNS, puertos, certificado y dónde está la clave maestra. |
 | `./servidor.sh instalar` / `actualizar` / `volver --si` / `estado` | Instala, actualiza con copia previa, vuelve a la versión anterior y muestra el estado. |
 | `./servidor.sh empacar <archivo>` y `--imagenes <archivo>` | Compila en otro equipo y lleva las imágenes al servidor: `instalar` y `actualizar` las cargan sin compilar. |
+| `./servidor.sh ilegibles [--si]` | Filas que no abren con la clave maestra; con `--si`, respaldo y las borra ([Clave maestra](#clave-maestra)). |
 | `./servidor.sh publicar --ip <pública>` / `despublicar` | Abre Linky a internet y la devuelve a la red interna ([guía](../docs/GUIA-DE-ADMINISTRACION.md#publicar-en-internet)). |
 | `npm run servidor:up` | Levanta o actualiza (después de `git pull`) y espera a que los tres servicios estén sanos. |
 | `npm run servidor:ps` | Estado y salud de cada servicio. |
@@ -639,6 +640,30 @@ y `docker compose --profile postgres up -d --build`. Los datos de SQLite no se c
 - La web debe conectarse con un rol sin superusuario ni `BYPASSRLS` (si no, lo avisa al arrancar).
 - El contenido llega cifrado por Linky: la clave nunca viaja en las consultas.
 
+## Clave maestra
+
+Todo lo cifrado sale de una clave de 32 bytes: `LINKY_WEB_MASTER_KEY_FILE` (archivo), `LINKY_WEB_MASTER_KEY` o, en el
+equipo de la persona, el llavero del sistema.
+
+- **Al arrancar se comprueba contra la base.** La base guarda un testigo cifrado con su clave. Sin clave y con datos
+  cifrados, o con otra clave, la web no arranca y dice cómo poner la original. Una clave nueva solo se crea (y se guarda
+  en el llavero) con la base vacía. Una base anterior al testigo se comprueba con una muestra de sus filas y gana su testigo.
+- **Una fila que no abre no tumba nada.** Las listas la omiten, una consulta de esa sola responde que no está y el log
+  la cuenta una vez por fila, sin datos. Un proveedor de IA, la conexión con Google, el enlace de Chat o un secreto de
+  la bóveda que no abren cuentan como sin conectar: se vuelven a conectar.
+- **Limpieza**, en seco por defecto:
+
+  ```bash
+  npm run web:mantenimiento -- ilegibles          # por tabla y persona, lo que no abre con la clave actual
+  npm run web:mantenimiento -- ilegibles --si     # respaldo (en LINKY_WEB_RESPALDO_DIR) y luego las borra
+  ```
+
+  Usa las mismas variables que el servidor y exige que la clave sea la de la base. Si la original se perdió para
+  siempre, `--adoptar-clave` hace lo mismo sin esa exigencia y, con `--si`, deja la clave actual como la de la base.
+  En el servidor del área: `./servidor.sh ilegibles [--si]`.
+- La clave va aparte de los datos y los respaldos: si el archivo de la clave queda dentro de `LINKY_WEB_DATA_DIR` o de
+  la carpeta de respaldos, el arranque lo avisa.
+
 ## Respaldos y restauración
 
 El servidor respalda solo la base y los adjuntos, prueba cada respaldo y avisa al admin si algo falla. Sin correo ni
@@ -788,7 +813,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_STT_PROVIDER` | `browser` | `openai` transcribe en el servidor (requiere `OPENAI_API_KEY`); `browser`, el dictado del navegador. |
 | `LINKY_STT_MODEL` | `gpt-4o-mini-transcribe` | Modelo de transcripción con `openai`. |
 | `LINKY_WEB_TENANCY` | `multi` | `multi`: cuentas con correo y contraseña y un espacio por persona. `single`: sin cuentas, entrada directa como owner; solo para pruebas y usos sin pantalla. |
-| `LINKY_WEB_MASTER_KEY` / `LINKY_WEB_MASTER_KEY_FILE` | llavero | Clave maestra (32 bytes en base64); el archivo tiene prioridad. Obligatoria fuera del equipo de la persona y con bóveda. |
+| `LINKY_WEB_MASTER_KEY` / `LINKY_WEB_MASTER_KEY_FILE` | llavero | Clave maestra (32 bytes en base64); el archivo tiene prioridad. Obligatoria fuera del equipo de la persona y con bóveda. Se comprueba contra la base al arrancar ([Clave maestra](#clave-maestra)). |
 | `LINKY_WEB_SECRET_BACKEND` | `keyring` | `vault`: bóveda cifrada, para servidores sin llavero. |
 | `LINKY_WEB_PUBLIC_URL` | `http://127.0.0.1:4780` | Origen público; `https` obligatorio fuera de loopback, salvo `LINKY_WEB_ALLOW_HTTP=1`. |
 | `LINKY_WEB_PUBLICADO` | `0` | `1` si se entra desde internet: cookies con prefijo `__Host-`. |

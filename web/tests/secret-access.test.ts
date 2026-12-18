@@ -89,7 +89,7 @@ describe("secretos del servidor", () => {
     const config = loadConfig(env);
     expect(env.OPENAI_API_KEY).toBe(VALUE);
     expect(config.masterKeySource).toBe("file");
-    expect((await resolveMasterKey(config.masterKey, config.masterKeySource)).toString("base64")).toBe(master);
+    expect((await resolveMasterKey(config.masterKey, config.masterKeySource)).key.toString("base64")).toBe(master);
     await expect(resolveMasterKey(randomBytes(8).toString("base64"))).rejects.toThrow(/32 bytes/);
     expect(seen.map((e) => `${e.secret} ${e.action} ${e.result} ${e.backend}`)).toEqual([
       "ai.api-key read ok file",
