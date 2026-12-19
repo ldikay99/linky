@@ -111,7 +111,7 @@ export function Tooltip({ text, side = "top", disabled, children }: { text: stri
       {child}
       {open &&
         createPortal(
-          <div ref={tip} role="tooltip" className={`tooltip ${pos ? "is-visible" : ""}`} style={pos ? { transform: `translate(${pos.x}px, ${pos.y}px)` } : undefined}>
+          <div ref={tip} role="tooltip" className={`tooltip ${pos ? "is-visible" : ""}`} style={pos ? { left: pos.x, top: pos.y } : undefined}>
             {text}
           </div>,
           document.body,
@@ -172,7 +172,7 @@ export function Menu({ anchor, open, onClose, items, side = "top", align = "star
       ref={panel}
       role="menu"
       className={`menu ${pos ? `is-visible menu--${pos.side}` : ""}`}
-      style={pos ? { transform: `translate(${pos.x}px, ${pos.y}px)` } : undefined}
+      style={pos ? { left: pos.x, top: pos.y } : undefined}
     >
       {header && <div className="menu__header">{header}</div>}
       {items.map((it) =>

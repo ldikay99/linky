@@ -213,7 +213,7 @@ export function Dropdown<T extends string>(props: DropdownProps<T>) {
       </button>
       {open &&
         createPortal(
-          <div ref={panel} className={`listbox ${pos ? "is-visible" : ""}`} style={pos ? { transform: `translate(${pos.x}px, ${pos.y}px)`, minWidth: pos.min } : undefined} onKeyDown={onKey}>
+          <div ref={panel} className={`listbox ${pos ? "is-visible" : ""}`} style={pos ? { left: pos.x, top: pos.y, minWidth: pos.min } : undefined} onKeyDown={onKey}>
             {withSearch && (
               <label className="listbox__search">
                 <Icon name="search" size={14} />
