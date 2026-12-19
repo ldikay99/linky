@@ -19,13 +19,15 @@ El admin lo define en **Personas**:
 - **A cargo de**: a cada persona le asigna su líder (una cuenta activa con rol líder o admin).
 - **Etiqueta en Azure**: a cada líder, la etiqueta que su equipo pone en las HU y Tasks (`System.Tags`, p. ej.
   `DAVIS DIAZ`).
+- **Cuenta en Azure**: a quien usa en Azure otro correo que en Linky, esa cuenta. Cuenta como de su equipo y ahí se le
+  asigna lo que su líder crea por ella.
 
 Con eso:
 
 - **En la web**, su equipo son las personas activas que el admin puso a su cargo. Es lo único que decide qué ve de
   otras personas; nadie se agrega solo a un equipo.
 - **En Azure**, puede escribir en lo asignado a él, en lo que lleva su etiqueta («todos los que lo etiquetan están a
-  su cargo») y en lo asignado al correo de una persona de su equipo. Lo que crea va para él, para alguien a su cargo o
+  su cargo») y en lo asignado al correo (o la cuenta en Azure) de una persona de su equipo. Lo que crea va para él, para alguien a su cargo o
   con su etiqueta.
 
 El equipo de un admin son todas las personas activas, sin ponérselas a cargo. Al pasar un líder a usuario, su equipo queda
@@ -178,7 +180,11 @@ que lo revisa compara el texto con los criterios del líder y no tiene herramien
 qué sprint ni con qué etiquetas; eso lo pone la regla. Las **Reglas para la IA** del líder (contexto, qué puede tocar y formato)
 le llegan aparte, como reglas: solo propone lo que ahí se permite (crear o clonar una HU, crear Tasks; nunca borrar) y lo demás le
 queda al líder. Su equipo las ve sin poder cambiarlas. Si falta algo, Linky se lo pregunta a la persona en el mismo chat
-(hasta cuatro veces) y, después, la solicitud se queda en Mensajes del líder.
+(hasta cuatro veces) y, después, la solicitud se queda en Mensajes del líder. Antes del modelo se revisa que el líder tenga
+Azure conectado y su configuración inicial: sin eso no se gasta el modelo y la solicitud le queda a él. La HU va a nombre de
+quien pidió según su cuenta en Azure (la de **Personas**, la de su configuración, su correo o su nombre); si no aparece en
+Azure o no es del equipo del líder, queda sin asignar o a nombre del líder, según su regla, y se le dice. Lo que se le
+responde dice lo que pasó: creada con su número y enlace, esperando el permiso del líder, o que no se pudo y por qué.
 
 **Qué cuenta como de rutina.** Lo que la tabla de modos marca como «Aplica» y un comentario propio en una HU o Task (solo
 ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en cualquier modo.

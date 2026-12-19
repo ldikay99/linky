@@ -217,7 +217,8 @@ ellos y Linky le pide cambiarla antes de hacer cualquier otra cosa; la nueva deb
   (**Usuario**, **Líder** o **Admin**), «A cargo de» y etiqueta en Azure → **Crear cuenta**; entrega la contraseña
   inicial a la persona.
 - **Editar datos**: en **Personas** cambia el nombre o el correo de una cuenta (el correo no puede repetirse; queda en la
-  auditoría). El rol, la persona a cargo y la etiqueta se cambian en la misma fila.
+  auditoría). El rol, la persona a cargo, la etiqueta y la **Cuenta en Azure** (solo si en Azure usa otro correo) se
+  cambian en la misma fila.
 - **Contraseña nueva** (la olvidó): en **Personas** → **Contraseña nueva**, o
   `npm run servidor:cuentas -- clave --correo <correo>` (genera una al azar y la muestra una vez). Cierra sus sesiones,
   quita el bloqueo y la persona la cambia al entrar.

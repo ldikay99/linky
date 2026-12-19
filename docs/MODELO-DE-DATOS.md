@@ -56,6 +56,7 @@ erDiagram
     text role "owner, admin, lider o usuario"
     uuid leader_id FK "a cargo de"
     text team_tag "etiqueta de Azure"
+    text azure_account "cuenta en Azure si no es la de Linky"
     boolean must_change_password
     text permission_mode "normal o total"
     boolean onboarded
@@ -266,6 +267,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `role` | `text` | no | `owner`, `admin`, `lider` o `usuario` (`CHECK`) | no |
 | `leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`; distinta de `id` (`CHECK`) | no |
 | `team_tag` | `text` | sí | hasta 100 caracteres | no |
+| `azure_account` | `text` | sí | hasta 200 caracteres; la vincula el admin si en Azure usa otro correo | no |
 | `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
 | `permission_mode` | `text` | no | `normal` (por defecto) o `total`: cuándo pide permiso antes de escribir | no |
 | `onboarded` | `boolean` | no | por defecto `false` | no |
@@ -784,6 +786,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0019 | `ai_connections` (varias conexiones de IA por proveedor, con nombre y orden) reemplaza a `ai_providers`, y `ai_usage` suma `connection` a su llave | Lo mismo, con `bigint`, `jsonb` y `timestamptz`; la llave de cada proveedor pasa tal cual como su primera conexión |
 | Migración 0020 | `automation_templates` y `automation_template_shares` con cuerpo cifrado; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` y RLS: `solo_la_persona` en las plantillas; en las compartidas, las ven quien comparte y quien recibe, y solo quien comparte escribe |
 | Migración 0021 | Sin cambios (la clase de un adjunto no tiene `CHECK`) | `html` en el `CHECK` de `files.kind` |
+| Migración 0023 | `azure_account` en `users` | Lo mismo |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

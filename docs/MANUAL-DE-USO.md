@@ -713,8 +713,11 @@ repite, y si Google no confirma un envío, se detiene y lo dice: míralo en el e
 para una HU que ya existe** escribes los de una Task: la persona dice en qué HU va, y debe estar abierta. Si cumple, en
 **Cuando cumpla** eliges **Dejarla lista para que yo apruebe** (la aprueba con un clic) o **Crearla en Azure**. Si falta
 algo, Linky se lo pregunta a la persona en el mismo chat y vuelve a revisar cuando responde. En **De quién** marcas las
-personas; sin ninguna, atiende a todo tu equipo. Necesita un proveedor de IA conectado; sin él, las solicitudes llegan
-para hacerlas a mano. Lo demás, o lo que no se pudo resolver, le queda al líder en **Mensajes**. El
+personas; sin ninguna, atiende a todo tu equipo. En **Si no encuentro su cuenta en Azure** eliges si la HU se crea sin
+asignar o a tu nombre (se busca por la cuenta en Azure que tenga en **Personas**, la de su configuración, su correo y su
+nombre), y se le dice. Necesita un proveedor de IA conectado; sin él, las solicitudes llegan para hacerlas a mano. Sin
+Azure conectado o sin tu configuración inicial, la automatización lo dice al guardarla y en la lista, con **Completar
+ahora**, y las solicitudes te quedan a ti sin pasar por la IA. Lo demás, o lo que no se pudo resolver, le queda al líder en **Mensajes**. El
 historial de la automatización guarda cada revisión: de quién era, qué faltaba y qué se creó.
 
 **Reglas para la IA.** Las automatizaciones que usan IA (atender solicitudes y pedirle algo a Linky) tienen esta sección, que la IA
