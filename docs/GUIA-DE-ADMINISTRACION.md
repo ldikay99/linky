@@ -141,23 +141,48 @@ al actualizar Linky, publica la versión nueva del script en el mismo proyecto y
 ### Cuenta del área para Google Chat
 
 Una cuenta de Google del área (por ejemplo, la de Data), aparte de la de cada persona, con la que Linky lee el espacio del
-equipo (mensajes, hilos y menciones) y escribe en él con hilos y menciones de verdad. Sin proyecto de Google Cloud ni
-aplicación de Chat: es la sesión de su navegador, en un perfil propio de Linky. La usan las automatizaciones de todas las
-personas («cuando responden en un hilo», «volver a revisar y responder en el hilo», solicitudes por Google Chat).
+equipo (mensajes, hilos y menciones) y escribe en él con hilos y menciones de verdad, por la **Google Chat API** con OAuth de
+usuario: funciona en el servidor, sin navegador. La usan las automatizaciones de todas las personas («cuando responden en un
+hilo», «volver a revisar y responder en el hilo», solicitudes por Google Chat). Sin ella, se publica solo por el enlace del
+espacio.
 
-Necesita un Linky que pueda abrir Chrome o Edge: el de un equipo (siempre) o un servidor con navegador y
-`LINKY_WEB_CUENTA_AREA_NAVEGADOR=1`. Sin eso, el conector lo dice y se publica solo por el enlace del espacio.
+**1. Proyecto de Google Cloud** (una vez, con una cuenta de la empresa que pueda crear proyectos; si ya está el de
+«Continuar con Google», sirve ese mismo).
 
-1. Con la cuenta del área, entra al espacio del equipo en Google Chat (debe ser miembro) y copia la dirección del navegador
-   (`chat.google.com/room/…` o `mail.google.com/chat/…#chat/space/…`).
-2. En **Conectores › Google Chat › Cuenta del área para Google Chat** (admin o líder), pega la dirección y el nombre del
-   espacio y pulsa **Conectar la cuenta del área**.
-3. **Iniciar sesión** abre una ventana: entra con la cuenta del área, abre el espacio y ciérrala. Linky la prueba sola.
-4. **Probar** abre el espacio sin ventana y dice con qué cuenta y cuántos mensajes ve (no muestra su contenido).
+1. En `console.cloud.google.com`, arriba, el selector de proyectos › **Proyecto nuevo**: nombre `Linky`, la organización de la
+   empresa › **Crear**. Déjalo seleccionado.
+2. **APIs y servicios › Biblioteca**: busca **Google Chat API** › **Habilitar**.
+3. **APIs y servicios › Google Chat API › Configuración** (Google la pide aunque Linky no sea un bot): nombre de la app
+   `Linky`, una URL de avatar (una imagen `https` cualquiera, p. ej. el logo de la empresa) y una descripción. Desmarca las
+   **funciones interactivas**. En **Visibilidad**, la cuenta del área (o el dominio). **Guardar**.
+4. **Google Auth Platform › Branding** (o **Pantalla de consentimiento de OAuth**): tipo de usuario **Interno** (solo cuentas
+   de la empresa y sin revisión de Google), nombre `Linky` y el correo de soporte. En **Acceso a los datos**, agrega estos
+   permisos: `chat.messages.readonly`, `chat.messages.create`, `chat.spaces.readonly`, `chat.memberships.readonly`,
+   `userinfo.email` y `openid`. Son los únicos que Linky pide.
+5. **Google Auth Platform › Clientes › Crear cliente**: tipo **Aplicación web**, nombre `Linky cuenta del área`. En **URIs de
+   redireccionamiento autorizados** pega la **dirección de regreso** que muestra el conector de Linky, tal cual (por ejemplo
+   `https://linky.empresa.com/cuenta-area`, o `http://localhost:4780/cuenta-area` si entras por un túnel). Google no acepta una
+   IP: conecta entrando por el nombre del servidor o por el túnel. **Crear** y copia el **ID de cliente** y el **secreto**.
 
-**Editar** cambia el espacio; **Desconectar** deja de usarla y borra su sesión de Linky. En la base solo queda el espacio, la
-cuenta que se vio y quién la conectó; la sesión va en el perfil del navegador, cifrada por el sistema. Si la sesión vence, el
-conector lo dice y las automatizaciones que leen el espacio esperan a que se vuelva a iniciar sesión.
+**2. En Linky** (**Conectores › Google Chat › Cuenta del área para Google Chat**).
+
+1. Admin: pega el **ID de cliente** y el **secreto del cliente** › **Guardar el cliente OAuth** (queda cifrado con la clave
+   maestra). Si el servidor trae `LINKY_GOOGLE_CHAT_CLIENT_ID` y `LINKY_GOOGLE_CHAT_CLIENT_SECRET_FILE`, o ya está el cliente de
+   «Continuar con Google», este paso no aparece (ese proyecto debe tener la Chat API y la dirección de regreso).
+2. Admin o líder: **Conectar la cuenta del área**. Google pide la cuenta: elige la **del área** (no la tuya), marca todos los
+   permisos y **Continuar**. Vuelve a Linky conectada.
+3. **Espacio de Google Chat**: elige el del equipo (la cuenta del área debe ser miembro) › **Usar este espacio**.
+4. **Probar**: dice con qué cuenta y cuántos mensajes ve (no muestra su contenido).
+
+Linky lee el espacio cada pocos minutos con la misma pasada de las automatizaciones, y lo leído vale un minuto para todas: muy
+lejos de las cuotas de la Chat API. El permiso (token de actualización) queda cifrado con la clave maestra; el de acceso, solo
+en memoria. Si Google deja de aceptarlo (lo quitaron en `myaccount.google.com/permissions`, cambió la contraseña de la cuenta
+o la desactivaron), quien la conectó y los admins reciben un aviso una vez y el conector muestra **Conectar otra vez con
+Google**. **Cambiar espacio** elige otro; **Desconectar** quita el permiso en Google y lo borra (el cliente OAuth se queda).
+Para cambiar el cliente, el admin lo quita y pone otro.
+
+En el equipo de una persona y sin cliente OAuth, la cuenta del área también puede usar el navegador de Linky: se pega la
+dirección del espacio y **Iniciar sesión** abre una ventana. En un servidor no hay esa opción.
 
 ### Videos de evidencia
 
@@ -241,7 +266,7 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 | PAT, sesión de Ripor y permiso de Google (o dirección iCal) de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
 | Llave del puente de Google de cada persona | En las propiedades de esa persona en Apps Script; en la base, solo su huella |
 | Enlaces de Google Chat | En la base, cifrados por persona |
-| Sesión de la cuenta del área para Google Chat | Perfil del navegador en `cuenta-area/` del directorio de datos, cifrado por el sistema; en la base, solo el espacio y la cuenta |
+| Cuenta del área para Google Chat | Cliente OAuth y permiso (token de actualización) en la base, cifrados con la clave maestra; en el equipo de una persona sin cliente OAuth, el perfil del navegador en `cuenta-area/` |
 
 Reglas:
 

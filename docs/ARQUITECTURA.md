@@ -358,8 +358,10 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   tanto, gana su cambio. «Empieza o termina un sprint» guarda las fechas de los sprints (`azure board`, releídas cada 12 h) y
   con ellas `nextRun` pone la próxima vez, como una de hora.
 - **Google Chat (`googleChat.ts`, `areaChat.ts`).** Publicar sale por el enlace del espacio de la persona (con clave de hilo)
-  o por la cuenta del área (`areaChat.ts`: la sesión de un navegador en `cuenta-area/`, de a una operación, lo leído vale un
-  minuto). La vista previa va en la ejecución (`chat`) y `chatEnviados` guarda la huella de lo publicado cada día (lo
+  o por la cuenta del área (`areaChat.ts`): por la Google Chat API con OAuth de usuario (`chatApi.ts`: PKCE, estado de un solo
+  uso, el token de actualización cifrado con la clave maestra en `platform_settings` y el de acceso en memoria; `ChatAccessLost`
+  si Google deja de aceptarlo) o, solo en el equipo de una persona sin cliente OAuth, con el navegador en `cuenta-area/`. De a
+  una operación; lo leído vale un minuto. La vista previa va en la ejecución (`chat`) y `chatEnviados` guarda la huella de lo publicado cada día (lo
   incierto también: no se reenvía). «Cuando pasa algo en Google Chat» (`watchChat`) lee el espacio con la misma pasada de
   los disparadores de Azure y compara con `chatVistos`: la primera vez solo toma nota; después corre una vez por mensaje
   nuevo que cumpla (`chatMatches`: nunca lo firmado por Linky; una persona, sus hilos y menciones; un líder, también la

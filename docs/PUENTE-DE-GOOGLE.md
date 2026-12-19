@@ -8,7 +8,7 @@ navegador ni crear un proyecto de Google Cloud.
 | Calendar, Gmail (asunto, personas y hora), Hojas y Excel en Drive | Puente de Linky: un Apps Script que corre como cada persona | El responsable lo publica una vez; cada quien pulsa **Conectar Google** y acepta |
 | Solo Calendar | Dirección secreta iCal | Cada quien la pega |
 | Google Chat | Enlace entrante (webhook) del espacio; solo envía, también en un hilo | El líder lo pega una vez para su equipo, o cada quien el suyo |
-| Leer el espacio de Google Chat y responder en sus hilos | Cuenta del área: la sesión de su navegador, en un Linky con Chrome o Edge | El admin o un líder la conecta una vez ([guía](GUIA-DE-ADMINISTRACION.md#cuenta-del-área-para-google-chat)) |
+| Leer el espacio de Google Chat y responder en sus hilos | Cuenta del área por la Google Chat API (OAuth de usuario, cliente de un proyecto de Google Cloud de la empresa) | El admin pone el cliente OAuth y un admin o líder conecta la cuenta una vez ([guía](GUIA-DE-ADMINISTRACION.md#cuenta-del-área-para-google-chat)) |
 | Ripor | Un botón de un solo uso en la barra de favoritos | Cada quien lo arrastra y lo pulsa en ripor.co |
 
 Si «Continuar con Google» (OAuth) está configurado, tiene prioridad sobre el puente.
@@ -234,11 +234,12 @@ marcarlo para su equipo. El mensaje lleva el nombre de la persona y pasa por la 
 automatización puede abrir o seguir un hilo con una clave (`threadKey`, p. ej. el de cada persona en la revisión del día). Con
 el enlace, Linky no lee el espacio: si no supo si un mensaje llegó, la persona mira y lo dice antes de repetirlo.
 
-La **cuenta del área** lee el espacio con la sesión de su navegador (sin ventana, en un perfil propio): cada mensaje con su
-hilo, su autor, sus menciones y si es respuesta. Escribe un mensaje nuevo o una respuesta en un hilo, eligiendo cada «@Nombre»
-de la lista de Chat para que sea una mención de verdad, y confirma que el mensaje aparece; si no lo ve, queda incierto y no se
-repite. Una sola operación a la vez y lo leído sirve un minuto para todas las automatizaciones. Google Chat no ofrece leer
-como usuario sin un proyecto de Google Cloud con una aplicación de Chat: por eso es el navegador.
+La **cuenta del área** lee el espacio por la Google Chat API (`spaces.messages.list`, del más nuevo al más viejo, y el primer
+mensaje de cada hilo con respuestas): cada mensaje con su hilo, su autor, sus menciones y si es respuesta. Chat da ids
+(`users/…`), no correos: Linky resuelve los de sus personas con su correo (`spaces/…/members/users/{correo}`). Escribe un
+mensaje o una respuesta en un hilo (`spaces.messages.create` con `thread.name`), y cada «@Nombre» de una persona de Linky sale
+como mención (`<users/…>`); si Google no confirma, queda incierto y no se repite. Una operación a la vez y lo leído sirve un
+minuto. En el equipo de una persona y sin cliente OAuth, puede leer con el navegador de Linky.
 
 ## Ripor
 
@@ -270,6 +271,7 @@ en ripor.co con la sesión iniciada.
 | Excel en Drive: bajar, comprobar, cambiar, subir y restaurar | `web/server/puente/excel.ts`; el libro celda por celda, `bookGrid` en `web/server/documents/edit/excel.ts` |
 | Ripor: botón y sesión viva | `web/server/puente/ripor.ts`, `keepRipor.ts`, `agent/lib/ripor/http/session.ts` |
 | Lectura en los comandos | `agent/lib/google/bridge.ts`, `agent/lib/chat/webhook.ts` |
+| Cuenta del área: OAuth y Google Chat API; conector | `web/server/work/chatApi.ts`, `web/server/work/areaChat.ts` |
 | Google Chat en las automatizaciones: enlace, cuenta del área y su lector | `web/server/work/googleChat.ts`, `web/server/work/areaChat.ts`, `agent/lib/chat/space.ts` |
 | Pruebas con Apps Script, Drive y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/excel-drive.test.ts`, `web/tests/plan-area.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
 

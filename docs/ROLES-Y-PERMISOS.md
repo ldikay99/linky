@@ -67,7 +67,8 @@ sin líder y él sin etiqueta.
 | Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 |
 | Aprobar o aplicar registros en nombre de otra persona | No | No | No |
 | Iniciar sesión en Google, Ripor o Google Chat con ventana | En el equipo de la persona, con `LINKY_WEB_INTERACTIVE_LOGIN=1`; si no, 409 | | |
-| Cuenta del área para Google Chat: conectar, editar, probar, iniciar sesión y desconectar (`/api/connectors/chat/area`) | Solo ver si está (403 al cambiarla) | Sí | Sí |
+| Cuenta del área para Google Chat: conectarla con Google, elegir el espacio, probar y desconectar (`/api/connectors/chat/area`) | Solo ver si está (403 al cambiarla) | Sí | Sí |
+| Cliente OAuth de Google Cloud de la cuenta del área (`/api/connectors/chat/area/cliente`) | 403 | 403 | Sí |
 
 El rol no amplía lo que permite Azure: cada quien escribe con su propio token, así que un líder necesita permiso en el
 proyecto de su equipo.
