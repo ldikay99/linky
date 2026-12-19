@@ -145,7 +145,8 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
       <p className="auto__what">{flowWords(a)}</p>
       {a.falta && (
         <p className="hours-note hours-note--warn auto__missing">
-          <Icon name="alert" size={14} /> No puede correr todavía. {a.falta}
+          <Icon name="alert" size={14} />
+          <span>No puede correr todavía. {a.falta}</span>
           {actions.onSetup && (
             <Button size="sm" variant="secondary" onClick={actions.onSetup}>
               Completar ahora

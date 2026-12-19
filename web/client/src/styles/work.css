@@ -596,12 +596,14 @@
   color: var(--text-1);
 }
 .auto__missing {
-  flex-wrap: wrap;
   align-items: center;
   margin: 0;
 }
+.auto__missing span {
+  flex: 1;
+}
 .auto__missing .btn {
-  margin-left: auto;
+  flex: none;
 }
 .auto__foot {
   display: flex;
