@@ -313,7 +313,8 @@ sequenceDiagram
 El módulo `web/server/work/` arma sobre el mismo almacén (`web/server/store/work.ts`) tres cosas: mensajes entre personas
 y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su historial (`automations.ts`) y avisos
 (`notices.ts`). `index.ts` crea el conjunto y registra sus rutas. Los contratos de entrada y salida están en
-`web/shared/work.ts`, el mismo esquema que valida la interfaz, el asistente y el servidor.
+`web/shared/work.ts`, el mismo esquema que valida la interfaz, el asistente y el servidor; `web/shared/flowWords.ts` dice el
+flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
 
 - **Canal en vivo (`live.ts`).** `GET /api/live` es SSE, por persona. Manda `aviso` (un aviso nuevo, completo),
   `mensaje` (un mensaje nuevo con su chat), `leido` (la otra persona leyó) y `cambio` (qué lista volver a leer:
@@ -337,20 +338,38 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
   5 min, en horario laboral de Colombia, `remindUser` recuerda lo que sigue en `espera` (cada 4 h, hasta tres veces; la
   cuenta va en la ejecución). Su aviso lleva la ejecución (`ejecucion`): la interfaz la permite desde el mismo aviso con
   `POST /api/automations/runs/:id`.
-- **Cuando cambie de estado.** Cada 3 min por persona (`WATCH_MS`; `nudge` lo adelanta tras una escritura en Azure hecha
+- **Flujo de pasos.** Una automatización es `cuando` (disparador) → `si` (condiciones) → `pasos` (hasta 8, `STEP_KINDS`).
+  `itemsFor` arma las HU o Tasks del flujo: las que lo dispararon filtradas por `si`, las elegidas, o las que cumplen `si`
+  ese día (`azure find` y un filtro en memoria; «anterior» y «siguiente» salen de las fechas de los sprints). `segmentsOf`
+  junta los pasos de Azure seguidos en una sola `azure manage preview` (`azureActions` los traduce a acciones de `manage`:
+  `cambiar`, `crear_task`, `crear_hu`, `clonar`); los demás pasos van de a uno. `runSteps` los corre en orden: uno que falla
+  detiene el flujo; uno que espera permiso deja la ejecución en `espera` con `resume` (desde qué paso y con qué HU o Tasks), y
+  `settle`, al permitirlo, sigue desde ahí. Los textos llevan `{numero}`, `{titulo}`, `{estado}`, `{persona}` y `{hu}`
+  (`fillItem`).
+- **«Ver qué haría ahora» (`simulate`, `POST /api/automations/preview`).** Corre los mismos tramos en modo prueba: la vista
+  previa de Azure se arma y se borra, la hoja y el plan solo se leen, los mensajes y avisos se dicen en palabras y el pedido a
+  la IA no se lanza. Con un disparador de Azure prueba con las que hoy cumplen. No guarda nada.
+- **Disparadores de Azure.** Cada 3 min por persona (`WATCH_MS`; `nudge` lo adelanta tras una escritura en Azure hecha
   desde Linky), `watchOne` lee con `azure find` lo que mira (sus elegidas, o las del sprint en curso de quien diga) y lo
-  compara con `estados`, la fase de cada una la vez anterior, guardada cifrada en la automatización. Primero guarda lo de
-  ahora y después corre con las que cambiaron: una transición no corre dos veces, y si la persona editó la automatización
-  mientras tanto, gana su cambio.
-- **Hojas (`changeSheet`).** Sin IA: por cada HU o Task (hasta 30 por vez) lee la pestaña por el puente con `buscar`, toma
+  compara con `estados`, la fase de cada una la vez anterior, guardada cifrada en la automatización: «cambia de estado» corre
+  con las que pasaron al estado elegido, «me asignan o crean una» con las que no estaban. «Se incumple una regla» lee
+  `report rules` cada 30 min (`RULES_MS`) y compara con `fallas`, las Tasks que incumplían cada regla la vez anterior.
+  Primero guarda lo de ahora y después corre: lo mismo no corre dos veces, y si la persona editó la automatización mientras
+  tanto, gana su cambio. «Empieza o termina un sprint» guarda las fechas de los sprints (`azure board`, releídas cada 12 h) y
+  con ellas `nextRun` pone la próxima vez, como una de hora.
+- **Modelo anterior.** Lo guardado como «cuándo» + una sola acción (`hacer`) se lee en pasos (`upgradeDraft` y
+  `upgradeStored`, también al recibirlo por la API o el asistente). La migración 0022 agrega la columna `modelo` y, al
+  arrancar, `recover()` llama a `store.upgradeWork`, que vuelve a cifrar en pasos lo de cada persona (las copias compartidas,
+  con la clave de quien comparte).
+- **Hojas (`stepSheet`).** Sin IA: por cada HU o Task (hasta 30 por vez) lee la pestaña por el puente con `buscar`, toma
   las filas cuya columna contiene su número o título y arma las celdas con `{numero}`, `{titulo}` y `{estado}`. La vista
   previa y la escritura son las del puente (`sheets.prepare` y `sheets.apply`, con la huella y la revisión de que la fila
   no cambió); la que espera permiso guarda su id y su huella.
-- **Plan del área (`changePlan`, `changeTabs`).** Sin IA. `sheets.planOf` lee completa la pestaña de la persona con el formato del
+- **Plan del área (`stepPlan`, `stepTabs`).** Sin IA. `sheets.planOf` lee completa la pestaña de la persona con el formato del
   líder; `puente/plan.ts` la compara con sus Tasks del sprint y sus HU y devuelve celdas y filas nuevas (de abajo hacia arriba,
   con su fila modelo, sus fórmulas y las sumas que deben crecer). Va por `sheets.prepare`/`apply` como cualquier cambio de hoja;
   en un Excel, `excel.ts` compara el libro con el esperado (`expectedBook`). Sin estado elegido, «cuando cambie de estado» corre con
-  cualquier cambio de las Tasks propias y con las nuevas. `changeTabs` crea desde la modelo las pestañas de quien no tiene
+  cualquier cambio de las Tasks propias y con las nuevas. `stepTabs` crea desde la modelo las pestañas de quien no tiene
   (`sheets.planTab`, solo el líder); la regla de solicitudes lo hace para quien pide si sus «Reglas para la IA» lo permiten.
 - **Pedido que deja un permiso.** Si el turno programado deja tarjetas pendientes, la ejecución queda en `espera` con sus
   ids (`approvals`) y lo que muestran. Permitirla corre `decideChat`, el mismo turno de aprobación del chat (en `routes.ts`);
@@ -383,7 +402,8 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
 | `mensajes` | Con quién puede hablar la persona, lo último de cada chat y lo que falta por leer; o la conversación con una persona | No |
 | `mensaje_enviar` | Escribe a otra persona de Linky a nombre de quien conversa | Tarjeta; en modo Acceso total, no |
 | `automatizaciones` | Las automatizaciones de la persona, su próxima vez y su historial | No |
-| `automatizacion_guardar` | Crea o cambia una automatización completa (`id` para cambiarla) | Tarjeta solo si autoriza escribir en Azure sin preguntar y su modo es Normal |
+| `automatizacion_guardar` | Crea o cambia una automatización completa, con su flujo de pasos (`id` para cambiarla) | Tarjeta si autoriza escribir sin preguntar o si escribe a otras personas, y su modo es Normal |
+| `automatizacion_probar` | Lo que haría ahora una automatización, sin escribir nada (como «Ver qué haría ahora») | No |
 | `automatizacion_borrar` | Borra una automatización (pausarla es guardarla con `activa` en `false`) | Tarjeta en cualquier modo |
 | `automatizacion_ejecutar` | Corre una automatización ya, sin esperar su hora | No; un cambio en Azure pide permiso como a su hora |
 | `automatizacion_permitir` | Aplica o descarta una ejecución que espera permiso (`automatizaciones` las lista en `esperanPermiso`) | Aplicar: tarjeta en cualquier modo; descartar, no |
@@ -392,14 +412,14 @@ y solicitudes al líder (`people.ts`, `requests.ts`), automatizaciones con su hi
 | `plantilla_guardar` | Guarda una automatización propia como plantilla; `compartir`, con su equipo | Tarjeta solo si la comparte y su modo es Normal |
 
 Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una automatización no recibe
-`automatizacion_guardar`, `automatizacion_borrar`, `automatizacion_ejecutar`, `automatizacion_permitir`, `plantilla_usar` ni
-`plantilla_guardar`.
+`automatizacion_guardar`, `automatizacion_probar`, `automatizacion_borrar`, `automatizacion_ejecutar`, `automatizacion_permitir`,
+`plantilla_usar` ni `plantilla_guardar`.
 
 - **Plantillas (`templates.ts`).** Las de fábrica son datos del servidor (`FACTORY`, con id `fabrica:…`), filtradas por rol,
   modo `multi` y si hay IA; no se cambian ni se borran. Las propias van en `automation_templates`, cifradas con la clave de
   su dueña. Compartir una crea una copia por persona del equipo en `automation_template_shares`, cifrada con la clave de quien
   comparte; se rehacen al cambiarla y, al listar, cada pocos minutos (para quien entró al equipo después). Una copia solo
-  vale si quien la compartió sigue siendo su líder. En la interfaz, «Usar» abre el editor con el borrador de la plantilla y
+  vale si quien la compartió sigue siendo su líder. En la interfaz, «Usar» abre el constructor con el borrador de la plantilla y
   al guardar lo manda a `/use` como `draft`; el asistente la usa tal cual (con `dia` y `hora` si le faltan). Las dos pasan
   por `automations.save` con el id de la plantilla (`plantilla` en la automatización: así se sabe que «ya la usas»).
 
@@ -500,7 +520,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/config.ts` | Configuración por variables de entorno, validada al arrancar |
 | `server/security/` | Sesiones, CSRF y roles (`auth.ts`), cuentas y bloqueo (`accounts.ts`, `password.ts`), gestión de personas (`admin.ts`), claves y cifrado (`crypto.ts`), auditoría de accesos a secretos (`secretAccess.ts`) |
 | `server/store/` | Interfaz `Store` con SQLite y PostgreSQL, cifrado de columnas (`sealed.ts`), migraciones (`migrate.ts`), mensajes, automatizaciones y avisos (`work.ts`), la clave maestra contra la base: testigo, muestra, registro de lo cifrado y limpieza (`keyCheck.ts`), filas que no abren con la clave actual, que las lecturas omiten (`unreadable.ts`) |
-| `server/work/` | Mensajes entre personas y solicitudes al líder (`people.ts`), automatizaciones y su reloj (`automations.ts`, `when.ts`, `azureWork.ts`), regla del líder para las solicitudes (`leaderRule.ts`, `requestRule.ts`), avisos (`notices.ts`) y canal en vivo `/api/live` (`live.ts`); `index.ts` lo arma y registra sus rutas |
+| `server/work/` | Mensajes entre personas y solicitudes al líder (`people.ts`), automatizaciones por pasos y su reloj (`automations.ts`, `when.ts`, `azureWork.ts`), regla del líder para las solicitudes (`leaderRule.ts`, `requestRule.ts`), avisos (`notices.ts`) y canal en vivo `/api/live` (`live.ts`); `index.ts` lo arma y registra sus rutas |
 | `server/reminders/` | Recordatorios del registro diario: planificador con reloj inyectable que se detiene con el servidor (`reminders.ts`) y rutas (`routes.ts`); revisa a cada persona con el comando `reminders` del núcleo |
 | `server/chat/`, `server/ai/`, `server/memory/` | Turnos del chat y resumen del historial (`engine.ts`), turnos en curso (`jobs.ts`), acciones directas sin proveedor de IA (`local.ts`), proveedores de IA, instrucciones del modelo (`system.ts`, `knowledge.ts`) y qué herramientas y reglas lleva cada mensaje (`select.ts`, `vectors.ts`), memoria por persona (`memory.ts`) y lo hablado en sus otros chats (`otherChats.ts`) |
 | `server/uso/` | [Uso responsable](#uso-responsable): servicio (`index.ts`), revisiones cortas con el modelo (`revision.ts`), texto de lo que sale (`salientes.ts`, `legible.ts`), marcas y recortes de lo que entra (`datos.ts`), topes (`topes.ts`), lo que usa cada turno (`turno.ts`) y rutas (`routes.ts`) |
@@ -513,7 +533,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/azure.ts` | Panel de Azure: tablero, detalle, cambios con vista previa y solicitudes al líder (que llegan a Mensajes) |
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts`, `server/mantenimiento.ts` | Herramientas del operador: cuentas (`npm run web:cuentas`) y filas que no abren con la clave maestra (`npm run web:mantenimiento -- ilegibles`, en seco salvo `--si`) |
-| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones, avisos y eventos de `/api/live`); documentos, sus colores, formatos y la geometría de las gráficas en `documents.ts` y lo que lo acompaña |
+| `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones por pasos, avisos y eventos de `/api/live`) y el flujo en palabras en `flowWords.ts`; documentos, sus colores, formatos y la geometría de las gráficas en `documents.ts` y lo que lo acompaña |
 | `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de cualquier archivo (`features/viewer/`), tarjeta de los documentos que arma Linky, personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).

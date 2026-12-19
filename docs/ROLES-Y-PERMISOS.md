@@ -53,8 +53,8 @@ sin líder y él sin etiqueta.
 | Asignar a otra persona | No | A su equipo | A cualquiera |
 | Pedirle algo a su líder (solicitud en Mensajes; `/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
 | Mensajes con otra persona de Linky (solo modo `multi`) | Sí | Sí | Sí |
-| Automatizaciones: recordar, pedirle algo al asistente o cambiar HU y Tasks propias | Sí | Sí | Sí |
-| Automatizaciones: cambiar HU y Tasks de otra persona, o cerrarlas | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Automatizaciones: avisar, pedirle algo al asistente o pasos de Azure sobre lo propio | Sí | Sí | Sí |
+| Automatizaciones: pasos sobre lo de otra persona, crear o clonar HU, o cerrar | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
 | Automatizaciones que atienden solicitudes del equipo (regla del líder, solo modo `multi`) | No | Sí | Sí |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
@@ -105,23 +105,26 @@ Mensajes uno a uno entre las personas de Linky. Existen en modo `multi`; en `sin
 
 ## Automatizaciones
 
-Una automatización es «cuándo» y «qué hacer». **Cuándo**: un día y hora, ciertos días de la semana (con la opción de saltar
-los festivos de Colombia), cuando una HU o Task cambia de estado o cuando llega una solicitud del equipo. **Qué hacer**:
-recordar un texto, cambiar HU y Tasks (elegidas por id, las que cumplan un filtro el día que corra o las que cambiaron de
-estado), escribir en una hoja de cálculo vinculada sin IA, mantener la pestaña propia del plan del área, crear las pestañas del
-plan (líder), pedirle algo al asistente, o atender solicitudes con los criterios del líder. Puede tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
+Una automatización es un flujo de pasos: **Cuando** (a una hora, una vez o ciertos días de la semana sin festivos; cuando una
+HU o Task cambia de estado; cuando aparece una nueva; cuando empieza o termina un sprint; cuando una Task empieza a incumplir
+una regla del área; o cuando llega una solicitud del equipo) → **Si** (a cuáles: unas elegidas o las que cumplan tipo,
+estado, persona, sprint, etiqueta, título y fecha) → **Entonces** (hasta 8 pasos en orden, de Azure, hojas, avisos o IA). Puede
+tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 
 | Automatización | Usuario | Líder | Admin |
 |---|---|---|---|
-| Recordar o pedirle algo al asistente | Sí | Sí | Sí |
-| Cambiar HU y Tasks propias (filtro «propias» o sus ids) | Sí | Sí | Sí |
-| Cambiar HU y Tasks de otra persona, o cerrarlas | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
-| Correr cuando cambie de estado una HU o Task propia | Sí | Sí | Sí |
-| Correr cuando cambie de estado una de otra persona | No | Sí, de su equipo | Sí |
+| Recordar, escribirle a su líder o a la persona de una HU o Task, pedirle algo al asistente | Sí | Sí | Sí |
+| Pasos de Azure sobre lo propio: estado, entregar, mover, fechas u horas, crear una Task bajo su HU, comentar, etiquetas, asignárselas a sí misma | Sí | Sí | Sí |
+| Pasos de Azure sobre lo de otra persona, asignar a otra persona y cerrar | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Crear o clonar HU (también al empezar un sprint) | No: se le pide al líder | Sí | Sí |
+| Correr cuando cambie de estado o aparezca una HU o Task propia, o cuando una propia incumpla una regla del área | Sí | Sí | Sí |
+| Correr cuando cambie de estado o aparezca una de otra persona | No | Sí, de su equipo | Sí |
+| Escribirle a todo su equipo | No | Sí | Sí |
 | Escribir en una hoja de cálculo vinculada por cada HU o Task | Sí, en lo que su hoja le deja cambiar | Sí | Sí |
 | Atender solicitudes del equipo con la regla del líder (solo `multi`) | No | Sí | Sí |
 | Mantener su pestaña del plan del área | Sí | Sí | Sí |
-| Crear desde la pestaña modelo las pestañas del plan de su equipo | No | Sí | Sí |
+| Crear desde la pestaña modelo las pestañas del plan de su equipo; la «Revisión Azure» del equipo | No | Sí | Sí |
+| «Ver qué haría ahora» (vista previa sin escribir) | Sí, con lo que su rol puede guardar | Sí | Sí |
 | Ver las «Reglas para la IA» de su líder (solo lectura) | Sí, en su chat con el líder | Las de su líder | No aplica |
 | Plantillas: usar las de fábrica de su rol, guardar, editar y borrar las propias | Sí | Sí | Sí |
 | Plantillas: compartir las propias (su equipo las ve y las usa, no las cambia; solo `multi`) | No | Con su equipo | Con todas las personas |
@@ -130,9 +133,11 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
 
 **Cuándo pide permiso**
 
-- **Cambios en Azure.** Usan la misma vista previa y las mismas reglas de la tabla de [modos de permiso](#modos-de-permiso-web)
-  que el chat y el panel: en modo Normal pide permiso para lo que la tabla marca como riesgoso; en Acceso total no pide.
-  Las automatizaciones no borran.
+- **Cambios en Azure.** Los pasos de Azure seguidos van en una sola vista previa, con las mismas reglas de la tabla de
+  [modos de permiso](#modos-de-permiso-web) que el chat y el panel: en modo Normal pide permiso para lo que la tabla marca
+  como riesgoso; en Acceso total no pide. Al permitirlo, siguen los pasos que faltan. Las automatizaciones no borran.
+- **Mensajes.** Un paso «Escribirle a alguien» lo autoriza la persona al guardar la automatización (el asistente lo muestra en
+  su tarjeta y pregunta): a su hora llega como mensaje automático en Linky.
 - **«Aplicar sin preguntarme».** La persona lo autoriza al crear la automatización, y entonces se aplica sin preguntar,
   aunque su modo sea Normal. Autorizarlo es decisión de la persona: cuando lo guarda el asistente, la tarjeta lo muestra.
 - **HU o Task que cambió.** Si una HU o Task elegida ya no está en la fase en que estaba al programarla o la tiene otra
@@ -140,7 +145,7 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
   cambió después de la propuesta.
 - **Lo que espera permiso.** Se decide en **Esperan tu permiso** o en el chat (`automatizacion_permitir`, con tarjeta en
   cualquier modo). Linky lo recuerda cada 4 horas en horario laboral (lunes a viernes de 7 a 18, sin festivos), hasta tres
-  veces. Editar una automatización que cambia HU o Tasks descarta la propuesta que esperaba.
+  veces. Editar una automatización descarta la propuesta que esperaba.
 - **Hoja de cálculo.** La vista previa del puente (antes y después de cada celda, los límites de la pestaña) se arma a su
   hora. En modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se escribe. Al aplicar, el puente
   no escribe si la fila cambió desde la vista previa.
@@ -237,7 +242,8 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Plan del día (varios items), horas del día, Ripor, Google Chat, hojas de cálculo | Pide permiso | Aplica |
 | Comentar en una HU o Task (un comentario propio, solo ese cambio) | Aplica | Aplica |
 | Mensaje a otra persona de Linky (`mensaje_enviar`, lo escribe el asistente) | Pide permiso | Aplica |
-| Guardar una automatización | Aplica | Aplica |
+| Guardar una automatización | Aplica; si escribe a otras personas, pide permiso | Aplica |
+| Ver qué haría una automatización (`automatizacion_probar`, solo lectura) | Aplica | Aplica |
 | Guardar una automatización que escribirá en Azure sin preguntar (autorizada por la persona, o regla del líder en modo `crear`) | Pide permiso | Aplica |
 | Borrar una automatización (`automatizacion_borrar`) | Pide permiso | Pide permiso |
 | Permitir lo que una automatización dejó esperando (`automatizacion_permitir`); no permitirlo aplica | Pide permiso | Pide permiso |

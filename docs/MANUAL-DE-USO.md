@@ -587,7 +587,7 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
   **Retirar** la tuya.
 - **Cómo la atiende el líder.** La tarjeta de la solicitud tiene:
   - **Hacerlo con Linky**: el asistente abre con el pedido escrito. Cuando quede en Azure, se marca como hecha.
-  - **Automatizar**: abre el editor de una automatización **Atender solicitudes de mi equipo** con criterios de ejemplo
+  - **Automatizar**: abre el constructor con **Llega una solicitud › Atender la solicitud** y criterios de ejemplo
     (ver [Automatizaciones](#automatizaciones)).
   - **Rechazar** y **Marcar hecha**, con una **Respuesta (opcional)**.
 
@@ -597,55 +597,92 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
 ## Automatizaciones
 
 <p align="center">
-  <img src="assets/web-automatizaciones.png" alt="Automatizaciones con su próxima vez y su historial" width="720">
+  <img src="assets/web-automatizaciones.png" alt="Constructor de automatizaciones: Cuando, Si y los pasos de Entonces como tarjetas conectadas" width="720">
 </p>
 
-Una automatización hace algo a una hora que eliges, o cuando llega una solicitud. Está en **Automatizaciones** (barra
-lateral): arriba **Esperan tu permiso**, luego **Las tuyas** y **Plantillas**.
+Una automatización es un flujo de pasos: **Cuando** pasa algo → **Si** se cumplen unas condiciones → **Entonces** Linky
+hace una o varias acciones, en orden. Está en **Automatizaciones** (barra lateral): arriba **Esperan tu permiso**, luego
+**Las tuyas** y **Plantillas**. El flujo se ve como tarjetas conectadas y arriba una frase lo dice entero, por ejemplo:
+«Cada viernes a las 17:00, menos festivos, tus Tasks en curso con entrega ese día → Entregarlas y poner al día tu pestaña
+del plan del área.»
 
-**Plantillas.** Cada una tiene **Usar** a la vista: abre el editor ya lleno con la plantilla; la revisas, cambias lo que
-quieras y **Guardar y activar** la deja como tuya. Si le falta algo (una que corre una sola vez y su hora ya pasó), queda
-marcado en el editor. Las que ya usaste dicen **Ya la usas**.
+**Plantillas.** Cada una tiene **Usar** a la vista: abre el constructor ya lleno con la plantilla; la revisas, cambias lo
+que quieras y **Guardar y activar** la deja como tuya. Si le falta algo (una que corre una sola vez y su hora ya pasó),
+queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
 
 - **De fábrica**: las trae Linky según tu rol (las de líder solo para líder y admin; las que usan IA, con un proveedor
-  conectado). Se usan y se duplican; no se cambian ni se borran.
+  conectado). Se usan y se duplican; no se cambian ni se borran. Entre ellas: **Arrancar mis Tasks del día**, **Entregar
+  las Tasks del día con aviso**, **Avisarme si una Task se vence**, **Avisarme si falta evidencia** y, para líder,
+  **Clonar mis HU al iniciar el sprint**.
 - **Tus plantillas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica
-  o de tu líder, que abre el editor de la plantilla con su nombre y una descripción. Las tuyas se usan, se editan, se
+  o de tu líder, que abre el constructor de la plantilla con su nombre y una descripción. Las tuyas se usan, se editan, se
   duplican y se borran (lo creado con ellas se queda).
 - **De tu líder**: un líder (o admin) elige **Compartir con mi equipo** en una suya; su equipo la ve con su nombre, la
   usa y la duplica, pero no la cambia. **Dejar de compartir** la quita a todos. Si alguien deja el equipo, deja de verla.
 
-| Tipo | Qué hace | Ejemplo |
-|---|---|---|
-| **Recordarme algo** | Un aviso con el texto que escribes | Revisar las Tasks con entrega hoy |
-| **Mover o cambiar HU y Tasks** | Cambia estado, sprint, persona, etiquetas o agrega un comentario a las HU o Tasks que cumplan lo que eliges | Pasar a En curso las Tasks que empiezan hoy |
-| **Actualizar una hoja de cálculo** | Sin IA: por cada HU o Task, busca las filas donde una columna tenga su número (o su título) y pone los valores que digas. La hoja se vincula antes en **Conectores › Google › Hojas de cálculo** | Poner la columna Avance en 2 cuando una Task pase a Entregado |
-| **Pedirle algo a Linky** | Corre como un chat más, con tus mismos permisos | Un resumen del sprint los lunes |
-| **Atender solicitudes de mi equipo** | Solo líder, admin y owner. Revisa cada solicitud con tus criterios y tus **Reglas para la IA** | Crear la HU o la Task si dice qué se necesita, cómo se sabrá que quedó listo y para cuándo |
-| **Mantener mi pestaña del plan** | Sin IA: pone al día tu pestaña del [plan del área](#plan-de-trabajo-del-área) con tus HU y Tasks | Al pasar una Task a En curso, su semana queda en 3 |
-| **Crear las pestañas del plan** | Solo líder, admin y owner. Sin IA: crea desde la pestaña modelo la pestaña de quien llega a tu equipo | Cada mañana a las 7:30 |
+**Cuando (el disparador).**
 
-**Cuándo.** En **¿Cuándo?** eliges **Una vez** o **Se repite**: los días, la hora (de Colombia) y, si quieres, **Saltar
-los festivos de Colombia** y un rango con **Solo entre unas fechas** (por ejemplo, tus vacaciones). Si eliges **Una vez**
-un sábado, domingo o festivo, el editor lo dice y corre igual. Las de solicitud corren cuando llega una.
-Con **Cuando cambie de estado** eliges qué mirar (tus Tasks o HU del sprint en curso; un líder, también las de su equipo) y a
-qué estado pasan; lo que hace se aplica a las que cambiaron. **Mantener mi pestaña del plan** corre con cualquier cambio de tus
-Tasks, también cuando aparece una nueva. Linky lo revisa cada pocos minutos, y en seguida si el cambio
-lo hizo Linky; cada cambio corre una sola vez.
+| Opción | Cuándo corre |
+|---|---|
+| **A una hora** | **Una vez** (un día y una hora) o **Se repite** (los días de la semana que marques, a una hora). Salta los festivos de Colombia si lo dejas marcado |
+| **Cambia de estado** | Cuando una HU o Task tuya (líder: también de tu equipo o de una persona) pasa a un estado, y si quieres, desde otro |
+| **Me asignan o crean una** | Cuando aparece una HU o Task nueva en tu sprint: te la asignaron o la crearon |
+| **Empieza o termina un sprint** | El primer o el último día de cada sprint de tu proyecto, a la hora que digas |
+| **Se incumple una regla** | Cuando una Task tuya empieza a incumplir una regla del área: vencida (A1), sin fechas (A4), sin evidencia (E1) y las demás de una Task. Linky las revisa cada media hora |
+| **Llega una solicitud** | Solo líder, admin y owner: cuando alguien de su equipo le manda una solicitud |
+
+Los de Azure se revisan cada pocos minutos (en seguida si el cambio lo hizo Linky) y cada cambio corre una sola vez, con
+la HU o Task que lo disparó.
+
+**Si (a cuáles).** Con un disparador de Azure es opcional: filtra las que lo dispararon. Con uno de hora o de sprint dice
+a cuáles se aplica: **Elegirlas yo** (buscas y marcas HU o Tasks) o **Las que cumplan**: qué (HU, Tasks o las dos), de quién
+(tuyas; líder: de tu equipo o de una persona), con fecha (empiezan ese día, entregan ese día, vencidas), del sprint (en
+curso, anterior, siguiente o uno por nombre), en estado y, en **Más condiciones**, etiqueta, título que contiene y proyecto.
+Un paso que toca HU o Tasks necesita al menos una condición o unas elegidas.
+
+**Entonces (los pasos).** **Agregar paso** abre el catálogo; cada paso dice qué hace. Con las flechas de su tarjeta lo
+subes o lo bajas, y con la equis lo quitas (hasta 8 pasos).
+
+| Grupo | Pasos |
+|---|---|
+| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder: **Crear una HU**, **Clonar la HU a otro sprint** y **Cerrar** |
+| **Hoja** | **Poner al día mi pestaña del plan** (sin IA, ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (sin IA: en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja se vincula en **Conectores › Google › Hojas de cálculo**); líder: **Crear las pestañas del plan** |
+| **Avisar** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo); líder: **Revisión Azure del equipo** |
+| **IA** | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud**, **Atender la solicitud** |
+
+En los textos, los botones **Número**, **Título**, **Estado**, **Persona** y **Su HU** ponen los datos de cada HU o Task
+del flujo; en la frase de arriba se leen como «su número», «su título». Los pasos de Azure seguidos van en una sola vista
+previa.
+
+**Ver qué haría ahora.** Antes de guardar, arma la vista previa real con lo de hoy (qué HU o Tasks tocaría y cómo, a
+quién le escribiría) sin escribir nada. Con un disparador de Azure, prueba con las que hoy cumplen las condiciones.
+
+**Ejemplo paso a paso: entregar el viernes y avisar.**
+
+1. **Nueva automatización**. Se abre el catálogo y la tarjeta **Cuando**.
+2. En **Cuando**, **A una hora** › **Se repite**: deja solo el viernes y pon la hora 17:00.
+3. En el catálogo, **Azure › Entregar**. En **Evidencia** escribe «Artefactos:» y toca **Título**. Si quieres, pon las
+   **Horas reales**.
+4. **Agregar paso › Avisar › Recordarme**: «Entregué» y toca **Número**.
+5. Toca la tarjeta **Si**: **Las que cumplan**, **Tasks**, **Mías**, **Con fecha: Entregan ese día**, **En estado: En curso**.
+6. La frase de arriba queda: «Cada viernes a las 17:00, menos festivos, tus Tasks en curso con entrega ese día →
+   Entregarlas con la evidencia «Artefactos: su título» y recordarte: Entregué su número».
+7. **Ver qué haría ahora** muestra las Tasks que entregaría hoy y cómo quedarían. **Guardar y activar**.
 
 **Permisos.**
 
 - Los cambios en Azure se aplican sin preguntar cuando son de rutina para tu modo de permiso. Lo demás espera en
-  **Esperan tu permiso**, con **Permitir** o **No permitir**.
-- Con **Aplicar sin preguntarme** autorizas ese cambio exacto: a esa hora se aplica y Linky te avisa qué quedó. Si una HU
-  o Task ya no está como estaba al programarla (otro estado u otra persona), no la toca y te pregunta.
+  **Esperan tu permiso**, con **Permitir** o **No permitir**; al permitirlo, siguen los pasos que faltan.
+- Con **Aplicar sin preguntarme** autorizas esos cambios exactos: a su hora se aplican y Linky te avisa qué quedó. Si una
+  HU o Task elegida ya no está como estaba al programarla (otro estado u otra persona), no la toca y te pregunta.
 - En una hoja, Linky arma la vista previa con el antes y el después de cada celda; en modo Normal espera tu permiso.
 - Si un **Pedirle algo a Linky** deja una vista previa por permitir, queda en **Esperan tu permiso** con lo que hará.
 - El aviso de algo que espera permiso trae **Permitir** y **No permitir**: lo decides ahí, sin abrir el panel ni el chat.
 - Lo que espera tu permiso también lo puedes decidir en el chat («permite la automatización que quedó esperando»): Linky
   muestra la tarjeta con lo que hará. Si no lo decides, te lo recuerda cada 4 horas en horario laboral, hasta tres veces.
-- Si editas una automatización que cambia HU o Tasks, lo que esperaba tu permiso queda en **No permitida**: la próxima
-  vez corre con lo nuevo.
+- Si editas una automatización, lo que esperaba tu permiso queda en **No permitida**: la próxima vez corre con lo nuevo.
+- Cada rol hace lo suyo: un usuario automatiza sus HU y Tasks y se asigna a sí mismo; el líder, también lo de su equipo,
+  crear y clonar HU y cerrar. Lo que tu rol no permite no se guarda y el constructor lo dice.
 - Nada se borra solo.
 
 **Solicitudes (la regla del líder).** En **Tus criterios para una HU** escribes lo que debe traer una solicitud. Con **Atender también Tasks
@@ -668,14 +705,14 @@ recibe tal cual, aparte de lo que escribe la persona:
 Tu equipo ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de tu líder para tus solicitudes**). Con **Crear la
 pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su HU o su Task.
 
-**Editor.** Después de elegir el tipo, **Antes de guardar** pide un **Nombre** (opcional) y termina con **Guardar y
-activar** o **Guardar cambios**. Si hay un proveedor de IA conectado, en la parte baja de la lista puedes describirla en
-una frase y pulsar **Que Linky la cree**.
+**Desde el chat.** Si hay un proveedor de IA conectado, pídela en una frase («créame una automatización que me avise si una
+Task se vence y le escriba a mi líder»), en el chat o en **Que Linky la cree** de la lista. Linky arma el mismo flujo de
+pasos, puede probarlo como **Ver qué haría ahora** y te muestra la tarjeta con cada paso antes de guardarla.
 
 **Cada automatización.**
 
-- El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las de solicitud ni a las
-  de cambio de estado).
+- El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las que corren con un
+  disparador de Azure ni a las de solicitud: para esas, **Ver qué haría ahora** en el constructor).
 - **Más acciones**: **Editar**, **Duplicar**, **Ver historial** y **Borrar** (pide confirmación).
 - Cada ejecución queda con su estado: **En curso**, **Hecha**, **Espera tu permiso**, **Nada que cambiar**, **No se pudo**,
   **No corrió** o **No permitida**. **Abrir el chat** lleva a la conversación donde Linky la hizo.

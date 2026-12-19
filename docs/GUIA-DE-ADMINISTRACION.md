@@ -200,6 +200,10 @@ Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acc
 El equipo de un líder son las personas que el admin le pone «A cargo de» y, en Azure, lo que lleva su etiqueta. Detalle en
 [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
 
+Las automatizaciones siguen el mismo rol: un usuario arma flujos sobre lo suyo (avisos, pasos de Azure en sus HU y Tasks,
+su pestaña del plan); un líder, también sobre su equipo, crear y clonar HU, cerrar, atender solicitudes y escribirle a todo el
+equipo. Lo que el rol no permite no se guarda ([qué puede cada rol](ROLES-Y-PERMISOS.md#automatizaciones)).
+
 Ningún rol puede leer conversaciones, memoria, adjuntos, mensajes entre personas ni tokens de otra persona, ni aprobar en su nombre: están
 cifrados con claves por persona. Un admin no puede cambiar su propio rol ni desactivarse. Detalle y política de
 aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, para no depender de una sola persona.
@@ -259,6 +263,9 @@ Reglas:
 - Las copias van en `.copias-servidor/` (las tres últimas). No reemplazan a los [respaldos](#respaldos).
 - Las migraciones de la base se aplican solas al arrancar, cada una en su transacción. Una migración ya aplicada no
   se edita; si la base está en una versión más nueva que el código, la web no arranca ([migraciones](../web/README.md#migraciones)).
+- Lo que va cifrado lo pone al día Linky al arrancar. Así pasan al modelo de pasos (Cuando → Si → Entonces) las
+  automatizaciones y plantillas del modelo anterior: la columna `modelo` dice en cuál está cada una y la auditoría registra
+  `automation.upgraded`. No hay que hacer nada; mientras tanto se leen igual.
 - Corre la [verificación de seguridad](#verificación-de-seguridad) después de actualizar.
 - `npm run test:regresion` comprueba el registro del día de punta a punta (CLI, MCP y web) contra Azure y Ripor
   simulados: no toca los datos reales.
