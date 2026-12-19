@@ -42,6 +42,8 @@ export function newTrigger(tipo: DraftWhen["tipo"], was?: DraftWhen): DraftWhen 
       return { tipo, reglas: ["A1"] };
     case "solicitud":
       return { tipo };
+    case "chat":
+      return { tipo, evento: "respuesta", hilo: "revision", de: "cualquiera", contiene: "" };
   }
 }
 
@@ -74,7 +76,9 @@ export function newStep(tipo: StepKind): DraftStep {
     case "revision":
       return { tipo, publicar: false };
     case "google_chat":
-      return { tipo, texto: "", mencionar: false };
+      return { tipo, texto: "", mencionar: false, hilo: "nuevo" };
+    case "revisar_persona":
+      return { tipo, alDia: "Quedó al día. ¡Gracias!" };
     case "hoja":
       return { tipo, hoja: "", pestana: "", buscar: { columna: "Observación", contiene: "{numero}" }, poner: [{ columna: "", valor: "" }] };
     case "pestanas":

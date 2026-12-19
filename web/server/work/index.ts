@@ -24,7 +24,7 @@ export function createWork(deps: { store: Store; tenancy: Tenancy } & Omit<Autom
   const notices = createNotices(store, live);
   const people = createPeople({ store, live, notices, tenancy });
   const automations = createAutomations({ store, live, notices, people, ...rest });
-  return { live, notices, people, automations, templates: createTemplates({ store, automations, live, ai: rest.ai, tenancy, now: rest.now }) };
+  return { live, notices, people, automations, templates: createTemplates({ store, automations, live, ai: rest.ai, tenancy, now: rest.now, area: rest.area }) };
 }
 
 export function registerWorkRoutes(app: FastifyInstance, work: Work) {

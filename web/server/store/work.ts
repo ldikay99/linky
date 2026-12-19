@@ -29,6 +29,8 @@ export type AutomationBody = AutomationInput & {
   plantilla?: string;
   /** Huellas de lo ya publicado en Google Chat (no se repite el mismo día). */
   chatEnviados?: string[];
+  /** Mensajes del espacio de Google Chat ya vistos (cada uno dispara una sola vez). */
+  chatVistos?: string[];
 };
 export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
 /** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */
@@ -47,13 +49,13 @@ export type RunBody = {
   /** Un cambio de hoja que espera permiso: su vista previa y su huella. */
   sheet?: { id: string; snapshot: string };
   /** Mensajes de Google Chat que esperan permiso para publicarse: el día (para sus hilos), el espacio y cada mensaje. */
-  chat?: { day: string; espacio: string; mensajes: Array<{ para: string; texto: string; hilo?: string }> };
+  chat?: { day: string; espacio: string; mensajes: Array<{ para: string; texto: string; hilo?: string; responde?: string; menciones?: string[] }>; /** Sale por la cuenta del área si está. */ cuenta?: boolean };
   /** Pestañas del plan que esperan permiso para crearse: la hoja y, por persona, el nombre. */
   tabs?: { sheet: string; list: Array<{ persona: string; nombre: string }> };
   /** Los permisos que dejó un pedido al asistente en su chat. */
   approvals?: string[];
   /** Lo que sigue después del paso que espera permiso: desde qué paso y con qué HU o Tasks. */
-  resume?: { from: number; rows: AzureRow[] };
+  resume?: { from: number; rows: AzureRow[]; /** El mensaje de Google Chat que disparó el flujo. */ msg?: { id: string; hilo: string; autor: string; correo?: string; texto: string } };
   /** Cuántas veces se le recordó que espera permiso, y la última. */
   reminders?: number;
   remindedAt?: number;

@@ -101,6 +101,8 @@ const Env = z.object({
   LINKY_WEB_DISCO_ALERTA_PCT: z.coerce.number().int().min(50).max(99).default(85),
   /** Webhook entrante de Google Chat al que se avisan las alertas de la plataforma. Es un secreto: solo https://chat.googleapis.com. */
   LINKY_WEB_ALERTAS_CHAT_WEBHOOK: z.string().optional(),
+  /** 1: este servidor tiene Chrome o Edge y usa la cuenta del área para Google Chat (en el equipo de la persona, siempre). */
+  LINKY_WEB_CUENTA_AREA_NAVEGADOR: z.enum(["0", "1"]).default("0"),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -238,6 +240,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     // En un servidor la ventana se abriría allá, no en el equipo de la persona. En su equipo, solo para owner.
     interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && ownMachine,
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
+    /** La cuenta del área para Google Chat (sesión de su navegador, sin ventana): en el equipo de la persona o si el servidor tiene navegador. */
+    areaChatBrowser: ownMachine || e.LINKY_WEB_CUENTA_AREA_NAVEGADOR === "1",
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
     files: {
       videoSeconds: e.LINKY_WEB_VIDEO_SECONDS,

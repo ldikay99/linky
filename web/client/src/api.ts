@@ -6,6 +6,7 @@ import type { AiAddInput, AiAdminView, AiBalance, AiConnectInput, AiSettings, Ai
 import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { ReviewSettings, TeamReviewView } from "../../shared/review";
+import type { AreaChatView } from "../../shared/areaChat";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
 import type { GridHit, PageInfo } from "../../shared/fileView";
 import type { Automation, AutomationDraft, AutomationPreview, AutomationRun, AutomationTemplate, AutomationsView, TemplatesView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
@@ -199,6 +200,11 @@ export const api = {
   chatSpace: () => request<{ espacio: { nombre: string; propio: boolean; equipo: boolean } | null; puedeCompartir: boolean }>("GET", "/api/connectors/chat/space"),
   setChatSpace: (body: { enlace: string; nombre: string; equipo: boolean }) => request<{ ok: true }>("PUT", "/api/connectors/chat/space", body),
   removeChatSpace: () => request<{ ok: true }>("DELETE", "/api/connectors/chat/space"),
+  areaChat: () => request<AreaChatView>("GET", "/api/connectors/chat/area"),
+  setAreaChat: (body: { enlace: string; nombre: string }) => request<AreaChatView>("PUT", "/api/connectors/chat/area", body),
+  testAreaChat: () => request<{ ok: boolean; correo: string | null; mensajes: number; problema: string | null }>("POST", "/api/connectors/chat/area/test"),
+  loginAreaChat: () => request<AreaChatView>("POST", "/api/connectors/chat/area/login"),
+  removeAreaChat: () => request<AreaChatView>("DELETE", "/api/connectors/chat/area"),
   riporButton: () => request<{ boton: string; minutos: number; desde: number }>("POST", "/api/connectors/ripor/button", {}),
   riporButtonUsed: (desde: number) => request<{ conectado: boolean }>("GET", `/api/connectors/ripor/button?desde=${desde}`),
   connectRipor: (session: string) => request<{ ok: true }>("POST", "/api/connectors/ripor/session", { session }),

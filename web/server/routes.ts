@@ -2,6 +2,7 @@
  * Rutas de la API. Todas exigen sesión (ver auth.ts) y validan su entrada con las mismas reglas que la interfaz
  * (shared/schemas.ts); los errores salen con los mensajes de shared/messages.ts.
  */
+import path from "node:path";
 import { gunzipSync } from "node:zlib";
 import { DOC_FORMATS, type DocFormat } from "../shared/documents.js";
 import { exportDocument } from "./documents/index.js";
@@ -38,6 +39,7 @@ import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
 import { createTeamReview } from "./review.js";
 import { createGoogleChat } from "./work/googleChat.js";
+import { browserDriver, createAreaChat, type AreaDriver } from "./work/areaChat.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
 import type { AutomationDeps } from "./work/automations.js";
 import { createWork, registerWorkRoutes, type Work } from "./work/index.js";
@@ -87,7 +89,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">> & { /** Google Chat simulado. */ chatFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">> & { /** Google Chat simulado: el enlace y la cuenta del área. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -100,11 +102,15 @@ export function registerRoutes(
   watchServerErrors(app, platform);
   const jobs = createJobs();
   // Mensajes, automatizaciones y avisos. Un pedido programado corre como un chat más de la persona.
-  // Google Chat: el enlace del espacio de cada persona (el suyo o el que su líder compartió con el equipo).
-  const googleChat = createGoogleChat({ spaceOf: (u) => google.puente.chatSpaceOf(u), ...(deps.workOptions?.chatFetch ? { fetch: deps.workOptions.chatFetch, pauseMs: 0 } : {}) });
+  // Google Chat: el enlace del espacio de cada persona (el suyo o el que su líder compartió con el equipo) y la cuenta del área,
+  // que lee el espacio con la sesión de su navegador (solo donde Linky puede abrir Chrome o Edge).
+  const areaDriver = deps.workOptions?.areaDriver !== undefined ? deps.workOptions.areaDriver : config.areaChatBrowser ? browserDriver(path.join(config.dataDir, "cuenta-area")) : null;
+  const areaChat = createAreaChat({ store, driver: areaDriver, ventana: config.interactiveLogin || Boolean(deps.workOptions?.areaDriver), now: deps.workOptions?.now, log: app.log, onChange: (id) => work.live.publish(id, { tipo: "cambio", de: "google" }) });
+  const googleChat = createGoogleChat({ spaceOf: (u) => google.puente.chatSpaceOf(u), area: () => areaChat, ...(deps.workOptions?.chatFetch ? { fetch: deps.workOptions.chatFetch, pauseMs: 0 } : {}) });
   const review = createTeamReview({ store, workspaceFor: (u) => workspaces.forUser(u), publisher: (u) => googleChat.publisher(u) });
   const work: Work = createWork({
     chat: googleChat,
+    area: () => areaChat,
     store,
     tenancy: config.tenancy,
     ai,
@@ -747,6 +753,7 @@ export function registerRoutes(
   registerAzureRoutes(app, { store, workspaces, requests: work.people.requests, uso });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   review.register(app);
+  areaChat.register(app, () => work.automations.names());
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });

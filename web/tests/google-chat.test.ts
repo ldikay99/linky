@@ -90,7 +90,7 @@ describe.each(BACKENDS)("publicar en Google Chat en %s", (backend) => {
 
     const done = (await lider.browser.req("POST", `/api/automations/runs/${wait.id}`, { decision: "aplicar" })).body as unknown as AutomationRun;
     expect(done.estado).toBe("hecha");
-    expect(done.detalle[0]).toBe(`${chat.posts.length} de ${chat.posts.length} mensajes publicados en «Equipo Datos».`);
+    expect(done.detalle[0]).toBe(`${chat.posts.length} de ${chat.posts.length} mensajes publicados en «Equipo Datos», por su enlace.`);
     expect(chat.posts.length).toBe(wait.mensajes!.length);
     for (const p of chat.posts) {
       expect(p.url).toMatch(/messageReplyOption=REPLY_MESSAGE_FALLBACK_TO_NEW_THREAD$/);

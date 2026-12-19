@@ -8,6 +8,7 @@ import { useSession } from "../../state/session";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
 import { BridgeConnect, ChatSpace, Sheets } from "./Google";
+import { AreaChatAccount } from "./AreaChat";
 import { RiporButton } from "./RiporButton";
 import { GitHubSection } from "./GitHub";
 import { useEvidence } from "./Evidence";
@@ -861,6 +862,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
             </div>
           )}
           {c.id === "chat" && <LoginAction which="chat" label={c.account || c.state === "connected" ? "Cambiar el chat de reporte" : "Conectar el chat de reporte"} onDone={changed} />}
+          {c.id === "chat" && <AreaChatAccount />}
           {c.id === "dev" && <DevRepos onChange={changed} />}
           {c.id === "github" && <GitHubSection c={c} onChanged={changed} />}
           <footer className="conn__foot">

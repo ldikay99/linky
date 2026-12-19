@@ -14,12 +14,13 @@ import { expected } from "../errors.js";
 import { parse } from "../http.js";
 import type { Store, UserRow } from "../store/db.js";
 import type { TemplateBody, TemplateRow } from "../store/work.js";
+import type { AreaChat } from "./areaChat.js";
 import type { Automations } from "./automations.js";
 import type { Live } from "./live.js";
 import { nextRun } from "./when.js";
 
 type Icon = (typeof TEMPLATE_ICONS)[number];
-type Factory = { id: string; icono: Icon; titulo: string; texto: string; leader?: boolean; ai?: boolean; multi?: boolean; draft: AutomationDraft };
+type Factory = { id: string; icono: Icon; titulo: string; texto: string; leader?: boolean; ai?: boolean; multi?: boolean; /** Lee el espacio: solo si la cuenta del área está conectada. */ chat?: boolean; draft: AutomationDraft };
 
 const week = { tipo: "semanal" as const, dias: [1, 2, 3, 4, 5], saltarFestivos: true };
 const GONE = "Esa plantilla ya no existe.";
@@ -140,6 +141,31 @@ export const FACTORY: Factory[] = [
     draft: { nombre: "Revisión Azure del equipo al espacio", cuando: { ...week, hora: "08:00" }, pasos: [{ tipo: "revision", publicar: true }] },
   },
   {
+    id: "confirmar-correccion",
+    icono: "chat",
+    titulo: "Confirmar en mi hilo cuando digo que ya corregí",
+    texto: "Cuando escribes «corregí» en tu hilo de la Revisión Azure, Linky revisa tus reglas otra vez y te responde ahí si quedó al día o qué falta.",
+    chat: true,
+    draft: { nombre: "Confirmar en mi hilo cuando digo que ya corregí", cuando: { tipo: "chat", evento: "respuesta", hilo: "mios", contiene: "corregí" }, pasos: [{ tipo: "revisar_persona" }], sinPreguntar: true },
+  },
+  {
+    id: "mencion",
+    icono: "bell",
+    titulo: "Avisarme cuando me mencionan en el espacio",
+    texto: "Un aviso en Linky con quién te mencionó en Google Chat y qué dijo.",
+    chat: true,
+    draft: { nombre: "Avisarme cuando me mencionan", cuando: { tipo: "chat", evento: "mencion" }, pasos: [{ tipo: "recordar", texto: "{autor} te mencionó en Google Chat: {mensaje}" }] },
+  },
+  {
+    id: "responder-revision",
+    icono: "chat",
+    titulo: "Responder en el hilo cuando alguien de mi equipo corrige",
+    texto: "Cuando alguien de tu equipo responde en su hilo de la Revisión Azure, Linky vuelve a revisarle y le contesta ahí si quedó al día o qué le falta.",
+    leader: true,
+    chat: true,
+    draft: { nombre: "Responder en el hilo de la revisión", cuando: { tipo: "chat", evento: "respuesta", hilo: "revision", de: "equipo" }, pasos: [{ tipo: "revisar_persona" }], sinPreguntar: true },
+  },
+  {
     id: "revision",
     icono: "check",
     titulo: "Revisión Azure del equipo",
@@ -154,7 +180,7 @@ const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
 
 export type Templates = ReturnType<typeof createTemplates>;
 
-export function createTemplates(deps: { store: Store; automations: Automations; live: Live; ai: Ai; tenancy: Tenancy; now?: () => number }) {
+export function createTemplates(deps: { store: Store; automations: Automations; live: Live; ai: Ai; tenancy: Tenancy; now?: () => number; area?: () => AreaChat | undefined }) {
   const { store, automations, live } = deps;
   const now = deps.now ?? Date.now;
   const synced = new Map<string, number>();
@@ -166,9 +192,9 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   const gaps = (d: AutomationInput): TemplateGap[] => (d.cuando.tipo === "una_vez" && nextRun(d, now()) === null ? ["dia", "hora"] : []);
 
   /** La de fábrica que esta persona puede usar (por su rol, el modo del servidor y si hay IA). */
-  function factoryFor(u: UserRow) {
+  function factoryFor(u: UserRow, area: boolean) {
     const can = roleCan(u.role);
-    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)));
+    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)) && (!f.chat || area));
   }
 
   /** Su equipo: a quien tiene a cargo; un admin, a todas las personas. */
@@ -190,7 +216,8 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
       synced.set(u.id, now());
       for (const t of mine.filter((x) => x.body.compartida)) await syncShares(u, t);
     }
-    const out: AutomationTemplate[] = factoryFor(u).map((f) => {
+    const area = Boolean(await deps.area?.()?.ready());
+    const out: AutomationTemplate[] = factoryFor(u, area).map((f) => {
       const draft = automationSchema.parse(f.draft);
       return { id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta: gaps(draft), usada: used.has(`${FACTORY_PREFIX}${f.id}`) };
     });

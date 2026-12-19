@@ -81,6 +81,18 @@ export const whenSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("nueva"), objeto: z.enum(["task", "hu"]).default("task"), persona: who.default("yo") }),
   /** Cuando empieza (su primer día) o termina (su último día) un sprint, a esa hora. */
   z.object({ tipo: z.literal("sprint"), momento: z.enum(["inicia", "termina"]).default("inicia"), hora: hour }),
+  /**
+   * Cuando pasa algo en el espacio de Google Chat del área (lo lee la cuenta del área): alguien responde en un hilo, te
+   * mencionan o escriben un mensaje nuevo. Una persona mira lo suyo (sus hilos y sus menciones); un líder puede mirar los hilos
+   * de la «Revisión Azure» y solo lo que escribe su equipo. `contiene`: solo si el mensaje dice eso.
+   */
+  z.object({
+    tipo: z.literal("chat"),
+    evento: z.enum(["respuesta", "mencion", "mensaje"], { error: "Elige qué pasa en el espacio." }).default("respuesta"),
+    hilo: z.enum(["revision", "mios", "cualquiera"]).default("revision"),
+    de: z.enum(["cualquiera", "equipo"]).default("cualquiera"),
+    contiene: z.string().trim().max(200, { error: MSG.tooLong(200) }).default(""),
+  }),
   /** Cuando una Task propia empieza a incumplir una de estas reglas del área (la revisa cada tanto). */
   z.object({ tipo: z.literal("regla"), reglas: z.array(ruleCode).min(1, { error: "Elige al menos una regla." }).max(9).transform((r) => [...new Set(r)]) }),
 ]);
@@ -188,7 +200,18 @@ export const stepSchema = z.discriminatedUnion("tipo", [
    * conectada, con la cuenta del área. Si el texto usa los datos de cada HU o Task, uno por cada una. `mencionar`: a la persona
    * de cada HU o Task.
    */
-  z.object({ tipo: z.literal("google_chat"), texto: text(4_000), mencionar: z.boolean().default(false) }),
+  z.object({
+    tipo: z.literal("google_chat"),
+    texto: text(4_000),
+    mencionar: z.boolean().default(false),
+    /** responder: en el hilo del mensaje que disparó el flujo (con la cuenta del área). */
+    hilo: z.enum(["nuevo", "responder"]).default("nuevo"),
+  }),
+  /**
+   * Con «cuando alguien responde en el hilo»: vuelve a revisar las reglas del área de quien escribió (líder: alguien de su
+   * equipo; persona: ella misma) y le responde en el hilo que quedó al día o lo que sigue faltando.
+   */
+  z.object({ tipo: z.literal("revisar_persona"), alDia: z.string().trim().max(500, { error: MSG.tooLong(500) }).default("Quedó al día. ¡Gracias!") }),
   // ---- IA
   z.object({ tipo: z.literal("pedido"), texto: text(4_000), reglas: aiRulesSchema.optional() }),
   z.object({
@@ -230,13 +253,18 @@ export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" |
   pestanas: { grupo: "Hoja", titulo: "Crear las pestañas del plan", texto: "La pestaña de quien llegue a tu equipo, copiada de la pestaña modelo.", escribe: "hoja", lider: true },
   recordar: { grupo: "Avisar", titulo: "Recordarme", texto: "Un aviso para ti con el texto que escribas." },
   mensaje: { grupo: "Avisar", titulo: "Escribirle a alguien", texto: "Un mensaje en Linky a tu líder, a tu equipo, a la persona de cada HU o Task o a quien elijas." },
-  google_chat: { grupo: "Avisar", titulo: "Publicar en Google Chat", texto: "Un mensaje en el espacio de tu equipo, por su enlace o con la cuenta del área.", escribe: "chat" },
+  google_chat: { grupo: "Avisar", titulo: "Publicar en Google Chat", texto: "Un mensaje en el espacio de tu equipo, por su enlace o con la cuenta del área (también en el hilo que lo disparó).", escribe: "chat" },
+  revisar_persona: { grupo: "Avisar", titulo: "Volver a revisar y responder en el hilo", texto: "Revisa otra vez las reglas del área de quien escribió y le contesta en el hilo si quedó al día o qué sigue faltando.", escribe: "chat" },
   revision: { grupo: "Avisar", titulo: "Revisión Azure del equipo", texto: "El mensaje de cada persona y las listas para cerrar: para revisar o publicados en el espacio, cada persona en su hilo.", lider: true },
   pedido: { grupo: "IA", titulo: "Pedirle algo a Linky", texto: "Un resumen, revisar algo o preparar tu registro, con tus «Reglas para la IA»." },
   solicitud: { grupo: "IA", titulo: "Atender la solicitud", texto: "Si cumple tus criterios, prepara o crea la HU o la Task.", lider: true },
 };
 /** Datos del disparador que se pueden poner en un texto. */
 export const STEP_TOKENS = { "{numero}": "Número", "{titulo}": "Título", "{estado}": "Estado", "{persona}": "Persona", "{hu}": "Su HU" } as const;
+/** Los del mensaje de Google Chat que disparó el flujo. */
+export const CHAT_TOKENS = { "{autor}": "Quién escribió", "{mensaje}": "Su mensaje" } as const;
+/** Un texto con los datos del mensaje de Google Chat que disparó el flujo. */
+export const fillMessage = (t: string, m?: { autor: string; texto: string }) => (m ? t.replace(/\{autor\}/g, m.autor).replace(/\{mensaje\}/g, m.texto.length > 300 ? `${m.texto.slice(0, 300)}…` : m.texto) : t);
 
 /** Dónde escribe un paso: Azure, una hoja o Google Chat (la revisión, solo si se publica). */
 export const stepWrites = (s: { tipo: StepKind; publicar?: boolean }) => (s.tipo === "revision" ? (s.publicar ? "chat" : undefined) : STEP_KINDS[s.tipo].escribe);
@@ -267,6 +295,10 @@ const flow = z
     const kinds = a.pasos.map((p) => p.tipo);
     const at = (i: number) => ["pasos", i];
     if (a.cuando.tipo === "solicitud" && (kinds.length !== 1 || kinds[0] !== "solicitud")) ctx.addIssue({ code: "custom", message: "Con «cuando llegue una solicitud», el paso es atender la solicitud.", path: ["pasos"] });
+    a.pasos.forEach((p, i) => {
+      if (p.tipo === "revisar_persona" && (a.cuando.tipo !== "chat" || a.cuando.evento !== "respuesta")) ctx.addIssue({ code: "custom", message: "Volver a revisar va con «cuando alguien responde en un hilo».", path: at(i) });
+      if (p.tipo === "google_chat" && p.hilo === "responder" && a.cuando.tipo !== "chat") ctx.addIssue({ code: "custom", message: "Responder en el hilo va con un disparador de Google Chat.", path: at(i) });
+    });
     kinds.forEach((k, i) => {
       if (k === "solicitud" && a.cuando.tipo !== "solicitud") ctx.addIssue({ code: "custom", message: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] });
       if (k === "plan" && a.cuando.tipo === "cambio" && (!/^yo$/i.test(a.cuando.persona) || a.cuando.items.length || a.cuando.objeto !== "task")) ctx.addIssue({ code: "custom", message: "Tu pestaña del plan se mantiene con tus Tasks: deja «cuando cambie una Task tuya».", path: at(i) });

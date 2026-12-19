@@ -24,8 +24,8 @@ import { RUN_LABEL, flowWords, nextWords } from "./words";
 
 const clean = (a: Automation): Draft => toDraft({ nombre: a.nombre, cuando: a.cuando, si: a.si, pasos: a.pasos, activa: a.activa, sinPreguntar: a.sinPreguntar, desde: a.desde, hasta: a.hasta });
 /** ¿Se corre a mano? Las de un disparador de Azure o de solicitudes corren solas, salvo mantener el plan. */
-const manual = (a: Automation) => (["cambio", "nueva", "regla", "solicitud"].includes(a.cuando.tipo) ? a.pasos.every((p) => p.tipo === "plan") : true);
-const ATTENTIVE: Partial<Record<Automation["cuando"]["tipo"], string>> = { solicitud: "Atenta a las solicitudes", cambio: "Atenta a los cambios de estado", nueva: "Atenta a lo nuevo", regla: "Atenta a las reglas del área" };
+const manual = (a: Automation) => (["cambio", "nueva", "regla", "chat", "solicitud"].includes(a.cuando.tipo) ? a.pasos.every((p) => p.tipo === "plan") : true);
+const ATTENTIVE: Partial<Record<Automation["cuando"]["tipo"], string>> = { solicitud: "Atenta a las solicitudes", cambio: "Atenta a los cambios de estado", nueva: "Atenta a lo nuevo", regla: "Atenta a las reglas del área", chat: "Atenta a Google Chat" };
 
 function RunDetail({ run, onOpenChat }: { run: AutomationRun; onOpenChat: (id: string) => void }) {
   return (

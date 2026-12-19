@@ -16,7 +16,7 @@ const whose = (p: string | undefined, what: string) => (mine(p) ? `tus ${what}` 
 const sprintName = (s: string) => (/^actual$/i.test(s) ? "el sprint en curso" : /^siguiente$/i.test(s) ? "el sprint siguiente" : /^anterior$/i.test(s) ? "el sprint anterior" : `el sprint ${s}`);
 const dayRef = (d: DayRef, day: (ymd: string) => string) => (d === "hoy" ? "el día en que corre" : d === "siguiente_habil" ? "el día hábil siguiente" : day(d));
 /** Los datos de cada HU o Task, en palabras. */
-const tokens = (s: string) => s.replace(/\{numero\}/g, "su número").replace(/\{titulo\}/g, "su título").replace(/\{estado\}/g, "su estado").replace(/\{persona\}/g, "su persona").replace(/\{hu\}/g, "su HU");
+const tokens = (s: string) => s.replace(/\{autor\}/g, "quien escribió").replace(/\{mensaje\}/g, "su mensaje").replace(/\{numero\}/g, "su número").replace(/\{titulo\}/g, "su título").replace(/\{estado\}/g, "su estado").replace(/\{persona\}/g, "su persona").replace(/\{hu\}/g, "su HU");
 
 type W = Partial<AutomationWhen> & { tipo: AutomationWhen["tipo"] };
 
@@ -24,6 +24,14 @@ type W = Partial<AutomationWhen> & { tipo: AutomationWhen["tipo"] };
 export function whenWords(w: W, day: (ymd: string) => string): string {
   const c = w as Record<string, unknown>;
   if (w.tipo === "solicitud") return "Cuando llegue una solicitud de tu equipo";
+  if (w.tipo === "chat") {
+    const who = c.de === "equipo" ? "alguien de tu equipo" : "alguien";
+    const says = c.contiene ? ` con «${clip(String(c.contiene), 40)}»` : "";
+    if (c.evento === "mencion") return `Cuando ${who} te mencione en el espacio de Google Chat${says}`;
+    if (c.evento === "mensaje") return `Cuando ${who} escriba en el espacio de Google Chat${says}`;
+    const where = c.hilo === "mios" ? "uno de tus hilos" : c.hilo === "cualquiera" ? "un hilo" : "un hilo de la «Revisión Azure»";
+    return `Cuando ${who} responda en ${where} de Google Chat${says}`;
+  }
   if (w.tipo === "una_vez") return `El ${day(String(c.dia))} a las ${String(c.hora)}`;
   if (w.tipo === "sprint") return `${c.momento === "termina" ? "El último día de cada sprint" : "El primer día de cada sprint"} a las ${String(c.hora)}`;
   if (w.tipo === "regla") {
@@ -54,7 +62,7 @@ export function conditionsWords(s: Partial<AutomationConditions> | undefined, w:
   const si = { items: [], estados: [], fecha: "cualquiera" as const, ...s };
   if (!needs && !si.items.length && !si.estados.length && si.fecha === "cualquiera" && !si.etiqueta && !si.titulo && !si.proyecto && !si.sprint && !si.tipo) return "";
   if (si.items.length) return si.items.length > 4 ? `${si.items.length} HU o Tasks elegidas` : `${si.items.length > 1 ? "las" : "la"} ${list(si.items.map((i) => `#${i}`))}`;
-  const fromEvent = w.tipo === "cambio" || w.tipo === "nueva" || w.tipo === "regla";
+  const fromEvent = w.tipo === "cambio" || w.tipo === "nueva" || w.tipo === "regla" || w.tipo === "chat";
   const what = si.tipo === "hu" ? "HU" : si.tipo === "task" ? "Tasks" : fromEvent ? ((w as { objeto?: string }).objeto === "hu" ? "HU" : "Tasks") : "HU y Tasks";
   const parts: string[] = [];
   if (si.estados.length) parts.push(list(si.estados.map((e) => FASES[e])));
@@ -123,7 +131,9 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
     case "revision":
       return s.publicar ? "Publicar la «Revisión Azure» del equipo en el espacio de Google Chat, cada persona en su hilo" : "Armar la «Revisión Azure» del equipo (vista previa; no publica)";
     case "google_chat":
-      return `Publicar en Google Chat${s.mencionar ? ", mencionando a la persona de cada una," : ""}: «${clip(tokens(str("texto")), 80)}»`;
+      return `${s.hilo === "responder" ? "Responder en el hilo de Google Chat" : "Publicar en Google Chat"}${s.mencionar ? (s.hilo === "responder" ? ", mencionando a quien escribió," : ", mencionando a la persona de cada una,") : ""}: «${clip(tokens(str("texto")), 80)}»`;
+    case "revisar_persona":
+      return "Volver a revisar las reglas de quien escribió y responderle en el hilo si quedó al día o qué le falta";
     case "pedido":
       return `Pedirle a Linky: ${clip(str("texto"))}`;
     case "solicitud":

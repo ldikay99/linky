@@ -7,9 +7,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AzureBoard, SessionInfo } from "../../../../shared/protocol";
 import type { SheetsView } from "../../../../shared/puente";
+import type { AreaChatView } from "../../../../shared/areaChat";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
-import { MAX_STEPS, RULE_TRIGGERS, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, stepNeedsItems, stepWrites, type AutomationDraft, type AutomationPreview, type PersonRef, type RuleTrigger, type StepKind, type WorkPhase } from "../../../../shared/work";
+import { CHAT_TOKENS, MAX_STEPS, RULE_TRIGGERS, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, stepNeedsItems, stepWrites, type AutomationDraft, type AutomationPreview, type PersonRef, type RuleTrigger, type StepKind, type WorkPhase } from "../../../../shared/work";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
@@ -40,20 +41,22 @@ const STEP_ICON: Record<StepKind, IconName> = {
   mensaje: "chat",
   revision: "check",
   google_chat: "message",
+  revisar_persona: "check",
   pedido: "chat",
   solicitud: "inbox",
 };
-type TriggerChoice = "hora" | "cambio" | "nueva" | "sprint" | "regla" | "solicitud";
+type TriggerChoice = "hora" | "cambio" | "nueva" | "sprint" | "regla" | "chat" | "solicitud";
 const TRIGGERS: Array<{ id: TriggerChoice; icon: IconName; title: string; text: string; leader?: boolean }> = [
   { id: "hora", icon: "clock", title: "A una hora", text: "Una vez, o ciertos días de la semana (sin festivos)." },
   { id: "cambio", icon: "boards", title: "Cambia de estado", text: "Una HU o Task tuya o de tu equipo pasa a un estado." },
   { id: "nueva", icon: "plus", title: "Me asignan o crean una", text: "Aparece una HU o Task nueva en el sprint." },
   { id: "sprint", icon: "calendar", title: "Empieza o termina un sprint", text: "Su primer o último día, a la hora que digas." },
   { id: "regla", icon: "alert", title: "Se incumple una regla", text: "Una Task tuya se vence, queda sin fechas o sin evidencia." },
+  { id: "chat", icon: "message", title: "Pasa algo en Google Chat", text: "Te responden en un hilo, te mencionan o escriben en el espacio del área." },
   { id: "solicitud", icon: "inbox", title: "Llega una solicitud", text: "Alguien de tu equipo te pide una HU o una Task.", leader: true },
 ];
 const choiceOf = (w: DraftWhen): TriggerChoice => (w.tipo === "una_vez" || w.tipo === "semanal" ? "hora" : w.tipo);
-const EVENT = new Set(["cambio", "nueva", "regla"]);
+const EVENT = new Set(["cambio", "nueva", "regla", "chat"]);
 
 /** Un grupo de opciones con su título (sin un único campo al que apuntar). */
 function Group({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -94,12 +97,12 @@ function Toggles<T extends string | number>({ label, value, options, onChange }:
   );
 }
 
-/** Los datos de cada HU o Task que se pueden poner en un texto, con un clic. */
-function Tokens({ onAdd }: { onAdd: (t: string) => void }) {
+/** Los datos de cada HU o Task (y, con un disparador de Google Chat, los del mensaje) que se pueden poner en un texto, con un clic. */
+function Tokens({ onAdd, chat }: { onAdd: (t: string) => void; chat?: boolean }) {
   return (
     <div className="flow-tokens" role="group" aria-label="Datos de cada HU o Task">
       <span className="muted small">Poner:</span>
-      {Object.entries(STEP_TOKENS).map(([t, label]) => (
+      {Object.entries({ ...(chat ? CHAT_TOKENS : {}), ...STEP_TOKENS }).map(([t, label]) => (
         <button key={t} type="button" className="flow-token" onClick={() => onAdd(t)} aria-label={`Poner ${label.toLowerCase()}`}>
           {label}
         </button>
@@ -251,6 +254,8 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const [sheets, setSheets] = useState<SheetsView | null>(null);
   /** El espacio de Google Chat donde publica (null: sin conectar; undefined: aún no se sabe). */
   const [space, setSpace] = useState<{ nombre: string } | null | undefined>(undefined);
+  /** La cuenta del área para Google Chat (lee el espacio y responde en los hilos). */
+  const [area, setArea] = useState<AreaChatView["cuenta"] | undefined>(undefined);
   const [trying, setTrying] = useState(false);
   const [tryError, setTryError] = useState<string | null>(null);
   const body = useRef<HTMLFormElement>(null);
@@ -285,6 +290,23 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     };
   }, [needsSheets]);
 
+  const needsArea = (d.cuando.tipo === "chat" || d.pasos.some((p) => p.tipo === "revisar_persona" || (p.tipo === "google_chat" && p.hilo === "responder"))) && area === undefined;
+  useEffect(() => {
+    if (!needsArea) return;
+    let gone = false;
+    api.areaChat().then(
+      (v) => !gone && setArea(v.cuenta),
+      () => !gone && setArea(null),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [needsArea]);
+  const areaNote = area === null && (
+    <p className="hours-note hours-note--warn">
+      <Icon name="alert" size={14} /> Falta la cuenta del área para Google Chat: la conecta el admin o un líder en Conectores › Google Chat.
+    </p>
+  );
   const needsSpace = d.pasos.some((p) => stepWrites(p as never) === "chat") && space === undefined;
   useEffect(() => {
     if (!needsSpace) return;
@@ -346,7 +368,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     if (c === choiceOf(d.cuando)) return;
     const w = c === "hora" ? newTrigger("semanal", d.cuando) : newTrigger(c, d.cuando);
     // Atender solicitudes va solo; al salir de «llega una solicitud», su paso se quita.
-    const pasos = c === "solicitud" ? [newStep("solicitud")] : d.pasos.filter((p) => p.tipo !== "solicitud");
+    const pasos = c === "solicitud" ? [newStep("solicitud")] : d.pasos.filter((p) => p.tipo !== "solicitud" && (c === "chat" || p.tipo !== "revisar_persona")).map((p) => (c !== "chat" && p.tipo === "google_chat" && p.hilo === "responder" ? { ...p, hilo: "nuevo" as const } : p));
     if (c === "solicitud") {
       setAdding(false);
       setOpen("pasos-0");
@@ -418,6 +440,27 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
           <Toggles label="Reglas del área" value={w.reglas as RuleTrigger[]} onChange={(reglas) => setWhen({ ...w, reglas })} options={(Object.keys(RULE_TRIGGERS) as RuleTrigger[]).map((k) => ({ value: k, label: `${k} · ${RULE_TRIGGERS[k]}` }))} />
           {err("cuando.reglas") && <p className="field__error">{err("cuando.reglas")}</p>}
         </Group>
+      )}
+      {w.tipo === "chat" && (
+        <>
+          {areaNote}
+          <Group label="Qué pasa">
+            <Choice label="Qué pasa" value={w.evento ?? "respuesta"} onChange={(evento) => setWhen({ ...w, evento })} options={[{ value: "respuesta", label: "Responden en un hilo" }, { value: "mencion", label: "Me mencionan" }, { value: "mensaje", label: "Escriben en el espacio" }]} />
+          </Group>
+          <div className="form-grid">
+            {(w.evento ?? "respuesta") === "respuesta" &&
+              (can.teamView ? (
+                <Field label="En qué hilos">{(id) => <Select id={id} value={w.hilo ?? "revision"} onChange={(hilo) => setWhen({ ...w, hilo })} options={[{ value: "revision", label: "Los de la «Revisión Azure»" }, { value: "mios", label: "Los míos" }, { value: "cualquiera", label: "Cualquiera" }]} />}</Field>
+              ) : null)}
+            {can.teamView && <Field label="De quién">{(id) => <Select id={id} value={w.de ?? "cualquiera"} onChange={(de) => setWhen({ ...w, de })} options={[{ value: "cualquiera", label: "De cualquiera" }, { value: "equipo", label: "De mi equipo" }]} />}</Field>}
+            <Field label="Solo si dice" error={err("cuando.contiene")} hint="Opcional: por ejemplo «corregí».">
+              {(id) => <Input id={id} maxLength={200} value={w.contiene ?? ""} onChange={(e) => setWhen({ ...w, contiene: e.target.value })} />}
+            </Field>
+          </div>
+          <p className="field__hint">
+            {can.teamView ? "" : "Tus hilos: los que abriste, los que te mencionan o te hablan. "}Linky lee el espacio con la cuenta del área cada pocos minutos; cada mensaje corre una sola vez y nunca lo que escribiste tú o Linky. Las HU y Tasks que cite («#1234») son las del flujo.
+          </p>
+        </>
       )}
       {w.tipo === "solicitud" && <p className="field__hint">Corre cada vez que alguien de tu equipo te manda una solicitud en Mensajes. Su paso es atender la solicitud con tus criterios.</p>}
     </>
@@ -492,7 +535,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
         <Field label={label} error={e(key)} hint={opts.hint}>
           {(id) => <TextArea id={id} rows={opts.rows ?? 2} maxLength={opts.max ?? 2000} value={value ?? ""} onChange={(ev) => up({ [key]: ev.target.value })} placeholder={opts.placeholder} />}
         </Field>
-        {opts.tokens && <Tokens onAdd={(t) => up({ [key]: addToken(value, t) })} />}
+        {opts.tokens && <Tokens chat={w.tipo === "chat"} onAdd={(t) => up({ [key]: addToken(value, t) })} />}
       </>
     );
     const num = (label: string, key: string, value: number | undefined, hint?: string) => (
@@ -674,9 +717,24 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
       case "google_chat":
         return (
           <>
-            {spaceNote}
-            {text("Mensaje", "texto", p.texto, { rows: 3, max: 4000, tokens: true, placeholder: "Entregué la {numero} «{titulo}».", hint: spaceHint ?? "Si usa los datos de cada HU o Task, sale un mensaje por cada una." })}
-            <Switch checked={Boolean(p.mencionar)} onChange={(mencionar) => up({ mencionar })} label="Mencionar a la persona de cada HU o Task" />
+            {p.hilo === "responder" ? areaNote : spaceNote}
+            {w.tipo === "chat" && (
+              <Group label="Dónde">
+                <Choice label="Dónde" value={p.hilo ?? "nuevo"} onChange={(hilo) => up({ hilo })} options={[{ value: "responder", label: "En el hilo del mensaje" }, { value: "nuevo", label: "Un mensaje nuevo" }]} />
+              </Group>
+            )}
+            {text("Mensaje", "texto", p.texto, { rows: 3, max: 4000, tokens: true, placeholder: w.tipo === "chat" ? "Gracias, {autor}: ya lo reviso." : "Entregué la {numero} «{titulo}».", hint: p.hilo === "responder" ? "Sale con la cuenta del área, con tu nombre arriba." : (spaceHint ?? "Si usa los datos de cada HU o Task, sale un mensaje por cada una.") })}
+            <Switch checked={Boolean(p.mencionar)} onChange={(mencionar) => up({ mencionar })} label={w.tipo === "chat" ? "Mencionar a quien escribió" : "Mencionar a la persona de cada HU o Task"} />
+          </>
+        );
+      case "revisar_persona":
+        return (
+          <>
+            {areaNote}
+            <p className="muted small">
+              {can.teamView ? "Si quien escribió es de tu equipo, vuelve a armar su «Revisión Azure»; si eres tú, revisa tus reglas." : "Si quien escribió eres tú, vuelve a revisar tus reglas del área."} Le responde en el mismo hilo, mencionándole: que quedó al día o lo que sigue faltando. Solo lee Azure.
+            </p>
+            {text("Si quedó al día", "alDia", p.alDia, { max: 500, placeholder: "Quedó al día. ¡Gracias!" })}
           </>
         );
       case "pedido": {
@@ -742,7 +800,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     setAdding(false);
     setOpen(`pasos-${d.pasos.length}`);
   };
-  const catalog = (Object.keys(STEP_KINDS) as StepKind[]).filter((k) => k !== "solicitud" && (!STEP_KINDS[k].lider || can.teamView) && (k !== "mensaje" || multi) && (STEP_KINDS[k].grupo !== "IA" || ai));
+  const catalog = (Object.keys(STEP_KINDS) as StepKind[]).filter((k) => k !== "solicitud" && (k !== "revisar_persona" || (w.tipo === "chat" && (w.evento ?? "respuesta") === "respuesta")) && (!STEP_KINDS[k].lider || can.teamView) && (k !== "mensaje" || multi) && (STEP_KINDS[k].grupo !== "IA" || ai));
   const toggle = (key: string) => setOpen((o) => (o === key ? null : key));
   const onlyRequest = w.tipo === "solicitud";
   const trigger = TRIGGERS.find((t) => t.id === choiceOf(w));
