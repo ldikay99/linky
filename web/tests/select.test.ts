@@ -13,7 +13,7 @@ import { APPROVALS, buildToolSet, compact, pairsOf, toolDocs } from "../server/l
 import type { StoredHistory } from "../server/store/db.js";
 import type { Role } from "../shared/roles.js";
 
-const docsFor = (role: Role) => toolDocs(buildToolSet({ user: { role }, teamHours: async () => 0, requests: {}, work: {}, sheets: {} } as never));
+const docsFor = (role: Role) => toolDocs(buildToolSet({ user: { role }, teamHours: async () => 0, requests: {}, work: { automations: { google: () => ({}) } }, sheets: {} } as never));
 const DOCS = docsFor("lider");
 const said = (...texts: string[]): StoredHistory => ({ messages: texts.map((t, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: t }] })), previews: {} });
 const pick = (h: StoredHistory, extra?: string[]) => select(h, DOCS, { pairs: pairsOf, extra });

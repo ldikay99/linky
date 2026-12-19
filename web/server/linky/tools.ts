@@ -33,6 +33,7 @@ import type { Requests } from "./requests.js";
 import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
 import { SHEET_APPLY, SHEET_LABELS, SHEET_PREVIEW, SHEET_TOOLS, applySheet, isSheetTool, runSheetTool } from "./sheetTools.js";
 import { WORK_APPROVALS, WORK_LABELS, WORK_TOOLS, applyWork, isWorkTool, runWorkTool, workCard, workToolAllowed } from "./workTools.js";
+import { GOOGLE_APPROVALS, GOOGLE_LABELS, GOOGLE_TOOLS, applyGoogle, googleCard, googleToolAllowed, isGoogleTool, runGoogleTool } from "./googleTools.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
 export const LABELS: Record<string, string> = {
@@ -120,6 +121,7 @@ export const LABELS: Record<string, string> = {
   permiso_retirar: "Retirando un permiso pendiente",
   ...SHEET_LABELS,
   ...WORK_LABELS,
+  ...GOOGLE_LABELS,
   ...DOCUMENT_LABELS,
   ...FILE_LABELS,
 };
@@ -137,6 +139,7 @@ export const APPROVALS: Record<string, { previews: string[]; title: string }> = 
   [SHEET_APPLY]: { previews: [SHEET_PREVIEW], title: "Escribir en la hoja de cálculo" },
   // Sin vista previa aparte: la tarjeta sale de los datos de la propia llamada (workTools.ts).
   ...Object.fromEntries(Object.entries(WORK_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
+  ...Object.fromEntries(Object.entries(GOOGLE_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
 };
 
 const PREVIEW_TOOLS = new Set(Object.values(APPROVALS).flatMap((a) => a.previews));
@@ -307,6 +310,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   if (isDocumentTool(name)) return runDocumentTool(name, input, ctx);
   if (isFileTool(name)) return runFileTool(name, input, ctx);
   if (isWorkTool(name)) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? runWorkTool(name, input, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
+  if (isGoogleTool(name)) return googleToolAllowed(name, ctx.work) ? runGoogleTool(name, input, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (isSheetTool(name)) out = await runSheetTool(name, input, ctx);
   else if (name === "azure_day_preview") {
     // Misma regla y mismo JSON de error que el CLI (con el comando que sigue), sin lanzar el proceso.
@@ -504,7 +508,7 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
 }
 
 /** La tarjeta de cualquier escritura que pide el modelo. */
-export const cardFor = async (name: string, ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> => (WORK_APPROVALS[name] ? workCard(name, input, ctx) : approvalCard(name, ctx.history, input));
+export const cardFor = async (name: string, ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> => (WORK_APPROVALS[name] ? workCard(name, input, ctx) : GOOGLE_APPROVALS[name] ? googleCard(name, input, ctx) : approvalCard(name, ctx.history, input));
 
 /**
  * Ejecuta una escritura YA permitida por la persona (clic en Permitir, o su modo de permiso). Corre hasta el final aunque se cierre la
@@ -523,6 +527,7 @@ async function writeApproved(name: string, approval: Record<string, unknown>, tu
   const denied = await roleDenies(name, ctx, approval);
   if (denied) return { ok: false, text: `No se escribió nada: ${denied}` };
   if (WORK_APPROVALS[name]) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? applyWork(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
+  if (GOOGLE_APPROVALS[name]) return googleToolAllowed(name, ctx.work) ? applyGoogle(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
   const { shownPreview, ...input } = approval;
   if (CARDS[name] && typeof shownPreview === "string" && ctx.history.taskCards) return applyCard(name, shownPreview, input, ctx);
@@ -814,5 +819,6 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   for (const w of DOCUMENT_TOOLS) add(w.name, w.description, w.schema);
   if (ctx.sheets) for (const w of SHEET_TOOLS) add(w.name, w.description, w.schema);
   for (const w of WORK_TOOLS) if (workToolAllowed(w.name, ctx.work, Boolean(ctx.requests))) add(w.name, w.description, w.schema);
+  for (const w of GOOGLE_TOOLS) if (googleToolAllowed(w.name, ctx.work)) add(w.name, w.description, w.schema);
   return set;
 }

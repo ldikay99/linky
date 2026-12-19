@@ -67,9 +67,9 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
   {
     name: "automatizacion_guardar",
     description:
-      "Crea o cambia una automatización: un flujo Cuando → Si → Entonces. cuando: una_vez, semanal, cambio (una HU o Task pasa a un estado), nueva (le asignan o aparece una), sprint (empieza o termina), regla (una Task empieza a incumplir A1, A4, E1…), chat (en el espacio de Google Chat, leído con la cuenta del área: respuesta en un hilo, mencion o mensaje; sus HU o Tasks son las que cita el mensaje) o solicitud (líder). " +
+      "Crea o cambia una automatización: un flujo Cuando → Si → Entonces. cuando: una_vez, semanal, cambio (una HU o Task pasa a un estado), nueva (le asignan o aparece una), sprint (empieza o termina), regla (una Task empieza a incumplir A1, A4, E1…), chat (en el espacio de Google Chat, leído con la cuenta del área: respuesta en un hilo, mencion o mensaje; sus HU o Tasks son las que cita el mensaje), archivo (cambia una hoja vinculada, un archivo o algo en una carpeta de Drive), correo (llega uno con ese remitente, asunto o etiqueta; los números de Task del asunto son sus Tasks) o solicitud (líder). " +
       "si: a cuáles HU o Tasks (ids elegidos, o tipo, estados, persona, sprint, etiqueta, título y fecha: inicia_hoy, entrega_hoy, vencidas); con cambio, nueva o regla filtra las que lo dispararon; con hora o sprint son las que cumplan ese día y hace falta al menos una condición. " +
-      "pasos: una o varias acciones en orden (estado, entregar, asignar, mover, fechas, crear_task, crear_hu, clonar_hu, comentar, etiquetar, cerrar, plan, hoja, pestanas, crear_sprint, cerrar_listas, recordar, mensaje, google_chat, revisar_persona, sin_tasks, informe_horas, revision, pedido, solicitud). google_chat publica en el espacio de Google Chat (con hilo responder, en el hilo del mensaje que la disparó); revisar_persona vuelve a revisar las reglas de quien respondió y le contesta en el hilo; sin_tasks recuerda a quien no tiene Tasks hoy; informe_horas da las horas de la semana, Azure contra Ripor; revision con publicar: la «Revisión Azure» del equipo al espacio, cada persona en su hilo; crear_sprint, cerrar_listas y el informe del equipo son del líder. Con chat, {autor} y {mensaje} son los del mensaje. En los textos, {numero}, {titulo}, {estado}, {persona} y {hu} son los de cada HU o Task. " +
+      "pasos: una o varias acciones en orden (estado, entregar, asignar, mover, fechas, crear_task, crear_hu, clonar_hu, comentar, etiquetar, cerrar, plan, hoja, hoja_leer, hoja_fila, pestana, pestanas, drive_crear, drive_copiar, drive_mover, drive_renombrar, drive_compartir, drive_subir, drive_buscar, drive_carpeta, correo, crear_sprint, cerrar_listas, recordar, mensaje, google_chat, revisar_persona, sin_tasks, informe_horas, revision, pedido, solicitud). google_chat publica en el espacio de Google Chat (con hilo responder, en el hilo del mensaje que la disparó); revisar_persona vuelve a revisar las reglas de quien respondió y le contesta en el hilo; sin_tasks recuerda a quien no tiene Tasks hoy; informe_horas da las horas de la semana, Azure contra Ripor; revision con publicar: la «Revisión Azure» del equipo al espacio, cada persona en su hilo; crear_sprint, cerrar_listas y el informe del equipo son del líder. Con chat, {autor} y {mensaje} son los del mensaje. En los textos, {numero}, {titulo}, {estado}, {persona} y {hu} son los de cada HU o Task; {enlace}, {nombre} y {archivo}, los del archivo del disparador o del paso anterior; {remitente} y {asunto}, los del correo que llegó; {fila:Columna}, lo leído con hoja_leer. " +
       "Usa ids reales. sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle. Antes de guardar, automatizacion_probar muestra qué haría.",
     schema: automationJson,
   },
@@ -96,8 +96,8 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
   },
   {
     name: "plantilla_usar",
-    description: "Crea con una plantilla la automatización de la persona, ya configurada y activa (queda suya y la puede cambiar). Si la plantilla dice que falta el día y la hora, pregúntalos y mándalos.",
-    schema: object({ id: str("ID de la plantilla (de plantillas)."), dia: str("YYYY-MM-DD, solo si falta."), hora: str("HH:MM, solo si falta o si la persona pide otra hora.") }, ["id"]),
+    description: "Crea con una plantilla la automatización de la persona, ya configurada y activa (queda suya y la puede cambiar). Si la plantilla dice que falta el día y la hora, la carpeta de Drive o la hoja, pregúntalos y mándalos.",
+    schema: object({ id: str("ID de la plantilla (de plantillas)."), dia: str("YYYY-MM-DD, solo si falta."), hora: str("HH:MM, solo si falta o si la persona pide otra hora."), carpeta: str("Enlace de la carpeta de Drive, solo si falta."), hoja: str("Nombre o enlace de la hoja o archivo, solo si falta.") }, ["id"]),
   },
   {
     name: "plantilla_guardar",
@@ -113,9 +113,15 @@ export function workToolAllowed(name: string, work: Work | undefined, multi: boo
   return name.startsWith("mensaje") ? multi : !work.scheduled || name === "automatizaciones" || name === "plantillas";
 }
 
+/** Lo que hace una plantilla, en palabras; la que pide una carpeta o una hoja aún no está completa: se dice su flujo. */
+const queHace = (draft: unknown) => {
+  const p = automationSchema.safeParse(draft);
+  return p.success ? describe(p.data).slice(1) : [flowSentence(draft as Parameters<typeof flowSentence>[0], (d) => d)];
+};
+
 /** El día y la hora que la persona dijo para una plantilla (los demás campos no se toman del modelo). */
 const extraOf = (input: Input) => {
-  const p = WorkSchemas.templateUse.safeParse({ ...(typeof input.dia === "string" && input.dia ? { dia: input.dia } : {}), ...(typeof input.hora === "string" && input.hora ? { hora: input.hora } : {}) });
+  const p = WorkSchemas.templateUse.safeParse({ ...(typeof input.dia === "string" && input.dia ? { dia: input.dia } : {}), ...(typeof input.hora === "string" && input.hora ? { hora: input.hora } : {}), ...(typeof input.carpeta === "string" && input.carpeta ? { carpeta: input.carpeta } : {}), ...(typeof input.hoja === "string" && input.hoja ? { hoja: input.hoja } : {}) });
   if (!p.success) throw expected(firstError(p.error), 400);
   return p.data;
 };
@@ -163,7 +169,7 @@ export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise
         ok: true,
         text: JSON.stringify({
           puedeCompartir: v.comparte,
-          plantillas: v.plantillas.map((t) => ({ id: t.id, origen: t.origen, titulo: t.titulo, texto: t.texto, queHace: describe(automationSchema.parse(t.draft)).slice(1), ...(t.de ? { de: t.de } : {}), ...(t.compartida ? { compartida: true } : {}), ...(t.falta.length ? { falta: t.falta } : {}), ...(t.usada ? { yaLaUsa: true } : {}) })),
+          plantillas: v.plantillas.map((t) => ({ id: t.id, origen: t.origen, titulo: t.titulo, texto: t.texto, queHace: queHace(t.draft), ...(t.de ? { de: t.de } : {}), ...(t.compartida ? { compartida: true } : {}), ...(t.falta.length ? { falta: t.falta } : {}), ...(t.usada ? { yaLaUsa: true } : {}) })),
         }),
       };
     }
