@@ -311,9 +311,9 @@ Reglas:
 - Las copias van en `.copias-servidor/` (las tres últimas). No reemplazan a los [respaldos](#respaldos).
 - Las migraciones de la base se aplican solas al arrancar, cada una en su transacción. Una migración ya aplicada no
   se edita; si la base está en una versión más nueva que el código, la web no arranca ([migraciones](../web/README.md#migraciones)).
-- Lo que va cifrado lo pone al día Linky al arrancar. Así pasan al modelo de pasos (Cuando → Si → Entonces) las
-  automatizaciones y plantillas del modelo anterior: la columna `modelo` dice en cuál está cada una y la auditoría registra
-  `automation.upgraded`. No hay que hacer nada; mientras tanto se leen igual.
+- Lo que va cifrado lo pone al día Linky al arrancar. Así pasan al modelo de pasos con su grafo para el lienzo (nodos,
+  ramas Sí/No y aristas) las automatizaciones y plantillas de modelos anteriores: la columna `modelo` dice en cuál está cada
+  una y la auditoría registra `automation.upgraded`. No hay que hacer nada; mientras tanto se leen igual.
 - Corre la [verificación de seguridad](#verificación-de-seguridad) después de actualizar.
 - `npm run test:regresion` comprueba el registro del día de punta a punta (CLI, MCP y web) contra Azure y Ripor
   simulados: no toca los datos reales.

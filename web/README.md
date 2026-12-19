@@ -351,7 +351,7 @@ Mensajes entre personas, solicitudes al líder, automatizaciones y avisos. Módu
 | `GET /api/live` | Canal en vivo de la persona por SSE: `aviso`, `mensaje`, `leido` y `cambio` (qué lista volver a leer) |
 | `GET /api/notices` · `POST /api/notices/read` | Avisos (hasta 50) y marcarlos como leídos: todos, o los de `ids` |
 | `GET /api/people` · `GET`, `POST /api/people/:id/messages` · `POST /api/people/:id/read` | Chats y personas; conversación de 50 en 50; enviar (solo `multi`); marcar leído |
-| `GET`, `POST /api/automations` · `PUT`, `DELETE /api/automations/:id` | Listar, crear, cambiar y borrar automatizaciones (flujo Cuando → Si → Entonces; lo del modelo anterior se acepta y se pasa a pasos) |
+| `GET`, `POST /api/automations` · `PUT`, `DELETE /api/automations/:id` | Listar, crear, cambiar y borrar automatizaciones (el flujo con su grafo: disparador, nodos Si con ramas Sí/No y pasos; lo de modelos anteriores se acepta y queda en fila) |
 | `POST /api/automations/preview` | Lo que haría ahora una automatización, sin escribir nada |
 | `POST /api/automations/:id/active` · `POST /api/automations/:id/run` · `GET /api/automations/:id/runs` | Pausar o reanudar, correr ahora y su historial |
 | `POST /api/automations/runs/:id` | Decidir una ejecución que espera permiso: `aplicar` o `descartar` |

@@ -589,7 +589,7 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
   **Retirar** la tuya.
 - **Cómo la atiende el líder.** La tarjeta de la solicitud tiene:
   - **Hacerlo con Linky**: el asistente abre con el pedido escrito. Cuando quede en Azure, se marca como hecha.
-  - **Automatizar**: abre el constructor con **Llega una solicitud › Atender la solicitud** y criterios de ejemplo
+  - **Automatizar**: abre el editor con **Llega una solicitud › Atender la solicitud** y criterios de ejemplo
     (ver [Automatizaciones](#automatizaciones)).
   - **Rechazar** y **Marcar hecha**, con una **Respuesta (opcional)**.
 
@@ -599,23 +599,54 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
 ## Automatizaciones
 
 <p align="center">
-  <img src="assets/web-automatizaciones.png" alt="Constructor de automatizaciones: Cuando, Si y los pasos de Entonces como tarjetas conectadas" width="720">
+  <img src="assets/web-automatizaciones.png" alt="Editor de automatizaciones en lienzo: paleta a la izquierda, el flujo con un Si y sus ramas Sí y No al centro, la configuración del nodo a la derecha" width="720">
 </p>
 
-Una automatización es un flujo de pasos: **Cuando** pasa algo → **Si** se cumplen unas condiciones → **Entonces** Linky
-hace una o varias acciones, en orden. Está en **Automatizaciones** (barra lateral): arriba **Esperan tu permiso**, luego
-**Las tuyas** y **Plantillas**. El flujo se ve como tarjetas conectadas y arriba una frase lo dice entero, por ejemplo:
-«Cada viernes a las 17:00, menos festivos, tus Tasks en curso con entrega ese día → Entregarlas y poner al día tu pestaña
-del plan del área.»
+Una automatización es un flujo, como en n8n: un **disparador** (cuándo corre), nodos **Si** que reparten por **Sí** y por
+**No**, y los **pasos** que hace Linky. Está en **Automatizaciones** (barra lateral): arriba **Esperan tu permiso**, luego
+**Las tuyas** y **Plantillas**. **Nueva automatización** o **Editar en el lienzo** abre el editor:
 
-**Plantillas.** Cada una tiene **Usar** a la vista: abre el constructor ya lleno con la plantilla; la revisas, cambias lo
-que quieras y **Guardar y activar** la deja como tuya. Si le falta algo (una que corre una sola vez y su hora ya pasó),
-queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
+- **Arriba**: **Tu rol** y lo que puede automatizar, con **Qué puede cada rol** (la tabla de abajo); una frase con el flujo
+  entero, por ejemplo «Cada viernes a las 17:00, menos festivos, tus Tasks en curso → Si entregan ese día: entregarlas; si
+  no: recordarte…»; **Lienzo** o **Lista**, **Ver qué haría ahora** e **Historial**.
+- **Izquierda, la paleta**: **Disparadores** · **Condiciones** (el **Si**) · y los pasos, separados en **Sin IA** (hacen
+  siempre lo mismo: **Azure**, **Hojas y Drive**, **Google Chat**, **Correo**, **Avisos**) y **Con IA** (siguen tus
+  **Reglas para la IA**). Lo que tu rol no permite sale con candado y su motivo («Solo líder»); al tocarlo, Linky lo dice.
+- **Centro, el lienzo**: cada nodo se arrastra; se conecta uniendo el punto de la derecha de uno con el de la izquierda de
+  otro (un Si tiene dos: **Sí** en verde y **No** en rojo). El **+** de un nodo pone lo siguiente justo después. Rueda o
+  botones para acercar y alejar, minimapa y **Ordenar**. Con el teclado: Tab llega a cada nodo, Enter lo abre y Supr lo
+  quita. Los nodos con IA llevan la marca **IA** en violeta.
+- **Derecha, la configuración** del nodo elegido, en palabras: **Sin IA: hace siempre lo mismo** o **Con IA** con sus
+  reglas, los **datos del disparador y de los nodos anteriores** (Número, Título, Persona, Su HU, el enlace del archivo, el
+  mensaje del chat…) y **Va después de** (conectar sin arrastrar). Sin nodo elegido: nombre, **Aplicar sin preguntarme** y
+  fechas.
 
-- **De fábrica**: las trae Linky según tu rol (las de líder solo para líder y admin; las que usan IA, con un proveedor
-  conectado; las que leen Google Chat, con la cuenta del área conectada). Se usan y se duplican; no se cambian ni se borran.
+En un teléfono el flujo se ve como **Lista**: cada nodo en orden, con sus ramas **Sí** y **No** sangradas.
 
-  | Para cada persona | Para líder (además) |
+**Qué puede cada rol.**
+
+| Qué | Usuario | Líder | Admin y dueño |
+|---|---|---|---|
+| Sus HU y Tasks (estado, entregar, fechas, comentar, etiquetas, Tasks bajo su HU), sus hojas, su Drive, su correo, sus avisos y Google Chat | Sí | Sí | Sí |
+| **Pedirle algo a Linky** (IA) | Sí, si hay IA | Sí, si hay IA | Sí, si hay IA |
+| HU y Tasks de otros; asignar a otros | No | Su equipo | Todas las personas |
+| Crear, clonar y cerrar HU; crear el sprint siguiente; cerrar las listas | No: se lo pide al líder | Sí | Sí |
+| «Revisión Azure», informe de horas y pestañas del plan del equipo; atender solicitudes (IA) | No | Sí | Sí |
+| Compartir fuera del equipo, escribirle a todo el equipo, enviar como la dirección del área | No | Sí | Sí |
+| Plantillas | Usa las suyas («Para ti») | Usa todas y comparte con su equipo | Usa todas y comparte con el área |
+| Cuenta del área de Google Chat | No | La conecta | La conecta |
+| Cuentas de las personas, conectores de la plataforma y la IA | No | No | Sí |
+
+**Plantillas.** Agrupadas por rol: **Para ti** y **Para líder**; cada una dice de dónde viene (**De fábrica**, **Tuya** o
+**De** tu líder). **Usar** abre el lienzo ya lleno con la plantilla; la revisas, cambias lo que quieras y **Guardar y
+activar** la deja como tuya. Si le falta algo (una que corre una vez y su hora ya pasó, la carpeta o la hoja), queda marcado
+en su nodo. Las que ya usaste dicen **Ya la usas**. Quien no tiene equipo ve las de líder con candado, para saber qué
+pedirle.
+
+- **De fábrica**: las trae Linky según tu rol (las que usan IA, con un proveedor conectado; las que leen Google Chat, con la
+  cuenta del área conectada). Se usan y se duplican; no se cambian ni se borran.
+
+  | Para ti | Para líder (además) |
   |---|---|
   | **Arrancar mis Tasks del día**, **Entregar las Tasks del día con aviso**, **Avisarme si una Task se vence**, **Avisarme si falta evidencia**, **Avisar al espacio lo que entrego**, **Recordarme si no tengo Tasks hoy**, **Mi informe de horas de la semana**, **Confirmar en mi hilo cuando digo que ya corregí**, **Avisarme cuando me mencionan en el espacio** | **Revisión Azure del equipo al espacio cada mañana**, **Responder en el hilo cuando alguien de mi equipo corrige**, **Crear el sprint siguiente y clonar las HU de mi equipo**, **Clonar mis HU al iniciar el sprint**, **Cerrar las listas para cerrar**, **Recordar a quien de mi equipo no tiene Tasks hoy**, **Informe semanal de horas del equipo al espacio**, **Atender las solicitudes que me hacen en Google Chat** |
 
@@ -628,10 +659,9 @@ queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
   | **Actualizar el plan del área al entregar una Task** | **Marcar en la hoja del equipo lo que entregan** |
   | **Avisarme cuando cambie una hoja** | **Avisarle a mi equipo cuando cambie una hoja** |
 
-  Las que piden una carpeta o una hoja abren el constructor con ese campo marcado para llenarlo.
-- **Tus plantillas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica
-  o de tu líder, que abre el constructor de la plantilla con su nombre y una descripción. Las tuyas se usan, se editan, se
-  duplican y se borran (lo creado con ellas se queda).
+- **Tuyas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica o de tu
+  líder, que abre el editor de la plantilla (su nombre y descripción, en los ajustes del flujo). Las tuyas se usan, se
+  editan, se duplican y se borran (lo creado con ellas se queda).
 - **De tu líder**: un líder (o admin) elige **Compartir con mi equipo** en una suya; su equipo la ve con su nombre, la
   usa y la duplica, pero no la cambia. **Dejar de compartir** la quita a todos. Si alguien deja el equipo, deja de verla.
 
@@ -655,42 +685,57 @@ Lo que escribe Linky en el espacio no dispara nada. Los de hojas, archivos y cor
 cada cinco minutos (cada media hora fuera de horario) y los correos llegan con lo que el puente ya lee; la primera lectura es
 el punto de partida y cada cambio o correo corre una sola vez. Una automatización no escribe en la misma hoja que la dispara.
 
-**Si (a cuáles).** Con un disparador de Azure es opcional: filtra las que lo dispararon. Con uno de hora o de sprint dice
-a cuáles se aplica: **Elegirlas yo** (buscas y marcas HU o Tasks) o **Las que cumplan**: qué (HU, Tasks o las dos), de quién
-(tuyas; líder: de tu equipo o de una persona), con fecha (empiezan ese día, entregan ese día, vencidas), del sprint (en
-curso, anterior, siguiente o uno por nombre), en estado y, en **Más condiciones**, etiqueta, título que contiene y proyecto.
-Un paso que toca HU o Tasks necesita al menos una condición o unas elegidas.
+**Con cuáles HU o Tasks (en el disparador).** Con un disparador de Azure es opcional: filtra las que lo dispararon. Con
+uno de hora o de sprint dice a cuáles se aplica: **Elegirlas yo** (buscas y marcas HU o Tasks) o **Las que cumplan**: qué
+(HU, Tasks o las dos), de quién (tuyas; líder: de tu equipo o de una persona), con fecha (empiezan ese día, entregan ese
+día, vencidas), del sprint (en curso, anterior, siguiente o uno por nombre), en estado y, en **Más condiciones**,
+etiqueta, título que contiene y proyecto. Un paso que toca HU o Tasks necesita aquí al menos una condición, unas elegidas
+o un **Si** antes de él.
 
-**Entonces (los pasos).** **Agregar paso** abre el catálogo; cada paso dice qué hace. Con las flechas de su tarjeta lo
-subes o lo bajas, y con la equis lo quitas (hasta 8 pasos).
+**Si (Sí / No).** Reparte las HU o Tasks que le llegan: las que cumplen lo que mira (estado, fecha, de quién, etiqueta,
+título) siguen por **Sí**; las demás, por **No**. Cada salida lleva su propio camino, y una rama a la que no llega ninguna
+no corre. Hasta 4 **Si** y 12 pasos por flujo; cada nodo va después de uno solo.
+
+**Los pasos.** Cada uno dice qué hace; se agregan desde la paleta y se quitan con **Quitar este paso** (o Supr).
 
 | Grupo | Pasos |
 |---|---|
 | **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder: **Crear una HU**, **Clonar la HU a otro sprint**, **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
-| **Hoja** | **Poner al día mi pestaña del plan** (sin IA, ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (sin IA: en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja o el Excel de Drive se vincula en **Conectores › Google › Hojas de cálculo**), **Leer una fila** (sus valores quedan para los pasos siguientes), **Agregar una fila** (al final de la pestaña), **Crear una pestaña desde una modelo** (en una hoja que vinculaste tú); líder: **Crear las pestañas del plan** |
-| **Drive** | **Crear un archivo desde una plantilla** (un Doc, una hoja o un Excel, con los textos que se cambian), **Copiar un archivo**, **Mover a una carpeta**, **Renombrar**, **Compartir**, **Subir un informe o evidencia** (tu informe de horas en Excel o PDF, la evidencia de cada Task en PDF; líder: el informe de su equipo), **Buscar un archivo y su enlace**, **Crear una carpeta** |
+| **Hojas y Drive** | **Poner al día mi pestaña del plan** (ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja o el Excel de Drive se vincula en **Conectores › Google › Hojas de cálculo**), **Leer una fila** (sus valores quedan para los pasos siguientes), **Agregar una fila**, **Crear una pestaña desde una modelo** (en una hoja que vinculaste tú); **Crear un archivo desde una plantilla** (un Doc, una hoja o un Excel, con los textos que se cambian), **Copiar un archivo**, **Mover a una carpeta**, **Renombrar**, **Compartir**, **Subir un informe o evidencia** (tu informe de horas en Excel o PDF, la evidencia de cada Task en PDF; líder: el informe de su equipo), **Buscar un archivo y su enlace**, **Crear una carpeta**; líder: **Crear las pestañas del plan** |
+| **Google Chat** | **Publicar en Google Chat** (un mensaje, o uno por HU o Task, mencionando a su persona; con un disparador de Google Chat, también en el hilo del mensaje), **Volver a revisar y responder en el hilo** (con «Responden en un hilo»); líder: **Revisión Azure del equipo** (para revisar o publicada en el espacio) |
 | **Correo** | **Enviar un correo** desde tu Gmail, con un texto tuyo y, si quieres, tu informe de horas o la evidencia adjunta; líder: el informe del equipo y **Enviar como** la dirección del área (la que tiene en «Enviar como» de Gmail) |
-| **Avisar** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo), **Publicar en Google Chat** (un mensaje, o uno por HU o Task, mencionando a su persona; con un disparador de Google Chat, también en el hilo del mensaje), **Volver a revisar y responder en el hilo** (con «Responden en un hilo»), **Recordar a quien no tiene Tasks hoy** (a ti o, líder, a cada quien de tu equipo, por Linky, en el espacio o las dos) e **Informe de horas de la semana** (de lunes a hoy, Azure contra Ripor y contra la jornada; tuyo o, líder, del equipo; en un aviso o en el espacio); líder: **Revisión Azure del equipo** (para revisar o publicada en el espacio) |
-| **IA** | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud** o un disparador de Google Chat, **Atender la solicitud** |
+| **Avisos** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo), **Recordar a quien no tiene Tasks hoy** (a ti o, líder, a cada quien de tu equipo, por Linky, en el espacio o las dos) e **Informe de horas de la semana** (de lunes a hoy, Azure contra Ripor y contra la jornada; tuyo o, líder, del equipo; en un aviso o en el espacio) |
+| **IA** (con IA) | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud** o un disparador de Google Chat, **Atender la solicitud** |
 
 En los textos, los botones **Número**, **Título**, **Estado**, **Persona** y **Su HU** ponen los datos de cada HU o Task
-del flujo; en la frase de arriba se leen como «su número», «su título». Con un disparador de Google Chat, **Quién escribió** y
-**Su mensaje** ponen los del mensaje. Los pasos de Azure seguidos van en una sola vista previa.
+del flujo; en la frase de arriba se leen como «su número», «su título». Los de los nodos anteriores también: **Enlace del
+archivo** y **Nombre del archivo** (de un paso de Drive), **Fila: …** (de **Leer una fila**), **Quién escribió** y **Su
+mensaje** (de un disparador de Google Chat), **Asunto del correo**. Los pasos de Azure seguidos de una misma rama van en una
+sola vista previa.
 
-**Ver qué haría ahora.** Antes de guardar, arma la vista previa real con lo de hoy (qué HU o Tasks tocaría y cómo, a
-quién le escribiría) sin escribir nada. Con un disparador de Azure, prueba con las que hoy cumplen las condiciones.
+**Ver qué haría ahora.** Arma la vista previa real con lo de hoy sin escribir nada y la marca sobre el lienzo: el
+disparador dice con cuáles HU o Tasks corre, cada **Si** cuáles siguen por Sí y cuáles por No, y cada paso lo que haría (a
+quién le escribiría, qué cambiaría). Al tocar un nodo, su detalle completo. Con un disparador de Azure, prueba con las que
+hoy cumplen las condiciones.
 
-**Ejemplo paso a paso: entregar el viernes y avisar.**
+**Historial sobre el lienzo.** En una guardada, **Historial** (o **Ver en el lienzo** en el historial de la lista) abre
+una corrida sobre el flujo: cada nodo en verde (hecho), rojo (no se pudo), amarillo (espera tu permiso, con **Permitir** y
+**No permitir** al tocarlo) o gris (no corrió o no tenía qué hacer).
 
-1. **Nueva automatización**. Se abre el catálogo y la tarjeta **Cuando**.
-2. En **Cuando**, **A una hora** › **Se repite**: deja solo el viernes y pon la hora 17:00.
-3. En el catálogo, **Azure › Entregar**. En **Evidencia** escribe «Artefactos:» y toca **Título**. Si quieres, pon las
-   **Horas reales**.
-4. **Agregar paso › Avisar › Recordarme**: «Entregué» y toca **Número**.
-5. Toca la tarjeta **Si**: **Las que cumplan**, **Tasks**, **Mías**, **Con fecha: Entregan ese día**, **En estado: En curso**.
-6. La frase de arriba queda: «Cada viernes a las 17:00, menos festivos, tus Tasks en curso con entrega ese día →
-   Entregarlas con la evidencia «Artefactos: su título» y recordarte: Entregué su número».
-7. **Ver qué haría ahora** muestra las Tasks que entregaría hoy y cómo quedarían. **Guardar y activar**.
+**Ejemplo paso a paso: el viernes, entregar lo que vence y recordar lo demás.**
+
+1. **Nueva automatización**. Arriba, **Tu rol** dice lo que puedes automatizar; el lienzo empieza con el disparador.
+2. Toca el disparador: **A una hora › Se repite**, deja solo el viernes y pon la hora 17:00. En **Con cuáles HU o Tasks**:
+   **Tasks**, **Mías**, **En estado: En curso**.
+3. En la paleta, **Condiciones › Si (Sí / No)**: queda después del disparador. En su configuración, **Con fecha: Entregan
+   ese día**.
+4. Con el **Si** elegido, **Agregar por Sí** y en la paleta **Azure › Entregar**: en **Evidencia** escribe «Artefactos:»
+   y toca **Título**.
+5. Toca el **Si** otra vez, **Agregar por No** y **Avisos › Recordarme**: «Sigue en curso:» y toca **Número**.
+6. La frase de arriba queda: «Cada viernes a las 17:00, menos festivos, tus Tasks en curso → Si entregan ese día:
+   entregar con la evidencia «Artefactos: su título»; si no: recordarte: Sigue en curso: su número».
+7. **Ver qué haría ahora** marca en cada nodo lo que haría hoy. **Ordenar** deja el Sí arriba y el No abajo. **Guardar y
+   activar**.
 
 **Google Chat en las automatizaciones.** Se publica por el enlace del espacio (el tuyo o el que tu líder compartió), con tu
 nombre arriba y, en la revisión, cada persona en su propio hilo. Con la **cuenta del área** conectada, además se lee el espacio,
@@ -738,8 +783,8 @@ sin preguntarme**.
 - Lo que espera tu permiso también lo puedes decidir en el chat («permite la automatización que quedó esperando»): Linky
   muestra la tarjeta con lo que hará. Si no lo decides, te lo recuerda cada 4 horas en horario laboral, hasta tres veces.
 - Si editas una automatización, lo que esperaba tu permiso queda en **No permitida**: la próxima vez corre con lo nuevo.
-- Cada rol hace lo suyo: un usuario automatiza sus HU y Tasks y se asigna a sí mismo; el líder, también lo de su equipo,
-  crear y clonar HU y cerrar. Lo que tu rol no permite no se guarda y el constructor lo dice.
+- Cada rol hace lo suyo (ver **Qué puede cada rol**): lo que tu rol no permite sale en la paleta con candado y su motivo,
+  y si llega de otra parte (una plantilla, el chat), no se guarda y el editor lo dice.
 - Nada se borra solo.
 
 **Solicitudes (la regla del líder).** En **Tus criterios para una HU** escribes lo que debe traer una solicitud. Con **Atender también Tasks
@@ -767,16 +812,17 @@ pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su 
 
 **Desde el chat.** Si hay un proveedor de IA conectado, pídela en una frase («créame una automatización que me avise si una
 Task se vence y le escriba a mi líder», «cada viernes sube mi informe de horas a esta carpeta»), en el chat o en **Que Linky la
-cree** de la lista. Linky arma el mismo flujo de pasos, puede probarlo como **Ver qué haría ahora** y te muestra la tarjeta con
-cada paso antes de guardarla. Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder»,
+cree** de la lista. Linky arma el mismo flujo (con sus **Si** si hacen falta), puede probarlo como **Ver qué haría ahora** y
+te muestra la tarjeta con cada paso y su rama antes de guardarla; ya guardada, **Abrir en el lienzo** la muestra en el editor. Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder»,
 «envíale a Laura mi informe de horas en PDF» muestran la tarjeta con los nombres reales y se hacen con tu permiso, con las
 mismas reglas de rol.
 
 **Cada automatización.**
 
 - El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las que corren con un
-  disparador de Azure ni a las de solicitud: para esas, **Ver qué haría ahora** en el constructor).
-- **Más acciones**: **Editar**, **Duplicar**, **Ver historial** y **Borrar** (pide confirmación).
+  disparador de Azure ni a las de solicitud: para esas, **Ver qué haría ahora** en el editor).
+- **Más acciones**: **Editar en el lienzo**, **Duplicar**, **Guardar como plantilla**, **Ver historial** y **Borrar** (pide
+  confirmación).
 - Cada ejecución queda con su estado: **En curso**, **Hecha**, **Espera tu permiso**, **Nada que cambiar**, **No se pudo**,
   **No corrió** o **No permitida**. **Abrir el chat** lleva a la conversación donde Linky la hizo.
 - Si Linky estuvo apagado más de una hora a la hora de una automatización, no corre sola: queda en **No corrió** y decides

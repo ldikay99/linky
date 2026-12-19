@@ -787,6 +787,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0020 | `automation_templates` y `automation_template_shares` con cuerpo cifrado; la visibilidad la aplica cada consulta | Lo mismo, con `bigint` y RLS: `solo_la_persona` en las plantillas; en las compartidas, las ven quien comparte y quien recibe, y solo quien comparte escribe |
 | Migración 0021 | Sin cambios (la clase de un adjunto no tiene `CHECK`) | `html` en el `CHECK` de `files.kind` |
 | Migración 0023 | `azure_account` en `users` | Lo mismo |
+| Migración 0024 | Sin cambios de tablas: `modelo` pasa a 3 al reescribir cada automatización y plantilla con su grafo | Lo mismo |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |
