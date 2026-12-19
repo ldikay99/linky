@@ -19,7 +19,7 @@ import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import { MSG } from "../../shared/messages.js";
-import { ExcelSchemas, PUENTE, PuenteSchemas, googleCouldReach, type BridgeMode, type BridgeStatus, type BrowserLap } from "../../shared/puente.js";
+import { DriveSchemas, ExcelSchemas, PUENTE, PuenteSchemas, googleCouldReach, type BridgeMode, type BridgeStatus, type BrowserLap, type DriveFile } from "../../shared/puente.js";
 import { expected } from "../errors.js";
 import type { Workspace } from "../linky/workspace.js";
 import { randomToken, safeEqual, sha256 } from "../security/crypto.js";
@@ -46,16 +46,36 @@ export const LAPS_PER_MINUTE = 90;
 const BEFORE_WRITING = new Set(["limite", "sin_permiso", "excel", "no_abre", "sin_pestana", "ocupada", "desconocida"]);
 /** Un Excel de Drive que se está aplicando sin terminar en este tiempo quedó a medias (Linky se detuvo): se marca sin confirmar. */
 const EXCEL_STUCK_MS = 30 * 60_000;
-/** Tareas del Excel de Drive: van con el tipo de hoja que les toca en la base y su `op` le dice al script qué hacer. */
-const EXCEL_OPS = { excel_bajar: ExcelSchemas.bajar, excel_subir: ExcelSchemas.subir, excel_restaurar: ExcelSchemas.restaurar, pestana_cambiar: PuenteSchemas.pestana } as const;
+/** Tareas del Excel de Drive, de Drive y del correo: van con el tipo de hoja que les toca en la base y su `op` le dice al script qué hacer. */
+const EXCEL_OPS = {
+  excel_bajar: ExcelSchemas.bajar,
+  excel_subir: ExcelSchemas.subir,
+  excel_restaurar: ExcelSchemas.restaurar,
+  pestana_cambiar: PuenteSchemas.pestana,
+  drive_info: DriveSchemas.archivo,
+  drive_buscar: DriveSchemas.lista,
+  drive_copiar: DriveSchemas.archivo,
+  drive_mover: DriveSchemas.archivo,
+  drive_renombrar: DriveSchemas.archivo,
+  drive_compartir: DriveSchemas.archivo,
+  drive_subir: DriveSchemas.archivo,
+  drive_carpeta: DriveSchemas.archivo,
+  correo_enviar: DriveSchemas.enviado,
+} as const;
 export type ExcelOp = keyof typeof EXCEL_OPS;
+/** Qué servicio de Google respondió (o no tuvo permiso) en cada tarea. */
+const serviceOf = (op: string | undefined) => (op?.startsWith("correo") ? "Gmail" : op && op !== "pestana_cambiar" ? "Google Drive" : "Hojas de cálculo");
+/** Cada cuánto se mira la versión de las hojas y archivos que vigila una automatización: en horas de trabajo y fuera de ellas. */
+const FILES_MS = 5 * 60_000, QUIET_FILES_MS = 30 * 60_000;
+/** Lo último leído de lo que se vigila: cada archivo y, de cada carpeta, lo que cambió hace poco. */
+export type FilesSeen = { at: number; archivos: Map<string, DriveFile | { error: string }>; carpetas: Map<string, DriveFile[] | { error: string }> };
 /** Comandos que leen Calendar o Gmail. */
 const READERS = new Set(["day", "calendar", "mail", "alerts", "doctor", "azure"]);
 
 type Task = { id: string; tipo: string } & Record<string, unknown>;
 export type Reply = { tareas: Task[]; espera?: number; pausa?: number };
 /** `waitMs`: espera máxima de lo que se pide en el momento, aparte del descanso que le falte al puente; `lapsPerMinute`: vueltas de una persona por minuto; `clock`: la hora con la que se sabe si es de descanso. */
-export type PuenteLimits = { waitMs?: number; lapsPerMinute?: number; clock?: () => number };
+export type PuenteLimits = { waitMs?: number; lapsPerMinute?: number; clock?: () => number; /** Cada cuánto se mira la versión de lo que vigilan las automatizaciones. */ filesMs?: number };
 /** Por el navegador no hay llave: ninguna huella coincide con esto, así que nadie entra por la ruta del script. */
 const NO_KEY = "navegador";
 export type Puente = ReturnType<typeof createPuente>;
@@ -75,6 +95,9 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   /** Lo pesado (un Excel en base64) no pasa por la base: va en memoria a la tarea que lo lleva y vuelve de la que lo trae. */
   const outbox = new Map<string, Record<string, unknown>>();
   const inbox = new Map<string, string>();
+  /** Hojas, archivos y carpetas que vigila alguna automatización de cada persona, y lo último que se leyó de ellos. */
+  const watching = new Map<string, { archivos: string[]; carpetas: string[]; asked: number }>();
+  const seenFiles = new Map<string, FilesSeen>();
 
   const today = () => todayYmd(new Date(now()));
   const addDays = (ymd: string, n: number) => new Date(Date.parse(`${ymd}T12:00:00Z`) + n * DAY).toISOString().slice(0, 10);
@@ -222,7 +245,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
 
   async function disconnect(user: UserRow): Promise<void> {
     await store.deleteBridge(user.id);
-    for (const m of [asked, wanted, attentive]) m.delete(user.id);
+    for (const m of [asked, wanted, attentive, watching, seenFiles]) m.delete(user.id);
     deps.onChange?.(user);
   }
 
@@ -257,14 +280,24 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
       wanted.get(user.id)?.delete(`mail|${a}`);
       return { service: "Gmail", ok: true };
     }
-    const service = (await settle(user, e)) ? "Google Drive" : "Hojas de cálculo";
+    if (kind === "drv") {
+      const r = DriveSchemas.versiones.safeParse(e.datos);
+      if (e.error || !r.success) return e.error?.clase === "permiso" ? { service: "Google Drive", ok: false } : null;
+      seenFiles.set(user.id, {
+        at: now(),
+        archivos: new Map(r.data.archivos.map((x) => [x.id, x])),
+        carpetas: new Map(r.data.carpetas.map((x) => [x.id, "hijos" in x ? x.hijos : x])),
+      });
+      return { service: "Google Drive", ok: true };
+    }
+    const service = (await settle(user, e)) ?? "Hojas de cálculo";
     return e.error?.clase === "permiso" ? { service, ok: false } : e.error ? null : { service, ok: true };
   }
 
-  /** Resultado de una tarea de hojas. Una entrega repetida no cambia nada: solo cuenta la primera. true: era de un Excel de Drive. */
-  async function settle(user: UserRow, e: { id: string; datos?: unknown; error?: { clase: string; texto: string } }): Promise<boolean> {
+  /** Resultado de una tarea de hojas, de Drive o del correo. Una entrega repetida no cambia nada: solo cuenta la primera. Devuelve su servicio. */
+  async function settle(user: UserRow, e: { id: string; datos?: unknown; error?: { clase: string; texto: string } }): Promise<string | null> {
     const t = await store.googleTask(user.id, e.id);
-    if (!t || t.status !== "entregada") return false;
+    if (!t || t.status !== "entregada") return null;
     if (t.kind !== "hoja_aplicar") {
       const op = t.body.op as ExcelOp | undefined;
       const r = (op ? EXCEL_OPS[op] : t.kind === "hoja_info" ? PuenteSchemas.hojaInfo : PuenteSchemas.hojaLeer).safeParse(e.datos);
@@ -276,19 +309,19 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
         value = rest;
       }
       if (!(await store.moveGoogleTask(user.id, t.id, "entregada", r.success && !e.error ? "hecha" : "fallida", value))) inbox.delete(t.id);
-      return Boolean(op) && op !== "pestana_cambiar";
+      return serviceOf(op);
     }
     if (e.error) {
       // Antes de escribir: no quedó nada. Cualquier otro error pudo ser después: se revisa sin escribir (CHECK_MS).
       if (BEFORE_WRITING.has(e.error.clase) && !checks(t)) await store.moveGoogleTask(user.id, t.id, "entregada", "rechazada", { motivo: e.error.texto });
-      return false;
+      return null;
     }
     const r = PuenteSchemas.hojaCambio.safeParse(e.datos);
-    if (!r.success) return false;
+    if (!r.success) return null;
     const to = { hecha: "hecha", cambio: "cambio", rechazada: "rechazada", sin_aplicar: "rechazada", incierta: "incierta", distinta: "incierta" }[r.data.estado] as "hecha" | "cambio" | "rechazada" | "incierta";
     await store.moveGoogleTask(user.id, t.id, "entregada", to, { motivo: r.data.motivo ?? (r.data.estado === "sin_aplicar" ? "Google no alcanzó a escribir el cambio." : undefined), celdas: r.data.celdas });
     await store.audit(user.id, "sheets.applied", to);
-    return false;
+    return null;
   }
 
   /** Cuántas veces se ha revisado, sin escribir, un cambio entregado cuya respuesta no llegó. */
@@ -355,8 +388,25 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
     if (now() - (mail.get(d0) ?? 0) > fresh) ask("mail-hoy", await letters(d0));
     if ((mail.get(yesterday) ?? 0) < start(d0)) ask("mail-ayer", await letters(yesterday));
     for (const w of want.filter((x) => x.startsWith("mail|"))) ask(w, await letters(w.slice(5)), 30_000);
+    // Lo que vigilan sus automatizaciones «cuando cambie una hoja o un archivo» (puente 5 en adelante).
+    const w = watching.get(user.id);
+    const every = deps.filesMs ?? (mode === "directo" && quiet() ? QUIET_FILES_MS : FILES_MS);
+    if (w && (w.archivos.length || w.carpetas.length) && now() - w.asked >= every) {
+      w.asked = now();
+      out.push({ id: `drv|${w.asked}`, tipo: "drive_versiones", archivos: w.archivos, carpetas: w.carpetas });
+    }
     return out;
   }
+
+  /** Lo que vigilan las automatizaciones de la persona (ids de Drive). Algo nuevo se lee en la próxima vuelta. */
+  function watchFiles(userId: string, archivos: string[], carpetas: string[]) {
+    const a = [...new Set(archivos)].slice(0, 20), c = [...new Set(carpetas)].slice(0, 5);
+    const was = watching.get(userId);
+    if (!a.length && !c.length) return void watching.delete(userId);
+    const fresh = !was || a.some((x) => !was.archivos.includes(x)) || c.some((x) => !was.carpetas.includes(x));
+    watching.set(userId, { archivos: a, carpetas: c, asked: fresh ? 0 : was.asked });
+  }
+  const filesSeen = (userId: string): FilesSeen | null => seenFiles.get(userId) ?? null;
 
   /** Una vuelta del puente: recibe lo anterior y responde qué sigue. null: demasiadas en un minuto. */
   async function lap(who: { user: UserRow; body: BridgeBody }, body: unknown): Promise<Reply | null> {
@@ -493,5 +543,8 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
     return t && outcome(t);
   };
 
-  return { begin, exchange, join, browserLap, ready, personOf, disconnect, status, lap, ask, send, wait, finished, beAttentive, chatSpaceOf, forCli, until };
+  /** La versión del puente que tiene conectado la persona (0: ninguno). */
+  const version = async (userId: string) => (await store.bridge(userId))?.body.version ?? 0;
+
+  return { begin, exchange, join, browserLap, ready, personOf, disconnect, status, lap, ask, send, wait, finished, beAttentive, chatSpaceOf, forCli, until, watchFiles, filesSeen, version };
 }

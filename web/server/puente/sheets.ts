@@ -409,6 +409,50 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     return { id, snapshotHash: hashOf(change), resumen: [`${sheet.excel ? "Excel en Drive" : "Hoja"} «${r.titulo}», pestaña «${r.pestana}»`, ...resumen, ...checks.map((v) => `Comprobado: ${columnName(v.c)}${v.f} dice «${v.valor}»`)], avisos: [...avisos, ...(sheet.excel ? ["Se guarda como versión nueva del mismo archivo en Drive; antes y después se compara celda por celda."] : [])] };
   }
 
+  /**
+   * Vista previa de filas nuevas al final de una pestaña: cada una, columna (letra o título) por valor. En una pestaña compartida por
+   * filas, la fila nueva lleva el nombre de la persona en la columna que dice de quién es. No escribe nada.
+   */
+  async function prepareAppend(user: UserRow, q: { hoja: string; pestana?: string; filas: Array<Array<{ columna: string; valor: string }>> }, signal?: AbortSignal): Promise<SheetPreview> {
+    const { sheet, tab } = await find(user, q.hoja, q.pestana);
+    const r = await load(user, sheet, tab, { filas: [] }, signal);
+    const letter = (name: string) => {
+      const i = r.encabezados.findIndex((t) => plain(t) === plain(name));
+      if (i >= 0) return columnName(i + 1);
+      if (/^[A-Z]{1,3}$/i.test(name.trim())) return name.trim().toUpperCase();
+      throw expected(`La pestaña «${r.pestana}» no tiene una columna «${name}». Las que hay: ${r.encabezados.filter((t) => t.trim()).join(", ")}.`, 409);
+    };
+    const first = Math.max(r.ultima, tab.encabezado) + 1;
+    if (first + q.filas.length - 1 > r.maxima) throw expected(`La pestaña «${r.pestana}» no tiene filas libres al final: agrégale filas en Google y vuelve a intentar.`, 409);
+    const cambios: CellInput[] = q.filas.flatMap((fila, i) => {
+      const cells = new Map(fila.map((x) => [letter(x.columna), x.valor]));
+      if (tab.limite.tipo === "filas") cells.set(letter(tab.limite.columna), tab.limite.valor);
+      return [...cells].map(([c, valor]) => ({ celda: `${c}${first + i}`, valor }));
+    });
+    return prepare(user, { hoja: sheet.id, pestana: tab.nombre, cambios }, signal);
+  }
+
+  /** Una pestaña nueva copiada de otra, en una hoja que la persona vinculó (no en una que le compartieron). */
+  async function copyTab(user: UserRow, q: { hoja: string; modelo: string; nombre: string }): Promise<{ hoja: string; nombre: string }> {
+    const { sheet, tab } = await find(user, q.hoja, q.modelo);
+    const own = (await store.sheets(user.id)).find((x) => x.id === sheet.id);
+    if (!own || sheet.de) throw expected(`«${sheet.titulo}» te la compartieron: las pestañas nuevas las crea quien la vinculó.`, 403);
+    const nombre = q.nombre.replace(/[\\/?*[\]:]/g, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+    if (!nombre) throw expected("Di el nombre de la pestaña nueva.", 400);
+    if (own.body.pestanas.some((t) => plainName(t.nombre) === plainName(nombre))) throw expected(`Ya hay una pestaña «${nombre}» en «${sheet.titulo}».`, 409);
+    const why = await puente.ready(user);
+    if (why) throw expected(why, 409);
+    const done = await tabOp(user, own.body, { accion: "copiar", modelo: tab.gid, antes: tab.nombre, nombre });
+    const info = await liveInfo(user, own.body);
+    const pestanas = info.pestanas.map((p) => {
+      const was = own.body.pestanas.find((t) => t.gid === p.gid);
+      const encabezado = was?.encabezado || (p.gid === done.gid ? tab.encabezado : headerRow(p.muestra));
+      return { gid: p.gid, nombre: p.nombre, encabezado, columnas: encabezado ? (p.muestra[encabezado - 1] ?? []) : [], filas: p.filas };
+    });
+    await store.saveSheet(user.id, own.id, { ...own.body, pestanas });
+    await store.audit(user.id, "sheets.tab.copy", "ok");
+    return { hoja: sheet.titulo, nombre: done.nombre };
+  }
   /** Vista previa para deshacer un cambio aplicado: solo si las celdas siguen como quedaron. */
   async function prepareUndo(user: UserRow, id: string, signal?: AbortSignal): Promise<SheetPreview> {
     const t = await store.googleTask(user.id, id);
@@ -478,5 +522,14 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     await store.audit(user.id, "sheets.confirm", quedo ? "quedó" : "no quedó");
   };
 
-  return { view, link, confirm, setShares, read, prepare, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
+  /** La hoja vinculada (o compartida) que dice `hoja`: su archivo de Drive, para vigilar sus cambios. */
+  async function fileOf(user: UserRow, hoja: string): Promise<{ archivo: string; titulo: string } | null> {
+    const all = await access(user);
+    const id = sheetIdOf(hoja)?.id;
+    const q = plain(hoja);
+    const s = all.find((x) => x.id === hoja || x.archivo === id) ?? all.find((x) => plain(x.titulo) === q);
+    return s ? { archivo: s.archivo, titulo: s.titulo } : null;
+  }
+
+  return { view, link, confirm, setShares, read, prepare, prepareAppend, copyTab, fileOf, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
 }

@@ -50,7 +50,15 @@ export async function startGoogleApps(app: () => FastifyInstance, { linky = LINK
     drive: (id: string) => call<{ xlsx: string; md5: string; revisions: Array<{ id: string; md5: string; by: string }>; uploads: number }>("drive", { id }),
     driveSave: (id: string, xlsx: string, by: string) => call<void>("driveSave", { id, xlsx, by }),
     driveNext: (o: { mangle?: string; saveAfter?: { xlsx: string; by: string } }) => call<void>("driveNext", o),
-    person: (p: { email: string; events?: unknown[]; mail?: unknown[]; scopes?: Record<string, boolean>; noAdvanced?: boolean; busy?: boolean }) => call<void>("person", p),
+    person: (p: { email: string; events?: unknown[]; mail?: unknown[]; scopes?: Record<string, boolean>; noAdvanced?: boolean; busy?: boolean; labels?: Array<{ id: string; name: string }>; aliases?: string[] }) => call<void>("person", p),
+    /** Un archivo o una carpeta de Drive (un Doc lleva su texto en `doc`). */
+    item: (f: { id: string; title: string; folder?: boolean; doc?: string; parents?: string[]; people?: string[]; readers?: string[]; mime?: string; owner?: string }) => call<void>("item", f),
+    look: (o: { id: string }) => call<{ title: string; parents: string[]; version: number; doc?: string; perms: Array<{ correo: string; rol: string; aviso: boolean }>; app: Record<string, string>; size: number; mime?: string }>("look", o),
+    children: (o: { id: string }) => call<Array<{ id: string; title: string; mime?: string; size: number; bytes?: string }>>("children", o),
+    /** Alguien cambia el archivo desde Google: su versión sube. */
+    touch: (o: { id: string; by?: string }) => call<void>("touch", o),
+    /** Los correos que envió el puente, con su MIME. */
+    sent: () => call<Array<{ from: string; as: string; to: string; cc: string; subject: string; raw: string }>>("sent"),
     open: (email: string, url: string) => call<string>("open", { email, url }),
     tick: (email: string, skip = 0) => call<number>("tick", { email, skip }),
     state: (email: string) => call<{ props: Record<string, string>; triggers: number; slept: number; mailCalls: number }>("state", { email }),

@@ -16,15 +16,23 @@
  *   otra fila, y crea (copiando la pestaña modelo), renombra o borra pestañas cuando lo pide el líder.
  * - Un Excel guardado en Drive lo baja y lo sube entero, como versión nueva del mismo archivo; el cambio lo arma y lo comprueba
  *   Linky. Solo sube si Drive sigue teniendo el archivo que Linky vio (md5), y después lo baja otra vez para que Linky lo compare.
+ * - En Drive (lo que la persona permitió en Linky): crea desde una plantilla, copia, mueve, renombra, comparte, sube un documento y
+ *   crea carpetas. Lo que crea lleva la clave de Linky (appProperties): si la misma orden llega dos veces, devuelve lo que ya hizo.
+ *   Mover y renombrar solo si el archivo sigue como Linky lo vio.
+ * - Correo: lee asunto, personas, hora y etiquetas (gmail.metadata; nunca el cuerpo) y envía lo permitido (gmail.send), con la
+ *   clave de Linky en una cabecera: si ya se envió, no se repite.
  */
 var LINKY = 'https://linky.example.com';
-var VERSION = 4;
+var VERSION = 5;
 var MAX_CELDAS = 200;
 var MAX_COLUMNAS = 150;
 var MAX_FILAS = 500;
 var MAX_CORREOS = 200;
 var MAX_EXCEL = 10 * 1024 * 1024;
 var XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+var CARPETA = 'application/vnd.google-apps.folder';
+var MAX_ARCHIVOS = 50;
+var MAX_SUBIDA = 10 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------------------------------------- entradas
 
@@ -156,7 +164,10 @@ function pedir_(ruta, cuerpo, llave) {
 /** Una tarea de Linky. Solo existen estas. */
 function hacer_(t) {
   try {
-    var hacer = { calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_, excel_bajar: excelBajar_, excel_subir: excelSubir_, excel_restaurar: excelRestaurar_, pestana_cambiar: pestanaCambiar_ }[t.tipo];
+    var hacer = {
+      calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_, excel_bajar: excelBajar_, excel_subir: excelSubir_, excel_restaurar: excelRestaurar_, pestana_cambiar: pestanaCambiar_,
+      drive_info: driveInfo_, drive_versiones: driveVersiones_, drive_buscar: driveBuscar_, drive_copiar: driveCopiar_, drive_mover: driveMover_, drive_renombrar: driveRenombrar_, drive_compartir: driveCompartir_, drive_subir: driveSubir_, drive_carpeta: driveCarpeta_, correo_enviar: correoEnviar_
+    }[t.tipo];
     if (!hacer) return { id: t.id, error: { clase: 'desconocida', texto: 'El puente es de una versión anterior.' } };
     return { id: t.id, datos: hacer(t) };
   } catch (err) {
@@ -286,7 +297,19 @@ function eventosPorCalendarApp_(desde, hasta) {
  */
 function correo_(t) {
   if (typeof Gmail === 'undefined') return { correos: correosPorGmailApp_(t.desde, t.hasta) };
-  return { correos: correosDe_('SENT', 'enviado', t.desde, t.hasta).concat(correosDe_('INBOX', 'recibido', t.desde, t.hasta)) };
+  var nombres = etiquetas_();
+  return { correos: correosDe_('SENT', 'enviado', t.desde, t.hasta, nombres).concat(correosDe_('INBOX', 'recibido', t.desde, t.hasta, nombres)) };
+}
+
+/** Las etiquetas de la persona por su id (las del sistema quedan como están: INBOX, IMPORTANT…). */
+function etiquetas_() {
+  var nombres = {};
+  try {
+    (Gmail.Users.Labels.list('me').labels || []).forEach(function (l) { if (l.type === 'user') nombres[l.id] = l.name; });
+  } catch (err) {
+    // sin etiquetas: se sigue con los correos
+  }
+  return nombres;
 }
 
 function personas_(texto) {
@@ -294,7 +317,7 @@ function personas_(texto) {
 }
 
 /** La lista viene de lo más nuevo a lo más viejo y sin fechas: el comienzo se busca por mitades, con pocas consultas. */
-function correosDe_(etiqueta, caja, desde, hasta) {
+function correosDe_(etiqueta, caja, desde, hasta, nombres) {
   var cuando = function (id) { return Number(Gmail.Users.Messages.get('me', id, { format: 'minimal', fields: 'internalDate' }).internalDate); };
   var salida = [], pagina;
   for (var n = 0; n < 20; n++) {
@@ -310,11 +333,12 @@ function correosDe_(etiqueta, caja, desde, hasta) {
       }
     }
     for (var i = bajo; i < ids.length; i++) {
-      var m = Gmail.Users.Messages.get('me', ids[i], { format: 'metadata', metadataHeaders: ['Subject', 'From', 'To', 'Cc'], fields: 'id,threadId,internalDate,payload/headers' });
+      var m = Gmail.Users.Messages.get('me', ids[i], { format: 'metadata', metadataHeaders: ['Subject', 'From', 'To', 'Cc'], fields: 'id,threadId,internalDate,labelIds,payload/headers' });
       if (Number(m.internalDate) < desde || salida.length >= MAX_CORREOS) return salida;
       var h = {};
       ((m.payload && m.payload.headers) || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
-      salida.push({ id: m.id, hilo: m.threadId, caja: caja, asunto: (h.subject || '').slice(0, 500), personas: caja === 'enviado' ? personas_(h.to).concat(personas_(h.cc)).slice(0, 20) : personas_(h.from), hora: Number(m.internalDate) });
+      var etiquetas = (m.labelIds || []).map(function (l) { return (nombres || {})[l] || l; }).slice(0, 20);
+      salida.push({ id: m.id, hilo: m.threadId, caja: caja, asunto: (h.subject || '').slice(0, 500), personas: caja === 'enviado' ? personas_(h.to).concat(personas_(h.cc)).slice(0, 20) : personas_(h.from), hora: Number(m.internalDate), etiquetas: etiquetas });
     }
     pagina = r.nextPageToken;
     if (!pagina) break;
@@ -738,6 +762,255 @@ function excelSubir_(t) {
 function excelRestaurar_(t) {
   var r = subir_(t, t.si);
   return { estado: r.estado === 'subida' ? 'restaurada' : 'cambio', meta: r.estado === 'subida' ? excelMeta_(t.archivo) : r.meta };
+}
+
+// ------------------------------------------------------------------------------------------------------------- Drive
+
+var CAMPOS = 'id,name,mimeType,parents,webViewLink,modifiedTime,version,trashed,capabilities(canEdit,canShare,canAddChildren),lastModifyingUser/displayName,appProperties';
+var ROL = { lector: 'reader', comentador: 'commenter', editor: 'writer' };
+var NIVEL = { reader: 1, commenter: 2, writer: 3, fileOrganizer: 4, organizer: 4, owner: 5 };
+
+function sinDrive_() {
+  if (typeof Drive === 'undefined') throw falla_('sin_drive', 'Al puente le falta el servicio de Drive: quien administra Linky debe publicar la versión nueva.');
+}
+
+/** Lo que Linky necesita de un archivo o carpeta. */
+function metaDe_(id) {
+  sinDrive_();
+  try {
+    var m = Drive.Files.get(id, { supportsAllDrives: true, fields: CAMPOS });
+  } catch (err) {
+    var texto = String(err && err.message);
+    if (/insufficient|scope/i.test(texto)) throw falla_('permiso', 'Falta el permiso de Google Drive: pulsa Volver a conectar Google y acepta.');
+    if (/not found|no se encontr|permission|permiso|access|acceso/i.test(texto)) throw falla_('sin_permiso', 'Tu cuenta de Google no tiene acceso a ese archivo o carpeta.');
+    throw falla_('no_abre', 'Google no pudo abrir ese archivo.');
+  }
+  if (m.trashed) throw falla_('sin_permiso', 'Ese archivo está en la papelera.');
+  return m;
+}
+
+function archivo_(m, extra) {
+  var c = m.capabilities || {};
+  var r = {
+    id: m.id, nombre: m.name, tipo: m.mimeType, carpeta: m.mimeType === CARPETA, enlace: m.webViewLink || ('https://drive.google.com/open?id=' + m.id), padres: (m.parents || []).slice(0, 10),
+    version: Number(m.version) || 0, modificado: m.modifiedTime || '', quien: m.lastModifyingUser && m.lastModifyingUser.displayName,
+    puedeEditar: !!c.canEdit, puedeCompartir: !!c.canShare, puedeAgregar: !!c.canAddChildren
+  };
+  Object.keys(extra || {}).forEach(function (k) { r[k] = extra[k]; });
+  return r;
+}
+
+function driveInfo_(t) {
+  return archivo_(metaDe_(t.archivo));
+}
+
+/** Comillas y barras de un texto para una búsqueda de Drive. */
+function q_(s) {
+  return String(s).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
+function listar_(q, cuantos) {
+  return (Drive.Files.list({ q: q, pageSize: Math.min(MAX_ARCHIVOS, cuantos || MAX_ARCHIVOS), orderBy: 'modifiedTime desc', supportsAllDrives: true, includeItemsFromAllDrives: true, fields: 'files(' + CAMPOS + ')' }).files || []);
+}
+
+/** La versión de cada archivo y lo que cambió hace poco en cada carpeta. Solo lee. */
+function driveVersiones_(t) {
+  sinDrive_();
+  var uno = function (id, como) {
+    try { return como(id); } catch (err) { return { id: id, error: String((err && err.message) || err).slice(0, 200) }; }
+  };
+  return {
+    archivos: (t.archivos || []).slice(0, 20).map(function (id) { return uno(id, function (x) { return archivo_(metaDe_(x)); }); }),
+    carpetas: (t.carpetas || []).slice(0, 5).map(function (id) {
+      return uno(id, function (x) { metaDe_(x); return { id: x, hijos: listar_("'" + q_(x) + "' in parents and trashed = false", 30).map(function (m) { return archivo_(m); }) }; });
+    })
+  };
+}
+
+/** Un archivo por su nombre (en una carpeta o en todo su Drive). Solo lee. */
+function driveBuscar_(t) {
+  sinDrive_();
+  var q = "name contains '" + q_(t.nombre) + "' and trashed = false" + (t.carpeta ? " and '" + q_(t.carpeta) + "' in parents" : '');
+  return { archivos: listar_(q, 10).map(function (m) { return archivo_(m); }) };
+}
+
+/** Lo que ya hizo esta orden (la misma clave), si lo hizo. */
+function porClave_(clave) {
+  if (!clave) return null;
+  return listar_("appProperties has { key='linky' and value='" + q_(clave) + "' } and trashed = false", 1)[0] || null;
+}
+
+function hayCambio_(texto) {
+  return falla_('cambio', texto);
+}
+
+/** Copia una plantilla o un archivo; en un Doc o una hoja de Google cambia los textos pedidos. */
+function driveCopiar_(t) {
+  sinDrive_();
+  var ya = porClave_(t.clave);
+  if (ya) return archivo_(ya, { ya: true });
+  var origen = metaDe_(t.archivo);
+  if (origen.mimeType === CARPETA) throw falla_('limite', 'Es una carpeta: se copian archivos.');
+  if (t.carpeta) {
+    var destino = metaDe_(t.carpeta);
+    if (destino.mimeType !== CARPETA) throw falla_('limite', 'El destino no es una carpeta.');
+    if (!(destino.capabilities || {}).canAddChildren) throw falla_('sin_permiso', 'No puedes agregar archivos en esa carpeta.');
+  }
+  var copia = Drive.Files.copy({ name: t.nombre || origen.name, parents: t.carpeta ? [t.carpeta] : undefined, appProperties: { linky: t.clave } }, t.archivo, { supportsAllDrives: true, fields: CAMPOS });
+  var avisos = [];
+  var cambiados = 0;
+  // Ya existe la copia: lo que falle al cambiar textos se dice, no se repite.
+  try {
+    cambiados = reemplazar_(copia, t.reemplazos || []);
+  } catch (err) {
+    avisos.push('No se pudieron cambiar los textos: ' + String((err && err.message) || err).slice(0, 200));
+  }
+  return archivo_(copia, { cambiados: cambiados, avisos: avisos });
+}
+
+function reemplazar_(m, reemplazos) {
+  if (!reemplazos.length) return 0;
+  var n = 0;
+  if (m.mimeType === 'application/vnd.google-apps.document') {
+    var doc = DocumentApp.openById(m.id);
+    var partes = [doc.getBody(), doc.getHeader(), doc.getFooter()].filter(function (x) { return x; });
+    reemplazos.forEach(function (r) {
+      var patron = String(r.buscar).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      partes.forEach(function (p) { if (p.findText(patron)) { n++; p.replaceText(patron, String(r.poner)); } });
+    });
+    doc.saveAndClose();
+    return n;
+  }
+  if (m.mimeType === 'application/vnd.google-apps.spreadsheet') {
+    var libro = SpreadsheetApp.openById(m.id);
+    reemplazos.forEach(function (r) { n += libro.createTextFinder(String(r.buscar)).replaceAllWith(String(r.poner)); });
+    return n;
+  }
+  throw falla_('limite', 'Los textos se cambian en un Doc o en una hoja de Google.');
+}
+
+/** Pasa el archivo a la carpeta, solo si sigue en las que Linky vio (`antes`). */
+function driveMover_(t) {
+  sinDrive_();
+  var m = metaDe_(t.archivo), padres = m.parents || [];
+  if (padres.length === 1 && padres[0] === t.carpeta) return archivo_(m, { ya: true });
+  if (JSON.stringify(padres.slice().sort()) !== JSON.stringify((t.antes || []).slice().sort())) throw hayCambio_('El archivo cambió de carpeta después de la vista previa.');
+  var destino = metaDe_(t.carpeta);
+  if (destino.mimeType !== CARPETA) throw falla_('limite', 'El destino no es una carpeta.');
+  if (!(m.capabilities || {}).canEdit) throw falla_('sin_permiso', 'No puedes mover ese archivo.');
+  var r = Drive.Files.update({}, t.archivo, null, { addParents: t.carpeta, removeParents: padres.join(','), supportsAllDrives: true, fields: CAMPOS });
+  return archivo_(r);
+}
+
+/** Le pone otro nombre, solo si se sigue llamando como Linky lo vio (`antes`). */
+function driveRenombrar_(t) {
+  sinDrive_();
+  var m = metaDe_(t.archivo);
+  if (m.name === t.nombre) return archivo_(m, { ya: true });
+  if (m.name !== t.antes) throw hayCambio_('Ahora se llama «' + m.name + '».');
+  if (!(m.capabilities || {}).canEdit) throw falla_('sin_permiso', 'No puedes renombrar ese archivo.');
+  return archivo_(Drive.Files.update({ name: t.nombre }, t.archivo, null, { supportsAllDrives: true, fields: CAMPOS }));
+}
+
+/** Le da acceso a cada persona; a quien ya lo tiene igual o mayor no se le cambia nada. */
+function driveCompartir_(t) {
+  sinDrive_();
+  var m = metaDe_(t.archivo);
+  if (!(m.capabilities || {}).canShare) throw falla_('sin_permiso', 'No puedes compartir ese archivo.');
+  var tiene = {};
+  (Drive.Permissions.list(t.archivo, { supportsAllDrives: true, fields: 'permissions(emailAddress,role,type)' }).permissions || []).forEach(function (p) {
+    if (p.emailAddress) tiene[p.emailAddress.toLowerCase()] = Math.max(tiene[p.emailAddress.toLowerCase()] || 0, NIVEL[p.role] || 0);
+  });
+  var hecho = [];
+  (t.personas || []).slice(0, 50).forEach(function (p) {
+    var correo = String(p.correo).toLowerCase(), rol = ROL[p.rol] || 'reader';
+    if ((tiene[correo] || 0) >= NIVEL[rol]) return hecho.push({ correo: correo, rol: p.rol, ya: true });
+    Drive.Permissions.create({ type: 'user', role: rol, emailAddress: correo }, t.archivo, { supportsAllDrives: true, sendNotificationEmail: !!t.avisar, emailMessage: t.avisar && t.mensaje ? String(t.mensaje).slice(0, 1000) : undefined });
+    hecho.push({ correo: correo, rol: p.rol });
+  });
+  return archivo_(m, { compartido: hecho });
+}
+
+/** Sube un documento de Linky a una carpeta. */
+function driveSubir_(t) {
+  sinDrive_();
+  var ya = porClave_(t.clave);
+  if (ya) return archivo_(ya, { ya: true });
+  if (!t.contenido) throw falla_('limite', 'Falta el archivo por subir.');
+  var bytes = Utilities.base64Decode(t.contenido);
+  if (bytes.length > MAX_SUBIDA) throw falla_('limite', 'El archivo pesa más de 10 MB.');
+  if (md5_(bytes) !== t.md5) throw falla_('limite', 'El archivo llegó incompleto al puente. No se subió nada.');
+  var destino = metaDe_(t.carpeta);
+  if (destino.mimeType !== CARPETA) throw falla_('limite', 'El destino no es una carpeta.');
+  if (!(destino.capabilities || {}).canAddChildren) throw falla_('sin_permiso', 'No puedes agregar archivos en esa carpeta.');
+  var r = Drive.Files.create({ name: t.nombre, parents: [t.carpeta], mimeType: t.mime, appProperties: { linky: t.clave } }, Utilities.newBlob(bytes, t.mime, t.nombre), { supportsAllDrives: true, fields: CAMPOS });
+  return archivo_(r);
+}
+
+/** Una carpeta dentro de otra; si ya hay una con ese nombre, esa. */
+function driveCarpeta_(t) {
+  sinDrive_();
+  var ya = porClave_(t.clave) || listar_("'" + q_(t.padre) + "' in parents and name = '" + q_(t.nombre) + "' and mimeType = '" + CARPETA + "' and trashed = false", 1)[0];
+  if (ya) return archivo_(ya, { ya: true });
+  var padre = metaDe_(t.padre);
+  if (padre.mimeType !== CARPETA) throw falla_('limite', 'El destino no es una carpeta.');
+  if (!(padre.capabilities || {}).canAddChildren) throw falla_('sin_permiso', 'No puedes crear carpetas ahí.');
+  return archivo_(Drive.Files.create({ name: t.nombre, parents: [t.padre], mimeType: CARPETA, appProperties: { linky: t.clave } }, null, { supportsAllDrives: true, fields: CAMPOS }));
+}
+
+// ----------------------------------------------------------------------------------------------------- enviar correo
+
+/** Un correo de los últimos enviados que lleva la clave de Linky. */
+function enviadoCon_(clave) {
+  var ids = (Gmail.Users.Messages.list('me', { labelIds: ['SENT'], maxResults: 25, fields: 'messages/id' }).messages || []).map(function (m) { return m.id; });
+  for (var i = 0; i < ids.length; i++) {
+    var m = Gmail.Users.Messages.get('me', ids[i], { format: 'metadata', metadataHeaders: ['X-Linky-Clave', 'From'], fields: 'id,threadId,payload/headers' });
+    var h = {};
+    ((m.payload && m.payload.headers) || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
+    if (h['x-linky-clave'] === clave) return { id: m.id, hilo: m.threadId, de: h.from || '', ya: true };
+  }
+  return null;
+}
+
+function linea_(texto) {
+  return String(texto || '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+function encabezado_(texto) {
+  return '=?UTF-8?B?' + Utilities.base64Encode(linea_(texto), Utilities.Charset.UTF_8) + '?=';
+}
+
+function partir_(b64) {
+  return b64.replace(/(.{76})/g, '$1\r\n');
+}
+
+/** Envía lo que la persona permitió: para, copia, asunto, texto y adjuntos. Si ya se envió (la misma clave), no se repite. */
+function correoEnviar_(t) {
+  if (typeof Gmail === 'undefined') throw falla_('sin_gmail', 'Al puente le falta el servicio de Gmail: quien administra Linky debe publicar la versión nueva.');
+  var ya = enviadoCon_(t.clave);
+  if (ya) return ya;
+  var correo = /^[^\s@<>,;"]+@[^\s@<>,;"]+$/;
+  var para = (t.para || []).filter(function (x) { return correo.test(x); }), cc = (t.cc || []).filter(function (x) { return correo.test(x); });
+  if (!para.length || para.length !== (t.para || []).length || cc.length !== (t.cc || []).length) throw falla_('limite', 'Hay una dirección de correo que no es válida.');
+  var limite = 'linky' + Utilities.getUuid().replace(/-/g, '');
+  var partes = [
+    t.de ? 'From: ' + linea_(t.de) : '', 'To: ' + para.join(', '), cc.length ? 'Cc: ' + cc.join(', ') : '', 'Subject: ' + encabezado_(t.asunto), 'X-Linky-Clave: ' + linea_(t.clave), 'MIME-Version: 1.0',
+    'Content-Type: multipart/mixed; boundary="' + limite + '"', '', '--' + limite, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', partir_(Utilities.base64Encode(String(t.cuerpo || ''), Utilities.Charset.UTF_8))
+  ].filter(function (x, i) { return x !== '' || i > 6; });
+  (t.adjuntos || []).slice(0, 5).forEach(function (a) {
+    if (md5_(Utilities.base64Decode(a.contenido)) !== a.md5) throw falla_('limite', 'Un adjunto llegó incompleto al puente. No se envió nada.');
+    partes.push('--' + limite, 'Content-Type: ' + linea_(a.tipo) + '; name="' + encabezado_(a.nombre) + '"', 'Content-Disposition: attachment; filename="' + encabezado_(a.nombre) + '"', 'Content-Transfer-Encoding: base64', '', partir_(a.contenido));
+  });
+  partes.push('--' + limite + '--', '');
+  var r = Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(partes.join('\r\n'), Utilities.Charset.UTF_8) }, 'me');
+  // Con qué dirección salió de verdad: Gmail usa la de la persona si la del área no está en «Enviar como».
+  var h = {};
+  try {
+    ((Gmail.Users.Messages.get('me', r.id, { format: 'metadata', metadataHeaders: ['From'], fields: 'payload/headers' }).payload || {}).headers || []).forEach(function (x) { h[x.name.toLowerCase()] = x.value; });
+  } catch (err) {
+    // se envió; solo no se sabe con qué dirección
+  }
+  return { id: r.id, hilo: r.threadId, de: h.from || '' };
 }
 
 // ----------------------------------------------------------------------------------------------------------- página

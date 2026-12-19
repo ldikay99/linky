@@ -8,6 +8,10 @@
  *
  * Los archivos de Excel viven en Drive como bytes, con su md5 y sus revisiones. `world.mangle`: Drive guarda otra cosa en la siguiente
  * subida; `world.saveAfter`: otra persona guarda justo después de la siguiente subida.
+ *
+ * Drive también tiene carpetas, Docs (su texto), permisos, versión (sube con cada cambio) y appProperties, y responde las búsquedas que
+ * usa el puente. Gmail envía: el correo queda en Enviados de la persona (con sus cabeceras) y en `world.sent`. `world.dropNext`: la
+ * siguiente orden de Drive o de correo se hace, pero su respuesta no llega a Linky.
  */
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -51,7 +55,7 @@ const ymd = (d) => new Date(d.getTime() - 5 * 3600_000).toISOString();
 class Sheet {
   constructor(book, s) { Object.assign(this, { book, gid: s.gid, name: s.name, rows: s.maxRows ?? 1000, cols: s.maxCols ?? 26, cells: new Map(), merges: s.merges ?? [], reject: s.reject ?? {}, locked: s.locked ?? [], formats: s.formats ?? {}, conditional: s.conditional ?? [] });
     (s.data ?? []).forEach((r, i) => r.forEach((v, j) => v !== null && v !== "" && this.put(i + 1, j + 1, v))); }
-  put(f, c, v) { this.cells.set(`${f}:${c}`, typeof v === "string" && v.startsWith("=") ? { formula: v } : { v: typeof v === "object" && v.fecha ? new Date(`${v.fecha}T05:00:00Z`) : v }); }
+  put(f, c, v) { this.book.version = (this.book.version ?? 1) + 1; this.cells.set(`${f}:${c}`, typeof v === "string" && v.startsWith("=") ? { formula: v } : { v: typeof v === "object" && v.fecha ? new Date(`${v.fecha}T05:00:00Z`) : v }); }
   raw(f, c) { const x = this.cells.get(`${f}:${c}`); return x ? (x.formula ? this.calc(x.formula) : x.v) : ""; }
   calc(formula) {
     const m = /^=SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/.exec(formula);
@@ -115,6 +119,85 @@ const sheetApi = (s) => ({
 });
 
 // -------------------------------------------------------------------------------------------------- persona
+// ---------------------------------------------------------------------------------------------------- Drive
+const FOLDER = "application/vnd.google-apps.folder";
+const GSHEET = "application/vnd.google-apps.spreadsheet";
+const GDOC = "application/vnd.google-apps.document";
+let nextId = 1;
+const newId = () => `1DriveSimulado${String(nextId++).padStart(6, "0")}abcdefghijklmnopq`;
+const mimeOf = (f) => f.mime ?? (f.xlsx ? XLSX : f.folder ? FOLDER : f.doc !== undefined ? GDOC : GSHEET);
+const canSee = (f, email) => !f.people || f.people.includes(email) || (f.perms ?? []).some((x) => x.emailAddress === email);
+function meta(id, f, email) {
+  const edit = !(f.readers ?? []).includes(email);
+  const last = f.revisions?.at(-1);
+  return {
+    id, name: f.title, mimeType: mimeOf(f), parents: f.parents ?? [], webViewLink: `https://drive.google.com/open?id=${id}`, modifiedTime: f.modified ?? "2026-01-01T00:00:00Z", version: String(f.version ?? 1), trashed: false,
+    capabilities: { canEdit: edit, canShare: edit && !f.noShare, canAddChildren: edit && Boolean(f.folder) }, lastModifyingUser: { displayName: f.by ?? last?.by ?? "Persona Simulada" }, appProperties: f.app ?? {},
+    ...(f.xlsx ? { md5Checksum: last.md5, size: String(f.xlsx.length), headRevisionId: last.id } : {}),
+  };
+}
+function bump(f, email) { f.version = (f.version ?? 1) + 1; f.by = email; }
+function driveApi(email, denied) {
+  const find = (id) => { denied("Drive"); const f = world.files[id]; if (!f || !canSee(f, email) || f.trashed) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`); return f; };
+  const drop = () => { if (world.dropNext) { world.dropNext = false; world.net = "pierde"; } };
+  return {
+    Files: {
+      get: (id) => meta(id, find(id), email),
+      list: (o) => {
+        denied("Drive");
+        const q = o.q;
+        const all = Object.entries(world.files).filter(([, f]) => canSee(f, email) && !f.trashed);
+        const key = /appProperties has \{ key='linky' and value='([^']+)' \}/.exec(q)?.[1];
+        const parent = /'([^']+)' in parents/.exec(q)?.[1];
+        const exact = /name = '((?:[^'\\]|\\.)*)'/.exec(q)?.[1]?.replace(/\\(.)/g, "$1");
+        const has = /name contains '((?:[^'\\]|\\.)*)'/.exec(q)?.[1]?.replace(/\\(.)/g, "$1");
+        const mime = /mimeType = '([^']+)'/.exec(q)?.[1];
+        const hit = all.filter(([, f]) => (!key || f.app?.linky === key) && (!parent || (f.parents ?? []).includes(parent)) && (exact === undefined || f.title === exact) && (has === undefined || f.title.toLowerCase().includes(has.toLowerCase())) && (!mime || mimeOf(f) === mime));
+        return { files: hit.slice(0, o.pageSize ?? 50).map(([id, f]) => meta(id, f, email)) };
+      },
+      copy: (res, id) => {
+        const f = find(id);
+        const nid = newId();
+        world.files[nid] = { ...structuredClone({ title: f.title, mime: f.mime, doc: f.doc, folder: false }), sheets: undefined, title: res.name ?? `Copia de ${f.title}`, parents: res.parents ?? f.parents ?? [], app: res.appProperties ?? {}, people: undefined, perms: [], revisions: [], version: 1, by: email };
+        if (f.sheets) { const b = world.files[nid]; b.sheets = f.sheets.map((s) => { const c = new Sheet(b, { gid: s.gid, name: s.name, maxRows: s.rows, maxCols: s.cols }); c.cells = new Map([...s.cells].map(([k, v]) => [k, { ...v }])); return c; }); }
+        world.copies = (world.copies ?? 0) + 1;
+        drop();
+        return meta(nid, world.files[nid], email);
+      },
+      update: (res, id, blob, o = {}) => {
+        const f = find(id);
+        if (blob) {
+          world.uploads = (world.uploads ?? 0) + 1;
+          save(f, world.mangle ?? unsigned(blob.bytes), email);
+          world.mangle = undefined;
+          const mine = f.revisions.at(-1);
+          if (world.saveAfter) (save(f, world.saveAfter.bytes, world.saveAfter.by), (world.saveAfter = undefined));
+          return { md5Checksum: mine.md5, headRevisionId: mine.id };
+        }
+        if ((f.readers ?? []).includes(email)) throw new Error("The user does not have sufficient permissions for this file.");
+        if (res.name) f.title = res.name;
+        if (o.addParents) f.parents = [...(f.parents ?? []).filter((x) => !String(o.removeParents ?? "").split(",").includes(x)), o.addParents];
+        bump(f, email);
+        drop();
+        return meta(id, f, email);
+      },
+      create: (res, blob) => {
+        denied("Drive");
+        const parent = res.parents?.[0] && world.files[res.parents[0]];
+        if (parent && (parent.readers ?? []).includes(email)) throw new Error("The user does not have sufficient permissions for this file.");
+        const nid = newId();
+        world.files[nid] = { title: res.name, mime: res.mimeType, folder: res.mimeType === FOLDER, parents: res.parents ?? [], app: res.appProperties ?? {}, perms: [], revisions: [], version: 1, by: email, bytes: blob ? unsigned(blob.bytes) : undefined };
+        drop();
+        return meta(nid, world.files[nid], email);
+      },
+    },
+    Permissions: {
+      list: (id) => ({ permissions: [{ emailAddress: find(id).owner ?? email, role: "owner", type: "user" }, ...(find(id).perms ?? [])] }),
+      create: (res, id, o) => { const f = find(id); if (/@fuera-de-google\./.test(res.emailAddress)) throw new Error("Bad Request: invalid sharing request"); f.perms = [...(f.perms ?? []).filter((x) => x.emailAddress !== res.emailAddress), { ...res, aviso: Boolean(o?.sendNotificationEmail) }]; drop(); return res; },
+    },
+  };
+}
+
 function person(email) {
   const p = (world.people[email] ??= { email, props: {}, triggers: [], events: [], mail: [], scopes: {}, offset: 0 });
   if (p.ctx) return p;
@@ -137,7 +220,7 @@ function person(email) {
     Utilities: {
       sleep: (ms) => { p.offset += ms; world.slept = (world.slept ?? 0) + ms; }, Charset: { UTF_8: "utf8" }, DigestAlgorithm: { SHA_256: "sha256", MD5: "md5" },
       computeDigest: (alg, t) => signed(Array.isArray(t) ? createHash(alg).update(unsigned(t)).digest() : createHash(alg).update(t, "utf8").digest()), base64EncodeWebSafe: (b) => Buffer.from(b).toString("base64url"),
-      base64Encode: (b) => unsigned(b).toString("base64"), base64Decode: (s) => signed(Buffer.from(s, "base64")), newBlob: (bytes, type, name) => ({ bytes, type, name }),
+      base64Encode: (b) => (typeof b === "string" ? Buffer.from(b, "utf8") : unsigned(b)).toString("base64"), base64Decode: (s) => signed(Buffer.from(s, "base64")), newBlob: (bytes, type, name) => ({ bytes, type, name }), getUuid: () => crypto.randomUUID(),
       formatDate: (d, _z, f) => { const s = ymd(d); return f === "yyyy-MM-dd" ? s.slice(0, 10) : s.slice(0, 19); },
       parseDate: (s) => new Date(s.length > 10 ? `${s}-05:00` : `${s}T05:00:00Z`),
     },
@@ -150,32 +233,35 @@ function person(email) {
         const b = world.files[id];
         if (!b || b.excel) throw new Error(`Service Spreadsheets failed while accessing document with id ${id}.`);
         if (b.people && !b.people.includes(email)) throw new Error("No tienes permiso para acceder al documento solicitado.");
-        return { __b: b, getName: () => b.title, getSpreadsheetTimeZone: () => "America/Bogota", getSpreadsheetLocale: () => "es_CO", getSheets: () => b.sheets.map(sheetApi), deleteSheet: (h) => void (b.sheets = b.sheets.filter((x) => x.gid !== h.getSheetId())) };
+        const createTextFinder = (t) => ({ replaceAllWith: (to) => { let n = 0; for (const sh of b.sheets) for (const [k, v] of sh.cells) if (typeof v.v === "string" && v.v.includes(t)) { sh.cells.set(k, { v: v.v.split(t).join(to) }); n++; } if (n) bump(b, email); return n; } });
+        return { __b: b, getName: () => b.title, getSpreadsheetTimeZone: () => "America/Bogota", getSpreadsheetLocale: () => "es_CO", getSheets: () => b.sheets.map(sheetApi), deleteSheet: (h) => void (b.sheets = b.sheets.filter((x) => x.gid !== h.getSheetId())), createTextFinder };
+      },
+    },
+    DocumentApp: {
+      openById: (id) => {
+        denied("Docs");
+        const f = world.files[id];
+        if (!f || f.doc === undefined) throw new Error("Documento no encontrado");
+        const part = { findText: (re) => (new RegExp(re).test(f.doc) ? {} : null), replaceText: (re, to) => { f.doc = f.doc.replace(new RegExp(re, "g"), to); bump(f, email); } };
+        return { getBody: () => part, getHeader: () => null, getFooter: () => null, saveAndClose: () => undefined };
       },
     },
     DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (!f?.xlsx) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx) }) }; } },
-    Drive: {
-      Files: {
-        get: (id) => {
-          denied("Drive");
-          const f = world.files[id];
-          if (!f || (f.people && !f.people.includes(email))) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`);
-          if (!f.xlsx) return { name: f.title, mimeType: "application/vnd.google-apps.spreadsheet" };
-          const last = f.revisions.at(-1);
-          return { name: f.title, mimeType: f.mime ?? XLSX, md5Checksum: last.md5, size: String(f.xlsx.length), headRevisionId: last.id, modifiedTime: "2026-01-01T00:00:00Z", capabilities: { canEdit: !(f.readers ?? []).includes(email) }, lastModifyingUser: { displayName: last.by } };
+    Drive: (() => {
+      const api = driveApi(email, denied);
+      return {
+        Permissions: api.Permissions,
+        Files: {
+          ...api.Files,
+          get: (id) => {
+            denied("Drive");
+            const f = world.files[id];
+            if (!f || (f.people && !f.people.includes(email) && !canSee(f, email))) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`);
+            return meta(id, f, email);
+          },
         },
-        update: (_res, id, blob) => {
-          denied("Drive");
-          const f = world.files[id];
-          world.uploads = (world.uploads ?? 0) + 1;
-          save(f, world.mangle ?? unsigned(blob.bytes), email);
-          world.mangle = undefined;
-          const mine = f.revisions.at(-1);
-          if (world.saveAfter) (save(f, world.saveAfter.bytes, world.saveAfter.by), (world.saveAfter = undefined));
-          return { md5Checksum: mine.md5, headRevisionId: mine.id };
-        },
-      },
-    },
+      };
+    })(),
     Calendar: {
       Events: { list: (_c, o) => { denied("Calendar"); if (p.noAdvanced) throw new Error("Google Calendar API has not been used in project"); return { items: p.events.filter((e) => Date.parse(e.start.dateTime ?? `${e.start.date}T05:00:00Z`) < Date.parse(o.timeMax) && Date.parse(e.end.dateTime ?? `${e.end.date}T05:00:00Z`) > Date.parse(o.timeMin)) }; } },
     },
@@ -185,8 +271,24 @@ function person(email) {
     Gmail: {
       Users: { Messages: {
         list: (_me, o) => { denied("Gmail"); if (o.q) throw new Error("Metadata scope does not support 'q' parameter"); const all = box(o.labelIds[0]); const from = Number(o.pageToken ?? 0); p.mailCalls = (p.mailCalls ?? 0) + 1; return { messages: all.slice(from, from + o.maxResults).map((m) => ({ id: m.id })), nextPageToken: from + o.maxResults < all.length ? String(from + o.maxResults) : undefined }; },
-        get: (_me, id, o) => { if (o.format === "full") throw new Error("Metadata scope doesn't allow format FULL"); p.mailCalls = (p.mailCalls ?? 0) + 1; const m = p.mail.find((x) => x.id === id); return { id: m.id, threadId: m.thread ?? m.id, internalDate: String(m.at), snippet: m.body, payload: { headers: [{ name: "Subject", value: m.subject }, { name: "From", value: m.from ?? "" }, { name: "To", value: m.to ?? "" }] } }; },
-      } },
+        get: (_me, id, o) => { if (o.format === "full") throw new Error("Metadata scope doesn't allow format FULL"); p.mailCalls = (p.mailCalls ?? 0) + 1; const m = p.mail.find((x) => x.id === id); return { id: m.id, threadId: m.thread ?? m.id, internalDate: String(m.at), labelIds: m.labels ?? (m.box === "sent" ? ["SENT"] : ["INBOX"]), snippet: m.body, payload: { headers: [{ name: "Subject", value: m.subject }, { name: "From", value: m.from ?? "" }, { name: "To", value: m.to ?? "" }, ...Object.entries(m.headers ?? {}).map(([name, value]) => ({ name, value }))] } }; },
+        send: (res) => {
+          if (p.scopes.GmailSend === false) throw new Error("Request had insufficient authentication scopes.");
+          const raw = Buffer.from(res.raw, "base64url").toString("utf8");
+          const [head] = raw.split("\r\n\r\n");
+          const h = Object.fromEntries(head.split("\r\n").map((l) => [l.slice(0, l.indexOf(":")).toLowerCase(), l.slice(l.indexOf(":") + 1).trim()]));
+          const subject = Buffer.from(/=\?UTF-8\?B\?(.*)\?=/.exec(h.subject)?.[1] ?? "", "base64").toString("utf8");
+          // Un alias que la persona no tiene en «Enviar como»: Gmail usa su dirección.
+          const from = h.from && (p.aliases ?? []).includes(h.from) ? h.from : email;
+          const id = `enviado${(world.sent ??= []).length + 1}`;
+          p.mail.push({ id, thread: id, box: "sent", at: Date.now() + p.offset, subject, to: h.to, from, headers: { "X-Linky-Clave": h["x-linky-clave"] } });
+          world.sent.push({ from: email, as: from, to: h.to, cc: h.cc ?? "", subject, raw });
+          if (world.dropNext) { world.dropNext = false; world.net = "pierde"; }
+          return { id, threadId: id };
+        },
+      },
+      Labels: { list: () => ({ labels: (p.labels ?? []).map((l) => ({ ...l, type: "user" })) }) },
+      },
     },
   };
   p.ctx = vm.createContext(sandbox);
@@ -199,6 +301,15 @@ const strip = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n
 const ops = {
   file: ({ id, title, sheets, people, excel, xlsx, readers, mime }) => { const b = { title, people, excel, readers, mime, revisions: [] }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); if (xlsx) save(b, Buffer.from(xlsx, "base64"), "Persona Líder"); world.files[id] = b; },
   // Un Excel en Drive: lo que tiene ahora y sus versiones; otra persona lo guarda; Drive guarda otra cosa en la siguiente subida.
+  /** Un archivo o una carpeta de Drive (los Docs llevan su texto). */
+  item: ({ id, title, folder, doc, parents, people, readers, mime, owner }) => { world.files[id] = { title, folder: Boolean(folder), doc, parents: parents ?? [], people, readers, mime, owner, perms: [], revisions: [], version: 1 }; },
+  /** Cómo quedó un archivo de Drive (sin los bytes). */
+  look: ({ id }) => { const f = world.files[id]; return f && { title: f.title, parents: f.parents ?? [], version: f.version ?? 1, doc: f.doc, perms: (f.perms ?? []).map((x) => ({ correo: x.emailAddress, rol: x.role, aviso: x.aviso })), app: f.app ?? {}, size: f.bytes?.length ?? 0, mime: f.mime }; },
+  /** Lo que hay en una carpeta. */
+  children: ({ id }) => Object.entries(world.files).filter(([, f]) => (f.parents ?? []).includes(id)).map(([fid, f]) => ({ id: fid, title: f.title, mime: f.mime, size: f.bytes?.length ?? 0, bytes: f.bytes ? Buffer.from(f.bytes).toString("base64") : undefined })),
+  /** Alguien cambia un archivo desde Google (su versión sube). */
+  touch: ({ id, by }) => bump(world.files[id], by ?? "otra@persona.co"),
+  sent: () => (world.sent ?? []).map((m) => ({ ...m })),
   drive: ({ id }) => { const f = world.files[id]; return { xlsx: f.xlsx.toString("base64"), md5: md5(f.xlsx), revisions: f.revisions.map((r) => ({ ...r })), uploads: world.uploads ?? 0 }; },
   driveSave: ({ id, xlsx, by }) => save(world.files[id], Buffer.from(xlsx, "base64"), by),
   driveNext: ({ mangle, saveAfter }) => { world.mangle = mangle ? Buffer.from(mangle, "base64") : undefined; world.saveAfter = saveAfter ? { bytes: Buffer.from(saveAfter.xlsx, "base64"), by: saveAfter.by } : undefined; },

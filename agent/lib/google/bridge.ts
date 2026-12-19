@@ -28,7 +28,7 @@ export type BridgeEvent = {
   adjuntos: Array<{ url: string; titulo?: string; tipo?: string }>;
   enlaces: string[];
 };
-export type BridgeMail = { id: string; hilo: string; caja: "enviado" | "recibido"; asunto: string; personas: string[]; hora: number };
+export type BridgeMail = { id: string; hilo: string; caja: "enviado" | "recibido"; asunto: string; personas: string[]; hora: number; /** Etiquetas de Gmail (puente 5 en adelante). */ etiquetas?: string[] };
 export type BridgeSnapshot = {
   cuenta: string;
   /** Última vez que el puente habló con Linky (epoch en ms). */

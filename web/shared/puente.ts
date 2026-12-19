@@ -7,7 +7,7 @@ import { MSG } from "./messages.js";
 import type { PlanBody, PlanFormat, PlanView } from "./plan.js";
 
 export const PUENTE = {
-  version: 4,
+  version: 5,
   /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
   codeMs: 10 * 60_000,
   /** Sin noticias por más de esto, el puente dejó de funcionar. */
@@ -56,7 +56,7 @@ const event = z.object({
   adjuntos: z.array(z.object({ url: link, titulo: text(300).optional(), tipo: text(120).optional() })).max(20).default([]),
   enlaces: z.array(link).max(20).default([]),
 });
-const mail = z.object({ id: text(100), hilo: text(100), caja: z.enum(["enviado", "recibido"]), asunto: text(500), personas: z.array(text(320)).max(20), hora: ms });
+const mail = z.object({ id: text(100), hilo: text(100), caja: z.enum(["enviado", "recibido"]), asunto: text(500), personas: z.array(text(320)).max(20), hora: ms, etiquetas: z.array(text(200)).max(20).optional() });
 
 const raw = z.union([z.string().max(50_000), z.number(), z.boolean(), z.object({ fecha: z.string().max(30) })]);
 const byColumn = z.record(z.string().regex(/^\d{1,3}$/), z.string().max(50_000)).default({});
@@ -103,6 +103,37 @@ export const ExcelSchemas = {
   restaurar: z.object({ estado: z.enum(["restaurada", "cambio"]), meta: excelMeta }),
 };
 export type ExcelMeta = z.infer<typeof excelMeta>;
+
+/** Un archivo o una carpeta de Drive como lo ve la persona. `ya`: lo pedido ya estaba hecho (la misma orden llegó otra vez). */
+const driveFile = z.object({
+  id: z.string().regex(/^[\w-]{10,200}$/),
+  nombre: text(500),
+  tipo: text(200),
+  carpeta: z.boolean(),
+  enlace: link,
+  padres: z.array(z.string().max(200)).max(10).default([]),
+  version: z.number().int().nonnegative().default(0),
+  modificado: text(40).default(""),
+  quien: text(200).optional(),
+  puedeEditar: z.boolean().default(false),
+  puedeCompartir: z.boolean().default(false),
+  puedeAgregar: z.boolean().default(false),
+  ya: z.boolean().optional(),
+  cambiados: z.number().int().nonnegative().optional(),
+  avisos: z.array(text(300)).max(10).optional(),
+  compartido: z.array(z.object({ correo: text(320), rol: text(20), ya: z.boolean().optional() })).max(50).optional(),
+});
+/** Drive y correo por el puente: lo que devuelve cada tarea. */
+export const DriveSchemas = {
+  archivo: driveFile,
+  lista: z.object({ archivos: z.array(driveFile).max(50) }),
+  versiones: z.object({
+    archivos: z.array(z.union([driveFile, z.object({ id: z.string().max(200), error: text(300) })])).max(20),
+    carpetas: z.array(z.union([z.object({ id: z.string().max(200), hijos: z.array(driveFile).max(50) }), z.object({ id: z.string().max(200), error: text(300) })])).max(5),
+  }),
+  enviado: z.object({ id: text(100), hilo: text(100), de: text(320).default(""), ya: z.boolean().optional() }),
+};
+export type DriveFile = z.infer<typeof driveFile>;
 export type SheetRead = z.infer<typeof PuenteSchemas.hojaLeer>;
 export type SheetReadRow = Extract<SheetRead["filas"][number], { h: string }>;
 export type RawValue = z.infer<typeof raw>;
@@ -159,6 +190,16 @@ export const SheetSchemas = {
   /** Desde ripor.co: solo las cookies de su sesión. */
   riporHandOff: z.object({ codigo: z.string().min(20).max(200), sesion: z.string().min(20).max(20_000) }),
 };
+
+/** Id de un archivo o carpeta de Drive: de su enlace (Docs, Sheets, Slides, Drive o una carpeta) o el id tal cual. */
+export function driveIdOf(ref: string): string | null {
+  const v = ref.trim();
+  if (/^[\w-]{20,100}$/.test(v)) return v;
+  const u = URL.canParse(v) ? new URL(v) : null;
+  if (!u || u.protocol !== "https:" || !["docs.google.com", "drive.google.com"].includes(u.hostname)) return null;
+  const id = /\/(?:d|folders)\/([\w-]{20,100})/.exec(u.pathname)?.[1] ?? u.searchParams.get("id");
+  return id && /^[\w-]{20,100}$/.test(id) ? id : null;
+}
 
 /** Id del archivo de un enlace de Google Sheets o de Drive; `excel` si es un archivo de Excel guardado en Drive. */
 export function sheetIdOf(enlace: string): { id: string; excel: boolean } | null {

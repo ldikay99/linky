@@ -688,9 +688,9 @@ describe("piezas", () => {
     const manifest = async (o: string) => JSON.parse((await bridgeFiles(o)).find((f) => f.nombre === "appsscript.json")!.contenido) as { oauthScopes: string[]; urlFetchWhitelist?: string[]; webapp: unknown };
     const direct = await manifest(LINKY), tunnel = await manifest(TUNEL);
     expect(direct.urlFetchWhitelist).toEqual([`${LINKY}/`]);
-    expect(direct.oauthScopes).toHaveLength(7);
+    expect(direct.oauthScopes).toHaveLength(9);
     expect(tunnel.urlFetchWhitelist).toBeUndefined();
-    expect(tunnel.oauthScopes.map((s) => s.split("/").pop())).toEqual(["calendar.readonly", "gmail.metadata", "spreadsheets", "drive", "userinfo.email"]);
+    expect(tunnel.oauthScopes.map((s) => s.split("/").pop())).toEqual(["calendar.readonly", "gmail.metadata", "gmail.send", "spreadsheets", "drive", "documents", "userinfo.email"]);
     expect(tunnel.webapp).toEqual(direct.webapp);
     expect((await bridgeFiles(TUNEL))[0].contenido).toContain(`var LINKY = '${TUNEL}';`);
   });

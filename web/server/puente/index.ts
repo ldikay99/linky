@@ -18,6 +18,7 @@ import { BRIDGE_URL, LAPS_PER_MINUTE, createPuente, type PuenteLimits } from "./
 import { registerRiporHandOff } from "./ripor.js";
 import { bridgeFiles } from "./script.js";
 import { createSheets, type Sheets } from "./sheets.js";
+import { createDrive, type Drive } from "./drive.js";
 
 /** Con qué dirección de Linky se publicó el script (solo habla con esa). */
 const BRIDGE_ORIGIN = "google.puente.origen";
@@ -26,7 +27,7 @@ const admin = (max: number) => ({ config: { role: "admin" as const, rateLimit: {
 /** Sin sesión: el límite va por IP. */
 const own = (max: number) => ({ config: { ownKey: true as const, rateLimit: { max, timeWindow: "1 minute" } } });
 
-export type Google = { puente: ReturnType<typeof createPuente>; sheets: Sheets };
+export type Google = { puente: ReturnType<typeof createPuente>; sheets: Sheets; drive: Drive };
 
 export function registerPuente(app: FastifyInstance, deps: { config: Config; store: Store; workspaces: ReturnType<typeof createWorkspaces>; connectors: Connectors; limits?: PuenteLimits; onNeed?: (userId: string) => void }): Google {
   const { config, store, workspaces, connectors } = deps;
@@ -174,7 +175,7 @@ export function registerPuente(app: FastifyInstance, deps: { config: Config; sto
     return { ok: true };
   });
 
-  return { puente, sheets };
+  return { puente, sheets, drive: createDrive({ puente }) };
 }
 
 /** Retención de lo leído de Google (una pasada por persona). */
