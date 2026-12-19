@@ -869,14 +869,25 @@ crear, renombrar o borrar pestañas es solo del líder.
 ## Avisos
 
 **Avisos** (barra lateral) reúne lo que llega a tu nombre: mensajes, solicitudes, recordatorios y lo que hicieron tus
-automatizaciones. **Recientes** los lista; **Marcar todo como leído** los deja leídos. Cuando llega uno mientras usas
-Linky, aparece una tarjeta. Un recordatorio se queda hasta que lo atiendas o lo cierres.
+automatizaciones. **Recientes** los lista; **Marcar todo como leído** los deja leídos.
+
+Lo que llega mientras usas Linky y los avisos cortos («Guardada.», un error) salen en una sola pila abajo a la derecha,
+encima del cuadro de escribir si este ocupa la esquina (en el teléfono, abajo y de lado a lado):
+
+- Se ven tres a la vez (dos en el teléfono); los demás quedan en **+N avisos**, que abre este panel.
+- Cada uno se cierra con su **X**, y **Esc** cierra el último. Se van solos (los de éxito a los 4 segundos, los errores a
+  los 8); con el mouse encima, esperan. Lo que pide tu permiso (**Permitir** / **No permitir**) y los recordatorios se
+  quedan hasta que los atiendas o los cierres.
+- El mismo aviso otra vez no se apila: renueva el que ya está y muestra cuántas veces llegó (×2). Los mensajes de una
+  misma persona salen en uno solo, con el último.
+- Un texto largo muestra dos líneas y **ver más**.
 
 **Cómo te avisa Linky**
 
 - **Activar notificaciones**: el navegador te pide permiso. Con las notificaciones activas, el aviso llega aunque estés
   en otra ventana, pero Linky tiene que estar abierta en alguna pestaña. Si el navegador las bloqueó, la misma sección
-  explica cómo abrirlas; luego pulsa **Ya las permití**.
+  explica cómo abrirlas; luego pulsa **Ya las permití**. Tampoco se apilan en el sistema: un aviso igual, o un mensaje
+  nuevo de la misma persona, reemplaza al anterior.
 - **Notificaciones del navegador** y **Sonido** son interruptores de este navegador. **Probar aviso** manda uno de prueba.
 - Si no ves la notificación, revisa que tu sistema no esté en modo «No molestar».
 

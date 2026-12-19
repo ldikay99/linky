@@ -580,7 +580,7 @@ la web no lo usan. Sus herramientas toman la credencial de Azure como el CLI (`a
 | `server/reports.ts`, `server/linky/hoursReport.ts`, `hoursCsv.ts` | Informe de horas: el propio y el del área (solo admin), con el CLI de cada persona, resultado guardado 5 minutos y CSV |
 | `server/cuentas.ts`, `server/mantenimiento.ts` | Herramientas del operador: cuentas (`npm run web:cuentas`) y filas que no abren con la clave maestra (`npm run web:mantenimiento -- ilegibles`, en seco salvo `--si`) |
 | `shared/` | Esquemas, límites, roles y mensajes que usan el servidor y el cliente; trabajo entre personas en `work.ts` (mensajes, automatizaciones con su grafo, avisos y eventos de `/api/live`), el flujo en palabras en `flowWords.ts` y los cambios del lienzo en `flowGraph.ts`; documentos, sus colores, formatos y la geometría de las gráficas en `documents.ts` y lo que lo acompaña |
-| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de cualquier archivo (`features/viewer/`), tarjeta de los documentos que arma Linky, personas, informe de horas; identidad y mascota de LinkTIC (`ui/brand.tsx`) |
+| `client/` | Interfaz React: chat con tarjetas de aprobación, conectores, configuración inicial, memoria, visor de cualquier archivo (`features/viewer/`), tarjeta de los documentos que arma Linky, personas, informe de horas; los avisos en una sola pila abajo a la derecha (`ui/toasts.tsx`: los cortos y los que llegan, tres a la vista, el mismo renueva al anterior); identidad y mascota de LinkTIC (`ui/brand.tsx`) |
 
 Tablas en [MODELO-DE-DATOS.md](MODELO-DE-DATOS.md); cifrado y retención en [DATOS-SENSIBLES.md](DATOS-SENSIBLES.md).
 
