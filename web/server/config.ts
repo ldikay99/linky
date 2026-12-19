@@ -101,8 +101,12 @@ const Env = z.object({
   LINKY_WEB_DISCO_ALERTA_PCT: z.coerce.number().int().min(50).max(99).default(85),
   /** Webhook entrante de Google Chat al que se avisan las alertas de la plataforma. Es un secreto: solo https://chat.googleapis.com. */
   LINKY_WEB_ALERTAS_CHAT_WEBHOOK: z.string().optional(),
-  /** 1: este servidor tiene Chrome o Edge y usa la cuenta del área para Google Chat (en el equipo de la persona, siempre). */
-  LINKY_WEB_CUENTA_AREA_NAVEGADOR: z.enum(["0", "1"]).default("0"),
+  /**
+   * Cliente OAuth de Google Cloud para la cuenta del área en Google Chat (Chat API con OAuth de usuario). Opcional: también lo
+   * puede pegar el admin en Conectores; sin ninguno de los dos, se usa el de «Continuar con Google» si está.
+   */
+  LINKY_GOOGLE_CHAT_CLIENT_ID: z.string().optional(),
+  LINKY_GOOGLE_CHAT_CLIENT_SECRET_FILE: z.string().optional(),
 });
 
 export type Config = ReturnType<typeof loadConfig>;
@@ -123,6 +127,15 @@ function databaseOf(e: Pick<EnvVars, "DATABASE_URL" | "LINKY_WEB_DATABASE_PASSWO
 }
 
 /** Aplicación de Google para «Continuar con Google»; null si no está completa (queda la dirección iCal). */
+function chatClientOf(e: Pick<EnvVars, "LINKY_GOOGLE_CHAT_CLIENT_ID" | "LINKY_GOOGLE_CHAT_CLIENT_SECRET_FILE">) {
+  const id = e.LINKY_GOOGLE_CHAT_CLIENT_ID?.trim();
+  const file = e.LINKY_GOOGLE_CHAT_CLIENT_SECRET_FILE?.trim();
+  if (!id) return null;
+  const secret = file && existsSync(file) ? readFileSync(file, "utf8").trim() : "";
+  if (!secret) throw new Error("LINKY_GOOGLE_CHAT_CLIENT_ID necesita el secreto del cliente en el archivo de LINKY_GOOGLE_CHAT_CLIENT_SECRET_FILE.");
+  return { id, secret };
+}
+
 function googleOf(e: Pick<EnvVars, "LINKY_GOOGLE_CLIENT_ID" | "LINKY_GOOGLE_CLIENT_SECRET_FILE" | "LINKY_GOOGLE_DOMAIN">, publicUrl: string) {
   const id = e.LINKY_GOOGLE_CLIENT_ID?.trim(), file = e.LINKY_GOOGLE_CLIENT_SECRET_FILE?.trim();
   if (!id) return null;
@@ -241,7 +254,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     interactiveLogin: e.LINKY_WEB_INTERACTIVE_LOGIN === "1" && ownMachine,
     openBrowser: e.LINKY_WEB_OPEN_BROWSER === "1" && loopback,
     /** La cuenta del área para Google Chat (sesión de su navegador, sin ventana): en el equipo de la persona o si el servidor tiene navegador. */
-    areaChatBrowser: ownMachine || e.LINKY_WEB_CUENTA_AREA_NAVEGADOR === "1",
+    /** Solo en el equipo de la persona: la cuenta del área también puede leer el espacio con el navegador de Linky. */
+    areaChatBrowser: ownMachine,
+    /** Cliente OAuth propio para la Chat API de la cuenta del área (si no, el que pegue el admin o el de «Continuar con Google»). */
+    areaChatClient: chatClientOf(e),
     maxUploadBytes: Math.round(e.LINKY_WEB_MAX_UPLOAD_MB * 1024 * 1024),
     files: {
       videoSeconds: e.LINKY_WEB_VIDEO_SECONDS,

@@ -105,8 +105,19 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     const back = takeGoogleReturn();
     if (!back) return void loadConnectors();
     if ("denied" in back) {
-      toast("error", MSG.googleDenied);
+      toast("error", back.area ? "No se autorizó la cuenta del área en Google." : MSG.googleDenied);
       return void loadConnectors();
+    }
+    if (back.area) {
+      // Vuelve de autorizar la cuenta del área: se termina aquí y se abre Conectores para elegir el espacio.
+      void api
+        .areaChatFinish(back.code, back.state)
+        .then((r) => toast("ok", `Cuenta del área conectada${r.correo ? ` (${r.correo})` : ""}: elige su espacio en Google Chat.`), (e) => toast("error", (e as Error).message))
+        .finally(() => {
+          void loadConnectors();
+          setPanel({ id: "connectors" });
+        });
+      return;
     }
     // Vuelve de Google: se termina de conectar antes de leer el estado, para mostrarlo ya conectado.
     void api

@@ -117,7 +117,7 @@ describe.each(BACKENDS)("cuenta del área para Google Chat en %s", (backend) => 
   it("el conector: lo configura el admin o un líder; probar no saca el contenido; desconectar borra su sesión", async () => {
     const { a, space, lider, ana } = await area();
     const none = (await ana.browser.req("GET", "/api/connectors/chat/area")).body as unknown as AreaChatView;
-    expect(none).toEqual({ cuenta: null, puede: false, navegador: true, ventana: true });
+    expect(none).toMatchObject({ modo: "navegador", cliente: { listo: false, desde: null }, autorizada: null, cuenta: null, puede: false, admin: false, ventana: true });
     expect((await ana.browser.req("PUT", "/api/connectors/chat/area", { enlace: ROOM, nombre: "Equipo Datos" })).status).toBe(403);
     expect((await lider.browser.req("PUT", "/api/connectors/chat/area", { enlace: "https://chat.googleapis.com/v1/spaces/X/messages?key=a&token=b", nombre: "Equipo Datos" })).status).toBe(400);
     const saved = (await lider.browser.req("PUT", "/api/connectors/chat/area", { enlace: ROOM, nombre: "Equipo Datos" })).body as unknown as AreaChatView;
@@ -143,7 +143,7 @@ describe.each(BACKENDS)("cuenta del área para Google Chat en %s", (backend) => 
   it("sin un Linky que abra navegadores, lo dice; sin la cuenta, lo que lee el espacio no se guarda y sus plantillas no aparecen", async () => {
     const { lider } = await area(false);
     const v = (await lider.browser.req("GET", "/api/connectors/chat/area")).body as unknown as AreaChatView;
-    expect(v).toMatchObject({ navegador: false, ventana: false, puede: true });
+    expect(v).toMatchObject({ modo: null, ventana: false, puede: true });
     const draft = { nombre: "Responder", cuando: { tipo: "chat", evento: "respuesta", hilo: "revision", de: "equipo" }, pasos: [{ tipo: "revisar_persona" }], sinPreguntar: true };
     const r = await lider.browser.req("POST", "/api/automations", draft);
     expect(r.status).toBe(409);

@@ -89,7 +89,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">> & { /** Google Chat simulado: el enlace y la cuenta del área. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">> & { /** Google Chat simulado: el enlace, el navegador de la cuenta del área y la Chat API. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null; googleFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -105,7 +105,22 @@ export function registerRoutes(
   // Google Chat: el enlace del espacio de cada persona (el suyo o el que su líder compartió con el equipo) y la cuenta del área,
   // que lee el espacio con la sesión de su navegador (solo donde Linky puede abrir Chrome o Edge).
   const areaDriver = deps.workOptions?.areaDriver !== undefined ? deps.workOptions.areaDriver : config.areaChatBrowser ? browserDriver(path.join(config.dataDir, "cuenta-area")) : null;
-  const areaChat = createAreaChat({ store, driver: areaDriver, ventana: config.interactiveLogin || Boolean(deps.workOptions?.areaDriver), now: deps.workOptions?.now, log: app.log, onChange: (id) => work.live.publish(id, { tipo: "cambio", de: "google" }) });
+  // Por la Google Chat API si hay cliente OAuth (el servidor); el navegador solo en el equipo de la persona.
+  const areaChat = createAreaChat({
+    store,
+    driver: areaDriver,
+    ventana: config.interactiveLogin || Boolean(deps.workOptions?.areaDriver),
+    envClient: config.areaChatClient,
+    fallbackClient: config.google ? { id: config.google.id, secret: config.google.secret } : null,
+    domain: config.google?.domain ?? null,
+    fetch: deps.workOptions?.googleFetch,
+    now: deps.workOptions?.now,
+    log: app.log,
+    onChange: (id) => work.live.publish(id, { tipo: "cambio", de: "google" }),
+    notify: async (to, title, text) => {
+      for (const id of to) await work.notices.send(id, "cuenta", { title, text, link: { tipo: "conectores" } });
+    },
+  });
   const googleChat = createGoogleChat({ spaceOf: (u) => google.puente.chatSpaceOf(u), area: () => areaChat, ...(deps.workOptions?.chatFetch ? { fetch: deps.workOptions.chatFetch, pauseMs: 0 } : {}) });
   const review = createTeamReview({ store, workspaceFor: (u) => workspaces.forUser(u), publisher: (u) => googleChat.publisher(u) });
   const work: Work = createWork({
@@ -755,7 +770,11 @@ export function registerRoutes(
   registerAzureRoutes(app, { store, workspaces, requests: work.people.requests, uso });
   registerReportRoutes(app, { store, workspaces, hours, tenancy: config.tenancy });
   review.register(app);
-  areaChat.register(app, () => work.automations.names());
+  areaChat.register(app, {
+    nameOf: () => work.automations.names(),
+    // Google vuelve a la dirección por la que entró la persona (la pública, la IP o un túnel en localhost), si es de Linky.
+    originOf: (req) => (typeof req.headers.origin === "string" && config.origins.has(req.headers.origin) ? req.headers.origin : new URL(config.publicUrl).origin),
+  });
   registerIncorporationRoutes(app, { store, incorporation: deps.incorporation ?? createIncorporation(connectorsSource(connectors, workspaces)) });
   registerPlatformRoutes(app, platform);
   registerAiRoutes(app, { store, hub: ai });

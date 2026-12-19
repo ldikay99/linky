@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import type { BridgeEvent, BridgeMail } from "../../../agent/lib/google/bridge.js";
 import type { BridgeMode, SheetBody, SheetShareBody } from "../../shared/puente.js";
-import type { KeyRing } from "../security/crypto.js";
+import { PLATFORM, type KeyRing } from "../security/crypto.js";
 import type { Run } from "./work.js";
 import { readable, readableOne } from "./unreadable.js";
 
@@ -61,6 +61,9 @@ export interface PuenteStore {
 
   platformSetting(name: string): Promise<string | null>;
   setPlatformSetting(name: string, value: string | null): Promise<void>;
+  /** Un secreto de la plataforma (p. ej. la sesión de la cuenta del área), cifrado con la clave maestra. Ilegible: null. */
+  platformSecret(name: string): Promise<string | null>;
+  setPlatformSecret(name: string, value: string | null): Promise<void>;
 
   /** Retención: lo leído de Google, los cambios ya resueltos, las propuestas y los códigos viejos. */
   purgeGoogle(userId: string, now: number): Promise<void>;
@@ -190,6 +193,20 @@ export function puenteStore(run: Run, keys: KeyRing): PuenteStore {
     async platformSetting(name) {
       const r = (await run(NOBODY, "SELECT value FROM platform_settings WHERE name = $1", [name])).rows[0];
       return r ? String(r.value) : null;
+    },
+    async platformSecret(name) {
+      const r = (await run(NOBODY, "SELECT value FROM platform_settings WHERE name = $1", [`secreto:${name}`])).rows[0];
+      if (!r) return null;
+      try {
+        return keys.open(PLATFORM, "vault", `plataforma:${name}`, Buffer.from(String(r.value), "base64")).toString("utf8");
+      } catch {
+        return null; // otra clave maestra: como si no estuviera
+      }
+    },
+    async setPlatformSecret(name, value) {
+      if (value === null) return void (await run(NOBODY, "DELETE FROM platform_settings WHERE name = $1", [`secreto:${name}`]));
+      const sealed = keys.seal(PLATFORM, "vault", `plataforma:${name}`, value).toString("base64");
+      await run(NOBODY, "INSERT INTO platform_settings (name, value, updated_at) VALUES ($1, $2, $3) ON CONFLICT (name) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at", [`secreto:${name}`, sealed, Date.now()]);
     },
     async setPlatformSetting(name, value) {
       if (value === null) return void (await run(NOBODY, "DELETE FROM platform_settings WHERE name = $1", [name]));
