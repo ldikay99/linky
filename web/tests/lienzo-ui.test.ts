@@ -241,7 +241,6 @@ describe("editor de automatizaciones en el lienzo (navegador sin ventana)", () =
     await card.getByRole("button", { name: "Abrir en el lienzo" }).waitFor();
     expect(await card.locator(".approval__summary li", { hasText: "si entregan ese día → Recordarte" }).count()).toBe(1);
     expect(await card.locator(".approval__summary li", { hasText: "si no entregan ese día → Recordarte" }).count()).toBe(1);
-    await shot(member, "08a-desde-el-chat-tarjeta");
     await card.getByRole("button", { name: "Abrir en el lienzo" }).click();
     panel = member.getByRole("dialog", { name: "Automatizaciones" });
     await node(panel, /^Condición: Condición · Si\. entregan ese día/).waitFor();
@@ -250,11 +249,15 @@ describe("editor de automatizaciones en el lienzo (navegador sin ventana)", () =
     await member.mouse.move(5, 5);
     await shot(member, "08-desde-el-chat-en-el-lienzo");
 
-    // 9. En un teléfono, el mismo flujo como lista legible.
+    // 9. En una pantalla mediana, el lienzo sigue (la paleta pasa arriba); en un teléfono, el mismo flujo como lista legible.
+    await member.setViewportSize({ width: 960, height: 820 });
+    await panel.locator(".flow-canvas").waitFor();
+    expect(await panel.locator(".flow-canvas").evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThan(400);
+    await shot(member, "09-pantalla-mediana");
     await member.setViewportSize({ width: 390, height: 844 });
     await panel.getByRole("list", { name: "Pasos del flujo" }).waitFor();
     expect(await panel.getByRole("list", { name: "Pasos del flujo" }).locator(".flow-li__via").allInnerTexts()).toEqual(["Sí", "No"]);
-    await shot(member, "09-telefono-como-lista");
+    await shot(member, "10-telefono-como-lista");
     expect(errors).toEqual([]);
   }, 400_000);
 });

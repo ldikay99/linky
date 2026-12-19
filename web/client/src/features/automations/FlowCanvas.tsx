@@ -138,6 +138,29 @@ function Canvas(p: Props) {
     requestAnimationFrame(() => void flow.fitView({ padding: 0.18, maxZoom: 1, duration: 200 }));
   }, [p.fitKey, flow]);
 
+  // Si el espacio del lienzo cambia (otra ventana, otra pantalla), todo vuelve a quedar a la vista.
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const seen = { w: 0, h: 0 };
+    const ro = new ResizeObserver(([e]) => {
+      const { width: w, height: h } = e.contentRect;
+      if (Math.abs(w - seen.w) < 24 && Math.abs(h - seen.h) < 24) return;
+      const first = !seen.w;
+      Object.assign(seen, { w, h });
+      if (first) return;
+      clearTimeout(t);
+      t = setTimeout(() => void flow.fitView({ padding: 0.18, maxZoom: 1, duration: 150 }), 120);
+    });
+    ro.observe(el);
+    return () => {
+      clearTimeout(t);
+      ro.disconnect();
+    };
+  }, [flow]);
+
   const drop = (e: DragEvent) => {
     const kind = e.dataTransfer.getData(DRAG_TYPE);
     if (!kind) return;
@@ -146,7 +169,7 @@ function Canvas(p: Props) {
     p.onDrop(kind, at.x - 110, at.y - 40);
   };
   return (
-    <div className="flow-canvas" onDragOver={(e) => e.dataTransfer.types.includes(DRAG_TYPE) && (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"))} onDrop={drop}>
+    <div ref={box} className="flow-canvas" onDragOver={(e) => e.dataTransfer.types.includes(DRAG_TYPE) && (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"))} onDrop={drop}>
       <ReactFlow
         nodes={nodes}
         edges={edges}

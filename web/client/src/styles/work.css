@@ -1220,11 +1220,14 @@
 @media (max-width: 62em) {
   .flow-studio:not(.is-lista) .flow-studio__body {
     grid-template-columns: minmax(0, 1fr) 18rem;
-    grid-template-rows: 11rem minmax(0, 1fr);
-    height: clamp(30rem, calc(100vh - 20rem), 60rem);
+    grid-template-rows: 8.5rem minmax(0, 1fr);
+    height: max(26rem, calc(100vh - 23rem));
   }
   .flow-studio:not(.is-lista) .flow-palette {
     grid-column: 1 / -1;
+  }
+  .flow-canvas__map {
+    display: none;
   }
 }
 
