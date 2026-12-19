@@ -70,8 +70,11 @@ export function newStep(tipo: StepKind): DraftStep {
       return { tipo, poner: [], quitar: [] };
     case "cerrar":
     case "plan":
-    case "revision":
       return { tipo };
+    case "revision":
+      return { tipo, publicar: false };
+    case "google_chat":
+      return { tipo, texto: "", mencionar: false };
     case "hoja":
       return { tipo, hoja: "", pestana: "", buscar: { columna: "Observación", contiene: "{numero}" }, poner: [{ columna: "", valor: "" }] };
     case "pestanas":
@@ -99,7 +102,7 @@ export function toDraft(a?: Partial<Draft> | null): Draft {
   return { ...base, ...a, si: { ...EMPTY_CONDITIONS, ...(a.si ?? {}) }, pasos: (a.pasos ?? []).map((p) => structuredClone(p)), cuando: a.cuando ?? base.cuando };
 }
 
-const NAMED: Partial<Record<StepKind, string>> = { solicitud: "Atender solicitudes de mi equipo", revision: "Revisión Azure del equipo", plan: "Mantener mi pestaña del plan", pestanas: "Crear las pestañas del plan" };
+const NAMED: Partial<Record<StepKind, string>> = { solicitud: "Atender solicitudes de mi equipo", revision: "Revisión Azure del equipo", google_chat: "Publicar en Google Chat", plan: "Mantener mi pestaña del plan", pestanas: "Crear las pestañas del plan" };
 /** Sin nombre escrito, lo dice su primer paso. */
 export function autoName(d: Draft): string {
   const first = d.pasos[0];

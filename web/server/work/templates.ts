@@ -125,6 +125,21 @@ export const FACTORY: Factory[] = [
     draft: { nombre: "Crear las pestañas del plan", cuando: { ...week, hora: "07:30" }, pasos: [{ tipo: "pestanas" }] },
   },
   {
+    id: "avisar-entregas",
+    icono: "chat",
+    titulo: "Avisar al espacio lo que entrego",
+    texto: "Cuando una Task tuya pasa a Entregado, lo publica en el espacio de Google Chat de tu equipo.",
+    draft: { nombre: "Avisar al espacio lo que entrego", cuando: { tipo: "cambio", objeto: "task", persona: "yo", a: "entregado" }, pasos: [{ tipo: "google_chat", texto: "Entregué la {numero} «{titulo}»." }] },
+  },
+  {
+    id: "revision-espacio",
+    icono: "chat",
+    titulo: "Revisión Azure del equipo al espacio cada mañana",
+    texto: "Días hábiles a las 8:00, sin festivos: el mensaje de cada persona en su hilo, tus listas para cerrar y el general, en el espacio del equipo.",
+    leader: true,
+    draft: { nombre: "Revisión Azure del equipo al espacio", cuando: { ...week, hora: "08:00" }, pasos: [{ tipo: "revision", publicar: true }] },
+  },
+  {
     id: "revision",
     icono: "check",
     titulo: "Revisión Azure del equipo",
@@ -314,4 +329,4 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
 }
 
 /** El ícono que le toca a una plantilla guardada desde una automatización. */
-const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards" };
+const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", google_chat: "chat", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards" };

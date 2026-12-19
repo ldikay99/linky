@@ -69,7 +69,7 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
     description:
       "Crea o cambia una automatización: un flujo Cuando → Si → Entonces. cuando: una_vez, semanal, cambio (una HU o Task pasa a un estado), nueva (le asignan o aparece una), sprint (empieza o termina), regla (una Task empieza a incumplir A1, A4, E1…) o solicitud (líder). " +
       "si: a cuáles HU o Tasks (ids elegidos, o tipo, estados, persona, sprint, etiqueta, título y fecha: inicia_hoy, entrega_hoy, vencidas); con cambio, nueva o regla filtra las que lo dispararon; con hora o sprint son las que cumplan ese día y hace falta al menos una condición. " +
-      "pasos: una o varias acciones en orden (estado, entregar, asignar, mover, fechas, crear_task, crear_hu, clonar_hu, comentar, etiquetar, cerrar, plan, hoja, pestanas, recordar, mensaje, revision, pedido, solicitud). En los textos, {numero}, {titulo}, {estado}, {persona} y {hu} son los de cada HU o Task. " +
+      "pasos: una o varias acciones en orden (estado, entregar, asignar, mover, fechas, crear_task, crear_hu, clonar_hu, comentar, etiquetar, cerrar, plan, hoja, pestanas, recordar, mensaje, google_chat, revision, pedido, solicitud). google_chat publica en el espacio de Google Chat del equipo (por su enlace); revision con publicar: la «Revisión Azure» del equipo al espacio, cada persona en su hilo. En los textos, {numero}, {titulo}, {estado}, {persona} y {hu} son los de cada HU o Task. " +
       "Usa ids reales. sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle. Antes de guardar, automatizacion_probar muestra qué haría.",
     schema: automationJson,
   },

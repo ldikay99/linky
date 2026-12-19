@@ -3,7 +3,7 @@ import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
 import { conditionsWords, rulesText, stepWords, whenWords } from "../../shared/flowWords.js";
-import { STEP_KINDS, dayNote, stepNeedsItems, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
+import { dayNote, stepNeedsItems, stepWrites, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
 
 export { rulesText };
 
@@ -84,7 +84,7 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
     }
     if (p.tipo === "pedido" && p.reglas) out.push(...rulesText(p.reglas));
   });
-  if (a.sinPreguntar && a.pasos.some((p) => STEP_KINDS[p.tipo].escribe)) out.push("Se aplica sin volver a preguntar");
+  if (a.sinPreguntar && a.pasos.some(stepWrites)) out.push("Se aplica sin volver a preguntar");
   if (a.desde || a.hasta) out.push(`Vigente${a.desde ? ` desde el ${day(a.desde)}` : ""}${a.hasta ? ` hasta el ${day(a.hasta)}` : ""}`);
   return out;
 }

@@ -44,8 +44,8 @@ describe.each(BACKENDS)("plantillas de automatización en %s", (backend) => {
   it("las de fábrica: cada quien ve las de su rol; un clic crea su automatización lista y activa; no se cambian ni se borran", async () => {
     const { ana, lider } = await area();
     const mine = await view(ana);
-    expect(ids(mine, "fabrica")).toEqual(["fabrica:arrancar", "fabrica:entregar-dia", "fabrica:vencida", "fabrica:evidencia", "fabrica:entregar", "fabrica:registrar", "fabrica:resumen", "fabrica:plan"]);
-    expect(ids(await view(lider), "fabrica")).toEqual(expect.arrayContaining(["fabrica:clonar", "fabrica:solicitudes", "fabrica:pestanas", "fabrica:revision"]));
+    expect(ids(mine, "fabrica")).toEqual(["fabrica:arrancar", "fabrica:entregar-dia", "fabrica:vencida", "fabrica:evidencia", "fabrica:entregar", "fabrica:registrar", "fabrica:resumen", "fabrica:plan", "fabrica:avisar-entregas"]);
+    expect(ids(await view(lider), "fabrica")).toEqual(expect.arrayContaining(["fabrica:clonar", "fabrica:solicitudes", "fabrica:pestanas", "fabrica:revision-espacio", "fabrica:revision"]));
     expect(mine.comparte).toBe(false);
     expect(mine.plantillas.every((t) => !t.usada && !t.falta.length)).toBe(true);
 

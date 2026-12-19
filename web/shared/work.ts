@@ -178,8 +178,17 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("recordar"), texto: text(500) }),
   /** Un mensaje en Linky: a su líder, a todo su equipo (líder), a la persona de cada HU o Task, o a alguien elegido. */
   z.object({ tipo: z.literal("mensaje"), para: z.union([z.enum(["lider", "equipo", "su_persona"]), id], { error: "Elige a quién." }), texto: text(2_000) }),
-  /** «Revisión Azure» del equipo (líder y admin): se arma a su hora y queda como vista previa; aún no se publica. */
-  z.object({ tipo: z.literal("revision") }),
+  /**
+   * «Revisión Azure» del equipo (líder y admin): se arma a su hora. `publicar`: cada mensaje va al espacio de Google Chat, el de
+   * cada persona en su propio hilo; sin eso queda como vista previa.
+   */
+  z.object({ tipo: z.literal("revision"), publicar: z.boolean().default(false) }),
+  /**
+   * Un mensaje en el espacio de Google Chat: por el enlace del espacio (firmado con el nombre de quien lo programó) o, si está
+   * conectada, con la cuenta del área. Si el texto usa los datos de cada HU o Task, uno por cada una. `mencionar`: a la persona
+   * de cada HU o Task.
+   */
+  z.object({ tipo: z.literal("google_chat"), texto: text(4_000), mencionar: z.boolean().default(false) }),
   // ---- IA
   z.object({ tipo: z.literal("pedido"), texto: text(4_000), reglas: aiRulesSchema.optional() }),
   z.object({
@@ -204,7 +213,7 @@ export type AutomationStep = z.infer<typeof stepSchema>;
 export type StepKind = AutomationStep["tipo"];
 
 /** El catálogo, por grupo y con lo que hace en palabras. `items`: se aplica a cada HU o Task del flujo. `lider`: solo líder y admin. */
-export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" | "IA"; titulo: string; texto: string; items?: boolean; escribe?: "azure" | "hoja"; lider?: boolean }> = {
+export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" | "IA"; titulo: string; texto: string; items?: boolean; escribe?: "azure" | "hoja" | "chat"; lider?: boolean }> = {
   estado: { grupo: "Azure", titulo: "Cambiar el estado", texto: "Pasa cada HU o Task a Planeado, En curso o Entregado.", items: true, escribe: "azure" },
   entregar: { grupo: "Azure", titulo: "Entregar", texto: "Pasa a Entregado con su evidencia (un comentario) y sus horas reales.", items: true, escribe: "azure" },
   asignar: { grupo: "Azure", titulo: "Asignar", texto: "Se la asigna a ti o a alguien de tu equipo.", items: true, escribe: "azure" },
@@ -221,12 +230,16 @@ export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" |
   pestanas: { grupo: "Hoja", titulo: "Crear las pestañas del plan", texto: "La pestaña de quien llegue a tu equipo, copiada de la pestaña modelo.", escribe: "hoja", lider: true },
   recordar: { grupo: "Avisar", titulo: "Recordarme", texto: "Un aviso para ti con el texto que escribas." },
   mensaje: { grupo: "Avisar", titulo: "Escribirle a alguien", texto: "Un mensaje en Linky a tu líder, a tu equipo, a la persona de cada HU o Task o a quien elijas." },
-  revision: { grupo: "Avisar", titulo: "Revisión Azure del equipo", texto: "El mensaje de cada persona y las listas para cerrar, listos para revisar.", lider: true },
+  google_chat: { grupo: "Avisar", titulo: "Publicar en Google Chat", texto: "Un mensaje en el espacio de tu equipo, por su enlace o con la cuenta del área.", escribe: "chat" },
+  revision: { grupo: "Avisar", titulo: "Revisión Azure del equipo", texto: "El mensaje de cada persona y las listas para cerrar: para revisar o publicados en el espacio, cada persona en su hilo.", lider: true },
   pedido: { grupo: "IA", titulo: "Pedirle algo a Linky", texto: "Un resumen, revisar algo o preparar tu registro, con tus «Reglas para la IA»." },
   solicitud: { grupo: "IA", titulo: "Atender la solicitud", texto: "Si cumple tus criterios, prepara o crea la HU o la Task.", lider: true },
 };
 /** Datos del disparador que se pueden poner en un texto. */
 export const STEP_TOKENS = { "{numero}": "Número", "{titulo}": "Título", "{estado}": "Estado", "{persona}": "Persona", "{hu}": "Su HU" } as const;
+
+/** Dónde escribe un paso: Azure, una hoja o Google Chat (la revisión, solo si se publica). */
+export const stepWrites = (s: { tipo: StepKind; publicar?: boolean }) => (s.tipo === "revision" ? (s.publicar ? "chat" : undefined) : STEP_KINDS[s.tipo].escribe);
 
 /** Cuántos pasos puede tener un flujo. */
 export const MAX_STEPS = 8;

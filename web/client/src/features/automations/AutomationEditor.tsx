@@ -9,7 +9,7 @@ import type { AzureBoard, SessionInfo } from "../../../../shared/protocol";
 import type { SheetsView } from "../../../../shared/puente";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
-import { MAX_STEPS, RULE_TRIGGERS, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, stepNeedsItems, type AutomationDraft, type AutomationPreview, type PersonRef, type RuleTrigger, type StepKind, type WorkPhase } from "../../../../shared/work";
+import { MAX_STEPS, RULE_TRIGGERS, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, stepNeedsItems, stepWrites, type AutomationDraft, type AutomationPreview, type PersonRef, type RuleTrigger, type StepKind, type WorkPhase } from "../../../../shared/work";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
@@ -39,6 +39,7 @@ const STEP_ICON: Record<StepKind, IconName> = {
   recordar: "bell",
   mensaje: "chat",
   revision: "check",
+  google_chat: "message",
   pedido: "chat",
   solicitud: "inbox",
 };
@@ -248,6 +249,8 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const [board, setBoard] = useState<AzureBoard | null>(null);
   const [boardError, setBoardError] = useState<string | null>(null);
   const [sheets, setSheets] = useState<SheetsView | null>(null);
+  /** El espacio de Google Chat donde publica (null: sin conectar; undefined: aún no se sabe). */
+  const [space, setSpace] = useState<{ nombre: string } | null | undefined>(undefined);
   const [trying, setTrying] = useState(false);
   const [tryError, setTryError] = useState<string | null>(null);
   const body = useRef<HTMLFormElement>(null);
@@ -282,6 +285,25 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     };
   }, [needsSheets]);
 
+  const needsSpace = d.pasos.some((p) => stepWrites(p as never) === "chat") && space === undefined;
+  useEffect(() => {
+    if (!needsSpace) return;
+    let gone = false;
+    api.chatSpace().then(
+      (v) => !gone && setSpace(v.espacio),
+      () => !gone && setSpace(null),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [needsSpace]);
+  const spaceNote = space === null && (
+    <p className="hours-note hours-note--warn">
+      <Icon name="alert" size={14} /> Aún no hay espacio de Google Chat: pega su enlace en Conectores › Google Chat, o pídele a tu líder que lo comparta con el equipo.
+    </p>
+  );
+  const spaceHint = space ? `Se publica en «${space.nombre}» por su enlace, con tu nombre arriba.` : undefined;
+
   const people = (board?.personas ?? []).filter((p) => p.correo && p.correo !== board?.yo.correo).map((p) => ({ value: p.correo!, label: p.nombre }));
   const withCurrent = (opts: Array<{ value: string; label: string }>, v: string | undefined) => (v && !opts.some((o) => o.value === v) ? [...opts, { value: v, label: v }] : opts);
   const sprints = (board?.sprints ?? []).map((s) => ({ value: s.nombre, label: `${s.nombre}${s.actual ? " (actual)" : ""}` }));
@@ -289,7 +311,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const allPhases = (Object.keys(PHASES) as WorkPhase[]).map((p) => ({ value: p, label: PHASES[p] }));
   const nameOf = (id: string) => team.find((p) => p.id === id)?.nombre;
   const event = EVENT.has(d.cuando.tipo);
-  const writes = d.pasos.some((p) => STEP_KINDS[p.tipo].escribe);
+  const writes = d.pasos.some((p) => stepWrites(p as never));
 
   /** Abre la primera tarjeta con un error y lo muestra. */
   const showErrors = (all: Record<string, string>) => {
@@ -635,7 +657,28 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
           </>
         );
       case "revision":
-        return <p className="muted small">Revisa en Azure las reglas del área para cada persona de tu equipo y deja el texto de cada mensaje (personas, listas para cerrar y el general). Solo lee: no cambia nada en Azure y todavía no publica en Chat.</p>;
+        return (
+          <>
+            <p className="muted small">Revisa en Azure las reglas del área para cada persona de tu equipo y arma cada mensaje: el de cada persona, tus listas para cerrar y el general. No cambia nada en Azure.</p>
+            <Group label="Qué hace con los mensajes">
+              <Choice label="Qué hace con los mensajes" value={p.publicar ? "si" : "no"} onChange={(v) => up({ publicar: v === "si" })} options={[{ value: "no", label: "Dejarlos para revisar" }, { value: "si", label: "Publicarlos en el espacio" }]} />
+            </Group>
+            {p.publicar && (
+              <>
+                {spaceNote}
+                <p className="field__hint">{spaceHint ? `${spaceHint} ` : ""}Cada persona recibe el suyo en su propio hilo, para que responda ahí cuando corrija. Lo ya publicado ese día no se repite.</p>
+              </>
+            )}
+          </>
+        );
+      case "google_chat":
+        return (
+          <>
+            {spaceNote}
+            {text("Mensaje", "texto", p.texto, { rows: 3, max: 4000, tokens: true, placeholder: "Entregué la {numero} «{titulo}».", hint: spaceHint ?? "Si usa los datos de cada HU o Task, sale un mensaje por cada una." })}
+            <Switch checked={Boolean(p.mencionar)} onChange={(mencionar) => up({ mencionar })} label="Mencionar a la persona de cada HU o Task" />
+          </>
+        );
       case "pedido": {
         const reglas = cloneRules(p.reglas);
         return (

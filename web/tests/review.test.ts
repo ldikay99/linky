@@ -66,11 +66,11 @@ describe.each(BACKENDS)("Revisión Azure del equipo en %s", (backend) => {
     const draft = { nombre: "Revisión Azure del equipo", cuando: { tipo: "semanal", dias: [1, 2, 3, 4, 5], hora: "08:00" }, hacer: { tipo: "revision" } };
     expect((await ana.browser.req("POST", "/api/automations", draft)).status).toBe(409);
     const made = (await lider.browser.req("POST", "/api/automations", draft)).body as unknown as Automation;
-    expect(made.pasos).toEqual([{ tipo: "revision" }]);
+    expect(made.pasos).toEqual([{ tipo: "revision", publicar: false }]);
     const run = (await lider.browser.req("POST", `/api/automations/${made.id}/run`)).body as unknown as AutomationRun;
     expect(run.estado).toBe("hecha");
     expect(run.detalle[0]).toMatch(/^\d+ mensajes: \d+ de \d+ personas con algo por corregir/);
-    expect(run.detalle).toContain("Vista previa: la publicación en Chat aún no está conectada.");
+    expect(run.detalle).toContain("Vista previa: no se publica en Google Chat.");
     expect(run.mensajes?.at(-1)).toEqual({ para: "Todo el equipo", texto: "Favor no olvidar crear sus tareas !" });
     // Ana, a cargo de la líder: su nombre en Azure, sin Tasks en el sprint del área.
     expect(run.mensajes?.find((m) => m.para === "Responsable Demo")?.texto).toMatch(/^@Responsable Demo {2}Revisión Azure \(27-11\)\nProyecto Demo · Sprint 12 \(16-11 al 04-12\)\nNo tienes ninguna tarea registrada en este sprint\./);

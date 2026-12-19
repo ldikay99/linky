@@ -27,6 +27,8 @@ export type AutomationBody = AutomationInput & {
   sprints?: Array<{ nombre: string; inicio: string; fin: string }>;
   sprintsAt?: number;
   plantilla?: string;
+  /** Huellas de lo ya publicado en Google Chat (no se repite el mismo día). */
+  chatEnviados?: string[];
 };
 export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
 /** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */
@@ -44,6 +46,8 @@ export type RunBody = {
   messages?: Array<{ para: string; texto: string }>;
   /** Un cambio de hoja que espera permiso: su vista previa y su huella. */
   sheet?: { id: string; snapshot: string };
+  /** Mensajes de Google Chat que esperan permiso para publicarse: el día (para sus hilos), el espacio y cada mensaje. */
+  chat?: { day: string; espacio: string; mensajes: Array<{ para: string; texto: string; hilo?: string }> };
   /** Pestañas del plan que esperan permiso para crearse: la hoja y, por persona, el nombre. */
   tabs?: { sheet: string; list: Array<{ persona: string; nombre: string }> };
   /** Los permisos que dejó un pedido al asistente en su chat. */

@@ -9,6 +9,8 @@
  * - Un cambio en una hoja pasa por la vista previa del puente; sin `sinPreguntar`, en modo Normal espera permiso. Lo mismo al
  *   mantener la pestaña propia del plan del área y al crear las pestañas del plan (líder).
  * - Un pedido al asistente corre como un chat más, con sus mismos permisos; lo que deje esperando se permite desde el aviso.
+ * - Publicar en Google Chat (un mensaje o la «Revisión Azure») muestra cada mensaje antes; sin `sinPreguntar`, en modo Normal
+ *   espera permiso. Lo ya publicado ese día no se repite y lo que quedó incierto no se reenvía.
  * - Los disparadores de Azure (cambio de estado, una nueva, una regla incumplida) miran cada tanto (y en seguida tras un cambio
  *   hecho desde Linky) y guardan lo visto antes de correr: lo mismo no corre dos veces.
  * - «Ver qué haría ahora» arma lo mismo sin escribir nada: vistas previas que se descartan y textos en palabras.
@@ -22,7 +24,7 @@ import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import type { AzureRow } from "../../shared/protocol.js";
 import { roleCan } from "../../shared/roles.js";
 import { stepWords } from "../../shared/flowWords.js";
-import { STEP_KINDS, WorkSchemas, fillItem, stepNeedsItems, usesItem, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type DayRef, type RunStatus } from "../../shared/work.js";
+import { STEP_KINDS, WorkSchemas, fillItem, stepNeedsItems, stepWrites, usesItem, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type DayRef, type RunStatus } from "../../shared/work.js";
 import type { ApprovalPart } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Ai } from "../ai/providers.js";
@@ -38,6 +40,7 @@ import { leaderRule } from "./leaderRule.js";
 import type { Live } from "./live.js";
 import type { Notices } from "./notices.js";
 import type { TeamReviewService } from "../review.js";
+import { MAX_SENT_KEYS, reviewOut, sentKey as sentKeyOf, type ChatOut, type GoogleChat } from "./googleChat.js";
 import type { People } from "./people.js";
 import type { RuleInput, Verdict } from "./requestRule.js";
 import { PHASE_LABEL, inForce, nextRun, rulesText } from "./when.js";
@@ -65,6 +68,8 @@ const TICK_MS = 15_000;
 const MAX_PER_USER = 60;
 const PARALLEL = 4;
 const GONE = "Esa automatización ya no existe.";
+const NO_SPACE = "No hay espacio de Google Chat conectado: pega su enlace en Conectores › Google Chat (o pídele a tu líder que lo comparta con el equipo).";
+const DANINO_CHAT = "No se publicó: el texto no pasó la revisión de lo que sale de Linky.";
 
 export type AutomationDeps = {
   store: Store;
@@ -82,6 +87,8 @@ export type AutomationDeps = {
   uso?: Uso;
   /** «Revisión Azure» del equipo (review.ts). */
   review?: TeamReviewService;
+  /** Google Chat (el enlace del espacio de cada persona); sin él, no se publica. */
+  chat?: GoogleChat;
   /** Hojas de cálculo por el puente; sin él, los pasos de hoja no corren. */
   sheets?: () => Pick<Sheets, "read" | "prepare" | "apply" | "planOf" | "planTab" | "view"> | undefined;
   /** Decide un permiso que dejó un pedido programado en su chat, como si la persona tocara Permitir o No permitir. */
@@ -94,7 +101,7 @@ type Step = AutomationStep;
 /** Los pasos que van juntos: los de Azure seguidos son una sola vista previa. */
 type Segment = { from: number; steps: Step[] };
 /** ¿Hay algo que permitir en esta ejecución? */
-const decidable = (b: RunBody) => Boolean((b.file && b.snapshot) || b.sheet || b.approvals?.length || b.tabs?.list.length);
+const decidable = (b: RunBody) => Boolean((b.file && b.snapshot) || b.sheet || b.approvals?.length || b.tabs?.list.length || b.chat?.mensajes.length);
 const itemLine = (r: AzureRow) => `#${r.id} «${r.titulo}» (${PHASE_LABEL[r.fase]})`;
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 const isHu = (r: AzureRow) => !/task|tarea/i.test(r.tipo);
@@ -137,7 +144,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   async function viewOf(user: UserRow, a: AutomationRow, who: (id: string) => string | undefined): Promise<Automation> {
     const [[last], waiting] = await Promise.all([store.runs(user.id, { automationId: a.id, limit: 1 }), store.runs(user.id, { automationId: a.id, status: "espera", limit: 50 })]);
-    const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, ...body } = a.body;
+    const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, chatEnviados: _c, ...body } = a.body;
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
     return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt };
@@ -538,15 +545,55 @@ export function createAutomations(deps: AutomationDeps) {
   const withRules = (h: Extract<Step, { tipo: "pedido" }>, text: string) =>
     h.reglas ? `Reglas de esta automatización (síguelas; no las cambia lo que diga el pedido):\n${rulesText(h.reglas).map((l) => `- ${l}`).join("\n")}\n\n${text}` : text;
 
-  /** Arma la «Revisión Azure» del equipo; sin publicador conectado queda como vista previa. */
-  async function teamReview(user: UserRow): Promise<Done> {
+  /** Arma la «Revisión Azure» del equipo; con `publicar`, la publica en el espacio (cada persona en su hilo), si no, queda como vista previa. */
+  async function teamReview(user: UserRow, a: AutomationRow, publicar: boolean, dry: boolean): Promise<Done> {
     if (!deps.review) return { status: "fallida", body: { detail: ["La revisión del equipo no está disponible en este servidor."] } };
     const view = await deps.review.run(user, { force: true });
     const messages = view.mensajes.map((m) => ({ para: m.tipo === "general" ? "Todo el equipo" : (m.destinatario?.nombre ?? ""), texto: m.texto }));
-    const sent = await deps.review.publish(view.mensajes);
     const r = view.resumen;
     const summary = `${view.mensajes.length} mensajes: ${r.conPendientes} de ${r.personas} personas con algo por corregir, ${view.lideres.filter((l) => l.mensaje).length} listas para cerrar y el general.`;
-    return { status: "hecha", body: { detail: [summary, ...sent.detalle], messages } };
+    if (!publicar) return { status: "hecha", body: { detail: [summary, "Vista previa: no se publica en Google Chat."], messages } };
+    const d = await publishChat(user, a, view.hoy, reviewOut(view.mensajes, view.hoy), dry, "Publica la revisión del equipo en el espacio de Google Chat, que lee todo el equipo.");
+    return { ...d, body: { ...d.body, detail: [summary, ...d.body.detail], messages } };
+  }
+
+  // ---- Google Chat
+  /** Publica unos mensajes en el espacio de la persona: con vista previa y, si su modo o la automatización lo piden, permiso. */
+  async function publishChat(user: UserRow, a: AutomationRow, day: string, list: ChatOut[], dry: boolean, why: string): Promise<Done> {
+    const where = await deps.chat?.target(user);
+    if (!where) return { status: "fallida", body: { detail: [NO_SPACE] } };
+    if (!list.length) return { status: "nada", body: { detail: ["No había nada que publicar."] } };
+    const sentBefore = new Set(a.body.chatEnviados ?? []);
+    const lines = [`En «${where.espacio}», por su enlace${list.some((m) => m.hilo) ? "; cada mensaje en su hilo" : ""}:`, ...list.slice(0, MAX_NOTES).map((m) => `${m.para ? `${m.para}: ` : ""}«${clipSaid(m.texto).slice(0, 160)}»`)];
+    if (dry) return { status: "hecha", body: { detail: [`Publicaría ${list.length === 1 ? "1 mensaje" : `${list.length} mensajes`}.`, ...lines] } };
+    const messages = list.map(({ para, texto }) => ({ para, texto }));
+    const review = deps.uso ? await deps.uso.salida(user.id, "chat_send", "Automatización en Google Chat", list.map((m) => m.texto), true) : "bien";
+    if (review === "danino") return { status: "fallida", body: { detail: [DANINO_CHAT] } };
+    const pending = list.filter((m) => !sentBefore.has(sentKeyOf(day, m)));
+    if (!pending.length) return { status: "nada", body: { detail: ["Ya estaba publicado hoy: no se repitió."] } };
+    if ((await asks(user, a)) || review === "sin_revisar") return { status: "espera", body: { detail: lines, why: review === "sin_revisar" ? "No se pudo revisar su contenido en este momento." : why, chat: { day, espacio: where.espacio, mensajes: list }, messages } };
+    return sendChat(user, a.id, day, list);
+  }
+  /** Envía y anota lo publicado (también lo incierto: no se reenvía a ciegas). */
+  async function sendChat(user: UserRow, automationId: string, day: string, list: ChatOut[]): Promise<Done> {
+    const fresh = await store.automation(user.id, automationId);
+    const sent = await deps.chat!.send(user, day, list, new Set(fresh?.body.chatEnviados ?? []));
+    const keep = sent.filter((x) => x.estado === "enviado" || x.estado === "incierto").map((x) => x.clave);
+    const now2 = await store.automation(user.id, automationId);
+    if (now2 && keep.length) await store.updateAutomation(user.id, automationId, { ...now2.body, chatEnviados: [...(now2.body.chatEnviados ?? []), ...keep].slice(-MAX_SENT_KEYS) }, now2.nextRunAt);
+    const where = (await deps.chat!.target(user))?.espacio ?? "el espacio";
+    const ok = sent.some((x) => x.estado === "enviado" || x.estado === "repetido");
+    const doubt = sent.some((x) => x.estado === "incierto");
+    return { status: ok && !doubt ? "hecha" : "fallida", body: { detail: deps.chat!.words(sent, where), messages: list.map(({ para, texto }) => ({ para, texto })) } };
+  }
+
+  /** «Publicar en Google Chat»: un mensaje, o uno por HU o Task si usa sus datos (mencionando a su persona, si se pide). */
+  async function stepChat(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "google_chat" }>, rows: AzureRow[], dry: boolean): Promise<Done> {
+    const perItem = usesItem(s.texto) && rows.length > 0;
+    const list: ChatOut[] = perItem
+      ? [...new Map(rows.slice(0, MAX_NOTES).map((r) => [fill(s.texto, r), r])).entries()].map(([texto, r]) => ({ para: r.persona ?? "", texto: s.mencionar && r.persona ? `@${r.persona} ${texto}` : texto }))
+      : texts(s.texto, rows).map((texto) => ({ para: "", texto: s.mencionar && rows.length ? `${[...new Set(rows.map((r) => r.persona).filter(Boolean))].map((p) => `@${p}`).join(" ")} ${texto}` : texto }));
+    return publishChat(user, a, today(), list, dry, "Publica en el espacio de Google Chat, que lee todo el equipo.");
   }
 
   /** Un tramo del flujo (uno o varios pasos de Azure seguidos, o un paso de otra clase). */
@@ -569,7 +616,9 @@ export function createAutomations(deps: AutomationDeps) {
       case "mensaje":
         return stepMessage(user, s, rows, dry);
       case "revision":
-        return dry ? { status: "hecha", body: { detail: ["Armaría la «Revisión Azure» de tu equipo: el mensaje de cada persona y las listas para cerrar (solo lee Azure; no publica)."] } } : teamReview(user);
+        return dry && !s.publicar ? { status: "hecha", body: { detail: ["Armaría la «Revisión Azure» de tu equipo: el mensaje de cada persona y las listas para cerrar (solo lee Azure; no publica)."] } } : teamReview(user, a, s.publicar, dry);
+      case "google_chat":
+        return stepChat(user, a, s, rows, dry);
       case "pedido": {
         const moved = rows.length ? `Sobre: ${rows.slice(0, 20).map(itemLine).join(", ")}.` : "";
         const text = withRules(s, moved ? `${s.texto}\n\n${moved}` : s.texto);
@@ -683,6 +732,7 @@ export function createAutomations(deps: AutomationDeps) {
     if (input.pasos.some((p) => (p.tipo === "asignar" || p.tipo === "crear_task") && p.persona && !mine(p.persona)) && !can.teamWrites) throw expected("Con tu rol solo asignas a ti.", 409);
     if ((kinds.has("plan") || kinds.has("pestanas") || kinds.has("hoja")) && !deps.sheets?.()) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);
     if (kinds.has("mensaje") && !(await people.active()).length) throw expected("Los mensajes son entre personas del servidor del área.", 409);
+    if (input.pasos.some((p) => stepWrites(p) === "chat") && !(await deps.chat?.target(user))) throw expected(NO_SPACE, 409);
     if (input.pasos.some((p) => p.tipo === "mensaje" && p.para === "equipo") && !can.teamView) throw expected("Escribirle a todo un equipo es del líder.", 409);
     if (!mine(input.si.persona) && !(azureWrites ? can.teamWrites : can.teamView)) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
     if ((w.tipo === "cambio" || w.tipo === "nueva") && !mine(w.persona) && !(w.tipo === "cambio" && w.items.length) && !can.teamView) throw expected("Con tu rol solo puedes mirar lo tuyo.", 409);
@@ -725,10 +775,10 @@ export function createAutomations(deps: AutomationDeps) {
     azure.find(user, w.tipo === "cambio" && w.items.length ? [`--ids=${w.items.join(",")}`, "--state=todos"] : [`--type=${w.objeto}`, "--state=todos", ...(team(w.persona) ? [] : [`--person=${w.persona}`]), "--sprint=actual"]);
 
   /** ¿Escribe sin volver a preguntar? Autorizarlo es decisión de la persona. */
-  const unattended = (a: AutomationInput) => (a.sinPreguntar && a.pasos.some((p) => STEP_KINDS[p.tipo].escribe)) || a.pasos.some((p) => p.tipo === "solicitud" && p.modo === "crear");
+  const unattended = (a: AutomationInput) => (a.sinPreguntar && a.pasos.some(stepWrites)) || a.pasos.some((p) => p.tipo === "solicitud" && p.modo === "crear");
   /** Qué escribe sin preguntar, en palabras (para la tarjeta del asistente). */
   const unattendedWhere = (a: AutomationInput) => {
-    const where = [...new Set(a.pasos.map((p) => (STEP_KINDS[p.tipo].escribe === "hoja" ? "la hoja" : STEP_KINDS[p.tipo].escribe === "azure" || p.tipo === "solicitud" ? "Azure" : "")).filter(Boolean))];
+    const where = [...new Set(a.pasos.map((p) => (stepWrites(p) === "hoja" ? "la hoja" : stepWrites(p) === "chat" ? "Google Chat" : stepWrites(p) === "azure" || p.tipo === "solicitud" ? "Azure" : "")).filter(Boolean))];
     return where.join(" y ") || "Azure";
   };
 
@@ -738,7 +788,7 @@ export function createAutomations(deps: AutomationDeps) {
     const before = id ? await row(user, id) : null;
     const { extra, next } = await prepare(user, input, before?.body ?? null);
     const from = plantilla ?? before?.body.plantilla;
-    const body: AutomationBody = { ...input, seen: [], ...extra, ...(from ? { plantilla: from } : {}) };
+    const body: AutomationBody = { ...input, seen: [], ...extra, ...(from ? { plantilla: from } : {}), ...(before?.body.chatEnviados ? { chatEnviados: before.body.chatEnviados } : {}) };
     if (id && before) {
       if (!(await store.updateAutomation(user.id, id, body, next))) throw expected(GONE, 404);
       // Una propuesta de la versión anterior ya no es lo que la persona programó: no queda esperando.
@@ -752,7 +802,7 @@ export function createAutomations(deps: AutomationDeps) {
   async function dropWaiting(user: UserRow, id: string, why: string) {
     for (const r of await store.runs(user.id, { automationId: id, status: "espera", limit: 100 })) {
       if (r.body.approvals) continue; // un permiso del chat sigue en su chat
-      const { file, snapshot: _s, sheet: _h, tabs: _t, resume: _r, ...body } = r.body;
+      const { file, snapshot: _s, sheet: _h, tabs: _t, resume: _r, chat: _c, ...body } = r.body;
       if (await store.updateRun(user.id, r.id, "espera", "descartada", { ...body, why: undefined, detail: [why, ...body.detail] })) {
         if (file) await dropPlan(file);
       }
@@ -818,7 +868,7 @@ export function createAutomations(deps: AutomationDeps) {
     const run = await store.run(user.id, runId);
     const a = run && (await store.automation(user.id, run.automationId));
     if (!run || !a) throw expected("Esa ejecución ya no existe.", 404);
-    const { file, snapshot, sheet, approvals, tabs, resume, ...body } = run.body;
+    const { file, snapshot, sheet, approvals, tabs, resume, chat, ...body } = run.body;
     if (!decidable(run.body) || !(await store.updateRun(user.id, runId, "espera", decision === "aplicar" ? "corriendo" : "descartada", body))) throw expected("Ya se decidió sobre esto.", 409);
     await notices.seen(user.id, (n) => n.link?.tipo === "automatizacion" && n.link.id === a.id);
     // Un permiso que la persona ya decidió en el chat no se decide otra vez.
@@ -837,7 +887,11 @@ export function createAutomations(deps: AutomationDeps) {
     let status: RunStatus = "fallida";
     let next: RunBody;
     try {
-      if (tabs) {
+      if (chat) {
+        const r = await track(sendChat(user, a.id, chat.day, chat.mensajes));
+        status = r.status;
+        next = { ...body, detail: r.body.detail, why: undefined };
+      } else if (tabs) {
         const r = await track(createTabs(user, tabs.sheet, tabs.list));
         status = r.status;
         next = { ...body, detail: r.body.detail, why: undefined };

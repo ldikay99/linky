@@ -4,8 +4,8 @@
  * líder válidas son las que el admin anota aquí más las de los líderes con cuenta, y llegan también a cada persona en
  * LINKY_ACCESS (regla E7 de su informe de reglas).
  *
- * Publicar los mensajes en Google Chat todavía no es de Linky: `TeamReviewPublisher` es el punto donde se conectará.
- * Sin uno, la revisión queda como vista previa.
+ * Publicar los mensajes en Google Chat lo hace el `TeamReviewPublisher` de quien la pide (work/googleChat.ts): en el espacio de
+ * su equipo, cada persona en su hilo. Sin espacio conectado, la revisión queda como vista previa.
  */
 import type { FastifyInstance } from "fastify";
 import type { TeamReviewMessage, TeamReviewPublisher } from "../../agent/lib/azure/teamReview.js";
@@ -40,7 +40,7 @@ export async function areaLeaderTags(store: Pick<Store, "platformSetting" | "lis
 
 export type TeamReviewService = ReturnType<typeof createTeamReview>;
 
-export function createTeamReview(deps: { store: ReviewStore; workspaceFor: (u: UserRow) => Workspace; publisher?: TeamReviewPublisher }) {
+export function createTeamReview(deps: { store: ReviewStore; workspaceFor: (u: UserRow) => Workspace; publisher?: (u: UserRow) => TeamReviewPublisher | null }) {
   const { store } = deps;
 
   async function run(user: UserRow, opts: { force?: boolean } = {}): Promise<TeamReviewView> {
@@ -61,10 +61,11 @@ export function createTeamReview(deps: { store: ReviewStore; workspaceFor: (u: U
     return view;
   }
 
-  /** Publica los mensajes con el publicador conectado. Sin uno, no sale nada. */
-  async function publish(messages: TeamReviewMessage[]): Promise<{ publicados: boolean; detalle: string[] }> {
-    if (!deps.publisher) return { publicados: false, detalle: ["Vista previa: la publicación en Chat aún no está conectada."] };
-    const r = await deps.publisher.publish(messages);
+  /** Publica los mensajes en el espacio de quien la pide (`day`: el de la revisión, para los hilos). Sin publicador, no sale nada. */
+  async function publish(user: UserRow, messages: TeamReviewMessage[], day: string): Promise<{ publicados: boolean; detalle: string[] }> {
+    const publisher = deps.publisher?.(user);
+    if (!publisher) return { publicados: false, detalle: ["Vista previa: la publicación en Chat aún no está conectada."] };
+    const r = await publisher.publish(messages, { hilo: day });
     return { publicados: r.every((x) => x.ok), detalle: r.map((x) => x.detalle) };
   }
 

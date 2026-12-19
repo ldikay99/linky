@@ -37,6 +37,7 @@ import { BRIDGE_URL, type PuenteLimits } from "./puente/puente.js";
 import { registerOnboardingRoutes } from "./onboarding.js";
 import { registerReportRoutes } from "./reports.js";
 import { createTeamReview } from "./review.js";
+import { createGoogleChat } from "./work/googleChat.js";
 import { createReminders, type Reminders } from "./reminders/reminders.js";
 import type { AutomationDeps } from "./work/automations.js";
 import { createWork, registerWorkRoutes, type Work } from "./work/index.js";
@@ -86,7 +87,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">>; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">> & { /** Google Chat simulado. */ chatFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -99,8 +100,11 @@ export function registerRoutes(
   watchServerErrors(app, platform);
   const jobs = createJobs();
   // Mensajes, automatizaciones y avisos. Un pedido programado corre como un chat más de la persona.
-  const review = createTeamReview({ store, workspaceFor: (u) => workspaces.forUser(u) });
+  // Google Chat: el enlace del espacio de cada persona (el suyo o el que su líder compartió con el equipo).
+  const googleChat = createGoogleChat({ spaceOf: (u) => google.puente.chatSpaceOf(u), ...(deps.workOptions?.chatFetch ? { fetch: deps.workOptions.chatFetch, pauseMs: 0 } : {}) });
+  const review = createTeamReview({ store, workspaceFor: (u) => workspaces.forUser(u), publisher: (u) => googleChat.publisher(u) });
   const work: Work = createWork({
+    chat: googleChat,
     store,
     tenancy: config.tenancy,
     ai,

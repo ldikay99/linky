@@ -121,7 +121,9 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
       return `Escribirle a ${who}: «${clip(tokens(str("texto")), 80)}»`;
     }
     case "revision":
-      return "Armar la «Revisión Azure» del equipo (vista previa; no publica)";
+      return s.publicar ? "Publicar la «Revisión Azure» del equipo en el espacio de Google Chat, cada persona en su hilo" : "Armar la «Revisión Azure» del equipo (vista previa; no publica)";
+    case "google_chat":
+      return `Publicar en Google Chat${s.mencionar ? ", mencionando a la persona de cada una," : ""}: «${clip(tokens(str("texto")), 80)}»`;
     case "pedido":
       return `Pedirle a Linky: ${clip(str("texto"))}`;
     case "solicitud":
