@@ -793,6 +793,9 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
             <Group label="Cuando cumpla">
               <Choice label="Cuando cumpla" value={p.modo ?? "preparar"} onChange={(modo) => up({ modo })} options={[{ value: "preparar", label: "Dejarla lista para que yo apruebe" }, { value: "crear", label: "Crearla en Azure" }]} />
             </Group>
+            <Group label="Si no encuentro su cuenta en Azure" hint="Se busca por la cuenta en Azure que tenga en Personas, la de su configuración, su correo y su nombre.">
+              <Choice label="Si no encuentro su cuenta en Azure" value={p.sinCuenta ?? "nadie"} onChange={(sinCuenta) => up({ sinCuenta })} options={[{ value: "nadie", label: "Crearla sin asignar" }, { value: "lider", label: "Crearla a mi nombre" }]} />
+            </Group>
             <Group label="De quién" hint={(p.personas ?? []).length ? undefined : "Sin marcar a nadie, atiende a todo tu equipo."}>
               <Toggles label="De quién" value={p.personas ?? []} onChange={(personas) => up({ personas })} options={team.map((x) => ({ value: x.id, label: x.nombre }))} />
             </Group>

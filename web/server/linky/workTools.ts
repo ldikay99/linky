@@ -274,7 +274,8 @@ export async function applyWork(name: string, input: Input, ctx: Ctx): Promise<O
         : a.cuando.tipo === "solicitud"
           ? "Activa: corre cuando llegue una solicitud"
           : "Activa: corre cuando pase lo que dice su «Cuando»";
-    return { ok: true, text: JSON.stringify({ id: a.id, nombre: a.nombre, siguiente: next }), outcome: ["Guardada", next] };
+    // Sin Azure listo no corre: se dice para que la persona lo complete.
+    return { ok: true, text: JSON.stringify({ id: a.id, nombre: a.nombre, siguiente: next, ...(a.falta ? { falta: a.falta } : {}) }), outcome: ["Guardada", next, ...(a.falta ? [`No puede correr todavía. ${a.falta}`] : [])] };
   } catch (e) {
     return { ok: false, text: message(e) };
   }

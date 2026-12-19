@@ -284,8 +284,13 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await panel.getByRole("button", { name: "Guardar y activar" }).click();
     await panel.getByText("Atenta a las solicitudes").waitFor();
     const [rule] = await a.store.automations(camila.user.id);
-    expect(rule.body.pasos).toMatchObject([{ tipo: "solicitud", modo: "preparar", personas: [] }]);
+    expect(rule.body.pasos).toMatchObject([{ tipo: "solicitud", modo: "preparar", personas: [], sinCuenta: "nadie" }]);
     expect(jonathan.user.id).not.toBe(camila.user.id);
+    // Quien pide ve que Linky revisa sus solicitudes, con el nombre completo de su líder.
+    await me.reload();
+    await nav(me, "Mensajes").click();
+    await me.locator(".talker", { hasText: "Camila Restrepo" }).click();
+    await me.locator(".talk__attended", { hasText: "Linky revisa las solicitudes que le haces a Camila Restrepo:" }).waitFor();
     expect(errors).toEqual([]);
   }, 240_000);
 });

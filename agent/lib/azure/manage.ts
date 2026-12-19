@@ -32,6 +32,13 @@ export type Action = {
   descripcion?: string;
   /** yo, correo o nombre completo; "nadie" deja sin asignar. */
   persona?: string;
+  /** Otras formas de encontrar a esa persona en Azure (correo, nombre), en orden, por si `persona` no aparece. */
+  persona_alternativas?: string[];
+  /**
+   * Al crear o clonar para alguien que puede no estar en Azure: si ninguna forma aparece (o no es de tu equipo), «nadie» lo
+   * deja sin asignar y «yo» te lo asigna, con un aviso, en vez de bloquear. Sin esto, no encontrarla bloquea.
+   */
+  si_no_esta?: "nadie" | "yo";
   /** planeado | en_curso | entregado | cerrado, o el nombre exacto del estado. */
   estado?: string;
   /** Nombre, "actual" o "siguiente". */
@@ -77,6 +84,8 @@ export type ManagePreview = {
   mostrarAlUsuario: string[];
   avisos: string[];
   blockers: string[];
+  /** A quién no se encontró en Azure (con `si_no_esta`): lo nuevo quedó sin asignar o a quien tiene la credencial. */
+  sinPersona?: string[];
   createdAt: string;
   snapshotHash: string;
 };
@@ -232,6 +241,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
   });
   const readAll = async (ids: number[]) => (await mapLimited(ids, (i) => read(i).catch(() => null))).filter((x): x is WorkItem => Boolean(x));
   const names = new Map<string, string>();
+  const sinPersona: string[] = [];
   const lookUp = once(async (q: string) => {
     try {
       const who = await identityOf(az, q);
@@ -310,11 +320,40 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     const has = (r: string) => m.fields.some((f) => f.referenceName === r);
     return { ...(has(START_DATE_REF) ? { [START_DATE_REF]: startDateAt(day) } : {}), ...(has(TARGET_DATE_REF) ? { [TARGET_DATE_REF]: targetDateAt(day) } : {}) };
   };
-  /** Lo que un líder deja a alguien de su equipo lleva su etiqueta: así lo sigue viendo. */
-  const withTeamTag = (who: Identity | null, tags: string[]) => {
+  /** Lo que un líder deja a alguien de su equipo lleva su etiqueta: así lo sigue viendo. `forTeam`: es para su equipo aunque no se sepa su cuenta. */
+  const withTeamTag = (who: Identity | null, tags: string[], forTeam = false) => {
     const tag = scope?.role === "lider" ? scope.teamTag : undefined;
-    const atMyCharge = who?.uniqueName && scope?.team.some((e) => plain(e) === plain(who.uniqueName!));
+    const atMyCharge = forTeam || (who?.uniqueName && scope?.team.some((e) => plain(e) === plain(who.uniqueName!)));
     return tag && atMyCharge && !tags.some((t) => plain(t) === plain(tag)) ? [...tags, tag] : tags;
+  };
+  /** ¿Se le puede asignar algo nuevo que lleve estas etiquetas? (el alcance del rol, como al escribir). */
+  const assignable = (who: Identity, tags: string[]) =>
+    !scope || !writeProblem(scope, me, { kind: "create", type: "Task", patch: [{ op: "add", path: `/fields/${REF.assigned}`, value: account(who) }, { op: "add", path: `/fields/${REF.tags}`, value: tags.join("; ") }] });
+  const NOT_FOUND = /^No encontré a «|coincide con \d+ personas en Azure/;
+  /**
+   * A quién va lo nuevo. Sin `si_no_esta`, como siempre: la persona o, sin ella, `porDefecto`. Con `si_no_esta`, la primera
+   * forma de la persona que aparece en Azure y es de tu equipo; si ninguna, nadie o tú, con un aviso (y `sinPersona`).
+   */
+  const assigneeFor = async (a: Action, porDefecto: Identity | null | undefined, what: string): Promise<Identity | null | undefined> => {
+    if (!a.persona?.trim()) return porDefecto;
+    if (!a.si_no_esta) return person(a.persona);
+    const tags = withTeamTag(null, a.etiquetas ?? [], true);
+    const tries = [...new Set([a.persona, ...(a.persona_alternativas ?? [])].map((x) => x.trim()).filter(Boolean))];
+    let outside: string | null = null;
+    for (const q of tries) {
+      const who = await person(q).catch((e: unknown) => {
+        if (e instanceof Blocked && NOT_FOUND.test(e.message)) return null;
+        throw e;
+      });
+      if (!who) continue;
+      if (assignable(who, tags)) return who;
+      outside ??= who.displayName ?? who.uniqueName ?? q;
+    }
+    const fallback = a.si_no_esta === "yo" ? me : null;
+    sinPersona.push(a.persona.trim());
+    const why = outside ? `${outside} está en Azure pero no figura en tu equipo` : `No encontré a ${a.persona.trim()} en Azure`;
+    avisos.push(`${why}: ${what} queda ${fallback ? `asignada a ${nameOf(me)}` : "sin asignar"}.`);
+    return fallback;
   };
   const allowed = (problem: string | null) => {
     if (problem) throw new Blocked(`Fuera de tu alcance: ${problem}`);
@@ -375,7 +414,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     return steps.length - 1;
   };
 
-  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[] }, porDefecto: Identity) => {
+  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[]; forTeam?: boolean }, porDefecto: Identity | null) => {
     const title = t.titulo?.trim();
     if (!title) throw new Blocked("Cada Task necesita su título.");
     texts([["El título", title], ["La descripción", t.descripcion]]);
@@ -394,10 +433,10 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
         ...(ctx.profile?.azure.taskFieldDefaults ?? {}),
         [REF.title]: title,
         [REF.desc]: t.descripcion?.trim() ? asHtml(t.descripcion) : undefined,
-        [REF.assigned]: account(who),
+        [REF.assigned]: who ? account(who) : undefined,
         [REF.iteration]: hu.path,
         [REF.area]: hu.area,
-        [REF.tags]: withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? []).join("; "),
+        [REF.tags]: withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], hu.forTeam).join("; "),
         [REF.estimate]: t.estimado,
         ...dayFields(m, day, sprint, `«${clip(title, 60)}»`),
         ...otherFields(m, t.campos),
@@ -527,7 +566,8 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     const like = a.como ? await read(a.como) : undefined;
     const project = like ? projectOf(like) : needProject();
     const type = like && isHu(typeOf(like)) ? typeOf(like) : "User Story";
-    const [m, who, sprint] = await Promise.all([meta(project, type), a.persona ? person(a.persona) : me, findSprint(project, a.sprint ?? "actual")]);
+    const [m, who, sprint] = await Promise.all([meta(project, type), assigneeFor(a, me, "la HU").then((x) => x ?? null), findSprint(project, a.sprint ?? "actual")]);
+    const forTeam = Boolean(a.si_no_esta);
     warnTitle(title, project);
     await warnTwins(project, type, title);
     if (!a.descripcion?.trim()) avisos.push(`La HU «${clip(title, 60)}» queda sin descripción.`);
@@ -544,16 +584,16 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
       fields: {
         [REF.title]: title,
         [REF.desc]: a.descripcion?.trim() ? asHtml(a.descripcion) : undefined,
-        [REF.assigned]: account(who),
+        [REF.assigned]: who ? account(who) : undefined,
         [REF.iteration]: sprint.path,
         [REF.area]: area,
-        [REF.tags]: withTeamTag(who, a.etiquetas ?? ctx.profile?.azure.defaultTags ?? []).join("; "),
+        [REF.tags]: withTeamTag(who, a.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], forTeam).join("; "),
         ...otherFields(m, a.campos),
       },
     });
     if (!a.tasks?.length) return;
     const refs = (await Promise.all(recent.map((r) => tasksUnder(r)))).flat().slice(0, 12);
-    for (const t of a.tasks) await newTask(t, { project, path: sprint.path, area, refs, step, etiquetas: a.etiquetas }, who);
+    for (const t of a.tasks) await newTask(t, { project, path: sprint.path, area, refs, step, etiquetas: a.etiquetas, forTeam }, who);
   };
 
   const crearTask = async (a: Action) => {
@@ -563,16 +603,16 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     if (["cerrado", "removido"].includes(await phase(hu))) throw new Blocked(`La HU #${a.hu} está ${str(hu.fields[REF.state])}: elige una abierta.`);
     const project = projectOf(hu);
     const path = a.sprint ? (await findSprint(project, a.sprint)).path : str(hu.fields[REF.iteration]);
-    const who = a.persona ? await person(a.persona) : me;
+    const who = (await assigneeFor(a, me, (a.tasks?.length ?? 1) > 1 ? "cada Task" : "la Task")) ?? null;
     const list: NewTask[] = a.tasks?.length ? a.tasks : [{ titulo: a.titulo ?? "", descripcion: a.descripcion, dia: a.dia, estimado: a.estimado, campos: a.campos }];
     const refs = await tasksUnder(hu, a.como);
-    for (const t of list) await newTask(t, { project, path, area: hu.fields[REF.area], refs, id: a.hu, etiquetas: a.etiquetas }, who);
+    for (const t of list) await newTask(t, { project, path, area: hu.fields[REF.area], refs, id: a.hu, etiquetas: a.etiquetas, forTeam: Boolean(a.si_no_esta) }, who);
   };
 
   const clonar = async (a: Action) => {
     if (!a.ids?.length) throw new Blocked("Falta el id de lo que se va a clonar.");
     if (a.titulo && a.ids.length > 1) throw new Blocked("Con un título nuevo se clona de a uno.");
-    const who = a.persona ? await person(a.persona) : undefined;
+    const who = await assigneeFor(a, undefined, "la copia");
     for (const id of a.ids) {
       const src = await read(id);
       const project = projectOf(src);
@@ -594,8 +634,9 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
         if (from?.uniqueName && from.displayName) names.set(plain(from.uniqueName), from.displayName);
         if (to) fields[REF.iteration] = to.path;
         if (who) fields[REF.assigned] = account(who);
+        else if (who === null) delete fields[REF.assigned];
         const drop = new Set((a.quitar_etiquetas ?? []).map(plain));
-        fields[REF.tags] = [...new Set(withTeamTag(who ?? from, [...splitTags(fields[REF.tags]), ...(a.etiquetas ?? [])]))].filter((t) => !drop.has(plain(t))).join("; ");
+        fields[REF.tags] = [...new Set(withTeamTag(who === undefined ? from : who, [...splitTags(fields[REF.tags]), ...(a.etiquetas ?? [])], Boolean(a.si_no_esta)))].filter((t) => !drop.has(plain(t))).join("; ");
         if (!isHu(typeOf(w))) {
           const sprint = await sprintOf(project, fields[REF.iteration]);
           const day = a.dia ?? sameDayIn(fieldYmd(w.fields[TARGET_DATE_REF]) ?? fieldYmd(w.fields[START_DATE_REF]), await sprintOf(project, w.fields[REF.iteration]), sprint, todayYmd, extra);
@@ -779,6 +820,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     mostrarAlUsuario: steps.map((s) => s.resumen),
     avisos: [...new Set(avisos)],
     blockers: [...new Set(blockers)],
+    ...(sinPersona.length ? { sinPersona: [...new Set(sinPersona)] } : {}),
     createdAt: new Date().toISOString(),
     snapshotHash: "",
   };

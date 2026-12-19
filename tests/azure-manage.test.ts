@@ -131,6 +131,33 @@ describe("gestionar: líder y admin", () => {
     expect(String(field(task, TARGET))).toContain("2026-11-25");
   });
 
+  it("para alguien de su equipo: prueba cada forma de encontrarlo en Azure y, si ninguna, crea sin asignar (o a su nombre) con un aviso", async () => {
+    const { az, preview, apply, field } = await setup(LIDER);
+    const base: Action = { accion: "crear_hu", titulo: "Tablero de canales", descripcion: "Qué se necesita.", si_no_esta: "nadie", tasks: [{ titulo: "Armar el tablero", dia: "2026-11-25", estimado: 2, campos: { Activity: "Design", SubActividad: "Análisis" } }] };
+    // La cuenta de Linky no está en Azure; su nombre sí.
+    const found = await preview({ ...base, persona: "ana@linky.local", persona_alternativas: ["Responsable Demo"] });
+    expect(found.blockers).toEqual([]);
+    expect(found.sinPersona).toBeUndefined();
+    expect(found.mostrarAlUsuario[0]).toMatch(/asignada a Responsable Demo/);
+    // Nadie aparece: la HU y su Task quedan sin asignar, con la etiqueta del líder, y se dice.
+    const lost = await preview({ ...base, persona: "ana@linky.local", persona_alternativas: ["Ana Pérez"] });
+    expect(lost.blockers).toEqual([]);
+    expect(lost.sinPersona).toEqual(["ana@linky.local"]);
+    expect(lost.avisos).toContain("No encontré a ana@linky.local en Azure: la HU queda sin asignar.");
+    expect(lost.mostrarAlUsuario[0]).toMatch(/asignada a nadie/);
+    const [hu, task] = (await apply(lost)).resultados.map((x) => x.id!);
+    expect([field(hu, "System.AssignedTo"), field(task, "System.AssignedTo")]).toEqual([undefined, undefined]);
+    expect(field(hu, "System.Tags")).toBe("Equipo Ana");
+    // «yo»: a quien tiene la credencial. Sin `si_no_esta`, no encontrarla sigue bloqueando.
+    expect((await preview({ ...base, persona: "ana@linky.local", si_no_esta: "yo" })).mostrarAlUsuario[0]).toMatch(/asignada a Persona Demo/);
+    expect((await preview({ ...base, persona: "ana@linky.local", si_no_esta: undefined })).blockers[0]).toMatch(/No encontré a «ana@linky.local» en Azure/);
+    // Está en Azure pero fuera de su equipo (sin etiqueta con qué verla): tampoco se le asigna.
+    const { preview: untagged } = await setup({ role: "lider", team: [] });
+    const outside = await untagged({ ...base, persona: "Responsable Demo" });
+    expect(outside.avisos).toContain("Responsable Demo está en Azure pero no figura en tu equipo: la HU queda sin asignar.");
+    expect(az.items.size).toBeGreaterThan(0);
+  });
+
   it("no asigna a alguien fuera de su equipo, ni cambia lo ajeno", async () => {
     const { az, preview } = await setup(LIDER);
     az.items.get(4103)!.fields["System.AssignedTo"] = AJENA;

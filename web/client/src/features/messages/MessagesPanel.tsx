@@ -350,7 +350,7 @@ function Conversation({
       </div>
       {attended && (
         <p className="talk__attended">
-          <Icon name="chat" size={14} /> Linky revisa las solicitudes que le haces a {person.nombre.split(" ")[0]}: te dice qué falta y te avisa cuando la HU o la Task quede.
+          <Icon name="chat" size={14} /> Linky revisa las solicitudes que le haces a {person.nombre}: te dice qué falta y te avisa cuando la HU o la Task quede.
         </p>
       )}
       {attended && rules && <LeaderRules rules={rules} />}

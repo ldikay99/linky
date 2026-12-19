@@ -108,7 +108,7 @@ function History({ a, onOpenChat }: { a: Automation; onOpenChat: (id: string) =>
   );
 }
 
-type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void };
+type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onSetup?: () => void };
 
 function Row({ a, focused, running, actions }: { a: Automation; focused: boolean; running: boolean; actions: RowActions }) {
   const [menu, setMenu] = useState(false);
@@ -143,6 +143,16 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
         </label>
       </header>
       <p className="auto__what">{flowWords(a)}</p>
+      {a.falta && (
+        <p className="hours-note hours-note--warn auto__missing">
+          <Icon name="alert" size={14} /> No puede correr todavía. {a.falta}
+          {actions.onSetup && (
+            <Button size="sm" variant="secondary" onClick={actions.onSetup}>
+              Completar ahora
+            </Button>
+          )}
+        </p>
+      )}
       <footer className="auto__foot">
         <span className="muted small">
           {!a.activa ? "En pausa" : a.proxima ? `Próxima: ${nextWords(a.proxima)}` : (ATTENTIVE[a.cuando.tipo] ?? "Sin más fechas")}
@@ -183,6 +193,7 @@ export function AutomationsPanel({
   onOpenChat,
   initial = null,
   focusId,
+  onSetup,
 }: {
   open: boolean;
   onClose: () => void;
@@ -195,6 +206,8 @@ export function AutomationsPanel({
   /** Con un borrador, el panel se abre en el editor. */
   initial?: Partial<AutomationDraft> | null;
   focusId?: string;
+  /** Abre la configuración inicial de Azure (proyecto, rol y horario). */
+  onSetup?: () => void;
 }) {
   const { view, error, refresh } = automations;
   const [editing, setEditing] = useState<Editing | null>(null);
@@ -268,13 +281,21 @@ export function AutomationsPanel({
         void loadTemplates();
       }
       setEditing(null);
-      toast("ok", a.proxima ? `Guardada. Corre ${nextWords(a.proxima)}.` : "Guardada.");
       await refresh();
+      if (a.falta) await offerSetup(a);
+      else toast("ok", a.proxima ? `Guardada. Corre ${nextWords(a.proxima)}.` : "Guardada.");
     } catch (e) {
       setSaveError((e as Error).message);
     } finally {
       setSaving(false);
     }
+  };
+
+  /** Guardada o activada sin Azure listo: se dice y se ofrece completarlo ya. */
+  const offerSetup = async (a: Automation) => {
+    const message = `«${a.nombre}» quedó guardada, pero no puede correr todavía. ${a.falta}`;
+    if (!onSetup) return toast("error", message);
+    if (await confirm({ title: "Falta configurar Azure", message, confirmLabel: "Completar ahora" })) onSetup();
   };
 
   const decide = (r: AutomationRun, decision: "aplicar" | "descartar") =>
@@ -419,7 +440,12 @@ export function AutomationsPanel({
                               await loadTemplates();
                             }),
                           onRun: () => void run(a),
-                          onToggle: (v) => void attempt(a.id, () => api.toggleAutomation(a.id, v)),
+                          onToggle: (v) =>
+                            void attempt(a.id, async () => {
+                              await api.toggleAutomation(a.id, v);
+                              if (v && a.falta) await offerSetup(a);
+                            }),
+                          onSetup,
                           onDelete: () => void remove(a),
                           onOpenChat,
                         }}

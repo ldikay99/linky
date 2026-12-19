@@ -363,6 +363,10 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           onOpenChat={(id) => openLink({ tipo: "chat", id })}
           initial={panel?.id === "automations" ? (panel.draft ?? null) : null}
           focusId={panel?.id === "automations" ? panel.focus : undefined}
+          onSetup={() => {
+            setOnboardingAt(undefined);
+            setOnboarding(true);
+          }}
         />
         <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
         {roleCan(session.user.role).teamView && <ReviewPanel open={showing("review")} onClose={closePanel} session={session} />}

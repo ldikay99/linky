@@ -32,6 +32,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
       role: u.role,
       leaderId: u.leaderId,
       teamTag: u.teamTag,
+      azureAccount: u.azureAccount,
       mustChangePassword: u.mustChangePassword,
       disabled: Boolean(u.disabledAt),
       hasPassword: Boolean(await store.passwordHash(u.id)),
@@ -141,6 +142,10 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     if (body.leaderId !== undefined && body.leaderId !== u.leaderId) {
       team.leaderId = body.leaderId;
       changes.push(body.leaderId ? `a cargo de ${body.leaderId}` : "sin persona a cargo");
+    }
+    if (body.azureAccount !== undefined && body.azureAccount !== u.azureAccount) {
+      team.azureAccount = body.azureAccount;
+      changes.push(body.azureAccount ? "cuenta en Azure" : "sin cuenta en Azure aparte");
     }
     if (Object.keys(team).length) await store.updateUser(u.id, team);
     if (body.disabled !== undefined && body.disabled !== Boolean(u.disabledAt)) {

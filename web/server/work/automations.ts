@@ -146,6 +146,8 @@ const team = (p?: string) => /^equipo$/i.test(p ?? "");
 const writesAzure = (s: Step) => STEP_KINDS[s.tipo].escribe === "azure";
 /** Disparadores que traen las HU o Tasks que lo dispararon. */
 const EVENT = new Set(["cambio", "nueva", "regla", "chat"]);
+/** Escribe en Azure, atiende solicitudes o la dispara algo de Azure: necesita Azure conectado y su configuración inicial. */
+const usesAzure = (b: Pick<AutomationInput, "cuando" | "pasos">) => ["cambio", "nueva", "regla"].includes(b.cuando.tipo) || b.pasos.some((p) => writesAzure(p) || p.tipo === "solicitud");
 
 export function segmentsOf(pasos: Step[]): Segment[] {
   const out: Segment[] = [];
@@ -184,7 +186,9 @@ export function createAutomations(deps: AutomationDeps) {
     const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, chatEnviados: _c, chatVistos: _v, chatSolicitudes: _q, ...body } = a.body;
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
-    return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt };
+    // Lo que escribe en Azure (o lo mira) no corre sin Azure listo: se dice en la automatización misma.
+    const falta = usesAzure(a.body) ? await azure.missing(user).catch(() => null) : null;
+    return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt, ...(falta ? { falta } : {}) };
   }
   async function list(user: UserRow): Promise<AutomationsView> {
     const [rows, who] = await Promise.all([store.automations(user.id), names()]);

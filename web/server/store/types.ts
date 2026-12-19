@@ -24,6 +24,8 @@ export type UserRow = {
   role: Role;
   leaderId: string | null;
   teamTag: string | null;
+  /** Su cuenta en Azure (correo o usuario), si no es la misma de Linky: la vincula el admin en Personas. */
+  azureAccount: string | null;
   mustChangePassword: boolean;
   /** Cuándo pide permiso antes de escribir (ver linky/permissions.ts). */
   permissionMode: PermissionMode;
@@ -39,6 +41,7 @@ export type UserPatch = {
   disabledAt?: number | null;
   leaderId?: string | null;
   teamTag?: string | null;
+  azureAccount?: string | null;
   mustChangePassword?: boolean;
   permissionMode?: PermissionMode;
 };

@@ -240,6 +240,8 @@ export const stepSchema = z.discriminatedUnion("tipo", [
     etiquetas: z.array(tag).max(10).default([]),
     /** Crear también las Tasks que la solicitud describa. */
     conTasks: z.boolean().default(false),
+    /** Si no se encuentra a quien pidió en Azure: la HU o la Task queda sin asignar (nadie) o a nombre del líder. */
+    sinCuenta: z.enum(["nadie", "lider"]).default("nadie"),
     reglas: aiRulesSchema.default(EMPTY_AI_RULES),
   }),
 ]);
@@ -457,6 +459,8 @@ export type AutomationRun = {
 };
 export type Automation = AutomationInput & {
   id: string;
+  /** Lo que le falta a su dueña para que los pasos de Azure puedan correr (p. ej. la configuración inicial). */
+  falta?: string;
   /** Las HU y Tasks elegidas como estaban al guardarla: si ya no están así, se pregunta antes de cambiarlas. */
   vistas: Array<{ id: number; titulo: string; estado: string; fase: WorkPhase | "removido"; /** A quién estaba asignada. */ persona?: string }>;
   proxima: number | null;

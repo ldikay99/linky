@@ -235,6 +235,8 @@ export type AdminUser = {
   leaderId: string | null;
   /** Etiqueta de Azure del líder (System.Tags). */
   teamTag: string | null;
+  /** Su cuenta en Azure, si no es la misma de Linky. */
+  azureAccount: string | null;
   /** La contraseña la puso el admin y la persona aún no la cambia. */
   mustChangePassword: boolean;
   disabled: boolean;

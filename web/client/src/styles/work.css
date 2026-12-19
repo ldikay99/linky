@@ -595,6 +595,14 @@
   font-weight: 560;
   color: var(--text-1);
 }
+.auto__missing {
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0;
+}
+.auto__missing .btn {
+  margin-left: auto;
+}
 .auto__foot {
   display: flex;
   flex-wrap: wrap;

@@ -5,6 +5,8 @@
 import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
+import { loadAzureOrgs } from "../../../agent/lib/azure/orgs.js";
+import { loadProfile } from "../../../agent/lib/profile/store.js";
 import type { AzureApplied, AzureRow } from "../../shared/protocol.js";
 import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
 import { expected } from "../errors.js";
@@ -14,15 +16,38 @@ import type { Store, UserRow } from "../store/db.js";
 import type { Revision, Uso } from "../uso/index.js";
 import { textosDeArchivo } from "../uso/salientes.js";
 
-export type Plan = { file: string; snapshot: string; lines: string[]; avisos: string[] };
+/** `sinPersona`: a quién no se encontró en Azure; lo nuevo quedó sin asignar o a quien tiene la credencial. */
+export type Plan = { file: string; snapshot: string; lines: string[]; avisos: string[]; sinPersona: string[] };
 export type WorkAction = Record<string, unknown>;
 
 export const dropPlan = (file: string) => rm(file, { force: true }).catch(() => undefined);
 
 export const DANINO = `${NO_SALIO} ${SI_ES_ERROR}`;
 
+/** Azure simulado (pruebas): ni organización ni perfil hacen falta. */
+const simulated = (ws: Workspace) => ws.env.LINKY_AZURE_MODE === "mock";
+
 export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace, uso?: Uso) {
   return {
+    /**
+     * Lo que falta para escribir en Azure con la credencial de la persona, sin llamar a Azure ni a ningún modelo: una
+     * organización conectada y la configuración inicial con su proyecto. null: nada.
+     */
+    async missing(user: UserRow): Promise<string | null> {
+      const ws = workspaceFor(user);
+      if (simulated(ws)) return null;
+      const [orgs, profile] = await Promise.all([loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] })), loadProfile(ws.linkyDir).catch(() => null)]);
+      if (!orgs.orgs.length) return "No has conectado Azure: conéctalo en Conectores.";
+      if (!profile?.azure.project?.trim()) return "Falta tu configuración inicial de Azure (el proyecto donde trabajas): complétala en Conectores.";
+      return null;
+    },
+    /** Cómo aparece la persona en Azure según lo que ella misma configuró en Linky (su correo o su nombre de Azure). */
+    async ownAccount(user: UserRow): Promise<string[]> {
+      const ws = workspaceFor(user);
+      if (simulated(ws)) return [];
+      const p = await loadProfile(ws.linkyDir).catch(() => null);
+      return [p?.responsibility.assignedEmail, p?.azure.identityEmail, p?.responsibility.assignedDisplayName, p?.azure.identityDisplayName].filter((x): x is string => Boolean(x?.trim()));
+    },
     /** El texto de una propuesta, antes de aplicarla. Sin poder leerla o revisarla, no se aplica sola. */
     async check(user: UserRow, file: string, consulta = true): Promise<Revision> {
       if (!uso) return "bien";
@@ -62,13 +87,13 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       const ws = workspaceFor(user);
       const file = path.join(ws.scratchDir, `automatizacion-${randomUUID()}.json`);
       const r = await cli(ws, ["azure", "manage", "preview", `--actions=${JSON.stringify(actions)}`, `--out=${file}`], { timeoutMs: 180_000 });
-      const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[]; avisos?: string[]; blockers?: string[] } | null;
+      const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[]; avisos?: string[]; blockers?: string[]; sinPersona?: string[] } | null;
       if (!j?.snapshotHash) throw expected(cliError(r.text), 422);
       if (j.blockers?.length || !j.mostrarAlUsuario?.length) {
         await dropPlan(file);
         return { plan: null, blocked: j.blockers ?? [] };
       }
-      return { plan: { file, snapshot: j.snapshotHash, lines: j.mostrarAlUsuario, avisos: j.avisos ?? [] }, blocked: [] };
+      return { plan: { file, snapshot: j.snapshotHash, lines: j.mostrarAlUsuario, avisos: j.avisos ?? [], sinPersona: j.sinPersona ?? [] }, blocked: [] };
     },
     async apply(user: UserRow, file: string, snapshot: string): Promise<AzureApplied> {
       if ((await this.check(user, file, false)) === "danino") {

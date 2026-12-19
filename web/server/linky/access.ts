@@ -31,7 +31,8 @@ export async function accessEnv(store: AccessStore | undefined, userId: string):
   const leaderTags = u && !u.disabledAt && store?.platformSetting ? await areaLeaderTags(store as Pick<Store, "platformSetting" | "listUsers">).catch(() => []) : [];
   const area = leaderTags.length ? { leaderTags } : {};
   if (!u || !leadsTeam(role)) return JSON.stringify({ role, ...area });
-  const team = (await teamOf(store!, u)).map((m) => m.email).filter((e): e is string => Boolean(e));
+  // Su correo de Linky y, si el admin la vinculó, su cuenta en Azure.
+  const team = [...new Set((await teamOf(store!, u)).flatMap((m) => [m.email, m.azureAccount]).filter((e): e is string => Boolean(e)))];
   // Admin: las etiquetas de todos los líderes, para ver quién etiqueta a cada uno.
   const tags = isAdmin(u) ? (await store!.listUsers()).filter((x) => !x.disabledAt && x.teamTag && x.id !== u.id).map((x) => x.teamTag!) : [];
   // Revisión Azure del equipo: a quién no revisar y el proyecto del área, iguales en el panel y en el chat.

@@ -96,7 +96,7 @@ export function newStep(tipo: StepKind): DraftStep {
     case "pedido":
       return { tipo, texto: "" };
     case "solicitud":
-      return { tipo, criterios: "", criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar", personas: [], sprint: "actual", etiquetas: [], conTasks: false, reglas: structuredClone(EMPTY_AI_RULES) };
+      return { tipo, criterios: "", criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar", personas: [], sprint: "actual", etiquetas: [], conTasks: false, sinCuenta: "nadie", reglas: structuredClone(EMPTY_AI_RULES) };
   }
 }
 

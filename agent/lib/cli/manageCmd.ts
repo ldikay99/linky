@@ -148,6 +148,7 @@ export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?:
       mostrarAlUsuario: preview.mostrarAlUsuario,
       avisos: preview.avisos,
       blockers: preview.blockers,
+      ...(preview.sinPersona ? { sinPersona: preview.sinPersona } : {}),
       archivo: file,
       siguiente: preview.blockers.length
         ? "Resolver los bloqueos (preguntar a la persona lo que falte) y repetir el preview."

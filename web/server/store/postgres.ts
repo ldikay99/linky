@@ -207,6 +207,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     role: r.role as Role,
     leaderId: r.leader_id ? String(r.leader_id) : null,
     teamTag: r.team_tag ? String(r.team_tag) : null,
+    azureAccount: r.azure_account ? String(r.azure_account) : null,
     mustChangePassword: Boolean(r.must_change_password),
     permissionMode: r.permission_mode === "total" ? "total" : "normal",
     onboarded: Boolean(r.onboarded),
@@ -367,6 +368,7 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       if (patch.disabledAt !== undefined) await pool.query("UPDATE users SET disabled_at = $1 WHERE id = $2", [patch.disabledAt === null ? null : at(patch.disabledAt), id]);
       if (patch.leaderId !== undefined) await pool.query("UPDATE users SET leader_id = $1 WHERE id = $2", [patch.leaderId && isUuid(patch.leaderId) ? patch.leaderId : null, id]);
       if (patch.teamTag !== undefined) await pool.query("UPDATE users SET team_tag = $1 WHERE id = $2", [patch.teamTag, id]);
+      if (patch.azureAccount !== undefined) await pool.query("UPDATE users SET azure_account = $1 WHERE id = $2", [patch.azureAccount, id]);
       if (patch.permissionMode) await pool.query("UPDATE users SET permission_mode = $1 WHERE id = $2", [patch.permissionMode, id]);
       if (patch.mustChangePassword !== undefined) await pool.query("UPDATE users SET must_change_password = $1 WHERE id = $2", [patch.mustChangePassword, id]);
     },

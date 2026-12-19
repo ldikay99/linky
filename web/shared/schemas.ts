@@ -45,6 +45,13 @@ const teamTag = z
   .max(LIMITS.teamTagChars, { error: MSG.tooLong(LIMITS.teamTagChars) })
   .refine((v) => !v.includes(";"), { error: MSG.teamTag })
   .transform((v) => v || null);
+/** Cuenta de Azure de una persona (correo o usuario), si no es la de Linky. Vacía = la de Linky. */
+const azureAccount = z
+  .string({ error: MSG.invalid })
+  .trim()
+  .max(200, { error: MSG.tooLong(200) })
+  .refine((v) => !/[;<>]/.test(v), { error: MSG.invalid })
+  .transform((v) => v || null);
 const workItem = z.coerce.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
 const azurePlace = { org: z.string().trim().regex(ORG_URL_RE, { error: MSG.orgUrl }).optional(), proyecto: z.string().trim().min(1).max(200, { error: MSG.tooLong(200) }).optional() };
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
@@ -146,6 +153,7 @@ export const Schemas = {
       disabled: z.boolean().optional(),
       leaderId: id.nullable().optional(),
       teamTag: teamTag.nullable().optional(),
+      azureAccount: azureAccount.nullable().optional(),
     })
     .refine((p) => Object.values(p).some((v) => v !== undefined), { error: MSG.invalid }),
   /** Contraseña nueva que pone el admin (la persona la cambia al entrar). */

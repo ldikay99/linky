@@ -119,7 +119,7 @@ const hoursQuery = (sprint: string, force: boolean) => {
 /** Qué repos cuentan como evidencia (dev evidence). */
 export type EvidenceRules = { noUsarComoEvidencia: string[]; soloEstosComoEvidencia: string[]; nota: string };
 export type NewPerson = { name: string; email: string; role: AssignableRole; password: string; leaderId: string | null; teamTag: string | null };
-export type PersonPatch = { name?: string; email?: string; role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null };
+export type PersonPatch = { name?: string; email?: string; role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null; azureAccount?: string | null };
 
 export const api = {
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),

@@ -2,6 +2,8 @@
  * Mensajes entre personas, automatizaciones y avisos, por HTTP y en los dos almacenes. El CLI corre de verdad contra el
  * doble de Azure (LINKY_AZURE_MODE=mock); el modelo que revisa las solicitudes es simulado: ninguna prueba llama a una IA.
  */
+import { mkdir, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import type { AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView, Automation, LiveEvent } from "../shared/work.js";
@@ -68,14 +70,18 @@ describe("cuándo corre", () => {
 
 describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) => {
   /** `verdicts`: lo que responde el revisor simulado, una por revisión. */
-  async function area(verdicts: Verdict[] = [], extra: Partial<AutomationDeps> = {}) {
+  /** `sinAzure`: correos cuyo espacio no tiene Azure simulado (ni organización ni configuración inicial). */
+  async function area(verdicts: Verdict[] = [], extra: Partial<AutomationDeps> = {}, sinAzure: string[] = []) {
     const clock = { t: Date.now() };
     const seen: RuleInput[] = [];
     const events = new Map<string, LiveEvent[]>();
     let work!: Work;
     const model = new MockLanguageModelV4({ doGenerate: revisor() });
     const a = await makeApp(backend, "multi", {}, FAST, false, {
-      workspaces: mock,
+      workspaces: (base) => {
+        const m = mock(base);
+        return { ...m, forUser: (u) => (u.email && sinAzure.includes(u.email) ? base.forUser(u) : m.forUser(u)) };
+      },
       ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model, transcriber: null, embedder: null, problem: null },
       workOptions: {
         now: () => clock.t,
@@ -470,7 +476,7 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     expect(first.mensajes.at(-1)!.texto).toMatch(/En cuál HU va/);
     expect(seen[0]).toMatchObject({ items: [4102], hoy: expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/), criteriosTask: expect.stringContaining("las horas") });
     expect((await say("En la 999999.")).mensajes.at(-1)!.texto).toMatch(/No encontré una HU abierta con el número 999999/);
-    expect((await say("Perdón, en la 4100.")).mensajes.at(-1)!.texto).toMatch(/La Task quedó lista y espera la aprobación/);
+    expect((await say("Perdón, en la 4100.")).mensajes.at(-1)!.texto).toMatch(/La Task quedó lista y espera el permiso de tu líder/);
     const runs = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
     expect(runs[0]).toMatchObject({ estado: "espera", persona: "Ana Pérez", detalle: expect.arrayContaining([expect.stringContaining("Probar el reporte con datos reales")]) });
     expect(runs).toHaveLength(3); // queda registro de cada revisión
@@ -499,6 +505,63 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     await lider.browser.req("POST", `/api/automations/${made.id}/active`, { activa: false });
     await ask("Otra HU.");
     expect(seen).toHaveLength(2);
+  }, 120_000);
+
+  /** Lo que la persona leyó de Linky en su conversación con el líder. */
+  const told = async (who: { browser: { req: (m: string, u: string, b?: unknown) => Promise<{ body: unknown }> } }, leaderId: string) =>
+    ((await who.browser.req("GET", `/api/people/${leaderId}/messages`)).body as PeopleConversation).mensajes.filter((m) => m.automatico).map((m) => m.texto);
+
+  it("solicitud de alguien sin cuenta en Azure: la HU se crea sin asignar y se le dice; con su cuenta vinculada en Personas, va a su nombre", async () => {
+    const { a, work, admin, lider } = await area([verdict(), verdict()]);
+    const nueva = await addMember(a, admin, "nueva.persona@empresa.co", "Nueva Persona", "203.0.113.44", { leaderId: lider.user.id });
+    const made = (await lider.browser.req("POST", "/api/automations", rule({ modo: "crear", sprint: "Sprint 12" }))).body as unknown as Automation;
+    expect(made.falta).toBeUndefined();
+    await nueva.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Necesito una HU para el reporte de tiempos.", solicitud: true });
+    await work.automations.idle();
+    const [run] = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    expect(run).toMatchObject({ estado: "hecha", detalle: expect.arrayContaining([expect.stringMatching(/asignada a nadie/), "No encontré a nueva.persona@empresa.co en Azure: la HU queda sin asignar."]) });
+    const [said] = await told(nueva, lider.user.id);
+    expect(said).toMatch(/^Listo: tu HU es la #\d+: https:\/\/\S+\/_workitems\/edit\/\d+\. Quedó sin asignar, porque no encontré tu cuenta en Azure: tu líder te la puede asignar\.$/);
+    // El admin vincula su cuenta de Azure en Personas: la siguiente va a su nombre.
+    expect((await admin.req("PATCH", `/api/admin/users/${nueva.user.id}`, { azureAccount: "responsable.demo@ejemplo.com" })).body).toMatchObject({ azureAccount: "responsable.demo@ejemplo.com" });
+    await nueva.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Y otra para el tablero.", solicitud: true });
+    await work.automations.idle();
+    const runs = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    expect(runs[0]).toMatchObject({ estado: "hecha", detalle: [expect.stringMatching(/asignada a Responsable Demo/)] });
+    expect((await told(nueva, lider.user.id)).at(-1)).toMatch(/^Listo: tu HU es la #\d+: https:\S+\.$/);
+  }, 120_000);
+
+  it("si Azure no deja preparar la HU, a la persona se le dice que no se pudo y por qué, nunca que ya está", async () => {
+    const { work, lider, ana } = await area([verdict()]);
+    const made = (await lider.browser.req("POST", "/api/automations", rule({ modo: "crear", sprint: "Sprint 99" }))).body as unknown as Automation;
+    await ana.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Necesito una HU para el reporte de tiempos.", solicitud: true });
+    await work.automations.idle();
+    const [run] = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    expect(run).toMatchObject({ estado: "fallida", detalle: [expect.stringMatching(/no se pudo preparar: No existe el sprint «Sprint 99»/)] });
+    const said = await told(ana, lider.user.id);
+    expect(said).toEqual([expect.stringMatching(/^Tu solicitud cumple lo que pide tu líder, pero Linky no pudo prepararla en Azure: No existe el sprint «Sprint 99».* Le quedó a tu líder en sus mensajes para crearla él\.$/)]);
+    expect(said.join(" ")).not.toMatch(/ya tiene todo/);
+    expect(((await lider.browser.req("GET", "/api/requests")).body as unknown as LeaderRequests).recibidas[0]).toMatchObject({ estado: "pendiente" });
+  }, 120_000);
+
+  it("líder sin la configuración inicial de Azure: la automatización lo advierte, y una solicitud no gasta el modelo ni se promete", async () => {
+    const { a, work, seen, lider, ana } = await area([verdict()], {}, ["persona.demo@ejemplo.com"]);
+    const made = (await lider.browser.req("POST", "/api/automations", rule({ modo: "crear" }))).body as unknown as Automation;
+    expect(made.falta).toMatch(/No has conectado Azure/);
+    // Con la organización pero sin el proyecto, lo que falta es la configuración inicial.
+    const ws = a.workspaces.forUser((await row(a, lider.user.id))!);
+    await mkdir(ws.linkyDir, { recursive: true });
+    await writeFile(path.join(ws.linkyDir, "azure-orgs.json"), JSON.stringify({ primary: "https://dev.azure.com/Ejemplo", orgs: [{ organizationUrl: "https://dev.azure.com/Ejemplo", auth: "pat" }] }));
+    const list = (await lider.browser.req("GET", "/api/automations")).body as unknown as AutomationsView;
+    expect(list.automatizaciones[0].falta).toMatch(/configuración inicial de Azure \(el proyecto/);
+    // Un recordatorio no necesita Azure: no se advierte.
+    expect(((await lider.browser.req("POST", "/api/automations", remind)).body as unknown as Automation).falta).toBeUndefined();
+    await ana.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Necesito una HU para el reporte de tiempos.", solicitud: true });
+    await work.automations.idle();
+    expect(seen).toHaveLength(0);
+    const [run] = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+    expect(run).toMatchObject({ estado: "fallida", detalle: [expect.stringMatching(/te espera en Mensajes\. Falta tu configuración inicial de Azure/)] });
+    expect(await told(ana, lider.user.id)).toEqual(["Linky no pudo revisar tu solicitud: tu líder aún no termina de configurar Azure en Linky. Le quedó en sus mensajes y te responde."]);
   }, 120_000);
 
   it("el asistente: ve y guarda con tarjeta validada por el servidor; lo que escribe solo después y los mensajes preguntan", async () => {
