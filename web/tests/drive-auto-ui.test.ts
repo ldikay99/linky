@@ -187,8 +187,8 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     const leaderTitles = await titles(panel);
     expect(leaderTitles).toEqual(expect.arrayContaining(["Informe semanal de horas del equipo a una carpeta de Drive", "Guardar la evidencia de lo que entrega el equipo en Drive", "Marcar en la hoja del equipo lo que entregan", "Avisarle a mi equipo cuando cambie una hoja", "Avisarme cuando cambie una hoja", "Actualizar el plan del área al entregar una Task"]));
     expect(leaderTitles).not.toContain("Mi informe de horas a una carpeta de Drive");
-    await factory(panel).locator(".auto", { hasText: "Informe semanal de horas del equipo" }).scrollIntoViewIfNeeded();
-    expect(await factory(panel).locator(".auto", { hasText: "Informe semanal de horas del equipo" }).innerText()).toMatch(/Pide la carpeta de Drive/);
+    await factory(panel).locator(".auto", { hasText: "Informe semanal de horas del equipo a una carpeta de Drive" }).scrollIntoViewIfNeeded();
+    expect(await factory(panel).locator(".auto", { hasText: "Informe semanal de horas del equipo a una carpeta de Drive" }).innerText()).toMatch(/Pide la carpeta de Drive/);
     await shot(lead, "01-plantillas-del-lider");
 
     // 2. «Usar» la del informe: el editor abre el paso que pide la carpeta, marcado.
