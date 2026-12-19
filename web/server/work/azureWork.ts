@@ -24,8 +24,8 @@ export const dropPlan = (file: string) => rm(file, { force: true }).catch(() => 
 
 export const DANINO = `${NO_SALIO} ${SI_ES_ERROR}`;
 
-/** Azure simulado (pruebas): ni organización ni perfil hacen falta. */
-const simulated = (ws: Workspace) => ws.env.LINKY_AZURE_MODE === "mock";
+/** Azure simulado (pruebas): ni organización ni perfil hacen falta. El CLI hereda el entorno del servidor, así que cuenta el de los dos. */
+const simulated = (ws: Workspace) => (ws.env.LINKY_AZURE_MODE ?? process.env.LINKY_AZURE_MODE) === "mock";
 
 export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace, uso?: Uso) {
   return {
