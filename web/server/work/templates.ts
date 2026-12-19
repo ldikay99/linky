@@ -8,7 +8,7 @@
 import type { FastifyInstance } from "fastify";
 import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "../../shared/criteria.js";
 import { leadsTeam, roleCan, type Tenancy } from "../../shared/roles.js";
-import { WorkSchemas, automationSchema, type AutomationDraft, type AutomationInput, type AutomationTemplate, type StepKind, type TemplateGap, type TemplatesView, TEMPLATE_ICONS } from "../../shared/work.js";
+import { STEP_KINDS, WorkSchemas, automationSchema, type AutomationDraft, type AutomationInput, type AutomationTemplate, type StepKind, type TemplateGap, type TemplatesView, TEMPLATE_ICONS } from "../../shared/work.js";
 import type { Ai } from "../ai/providers.js";
 import { expected } from "../errors.js";
 import { parse } from "../http.js";
@@ -338,11 +338,16 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   /** Lo que hay que decir para usarla hoy. */
   const gaps = (d: AutomationInput): TemplateGap[] => (d.cuando.tipo === "una_vez" && nextRun(d, now()) === null ? ["dia", "hora"] : []);
 
-  /** La de fábrica que esta persona puede usar (por su rol, el modo del servidor y si hay IA). */
+  /** Lo de fábrica que esta persona puede usar (por su rol, el modo del servidor y si hay IA). */
+  const fits = (f: Factory, area: boolean) => (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)) && (!f.chat || area);
   function factoryFor(u: UserRow, area: boolean) {
     const can = roleCan(u.role);
-    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.persona || !can.teamView) && (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)) && (!f.chat || area));
+    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.persona || !can.teamView) && fits(f, area));
   }
+  /** Las de líder que alguien sin equipo ve (con candado) para saber qué puede pedirle a su líder. */
+  const leaderOnly = (u: UserRow, area: boolean) => (roleCan(u.role).teamView ? [] : FACTORY.filter((f) => f.leader && fits(f, area)));
+  /** Para quién es una propia o compartida: de líder si usa algo que solo hace el líder. */
+  const forWhom = (d: AutomationDraft): AutomationTemplate["para"] => (d.pasos.some((p) => STEP_KINDS[p.tipo].lider) || d.cuando.tipo === "solicitud" ? "lider" : "ti");
 
   /** Su equipo: a quien tiene a cargo; un admin, a todas las personas. */
   async function team(u: UserRow): Promise<string[]> {
@@ -367,17 +372,18 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
     const out: AutomationTemplate[] = factoryFor(u, area).map((f) => {
       // La que pide una carpeta o una hoja no está completa hasta que la persona la pone.
       const falta = f.pide?.length ? [...f.pide] : gaps(automationSchema.parse(f.draft));
-      return { id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta, usada: used.has(`${FACTORY_PREFIX}${f.id}`) };
+      return { id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta, usada: used.has(`${FACTORY_PREFIX}${f.id}`), para: f.leader ? "lider" : "ti" };
     });
-    for (const t of mine) out.push({ id: t.id, origen: "mia", titulo: t.body.titulo, texto: t.body.texto, icono: t.body.icono as Icon, draft: t.body.draft, compartida: t.body.compartida, falta: gaps(t.body.draft), usada: used.has(t.id) });
+    for (const t of mine) out.push({ id: t.id, origen: "mia", titulo: t.body.titulo, texto: t.body.texto, icono: t.body.icono as Icon, draft: t.body.draft, compartida: t.body.compartida, falta: gaps(t.body.draft), usada: used.has(t.id), para: forWhom(t.body.draft) });
     // Solo vale lo que compartió quien sigue siendo su líder (o un admin).
     const people = new Map((await store.listUsers()).map((x) => [x.id, x]));
     for (const s of received) {
       const from = people.get(s.fromUser);
       if (!from || from.disabledAt || !(u.leaderId === from.id || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
-      out.push({ id: s.templateId, origen: "compartida", titulo: s.body.titulo, texto: s.body.texto, icono: s.body.icono as Icon, draft: s.body.draft, de: nameOf(from), falta: gaps(s.body.draft), usada: used.has(s.templateId) });
+      out.push({ id: s.templateId, origen: "compartida", titulo: s.body.titulo, texto: s.body.texto, icono: s.body.icono as Icon, draft: s.body.draft, de: nameOf(from), falta: gaps(s.body.draft), usada: used.has(s.templateId), para: forWhom(s.body.draft) });
     }
-    return { plantillas: out, comparte: shares(u) };
+    const locked: AutomationTemplate[] = leaderOnly(u, area).map((f) => ({ id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta: [], usada: false, para: "lider", bloqueo: "Solo líder: la usa quien tiene equipo. Si te sirve, pídesela a tu líder." }));
+    return { plantillas: out, comparte: shares(u), ...(locked.length ? { deLider: locked } : {}) };
   }
 
   /** Una que la persona puede usar: de fábrica, suya o compartida con ella. */

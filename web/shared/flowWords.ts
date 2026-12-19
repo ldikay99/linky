@@ -2,7 +2,7 @@
  * Una automatización dicha en palabras, igual en la interfaz, en la tarjeta de permiso y para el asistente: el disparador
  * (Cuando), las condiciones (Si), cada paso (Entonces) y una frase que resume el flujo.
  */
-import { AI_CAN, DRIVE_ROLE_LABEL, LINKY_DOC_LABEL, RULE_TRIGGERS, stepNeedsItems, type AiRules, type AutomationConditions, type AutomationStep, type AutomationWhen, type DayRef, type WorkPhase } from "./work.js";
+import { AI_CAN, DRIVE_ROLE_LABEL, LINKY_DOC_LABEL, RULE_TRIGGERS, START, childrenOf, hasBranches, stepNeedsItems, type AiRules, type AutomationConditions, type AutomationStep, type AutomationWhen, type DayRef, type FlowGraphInput, type WorkPhase } from "./work.js";
 
 export const PHASES: Record<WorkPhase, string> = { planeado: "Planeado", en_curso: "En curso", entregado: "Entregado", cerrado: "Cerrado" };
 const FASES: Record<WorkPhase, string> = { planeado: "planeadas", en_curso: "en curso", entregado: "entregadas", cerrado: "cerradas" };
@@ -216,14 +216,60 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
   }
 }
 
+const IF_STATE: Record<WorkPhase, string> = { planeado: "en Planeado", en_curso: "en curso", entregado: "entregadas", cerrado: "cerradas" };
+const IF_DATE = { inicia_hoy: "empiezan ese día", entrega_hoy: "entregan ese día", vencidas: "están vencidas", cualquiera: "" } as const;
+/** Lo que mira un nodo Si, en palabras: «están en curso y tienen la etiqueta «Revisión»». */
+export function ifWords(s: Partial<AutomationConditions> | undefined): string {
+  const si = { items: [], estados: [], fecha: "cualquiera" as const, ...s };
+  const parts = [
+    si.items.length ? `son ${list(si.items.map((i) => `la #${i}`)).replace(/ y /, " o ")}` : "",
+    si.tipo ? (si.tipo === "hu" ? "son HU" : "son Tasks") : "",
+    si.estados.length ? `están ${list(si.estados.map((e) => IF_STATE[e])).replace(/ y ([^ ]+)$/, " o $1")}` : "",
+    IF_DATE[si.fecha],
+    si.persona ? (mine(si.persona) ? "son tuyas" : /^equipo$/i.test(si.persona) ? "son de tu equipo" : `son de ${si.persona}`) : "",
+    si.etiqueta ? `tienen la etiqueta «${si.etiqueta}»` : "",
+    si.titulo ? `dicen «${si.titulo}» en el título` : "",
+    si.proyecto ? `son del proyecto ${si.proyecto}` : "",
+    si.sprint ? `son de ${sprintName(si.sprint)}` : "",
+  ].filter(Boolean);
+  return parts.length ? list(parts) : "…";
+}
+
+type Flowish = { cuando: W; si?: Partial<AutomationConditions>; pasos: Array<Partial<AutomationStep> & { tipo: AutomationStep["tipo"] }>; grafo?: FlowGraphInput };
+const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+/** Los pasos con sus ramas, en palabras: «comentar; si están vencidas: recordarte…; si no: …». */
+function treeWords(a: Flowish & { grafo: FlowGraphInput }, day: (ymd: string) => string, nameOf?: (id: string) => string | undefined): string[] {
+  const g = a.grafo;
+  const seen = new Set<string>();
+  const one = (id: string): string[] => {
+    const n = g.nodos.find((x) => x.id === id);
+    if (!n || seen.has(id)) return [];
+    seen.add(id);
+    if (n.clase === "paso") {
+      const p = a.pasos[n.paso];
+      return [...(p ? [lower(stepWords(p, day, nameOf).replace(/[.…]+$/, ""))] : []), ...after(n.id)];
+    }
+    const out = childrenOf(g, n.id);
+    const yes = out.filter((e) => e.salida !== "no").flatMap((e) => one(e.a));
+    const no = out.filter((e) => e.salida === "no").flatMap((e) => one(e.a));
+    return [`si ${ifWords(n.si)}: ${list(yes) || "nada"}${no.length ? `; si no: ${list(no)}` : ""}`];
+  };
+  const after = (id: string) => childrenOf(g, id).flatMap((e) => one(e.a));
+  return after(START);
+}
+
 /** La frase de arriba: «Cada viernes a las 17:00, tus Tasks en curso con entrega ese día → entregarlas y poner al día tu pestaña». */
-export function flowSentence(a: { cuando: W; si?: Partial<AutomationConditions>; pasos: Array<Partial<AutomationStep> & { tipo: AutomationStep["tipo"] }> }, day: (ymd: string) => string, nameOf?: (id: string) => string | undefined): string {
+export function flowSentence(a: Flowish, day: (ymd: string) => string, nameOf?: (id: string) => string | undefined): string {
   const who = conditionsWords(a.si, a.cuando, a.pasos.some((p) => stepNeedsItems(p as { tipo: AutomationStep["tipo"]; hu?: number })));
-  const steps = a.pasos.map((p, i) => {
-    const t = stepWords(p, day, nameOf).replace(/[.…]+$/, "");
-    return i ? t.charAt(0).toLowerCase() + t.slice(1) : t;
-  });
-  return `${whenWords(a.cuando, day)}${who ? `, ${who}` : ""} → ${list(steps) || "…"}.`;
+  const steps =
+    a.grafo && hasBranches(a as { grafo?: never })
+      ? treeWords(a as Flowish & { grafo: FlowGraphInput }, day, nameOf)
+      : a.pasos.map((p, i) => {
+          const t = stepWords(p, day, nameOf).replace(/[.…]+$/, "");
+          return i ? lower(t) : t;
+        });
+  const body = list(steps) || "…";
+  return `${whenWords(a.cuando, day)}${who ? `, ${who}` : ""} → ${body.charAt(0).toUpperCase()}${body.slice(1)}.`;
 }
 
 /** Las «Reglas para la IA» en palabras. */

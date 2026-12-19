@@ -1,13 +1,14 @@
 /**
- * Mensajes entre personas, automatizaciones y avisos en la base (migraciones 0014, 0020 y 0022). El mismo SQL sirve en los dos motores:
+ * Mensajes entre personas, automatizaciones y avisos en la base (migraciones 0014, 0020, 0022 y 0024). El mismo SQL sirve en los dos motores:
  * cada operación es una sola sentencia y las fechas van como epoch en ms. Todo entra y sale en claro por aquí y se guarda
  * cifrado con la clave de su dueña (en un mensaje, la de quien lo escribe). Una automatización o plantilla del modelo
- * anterior se lee ya en pasos (`upgradeStored`) y `upgradeWork` la reescribe así en la base (columna `modelo`).
+ * anterior se lee ya en pasos y con su grafo (`upgradeStored`) y `upgradeWork` la reescribe así en la base (columna `modelo`: 1 el
+ * anterior, 2 en pasos, 3 en pasos con su grafo para el lienzo).
  */
 import { randomUUID } from "node:crypto";
 import type { Flow, GooglePlan } from "../work/google.js";
 import type { AzureRow } from "../../shared/protocol.js";
-import { upgradeStored, type AutomationInput, type AutomationRun, type NoticeKind, type NoticeLink, type RunStatus, type Automation } from "../../shared/work.js";
+import { upgradeStored, type AutomationInput, type AutomationRun, type NodeResult, type NoticeKind, type NoticeLink, type RunStatus, type Automation } from "../../shared/work.js";
 import type { KeyRing } from "../security/crypto.js";
 import { readable, readableOne } from "./unreadable.js";
 
@@ -70,6 +71,9 @@ export type RunBody = {
   copia?: { hoja: string; modelo: string; nombre: string };
   /** Drive o correo que espera permiso: lo que se hará (ids reales) y su huella. */
   google?: { plan: GooglePlan; hash: string; flow: Flow };
+  /** Lo que hizo cada nodo del lienzo (por su id), y los nodos del paso que espera permiso. */
+  nodos?: Record<string, NodeResult>;
+  esperan?: string[];
   /** Cuántas veces se le recordó que espera permiso, y la última. */
   reminders?: number;
   remindedAt?: number;
@@ -124,7 +128,7 @@ export interface WorkStore {
   /** Las que le comparten a la persona, de la más reciente a la más antigua. */
   templateShares(userId: string): Promise<TemplateShareRow[]>;
 
-  /** Reescribe en el modelo de pasos lo que la persona aún tiene en el anterior. Cuántas filas cambió. */
+  /** Reescribe en pasos y con su grafo lo que la persona aún tiene en un modelo anterior. Cuántas filas cambió. */
   upgradeWork(userId: string): Promise<number>;
 
   // ---- avisos
@@ -214,11 +218,11 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
     async addAutomation(userId, body, nextRunAt) {
       const id = randomUUID();
       const at = tick();
-      await run(userId, "INSERT INTO automations (id, user_id, body, active, next_run_at, created_at, updated_at, modelo) VALUES ($1, $2, $3, $4, $5, $6, $6, 2)", [id, userId, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, at]);
+      await run(userId, "INSERT INTO automations (id, user_id, body, active, next_run_at, created_at, updated_at, modelo) VALUES ($1, $2, $3, $4, $5, $6, $6, 3)", [id, userId, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, at]);
       return id;
     },
     updateAutomation: async (userId, id, body, nextRunAt) =>
-      UUID.test(id) && (await run(userId, "UPDATE automations SET body = $3, active = $4, next_run_at = $5, updated_at = $6, modelo = 2 WHERE id = $2 AND user_id = $1", [userId, id, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, Date.now()])).count === 1,
+      UUID.test(id) && (await run(userId, "UPDATE automations SET body = $3, active = $4, next_run_at = $5, updated_at = $6, modelo = 3 WHERE id = $2 AND user_id = $1", [userId, id, automation.seal(userId, id, body), body.activa ? 1 : 0, nextRunAt, Date.now()])).count === 1,
     automations: async (userId) => readable("automations", (await run(userId, "SELECT * FROM automations WHERE user_id = $1 ORDER BY created_at DESC", [userId])).rows, (r) => toAutomation(userId, r)),
     async automation(userId, id) {
       if (!UUID.test(id)) return null;
@@ -271,11 +275,11 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
     async addTemplate(userId, body) {
       const id = randomUUID();
       const at = tick();
-      await run(userId, "INSERT INTO automation_templates (id, user_id, body, created_at, updated_at, modelo) VALUES ($1, $2, $3, $4, $4, 2)", [id, userId, template.seal(userId, id, body), at]);
+      await run(userId, "INSERT INTO automation_templates (id, user_id, body, created_at, updated_at, modelo) VALUES ($1, $2, $3, $4, $4, 3)", [id, userId, template.seal(userId, id, body), at]);
       return id;
     },
     updateTemplate: async (userId, id, body) =>
-      UUID.test(id) && (await run(userId, "UPDATE automation_templates SET body = $3, updated_at = $4, modelo = 2 WHERE user_id = $1 AND id = $2", [userId, id, template.seal(userId, id, body), Date.now()])).count === 1,
+      UUID.test(id) && (await run(userId, "UPDATE automation_templates SET body = $3, updated_at = $4, modelo = 3 WHERE user_id = $1 AND id = $2", [userId, id, template.seal(userId, id, body), Date.now()])).count === 1,
     templates: async (userId) => readable("automation_templates", (await run(userId, "SELECT * FROM automation_templates WHERE user_id = $1 ORDER BY created_at DESC LIMIT 200", [userId])).rows, (r) => toTemplate(userId, r)),
     async template(userId, id) {
       if (!UUID.test(id)) return null;
@@ -288,7 +292,7 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
       await run(userId, "DELETE FROM automation_template_shares WHERE from_user = $1 AND template_id = $2", [userId, templateId]);
       for (const to of toUsers.filter((u) => UUID.test(u) && u !== userId)) {
         const id = randomUUID();
-        await run(userId, "INSERT INTO automation_template_shares (id, template_id, from_user, to_user, body, created_at, modelo) VALUES ($1, $2, $3, $4, $5, $6, 2)", [id, templateId, userId, to, templateShare.seal(userId, id, body), tick()]);
+        await run(userId, "INSERT INTO automation_template_shares (id, template_id, from_user, to_user, body, created_at, modelo) VALUES ($1, $2, $3, $4, $5, $6, 3)", [id, templateId, userId, to, templateShare.seal(userId, id, body), tick()]);
       }
     },
     templateShares: async (userId) =>
@@ -313,20 +317,20 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
           }
         }
       };
-      await each("SELECT * FROM automations WHERE user_id = $1 AND modelo < 2", async (r) => {
+      await each("SELECT * FROM automations WHERE user_id = $1 AND modelo < 3", async (r) => {
         const id = String(r.id);
-        await run(userId, "UPDATE automations SET body = $3, modelo = 2 WHERE user_id = $1 AND id = $2 AND modelo < 2", [userId, id, automation.seal(userId, id, upgradeStored(automation.open(userId, id, r.body)))]);
+        await run(userId, "UPDATE automations SET body = $3, modelo = 3 WHERE user_id = $1 AND id = $2 AND modelo < 3", [userId, id, automation.seal(userId, id, upgradeStored(automation.open(userId, id, r.body)))]);
       });
-      await each("SELECT * FROM automation_templates WHERE user_id = $1 AND modelo < 2", async (r) => {
+      await each("SELECT * FROM automation_templates WHERE user_id = $1 AND modelo < 3", async (r) => {
         const id = String(r.id);
         const b = template.open(userId, id, r.body);
-        await run(userId, "UPDATE automation_templates SET body = $3, modelo = 2 WHERE user_id = $1 AND id = $2 AND modelo < 2", [userId, id, template.seal(userId, id, { ...b, draft: upgradeStored(b.draft) })]);
+        await run(userId, "UPDATE automation_templates SET body = $3, modelo = 3 WHERE user_id = $1 AND id = $2 AND modelo < 3", [userId, id, template.seal(userId, id, { ...b, draft: upgradeStored(b.draft) })]);
       });
       // La copia compartida está cifrada con la clave de quien comparte: la reescribe esa persona.
-      await each("SELECT * FROM automation_template_shares WHERE from_user = $1 AND modelo < 2", async (r) => {
+      await each("SELECT * FROM automation_template_shares WHERE from_user = $1 AND modelo < 3", async (r) => {
         const id = String(r.id);
         const b = templateShare.open(userId, id, r.body);
-        await run(userId, "UPDATE automation_template_shares SET body = $3, modelo = 2 WHERE from_user = $1 AND id = $2 AND modelo < 2", [userId, id, templateShare.seal(userId, id, { ...b, draft: upgradeStored(b.draft) })]);
+        await run(userId, "UPDATE automation_template_shares SET body = $3, modelo = 3 WHERE from_user = $1 AND id = $2 AND modelo < 3", [userId, id, templateShare.seal(userId, id, { ...b, draft: upgradeStored(b.draft) })]);
       });
       return n;
     },
@@ -358,6 +362,7 @@ export const publicRun = (r: RunRow, nameOf: (id: string) => string | undefined)
   ...(r.body.conversationId ? { conversacion: r.body.conversationId } : {}),
   ...(r.body.personId ? { persona: nameOf(r.body.personId) ?? "Cuenta eliminada" } : {}),
   ...(r.body.messages?.length ? { mensajes: r.body.messages } : {}),
+  ...(r.body.nodos ? { nodos: r.body.nodos } : {}),
   creada: r.createdAt,
   resuelta: r.settledAt,
 });

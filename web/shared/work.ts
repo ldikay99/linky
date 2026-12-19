@@ -13,8 +13,13 @@
  * Las que usan IA (atender solicitudes y pedirle algo a Linky) llevan «Reglas para la IA»: qué sabe, qué puede tocar y qué formato
  * sigue. Las escribe quien la crea (el líder, en las de su equipo) y la IA las recibe tal cual, separadas de lo que escribe la persona.
  *
+ * En el lienzo, el flujo es un grafo (`grafo`): el disparador («inicio»), los pasos y los nodos **Si**, unidos por aristas. Un Si
+ * reparte las HU o Tasks que le llegan: las que cumplen siguen por **Sí** y las demás por **No**; una rama a la que no llega
+ * ninguna no corre. Cada nodo tiene un solo nodo anterior (el flujo es un árbol que sale del disparador). `pasos` sigue siendo la
+ * lista de acciones, en el orden en que corren (el recorrido del grafo); cada nodo de paso dice cuál es la suya.
+ *
  * Las guardadas con el modelo anterior («cuándo» + una sola acción en `hacer`) se leen y se aceptan igual: `upgradeDraft` las
- * pasa al modelo de pasos sin perder nada.
+ * pasa al modelo de pasos sin perder nada, y sin `grafo` los pasos quedan en fila, uno tras otro.
  */
 import { z } from "zod";
 import { holidayName } from "../../agent/lib/ripor/holidays.js";
@@ -377,8 +382,9 @@ export const fillFlow = (template: string, data: Record<string, string>) => temp
 /** ¿El texto usa un dato que deja un paso anterior o el disparador? */
 export const usesFlow = (t: string) => /\{(enlace|nombre|archivo|carpeta|remitente|asunto|fila:[^{}]{1,120})\}/.test(t);
 
-/** Cuántos pasos puede tener un flujo. */
-export const MAX_STEPS = 8;
+/** Cuántos pasos y cuántos nodos Si puede tener un flujo. */
+export const MAX_STEPS = 12;
+export const MAX_BRANCHES = 4;
 
 /** Disparadores que no traen HU ni Tasks: las de los pasos salen de las condiciones. */
 const TIME = new Set(["una_vez", "semanal", "sprint", "archivo"]);
@@ -387,12 +393,172 @@ const narrowed = (s: z.infer<typeof conditionsSchema>) => Boolean(s.items.length
 /** ¿Este paso necesita HU o Tasks del flujo? */
 export const stepNeedsItems = (s: { tipo: StepKind; hu?: number; documento?: string; adjunto?: string }) => Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu) || (s.tipo === "drive_subir" && s.documento === "evidencia") || (s.tipo === "correo" && s.adjunto === "evidencia");
 
+
+// ---- el lienzo: nodos y aristas
+/** El nodo del disparador. */
+export const START = "inicio";
+const nodeId = z.string({ error: MSG.invalid }).regex(/^[a-z0-9_-]{1,40}$/i, { error: MSG.invalid });
+const coord = z.number({ error: MSG.invalid }).min(-100_000).max(100_000);
+const ifNode = z.object({ id: nodeId, clase: z.literal("si"), si: conditionsSchema, x: coord.default(0), y: coord.default(0) });
+const stepNode = z.object({ id: nodeId, clase: z.literal("paso"), paso: z.number({ error: MSG.invalid }).int().min(0).max(MAX_STEPS - 1), x: coord.default(0), y: coord.default(0) });
+export const graphSchema = z.object({
+  /** Dónde está el disparador en el lienzo. */
+  inicio: z.object({ x: coord, y: coord }).default({ x: 0, y: 0 }),
+  nodos: z.array(z.discriminatedUnion("clase", [ifNode, stepNode], { error: MSG.invalid })).max(MAX_STEPS + MAX_BRANCHES, { error: `Hasta ${MAX_STEPS} pasos y ${MAX_BRANCHES} «Si».` }),
+  /** De un nodo (o del disparador) a otro. Las que salen de un Si dicen por cuál salida: sí o no. */
+  aristas: z.array(z.object({ de: nodeId, a: nodeId, salida: z.enum(["si", "no"]).optional() })).max(MAX_STEPS + MAX_BRANCHES, { error: MSG.invalid }),
+});
+export type FlowGraph = z.infer<typeof graphSchema>;
+export type FlowGraphInput = z.input<typeof graphSchema>;
+export type GraphNode = FlowGraph["nodos"][number];
+/** Los Si por los que pasa un nodo y por cuál salida, desde el disparador. */
+export type Branch = Array<{ nodo: string; si: z.infer<typeof conditionsSchema>; salida: "si" | "no" }>;
+/** Separación de los nodos en el lienzo. */
+export const GRID = { x: 300, y: 190 } as const;
+
+type GraphLike = { inicio?: { x: number; y: number }; nodos: Array<{ id: string; clase: "si" | "paso"; paso?: number; si?: unknown; x?: number; y?: number }>; aristas: Array<{ de: string; a: string; salida?: "si" | "no" }> };
+/** Los pasos en fila, uno tras otro (lo que se guardó sin lienzo). */
+export const linearGraph = (n: number): FlowGraph => ({
+  inicio: { x: 0, y: 0 },
+  nodos: Array.from({ length: n }, (_, i) => ({ id: `p${i}`, clase: "paso" as const, paso: i, x: (i + 1) * GRID.x, y: 0 })),
+  aristas: Array.from({ length: n }, (_, i) => ({ de: i ? `p${i - 1}` : START, a: `p${i}` })),
+});
+/** Lo que sale de un nodo, en orden: el Sí antes que el No y, en cada uno, de arriba abajo. */
+export function childrenOf<G extends GraphLike>(g: G, id: string): G["aristas"] {
+  const at = (n: string) => g.nodos.find((x) => x.id === n);
+  const rank = (e: { salida?: string }) => (e.salida === "no" ? 1 : 0);
+  return g.aristas
+    .map((e, k) => ({ e, k }))
+    .filter(({ e }) => e.de === id)
+    .sort((p, q) => rank(p.e) - rank(q.e) || (at(p.e.a)?.y ?? 0) - (at(q.e.a)?.y ?? 0) || p.k - q.k)
+    .map(({ e }) => e) as G["aristas"];
+}
+/**
+ * El recorrido desde el disparador: cada nodo al que se llega, en el orden en que corre (primero todo lo de una rama, después
+ * la siguiente), con los Si por los que pasa y su profundidad. Lo que no está conectado no aparece.
+ */
+export function walk<G extends GraphLike>(g: G): Array<{ node: G["nodos"][number]; branch: Branch; depth: number }> {
+  const out: Array<{ node: G["nodos"][number]; branch: Branch; depth: number }> = [];
+  const seen = new Set<string>([START]);
+  const go = (id: string, branch: Branch, depth: number) => {
+    const from = g.nodos.find((x) => x.id === id);
+    for (const e of childrenOf(g, id)) {
+      const node = g.nodos.find((x) => x.id === e.a);
+      if (!node || seen.has(node.id)) continue;
+      seen.add(node.id);
+      const b: Branch = from?.clase === "si" ? [...branch, { nodo: from.id, si: (from.si ?? {}) as Branch[number]["si"], salida: e.salida === "no" ? "no" : "si" }] : branch;
+      out.push({ node, branch: b, depth: depth + 1 });
+      go(node.id, b, depth + 1);
+    }
+  };
+  go(START, [], 0);
+  return out;
+}
+
+/** ¿El Si dice qué mira? */
+const saysSomething = (s: z.infer<typeof conditionsSchema>) => Boolean(s.items.length || s.estados.length || s.fecha !== "cualquiera" || s.etiqueta || s.titulo || s.tipo || s.persona || s.proyecto || s.sprint);
+
+/**
+ * Ordena el lienzo de izquierda a derecha: cada nivel en su columna y cada rama en su fila (el Sí arriba del No); cada nodo
+ * va a la altura de su primer camino, así la fila principal queda recta. Lo suelto va debajo de todo.
+ */
+export function layoutGraph(g: FlowGraph): FlowGraph {
+  const pos = new Map<string, { x: number; y: number }>();
+  let row = 0;
+  const place = (id: string, depth: number): number => {
+    pos.set(id, { x: depth * GRID.x, y: 0 });
+    const kids = childrenOf(g, id).filter((e) => !pos.has(e.a));
+    if (!kids.length) {
+      const y = row++ * GRID.y;
+      pos.set(id, { x: depth * GRID.x, y });
+      return y;
+    }
+    const ys = kids.map((e) => place(e.a, depth + 1));
+    pos.set(id, { x: depth * GRID.x, y: ys[0] });
+    return ys[0];
+  };
+  place(START, 0);
+  let loose = 0;
+  for (const n of g.nodos) if (!pos.has(n.id)) pos.set(n.id, { x: (loose++ + 1) * GRID.x, y: (row + 1) * GRID.y });
+  return { inicio: pos.get(START) ?? { x: 0, y: 0 }, nodos: g.nodos.map((n) => ({ ...n, ...(pos.get(n.id) ?? { x: n.x, y: n.y }) })), aristas: g.aristas };
+}
+/** Con su lugar en el lienzo: lo que llega sin él (el asistente no los pone) se ordena solo. */
+export const placed = (g: FlowGraph): FlowGraph => (g.nodos.length && [g.inicio, ...g.nodos].every((p) => !p.x && !p.y) ? layoutGraph(g) : g);
+
+/** Lo que el esquema no deja pasar del lienzo: cada error con el nodo (o el paso) al que apunta. */
+export function graphIssues(g: FlowGraph, steps: number): Array<{ path: Array<string | number>; message: string }> {
+  const out: Array<{ path: Array<string | number>; message: string }> = [];
+  const pathOf = (id: string): Array<string | number> => {
+    const k = g.nodos.findIndex((n) => n.id === id);
+    const n = g.nodos[k];
+    return n?.clase === "paso" ? ["pasos", n.paso] : ["grafo", "nodos", k];
+  };
+  const ids = new Set<string>();
+  g.nodos.forEach((n, k) => {
+    if (n.id === START || ids.has(n.id)) out.push({ path: ["grafo", "nodos", k, "id"], message: "Dos nodos con el mismo nombre interno." });
+    ids.add(n.id);
+  });
+  const used = new Map<number, number>();
+  for (const n of g.nodos) if (n.clase === "paso") used.set(n.paso, (used.get(n.paso) ?? 0) + 1);
+  for (let i = 0; i < steps; i++) if (used.get(i) !== 1) out.push({ path: ["pasos", i], message: used.get(i) ? "Ese paso está dos veces en el lienzo." : "Ese paso no está en el lienzo." });
+  for (const [i] of used) if (i >= steps) out.push({ path: ["grafo", "nodos"], message: "Un nodo apunta a un paso que no existe." });
+  const into = new Map<string, number>();
+  g.aristas.forEach((e, k) => {
+    const from = e.de === START ? null : g.nodos.find((n) => n.id === e.de);
+    if ((e.de !== START && !from) || !ids.has(e.a)) return out.push({ path: ["grafo", "aristas", k], message: "Una conexión apunta a un nodo que ya no está." });
+    if (from?.clase === "si" && !e.salida) out.push({ path: pathOf(e.a), message: "Desde un «Si», conecta por su salida Sí o No." });
+    if (from?.clase !== "si" && e.salida) out.push({ path: pathOf(e.a), message: "Solo un «Si» tiene salidas Sí y No." });
+    into.set(e.a, (into.get(e.a) ?? 0) + 1);
+  });
+  const reached = new Set(walk(g).map((x) => x.node.id));
+  for (const n of g.nodos) {
+    if ((into.get(n.id) ?? 0) > 1) out.push({ path: pathOf(n.id), message: "Cada nodo va después de uno solo: quita una de las conexiones que le llegan." });
+    else if (!reached.has(n.id)) out.push({ path: pathOf(n.id), message: "Conéctalo a un nodo anterior (o al disparador) para que corra." });
+    if (n.clase === "si") {
+      if (!saysSomething(n.si)) out.push({ path: ["grafo", "nodos", g.nodos.indexOf(n), "si"], message: "Di qué mira este «Si»: un estado, una fecha, una etiqueta, el título…" });
+      if (!g.aristas.some((e) => e.de === n.id)) out.push({ path: ["grafo", "nodos", g.nodos.indexOf(n)], message: "Conecta algo a su salida Sí o No." });
+    }
+  }
+  return out;
+}
+
+/**
+ * El flujo listo para guardar: con su grafo (en fila si no traía) y los pasos en el orden en que corren. Lo suelto que no
+ * llega del disparador queda al final, tal cual (el esquema ya lo marcó).
+ */
+export function withGraph<T extends { pasos: unknown[]; grafo?: FlowGraph }>(a: T): T & { grafo: FlowGraph } {
+  if (!a.grafo) return { ...a, grafo: linearGraph(a.pasos.length) };
+  const grafo = placed(a.grafo);
+  const order = walk(grafo).flatMap((x) => (x.node.clase === "paso" ? [x.node.paso] : []));
+  const rest = a.pasos.map((_, i) => i).filter((i) => !order.includes(i));
+  const all = [...order, ...rest].filter((i, k, xs) => i < a.pasos.length && xs.indexOf(i) === k);
+  const to = new Map(all.map((old, i) => [old, i]));
+  return { ...a, pasos: all.map((i) => a.pasos[i]), grafo: { ...grafo, nodos: grafo.nodos.map((n) => (n.clase === "paso" && to.has(n.paso) ? { ...n, paso: to.get(n.paso)! } : n)) } };
+}
+/** El grafo de lo guardado (lo de antes del lienzo, en fila). */
+export const graphOf = (a: { pasos: unknown[]; grafo?: FlowGraph }): FlowGraph => a.grafo ?? linearGraph(a.pasos.length);
+/** La rama de cada paso, por su número: los Si por los que pasa. */
+export function branchesOf(a: { pasos: unknown[]; grafo?: FlowGraph }): Branch[] {
+  const out: Branch[] = a.pasos.map(() => []);
+  for (const x of walk(graphOf(a))) if (x.node.clase === "paso" && x.node.paso < out.length) out[x.node.paso] = x.branch;
+  return out;
+}
+/** El nodo de cada paso, por su número. */
+export const nodeOfStep = (a: { pasos: unknown[]; grafo?: FlowGraph }): string[] => {
+  const g = graphOf(a);
+  return a.pasos.map((_, i) => g.nodos.find((n) => n.clase === "paso" && n.paso === i)?.id ?? `p${i}`);
+};
+/** ¿Tiene algún Si? */
+export const hasBranches = (a: { grafo?: FlowGraph }) => Boolean(a.grafo?.nodos.some((n) => n.clase === "si"));
+
 const flow = z
   .object({
     nombre: text(120),
     cuando: whenSchema,
     si: conditionsSchema.default(EMPTY_CONDITIONS),
     pasos: z.array(stepSchema).min(1, { error: "Agrega al menos un paso." }).max(MAX_STEPS, { error: `Hasta ${MAX_STEPS} pasos.` }),
+    /** El lienzo: dónde va cada nodo y cómo se conectan (con ramas Sí/No). Sin él, los pasos van en fila. */
+    grafo: graphSchema.optional(),
     activa: z.boolean().default(true),
     /** La persona autorizó de antemano estos cambios exactos (Azure u hoja): se aplican sin preguntar aunque su modo sea Normal. */
     sinPreguntar: z.boolean().default(false),
@@ -421,9 +587,16 @@ const flow = z
       if (p.tipo === "correo" && p.para.some((x) => /^remitente$/i.test(x)) && a.cuando.tipo !== "correo") ctx.addIssue({ code: "custom", message: "Responderle a quien escribió va con «cuando llegue un correo».", path: at(i) });
     });
     if (a.cuando.tipo === "cambio" && !a.cuando.a && writes) ctx.addIssue({ code: "custom", message: "Elige a qué estado pasa.", path: ["cuando", "a"] });
-    if (TIME.has(a.cuando.tipo) && a.pasos.some(stepNeedsItems) && !narrowed(a.si)) ctx.addIssue({ code: "custom", message: "Di a cuáles HU o Tasks: elige unas o pon al menos una condición (estado, fecha, etiqueta o título).", path: ["si"] });
+    // Con ramas, lo que va después de un Si ya dice a cuáles: las que cumplen (o no) su condición.
+    const branches = a.grafo ? branchesOf(a) : [];
+    if (TIME.has(a.cuando.tipo) && a.pasos.some((p, i) => stepNeedsItems(p) && !branches[i]?.length) && !narrowed(a.si)) ctx.addIssue({ code: "custom", message: "Di a cuáles HU o Tasks: elige unas o pon al menos una condición (estado, fecha, etiqueta o título), aquí o en un «Si» antes del paso.", path: ["si"] });
     if (a.desde && a.hasta && a.desde > a.hasta) ctx.addIssue({ code: "custom", message: "La fecha final va después de la inicial.", path: ["hasta"] });
-  });
+    if (a.grafo) {
+      for (const issue of graphIssues(a.grafo, a.pasos.length)) ctx.addIssue({ code: "custom", ...issue });
+      if ((a.cuando.tipo === "solicitud" || kinds.includes("solicitud")) && hasBranches(a)) ctx.addIssue({ code: "custom", message: "Atender la solicitud va solo, sin «Si».", path: ["grafo"] });
+    }
+  })
+  .transform((a) => withGraph(a));
 
 // ---- del modelo anterior («cuándo» + una sola acción en `hacer`) al de pasos
 type Loose = Record<string, unknown>;
@@ -464,9 +637,12 @@ export function upgradeDraft(v: unknown): unknown {
  */
 export function upgradeStored<T>(stored: T): T {
   const u = upgradeDraft(stored) as Loose;
-  if (u === (stored as unknown) && isObj(u) && "pasos" in u && isObj(u.si)) return stored;
+  if (u === (stored as unknown) && isObj(u) && "pasos" in u && isObj(u.si) && isObj(u.grafo)) return stored;
   const p = flow.safeParse(u);
-  return (p.success ? { ...u, ...p.data } : { ...u, si: { ...EMPTY_CONDITIONS, ...(isObj(u.si) ? u.si : {}) }, pasos: Array.isArray(u.pasos) ? u.pasos : [] }) as T;
+  if (p.success) return { ...u, ...p.data } as T;
+  // Lo que ya no valida (p. ej. una regla nueva) se conserva; sus pasos quedan en fila en el lienzo.
+  const pasos = Array.isArray(u.pasos) ? u.pasos : [];
+  return { ...u, si: { ...EMPTY_CONDITIONS, ...(isObj(u.si) ? u.si : {}) }, pasos, grafo: isObj(u.grafo) ? u.grafo : linearGraph(pasos.length) } as T;
 }
 
 /** La automatización: un flujo de pasos. También acepta (y pasa a pasos) una del modelo anterior. */
@@ -530,7 +706,11 @@ export type AutomationPreview = {
   /** Con un disparador de Azure: se probó con las que hoy cumplen las condiciones, como si acabaran de dispararlo. */
   ejemplo: boolean;
   pasos: Array<{ titulo: string; lineas: string[]; aviso?: string }>;
+  /** Lo mismo, sobre el lienzo: lo que haría cada nodo, por su id («inicio» es el disparador). */
+  nodos: Record<string, NodeResult>;
 };
+/** Lo que hizo (o haría) un nodo del lienzo: hecha, espera permiso, nada que hacer, no se pudo u omitida (su rama no corrió). */
+export type NodeResult = { estado: "hecha" | "espera" | "nada" | "fallida" | "omitida" | "descartada"; lineas: string[] };
 
 /**
  * hecha: se hizo · espera: pide permiso · nada: no había qué cambiar · omitida: Linky estaba apagado a esa hora ·
@@ -551,6 +731,8 @@ export type AutomationRun = {
   persona?: string;
   /** Revisión Azure del equipo: el texto de cada mensaje, como se publicaría. */
   mensajes?: Array<{ para: string; texto: string }>;
+  /** Lo que hizo cada nodo del lienzo, por su id: para verla sobre el flujo. */
+  nodos?: Record<string, NodeResult>;
   creada: number;
   resuelta: number | null;
 };
@@ -584,8 +766,18 @@ export type AutomationTemplate = {
   falta: TemplateGap[];
   /** Ya tiene una automatización creada con ella. */
   usada: boolean;
+  /** Para quién es: cualquiera («Para ti») o quien tiene equipo («Para líder»). */
+  para: "ti" | "lider";
+  /** Por qué no la puede usar quien mira (p. ej. «Solo líder»): se ve, pero no se usa. */
+  bloqueo?: string;
 };
-export type TemplatesView = { plantillas: AutomationTemplate[]; /** Puede compartir las suyas con su equipo. */ comparte: boolean };
+export type TemplatesView = {
+  plantillas: AutomationTemplate[];
+  /** Puede compartir las suyas con su equipo. */
+  comparte: boolean;
+  /** Las de líder que quien no tiene equipo ve con candado (no las usa: sabe qué pedirle a su líder). */
+  deLider?: AutomationTemplate[];
+};
 
 export type AutomationsView = { automatizaciones: Automation[]; zona: string; /** Hay un proveedor de IA conectado. */ ia: boolean };
 /** Las reglas con que el líder atiende las solicitudes de quien mira (solo lectura). */

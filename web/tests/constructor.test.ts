@@ -60,7 +60,7 @@ describe("el flujo por pasos", () => {
     expect(ok({ cuando: { tipo: "regla", reglas: ["A1", "E1"] } })).toBe(true);
     expect(ok({ cuando: { tipo: "regla", reglas: ["E8"] } })).toBe(false);
     expect(ok({ cuando: { tipo: "sprint", momento: "inicia", hora: "08:00" }, si: { tipo: "hu", sprint: "anterior", estados: ["en_curso"] }, pasos: [{ tipo: "clonar_hu" }] })).toBe(true);
-    expect(ok({ pasos: Array.from({ length: 9 }, () => ({ tipo: "recordar", texto: "t" })) })).toBe(false);
+    expect(ok({ pasos: Array.from({ length: 13 }, () => ({ tipo: "recordar", texto: "t" })) })).toBe(false);
     expect(ok({ si: { items: [1] }, pasos: [{ tipo: "fechas" }] })).toBe(false);
     expect(ok({ si: { items: [1] }, pasos: [{ tipo: "etiquetar" }] })).toBe(false);
 

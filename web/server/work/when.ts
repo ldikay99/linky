@@ -2,8 +2,8 @@
 import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
-import { conditionsWords, rulesText, stepWords, whenWords } from "../../shared/flowWords.js";
-import { dayNote, stepNeedsItems, stepWrites, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
+import { conditionsWords, ifWords, rulesText, stepWords, whenWords } from "../../shared/flowWords.js";
+import { branchesOf, dayNote, stepNeedsItems, stepWrites, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
 
 export { rulesText };
 
@@ -73,8 +73,11 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
   if (note) out.push(note);
   const si = conditionsWords(a.si, a.cuando, a.pasos.some(stepNeedsItems));
   if (si) out.push(`Si: ${si}`);
+  const branches = branchesOf(a);
   a.pasos.forEach((p, i) => {
-    out.push(`${a.pasos.length > 1 ? `${i + 1}. ` : ""}${stepWords(p, day, nameOf)}`);
+    // Con ramas, cada paso dice por cuál va: «si están vencidas →» o «si no están vencidas →».
+    const via = (branches[i] ?? []).map((b) => `${b.salida === "si" ? "si" : "si no"} ${ifWords(b.si)}`).join(", ");
+    out.push(`${a.pasos.length > 1 ? `${i + 1}. ` : ""}${via ? `${via} → ` : ""}${stepWords(p, day, nameOf)}`);
     if (p.tipo === "solicitud") {
       out.push(`Criterios: ${p.criterios}`);
       out.push(p.criteriosTask ? `Para una Task en una HU que ya existe: ${p.criteriosTask}` : "Una Task en una HU que ya existe la sigue atendiendo el líder");

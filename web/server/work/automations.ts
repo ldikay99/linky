@@ -30,8 +30,8 @@ import { HOURS_STATE_LABEL, type HoursPerson } from "../../shared/hours.js";
 import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
 import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
-import { stepWords } from "../../shared/flowWords.js";
-import { RULE_TRIGGERS, STEP_KINDS, WorkSchemas, fillFlow, fillMessage, stepNeedsItems, stepWrites, usesFlow, usesItem, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type DayRef, type RunStatus } from "../../shared/work.js";
+import { ifWords, stepWords } from "../../shared/flowWords.js";
+import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchesOf, fillFlow, fillMessage, graphOf, hasBranches, nodeOfStep, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus } from "../../shared/work.js";
 import type { ApprovalPart } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Drive } from "../puente/drive.js";
@@ -168,16 +168,22 @@ const MAX_EVENTS = 5, KEEP_MAILS = 300;
 const itemsIn = (t: string) => [...new Set([...t.matchAll(/(?:#|\b(?:task|hu|tarea)\s*#?\s*)(\d{3,9})\b|\b(\d{5,9})\b/gi)].map((m) => Number(m[1] ?? m[2])))].slice(0, 20);
 const writesGoogle = (s: Step) => STEP_KINDS[s.tipo].escribe === "drive" || STEP_KINDS[s.tipo].escribe === "correo" || s.tipo === "drive_buscar";
 
-export function segmentsOf(pasos: Step[]): Segment[] {
+/** Los tramos del flujo. `branch`: la rama de cada paso (los de ramas distintas no van juntos: llevan otras HU o Tasks). */
+export function segmentsOf(pasos: Step[], branch: (i: number) => string = () => ""): Segment[] {
   const out: Segment[] = [];
   pasos.forEach((s, i) => {
     const last = out[out.length - 1];
     const prev = last?.steps[last.steps.length - 1];
-    if (last && prev && writesAzure(s) && writesAzure(prev) && s.tipo !== "cerrar_listas" && prev.tipo !== "cerrar_listas") last.steps.push(s);
+    if (last && prev && writesAzure(s) && writesAzure(prev) && s.tipo !== "cerrar_listas" && prev.tipo !== "cerrar_listas" && branch(i) === branch(i - 1)) last.steps.push(s);
     else out.push({ from: i, steps: [s] });
   });
   return out;
 }
+const branchKey = (b: Branch) => b.map((x) => `${x.nodo}:${x.salida}`).join("/");
+/** El estado de un nodo a partir del de su tramo. */
+const nodeState = (s: RunStatus): NodeResult["estado"] => (s === "corriendo" ? "hecha" : s);
+/** Los números de HU o Task, cortos, para el lienzo. */
+const idsLine = (rows: AzureRow[]) => (rows.length ? `${rows.slice(0, 12).map((r) => `#${r.id}`).join(", ")}${rows.length > 12 ? ` y ${rows.length - 12} más` : ""}` : "ninguna");
 
 export function createAutomations(deps: AutomationDeps) {
   const { store, live, notices, people } = deps;
@@ -264,6 +270,7 @@ export function createAutomations(deps: AutomationDeps) {
     const day = today();
     const me = plain(user.email ?? "");
     return rows.filter((r) => {
+      if (si.items.length && !si.items.includes(r.id)) return false;
       if (si.tipo && isHu(r) !== (si.tipo === "hu")) return false;
       if (si.estados.length && !si.estados.includes(r.fase as never)) return false;
       if (si.persona && !team(si.persona) && (mine(si.persona) ? me && plain(r.correo ?? "") !== me : plain(r.correo ?? r.persona) !== plain(si.persona))) return false;
@@ -280,13 +287,14 @@ export function createAutomations(deps: AutomationDeps) {
   /** Las HU o Tasks de una ejecución: las que la dispararon, las elegidas o las que cumplen las condiciones hoy. */
   async function itemsFor(user: UserRow, a: AutomationInput, event: AzureRow[] | undefined, notes: string[]): Promise<AzureRow[]> {
     const si = a.si;
-    if (event) return matching(user, event, si).slice(0, MAX_ITEMS);
+    if (event) return matching(user, event, { ...si, items: [] }).slice(0, MAX_ITEMS);
     if (si.items.length) {
       const rows = await azure.find(user, [`--ids=${si.items.join(",")}`, "--state=todos"]);
       for (const id of si.items) if (!rows.some((r) => r.id === id)) notes.push(`#${id} ya no está o no la puedes ver.`);
       return matching(user, rows, { ...si, items: [] });
     }
-    if (!a.pasos.some(stepNeedsItems)) return [];
+    // Un «Si» reparte HU o Tasks: con él, se leen aunque ningún paso las toque.
+    if (!a.pasos.some(stepNeedsItems) && !hasBranches(a)) return [];
     // Un correo sin números de HU o Task en el asunto trae las que digan sus condiciones, si las tiene; sin ellas, ninguna.
     if (a.cuando.tipo === "correo" && !(si.estados.length || si.fecha !== "cualquiera" || si.etiqueta || si.titulo)) return [];
     const state = si.estados.length === 1 ? si.estados[0] : si.estados.length ? "todos" : "abiertos";
@@ -317,6 +325,36 @@ export function createAutomations(deps: AutomationDeps) {
     for (let wd = new Date(`${x}T12:00:00Z`).getUTCDay(); wd === 0 || wd === 6 || holidayName(x); wd = new Date(`${x}T12:00:00Z`).getUTCDay()) x = shiftYmd(x, 1);
     return x;
   };
+  /**
+   * Las ramas del flujo con unas HU o Tasks: a qué nodo va cada paso, con cuáles corre (las que pasan sus Si por la salida de
+   * su rama) y lo que hizo cada Si (cuáles siguieron por Sí y cuáles por No).
+   */
+  function branchPlan(user: UserRow, a: AutomationInput, rows: AzureRow[]) {
+    const branches = branchesOf(a);
+    const nodes = nodeOfStep(a);
+    const memo = new Map<string, AzureRow[]>();
+    const rowsOf = (b: Branch): AzureRow[] => {
+      const key = branchKey(b);
+      if (!memo.has(key)) memo.set(key, b.reduce((left, c) => {
+        const yes = new Set(matching(user, left, c.si).map((r) => r.id));
+        return left.filter((r) => yes.has(r.id) === (c.salida === "si"));
+      }, rows));
+      return memo.get(key)!;
+    };
+    const ifs: Record<string, NodeResult> = {};
+    for (const x of walk(graphOf(a))) {
+      if (x.node.clase !== "si") continue;
+      const came = rowsOf(x.branch);
+      const yes = new Set(matching(user, came, x.node.si).map((r) => r.id));
+      ifs[x.node.id] = came.length
+        ? { estado: "hecha", lineas: [`Sí (${yes.size}): ${idsLine(came.filter((r) => yes.has(r.id)))}`, `No (${came.length - yes.size}): ${idsLine(came.filter((r) => !yes.has(r.id)))}`, `Si ${ifWords(x.node.si)}.`] }
+        : { estado: "omitida", lineas: ["No le llegó ninguna HU o Task."] };
+    }
+    return { nodes, ifs, rowsFor: (i: number) => (branches[i]?.length ? rowsOf(branches[i]) : rows), branched: (i: number) => Boolean(branches[i]?.length), key: (i: number) => branchKey(branches[i] ?? []) };
+  }
+  /** Lo que trae el disparador, para su nodo en el lienzo. */
+  const startResult = (rows: AzureRow[], head: string[] = []): NodeResult => ({ estado: "hecha", lineas: [...head, ...(rows.length ? [`Con ${rows.length === 1 ? "esta" : `estas ${rows.length}`}: ${idsLine(rows)}`] : [])] });
+
   /** Las acciones de Azure de unos pasos sobre unas HU o Tasks (`manage preview`), con los datos del flujo en sus textos. */
   function azureActions(steps: Step[], rows: AzureRow[], notes: string[], flow: Flow = newFlow()): WorkAction[] {
     const fill = (t: string, r: AzureRow) => fillAll(t, flow, r);
@@ -936,26 +974,36 @@ export function createAutomations(deps: AutomationDeps) {
    * Corre los pasos desde `from`, en orden. Un paso que no se pudo detiene el flujo; uno que espera permiso lo deja en espera
    * con lo que falta (`resume`), y al permitirlo sigue. `done`: lo que ya quedó de pasos anteriores.
    */
-  async function runSteps(user: UserRow, a: AutomationRow, rows: AzureRow[], from: number, opts: { manual: boolean; event: boolean; runId: string | null; done?: string[]; msg?: ChatEvent; flow?: Flow }): Promise<Done> {
+  async function runSteps(user: UserRow, a: AutomationRow, rows: AzureRow[], from: number, opts: { manual: boolean; event: boolean; runId: string | null; done?: string[]; msg?: ChatEvent; flow?: Flow; nodes?: Record<string, NodeResult> }): Promise<Done> {
     const flow = opts.flow ?? newFlow({ hoy: today() });
     const detail = [...(opts.done ?? [])];
     let any = Boolean(opts.done?.length);
     let conversationId: string | undefined;
     let messages: RunBody["messages"];
-    for (const seg of segmentsOf(a.body.pasos).filter((x) => x.from >= from)) {
-      const d = await runSegment(user, a, seg, rows, opts.event, opts.runId, false, flow, opts.msg);
+    // Cada rama corre con las HU o Tasks que le llegan; lo que hizo cada nodo queda para verlo sobre el lienzo.
+    const plan = branchPlan(user, a.body, rows);
+    const nodos: Record<string, NodeResult> = { ...(opts.nodes ?? {}), ...(from === 0 ? plan.ifs : {}) };
+    for (const seg of segmentsOf(a.body.pasos, plan.key).filter((x) => x.from >= from)) {
+      const ids = seg.steps.map((_, k) => plan.nodes[seg.from + k]);
+      const mine = plan.rowsFor(seg.from);
+      if (plan.branched(seg.from) && !mine.length) {
+        for (const id of ids) nodos[id] = { estado: "omitida", lineas: ["No le llegó ninguna HU o Task por esta rama: no corrió."] };
+        continue;
+      }
+      const d = await runSegment(user, a, seg, mine, opts.event, opts.runId, false, flow, opts.msg);
       conversationId ??= d.body.conversationId;
       messages ??= d.body.messages;
+      for (const id of ids) nodos[id] = { estado: nodeState(d.status), lineas: d.body.detail };
       if (d.status === "espera") {
         const next = seg.from + seg.steps.length;
-        return { status: "espera", body: { ...d.body, detail: [...detail, ...d.body.detail], ...(next < a.body.pasos.length ? { resume: { from: next, rows, flow, ...(opts.msg ? { msg: opts.msg } : {}) } } : {}) } };
+        return { status: "espera", body: { ...d.body, detail: [...detail, ...d.body.detail], nodos, esperan: ids, ...(next < a.body.pasos.length ? { resume: { from: next, rows, flow, ...(opts.msg ? { msg: opts.msg } : {}) } } : {}) } };
       }
       detail.push(...d.body.detail);
-      if (d.status === "fallida") return { status: "fallida", body: { detail, ...(conversationId ? { conversationId } : {}) } };
+      if (d.status === "fallida") return { status: "fallida", body: { detail, nodos, ...(conversationId ? { conversationId } : {}) } };
       if (d.status === "hecha") any = true;
     }
-    if (!any) return { status: "nada", body: { detail: detail.length ? detail : ["No había nada que hacer."] }, quiet: a.body.cuando.tipo !== "una_vez" && !opts.manual };
-    return { status: "hecha", body: { detail, ...(conversationId ? { conversationId } : {}), ...(messages ? { messages } : {}) } };
+    if (!any) return { status: "nada", body: { detail: detail.length ? detail : ["No había nada que hacer."], nodos }, quiet: a.body.cuando.tipo !== "una_vez" && !opts.manual };
+    return { status: "hecha", body: { detail, nodos, ...(conversationId ? { conversationId } : {}), ...(messages ? { messages } : {}) } };
   }
 
   /** Corre una automatización y deja su registro. */
@@ -975,7 +1023,7 @@ export function createAutomations(deps: AutomationDeps) {
       // Un mensaje sin HU ni Task citadas sigue igual, salvo que algún paso las necesite.
       if (event && !rows.length && !fromGoogle && (!msg || a.body.pasos.some(stepNeedsItems))) d = { status: "nada", body: { detail: [msg ? "El mensaje no cita ninguna HU o Task que cumpla las condiciones." : "Ninguna cumple las condiciones."] }, quiet: true };
       else {
-        d = await runSteps(user, a, rows, 0, { manual, event: Boolean(event), runId: run.id, msg, flow: newFlow({ hoy: today(), ...data }) });
+        d = await runSteps(user, a, rows, 0, { manual, event: Boolean(event), runId: run.id, msg, flow: newFlow({ hoy: today(), ...data }), nodes: { [START]: startResult(rows, head) } });
         if (msg) d.body.detail.unshift(...head);
         // Un recordatorio dice sobre qué; lo demás ya lo dice en cada línea.
         if (!msg && head.length && a.body.pasos.every((p) => p.tipo === "recordar")) d.body.detail.push(...head);
@@ -1140,15 +1188,26 @@ export function createAutomations(deps: AutomationDeps) {
       } else notes.push("Aún no llega un correo que coincida: se prueba sin él.");
     }
     const rows = await itemsFor(user, input, event, notes);
-    const out: AutomationPreview = { items: rows.slice(0, MAX_NOTES).map((r) => ({ id: r.id, titulo: r.titulo, estado: PHASE_LABEL[r.fase] })), ejemplo: Boolean(event), pasos: [] };
+    const plan = branchPlan(user, input, rows);
+    const out: AutomationPreview = { items: rows.slice(0, MAX_NOTES).map((r) => ({ id: r.id, titulo: r.titulo, estado: PHASE_LABEL[r.fase] })), ejemplo: Boolean(event), pasos: [], nodos: { [START]: startResult(rows, notes.slice()), ...plan.ifs } };
     const label = (s: Step) => stepWords(s, (d) => d);
-    for (const seg of segmentsOf(input.pasos)) {
+    for (const seg of segmentsOf(input.pasos, plan.key)) {
       const titulo = seg.steps.map(label).join(" + ");
+      const ids = seg.steps.map((_, k) => plan.nodes[seg.from + k]);
+      const mine = plan.rowsFor(seg.from);
+      const mark = (r: NodeResult) => ids.forEach((id) => (out.nodos[id] = r));
+      if (plan.branched(seg.from) && !mine.length) {
+        mark({ estado: "omitida", lineas: ["No le llegaría ninguna HU o Task por esta rama: no correría."] });
+        out.pasos.push({ titulo, lineas: [], aviso: "Por esta rama no llegaría ninguna HU o Task." });
+        continue;
+      }
       try {
-        const d = await runSegment(user, fake, seg, rows, Boolean(event), null, true, flow, msg);
+        const d = await runSegment(user, fake, seg, mine, Boolean(event), null, true, flow, msg);
+        mark({ estado: nodeState(d.status), lineas: d.body.detail });
         out.pasos.push({ titulo, lineas: d.body.detail, ...(d.status === "nada" ? { aviso: "Ahora no haría nada." } : d.status === "fallida" ? { aviso: "Así no se podría." } : {}) });
       } catch (e) {
         if (!isExpected(e)) throw e;
+        mark({ estado: "fallida", lineas: [(e as Error).message] });
         out.pasos.push({ titulo, lineas: [], aviso: (e as Error).message });
       }
     }
@@ -1354,7 +1413,9 @@ export function createAutomations(deps: AutomationDeps) {
     const run = await store.run(user.id, runId);
     const a = run && (await store.automation(user.id, run.automationId));
     if (!run || !a) throw expected("Esa ejecución ya no existe.", 404);
-    const { file, snapshot, sheet, approvals, tabs, resume, chat, google: g, copia, ...body } = run.body;
+    const { file, snapshot, sheet, approvals, tabs, resume, chat, google: g, copia, esperan, ...body } = run.body;
+    /** Lo que quedó del paso que esperaba, sobre su nodo del lienzo. */
+    const marked = (estado: NodeResult["estado"], lineas: string[]) => ({ ...(body.nodos ?? {}), ...Object.fromEntries((esperan ?? []).map((id) => [id, { estado, lineas }])) });
     if (!decidable(run.body) || !(await store.updateRun(user.id, runId, "espera", decision === "aplicar" ? "corriendo" : "descartada", body))) throw expected("Ya se decidió sobre esto.", 409);
     await notices.seen(user.id, (n) => n.link?.tipo === "automatizacion" && n.link.id === a.id);
     // Un permiso que la persona ya decidió en el chat no se decide otra vez.
@@ -1369,7 +1430,9 @@ export function createAutomations(deps: AutomationDeps) {
       if (approvals?.length) await track(decideAll(false));
       await store.audit(user.id, "automation.rejected");
       changed(user.id);
-      return publicRun({ ...run, body, status: "descartada", settledAt: now() }, await names());
+      const kept = { ...body, nodos: marked("descartada", ["No lo permitiste."]) };
+      await store.updateRun(user.id, runId, "descartada", "descartada", kept);
+      return publicRun({ ...run, body: kept, status: "descartada", settledAt: now() }, await names());
     }
     let status: RunStatus = "fallida";
     let next: RunBody;
@@ -1418,15 +1481,17 @@ export function createAutomations(deps: AutomationDeps) {
         const from = body.personId ? await store.userById(body.personId) : null;
         if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks);
       }
+      next = { ...next, nodos: marked(nodeState(status), next.detail), ...(status === "espera" && esperan ? { esperan } : {}) };
       // Permitido el paso que esperaba, siguen los que faltan.
       if (status === "hecha" && resume) {
-        const rest = await track(runSteps(user, a, resume.rows, resume.from, { manual: true, event: false, runId, done: next.detail, msg: resume.msg, ...(resume.flow ? { flow: resume.flow } : {}) }));
+        const rest = await track(runSteps(user, a, resume.rows, resume.from, { manual: true, event: false, runId, done: next.detail, msg: resume.msg, nodes: next.nodos, ...(resume.flow ? { flow: resume.flow } : {}) }));
         status = rest.status;
         next = { ...next, ...rest.body, why: rest.body.why };
       }
     } catch (e) {
       if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "no se pudo aplicar una automatización");
-      next = { ...body, detail: [isExpected(e) ? (e as Error).message : "No se pudo aplicar. Ejecútala otra vez."], why: undefined };
+      const why = isExpected(e) ? (e as Error).message : "No se pudo aplicar. Ejecútala otra vez.";
+      next = { ...body, detail: [why], why: undefined, nodos: marked("fallida", [why]) };
     }
     await store.updateRun(user.id, runId, "corriendo", status, next);
     if (status === "espera") await report(user, a, { status, body: next }, runId);
