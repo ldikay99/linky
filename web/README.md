@@ -883,6 +883,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_RESPALDO_DIR` | `<LINKY_WEB_DATA_DIR>/respaldos` | Carpeta de los respaldos; mejor un volumen o disco aparte. |
 | `LINKY_WEB_DISCO_ALERTA_PCT` | `85` | Uso del disco desde el que el panel de administración alerta. |
 | `LINKY_WEB_ALERTAS_CHAT_WEBHOOK` | vacío | Webhook de Google Chat para avisar las alertas de la plataforma (secreto). |
+| `LINKY_WEB_CUENTA_AREA_NAVEGADOR` | `0` | `1` si el servidor tiene Chrome o Edge: usa la [cuenta del área para Google Chat](../docs/GUIA-DE-ADMINISTRACION.md#cuenta-del-área-para-google-chat). En el equipo de la persona siempre se puede. |
 | `LINKY_WEB_FILE_ORPHAN_HOURS` | `24` | Horas que se guarda un adjunto que ninguna conversación usa. |
 | `LINKY_WEB_SESSION_HOURS` | `168` | Vigencia máxima de una sesión. |
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |

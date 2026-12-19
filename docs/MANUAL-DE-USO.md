@@ -121,6 +121,8 @@ hay ventana; en **Conectores**:
 - **Ripor:** pulsa **Conectar Ripor**, arrastra el botón a tu barra de favoritos y púlsalo en ripor.co con tu sesión iniciada.
   Después vuelve a iniciar sesión en Ripor: la de antes pasó a Linky. Linky la mantiene activa; si vence, te avisa.
 - **Google Chat** (opcional): pega el enlace del espacio (*Apps e integraciones → Webhooks*), o usa el que puso tu líder.
+  Abajo, **Cuenta del área para Google Chat** dice si el área conectó su cuenta (la de Data, por ejemplo): con ella, tus
+  automatizaciones leen lo que te responden o te mencionan en el espacio y contestan en el hilo.
   **Cambiar espacio** pone otro enlace o nombre; **Desconectar** lo quita.
 - **GitHub** (opcional, varias cuentas): **Cambiar acceso** vuelve a conectar una cuenta con el código o un token nuevo, y
   **Agregar cuenta** suma otra, de empresa o personal. Ya conectado, **Volver a conectar Google** y **Cambiar la dirección iCal**
@@ -611,9 +613,11 @@ que quieras y **Guardar y activar** la deja como tuya. Si le falta algo (una que
 queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
 
 - **De fábrica**: las trae Linky según tu rol (las de líder solo para líder y admin; las que usan IA, con un proveedor
-  conectado). Se usan y se duplican; no se cambian ni se borran. Entre ellas: **Arrancar mis Tasks del día**, **Entregar
-  las Tasks del día con aviso**, **Avisarme si una Task se vence**, **Avisarme si falta evidencia** y, para líder,
-  **Clonar mis HU al iniciar el sprint**.
+  conectado; las que leen Google Chat, con la cuenta del área conectada). Se usan y se duplican; no se cambian ni se borran.
+
+  | Para cada persona | Para líder (además) |
+  |---|---|
+  | **Arrancar mis Tasks del día**, **Entregar las Tasks del día con aviso**, **Avisarme si una Task se vence**, **Avisarme si falta evidencia**, **Avisar al espacio lo que entrego**, **Recordarme si no tengo Tasks hoy**, **Mi informe de horas de la semana**, **Confirmar en mi hilo cuando digo que ya corregí**, **Avisarme cuando me mencionan en el espacio** | **Revisión Azure del equipo al espacio cada mañana**, **Responder en el hilo cuando alguien de mi equipo corrige**, **Crear el sprint siguiente y clonar las HU de mi equipo**, **Clonar mis HU al iniciar el sprint**, **Cerrar las listas para cerrar**, **Recordar a quien de mi equipo no tiene Tasks hoy**, **Informe semanal de horas del equipo al espacio**, **Atender las solicitudes que me hacen en Google Chat** |
 - **Tus plantillas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica
   o de tu líder, que abre el constructor de la plantilla con su nombre y una descripción. Las tuyas se usan, se editan, se
   duplican y se borran (lo creado con ellas se queda).
@@ -629,10 +633,12 @@ queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
 | **Me asignan o crean una** | Cuando aparece una HU o Task nueva en tu sprint: te la asignaron o la crearon |
 | **Empieza o termina un sprint** | El primer o el último día de cada sprint de tu proyecto, a la hora que digas |
 | **Se incumple una regla** | Cuando una Task tuya empieza a incumplir una regla del área: vencida (A1), sin fechas (A4), sin evidencia (E1) y las demás de una Task. Linky las revisa cada media hora |
+| **Pasa algo en Google Chat** | Con la cuenta del área conectada: **Responden en un hilo**, **Me mencionan** o **Escriben en el espacio**; opcional, **Solo si dice** un texto. Tú miras tus hilos (los que abriste, los que te mencionan o te hablan); un líder elige también los hilos de la «Revisión Azure» y **De mi equipo** |
 | **Llega una solicitud** | Solo líder, admin y owner: cuando alguien de su equipo le manda una solicitud |
 
-Los de Azure se revisan cada pocos minutos (en seguida si el cambio lo hizo Linky) y cada cambio corre una sola vez, con
-la HU o Task que lo disparó.
+Los de Azure y los de Google Chat se revisan cada pocos minutos (los de Azure, en seguida si el cambio lo hizo Linky) y cada
+cambio o mensaje corre una sola vez, con la HU o Task que lo disparó (en Google Chat, las que cite el mensaje, como «#4101»).
+Lo que escribe Linky en el espacio no dispara nada.
 
 **Si (a cuáles).** Con un disparador de Azure es opcional: filtra las que lo dispararon. Con uno de hora o de sprint dice
 a cuáles se aplica: **Elegirlas yo** (buscas y marcas HU o Tasks) o **Las que cumplan**: qué (HU, Tasks o las dos), de quién
@@ -645,14 +651,14 @@ subes o lo bajas, y con la equis lo quitas (hasta 8 pasos).
 
 | Grupo | Pasos |
 |---|---|
-| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder: **Crear una HU**, **Clonar la HU a otro sprint** y **Cerrar** |
+| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder: **Crear una HU**, **Clonar la HU a otro sprint**, **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
 | **Hoja** | **Poner al día mi pestaña del plan** (sin IA, ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (sin IA: en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja se vincula en **Conectores › Google › Hojas de cálculo**); líder: **Crear las pestañas del plan** |
-| **Avisar** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo); líder: **Revisión Azure del equipo** |
-| **IA** | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud**, **Atender la solicitud** |
+| **Avisar** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo), **Publicar en Google Chat** (un mensaje, o uno por HU o Task, mencionando a su persona; con un disparador de Google Chat, también en el hilo del mensaje), **Volver a revisar y responder en el hilo** (con «Responden en un hilo»), **Recordar a quien no tiene Tasks hoy** (a ti o, líder, a cada quien de tu equipo, por Linky, en el espacio o las dos) e **Informe de horas de la semana** (de lunes a hoy, Azure contra Ripor y contra la jornada; tuyo o, líder, del equipo; en un aviso o en el espacio); líder: **Revisión Azure del equipo** (para revisar o publicada en el espacio) |
+| **IA** | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud** o un disparador de Google Chat, **Atender la solicitud** |
 
 En los textos, los botones **Número**, **Título**, **Estado**, **Persona** y **Su HU** ponen los datos de cada HU o Task
-del flujo; en la frase de arriba se leen como «su número», «su título». Los pasos de Azure seguidos van en una sola vista
-previa.
+del flujo; en la frase de arriba se leen como «su número», «su título». Con un disparador de Google Chat, **Quién escribió** y
+**Su mensaje** ponen los del mensaje. Los pasos de Azure seguidos van en una sola vista previa.
 
 **Ver qué haría ahora.** Antes de guardar, arma la vista previa real con lo de hoy (qué HU o Tasks tocaría y cómo, a
 quién le escribiría) sin escribir nada. Con un disparador de Azure, prueba con las que hoy cumplen las condiciones.
@@ -669,6 +675,22 @@ quién le escribiría) sin escribir nada. Con un disparador de Azure, prueba con
    Entregarlas con la evidencia «Artefactos: su título» y recordarte: Entregué su número».
 7. **Ver qué haría ahora** muestra las Tasks que entregaría hoy y cómo quedarían. **Guardar y activar**.
 
+**Google Chat en las automatizaciones.** Se publica por el enlace del espacio (el tuyo o el que tu líder compartió), con tu
+nombre arriba y, en la revisión, cada persona en su propio hilo. Con la **cuenta del área** conectada, además se lee el espacio,
+se responde en el hilo de un mensaje y se menciona de verdad; la revisión del equipo sale por ella. Lo ya publicado ese día no se
+repite, y si Google no confirma un envío, se detiene y lo dice: míralo en el espacio antes de repetir.
+
+**Ejemplo paso a paso: la revisión de cada mañana y la respuesta en el hilo (líder).**
+
+1. **Plantillas › Revisión Azure del equipo al espacio cada mañana › Usar**: días hábiles a las 8:00, sin festivos.
+   **Ver qué haría ahora** muestra cada mensaje (el de cada persona, tus listas para cerrar y «Favor no olvidar crear sus
+   tareas») sin publicar nada. **Guardar y activar**: cada mañana espera tu permiso (o, con **Aplicar sin preguntarme**,
+   publica sola).
+2. **Plantillas › Responder en el hilo cuando alguien de mi equipo corrige › Usar**: cuando alguien de tu equipo responde en su
+   hilo («ya corregí»), Linky vuelve a revisarle y contesta ahí, mencionándole: «Quedó al día. ¡Gracias!» o «Aún falta:» con lo
+   que sigue pendiente.
+3. Cada persona puede usar **Confirmar en mi hilo cuando digo que ya corregí** para lo mismo sobre sí misma.
+
 **Permisos.**
 
 - Los cambios en Azure se aplican sin preguntar cuando son de rutina para tu modo de permiso. Lo demás espera en
@@ -676,6 +698,8 @@ quién le escribiría) sin escribir nada. Con un disparador de Azure, prueba con
 - Con **Aplicar sin preguntarme** autorizas esos cambios exactos: a su hora se aplican y Linky te avisa qué quedó. Si una
   HU o Task elegida ya no está como estaba al programarla (otro estado u otra persona), no la toca y te pregunta.
 - En una hoja, Linky arma la vista previa con el antes y el después de cada celda; en modo Normal espera tu permiso.
+- En Google Chat, la vista previa trae cada mensaje y dónde sale; en modo Normal espera tu permiso. **Cerrar las listas para
+  cerrar** siempre lo espera.
 - Si un **Pedirle algo a Linky** deja una vista previa por permitir, queda en **Esperan tu permiso** con lo que hará.
 - El aviso de algo que espera permiso trae **Permitir** y **No permitir**: lo decides ahí, sin abrir el panel ni el chat.
 - Lo que espera tu permiso también lo puedes decidir en el chat («permite la automatización que quedó esperando»): Linky
@@ -843,12 +867,12 @@ la terminal van con `--leader-tags "NOMBRE LÍDER,OTRO LÍDER"` y, sin ellas, cu
 revisión que el área publica cada día en Google Chat: un mensaje por persona con lo que debe corregir, agrupado por
 proyecto y sprint (y sus Tasks sin sprint), «Listas para cerrar» para cada líder (las Tasks con su etiqueta en Entregado
 que cumplen todo) y el mensaje general. Cada mensaje trae su texto exacto. Un líder revisa su equipo (su etiqueta y las
-personas a su cargo); el admin, el área. Se lee con tu credencial: lo que no puedes ver en Azure no aparece. Solo lee y
-todavía no publica en Chat. Con `--date` de un día pasado, Azure se lee como estaba ese día a las 11:00 de Colombia, la hora a la que el área la
+personas a su cargo); el admin, el área. Se lee con tu credencial: lo que no puedes ver en Azure no aparece. Solo lee; la
+publica en Google Chat la automatización (paso **Revisión Azure del equipo** con **Publicarlos en el espacio**). Con `--date` de un día pasado, Azure se lee como estaba ese día a las 11:00 de Colombia, la hora a la que el área la
 publica (`--as-of YYYY-MM-DDTHH:mm` para otra hora): nada de lo que pasó después entra en la revisión. «Listas para
 cerrar» incluye también las que el líder ya cerró ese mismo día. En la web, el admin anota las etiquetas de líder válidas, a quién no revisar (cuentas de
 servicio, personas que ya no están) y el proyecto del área; la automatización «Revisión Azure del equipo» la arma a su
-hora y deja los mensajes en su registro.
+hora y deja los mensajes en su registro o los publica en el espacio, cada persona en su hilo.
 
 ## Reglas de la jornada
 

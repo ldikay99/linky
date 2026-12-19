@@ -138,6 +138,27 @@ ahí mismo se ve cuántas personas están conectadas. Permisos, cuotas, hojas y 
 El [plan del área](MANUAL-DE-USO.md#plan-de-trabajo-del-área) (pestañas por persona y filas nuevas) necesita la versión 4 del puente:
 al actualizar Linky, publica la versión nueva del script en el mismo proyecto y cada persona pulsa **Volver a conectar Google**.
 
+### Cuenta del área para Google Chat
+
+Una cuenta de Google del área (por ejemplo, la de Data), aparte de la de cada persona, con la que Linky lee el espacio del
+equipo (mensajes, hilos y menciones) y escribe en él con hilos y menciones de verdad. Sin proyecto de Google Cloud ni
+aplicación de Chat: es la sesión de su navegador, en un perfil propio de Linky. La usan las automatizaciones de todas las
+personas («cuando responden en un hilo», «volver a revisar y responder en el hilo», solicitudes por Google Chat).
+
+Necesita un Linky que pueda abrir Chrome o Edge: el de un equipo (siempre) o un servidor con navegador y
+`LINKY_WEB_CUENTA_AREA_NAVEGADOR=1`. Sin eso, el conector lo dice y se publica solo por el enlace del espacio.
+
+1. Con la cuenta del área, entra al espacio del equipo en Google Chat (debe ser miembro) y copia la dirección del navegador
+   (`chat.google.com/room/…` o `mail.google.com/chat/…#chat/space/…`).
+2. En **Conectores › Google Chat › Cuenta del área para Google Chat** (admin o líder), pega la dirección y el nombre del
+   espacio y pulsa **Conectar la cuenta del área**.
+3. **Iniciar sesión** abre una ventana: entra con la cuenta del área, abre el espacio y ciérrala. Linky la prueba sola.
+4. **Probar** abre el espacio sin ventana y dice con qué cuenta y cuántos mensajes ve (no muestra su contenido).
+
+**Editar** cambia el espacio; **Desconectar** deja de usarla y borra su sesión de Linky. En la base solo queda el espacio, la
+cuenta que se vio y quién la conectó; la sesión va en el perfil del navegador, cifrada por el sistema. Si la sesión vence, el
+conector lo dice y las automatizaciones que leen el espacio esperan a que se vuelva a iniciar sesión.
+
 ### Videos de evidencia
 
 Cada persona adjunta videos que su navegador comprime antes de subirlos, así que el servidor no hace ese trabajo. Cuánto pueden durar es un
@@ -220,6 +241,7 @@ aprobación: [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md). Conviene dos admins, pa
 | PAT, sesión de Ripor y permiso de Google (o dirección iCal) de cada persona | Bóveda cifrada por persona, dentro del volumen `linky-servidor_linky-data` |
 | Llave del puente de Google de cada persona | En las propiedades de esa persona en Apps Script; en la base, solo su huella |
 | Enlaces de Google Chat | En la base, cifrados por persona |
+| Sesión de la cuenta del área para Google Chat | Perfil del navegador en `cuenta-area/` del directorio de datos, cifrado por el sistema; en la base, solo el espacio y la cuenta |
 
 Reglas:
 

@@ -67,6 +67,7 @@ sin líder y él sin etiqueta.
 | Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 |
 | Aprobar o aplicar registros en nombre de otra persona | No | No | No |
 | Iniciar sesión en Google, Ripor o Google Chat con ventana | En el equipo de la persona, con `LINKY_WEB_INTERACTIVE_LOGIN=1`; si no, 409 | | |
+| Cuenta del área para Google Chat: conectar, editar, probar, iniciar sesión y desconectar (`/api/connectors/chat/area`) | Solo ver si está (403 al cambiarla) | Sí | Sí |
 
 El rol no amplía lo que permite Azure: cada quien escribe con su propio token, así que un líder necesita permiso en el
 proyecto de su equipo.
@@ -107,7 +108,8 @@ Mensajes uno a uno entre las personas de Linky. Existen en modo `multi`; en `sin
 
 Una automatización es un flujo de pasos: **Cuando** (a una hora, una vez o ciertos días de la semana sin festivos; cuando una
 HU o Task cambia de estado; cuando aparece una nueva; cuando empieza o termina un sprint; cuando una Task empieza a incumplir
-una regla del área; o cuando llega una solicitud del equipo) → **Si** (a cuáles: unas elegidas o las que cumplan tipo,
+una regla del área; cuando pasa algo en el espacio de Google Chat, leído con la cuenta del área; o cuando llega una solicitud
+del equipo) → **Si** (a cuáles: unas elegidas o las que cumplan tipo,
 estado, persona, sprint, etiqueta, título y fecha) → **Entonces** (hasta 8 pasos en orden, de Azure, hojas, avisos o IA). Puede
 tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 
@@ -123,7 +125,11 @@ tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 | Escribir en una hoja de cálculo vinculada por cada HU o Task | Sí, en lo que su hoja le deja cambiar | Sí | Sí |
 | Atender solicitudes del equipo con la regla del líder (solo `multi`) | No | Sí | Sí |
 | Mantener su pestaña del plan del área | Sí | Sí | Sí |
-| Crear desde la pestaña modelo las pestañas del plan de su equipo; la «Revisión Azure» del equipo | No | Sí | Sí |
+| Crear desde la pestaña modelo las pestañas del plan de su equipo; la «Revisión Azure» del equipo (para revisar o publicada en el espacio) | No | Sí | Sí |
+| Publicar en Google Chat; recordar a quien no tiene Tasks hoy y el informe de horas de la semana, propios | Sí | Sí | Sí |
+| Recordar a quien de su equipo no tiene Tasks hoy; informe de horas del equipo; crear el sprint siguiente; cerrar las listas para cerrar | No | Sí | Sí |
+| Correr cuando pasa algo en Google Chat (necesita la cuenta del área) | Sus hilos y sus menciones; responde en ellos y vuelve a revisarse a sí misma | Además, los hilos de la revisión y lo que escribe su equipo; vuelve a revisar a quien de su equipo respondió | Como líder, con todas las personas |
+| Atender solicitudes que llegan por Google Chat (la misma regla del líder; solo `multi`) | No | De su equipo, respondiendo también en el hilo | Sí |
 | «Ver qué haría ahora» (vista previa sin escribir) | Sí, con lo que su rol puede guardar | Sí | Sí |
 | Ver las «Reglas para la IA» de su líder (solo lectura) | Sí, en su chat con el líder | Las de su líder | No aplica |
 | Plantillas: usar las de fábrica de su rol, guardar, editar y borrar las propias | Sí | Sí | Sí |
@@ -146,6 +152,10 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
 - **Lo que espera permiso.** Se decide en **Esperan tu permiso** o en el chat (`automatizacion_permitir`, con tarjeta en
   cualquier modo). Linky lo recuerda cada 4 horas en horario laboral (lunes a viernes de 7 a 18, sin festivos), hasta tres
   veces. Editar una automatización descarta la propuesta que esperaba.
+- **Google Chat.** La vista previa trae cada mensaje y dónde sale (por el enlace del espacio o con la cuenta del área). En
+  modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se publica. Lo ya publicado ese día no se repite
+  y un envío que Google no confirmó no se reenvía. **Cerrar las listas para cerrar** pide permiso siempre. La respuesta de la
+  regla del líder a una solicitud que llegó por Google Chat va también en su hilo, igual que en Mensajes.
 - **Hoja de cálculo.** La vista previa del puente (antes y después de cada celda, los límites de la pestaña) se arma a su
   hora. En modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se escribe. Al aplicar, el puente
   no escribe si la fila cambió desde la vista previa.

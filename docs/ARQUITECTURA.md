@@ -357,6 +357,15 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   Primero guarda lo de ahora y después corre: lo mismo no corre dos veces, y si la persona editó la automatización mientras
   tanto, gana su cambio. «Empieza o termina un sprint» guarda las fechas de los sprints (`azure board`, releídas cada 12 h) y
   con ellas `nextRun` pone la próxima vez, como una de hora.
+- **Google Chat (`googleChat.ts`, `areaChat.ts`).** Publicar sale por el enlace del espacio de la persona (con clave de hilo)
+  o por la cuenta del área (`areaChat.ts`: la sesión de un navegador en `cuenta-area/`, de a una operación, lo leído vale un
+  minuto). La vista previa va en la ejecución (`chat`) y `chatEnviados` guarda la huella de lo publicado cada día (lo
+  incierto también: no se reenvía). «Cuando pasa algo en Google Chat» (`watchChat`) lee el espacio con la misma pasada de
+  los disparadores de Azure y compara con `chatVistos`: la primera vez solo toma nota; después corre una vez por mensaje
+  nuevo que cumpla (`chatMatches`: nunca lo firmado por Linky; una persona, sus hilos y menciones; un líder, también la
+  revisión y su equipo), con el mensaje (`{autor}`, `{mensaje}`, su hilo) y las HU o Tasks que cita. Una solicitud por
+  Google Chat queda como solicitud de la persona en Linky y `chatSolicitudes` guarda su hilo para que la regla del líder
+  responda también ahí (`echo` en `leaderRule.ts`).
 - **Modelo anterior.** Lo guardado como «cuándo» + una sola acción (`hacer`) se lee en pasos (`upgradeDraft` y
   `upgradeStored`, también al recibirlo por la API o el asistente). La migración 0022 agrega la columna `modelo` y, al
   arrancar, `recover()` llama a `store.upgradeWork`, que vuelve a cifrar en pasos lo de cada persona (las copias compartidas,
