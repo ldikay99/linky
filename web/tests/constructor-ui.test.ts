@@ -153,7 +153,7 @@ describe("constructor de automatizaciones (navegador sin ventana)", () => {
     expect(await preview.innerText()).toMatch(/Le escribiría a Jonathan Contreras: «Quedó revisada la Task 4102»/);
     expect(await a.store.automations(camila.user.id)).toEqual([]);
     expect(await a.store.messages(jonathan.user.id, camila.user.id, { limit: 5 })).toEqual([]);
-    await preview.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await preview.getByText(/^No se escribió nada/).evaluate((el) => el.scrollIntoView({ block: "center" }));
     await shot(lead, "linky-constructor-4-ver-que-haria-ahora");
     await panel.getByRole("button", { name: "Guardar y activar" }).click();
     await panel.locator(".auto:not(.auto--template)", { hasText: "Revisión del viernes" }).getByText(/Comentar «Revisado: su título»/).waitFor();
