@@ -110,6 +110,16 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
     }
     case "cerrar":
       return "Cerrarlas";
+    case "cerrar_listas":
+      return "Cerrar las Tasks listas para cerrar de tu equipo (con tu permiso)";
+    case "crear_sprint":
+      return "Crear el sprint siguiente, si aún no existe";
+    case "sin_tasks": {
+      const where = s.donde === "chat" ? "en el espacio de Google Chat" : s.donde === "ambos" ? "por Linky y en el espacio" : "por Linky";
+      return `Recordar a quien no tiene Tasks hoy, ${where}: «${clip(str("texto"), 60)}»`;
+    }
+    case "informe_horas":
+      return `Informe de horas de la semana ${s.alcance === "equipo" ? "de tu equipo" : "tuyo"} (Azure contra Ripor), ${s.donde === "chat" ? "en el espacio de Google Chat" : "en un aviso"}`;
     case "plan":
       return "Poner al día tu pestaña del plan del área";
     case "hoja": {

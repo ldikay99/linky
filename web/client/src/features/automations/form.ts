@@ -72,7 +72,13 @@ export function newStep(tipo: StepKind): DraftStep {
       return { tipo, poner: [], quitar: [] };
     case "cerrar":
     case "plan":
+    case "crear_sprint":
+    case "cerrar_listas":
       return { tipo };
+    case "sin_tasks":
+      return { tipo, texto: "Hoy no tienes Tasks en Azure: créalas con su HU, fechas, horas y la etiqueta de tu líder.", donde: "linky" };
+    case "informe_horas":
+      return { tipo, alcance: "yo", donde: "linky" };
     case "revision":
       return { tipo, publicar: false };
     case "google_chat":

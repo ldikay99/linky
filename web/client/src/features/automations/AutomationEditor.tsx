@@ -34,10 +34,14 @@ const STEP_ICON: Record<StepKind, IconName> = {
   comentar: "message",
   etiquetar: "tag",
   cerrar: "lock",
+  cerrar_listas: "lock",
+  crear_sprint: "calendar",
   plan: "rows",
   hoja: "sheet",
   pestanas: "sheet",
   recordar: "bell",
+  sin_tasks: "people",
+  informe_horas: "clock",
   mensaje: "chat",
   revision: "check",
   google_chat: "message",
@@ -623,6 +627,32 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
         );
       case "cerrar":
         return <p className="field__hint">Pasa a Cerrado cada HU o Task del flujo (lo entregado y revisado).</p>;
+      case "cerrar_listas":
+        return <p className="field__hint">Las de tu etiqueta que la «Revisión Azure» da como listas para cerrar: entregadas y cumpliendo todas las reglas. Prepara la vista previa y siempre espera tu permiso.</p>;
+      case "crear_sprint":
+        return <p className="field__hint">Sigue al último sprint del proyecto, con su misma duración y en su misma carpeta. Si ya existe uno después del actual, no crea otro. Después, «Clonar la HU» al sprint siguiente lleva las HU de tu equipo.</p>;
+      case "sin_tasks":
+        return (
+          <>
+            <p className="muted small">{can.teamView ? "Mira las Tasks del sprint de cada persona de tu equipo y le recuerda a quien no tenga ninguna para hoy." : "Mira tus Tasks del sprint y te avisa si no tienes ninguna para hoy."} Los sábados, domingos y festivos no recuerda.</p>
+            {text("Texto", "texto", p.texto, { max: 500 })}
+            <Group label="Dónde">
+              <Choice label="Dónde" value={p.donde ?? "linky"} onChange={(donde) => up({ donde })} options={[{ value: "linky", label: can.teamView ? "Un mensaje en Linky" : "Un aviso para mí" }, { value: "chat", label: "En el espacio, mencionando" }, { value: "ambos", label: "Las dos" }]} />
+            </Group>
+            {p.donde && p.donde !== "linky" && spaceNote}
+          </>
+        );
+      case "informe_horas":
+        return (
+          <>
+            <p className="muted small">De lunes a hoy: las horas completadas en Azure, las de Ripor y las de la jornada, y los días por revisar. Solo lee.</p>
+            <div className="form-grid">
+              {can.teamView && <Field label="De quién">{(id) => <Select id={id} value={p.alcance ?? "yo"} onChange={(alcance) => up({ alcance })} options={[{ value: "yo", label: "Mías" }, { value: "equipo", label: "De mi equipo" }]} />}</Field>}
+              <Field label="Dónde">{(id) => <Select id={id} value={p.donde ?? "linky"} onChange={(donde) => up({ donde })} options={[{ value: "linky", label: "Un aviso para mí" }, { value: "chat", label: "En el espacio de Google Chat" }]} />}</Field>
+            </div>
+            {p.donde === "chat" && spaceNote}
+          </>
+        );
       case "plan":
         return (
           <div className="auto-flow">
@@ -800,7 +830,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     setAdding(false);
     setOpen(`pasos-${d.pasos.length}`);
   };
-  const catalog = (Object.keys(STEP_KINDS) as StepKind[]).filter((k) => k !== "solicitud" && (k !== "revisar_persona" || (w.tipo === "chat" && (w.evento ?? "respuesta") === "respuesta")) && (!STEP_KINDS[k].lider || can.teamView) && (k !== "mensaje" || multi) && (STEP_KINDS[k].grupo !== "IA" || ai));
+  const catalog = (Object.keys(STEP_KINDS) as StepKind[]).filter((k) => (k !== "solicitud" || (w.tipo === "chat" && can.teamView && multi && ai && !d.pasos.length)) && (k !== "revisar_persona" || (w.tipo === "chat" && (w.evento ?? "respuesta") === "respuesta")) && (!STEP_KINDS[k].lider || can.teamView) && (k !== "mensaje" || multi) && (STEP_KINDS[k].grupo !== "IA" || ai));
   const toggle = (key: string) => setOpen((o) => (o === key ? null : key));
   const onlyRequest = w.tipo === "solicitud";
   const trigger = TRIGGERS.find((t) => t.id === choiceOf(w));

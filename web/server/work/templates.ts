@@ -133,6 +133,68 @@ export const FACTORY: Factory[] = [
     draft: { nombre: "Avisar al espacio lo que entrego", cuando: { tipo: "cambio", objeto: "task", persona: "yo", a: "entregado" }, pasos: [{ tipo: "google_chat", texto: "Entregué la {numero} «{titulo}»." }] },
   },
   {
+    id: "sin-tasks",
+    icono: "bell",
+    titulo: "Recordarme si no tengo Tasks hoy",
+    texto: "Días hábiles a las 9:00: si no tienes ninguna Task para hoy en el sprint, te avisa.",
+    draft: { nombre: "Recordarme si no tengo Tasks hoy", cuando: { ...week, hora: "09:00" }, pasos: [{ tipo: "sin_tasks", donde: "linky" }] },
+  },
+  {
+    id: "mis-horas",
+    icono: "clock",
+    titulo: "Mi informe de horas de la semana",
+    texto: "Los viernes a las 15:00: tus horas de Azure contra Ripor y contra la jornada, y qué días revisar.",
+    draft: { nombre: "Mi informe de horas de la semana", cuando: { tipo: "semanal", dias: [5], hora: "15:00", saltarFestivos: true }, pasos: [{ tipo: "informe_horas", alcance: "yo", donde: "linky" }] },
+  },
+  {
+    id: "sprint-siguiente",
+    icono: "boards",
+    titulo: "Crear el sprint siguiente y clonar las HU de mi equipo",
+    texto: "El último día de cada sprint: crea el que sigue (si no existe) y copia ahí las HU abiertas de tu equipo con sus Tasks pendientes, con tu permiso.",
+    leader: true,
+    draft: {
+      nombre: "Sprint siguiente con las HU del equipo",
+      cuando: { tipo: "sprint", momento: "termina", hora: "16:00" },
+      si: { tipo: "hu", estados: ["planeado", "en_curso"], persona: "equipo", sprint: "actual" },
+      pasos: [{ tipo: "crear_sprint" }, { tipo: "clonar_hu", sprint: "siguiente", conTasks: true }],
+    },
+  },
+  {
+    id: "cerrar-listas",
+    icono: "check",
+    titulo: "Cerrar las listas para cerrar",
+    texto: "Días hábiles a las 17:00: prepara el cierre de las Tasks de tu equipo entregadas que cumplen todas las reglas; las cierras con tu permiso.",
+    leader: true,
+    draft: { nombre: "Cerrar las listas para cerrar", cuando: { ...week, hora: "17:00" }, pasos: [{ tipo: "cerrar_listas" }] },
+  },
+  {
+    id: "sin-tasks-equipo",
+    icono: "bell",
+    titulo: "Recordar a quien de mi equipo no tiene Tasks hoy",
+    texto: "Días hábiles a las 9:30: un mensaje en Linky a cada quien sin Tasks para hoy y uno en el espacio mencionándoles.",
+    leader: true,
+    draft: { nombre: "Recordar a quien no tiene Tasks hoy", cuando: { ...week, hora: "09:30" }, pasos: [{ tipo: "sin_tasks", donde: "ambos" }] },
+  },
+  {
+    id: "horas-equipo",
+    icono: "clock",
+    titulo: "Informe semanal de horas del equipo al espacio",
+    texto: "Los viernes a las 16:00: las horas de cada persona de tu equipo, Azure contra Ripor y contra la jornada, en el espacio de Google Chat.",
+    leader: true,
+    draft: { nombre: "Informe semanal de horas del equipo", cuando: { tipo: "semanal", dias: [5], hora: "16:00", saltarFestivos: true }, pasos: [{ tipo: "informe_horas", alcance: "equipo", donde: "chat" }] },
+  },
+  {
+    id: "solicitudes-chat",
+    icono: "inbox",
+    titulo: "Atender las solicitudes que me hacen en Google Chat",
+    texto: "Cuando alguien de tu equipo te menciona en el espacio pidiendo una HU o una Task, Linky la revisa con tus criterios y le responde en Mensajes y en el hilo.",
+    leader: true,
+    ai: true,
+    multi: true,
+    chat: true,
+    draft: { nombre: "Atender las solicitudes de Google Chat", cuando: { tipo: "chat", evento: "mencion", de: "equipo" }, pasos: [{ tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" }] },
+  },
+  {
     id: "revision-espacio",
     icono: "chat",
     titulo: "Revisión Azure del equipo al espacio cada mañana",
@@ -356,4 +418,4 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
 }
 
 /** El ícono que le toca a una plantilla guardada desde una automatización. */
-const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", google_chat: "chat", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards" };
+const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", google_chat: "chat", revisar_persona: "chat", sin_tasks: "bell", informe_horas: "clock", cerrar_listas: "check", crear_sprint: "boards", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards" };

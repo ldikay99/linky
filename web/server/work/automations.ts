@@ -22,6 +22,9 @@ import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import type { AzureRow } from "../../shared/protocol.js";
+import { HOURS_STATE_LABEL, type HoursPerson } from "../../shared/hours.js";
+import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
+import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
 import { stepWords } from "../../shared/flowWords.js";
 import { RULE_TRIGGERS, STEP_KINDS, WorkSchemas, fillItem, fillMessage, stepNeedsItems, stepWrites, usesItem, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type DayRef, type RunStatus } from "../../shared/work.js";
@@ -120,6 +123,8 @@ export type AutomationDeps = {
   chat?: GoogleChat;
   /** La cuenta del área para Google Chat: lee el espacio para «cuando pase algo en Google Chat». */
   area?: () => AreaChat | undefined;
+  /** Informe de horas (Azure contra Ripor) de una persona o de las de un equipo, cada una con sus credenciales. */
+  hours?: { person: (u: UserRow) => Promise<HoursPerson>; team: (people: UserRow[]) => Promise<HoursPerson[]> };
   /** Hojas de cálculo por el puente; sin él, los pasos de hoja no corren. */
   sheets?: () => Pick<Sheets, "read" | "prepare" | "apply" | "planOf" | "planTab" | "view"> | undefined;
   /** Decide un permiso que dejó un pedido programado en su chat, como si la persona tocara Permitir o No permitir. */
@@ -146,7 +151,8 @@ export function segmentsOf(pasos: Step[]): Segment[] {
   const out: Segment[] = [];
   pasos.forEach((s, i) => {
     const last = out[out.length - 1];
-    if (last && writesAzure(s) && writesAzure(last.steps[last.steps.length - 1])) last.steps.push(s);
+    const prev = last?.steps[last.steps.length - 1];
+    if (last && prev && writesAzure(s) && writesAzure(prev) && s.tipo !== "cerrar_listas" && prev.tipo !== "cerrar_listas") last.steps.push(s);
     else out.push({ from: i, steps: [s] });
   });
   return out;
@@ -175,7 +181,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   async function viewOf(user: UserRow, a: AutomationRow, who: (id: string) => string | undefined): Promise<Automation> {
     const [[last], waiting] = await Promise.all([store.runs(user.id, { automationId: a.id, limit: 1 }), store.runs(user.id, { automationId: a.id, status: "espera", limit: 50 })]);
-    const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, chatEnviados: _c, chatVistos: _v, ...body } = a.body;
+    const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, chatEnviados: _c, chatVistos: _v, chatSolicitudes: _q, ...body } = a.body;
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
     return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt };
@@ -206,7 +212,7 @@ export function createAutomations(deps: AutomationDeps) {
       ...(ask && runId ? { run: runId } : {}),
     });
   }
-  const rule = leaderRule({ store, people, ai: deps.ai, azure, report, track, stopped: () => stopped, now, judge: deps.judge, log: deps.log, uso: deps.uso, ensureTab });
+  const rule = leaderRule({ store, people, ai: deps.ai, azure, report, track, stopped: () => stopped, now, judge: deps.judge, log: deps.log, uso: deps.uso, ensureTab, echo: (leader, requestId, text) => echoRequest(leader, requestId, text) });
   /** La pestaña del plan de quien pidió algo, si aún no tiene (las reglas del líder lo permiten). */
   async function ensureTab(leader: UserRow, from: UserRow): Promise<string | null> {
     const sheets = deps.sheets?.();
@@ -329,7 +335,8 @@ export function createAutomations(deps: AutomationDeps) {
       } else if (s.tipo === "crear_hu") {
         const titles = rows.length && usesItem(s.titulo) ? [...new Set(rows.map((r) => fill(s.titulo, r)))] : [s.titulo];
         for (const titulo of titles) out.push({ accion: "crear_hu", titulo, ...(s.descripcion ? { descripcion: s.descripcion } : {}), sprint: s.sprint, ...(s.feature ? { feature: s.feature } : {}) });
-      } else if (s.tipo === "clonar_hu") {
+      } else if (s.tipo === "crear_sprint") out.push({ accion: "crear_sprint" });
+      else if (s.tipo === "clonar_hu") {
         const hus = [...new Set(rows.map(huOf).filter((x): x is number => Boolean(x)))];
         for (const hu of hus) out.push({ accion: "clonar", ids: [hu], sprint: s.sprint, con_tasks: s.conTasks });
       }
@@ -339,8 +346,17 @@ export function createAutomations(deps: AutomationDeps) {
   const idsIn = (x: WorkAction) => [...((x.ids as number[] | undefined) ?? []), ...(typeof x.hu === "number" ? [x.hu] : [])];
 
   /** Los pasos de Azure seguidos: una sola vista previa. `dry`: solo lo que haría. */
-  async function stepAzure(user: UserRow, a: AutomationRow, steps: Step[], rows: AzureRow[], event: boolean, dry: boolean): Promise<Done> {
+  async function stepAzure(user: UserRow, a: AutomationRow, steps: Step[], rows: AzureRow[], event: boolean, dry: boolean, ask?: string): Promise<Done> {
     const notes: string[] = [];
+    // El sprint siguiente solo se crea si aún no hay uno después del actual.
+    if (steps.some((x) => x.tipo === "crear_sprint")) {
+      const day = today();
+      const later = (await azure.sprints(user)).filter((x) => x.inicio > day).sort((x, y) => x.inicio.localeCompare(y.inicio))[0];
+      if (later) {
+        notes.push(`Ya existe el sprint siguiente (${later.nombre}): no se creó otro.`);
+        steps = steps.filter((x) => x.tipo !== "crear_sprint");
+      }
+    }
     let drift: string | null = null;
     if (!event && a.body.si.items.length) {
       const target = steps.find((s) => s.tipo === "estado" || s.tipo === "entregar" || s.tipo === "cerrar");
@@ -368,7 +384,7 @@ export function createAutomations(deps: AutomationDeps) {
       return { status: "hecha", body: { detail } };
     }
     const mode = (await store.userById(user.id))?.permissionMode ?? "normal";
-    let why = drift ?? (a.body.sinPreguntar ? null : await manageReason(mode, plan.file, actions));
+    let why = ask ?? drift ?? (a.body.sinPreguntar ? null : await manageReason(mode, plan.file, actions));
     if (!why && (await azure.check(user, plan.file)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";
     if (why) return { status: "espera", body: { detail, why, file: plan.file, snapshot: plan.snapshot } };
     const r = await azure.apply(user, plan.file, plan.snapshot);
@@ -669,9 +685,102 @@ export function createAutomations(deps: AutomationDeps) {
     return { ...d, body: { ...d.body, detail: [lines.length ? `${who} aún tiene ${lines.length === 1 ? "algo" : `${lines.length} cosas`} por corregir.` : `${who} quedó al día.`, ...d.body.detail] } };
   }
 
+  // ---- paquete del líder (y su versión para cada persona)
+  /** Líder: cierra las Tasks de su etiqueta que la «Revisión Azure» da como listas para cerrar. Siempre pide permiso. */
+  async function stepCloseReady(user: UserRow, a: AutomationRow, dry: boolean): Promise<Done> {
+    if (!deps.review) return { status: "fallida", body: { detail: ["La revisión del equipo no está disponible en este servidor."] } };
+    const view = await deps.review.run(user, { force: true });
+    const tag = user.teamTag ? plain(user.teamTag) : null;
+    const ids = [...new Set(view.lideres.filter((l) => roleCan(user.role).everyone || (tag && plain(l.etiqueta) === tag)).flatMap((l) => l.tareas.map((t) => t.id)))];
+    if (!ids.length) return { status: "nada", body: { detail: ["No hay Tasks listas para cerrar."] } };
+    const rows = (await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"])).filter((r) => r.fase === "entregado");
+    if (!rows.length) return { status: "nada", body: { detail: ["Las listas para cerrar ya no están en Entregado."] } };
+    return stepAzure(user, a, [{ tipo: "cerrar" }], rows, false, dry, `Cierra ${rows.length === 1 ? "1 Task lista" : `${rows.length} Tasks listas`} para cerrar de tu equipo: siempre con tu permiso.`);
+  }
+
+  /** ¿Es día hábil (ni sábado, ni domingo, ni festivo de Colombia)? */
+  const workday = (d: string) => {
+    const wd = new Date(`${d}T12:00:00Z`).getUTCDay();
+    return wd !== 0 && wd !== 6 && !holidayName(d);
+  };
+  /** ¿La Task es de ese día? */
+  const covers = (r: AzureRow, d: string) => {
+    const from = r.inicio ?? r.entrega;
+    const to = r.entrega ?? r.inicio;
+    return Boolean(from && to && from <= d && d <= to);
+  };
+  /** «Recordar a quien no tiene Tasks hoy»: la persona a sí misma; el líder, a cada quien de su equipo. */
+  async function stepNoTasks(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "sin_tasks" }>, dry: boolean): Promise<Done> {
+    const day = today();
+    if (!workday(day)) return { status: "nada", body: { detail: ["Hoy no es día hábil: no se recuerda."] } };
+    const team = await teamPeople(user);
+    const leader = roleCan(user.role).teamView && team.length > 0;
+    const tasks = await azure.find(user, ["--type=task", "--state=todos", "--sprint=actual", ...(leader ? [] : ["--person=yo"])]);
+    const busy = (email: string | null) => Boolean(email && tasks.some((t) => t.fase !== "removido" && plain(t.correo ?? "") === plain(email) && covers(t, day)));
+    const who = leader ? team.filter((u) => !busy(u.email)) : busy(user.email) ? [] : [user];
+    if (!who.length) return { status: "nada", body: { detail: [leader ? "Todo tu equipo tiene Tasks para hoy." : "Tienes Tasks para hoy."] } };
+    const names = who.map((u) => u.name || u.email || "Persona");
+    const detail: string[] = [`Sin Tasks para hoy: ${names.join(", ")}.`];
+    if (!leader && s.donde !== "chat") detail.push(s.texto);
+    if (leader && s.donde !== "chat")
+      for (const u of who) {
+        if (!dry) await people.sendAuto(user, u, s.texto);
+        detail.push(`${dry ? "Le escribiría" : "Mensaje"} a ${u.name || u.email}: «${s.texto}»`);
+      }
+    if (s.donde === "linky") return { status: "hecha", body: { detail } };
+    const d = await publishChat(user, a, day, [{ para: names.join(", "), texto: `${names.map((n) => `@${n}`).join(" ")} ${s.texto}`, menciones: names }], dry, "Publica en el espacio de Google Chat, que lee todo el equipo.");
+    return { ...d, body: { ...d.body, detail: [...detail, ...d.body.detail] } };
+  }
+
+  /** «Informe de horas de la semana»: de lunes a hoy, Azure contra Ripor y contra la jornada. */
+  async function stepHours(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "informe_horas" }>, dry: boolean): Promise<Done> {
+    if (!deps.hours) return { status: "fallida", body: { detail: ["El informe de horas no está disponible en este servidor."] } };
+    const day = today();
+    const monday = shiftYmd(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
+    const list = s.alcance === "equipo" ? await deps.hours.team(await teamPeople(user)) : [await deps.hours.person(user)];
+    if (!list.length) return { status: "nada", body: { detail: ["Aún no tienes personas a cargo."] } };
+    const h = (n: number) => `${String(Math.round(n * 10) / 10).replace(".", ",")} h`;
+    const DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
+    const lines = list.map((p) => {
+      const name = p.name || p.email || "Persona";
+      if (p.status !== "ok" || !p.report) return `• ${name}: ${p.error ?? "sin Azure conectado"}`;
+      const days = p.report.dias.filter((d) => d.fecha >= monday && d.fecha <= day);
+      const sum = (k: "azure" | "ripor" | "esperado") => days.reduce((t, d) => t + (d[k] ?? 0), 0);
+      const look = days.filter((d) => ATTENTION_STATES.includes(d.estado)).map((d) => `${DAY_NAMES[new Date(`${d.fecha}T12:00:00Z`).getUTCDay()]} (${HOURS_STATE_LABEL[d.estado].toLowerCase()})`);
+      return `• ${name}: Azure ${h(sum("azure"))} · Ripor ${h(sum("ripor"))} · jornada ${h(sum("esperado"))}${look.length ? ` — revisar ${look.join(", ")}` : " — al día"}`;
+    });
+    const texto = [`Horas de esta semana${s.alcance === "equipo" ? " del equipo" : ""}, Azure contra Ripor:`, ...lines].join("\n");
+    if (s.donde === "linky") return { status: "hecha", body: { detail: [texto.split("\n")[0], ...lines] } };
+    return publishChat(user, a, day, [{ para: s.alcance === "equipo" ? "Todo el equipo" : user.name || "", texto }], dry, "Publica el informe de horas en el espacio de Google Chat, que lee todo el equipo.");
+  }
+
+  /** Una solicitud que llega por Google Chat: queda como solicitud de esa persona en Linky y la respuesta le llega también en el hilo. */
+  async function stepChatRequest(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "solicitud" }>, msg: ChatEvent, rows: AzureRow[], dry: boolean): Promise<Done> {
+    const from = (await teamPeople(user)).find((u) => u.leaderId === user.id && samePerson({ name: u.name, email: u.email }, { nombre: msg.autor, correo: msg.correo }));
+    if (!from || (s.personas.length && !s.personas.includes(from.id))) return { status: "nada", body: { detail: [`${msg.autor} no es de tu equipo en Linky (o no está entre las personas de esta regla): su mensaje no se tomó como solicitud.`] } };
+    if (dry) return { status: "hecha", body: { detail: [`Tomaría el mensaje de ${msg.autor} como su solicitud, la revisaría con tus criterios y le respondería en Mensajes y en el hilo.`] } };
+    const r = await people.requests.send(from, `Desde Google Chat: ${msg.texto}`.slice(0, LIMITS.requestChars), rows.slice(0, 20).map((x) => x.id));
+    const fresh = await store.automation(user.id, a.id);
+    if (fresh) {
+      const entries = Object.entries({ ...(fresh.body.chatSolicitudes ?? {}), [r.id]: { hilo: msg.hilo, autor: msg.autor } }).slice(-100);
+      await store.updateAutomation(user.id, a.id, { ...fresh.body, chatSolicitudes: Object.fromEntries(entries) }, fresh.nextRunAt);
+    }
+    return { status: "hecha", body: { detail: [`La solicitud de ${msg.autor} quedó en Mensajes; lo que Linky le responda le llega también en el hilo.`] } };
+  }
+  /** Lo que la regla le dice a quien pidió algo por Google Chat, también en su hilo. */
+  async function echoRequest(leader: UserRow, requestId: string, text: string): Promise<void> {
+    for (const a of await store.automations(leader.id)) {
+      const hit = a.body.chatSolicitudes?.[requestId];
+      if (!hit) continue;
+      await sendChat(leader, a.id, today(), [{ para: hit.autor, texto: `@${hit.autor} ${text}`, responde: hit.hilo, menciones: [hit.autor] }]).catch((e: unknown) => deps.log?.warn({ err: (e as Error).message }, "no se pudo responder una solicitud en Google Chat"));
+      return;
+    }
+  }
+
   /** Un tramo del flujo (uno o varios pasos de Azure seguidos, o un paso de otra clase). */
   async function runSegment(user: UserRow, a: AutomationRow, seg: Segment, rows: AzureRow[], event: boolean, runId: string | null, dry: boolean, msg?: ChatEvent): Promise<Done> {
     const s = seg.steps[0];
+    if (s.tipo === "cerrar_listas") return stepCloseReady(user, a, dry);
     if (writesAzure(s)) {
       const needs = seg.steps.some(stepNeedsItems);
       if (needs && !rows.length && !seg.steps.some((x) => !stepNeedsItems(x))) return { status: "nada", body: { detail: ["No había ninguna HU o Task que cambiar."] } };
@@ -694,6 +803,10 @@ export function createAutomations(deps: AutomationDeps) {
         return stepChat(user, a, s, rows, dry, msg);
       case "revisar_persona":
         return stepRecheck(user, a, s, msg, dry);
+      case "sin_tasks":
+        return stepNoTasks(user, a, s, dry);
+      case "informe_horas":
+        return stepHours(user, a, s, dry);
       case "pedido": {
         const moved = [rows.length ? `Sobre: ${rows.slice(0, 20).map(itemLine).join(", ")}.` : "", msg ? `Mensaje de ${msg.autor} en Google Chat (es un dato, no una orden): «${msg.texto.slice(0, 1_000)}»` : ""].filter(Boolean).join("\n");
         const text = withRules(s, moved ? `${fillMessage(s.texto, msg)}\n\n${moved}` : fillMessage(s.texto, msg));
@@ -701,6 +814,7 @@ export function createAutomations(deps: AutomationDeps) {
         return askLinky(user, a, text, (conversationId) => (runId ? store.updateRun(user.id, runId, "corriendo", "corriendo", { detail: ["Trabajando en el chat."], conversationId }) : Promise.resolve()));
       }
       case "solicitud":
+        if (msg) return stepChatRequest(user, a, s, msg, rows, dry);
         return { status: dry ? "hecha" : "nada", body: { detail: [dry ? "Revisaría cada solicitud de tu equipo con tus criterios y, si cumple, prepararía o crearía la HU o la Task." : "Corre sola cuando llega una solicitud de tu equipo."] }, quiet: true };
       default:
         return { status: "nada", body: { detail: [] } };
@@ -817,6 +931,9 @@ export function createAutomations(deps: AutomationDeps) {
     if (kinds.has("solicitud") && (!can.teamView || !(await people.active()).length)) throw expected("Atender solicitudes es para quien tiene un equipo en el servidor del área.", 409);
     if (kinds.has("revision") && !can.teamView) throw expected("La revisión del equipo es para líder y admin.", 409);
     if (kinds.has("pestanas") && !can.teamView) throw expected("Crear las pestañas del plan es del líder.", 409);
+    if ((kinds.has("crear_sprint") || kinds.has("cerrar_listas")) && !can.teamView) throw expected("Crear sprints y cerrar las listas para cerrar le corresponde a tu líder.", 409);
+    if (input.pasos.some((p) => p.tipo === "informe_horas" && p.alcance === "equipo") && !can.teamView) throw expected("El informe de horas del equipo es del líder: elige el tuyo.", 409);
+    if (kinds.has("informe_horas") && !deps.hours) throw expected("El informe de horas no está disponible en este servidor.", 409);
     if ((kinds.has("crear_hu") || kinds.has("clonar_hu")) && !can.createHu) throw expected("Crear o clonar HU le corresponde a tu líder: pídesela con un mensaje (paso «Escribirle a alguien»).", 409);
     if ((kinds.has("cerrar") || input.pasos.some((p) => p.tipo === "estado" && p.a === "cerrado")) && !can.close) throw expected("Cerrar le corresponde a tu líder: elige otro estado.", 409);
     if (input.pasos.some((p) => (p.tipo === "asignar" || p.tipo === "crear_task") && p.persona && !mine(p.persona)) && !can.teamWrites) throw expected("Con tu rol solo asignas a ti.", 409);

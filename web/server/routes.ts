@@ -111,6 +111,8 @@ export function registerRoutes(
   const work: Work = createWork({
     chat: googleChat,
     area: () => areaChat,
+    // El informe de horas de cada persona, con sus propias credenciales (el de un equipo, el de cada quien).
+    hours: { person: (u) => hours.person(u, workspaces.forUser(u), { force: true }), team: async (people) => (await hours.team(people, (x) => workspaces.forUser(x), { force: true })).people },
     store,
     tenancy: config.tenancy,
     ai,

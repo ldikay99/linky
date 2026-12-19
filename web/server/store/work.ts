@@ -31,6 +31,8 @@ export type AutomationBody = AutomationInput & {
   chatEnviados?: string[];
   /** Mensajes del espacio de Google Chat ya vistos (cada uno dispara una sola vez). */
   chatVistos?: string[];
+  /** Solicitudes que llegaron por Google Chat: el hilo y quién la pidió (ahí también se le responde). */
+  chatSolicitudes?: Record<string, { hilo: string; autor: string }>;
 };
 export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
 /** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */

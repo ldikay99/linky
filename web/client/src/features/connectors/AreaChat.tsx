@@ -10,7 +10,11 @@ import { Icon } from "../../ui/icons";
 import { Button, Field, Input, Spinner, useToast } from "../../ui/primitives";
 import { Disconnect } from "./Connectors";
 
-const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+/** Hace cuánto, en palabras (sin fechas). */
+const ago = (ms: number) => {
+  const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(ms).setHours(0, 0, 0, 0)) / 86_400_000);
+  return days <= 0 ? "hoy" : days === 1 ? "ayer" : `hace ${days} días`;
+};
 
 export function AreaChatAccount() {
   const [view, setView] = useState<AreaChatView | null>(null);
@@ -92,7 +96,7 @@ export function AreaChatAccount() {
         <div className="login-action">
           <p className="login-action__hint">
             «{c.espacio}»{c.correo ? `, con ${c.correo}` : ""}
-            {c.conectadaPor ? `. La conectó ${c.conectadaPor}` : ""}.{c.probada ? ` Probada el ${when(c.probada)}.` : " Aún no se ha probado."}
+            {c.conectadaPor ? `. La conectó ${c.conectadaPor}` : ""}.{c.probada ? ` Probada ${ago(c.probada)}.` : " Aún no se ha probado."}
           </p>
           {c.problema && (
             <p className="hours-note hours-note--warn" role="alert">

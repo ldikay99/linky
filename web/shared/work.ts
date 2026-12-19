@@ -170,6 +170,10 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("comentar"), texto: text(2_000) }),
   z.object({ tipo: z.literal("etiquetar"), poner: z.array(tag).max(10).default([]), quitar: z.array(tag).max(10).default([]) }).refine((s) => s.poner.length + s.quitar.length > 0, { error: "Di qué etiqueta poner o quitar." }),
   z.object({ tipo: z.literal("cerrar") }),
+  /** Líder: el sprint que sigue al último, con la misma duración (si ya existe uno después del actual, no hace nada). */
+  z.object({ tipo: z.literal("crear_sprint") }),
+  /** Líder: cierra las Tasks de su etiqueta que están en Entregado y cumplen todas las reglas («Listas para cerrar»). Siempre con su permiso. */
+  z.object({ tipo: z.literal("cerrar_listas") }),
   // ---- Hojas
   /** Mantener la pestaña propia del plan del área al día con las HU y Tasks (filas, estados por semana y número de Task). */
   z.object({ tipo: z.literal("plan") }),
@@ -188,6 +192,13 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("pestanas"), personas: z.array(id).max(200).default([]) }),
   // ---- Avisar
   z.object({ tipo: z.literal("recordar"), texto: text(500) }),
+  /**
+   * A quien no tiene ninguna Task para hoy (días hábiles): una persona, a sí misma; un líder, a cada quien de su equipo, por
+   * Linky, en el espacio de Google Chat (mencionándoles) o por los dos.
+   */
+  z.object({ tipo: z.literal("sin_tasks"), texto: text(500).default("Hoy no tienes Tasks en Azure: créalas con su HU, fechas, horas y la etiqueta de tu líder."), donde: z.enum(["linky", "chat", "ambos"]).default("linky") }),
+  /** Las horas de la semana (de lunes a hoy), Azure contra Ripor y contra la jornada: las suyas o las de su equipo (líder), en un aviso o en el espacio. */
+  z.object({ tipo: z.literal("informe_horas"), alcance: z.enum(["yo", "equipo"]).default("yo"), donde: z.enum(["linky", "chat"]).default("linky") }),
   /** Un mensaje en Linky: a su líder, a todo su equipo (líder), a la persona de cada HU o Task, o a alguien elegido. */
   z.object({ tipo: z.literal("mensaje"), para: z.union([z.enum(["lider", "equipo", "su_persona"]), id], { error: "Elige a quién." }), texto: text(2_000) }),
   /**
@@ -248,10 +259,14 @@ export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" |
   comentar: { grupo: "Azure", titulo: "Comentar", texto: "Deja un comentario en cada HU o Task.", items: true, escribe: "azure" },
   etiquetar: { grupo: "Azure", titulo: "Poner o quitar etiquetas", texto: "Agrega o quita etiquetas en cada HU o Task.", items: true, escribe: "azure" },
   cerrar: { grupo: "Azure", titulo: "Cerrar", texto: "Pasa a Cerrado lo entregado y revisado.", items: true, escribe: "azure", lider: true },
+  cerrar_listas: { grupo: "Azure", titulo: "Cerrar las listas para cerrar", texto: "Las Tasks de tu equipo entregadas que cumplen todas las reglas, siempre con tu permiso.", escribe: "azure", lider: true },
+  crear_sprint: { grupo: "Azure", titulo: "Crear el sprint siguiente", texto: "Sigue al último, con su misma duración; si ya existe, no hace nada.", escribe: "azure", lider: true },
   plan: { grupo: "Hoja", titulo: "Poner al día mi pestaña del plan", texto: "Tu fila de cada Task bajo su HU, el estado de cada semana y el número de la Task.", escribe: "hoja" },
   hoja: { grupo: "Hoja", titulo: "Actualizar una hoja", texto: "En las filas de cada HU o Task, pone los valores que digas.", items: true, escribe: "hoja" },
   pestanas: { grupo: "Hoja", titulo: "Crear las pestañas del plan", texto: "La pestaña de quien llegue a tu equipo, copiada de la pestaña modelo.", escribe: "hoja", lider: true },
   recordar: { grupo: "Avisar", titulo: "Recordarme", texto: "Un aviso para ti con el texto que escribas." },
+  sin_tasks: { grupo: "Avisar", titulo: "Recordar a quien no tiene Tasks hoy", texto: "A ti o, si eres líder, a cada quien de tu equipo sin Tasks para hoy: por Linky o en el espacio." },
+  informe_horas: { grupo: "Avisar", titulo: "Informe de horas de la semana", texto: "Azure contra Ripor y contra la jornada, tuyo o de tu equipo: en un aviso o en el espacio." },
   mensaje: { grupo: "Avisar", titulo: "Escribirle a alguien", texto: "Un mensaje en Linky a tu líder, a tu equipo, a la persona de cada HU o Task o a quien elijas." },
   google_chat: { grupo: "Avisar", titulo: "Publicar en Google Chat", texto: "Un mensaje en el espacio de tu equipo, por su enlace o con la cuenta del área (también en el hilo que lo disparó).", escribe: "chat" },
   revisar_persona: { grupo: "Avisar", titulo: "Volver a revisar y responder en el hilo", texto: "Revisa otra vez las reglas del área de quien escribió y le contesta en el hilo si quedó al día o qué sigue faltando.", escribe: "chat" },
@@ -267,7 +282,8 @@ export const CHAT_TOKENS = { "{autor}": "Quién escribió", "{mensaje}": "Su men
 export const fillMessage = (t: string, m?: { autor: string; texto: string }) => (m ? t.replace(/\{autor\}/g, m.autor).replace(/\{mensaje\}/g, m.texto.length > 300 ? `${m.texto.slice(0, 300)}…` : m.texto) : t);
 
 /** Dónde escribe un paso: Azure, una hoja o Google Chat (la revisión, solo si se publica). */
-export const stepWrites = (s: { tipo: StepKind; publicar?: boolean }) => (s.tipo === "revision" ? (s.publicar ? "chat" : undefined) : STEP_KINDS[s.tipo].escribe);
+export const stepWrites = (s: { tipo: StepKind; publicar?: boolean; donde?: string }) =>
+  s.tipo === "revision" ? (s.publicar ? "chat" : undefined) : s.tipo === "sin_tasks" || s.tipo === "informe_horas" ? (s.donde === "chat" || s.donde === "ambos" ? "chat" : undefined) : STEP_KINDS[s.tipo].escribe;
 
 /** Cuántos pasos puede tener un flujo. */
 export const MAX_STEPS = 8;
@@ -295,12 +311,13 @@ const flow = z
     const kinds = a.pasos.map((p) => p.tipo);
     const at = (i: number) => ["pasos", i];
     if (a.cuando.tipo === "solicitud" && (kinds.length !== 1 || kinds[0] !== "solicitud")) ctx.addIssue({ code: "custom", message: "Con «cuando llegue una solicitud», el paso es atender la solicitud.", path: ["pasos"] });
+    if (a.cuando.tipo === "chat" && kinds.includes("solicitud") && kinds.length !== 1) ctx.addIssue({ code: "custom", message: "Atender la solicitud va solo: responde en el hilo por su cuenta.", path: ["pasos"] });
     a.pasos.forEach((p, i) => {
       if (p.tipo === "revisar_persona" && (a.cuando.tipo !== "chat" || a.cuando.evento !== "respuesta")) ctx.addIssue({ code: "custom", message: "Volver a revisar va con «cuando alguien responde en un hilo».", path: at(i) });
       if (p.tipo === "google_chat" && p.hilo === "responder" && a.cuando.tipo !== "chat") ctx.addIssue({ code: "custom", message: "Responder en el hilo va con un disparador de Google Chat.", path: at(i) });
     });
     kinds.forEach((k, i) => {
-      if (k === "solicitud" && a.cuando.tipo !== "solicitud") ctx.addIssue({ code: "custom", message: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] });
+      if (k === "solicitud" && a.cuando.tipo !== "solicitud" && a.cuando.tipo !== "chat") ctx.addIssue({ code: "custom", message: "Atender solicitudes va con «cuando llegue una solicitud» o con un disparador de Google Chat.", path: ["cuando"] });
       if (k === "plan" && a.cuando.tipo === "cambio" && (!/^yo$/i.test(a.cuando.persona) || a.cuando.items.length || a.cuando.objeto !== "task")) ctx.addIssue({ code: "custom", message: "Tu pestaña del plan se mantiene con tus Tasks: deja «cuando cambie una Task tuya».", path: at(i) });
     });
     const writes = a.pasos.some((p) => STEP_KINDS[p.tipo].escribe === "azure" || p.tipo === "hoja");
