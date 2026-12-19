@@ -61,7 +61,7 @@ function Locked({ message }: { message: string }) {
 type Panel =
   | { id: "connectors" | "memory" | "hours" | "review" | "notices" | "admin" | "ai" | "azure" | "password" | "uso" }
   | { id: "messages"; start: MessageStart | null }
-  | { id: "automations"; draft?: Partial<AutomationDraft>; focus?: string };
+  | { id: "automations"; draft?: Partial<AutomationDraft>; focus?: string; /** Abre esa automatización en el lienzo. */ edit?: string };
 
 function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s: SessionInfo) => void }) {
   const toast = useToast();
@@ -160,6 +160,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       if (a === "continue") return void chat.send("Continúa", []);
       if (a === "open-chat") return void (chatId && open(chatId));
       if (a === "open-connectors") return setPanel({ id: "connectors" });
+      if (a === "open-automation") return void (chatId && setPanel({ id: "automations", edit: chatId }));
       setOnboardingAt(undefined);
       setOnboarding(true);
     },
@@ -363,6 +364,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           onOpenChat={(id) => openLink({ tipo: "chat", id })}
           initial={panel?.id === "automations" ? (panel.draft ?? null) : null}
           focusId={panel?.id === "automations" ? panel.focus : undefined}
+          editId={panel?.id === "automations" ? panel.edit : undefined}
           onSetup={() => {
             setOnboardingAt(undefined);
             setOnboarding(true);

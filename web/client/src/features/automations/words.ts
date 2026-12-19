@@ -17,7 +17,7 @@ export const whenWords = (w: AutomationWhen | AutomationDraft["cuando"]) => when
 export const conditionsWords = (si: AutomationDraft["si"], w: AutomationDraft["cuando"], needs = true) => conditionsBase(si as never, w, needs);
 export const stepWords = (s: Step, nameOf?: (id: string) => string | undefined) => stepBase(s as AutomationStep, dayWords, nameOf);
 /** La frase de arriba: el flujo entero en una línea. */
-export const flowWords = (a: Pick<AutomationDraft, "cuando" | "si" | "pasos">, nameOf?: (id: string) => string | undefined) => sentenceBase({ cuando: a.cuando, si: a.si as never, pasos: a.pasos as AutomationStep[] }, dayWords, nameOf);
+export const flowWords = (a: Pick<AutomationDraft, "cuando" | "si" | "pasos" | "grafo">, nameOf?: (id: string) => string | undefined) => sentenceBase({ cuando: a.cuando, si: a.si as never, pasos: a.pasos as AutomationStep[], grafo: a.grafo }, dayWords, nameOf);
 
 export const nextWords = (ms: number) => {
   const d = new Date(ms);

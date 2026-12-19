@@ -46,7 +46,14 @@ export default defineConfig({
     assetsInlineLimit: 0,
     chunkSizeWarningLimit: 4096,
     // El aviso de tiempos de plugins depende de la carga del equipo (vaciar dist, copiar pdf.js), no del código.
-    rolldownOptions: { checks: { bundlerTimings: false } },
+    rolldownOptions: {
+      checks: { bundlerTimings: false },
+      // La biblioteca del lienzo trae «use no memo» (del compilador de React) arriba de un módulo: no aplica al empaquetar.
+      onLog(level, log, handler) {
+        if (log.code === "MODULE_LEVEL_DIRECTIVE" && /react-compiler-runtime/.test(log.id ?? log.message)) return;
+        handler(level, log);
+      },
+    },
   },
   server: {
     port: 5173,

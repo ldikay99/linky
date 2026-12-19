@@ -236,12 +236,13 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
     const panel = page.getByRole("dialog", { name: "Automatizaciones" });
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    await panel.getByRole("region", { name: "Catálogo de acciones" }).getByRole("button", { name: /^Actualizar una hoja/ }).click();
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    const node = (name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
+    await panel.getByRole("region", { name: "Catálogo de nodos" }).getByRole("button", { name: /^Actualizar una hoja/ }).click();
+    await node(/^Disparador:/).click();
     await panel.getByRole("radio", { name: /Cambia de estado/ }).click();
     await panel.getByLabel("A", { exact: true }).click();
     await page.getByRole("option", { name: "Entregado", exact: true }).click();
-    await panel.getByRole("button", { name: /^Entonces 1:/ }).click();
+    await node(/^Paso 1:/).click();
     await panel.getByLabel("Hoja", { exact: true }).click();
     await page.getByRole("option", { name: "Seguimiento del área" }).click();
     await panel.getByLabel("Busca la fila donde la columna").click();
@@ -249,6 +250,7 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await panel.getByLabel("Pon en la columna").click();
     await page.getByRole("option", { name: "Avance" }).click();
     await panel.getByLabel("El valor").fill("2");
+    await panel.locator(".flow-inspector").getByRole("button", { name: "Cerrar la configuración" }).click();
     await panel.getByLabel("Nombre").fill("Avance al entregar");
     await panel.locator(".flow-sentence").getByText(/Cuando una Task tuya pase a «Entregado»/).waitFor();
     await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();

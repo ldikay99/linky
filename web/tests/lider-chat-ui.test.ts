@@ -96,7 +96,7 @@ describe("Google Chat y el paquete del líder (navegador sin ventana)", () => {
     // 2. Plantillas: las del líder (revisión al espacio, responder en el hilo, sprint, cierres, horas, solicitudes).
     await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
     const panel = page.getByRole("dialog", { name: "Automatizaciones" });
-    const factory = panel.getByRole("group", { name: "De fábrica" });
+    const factory = panel.getByRole("group", { name: "Para líder" });
     await factory.waitFor();
     for (const t of ["Revisión Azure del equipo al espacio cada mañana", "Responder en el hilo cuando alguien de mi equipo corrige", "Crear el sprint siguiente y clonar las HU de mi equipo", "Cerrar las listas para cerrar", "Recordar a quien de mi equipo no tiene Tasks hoy", "Informe semanal de horas del equipo al espacio"])
       await factory.getByRole("button", { name: `Usar ${t}` }).waitFor();
@@ -105,18 +105,18 @@ describe("Google Chat y el paquete del líder (navegador sin ventana)", () => {
 
     // 3. La revisión al espacio: la plantilla abre el flujo y el paso dice que publica cada persona en su hilo.
     await factory.getByRole("button", { name: "Usar Revisión Azure del equipo al espacio cada mañana" }).click();
-    const flow = panel.getByRole("list", { name: "Pasos del flujo" });
-    await flow.getByRole("button", { name: /^Entonces 1:/ }).waitFor();
+    const node = (name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
+    await node(/^Paso 1:/).waitFor();
     expect(await panel.locator(".flow-sentence").innerText()).toMatch(/^De lunes a viernes a las 08:00, menos festivos → Publicar la «Revisión Azure» del equipo en el espacio de Google Chat, cada persona en su hilo\./);
-    if ((await flow.getByRole("button", { name: /^Entonces 1:/ }).getAttribute("aria-expanded")) !== "true") await flow.getByRole("button", { name: /^Entonces 1:/ }).click();
+    if ((await node(/^Paso 1:/).getAttribute("aria-pressed")) !== "true") await node(/^Paso 1:/).click();
     await panel.getByText(/Se publica en «Equipo Datos» por su enlace/).waitFor();
     await shot(page, "linky-lider-chat-3-revision-al-espacio");
     await panel.getByRole("button", { name: "Cancelar" }).click();
 
     // 4. «Publicar en Google Chat» desde el catálogo, con los datos de cada Task.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    const catalog = panel.getByRole("region", { name: "Catálogo de acciones" });
-    await catalog.getByRole("group", { name: "Avisar" }).getByRole("button", { name: /^Publicar en Google Chat/ }).click();
+    const catalog = panel.getByRole("region", { name: "Catálogo de nodos" });
+    await catalog.getByRole("group", { name: "Google Chat" }).getByRole("button", { name: /^Publicar en Google Chat/ }).click();
     await panel.getByLabel("Mensaje").fill("Entregué");
     await panel.getByRole("button", { name: "Poner título" }).click();
     await panel.getByText(/Se publica en «Equipo Datos» por su enlace, con tu nombre arriba\./).waitFor();
@@ -125,11 +125,11 @@ describe("Google Chat y el paquete del líder (navegador sin ventana)", () => {
 
     // 5. Disparador «responden en un hilo» con «volver a revisar y responder en el hilo».
     await factory.getByRole("button", { name: "Usar Responder en el hilo cuando alguien de mi equipo corrige" }).click();
-    await flow.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(/^Disparador:/).click();
     await panel.getByRole("radio", { name: "Responden en un hilo", exact: true }).waitFor();
     expect(await panel.locator(".flow-sentence").innerText()).toMatch(/^Cuando alguien de tu equipo responda en un hilo de la «Revisión Azure» de Google Chat → Volver a revisar las reglas de quien escribió/);
     await shot(page, "linky-lider-chat-5-disparador-responden-en-el-hilo");
-    await flow.getByRole("button", { name: /^Entonces 1:/ }).click();
+    await node(/^Paso 1:/).click();
     await panel.getByRole("textbox", { name: "Si quedó al día" }).scrollIntoViewIfNeeded();
     await shot(page, "linky-lider-chat-6-volver-a-revisar-y-responder");
     await panel.getByRole("button", { name: "Guardar y activar" }).click();

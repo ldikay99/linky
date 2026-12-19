@@ -71,8 +71,8 @@ export type NoticePart = {
   type: "notice";
   tone: "info" | "warn" | "error";
   text: string;
-  action?: "open-connectors" | "open-onboarding" | "open-chat" | "continue";
-  /** Con open-chat: cuál de sus chats. */
+  action?: "open-connectors" | "open-onboarding" | "open-chat" | "continue" | "open-automation";
+  /** Con open-chat: cuál de sus chats (con open-automation: cuál automatización abrir en el lienzo). */
   chatId?: string;
 };
 

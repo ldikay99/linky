@@ -22,7 +22,7 @@ import { TemplateList, type TemplateActions } from "./TemplateList";
 import type { Automations } from "./useAutomations";
 import { RUN_LABEL, flowWords, nextWords } from "./words";
 
-const clean = (a: Automation): Draft => toDraft({ nombre: a.nombre, cuando: a.cuando, si: a.si, pasos: a.pasos, activa: a.activa, sinPreguntar: a.sinPreguntar, desde: a.desde, hasta: a.hasta });
+const clean = (a: Automation): Draft => toDraft({ nombre: a.nombre, cuando: a.cuando, si: a.si, pasos: a.pasos, grafo: a.grafo, activa: a.activa, sinPreguntar: a.sinPreguntar, desde: a.desde, hasta: a.hasta });
 /** ¿Se corre a mano? Las de un disparador de Azure o de solicitudes corren solas, salvo mantener el plan. */
 const manual = (a: Automation) => (["cambio", "nueva", "regla", "chat", "solicitud"].includes(a.cuando.tipo) ? a.pasos.every((p) => p.tipo === "plan") : true);
 const ATTENTIVE: Partial<Record<Automation["cuando"]["tipo"], string>> = { solicitud: "Atenta a las solicitudes", cambio: "Atenta a los cambios de estado", nueva: "Atenta a lo nuevo", regla: "Atenta a las reglas del área", chat: "Atenta a Google Chat" };
@@ -79,7 +79,7 @@ function Waiting({ run, name, busy, onDecide, onOpenChat }: { run: AutomationRun
   );
 }
 
-function History({ a, onOpenChat }: { a: Automation; onOpenChat: (id: string) => void }) {
+function History({ a, onOpenChat, onCanvas }: { a: Automation; onOpenChat: (id: string) => void; onCanvas: (r: AutomationRun) => void }) {
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
   useEffect(() => {
     let gone = false;
@@ -100,6 +100,11 @@ function History({ a, onOpenChat }: { a: Automation; onOpenChat: (id: string) =>
           <p>
             <span className={`tag run-tag is-${r.estado}`}>{RUN_LABEL[r.estado]}</span>
             <time className="muted small">{ago(r.creada)}</time>
+            {r.nodos && (
+              <button type="button" className="reminder__more" onClick={() => onCanvas(r)} aria-label={`Ver en el lienzo la corrida de ${ago(r.creada)}`}>
+                Ver en el lienzo
+              </button>
+            )}
           </p>
           <RunDetail run={r} onOpenChat={onOpenChat} />
         </li>
@@ -108,7 +113,7 @@ function History({ a, onOpenChat }: { a: Automation; onOpenChat: (id: string) =>
   );
 }
 
-type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onSetup?: () => void };
+type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onCanvas: (r: AutomationRun) => void; onSetup?: () => void };
 
 function Row({ a, focused, running, actions }: { a: Automation; focused: boolean; running: boolean; actions: RowActions }) {
   const [menu, setMenu] = useState(false);
@@ -121,7 +126,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
     box.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
   const items: MenuItem[] = [
-    { id: "edit", label: "Editar", icon: "pencil", onSelect: actions.onEdit },
+    { id: "edit", label: "Editar en el lienzo", icon: "pencil", onSelect: actions.onEdit },
     { id: "copy", label: "Duplicar", icon: "copy", onSelect: actions.onCopy },
     { id: "template", label: "Guardar como plantilla", icon: "bolt", onSelect: actions.onTemplate },
     { id: "history", label: history ? "Ocultar historial" : "Ver historial", icon: "clock", onSelect: () => setHistory((h) => !h) },
@@ -172,7 +177,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
         </span>
         <Menu anchor={more} open={menu} onClose={() => setMenu(false)} items={items} side="bottom" align="end" />
       </footer>
-      {history && <History a={a} onOpenChat={actions.onOpenChat} />}
+      {history && <History a={a} onOpenChat={actions.onOpenChat} onCanvas={actions.onCanvas} />}
     </article>
   );
 }
@@ -181,7 +186,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
  * Lo que se edita: una automatización o, con `plantilla`, una plantilla propia (su descripción e ícono aparte). `desde`: la
  * plantilla que se está usando (al guardar, la automatización queda ligada a ella).
  */
-type Editing = { id: string | null; draft: Draft; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean; faltan?: AutomationTemplate["falta"] }; vistas?: Automation["vistas"] };
+type Editing = { id: string | null; draft: Draft; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean; faltan?: AutomationTemplate["falta"] }; vistas?: Automation["vistas"]; /** Una corrida que se abre marcada sobre el lienzo. */ run?: AutomationRun };
 
 export function AutomationsPanel({
   open,
@@ -194,6 +199,7 @@ export function AutomationsPanel({
   onOpenChat,
   initial = null,
   focusId,
+  editId,
   onSetup,
 }: {
   open: boolean;
@@ -207,6 +213,8 @@ export function AutomationsPanel({
   /** Con un borrador, el panel se abre en el editor. */
   initial?: Partial<AutomationDraft> | null;
   focusId?: string;
+  /** Abre esa automatización en el lienzo (p. ej. la que acaba de crear el asistente). */
+  editId?: string;
   /** Abre la configuración inicial de Azure (proyecto, rol y horario). */
   onSetup?: () => void;
 }) {
@@ -235,6 +243,17 @@ export function AutomationsPanel({
     setSaveError(null);
     setEditing(initial ? { id: null, draft: toDraft(initial) } : null);
   }, [open, initial, refresh]);
+
+  // La que pidió abrir el chat, en cuanto está en la lista.
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    if (!open) opened.current = null;
+    if (!open || !editId || opened.current === editId) return;
+    const a = view?.automatizaciones.find((x) => x.id === editId);
+    if (!a) return;
+    opened.current = editId;
+    setEditing({ id: a.id, draft: clean(a), vistas: a.vistas });
+  }, [open, editId, view]);
 
   // Lo que espera permiso, de todas las que tienen algo pendiente.
   const pending = list.filter((a) => a.esperan > 0).map((a) => a.id).join(",");
@@ -351,14 +370,14 @@ export function AutomationsPanel({
 
   return (
     <Overlay open={open} onClose={onClose} kind="sheet" label="Automatizaciones">
-      <div className="sheet auto-sheet">
+      <div className={`sheet auto-sheet ${editing ? "auto-sheet--canvas" : ""}`}>
         <header className="sheet__head">
           <div>
             <h2 tabIndex={-1} data-autofocus>
               {editing ? (editing.plantilla ? (editing.id ? "Editar plantilla" : "Nueva plantilla") : editing.id ? "Editar automatización" : "Nueva automatización") : "Automatizaciones"}
             </h2>
             <p className="sheet__sub">
-              <Icon name="bolt" size={13} /> Linky lo hace a la hora que digas y te avisa.
+              <Icon name="bolt" size={13} /> {editing ? "Arma el flujo en el lienzo: el disparador, los pasos y las condiciones Sí o No." : "Linky lo hace a la hora que digas y te avisa."}
             </p>
           </div>
           <div className="sheet__actions">
@@ -374,6 +393,15 @@ export function AutomationsPanel({
               onDraft={(draft) => setEditing({ ...editing, draft })}
               picked={editing.vistas}
               editing={editing.id !== null}
+              automationId={editing.id && !editing.plantilla ? editing.id : undefined}
+              startRun={editing.run}
+              onDecide={async (runId, decision) => {
+                const r = await api.decideRun(runId, decision);
+                setWaiting((x) => x.filter((y) => y.id !== runId));
+                await refresh();
+                if (r.estado === "fallida") toast("error", r.detalle[0] ?? "No se pudo aplicar.");
+                return r;
+              }}
               session={session}
               team={team}
               ai={view?.ia ?? session.ai.configured}
@@ -450,6 +478,7 @@ export function AutomationsPanel({
                           onSetup,
                           onDelete: () => void remove(a),
                           onOpenChat,
+                          onCanvas: (r) => edit({ id: a.id, draft: clean(a), vistas: a.vistas, run: r }),
                         }}
                       />
                     ))}

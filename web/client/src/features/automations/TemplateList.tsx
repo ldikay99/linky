@@ -1,7 +1,8 @@
 /**
- * Plantillas: las de fábrica (se usan y se duplican), las propias (además se editan, se comparten y se borran) y las que
- * comparte el líder (se usan y se duplican). «Usar» abre el editor lleno con la plantilla: la persona la revisa, la cambia
- * si quiere y la guarda; lo que le falte (el día de una que ya pasó) se marca ahí.
+ * Plantillas, agrupadas por rol: «Para ti» (lo de cada quien) y «Para líder» (lo del equipo). Cada una dice de dónde viene:
+ * de fábrica (se usan y se duplican), tuya (además se edita, se comparte y se borra) o de tu líder (se usa y se duplica).
+ * Quien no tiene equipo ve las de líder con candado y el motivo: sabe qué pedirle a su líder. «Usar» abre el lienzo lleno con
+ * la plantilla: la persona la revisa, la cambia si quiere y la guarda; lo que le falte se marca ahí.
  */
 import { useRef, useState } from "react";
 import type { AutomationTemplate, TemplatesView } from "../../../../shared/work";
@@ -26,6 +27,21 @@ const ASKS = [
 const ORIGIN: Record<AutomationTemplate["origen"], string> = { fabrica: "De fábrica", mia: "Tuya", compartida: "De tu líder" };
 
 function Item({ t, canShare, busy, actions }: { t: AutomationTemplate; canShare: boolean; busy: boolean; actions: TemplateActions }) {
+  if (t.bloqueo)
+    return (
+      <article className="auto auto--template is-locked" aria-label={`Plantilla ${t.titulo} (bloqueada)`}>
+        <header className="auto__head">
+          <span className="auto__name auto__name--plain">
+            <Icon name="lock" size={16} /> {t.titulo}
+          </span>
+          <span className="tag template-tag is-lider">Para líder</span>
+        </header>
+        <p className="auto__what">{t.texto || flowWords(t.draft)}</p>
+        <footer className="auto__foot">
+          <span className="muted small">{t.bloqueo}</span>
+        </footer>
+      </article>
+    );
   const [menu, setMenu] = useState(false);
   const more = useRef<HTMLSpanElement>(null);
   const mine = t.origen === "mia";
@@ -46,7 +62,10 @@ function Item({ t, canShare, busy, actions }: { t: AutomationTemplate; canShare:
         <span className="auto__name auto__name--plain">
           <Icon name={t.icono as IconName} size={16} /> {t.titulo}
         </span>
-        <span className={`tag template-tag is-${t.origen}`}>{t.origen === "compartida" && t.de ? `De ${t.de}` : ORIGIN[t.origen]}</span>
+        <span className="auto__tags">
+          <span className={`tag template-tag is-${t.para === "lider" ? "lider" : "ti"}`}>{t.para === "lider" ? "Para líder" : "Para ti"}</span>
+          <span className={`tag template-tag is-${t.origen}`}>{t.origen === "compartida" && t.de ? `De ${t.de}` : ORIGIN[t.origen]}</span>
+        </span>
       </header>
       <p className="auto__what">{t.texto || flowWords(t.draft)}</p>
       <footer className="auto__foot">
@@ -70,20 +89,23 @@ function Item({ t, canShare, busy, actions }: { t: AutomationTemplate; canShare:
 }
 
 export function TemplateList({ view, busy, actions }: { view: TemplatesView; busy: string | null; actions: TemplateActions }) {
-  const groups: Array<[string, AutomationTemplate[]]> = [
-    ["Tus plantillas", view.plantillas.filter((t) => t.origen === "mia")],
-    ["De tu líder", view.plantillas.filter((t) => t.origen === "compartida")],
-    ["De fábrica", view.plantillas.filter((t) => t.origen === "fabrica")],
+  // Primero las tuyas, luego las de tu líder y al final las de fábrica, en cada grupo.
+  const rank: Record<AutomationTemplate["origen"], number> = { mia: 0, compartida: 1, fabrica: 2 };
+  const sorted = (l: AutomationTemplate[]) => [...l].sort((a, b) => rank[a.origen] - rank[b.origen]);
+  const groups: Array<[string, string, AutomationTemplate[]]> = [
+    ["Para ti", "Lo tuyo: tus HU y Tasks, tus hojas, tu Drive, tu correo y tus avisos.", sorted(view.plantillas.filter((t) => t.para !== "lider"))],
+    ["Para líder", view.deLider?.length ? "Lo del equipo: las usa tu líder. Si alguna te sirve, pídesela." : "Lo de tu equipo: sus HU y Tasks, la revisión, los sprints y las solicitudes.", sorted([...view.plantillas.filter((t) => t.para === "lider"), ...(view.deLider ?? [])])],
   ];
   return (
     <section className="auto-list auto-templates" aria-label="Plantillas">
       <h3 className="work-h3">Plantillas</h3>
       <p className="muted small">«Usar» abre tu automatización ya llena con la plantilla: la revisas, la cambias si quieres y la guardas.</p>
       {groups
-        .filter(([, l]) => l.length)
-        .map(([title, l]) => (
+        .filter(([, , l]) => l.length)
+        .map(([title, hint, l]) => (
           <div key={title} className="template-group" aria-label={title} role="group">
             <h4 className="template-group__title">{title}</h4>
+            <p className="muted small">{hint}</p>
             {l.map((t) => (
               <Item key={t.id} t={t} canShare={view.comparte} busy={busy === t.id} actions={actions} />
             ))}

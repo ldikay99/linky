@@ -135,7 +135,19 @@ function EvidenceThumb({ photo, onOpen }: { photo: Attachment; onOpen: (a: Attac
   );
 }
 
-function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen }: { part: ApprovalPart; onDecide: (id: string, approve: boolean) => void; busy: boolean; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void>; onOpen: (a: Attachment, all: Attachment[]) => void }) {
+/** Una automatización que el asistente guardó: su id, para abrirla en el lienzo. */
+const savedAutomation = (p: ApprovalPart): string | null => {
+  if (p.status !== "approved" || !p.result || (p.toolName !== "automatizacion_guardar" && p.toolName !== "plantilla_usar")) return null;
+  try {
+    const id = (JSON.parse(p.result) as { id?: unknown }).id;
+    return typeof id === "string" && id ? id : null;
+  } catch {
+    return null;
+  }
+};
+
+function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen, onAction }: { part: ApprovalPart; onDecide: (id: string, approve: boolean) => void; busy: boolean; evidence: EvidenceContext; onEvidence: (approvalId: string, change: EvidenceEdit) => Promise<void>; onOpen: (a: Attachment, all: Attachment[]) => void; onAction: (a: NonNullable<NoticePart["action"]>, chatId?: string) => void }) {
+  const saved = savedAutomation(part);
   const [choice, setChoice] = useState<boolean | null>(null);
   const titleId = useId();
   const pending = part.status === "pending";
@@ -214,6 +226,11 @@ function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen }: { 
           {part.outcome.map((l, i) => (
             <p key={i}>{l}</p>
           ))}
+          {saved && (
+            <Button size="sm" variant="secondary" icon="branch" onClick={() => onAction("open-automation", saved)}>
+              Abrir en el lienzo
+            </Button>
+          )}
         </div>
       )}
       {part.result && !pending && (
@@ -387,7 +404,7 @@ export const Message = memo(function Message({ m, last, streaming, busy, onDecid
             case "tool":
               return <ToolCard key={p.id} part={p} />;
             case "approval":
-              return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} evidence={evidence} onEvidence={onEvidence} onOpen={onOpen} />;
+              return <ApprovalCard key={p.id} part={p} onDecide={onDecide} busy={busy} evidence={evidence} onEvidence={onEvidence} onOpen={onOpen} onAction={onAction} />;
             case "notice":
               return <Notice key={i} part={p} old={!last || busy} onAction={onAction} />;
             case "file":

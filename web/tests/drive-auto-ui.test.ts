@@ -171,15 +171,19 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     const openPanel = async (page: Page) => {
       await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
       const panel = page.getByRole("dialog", { name: "Automatizaciones" });
-      await panel.getByRole("group", { name: "De fábrica" }).waitFor();
+      await panel.getByRole("group", { name: "Para ti" }).waitFor();
       return panel;
     };
+    /** Un nodo del lienzo por su nombre (Disparador: …, Paso 1: …). */
+    const node = (panel: Locator, name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
+    const steps = (panel: Locator) => node(panel, /^Paso \d:/).evaluateAll((els) => els.map((e) => e.getAttribute("aria-label") ?? ""));
     const pick = async (page: Page, scope: Locator, label: string, option: string) => {
       await scope.getByLabel(label, { exact: true }).click();
       await page.getByRole("option", { name: option, exact: true }).click();
     };
-    const factory = (panel: Locator) => panel.getByRole("group", { name: "De fábrica" });
-    const titles = async (panel: Locator) => (await factory(panel).locator(".auto__name").allInnerTexts()).map((t) => t.trim());
+    // Las de fábrica que la persona puede usar (las de líder que no puede salen con candado y no cuentan).
+    const factory = (panel: Locator) => panel.getByRole("region", { name: "Plantillas" });
+    const titles = async (panel: Locator) => (await factory(panel).locator(".auto--template:not(.is-locked) .auto__name").allInnerTexts()).map((t) => t.trim());
 
     // 1. Líder: las plantillas del equipo (informe a Drive, evidencia, la hoja del equipo, avisar al equipo), no las de la persona.
     const lead = await enter("responsable.demo@ejemplo.com");
@@ -194,7 +198,7 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     // 2. «Usar» la del informe: el editor abre el paso que pide la carpeta, marcado.
     await panel.getByRole("button", { name: "Usar Informe semanal de horas del equipo a una carpeta de Drive" }).click();
     await panel.getByText(/Falta la carpeta de Drive donde va\./).waitFor();
-    const open = panel.locator(".flow-node.is-open");
+    const open = panel.locator(".flow-inspector");
     await open.getByRole("textbox", { name: "A la carpeta" }).waitFor();
     expect(await open.locator(".field__error").first().innerText()).not.toBe("");
     expect(await panel.locator(".flow-sentence").innerText()).toMatch(/^Cada viernes a las 16:00, menos festivos → Subir el informe de horas de tu equipo en Excel a la carpeta por elegir y recordarte: El informe de horas del equipo quedó en Drive: el enlace del archivo\.$/);
@@ -206,22 +210,22 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
 
     // 3. Disparador «cuando cambie una hoja o un archivo de Drive»: la hoja vinculada por su nombre, o un enlace.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    const catalog = panel.getByRole("region", { name: "Catálogo de acciones" });
-    await catalog.getByRole("group", { name: "Drive" }).waitFor();
-    expect(await catalog.getByRole("group", { name: "Drive" }).getByRole("button").allInnerTexts()).toEqual(expect.arrayContaining([expect.stringMatching(/^Crear un archivo desde una plantilla/), expect.stringMatching(/^Subir un informe o evidencia/), expect.stringMatching(/^Compartir/), expect.stringMatching(/^Mover a una carpeta/)]));
+    const catalog = panel.getByRole("region", { name: "Catálogo de nodos" });
+    await catalog.getByRole("group", { name: "Hojas y Drive" }).waitFor();
+    expect(await catalog.getByRole("group", { name: "Hojas y Drive" }).getByRole("button").allInnerTexts()).toEqual(expect.arrayContaining([expect.stringMatching(/^Crear un archivo desde una plantilla/), expect.stringMatching(/^Subir un informe o evidencia/), expect.stringMatching(/^Compartir/), expect.stringMatching(/^Mover a una carpeta/)]));
     expect(await catalog.getByRole("group", { name: "Correo" }).getByRole("button").allInnerTexts()).toEqual([expect.stringMatching(/^Enviar un correo/)]);
-    expect(await catalog.getByRole("group", { name: "Hoja" }).getByRole("button").allInnerTexts()).toEqual(expect.arrayContaining([expect.stringMatching(/^Leer una fila/), expect.stringMatching(/^Agregar una fila/), expect.stringMatching(/^Crear una pestaña desde una modelo/)]));
+    expect(await catalog.getByRole("group", { name: "Hojas y Drive" }).getByRole("button").allInnerTexts()).toEqual(expect.arrayContaining([expect.stringMatching(/^Leer una fila/), expect.stringMatching(/^Agregar una fila/), expect.stringMatching(/^Crear una pestaña desde una modelo/)]));
     await catalog.getByRole("button", { name: /^Recordarme/ }).click();
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(panel, /^Disparador:/).click();
     await panel.getByRole("radio", { name: /^Cambia una hoja o un archivo/ }).click();
     await panel.getByRole("group", { name: "Hojas vinculadas" }).getByRole("button", { name: "Seguimiento del equipo" }).click();
-    await panel.getByRole("button", { name: /^Entonces 1:/ }).click();
-    const reminder = panel.locator(".flow-node.is-open");
+    await node(panel, /^Paso 1:/).click();
+    const reminder = panel.locator(".flow-inspector");
     await reminder.getByRole("textbox", { name: "Texto del aviso" }).fill("Cambió");
     await reminder.getByRole("button", { name: "Poner nombre del archivo" }).click();
     await reminder.getByRole("button", { name: "Poner enlace del archivo" }).click();
     expect(await reminder.getByRole("textbox", { name: "Texto del aviso" }).inputValue()).toBe("Cambió {nombre} {enlace}");
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(panel, /^Disparador:/).click();
     expect(await panel.locator(".flow-sentence").innerText()).toBe("Cuando cambie «Seguimiento del equipo» → Recordarte: Cambió el nombre del archivo el enlace del archivo.");
     await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();
     await shot(lead, "03-disparador-cambio-de-hoja");
@@ -230,20 +234,18 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     // 4. Un flujo de Drive y correo: cada viernes, el informe del equipo a la carpeta, compartido con el equipo y avisado por correo.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
     await catalog.getByRole("button", { name: /^Subir un informe o evidencia/ }).click();
-    let card = panel.locator(".flow-node.is-open");
+    let card = panel.locator(".flow-inspector");
     await pick(lead, card, "Documento", "El informe de horas de tu equipo");
     await card.getByRole("textbox", { name: "A la carpeta" }).fill(FOLDER);
-    await panel.getByRole("button", { name: "Agregar paso" }).click();
     await catalog.getByRole("button", { name: /^Compartir/ }).click();
-    card = panel.locator(".flow-node.is-open");
+    card = panel.locator(".flow-inspector");
     const share = card.getByRole("group", { name: "Con" });
     await share.getByRole("button", { name: "Mi líder" }).click();
     await share.getByRole("button", { name: "Todo mi equipo" }).click();
     await card.getByRole("textbox", { name: "Y estos correos" }).fill("auditoria.externa@proveedor.co");
     await card.getByRole("radio", { name: "comentar" }).click();
-    await panel.getByRole("button", { name: "Agregar paso" }).click();
     await catalog.getByRole("button", { name: /^Enviar un correo/ }).click();
-    card = panel.locator(".flow-node.is-open");
+    card = panel.locator(".flow-inspector");
     const to = card.getByRole("group", { name: "Para" });
     await to.getByRole("button", { name: "Mi líder" }).click();
     await to.getByRole("button", { name: "Todo mi equipo" }).click();
@@ -253,32 +255,33 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     await card.getByRole("button", { name: "Poner enlace del archivo" }).last().click();
     await card.getByRole("textbox", { name: "Enviar como" }).fill("area.datos@empresa.co");
     expect(await card.getByLabel("Mensaje", { exact: true }).inputValue()).toBe("Hola, quedó el informe de la semana en Drive: {enlace}");
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(panel, /^Disparador:/).click();
     for (const d of ["lunes", "martes", "miércoles", "jueves"]) await panel.getByRole("button", { name: d, exact: true }).click();
     await panel.getByLabel("Hora", { exact: true }).fill("16:00");
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(panel, /^Disparador:/).click();
+    await panel.locator(".flow-inspector").getByRole("button", { name: "Cerrar la configuración" }).click();
     await panel.getByRole("textbox", { name: "Nombre", exact: true }).fill("Informe del viernes a Drive");
     expect(await panel.locator(".flow-sentence").innerText()).toBe(
       "Cada viernes a las 16:00, menos festivos → Subir el informe de horas de tu equipo en Excel a la carpeta del enlace, compartir el archivo del paso anterior con tu equipo y auditoria.externa@proveedor.co (puede comentar) y enviar un correo a tu equipo: «Informe de horas del equipo: el nombre del archivo» como area.datos@empresa.co.",
     );
-    expect(await panel.getByRole("button", { name: /^Entonces \d:/ }).allInnerTexts()).toEqual([expect.stringMatching(/Drive · Subir un informe o evidencia/), expect.stringMatching(/Drive · Compartir/), expect.stringMatching(/Correo · Enviar un correo/)]);
-    await panel.getByRole("button", { name: /^Entonces 3:/ }).click();
+    expect(await steps(panel)).toEqual([expect.stringMatching(/Hojas y Drive · Subir un informe o evidencia/), expect.stringMatching(/Hojas y Drive · Compartir/), expect.stringMatching(/Correo · Enviar un correo/)]);
+    await node(panel, /^Paso 3:/).click();
     await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();
     await shot(lead, "04-constructor-drive-y-correo");
-    await panel.getByRole("button", { name: /^Entonces 2:/ }).click();
-    await panel.locator(".flow-node.is-open").getByRole("group", { name: "Con" }).scrollIntoViewIfNeeded();
+    await node(panel, /^Paso 2:/).click();
+    await panel.locator(".flow-inspector").getByRole("group", { name: "Con" }).scrollIntoViewIfNeeded();
     await shot(lead, "05-compartir-fuera-del-equipo");
     await panel.getByRole("button", { name: "Cancelar" }).click();
 
     // 5. Disparador de correo: le responde a quien escribió con el asunto del correo que llegó.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
     await catalog.getByRole("button", { name: /^Enviar un correo/ }).click();
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(panel, /^Disparador:/).click();
     await panel.getByRole("radio", { name: /^Llega un correo/ }).click();
     await panel.getByLabel("De", { exact: true }).fill("mesa.ayuda@empresa.co");
     await panel.getByLabel("El asunto contiene").fill("Solicitud");
-    await panel.getByRole("button", { name: /^Entonces 1:/ }).click();
-    card = panel.locator(".flow-node.is-open");
+    await node(panel, /^Paso 1:/).click();
+    card = panel.locator(".flow-inspector");
     const reply = card.getByRole("group", { name: "Para" });
     await reply.getByRole("button", { name: "Mi líder" }).click();
     await reply.getByRole("button", { name: "Quien escribió el correo" }).click();
@@ -286,7 +289,7 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     await card.getByRole("button", { name: "Poner asunto del correo" }).first().click();
     await card.getByLabel("Mensaje", { exact: true }).fill("Recibí tu solicitud; la reviso hoy y te escribo con el número de la Task.");
     expect(await panel.locator(".flow-sentence").innerText()).toBe("Cuando llegue un correo de mesa.ayuda@empresa.co y con «Solicitud» en el asunto → Enviar un correo a quien escribió: «Recibida: el asunto».");
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(panel, /^Disparador:/).click();
     await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();
     await shot(lead, "06-disparador-correo");
     await panel.getByRole("button", { name: "Cancelar" }).click();
@@ -303,15 +306,14 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     await shot(member, "07-plantillas-de-la-persona");
     await panel.getByRole("button", { name: "Usar Guardar la evidencia de cada Task entregada en Drive" }).click();
     await panel.getByText(/Falta la carpeta de Drive donde va\./).waitFor();
-    card = panel.locator(".flow-node.is-open");
+    card = panel.locator(".flow-inspector");
     await card.getByRole("textbox", { name: "A la carpeta" }).fill("https://drive.google.com/drive/folders/1CarpetaEvidenciasJonathan0123456");
     await card.getByLabel("Documento", { exact: true }).click();
     expect(await member.getByRole("option").allInnerTexts()).toEqual(["Tu informe de horas del sprint", "La evidencia de cada Task"]);
     await member.keyboard.press("Escape");
     expect(await panel.locator(".flow-sentence").innerText()).toBe("Cuando una Task tuya pase a «Entregado» → Subir la evidencia de cada Task en PDF a la carpeta del enlace y comentar «Evidencia en Drive: el enlace del archivo».");
-    await panel.getByRole("button", { name: "Agregar paso" }).click();
-    await panel.getByRole("region", { name: "Catálogo de acciones" }).getByRole("button", { name: /^Enviar un correo/ }).click();
-    card = panel.locator(".flow-node.is-open");
+    await panel.getByRole("region", { name: "Catálogo de nodos" }).getByRole("button", { name: /^Enviar un correo/ }).click();
+    card = panel.locator(".flow-inspector");
     expect(await card.getByRole("group", { name: "Para" }).getByRole("button").allInnerTexts()).toEqual(["Mi líder", "La persona de cada HU o Task"]);
     expect(await card.getByRole("textbox", { name: "Enviar como" }).count()).toBe(0);
     await card.getByRole("textbox", { name: "Asunto" }).fill("Evidencia de mi Task");

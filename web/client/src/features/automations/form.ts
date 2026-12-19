@@ -1,7 +1,8 @@
 /**
- * El flujo como lo arma la persona en el constructor: el mismo borrador que valida y guarda el servidor (shared/work.ts),
+ * El flujo como lo arma la persona en el editor: el mismo borrador que valida y guarda el servidor (shared/work.ts),
  * con lo que hace falta para empezar cada disparador y cada paso.
  */
+import { ensureGraph } from "../../../../shared/flowGraph";
 import { EMPTY_AI_RULES, EMPTY_CONDITIONS, aiRulesSchema, type AiRules, type AutomationDraft, type StepKind } from "../../../../shared/work";
 import { EXAMPLE_TASK_CRITERIA } from "../messages/criteria";
 import { stepWords } from "./words";
@@ -130,16 +131,17 @@ export function newStep(tipo: StepKind): DraftStep {
   }
 }
 
-/** Uno vacío: «a una hora, de lunes a viernes» y sin pasos todavía. */
+/** Uno vacío: «a una hora, de lunes a viernes», solo el disparador en el lienzo y sin pasos todavía. */
 export function emptyDraft(): Draft {
-  return { nombre: "", cuando: newTrigger("semanal"), si: { ...EMPTY_CONDITIONS }, pasos: [], activa: true, sinPreguntar: false, desde: null, hasta: null };
+  return { nombre: "", cuando: newTrigger("semanal"), si: { ...EMPTY_CONDITIONS }, pasos: [], grafo: { inicio: { x: 0, y: 0 }, nodos: [], aristas: [] }, activa: true, sinPreguntar: false, desde: null, hasta: null };
 }
 
-/** Lo que llega de afuera (plantilla, otra parte de Linky o una guardada), listo para el constructor. */
+/** Lo que llega de afuera (plantilla, otra parte de Linky o una guardada), listo para el editor y con su lienzo. */
 export function toDraft(a?: Partial<Draft> | null): Draft {
   const base = emptyDraft();
   if (!a) return base;
-  return { ...base, ...a, si: { ...EMPTY_CONDITIONS, ...(a.si ?? {}) }, pasos: (a.pasos ?? []).map((p) => structuredClone(p)), cuando: a.cuando ?? base.cuando };
+  const { grafo, ...rest } = a;
+  return ensureGraph({ ...base, ...rest, ...(grafo ? { grafo: structuredClone(grafo) } : { grafo: undefined }), si: { ...EMPTY_CONDITIONS, ...(a.si ?? {}) }, pasos: (a.pasos ?? []).map((p) => structuredClone(p)), cuando: a.cuando ?? base.cuando });
 }
 
 const NAMED: Partial<Record<StepKind, string>> = { solicitud: "Atender solicitudes de mi equipo", revision: "Revisión Azure del equipo", google_chat: "Publicar en Google Chat", plan: "Mantener mi pestaña del plan", pestanas: "Crear las pestañas del plan" };

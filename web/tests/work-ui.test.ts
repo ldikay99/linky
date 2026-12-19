@@ -183,9 +183,10 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     const me = await enter("persona.demo@ejemplo.com");
     await nav(me, "Automatizaciones").click();
     const panel = me.getByRole("dialog", { name: "Automatizaciones" });
-    await panel.getByRole("group", { name: "De fábrica" }).waitFor();
-    // Un usuario no ve la plantilla del líder.
-    expect(await panel.getByText("Atender solicitudes de mi equipo").count()).toBe(0);
+    await panel.getByRole("group", { name: "Para ti" }).waitFor();
+    // Un usuario no usa las plantillas del líder (las ve con candado, para saber qué pedirle).
+    expect(await panel.getByRole("button", { name: "Usar Atender solicitudes de mi equipo" }).count()).toBe(0);
+    const node = (name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
 
     // De una plantilla: se abre lista en el constructor y queda creada y activa al guardar.
     await panel.getByRole("button", { name: "Usar Arrancar mis Tasks del día" }).click();
@@ -194,11 +195,11 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
 
     // Un recordatorio para una hora: los errores salen junto a su campo.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    await panel.getByRole("region", { name: "Catálogo de acciones" }).getByRole("button", { name: /^Recordarme/ }).click();
+    await panel.getByRole("region", { name: "Catálogo de nodos" }).getByRole("button", { name: /^Recordarme/ }).click();
     await panel.getByRole("button", { name: "Guardar y activar" }).click();
     await panel.locator(".field__error").first().waitFor();
     await panel.getByLabel("Texto del aviso").fill("Subir la evidencia de la #4102");
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await node(/^Disparador:/).click();
     await panel.getByRole("radio", { name: "Una vez", exact: true }).click();
     await panel.getByLabel("Día", { exact: true }).fill("2030-01-15");
     await panel.getByLabel("Hora", { exact: true }).fill("16:30");
@@ -217,14 +218,15 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
 
     // Entregar una Task elegida: en modo Normal espera permiso y se aplica con un clic.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    await panel.getByRole("region", { name: "Catálogo de acciones" }).getByRole("button", { name: /^Cambiar el estado/ }).click();
+    await panel.getByRole("region", { name: "Catálogo de nodos" }).getByRole("button", { name: /^Cambiar el estado/ }).click();
     await panel.getByLabel("Pasar a").click();
     await me.getByRole("option", { name: "Entregado" }).click();
-    await panel.getByRole("button", { name: /^Si:/ }).click();
+    await node(/^Disparador:/).click();
     await panel.getByRole("radio", { name: "Elegirlas yo" }).click();
     await panel.locator("#picker-sprint").click();
     await me.getByRole("option", { name: "Sprint 12" }).click();
     await panel.locator(".picker__found button", { hasText: "#4102" }).click();
+    await panel.locator(".flow-inspector").getByRole("button", { name: "Cerrar la configuración" }).click();
     await panel.getByLabel("Nombre").fill("Entregar la Task del tablero");
     await shot(me, "linky-programadas-18-2-elegir-tasks");
     await panel.getByRole("button", { name: "Guardar y activar" }).click();

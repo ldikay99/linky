@@ -1,9 +1,9 @@
 /**
  * El constructor de automatizaciones desde la interfaz compilada, en un Chrome o Edge sin ventana, con el servidor real del
- * área, Azure simulado y un modelo simulado: «Usar» una plantilla abre el flujo lleno; se arma un flujo de varios pasos desde
- * el catálogo (Cuando → Si → Entonces 1, 2, 3), se reordena, se ve en una frase y en tarjetas, «Ver qué haría ahora» muestra
- * la vista previa real sin escribir nada, y desde el chat se crea otra con el mismo modelo de pasos. Sin Chrome ni Edge se
- * salta. Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
+ * área, Azure simulado y un modelo simulado: «Usar» una plantilla abre el flujo lleno en el lienzo; se arma un flujo de varios
+ * pasos desde la paleta (cada uno después del anterior), se ve en una frase y en el lienzo, «Ver qué haría ahora» marca lo que
+ * haría cada nodo sin escribir nada, y desde el chat se crea otra con el mismo modelo. Sin Chrome ni Edge se salta. Con
+ * LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
 import { MockLanguageModelV4 } from "ai/test";
 import type { Page } from "playwright-core";
@@ -90,57 +90,53 @@ describe("constructor de automatizaciones (navegador sin ventana)", () => {
     const openPanel = async (page: Page) => {
       await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
       const panel = page.getByRole("dialog", { name: "Automatizaciones" });
-      await panel.getByRole("group", { name: "De fábrica" }).waitFor();
+      await panel.getByRole("group", { name: "Para ti" }).waitFor();
       return panel;
     };
     const quiet = (page: Page) => page.locator(".toast").first().waitFor({ state: "detached" }).catch(() => undefined);
 
-    // 1. «Usar» una plantilla de Azure abre el flujo lleno, en tarjetas: Cuando → Si → Entonces 1 → Entonces 2.
+    // 1. «Usar» una plantilla de Azure abre el flujo lleno en el lienzo: el disparador y sus dos pasos.
     const lead = await enter("responsable.demo@ejemplo.com");
     let panel = await openPanel(lead);
     await panel.getByRole("button", { name: "Usar Entregar las Tasks del día con aviso" }).click();
-    const flow = panel.getByRole("list", { name: "Pasos del flujo" });
-    await flow.getByRole("button", { name: /^Entonces 2:/ }).waitFor();
+    const flow = panel.locator(".flow-canvas");
+    const node = (name: RegExp) => flow.locator(".fnode__main").and(panel.getByRole("button", { name }));
+    await node(/^Paso 2:/).waitFor();
     expect(await panel.locator(".flow-sentence").innerText()).toMatch(/^De lunes a viernes a las 17:30, menos festivos, tus Tasks en curso con entrega ese día → Entregarlas con la evidencia «Artefactos: su título» y recordarte/);
     await panel.getByText("Desde la plantilla «Entregar las Tasks del día con aviso»").scrollIntoViewIfNeeded();
     await shot(lead, "linky-constructor-1-usar-abre-el-flujo");
     await panel.getByRole("button", { name: "Cancelar" }).click();
 
-    // 2. Uno nuevo desde el catálogo: empieza por el Cuando y el catálogo de acciones, por grupos y con lo que hace cada una.
+    // 2. Uno nuevo desde la paleta: empieza por el disparador y la paleta, por grupos y con lo que hace cada uno.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    const catalog = panel.getByRole("region", { name: "Catálogo de acciones" });
+    const catalog = panel.getByRole("region", { name: "Catálogo de nodos" });
     await catalog.getByRole("group", { name: "Azure" }).waitFor();
     expect(await catalog.getByRole("group", { name: "Azure" }).getByRole("button").allInnerTexts()).toEqual(expect.arrayContaining([expect.stringMatching(/^Entregar/), expect.stringMatching(/^Crear una Task bajo su HU/), expect.stringMatching(/^Clonar la HU a otro sprint/), expect.stringMatching(/^Mover a otro sprint/)]));
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
-    await catalog.scrollIntoViewIfNeeded();
     await shot(lead, "linky-constructor-3-catalogo-de-acciones");
 
-    // Entonces 1: comentar con el título de cada Task, sin escribir expresiones.
+    // Paso 1: comentar con el título de cada Task, sin escribir expresiones.
     await catalog.getByRole("button", { name: /^Comentar/ }).click();
     await panel.getByLabel("Comentario").fill("Revisado:");
     await panel.getByRole("button", { name: "Poner título" }).click();
     expect(await panel.getByLabel("Comentario").inputValue()).toBe("Revisado: {titulo}");
-    // Entonces 2 y 3: un mensaje a la persona de cada Task, y una etiqueta; luego la etiqueta sube antes del mensaje.
-    await panel.getByRole("button", { name: "Agregar paso" }).click();
-    await catalog.getByRole("button", { name: /^Escribirle a alguien/ }).click();
-    await panel.getByLabel("Para").click();
-    await lead.getByRole("option", { name: "La persona de cada HU o Task" }).click();
-    await panel.getByLabel("Mensaje", { exact: true }).fill("Quedó revisada la Task");
-    await panel.getByRole("button", { name: "Poner número" }).click();
-    await panel.getByRole("button", { name: "Agregar paso" }).click();
+    // Pasos 2 y 3: una etiqueta y un mensaje a la persona de cada Task; cada uno va después del que está elegido.
     await catalog.getByRole("button", { name: /^Poner o quitar etiquetas/ }).click();
     await panel.getByLabel("Poner", { exact: true }).fill("Revisión semanal");
-    await panel.getByRole("button", { name: "Subir el paso 3" }).click();
-    expect(await flow.getByRole("button", { name: /^Entonces \d:/ }).allInnerTexts()).toEqual([expect.stringMatching(/Comentar/), expect.stringMatching(/Poner la etiqueta Revisión semanal/), expect.stringMatching(/Escribirle a la persona de cada una/)]);
+    await catalog.getByRole("button", { name: /^Escribirle a alguien/ }).click();
+    const inspector = panel.locator(".flow-inspector");
+    await inspector.getByLabel("Para").click();
+    await lead.getByRole("option", { name: "La persona de cada HU o Task" }).click();
+    await inspector.getByLabel("Mensaje", { exact: true }).fill("Quedó revisada la Task");
+    await inspector.getByRole("button", { name: "Poner número" }).click();
+    await expect.poll(() => flow.locator(".fnode__main").and(panel.getByRole("button", { name: /^Paso \d:/ })).allInnerTexts()).toEqual([expect.stringMatching(/Comentar/), expect.stringMatching(/Poner la etiqueta Revisión semanal/), expect.stringMatching(/Escribirle a la persona de cada una/)]);
 
-    // Cuando: cada viernes a las 17:00. Si: mis Tasks en curso.
-    await panel.getByRole("button", { name: /^Cuando:/ }).click();
-    for (const d of ["lunes", "martes", "miércoles", "jueves"]) await panel.getByRole("button", { name: d, exact: true }).click();
-    await panel.getByLabel("Hora", { exact: true }).fill("17:00");
-    await panel.getByRole("button", { name: /^Si:/ }).click();
-    await panel.getByRole("group", { name: "En estado" }).getByRole("button", { name: "En curso" }).click();
-    await panel.getByRole("button", { name: /^Si:/ }).click();
-    await panel.getByLabel("Nombre").fill("Revisión del viernes");
+    // El disparador: cada viernes a las 17:00, con mis Tasks en curso.
+    await node(/^Disparador:/).click();
+    for (const d of ["lunes", "martes", "miércoles", "jueves"]) await inspector.getByRole("button", { name: d, exact: true }).click();
+    await inspector.getByLabel("Hora", { exact: true }).fill("17:00");
+    await inspector.getByRole("group", { name: "En estado" }).getByRole("button", { name: "En curso" }).click();
+    await inspector.getByRole("button", { name: "Cerrar la configuración" }).click();
+    await inspector.getByLabel("Nombre").fill("Revisión del viernes");
     expect(await panel.locator(".flow-sentence").innerText()).toBe("Cada viernes a las 17:00, menos festivos, tus HU y Tasks en curso → Comentar «Revisado: su título», poner la etiqueta Revisión semanal y escribirle a la persona de cada una: «Quedó revisada la Task su número».");
     await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();
     await quiet(lead);
@@ -148,12 +144,12 @@ describe("constructor de automatizaciones (navegador sin ventana)", () => {
 
     // «Ver qué haría ahora»: la vista previa real de Azure y el mensaje, sin escribir nada.
     await panel.getByRole("button", { name: "Ver qué haría ahora" }).click();
-    const preview = panel.getByRole("region", { name: "Lo que haría ahora" });
-    await preview.getByText(/#4102/).first().waitFor();
+    await panel.locator(".flow-banner", { hasText: /#4102.*No se escribió nada/ }).waitFor();
+    await node(/^Paso 3:/).click();
+    const preview = inspector.getByRole("region", { name: "Lo que haría" });
     expect(await preview.innerText()).toMatch(/Le escribiría a Jonathan Contreras: «Quedó revisada la Task 4102»/);
     expect(await a.store.automations(camila.user.id)).toEqual([]);
     expect(await a.store.messages(jonathan.user.id, camila.user.id, { limit: 5 })).toEqual([]);
-    await preview.getByText(/^No se escribió nada/).evaluate((el) => el.scrollIntoView({ block: "center" }));
     await shot(lead, "linky-constructor-4-ver-que-haria-ahora");
     await panel.getByRole("button", { name: "Guardar y activar" }).click();
     await panel.locator(".auto:not(.auto--template)", { hasText: "Revisión del viernes" }).getByText(/Comentar «Revisado: su título»/).waitFor();
