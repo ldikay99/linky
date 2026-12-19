@@ -41,35 +41,7 @@
   color: var(--text-1);
 }
 
-/* Avisos */
-.notice-card {
-  position: fixed;
-  z-index: 95;
-  top: max(1rem, env(safe-area-inset-top));
-  right: 1rem;
-  width: min(23.75rem, calc(100vw - 2rem));
-  display: flex;
-  align-items: flex-start;
-  gap: 0.375rem;
-  padding: 0.75rem 0.625rem 0.75rem 0.875rem;
-  border-radius: var(--r-lg);
-  background: var(--bg-5);
-  box-shadow: var(--shadow-3), 0 0 0 1px var(--line-2) inset;
-  animation: notice-in var(--t-slow) var(--ease-out);
-}
-@keyframes notice-in {
-  from {
-    opacity: 0;
-    transform: translateY(-0.625rem);
-  }
-}
-.notice-card__open {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  gap: 0.75rem;
-  text-align: left;
-}
+/* Avisos (la tarjeta que llega vive en la pila de ui/toasts.tsx; aquí, el panel) */
 .notice__icon {
   flex: none;
   width: 1.875rem;
@@ -80,9 +52,6 @@
   background: var(--bg-4);
   color: var(--text-2);
 }
-.notice-card:has(.notice__decide) {
-  flex-wrap: wrap;
-}
 /* Permitir o no desde el aviso: debajo del texto, a la derecha. */
 .notice__decide {
   flex-basis: 100%;
@@ -90,9 +59,6 @@
   justify-content: flex-end;
   gap: 0.5rem;
   padding: 0.25rem 0.625rem 0.375rem;
-}
-.notice-card .notice__icon {
-  background: var(--bg-6);
 }
 .notice__text {
   flex: 1;

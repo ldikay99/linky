@@ -2,13 +2,13 @@
  * Avisos: la tarjeta que aparece al llegar uno, la franja que ofrece activarlos en el navegador y el panel con los
  * recientes y la configuración (navegador, sonido y registro diario).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Notice, NoticeKind } from "../../../../shared/work";
 import { EmptyState } from "../../ui/brand";
 import { Icon, type IconName } from "../../ui/icons";
-import { Button, IconButton, Overlay, Switch, useToast } from "../../ui/primitives";
+import { Button, IconButton, Overlay, Switch, useToast, useToaster } from "../../ui/primitives";
 import { ReminderSettings, type RemindersState } from "../reminders/Reminders";
-import { saying, type Notices } from "./useNotices";
+import { noticeKey, saying, type Notices } from "./useNotices";
 
 const ICON: Record<NoticeKind, IconName> = { mensaje: "chat", solicitud: "inbox", recordatorio: "bell", automatizacion: "bolt", cuenta: "shield" };
 
@@ -24,8 +24,6 @@ export function ago(ms: number): string {
   if (ms >= today.getTime() - 86_400_000) return `ayer, ${hour}`;
   return `${d.toLocaleDateString("es-CO", { day: "numeric", month: "short" })}, ${hour}`;
 }
-
-const CARD_MS = 9_000;
 
 /** Permitir o no, desde el aviso, lo que una automatización dejó esperando. */
 function Decide({ n, notices }: { n: Notice; notices: Notices }) {
@@ -58,30 +56,35 @@ function Decide({ n, notices }: { n: Notice; notices: Notices }) {
   );
 }
 
-/** Un aviso que llega mientras la persona está en Linky. El recordatorio se queda hasta que lo atienda o lo cierre. */
-export function NoticeCard({ notices }: { notices: Notices }) {
-  const { card, closeCard, openNotice } = notices;
-  useEffect(() => {
-    if (!card || card.clase === "recordatorio" || card.ejecucion) return;
-    const t = window.setTimeout(closeCard, CARD_MS);
-    return () => window.clearTimeout(t);
-  }, [card, closeCard]);
-  if (!card) return null;
-  return (
-    <div className="notice-card" role="alert" key={card.id}>
-      <button type="button" className="notice-card__open" onClick={() => openNotice(card)}>
-        <span className="notice__icon">
-          <Icon name={ICON[card.clase]} size={17} />
-        </span>
-        <span className="notice__text">
-          <strong>{saying(card)[0]}</strong>
-          <span>{saying(card)[1]}</span>
-        </span>
-      </button>
-      <IconButton icon="x" size="sm" label="Cerrar aviso" onClick={closeCard} />
-      <Decide n={card} notices={notices} />
-    </div>
+/**
+ * Lo que llega mientras la persona está en Linky sale en la misma pila que los demás avisos (ui/toasts.tsx). Lo que
+ * espera permiso y los recordatorios se quedan hasta que los atienda o los cierre; los leídos en otra parte se quitan.
+ */
+export function NoticeToasts({ notices }: { notices: Notices }) {
+  const { show, dismiss } = useToaster();
+  const { onArrive, openNotice, view } = notices;
+  const latest = useRef(notices);
+  latest.current = notices;
+  useEffect(
+    () =>
+      onArrive((n) => {
+        const [title, text] = saying(n);
+        show("info", text, {
+          key: noticeKey(n),
+          title,
+          icon: ICON[n.clase],
+          // El de prueba (sin enlace) se va solo como los demás.
+          sticky: (n.clase === "recordatorio" && n.enlace !== null) || Boolean(n.ejecucion),
+          onOpen: () => openNotice(n),
+          actions: n.ejecucion ? <Decide n={n} notices={latest.current} /> : undefined,
+        });
+      }),
+    [onArrive, openNotice, show],
   );
+  useEffect(() => {
+    for (const a of view?.avisos ?? []) if (a.leido) dismiss(noticeKey(a));
+  }, [view, dismiss]);
+  return null;
 }
 
 /** Franja que ofrece las notificaciones del navegador cuando ya hay algo que avisar. Se muestra hasta que decida. */

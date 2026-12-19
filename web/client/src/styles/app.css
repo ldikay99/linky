@@ -987,45 +987,198 @@ kbd {
   background: var(--bg-4);
 }
 
+/* Avisos flotantes (ui/toasts.tsx): una sola pila abajo a la derecha. Se coloca con right/bottom (nunca con transform),
+   así la animación de entrada solo mueve cada aviso unos píxeles. Si el cuadro de escribir ocupa la esquina, la pila
+   recibe su `bottom` justo encima de él. */
 .toasts {
   position: fixed;
   z-index: 100;
-  left: 50%;
-  bottom: max(1.5rem, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  display: grid;
-  gap: 0.5rem;
-  justify-items: center;
-  pointer-events: none;
-  width: min(92vw, 28.75rem);
-}
-/* Con el chat a la vista, encima del cuadro de escribir: un aviso no tapa lo que la persona escribe. */
-body:has(.chat__composer) .toasts {
-  bottom: 8rem;
-}
-.toast {
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: max(1rem, env(safe-area-inset-bottom));
+  width: min(22.5rem, calc(100vw - 2rem));
   display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0.6875rem 1rem;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.3125rem;
+  pointer-events: none;
+}
+.toasts__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.toasts__more {
+  pointer-events: auto;
+  padding: 0.25rem 0.75rem;
+  border-radius: var(--r-full);
+  background: var(--bg-5);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 560;
+  box-shadow: var(--shadow-2), 0 0 0 1px var(--line-2) inset;
+}
+button.toasts__more:hover {
+  color: var(--text-1);
+  background: var(--bg-6);
+}
+.toast-card {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0.375rem 0.25rem 0.375rem 0.625rem;
   border-radius: var(--r-lg);
   background: var(--bg-5);
   color: var(--text-1);
   font-size: var(--fs-sm);
   box-shadow: var(--shadow-3), 0 0 0 1px var(--line-2) inset;
-  animation: toast-in var(--t-slow) var(--ease-out);
-  pointer-events: auto;
+  animation: toast-in 240ms var(--ease-out);
 }
-.toast--ok svg {
+.toast__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.25rem;
+}
+.toast__main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.125rem 0;
+  text-align: left;
+  color: inherit;
+}
+button.toast__main {
+  border-radius: var(--r-sm);
+}
+button.toast__main:hover strong {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.toast__icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.375rem;
+  height: 1.375rem;
+  color: var(--text-2);
+}
+.notice-card .toast__icon {
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--r-full);
+  background: var(--bg-6);
+}
+.toast--ok .toast__icon {
   color: var(--ok);
 }
-.toast--error svg {
+.toast--error .toast__icon {
   color: var(--danger);
+}
+.toast__text {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 0;
+  padding-top: 0.0625rem;
+  line-height: 1.35;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.toast .toast__text {
+  color: var(--text-1);
+}
+.toast__text strong {
+  font-weight: 560;
+  color: var(--text-1);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* Dos líneas; el resto con «ver más». */
+.toast__text > span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.toast__text > span.is-open {
+  display: block;
+  max-height: 40vh;
+  overflow-y: auto;
+}
+.toast__times {
+  flex: none;
+  align-self: center;
+  padding: 0 0.375rem;
+  border-radius: var(--r-full);
+  background: var(--bg-6);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+.toast__close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border-radius: var(--r-sm);
+  color: var(--text-3);
+}
+.toast__close:hover {
+  background: var(--bg-6);
+  color: var(--text-1);
+}
+.toast__close:focus-visible,
+.toast__expand:focus-visible,
+.toast__main:focus-visible,
+.toasts__more:focus-visible {
+  box-shadow: var(--ring);
+  outline: none;
+}
+.toast__expand {
+  align-self: flex-start;
+  margin: 0.125rem 0 0 2rem;
+  padding: 0 0.25rem;
+  border-radius: var(--r-sm);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 560;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.notice-card .toast__expand {
+  margin-left: 2.125rem;
+}
+.toast__expand:hover {
+  color: var(--text-1);
+}
+.toast__actions .notice__decide {
+  padding: 0.25rem 0.25rem 0.0625rem;
 }
 @keyframes toast-in {
   from {
     opacity: 0;
-    transform: translateY(0.75rem) scale(0.97);
+    transform: translateY(0.5rem);
+  }
+}
+/* En el teléfono: abajo, de lado a lado (y solo dos a la vez, ver ui/toasts.tsx). */
+@media (max-width: 40em) {
+  .toasts {
+    left: max(0.5rem, env(safe-area-inset-left));
+    right: max(0.5rem, env(safe-area-inset-right));
+    bottom: max(0.5rem, env(safe-area-inset-bottom));
+    width: auto;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .toast-card {
+    animation: none;
   }
 }
 

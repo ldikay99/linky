@@ -20,7 +20,7 @@ import { AutomationsPage } from "./features/automations/AutomationsPage";
 import { useAutomations } from "./features/automations/useAutomations";
 import { MessagesPanel, type MessageStart } from "./features/messages/MessagesPanel";
 import { usePeople } from "./features/messages/usePeople";
-import { NoticeCard, NoticesPanel } from "./features/notices/Notices";
+import { NoticeToasts, NoticesPanel } from "./features/notices/Notices";
 import { UsoPanel } from "./features/uso/UsoPanel";
 import { useNotices } from "./features/notices/useNotices";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
@@ -33,7 +33,7 @@ import { AUTO, navigate, useRoute } from "./state/route";
 import { GooglePageContext, useGooglePage } from "./state/googlePage";
 import { useLiveConnection } from "./state/useLive";
 import { Isotype, Mascot } from "./ui/brand";
-import { Spinner, useToast } from "./ui/primitives";
+import { Spinner, useToast, useToaster } from "./ui/primitives";
 
 const COLLAPSE_KEY = "linky.sidebar.collapsed";
 
@@ -207,8 +207,21 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     [goChat],
   );
   // Lo que ya tiene delante: ese chat, o la lista de automatizaciones (un recordatorio sale siempre).
-  const inView = useCallback((n: Notice) => (n.enlace?.tipo === "mensajes" && talking.current === n.enlace.persona) || (n.clase === "automatizacion" && n.enlace?.tipo === "automatizacion" && route.page === "lista"), [route.page]);
+  // Lo que la persona ya tiene delante: ese chat, o la lista o el editor de esa automatización (lo que corrió ya se ve ahí).
+  const routeId = route.page === "editor" ? route.id : null;
+  const inView = useCallback(
+    (n: Notice) =>
+      (n.enlace?.tipo === "mensajes" && talking.current === n.enlace.persona) ||
+      (n.clase === "automatizacion" && n.enlace?.tipo === "automatizacion" && (route.page === "lista" || (n.enlace.id === routeId && !n.ejecucion))),
+    [route.page, routeId],
+  );
   const notices = useNotices(openLink, inView);
+  // «+N avisos» de la pila abre el panel de Avisos.
+  const { setMore } = useToaster();
+  useEffect(() => {
+    setMore(() => setPanel({ id: "notices" }));
+    return () => setMore(null);
+  }, [setMore]);
   /** Lleva un pedido al chat, desde cualquier panel. */
   const askChat = useCallback(
     (text: string) => {
@@ -405,7 +418,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}
         {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
         {multi && <PasswordDialog role={session.user.role} open={showing("password")} onClose={closePanel} />}
-        <NoticeCard notices={notices} />
+        <NoticeToasts notices={notices} />
         <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
         <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
         {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}

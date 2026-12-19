@@ -71,10 +71,11 @@ export function useChat(onError: (message: string) => void) {
       } while (asked !== changes.current);
       setConversations(list);
       syncWorking(list.filter((c) => c.working).map((c) => c.id));
-    } catch (e) {
-      onError((e as Error).message);
+    } catch {
+      // Se lee sola (al entrar, al terminar un turno, con cada sondeo): si falla se conserva la última, sin avisar. Lo
+      // que la persona hizo y falló ya lo avisa quien lo hizo.
     }
-  }, [onError, syncWorking]);
+  }, [syncWorking]);
 
   useEffect(() => {
     void refreshList();

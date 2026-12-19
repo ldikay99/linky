@@ -186,36 +186,8 @@ export function Overlay({ open, onClose, children, kind = "modal", label }: { op
   );
 }
 
-// ---- avisos flotantes
-type Toast = { id: number; tone: "info" | "ok" | "error"; text: string };
-const ToastCtx = createContext<(tone: Toast["tone"], text: string) => void>(() => undefined);
-export const useToast = () => useContext(ToastCtx);
-
-export function ToastProvider({ children }: { children: ReactNode }) {
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  const push = useCallback((tone: Toast["tone"], text: string) => {
-    const id = Date.now() + Math.random();
-    // El mismo aviso pulsado otra vez reemplaza al anterior en vez de apilarse.
-    setToasts((t) => [...t.filter((x) => x.text !== text).slice(-3), { id, tone, text }]);
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), tone === "error" ? 7000 : 4200);
-  }, []);
-  return (
-    <ToastCtx.Provider value={push}>
-      {children}
-      {createPortal(
-        <div className="toasts" role="status" aria-live="polite">
-          {toasts.map((t) => (
-            <div key={t.id} className={`toast toast--${t.tone}`}>
-              <Icon name={t.tone === "error" ? "alert" : t.tone === "ok" ? "check" : "info"} size={16} />
-              <span>{t.text}</span>
-            </div>
-          ))}
-        </div>,
-        document.body,
-      )}
-    </ToastCtx.Provider>
-  );
-}
+// ---- avisos flotantes (ui/toasts.tsx)
+export { ToastProvider, useToast, useToaster, type ToastOptions, type ToastTone } from "./toasts";
 
 // ---- confirmaciones (todo lo que borra o desvincula pasa por aquí)
 /** `blocked`: la acción no se puede hacer ahora; el mensaje dice por qué y el botón de confirmar queda inactivo. */
