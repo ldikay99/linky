@@ -8,7 +8,7 @@
 import type { FastifyInstance } from "fastify";
 import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "../../shared/criteria.js";
 import { leadsTeam, roleCan, type Tenancy } from "../../shared/roles.js";
-import { WorkSchemas, automationSchema, type AutomationDraft, type AutomationInput, type AutomationTemplate, type TemplateGap, type TemplatesView, TEMPLATE_ICONS } from "../../shared/work.js";
+import { WorkSchemas, automationSchema, type AutomationDraft, type AutomationInput, type AutomationTemplate, type StepKind, type TemplateGap, type TemplatesView, TEMPLATE_ICONS } from "../../shared/work.js";
 import type { Ai } from "../ai/providers.js";
 import { expected } from "../errors.js";
 import { parse } from "../http.js";
@@ -26,28 +26,57 @@ const GONE = "Esa plantilla ya no existe.";
 const MAX_PER_USER = 60;
 const SYNC_MS = 5 * 60_000;
 
-/** Las de fábrica: puntos de partida que sirven a cualquiera, listos para usar con un clic. */
+/** Las de fábrica: puntos de partida que sirven a cualquiera. «Usar» abre el editor ya lleno con ellas. */
 export const FACTORY: Factory[] = [
   {
     id: "arrancar",
     icono: "play",
     titulo: "Arrancar mis Tasks del día",
     texto: "Cada mañana pasa a En curso las que empiezan hoy.",
-    draft: { nombre: "Arrancar mis Tasks del día", cuando: { ...week, hora: "08:30" }, hacer: { tipo: "azure", que: { filtro: { tipo: "task", estado: "planeado", fecha: "inicia_hoy", persona: "yo" } }, cambios: { estado: "en_curso" } } },
+    draft: { nombre: "Arrancar mis Tasks del día", cuando: { ...week, hora: "08:30" }, si: { tipo: "task", estados: ["planeado"], fecha: "inicia_hoy", persona: "yo" }, pasos: [{ tipo: "estado", a: "en_curso" }] },
+  },
+  {
+    id: "entregar-dia",
+    icono: "check",
+    titulo: "Entregar las Tasks del día con aviso",
+    texto: "A las 17:30, las que entregan hoy pasan a Entregado con su evidencia y te avisa.",
+    draft: {
+      nombre: "Entregar las Tasks del día",
+      cuando: { ...week, hora: "17:30" },
+      si: { tipo: "task", estados: ["en_curso"], fecha: "entrega_hoy", persona: "yo" },
+      pasos: [
+        { tipo: "entregar", evidencia: "Artefactos: {titulo}" },
+        { tipo: "recordar", texto: "Entregué {numero} «{titulo}»: revisa que la evidencia y las horas reales estén completas." },
+      ],
+    },
+  },
+  {
+    id: "vencida",
+    icono: "bell",
+    titulo: "Avisarme si una Task se vence",
+    texto: "Cuando una Task tuya pase su entrega planeada sin entregar (regla A1), te avisa.",
+    draft: { nombre: "Avisarme si una Task se vence", cuando: { tipo: "regla", reglas: ["A1"] }, pasos: [{ tipo: "recordar", texto: "La Task {numero} «{titulo}» se venció: entrégala o cambia su fecha." }] },
+  },
+  {
+    id: "evidencia",
+    icono: "bell",
+    titulo: "Avisarme si falta evidencia",
+    texto: "Cuando una Task entregada quede sin evidencia (regla E1), te avisa para que la subas.",
+    draft: { nombre: "Avisarme si falta evidencia", cuando: { tipo: "regla", reglas: ["E1"] }, pasos: [{ tipo: "recordar", texto: "A la Task {numero} «{titulo}» le falta la evidencia: sube un enlace o una captura." }] },
   },
   {
     id: "entregar",
     icono: "check",
     titulo: "Recordarme entregar",
     texto: "A las 17:00, para cerrar el día con las Tasks al día.",
-    draft: { nombre: "Recordarme entregar", cuando: { ...week, hora: "17:00" }, hacer: { tipo: "recordar", texto: "Revisa las Tasks con entrega hoy: sube la evidencia y pásalas a Entregado." } },
+    draft: { nombre: "Recordarme entregar", cuando: { ...week, hora: "17:00" }, pasos: [{ tipo: "recordar", texto: "Revisa las Tasks con entrega hoy: sube la evidencia y pásalas a Entregado." }] },
   },
   {
     id: "registrar",
     icono: "bell",
     titulo: "Recordarme registrar el día",
     texto: "Antes de salir, para dejar Ripor y Azure completos.",
-    draft: { nombre: "Recordarme registrar el día", cuando: { ...week, hora: "17:30" }, hacer: { tipo: "recordar", texto: "Registra tu día en Ripor y deja Azure al día." } },
+    draft: { nombre: "Recordarme registrar el día", cuando: { ...week, hora: "17:30" }, pasos: [{ tipo: "recordar", texto: "Registra tu día en Ripor y deja Azure al día." }] },
   },
   {
     id: "resumen",
@@ -55,14 +84,27 @@ export const FACTORY: Factory[] = [
     titulo: "Resumen del sprint los lunes",
     texto: "Linky te dice cómo va y qué tienes para la semana.",
     ai: true,
-    draft: { nombre: "Resumen del sprint", cuando: { tipo: "semanal", dias: [1], hora: "08:00", saltarFestivos: true }, hacer: { tipo: "pedido", texto: "Dime cómo va mi sprint: qué entregué, qué tengo en curso, qué está atrasado y qué me toca esta semana. Sin cambiar nada." } },
+    draft: { nombre: "Resumen del sprint", cuando: { tipo: "semanal", dias: [1], hora: "08:00", saltarFestivos: true }, pasos: [{ tipo: "pedido", texto: "Dime cómo va mi sprint: qué entregué, qué tengo en curso, qué está atrasado y qué me toca esta semana. Sin cambiar nada." }] },
   },
   {
     id: "plan",
     icono: "sheet",
     titulo: "Mantener mi pestaña del plan",
     texto: "Cuando cambian tus Tasks, Linky pone al día tu pestaña del plan del área.",
-    draft: { nombre: "Mantener mi pestaña del plan", cuando: { tipo: "cambio", objeto: "task", persona: "yo" }, hacer: { tipo: "plan" } },
+    draft: { nombre: "Mantener mi pestaña del plan", cuando: { tipo: "cambio", objeto: "task", persona: "yo" }, pasos: [{ tipo: "plan" }] },
+  },
+  {
+    id: "clonar",
+    icono: "boards",
+    titulo: "Clonar mis HU al iniciar el sprint",
+    texto: "El primer día de cada sprint, las HU que siguen abiertas del sprint anterior pasan al nuevo con sus Tasks pendientes.",
+    leader: true,
+    draft: {
+      nombre: "Clonar mis HU al iniciar el sprint",
+      cuando: { tipo: "sprint", momento: "inicia", hora: "08:00" },
+      si: { tipo: "hu", estados: ["planeado", "en_curso"], persona: "yo", sprint: "anterior" },
+      pasos: [{ tipo: "clonar_hu", sprint: "actual", conTasks: true }],
+    },
   },
   {
     id: "solicitudes",
@@ -72,7 +114,7 @@ export const FACTORY: Factory[] = [
     leader: true,
     ai: true,
     multi: true,
-    draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" } },
+    draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, pasos: [{ tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" }] },
   },
   {
     id: "pestanas",
@@ -80,7 +122,7 @@ export const FACTORY: Factory[] = [
     titulo: "Crear las pestañas del plan",
     texto: "Cada mañana, la pestaña de quien llegue a tu equipo, desde la pestaña modelo.",
     leader: true,
-    draft: { nombre: "Crear las pestañas del plan", cuando: { ...week, hora: "07:30" }, hacer: { tipo: "pestanas" } },
+    draft: { nombre: "Crear las pestañas del plan", cuando: { ...week, hora: "07:30" }, pasos: [{ tipo: "pestanas" }] },
   },
   {
     id: "revision",
@@ -88,7 +130,7 @@ export const FACTORY: Factory[] = [
     titulo: "Revisión Azure del equipo",
     texto: "Cada mañana, el mensaje de cada persona y las listas para cerrar.",
     leader: true,
-    draft: { nombre: "Revisión Azure del equipo", cuando: { ...week, hora: "08:00" }, hacer: { tipo: "revision" } },
+    draft: { nombre: "Revisión Azure del equipo", cuando: { ...week, hora: "08:00" }, pasos: [{ tipo: "revision" }] },
   },
 ];
 
@@ -192,9 +234,9 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   /** «Guardar como plantilla» una automatización propia. */
   async function fromAutomation(u: UserRow, automationId: string, titulo?: string, compartir = false): Promise<AutomationTemplate> {
     const a = await automations.one(u, automationId);
-    const { nombre, cuando, hacer, sinPreguntar, desde, hasta } = a;
-    const draft = automationSchema.parse({ nombre, cuando, hacer, sinPreguntar, desde, hasta, activa: true });
-    return create(u, { titulo: titulo?.trim() || nombre, texto: "", icono: ICON_OF[hacer.tipo] ?? "bolt", draft, compartida: compartir });
+    const { nombre, cuando, si, pasos, sinPreguntar, desde, hasta } = a;
+    const draft = automationSchema.parse({ nombre, cuando, si, pasos, sinPreguntar, desde, hasta, activa: true });
+    return create(u, { titulo: titulo?.trim() || nombre, texto: "", icono: ICON_OF[pasos[0].tipo] ?? "bolt", draft, compartida: compartir });
   }
 
   async function update(u: UserRow, id: string, body: Omit<TemplateBody, "compartida">): Promise<AutomationTemplate> {
@@ -272,4 +314,4 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
 }
 
 /** El ícono que le toca a una plantilla guardada desde una automatización. */
-const ICON_OF: Partial<Record<AutomationInput["hacer"]["tipo"], Icon>> = { recordar: "bell", azure: "boards", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", plan: "sheet", pestanas: "sheet" };
+const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards" };

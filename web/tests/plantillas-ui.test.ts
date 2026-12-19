@@ -107,7 +107,7 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     await lead.panel.getByRole("heading", { name: "Nueva automatización" }).waitFor();
     await lead.panel.getByText("Desde la plantilla «Recordarme entregar»").waitFor();
     expect(await lead.panel.getByLabel("Texto del aviso").inputValue()).toMatch(/sube la evidencia/);
-    expect(await lead.panel.getByLabel("Hora").inputValue()).toBe("17:00");
+    expect(await lead.panel.locator(".flow-sentence").innerText()).toMatch(/^De lunes a viernes a las 17:00, menos festivos → Recordarte: Revisa las Tasks/);
     // Aún no se crea nada: queda al guardar.
     expect(await a.store.automations(camila.user.id)).toEqual([]);
     await lead.panel.getByText("Desde la plantilla «Recordarme entregar»").scrollIntoViewIfNeeded();
@@ -172,8 +172,8 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     await member.panel.getByText("Elige un día.").waitFor();
     await member.page.locator(".toast").first().waitFor({ state: "detached" }).catch(() => undefined);
     await shot(member.page, "linky-plantillas-6-falta-el-dia");
-    await member.panel.getByLabel("Día").fill("2031-03-05");
-    await member.panel.getByLabel("Hora").fill("10:00");
+    await member.panel.getByLabel("Día", { exact: true }).fill("2031-03-05");
+    await member.panel.getByLabel("Hora", { exact: true }).fill("10:00");
     await member.panel.getByRole("button", { name: "Guardar y activar" }).click();
     await member.panel.locator(".auto:not(.auto--template)", { hasText: "Entregar el informe" }).waitFor();
     expect((await a.store.automations(jonathan.user.id)).find((x) => x.body.nombre === "Entregar el informe")?.body.cuando).toMatchObject({ dia: "2031-03-05", hora: "10:00" });

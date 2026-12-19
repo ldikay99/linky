@@ -5,7 +5,8 @@
 import { z } from "zod";
 import type { ApprovalCard } from "../../shared/protocol.js";
 import { firstError } from "../../shared/schemas.js";
-import { WorkSchemas, automationSchema } from "../../shared/work.js";
+import { flowSentence } from "../../shared/flowWords.js";
+import { WorkSchemas, automationFlowSchema, automationSchema } from "../../shared/work.js";
 import { expected, isExpected } from "../errors.js";
 import type { UserRow } from "../store/db.js";
 import type { Work } from "../work/index.js";
@@ -20,7 +21,7 @@ export type WorkCard = ApprovalCard & { key: string; backing: { ask: string | nu
 const str = (description: string) => ({ type: "string", description });
 const object = (properties: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties, required, additionalProperties: false });
 const automationJson = (() => {
-  const { $schema: _s, ...json } = z.toJSONSchema(automationSchema, { io: "input", unrepresentable: "any" }) as Record<string, unknown> & { properties: Record<string, unknown> };
+  const { $schema: _s, ...json } = z.toJSONSchema(automationFlowSchema, { io: "input", unrepresentable: "any" }) as Record<string, unknown> & { properties: Record<string, unknown> };
   return { ...json, properties: { id: str("ID de la que se cambia (vacío = una nueva). Al cambiarla, manda la automatización completa."), ...json.properties } };
 })();
 
@@ -32,6 +33,7 @@ export const WORK_LABELS: Record<string, string> = {
   automatizacion_borrar: "Borrando la automatización",
   automatizacion_ejecutar: "Ejecutando la automatización",
   automatizacion_permitir: "Decidiendo lo que espera tu permiso",
+  automatizacion_probar: "Viendo qué haría la automatización",
   plantillas: "Revisando las plantillas",
   plantilla_usar: "Creando la automatización desde la plantilla",
   plantilla_guardar: "Guardando la plantilla",
@@ -65,10 +67,20 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
   {
     name: "automatizacion_guardar",
     description:
-      "Crea o cambia una automatización: algo que Linky hace solo, en un día y hora, ciertos días de la semana, cuando una HU o Task cambia de estado (cuando.tipo cambio; las que cambiaron son a las que se aplica, sin que) o cuando llega una solicitud del equipo (líder). " +
-      "Puede recordar algo, cambiar HU y Tasks (elegidas por id, o las que cumplan un filtro el día que corra), escribir en una hoja de cálculo vinculada sin IA (hoja: en las filas donde una columna contenga {numero} o {titulo} de cada HU o Task, poner valores), correr un pedido al asistente o convertir solicitudes en HU, o en Tasks de una HU que ya existe (criteriosTask), con los criterios del líder. " +
-      "sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle.",
+      "Crea o cambia una automatización: un flujo Cuando → Si → Entonces. cuando: una_vez, semanal, cambio (una HU o Task pasa a un estado), nueva (le asignan o aparece una), sprint (empieza o termina), regla (una Task empieza a incumplir A1, A4, E1…) o solicitud (líder). " +
+      "si: a cuáles HU o Tasks (ids elegidos, o tipo, estados, persona, sprint, etiqueta, título y fecha: inicia_hoy, entrega_hoy, vencidas); con cambio, nueva o regla filtra las que lo dispararon; con hora o sprint son las que cumplan ese día y hace falta al menos una condición. " +
+      "pasos: una o varias acciones en orden (estado, entregar, asignar, mover, fechas, crear_task, crear_hu, clonar_hu, comentar, etiquetar, cerrar, plan, hoja, pestanas, recordar, mensaje, revision, pedido, solicitud). En los textos, {numero}, {titulo}, {estado}, {persona} y {hu} son los de cada HU o Task. " +
+      "Usa ids reales. sinPreguntar (y modo crear en las solicitudes) solo si la persona dijo que se haga sin volver a preguntarle. Antes de guardar, automatizacion_probar muestra qué haría.",
     schema: automationJson,
+  },
+  {
+    name: "automatizacion_probar",
+    description: "Lo que haría ahora una automatización (la misma forma que automatizacion_guardar, sin id): qué HU o Tasks tocaría y cómo, con vistas previas reales que se descartan. No escribe nada.",
+    schema: (() => {
+      const { properties, ...rest } = automationJson;
+      const { id: _id, ...props } = properties;
+      return { ...rest, properties: props };
+    })(),
   },
   { name: "automatizacion_borrar", description: "Borra una automatización de la persona. Para pausarla, automatizacion_guardar con activa en false.", schema: object({ id: str("ID de la automatización.") }, ["id"]) },
   { name: "automatizacion_ejecutar", description: "Corre ahora una automatización de la persona, sin esperar su hora. Un cambio en Azure pide permiso igual que a su hora.", schema: object({ id: str("ID de la automatización.") }, ["id"]) },
@@ -139,7 +151,7 @@ export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise
         ok: true,
         text: JSON.stringify({
           zona: all.zona,
-          automatizaciones: list.map(({ vistas, ...a }) => ({ ...a, cuandoEnPalabras: whenText(a.cuando), proxima: a.proxima ? new Date(a.proxima).toISOString() : null, items: vistas })),
+          automatizaciones: list.map(({ vistas, ...a }) => ({ ...a, enPalabras: flowSentence(a, (d) => d), cuandoEnPalabras: whenText(a.cuando), proxima: a.proxima ? new Date(a.proxima).toISOString() : null, items: vistas })),
           ...(esperan.length ? { esperanPermiso: esperan.map((r) => ({ ejecucion: r.id, automatizacion: r.automatizacion, porque: r.porque, detalle: r.detalle, ...(r.persona ? { persona: r.persona } : {}) })) } : {}),
           ...(historial ? { historial } : {}),
         }),
@@ -154,6 +166,12 @@ export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise
           plantillas: v.plantillas.map((t) => ({ id: t.id, origen: t.origen, titulo: t.titulo, texto: t.texto, queHace: describe(automationSchema.parse(t.draft)).slice(1), ...(t.de ? { de: t.de } : {}), ...(t.compartida ? { compartida: true } : {}), ...(t.falta.length ? { falta: t.falta } : {}), ...(t.usada ? { yaLaUsa: true } : {}) })),
         }),
       };
+    }
+    if (name === "automatizacion_probar") {
+      const { id: _id, ...rest } = input;
+      const p = automationSchema.safeParse(rest);
+      if (!p.success) return { ok: false, text: `${p.error.issues[0].path.join(".")}: ${firstError(p.error)}` };
+      return { ok: true, text: JSON.stringify({ enPalabras: flowSentence(p.data, (d) => d), ...(await work.automations.simulate(user, p.data)) }) };
     }
     if (name === "automatizacion_ejecutar") {
       const r = await work.automations.runNow(user, String(input.id ?? ""));
@@ -184,7 +202,7 @@ export async function workCard(name: string, input: Input, ctx: Ctx): Promise<Wo
     }
     if (name === "plantilla_usar") {
       const { template, input: draft } = await work.templates.draftFor(user, String(input.id ?? ""), extraOf(input));
-      return { title: `Usar plantilla: ${template.titulo}`, summary: describe(draft, await work.automations.names()), key: `plantilla:${template.id}`, backing: { ask: work.automations.unattended(draft) ? `Después escribirá en ${draft.hacer.tipo === "hoja" ? "la hoja" : "Azure"} sin volver a preguntarte.` : null } };
+      return { title: `Usar plantilla: ${template.titulo}`, summary: describe(draft, await work.automations.names()), key: `plantilla:${template.id}`, backing: { ask: work.automations.unattended(draft) ? `Después escribirá en ${work.automations.unattendedWhere(draft)} sin volver a preguntarte.` : null } };
     }
     if (name === "plantilla_guardar") {
       const a = await work.automations.one(user, String(input.automatizacion ?? ""));
@@ -209,7 +227,7 @@ export async function workCard(name: string, input: Input, ctx: Ctx): Promise<Wo
     const p = automationSchema.safeParse(rest);
     if (!p.success) return blocked(`${p.error.issues[0].path.join(".")}: ${firstError(p.error)}`);
     if (id) await work.automations.one(user, String(id));
-    return { title: id ? "Cambiar automatización" : title, summary: describe(p.data, await work.automations.names()), key: `automatizacion:${String(id || p.data.nombre.toLowerCase())}`, backing: { ask: work.automations.unattended(p.data) ? `Después escribirá en ${p.data.hacer.tipo === "hoja" ? "la hoja" : "Azure"} sin volver a preguntarte.` : null } };
+    return { title: id ? "Cambiar automatización" : title, summary: describe(p.data, await work.automations.names()), key: `automatizacion:${String(id || p.data.nombre.toLowerCase())}`, backing: { ask: work.automations.unattended(p.data) ? `Después escribirá en ${work.automations.unattendedWhere(p.data)} sin volver a preguntarte.` : p.data.pasos.some((x) => x.tipo === "mensaje") ? "Les escribirá a otras personas." : null } };
   } catch (e) {
     return blocked(message(e));
   }
@@ -249,7 +267,13 @@ export async function applyWork(name: string, input: Input, ctx: Ctx): Promise<O
     const p = automationSchema.safeParse(rest);
     if (!p.success) return { ok: false, text: firstError(p.error) };
     const a = await work.automations.save(user, p.data, id ? String(id) : undefined);
-    const next = a.proxima ? `Próxima vez: ${new Intl.DateTimeFormat("es-CO", { timeZone: (await work.automations.list(user)).zona, dateStyle: "full", timeStyle: "short" }).format(a.proxima)}` : a.cuando.tipo === "solicitud" ? "Activa: corre cuando llegue una solicitud" : "Pausada";
+    const next = !a.activa
+      ? "Pausada"
+      : a.proxima
+        ? `Próxima vez: ${new Intl.DateTimeFormat("es-CO", { timeZone: (await work.automations.list(user)).zona, dateStyle: "full", timeStyle: "short" }).format(a.proxima)}`
+        : a.cuando.tipo === "solicitud"
+          ? "Activa: corre cuando llegue una solicitud"
+          : "Activa: corre cuando pase lo que dice su «Cuando»";
     return { ok: true, text: JSON.stringify({ id: a.id, nombre: a.nombre, siguiente: next }), outcome: ["Guardada", next] };
   } catch (e) {
     return { ok: false, text: message(e) };

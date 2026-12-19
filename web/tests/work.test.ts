@@ -58,8 +58,9 @@ describe("cuándo corre", () => {
     expect(bad({ hacer: { tipo: "azure", que: { filtro: { estado: "planeado", fecha: "inicia_hoy" } }, cambios: { estado: "en_curso" } } })).toBe(true);
     expect(inWords(parse({ ...remind, sinPreguntar: true, cuando: { tipo: "semanal", dias: [1, 2, 3, 4, 5], hora: "08:30" }, hacer: { tipo: "azure", que: { filtro: { estado: "planeado", fecha: "inicia_hoy" } }, cambios: { estado: "en_curso" } } }))).toEqual([
       "Cerrar el día",
-      "De lunes a viernes a las 08:30, menos los festivos",
-      "Las Tasks propias en Planeado que empiezan ese día: pasar a En curso",
+      "De lunes a viernes a las 08:30, menos festivos",
+      "Si: tus Tasks planeadas que empiezan ese día",
+      "Pasarlas a «En curso»",
       "Se aplica sin volver a preguntar",
     ]);
   });

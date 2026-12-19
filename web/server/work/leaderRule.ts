@@ -9,7 +9,7 @@
 import type { LanguageModel } from "ai";
 import type { AzureApplied } from "../../shared/protocol.js";
 import { roleCan } from "../../shared/roles.js";
-import type { RunStatus } from "../../shared/work.js";
+import type { AutomationStep, RunStatus } from "../../shared/work.js";
 import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import type { Ai } from "../ai/providers.js";
 import { isExpected } from "../errors.js";
@@ -24,6 +24,11 @@ import { inForce } from "./when.js";
 /** Cuántas veces se le pregunta a una persona por la misma solicitud antes de dejársela al líder. */
 const MAX_ASKS = 4;
 const nameOf = (u: UserRow) => u.name || u.email || "la persona";
+/** El paso «atender la solicitud» de una automatización (va solo, con «cuando llegue una solicitud»). */
+export const requestStep = (a: AutomationRow): Extract<AutomationStep, { tipo: "solicitud" }> | null => {
+  const p = a.body.pasos.find((x) => x.tipo === "solicitud");
+  return p?.tipo === "solicitud" ? p : null;
+};
 
 export type RuleDeps = {
   store: Store;
@@ -48,14 +53,17 @@ export function leaderRule(deps: RuleDeps) {
   /** La regla activa y vigente para esta persona: primero la que la nombra, luego la de todo el equipo. */
   async function ruleFor(leader: UserRow, from: UserRow): Promise<AutomationRow | null> {
     if (!roleCan(leader.role).teamView) return null;
-    const rules = (await store.automations(leader.id)).flatMap((a) => (a.body.activa && a.body.hacer.tipo === "solicitud" && inForce(a.body, deps.now()) ? [{ a, personas: a.body.hacer.personas }] : []));
+    const rules = (await store.automations(leader.id)).flatMap((a) => {
+      const step = requestStep(a);
+      return a.body.activa && step && inForce(a.body, deps.now()) ? [{ a, personas: step.personas }] : [];
+    });
     return (rules.find((r) => r.personas.includes(from.id)) ?? rules.find((r) => !r.personas.length))?.a ?? null;
   }
 
   async function attend(leader: UserRow, from: UserRow, request: RequestRow): Promise<void> {
     const a = await ruleFor(leader, from);
-    if (!a || a.body.hacer.tipo !== "solicitud") return;
-    const rule = a.body.hacer;
+    const rule = a && requestStep(a);
+    if (!a || !rule) return;
     const finish = async (status: RunStatus, body: RunBody, quiet = false) => {
       const run = await store.addRun(leader.id, a.id, status, { personId: from.id, requestId: request.id, ...body });
       await store.audit(leader.id, "automation.request", status);
@@ -129,7 +137,7 @@ export function leaderRule(deps: RuleDeps) {
     const made = r.resultados.flatMap((x) => (x.ok && x.id ? [x.id] : []));
     // Sus reglas dejan crear la pestaña del plan de quien pide: si aún no tiene, la recibe.
     const rule = made.length && deps.ensureTab ? await ruleFor(leader, from) : null;
-    if (rule?.body.hacer.tipo === "solicitud" && rule.body.hacer.reglas.puede.pestana) {
+    if (rule && requestStep(rule)?.reglas.puede.pestana) {
       const tab = await deps.ensureTab!(leader, from).catch(() => null);
       if (tab) await people.sendAuto(leader, from, `Tu líder te creó tu pestaña «${tab}» en el plan del área: Linky la mantiene con tus HU y Tasks.`);
     }
@@ -165,8 +173,8 @@ export function leaderRule(deps: RuleDeps) {
   people.incoming.attends = async (leader, from) => Boolean(await ruleFor(leader, from));
   people.incoming.rules = async (leader, from) => {
     const a = await ruleFor(leader, from);
-    if (a?.body.hacer.tipo !== "solicitud") return null;
-    const h = a.body.hacer;
+    const h = a && requestStep(a);
+    if (!a || !h) return null;
     return { automatizacion: a.body.nombre, criterios: h.criterios, criteriosTask: h.criteriosTask, modo: h.modo, sprint: h.sprint, etiquetas: h.etiquetas, reglas: h.reglas };
   };
   people.incoming.request = (leader, from, request) => inOrder(leader.id, () => attend(leader, from, request));

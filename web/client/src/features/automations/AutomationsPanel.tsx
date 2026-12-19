@@ -17,12 +17,15 @@ import { NotifyOffer, ago } from "../notices/Notices";
 import type { Notices } from "../notices/useNotices";
 import { AutomationEditor } from "./AutomationEditor";
 import { ReviewMessage } from "../reports/ReviewPanel";
-import { toForm, type Form } from "./form";
+import { toDraft, type Draft } from "./form";
 import { TemplateList, type TemplateActions } from "./TemplateList";
 import type { Automations } from "./useAutomations";
-import { RUN_LABEL, doWords, nextWords, whenWords } from "./words";
+import { RUN_LABEL, flowWords, nextWords } from "./words";
 
-const clean = (a: Automation): AutomationDraft => ({ nombre: a.nombre, cuando: a.cuando, hacer: a.hacer, activa: a.activa, sinPreguntar: a.sinPreguntar, desde: a.desde, hasta: a.hasta });
+const clean = (a: Automation): Draft => toDraft({ nombre: a.nombre, cuando: a.cuando, si: a.si, pasos: a.pasos, activa: a.activa, sinPreguntar: a.sinPreguntar, desde: a.desde, hasta: a.hasta });
+/** ¿Se corre a mano? Las de un disparador de Azure o de solicitudes corren solas, salvo mantener el plan. */
+const manual = (a: Automation) => (["cambio", "nueva", "regla", "solicitud"].includes(a.cuando.tipo) ? a.pasos.every((p) => p.tipo === "plan") : true);
+const ATTENTIVE: Partial<Record<Automation["cuando"]["tipo"], string>> = { solicitud: "Atenta a las solicitudes", cambio: "Atenta a los cambios de estado", nueva: "Atenta a lo nuevo", regla: "Atenta a las reglas del área" };
 
 function RunDetail({ run, onOpenChat }: { run: AutomationRun; onOpenChat: (id: string) => void }) {
   return (
@@ -139,12 +142,10 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
           </span>
         </label>
       </header>
-      <p className="auto__what">
-        <strong>{whenWords(a.cuando)}.</strong> {doWords(a.hacer).replace(/\.+$/, "")}.
-      </p>
+      <p className="auto__what">{flowWords(a)}</p>
       <footer className="auto__foot">
         <span className="muted small">
-          {!a.activa ? "En pausa" : a.proxima ? `Próxima: ${nextWords(a.proxima)}` : a.cuando.tipo === "solicitud" ? "Atenta a las solicitudes" : a.cuando.tipo === "cambio" ? "Atenta a los cambios de estado" : "Sin más fechas"}
+          {!a.activa ? "En pausa" : a.proxima ? `Próxima: ${nextWords(a.proxima)}` : (ATTENTIVE[a.cuando.tipo] ?? "Sin más fechas")}
           {a.sinPreguntar && " · Sin preguntar"}
         </span>
         {last && (
@@ -153,7 +154,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
           </button>
         )}
         <span className="auto__actions">
-          {a.cuando.tipo !== "solicitud" && (a.cuando.tipo !== "cambio" || a.hacer.tipo === "plan") && <IconButton icon="play" size="sm" label="Ejecutar ahora" disabled={running} onClick={actions.onRun} />}
+          {manual(a) && <IconButton icon="play" size="sm" label="Ejecutar ahora" disabled={running} onClick={actions.onRun} />}
           <span ref={more}>
             <IconButton icon="more" size="sm" label={`Más acciones de ${a.nombre}`} tooltip={false} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((m) => !m)} />
           </span>
@@ -169,7 +170,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
  * Lo que se edita: una automatización o, con `plantilla`, una plantilla propia (su descripción e ícono aparte). `desde`: la
  * plantilla que se está usando (al guardar, la automatización queda ligada a ella).
  */
-type Editing = { id: string | null; form: Form; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean } };
+type Editing = { id: string | null; draft: Draft; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean }; vistas?: Automation["vistas"] };
 
 export function AutomationsPanel({
   open,
@@ -218,7 +219,7 @@ export function AutomationsPanel({
     void refresh();
     setWish("");
     setSaveError(null);
-    setEditing(initial ? { id: null, form: toForm(initial) } : null);
+    setEditing(initial ? { id: null, draft: toDraft(initial) } : null);
   }, [open, initial, refresh]);
 
   // Lo que espera permiso, de todas las que tienen algo pendiente.
@@ -288,7 +289,7 @@ export function AutomationsPanel({
     attempt(a.id, async () => {
       const r = await api.runAutomation(a.id);
       // Un recordatorio sale como aviso y lo que espera permiso aparece arriba: solo se dice lo demás.
-      if (a.hacer.tipo === "recordar" || r.estado === "espera") return;
+      if (a.pasos.every((p) => p.tipo === "recordar") || r.estado === "espera") return;
       const said = r.detalle[0] ? `: ${r.detalle[0]}` : "";
       toast(r.estado === "fallida" ? "error" : "ok", r.estado === "corriendo" ? "En marcha: te avisa al terminar." : `${RUN_LABEL[r.estado]}${said.length > 120 ? `${said.slice(0, 120)}…` : said}`);
     });
@@ -301,13 +302,13 @@ export function AutomationsPanel({
   // Plantillas: usar abre el editor lleno con la plantilla (lo que falte se marca ahí); duplicar y editar abren el de la plantilla.
   const templateActions: TemplateActions = {
     onUse: (t) => {
-      const form = toForm({ ...t.draft, nombre: t.draft.nombre || t.titulo, activa: true });
+      const draft = toDraft({ ...t.draft, nombre: t.draft.nombre || t.titulo, activa: true });
       // Una que corre una vez y su hora ya pasó: el día queda por elegir.
-      if (t.falta.length) form.dia = "";
-      edit({ id: null, form, desde: { id: t.id, titulo: t.titulo, falta: t.falta.length > 0 } });
+      if (t.falta.length && draft.cuando.tipo === "una_vez") draft.cuando = { ...draft.cuando, dia: "" };
+      edit({ id: null, draft, desde: { id: t.id, titulo: t.titulo, falta: t.falta.length > 0 } });
     },
-    onDuplicate: (t) => edit({ id: null, form: toForm({ ...t.draft, nombre: `${t.titulo} (copia)` }), plantilla: { texto: t.texto, icono: t.icono } }),
-    onEdit: (t) => edit({ id: t.id, form: toForm({ ...t.draft, nombre: t.titulo }), plantilla: { texto: t.texto, icono: t.icono } }),
+    onDuplicate: (t) => edit({ id: null, draft: toDraft({ ...t.draft, nombre: `${t.titulo} (copia)` }), plantilla: { texto: t.texto, icono: t.icono } }),
+    onEdit: (t) => edit({ id: t.id, draft: toDraft({ ...t.draft, nombre: t.titulo }), plantilla: { texto: t.texto, icono: t.icono } }),
     onShare: (t, compartir) =>
       void attempt(t.id, async () => {
         await api.shareTemplate(t.id, compartir);
@@ -345,8 +346,10 @@ export function AutomationsPanel({
         <div className="sheet__body">
           {editing ? (
             <AutomationEditor
-              form={editing.form}
-              onForm={(form) => setEditing({ ...editing, form })}
+              key={editing.id ?? editing.desde?.id ?? "nueva"}
+              draft={editing.draft}
+              onDraft={(draft) => setEditing({ ...editing, draft })}
+              picked={editing.vistas}
               editing={editing.id !== null}
               session={session}
               team={team}
@@ -370,7 +373,7 @@ export function AutomationsPanel({
                 </section>
               )}
               <div className="auto-new">
-                <Button variant="primary" icon="plus" onClick={() => edit({ id: null, form: toForm(null) })}>
+                <Button variant="primary" icon="plus" onClick={() => edit({ id: null, draft: toDraft(null) })}>
                   Nueva automatización
                 </Button>
               </div>
@@ -382,7 +385,7 @@ export function AutomationsPanel({
                     if (wish.trim()) onAsk(`Crea una automatización: ${wish.trim()}`);
                   }}
                 >
-                  <TextArea rows={2} maxLength={2000} value={wish} onChange={(e) => setWish(e.target.value)} aria-label="Describe la automatización" placeholder="O descríbela: el viernes a las 5 pasa a Entregado las Tasks que terminé" />
+                  <TextArea rows={2} maxLength={2000} value={wish} onChange={(e) => setWish(e.target.value)} aria-label="Describe la automatización" placeholder="O descríbela: cada viernes a las 5, entrega mis Tasks en curso que vencen hoy y pon 2 en mi pestaña" />
                   <Button size="sm" type="submit" icon="chat" disabled={!wish.trim()}>
                     Que Linky la cree
                   </Button>
@@ -407,8 +410,8 @@ export function AutomationsPanel({
                         focused={a.id === focusId || a.id === made}
                         running={busy === a.id || a.ultima?.estado === "corriendo"}
                         actions={{
-                          onEdit: () => edit({ id: a.id, form: toForm(clean(a), a.vistas) }),
-                          onCopy: () => edit({ id: null, form: toForm({ ...clean(a), nombre: `${a.nombre} (copia)`, sinPreguntar: false }, a.vistas) }),
+                          onEdit: () => edit({ id: a.id, draft: clean(a), vistas: a.vistas }),
+                          onCopy: () => edit({ id: null, draft: { ...clean(a), nombre: `${a.nombre} (copia)`, sinPreguntar: false }, vistas: a.vistas }),
                           onTemplate: () =>
                             void attempt(a.id, async () => {
                               const t = await api.templateFrom(a.id);

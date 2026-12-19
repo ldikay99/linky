@@ -8,7 +8,7 @@ import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { ReviewSettings, TeamReviewView } from "../../shared/review";
 import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
 import type { GridHit, PageInfo } from "../../shared/fileView";
-import type { Automation, AutomationDraft, AutomationRun, AutomationTemplate, AutomationsView, TemplatesView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
+import type { Automation, AutomationDraft, AutomationPreview, AutomationRun, AutomationTemplate, AutomationsView, TemplatesView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import type { BridgeSetup, BridgeStatus, BrowserLap, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
@@ -263,6 +263,7 @@ export const api = {
   updateTemplate: (id: string, t: { titulo: string; texto: string; icono: AutomationTemplate["icono"]; draft: AutomationDraft }) => request<AutomationTemplate>("PUT", `/api/automation-templates/${encodeURIComponent(id)}`, t),
   deleteTemplate: (id: string) => request<{ ok: true }>("DELETE", `/api/automation-templates/${encodeURIComponent(id)}`),
   shareTemplate: (id: string, compartir: boolean) => request<AutomationTemplate>("POST", `/api/automation-templates/${encodeURIComponent(id)}/share`, { compartir }),
+  previewAutomation: (d: AutomationDraft) => request<AutomationPreview>("POST", "/api/automations/preview", d),
   useTemplate: (id: string, extra: { dia?: string; hora?: string; draft?: AutomationDraft } = {}) => request<Automation>("POST", `/api/automation-templates/${encodeURIComponent(id)}/use`, extra),
   decideRun: (runId: string, decision: "aplicar" | "descartar") => request<AutomationRun>("POST", `/api/automations/runs/${runId}`, { decision }),
   notices: () => request<NoticesView>("GET", "/api/notices"),

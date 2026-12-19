@@ -369,7 +369,8 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
     setDetail(null);
     onSchedule({
       nombre: `Pasar ${items.length === 1 ? `#${items[0].id}` : `${items.length} items`} a ${PHASE[estado].toLowerCase()}`,
-      hacer: { tipo: "azure", que: { items: items.map((r) => r.id) }, cambios: { estado } },
+      si: { items: items.map((r) => r.id) },
+      pasos: [{ tipo: "estado", a: estado }],
     });
   };
   const message = (m: AzureMessage) => {

@@ -1007,3 +1007,261 @@
 .talk__rules[open] summary {
   margin-bottom: 0.5rem;
 }
+
+/* ---- Constructor de automatizaciones: Cuando → Si → Entonces, como tarjetas conectadas */
+.flow-editor {
+  gap: 1.125rem;
+}
+.flow-sentence {
+  font-size: var(--fs-md, 0.9375rem);
+  color: var(--text-1);
+}
+.flow {
+  display: grid;
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow-node {
+  position: relative;
+}
+/* La línea que une cada tarjeta con la anterior, con su flecha. */
+.flow-node + .flow-node::before {
+  content: "";
+  position: absolute;
+  top: -1.25rem;
+  left: 1.625rem;
+  width: 2px;
+  height: 1.25rem;
+  background: var(--line-2, var(--line-1));
+}
+.flow-node + .flow-node::after {
+  content: "";
+  position: absolute;
+  top: -0.4375rem;
+  left: calc(1.625rem - 4px);
+  border: 5px solid transparent;
+  border-top-color: var(--line-2, var(--line-1));
+}
+.flow-node__card {
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--line-1) inset;
+}
+.flow-node.is-open .flow-node__card {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+  background: var(--bg-4);
+}
+.flow-node.has-error .flow-node__card {
+  box-shadow: 0 0 0 1px var(--danger, #e5484d) inset;
+}
+.flow-node__top {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding-right: 0.5rem;
+}
+.flow-node__head {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 0.625rem;
+  padding: 0.75rem 0.875rem;
+  text-align: left;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.flow-node__badge {
+  flex: none;
+  min-width: 4.75rem;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--bg-5);
+  font-size: var(--fs-xs, 0.75rem);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  text-align: center;
+  color: var(--text-1);
+}
+.flow-node.is-cuando .flow-node__badge {
+  background: var(--accent);
+  color: var(--accent-ink, #fff);
+}
+.flow-node__icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 2rem;
+  height: 2rem;
+  border-radius: var(--r-sm, 0.5rem);
+  background: var(--bg-5);
+  color: var(--text-1);
+}
+.flow-node__text {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  line-height: 1.4;
+}
+.flow-node__text strong {
+  font-weight: 560;
+  color: var(--text-1);
+}
+.flow-node__text > span {
+  overflow-wrap: anywhere;
+}
+.flow-node__alert {
+  flex: none;
+  color: var(--danger, #e5484d);
+}
+.flow-node__tools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.flow-up svg {
+  transform: rotate(180deg);
+}
+.flow-node__error {
+  margin: 0;
+  padding: 0 0.875rem 0.75rem;
+}
+.flow-node__body {
+  display: grid;
+  gap: 0.875rem;
+  padding: 0.25rem 0.875rem 1rem;
+  border-top: 1px solid var(--line-1);
+  padding-top: 0.875rem;
+}
+.flow-node__what {
+  margin: 0;
+}
+.flow-node.is-add {
+  display: grid;
+  gap: 0.5rem;
+}
+.flow-node.is-add > .btn {
+  justify-self: start;
+  margin-left: 0.5rem;
+}
+.flow-catalog {
+  display: grid;
+  gap: 0.875rem;
+  padding: 0.875rem;
+  border-radius: var(--r-md);
+  background: var(--bg-3);
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.flow-catalog > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.flow-catalog__group {
+  display: grid;
+  gap: 0.375rem;
+}
+.flow-catalog__group h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: var(--fs-xs, 0.75rem);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.flow-catalog__items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.375rem;
+}
+.flow-catalog__item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  padding: 0.625rem 0.75rem;
+  border-radius: var(--r-md);
+  background: var(--bg-4);
+  text-align: left;
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+  color: var(--text-3);
+}
+.flow-catalog__item:hover {
+  background: var(--bg-5);
+}
+.flow-catalog__item svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-1);
+}
+.flow-catalog__item > span {
+  display: grid;
+  gap: 2px;
+}
+.flow-catalog__item strong {
+  font-weight: 560;
+  color: var(--text-1);
+}
+.flow-tokens {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  margin-top: -0.5rem;
+}
+.flow-token {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--bg-5);
+  font-size: var(--fs-xs, 0.75rem);
+  color: var(--text-1);
+}
+.flow-token:hover {
+  box-shadow: 0 0 0 1px var(--accent) inset;
+}
+.flow-triggers {
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+}
+.flow-try {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+.flow-preview {
+  display: grid;
+  gap: 0.5rem;
+  padding: 0.875rem;
+  border-radius: var(--r-md);
+  background: var(--bg-4);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+.flow-preview h4 {
+  display: flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-1);
+}
+.flow-preview p {
+  margin: 0;
+}
+.flow-preview ol {
+  display: grid;
+  gap: 0.5rem;
+  margin: 0;
+  padding-left: 1.25rem;
+}
+.flow-preview ul {
+  margin: 0.25rem 0 0;
+  padding-left: 1rem;
+  color: var(--text-2);
+}

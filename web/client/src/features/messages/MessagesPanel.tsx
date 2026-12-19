@@ -310,7 +310,7 @@ function Conversation({
       onAsk(
         `${person.nombre}${person.correo ? ` (${person.correo})` : ""} me pidió: «${m.texto}»${m.items.length ? `, sobre ${m.items.map((i) => `#${i}`).join(", ")}` : ""}. Prepáralo y, cuando quede en Azure, marca la solicitud como hecha.`,
       ),
-    onAutomate: (m) => onAutomate({ nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: exampleCriteria(m.texto), criteriosTask: EXAMPLE_TASK_CRITERIA } }),
+    onAutomate: (m) => onAutomate({ nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, pasos: [{ tipo: "solicitud", criterios: exampleCriteria(m.texto), criteriosTask: EXAMPLE_TASK_CRITERIA }] }),
   };
 
   return (

@@ -2,13 +2,18 @@
  * Trabajo entre personas y en el tiempo: mensajes, automatizaciones y avisos. Los mismos esquemas validan lo que envía la
  * interfaz, lo que pide el asistente y lo que guarda el servidor.
  *
- * Una automatización es «cuándo» + «qué hacer». Cuándo: un día y hora, ciertos días de la semana, cuando una HU o Task
- * cambia de estado o cuando llega una solicitud del equipo (líder). Qué hacer: recordar algo, cambiar HU y Tasks,
- * escribir en una hoja de cálculo, mantener la pestaña de la persona en el plan del área, crear las pestañas del plan (líder),
- * pedirle algo al asistente, atender la solicitud con los criterios del líder o armar la «Revisión Azure» del equipo.
+ * Una automatización es un flujo de pasos: **Cuando** (el disparador) → **Si** (condiciones opcionales sobre las HU y
+ * Tasks) → **Entonces** (una o varias acciones, en orden). Cuando: una vez, ciertos días de la semana, cuando una HU o Task
+ * cambia de estado, cuando aparece una nueva (asignada o creada), cuando empieza o termina un sprint, cuando una regla del
+ * área se incumple o cuando llega una solicitud del equipo (líder). Las acciones salen de un catálogo (STEP_KINDS): Azure,
+ * hojas, avisos e IA; cada una puede usar los datos de la HU o Task del disparador ({numero}, {titulo}, {estado},
+ * {persona}, {hu}) sin escribir expresiones.
  *
  * Las que usan IA (atender solicitudes y pedirle algo a Linky) llevan «Reglas para la IA»: qué sabe, qué puede tocar y qué formato
  * sigue. Las escribe quien la crea (el líder, en las de su equipo) y la IA las recibe tal cual, separadas de lo que escribe la persona.
+ *
+ * Las guardadas con el modelo anterior («cuándo» + una sola acción en `hacer`) se leen y se aceptan igual: `upgradeDraft` las
+ * pasa al modelo de pasos sin perder nada.
  */
 import { z } from "zod";
 import { holidayName } from "../../agent/lib/ripor/holidays.js";
@@ -21,6 +26,9 @@ const day = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 
 const hour = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { error: MSG.hhmm });
 const item = z.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
 const tag = z.string().trim().min(1).max(100, { error: MSG.tooLong(100) }).refine((v) => !v.includes(";"), { error: MSG.teamTag });
+const hours = z.number({ error: "Las horas van como número." }).min(0, { error: "Las horas van como número." }).max(200, { error: "Son demasiadas horas." });
+/** yo, equipo (líder: todo su equipo) o el correo de alguien del equipo. */
+const who = z.string().trim().min(1).max(LIMITS.emailChars);
 
 /** Si ese día no es laborable (sábado, domingo o festivo de Colombia), en palabras; si lo es, null. */
 export function dayNote(ymd: string): string | null {
@@ -33,7 +41,22 @@ export function dayNote(ymd: string): string | null {
 export const WORK_PHASES = ["planeado", "en_curso", "entregado", "cerrado"] as const;
 export type WorkPhase = (typeof WORK_PHASES)[number];
 
-/** Días de la semana: 1 lunes … 7 domingo. */
+/** Reglas del área que miran una Task (las demás miran días o HU): «cuando se incumpla». */
+export const RULE_TRIGGERS = {
+  A1: "Task vencida: la entrega planeada ya pasó",
+  A3: "Sigue en Planeado con el inicio ya pasado",
+  A4: "Sin inicio o sin entrega planeada",
+  A5: "Tiene entrega real sin estar entregada",
+  E1: "Entregada sin evidencia",
+  E2: "Entregada sin entrega real o sin horas reales",
+  E5: "Entregada sin entrega planeada",
+  MISMO_DIA: "Inicio y entrega planeada en días distintos",
+  TARGET_SPRINT: "Entrega planeada fuera del sprint",
+} as const;
+export type RuleTrigger = keyof typeof RULE_TRIGGERS;
+const ruleCode = z.enum(Object.keys(RULE_TRIGGERS) as [RuleTrigger, ...RuleTrigger[]], { error: "Elige una regla." });
+
+/** Cuándo corre (el disparador). Días de la semana: 1 lunes … 7 domingo. */
 export const whenSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("una_vez"), dia: day, hora: hour }),
   z.object({
@@ -46,41 +69,47 @@ export const whenSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("solicitud") }),
   z.object({
     tipo: z.literal("cambio"),
-    /** Qué se mira: Tasks o HU del sprint en curso, de quién (yo o el correo de alguien del equipo), o unas elegidas. */
+    /** Qué se mira: Tasks o HU del sprint en curso, de quién (yo, equipo o el correo de alguien del equipo), o unas elegidas. */
     objeto: z.enum(["task", "hu"]).default("task"),
-    persona: z.string().trim().min(1).max(LIMITS.emailChars).default("yo"),
+    persona: who.default("yo"),
     items: z.array(item).max(100, { error: MSG.invalid }).default([]),
     /** A qué estado pasa y, si se dice, desde cuál. Sin `a`: cualquier cambio de estado, y también una nueva. */
     a: z.enum(WORK_PHASES, { error: "Elige a qué estado pasa." }).optional(),
     de: z.enum(WORK_PHASES).optional(),
   }),
+  /** Cuando aparece una HU o Task nueva en el sprint en curso: se la asignaron o la crearon. */
+  z.object({ tipo: z.literal("nueva"), objeto: z.enum(["task", "hu"]).default("task"), persona: who.default("yo") }),
+  /** Cuando empieza (su primer día) o termina (su último día) un sprint, a esa hora. */
+  z.object({ tipo: z.literal("sprint"), momento: z.enum(["inicia", "termina"]).default("inicia"), hora: hour }),
+  /** Cuando una Task propia empieza a incumplir una de estas reglas del área (la revisa cada tanto). */
+  z.object({ tipo: z.literal("regla"), reglas: z.array(ruleCode).min(1, { error: "Elige al menos una regla." }).max(9).transform((r) => [...new Set(r)]) }),
 ]);
 
-/** Qué HU y Tasks: unas elegidas, o las que cumplan el filtro el día que corra. */
-export const targetSchema = z.union([
-  z.object({ items: z.array(item).min(1, { error: "Elige al menos una HU o Task." }).max(100, { error: MSG.invalid }) }),
-  z.object({
-    filtro: z.object({
-      tipo: z.enum(["task", "hu"]).default("task"),
-      /** En qué estado están ahora. */
-      estado: z.enum(WORK_PHASES),
-      /** inicia_hoy y entrega_hoy miran el día en que corre; vencidas, entrega planeada de antes de hoy. */
-      fecha: z.enum(["inicia_hoy", "entrega_hoy", "vencidas", "cualquiera"]).default("cualquiera"),
-      /** yo, o el correo de alguien del equipo. */
-      persona: z.string().trim().min(1).max(LIMITS.emailChars).default("yo"),
-    }),
-  }),
-]);
+/** Fechas de un día: el día en que corre, el hábil siguiente o uno fijo. */
+const dayRef = z.union([z.enum(["hoy", "siguiente_habil"]), day]);
+export type DayRef = z.infer<typeof dayRef>;
 
-export const changesSchema = z
-  .object({
-    estado: z.enum(WORK_PHASES).optional(),
-    sprint: text(120).optional(),
-    persona: text(LIMITS.emailChars).optional(),
-    etiquetas: z.array(tag).max(10).optional(),
-    comentario: text(2_000).optional(),
-  })
-  .refine((c) => Object.values(c).some((v) => v !== undefined && (!Array.isArray(v) || v.length > 0)), { error: "Di qué debe cambiar." });
+/**
+ * Si: a qué HU o Tasks se aplica. Con un disparador de Azure (cambio, nueva, regla), filtra las que lo dispararon; con uno
+ * de hora o de sprint, son las que cumplan el día que corra (de quien diga `persona`, del sprint en curso si no dice otro).
+ */
+export const conditionsSchema = z.object({
+  /** Unas elegidas. */
+  items: z.array(item).max(100, { error: MSG.invalid }).default([]),
+  tipo: z.enum(["task", "hu"]).optional(),
+  /** Que estén en alguno de estos estados. */
+  estados: z.array(z.enum(WORK_PHASES)).max(4).default([]),
+  persona: who.optional(),
+  proyecto: z.string().trim().max(120, { error: MSG.tooLong(120) }).optional(),
+  /** actual, anterior, siguiente o el nombre de un sprint. */
+  sprint: z.string().trim().max(120, { error: MSG.tooLong(120) }).optional(),
+  etiqueta: tag.optional(),
+  /** El título contiene. */
+  titulo: z.string().trim().max(200, { error: MSG.tooLong(200) }).optional(),
+  /** inicia_hoy y entrega_hoy miran el día en que corre; vencidas, entrega planeada de antes de hoy sin entregar. */
+  fecha: z.enum(["inicia_hoy", "entrega_hoy", "vencidas", "cualquiera"]).default("cualquiera"),
+});
+export const EMPTY_CONDITIONS = conditionsSchema.parse({});
 
 /** Lo que una automatización con IA puede crear o cambiar. Borrar, nunca. */
 export const AI_CAN = { crearHu: "Crear HU", clonarHu: "Clonar una HU que ya existe", crearTask: "Crear Tasks en una HU que ya existe", pestana: "Crear la pestaña de la persona en el plan del área (desde la pestaña modelo)" } as const;
@@ -110,29 +139,49 @@ export const aiRulesSchema = z.object({
 export type AiRules = z.infer<typeof aiRulesSchema>;
 export const EMPTY_AI_RULES: AiRules = aiRulesSchema.parse({});
 
-export const doSchema = z.discriminatedUnion("tipo", [
-  z.object({ tipo: z.literal("recordar"), texto: text(500) }),
-  /** `que`: a cuáles; con «cuando cambie de estado», las que cambiaron. */
-  z.object({ tipo: z.literal("azure"), que: targetSchema.optional(), cambios: changesSchema }),
+
+/** Entonces: cada acción del catálogo. Las de Azure se aplican a cada HU o Task del flujo. */
+export const stepSchema = z.discriminatedUnion("tipo", [
+  // ---- Azure
+  z.object({ tipo: z.literal("estado"), a: z.enum(WORK_PHASES, { error: "Elige el estado." }) }),
+  /** Pasa a Entregado con su evidencia (un comentario) y sus horas reales. */
+  z.object({ tipo: z.literal("entregar"), evidencia: z.string().trim().max(2_000, { error: MSG.tooLong(2_000) }).default(""), horas: hours.optional() }),
+  z.object({ tipo: z.literal("asignar"), persona: text(LIMITS.emailChars) }),
+  /** actual, siguiente o el nombre de un sprint. */
+  z.object({ tipo: z.literal("mover"), sprint: text(120) }),
+  z.object({ tipo: z.literal("fechas"), dia: dayRef.optional(), estimado: hours.optional(), hechas: hours.optional() }).refine((s) => s.dia !== undefined || s.estimado !== undefined || s.hechas !== undefined, { error: "Di qué fecha u horas poner." }),
+  /** Una Task bajo una HU: la elegida, o la HU de cada item del flujo (la misma HU, o la de la Task). */
+  z.object({ tipo: z.literal("crear_task"), titulo: text(250), hu: item.optional(), horas: hours.optional(), dia: dayRef.optional(), persona: z.string().trim().max(LIMITS.emailChars).optional() }),
+  z.object({ tipo: z.literal("crear_hu"), titulo: text(250), descripcion: z.string().trim().max(4_000, { error: MSG.tooLong(4_000) }).default(""), sprint: text(120).default("actual"), feature: item.optional() }),
+  /** La HU de cada item, copiada a otro sprint (con sus Tasks pendientes, si se dice). */
+  z.object({ tipo: z.literal("clonar_hu"), sprint: text(120).default("siguiente"), conTasks: z.boolean().default(true) }),
+  z.object({ tipo: z.literal("comentar"), texto: text(2_000) }),
+  z.object({ tipo: z.literal("etiquetar"), poner: z.array(tag).max(10).default([]), quitar: z.array(tag).max(10).default([]) }).refine((s) => s.poner.length + s.quitar.length > 0, { error: "Di qué etiqueta poner o quitar." }),
+  z.object({ tipo: z.literal("cerrar") }),
+  // ---- Hojas
+  /** Mantener la pestaña propia del plan del área al día con las HU y Tasks (filas, estados por semana y número de Task). */
+  z.object({ tipo: z.literal("plan") }),
   z.object({
     tipo: z.literal("hoja"),
     /** Una hoja vinculada (nombre o enlace) y su pestaña. */
     hoja: text(300),
     pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""),
-    que: targetSchema.optional(),
     /** Solo las HU o Tasks que estén en este estado. */
     solo: z.enum(WORK_PHASES).optional(),
     /** Las filas: las que en esta columna (letra o título) contengan el texto. {numero}, {titulo} y {estado} son los de cada HU o Task. */
     buscar: z.object({ columna: text(120), contiene: text(300).default("{numero}") }),
     poner: z.array(z.object({ columna: text(120), valor: z.string().trim().max(500, { error: MSG.tooLong(500) }) })).min(1, { error: "Di qué poner." }).max(10, { error: MSG.invalid }),
   }),
-  z.object({ tipo: z.literal("pedido"), texto: text(4_000), reglas: aiRulesSchema.optional() }),
-  /** Mantener la pestaña propia del plan del área al día con las HU y Tasks (filas, estados por semana y número de Task). */
-  z.object({ tipo: z.literal("plan") }),
   /** Líder: crear desde la pestaña modelo la pestaña de quien de su equipo aún no tiene (o de las personas elegidas). */
   z.object({ tipo: z.literal("pestanas"), personas: z.array(id).max(200).default([]) }),
+  // ---- Avisar
+  z.object({ tipo: z.literal("recordar"), texto: text(500) }),
+  /** Un mensaje en Linky: a su líder, a todo su equipo (líder), a la persona de cada HU o Task, o a alguien elegido. */
+  z.object({ tipo: z.literal("mensaje"), para: z.union([z.enum(["lider", "equipo", "su_persona"]), id], { error: "Elige a quién." }), texto: text(2_000) }),
   /** «Revisión Azure» del equipo (líder y admin): se arma a su hora y queda como vista previa; aún no se publica. */
   z.object({ tipo: z.literal("revision") }),
+  // ---- IA
+  z.object({ tipo: z.literal("pedido"), texto: text(4_000), reglas: aiRulesSchema.optional() }),
   z.object({
     tipo: z.literal("solicitud"),
     /** Lo que debe traer una solicitud para convertirse en HU, en palabras del líder. */
@@ -151,23 +200,118 @@ export const doSchema = z.discriminatedUnion("tipo", [
     reglas: aiRulesSchema.default(EMPTY_AI_RULES),
   }),
 ]);
+export type AutomationStep = z.infer<typeof stepSchema>;
+export type StepKind = AutomationStep["tipo"];
 
-export const automationSchema = z
+/** El catálogo, por grupo y con lo que hace en palabras. `items`: se aplica a cada HU o Task del flujo. `lider`: solo líder y admin. */
+export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" | "IA"; titulo: string; texto: string; items?: boolean; escribe?: "azure" | "hoja"; lider?: boolean }> = {
+  estado: { grupo: "Azure", titulo: "Cambiar el estado", texto: "Pasa cada HU o Task a Planeado, En curso o Entregado.", items: true, escribe: "azure" },
+  entregar: { grupo: "Azure", titulo: "Entregar", texto: "Pasa a Entregado con su evidencia (un comentario) y sus horas reales.", items: true, escribe: "azure" },
+  asignar: { grupo: "Azure", titulo: "Asignar", texto: "Se la asigna a ti o a alguien de tu equipo.", items: true, escribe: "azure" },
+  mover: { grupo: "Azure", titulo: "Mover a otro sprint", texto: "Al siguiente o al que elijas; la entrega pasa al mismo día del nuevo sprint.", items: true, escribe: "azure" },
+  fechas: { grupo: "Azure", titulo: "Cambiar fechas u horas", texto: "El día de inicio y entrega, las horas estimadas o las completadas.", items: true, escribe: "azure" },
+  crear_task: { grupo: "Azure", titulo: "Crear una Task bajo su HU", texto: "Una Task nueva en la HU del item que disparó el flujo, o en la HU que elijas.", escribe: "azure" },
+  crear_hu: { grupo: "Azure", titulo: "Crear una HU", texto: "Una HU nueva en el sprint que digas. Según tu rol (si no, se la pides a tu líder).", escribe: "azure", lider: true },
+  clonar_hu: { grupo: "Azure", titulo: "Clonar la HU a otro sprint", texto: "Copia la HU (y sus Tasks pendientes) al sprint siguiente o al que elijas.", items: true, escribe: "azure", lider: true },
+  comentar: { grupo: "Azure", titulo: "Comentar", texto: "Deja un comentario en cada HU o Task.", items: true, escribe: "azure" },
+  etiquetar: { grupo: "Azure", titulo: "Poner o quitar etiquetas", texto: "Agrega o quita etiquetas en cada HU o Task.", items: true, escribe: "azure" },
+  cerrar: { grupo: "Azure", titulo: "Cerrar", texto: "Pasa a Cerrado lo entregado y revisado.", items: true, escribe: "azure", lider: true },
+  plan: { grupo: "Hoja", titulo: "Poner al día mi pestaña del plan", texto: "Tu fila de cada Task bajo su HU, el estado de cada semana y el número de la Task.", escribe: "hoja" },
+  hoja: { grupo: "Hoja", titulo: "Actualizar una hoja", texto: "En las filas de cada HU o Task, pone los valores que digas.", items: true, escribe: "hoja" },
+  pestanas: { grupo: "Hoja", titulo: "Crear las pestañas del plan", texto: "La pestaña de quien llegue a tu equipo, copiada de la pestaña modelo.", escribe: "hoja", lider: true },
+  recordar: { grupo: "Avisar", titulo: "Recordarme", texto: "Un aviso para ti con el texto que escribas." },
+  mensaje: { grupo: "Avisar", titulo: "Escribirle a alguien", texto: "Un mensaje en Linky a tu líder, a tu equipo, a la persona de cada HU o Task o a quien elijas." },
+  revision: { grupo: "Avisar", titulo: "Revisión Azure del equipo", texto: "El mensaje de cada persona y las listas para cerrar, listos para revisar.", lider: true },
+  pedido: { grupo: "IA", titulo: "Pedirle algo a Linky", texto: "Un resumen, revisar algo o preparar tu registro, con tus «Reglas para la IA»." },
+  solicitud: { grupo: "IA", titulo: "Atender la solicitud", texto: "Si cumple tus criterios, prepara o crea la HU o la Task.", lider: true },
+};
+/** Datos del disparador que se pueden poner en un texto. */
+export const STEP_TOKENS = { "{numero}": "Número", "{titulo}": "Título", "{estado}": "Estado", "{persona}": "Persona", "{hu}": "Su HU" } as const;
+
+/** Cuántos pasos puede tener un flujo. */
+export const MAX_STEPS = 8;
+
+const TIME = new Set(["una_vez", "semanal", "sprint"]);
+/** ¿El flujo trae a cuáles HU o Tasks sin que el disparador las dé? */
+const narrowed = (s: z.infer<typeof conditionsSchema>) => Boolean(s.items.length || s.estados.length || s.fecha !== "cualquiera" || s.etiqueta || s.titulo);
+/** ¿Este paso necesita HU o Tasks del flujo? */
+export const stepNeedsItems = (s: { tipo: StepKind; hu?: number }) => Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu);
+
+const flow = z
   .object({
     nombre: text(120),
     cuando: whenSchema,
-    hacer: doSchema,
+    si: conditionsSchema.default(EMPTY_CONDITIONS),
+    pasos: z.array(stepSchema).min(1, { error: "Agrega al menos un paso." }).max(MAX_STEPS, { error: `Hasta ${MAX_STEPS} pasos.` }),
     activa: z.boolean().default(true),
-    /** La persona autorizó de antemano este cambio exacto (Azure u hoja): se aplica sin preguntar aunque su modo sea Normal. */
+    /** La persona autorizó de antemano estos cambios exactos (Azure u hoja): se aplican sin preguntar aunque su modo sea Normal. */
     sinPreguntar: z.boolean().default(false),
     /** Vigencia (p. ej. los días que el líder no está). */
     desde: day.nullable().default(null),
     hasta: day.nullable().default(null),
   })
-  .refine((a) => (a.cuando.tipo === "solicitud") === (a.hacer.tipo === "solicitud"), { error: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] })
-  .refine((a) => a.cuando.tipo !== "cambio" || Boolean(a.cuando.a) || a.hacer.tipo === "plan", { error: "Elige a qué estado pasa.", path: ["cuando", "a"] })
-  .refine((a) => a.cuando.tipo === "cambio" || (a.hacer.tipo !== "azure" && a.hacer.tipo !== "hoja") || Boolean(a.hacer.que), { error: "Elige al menos una HU o Task.", path: ["hacer", "que"] })
-  .refine((a) => !a.desde || !a.hasta || a.desde <= a.hasta, { error: "La fecha final va después de la inicial.", path: ["hasta"] });
+  .superRefine((a, ctx) => {
+    const kinds = a.pasos.map((p) => p.tipo);
+    const at = (i: number) => ["pasos", i];
+    if (a.cuando.tipo === "solicitud" && (kinds.length !== 1 || kinds[0] !== "solicitud")) ctx.addIssue({ code: "custom", message: "Con «cuando llegue una solicitud», el paso es atender la solicitud.", path: ["pasos"] });
+    kinds.forEach((k, i) => {
+      if (k === "solicitud" && a.cuando.tipo !== "solicitud") ctx.addIssue({ code: "custom", message: "Atender solicitudes va con «cuando llegue una solicitud».", path: ["cuando"] });
+      if (k === "plan" && a.cuando.tipo === "cambio" && (!/^yo$/i.test(a.cuando.persona) || a.cuando.items.length || a.cuando.objeto !== "task")) ctx.addIssue({ code: "custom", message: "Tu pestaña del plan se mantiene con tus Tasks: deja «cuando cambie una Task tuya».", path: at(i) });
+    });
+    const writes = a.pasos.some((p) => STEP_KINDS[p.tipo].escribe === "azure" || p.tipo === "hoja");
+    if (a.cuando.tipo === "cambio" && !a.cuando.a && writes) ctx.addIssue({ code: "custom", message: "Elige a qué estado pasa.", path: ["cuando", "a"] });
+    if (TIME.has(a.cuando.tipo) && a.pasos.some(stepNeedsItems) && !narrowed(a.si)) ctx.addIssue({ code: "custom", message: "Di a cuáles HU o Tasks: elige unas o pon al menos una condición (estado, fecha, etiqueta o título).", path: ["si"] });
+    if (a.desde && a.hasta && a.desde > a.hasta) ctx.addIssue({ code: "custom", message: "La fecha final va después de la inicial.", path: ["hasta"] });
+  });
+
+// ---- del modelo anterior («cuándo» + una sola acción en `hacer`) al de pasos
+type Loose = Record<string, unknown>;
+const isObj = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
+/** Las condiciones de lo que antes era `que` (unas elegidas o un filtro). */
+function conditionsOf(que: unknown): Loose {
+  if (!isObj(que)) return {};
+  if (Array.isArray(que.items)) return { items: que.items };
+  const f = isObj(que.filtro) ? que.filtro : {};
+  return { ...(f.tipo ? { tipo: f.tipo } : { tipo: "task" }), ...(f.estado ? { estados: [f.estado] } : {}), ...(f.fecha ? { fecha: f.fecha } : {}), persona: f.persona ?? "yo" };
+}
+/** Los pasos de lo que antes era un cambio en Azure: uno por cada cosa que cambiaba. */
+function changeSteps(c: Loose): Loose[] {
+  const out: Loose[] = [];
+  if (c.estado) out.push({ tipo: "estado", a: c.estado });
+  if (c.sprint) out.push({ tipo: "mover", sprint: c.sprint });
+  if (c.persona) out.push({ tipo: "asignar", persona: c.persona });
+  if (Array.isArray(c.etiquetas) && c.etiquetas.length) out.push({ tipo: "etiquetar", poner: c.etiquetas });
+  if (c.comentario) out.push({ tipo: "comentar", texto: c.comentario });
+  return out;
+}
+/**
+ * Una automatización (o el borrador de una plantilla) del modelo anterior, en el de pasos. Lo que ya está en pasos pasa
+ * igual. No valida: lo hace el esquema después.
+ */
+export function upgradeDraft(v: unknown): unknown {
+  if (!isObj(v) || "pasos" in v || !isObj(v.hacer)) return v;
+  const { hacer, ...rest } = v;
+  const { tipo, que, cambios, ...own } = hacer;
+  if (tipo === "azure") return { ...rest, si: conditionsOf(que), pasos: changeSteps(isObj(cambios) ? cambios : {}) };
+  if (tipo === "hoja") return { ...rest, si: conditionsOf(que), pasos: [{ tipo: "hoja", ...own }] };
+  return { ...rest, pasos: [{ tipo, ...own }] };
+}
+
+/**
+ * Lo guardado (automatización o borrador de plantilla), siempre en pasos y con sus valores por defecto; lo demás que guarda
+ * el servidor junto a ella (lo visto, los estados) se conserva.
+ */
+export function upgradeStored<T>(stored: T): T {
+  const u = upgradeDraft(stored) as Loose;
+  if (u === (stored as unknown) && isObj(u) && "pasos" in u && isObj(u.si)) return stored;
+  const p = flow.safeParse(u);
+  return (p.success ? { ...u, ...p.data } : { ...u, si: { ...EMPTY_CONDITIONS, ...(isObj(u.si) ? u.si : {}) }, pasos: Array.isArray(u.pasos) ? u.pasos : [] }) as T;
+}
+
+/** La automatización: un flujo de pasos. También acepta (y pasa a pasos) una del modelo anterior. */
+export const automationSchema = z.preprocess(upgradeDraft, flow);
+/** El mismo esquema sin la conversión del modelo anterior: es lo que ve el asistente. */
+export const automationFlowSchema = flow;
 
 /** Íconos de una plantilla (los de la interfaz). */
 export const TEMPLATE_ICONS = ["bolt", "play", "check", "bell", "chat", "inbox", "boards", "sheet", "clock"] as const;
@@ -203,15 +347,29 @@ export const WorkSchemas = {
 };
 
 export type AutomationWhen = z.infer<typeof whenSchema>;
-export type AutomationTarget = z.infer<typeof targetSchema>;
-export type AutomationChanges = z.infer<typeof changesSchema>;
-export type AutomationDo = z.infer<typeof doSchema>;
-/** Lo que hace a cada HU o Task una regla de hoja: {numero}, {titulo} y {estado} por los suyos. */
-export const fillItem = (template: string, it: { id: number; titulo: string; estado: string }) => template.replace(/\{numero\}/g, String(it.id)).replace(/\{titulo\}/g, it.titulo).replace(/\{estado\}/g, it.estado);
+export type AutomationConditions = z.infer<typeof conditionsSchema>;
+/** Los datos de cada HU o Task en un texto: {numero}, {titulo}, {estado}, {persona} y {hu} por los suyos. */
+export const fillItem = (template: string, it: { id: number; titulo: string; estado: string; persona?: string; hu?: number }) =>
+  template
+    .replace(/\{numero\}/g, String(it.id))
+    .replace(/\{titulo\}/g, it.titulo)
+    .replace(/\{estado\}/g, it.estado)
+    .replace(/\{persona\}/g, it.persona ?? "")
+    .replace(/\{hu\}/g, it.hu ? `#${it.hu}` : "");
+/** ¿El texto usa datos de cada HU o Task? */
+export const usesItem = (t: string) => /\{(numero|titulo|estado|persona|hu)\}/.test(t);
 
 /** Lo que envía la interfaz (los valores por defecto se pueden omitir). */
-export type AutomationDraft = z.input<typeof automationSchema>;
-export type AutomationInput = z.infer<typeof automationSchema>;
+export type AutomationDraft = z.input<typeof flow>;
+export type AutomationInput = z.infer<typeof flow>;
+/** Lo que haría ahora, sin escribir nada («Ver qué haría ahora»). */
+export type AutomationPreview = {
+  /** Las HU o Tasks con que corrió la prueba. */
+  items: Array<{ id: number; titulo: string; estado: string }>;
+  /** Con un disparador de Azure: se probó con las que hoy cumplen las condiciones, como si acabaran de dispararlo. */
+  ejemplo: boolean;
+  pasos: Array<{ titulo: string; lineas: string[]; aviso?: string }>;
+};
 
 /**
  * hecha: se hizo · espera: pide permiso · nada: no había qué cambiar · omitida: Linky estaba apagado a esa hora ·

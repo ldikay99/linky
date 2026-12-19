@@ -35,6 +35,20 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       if (!r.ok || !items) throw expected(cliError(r.text), 422);
       return items;
     },
+    /** Las fechas de los sprints del proyecto de la persona (para «cuando empiece o termine un sprint»). */
+    async sprints(user: UserRow): Promise<Array<{ nombre: string; inicio: string; fin: string }>> {
+      const r = await cli(workspaceFor(user), ["azure", "board"], { timeoutMs: 120_000 });
+      const j = r.json as { sprints?: Array<{ nombre: string; inicio: string; fin: string }> } | null;
+      if (!r.ok || !j?.sprints) throw expected(cliError(r.text), 422);
+      return j.sprints.filter((x) => x.inicio && x.fin).map(({ nombre, inicio, fin }) => ({ nombre, inicio, fin }));
+    },
+    /** Las Tasks propias que hoy incumplen cada una de esas reglas del área (report rules, solo lectura). `today` solo lo usa el Azure simulado. */
+    async failing(user: UserRow, codes: string[], today: string): Promise<Record<string, number[]>> {
+      const r = await cli(workspaceFor(user), ["report", "rules", `--today=${today}`], { timeoutMs: 180_000 });
+      const j = r.json as { reglas?: Array<{ codigo: string; estado: string; hallazgos: Array<{ tasks?: number[] }> }> } | null;
+      if (!r.ok || !j?.reglas) throw expected(cliError(r.text), 422);
+      return Object.fromEntries(codes.map((c) => [c, [...new Set((j.reglas!.find((x) => x.codigo === c)?.hallazgos ?? []).flatMap((h) => h.tasks ?? []))].sort((a, b) => a - b)]));
+    },
     /** Una HU sin cerrar que la persona puede ver: suya, de su equipo, o de otros pero con Tasks de su equipo. */
     async openHu(user: UserRow, id: number): Promise<{ id: number } | null> {
       const mine = await this.find(user, [`--ids=${id}`, "--type=hu", "--state=abiertos"]);

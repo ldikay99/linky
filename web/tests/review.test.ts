@@ -66,7 +66,7 @@ describe.each(BACKENDS)("Revisión Azure del equipo en %s", (backend) => {
     const draft = { nombre: "Revisión Azure del equipo", cuando: { tipo: "semanal", dias: [1, 2, 3, 4, 5], hora: "08:00" }, hacer: { tipo: "revision" } };
     expect((await ana.browser.req("POST", "/api/automations", draft)).status).toBe(409);
     const made = (await lider.browser.req("POST", "/api/automations", draft)).body as unknown as Automation;
-    expect(made.hacer).toEqual({ tipo: "revision" });
+    expect(made.pasos).toEqual([{ tipo: "revision" }]);
     const run = (await lider.browser.req("POST", `/api/automations/${made.id}/run`)).body as unknown as AutomationRun;
     expect(run.estado).toBe("hecha");
     expect(run.detalle[0]).toMatch(/^\d+ mensajes: \d+ de \d+ personas con algo por corregir/);

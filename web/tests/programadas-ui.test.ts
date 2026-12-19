@@ -236,10 +236,12 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
     const panel = page.getByRole("dialog", { name: "Automatizaciones" });
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
-    await panel.getByRole("radio", { name: /Actualizar una hoja de cálculo/ }).click();
-    await panel.getByRole("radio", { name: "Cuando cambie de estado" }).click();
+    await panel.getByRole("region", { name: "Catálogo de acciones" }).getByRole("button", { name: /^Actualizar una hoja/ }).click();
+    await panel.getByRole("button", { name: /^Cuando:/ }).click();
+    await panel.getByRole("radio", { name: /Cambia de estado/ }).click();
     await panel.getByLabel("A", { exact: true }).click();
-    await page.getByRole("option", { name: "Entregado" }).click();
+    await page.getByRole("option", { name: "Entregado", exact: true }).click();
+    await panel.getByRole("button", { name: /^Entonces 1:/ }).click();
     await panel.getByLabel("Hoja", { exact: true }).click();
     await page.getByRole("option", { name: "Seguimiento del área" }).click();
     await panel.getByLabel("Busca la fila donde la columna").click();
@@ -248,8 +250,8 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await page.getByRole("option", { name: "Avance" }).click();
     await panel.getByLabel("El valor").fill("2");
     await panel.getByLabel("Nombre").fill("Avance al entregar");
-    await panel.getByRole("status").getByText(/Cuando una Task tuya pase a «Entregado»/).waitFor();
-    await panel.getByRole("status").scrollIntoViewIfNeeded();
+    await panel.locator(".flow-sentence").getByText(/Cuando una Task tuya pase a «Entregado»/).waitFor();
+    await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();
     await shot(page, "linky-programadas-18b-6-hoja-al-cambiar-de-estado");
     await panel.getByRole("button", { name: "Guardar y activar" }).click();
     const rule = panel.locator(".auto", { hasText: "Avance al entregar" });

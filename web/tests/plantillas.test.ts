@@ -44,13 +44,13 @@ describe.each(BACKENDS)("plantillas de automatización en %s", (backend) => {
   it("las de fábrica: cada quien ve las de su rol; un clic crea su automatización lista y activa; no se cambian ni se borran", async () => {
     const { ana, lider } = await area();
     const mine = await view(ana);
-    expect(ids(mine, "fabrica")).toEqual(["fabrica:arrancar", "fabrica:entregar", "fabrica:registrar", "fabrica:resumen", "fabrica:plan"]);
-    expect(ids(await view(lider), "fabrica")).toEqual(expect.arrayContaining(["fabrica:solicitudes", "fabrica:pestanas", "fabrica:revision"]));
+    expect(ids(mine, "fabrica")).toEqual(["fabrica:arrancar", "fabrica:entregar-dia", "fabrica:vencida", "fabrica:evidencia", "fabrica:entregar", "fabrica:registrar", "fabrica:resumen", "fabrica:plan"]);
+    expect(ids(await view(lider), "fabrica")).toEqual(expect.arrayContaining(["fabrica:clonar", "fabrica:solicitudes", "fabrica:pestanas", "fabrica:revision"]));
     expect(mine.comparte).toBe(false);
     expect(mine.plantillas.every((t) => !t.usada && !t.falta.length)).toBe(true);
 
     const made = (await ana.browser.req("POST", "/api/automation-templates/fabrica:arrancar/use", {})).body as unknown as Automation;
-    expect(made).toMatchObject({ nombre: "Arrancar mis Tasks del día", activa: true, proxima: expect.any(Number), hacer: { tipo: "azure", cambios: { estado: "en_curso" } } });
+    expect(made).toMatchObject({ nombre: "Arrancar mis Tasks del día", activa: true, proxima: expect.any(Number), si: { estados: ["planeado"], fecha: "inicia_hoy" }, pasos: [{ tipo: "estado", a: "en_curso" }] });
     expect((await view(ana)).plantillas.find((t) => t.id === "fabrica:arrancar")).toMatchObject({ usada: true });
     // Es suya: la cambia como cualquier otra, y la plantilla no cambia.
     expect((await ana.browser.req("PUT", `/api/automations/${made.id}`, { ...remind, nombre: "Arrancar a las 9" })).status).toBe(200);
@@ -69,7 +69,7 @@ describe.each(BACKENDS)("plantillas de automatización en %s", (backend) => {
     const { a, ana, luis } = await area();
     const auto = (await ana.browser.req("POST", "/api/automations", remind)).body as unknown as Automation;
     const saved = (await ana.browser.req("POST", "/api/automation-templates", { automatizacion: auto.id })).body as unknown as AutomationTemplate;
-    expect(saved).toMatchObject({ origen: "mia", titulo: "Cerrar el día", icono: "bell", compartida: false, draft: { hacer: { tipo: "recordar" } } });
+    expect(saved).toMatchObject({ origen: "mia", titulo: "Cerrar el día", icono: "bell", compartida: false, draft: { pasos: [{ tipo: "recordar" }] } });
     // Nadie más la ve, la cambia ni la usa.
     expect(ids(await view(luis))).not.toContain(saved.id);
     expect((await luis.browser.req("PUT", `/api/automation-templates/${saved.id}`, { titulo: "x", draft: remind })).status).toBe(404);
@@ -150,7 +150,7 @@ describe.each(BACKENDS)("plantillas de automatización en %s", (backend) => {
     // Sin la tarjeta no crea nada.
     expect((await runTool("plantilla_usar", { id: "fabrica:entregar" }, ctx)).ok).toBe(false);
     const card = await cardFor("plantilla_usar", ctx, { id: "fabrica:entregar" });
-    expect(card).toMatchObject({ title: "Usar plantilla: Recordarme entregar", summary: expect.arrayContaining(["De lunes a viernes a las 17:00, menos los festivos"]) });
+    expect(card).toMatchObject({ title: "Usar plantilla: Recordarme entregar", summary: expect.arrayContaining(["De lunes a viernes a las 17:00, menos festivos"]) });
     expect(await askReason("normal", "plantilla_usar", ctx.history, card.backing)).toBeNull();
     const done = await runApproved("plantilla_usar", { id: "fabrica:entregar" }, ctx);
     expect(done).toMatchObject({ ok: true, outcome: ["Creada y activa", expect.stringMatching(/Próxima vez/)] });

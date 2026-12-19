@@ -155,7 +155,7 @@ describe("plan del área en la interfaz", () => {
     await lead.keyboard.press("Escape");
     await lead.getByRole("button", { name: "Automatizaciones" }).first().click();
     await lead.getByRole("button", { name: "Nueva automatización" }).click();
-    await lead.getByRole("radio", { name: /Atender solicitudes de mi equipo/ }).click();
+    await lead.getByRole("radio", { name: /Llega una solicitud/ }).click();
     await lead.getByLabel("Tus criterios para una HU").fill("Qué se necesita, para quién y cómo se sabrá que quedó listo.");
     const rules = lead.getByRole("region", { name: "Reglas para la IA" }).or(lead.locator("section.ai-rules")).first();
     await rules.getByLabel("Qué sabe").fill("Área de datos: tableros y consultas para servicio al cliente. Las HU van en el proyecto del área.");

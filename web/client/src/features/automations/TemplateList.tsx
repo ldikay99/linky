@@ -8,7 +8,7 @@ import type { AutomationTemplate, TemplatesView } from "../../../../shared/work"
 import { Menu, type MenuItem } from "../../ui/floating";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, IconButton } from "../../ui/primitives";
-import { doWords, whenWords } from "./words";
+import { flowWords } from "./words";
 
 export type TemplateActions = {
   onUse: (t: AutomationTemplate) => void;
@@ -43,7 +43,7 @@ function Item({ t, canShare, busy, actions }: { t: AutomationTemplate; canShare:
         </span>
         <span className={`tag template-tag is-${t.origen}`}>{t.origen === "compartida" && t.de ? `De ${t.de}` : ORIGIN[t.origen]}</span>
       </header>
-      <p className="auto__what">{t.texto || `${whenWords(t.draft.cuando)}. ${doWords(t.draft.hacer).replace(/\.+$/, "")}.`}</p>
+      <p className="auto__what">{t.texto || flowWords(t.draft)}</p>
       <footer className="auto__foot">
         <span className="muted small">
           {mine && t.compartida ? "Compartida con tu equipo" : t.origen === "fabrica" ? "No se cambia: duplícala para hacer la tuya" : t.origen === "compartida" ? "La usas tal cual o la duplicas" : ""}

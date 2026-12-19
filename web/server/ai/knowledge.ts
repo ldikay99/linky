@@ -100,9 +100,10 @@ azure_ceco (internal=true para productos propios del área) y propón el título
   {
     id: "web-automatizaciones",
     title: "Automatizaciones",
-    tools: ["automatizacion_guardar"],
-    text: `Lo que la persona quiere que pase después, cada cierto tiempo o al recibir una solicitud es una automatización. Elige el filtro o los ids
-reales, dile en una línea qué hará y cuándo, y no la dejes escribir sin preguntar si no lo pidió.`,
+    tools: ["automatizacion_guardar", "automatizacion_probar"],
+    text: `Lo que la persona quiere que pase después, cada cierto tiempo, al cambiar algo en Azure o al recibir una solicitud es una automatización:
+Cuando (disparador) → Si (condiciones) → Entonces (uno o varios pasos en orden). Usa los ids reales, prueba con automatizacion_probar,
+dile en una línea qué hará y cuándo, y no la dejes escribir sin preguntar si no lo pidió.`,
   },
   {
     id: "web-plantillas",
