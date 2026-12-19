@@ -111,9 +111,10 @@ Mensajes uno a uno entre las personas de Linky. Existen en modo `multi`; en `sin
 
 Una automatización es un flujo de pasos: **Cuando** (a una hora, una vez o ciertos días de la semana sin festivos; cuando una
 HU o Task cambia de estado; cuando aparece una nueva; cuando empieza o termina un sprint; cuando una Task empieza a incumplir
-una regla del área; cuando pasa algo en el espacio de Google Chat, leído con la cuenta del área; o cuando llega una solicitud
-del equipo) → **Si** (a cuáles: unas elegidas o las que cumplan tipo,
-estado, persona, sprint, etiqueta, título y fecha) → **Entonces** (hasta 8 pasos en orden, de Azure, hojas, avisos o IA). Puede
+una regla del área; cuando pasa algo en el espacio de Google Chat, leído con la cuenta del área; cuando cambia una hoja o un
+archivo de Drive; cuando llega un correo; o cuando llega una solicitud del equipo) → **Si** (a cuáles: unas elegidas o las que
+cumplan tipo, estado, persona, sprint, etiqueta, título y fecha) → **Entonces** (hasta 8 pasos en orden, de Azure, hojas, Drive,
+correo, avisos o IA). Puede
 tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 
 | Automatización | Usuario | Líder | Admin |
@@ -133,6 +134,13 @@ tener vigencia (desde y hasta). Cada persona tiene hasta 60 automatizaciones.
 | Recordar a quien de su equipo no tiene Tasks hoy; informe de horas del equipo; crear el sprint siguiente; cerrar las listas para cerrar | No | Sí | Sí |
 | Correr cuando pasa algo en Google Chat (necesita la cuenta del área) | Sus hilos y sus menciones; responde en ellos y vuelve a revisarse a sí misma | Además, los hilos de la revisión y lo que escribe su equipo; vuelve a revisar a quien de su equipo respondió | Como líder, con todas las personas |
 | Atender solicitudes que llegan por Google Chat (la misma regla del líder; solo `multi`) | No | De su equipo, respondiendo también en el hilo | Sí |
+| Leer una fila, agregar filas; copiar una pestaña en una hoja que vinculó | Sí | Sí | Sí |
+| Correr cuando cambie una hoja o un archivo de Drive que ve, o cuando le llegue un correo (asunto, remitente y etiquetas) | Sí | Sí | Sí |
+| Drive: crear desde una plantilla, copiar, mover, renombrar, crear carpetas, buscar | Sí, con su permiso de Google | Sí | Sí |
+| Subir a Drive o adjuntar su informe de horas o la evidencia de sus Tasks | Sí | Sí, también de su equipo | Sí |
+| Subir o adjuntar el informe de horas de su equipo | No | Sí | Sí |
+| Compartir un archivo o enviar un correo a su líder y compañeros del área (y responder a quien le escribió) | Sí | Sí | Sí |
+| Compartir o enviar a todo su equipo o fuera del equipo; enviar como la dirección del área | No | Sí; fuera del equipo pregunta siempre | Sí; fuera del equipo pregunta siempre |
 | «Ver qué haría ahora» (vista previa sin escribir) | Sí, con lo que su rol puede guardar | Sí | Sí |
 | Ver las «Reglas para la IA» de su líder (solo lectura) | Sí, en su chat con el líder | Las de su líder | No aplica |
 | Plantillas: usar las de fábrica de su rol, guardar, editar y borrar las propias | Sí | Sí | Sí |
@@ -171,6 +179,9 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
   crearla). En modo `preparar` (por defecto), la HU queda lista y espera la aprobación del líder. Si ya hay una HU parecida,
   pide permiso aunque el modo sea `crear`.
 
+- **Drive y correo.** La vista previa trae los nombres reales y el documento ya armado; se hace exactamente eso. En modo Normal
+  espera permiso; en Acceso total o con «Aplicar sin preguntarme», se hace. Compartir o escribir fuera del equipo (líder) pregunta
+  en cualquier modo, salvo con «Aplicar sin preguntarme». En el chat (`drive_hacer`, `correo_enviar`) es la misma regla, con tarjeta.
 - **Plan del área.** La vista previa trae cada celda y cada fila nueva (con la fila de la que copia el formato y las fórmulas). En
   modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se escribe. Crear pestañas desde la automatización
   del líder sigue la misma regla.

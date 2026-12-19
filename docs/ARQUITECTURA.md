@@ -345,7 +345,9 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   `cambiar`, `crear_task`, `crear_hu`, `clonar`); los demás pasos van de a uno. `runSteps` los corre en orden: uno que falla
   detiene el flujo; uno que espera permiso deja la ejecución en `espera` con `resume` (desde qué paso y con qué HU o Tasks), y
   `settle`, al permitirlo, sigue desde ahí. Los textos llevan `{numero}`, `{titulo}`, `{estado}`, `{persona}` y `{hu}`
-  (`fillItem`).
+  (`fillItem`) y los datos del flujo (`Flow` en `work/google.ts`, `fillFlow`): `{enlace}`, `{nombre}` y `{archivo}` del archivo
+  del disparador o del último paso que dejó uno (y por cada HU o Task, el suyo), `{remitente}` y `{asunto}` del correo que llegó y
+  `{fila:Columna}` de «Leer una fila». `resume` guarda también el flujo.
 - **«Ver qué haría ahora» (`simulate`, `POST /api/automations/preview`).** Corre los mismos tramos en modo prueba: la vista
   previa de Azure se arma y se borra, la hoja y el plan solo se leen, los mensajes y avisos se dicen en palabras y el pedido a
   la IA no se lanza. Con un disparador de Azure prueba con las que hoy cumplen. No guarda nada.
@@ -368,6 +370,19 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   revisión y su equipo), con el mensaje (`{autor}`, `{mensaje}`, su hilo) y las HU o Tasks que cita. Una solicitud por
   Google Chat queda como solicitud de la persona en Linky y `chatSolicitudes` guarda su hilo para que la regla del líder
   responda también ahí (`echo` en `leaderRule.ts`).
+- **Disparadores de Google.** «Cambia una hoja o un archivo» guarda los ids de Drive que mira (`archivoIds`, `carpetaId`);
+  `syncWatch` le dice al puente qué vigilar (`puente.watchFiles`) y el puente lo lee en sus vueltas (`drive_versiones`, cada 5 min o
+  30 fuera de horario), en memoria. `watchFilesOf` compara la versión de cada uno con `versiones` (la primera lectura es el punto de
+  partida) y corre una vez por archivo que cambió. «Llega un correo» lee los correos recibidos de ayer y hoy que ya trajo el puente
+  (con sus etiquetas, puente 5), filtra por remitente, asunto y etiqueta, y recuerda los vistos (`correosVistos`, `correoDesde`): al
+  guardarla, los que ya estaban cuentan como vistos. Los números de HU o Task del asunto son las del flujo. Guardar y pausar
+  reinician el punto de partida.
+- **Drive y correo (`work/google.ts`, `puente/drive.ts`).** `plan` resuelve cada paso con lo que la persona ve ahora (nombres,
+  carpetas, a quién; las reglas de rol en `recipients`) y arma los documentos de Linky (informe de horas con `hoursOf`, evidencia con
+  `azure item`) en su carpeta de trabajo, con su sha256. La ejecución que espera permiso guarda el plan (`google`) y su huella;
+  `apply` lo hace con el puente y deja en el flujo lo creado. Cada orden lleva una clave (automatización, paso, HU o Task y día): el
+  script la busca antes de crear, subir o enviar, así que repetirla no duplica. Sin respuesta de Google, queda «No se supo si
+  quedó». Compartir o escribir fuera del equipo pregunta siempre (`siempre`), salvo «Aplicar sin preguntarme».
 - **Modelo anterior.** Lo guardado como «cuándo» + una sola acción (`hacer`) se lee en pasos (`upgradeDraft` y
   `upgradeStored`, también al recibirlo por la API o el asistente). La migración 0022 agrega la columna `modelo` y, al
   arrancar, `recover()` llama a `store.upgradeWork`, que vuelve a cifrar en pasos lo de cada persona (las copias compartidas,
@@ -421,10 +436,13 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
 | `plantillas` | Las plantillas que la persona puede usar, con lo que hace cada una y lo que le falta | No |
 | `plantilla_usar` | Crea con una plantilla la automatización de la persona (con `dia` y `hora` si le faltan) | Como `automatizacion_guardar` |
 | `plantilla_guardar` | Guarda una automatización propia como plantilla; `compartir`, con su equipo | Tarjeta solo si la comparte y su modo es Normal |
+| `drive_archivo` | Un archivo o carpeta de Drive por su enlace, o los que se llaman así (`linky/googleTools.ts`) | No |
+| `drive_hacer` | Crear desde una plantilla, copiar, mover, renombrar, compartir, subir (informe, evidencia o un archivo del chat) o crear una carpeta | Tarjeta con los nombres reales; en Acceso total no, salvo fuera del equipo |
+| `correo_enviar` | Envía un correo desde su Gmail, con un informe o una evidencia adjunta | Igual que `drive_hacer` |
 
 Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una automatización no recibe
 `automatizacion_guardar`, `automatizacion_probar`, `automatizacion_borrar`, `automatizacion_ejecutar`, `automatizacion_permitir`,
-`plantilla_usar` ni `plantilla_guardar`.
+`plantilla_usar`, `plantilla_guardar`, `drive_hacer` ni `correo_enviar`.
 
 - **Plantillas (`templates.ts`).** Las de fábrica son datos del servidor (`FACTORY`, con id `fabrica:…`), filtradas por rol,
   modo `multi` y si hay IA; no se cambian ni se borran. Las propias van en `automation_templates`, cifradas con la clave de

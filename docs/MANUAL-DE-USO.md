@@ -618,6 +618,17 @@ queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
   | Para cada persona | Para líder (además) |
   |---|---|
   | **Arrancar mis Tasks del día**, **Entregar las Tasks del día con aviso**, **Avisarme si una Task se vence**, **Avisarme si falta evidencia**, **Avisar al espacio lo que entrego**, **Recordarme si no tengo Tasks hoy**, **Mi informe de horas de la semana**, **Confirmar en mi hilo cuando digo que ya corregí**, **Avisarme cuando me mencionan en el espacio** | **Revisión Azure del equipo al espacio cada mañana**, **Responder en el hilo cuando alguien de mi equipo corrige**, **Crear el sprint siguiente y clonar las HU de mi equipo**, **Clonar mis HU al iniciar el sprint**, **Cerrar las listas para cerrar**, **Recordar a quien de mi equipo no tiene Tasks hoy**, **Informe semanal de horas del equipo al espacio**, **Atender las solicitudes que me hacen en Google Chat** |
+
+  Con Drive, hojas y correo, cada una en su versión para la persona y para el líder:
+
+  | Persona | Líder |
+  |---|---|
+  | **Mi informe de horas a una carpeta de Drive** (cada viernes, en PDF) | **Informe semanal de horas del equipo a una carpeta de Drive** (en Excel, con el enlace) |
+  | **Guardar la evidencia de cada Task entregada en Drive** (PDF y su enlace comentado en la Task) | **Guardar la evidencia de lo que entrega el equipo en Drive** |
+  | **Actualizar el plan del área al entregar una Task** | **Marcar en la hoja del equipo lo que entregan** |
+  | **Avisarme cuando cambie una hoja** | **Avisarle a mi equipo cuando cambie una hoja** |
+
+  Las que piden una carpeta o una hoja abren el constructor con ese campo marcado para llenarlo.
 - **Tus plantillas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica
   o de tu líder, que abre el constructor de la plantilla con su nombre y una descripción. Las tuyas se usan, se editan, se
   duplican y se borran (lo creado con ellas se queda).
@@ -634,11 +645,15 @@ queda marcado en su tarjeta. Las que ya usaste dicen **Ya la usas**.
 | **Empieza o termina un sprint** | El primer o el último día de cada sprint de tu proyecto, a la hora que digas |
 | **Se incumple una regla** | Cuando una Task tuya empieza a incumplir una regla del área: vencida (A1), sin fechas (A4), sin evidencia (E1) y las demás de una Task. Linky las revisa cada media hora |
 | **Pasa algo en Google Chat** | Con la cuenta del área conectada: **Responden en un hilo**, **Me mencionan** o **Escriben en el espacio**; opcional, **Solo si dice** un texto. Tú miras tus hilos (los que abriste, los que te mencionan o te hablan); un líder elige también los hilos de la «Revisión Azure» y **De mi equipo** |
+| **Cambia una hoja o un archivo** | Cuando cambia una hoja vinculada, un archivo de Drive (por su enlace) o algo en una carpeta. Los pasos reciben su nombre y su enlace |
+| **Llega un correo** | Cuando llega a tu Gmail uno de alguien, con un texto en el asunto o con una etiqueta (al menos un filtro). Solo se lee el asunto, quién lo envía y sus etiquetas, nunca el contenido. Si el asunto trae el número de una HU o Task (`#4102`), los pasos se aplican a ella |
 | **Llega una solicitud** | Solo líder, admin y owner: cuando alguien de su equipo le manda una solicitud |
 
 Los de Azure y los de Google Chat se revisan cada pocos minutos (los de Azure, en seguida si el cambio lo hizo Linky) y cada
 cambio o mensaje corre una sola vez, con la HU o Task que lo disparó (en Google Chat, las que cite el mensaje, como «#4101»).
-Lo que escribe Linky en el espacio no dispara nada.
+Lo que escribe Linky en el espacio no dispara nada. Los de hojas, archivos y correo van con tu Google conectado: la versión de cada hoja o archivo se mira
+cada cinco minutos (cada media hora fuera de horario) y los correos llegan con lo que el puente ya lee; la primera lectura es
+el punto de partida y cada cambio o correo corre una sola vez. Una automatización no escribe en la misma hoja que la dispara.
 
 **Si (a cuáles).** Con un disparador de Azure es opcional: filtra las que lo dispararon. Con uno de hora o de sprint dice
 a cuáles se aplica: **Elegirlas yo** (buscas y marcas HU o Tasks) o **Las que cumplan**: qué (HU, Tasks o las dos), de quién
@@ -652,7 +667,9 @@ subes o lo bajas, y con la equis lo quitas (hasta 8 pasos).
 | Grupo | Pasos |
 |---|---|
 | **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder: **Crear una HU**, **Clonar la HU a otro sprint**, **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
-| **Hoja** | **Poner al día mi pestaña del plan** (sin IA, ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (sin IA: en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja se vincula en **Conectores › Google › Hojas de cálculo**); líder: **Crear las pestañas del plan** |
+| **Hoja** | **Poner al día mi pestaña del plan** (sin IA, ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (sin IA: en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja o el Excel de Drive se vincula en **Conectores › Google › Hojas de cálculo**), **Leer una fila** (sus valores quedan para los pasos siguientes), **Agregar una fila** (al final de la pestaña), **Crear una pestaña desde una modelo** (en una hoja que vinculaste tú); líder: **Crear las pestañas del plan** |
+| **Drive** | **Crear un archivo desde una plantilla** (un Doc, una hoja o un Excel, con los textos que se cambian), **Copiar un archivo**, **Mover a una carpeta**, **Renombrar**, **Compartir**, **Subir un informe o evidencia** (tu informe de horas en Excel o PDF, la evidencia de cada Task en PDF; líder: el informe de su equipo), **Buscar un archivo y su enlace**, **Crear una carpeta** |
+| **Correo** | **Enviar un correo** desde tu Gmail, con un texto tuyo y, si quieres, tu informe de horas o la evidencia adjunta; líder: el informe del equipo y **Enviar como** la dirección del área (la que tiene en «Enviar como» de Gmail) |
 | **Avisar** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo), **Publicar en Google Chat** (un mensaje, o uno por HU o Task, mencionando a su persona; con un disparador de Google Chat, también en el hilo del mensaje), **Volver a revisar y responder en el hilo** (con «Responden en un hilo»), **Recordar a quien no tiene Tasks hoy** (a ti o, líder, a cada quien de tu equipo, por Linky, en el espacio o las dos) e **Informe de horas de la semana** (de lunes a hoy, Azure contra Ripor y contra la jornada; tuyo o, líder, del equipo; en un aviso o en el espacio); líder: **Revisión Azure del equipo** (para revisar o publicada en el espacio) |
 | **IA** | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud** o un disparador de Google Chat, **Atender la solicitud** |
 
@@ -691,6 +708,16 @@ repite, y si Google no confirma un envío, se detiene y lo dice: míralo en el e
    que sigue pendiente.
 3. Cada persona puede usar **Confirmar en mi hilo cuando digo que ya corregí** para lo mismo sobre sí misma.
 
+**Ejemplo: tu evidencia en Drive al entregar.** **Usar** la plantilla **Guardar la evidencia de cada Task entregada en
+Drive**, pegar el enlace de tu carpeta y **Guardar y activar**. Cuando una Task tuya pasa a Entregado, Linky arma su
+evidencia en PDF (sus datos, sus comentarios de evidencia y sus enlaces), la sube a la carpeta y comenta en la Task «Evidencia
+en Drive:» con el enlace. En modo Normal cada paso espera tu permiso con el nombre real del archivo y de la carpeta.
+
+**Ejemplo (líder): el informe del equipo cada viernes.** **Usar** **Informe semanal de horas del equipo a una carpeta de
+Drive** y pegar la carpeta del equipo. Agrega **Compartir** con **Todo mi equipo** (o **Enviar un correo** a quien deba recibirlo, con
+el enlace del archivo en el texto). Compartir o escribir fuera de tu equipo siempre pide permiso, salvo que marques **Aplicar
+sin preguntarme**.
+
 **Permisos.**
 
 - Los cambios en Azure se aplican sin preguntar cuando son de rutina para tu modo de permiso. Lo demás espera en
@@ -700,6 +727,12 @@ repite, y si Google no confirma un envío, se detiene y lo dice: míralo en el e
 - En una hoja, Linky arma la vista previa con el antes y el después de cada celda; en modo Normal espera tu permiso.
 - En Google Chat, la vista previa trae cada mensaje y dónde sale; en modo Normal espera tu permiso. **Cerrar las listas para
   cerrar** siempre lo espera.
+- En Drive y en el correo, la vista previa dice los nombres reales (archivo, carpeta, a quién) y lo que se sube o se
+  adjunta, ya armado: se sube exactamente eso. En modo Normal espera tu permiso. Lo que se crea, se sube o se envía lleva la
+  clave de esa orden: si la misma automatización corre otra vez ese día, no duplica el archivo ni repite el correo. Si Google
+  no confirma, queda «No se supo si quedó» y dice dónde mirar.
+- Compartir y escribir: la persona, con su líder y sus compañeros del área (y le responde a quien le escribió); el líder,
+  también con todo su equipo y fuera de él, y eso pregunta siempre, en cualquier modo, salvo con **Aplicar sin preguntarme**.
 - Si un **Pedirle algo a Linky** deja una vista previa por permitir, queda en **Esperan tu permiso** con lo que hará.
 - El aviso de algo que espera permiso trae **Permitir** y **No permitir**: lo decides ahí, sin abrir el panel ni el chat.
 - Lo que espera tu permiso también lo puedes decidir en el chat («permite la automatización que quedó esperando»): Linky
@@ -733,8 +766,11 @@ Tu equipo ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de
 pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su HU o su Task.
 
 **Desde el chat.** Si hay un proveedor de IA conectado, pídela en una frase («créame una automatización que me avise si una
-Task se vence y le escriba a mi líder»), en el chat o en **Que Linky la cree** de la lista. Linky arma el mismo flujo de
-pasos, puede probarlo como **Ver qué haría ahora** y te muestra la tarjeta con cada paso antes de guardarla.
+Task se vence y le escriba a mi líder», «cada viernes sube mi informe de horas a esta carpeta»), en el chat o en **Que Linky la
+cree** de la lista. Linky arma el mismo flujo de pasos, puede probarlo como **Ver qué haría ahora** y te muestra la tarjeta con
+cada paso antes de guardarla. Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder»,
+«envíale a Laura mi informe de horas en PDF» muestran la tarjeta con los nombres reales y se hacen con tu permiso, con las
+mismas reglas de rol.
 
 **Cada automatización.**
 

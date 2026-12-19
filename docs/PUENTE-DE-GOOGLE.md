@@ -5,7 +5,7 @@ navegador ni crear un proyecto de Google Cloud.
 
 | Servicio | Cómo | Quién hace qué |
 |---|---|---|
-| Calendar, Gmail (asunto, personas y hora), Hojas y Excel en Drive | Puente de Linky: un Apps Script que corre como cada persona | El responsable lo publica una vez; cada quien pulsa **Conectar Google** y acepta |
+| Calendar, Gmail (leer asunto, personas, hora y etiquetas; enviar lo permitido), Hojas, Excel y archivos de Drive | Puente de Linky: un Apps Script que corre como cada persona | El responsable lo publica una vez; cada quien pulsa **Conectar Google** y acepta |
 | Solo Calendar | Dirección secreta iCal | Cada quien la pega |
 | Google Chat | Enlace entrante (webhook) del espacio; solo envía, también en un hilo | El líder lo pega una vez para su equipo, o cada quien el suyo |
 | Leer el espacio de Google Chat y responder en sus hilos | Cuenta del área por la Google Chat API (OAuth de usuario, cliente de un proyecto de Google Cloud de la empresa) | El admin pone el cliente OAuth y un admin o líder conecta la cuenta una vez ([guía](GUIA-DE-ADMINISTRACION.md#cuenta-del-área-para-google-chat)) |
@@ -71,9 +71,11 @@ porque el puente solo habla con la dirección que trae. Quien no vea la mejora p
 | Permiso | Para qué |
 |---|---|
 | `calendar.readonly` | Leer los eventos |
-| `gmail.metadata` | Asunto, remitente, destinatarios y hora. Google no entrega el cuerpo ni los adjuntos con este permiso |
+| `gmail.metadata` | Asunto, remitente, destinatarios, hora y etiquetas. Google no entrega el cuerpo ni los adjuntos con este permiso |
+| `gmail.send` | Enviar el correo que la persona permitió (versión 5). No lee nada |
 | `spreadsheets` | Leer y escribir las hojas que la persona vincula |
-| `drive` | Bajar y subir un Excel (.xlsx) que la persona vincula, como versión nueva del mismo archivo. Solo se abre el archivo vinculado |
+| `drive` | Bajar y subir un Excel (.xlsx) que la persona vincula, como versión nueva del mismo archivo; y, desde la versión 5, lo que permite en Drive (copiar, mover, renombrar, compartir, subir, crear carpetas) y la versión de lo que vigila una automatización. Solo se toca lo que la persona nombró |
+| `documents` | Cambiar los textos de una copia de una plantilla de Docs (versión 5). La plantilla no se toca |
 | `script.external_request` | Solo en directo: hablar con Linky; `urlFetchWhitelist` solo deja su dirección |
 | `script.scriptapp` | Solo en directo: programar la vuelta de cada minuto |
 | `userinfo.email` | Comprobar que la cuenta de Google es la de Linky |
@@ -139,7 +141,8 @@ sequenceDiagram
 - **Linky decide qué se hace**, de una lista fija (`hacer_` en `Puente.gs`): cambiar cada cuánto se lee algo no obliga a publicar
   otra vez.
 - **Lo que se lee:** el calendario de 21 días atrás a 7 adelante dos veces al día; lo de hoy y los correos de hoy cada 10
-  minutos; en directo, fuera de horas de trabajo, cada hora. Un día más viejo se pide cuando hace falta y llega en un minuto.
+  minutos; en directo, fuera de horas de trabajo, cada hora. Con automatizaciones «cuando cambie una hoja o un archivo», la versión de
+  cada uno (y lo reciente de una carpeta) cada 5 minutos, o cada 30 fuera de horas. Un día más viejo se pide cuando hace falta y llega en un minuto.
 - **Descanso, solo en directo.** De 20:00 a 6:00 y en fin de semana el puente pregunta cada tres minutos. Lo que se pide entonces (un día o
   una hoja) espera esa vuelta, y desde ahí se responde igual de rápido que en horario. Por el navegador no hay descanso.
 - **Mientras alguien usa una hoja**, el puente pregunta cada 4 segundos (hasta una hora al día por persona).
@@ -189,6 +192,25 @@ Dos cosas más que en una hoja cualquiera, con la versión 4 del puente:
 | Filas nuevas en la pestaña de la persona | Su Linky, con su permiso | Las filas de la vista previa (la de antes, la de después y la que da el formato) deben seguir iguales. Se insertan de abajo hacia arriba con el formato y las fórmulas de su fila modelo, y las sumas que terminan justo antes crecen (las de un Hito nuevo no entran en las del Hito de arriba). Si una fila no queda como se aprobó, se quitan y las celdas vuelven a como estaban |
 
 Un puente de una versión anterior no inserta filas ni toca pestañas: Linky no lo intenta y pide publicar la versión nueva.
+
+### Drive y correo (versión 5)
+
+Las automatizaciones y el chat crean, copian, mueven, renombran, comparten y suben en el Drive de la persona, y envían correos desde su
+Gmail ([manual](MANUAL-DE-USO.md#automatizaciones)). Linky muestra antes los nombres reales y lo que se sube; el script hace solo lo
+permitido.
+
+| Garantía | Cómo |
+|---|---|
+| Sin duplicar | Lo que crea o sube lleva la clave de la orden (`appProperties`); un correo, en la cabecera `X-Linky-Clave`. Si la misma orden llega otra vez (una respuesta perdida, o la misma automatización el mismo día), el script devuelve lo que ya hizo |
+| No pisa a nadie | Mover solo si el archivo sigue en las carpetas que se vieron; renombrar solo si se sigue llamando igual |
+| Lo que se mostró | El documento (informe o evidencia) se arma en la vista previa y viaja con su md5: si llega distinto, no se sube ni se envía |
+| Solo lee el correo | `gmail.metadata` para leer; `gmail.send` solo envía. Con «Enviar como», Gmail usa la dirección del área solo si la persona la tiene en «Enviar como»; si no, sale con la suya y Linky lo dice |
+| Una respuesta que no llega | Queda «No se supo si quedó» con dónde mirar; repetirla no duplica |
+| Por rol | Compartir y escribir fuera del equipo, el informe del equipo y «Enviar como» los revisa el servidor antes de pedir nada |
+
+Con un puente de una versión anterior, Linky no lo intenta y pide publicar la versión nueva: quien administra pega otra vez los dos
+archivos y publica una versión nueva (ver **Una versión nueva** arriba), y cada persona pulsa **Volver a conectar Google** y acepta los
+permisos nuevos (`gmail.send` y `documents`).
 
 ### Excel guardado en Drive
 
@@ -267,13 +289,14 @@ en ripor.co con la sesión iniciada.
 | Conexión, vueltas y datos para los comandos | `web/server/puente/puente.ts` |
 | Por el navegador: quién abre, quién escucha y las vueltas | `web/client/src/state/googlePage.ts` |
 | Hojas | `web/server/puente/sheets.ts`, `web/server/linky/sheetTools.ts` |
+| Drive y correo: con Google, en las automatizaciones y en el chat | `web/server/puente/drive.ts`, `web/server/work/google.ts`, `web/server/linky/googleTools.ts` |
 | Plan del área: qué cambiar en la pestaña de cada persona | `web/server/puente/plan.ts`, `web/shared/plan.ts` |
 | Excel en Drive: bajar, comprobar, cambiar, subir y restaurar | `web/server/puente/excel.ts`; el libro celda por celda, `bookGrid` en `web/server/documents/edit/excel.ts` |
 | Ripor: botón y sesión viva | `web/server/puente/ripor.ts`, `keepRipor.ts`, `agent/lib/ripor/http/session.ts` |
 | Lectura en los comandos | `agent/lib/google/bridge.ts`, `agent/lib/chat/webhook.ts` |
 | Cuenta del área: OAuth y Google Chat API; conector | `web/server/work/chatApi.ts`, `web/server/work/areaChat.ts` |
 | Google Chat en las automatizaciones: enlace, cuenta del área y su lector | `web/server/work/googleChat.ts`, `web/server/work/areaChat.ts`, `agent/lib/chat/space.ts` |
-| Pruebas con Apps Script, Drive y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/excel-drive.test.ts`, `web/tests/plan-area.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
+| Pruebas con Apps Script, Drive y Supabase simulados | `web/tests/puente.test.ts`, `web/tests/excel-drive.test.ts`, `web/tests/plan-area.test.ts`, `web/tests/drive-auto.test.ts`, `web/tests/puente-navegador-ui.test.ts`, `web/tests/ripor-connect.test.ts`, `tests/ripor-session.test.ts` |
 
 ## Prueba real
 
@@ -292,9 +315,15 @@ Dos cuentas: un líder y una persona de su equipo. Los pasos 1 a 7 valen para la
 7. **Excel en Drive.** Con una copia de un `.xlsx` real del equipo en Drive: vincularla, pedir un cambio con la fila de una Task
    comprobada, permitirlo y revisar en Drive › Historial de versiones que hay una versión nueva del mismo archivo, con colores,
    condicionales, combinadas y fórmulas. Repetir guardando el archivo desde Excel entre la vista previa y el permiso: debe detenerse.
-8. **Chat y Ripor.** El líder pega el enlace de un espacio de prueba y la persona envía un mensaje. Arrastrar el botón de Ripor,
+8. **Drive y correo.** Con la versión 5 publicada y **Volver a conectar Google** en las dos cuentas: la persona usa **Mi informe de horas a
+   una carpeta de Drive** con una carpeta de prueba y la corre; permite y revisa el PDF en la carpeta. La corre otra vez: no debe
+   quedar un segundo archivo. Crea una copia de un Doc de prueba con un texto cambiado, la comparte con su líder y le envía un correo
+   con el enlace. Prueba compartir con un correo de fuera: debe decir que eso lo hace su líder. El líder sube el informe del equipo y
+   lo comparte fuera: debe pedir permiso aunque esté en Acceso total. Cambiar a mano una hoja vigilada y ver el aviso en menos de 10
+   minutos; enviarse un correo con la etiqueta del filtro y ver que corre una sola vez.
+9. **Chat y Ripor.** El líder pega el enlace de un espacio de prueba y la persona envía un mensaje. Arrastrar el botón de Ripor,
    pulsarlo en ripor.co y ver «Conectado»; entrar otra vez a Ripor en el navegador, usar los dos al día siguiente y comprobar que
    ninguno se cerró.
-9. **Por el navegador.** Cerrar Linky 20 minutos y abrirla: los datos se ponen al día solos (o con **Actualizar Google**).
-10. **En directo.** Desde otra red, `/api/health` responde sin avisos de certificado. Con Linky cerrada, los datos siguen llegando. En
+10. **Por el navegador.** Cerrar Linky 20 minutos y abrirla: los datos se ponen al día solos (o con **Actualizar Google**).
+11. **En directo.** Desde otra red, `/api/health` responde sin avisos de certificado. Con Linky cerrada, los datos siguen llegando. En
    `script.google.com → Activadores` hay uno, `vuelta`, y al desconectar Google desaparece en dos minutos.
