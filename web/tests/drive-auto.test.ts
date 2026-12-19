@@ -20,7 +20,8 @@ import { LINKY, startGoogleApps, withMinutes } from "./e2e/googleApps.js";
 import { FAST, addMember, bootstrapAdmin, makeApp, type Workspaces } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
 
-vi.setConfig({ testTimeout: 240_000 });
+// Cada prueba conecta a dos personas, corre el CLI contra el doble de Azure y espera las vueltas del puente: en PostgreSQL tarda más.
+vi.setConfig({ testTimeout: 480_000 });
 afterEach(async () => {
   await runCleanup();
   await closeTestStores();
