@@ -180,7 +180,7 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
  * Lo que se edita: una automatización o, con `plantilla`, una plantilla propia (su descripción e ícono aparte). `desde`: la
  * plantilla que se está usando (al guardar, la automatización queda ligada a ella).
  */
-type Editing = { id: string | null; draft: Draft; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean }; vistas?: Automation["vistas"] };
+type Editing = { id: string | null; draft: Draft; plantilla?: { texto: string; icono: AutomationTemplate["icono"] }; desde?: { id: string; titulo: string; falta: boolean; faltan?: AutomationTemplate["falta"] }; vistas?: Automation["vistas"] };
 
 export function AutomationsPanel({
   open,
@@ -325,8 +325,9 @@ export function AutomationsPanel({
     onUse: (t) => {
       const draft = toDraft({ ...t.draft, nombre: t.draft.nombre || t.titulo, activa: true });
       // Una que corre una vez y su hora ya pasó: el día queda por elegir.
-      if (t.falta.length && draft.cuando.tipo === "una_vez") draft.cuando = { ...draft.cuando, dia: "" };
-      edit({ id: null, draft, desde: { id: t.id, titulo: t.titulo, falta: t.falta.length > 0 } });
+      if (t.falta.includes("dia") && draft.cuando.tipo === "una_vez") draft.cuando = { ...draft.cuando, dia: "" };
+      // La carpeta de Drive o la hoja que pide va vacía en el borrador: el editor la marca como pendiente.
+      edit({ id: null, draft, desde: { id: t.id, titulo: t.titulo, falta: t.falta.length > 0, faltan: t.falta } });
     },
     onDuplicate: (t) => edit({ id: null, draft: toDraft({ ...t.draft, nombre: `${t.titulo} (copia)` }), plantilla: { texto: t.texto, icono: t.icono } }),
     onEdit: (t) => edit({ id: t.id, draft: toDraft({ ...t.draft, nombre: t.titulo }), plantilla: { texto: t.texto, icono: t.icono } }),

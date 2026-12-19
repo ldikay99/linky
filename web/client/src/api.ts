@@ -275,7 +275,7 @@ export const api = {
   deleteTemplate: (id: string) => request<{ ok: true }>("DELETE", `/api/automation-templates/${encodeURIComponent(id)}`),
   shareTemplate: (id: string, compartir: boolean) => request<AutomationTemplate>("POST", `/api/automation-templates/${encodeURIComponent(id)}/share`, { compartir }),
   previewAutomation: (d: AutomationDraft) => request<AutomationPreview>("POST", "/api/automations/preview", d),
-  useTemplate: (id: string, extra: { dia?: string; hora?: string; draft?: AutomationDraft } = {}) => request<Automation>("POST", `/api/automation-templates/${encodeURIComponent(id)}/use`, extra),
+  useTemplate: (id: string, extra: { dia?: string; hora?: string; carpeta?: string; hoja?: string; draft?: AutomationDraft } = {}) => request<Automation>("POST", `/api/automation-templates/${encodeURIComponent(id)}/use`, extra),
   decideRun: (runId: string, decision: "aplicar" | "descartar") => request<AutomationRun>("POST", `/api/automations/runs/${runId}`, { decision }),
   notices: () => request<NoticesView>("GET", "/api/notices"),
   readNotices: (ids?: string[]) => request<NoticesView>("POST", "/api/notices/read", ids ? { ids } : {}),

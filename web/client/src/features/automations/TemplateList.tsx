@@ -18,6 +18,11 @@ export type TemplateActions = {
   onDelete: (t: AutomationTemplate) => void;
 };
 
+/** Lo que pide al usarla, además de revisarla. */
+const ASKS = [
+  { gap: "carpeta" as const, text: "Pide la carpeta de Drive" },
+  { gap: "hoja" as const, text: "Pide la hoja que mira" },
+];
 const ORIGIN: Record<AutomationTemplate["origen"], string> = { fabrica: "De fábrica", mia: "Tuya", compartida: "De tu líder" };
 
 function Item({ t, canShare, busy, actions }: { t: AutomationTemplate; canShare: boolean; busy: boolean; actions: TemplateActions }) {
@@ -48,6 +53,7 @@ function Item({ t, canShare, busy, actions }: { t: AutomationTemplate; canShare:
         <span className="muted small">
           {mine && t.compartida ? "Compartida con tu equipo" : t.origen === "fabrica" ? "No se cambia: duplícala para hacer la tuya" : t.origen === "compartida" ? "La usas tal cual o la duplicas" : ""}
           {t.usada && `${(mine && t.compartida) || t.origen !== "mia" ? " · " : ""}Ya la usas`}
+          {ASKS.filter((g) => t.falta.includes(g.gap)).map((g) => ` · ${g.text}`)}
         </span>
         <span className="auto__actions">
           <Button size="sm" variant="primary" loading={busy} onClick={() => actions.onUse(t)} aria-label={`Usar ${t.titulo}`}>

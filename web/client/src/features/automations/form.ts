@@ -14,6 +14,8 @@ export type PickedItem = { id: number; titulo: string; estado: string };
 const pad = (n: number) => String(n).padStart(2, "0");
 export const ymd = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const splitTags = (s: string) => s.split(/[,;]/).map((t) => t.trim()).filter(Boolean);
+/** Correos o enlaces escritos uno por línea, o separados por coma o punto y coma. */
+export const splitList = (s: string) => s.split(/[\n,;]/).map((t) => t.trim()).filter(Boolean);
 
 /** ¿Hay alguna regla escrita o un permiso distinto del de partida? */
 export const hasRules = (r: AiRules) => Boolean(r.contexto.trim() || Object.values(r.formato).some((v) => (typeof v === "string" ? v.trim() : v)) || JSON.stringify(r.puede) !== JSON.stringify(EMPTY_AI_RULES.puede));
@@ -44,6 +46,10 @@ export function newTrigger(tipo: DraftWhen["tipo"], was?: DraftWhen): DraftWhen 
       return { tipo };
     case "chat":
       return { tipo, evento: "respuesta", hilo: "revision", de: "cualquiera", contiene: "" };
+    case "archivo":
+      return { tipo, archivos: [], carpeta: "" };
+    case "correo":
+      return { tipo, de: "", asunto: "", etiqueta: "" };
   }
 }
 
@@ -95,6 +101,30 @@ export function newStep(tipo: StepKind): DraftStep {
       return { tipo, para: "lider", texto: "" };
     case "pedido":
       return { tipo, texto: "" };
+    case "hoja_leer":
+      return { tipo, hoja: "", pestana: "", buscar: { columna: "", contiene: "{numero}" } };
+    case "hoja_fila":
+      return { tipo, hoja: "", pestana: "", valores: [{ columna: "", valor: "" }] };
+    case "pestana":
+      return { tipo, hoja: "", modelo: "", nombre: "" };
+    case "drive_crear":
+      return { tipo, plantilla: "", nombre: "", carpeta: "", reemplazos: [] };
+    case "drive_copiar":
+      return { tipo, archivo: "", nombre: "", carpeta: "" };
+    case "drive_mover":
+      return { tipo, archivo: "{archivo}", carpeta: "" };
+    case "drive_renombrar":
+      return { tipo, archivo: "{archivo}", nombre: "" };
+    case "drive_compartir":
+      return { tipo, archivo: "{archivo}", con: ["lider"], rol: "lector", avisar: false };
+    case "drive_subir":
+      return { tipo, documento: "horas", formato: "xlsx", carpeta: "", nombre: "" };
+    case "drive_buscar":
+      return { tipo, carpeta: "", nombre: "" };
+    case "drive_carpeta":
+      return { tipo, padre: "", nombre: "" };
+    case "correo":
+      return { tipo, para: ["lider"], cc: [], asunto: "", cuerpo: "", adjunto: "ninguno", formato: "pdf", como: "" };
     case "solicitud":
       return { tipo, criterios: "", criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar", personas: [], sprint: "actual", etiquetas: [], conTasks: false, sinCuenta: "nadie", reglas: structuredClone(EMPTY_AI_RULES) };
   }

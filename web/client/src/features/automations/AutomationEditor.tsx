@@ -10,18 +10,18 @@ import type { SheetsView } from "../../../../shared/puente";
 import type { AreaChatView } from "../../../../shared/areaChat";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
-import { CHAT_TOKENS, MAX_STEPS, RULE_TRIGGERS, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, stepNeedsItems, stepWrites, type AutomationDraft, type AutomationPreview, type PersonRef, type RuleTrigger, type StepKind, type WorkPhase } from "../../../../shared/work";
+import { CHAT_TOKENS, DRIVE_ROLES, DRIVE_ROLE_LABEL, FLOW_TOKENS, LINKY_DOC_LABEL, MAX_STEPS, RULE_TRIGGERS, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, stepNeedsItems, stepWrites, type AutomationDraft, type AutomationPreview, type LinkyDoc, type PersonRef, type RuleTrigger, type StepKind, type TemplateGap, type WorkPhase } from "../../../../shared/work";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
 import { AiRulesFields } from "./AiRulesFields";
-import { cloneRules, finalDraft, hasRules, newStep, newTrigger, splitTags, type Draft, type DraftStep, type DraftWhen, type PickedItem } from "./form";
+import { cloneRules, finalDraft, hasRules, newStep, newTrigger, splitList, splitTags, type Draft, type DraftStep, type DraftWhen, type PickedItem } from "./form";
 import { DAYS, PHASES, conditionsWords, flowWords, stepWords, whenWords } from "./words";
 
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const MAX_SHOWN = 30;
-const GROUPS = ["Azure", "Hoja", "Avisar", "IA"] as const;
-const GROUP_ICON: Record<(typeof GROUPS)[number], IconName> = { Azure: "boards", Hoja: "sheet", Avisar: "bell", IA: "chat" };
+const GROUPS = ["Azure", "Hoja", "Drive", "Correo", "Avisar", "IA"] as const;
+const GROUP_ICON: Record<(typeof GROUPS)[number], IconName> = { Azure: "boards", Hoja: "sheet", Drive: "folder", Correo: "mail", Avisar: "bell", IA: "chat" };
 const STEP_ICON: Record<StepKind, IconName> = {
   estado: "boards",
   entregar: "check",
@@ -39,6 +39,18 @@ const STEP_ICON: Record<StepKind, IconName> = {
   plan: "rows",
   hoja: "sheet",
   pestanas: "sheet",
+  hoja_leer: "search",
+  hoja_fila: "rows",
+  pestana: "copy",
+  drive_crear: "fileText",
+  drive_copiar: "copy",
+  drive_mover: "arrowRight",
+  drive_renombrar: "pencil",
+  drive_compartir: "people",
+  drive_subir: "folder",
+  drive_buscar: "search",
+  drive_carpeta: "folder",
+  correo: "mail",
   recordar: "bell",
   sin_tasks: "people",
   informe_horas: "clock",
@@ -49,7 +61,7 @@ const STEP_ICON: Record<StepKind, IconName> = {
   pedido: "chat",
   solicitud: "inbox",
 };
-type TriggerChoice = "hora" | "cambio" | "nueva" | "sprint" | "regla" | "chat" | "solicitud";
+type TriggerChoice = "hora" | "cambio" | "nueva" | "sprint" | "regla" | "chat" | "archivo" | "correo" | "solicitud";
 const TRIGGERS: Array<{ id: TriggerChoice; icon: IconName; title: string; text: string; leader?: boolean }> = [
   { id: "hora", icon: "clock", title: "A una hora", text: "Una vez, o ciertos días de la semana (sin festivos)." },
   { id: "cambio", icon: "boards", title: "Cambia de estado", text: "Una HU o Task tuya o de tu equipo pasa a un estado." },
@@ -57,10 +69,25 @@ const TRIGGERS: Array<{ id: TriggerChoice; icon: IconName; title: string; text: 
   { id: "sprint", icon: "calendar", title: "Empieza o termina un sprint", text: "Su primer o último día, a la hora que digas." },
   { id: "regla", icon: "alert", title: "Se incumple una regla", text: "Una Task tuya se vence, queda sin fechas o sin evidencia." },
   { id: "chat", icon: "message", title: "Pasa algo en Google Chat", text: "Te responden en un hilo, te mencionan o escriben en el espacio del área." },
+  { id: "archivo", icon: "sheet", title: "Cambia una hoja o un archivo", text: "Una hoja vinculada, un archivo o una carpeta de Drive." },
+  { id: "correo", icon: "mail", title: "Llega un correo", text: "De alguien, con un asunto o con una etiqueta de tu Gmail." },
   { id: "solicitud", icon: "inbox", title: "Llega una solicitud", text: "Alguien de tu equipo te pide una HU o una Task.", leader: true },
 ];
 const choiceOf = (w: DraftWhen): TriggerChoice => (w.tipo === "una_vez" || w.tipo === "semanal" ? "hora" : w.tipo);
-const EVENT = new Set(["cambio", "nueva", "regla", "chat"]);
+const EVENT = new Set(["cambio", "nueva", "regla", "chat", "correo"]);
+/** Pasos que eligen una hoja vinculada. */
+const SHEET_STEPS = new Set<StepKind>(["hoja", "hoja_leer", "hoja_fila", "pestana"]);
+/** Pasos que dejan un archivo (su enlace y su nombre) para los siguientes. */
+const FILE_STEPS = new Set<StepKind>(["drive_crear", "drive_copiar", "drive_subir", "drive_buscar", "drive_carpeta", "drive_mover", "drive_renombrar"]);
+/** A quién, además de correos: con su texto y si es solo para líder o solo con disparador de correo. */
+const WHO: Array<{ value: string; label: string; leader?: boolean; mail?: boolean }> = [
+  { value: "lider", label: "Mi líder" },
+  { value: "equipo", label: "Todo mi equipo", leader: true },
+  { value: "su_persona", label: "La persona de cada HU o Task" },
+  { value: "remitente", label: "Quien escribió el correo", mail: true },
+];
+const isWho = (x: string) => WHO.some((o) => o.value === x);
+const GAP_TEXT: Record<TemplateGap, string> = { dia: "elegir el día en que corre", hora: "la hora", carpeta: "la carpeta de Drive donde va", hoja: "la hoja o el archivo que mira" };
 
 /** Un grupo de opciones con su título (sin un único campo al que apuntar). */
 function Group({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -101,12 +128,12 @@ function Toggles<T extends string | number>({ label, value, options, onChange }:
   );
 }
 
-/** Los datos de cada HU o Task (y, con un disparador de Google Chat, los del mensaje) que se pueden poner en un texto, con un clic. */
-function Tokens({ onAdd, chat }: { onAdd: (t: string) => void; chat?: boolean }) {
+/** Los datos de cada HU o Task (y los del flujo: el archivo de un paso anterior, el correo que llegó, la fila leída) que se pueden poner en un texto, con un clic. */
+function Tokens({ onAdd, chat, flow = [] }: { onAdd: (t: string) => void; chat?: boolean; flow?: Array<[string, string]> }) {
   return (
     <div className="flow-tokens" role="group" aria-label="Datos de cada HU o Task">
       <span className="muted small">Poner:</span>
-      {Object.entries({ ...(chat ? CHAT_TOKENS : {}), ...STEP_TOKENS }).map(([t, label]) => (
+      {[...Object.entries({ ...(chat ? CHAT_TOKENS : {}), ...STEP_TOKENS }), ...flow].map(([t, label]) => (
         <button key={t} type="button" className="flow-token" onClick={() => onAdd(t)} aria-label={`Poner ${label.toLowerCase()}`}>
           {label}
         </button>
@@ -114,6 +141,34 @@ function Tokens({ onAdd, chat }: { onAdd: (t: string) => void; chat?: boolean })
     </div>
   );
 }
+/** Una lista escrita (correos o enlaces), uno por línea o separados por coma: lo escrito queda tal cual mientras se escribe. */
+function ListArea({ id, value, onChange, placeholder, rows = 2 }: { id: string; value: string[]; onChange: (v: string[]) => void; placeholder?: string; rows?: number }) {
+  const [raw, setRaw] = useState(value.join("\n"));
+  const joined = value.join("\n");
+  useEffect(() => {
+    setRaw((r) => (splitList(r).join("\n") === joined ? r : joined));
+  }, [joined]);
+  return (
+    <TextArea
+      id={id}
+      rows={rows}
+      value={raw}
+      placeholder={placeholder}
+      onChange={(e) => {
+        setRaw(e.target.value);
+        onChange(splitList(e.target.value));
+      }}
+    />
+  );
+}
+
+/** La tarjeta del primer error: el Cuando, el Si o el paso. */
+function firstCard(all: Record<string, string>): string | null {
+  const keys = Object.keys(all);
+  const step = keys.find((k) => /^pasos\.\d+/.test(k))?.match(/^pasos\.(\d+)/)?.[1];
+  return keys.some((k) => k.startsWith("cuando")) ? "cuando" : keys.some((k) => k === "si" || k.startsWith("si.")) ? "si" : step !== undefined ? `pasos-${step}` : null;
+}
+
 const addToken = (text: string | undefined, t: string) => `${(text ?? "").replace(/\s*$/, "")}${text?.trim() ? " " : ""}${t}`;
 
 function ItemPicker({ first, picked, onChange }: { /** El sprint en curso, ya leído. */ first: AzureBoard | null; picked: PickedItem[]; onChange: (p: PickedItem[]) => void }) {
@@ -233,8 +288,8 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   onCancel: () => void;
   /** Se edita una plantilla: su descripción, y se guarda como plantilla (no corre). */
   template?: { texto: string; onTexto: (t: string) => void };
-  /** Se está usando una plantilla: se dice de cuál y lo que le falta queda marcado desde el principio. */
-  from?: { titulo: string; falta: boolean };
+  /** Se está usando una plantilla: se dice de cuál y lo que le falta queda marcado desde el principio (`faltan`: qué). */
+  from?: { titulo: string; falta: boolean; faltan?: TemplateGap[] };
   /** Las HU y Tasks elegidas, con su título (al editar una guardada). */
   picked?: PickedItem[];
 }) {
@@ -248,8 +303,10 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const setWhen = (w: DraftWhen) => set({ cuando: w });
   const setSi = (patch: Partial<NonNullable<Draft["si"]>>) => set({ si: { ...d.si, ...patch } });
   const setStep = (i: number, patch: Record<string, unknown>) => set({ pasos: d.pasos.map((p, k) => (k === i ? ({ ...p, ...patch } as DraftStep) : p)) });
-  // Vacía, empieza por el Cuando; con lo que le falta, por ahí; con un solo paso, en él; con varios, se ve el flujo entero.
-  const [open, setOpen] = useState<string | null>(() => (!d.pasos.length || from?.falta ? "cuando" : d.pasos.length === 1 ? "pasos-0" : null));
+  const final = finalDraft(d);
+  const parsed = automationSchema.safeParse(final);
+  // Vacía, empieza por el Cuando; con lo que le falta, por la tarjeta que lo pide; con un solo paso, en él; con varios, se ve el flujo entero.
+  const [open, setOpen] = useState<string | null>(() => (from?.falta && !parsed.success ? (firstCard(fieldErrors(parsed.error)) ?? "cuando") : !d.pasos.length || from?.falta ? "cuando" : d.pasos.length === 1 ? "pasos-0" : null));
   const [adding, setAdding] = useState(() => !d.pasos.length);
   const [picked, setPicked] = useState<PickedItem[]>(() => (d.si?.items ?? []).map((id) => pickedStart.find((p) => p.id === id) ?? { id, titulo: "", estado: "" }));
   const [pickMode, setPickMode] = useState<"filtro" | "items">(() => ((d.si?.items ?? []).length ? "items" : "filtro"));
@@ -263,9 +320,6 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const [trying, setTrying] = useState(false);
   const [tryError, setTryError] = useState<string | null>(null);
   const body = useRef<HTMLFormElement>(null);
-
-  const final = finalDraft(d);
-  const parsed = automationSchema.safeParse(final);
   const [shown, setShown] = useState(() => Boolean(from?.falta));
   const errs: Record<string, string> = shown && !parsed.success ? fieldErrors(parsed.error) : {};
   const errOf = (prefix: string) => Object.entries(errs).find(([k]) => k === prefix || k.startsWith(`${prefix}.`))?.[1] ?? null;
@@ -281,7 +335,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
       gone = true;
     };
   }, []);
-  const needsSheets = d.pasos.some((p) => p.tipo === "hoja") && !sheets;
+  const needsSheets = (d.pasos.some((p) => SHEET_STEPS.has(p.tipo)) || d.cuando.tipo === "archivo") && !sheets;
   useEffect(() => {
     if (!needsSheets) return;
     let gone = false;
@@ -341,9 +395,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
 
   /** Abre la primera tarjeta con un error y lo muestra. */
   const showErrors = (all: Record<string, string>) => {
-    const keys = Object.keys(all);
-    const step = keys.find((k) => /^pasos\.\d+/.test(k))?.match(/^pasos\.(\d+)/)?.[1];
-    const first = keys.some((k) => k.startsWith("cuando")) ? "cuando" : keys.some((k) => k === "si" || k.startsWith("si.")) ? "si" : step !== undefined ? `pasos-${step}` : null;
+    const first = firstCard(all);
     if (first) setOpen(first);
     requestAnimationFrame(() => body.current?.querySelector(".field__error")?.scrollIntoView({ block: "center" }));
   };
@@ -380,6 +432,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     set({ cuando: w, pasos });
   };
   const w = d.cuando;
+  const isLinked = (x: string) => Boolean(sheets?.hojas.some((h) => h.titulo === x));
   const whenFields = (
     <>
       <div className="auto-kinds flow-triggers" role="radiogroup" aria-label="Cuándo corre">
@@ -466,6 +519,32 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
           </p>
         </>
       )}
+      {w.tipo === "archivo" && (
+        <>
+          {sheets && sheets.hojas.length > 0 && (
+            <Group label="Hojas vinculadas">
+              <Toggles label="Hojas vinculadas" value={(w.archivos ?? []).filter(isLinked)} onChange={(chosen) => setWhen({ ...w, archivos: [...chosen, ...(w.archivos ?? []).filter((x) => !isLinked(x))] })} options={sheets.hojas.map((h) => ({ value: h.titulo, label: h.titulo }))} />
+            </Group>
+          )}
+          <Field label={sheets?.hojas.length ? "Otros archivos de Drive" : "Hojas o archivos de Drive"} error={err("cuando.archivos")} hint="Su enlace, uno por línea. Una hoja vinculada también va por su nombre.">
+            {(id) => <ListArea id={id} value={(w.archivos ?? []).filter((x) => !isLinked(x))} onChange={(links) => setWhen({ ...w, archivos: [...(w.archivos ?? []).filter(isLinked), ...links] })} placeholder="https://docs.google.com/spreadsheets/d/…" />}
+          </Field>
+          <Field label="O una carpeta" hint="Opcional: su enlace. Corre cuando cambie o llegue un archivo a ella.">
+            {(id) => <Input id={id} maxLength={500} value={w.carpeta ?? ""} onChange={(e) => setWhen({ ...w, carpeta: e.target.value })} placeholder="https://drive.google.com/drive/folders/…" />}
+          </Field>
+          <p className="field__hint">Linky mira su versión con tu Google cada pocos minutos; cada cambio corre una sola vez. En los pasos, «Nombre del archivo» y «Enlace del archivo» son los del que cambió.</p>
+        </>
+      )}
+      {w.tipo === "correo" && (
+        <>
+          <div className="form-grid">
+            <Field label="De" error={err("cuando.de")} hint="Su correo o parte de él.">{(id) => <Input id={id} maxLength={320} value={w.de ?? ""} onChange={(e) => setWhen({ ...w, de: e.target.value })} placeholder="mesa.ayuda@empresa.co" />}</Field>
+            <Field label="El asunto contiene" error={err("cuando.asunto")}>{(id) => <Input id={id} maxLength={200} value={w.asunto ?? ""} onChange={(e) => setWhen({ ...w, asunto: e.target.value })} placeholder="Solicitud" />}</Field>
+            <Field label="Con la etiqueta" error={err("cuando.etiqueta")} hint="Una etiqueta de tu Gmail.">{(id) => <Input id={id} maxLength={100} value={w.etiqueta ?? ""} onChange={(e) => setWhen({ ...w, etiqueta: e.target.value })} />}</Field>
+          </div>
+          <p className="field__hint">Solo lee el asunto, quién lo envía y sus etiquetas, nunca el contenido. Si el asunto trae el número de una HU o Task, los pasos se aplican a ella. Linky revisa tu correo cada pocos minutos; cada correo corre una sola vez.</p>
+        </>
+      )}
       {w.tipo === "solicitud" && <p className="field__hint">Corre cada vez que alguien de tu equipo te manda una solicitud en Mensajes. Su paso es atender la solicitud con tus criterios.</p>}
     </>
   );
@@ -531,17 +610,101 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   );
 
   // ---- Entonces: los campos de cada paso
+  /** Los datos del flujo que un paso puede usar: los del disparador y los que dejan los pasos de antes. */
+  const flowTokens = (i: number): Array<[string, string]> => {
+    const before = d.pasos.slice(0, i);
+    const out: Array<[string, string]> = [];
+    if (w.tipo === "archivo" || before.some((p) => FILE_STEPS.has(p.tipo))) out.push(["{enlace}", FLOW_TOKENS["{enlace}"]], ["{nombre}", FLOW_TOKENS["{nombre}"]]);
+    if (w.tipo === "correo") out.push(["{remitente}", FLOW_TOKENS["{remitente}"]], ["{asunto}", FLOW_TOKENS["{asunto}"]]);
+    for (const r of before) {
+      if (r.tipo !== "hoja_leer") continue;
+      const tab = sheets?.hojas.find((h) => h.titulo === r.hoja)?.pestanas.find((x) => !r.pestana || x.nombre === r.pestana);
+      const cols = (tab?.columnas ?? []).filter((c) => c.trim()).slice(0, 8);
+      if (cols.length) cols.forEach((c) => out.push([`{fila:${c}}`, `Fila: ${c}`]));
+      else out.push(["{fila:Columna}", "Fila leída"]);
+    }
+    out.push(["{hoy}", FLOW_TOKENS["{hoy}"]]);
+    return out.filter(([t], k) => out.findIndex(([x]) => x === t) === k);
+  };
+  /** Las hojas vinculadas: elegir una y su pestaña (o escribir su nombre o enlace si aún no hay). Sin `pestana`, solo la hoja. */
+  const sheetPick = (p: { hoja: string; pestana?: string }, up: (patch: Record<string, unknown>) => void, e: (k: string) => string | null) => {
+    const sheet = sheets?.hojas.find((h) => h.titulo === p.hoja);
+    return (
+      <>
+        {sheets && !sheets.hojas.length && (
+          <p className="hours-note hours-note--warn">
+            <Icon name="alert" size={14} /> Aún no tienes hojas vinculadas: vincúlala con su enlace en Conectores › Google › Hojas de cálculo.
+          </p>
+        )}
+        <div className="form-grid">
+          <Field label="Hoja" error={e("hoja")}>
+            {(id) => (sheets?.hojas.length ? <Select id={id} value={p.hoja} onChange={(hoja) => up({ hoja, ...(p.pestana !== undefined ? { pestana: "" } : {}) })} options={withCurrent([{ value: "", label: "Elige una hoja" }, ...sheets.hojas.map((h) => ({ value: h.titulo, label: h.titulo }))], p.hoja)} /> : <Input id={id} value={p.hoja} maxLength={300} onChange={(ev) => up({ hoja: ev.target.value })} placeholder="Nombre o enlace de la hoja" />)}
+          </Field>
+          {p.pestana !== undefined && (
+            <Field label="Pestaña">
+              {(id) => (sheet ? <Select id={id} value={p.pestana ?? ""} onChange={(pestana) => up({ pestana })} options={withCurrent([{ value: "", label: sheet.pestanas.length > 1 ? "Elige una pestaña" : (sheet.pestanas[0]?.nombre ?? "La única") }, ...(sheet.pestanas.length > 1 ? sheet.pestanas.map((x) => ({ value: x.nombre, label: x.nombre })) : [])], p.pestana)} /> : <Input id={id} value={p.pestana ?? ""} maxLength={120} onChange={(ev) => up({ pestana: ev.target.value })} />)}
+            </Field>
+          )}
+        </div>
+      </>
+    );
+  };
+  /** Las columnas de la pestaña elegida, por su título. */
+  const columnsOf = (p: { hoja: string; pestana?: string }) => {
+    const sheet = sheets?.hojas.find((h) => h.titulo === p.hoja);
+    const tab = sheet?.pestanas.find((x) => x.nombre === p.pestana) ?? (sheet?.pestanas.length === 1 ? sheet.pestanas[0] : undefined);
+    return (tab?.columnas ?? []).filter((c) => c.trim()).map((c) => ({ value: c, label: c }));
+  };
+  const columnField = (columns: Array<{ value: string; label: string }>, label: string, value: string, onChange: (v: string) => void, error?: string | null) => (
+    <Field label={label} error={error} hint={columns.length ? undefined : "El título de la columna o su letra (O, P…)."}>
+      {(id) => (columns.length ? <Select id={id} value={value} onChange={onChange} options={withCurrent([{ value: "", label: "Elige una columna" }, ...columns], value)} /> : <Input id={id} value={value} maxLength={120} onChange={(ev) => onChange(ev.target.value)} />)}
+    </Field>
+  );
+
   const stepFields = (p: DraftStep, i: number) => {
     const e = (k: string) => (k ? err(`pasos.${i}.${k}`) : err(`pasos.${i}`));
     const up = (patch: Record<string, unknown>) => setStep(i, patch);
+    const flow = flowTokens(i);
     const text = (label: string, key: string, value: string | undefined, opts: { rows?: number; max?: number; placeholder?: string; tokens?: boolean; hint?: string } = {}) => (
       <>
         <Field label={label} error={e(key)} hint={opts.hint}>
           {(id) => <TextArea id={id} rows={opts.rows ?? 2} maxLength={opts.max ?? 2000} value={value ?? ""} onChange={(ev) => up({ [key]: ev.target.value })} placeholder={opts.placeholder} />}
         </Field>
-        {opts.tokens && <Tokens chat={w.tipo === "chat"} onAdd={(t) => up({ [key]: addToken(value, t) })} />}
+        {opts.tokens && <Tokens chat={w.tipo === "chat"} flow={flow} onAdd={(t) => up({ [key]: addToken(value, t) })} />}
       </>
     );
+    /** Una línea de texto (nombre, asunto, enlace). */
+    const line = (label: string, key: string, value: string | undefined, opts: { max?: number; placeholder?: string; tokens?: boolean; hint?: string } = {}) => (
+      <>
+        <Field label={label} error={e(key)} hint={opts.hint}>
+          {(id) => <Input id={id} maxLength={opts.max ?? 500} value={value ?? ""} onChange={(ev) => up({ [key]: ev.target.value })} placeholder={opts.placeholder} />}
+        </Field>
+        {opts.tokens && <Tokens flow={flow} onAdd={(t) => up({ [key]: addToken(value, t) })} />}
+      </>
+    );
+    /** Un archivo: el del paso anterior (o el que cambió) o uno por su enlace. */
+    const fileField = (label: string, key: string, value: string | undefined) => (
+      <>
+        <Field label={label}>
+          {(id) => <Select id={id} value={value === "{archivo}" ? "{archivo}" : "otro"} onChange={(v) => up({ [key]: v === "{archivo}" ? "{archivo}" : "" })} options={[{ value: "{archivo}", label: w.tipo === "archivo" && !d.pasos.slice(0, i).some((x) => FILE_STEPS.has(x.tipo)) ? "El que cambió" : "El del paso anterior" }, { value: "otro", label: "Otro, por su enlace" }]} />}
+        </Field>
+        {value !== "{archivo}" && line("Enlace del archivo", key, value, { placeholder: "https://docs.google.com/…" })}
+      </>
+    );
+    const folderField = (key: string, value: string | undefined, opts: { label?: string; optional?: boolean } = {}) =>
+      line(opts.label ?? "Carpeta", key, value, { placeholder: "https://drive.google.com/drive/folders/…", hint: opts.optional ? "Opcional: su enlace. Vacía, la misma del original (o tu unidad)." : "Su enlace. {carpeta} es la que creó un paso anterior." });
+    /** A quién: líder, equipo, la persona de cada una, quien escribió, y correos. */
+    const whoField = (label: string, key: string, value: string[], hint: string) => (
+      <>
+        <Group label={label}>
+          <Toggles label={label} value={value.filter(isWho)} onChange={(chosen) => up({ [key]: [...chosen, ...value.filter((x) => !isWho(x))] })} options={WHO.filter((o) => (!o.leader || can.teamView) && (!o.mail || w.tipo === "correo")).map(({ value: v, label: l }) => ({ value: v, label: l }))} />
+        </Group>
+        <Field label="Y estos correos" error={e(key)} hint={hint}>
+          {(id) => <ListArea id={id} value={value.filter((x) => !isWho(x))} onChange={(mails) => up({ [key]: [...value.filter(isWho), ...mails] })} placeholder="ana.perez@empresa.co" />}
+        </Field>
+      </>
+    );
+    const docs = (["horas", ...(can.teamView ? ["horas_equipo"] : []), "evidencia"] as LinkyDoc[]).map((x) => ({ value: x, label: LINKY_DOC_LABEL[x] }));
     const num = (label: string, key: string, value: number | undefined, hint?: string) => (
       <Field label={label} error={e(key)} hint={hint}>
         {(id) => <Input id={id} type="number" min={0} step={0.5} inputMode="decimal" value={value ?? ""} onChange={(ev) => up({ [key]: ev.target.value === "" ? undefined : Number(ev.target.value) })} />}
@@ -668,29 +831,13 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
           </div>
         );
       case "hoja": {
-        const sheet = sheets?.hojas.find((h) => h.titulo === p.hoja);
-        const tab = sheet?.pestanas.find((x) => x.nombre === p.pestana) ?? (sheet?.pestanas.length === 1 ? sheet.pestanas[0] : undefined);
-        const columns = (tab?.columnas ?? []).filter((c) => c.trim()).map((c) => ({ value: c, label: c }));
-        const column = (label: string, value: string, onChange: (v: string) => void, error?: string | null) => (
-          <Field label={label} error={error} hint={columns.length ? undefined : "El título de la columna o su letra (O, P…)."}>
-            {(id) => (columns.length ? <Select id={id} value={value} onChange={onChange} options={withCurrent([{ value: "", label: "Elige una columna" }, ...columns], value)} /> : <Input id={id} value={value} maxLength={120} onChange={(ev) => onChange(ev.target.value)} />)}
-          </Field>
-        );
+        const columns = columnsOf(p);
+        const column = (label: string, value: string, onChange: (v: string) => void, error?: string | null) => columnField(columns, label, value, onChange, error);
         const buscar = { contiene: "{numero}", ...p.buscar };
         return (
           <>
-            {sheets && !sheets.hojas.length && (
-              <p className="hours-note hours-note--warn">
-                <Icon name="alert" size={14} /> Aún no tienes hojas vinculadas: vincúlala con su enlace en Conectores › Google › Hojas de cálculo.
-              </p>
-            )}
+            {sheetPick({ hoja: p.hoja, pestana: p.pestana ?? "" }, up, e)}
             <div className="form-grid">
-              <Field label="Hoja" error={e("hoja")}>
-                {(id) => (sheets?.hojas.length ? <Select id={id} value={p.hoja} onChange={(hoja) => up({ hoja, pestana: "" })} options={withCurrent([{ value: "", label: "Elige una hoja" }, ...sheets.hojas.map((h) => ({ value: h.titulo, label: h.titulo }))], p.hoja)} /> : <Input id={id} value={p.hoja} maxLength={300} onChange={(ev) => up({ hoja: ev.target.value })} placeholder="Nombre o enlace de la hoja" />)}
-              </Field>
-              <Field label="Pestaña">
-                {(id) => (sheet ? <Select id={id} value={p.pestana ?? ""} onChange={(pestana) => up({ pestana })} options={withCurrent([{ value: "", label: sheet.pestanas.length > 1 ? "Elige una pestaña" : (sheet.pestanas[0]?.nombre ?? "La única") }, ...(sheet.pestanas.length > 1 ? sheet.pestanas.map((x) => ({ value: x.nombre, label: x.nombre })) : [])], p.pestana)} /> : <Input id={id} value={p.pestana ?? ""} maxLength={120} onChange={(ev) => up({ pestana: ev.target.value })} />)}
-              </Field>
               <Field label="Solo si está en">{(id) => <Select id={id} value={p.solo ?? ""} onChange={(solo) => up({ solo: solo || undefined })} options={[{ value: "", label: "Cualquier estado" }, ...allPhases]} />}</Field>
             </div>
             <div className="form-grid">
@@ -717,6 +864,153 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
             <Toggles label="Personas" value={p.personas ?? []} onChange={(personas) => up({ personas })} options={team.map((x) => ({ value: x.id, label: x.nombre }))} />
             {!team.length && <span className="muted small">Aún no tienes personas a cargo.</span>}
           </Group>
+        );
+      case "hoja_leer": {
+        const buscar = p.buscar;
+        return (
+          <>
+            {sheetPick({ hoja: p.hoja, pestana: p.pestana ?? "" }, up, e)}
+            <div className="form-grid">
+              {columnField(columnsOf(p), "Busca la fila donde la columna", buscar.columna, (columna) => up({ buscar: { ...buscar, columna } }), e("buscar.columna"))}
+              <Field label="Contenga" error={e("buscar.contiene")} hint="Un número de Task, el nombre de una persona o lo que digas.">{(id) => <Input id={id} maxLength={300} value={buscar.contiene} onChange={(ev) => up({ buscar: { ...buscar, contiene: ev.target.value } })} />}</Field>
+            </div>
+            <Tokens flow={flow} onAdd={(t) => up({ buscar: { ...buscar, contiene: addToken(buscar.contiene, t) } })} />
+            <p className="field__hint">Solo lee. Los valores de esa fila quedan para los pasos siguientes («Fila: …» en sus textos).</p>
+          </>
+        );
+      }
+      case "hoja_fila": {
+        const columns = columnsOf(p);
+        return (
+          <>
+            {sheetPick({ hoja: p.hoja, pestana: p.pestana ?? "" }, up, e)}
+            {p.valores.map((x, k) => (
+              <div className="form-grid" key={k}>
+                {columnField(columns, k ? "Y en la columna" : "En la columna", x.columna, (columna) => up({ valores: p.valores.map((y, j) => (j === k ? { ...y, columna } : y)) }), k ? null : e("valores"))}
+                <Field label="El valor" hint={k ? undefined : "{numero}, {titulo}, {persona} y los datos del flujo se cambian por los suyos."}>{(id) => <Input id={id} value={x.valor} maxLength={500} onChange={(ev) => up({ valores: p.valores.map((y, j) => (j === k ? { ...y, valor: ev.target.value } : y)) })} />}</Field>
+              </div>
+            ))}
+            {p.valores.length < 20 && (
+              <Button size="sm" variant="ghost" type="button" icon="plus" onClick={() => up({ valores: [...p.valores, { columna: "", valor: "" }] })}>
+                Otra columna
+              </Button>
+            )}
+            <p className="field__hint">La fila va al final de la pestaña; una por cada HU o Task si los valores usan sus datos.</p>
+          </>
+        );
+      }
+      case "pestana": {
+        const sheet = sheets?.hojas.find((h) => h.titulo === p.hoja);
+        return (
+          <>
+            {sheetPick({ hoja: p.hoja }, up, e)}
+            <div className="form-grid">
+              <Field label="Pestaña modelo" error={e("modelo")}>
+                {(id) => (sheet ? <Select id={id} value={p.modelo} onChange={(modelo) => up({ modelo })} options={withCurrent([{ value: "", label: "Elige la modelo" }, ...sheet.pestanas.map((x) => ({ value: x.nombre, label: x.nombre }))], p.modelo)} /> : <Input id={id} value={p.modelo} maxLength={120} onChange={(ev) => up({ modelo: ev.target.value })} />)}
+              </Field>
+            </div>
+            {line("Nombre de la pestaña nueva", "nombre", p.nombre, { max: 100, tokens: true, placeholder: "Semana {hoy}" })}
+            <p className="field__hint">En una hoja que vinculaste tú. Las pestañas del plan de cada persona las crea el líder con «Crear las pestañas del plan».</p>
+          </>
+        );
+      }
+      case "drive_crear":
+        return (
+          <>
+            {line("Plantilla", "plantilla", p.plantilla, { placeholder: "https://docs.google.com/document/d/…", hint: "El enlace de un Doc, una hoja de Google o un Excel de Drive." })}
+            {line("Nombre del archivo nuevo", "nombre", p.nombre, { max: 200, tokens: true, placeholder: "Acta {titulo}" })}
+            {folderField("carpeta", p.carpeta, { optional: true })}
+            <Group label="Textos que se reemplazan" hint="En un Doc o una hoja de Google: cada texto de la plantilla (como {{persona}}) se cambia por su valor.">
+              {(p.reemplazos ?? []).map((x, k) => (
+                <div className="form-grid" key={k}>
+                  <Field label="Busca">{(id) => <Input id={id} maxLength={100} value={x.buscar} onChange={(ev) => up({ reemplazos: (p.reemplazos ?? []).map((y, j) => (j === k ? { ...y, buscar: ev.target.value } : y)) })} placeholder="{{persona}}" />}</Field>
+                  <Field label="Pone">{(id) => <Input id={id} maxLength={1000} value={x.poner} onChange={(ev) => up({ reemplazos: (p.reemplazos ?? []).map((y, j) => (j === k ? { ...y, poner: ev.target.value } : y)) })} placeholder="{persona}" />}</Field>
+                </div>
+              ))}
+              {(p.reemplazos ?? []).length < 20 && (
+                <Button size="sm" variant="ghost" type="button" icon="plus" onClick={() => up({ reemplazos: [...(p.reemplazos ?? []), { buscar: "", poner: "" }] })}>
+                  Otro texto
+                </Button>
+              )}
+            </Group>
+          </>
+        );
+      case "drive_copiar":
+        return (
+          <>
+            {line("Archivo", "archivo", p.archivo, { placeholder: "https://docs.google.com/…", hint: "Su enlace. {archivo} es el del paso anterior." })}
+            {line("Nombre de la copia", "nombre", p.nombre, { max: 200, tokens: true, hint: "Opcional: vacío, «Copia de» y su nombre." })}
+            {folderField("carpeta", p.carpeta, { optional: true })}
+          </>
+        );
+      case "drive_mover":
+        return (
+          <>
+            {fileField("Qué archivo", "archivo", p.archivo)}
+            {folderField("carpeta", p.carpeta, { label: "A la carpeta" })}
+          </>
+        );
+      case "drive_renombrar":
+        return (
+          <>
+            {fileField("Qué archivo", "archivo", p.archivo)}
+            {line("Nombre nuevo", "nombre", p.nombre, { max: 200, tokens: true })}
+          </>
+        );
+      case "drive_compartir":
+        return (
+          <>
+            {fileField("Qué archivo", "archivo", p.archivo)}
+            {whoField("Con", "con", p.con ?? [], can.teamView ? "Uno por línea. Puedes compartir fuera de tu equipo: siempre te pregunta antes." : "Compañeros de tu área, uno por línea. Fuera de tu equipo lo comparte tu líder.")}
+            <Group label="Pueden">
+              <Choice label="Pueden" value={p.rol ?? "lector"} onChange={(rol) => up({ rol })} options={DRIVE_ROLES.map((r) => ({ value: r, label: DRIVE_ROLE_LABEL[r].replace(/^puede /, "") }))} />
+            </Group>
+            <Switch checked={Boolean(p.avisar)} onChange={(avisar) => up({ avisar })} label="Avisarles por correo" />
+          </>
+        );
+      case "drive_subir":
+        return (
+          <>
+            <div className="form-grid">
+              <Field label="Documento" error={e("documento")}>{(id) => <Select id={id} value={p.documento} onChange={(documento) => up({ documento })} options={withCurrent(docs, p.documento)} />}</Field>
+              <Field label="Formato">{(id) => <Select id={id} value={p.formato ?? "xlsx"} onChange={(formato) => up({ formato })} options={[{ value: "xlsx", label: "Excel" }, { value: "pdf", label: "PDF" }]} />}</Field>
+            </div>
+            {folderField("carpeta", p.carpeta, { label: "A la carpeta" })}
+            {line("Nombre", "nombre", p.nombre, { max: 200, tokens: true, hint: p.documento === "evidencia" ? "Opcional: vacío, el número y el título de cada Task." : "Opcional: vacío, el informe y su sprint." })}
+            <p className="field__hint">{p.documento === "evidencia" ? "Uno por cada Task del flujo, con su evidencia, horas y enlaces de Azure." : "Lo arma Linky con las horas de Azure y Ripor, como en Informes."} Su enlace queda para los pasos siguientes.</p>
+          </>
+        );
+      case "drive_buscar":
+        return (
+          <>
+            {line("Nombre del archivo", "nombre", p.nombre, { max: 200, tokens: true, placeholder: "Plan de trabajo" })}
+            {folderField("carpeta", p.carpeta, { label: "En la carpeta", optional: true })}
+            <p className="field__hint">Solo lee. Su enlace y su nombre quedan para los pasos siguientes.</p>
+          </>
+        );
+      case "drive_carpeta":
+        return (
+          <>
+            {folderField("padre", p.padre, { label: "Dentro de la carpeta" })}
+            {line("Nombre de la carpeta", "nombre", p.nombre, { max: 200, tokens: true, placeholder: "Entregas del sprint" })}
+          </>
+        );
+      case "correo":
+        return (
+          <>
+            {whoField("Para", "para", p.para ?? [], can.teamView ? "Uno por línea." : "Compañeros de tu área, uno por línea.")}
+            <Field label="Con copia a" error={e("cc")} hint="Opcional, uno por línea.">
+              {(id) => <ListArea id={id} value={p.cc ?? []} onChange={(cc) => up({ cc })} />}
+            </Field>
+            {line("Asunto", "asunto", p.asunto, { max: 250, tokens: true, placeholder: "Informe de horas del equipo" })}
+            {text("Mensaje", "cuerpo", p.cuerpo, { rows: 5, max: 10000, tokens: true, placeholder: "Hola, adjunto el informe de la semana." })}
+            <div className="form-grid">
+              <Field label="Adjunto">{(id) => <Select id={id} value={p.adjunto ?? "ninguno"} onChange={(adjunto) => up({ adjunto })} options={withCurrent([{ value: "ninguno", label: "Sin adjunto" }, ...docs], p.adjunto)} />}</Field>
+              {p.adjunto && p.adjunto !== "ninguno" && <Field label="Formato">{(id) => <Select id={id} value={p.formato ?? "pdf"} onChange={(formato) => up({ formato })} options={[{ value: "pdf", label: "PDF" }, { value: "xlsx", label: "Excel" }]} />}</Field>}
+            </div>
+            {can.teamView && line("Enviar como", "como", p.como, { max: 320, placeholder: "area.datos@empresa.co", hint: "Opcional: la dirección del área que tienes en Gmail como «Enviar como»." })}
+            <p className="field__hint">Sale de tu Gmail. Antes de enviar te pide permiso, según tu modo.</p>
+          </>
         );
       case "recordar":
         return text("Texto del aviso", "texto", p.texto, { max: 500, tokens: true, placeholder: "Subir la evidencia de {titulo}" });
@@ -850,7 +1144,7 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     >
       {from && (
         <p className="auto-from" role="status">
-          <Icon name="bolt" size={15} /> Desde la plantilla «{from.titulo}»: revísala, cambia lo que quieras y guárdala.{from.falta ? " Falta elegir el día en que corre." : ""}
+          <Icon name="bolt" size={15} /> Desde la plantilla «{from.titulo}»: revísala, cambia lo que quieras y guárdala.{from.falta ? ` Falta ${(from.faltan?.length ? from.faltan.filter((g) => g !== "hora") : ["dia" as const]).map((g) => GAP_TEXT[g]).join(" y ")}.` : ""}
         </p>
       )}
       <div className="auto-words flow-sentence" role="status" aria-label="Qué hace">
