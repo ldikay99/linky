@@ -413,8 +413,8 @@ export type FlowGraphInput = z.input<typeof graphSchema>;
 export type GraphNode = FlowGraph["nodos"][number];
 /** Los Si por los que pasa un nodo y por cuál salida, desde el disparador. */
 export type Branch = Array<{ nodo: string; si: z.infer<typeof conditionsSchema>; salida: "si" | "no" }>;
-/** Separación de los nodos en el lienzo. */
-export const GRID = { x: 300, y: 190 } as const;
+/** Separación de los nodos en el lienzo (cada nodo mide unos 180 × 56 px). */
+export const GRID = { x: 240, y: 100 } as const;
 
 type GraphLike = { inicio?: { x: number; y: number }; nodos: Array<{ id: string; clase: "si" | "paso"; paso?: number; si?: unknown; x?: number; y?: number }>; aristas: Array<{ de: string; a: string; salida?: "si" | "no" }> };
 /** Los pasos en fila, uno tras otro (lo que se guardó sin lienzo). */

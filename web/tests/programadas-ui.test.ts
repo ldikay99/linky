@@ -107,7 +107,7 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
 
     // 1. El panel: arriba lo que espera permiso, luego las tareas con su próxima vez.
     await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
-    const panel = page.getByRole("dialog", { name: "Automatizaciones" });
+    const panel = page.getByRole("main");
     const wait = panel.locator(".auto-wait");
     await wait.getByText("#4102").first().waitFor();
     expect(await wait.innerText()).toMatch(/Etiquetar lo de la semana/);
@@ -122,7 +122,7 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     expect(await history.allInnerTexts()).toEqual([expect.stringMatching(/Espera tu permiso/), expect.stringMatching(/No permitida/)]);
     await row.scrollIntoViewIfNeeded();
     await shot(page, "linky-programadas-18b-2-historial");
-    await panel.getByRole("button", { name: "Cerrar", exact: true }).click();
+    await page.locator(".nav-btn--primary").click();
 
     // 3. Desde el chat: la tarjeta muestra lo que hará, y solo con Permitir se escribe en Azure.
     script.push(
@@ -234,7 +234,7 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
 
     // 6. El editor: cuando una Task pase a Entregado, en la hoja, en su fila, la columna Avance en 2.
     await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
-    const panel = page.getByRole("dialog", { name: "Automatizaciones" });
+    const panel = page.getByRole("main");
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
     const node = (name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
     await panel.getByRole("region", { name: "Catálogo de nodos" }).getByRole("button", { name: /^Actualizar una hoja/ }).click();
@@ -251,11 +251,13 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await page.getByRole("option", { name: "Avance" }).click();
     await panel.getByLabel("El valor").fill("2");
     await panel.locator(".flow-inspector").getByRole("button", { name: "Cerrar la configuración" }).click();
-    await panel.getByLabel("Nombre").fill("Avance al entregar");
+    await panel.getByRole("textbox", { name: "Nombre", exact: true }).fill("Avance al entregar");
+    await panel.getByRole("button", { name: "Ajustes del flujo" }).click();
     await panel.locator(".flow-sentence").getByText(/Cuando una Task tuya pase a «Entregado»/).waitFor();
-    await panel.locator(".flow-sentence").scrollIntoViewIfNeeded();
     await shot(page, "linky-programadas-18b-6-hoja-al-cambiar-de-estado");
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await panel.getByRole("button", { name: "Guardar", exact: true }).click();
+    await panel.getByRole("button", { name: "Guardado" }).waitFor();
+    await panel.getByRole("button", { name: "Automatizaciones" }).click();
     const rule = panel.locator(".auto", { hasText: "Avance al entregar" });
     await rule.getByText("Atenta a los cambios de estado").waitFor();
     expect(await rule.getByRole("button", { name: "Ejecutar ahora" }).count()).toBe(0);
@@ -272,7 +274,8 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     await shot(page, "linky-programadas-18b-7-hoja-espera-permiso");
     await wait.getByRole("button", { name: "Permitir", exact: true }).click();
     await wait.waitFor({ state: "detached" });
-    await panel.getByRole("button", { name: "Cerrar", exact: true }).click();
+    // Fuera de Automatizaciones (con la lista a la vista, sus avisos ya se dan por vistos).
+    await page.locator(".nav-btn--primary").click();
 
     // 8. Un pedido programado deja lista la vista previa de una Task: se permite desde Avisos, sin abrir el chat.
     script.push(

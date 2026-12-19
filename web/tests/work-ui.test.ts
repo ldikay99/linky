@@ -182,28 +182,35 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     const { a, jonathan, enter, errors } = await area();
     const me = await enter("persona.demo@ejemplo.com");
     await nav(me, "Automatizaciones").click();
-    const panel = me.getByRole("dialog", { name: "Automatizaciones" });
+    // Las automatizaciones son páginas: la lista y el editor de cada una.
+    const panel = me.getByRole("main");
     await panel.getByRole("group", { name: "Para ti" }).waitFor();
+    /** Guarda (se queda en el editor) y vuelve a la lista. */
+    const save = async () => {
+      await panel.getByRole("button", { name: "Guardar", exact: true }).click();
+      await panel.getByRole("button", { name: "Guardado" }).waitFor();
+      await panel.getByRole("button", { name: "Automatizaciones" }).click();
+    };
     // Un usuario no usa las plantillas del líder (las ve con candado, para saber qué pedirle).
     expect(await panel.getByRole("button", { name: "Usar Atender solicitudes de mi equipo" }).count()).toBe(0);
     const node = (name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
 
     // De una plantilla: se abre lista en el constructor y queda creada y activa al guardar.
     await panel.getByRole("button", { name: "Usar Arrancar mis Tasks del día" }).click();
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await save();
     await panel.locator(".auto:not(.auto--template)", { hasText: "Arrancar mis Tasks del día" }).getByText(/Próxima:/).waitFor();
 
     // Un recordatorio para una hora: los errores salen junto a su campo.
     await panel.getByRole("button", { name: "Nueva automatización" }).click();
     await panel.getByRole("region", { name: "Catálogo de nodos" }).getByRole("button", { name: /^Recordarme/ }).click();
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await panel.getByRole("button", { name: "Guardar", exact: true }).click();
     await panel.locator(".field__error").first().waitFor();
     await panel.getByLabel("Texto del aviso").fill("Subir la evidencia de la #4102");
     await node(/^Disparador:/).click();
     await panel.getByRole("radio", { name: "Una vez", exact: true }).click();
     await panel.getByLabel("Día", { exact: true }).fill("2030-01-15");
     await panel.getByLabel("Hora", { exact: true }).fill("16:30");
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await save();
     const reminder = panel.locator(".auto", { hasText: "Subir la evidencia de la #4102" });
     await reminder.waitFor();
 
@@ -227,9 +234,9 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await me.getByRole("option", { name: "Sprint 12" }).click();
     await panel.locator(".picker__found button", { hasText: "#4102" }).click();
     await panel.locator(".flow-inspector").getByRole("button", { name: "Cerrar la configuración" }).click();
-    await panel.getByLabel("Nombre").fill("Entregar la Task del tablero");
+    await panel.getByRole("textbox", { name: "Nombre", exact: true }).fill("Entregar la Task del tablero");
     await shot(me, "linky-programadas-18-2-elegir-tasks");
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await save();
     const deliver = panel.locator(".auto", { hasText: "Entregar la Task del tablero" });
     await deliver.getByRole("button", { name: "Ejecutar ahora" }).click();
     const waiting = panel.locator(".auto-wait");
@@ -250,7 +257,6 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await me.getByRole("menuitem", { name: "Borrar" }).click();
     await me.getByRole("dialog", { name: "Borrar la automatización" }).getByRole("button", { name: "Borrar" }).click();
     await deliver.waitFor({ state: "detached" });
-    await panel.getByRole("button", { name: "Cerrar", exact: true }).click();
 
     // El panel de avisos guarda lo que pasó y deja probar.
     await nav(me, "Avisos").click();
@@ -278,13 +284,17 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await nav(lead, "Mensajes").click();
     await lead.locator(".talker", { hasText: "Jonathan Contreras" }).click();
     await lead.getByRole("button", { name: "Automatizar", exact: true }).click();
-    const panel = lead.getByRole("dialog", { name: "Automatizaciones" });
+    // Abre la página del editor con la regla ya armada.
+    const panel = lead.getByRole("main", { name: "Editor de automatización" });
     await panel.getByLabel("Tus criterios para una HU").waitFor();
+    expect(new URL(lead.url()).pathname).toBe("/automatizaciones/nueva");
     expect(await panel.getByLabel("Tus criterios para una HU").inputValue()).toContain("informe semanal");
     expect(await panel.getByRole("button", { name: "Jonathan Contreras" }).getAttribute("aria-pressed")).toBe("false");
     await shot(lead, "linky-programadas-18-5-regla-del-lider");
-    await panel.getByRole("button", { name: "Guardar y activar" }).click();
-    await panel.getByText("Atenta a las solicitudes").waitFor();
+    await panel.getByRole("button", { name: "Guardar", exact: true }).click();
+    await panel.getByRole("button", { name: "Guardado" }).waitFor();
+    await panel.getByRole("button", { name: "Automatizaciones" }).click();
+    await lead.getByRole("main", { name: "Automatizaciones" }).getByText("Atenta a las solicitudes").waitFor();
     const [rule] = await a.store.automations(camila.user.id);
     expect(rule.body.pasos).toMatchObject([{ tipo: "solicitud", modo: "preparar", personas: [], sinCuenta: "nadie" }]);
     expect(jonathan.user.id).not.toBe(camila.user.id);

@@ -16,7 +16,7 @@ import { AzurePanel } from "./features/azure/AzurePanel";
 import { HoursPanel } from "./features/reports/HoursPanel";
 import { ReviewPanel } from "./features/reports/ReviewPanel";
 import { ReminderBanner, useReminders } from "./features/reminders/Reminders";
-import { AutomationsPanel } from "./features/automations/AutomationsPanel";
+import { AutomationsPage } from "./features/automations/AutomationsPage";
 import { useAutomations } from "./features/automations/useAutomations";
 import { MessagesPanel, type MessageStart } from "./features/messages/MessagesPanel";
 import { usePeople } from "./features/messages/usePeople";
@@ -28,7 +28,8 @@ import { Onboarding } from "./features/onboarding/Onboarding";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { FileViewer } from "./features/viewer/FileViewer";
 import { SessionContext } from "./state/session";
-import { useChat } from "./state/useChat";
+import { chatPath, useChat } from "./state/useChat";
+import { AUTO, navigate, useRoute } from "./state/route";
 import { GooglePageContext, useGooglePage } from "./state/googlePage";
 import { useLiveConnection } from "./state/useLive";
 import { Isotype, Mascot } from "./ui/brand";
@@ -57,11 +58,8 @@ function Locked({ message }: { message: string }) {
   );
 }
 
-/** Un panel a la vez: abrir otro cierra el que estaba. Cada uno puede abrirse con algo ya puesto. */
-type Panel =
-  | { id: "connectors" | "memory" | "hours" | "review" | "notices" | "admin" | "ai" | "azure" | "password" | "uso" }
-  | { id: "messages"; start: MessageStart | null }
-  | { id: "automations"; draft?: Partial<AutomationDraft>; focus?: string; /** Abre esa automatización en el lienzo. */ edit?: string };
+/** Un panel a la vez: abrir otro cierra el que estaba. Cada uno puede abrirse con algo ya puesto. Las automatizaciones no son un panel: tienen sus páginas. */
+type Panel = { id: "connectors" | "memory" | "hours" | "review" | "notices" | "admin" | "ai" | "azure" | "password" | "uso" } | { id: "messages"; start: MessageStart | null };
 
 function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s: SessionInfo) => void }) {
   const toast = useToast();
@@ -86,6 +84,22 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const people = usePeople(multi);
   const automations = useAutomations();
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const route = useRoute();
+  const onAutomations = route.page !== "chat";
+  /** En el editor, la barra lateral se contrae para dar todo el ancho al lienzo (se puede abrir); al salir vuelve como estaba. */
+  const inEditor = route.page === "editor" || route.page === "plantilla";
+  const [editorCollapsed, setEditorCollapsed] = useState(true);
+  useEffect(() => {
+    if (inEditor) setEditorCollapsed(true);
+  }, [inEditor]);
+  const sidebarCollapsed = inEditor ? editorCollapsed : collapsed;
+  /** Un borrador que va al editor de una nueva (desde Azure o Mensajes). */
+  const [autoDraft, setAutoDraft] = useState<{ draft: Partial<AutomationDraft>; n: number } | null>(null);
+  const newAutomation = useCallback((draft: Partial<AutomationDraft>) => {
+    setPanel(null);
+    setAutoDraft((x) => ({ draft, n: (x?.n ?? 0) + 1 }));
+    navigate({ page: "editor", id: null, tab: "editor" });
+  }, []);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const closePanel = useCallback(() => setPanel(null), []);
@@ -137,22 +151,33 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     }
   }, [collapsed]);
 
+  const toggleDesktop = useCallback(() => (inEditor ? setEditorCollapsed((c) => !c) : setCollapsed((c) => !c)), [inEditor]);
+  /** Va a un chat (o a uno nuevo) desde cualquier página. */
+  const goChat = useCallback(
+    (id: string | null) => {
+      navigate(chatPath(id));
+      void open(id);
+    },
+    [open],
+  );
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
+        navigate(chatPath(null));
         void open(null);
       }
       if ((e.ctrlKey || e.metaKey) && e.key === "b") {
         e.preventDefault();
-        setCollapsed((c) => !c);
+        toggleDesktop();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [open]);
+  }, [open, toggleDesktop]);
 
-  const toggleSidebar = useCallback(() => (isMobile.current.matches ? setMobileOpen((o) => !o) : setCollapsed((c) => !c)), []);
+  const toggleSidebar = useCallback(() => (isMobile.current.matches ? setMobileOpen((o) => !o) : toggleDesktop()), [toggleDesktop]);
   const closeMobile = useCallback(() => setMobileOpen(false), []);
   const onOpenFile = useCallback((a: Attachment, all: Attachment[]) => setViewer({ items: all, index: Math.max(0, all.findIndex((x) => x.id === a.id)) }), []);
   const onAction = useCallback(
@@ -160,7 +185,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       if (a === "continue") return void chat.send("Continúa", []);
       if (a === "open-chat") return void (chatId && open(chatId));
       if (a === "open-connectors") return setPanel({ id: "connectors" });
-      if (a === "open-automation") return void (chatId && setPanel({ id: "automations", edit: chatId }));
+      if (a === "open-automation") return void (chatId && navigate({ page: "editor", id: chatId, tab: "editor" }));
       setOnboardingAt(undefined);
       setOnboarding(true);
     },
@@ -170,22 +195,25 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   const openLink = useCallback(
     (link: NoticeLink) => {
       if (link.tipo === "mensajes") return setPanel({ id: "messages", start: { para: link.persona } });
-      if (link.tipo === "automatizacion") return setPanel({ id: "automations", focus: link.id });
+      if (link.tipo === "automatizacion") {
+        setPanel(null);
+        return navigate({ page: "lista", ver: link.id });
+      }
       if (link.tipo === "recordatorios") return setPanel({ id: "notices" });
       if (link.tipo === "conectores") return setPanel({ id: "connectors" });
       setPanel(null);
-      void open(link.id);
+      goChat(link.id);
     },
-    [open],
+    [goChat],
   );
-  const shown = panel?.id;
-  // Lo que ya tiene delante: ese chat, o el panel de automatizaciones (un recordatorio sale siempre).
-  const inView = useCallback((n: Notice) => (n.enlace?.tipo === "mensajes" && talking.current === n.enlace.persona) || (n.clase === "automatizacion" && n.enlace?.tipo === "automatizacion" && shown === "automations"), [shown]);
+  // Lo que ya tiene delante: ese chat, o la lista de automatizaciones (un recordatorio sale siempre).
+  const inView = useCallback((n: Notice) => (n.enlace?.tipo === "mensajes" && talking.current === n.enlace.persona) || (n.clase === "automatizacion" && n.enlace?.tipo === "automatizacion" && route.page === "lista"), [route.page]);
   const notices = useNotices(openLink, inView);
   /** Lleva un pedido al chat, desde cualquier panel. */
   const askChat = useCallback(
     (text: string) => {
       setPanel(null);
+      navigate(chatPath(null));
       void chat.ask(text);
     },
     [chat.ask],
@@ -216,7 +244,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     () => (
       <Sidebar
         session={session}
-        collapsed={collapsed}
+        collapsed={sidebarCollapsed}
         mobileOpen={mobileOpen}
         conversations={conversations}
         activeId={activeId}
@@ -225,11 +253,11 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         connectorsState={connectorsState}
         onToggle={toggleSidebar}
         onNew={() => {
-          void open(null);
+          goChat(null);
           closeMobile();
         }}
         onOpen={(id) => {
-          void open(id);
+          goChat(id);
           closeMobile();
         }}
         onRename={(id, t) => void rename(id, t)}
@@ -249,7 +277,8 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         }}
         messagesCount={messagesCount}
         onAutomations={() => {
-          setPanel({ id: "automations" });
+          setPanel(null);
+          navigate(AUTO);
           closeMobile();
         }}
         automationsCount={automationsCount}
@@ -314,7 +343,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         onCloseMobile={closeMobile}
       />
     ),
-    [session, collapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, noticesCount, messagesCount, automationsCount, toggleSidebar, closeMobile, open, rename, remove, clearAll, toast, loadConnectors],
+    [session, sidebarCollapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, noticesCount, messagesCount, automationsCount, toggleSidebar, closeMobile, goChat, rename, remove, clearAll, toast, loadConnectors],
   );
 
   const finishOnboarding = async () => {
@@ -336,40 +365,41 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
 
   return (
     <GooglePageContext.Provider value={googlePage}>
-      <div className={`app ${collapsed ? "is-collapsed" : ""}`}>
+      <div className={`app ${sidebarCollapsed ? "is-collapsed" : ""}`}>
         {sidebar}
+        {onAutomations ? (
+          <AutomationsPage
+            route={route}
+            session={session}
+            automations={automations}
+            people={people}
+            notices={notices}
+            onAsk={askChat}
+            onOpenChat={(id) => goChat(id)}
+            initial={autoDraft}
+            onSetup={() => {
+              setOnboardingAt(undefined);
+              setOnboarding(true);
+            }}
+            onToggleSidebar={toggleSidebar}
+          />
+        ) : (
         <ChatView
           chat={chat}
           onMode={(m) => void onMode(m)}
           banner={<ReminderBanner state={reminders} onRegister={(prompt) => void chat.ask(prompt)} onOpenSettings={() => setPanel({ id: "notices" })} />}
           session={session}
-          sidebarCollapsed={collapsed}
+          sidebarCollapsed={sidebarCollapsed}
           onToggleSidebar={toggleSidebar}
           onOpenFile={onOpenFile}
           onAction={onAction}
         />
+        )}
         <NoticesPanel open={showing("notices")} onClose={closePanel} notices={notices} reminders={reminders} onRegister={askChat} />
         <UsoPanel open={showing("uso")} onClose={closePanel} />
         <MemoryPanel open={showing("memory")} onClose={closePanel} />
-        <AzurePanel open={showing("azure")} onClose={closePanel} session={session} onAsk={askChat} onSchedule={(draft: Partial<AutomationDraft>) => setPanel({ id: "automations", draft })} onMessage={(start: MessageStart) => setPanel({ id: "messages", start })} />
-        {multi && <MessagesPanel open={showing("messages")} onClose={closePanel} session={session} people={people} notices={notices} start={panel?.id === "messages" ? panel.start : null} onPerson={onPerson} onAsk={askChat} onAutomate={(draft) => setPanel({ id: "automations", draft })} />}
-        <AutomationsPanel
-          open={showing("automations")}
-          onClose={closePanel}
-          session={session}
-          automations={automations}
-          people={people}
-          notices={notices}
-          onAsk={askChat}
-          onOpenChat={(id) => openLink({ tipo: "chat", id })}
-          initial={panel?.id === "automations" ? (panel.draft ?? null) : null}
-          focusId={panel?.id === "automations" ? panel.focus : undefined}
-          editId={panel?.id === "automations" ? panel.edit : undefined}
-          onSetup={() => {
-            setOnboardingAt(undefined);
-            setOnboarding(true);
-          }}
-        />
+        <AzurePanel open={showing("azure")} onClose={closePanel} session={session} onAsk={askChat} onSchedule={newAutomation} onMessage={(start: MessageStart) => setPanel({ id: "messages", start })} />
+        {multi && <MessagesPanel open={showing("messages")} onClose={closePanel} session={session} people={people} notices={notices} start={panel?.id === "messages" ? panel.start : null} onPerson={onPerson} onAsk={askChat} onAutomate={newAutomation} />}
         <HoursPanel open={showing("hours")} onClose={closePanel} session={session} />
         {roleCan(session.user.role).teamView && <ReviewPanel open={showing("review")} onClose={closePanel} session={session} />}
         {canManagePeople(session.user, session.tenancy) && <PeoplePanel open={showing("admin")} onClose={closePanel} session={session} />}

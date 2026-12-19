@@ -117,9 +117,9 @@ elegidas o las que cumplan tipo, estado, persona, sprint, etiqueta, título y fe
 por **No** (hasta 4) y hasta 12 pasos de Azure, hojas, Drive, Google Chat, correo, avisos o IA. Puede tener vigencia (desde y
 hasta). Cada persona tiene hasta 60 automatizaciones.
 
-**Lo que ve cada rol en el editor.** Arriba, **Tu rol** con lo que puede automatizar y la tabla **Qué puede cada rol**. En
-la paleta, cada nodo se ve disponible o con candado y su motivo («Solo líder», «Sin IA conectada: la conecta el admin»,
-«Con su disparador»); nada se esconde sin explicación. Los nodos que usan IA llevan la marca **IA** y sus **Reglas para la
+**Lo que ve cada rol en el editor.** En la barra del editor, el rol (con lo que puede automatizar al pasar el mouse) y
+**Qué puede cada rol**, una página con la tabla. En la paleta, cada nodo se ve disponible o con candado y su motivo al pasar
+el mouse («Solo líder», «Sin IA conectada: la conecta el admin», «Con su disparador»); nada se esconde sin explicación. Los nodos que usan IA llevan la marca **IA** y sus **Reglas para la
 IA**; los demás dicen **Sin IA: hace siempre lo mismo**. Las plantillas se agrupan en **Para ti** y **Para líder**; quien
 no tiene equipo ve las de líder con candado. El servidor vuelve a exigir el rol al guardar, al probar y al correr: lo que
 llega de otra parte (una plantilla, el asistente) con algo que el rol no permite no se guarda.
@@ -148,7 +148,7 @@ llega de otra parte (una plantilla, el asistente) con algo que el rol no permite
 | Subir o adjuntar el informe de horas de su equipo | No | Sí | Sí |
 | Compartir un archivo o enviar un correo a su líder y compañeros del área (y responder a quien le escribió) | Sí | Sí | Sí |
 | Compartir o enviar a todo su equipo o fuera del equipo; enviar como la dirección del área | No | Sí; fuera del equipo pregunta siempre | Sí; fuera del equipo pregunta siempre |
-| «Ver qué haría ahora» (vista previa sin escribir) | Sí, con lo que su rol puede guardar | Sí | Sí |
+| **Probar** (vista previa sin escribir) | Sí, con lo que su rol puede guardar | Sí | Sí |
 | Ver las «Reglas para la IA» de su líder (solo lectura) | Sí, en su chat con el líder | Las de su líder | No aplica |
 | Plantillas: usar las de fábrica de su rol, guardar, editar y borrar las propias | Sí | Sí | Sí |
 | Plantillas: compartir las propias (su equipo las ve y las usa, no las cambia; solo `multi`) | No | Con su equipo | Con todas las personas |

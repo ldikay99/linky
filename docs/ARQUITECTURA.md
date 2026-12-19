@@ -356,12 +356,16 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   del disparador o del último paso que dejó uno (y por cada HU o Task, el suyo), `{remitente}` y `{asunto}` del correo que llegó y
   `{fila:Columna}` de «Leer una fila». `resume` guarda también el flujo. Lo que hizo cada nodo queda en la ejecución
   (`nodos`, por su id: estado y líneas; `esperan`, los del paso que espera permiso) para verla sobre el lienzo.
-- **«Ver qué haría ahora» (`simulate`, `POST /api/automations/preview`).** Corre los mismos tramos en modo prueba: la vista
+- **«Probar» (`simulate`, `POST /api/automations/preview`).** Corre los mismos tramos en modo prueba: la vista
   previa de Azure se arma y se borra, la hoja y el plan solo se leen, los mensajes y avisos se dicen en palabras y el pedido a
   la IA no se lanza. Con un disparador de Azure prueba con las que hoy cumplen. Devuelve también `nodos` (lo que haría cada
   nodo, con lo que cada Si manda por Sí y por No) para marcarlo sobre el lienzo. No guarda nada.
-- **Editor en lienzo (`client/src/features/automations/`).** `AutomationEditor` arma la paleta, la configuración del nodo y
-  la lista (teléfono); `FlowCanvas` es el lienzo (`@xyflow/react`, MIT) y se carga aparte, solo al abrir el editor.
+- **Páginas de automatizaciones (`client/src/features/automations/`).** No son un panel: `AutomationsPage` ocupa el lugar
+  del chat según la dirección (`state/route.ts`: `/automatizaciones`, `/automatizaciones/nueva`, `/automatizaciones/<id>`,
+  `…/<id>/corridas?corrida=<id>`, `/automatizaciones/plantillas/<id>` y `/automatizaciones/roles`); atrás y adelante del
+  navegador cambian de página y el chat solo sigue las direcciones suyas. `AutomationEditor` arma la barra, la paleta, la
+  columna de ajustes del nodo, la pestaña Corridas y la lista (teléfono); `FlowCanvas` es el lienzo (`@xyflow/react`, MIT)
+  y se carga aparte, solo al abrir el editor.
   `access.ts` dice qué nodo permite cada rol (y el motivo del candado) y `catalog.ts`, los grupos de la paleta.
 - **Disparadores de Azure.** Cada 3 min por persona (`WATCH_MS`; `nudge` lo adelanta tras una escritura en Azure hecha
   desde Linky), `watchOne` lee con `azure find` lo que mira (sus elegidas, o las del sprint en curso de quien diga) y lo
@@ -442,7 +446,7 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
 | `mensaje_enviar` | Escribe a otra persona de Linky a nombre de quien conversa | Tarjeta; en modo Acceso total, no |
 | `automatizaciones` | Las automatizaciones de la persona, su próxima vez y su historial | No |
 | `automatizacion_guardar` | Crea o cambia una automatización completa, con su flujo de pasos (`id` para cambiarla) | Tarjeta si autoriza escribir sin preguntar o si escribe a otras personas, y su modo es Normal |
-| `automatizacion_probar` | Lo que haría ahora una automatización, sin escribir nada (como «Ver qué haría ahora») | No |
+| `automatizacion_probar` | Lo que haría ahora una automatización, sin escribir nada (como «Probar» en el editor) | No |
 | `automatizacion_borrar` | Borra una automatización (pausarla es guardarla con `activa` en `false`) | Tarjeta en cualquier modo |
 | `automatizacion_ejecutar` | Corre una automatización ya, sin esperar su hora | No; un cambio en Azure pide permiso como a su hora |
 | `automatizacion_permitir` | Aplica o descarta una ejecución que espera permiso (`automatizaciones` las lista en `esperanPermiso`) | Aplicar: tarjeta en cualquier modo; descartar, no |

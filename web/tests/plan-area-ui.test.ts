@@ -164,7 +164,9 @@ describe("plan del área en la interfaz", () => {
     await rules.getByLabel("Título de cada Task").fill("Lo que se entrega ese día, en pocas palabras");
     await rules.getByLabel("Filas de la hoja del plan").fill("Una fila por Task bajo el Hito de su HU");
     await part(rules, "3-lider-reglas-para-la-ia");
-    await lead.getByRole("button", { name: "Guardar y activar" }).click();
+    await lead.getByRole("button", { name: "Guardar", exact: true }).click();
+    await lead.getByRole("button", { name: "Guardado" }).waitFor();
+    await lead.locator(".flow-top .crumb").click();
     await lead.getByRole("region", { name: "Tus automatizaciones" }).or(lead.locator("section.auto-list")).first().getByText("Atender solicitudes de mi equipo").first().waitFor();
 
     // ---- Ana ve las reglas de su líder, sin poder cambiarlas

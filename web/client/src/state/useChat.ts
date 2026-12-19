@@ -7,6 +7,7 @@ import type { Attachment, ConversationSummary, EvidenceEdit, StreamEvent, UiMess
 import { MSG } from "../../../shared/messages";
 import { ApiError, api, followChat, stream } from "../api";
 import { applyEvent } from "./chatEvents";
+import { isChatPath } from "./route";
 
 export type ChatState = ReturnType<typeof useChat>;
 
@@ -198,6 +199,8 @@ export function useChat(onError: (message: string) => void) {
     if (fromUrl) void open(fromUrl);
     else if (window.location.pathname.startsWith("/chat")) window.history.replaceState(null, "", "/" + window.location.search + window.location.hash);
     const onPop = () => {
+      // Las demás páginas (automatizaciones) no cambian de chat.
+      if (!isChatPath(window.location.pathname)) return;
       const id = chatIdFromPath(window.location.pathname);
       if (id !== activeRef.current) void open(id);
     };
@@ -208,7 +211,7 @@ export function useChat(onError: (message: string) => void) {
   // La dirección sigue al chat abierto. Un chat nuevo que recibe su id reemplaza «/» en vez de sumar otra entrada.
   useEffect(() => {
     const want = chatPath(activeId);
-    if (window.location.pathname === want) return;
+    if (window.location.pathname === want || !isChatPath(window.location.pathname)) return;
     const keep = window.location.search + window.location.hash;
     if (window.location.pathname === "/") window.history.replaceState(null, "", want + keep);
     else window.history.pushState(null, "", want + keep);

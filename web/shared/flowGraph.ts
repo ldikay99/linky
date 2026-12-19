@@ -63,7 +63,7 @@ const position = (g: FlowGraph, id: string) => (id === START ? g.inicio : (nodeA
 function freeSpot(g: FlowGraph, want: { x: number; y: number }, skip: string[] = []) {
   const taken = [g.inicio, ...g.nodos.filter((n) => !skip.includes(n.id))];
   const spot = { ...want };
-  for (let k = 0; k < 40 && taken.some((p) => Math.abs(p.x - spot.x) < GRID.x * 0.6 && Math.abs(p.y - spot.y) < GRID.y * 0.6); k++) spot.y += GRID.y;
+  for (let k = 0; k < 40 && taken.some((p) => Math.abs(p.x - spot.x) < GRID.x * 0.8 && Math.abs(p.y - spot.y) < GRID.y * 0.7); k++) spot.y += GRID.y;
   return spot;
 }
 

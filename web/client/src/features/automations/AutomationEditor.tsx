@@ -1,11 +1,10 @@
 /**
- * Editor de automatizaciones en un lienzo, como un flujo de n8n: el disparador, los pasos y los «Si» son nodos que se
- * arrastran y se conectan; un Si sigue por Sí y por No con caminos distintos. A la izquierda la paleta (Disparadores ·
- * Condiciones · Azure · Hojas y Drive · Google Chat · Correo · Avisos · IA), separada en «Sin IA» y «Con IA», con candado y
- * motivo en lo que el rol no permite. Al tocar un nodo, a la derecha su configuración en palabras y los datos de los nodos
- * anteriores. Arriba, el rol de quien edita y una frase con el flujo entero. «Ver qué haría ahora» y cada corrida del
- * historial se marcan sobre los nodos. En pantallas pequeñas (o si se pide) el flujo se ve como lista. Valida con el mismo
- * esquema del servidor y marca cada error en su nodo.
+ * Editor de una automatización, como n8n: una página propia sin nada encima. Arriba, una barra delgada (volver, el nombre,
+ * Activa, las pestañas Editor y Corridas, el rol, Probar y Guardar); debajo, todo el lienzo: el disparador, los pasos y los
+ * «Si» son nodos pequeños que se arrastran y se conectan (un Si sigue por Sí y por No). A la izquierda la paleta angosta (se
+ * pliega), con candado y motivo al pasar el mouse en lo que el rol no permite; a la derecha, solo al elegir un nodo, sus
+ * ajustes en una columna fija (Esc la cierra). «Probar» y cada corrida se pintan sobre los nodos. En pantallas pequeñas (o si
+ * se pide) el flujo se ve como lista. Valida con el mismo esquema del servidor y marca cada error en su nodo.
  */
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { AzureBoard, SessionInfo } from "../../../../shared/protocol";
@@ -17,14 +16,14 @@ import { addIf, addStep, ancestors, connect, disconnect, endOfMain, graphFor, la
 import { CHAT_TOKENS, DRIVE_ROLES, DRIVE_ROLE_LABEL, EMPTY_CONDITIONS, FLOW_TOKENS, LINKY_DOC_LABEL, MAX_BRANCHES, MAX_STEPS, RULE_TRIGGERS, START, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, linearGraph, stepNeedsItems, stepWrites, walk, type AutomationConditions, type AutomationDraft, type AutomationPreview, type AutomationRun, type LinkyDoc, type NodeResult, type PersonRef, type RuleTrigger, type StepKind, type TemplateGap, type WorkPhase } from "../../../../shared/work";
 import { ifWords } from "../../../../shared/flowWords";
 import { api } from "../../api";
-import { Menu, type MenuItem } from "../../ui/floating";
 import { Icon, type IconName } from "../../ui/icons";
-import { Button, Field, IconButton, Input, Overlay, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
+import { Button, Field, IconButton, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
 import { ago } from "../notices/Notices";
 import { AiRulesFields } from "./AiRulesFields";
-import { ROLE_SUMMARY, ROLE_TABLE, ifLock, stepLock, triggerLock, type AccessCtx, type Lock } from "./access";
+import { ROLE_SUMMARY, ifLock, stepLock, triggerLock, type AccessCtx, type Lock } from "./access";
 import { PALETTE, STEP_ICON, TRIGGERS, choiceOf, groupOf, usesAi, type TriggerChoice } from "./catalog";
 import { DRAG_TYPE, RESULT_LABEL, type CanvasEdge, type CanvasNode } from "./canvasTypes";
+import { RunDetail } from "./RunDetail";
 import { cloneRules, finalDraft, hasRules, newStep, newTrigger, splitList, splitTags, type Draft, type DraftStep, type DraftWhen, type PickedItem } from "./form";
 import { DAYS, PHASES, RUN_LABEL, conditionsWords, flowWords, stepWords, whenWords } from "./words";
 
@@ -197,60 +196,10 @@ function ItemPicker({ first, picked, onChange }: { /** El sprint en curso, ya le
   );
 }
 
-/** Lo que se ve sobre el lienzo: lo que haría ahora («Ver qué haría ahora») o una corrida del historial. */
+/** Lo que se pinta sobre el lienzo: lo que haría ahora («Probar») o una corrida (pestaña Corridas). */
 type Overlaid = { tipo: "prueba"; preview: AutomationPreview } | { tipo: "corrida"; run: AutomationRun };
 
-/** Arriba del editor: el rol de quien edita, lo que puede automatizar y la tabla de todos los roles. */
-function RoleBar({ role }: { role: SessionInfo["user"]["role"] }) {
-  const [table, setTable] = useState(false);
-  const r = ROLE_SUMMARY[role];
-  return (
-    <section className="flow-role" aria-label="Tu rol">
-      <Icon name="shield" size={16} />
-      <p>
-        <strong>Tu rol: {r.rol}.</strong> {r.texto}{" "}
-        <button type="button" className="link-btn" onClick={() => setTable(true)}>
-          Qué puede cada rol
-        </button>
-      </p>
-      <Overlay open={table} onClose={() => setTable(false)} kind="modal" label="Qué puede cada rol">
-        <div className="role-table">
-          <header className="role-table__head">
-            <h3>Qué puede automatizar cada rol</h3>
-            <IconButton icon="x" label="Cerrar" onClick={() => setTable(false)} />
-          </header>
-          <div className="role-table__scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th scope="col">Qué</th>
-                  <th scope="col" className={role === "usuario" ? "is-me" : ""}>Usuario</th>
-                  <th scope="col" className={role === "lider" ? "is-me" : ""}>Líder</th>
-                  <th scope="col" className={role === "admin" || role === "owner" ? "is-me" : ""}>Admin y dueño</th>
-                </tr>
-              </thead>
-              <tbody>
-                {ROLE_TABLE.map((row) => (
-                  <tr key={row.que}>
-                    <th scope="row">{row.que}</th>
-                    {[row.usuario, row.lider, row.admin].map((v, i) => (
-                      <td key={i} className={/^No\b/.test(v) ? "is-no" : "is-yes"}>
-                        {v}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="muted small">Lo que tu rol no permite sale en la paleta con candado y su motivo. Linky lo vuelve a revisar al guardar.</p>
-        </div>
-      </Overlay>
-    </section>
-  );
-}
-
-/** Un elemento de la paleta: se toca (va después del nodo elegido) o se arrastra al lienzo. Con candado, dice por qué no. */
+/** Un elemento de la paleta, en una línea: se toca (va después del nodo elegido) o se arrastra al lienzo. Con candado, su motivo va al pasar el mouse. */
 function PaletteItem({ kind, icon, title, text, lock, ai, onPick, onLocked }: { kind: string; icon: IconName; title: string; text: string; lock: Lock; ai?: boolean; onPick: () => void; onLocked: (why: string) => void }) {
   return (
     <button
@@ -258,29 +207,36 @@ function PaletteItem({ kind, icon, title, text, lock, ai, onPick, onLocked }: { 
       className={`pal-item ${lock ? "is-locked" : ""} ${ai ? "is-ai" : ""}`}
       aria-disabled={lock ? true : undefined}
       aria-label={`${title}${lock ? ` (bloqueado: ${lock.etiqueta})` : ""}`}
-      title={lock ? lock.motivo : text}
+      title={lock ? `${lock.etiqueta}: ${lock.motivo}` : text}
       draggable={!lock}
       onDragStart={(e) => {
         e.dataTransfer.setData(DRAG_TYPE, kind);
         e.dataTransfer.effectAllowed = "copy";
       }}
-      onClick={() => (lock ? onLocked(lock.motivo) : onPick())}
+      onClick={() => (lock ? onLocked(`${lock.etiqueta}: ${lock.motivo}`) : onPick())}
     >
-      <Icon name={lock ? "lock" : icon} size={15} />
-      <span>
-        <strong>
-          {title}
-          {ai && <span className="ai-badge">IA</span>}
-        </strong>
-        <span>{lock ? `${lock.etiqueta}: ${lock.motivo}` : text}</span>
-      </span>
+      <Icon name={icon} size={14} />
+      <span className="pal-item__name">{title}</span>
+      {ai && <span className="ai-badge">IA</span>}
+      {lock && <Icon name="lock" size={12} className="pal-item__lock" />}
     </button>
   );
 }
 
-export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai, saving, serverError, onSave, onCancel, template, from, picked: pickedStart = [], automationId, startRun = null, onDecide }: {
+const PALETTE_KEY = "linky.flujo.paleta";
+const readPalette = (): { open: boolean; closed: string[] } => {
+  try {
+    return { open: true, closed: ["Disparadores"], ...JSON.parse(localStorage.getItem(PALETTE_KEY) ?? "{}") };
+  } catch {
+    return { open: true, closed: ["Disparadores"] };
+  }
+};
+
+export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, team, ai, saving, serverError, onSave, template, from, picked: pickedStart = [], automationId, lastRun = "", tab, runId, onTab, onRunNow, running = false, onActive, onDecide, onOpenChat, onRoles, onBack, onToggleSidebar }: {
   draft: Draft;
   onDraft: (d: Draft) => void;
+  /** Hay cambios sin guardar. */
+  dirty: boolean;
   editing: boolean;
   session: SessionInfo;
   /** Personas a cargo (para elegir de quién atender solicitudes, a quién escribir y de quién crear pestañas). */
@@ -290,23 +246,36 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   saving: boolean;
   serverError: string | null;
   onSave: (d: AutomationDraft) => void;
-  onCancel: () => void;
   /** Se edita una plantilla: su descripción, y se guarda como plantilla (no corre). */
   template?: { texto: string; onTexto: (t: string) => void };
   /** Se está usando una plantilla: se dice de cuál y lo que le falta queda marcado desde el principio (`faltan`: qué). */
   from?: { titulo: string; falta: boolean; faltan?: TemplateGap[] };
   /** Las HU y Tasks elegidas, con su título (al editar una guardada). */
   picked?: PickedItem[];
-  /** La guardada que se edita: su historial se puede ver sobre el lienzo. */
+  /** La guardada que se edita: tiene pestaña Corridas. */
   automationId?: string;
-  /** Una corrida que se abre ya marcada sobre el lienzo. */
-  startRun?: AutomationRun | null;
+  /** Cambia con cada corrida nueva (para volver a leer las corridas). */
+  lastRun?: string;
+  tab: "editor" | "corridas";
+  /** La corrida elegida en Corridas (si no, la última). */
+  runId?: string;
+  onTab: (t: "editor" | "corridas", runId?: string) => void;
+  /** Ejecutarla ya (las que se corren a mano). */
+  onRunNow?: () => Promise<AutomationRun | null>;
+  running?: boolean;
+  /** Activa o en pausa (una guardada cambia en seguida). */
+  onActive: (v: boolean) => void;
   /** Permitir (o no) lo que espera permiso, desde el nodo que lo espera. */
   onDecide?: (runId: string, decision: "aplicar" | "descartar") => Promise<AutomationRun | void>;
+  onOpenChat: (id: string) => void;
+  /** Abre «Qué puede cada rol». */
+  onRoles: () => void;
+  onBack: () => void;
+  onToggleSidebar: () => void;
 }) {
   const can = roleCan(session.user.role);
   const multi = session.tenancy === "multi";
-  const [overlay, setOverlay] = useState<Overlaid | null>(() => (startRun ? { tipo: "corrida", run: startRun } : null));
+  const [overlay, setOverlay] = useState<Overlaid | null>(null);
   const g = useMemo(() => graphFor(d), [d]);
   const set = (patch: Partial<Draft>) => {
     if (overlay?.tipo === "prueba") setOverlay(null);
@@ -356,9 +325,18 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const [trying, setTrying] = useState(false);
   const [tryError, setTryError] = useState<string | null>(null);
   const [runs, setRuns] = useState<AutomationRun[] | null>(null);
-  const [runsOpen, setRunsOpen] = useState(false);
+  const [runsReload, setRunsReload] = useState(0);
   const [deciding, setDeciding] = useState(false);
-  const runsBtn = useRef<HTMLSpanElement>(null);
+  /** La columna derecha con los ajustes del flujo (si no hay un nodo elegido). */
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pal, setPal] = useState(readPalette);
+  useEffect(() => {
+    try {
+      localStorage.setItem(PALETTE_KEY, JSON.stringify(pal));
+    } catch {
+      /* sin almacenamiento: no pasa nada */
+    }
+  }, [pal]);
   const body = useRef<HTMLFormElement>(null);
   const [shown, setShown] = useState(() => Boolean(from?.falta));
   const errs: Record<string, string> = shown && !parsed.success ? fieldErrors(parsed.error) : {};
@@ -447,10 +425,11 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const event = EVENT.has(d.cuando.tipo);
   const writes = d.pasos.some((p) => stepWrites(p as never));
 
-  /** Abre la primera tarjeta con un error y lo muestra. */
-  /** Elige el primer nodo con un error y lo muestra. */
+  /** Elige el primer nodo con un error y lo muestra (o los ajustes del flujo, si el error es de ellos). */
   const showErrors = (all: Record<string, string>) => {
-    setSelected(firstNode(all));
+    const first = firstNode(all);
+    setSelected(first);
+    if (!first && !("nombre" in all && Object.keys(all).length === 1)) setSettingsOpen(true);
     requestAnimationFrame(() => body.current?.querySelector(".flow-inspector .field__error, .flow-inspector .flow-node-error")?.scrollIntoView({ block: "center" }));
   };
   const submit = () => {
@@ -472,22 +451,52 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
       setTrying(false);
     }
   };
-  const loadRuns = async () => {
-    if (!automationId) return;
-    setRunsOpen(true);
-    setRuns(null);
-    setRuns(await api.automationRuns(automationId).catch(() => []));
-  };
+  // Corridas: se leen al entrar a la pestaña y con cada corrida nueva; la elegida (o la última) se pinta sobre el lienzo.
+  const corridas = tab === "corridas" && Boolean(automationId);
+  useEffect(() => {
+    if (!corridas || !automationId) return;
+    let gone = false;
+    api.automationRuns(automationId).then(
+      (r) => !gone && setRuns(r),
+      () => !gone && setRuns([]),
+    );
+    return () => {
+      gone = true;
+    };
+  }, [corridas, automationId, lastRun, runsReload]);
+  const shownRun = corridas && runs ? (runs.find((r) => r.id === runId) ?? runs[0] ?? null) : null;
+  useEffect(() => {
+    if (!corridas) return setOverlay((o) => (o?.tipo === "corrida" ? null : o));
+    setOverlay(shownRun ? { tipo: "corrida", run: shownRun } : null);
+  }, [corridas, shownRun]);
   const decide = async (decision: "aplicar" | "descartar") => {
     if (overlay?.tipo !== "corrida" || !onDecide) return;
     setDeciding(true);
     try {
       const r = await onDecide(overlay.run.id, decision);
-      if (r) setOverlay({ tipo: "corrida", run: r });
+      if (r) setRuns((all) => (all ? all.map((x) => (x.id === r.id ? r : x)) : all));
     } finally {
       setDeciding(false);
     }
   };
+  const runNow = async () => {
+    if (!onRunNow) return;
+    const r = await onRunNow();
+    setRunsReload((n) => n + 1);
+    if (r) onTab("corridas", r.id);
+  };
+  // Esc cierra la columna derecha (salvo que haya una lista o un menú abierto encima).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (document.querySelector('[role="listbox"], [role="menu"], [role="dialog"], [role="alertdialog"]')) return;
+      setSelected(null);
+      setAddAfter(null);
+      setSettingsOpen(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // ---- Cuando
   const choose = (c: TriggerChoice) => {
@@ -1264,61 +1273,63 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
   const canvasEdges: CanvasEdge[] = g.aristas.map((e) => ({ ...e, result: result(e.a)?.estado }));
   const shape = `${g.nodos.map((n) => n.id).join(",")}|${g.aristas.map((e) => `${e.de}>${e.a}${e.salida ?? ""}`).join(",")}|${view}`;
 
-  // ---- la paleta
+  // ---- la paleta: angosta, con buscador y grupos que se pliegan; cada nodo en una línea
   const q = plain(paletteQuery.trim());
   const hit = (...t: string[]) => !q || plain(t.join(" ")).includes(q);
+  const isOpen = (grupo: string) => Boolean(q) || !pal.closed.includes(grupo);
+  const fold = (grupo: string) => setPal((x) => ({ ...x, closed: x.closed.includes(grupo) ? x.closed.filter((y) => y !== grupo) : [...x.closed, grupo] }));
+  const palGroup = (grupo: string, tone: string, icon: IconName, count: number, items: ReactNode) => (
+    <div key={grupo} className={`pal-group tone-${tone}`} role="group" aria-label={grupo}>
+      <button type="button" className="pal-group__head" aria-expanded={isOpen(grupo)} onClick={() => fold(grupo)}>
+        <Icon name={isOpen(grupo) ? "chevronDown" : "chevronRight"} size={12} />
+        <Icon name={icon} size={13} className="pal-group__icon" />
+        <span>{grupo}</span>
+        <span className="pal-group__count">{count}</span>
+      </button>
+      {isOpen(grupo) && items}
+    </div>
+  );
   const paletteGroup = (grupo: (typeof PALETTE)[number]) => {
     const list = grupo.kinds.filter((k) => hit(STEP_KINDS[k].titulo, STEP_KINDS[k].texto, grupo.grupo));
     if (!list.length) return null;
-    return (
-      <div key={grupo.grupo} className={`pal-group tone-${grupo.tone}`} role="group" aria-label={grupo.grupo}>
-        <h4>
-          <Icon name={grupo.icon} size={14} /> {grupo.grupo}
-        </h4>
-        {list.map((k) => (
-          <PaletteItem key={k} kind={k} icon={STEP_ICON[k]} title={STEP_KINDS[k].titulo} text={STEP_KINDS[k].texto} ai={usesAi(k)} lock={stepLock(k, ctx)} onPick={() => add(k, target)} onLocked={setProblem} />
-        ))}
-      </div>
+    return palGroup(
+      grupo.grupo,
+      grupo.tone,
+      grupo.icon,
+      list.length,
+      list.map((k) => <PaletteItem key={k} kind={k} icon={STEP_ICON[k]} title={STEP_KINDS[k].titulo} text={STEP_KINDS[k].texto} ai={usesAi(k)} lock={stepLock(k, ctx)} onPick={() => add(k, target)} onLocked={setProblem} />),
     );
   };
   const triggers = TRIGGERS.filter((t) => hit(t.title, t.text));
-  const palette = (
+  const showIf = hit("Si condición sí no rama");
+  const palette = pal.open || view === "lista" ? (
     <section className="flow-palette" aria-label="Catálogo de nodos">
-      <label className="search">
-        <Icon name="search" size={15} />
-        <input type="search" placeholder="Buscar un nodo" value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)} aria-label="Buscar un nodo" />
-      </label>
-      <p className="muted small pal-help" aria-live="polite">
-        Toca uno y va después de {targetName}; o arrástralo al lienzo.
+      <header className="flow-palette__head">
+        <label className="search search--sm">
+          <Icon name="search" size={13} />
+          <input type="search" placeholder="Buscar un nodo" value={paletteQuery} onChange={(e) => setPaletteQuery(e.target.value)} aria-label="Buscar un nodo" />
+        </label>
+        {view === "lienzo" && <IconButton type="button" icon="chevronLeft" size="sm" label="Plegar la paleta" side="right" onClick={() => setPal((x) => ({ ...x, open: false }))} />}
+      </header>
+      <p className="pal-help" aria-live="polite" title={`Toca un nodo y va después de ${targetName}; o arrástralo al lienzo.`}>
+        Va después de {targetName}
       </p>
-      {triggers.length > 0 && (
-        <div className="pal-group tone-trigger" role="group" aria-label="Disparadores">
-          <h4>
-            <Icon name="bolt" size={14} /> Disparadores <span className="muted">· uno por flujo</span>
-          </h4>
-          {triggers.map((t) => (
-            <PaletteItem key={t.id} kind={`cuando:${t.id}`} icon={t.icon} title={t.title} text={choiceOf(w) === t.id ? "El de este flujo." : t.text} lock={triggerLock(t.id, ctx)} onPick={() => add(`cuando:${t.id}`, null)} onLocked={setProblem} />
-          ))}
-        </div>
-      )}
-      {hit("Si condición sí no rama") && (
-        <div className="pal-group tone-if" role="group" aria-label="Condiciones">
-          <h4>
-            <Icon name="branch" size={14} /> Condiciones
-          </h4>
-          <PaletteItem kind="si" icon="branch" title="Si (Sí / No)" text="Reparte las HU o Tasks: las que cumplen siguen por Sí; las demás, por No." lock={ifLock(ctx)} onPick={() => add("si", target)} onLocked={setProblem} />
-        </div>
-      )}
-      <h3 className="pal-section">
-        Sin IA <span className="muted">· hacen siempre lo mismo</span>
-      </h3>
-      {PALETTE.filter((x) => x.tone !== "ai").map(paletteGroup)}
-      <h3 className="pal-section is-ai">
-        <Icon name="spark" size={14} /> Con IA <span className="muted">· siguen tus «Reglas para la IA»</span>
-      </h3>
-      {PALETTE.filter((x) => x.tone === "ai").map(paletteGroup)}
+      <div className="flow-palette__list">
+        {triggers.length > 0 && palGroup("Disparadores", "trigger", "bolt", triggers.length, triggers.map((t) => <PaletteItem key={t.id} kind={`cuando:${t.id}`} icon={t.icon} title={t.title} text={choiceOf(w) === t.id ? "El de este flujo (uno por flujo)." : `${t.text} Reemplaza al de este flujo.`} lock={triggerLock(t.id, ctx)} onPick={() => add(`cuando:${t.id}`, null)} onLocked={setProblem} />))}
+        {showIf && palGroup("Condiciones", "if", "branch", 1, <PaletteItem kind="si" icon="branch" title="Si (Sí / No)" text="Reparte las HU o Tasks: las que cumplen siguen por Sí; las demás, por No." lock={ifLock(ctx)} onPick={() => add("si", target)} onLocked={setProblem} />)}
+        {PALETTE.map(paletteGroup)}
+        {!triggers.length && !showIf && !PALETTE.some((x) => x.kinds.some((k) => hit(STEP_KINDS[k].titulo, STEP_KINDS[k].texto, x.grupo))) && <p className="pal-help">Ningún nodo coincide.</p>}
+      </div>
+    </section>
+  ) : (
+    <section className="flow-palette is-folded" aria-label="Catálogo de nodos">
+      <IconButton type="button" icon="plus" size="sm" label="Abrir la paleta de nodos" side="right" onClick={() => setPal((x) => ({ ...x, open: true }))} />
     </section>
   );
+  const openPalette = () => {
+    setPal((x) => (x.open ? x : { ...x, open: true }));
+    requestAnimationFrame(() => body.current?.querySelector<HTMLInputElement>(".flow-palette input[type=search]")?.focus());
+  };
 
   // ---- el inspector: lo del nodo elegido
   const ifFields = (id: string, c: AutomationConditions) => {
@@ -1413,10 +1424,10 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
         )}
         {r.estado === "espera" && run?.estado === "espera" && onDecide && (
           <div className="work-actions">
-            <Button size="sm" variant="ghost" disabled={deciding} onClick={() => void decide("descartar")}>
+            <Button type="button" size="sm" variant="ghost" disabled={deciding} onClick={() => void decide("descartar")}>
               No permitir
             </Button>
-            <Button size="sm" variant="primary" loading={deciding} onClick={() => void decide("aplicar")}>
+            <Button type="button" size="sm" variant="primary" loading={deciding} onClick={() => void decide("aplicar")}>
               Permitir
             </Button>
           </div>
@@ -1424,11 +1435,12 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
       </section>
     );
   };
+  /** Los ajustes del flujo (columna derecha, con «Ajustes»): qué hace en una frase, la descripción de la plantilla, sin preguntar y las fechas. */
   const settings = (
     <>
-      <Field label={template ? "Nombre de la plantilla" : "Nombre"} error={err("nombre")} hint="Opcional: si lo dejas vacío, Linky le pone uno.">
-        {(id) => <Input id={id} maxLength={120} value={d.nombre} onChange={(e) => set({ nombre: e.target.value })} />}
-      </Field>
+      <p className="flow-sentence" aria-label="Qué hace">
+        {d.pasos.length ? flowWords(d, nameOf) : `${whenWords(w)} → elige qué debe hacer en la paleta.`}
+      </p>
       {template && (
         <Field label="Descripción" hint="Opcional: lo que se lee en la lista de plantillas.">
           {(id) => <Input id={id} maxLength={300} value={template.texto} onChange={(e) => template.onTexto(e.target.value)} />}
@@ -1453,102 +1465,121 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
           </div>
         </details>
       )}
+      {errOf("pasos") && !d.pasos.length && <p className="field__error">{errOf("pasos")}</p>}
+      {errOf("grafo") && <p className="field__error">{errOf("grafo")}</p>}
     </>
   );
   const sel = selected === START || (selected && nodeAt(g, selected)) ? selected : null;
   const selNode = sel && sel !== START ? nodeAt(g, sel) : null;
   const selStep = selNode?.clase === "paso" ? d.pasos[selNode.paso] : undefined;
-  const inspector = (
-    <aside className="flow-inspector" aria-label={sel ? "Configurar el nodo" : "Ajustes del flujo"}>
-      {!sel ? (
-        <>
-          <header className="flow-inspector__head">
-            <Icon name="sliders" size={16} />
-            <div>
-              <strong>Ajustes del flujo</strong>
-              <span className="muted small">Toca un nodo del lienzo para configurarlo.</span>
-            </div>
-          </header>
-          {settings}
-          {errOf("pasos") && !d.pasos.length && <p className="field__error">{errOf("pasos")}</p>}
-          {errOf("grafo") && <p className="field__error">{errOf("grafo")}</p>}
-        </>
-      ) : sel === START ? (
-        <>
-          <header className="flow-inspector__head tone-trigger">
-            <Icon name={trigger?.icon ?? "clock"} size={16} />
-            <div>
-              <strong>Disparador · {trigger?.title}</strong>
-              <span className="flow-noai">Sin IA: corre cuando pasa esto, siempre igual.</span>
-            </div>
-            <IconButton icon="x" size="sm" label="Cerrar la configuración" onClick={() => pick(null)} />
-          </header>
-          {resultBox(START)}
-          {whenFields}
-          {!onlyRequest && (
-            <section className="flow-inspector__part" aria-label="Con cuáles HU o Tasks">
-              <h4>{chosen ? "Las que elegiste" : event ? "Con cuáles (opcional)" : "Con cuáles HU o Tasks"}</h4>
-              {siFields}
-            </section>
-          )}
-        </>
-      ) : selNode?.clase === "si" ? (
-        <>
-          <header className="flow-inspector__head tone-if">
-            <Icon name="branch" size={16} />
-            <div>
-              <strong>Condición · Si</strong>
-              <span className="flow-noai">Sin IA: hace siempre lo mismo.</span>
-            </div>
-            <IconButton icon="x" size="sm" label="Cerrar la configuración" onClick={() => pick(null)} />
-          </header>
-          {resultBox(selNode.id)}
-          {errOfNode(selNode.id) && <p className="field__error flow-node-error">{errOfNode(selNode.id)}</p>}
-          {ifFields(selNode.id, { ...EMPTY_CONDITIONS, ...selNode.si })}
-          <div className="flow-exits">
-            {(["si", "no"] as const).map((x) => (
-              <Button key={x} size="sm" variant={addAfter?.de === selNode.id && addAfter.salida === x ? "secondary" : "ghost"} icon="plus" type="button" onClick={() => setAddAfter({ de: selNode.id, salida: x })}>
-                Agregar por {x === "si" ? "Sí" : "No"} ({g.aristas.filter((e) => e.de === selNode.id && e.salida === x).length})
-              </Button>
-            ))}
-          </div>
-          {parentField(selNode.id)}
-          <div className="work-actions work-actions--start">
-            <Button size="sm" variant="ghost" icon="trash" type="button" onClick={() => remove(selNode.id)}>
-              Quitar este Si
-            </Button>
-          </div>
-        </>
-      ) : selNode && selStep ? (
-        <>
-          <header className={`flow-inspector__head tone-${groupOf(selStep.tipo).tone}`}>
-            <Icon name={STEP_ICON[selStep.tipo]} size={16} />
-            <div>
-              <strong>
-                {groupOf(selStep.tipo).grupo} · {STEP_KINDS[selStep.tipo].titulo}
-                {usesAi(selStep.tipo) && <span className="ai-badge">IA</span>}
-              </strong>
-              {usesAi(selStep.tipo) ? <span className="flow-ai">Con IA: decide con tus «Reglas para la IA» (abajo).</span> : <span className="flow-noai">Sin IA: hace siempre lo mismo.</span>}
-            </div>
-            <IconButton icon="x" size="sm" label="Cerrar la configuración" onClick={() => pick(null)} />
-          </header>
-          {resultBox(selNode.id)}
-          {errOfNode(selNode.id) && !Object.keys(errs).some((k) => k.startsWith(`pasos.${selNode.paso}.`)) && <p className="field__error flow-node-error">{errOfNode(selNode.id)}</p>}
-          <p className="field__hint flow-node__what">{STEP_KINDS[selStep.tipo].texto}</p>
-          {dataOf(selNode.paso)}
-          {stepFields(selStep, selNode.paso)}
-          {!onlyRequest && parentField(selNode.id)}
-          {!onlyRequest && (
-            <div className="work-actions work-actions--start">
-              <Button size="sm" variant="ghost" icon="trash" type="button" onClick={() => remove(selNode.id)}>
-                Quitar este paso
-              </Button>
-            </div>
-          )}
-        </>
-      ) : null}
-    </aside>
+  const closeSide = () => {
+    pick(null);
+    setSettingsOpen(false);
+  };
+  /** La cabecera de la columna derecha: ícono, qué es y, en una línea, si usa IA. */
+  const head = (tone: string, icon: IconName, title: ReactNode, aiLine: boolean | null) => (
+    <header className={`flow-inspector__head tone-${tone}`}>
+      <Icon name={icon} size={15} />
+      <div>
+        <strong>{title}</strong>
+        {aiLine === true && (
+          <span className="flow-ai">
+            <span className="ai-badge">IA</span> Sigue tus «Reglas para la IA».
+          </span>
+        )}
+        {aiLine === false && <span className="flow-noai">Sin IA: hace siempre lo mismo.</span>}
+      </div>
+      <IconButton type="button" icon="x" size="sm" label="Cerrar la configuración" side="left" onClick={closeSide} />
+    </header>
   );
+  /** En Corridas, bajo la corrida elegida: lo que hizo, en palabras, y Permitir si espera. */
+  const runDetail = overlay?.tipo === "corrida" && (
+    <div className="flow-run__detail">
+      {overlay.run.porque && <p className="muted small">{overlay.run.porque}</p>}
+      {!overlay.run.nodos && <p className="field__hint">Es de antes del lienzo: su detalle va aquí.</p>}
+      <RunDetail run={overlay.run} onOpenChat={onOpenChat} />
+      {overlay.run.estado === "espera" && onDecide && (
+        <div className="work-actions work-actions--start">
+          <Button type="button" size="sm" variant="ghost" disabled={deciding} onClick={() => void decide("descartar")}>
+            No permitir
+          </Button>
+          <Button type="button" size="sm" variant="primary" loading={deciding} onClick={() => void decide("aplicar")}>
+            Permitir
+          </Button>
+        </div>
+      )}
+      {overlay.run.nodos && <p className="field__hint">Toca un nodo para ver lo que hizo.</p>}
+    </div>
+  );
+  const nodeSide = corridas ? (
+    sel ? (
+      <>
+        {head(nodeView(sel).tone, nodeView(sel).icon, `${nodeView(sel).group} · ${nodeView(sel).title}`, null)}
+        {resultBox(sel) ?? <p className="field__hint">En esta corrida no llegó hasta aquí.</p>}
+      </>
+    ) : null
+  ) : !sel ? (
+    settingsOpen ? (
+      <>
+        {head("notice", "sliders", "Ajustes del flujo", null)}
+        {settings}
+      </>
+    ) : null
+  ) : sel === START ? (
+    <>
+      {head("trigger", trigger?.icon ?? "clock", `Disparador · ${trigger?.title ?? "Cuando"}`, false)}
+      {resultBox(START)}
+      {whenFields}
+      {!onlyRequest && (
+        <section className="flow-inspector__part" aria-label="Con cuáles HU o Tasks">
+          <h4>{chosen ? "Las que elegiste" : event ? "Con cuáles (opcional)" : "Con cuáles HU o Tasks"}</h4>
+          {siFields}
+        </section>
+      )}
+    </>
+  ) : selNode?.clase === "si" ? (
+    <>
+      {head("if", "branch", "Condición · Si", false)}
+      {resultBox(selNode.id)}
+      {errOfNode(selNode.id) && <p className="field__error flow-node-error">{errOfNode(selNode.id)}</p>}
+      {ifFields(selNode.id, { ...EMPTY_CONDITIONS, ...selNode.si })}
+      <div className="flow-exits">
+        {(["si", "no"] as const).map((x) => (
+          <Button key={x} size="sm" variant={addAfter?.de === selNode.id && addAfter.salida === x ? "secondary" : "ghost"} icon="plus" type="button" onClick={() => setAddAfter({ de: selNode.id, salida: x })}>
+            Agregar por {x === "si" ? "Sí" : "No"} ({g.aristas.filter((e) => e.de === selNode.id && e.salida === x).length})
+          </Button>
+        ))}
+      </div>
+      {parentField(selNode.id)}
+      <div className="work-actions work-actions--start">
+        <Button size="sm" variant="ghost" icon="trash" type="button" onClick={() => remove(selNode.id)}>
+          Quitar este Si
+        </Button>
+      </div>
+    </>
+  ) : selNode && selStep ? (
+    <>
+      {head(groupOf(selStep.tipo).tone, STEP_ICON[selStep.tipo], `${groupOf(selStep.tipo).grupo} · ${STEP_KINDS[selStep.tipo].titulo}`, usesAi(selStep.tipo))}
+      {resultBox(selNode.id)}
+      {errOfNode(selNode.id) && !Object.keys(errs).some((k) => k.startsWith(`pasos.${selNode.paso}.`)) && <p className="field__error flow-node-error">{errOfNode(selNode.id)}</p>}
+      <p className="field__hint flow-node__what">{STEP_KINDS[selStep.tipo].texto}</p>
+      {dataOf(selNode.paso)}
+      {stepFields(selStep, selNode.paso)}
+      {!onlyRequest && parentField(selNode.id)}
+      {!onlyRequest && (
+        <div className="work-actions work-actions--start">
+          <Button size="sm" variant="ghost" icon="trash" type="button" onClick={() => remove(selNode.id)}>
+            Quitar este paso
+          </Button>
+        </div>
+      )}
+    </>
+  ) : null;
+  const inspector = nodeSide ? (
+    <aside className="flow-inspector" aria-label={corridas ? "Lo que hizo" : sel ? "Configurar el nodo" : "Ajustes del flujo"}>
+      {nodeSide}
+    </aside>
+  ) : null;
 
   // ---- la lista (teléfono, o si se pide): el mismo flujo, en orden y con sus ramas
   const listItem = (id: string, depth: number, via?: "si" | "no") => {
@@ -1585,147 +1616,199 @@ export function AutomationEditor({ draft: d, onDraft, editing, session, team, ai
     </ol>
   );
 
-  const banner = overlay && (
-    <div className={`flow-banner is-${overlay.tipo}`} role="status">
-      <Icon name={overlay.tipo === "prueba" ? "eye" : "clock"} size={15} />
-      <p>
-        {overlay.tipo === "prueba" ? (
-          <>
-            <strong>Si corriera ahora</strong>
-            {overlay.preview.ejemplo ? " (con las que hoy cumplen, como si acabaran de dispararlo)" : ""}
-            {overlay.preview.items.length > 0 ? `: con ${overlay.preview.items.length === 1 ? "esta" : `estas ${overlay.preview.items.length}`}, ${overlay.preview.items.slice(0, 6).map((x) => `#${x.id}`).join(", ")}.` : "."} No se escribió nada.
-          </>
-        ) : (
-          <>
-            <strong>Corrida de {ago(overlay.run.creada)}</strong>: {RUN_LABEL[overlay.run.estado]}.{overlay.run.nodos ? "" : " Es de antes del lienzo: su detalle está abajo."}
-          </>
-        )}
-      </p>
-      <IconButton icon="x" size="sm" label={overlay.tipo === "prueba" ? "Cerrar la prueba" : "Cerrar la corrida"} onClick={() => setOverlay(null)} />
-    </div>
-  );
-  const runItems: MenuItem[] = runs === null ? [{ id: "cargando", label: "Leyendo el historial…", disabled: true, onSelect: () => undefined }] : runs.length ? runs.slice(0, 15).map((r) => ({ id: r.id, label: `${RUN_LABEL[r.estado]} · ${ago(r.creada)}`, detail: r.detalle[0]?.slice(0, 80), icon: r.estado === "hecha" ? "check" : r.estado === "fallida" ? "x" : r.estado === "espera" ? "shield" : "clock", onSelect: () => setOverlay({ tipo: "corrida", run: r }) })) : [{ id: "vacio", label: "Aún no ha corrido.", disabled: true, onSelect: () => undefined }];
+  // ---- avisos de una línea, bajo la barra (nunca encima del lienzo)
+  const role = ROLE_SUMMARY[session.user.role];
+  const canTry = !template && !onlyRequest && d.pasos.length > 0;
+  const notes: Array<{ key: string; tone: "info" | "warn"; icon: IconName; text: ReactNode; alert?: boolean; onClose?: () => void }> = [];
+  if (from) notes.push({ key: "from", tone: "info", icon: "bolt", text: `Desde la plantilla «${from.titulo}»: revísala, cambia lo que quieras y guárdala.${from.falta ? ` Falta ${(from.faltan?.length ? from.faltan.filter((x) => x !== "hora") : ["dia" as const]).map((x) => GAP_TEXT[x]).join(" y ")}.` : ""}` });
+  if (boardError) notes.push({ key: "board", tone: "warn", icon: "alert", text: boardError });
+  if (err("nombre")) notes.push({ key: "nombre", tone: "warn", icon: "alert", text: `Nombre: ${err("nombre")}`, alert: true });
+  if (problem) notes.push({ key: "problem", tone: "warn", icon: "lock", text: problem, alert: true, onClose: () => setProblem(null) });
+  if (tryError) notes.push({ key: "try", tone: "warn", icon: "alert", text: tryError, alert: true, onClose: () => setTryError(null) });
+  if (serverError) notes.push({ key: "server", tone: "warn", icon: "alert", text: serverError, alert: true });
+  if (overlay?.tipo === "prueba")
+    notes.push({
+      key: "prueba",
+      tone: "info",
+      icon: "eye",
+      onClose: () => setOverlay(null),
+      text: (
+        <>
+          <strong>Si corriera ahora</strong>
+          {overlay.preview.ejemplo ? " (con las que hoy cumplen, como si acabaran de dispararlo)" : ""}
+          {overlay.preview.items.length > 0 ? `: con ${overlay.preview.items.length === 1 ? "esta" : `estas ${overlay.preview.items.length}`}, ${overlay.preview.items.slice(0, 6).map((x) => `#${x.id}`).join(", ")}.` : "."} No se escribió nada.
+        </>
+      ),
+    });
 
-  return (
-    <form
-      ref={body}
-      className={`auto-editor flow-studio is-${view}`}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit();
-      }}
-    >
-      <RoleBar role={session.user.role} />
-      {from && (
-        <p className="auto-from" role="status">
-          <Icon name="bolt" size={15} /> Desde la plantilla «{from.titulo}»: revísala, cambia lo que quieras y guárdala.{from.falta ? ` Falta ${(from.faltan?.length ? from.faltan.filter((x) => x !== "hora") : ["dia" as const]).map((x) => GAP_TEXT[x]).join(" y ")}.` : ""}
-        </p>
-      )}
-      <div className="auto-words flow-sentence" role="status" aria-label="Qué hace">
-        <Icon name="bolt" size={16} />
-        <p>{d.pasos.length ? flowWords(d, nameOf) : `${whenWords(w)} → elige qué debe hacer en la paleta.`}</p>
-      </div>
-      {boardError && (
-        <p className="hours-note hours-note--warn">
-          <Icon name="alert" size={14} /> {boardError}
-        </p>
-      )}
-      <div className="flow-toolbar" role="toolbar" aria-label="Herramientas del flujo">
-        <Choice label="Ver como" value={view} onChange={(v) => setMode(v)} options={[{ value: "lienzo", label: "Lienzo" }, { value: "lista", label: "Lista" }]} />
-        {!template && !onlyRequest && d.pasos.length > 0 && (
-          <Button type="button" size="sm" variant="secondary" icon="eye" loading={trying} onClick={() => void tryIt()}>
-            Ver qué haría ahora
+  /** Corridas: la lista a la izquierda; la elegida se pinta en el lienzo. */
+  const runsColumn = (
+    <section className="flow-runs" aria-label="Corridas">
+      <header className="flow-runs__head">
+        <strong>Corridas</strong>
+        {onRunNow && (
+          <Button type="button" size="sm" variant="secondary" icon="play" loading={running} onClick={() => void runNow()}>
+            Ejecutar ahora
           </Button>
         )}
-        {automationId && (
-          <span ref={runsBtn}>
-            <Button type="button" size="sm" variant="ghost" icon="clock" aria-haspopup="menu" aria-expanded={runsOpen} onClick={() => (runsOpen ? setRunsOpen(false) : void loadRuns())}>
-              Historial
-            </Button>
+      </header>
+      {runs === null ? (
+        <div className="center pad">
+          <Spinner size={16} />
+        </div>
+      ) : !runs.length ? (
+        <p className="pal-help">Aún no ha corrido.</p>
+      ) : (
+        <ol className="flow-runs__list">
+          {runs.map((r) => (
+            <li key={r.id}>
+              <button type="button" className={`flow-run ${shownRun?.id === r.id ? "is-on" : ""}`} aria-pressed={shownRun?.id === r.id} aria-label={`Corrida de ${ago(r.creada)}: ${RUN_LABEL[r.estado]}`} onClick={() => (pick(null), onTab("corridas", r.id))}>
+                <span className={`run-dot is-${r.estado}`} aria-hidden="true" />
+                <span className="flow-run__what">{RUN_LABEL[r.estado]}</span>
+                <time className="flow-run__when">{ago(r.creada)}</time>
+              </button>
+              {shownRun?.id === r.id && runDetail}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+
+  const canvas = (
+    <div className="flow-studio__canvas">
+      <Suspense
+        fallback={
+          <div className="center pad">
+            <Spinner size={20} />
+          </div>
+        }
+      >
+        <FlowCanvas
+          nodes={canvasNodes}
+          edges={canvasEdges}
+          selected={sel}
+          fitKey={shape}
+          readOnly={corridas}
+          onSelect={(id) => (pick(id), id && setSettingsOpen(false))}
+          onMove={(id, x, y) => onDraft(moveNode(d, id, x, y))}
+          onConnect={link}
+          onDisconnect={(to) => setDraft(disconnect(d, to))}
+          onRemove={remove}
+          onAdd={(id, salida) => {
+            setSelected(id);
+            setAddAfter({ de: id, ...(salida ? { salida } : {}) });
+            openPalette();
+          }}
+          onDrop={(kind, x, y) => add(kind, null, { x, y })}
+          onLayout={() => onDraft(layout(d))}
+          onList={() => setMode("lista")}
+          onProblem={setProblem}
+        />
+      </Suspense>
+    </div>
+  );
+
+  return (
+    <main className={`page flow-page flow-studio is-${view} is-tab-${tab}`} aria-label="Editor de automatización">
+      <form
+        ref={body}
+        className="flow-page__form"
+        noValidate
+        onSubmit={(e) => {
+          e.preventDefault();
+          submit();
+        }}
+      >
+        <header className="flow-top">
+          <IconButton type="button" icon="sidebar" size="sm" label="Abrir barra lateral" side="bottom" onClick={onToggleSidebar} className="chat__toggle" />
+          <button type="button" className="crumb" onClick={onBack}>
+            <Icon name="chevronLeft" size={14} />
+            <span>Automatizaciones</span>
+          </button>
+          <span className="crumb__sep" aria-hidden="true">
+            /
           </span>
-        )}
-        <Menu anchor={runsBtn} open={runsOpen} onClose={() => setRunsOpen(false)} items={runItems} side="bottom" align="start" header={<span className="muted small">Ver una corrida sobre el lienzo</span>} />
-        <span className="muted small flow-toolbar__hint">{view === "lienzo" ? "Arrastra los nodos; une un punto con otro para conectarlos; Supr quita el elegido." : "Toca un paso para configurarlo."}</span>
-      </div>
-      {tryError && (
-        <p className="hours-note hours-note--warn" role="alert">
-          <Icon name="alert" size={14} /> {tryError}
-        </p>
-      )}
-      {problem && (
-        <p className="hours-note hours-note--warn flow-problem" role="alert">
-          <Icon name="lock" size={14} /> {problem}
-        </p>
-      )}
-      <div className="flow-studio__body">
-        {view === "lienzo" ? (
-          <>
-            {palette}
-            <div className="flow-studio__canvas">
-              {banner}
-              <Suspense
-                fallback={
-                  <div className="center pad">
-                    <Spinner size={20} />
-                  </div>
-                }
-              >
-                <FlowCanvas
-                  nodes={canvasNodes}
-                  edges={canvasEdges}
-                  selected={sel}
-                  fitKey={shape}
-                  onSelect={pick}
-                  onMove={(id, x, y) => onDraft(moveNode(d, id, x, y))}
-                  onConnect={link}
-                  onDisconnect={(to) => setDraft(disconnect(d, to))}
-                  onRemove={remove}
-                  onAdd={(id, salida) => {
-                    setSelected(id);
-                    setAddAfter({ de: id, ...(salida ? { salida } : {}) });
-                    requestAnimationFrame(() => body.current?.querySelector<HTMLInputElement>(".flow-palette input[type=search]")?.focus());
-                  }}
-                  onDrop={(kind, x, y) => add(kind, null, { x, y })}
-                  onLayout={() => onDraft(layout(d))}
-                  onProblem={setProblem}
-                />
-              </Suspense>
+          <input className="flow-top__name" aria-label={template ? "Nombre de la plantilla" : "Nombre"} maxLength={120} value={d.nombre} placeholder={template ? "Nombre de la plantilla" : "Sin nombre: Linky le pone uno"} onChange={(e) => set({ nombre: e.target.value })} size={Math.min(40, Math.max(12, (d.nombre || (template ? "Nombre de la plantilla" : "Sin nombre: Linky le pone uno")).length + 1))} />
+          {dirty && editing && <span className="flow-top__dirty">Sin guardar</span>}
+          {template ? (
+            <span className="tag">Plantilla</span>
+          ) : (
+            <label className="switch switch--sm flow-top__active" title={d.activa !== false ? "Corre cuando le toca" : "En pausa: no corre"}>
+              <input type="checkbox" checked={d.activa !== false} onChange={(e) => onActive(e.target.checked)} />
+              <span className="switch__track" aria-hidden="true">
+                <span className="switch__thumb" />
+              </span>
+              <span className="switch__label">Activa</span>
+            </label>
+          )}
+          {!template && (
+            <div className="flow-tabs" role="tablist" aria-label="Vista">
+              <button type="button" role="tab" aria-selected={tab === "editor"} className={tab === "editor" ? "is-on" : ""} onClick={() => tab !== "editor" && onTab("editor")}>
+                Editor
+              </button>
+              <button type="button" role="tab" aria-selected={tab === "corridas"} className={tab === "corridas" ? "is-on" : ""} disabled={!automationId} title={automationId ? "Cada vez que corrió, sobre el lienzo" : "Guárdala para ver sus corridas"} onClick={() => tab !== "corridas" && (pick(null), onTab("corridas"))}>
+                Corridas
+              </button>
             </div>
-            {inspector}
-          </>
-        ) : (
-          <div className="flow-studio__list">
-            {banner}
-            {listView}
-            {inspector}
-            <details className="auto-more flow-list__add" open={!d.pasos.length}>
-              <summary>Agregar un nodo</summary>
-              {palette}
-            </details>
+          )}
+          <span className="flow-top__gap" />
+          <span className="tag role-tag" title={role.texto}>
+            {role.rol}
+          </span>
+          <button type="button" className="link-btn flow-top__roles" onClick={onRoles}>
+            Qué puede cada rol
+          </button>
+          <IconButton type="button" icon="sliders" size="sm" label="Ajustes del flujo" side="bottom" active={settingsOpen && !sel} aria-pressed={settingsOpen && !sel} onClick={() => (pick(null), setSettingsOpen((o) => !(o && !sel)), tab === "corridas" && onTab("editor"))} />
+          {tab === "editor" && canTry && (
+            <Button type="button" size="sm" variant="secondary" icon="eye" loading={trying} onClick={() => void tryIt()} title="Lo que haría ahora, sin escribir nada">
+              Probar
+            </Button>
+          )}
+          <Button variant="primary" size="sm" type="submit" loading={saving} disabled={!d.pasos.length || (editing && !dirty)}>
+            {template ? "Guardar plantilla" : editing && !dirty ? "Guardado" : "Guardar"}
+          </Button>
+        </header>
+        {notes.length > 0 && (
+          <div className="flow-notes">
+            {notes.map((n) => (
+              <p key={n.key} className={`flow-note is-${n.tone}`} role={n.alert ? "alert" : "status"}>
+                <Icon name={n.icon} size={13} />
+                <span>{n.text}</span>
+                {n.onClose && (
+                  <button type="button" className="flow-note__x" aria-label="Quitar este aviso" onClick={n.onClose}>
+                    <Icon name="x" size={12} />
+                  </button>
+                )}
+              </p>
+            ))}
           </div>
         )}
-      </div>
-      {overlay?.tipo === "corrida" && !overlay.run.nodos && overlay.run.detalle.length > 0 && (
-        <ul className="auto-detail">
-          {overlay.run.detalle.map((l, k) => (
-            <li key={k}>{l}</li>
-          ))}
-        </ul>
-      )}
-      {serverError && (
-        <p className="hours-note hours-note--warn" role="alert">
-          <Icon name="alert" size={14} /> {serverError}
-        </p>
-      )}
-      <div className="work-actions auto-editor__foot">
-        <Button variant="ghost" type="button" onClick={onCancel} disabled={saving}>
-          Cancelar
-        </Button>
-        <Button variant="primary" type="submit" loading={saving} disabled={!d.pasos.length}>
-          {template ? "Guardar plantilla" : editing ? "Guardar cambios" : "Guardar y activar"}
-        </Button>
-      </div>
-    </form>
+        {view === "lienzo" ? (
+          <div className={`flow-main ${pal.open || corridas ? "" : "is-folded"} ${inspector ? "has-side" : ""}`}>
+            {corridas ? runsColumn : palette}
+            {canvas}
+            {inspector}
+          </div>
+        ) : (
+          <div className="flow-studio__list">
+            {!narrow && (
+              <Button type="button" size="sm" variant="ghost" icon="columns" onClick={() => setMode("lienzo")}>
+                Ver en el lienzo
+              </Button>
+            )}
+            {corridas && runsColumn}
+            {listView}
+            {inspector}
+            {!corridas && (
+              <details className="auto-more flow-list__add" open={!d.pasos.length}>
+                <summary>Agregar un nodo</summary>
+                {palette}
+              </details>
+            )}
+          </div>
+        )}
+      </form>
+    </main>
   );
 }

@@ -599,31 +599,36 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
 ## Automatizaciones
 
 <p align="center">
-  <img src="assets/web-automatizaciones.png" alt="Editor de automatizaciones en lienzo: paleta a la izquierda, el flujo con un Si y sus ramas Sí y No al centro, la configuración del nodo a la derecha" width="720">
+  <img src="assets/web-automatizaciones.png" alt="Página del editor de automatizaciones: barra delgada arriba, paleta angosta a la izquierda, el flujo con un Si y sus ramas Sí y No en el lienzo y los ajustes del nodo elegido a la derecha" width="720">
 </p>
 
 Una automatización es un flujo, como en n8n: un **disparador** (cuándo corre), nodos **Si** que reparten por **Sí** y por
-**No**, y los **pasos** que hace Linky. Está en **Automatizaciones** (barra lateral): arriba **Esperan tu permiso**, luego
-**Las tuyas** y **Plantillas**. **Nueva automatización** o **Editar en el lienzo** abre el editor:
+**No**, y los **pasos** que hace Linky. **Automatizaciones** (barra lateral) abre su página: arriba **Esperan tu permiso**,
+luego **Las tuyas** y **Plantillas**. **Nueva automatización**, o tocar una, abre el editor en su propia página (con su
+dirección: atrás del navegador vuelve a donde estabas). Nada se abre encima del lienzo; la barra lateral se contrae para
+darle todo el ancho (se abre desde su logo).
 
-- **Arriba**: **Tu rol** y lo que puede automatizar, con **Qué puede cada rol** (la tabla de abajo); una frase con el flujo
-  entero, por ejemplo «Cada viernes a las 17:00, menos festivos, tus Tasks en curso → Si entregan ese día: entregarlas; si
-  no: recordarte…»; **Lienzo** o **Lista**, **Ver qué haría ahora** e **Historial**.
-- **Izquierda, la paleta**: **Disparadores** · **Condiciones** (el **Si**) · y los pasos, separados en **Sin IA** (hacen
-  siempre lo mismo: **Azure**, **Hojas y Drive**, **Google Chat**, **Correo**, **Avisos**) y **Con IA** (siguen tus
-  **Reglas para la IA**). Lo que tu rol no permite sale con candado y su motivo («Solo líder»); al tocarlo, Linky lo dice.
-- **Centro, el lienzo**: cada nodo se arrastra; se conecta uniendo el punto de la derecha de uno con el de la izquierda de
-  otro (un Si tiene dos: **Sí** en verde y **No** en rojo). El **+** de un nodo pone lo siguiente justo después. Rueda o
-  botones para acercar y alejar, minimapa y **Ordenar**. Con el teclado: Tab llega a cada nodo, Enter lo abre y Supr lo
-  quita. Los nodos con IA llevan la marca **IA** en violeta.
-- **Derecha, la configuración** del nodo elegido, en palabras: **Sin IA: hace siempre lo mismo** o **Con IA** con sus
-  reglas, los **datos del disparador y de los nodos anteriores** (Número, Título, Persona, Su HU, el enlace del archivo, el
-  mensaje del chat…) y **Va después de** (conectar sin arrastrar). Sin nodo elegido: nombre, **Aplicar sin preguntarme** y
+- **Arriba, una barra delgada**: **‹ Automatizaciones** (vuelve a la lista; si hay cambios sin guardar, pregunta), el
+  nombre (se escribe ahí mismo), **Activa**, las pestañas **Editor** y **Corridas**, tu rol (**Usuario**, **Líder**…) con
+  **Qué puede cada rol**, **Ajustes del flujo**, **Probar** y **Guardar**. Debajo, en una línea, los avisos: de qué
+  plantilla viene, lo que falta o por qué un nodo tiene candado.
+- **Izquierda, la paleta** (se pliega con **‹**): un buscador y los grupos **Disparadores** · **Condiciones** (el **Si**) ·
+  **Azure** · **Hojas y Drive** · **Google Chat** · **Correo** · **Avisos** · **IA**, que se pliegan. Cada nodo en una
+  línea; los que usan IA llevan **IA** en violeta. Lo que tu rol no permite sale con un candado: el motivo aparece al pasar
+  el mouse y, al tocarlo, en la línea de avisos. Se toca (va después del nodo elegido) o se arrastra al lienzo.
+- **Centro, el lienzo**, todo lo que queda de la pantalla. Cada nodo es pequeño: el ícono de su grupo con su color, su nombre
+  y una línea de lo que hace. Se arrastra y se conecta uniendo el punto de la derecha de uno con el de la izquierda de otro
+  (un Si tiene dos: **Sí** en verde y **No** en rojo); su **+** pone lo siguiente justo después. Abajo, acercar, alejar,
+  ver todo, **Ordenar** y ver como lista. Con el teclado: Tab llega a cada nodo, Enter lo abre y Supr lo quita.
+- **Derecha, los ajustes del nodo elegido**, en una columna fija que aparece solo al elegirlo (el lienzo se encoge) y se
+  cierra con Esc: **Sin IA: hace siempre lo mismo** o **IA** con sus reglas, los **datos del disparador y de los nodos
+  anteriores** (Número, Título, Persona, Su HU, el enlace del archivo, el mensaje del chat…) y **Va después de** (conectar
+  sin arrastrar). **Ajustes del flujo** muestra ahí qué hace el flujo en una frase, **Aplicar sin preguntarme** y las
   fechas.
 
 En un teléfono el flujo se ve como **Lista**: cada nodo en orden, con sus ramas **Sí** y **No** sangradas.
 
-**Qué puede cada rol.**
+**Qué puede cada rol** (su propia página, desde la barra del editor).
 
 | Qué | Usuario | Líder | Admin y dueño |
 |---|---|---|---|
@@ -638,8 +643,8 @@ En un teléfono el flujo se ve como **Lista**: cada nodo en orden, con sus ramas
 | Cuentas de las personas, conectores de la plataforma y la IA | No | No | Sí |
 
 **Plantillas.** Agrupadas por rol: **Para ti** y **Para líder**; cada una dice de dónde viene (**De fábrica**, **Tuya** o
-**De** tu líder). **Usar** abre el lienzo ya lleno con la plantilla; la revisas, cambias lo que quieras y **Guardar y
-activar** la deja como tuya. Si le falta algo (una que corre una vez y su hora ya pasó, la carpeta o la hoja), queda marcado
+**De** tu líder). **Usar** abre el editor ya lleno con la plantilla; la revisas, cambias lo que quieras y **Guardar** la
+deja como tuya. Si le falta algo (una que corre una vez y su hora ya pasó, la carpeta o la hoja), queda marcado
 en su nodo. Las que ya usaste dicen **Ya la usas**. Quien no tiene equipo ve las de líder con candado, para saber qué
 pedirle.
 
@@ -660,7 +665,7 @@ pedirle.
   | **Avisarme cuando cambie una hoja** | **Avisarle a mi equipo cuando cambie una hoja** |
 
 - **Tuyas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica o de tu
-  líder, que abre el editor de la plantilla (su nombre y descripción, en los ajustes del flujo). Las tuyas se usan, se
+  líder, que abre el editor de la plantilla (su nombre arriba y su descripción en **Ajustes del flujo**). Las tuyas se usan, se
   editan, se duplican y se borran (lo creado con ellas se queda).
 - **De tu líder**: un líder (o admin) elige **Compartir con mi equipo** en una suya; su equipo la ve con su nombre, la
   usa y la duplica, pero no la cambia. **Dejar de compartir** la quita a todos. Si alguien deja el equipo, deja de verla.
@@ -708,23 +713,25 @@ no corre. Hasta 4 **Si** y 12 pasos por flujo; cada nodo va después de uno solo
 | **IA** (con IA) | **Pedirle algo a Linky** (corre como un chat más, con tus permisos y tus **Reglas para la IA**); con **Llega una solicitud** o un disparador de Google Chat, **Atender la solicitud** |
 
 En los textos, los botones **Número**, **Título**, **Estado**, **Persona** y **Su HU** ponen los datos de cada HU o Task
-del flujo; en la frase de arriba se leen como «su número», «su título». Los de los nodos anteriores también: **Enlace del
+del flujo; en la frase del flujo se leen como «su número», «su título». Los de los nodos anteriores también: **Enlace del
 archivo** y **Nombre del archivo** (de un paso de Drive), **Fila: …** (de **Leer una fila**), **Quién escribió** y **Su
 mensaje** (de un disparador de Google Chat), **Asunto del correo**. Los pasos de Azure seguidos de una misma rama van en una
 sola vista previa.
 
-**Ver qué haría ahora.** Arma la vista previa real con lo de hoy sin escribir nada y la marca sobre el lienzo: el
-disparador dice con cuáles HU o Tasks corre, cada **Si** cuáles siguen por Sí y cuáles por No, y cada paso lo que haría (a
-quién le escribiría, qué cambiaría). Al tocar un nodo, su detalle completo. Con un disparador de Azure, prueba con las que
-hoy cumplen las condiciones.
+**Probar.** Arma la vista previa real con lo de hoy sin escribir nada y la pinta sobre el lienzo: el disparador dice con
+cuáles HU o Tasks corre, cada **Si** cuáles siguen por Sí y cuáles por No, y cada paso lo que haría (a quién le escribiría,
+qué cambiaría). Al tocar un nodo, su detalle completo. Con un disparador de Azure, prueba con las que hoy cumplen las
+condiciones.
 
-**Historial sobre el lienzo.** En una guardada, **Historial** (o **Ver en el lienzo** en el historial de la lista) abre
-una corrida sobre el flujo: cada nodo en verde (hecho), rojo (no se pudo), amarillo (espera tu permiso, con **Permitir** y
-**No permitir** al tocarlo) o gris (no corrió o no tenía qué hacer).
+**Corridas.** En una guardada, la pestaña **Corridas** lista cada vez que corrió (**Ejecutar ahora** la corre ya, si se
+corre a mano). Al elegir una, el lienzo la pinta nodo por nodo: borde verde (hecho), rojo (no se pudo), ámbar (espera tu
+permiso) o atenuado (no corrió o no tenía qué hacer). Debajo de la corrida, lo que hizo en palabras y, si espera,
+**Permitir** y **No permitir**; al tocar un nodo, lo que hizo ese nodo. **Ver en el lienzo**, en el historial de la lista,
+abre la misma pestaña.
 
 **Ejemplo paso a paso: el viernes, entregar lo que vence y recordar lo demás.**
 
-1. **Nueva automatización**. Arriba, **Tu rol** dice lo que puedes automatizar; el lienzo empieza con el disparador.
+1. **Nueva automatización**. El lienzo empieza con el disparador; arriba, tu rol y **Qué puede cada rol**.
 2. Toca el disparador: **A una hora › Se repite**, deja solo el viernes y pon la hora 17:00. En **Con cuáles HU o Tasks**:
    **Tasks**, **Mías**, **En estado: En curso**.
 3. En la paleta, **Condiciones › Si (Sí / No)**: queda después del disparador. En su configuración, **Con fecha: Entregan
@@ -732,10 +739,11 @@ una corrida sobre el flujo: cada nodo en verde (hecho), rojo (no se pudo), amari
 4. Con el **Si** elegido, **Agregar por Sí** y en la paleta **Azure › Entregar**: en **Evidencia** escribe «Artefactos:»
    y toca **Título**.
 5. Toca el **Si** otra vez, **Agregar por No** y **Avisos › Recordarme**: «Sigue en curso:» y toca **Número**.
-6. La frase de arriba queda: «Cada viernes a las 17:00, menos festivos, tus Tasks en curso → Si entregan ese día:
-   entregar con la evidencia «Artefactos: su título»; si no: recordarte: Sigue en curso: su número».
-7. **Ver qué haría ahora** marca en cada nodo lo que haría hoy. **Ordenar** deja el Sí arriba y el No abajo. **Guardar y
-   activar**.
+6. Escribe el nombre arriba. **Ajustes del flujo** lo dice en una frase: «Cada viernes a las 17:00, menos festivos, tus
+   Tasks en curso → Si entregan ese día: entregar con la evidencia «Artefactos: su título»; si no: recordarte: Sigue en
+   curso: su número».
+7. **Probar** pinta en cada nodo lo que haría hoy. **Ordenar** deja el Sí arriba y el No abajo. **Guardar**: queda activa
+   y el editor sigue abierto, ya con su dirección; en **Corridas** verás cada vez que corra.
 
 **Google Chat en las automatizaciones.** Se publica por el enlace del espacio (el tuyo o el que tu líder compartió), con tu
 nombre arriba y, en la revisión, cada persona en su propio hilo. Con la **cuenta del área** conectada, además se lee el espacio,
@@ -745,8 +753,8 @@ repite, y si Google no confirma un envío, se detiene y lo dice: míralo en el e
 **Ejemplo paso a paso: la revisión de cada mañana y la respuesta en el hilo (líder).**
 
 1. **Plantillas › Revisión Azure del equipo al espacio cada mañana › Usar**: días hábiles a las 8:00, sin festivos.
-   **Ver qué haría ahora** muestra cada mensaje (el de cada persona, tus listas para cerrar y «Favor no olvidar crear sus
-   tareas») sin publicar nada. **Guardar y activar**: cada mañana espera tu permiso (o, con **Aplicar sin preguntarme**,
+   **Probar** muestra cada mensaje (el de cada persona, tus listas para cerrar y «Favor no olvidar crear sus
+   tareas») sin publicar nada. **Guardar**: cada mañana espera tu permiso (o, con **Aplicar sin preguntarme**,
    publica sola).
 2. **Plantillas › Responder en el hilo cuando alguien de mi equipo corrige › Usar**: cuando alguien de tu equipo responde en su
    hilo («ya corregí»), Linky vuelve a revisarle y contesta ahí, mencionándole: «Quedó al día. ¡Gracias!» o «Aún falta:» con lo
@@ -754,7 +762,7 @@ repite, y si Google no confirma un envío, se detiene y lo dice: míralo en el e
 3. Cada persona puede usar **Confirmar en mi hilo cuando digo que ya corregí** para lo mismo sobre sí misma.
 
 **Ejemplo: tu evidencia en Drive al entregar.** **Usar** la plantilla **Guardar la evidencia de cada Task entregada en
-Drive**, pegar el enlace de tu carpeta y **Guardar y activar**. Cuando una Task tuya pasa a Entregado, Linky arma su
+Drive**, pegar el enlace de tu carpeta y **Guardar**. Cuando una Task tuya pasa a Entregado, Linky arma su
 evidencia en PDF (sus datos, sus comentarios de evidencia y sus enlaces), la sube a la carpeta y comenta en la Task «Evidencia
 en Drive:» con el enlace. En modo Normal cada paso espera tu permiso con el nombre real del archivo y de la carpeta.
 
@@ -812,16 +820,16 @@ pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su 
 
 **Desde el chat.** Si hay un proveedor de IA conectado, pídela en una frase («créame una automatización que me avise si una
 Task se vence y le escriba a mi líder», «cada viernes sube mi informe de horas a esta carpeta»), en el chat o en **Que Linky la
-cree** de la lista. Linky arma el mismo flujo (con sus **Si** si hacen falta), puede probarlo como **Ver qué haría ahora** y
-te muestra la tarjeta con cada paso y su rama antes de guardarla; ya guardada, **Abrir en el lienzo** la muestra en el editor. Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder»,
+cree** de la lista. Linky arma el mismo flujo (con sus **Si** si hacen falta), puede probarlo como **Probar** y
+te muestra la tarjeta con cada paso y su rama antes de guardarla; ya guardada, **Abrir en el lienzo** abre su página en el editor. Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder»,
 «envíale a Laura mi informe de horas en PDF» muestran la tarjeta con los nombres reales y se hacen con tu permiso, con las
 mismas reglas de rol.
 
 **Cada automatización.**
 
 - El interruptor la pausa o la activa. **Ejecutar ahora** la corre sin esperar su hora (no aplica a las que corren con un
-  disparador de Azure ni a las de solicitud: para esas, **Ver qué haría ahora** en el editor).
-- **Más acciones**: **Editar en el lienzo**, **Duplicar**, **Guardar como plantilla**, **Ver historial** y **Borrar** (pide
+  disparador de Azure ni a las de solicitud: para esas, **Probar** en el editor).
+- **Más acciones**: **Abrir en el editor**, **Duplicar**, **Guardar como plantilla**, **Ver historial** y **Borrar** (pide
   confirmación).
 - Cada ejecución queda con su estado: **En curso**, **Hecha**, **Espera tu permiso**, **Nada que cambiar**, **No se pudo**,
   **No corrió** o **No permitida**. **Abrir el chat** lleva a la conversación donde Linky la hizo.

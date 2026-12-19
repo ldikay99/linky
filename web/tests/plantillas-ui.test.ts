@@ -87,7 +87,8 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
       await page.getByRole("button", { name: "Entrar" }).click();
       await page.getByRole("textbox", { name: "Mensaje" }).waitFor();
       await page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
-      const panel = page.getByRole("dialog", { name: "Automatizaciones" });
+      // Las automatizaciones son páginas: la lista y el editor, sin nada encima.
+      const panel = page.getByRole("main");
       await panel.getByRole("group", { name: "Para ti" }).waitFor();
       return { page, panel };
     };
@@ -105,15 +106,18 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
 
     // 2. «Usar» abre el editor lleno con la plantilla: se revisa, se cambia si se quiere y se guarda.
     await factory.getByRole("button", { name: "Usar Recordarme entregar" }).click();
-    await lead.panel.getByRole("heading", { name: "Nueva automatización" }).waitFor();
+    await lead.page.getByRole("main", { name: "Editor de automatización" }).waitFor();
+    expect(new URL(lead.page.url()).pathname).toBe("/automatizaciones/nueva");
     await lead.panel.getByText("Desde la plantilla «Recordarme entregar»").waitFor();
     expect(await lead.panel.getByLabel("Texto del aviso").inputValue()).toMatch(/sube la evidencia/);
+    await lead.panel.getByRole("button", { name: "Ajustes del flujo" }).click();
     expect(await lead.panel.locator(".flow-sentence").innerText()).toMatch(/^De lunes a viernes a las 17:00, menos festivos → Recordarte: Revisa las Tasks/);
     // Aún no se crea nada: queda al guardar.
     expect(await a.store.automations(camila.user.id)).toEqual([]);
-    await lead.panel.getByText("Desde la plantilla «Recordarme entregar»").scrollIntoViewIfNeeded();
     await shot(lead.page, "linky-plantillas-2-usar-abre-el-editor");
-    await lead.panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await lead.panel.getByRole("button", { name: "Guardar", exact: true }).click();
+    await lead.panel.getByRole("button", { name: "Guardado" }).waitFor();
+    await lead.panel.getByRole("button", { name: "Automatizaciones" }).click();
     const made = lead.panel.locator(".auto:not(.auto--template)", { hasText: "Recordarme entregar" });
     await made.getByText(/Próxima:/).waitFor();
     await lead.panel.locator(".auto--template:has(.is-fabrica)", { hasText: "Recordarme entregar" }).getByText("Ya la usas").waitFor();
@@ -137,11 +141,13 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     // 4. Duplicar una de fábrica para hacer la suya: se abre el editor de la plantilla, con su descripción.
     await factory.getByRole("button", { name: "Más acciones de la plantilla Recordarme registrar el día" }).click();
     await lead.page.getByRole("menuitem", { name: "Duplicar" }).click();
-    await lead.panel.getByRole("heading", { name: "Nueva plantilla" }).waitFor();
-    // Abre en su único paso; el nombre y la descripción están en los ajustes del flujo (sin nodo elegido).
+    await lead.panel.locator(".flow-top .tag", { hasText: "Plantilla" }).waitFor();
+    expect(new URL(lead.page.url()).pathname).toBe("/automatizaciones/plantillas/nueva");
+    // Abre en su único paso; el nombre va en la barra de arriba y la descripción en los ajustes del flujo.
     await lead.panel.getByLabel("Texto del aviso").fill("Registra tu día en Ripor y deja tus Tasks al día antes de salir.");
     await lead.panel.locator(".flow-inspector").getByRole("button", { name: "Cerrar la configuración" }).click();
     await lead.panel.getByLabel("Nombre de la plantilla").fill("Registrar el día del equipo");
+    await lead.panel.getByRole("button", { name: "Ajustes del flujo" }).click();
     await lead.panel.getByLabel("Descripción").fill("A las 17:30, Ripor y Azure al día.");
     await lead.panel.getByLabel("Descripción").evaluate((el) => el.scrollIntoView({ block: "center" }));
     await lead.page.locator(".toast").first().waitFor({ state: "detached" });
@@ -158,7 +164,9 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     expect(await member.page.getByRole("menuitem").allInnerTexts()).toEqual(["Duplicar"]);
     await member.page.keyboard.press("Escape");
     await shared.getByRole("button", { name: "Usar Recordarme entregar" }).click();
-    await member.panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await member.panel.getByRole("button", { name: "Guardar", exact: true }).click();
+    await member.panel.getByRole("button", { name: "Guardado" }).waitFor();
+    await member.panel.getByRole("button", { name: "Automatizaciones" }).click();
     await member.panel.locator(".auto:not(.auto--template)", { hasText: "Recordarme entregar" }).getByText(/Próxima:/).waitFor();
     await shared.scrollIntoViewIfNeeded();
     await member.page.locator(".toast").first().waitFor({ state: "detached" });
@@ -167,7 +175,8 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
 
     // 6. Una que corre una vez y ya pasó: «Usar» abre el editor con el día marcado como faltante.
     await a.store.addTemplate(jonathan.user.id, { titulo: "Entregar el informe", texto: "Un aviso para el día de la entrega.", icono: "bell", draft: { nombre: "Entregar el informe", cuando: { tipo: "una_vez", dia: "2025-03-03", hora: "09:00" }, hacer: { tipo: "recordar", texto: "Entrega el informe." }, activa: true, sinPreguntar: false, desde: null, hasta: null }, compartida: false });
-    await member.panel.getByRole("button", { name: "Cerrar", exact: true }).click();
+    // Al volver a la página, lee las plantillas de nuevo.
+    await member.page.locator(".nav-btn--primary").click();
     await member.page.locator(".nav-btn", { hasText: "Automatizaciones" }).click();
     const once = member.panel.locator(".auto--template:has(.is-mia)", { hasText: "Entregar el informe" });
     await once.getByRole("button", { name: "Usar Entregar el informe" }).click();
@@ -177,10 +186,12 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     await shot(member.page, "linky-plantillas-6-falta-el-dia");
     await member.panel.getByLabel("Día", { exact: true }).fill("2031-03-05");
     await member.panel.getByLabel("Hora", { exact: true }).fill("10:00");
-    await member.panel.getByRole("button", { name: "Guardar y activar" }).click();
+    await member.panel.getByRole("button", { name: "Guardar", exact: true }).click();
+    await member.panel.getByRole("button", { name: "Guardado" }).waitFor();
+    await member.panel.getByRole("button", { name: "Automatizaciones" }).click();
     await member.panel.locator(".auto:not(.auto--template)", { hasText: "Entregar el informe" }).waitFor();
     expect((await a.store.automations(jonathan.user.id)).find((x) => x.body.nombre === "Entregar el informe")?.body.cuando).toMatchObject({ dia: "2031-03-05", hora: "10:00" });
-    await member.panel.getByRole("button", { name: "Cerrar", exact: true }).click();
+    await member.page.locator(".nav-btn--primary").click();
 
     // 7. Desde el chat: ve las plantillas y crea con una (sin tarjeta: no escribe en Azure sin preguntar).
     script.push(calls(["h1", "herramientas_buscar", { necesidad: "usar una plantilla de automatización", nombres: ["plantillas", "plantilla_usar"] }]), calls(["l1", "plantillas", {}]), calls(["u1", "plantilla_usar", { id: "fabrica:registrar" }]), say("Listo: «Recordarme registrar el día» quedó activa de lunes a viernes a las 17:30."));

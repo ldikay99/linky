@@ -119,7 +119,6 @@
 .sheet__head {
   background: var(--panel-head);
 }
-.auto-editor__foot,
 .az-actions,
 .talk__write {
   background: var(--panel-head);

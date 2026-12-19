@@ -1,79 +1,80 @@
 /**
- * El lienzo del flujo (se carga solo al abrir el editor): nodos que se arrastran, aristas que se conectan desde los puntos de
- * cada nodo, zoom y desplazamiento, minimapa y «Ordenar». Un Si tiene dos salidas, Sí y No. Cada nodo es un botón que se
- * alcanza con Tab; Supr lo quita. Lo que haría (o hizo) cada nodo se marca encima: en verde, en rojo o esperando permiso.
+ * El lienzo del flujo (se carga solo al abrir el editor): nodos pequeños (ícono del grupo con su color, nombre y una línea
+ * de resumen) que se arrastran, aristas que se conectan desde los puntos de cada nodo, zoom, desplazamiento y «Ordenar». Un
+ * Si tiene dos salidas, Sí y No. Cada nodo es un botón que se alcanza con Tab; Supr lo quita. Lo que haría (o hizo) cada
+ * nodo se pinta en su borde: verde, rojo o ámbar (espera permiso). En Corridas es de solo lectura.
  */
 import "@xyflow/react/dist/style.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Background, Handle, MarkerType, MiniMap, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeChangeset, type NodeProps } from "@xyflow/react";
+import { Background, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeChangeset, type NodeProps } from "@xyflow/react";
 import { Icon } from "../../ui/icons";
 import { DRAG_TYPE, RESULT_LABEL, type CanvasEdge, type CanvasNode } from "./canvasTypes";
 
-type Data = CanvasNode & { selected: boolean; onPick: (id: string) => void; onAdd: (id: string, salida?: "si" | "no") => void };
+type Data = CanvasNode & { selected: boolean; readOnly: boolean; onPick: (id: string) => void; onAdd: (id: string, salida?: "si" | "no") => void };
+
+const RESULT_ICON = { hecha: "check", fallida: "x", descartada: "x", espera: "shield", nada: "info", omitida: "info" } as const;
 
 const FlowNodeCard = memo(function FlowNodeCard({ data }: NodeProps<Node<Data>>) {
   const d = data;
   const what = d.kind === "inicio" ? "Disparador" : d.kind === "si" ? "Condición" : `Paso ${d.order ?? ""}`.trim();
   const label = `${what}: ${d.group} · ${d.title}. ${d.summary}${d.ai ? " Usa IA." : ""}${d.error ? ` Falta: ${d.error}` : ""}${d.result ? ` ${RESULT_LABEL[d.result.estado]}.` : ""}`;
+  const tip = [`${d.group} · ${d.title}`, d.summary, d.result ? `${RESULT_LABEL[d.result.estado]}${d.result.lineas[0] ? `: ${d.result.lineas[0]}` : ""}` : "", d.error ? `Falta: ${d.error}` : ""].filter(Boolean).join("\n");
   return (
     <div className={`fnode is-${d.kind} tone-${d.tone} ${d.selected ? "is-selected" : ""} ${d.error ? "has-error" : ""} ${d.result ? `run-${d.result.estado}` : ""}`}>
-      {d.kind !== "inicio" && <Handle type="target" position={Position.Left} className="fnode__in" aria-label="Entrada" />}
-      <button type="button" className="fnode__main" aria-label={label} aria-pressed={d.selected} onClick={() => d.onPick(d.id)}>
-        <span className="fnode__top">
-          <span className="fnode__icon" aria-hidden="true">
-            <Icon name={d.icon} size={15} />
-          </span>
-          <span className="fnode__group">{d.kind === "paso" && d.order ? `${d.order} · ${d.group}` : d.group}</span>
-          {d.ai ? (
-            <span className="ai-badge" title="Usa IA: sigue sus «Reglas para la IA»">
-              IA
-            </span>
-          ) : null}
+      {d.kind !== "inicio" && <Handle type="target" position={Position.Left} className="fnode__in" aria-label="Entrada" isConnectable={!d.readOnly} />}
+      <button type="button" className="fnode__main" aria-label={label} aria-pressed={d.selected} title={tip} onClick={() => d.onPick(d.id)}>
+        <span className="fnode__icon" aria-hidden="true">
+          <Icon name={d.icon} size={15} />
         </span>
-        <strong className="fnode__title">{d.title}</strong>
-        <span className="fnode__summary">{d.summary}</span>
-        {d.result && (
-          <span className={`fnode__result is-${d.result.estado}`}>
-            <Icon name={d.result.estado === "hecha" ? "check" : d.result.estado === "fallida" ? "x" : d.result.estado === "espera" ? "shield" : "info"} size={12} />
-            <span>
-              {RESULT_LABEL[d.result.estado]}
-              {d.result.lineas[0] ? `: ${d.result.lineas[0]}` : ""}
-            </span>
+        <span className="fnode__text">
+          <strong className="fnode__title">
+            {d.kind === "paso" && d.order ? <span className="fnode__order">{d.order}</span> : null}
+            <span className="fnode__name">{d.title}</span>
+            {d.ai ? <span className="ai-badge">IA</span> : null}
+          </strong>
+          <span className="fnode__summary">{d.summary}</span>
+        </span>
+        {d.result ? (
+          <span className={`fnode__result is-${d.result.estado}`} aria-hidden="true">
+            <Icon name={RESULT_ICON[d.result.estado]} size={10} strokeWidth={2.4} />
           </span>
-        )}
-        {d.error && (
-          <span className="fnode__error">
-            <Icon name="alert" size={12} /> {d.error}
+        ) : d.error ? (
+          <span className="fnode__error" aria-hidden="true">
+            <Icon name="alert" size={12} />
           </span>
-        )}
+        ) : null}
       </button>
       {d.kind === "si" ? (
         <>
-          <Handle type="source" id="si" position={Position.Right} className="fnode__out is-si" style={{ top: "34%" }} aria-label="Salida Sí" />
-          <Handle type="source" id="no" position={Position.Right} className="fnode__out is-no" style={{ top: "74%" }} aria-label="Salida No" />
+          <Handle type="source" id="si" position={Position.Right} className="fnode__out is-si" style={{ top: "30%" }} aria-label="Salida Sí" isConnectable={!d.readOnly} />
+          <Handle type="source" id="no" position={Position.Right} className="fnode__out is-no" style={{ top: "72%" }} aria-label="Salida No" isConnectable={!d.readOnly} />
           <span className="fnode__exit is-si" aria-hidden="true">
             Sí
           </span>
           <span className="fnode__exit is-no" aria-hidden="true">
             No
           </span>
-          <span className="fnode__adds">
-            <button type="button" className="fnode__add" aria-label={`Agregar por Sí después de ${d.title}`} onClick={() => d.onAdd(d.id, "si")}>
-              <Icon name="plus" size={12} /> Sí
-            </button>
-            <button type="button" className="fnode__add" aria-label={`Agregar por No después de ${d.title}`} onClick={() => d.onAdd(d.id, "no")}>
-              <Icon name="plus" size={12} /> No
-            </button>
-          </span>
+          {!d.readOnly && (
+            <span className="fnode__adds">
+              <button type="button" className="fnode__add is-si" aria-label={`Agregar por Sí después de ${d.title}`} title="Agregar por Sí" onClick={() => d.onAdd(d.id, "si")}>
+                <Icon name="plus" size={11} />
+              </button>
+              <button type="button" className="fnode__add is-no" aria-label={`Agregar por No después de ${d.title}`} title="Agregar por No" onClick={() => d.onAdd(d.id, "no")}>
+                <Icon name="plus" size={11} />
+              </button>
+            </span>
+          )}
         </>
       ) : (
         <>
-          <Handle type="source" position={Position.Right} className="fnode__out" aria-label="Salida" />
-          <span className="fnode__adds">
-            <button type="button" className="fnode__add" aria-label={`Agregar después de ${d.title}`} onClick={() => d.onAdd(d.id)}>
-              <Icon name="plus" size={12} />
-            </button>
-          </span>
+          <Handle type="source" position={Position.Right} className="fnode__out" aria-label="Salida" isConnectable={!d.readOnly} />
+          {!d.readOnly && (
+            <span className="fnode__adds">
+              <button type="button" className="fnode__add" aria-label={`Agregar después de ${d.title}`} title="Agregar después" onClick={() => d.onAdd(d.id)}>
+                <Icon name="plus" size={11} />
+              </button>
+            </span>
+          )}
         </>
       )}
     </div>
@@ -95,6 +96,10 @@ type Props = {
   onAdd: (id: string, salida?: "si" | "no") => void;
   onDrop: (kind: string, x: number, y: number) => void;
   onLayout: () => void;
+  /** Ver el mismo flujo como lista. */
+  onList: () => void;
+  /** Solo mirar (Corridas): ni mover, ni conectar, ni quitar. */
+  readOnly?: boolean;
   onProblem: (text: string) => void;
 };
 
@@ -106,15 +111,24 @@ function Canvas(p: Props) {
         id: n.id,
         type: "flujo",
         position: { x: n.x, y: n.y },
-        data: { ...n, selected: n.id === p.selected, onPick: p.onSelect, onAdd: p.onAdd },
+        data: { ...n, selected: n.id === p.selected, readOnly: Boolean(p.readOnly), onPick: p.onSelect, onAdd: p.onAdd },
         selected: n.id === p.selected,
-        deletable: n.kind !== "inicio",
+        deletable: n.kind !== "inicio" && !p.readOnly,
+        draggable: !p.readOnly,
         ariaLabel: `${n.kind === "inicio" ? "Disparador" : n.kind === "si" ? "Condición" : "Paso"}: ${n.title}`,
       })),
-    [p.nodes, p.selected, p.onSelect, p.onAdd],
+    [p.nodes, p.selected, p.readOnly, p.onSelect, p.onAdd],
   );
   const [nodes, setNodes] = useState<Array<Node<Data>>>(build);
-  useEffect(() => setNodes(build()), [build]);
+  // Lo medido se conserva: sin eso, cada cambio del borrador (hasta escribir el nombre) los ocultaría hasta volver a medirlos.
+  useEffect(
+    () =>
+      setNodes((prev) => {
+        const had = new Map(prev.map((n) => [n.id, n.measured]));
+        return build().map((n) => (had.get(n.id) ? { ...n, measured: had.get(n.id) } : n));
+      }),
+    [build],
+  );
   const edges = useMemo<Edge[]>(
     () =>
       p.edges.map((e) => ({
@@ -125,21 +139,53 @@ function Canvas(p: Props) {
         ...(e.salida ? { sourceHandle: e.salida } : {}),
         type: "smoothstep",
         className: `fedge ${e.salida ? `is-${e.salida}` : ""} ${e.result ? `run-${e.result}` : ""}`,
-        markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+        markerEnd: { type: MarkerType.ArrowClosed, width: 14, height: 14 },
+        deletable: !p.readOnly,
         ariaLabel: `Conexión hacia ${p.nodes.find((n) => n.id === e.a)?.title ?? "un nodo"}${e.salida ? ` por ${e.salida === "si" ? "Sí" : "No"}` : ""}`,
       })),
-    [p.edges, p.nodes],
+    [p.edges, p.nodes, p.readOnly],
+  );
+  // Encuadre: todo el flujo a la vista sin achicar los nodos de más (entre 85 % y 100 %); si no cabe, se desplaza. El nodo
+  // elegido siempre queda a la vista.
+  const box = useRef<HTMLDivElement>(null);
+  const chosen = useRef(p.selected);
+  chosen.current = p.selected;
+  const showNode = useCallback(
+    (id: string | null, duration = 150) => {
+      const el = box.current;
+      const n = id ? flow.getNode(id) : undefined;
+      if (!el || !n) return;
+      const { x, y, zoom } = flow.getViewport();
+      const w = (n.measured?.width ?? 180) * zoom;
+      const h = (n.measured?.height ?? 56) * zoom;
+      const sx = n.position.x * zoom + x;
+      const sy = n.position.y * zoom + y;
+      const m = 40;
+      const dx = sx < m ? m - sx : sx + w > el.clientWidth - m ? el.clientWidth - m - (sx + w) : 0;
+      const dy = sy < m ? m - sy : sy + h > el.clientHeight - m ? el.clientHeight - m - (sy + h) : 0;
+      if (dx || dy) void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration });
+    },
+    [flow],
+  );
+  const fit = useCallback(
+    (duration: number) =>
+      void flow.fitView({ padding: 0.12, minZoom: 0.85, maxZoom: 1, duration }).then(() => {
+        if (chosen.current) showNode(chosen.current, 120);
+      }),
+    [flow, showNode],
   );
   const fitted = useRef("");
   useEffect(() => {
     if (fitted.current === p.fitKey) return;
     fitted.current = p.fitKey;
-    // Al cambiar la forma del flujo, todo queda a la vista (sin acercar de más un flujo corto).
-    requestAnimationFrame(() => void flow.fitView({ padding: 0.18, maxZoom: 1, duration: 200 }));
-  }, [p.fitKey, flow]);
+    // Al cambiar la forma del flujo, todo vuelve a quedar a la vista.
+    requestAnimationFrame(() => fit(200));
+  }, [p.fitKey, fit]);
+  useEffect(() => {
+    requestAnimationFrame(() => showNode(p.selected));
+  }, [p.selected, showNode]);
 
-  // Si el espacio del lienzo cambia (otra ventana, otra pantalla), todo vuelve a quedar a la vista.
-  const box = useRef<HTMLDivElement>(null);
+  // Si el espacio del lienzo cambia (se abren o cierran los ajustes, otra ventana), se vuelve a encuadrar con el elegido a la vista.
   useEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === "undefined") return;
@@ -147,26 +193,26 @@ function Canvas(p: Props) {
     const seen = { w: 0, h: 0 };
     const ro = new ResizeObserver(([e]) => {
       const { width: w, height: h } = e.contentRect;
-      if (Math.abs(w - seen.w) < 24 && Math.abs(h - seen.h) < 24) return;
+      if (Math.abs(w - seen.w) < 8 && Math.abs(h - seen.h) < 8) return;
       const first = !seen.w;
       Object.assign(seen, { w, h });
       if (first) return;
       clearTimeout(t);
-      t = setTimeout(() => void flow.fitView({ padding: 0.18, maxZoom: 1, duration: 150 }), 120);
+      t = setTimeout(() => fit(150), 80);
     });
     ro.observe(el);
     return () => {
       clearTimeout(t);
       ro.disconnect();
     };
-  }, [flow]);
+  }, [fit]);
 
   const drop = (e: DragEvent) => {
     const kind = e.dataTransfer.getData(DRAG_TYPE);
     if (!kind) return;
     e.preventDefault();
     const at = flow.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-    p.onDrop(kind, at.x - 110, at.y - 40);
+    p.onDrop(kind, at.x - 90, at.y - 28);
   };
   return (
     <div ref={box} className="flow-canvas" onDragOver={(e) => e.dataTransfer.types.includes(DRAG_TYPE) && (e.preventDefault(), (e.dataTransfer.dropEffect = "copy"))} onDrop={drop}>
@@ -180,22 +226,22 @@ function Canvas(p: Props) {
           const why = p.onConnect(c.source, c.target, (c.sourceHandle as "si" | "no" | null) ?? undefined);
           if (why) p.onProblem(why);
         }}
-        isValidConnection={(c) => c.target !== "inicio" && c.source !== c.target}
+        isValidConnection={(c) => !p.readOnly && c.target !== "inicio" && c.source !== c.target}
+        nodesConnectable={!p.readOnly}
         onNodesDelete={(ns) => ns.forEach((n) => n.id !== "inicio" && p.onRemove(n.id))}
         onEdgesDelete={(es) => es.forEach((e) => p.onDisconnect(e.target))}
         onPaneClick={() => p.onSelect(null)}
-        deleteKeyCode={["Delete", "Backspace"]}
+        deleteKeyCode={p.readOnly ? null : ["Delete", "Backspace"]}
         nodesFocusable
         edgesFocusable
         minZoom={0.3}
         maxZoom={1.6}
         fitView
-        fitViewOptions={{ padding: 0.18, maxZoom: 1 }}
+        fitViewOptions={{ padding: 0.12, minZoom: 0.85, maxZoom: 1 }}
         proOptions={{ hideAttribution: true }}
         defaultEdgeOptions={{ type: "smoothstep" }}
       >
         <Background gap={20} size={1} className="flow-canvas__dots" />
-        <MiniMap pannable zoomable style={{ width: 160, height: 100 }} className="flow-canvas__map" ariaLabel="Minimapa del flujo" nodeClassName={(n) => `mini-${(n.data as Data).tone}`} />
         <Panel position="bottom-left" className="flow-canvas__tools">
           <button type="button" onClick={() => void flow.zoomIn({ duration: 150 })} aria-label="Acercar" title="Acercar">
             <Icon name="zoomIn" size={15} />
@@ -203,11 +249,16 @@ function Canvas(p: Props) {
           <button type="button" onClick={() => void flow.zoomOut({ duration: 150 })} aria-label="Alejar" title="Alejar">
             <Icon name="zoomOut" size={15} />
           </button>
-          <button type="button" onClick={() => void flow.fitView({ padding: 0.18, maxZoom: 1, duration: 200 })} aria-label="Ver todo el flujo" title="Ver todo">
+          <button type="button" onClick={() => void flow.fitView({ padding: 0.12, maxZoom: 1, duration: 200 })} aria-label="Ver todo el flujo" title="Ver todo">
             <Icon name="fit" size={15} />
           </button>
-          <button type="button" onClick={p.onLayout} aria-label="Ordenar el lienzo" title="Ordenar">
-            <Icon name="columns" size={15} /> Ordenar
+          {!p.readOnly && (
+            <button type="button" onClick={p.onLayout} aria-label="Ordenar el lienzo" title="Ordenar">
+              <Icon name="columns" size={14} /> Ordenar
+            </button>
+          )}
+          <button type="button" onClick={p.onList} aria-label="Ver como lista" title="Ver como lista">
+            <Icon name="rows" size={14} />
           </button>
         </Panel>
       </ReactFlow>
