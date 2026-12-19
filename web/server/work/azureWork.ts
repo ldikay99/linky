@@ -7,7 +7,7 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { loadAzureOrgs } from "../../../agent/lib/azure/orgs.js";
 import { loadProfile } from "../../../agent/lib/profile/store.js";
-import type { AzureApplied, AzureRow } from "../../shared/protocol.js";
+import type { AzureApplied, AzureDetail, AzureRow } from "../../shared/protocol.js";
 import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
 import { expected } from "../errors.js";
 import { cliError } from "../linky/cliError.js";
@@ -59,6 +59,13 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       const items = (r.json as { items?: AzureRow[] } | null)?.items;
       if (!r.ok || !items) throw expected(cliError(r.text), 422);
       return items;
+    },
+    /** Una HU o Task con sus comentarios, adjuntos y enlaces (solo lectura). */
+    async item(user: UserRow, id: number): Promise<AzureDetail> {
+      const r = await cli(workspaceFor(user), ["azure", "item", `--id=${id}`], { timeoutMs: 120_000 });
+      const it = r.ok ? (r.json as AzureDetail | null) : null;
+      if (!it?.id) throw expected(cliError(r.text), 422);
+      return { ...it, comentarios: it.comentarios ?? [], adjuntos: it.adjuntos ?? [], enlaces: it.enlaces ?? [], prs: it.prs ?? [] };
     },
     /** Las fechas de los sprints del proyecto de la persona (para «cuando empiece o termine un sprint»). */
     async sprints(user: UserRow): Promise<Array<{ nombre: string; inicio: string; fin: string }>> {

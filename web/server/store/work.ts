@@ -5,6 +5,7 @@
  * anterior se lee ya en pasos (`upgradeStored`) y `upgradeWork` la reescribe así en la base (columna `modelo`).
  */
 import { randomUUID } from "node:crypto";
+import type { Flow, GooglePlan } from "../work/google.js";
 import type { AzureRow } from "../../shared/protocol.js";
 import { upgradeStored, type AutomationInput, type AutomationRun, type NoticeKind, type NoticeLink, type RunStatus, type Automation } from "../../shared/work.js";
 import type { KeyRing } from "../security/crypto.js";
@@ -22,6 +23,13 @@ export type ThreadRow = { other: string; last: MessageRow; unread: number };
  */
 export type AutomationBody = AutomationInput & {
   seen: Automation["vistas"];
+  /** «Cuando cambie una hoja o un archivo»: los ids de Drive que se miran y la última versión vista de cada uno. */
+  archivoIds?: string[];
+  carpetaId?: string;
+  versiones?: Record<string, string>;
+  /** «Cuando llegue un correo»: desde cuándo se mira y los últimos ya vistos. */
+  correoDesde?: number;
+  correosVistos?: string[];
   estados?: Record<string, Automation["vistas"][number]["fase"]>;
   fallas?: Record<string, number[]>;
   sprints?: Array<{ nombre: string; inicio: string; fin: string }>;
@@ -56,8 +64,12 @@ export type RunBody = {
   tabs?: { sheet: string; list: Array<{ persona: string; nombre: string }> };
   /** Los permisos que dejó un pedido al asistente en su chat. */
   approvals?: string[];
-  /** Lo que sigue después del paso que espera permiso: desde qué paso y con qué HU o Tasks. */
-  resume?: { from: number; rows: AzureRow[]; /** El mensaje de Google Chat que disparó el flujo. */ msg?: { id: string; hilo: string; autor: string; correo?: string; texto: string } };
+  /** Lo que sigue después del paso que espera permiso: desde qué paso, con qué HU o Tasks y con los datos del flujo. */
+  resume?: { from: number; rows: AzureRow[]; /** El mensaje de Google Chat que disparó el flujo. */ msg?: { id: string; hilo: string; autor: string; correo?: string; texto: string }; flow?: Flow };
+  /** Una pestaña copiada de otra que espera permiso. */
+  copia?: { hoja: string; modelo: string; nombre: string };
+  /** Drive o correo que espera permiso: lo que se hará (ids reales) y su huella. */
+  google?: { plan: GooglePlan; hash: string; flow: Flow };
   /** Cuántas veces se le recordó que espera permiso, y la última. */
   reminders?: number;
   remindedAt?: number;

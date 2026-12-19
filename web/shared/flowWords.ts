@@ -2,7 +2,7 @@
  * Una automatización dicha en palabras, igual en la interfaz, en la tarjeta de permiso y para el asistente: el disparador
  * (Cuando), las condiciones (Si), cada paso (Entonces) y una frase que resume el flujo.
  */
-import { AI_CAN, RULE_TRIGGERS, stepNeedsItems, type AiRules, type AutomationConditions, type AutomationStep, type AutomationWhen, type DayRef, type WorkPhase } from "./work.js";
+import { AI_CAN, DRIVE_ROLE_LABEL, LINKY_DOC_LABEL, RULE_TRIGGERS, stepNeedsItems, type AiRules, type AutomationConditions, type AutomationStep, type AutomationWhen, type DayRef, type WorkPhase } from "./work.js";
 
 export const PHASES: Record<WorkPhase, string> = { planeado: "Planeado", en_curso: "En curso", entregado: "Entregado", cerrado: "Cerrado" };
 const FASES: Record<WorkPhase, string> = { planeado: "planeadas", en_curso: "en curso", entregado: "entregadas", cerrado: "cerradas" };
@@ -16,7 +16,33 @@ const whose = (p: string | undefined, what: string) => (mine(p) ? `tus ${what}` 
 const sprintName = (s: string) => (/^actual$/i.test(s) ? "el sprint en curso" : /^siguiente$/i.test(s) ? "el sprint siguiente" : /^anterior$/i.test(s) ? "el sprint anterior" : `el sprint ${s}`);
 const dayRef = (d: DayRef, day: (ymd: string) => string) => (d === "hoy" ? "el día en que corre" : d === "siguiente_habil" ? "el día hábil siguiente" : day(d));
 /** Los datos de cada HU o Task, en palabras. */
-const tokens = (s: string) => s.replace(/\{autor\}/g, "quien escribió").replace(/\{mensaje\}/g, "su mensaje").replace(/\{numero\}/g, "su número").replace(/\{titulo\}/g, "su título").replace(/\{estado\}/g, "su estado").replace(/\{persona\}/g, "su persona").replace(/\{hu\}/g, "su HU");
+const tokens = (s: string) =>
+  s
+    .replace(/\{autor\}/g, "quien escribió")
+    .replace(/\{mensaje\}/g, "su mensaje")
+    .replace(/\{numero\}/g, "su número")
+    .replace(/\{titulo\}/g, "su título")
+    .replace(/\{estado\}/g, "su estado")
+    .replace(/\{persona\}/g, "su persona")
+    .replace(/\{hu\}/g, "su HU")
+    .replace(/\{enlace\}/g, "el enlace del archivo")
+    .replace(/\{nombre\}/g, "el nombre del archivo")
+    .replace(/\{archivo\}/g, "el archivo")
+    .replace(/\{carpeta\}/g, "la carpeta")
+    .replace(/\{remitente\}/g, "quien escribió")
+    .replace(/\{asunto\}/g, "el asunto")
+    .replace(/\{hoy\}/g, "hoy")
+    .replace(/\{fila:([^{}]+)\}/g, "«$1» de la fila");
+/** Un archivo o carpeta de Drive en palabras: el del paso anterior, una hoja por su nombre o un enlace. */
+const fileWords = (ref: string, what = "el archivo") => {
+  const r = ref.trim();
+  if (!r) return `${what} por elegir`;
+  if (r === "{archivo}") return `${what} del paso anterior`;
+  if (r === "{carpeta}") return "la carpeta del paso anterior";
+  return /^https?:\/\//i.test(r) ? `${what} del enlace` : `«${clip(r, 50)}»`;
+};
+/** A quién: lider, equipo, su_persona, remitente o correos. */
+const people = (xs: string[]) => list(xs.map((x) => (/^lider$/i.test(x) ? "tu líder" : /^equipo$/i.test(x) ? "tu equipo" : /^su_persona$/i.test(x) ? "la persona de cada una" : /^remitente$/i.test(x) ? "quien escribió" : x)));
 
 type W = Partial<AutomationWhen> & { tipo: AutomationWhen["tipo"] };
 
@@ -31,6 +57,15 @@ export function whenWords(w: W, day: (ymd: string) => string): string {
     if (c.evento === "mensaje") return `Cuando ${who} escriba en el espacio de Google Chat${says}`;
     const where = c.hilo === "mios" ? "uno de tus hilos" : c.hilo === "cualquiera" ? "un hilo" : "un hilo de la «Revisión Azure»";
     return `Cuando ${who} responda en ${where} de Google Chat${says}`;
+  }
+  if (w.tipo === "archivo") {
+    const files = ((c.archivos as string[] | undefined) ?? []).map((f) => fileWords(f, "la hoja o el archivo"));
+    const folder = c.carpeta ? `algo en ${fileWords(String(c.carpeta), "la carpeta")}` : "";
+    return `Cuando cambie ${list([...files, folder].filter(Boolean)) || "una hoja o un archivo de Drive"}`;
+  }
+  if (w.tipo === "correo") {
+    const f = [c.de ? `de ${String(c.de)}` : "", c.asunto ? `con «${clip(String(c.asunto), 60)}» en el asunto` : "", c.etiqueta ? `con la etiqueta «${String(c.etiqueta)}»` : ""].filter(Boolean);
+    return `Cuando llegue un correo${f.length ? ` ${list(f)}` : ""}`;
   }
   if (w.tipo === "una_vez") return `El ${day(String(c.dia))} a las ${String(c.hora)}`;
   if (w.tipo === "sprint") return `${c.momento === "termina" ? "El último día de cada sprint" : "El primer día de cada sprint"} a las ${String(c.hora)}`;
@@ -62,7 +97,7 @@ export function conditionsWords(s: Partial<AutomationConditions> | undefined, w:
   const si = { items: [], estados: [], fecha: "cualquiera" as const, ...s };
   if (!needs && !si.items.length && !si.estados.length && si.fecha === "cualquiera" && !si.etiqueta && !si.titulo && !si.proyecto && !si.sprint && !si.tipo) return "";
   if (si.items.length) return si.items.length > 4 ? `${si.items.length} HU o Tasks elegidas` : `${si.items.length > 1 ? "las" : "la"} ${list(si.items.map((i) => `#${i}`))}`;
-  const fromEvent = w.tipo === "cambio" || w.tipo === "nueva" || w.tipo === "regla" || w.tipo === "chat";
+  const fromEvent = w.tipo === "cambio" || w.tipo === "nueva" || w.tipo === "regla" || w.tipo === "chat" || w.tipo === "correo";
   const what = si.tipo === "hu" ? "HU" : si.tipo === "task" ? "Tasks" : fromEvent ? ((w as { objeto?: string }).objeto === "hu" ? "HU" : "Tasks") : "HU y Tasks";
   const parts: string[] = [];
   if (si.estados.length) parts.push(list(si.estados.map((e) => FASES[e])));
@@ -130,6 +165,36 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
     case "pestanas": {
       const ps = (s.personas as string[] | undefined) ?? [];
       return `Crear la pestaña del plan de ${ps.length ? list(ps.map((x) => nameOf(x) ?? "una persona")) : "quien de tu equipo aún no tenga"}`;
+    }
+    case "hoja_leer": {
+      const b = (s.buscar as { columna?: string; contiene?: string } | undefined) ?? {};
+      return `Leer en la hoja «${str("hoja")}»${s.pestana ? ` (${str("pestana")})` : ""} la fila donde «${b.columna ?? ""}» tenga ${b.contiene ? `«${clip(tokens(b.contiene), 40)}»` : "…"}`;
+    }
+    case "hoja_fila": {
+      const put = list(((s.valores as Array<{ columna: string; valor: string }> | undefined) ?? []).map((x) => `«${x.columna}» = ${x.valor ? `«${clip(tokens(x.valor), 40)}»` : "vacía"}`));
+      return `Agregar una fila en la hoja «${str("hoja")}»${s.pestana ? ` (${str("pestana")})` : ""}${put ? `: ${put}` : ""}`;
+    }
+    case "pestana":
+      return `Crear en la hoja «${str("hoja")}» la pestaña «${clip(tokens(str("nombre")), 40)}», copia de «${str("modelo")}»`;
+    case "drive_crear":
+      return `Crear «${clip(tokens(str("nombre")), 60)}» desde la plantilla ${fileWords(str("plantilla"), "la plantilla")}${s.carpeta ? ` en ${fileWords(str("carpeta"), "la carpeta")}` : ""}${(s.reemplazos as unknown[] | undefined)?.length ? `, cambiando ${(s.reemplazos as unknown[]).length} textos` : ""}`;
+    case "drive_copiar":
+      return `Copiar ${fileWords(str("archivo"))}${s.nombre ? ` como «${clip(tokens(str("nombre")), 60)}»` : ""}${s.carpeta ? ` en ${fileWords(str("carpeta"), "la carpeta")}` : ""}`;
+    case "drive_mover":
+      return `Mover ${fileWords(s.archivo === undefined ? "{archivo}" : str("archivo"))} a ${fileWords(str("carpeta"), "la carpeta")}`;
+    case "drive_renombrar":
+      return `Renombrar ${fileWords(s.archivo === undefined ? "{archivo}" : str("archivo"))} como «${clip(tokens(str("nombre")), 60)}»`;
+    case "drive_compartir":
+      return `Compartir ${fileWords(s.archivo === undefined ? "{archivo}" : str("archivo"))} con ${people((s.con as string[] | undefined) ?? []) || "…"} (${DRIVE_ROLE_LABEL[(s.rol as keyof typeof DRIVE_ROLE_LABEL) ?? "lector"] ?? "puede ver"})`;
+    case "drive_subir":
+      return `Subir ${(LINKY_DOC_LABEL[s.documento as keyof typeof LINKY_DOC_LABEL] ?? "un documento").replace(/^./, (c) => c.toLowerCase())} en ${s.formato === "pdf" ? "PDF" : "Excel"} a ${fileWords(str("carpeta"), "la carpeta")}`;
+    case "drive_buscar":
+      return `Buscar «${clip(tokens(str("nombre")), 60)}»${s.carpeta ? ` en ${fileWords(str("carpeta"), "la carpeta")}` : " en tu Drive"} y tomar su enlace`;
+    case "drive_carpeta":
+      return `Crear la carpeta «${clip(tokens(str("nombre")), 60)}» en ${fileWords(str("padre"), "la carpeta")}`;
+    case "correo": {
+      const att = s.adjunto && s.adjunto !== "ninguno" ? ` con ${(LINKY_DOC_LABEL[s.adjunto as keyof typeof LINKY_DOC_LABEL] ?? "un adjunto").replace(/^./, (c) => c.toLowerCase())} en ${s.formato === "xlsx" ? "Excel" : "PDF"}` : "";
+      return `Enviar un correo a ${people((s.para as string[] | undefined) ?? []) || "…"}: «${clip(tokens(str("asunto")), 60)}»${att}${s.como ? ` como ${str("como")}` : ""}`;
     }
     case "recordar":
       return `Recordarte: ${clip(tokens(str("texto")))}`;

@@ -5,9 +5,10 @@
  * Una automatización es un flujo de pasos: **Cuando** (el disparador) → **Si** (condiciones opcionales sobre las HU y
  * Tasks) → **Entonces** (una o varias acciones, en orden). Cuando: una vez, ciertos días de la semana, cuando una HU o Task
  * cambia de estado, cuando aparece una nueva (asignada o creada), cuando empieza o termina un sprint, cuando una regla del
- * área se incumple o cuando llega una solicitud del equipo (líder). Las acciones salen de un catálogo (STEP_KINDS): Azure,
- * hojas, avisos e IA; cada una puede usar los datos de la HU o Task del disparador ({numero}, {titulo}, {estado},
- * {persona}, {hu}) sin escribir expresiones.
+ * área se incumple, cuando cambia una hoja o un archivo de Drive, cuando llega un correo o cuando llega una solicitud del
+ * equipo (líder). Las acciones salen de un catálogo (STEP_KINDS): Azure, hojas, Drive, correo, avisos e IA; cada una puede
+ * usar los datos de la HU o Task del disparador ({numero}, {titulo}, {estado}, {persona}, {hu}) y los del flujo (el enlace del
+ * archivo que dejó un paso anterior, el correo que llegó, la fila leída de una hoja) sin escribir expresiones.
  *
  * Las que usan IA (atender solicitudes y pedirle algo a Linky) llevan «Reglas para la IA»: qué sabe, qué puede tocar y qué formato
  * sigue. Las escribe quien la crea (el líder, en las de su equipo) y la IA las recibe tal cual, separadas de lo que escribe la persona.
@@ -26,6 +27,8 @@ const day = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 
 const hour = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, { error: MSG.hhmm });
 const item = z.number({ error: MSG.invalid }).int({ error: MSG.invalid }).positive({ error: MSG.invalid }).max(2_147_483_647, { error: MSG.invalid });
 const tag = z.string().trim().min(1).max(100, { error: MSG.tooLong(100) }).refine((v) => !v.includes(";"), { error: MSG.teamTag });
+/** Un archivo o una carpeta de Drive: su enlace, el nombre de una hoja vinculada, o el de un paso anterior ({archivo}, {carpeta}). */
+const fileRef = text(500);
 const hours = z.number({ error: "Las horas van como número." }).min(0, { error: "Las horas van como número." }).max(200, { error: "Son demasiadas horas." });
 /** yo, equipo (líder: todo su equipo) o el correo de alguien del equipo. */
 const who = z.string().trim().min(1).max(LIMITS.emailChars);
@@ -95,6 +98,28 @@ export const whenSchema = z.discriminatedUnion("tipo", [
   }),
   /** Cuando una Task propia empieza a incumplir una de estas reglas del área (la revisa cada tanto). */
   z.object({ tipo: z.literal("regla"), reglas: z.array(ruleCode).min(1, { error: "Elige al menos una regla." }).max(9).transform((r) => [...new Set(r)]) }),
+  /**
+   * Cuando cambia una hoja o un archivo de Drive (su versión), o cuando cambia o llega un archivo a una carpeta. El puente mira la
+   * versión de cada uno cada pocos minutos; lo mismo no corre dos veces.
+   */
+  z
+    .object({
+      tipo: z.literal("archivo"),
+      /** Hojas vinculadas (nombre o enlace) o enlaces de archivos de Drive. */
+      archivos: z.array(fileRef).max(10, { error: "Hasta 10 archivos." }).default([]),
+      /** O una carpeta de Drive (su enlace). */
+      carpeta: z.string().trim().max(500, { error: MSG.tooLong(500) }).default(""),
+    })
+    .refine((w) => w.archivos.length > 0 || w.carpeta !== "", { error: "Di qué hoja, archivo o carpeta mirar.", path: ["archivos"] }),
+  /** Cuando llega un correo que coincide con los filtros (remitente, asunto, etiqueta). Solo lee: asunto, remitente y etiquetas. */
+  z
+    .object({
+      tipo: z.literal("correo"),
+      de: z.string().trim().max(LIMITS.emailChars, { error: MSG.tooLong(LIMITS.emailChars) }).default(""),
+      asunto: z.string().trim().max(200, { error: MSG.tooLong(200) }).default(""),
+      etiqueta: z.string().trim().max(100, { error: MSG.tooLong(100) }).default(""),
+    })
+    .refine((w) => Boolean(w.de || w.asunto || w.etiqueta), { error: "Pon al menos un filtro: remitente, asunto o etiqueta.", path: ["de"] }),
 ]);
 
 /** Fechas de un día: el día en que corre, el hábil siguiente o uno fijo. */
@@ -152,6 +177,16 @@ export type AiRules = z.infer<typeof aiRulesSchema>;
 export const EMPTY_AI_RULES: AiRules = aiRulesSchema.parse({});
 
 
+/** Un valor en una columna (letra o título). */
+const cellPut = z.object({ columna: text(120), valor: z.string().trim().max(500, { error: MSG.tooLong(500) }) });
+/** Cómo se comparte un archivo de Drive. */
+export const DRIVE_ROLES = ["lector", "comentador", "editor"] as const;
+export const DRIVE_ROLE_LABEL: Record<(typeof DRIVE_ROLES)[number], string> = { lector: "puede ver", comentador: "puede comentar", editor: "puede editar" };
+/** Documentos que arma Linky para subir o adjuntar: tu informe de horas, el de tu equipo (líder) o la evidencia de cada Task. */
+export const LINKY_DOCS = ["horas", "horas_equipo", "evidencia"] as const;
+export type LinkyDoc = (typeof LINKY_DOCS)[number];
+export const LINKY_DOC_LABEL: Record<LinkyDoc, string> = { horas: "Tu informe de horas del sprint", horas_equipo: "El informe de horas de tu equipo", evidencia: "La evidencia de cada Task" };
+
 /** Entonces: cada acción del catálogo. Las de Azure se aplican a cada HU o Task del flujo. */
 export const stepSchema = z.discriminatedUnion("tipo", [
   // ---- Azure
@@ -179,17 +214,51 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("plan") }),
   z.object({
     tipo: z.literal("hoja"),
-    /** Una hoja vinculada (nombre o enlace) y su pestaña. */
+    /** Una hoja vinculada o un Excel de Drive (nombre o enlace) y su pestaña. */
     hoja: text(300),
     pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""),
     /** Solo las HU o Tasks que estén en este estado. */
     solo: z.enum(WORK_PHASES).optional(),
     /** Las filas: las que en esta columna (letra o título) contengan el texto. {numero}, {titulo} y {estado} son los de cada HU o Task. */
     buscar: z.object({ columna: text(120), contiene: text(300).default("{numero}") }),
-    poner: z.array(z.object({ columna: text(120), valor: z.string().trim().max(500, { error: MSG.tooLong(500) }) })).min(1, { error: "Di qué poner." }).max(10, { error: MSG.invalid }),
+    poner: z.array(cellPut).min(1, { error: "Di qué poner." }).max(10, { error: MSG.invalid }),
   }),
   /** Líder: crear desde la pestaña modelo la pestaña de quien de su equipo aún no tiene (o de las personas elegidas). */
   z.object({ tipo: z.literal("pestanas"), personas: z.array(id).max(200).default([]) }),
+  /** Leer la primera fila que coincida: sus valores quedan para los pasos siguientes como {fila:Columna}. */
+  z.object({ tipo: z.literal("hoja_leer"), hoja: text(300), pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""), buscar: z.object({ columna: text(120), contiene: text(300) }) }),
+  /** Una fila nueva al final (una por cada HU o Task si los valores usan sus datos). */
+  z.object({ tipo: z.literal("hoja_fila"), hoja: text(300), pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""), valores: z.array(cellPut).min(1, { error: "Di qué poner." }).max(20, { error: MSG.invalid }) }),
+  /** Una pestaña nueva copiada de otra (la modelo), en una hoja que vinculaste tú. */
+  z.object({ tipo: z.literal("pestana"), hoja: text(300), modelo: text(120), nombre: text(100) }),
+  // ---- Drive
+  /** Un archivo nuevo copiando una plantilla (Doc, Sheet o Excel), con los textos que se reemplazan en un Doc o una hoja. */
+  z.object({ tipo: z.literal("drive_crear"), plantilla: fileRef, nombre: text(200), carpeta: z.string().trim().max(500).default(""), reemplazos: z.array(z.object({ buscar: text(100), poner: z.string().trim().max(1_000, { error: MSG.tooLong(1_000) }) })).max(20, { error: MSG.invalid }).default([]) }),
+  z.object({ tipo: z.literal("drive_copiar"), archivo: fileRef, nombre: z.string().trim().max(200, { error: MSG.tooLong(200) }).default(""), carpeta: z.string().trim().max(500).default("") }),
+  z.object({ tipo: z.literal("drive_mover"), archivo: fileRef.default("{archivo}"), carpeta: fileRef }),
+  z.object({ tipo: z.literal("drive_renombrar"), archivo: fileRef.default("{archivo}"), nombre: text(200) }),
+  /** Con su líder, la persona de cada HU o Task, compañeros del área por su correo; el líder, además, con su equipo y fuera de él. */
+  z.object({ tipo: z.literal("drive_compartir"), archivo: fileRef.default("{archivo}"), con: z.array(text(LIMITS.emailChars)).min(1, { error: "Di con quién." }).max(50, { error: MSG.invalid }), rol: z.enum(DRIVE_ROLES).default("lector"), avisar: z.boolean().default(false) }),
+  /** Un documento que arma Linky (informe de horas o evidencia de cada Task), subido a una carpeta. */
+  z.object({ tipo: z.literal("drive_subir"), documento: z.enum(LINKY_DOCS, { error: "Elige qué documento." }), formato: z.enum(["xlsx", "pdf"]).default("xlsx"), carpeta: fileRef, nombre: z.string().trim().max(200, { error: MSG.tooLong(200) }).default("") }),
+  /** Un archivo de una carpeta por su nombre: su enlace queda para los pasos siguientes. Solo lee. */
+  z.object({ tipo: z.literal("drive_buscar"), carpeta: z.string().trim().max(500).default(""), nombre: text(200) }),
+  /** Una carpeta dentro de otra (si ya hay una con ese nombre, se usa esa). */
+  z.object({ tipo: z.literal("drive_carpeta"), padre: fileRef, nombre: text(200) }),
+  // ---- Correo
+  /** Un correo desde el Gmail de quien la creó (el líder, también como la cuenta del área), con un adjunto que arma Linky. */
+  z.object({
+    tipo: z.literal("correo"),
+    /** lider, equipo (líder), su_persona, remitente (quien escribió el correo que la disparó) o correos. */
+    para: z.array(text(LIMITS.emailChars)).min(1, { error: "Di a quién." }).max(20, { error: MSG.invalid }),
+    cc: z.array(text(LIMITS.emailChars)).max(20, { error: MSG.invalid }).default([]),
+    asunto: text(250),
+    cuerpo: text(10_000),
+    adjunto: z.enum(["ninguno", ...LINKY_DOCS]).default("ninguno"),
+    formato: z.enum(["xlsx", "pdf"]).default("pdf"),
+    /** Enviar como (líder): la dirección del área configurada en su Gmail como «Enviar como». */
+    como: z.string().trim().max(LIMITS.emailChars).default(""),
+  }),
   // ---- Avisar
   z.object({ tipo: z.literal("recordar"), texto: text(500) }),
   /**
@@ -249,7 +318,7 @@ export type AutomationStep = z.infer<typeof stepSchema>;
 export type StepKind = AutomationStep["tipo"];
 
 /** El catálogo, por grupo y con lo que hace en palabras. `items`: se aplica a cada HU o Task del flujo. `lider`: solo líder y admin. */
-export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" | "IA"; titulo: string; texto: string; items?: boolean; escribe?: "azure" | "hoja" | "chat"; lider?: boolean }> = {
+export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Drive" | "Correo" | "Avisar" | "IA"; titulo: string; texto: string; items?: boolean; escribe?: "azure" | "hoja" | "drive" | "correo" | "chat"; lider?: boolean }> = {
   estado: { grupo: "Azure", titulo: "Cambiar el estado", texto: "Pasa cada HU o Task a Planeado, En curso o Entregado.", items: true, escribe: "azure" },
   entregar: { grupo: "Azure", titulo: "Entregar", texto: "Pasa a Entregado con su evidencia (un comentario) y sus horas reales.", items: true, escribe: "azure" },
   asignar: { grupo: "Azure", titulo: "Asignar", texto: "Se la asigna a ti o a alguien de tu equipo.", items: true, escribe: "azure" },
@@ -266,6 +335,18 @@ export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Avisar" |
   plan: { grupo: "Hoja", titulo: "Poner al día mi pestaña del plan", texto: "Tu fila de cada Task bajo su HU, el estado de cada semana y el número de la Task.", escribe: "hoja" },
   hoja: { grupo: "Hoja", titulo: "Actualizar una hoja", texto: "En las filas de cada HU o Task, pone los valores que digas.", items: true, escribe: "hoja" },
   pestanas: { grupo: "Hoja", titulo: "Crear las pestañas del plan", texto: "La pestaña de quien llegue a tu equipo, copiada de la pestaña modelo.", escribe: "hoja", lider: true },
+  hoja_leer: { grupo: "Hoja", titulo: "Leer una fila", texto: "Busca la fila (por número de Task, persona o lo que digas) y deja sus valores para los pasos siguientes." },
+  hoja_fila: { grupo: "Hoja", titulo: "Agregar una fila", texto: "Una fila nueva al final de la pestaña con los valores que digas.", escribe: "hoja" },
+  pestana: { grupo: "Hoja", titulo: "Crear una pestaña desde una modelo", texto: "Copia una pestaña de una hoja tuya con el nombre que digas.", escribe: "hoja" },
+  drive_crear: { grupo: "Drive", titulo: "Crear un archivo desde una plantilla", texto: "Copia una plantilla (Doc, hoja o Excel) con su nombre y cambia los textos que digas.", escribe: "drive" },
+  drive_copiar: { grupo: "Drive", titulo: "Copiar un archivo", texto: "Una copia, con otro nombre o en otra carpeta.", escribe: "drive" },
+  drive_mover: { grupo: "Drive", titulo: "Mover a una carpeta", texto: "El archivo del paso anterior, o el que elijas, pasa a otra carpeta.", escribe: "drive" },
+  drive_renombrar: { grupo: "Drive", titulo: "Renombrar", texto: "Le cambia el nombre a un archivo.", escribe: "drive" },
+  drive_compartir: { grupo: "Drive", titulo: "Compartir", texto: "Con tu líder o compañeros del área; el líder, también con su equipo o fuera de él.", escribe: "drive" },
+  drive_subir: { grupo: "Drive", titulo: "Subir un informe o evidencia", texto: "Arma tu informe de horas (o el de tu equipo) o la evidencia de cada Task y lo sube a una carpeta.", escribe: "drive" },
+  drive_buscar: { grupo: "Drive", titulo: "Buscar un archivo y su enlace", texto: "Encuentra un archivo por su nombre; su enlace queda para los pasos siguientes." },
+  drive_carpeta: { grupo: "Drive", titulo: "Crear una carpeta", texto: "Una carpeta dentro de otra; si ya existe, usa esa.", escribe: "drive" },
+  correo: { grupo: "Correo", titulo: "Enviar un correo", texto: "Desde tu Gmail, con un texto tuyo y, si quieres, un informe o la evidencia adjunta.", escribe: "correo" },
   recordar: { grupo: "Avisar", titulo: "Recordarme", texto: "Un aviso para ti con el texto que escribas." },
   sin_tasks: { grupo: "Avisar", titulo: "Recordar a quien no tiene Tasks hoy", texto: "A ti o, si eres líder, a cada quien de tu equipo sin Tasks para hoy: por Linky o en el espacio." },
   informe_horas: { grupo: "Avisar", titulo: "Informe de horas de la semana", texto: "Azure contra Ripor y contra la jornada, tuyo o de tu equipo: en un aviso o en el espacio." },
@@ -286,15 +367,25 @@ export const fillMessage = (t: string, m?: { autor: string; texto: string }) => 
 /** Dónde escribe un paso: Azure, una hoja o Google Chat (la revisión, solo si se publica). */
 export const stepWrites = (s: { tipo: StepKind; publicar?: boolean; donde?: string }) =>
   s.tipo === "revision" ? (s.publicar ? "chat" : undefined) : s.tipo === "sin_tasks" || s.tipo === "informe_horas" ? (s.donde === "chat" || s.donde === "ambos" ? "chat" : undefined) : STEP_KINDS[s.tipo].escribe;
+/**
+ * Datos del flujo: el archivo que dejó el disparador o un paso anterior (su enlace, nombre y carpeta), el correo que llegó (quién y
+ * el asunto) y el día. Los de una fila leída van como {fila:Columna}.
+ */
+export const FLOW_TOKENS = { "{enlace}": "Enlace del archivo", "{nombre}": "Nombre del archivo", "{archivo}": "El archivo", "{carpeta}": "La carpeta", "{remitente}": "Quién escribió", "{asunto}": "Asunto del correo", "{hoy}": "Hoy" } as const;
+/** Los datos del flujo en un texto. Lo que no está queda como se escribió. */
+export const fillFlow = (template: string, data: Record<string, string>) => template.replace(/\{(enlace|nombre|archivo|carpeta|remitente|asunto|hoy|fila:[^{}]{1,120})\}/g, (all, k: string) => data[k] ?? all);
+/** ¿El texto usa un dato que deja un paso anterior o el disparador? */
+export const usesFlow = (t: string) => /\{(enlace|nombre|archivo|carpeta|remitente|asunto|fila:[^{}]{1,120})\}/.test(t);
 
 /** Cuántos pasos puede tener un flujo. */
 export const MAX_STEPS = 8;
 
-const TIME = new Set(["una_vez", "semanal", "sprint"]);
+/** Disparadores que no traen HU ni Tasks: las de los pasos salen de las condiciones. */
+const TIME = new Set(["una_vez", "semanal", "sprint", "archivo"]);
 /** ¿El flujo trae a cuáles HU o Tasks sin que el disparador las dé? */
 const narrowed = (s: z.infer<typeof conditionsSchema>) => Boolean(s.items.length || s.estados.length || s.fecha !== "cualquiera" || s.etiqueta || s.titulo);
 /** ¿Este paso necesita HU o Tasks del flujo? */
-export const stepNeedsItems = (s: { tipo: StepKind; hu?: number }) => Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu);
+export const stepNeedsItems = (s: { tipo: StepKind; hu?: number; documento?: string; adjunto?: string }) => Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu) || (s.tipo === "drive_subir" && s.documento === "evidencia") || (s.tipo === "correo" && s.adjunto === "evidencia");
 
 const flow = z
   .object({
@@ -323,6 +414,12 @@ const flow = z
       if (k === "plan" && a.cuando.tipo === "cambio" && (!/^yo$/i.test(a.cuando.persona) || a.cuando.items.length || a.cuando.objeto !== "task")) ctx.addIssue({ code: "custom", message: "Tu pestaña del plan se mantiene con tus Tasks: deja «cuando cambie una Task tuya».", path: at(i) });
     });
     const writes = a.pasos.some((p) => STEP_KINDS[p.tipo].escribe === "azure" || p.tipo === "hoja");
+    // Un dato del correo solo existe si lo disparó un correo.
+    a.pasos.forEach((p, i) => {
+      const texts = Object.values(p).flatMap((v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).filter((y): y is string => typeof y === "string") : [])) : []));
+      if (a.cuando.tipo !== "correo" && texts.some((t) => /\{(remitente|asunto)\}/.test(t))) ctx.addIssue({ code: "custom", message: "{remitente} y {asunto} son del correo que llega: van con «cuando llegue un correo».", path: at(i) });
+      if (p.tipo === "correo" && p.para.some((x) => /^remitente$/i.test(x)) && a.cuando.tipo !== "correo") ctx.addIssue({ code: "custom", message: "Responderle a quien escribió va con «cuando llegue un correo».", path: at(i) });
+    });
     if (a.cuando.tipo === "cambio" && !a.cuando.a && writes) ctx.addIssue({ code: "custom", message: "Elige a qué estado pasa.", path: ["cuando", "a"] });
     if (TIME.has(a.cuando.tipo) && a.pasos.some(stepNeedsItems) && !narrowed(a.si)) ctx.addIssue({ code: "custom", message: "Di a cuáles HU o Tasks: elige unas o pon al menos una condición (estado, fecha, etiqueta o título).", path: ["si"] });
     if (a.desde && a.hasta && a.desde > a.hasta) ctx.addIssue({ code: "custom", message: "La fecha final va después de la inicial.", path: ["hasta"] });
@@ -378,7 +475,7 @@ export const automationSchema = z.preprocess(upgradeDraft, flow);
 export const automationFlowSchema = flow;
 
 /** Íconos de una plantilla (los de la interfaz). */
-export const TEMPLATE_ICONS = ["bolt", "play", "check", "bell", "chat", "inbox", "boards", "sheet", "clock"] as const;
+export const TEMPLATE_ICONS = ["bolt", "play", "check", "bell", "chat", "inbox", "boards", "sheet", "clock", "folder", "mail"] as const;
 /** Id de una plantilla: una de fábrica (`fabrica:…`) o una guardada en la base. */
 const templateId = z.string().regex(/^(fabrica:[a-z0-9-]{1,40}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i, { error: MSG.invalid });
 
@@ -407,7 +504,7 @@ export const WorkSchemas = {
    * Usarla: la automatización como la dejó la persona en el editor (`draft`, que parte de la plantilla), o la plantilla tal
    * cual con lo que le falte (el día y la hora de una que corre una vez; así la usa el asistente).
    */
-  templateUse: z.object({ dia: day.optional(), hora: hour.optional(), draft: automationSchema.optional() }).default({}),
+  templateUse: z.object({ dia: day.optional(), hora: hour.optional(), carpeta: z.string().trim().max(500).optional(), hoja: z.string().trim().max(500).optional(), draft: automationSchema.optional() }).default({}),
 };
 
 export type AutomationWhen = z.infer<typeof whenSchema>;
@@ -471,8 +568,8 @@ export type Automation = AutomationInput & {
 };
 /** De dónde viene: de fábrica (no se cambia ni se borra), propia o compartida por su líder. */
 export type TemplateOrigin = "fabrica" | "mia" | "compartida";
-/** Lo que hay que decir para usarla: una que corre una vez y su hora ya pasó pide el día y la hora. */
-export type TemplateGap = "dia" | "hora";
+/** Lo que hay que decir para usarla: una que corre una vez y su hora ya pasó pide el día y la hora; otras, la carpeta de Drive o la hoja. */
+export type TemplateGap = "dia" | "hora" | "carpeta" | "hoja";
 export type AutomationTemplate = {
   id: string;
   origen: TemplateOrigin;

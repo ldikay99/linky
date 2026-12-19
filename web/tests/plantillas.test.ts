@@ -44,10 +44,11 @@ describe.each(BACKENDS)("plantillas de automatización en %s", (backend) => {
   it("las de fábrica: cada quien ve las de su rol; un clic crea su automatización lista y activa; no se cambian ni se borran", async () => {
     const { ana, lider } = await area();
     const mine = await view(ana);
-    expect(ids(mine, "fabrica")).toEqual(["fabrica:arrancar", "fabrica:entregar-dia", "fabrica:vencida", "fabrica:evidencia", "fabrica:entregar", "fabrica:registrar", "fabrica:resumen", "fabrica:plan", "fabrica:avisar-entregas", "fabrica:sin-tasks", "fabrica:mis-horas"]);
-    expect(ids(await view(lider), "fabrica")).toEqual(expect.arrayContaining(["fabrica:clonar", "fabrica:solicitudes", "fabrica:pestanas", "fabrica:revision-espacio", "fabrica:revision", "fabrica:sprint-siguiente", "fabrica:cerrar-listas", "fabrica:sin-tasks-equipo", "fabrica:horas-equipo"]));
+    expect(ids(mine, "fabrica")).toEqual(["fabrica:arrancar", "fabrica:entregar-dia", "fabrica:vencida", "fabrica:evidencia", "fabrica:entregar", "fabrica:registrar", "fabrica:resumen", "fabrica:plan", "fabrica:avisar-entregas", "fabrica:sin-tasks", "fabrica:mis-horas", "fabrica:informe-horas-drive", "fabrica:plan-al-entregar", "fabrica:evidencia-drive", "fabrica:hoja-cambio"]);
+    expect(ids(await view(lider), "fabrica")).toEqual(expect.arrayContaining(["fabrica:clonar", "fabrica:solicitudes", "fabrica:pestanas", "fabrica:revision-espacio", "fabrica:revision", "fabrica:sprint-siguiente", "fabrica:cerrar-listas", "fabrica:sin-tasks-equipo", "fabrica:horas-equipo", "fabrica:informe-horas-equipo", "fabrica:evidencia-equipo-drive", "fabrica:hoja-cambio-equipo"]));
     expect(mine.comparte).toBe(false);
-    expect(mine.plantillas.every((t) => !t.usada && !t.falta.length)).toBe(true);
+    // Las de Drive y hojas piden la carpeta o la hoja; las demás no piden nada.
+    expect(mine.plantillas.every((t) => !t.usada && (["fabrica:informe-horas-drive", "fabrica:evidencia-drive", "fabrica:hoja-cambio"].includes(t.id) ? t.falta.length === 1 : !t.falta.length))).toBe(true);
 
     const made = (await ana.browser.req("POST", "/api/automation-templates/fabrica:arrancar/use", {})).body as unknown as Automation;
     expect(made).toMatchObject({ nombre: "Arrancar mis Tasks del día", activa: true, proxima: expect.any(Number), si: { estados: ["planeado"], fecha: "inicia_hoy" }, pasos: [{ tipo: "estado", a: "en_curso" }] });

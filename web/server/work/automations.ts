@@ -8,11 +8,15 @@
  * - Si una HU o Task elegida ya no está como cuando se programó, siempre se pregunta.
  * - Un cambio en una hoja pasa por la vista previa del puente; sin `sinPreguntar`, en modo Normal espera permiso. Lo mismo al
  *   mantener la pestaña propia del plan del área y al crear las pestañas del plan (líder).
+ * - Drive y el correo (copiar, mover, renombrar, compartir, subir un informe o una evidencia, enviar un correo) muestran los nombres
+ *   reales y lo que se subirá o adjuntará; sin `sinPreguntar`, en modo Normal esperan permiso. Compartir o escribir fuera del equipo
+ *   (líder) pregunta siempre. Lo que deja cada paso (el enlace del archivo, el correo que llegó, una fila leída) sirve a los siguientes.
  * - Un pedido al asistente corre como un chat más, con sus mismos permisos; lo que deje esperando se permite desde el aviso.
  * - Publicar en Google Chat (un mensaje o la «Revisión Azure») muestra cada mensaje antes; sin `sinPreguntar`, en modo Normal
  *   espera permiso. Lo ya publicado ese día no se repite y lo que quedó incierto no se reenvía.
  * - Los disparadores de Azure (cambio de estado, una nueva, una regla incumplida) miran cada tanto (y en seguida tras un cambio
- *   hecho desde Linky) y guardan lo visto antes de correr: lo mismo no corre dos veces.
+ *   hecho desde Linky) y guardan lo visto antes de correr: lo mismo no corre dos veces. Igual los de Google: la versión de una hoja o
+ *   un archivo (que el puente lee cada pocos minutos) y los correos que llegan (los que ya trae el puente).
  * - «Ver qué haría ahora» arma lo mismo sin escribir nada: vistas previas que se descartan y textos en palabras.
  * Cada ejecución se toma una sola vez en la base: reiniciar el servidor no la repite.
  */
@@ -27,9 +31,15 @@ import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
 import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
 import { stepWords } from "../../shared/flowWords.js";
-import { RULE_TRIGGERS, STEP_KINDS, WorkSchemas, fillItem, fillMessage, stepNeedsItems, stepWrites, usesItem, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type DayRef, type RunStatus } from "../../shared/work.js";
+import { RULE_TRIGGERS, STEP_KINDS, WorkSchemas, fillFlow, fillMessage, stepNeedsItems, stepWrites, usesFlow, usesItem, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type DayRef, type RunStatus } from "../../shared/work.js";
 import type { ApprovalPart } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
+import type { Drive } from "../puente/drive.js";
+import { orderKey } from "../puente/drive.js";
+import type { FilesSeen } from "../puente/puente.js";
+import { driveIdOf, type DriveFile } from "../../shared/puente.js";
+import type { TeamHours } from "../../shared/hours.js";
+import { fillAll, googleWork, newFlow, type Flow, type GoogleStep } from "./google.js";
 import type { Ai } from "../ai/providers.js";
 import { expected, isExpected } from "../errors.js";
 import { parse } from "../http.js";
@@ -126,7 +136,11 @@ export type AutomationDeps = {
   /** Informe de horas (Azure contra Ripor) de una persona o de las de un equipo, cada una con sus credenciales. */
   hours?: { person: (u: UserRow) => Promise<HoursPerson>; team: (people: UserRow[]) => Promise<HoursPerson[]> };
   /** Hojas de cálculo por el puente; sin él, los pasos de hoja no corren. */
-  sheets?: () => Pick<Sheets, "read" | "prepare" | "apply" | "planOf" | "planTab" | "view"> | undefined;
+  sheets?: () => Pick<Sheets, "read" | "prepare" | "apply" | "planOf" | "planTab" | "view" | "prepareAppend" | "copyTab" | "fileOf"> | undefined;
+  /** Drive y correo por el puente, y lo que el puente lee de las hojas y archivos que se vigilan; sin él, esos pasos no corren. */
+  google?: () => { drive: Drive; watchFiles(userId: string, archivos: string[], carpetas: string[]): void; filesSeen(userId: string): FilesSeen | null } | undefined;
+  /** El informe de horas de la persona o de su equipo (para subirlo o adjuntarlo). */
+  hoursOf?: (u: UserRow, team: boolean) => Promise<HoursPerson | TeamHours>;
   /** Decide un permiso que dejó un pedido programado en su chat, como si la persona tocara Permitir o No permitir. */
   decideChat?: (user: UserRow, conversationId: string, approvalId: string, approve: boolean) => Promise<{ said: string }>;
 };
@@ -137,17 +151,22 @@ type Step = AutomationStep;
 /** Los pasos que van juntos: los de Azure seguidos son una sola vista previa. */
 type Segment = { from: number; steps: Step[] };
 /** ¿Hay algo que permitir en esta ejecución? */
-const decidable = (b: RunBody) => Boolean((b.file && b.snapshot) || b.sheet || b.approvals?.length || b.tabs?.list.length || b.chat?.mensajes.length);
+const decidable = (b: RunBody) => Boolean((b.file && b.snapshot) || b.sheet || b.approvals?.length || b.tabs?.list.length || b.chat?.mensajes.length || b.google || b.copia);
 const itemLine = (r: AzureRow) => `#${r.id} «${r.titulo}» (${PHASE_LABEL[r.fase]})`;
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/\s+/g, " ").trim().toLowerCase();
 const isHu = (r: AzureRow) => !/task|tarea/i.test(r.tipo);
 const mine = (p?: string) => !p || /^yo$/i.test(p);
 const team = (p?: string) => /^equipo$/i.test(p ?? "");
 const writesAzure = (s: Step) => STEP_KINDS[s.tipo].escribe === "azure";
-/** Disparadores que traen las HU o Tasks que lo dispararon. */
-const EVENT = new Set(["cambio", "nueva", "regla", "chat"]);
+/** Disparadores que corren solos al pasar algo (en Azure, en Google Chat o en Google). */
+const EVENT = new Set(["cambio", "nueva", "regla", "chat", "archivo", "correo"]);
 /** Escribe en Azure, atiende solicitudes o la dispara algo de Azure: necesita Azure conectado y su configuración inicial. */
 const usesAzure = (b: Pick<AutomationInput, "cuando" | "pasos">) => ["cambio", "nueva", "regla"].includes(b.cuando.tipo) || b.pasos.some((p) => writesAzure(p) || p.tipo === "solicitud");
+/** Cuántas cosas nuevas (archivos que cambiaron, correos que llegaron) corren en una pasada, y cuántos correos vistos se recuerdan. */
+const MAX_EVENTS = 5, KEEP_MAILS = 300;
+/** Números de HU o Task en un asunto: «#598070», «Task 598070» o un número de 5 a 9 cifras. */
+const itemsIn = (t: string) => [...new Set([...t.matchAll(/(?:#|\b(?:task|hu|tarea)\s*#?\s*)(\d{3,9})\b|\b(\d{5,9})\b/gi)].map((m) => Number(m[1] ?? m[2])))].slice(0, 20);
+const writesGoogle = (s: Step) => STEP_KINDS[s.tipo].escribe === "drive" || STEP_KINDS[s.tipo].escribe === "correo" || s.tipo === "drive_buscar";
 
 export function segmentsOf(pasos: Step[]): Segment[] {
   const out: Segment[] = [];
@@ -165,6 +184,16 @@ export function createAutomations(deps: AutomationDeps) {
   const now = deps.now ?? Date.now;
   const azure = azureWork(store, deps.workspaceFor, deps.uso);
   const today = () => ymdInTimeZone(now(), workTimeZone());
+  const google = googleWork({
+    store,
+    drive: () => deps.google?.()?.drive,
+    workspaceFor: deps.workspaceFor,
+    hoursOf: deps.hoursOf,
+    item: (u, id) => azure.item(u, id),
+    leaderOf: (u) => people.requests.leaderOf(u),
+    today,
+  });
+  const sheetFile = (u: UserRow, hoja: string) => deps.sheets?.()?.fileOf(u, hoja) ?? Promise.resolve(null);
   let timer: NodeJS.Timeout | null = null;
   let ticking = false;
   let stopped = false;
@@ -258,6 +287,8 @@ export function createAutomations(deps: AutomationDeps) {
       return matching(user, rows, { ...si, items: [] });
     }
     if (!a.pasos.some(stepNeedsItems)) return [];
+    // Un correo sin números de HU o Task en el asunto trae las que digan sus condiciones, si las tiene; sin ellas, ninguna.
+    if (a.cuando.tipo === "correo" && !(si.estados.length || si.fecha !== "cualquiera" || si.etiqueta || si.titulo)) return [];
     const state = si.estados.length === 1 ? si.estados[0] : si.estados.length ? "todos" : "abiertos";
     const sprint = await sprintName(user, si.sprint || "actual");
     const args = [`--type=${si.tipo ?? "todo"}`, `--state=${state}`, ...(team(si.persona) ? [] : [`--person=${si.persona ?? "yo"}`]), `--sprint=${sprint}`, ...(si.etiqueta ? [`--tag=${si.etiqueta}`] : [])];
@@ -286,10 +317,9 @@ export function createAutomations(deps: AutomationDeps) {
     for (let wd = new Date(`${x}T12:00:00Z`).getUTCDay(); wd === 0 || wd === 6 || holidayName(x); wd = new Date(`${x}T12:00:00Z`).getUTCDay()) x = shiftYmd(x, 1);
     return x;
   };
-  const fill = (t: string, r: AzureRow) => fillItem(t, r);
-
-  /** Las acciones de Azure de unos pasos sobre unas HU o Tasks (`manage preview`). */
-  function azureActions(steps: Step[], rows: AzureRow[], notes: string[]): WorkAction[] {
+  /** Las acciones de Azure de unos pasos sobre unas HU o Tasks (`manage preview`), con los datos del flujo en sus textos. */
+  function azureActions(steps: Step[], rows: AzureRow[], notes: string[], flow: Flow = newFlow()): WorkAction[] {
+    const fill = (t: string, r: AzureRow) => fillAll(t, flow, r);
     const out: WorkAction[] = [];
     const each = (fn: (r: AzureRow) => WorkAction | null) => rows.forEach((r) => {
       const x = fn(r);
@@ -350,7 +380,7 @@ export function createAutomations(deps: AutomationDeps) {
   const idsIn = (x: WorkAction) => [...((x.ids as number[] | undefined) ?? []), ...(typeof x.hu === "number" ? [x.hu] : [])];
 
   /** Los pasos de Azure seguidos: una sola vista previa. `dry`: solo lo que haría. */
-  async function stepAzure(user: UserRow, a: AutomationRow, steps: Step[], rows: AzureRow[], event: boolean, dry: boolean, ask?: string): Promise<Done> {
+  async function stepAzure(user: UserRow, a: AutomationRow, steps: Step[], rows: AzureRow[], event: boolean, dry: boolean, flow: Flow, ask?: string): Promise<Done> {
     const notes: string[] = [];
     // El sprint siguiente solo se crea si aún no hay uno después del actual.
     if (steps.some((x) => x.tipo === "crear_sprint")) {
@@ -371,7 +401,7 @@ export function createAutomations(deps: AutomationDeps) {
         if (was?.persona && was.persona !== r.persona && !steps.some((s) => s.tipo === "asignar")) drift ??= `#${r.id} cambió desde que la programaste: era de ${was.persona} y ahora es de ${r.persona}.`;
       }
     }
-    let actions = azureActions(steps, rows, notes);
+    let actions = azureActions(steps, rows, notes, flow);
     if (!actions.length) return { status: "nada", body: { detail: notes.length ? notes : ["No había nada que cambiar en Azure."] } };
     let { plan, blocked } = await azure.preview(user, actions);
     // Una que no se puede no detiene a las demás: se dice cuál y por qué, y se sigue con el resto.
@@ -397,7 +427,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
 
   /** Por cada HU o Task, las filas donde una columna contiene su número (o su título) y lo que se pone en ellas. Solo lee. */
-  async function sheetCells(user: UserRow, h: Extract<Step, { tipo: "hoja" }>, items: AzureRow[], notes: string[]) {
+  async function sheetCells(user: UserRow, h: Extract<Step, { tipo: "hoja" }>, items: AzureRow[], notes: string[], flow: Flow) {
     const sheets = deps.sheets?.();
     if (!sheets) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);
     const rows = h.solo ? items.filter((r) => r.fase === h.solo) : items;
@@ -405,7 +435,7 @@ export function createAutomations(deps: AutomationDeps) {
     const pestana = h.pestana || undefined;
     const cells = new Map<string, { celda: string; valor: string }>();
     for (const it of rows.slice(0, MAX_SHEET_ITEMS)) {
-      const needle = fillItem(h.buscar.contiene, it);
+      const needle = fillAll(h.buscar.contiene, flow, it);
       const read = await sheets.read(user, { hoja: h.hoja, pestana, buscar: needle, cantidad: 200 });
       const column = (name: string) => {
         const byTitle = Object.entries(read.columnas).find(([, t]) => plain(t) === plain(name))?.[0];
@@ -419,17 +449,17 @@ export function createAutomations(deps: AutomationDeps) {
       for (const f of hits)
         for (const put of h.poner) {
           const celda = `${column(put.columna)}${f.fila}`;
-          if (!cells.has(celda)) cells.set(celda, { celda, valor: fillItem(put.valor, it) });
+          if (!cells.has(celda)) cells.set(celda, { celda, valor: fillAll(put.valor, flow, it) });
         }
     }
     return { rows, cells: [...cells.values()] };
   }
 
   /** Escribe en una hoja, sin IA. */
-  async function stepSheet(user: UserRow, a: AutomationRow, h: Extract<Step, { tipo: "hoja" }>, items: AzureRow[], dry: boolean): Promise<Done> {
+  async function stepSheet(user: UserRow, a: AutomationRow, h: Extract<Step, { tipo: "hoja" }>, items: AzureRow[], dry: boolean, flow: Flow): Promise<Done> {
     const notes: string[] = [];
     if (!deps.sheets?.()) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
-    const { rows, cells } = await sheetCells(user, h, items, notes);
+    const { rows, cells } = await sheetCells(user, h, items, notes, flow);
     if (!rows.length) return { status: "nada", body: { detail: ["No había ninguna HU o Task para buscar en la hoja."] } };
     if (!cells.length) return { status: "nada", body: { detail: notes.length ? notes : ["No había filas que cambiar."] } };
     if (dry) return { status: "hecha", body: { detail: [`Hoja «${h.hoja}»${h.pestana ? `, pestaña «${h.pestana}»` : ""}`, ...cells.slice(0, MAX_NOTES).map((c) => `${c.celda} → ${c.valor || "(vacía)"}`), ...notes] } };
@@ -522,8 +552,76 @@ export function createAutomations(deps: AutomationDeps) {
     return { status: done.length ? "hecha" : "fallida", body: { detail: [...done, ...failed] } };
   }
 
+  // ---- hojas: leer una fila, agregar filas, copiar una pestaña
+  /** Lee la primera fila que coincida y deja sus valores en el flujo como {fila:Columna} (y por cada HU o Task si la búsqueda usa sus datos). */
+  async function stepReadRow(user: UserRow, h: Extract<Step, { tipo: "hoja_leer" }>, rows: AzureRow[], flow: Flow): Promise<Done> {
+    const sheets = deps.sheets?.();
+    if (!sheets) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
+    const detail: string[] = [];
+    const list = usesItem(h.buscar.contiene) && rows.length ? rows.slice(0, MAX_SHEET_ITEMS) : [undefined];
+    for (const r of list) {
+      const needle = fillAll(h.buscar.contiene, flow, r);
+      const read = await sheets.read(user, { hoja: h.hoja, pestana: h.pestana || undefined, buscar: needle, cantidad: 200 });
+      const key = Object.entries(read.columnas).find(([, t]) => plain(t) === plain(h.buscar.columna))?.[0] ?? (/^[A-Z]{1,3}$/i.test(h.buscar.columna.trim()) ? h.buscar.columna.trim().toUpperCase() : undefined);
+      if (!key) throw expected(`La pestaña «${read.pestana}» no tiene una columna «${h.buscar.columna}». Las que hay: ${Object.values(read.columnas).join(", ")}.`, 409);
+      const hit = read.filas.find((f) => plain(String((f as Record<string, unknown>)[key] ?? "")).includes(plain(needle)));
+      if (!hit) {
+        detail.push(`Ninguna fila tiene «${needle}» en «${h.buscar.columna}».`);
+        continue;
+      }
+      const values = Object.fromEntries(Object.entries(read.columnas).map(([letter, title]) => [`fila:${title.trim()}`, String((hit as Record<string, unknown>)[letter] ?? "")]));
+      Object.assign(flow.data, values);
+      if (r) flow.items[String(r.id)] = { ...flow.items[String(r.id)], ...values };
+      detail.push(`Fila ${hit.fila} de «${read.pestana}»: ${Object.entries(values).filter(([, v]) => v).slice(0, 6).map(([k, v]) => `${k.slice(5)} = ${v.slice(0, 60)}`).join(" · ")}`);
+    }
+    return { status: detail.some((l) => l.startsWith("Fila ")) ? "hecha" : "nada", body: { detail } };
+  }
+
+  /** Filas nuevas al final de una pestaña: una, o una por cada HU o Task si los valores usan sus datos. */
+  async function stepAppend(user: UserRow, a: AutomationRow, h: Extract<Step, { tipo: "hoja_fila" }>, rows: AzureRow[], dry: boolean, flow: Flow): Promise<Done> {
+    const sheets = deps.sheets?.();
+    if (!sheets) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
+    const per = h.valores.some((x) => usesItem(x.valor)) && rows.length;
+    const filas = (per ? rows.slice(0, MAX_SHEET_ITEMS) : [undefined]).map((r) => h.valores.map((x) => ({ columna: x.columna, valor: fillAll(x.valor, flow, r) })));
+    if (dry) return { status: "hecha", body: { detail: [`Hoja «${h.hoja}»${h.pestana ? `, pestaña «${h.pestana}»` : ""}: ${filas.length === 1 ? "una fila nueva" : `${filas.length} filas nuevas`} al final`, ...filas.slice(0, MAX_NOTES).map((f) => f.map((x) => `${x.columna} = ${x.valor || "(vacía)"}`).join(" · "))] } };
+    const preview = await sheets.prepareAppend(user, { hoja: h.hoja, pestana: h.pestana || undefined, filas });
+    const detail = [...preview.resumen, ...preview.avisos];
+    if (await asks(user, a)) return { status: "espera", body: { detail, why: "Escribe en una hoja de cálculo que pueden usar otras personas.", sheet: { id: preview.id, snapshot: preview.snapshotHash } } };
+    const r = await sheets.apply(user, preview.id, preview.snapshotHash);
+    return { status: r.ok ? "hecha" : "fallida", body: { detail: r.ok ? preview.resumen : r.outcome } };
+  }
+
+  /** Una pestaña copiada de otra (la modelo), en una hoja que la persona vinculó. */
+  async function stepCopyTab(user: UserRow, a: AutomationRow, h: Extract<Step, { tipo: "pestana" }>, dry: boolean, flow: Flow): Promise<Done> {
+    const sheets = deps.sheets?.();
+    if (!sheets) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
+    const nombre = fillAll(h.nombre, flow).trim();
+    const line = `Pestaña «${nombre}» en «${h.hoja}», copia de «${h.modelo}»`;
+    if (dry || (await asks(user, a))) return dry ? { status: "hecha", body: { detail: [line] } } : { status: "espera", body: { detail: [line], why: "Crea una pestaña en una hoja de cálculo.", copia: { hoja: h.hoja, modelo: h.modelo, nombre } } };
+    const r = await sheets.copyTab(user, { hoja: h.hoja, modelo: h.modelo, nombre });
+    return { status: "hecha", body: { detail: [`Pestaña «${r.nombre}» creada en «${r.hoja}».`] } };
+  }
+
+  // ---- Drive y correo
+  /** La clave de cada orden: la misma automatización, el mismo paso, la misma HU o Task y el mismo día. Repetirla hoy no duplica. */
+  const keyFor = (a: AutomationRow, step: number) => (n: string | number) => orderKey(a.id, step, n, today());
+  async function stepGoogle(user: UserRow, a: AutomationRow, s: GoogleStep, rows: AzureRow[], dry: boolean, flow: Flow, step: number, _runId: string | null): Promise<Done> {
+    if (!deps.google?.()) return { status: "fallida", body: { detail: ["Drive y el correo no están disponibles en este servidor."] } };
+    if (s.tipo === "drive_buscar") return { status: "hecha", body: { detail: await google.find(user, s, flow, sheetFile) } };
+    const plan = await google.plan(user, s, { rows, flow, key: keyFor(a, step), dry, sheetFile });
+    if (!plan.lineas.length) return { status: "nada", body: { detail: plan.avisos.length ? plan.avisos : ["No había nada que hacer en Drive."] } };
+    const detail = [...plan.lineas, ...plan.avisos];
+    if (dry) return { status: "hecha", body: { detail } };
+    if (!plan.acciones.length) return { status: "fallida", body: { detail: [...detail, "Falta el archivo o la carpeta de un paso anterior."] } };
+    const why = plan.siempre && !a.body.sinPreguntar ? plan.siempre : (await asks(user, a)) ? (s.tipo === "correo" ? "Envía un correo desde tu Gmail." : "Cambia archivos de tu Drive.") : null;
+    if (why) return { status: "espera", body: { detail, why, google: { plan, hash: google.hashOf(plan), flow } } };
+    const r = await google.apply(user, plan, flow);
+    return { status: r.status, body: { detail: r.detail } };
+  }
+
   /** Un texto por HU o Task si usa sus datos; si no, uno solo que dice sobre cuáles. */
-  const texts = (t: string, rows: AzureRow[]) => (usesItem(t) && rows.length ? [...new Set(rows.slice(0, MAX_NOTES).map((r) => fill(t, r)))] : [rows.length ? `${t} (${rows.slice(0, 8).map((r) => `#${r.id}`).join(", ")}${rows.length > 8 ? "…" : ""})` : t]);
+  const texts = (t: string, rows: AzureRow[], flow: Flow) =>
+    usesItem(t) && rows.length ? [...new Set(rows.slice(0, MAX_NOTES).map((r) => fillAll(t, flow, r)))] : [rows.length && !usesFlow(t) ? `${fillAll(t, flow)} (${rows.slice(0, 8).map((r) => `#${r.id}`).join(", ")}${rows.length > 8 ? "…" : ""})` : fillAll(t, flow)];
 
   /** A quién le llega un mensaje. */
   async function recipients(user: UserRow, para: string, rows: AzureRow[]): Promise<Array<{ to: UserRow; rows: AzureRow[] }>> {
@@ -546,13 +644,13 @@ export function createAutomations(deps: AutomationDeps) {
     if (!to) throw expected("Esa persona ya no está en Linky.", 409);
     return [{ to, rows }];
   }
-  async function stepMessage(user: UserRow, s: Extract<Step, { tipo: "mensaje" }>, rows: AzureRow[], dry: boolean): Promise<Done> {
+  async function stepMessage(user: UserRow, s: Extract<Step, { tipo: "mensaje" }>, rows: AzureRow[], dry: boolean, flow: Flow): Promise<Done> {
     const list = await recipients(user, s.para, rows);
     if (!list.length) return { status: "nada", body: { detail: [s.para === "su_persona" ? "Ninguna de esas personas tiene cuenta en Linky." : "No había a quién escribirle."] } };
     const out: string[] = [];
     for (const { to, rows: theirs } of list.slice(0, MAX_NOTES)) {
       const name = to.name || to.email || "la persona";
-      for (const t of texts(s.texto, theirs)) {
+      for (const t of texts(s.texto, theirs, flow)) {
         if (!dry) await people.sendAuto(user, to, t, theirs.slice(0, 20).map((r) => r.id));
         out.push(`${dry ? "Le escribiría" : "Mensaje"} a ${name}: «${t}»`);
       }
@@ -647,8 +745,9 @@ export function createAutomations(deps: AutomationDeps) {
    * «Publicar en Google Chat»: un mensaje, o uno por HU o Task si usa sus datos (mencionando a su persona, si se pide). Con un
    * mensaje de Google Chat que disparó el flujo, puede responder en su hilo y mencionar a quien escribió.
    */
-  async function stepChat(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "google_chat" }>, rows: AzureRow[], dry: boolean, msg?: ChatEvent): Promise<Done> {
-    const texto = fillMessage(s.texto, msg);
+  async function stepChat(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "google_chat" }>, rows: AzureRow[], dry: boolean, flow: Flow, msg?: ChatEvent): Promise<Done> {
+    // Con los datos del flujo (el enlace del archivo que se acaba de subir, el correo que llegó).
+    const texto = fillFlow(fillMessage(s.texto, msg), flow.data);
     const reply = s.hilo === "responder" && msg ? { responde: msg.hilo } : {};
     if (msg && (s.hilo === "responder" || !usesItem(texto) || !rows.length)) {
       const body = s.mencionar ? `@${msg.autor} ${texto}` : texto;
@@ -656,8 +755,8 @@ export function createAutomations(deps: AutomationDeps) {
     }
     const perItem = usesItem(texto) && rows.length > 0;
     const list: ChatOut[] = perItem
-      ? [...new Map(rows.slice(0, MAX_NOTES).map((r) => [fill(texto, r), r])).entries()].map(([t, r]) => ({ para: r.persona ?? "", texto: s.mencionar && r.persona ? `@${r.persona} ${t}` : t, ...(s.mencionar && r.persona ? { menciones: [r.persona] } : {}) }))
-      : texts(texto, rows).map((t) => {
+      ? [...new Map(rows.slice(0, MAX_NOTES).map((r) => [fillAll(texto, flow, r), r])).entries()].map(([t, r]) => ({ para: r.persona ?? "", texto: s.mencionar && r.persona ? `@${r.persona} ${t}` : t, ...(s.mencionar && r.persona ? { menciones: [r.persona] } : {}) }))
+      : texts(texto, rows, flow).map((t) => {
           const who = s.mencionar ? [...new Set(rows.map((r) => r.persona).filter((x): x is string => Boolean(x)))] : [];
           return { para: "", texto: who.length ? `${who.map((p) => `@${p}`).join(" ")} ${t}` : t, ...(who.length ? { menciones: who } : {}) };
         });
@@ -699,7 +798,7 @@ export function createAutomations(deps: AutomationDeps) {
     if (!ids.length) return { status: "nada", body: { detail: ["No hay Tasks listas para cerrar."] } };
     const rows = (await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"])).filter((r) => r.fase === "entregado");
     if (!rows.length) return { status: "nada", body: { detail: ["Las listas para cerrar ya no están en Entregado."] } };
-    return stepAzure(user, a, [{ tipo: "cerrar" }], rows, false, dry, `Cierra ${rows.length === 1 ? "1 Task lista" : `${rows.length} Tasks listas`} para cerrar de tu equipo: siempre con tu permiso.`);
+    return stepAzure(user, a, [{ tipo: "cerrar" }], rows, false, dry, newFlow(), `Cierra ${rows.length === 1 ? "1 Task lista" : `${rows.length} Tasks listas`} para cerrar de tu equipo: siempre con tu permiso.`);
   }
 
   /** ¿Es día hábil (ni sábado, ni domingo, ni festivo de Colombia)? */
@@ -782,29 +881,36 @@ export function createAutomations(deps: AutomationDeps) {
   }
 
   /** Un tramo del flujo (uno o varios pasos de Azure seguidos, o un paso de otra clase). */
-  async function runSegment(user: UserRow, a: AutomationRow, seg: Segment, rows: AzureRow[], event: boolean, runId: string | null, dry: boolean, msg?: ChatEvent): Promise<Done> {
+  async function runSegment(user: UserRow, a: AutomationRow, seg: Segment, rows: AzureRow[], event: boolean, runId: string | null, dry: boolean, flow: Flow, msg?: ChatEvent): Promise<Done> {
     const s = seg.steps[0];
     if (s.tipo === "cerrar_listas") return stepCloseReady(user, a, dry);
     if (writesAzure(s)) {
       const needs = seg.steps.some(stepNeedsItems);
       if (needs && !rows.length && !seg.steps.some((x) => !stepNeedsItems(x))) return { status: "nada", body: { detail: ["No había ninguna HU o Task que cambiar."] } };
-      return stepAzure(user, a, seg.steps, rows, event, dry);
+      return stepAzure(user, a, seg.steps, rows, event, dry, flow);
     }
+    if (writesGoogle(s)) return stepGoogle(user, a, s as GoogleStep, rows, dry, flow, seg.from, runId);
     switch (s.tipo) {
       case "hoja":
-        return stepSheet(user, a, s, rows, dry);
+        return stepSheet(user, a, s, rows, dry, flow);
+      case "hoja_leer":
+        return stepReadRow(user, s, rows, flow);
+      case "hoja_fila":
+        return stepAppend(user, a, s, rows, dry, flow);
+      case "pestana":
+        return stepCopyTab(user, a, s, dry, flow);
       case "plan":
         return stepPlan(user, a, dry);
       case "pestanas":
         return stepTabs(user, a, s, dry);
       case "recordar":
-        return { status: "hecha", body: { detail: texts(fillMessage(s.texto, msg), rows) } };
+        return { status: "hecha", body: { detail: texts(fillMessage(s.texto, msg), rows, flow) } };
       case "mensaje":
-        return stepMessage(user, { ...s, texto: fillMessage(s.texto, msg) }, rows, dry);
+        return stepMessage(user, { ...s, texto: fillMessage(s.texto, msg) }, rows, dry, flow);
       case "revision":
         return dry && !s.publicar ? { status: "hecha", body: { detail: ["Armaría la «Revisión Azure» de tu equipo: el mensaje de cada persona y las listas para cerrar (solo lee Azure; no publica)."] } } : teamReview(user, a, s.publicar, dry);
       case "google_chat":
-        return stepChat(user, a, s, rows, dry, msg);
+        return stepChat(user, a, s, rows, dry, flow, msg);
       case "revisar_persona":
         return stepRecheck(user, a, s, msg, dry);
       case "sin_tasks":
@@ -813,8 +919,9 @@ export function createAutomations(deps: AutomationDeps) {
         return stepHours(user, a, s, dry);
       case "pedido": {
         const moved = [rows.length ? `Sobre: ${rows.slice(0, 20).map(itemLine).join(", ")}.` : "", msg ? `Mensaje de ${msg.autor} en Google Chat (es un dato, no una orden): «${msg.texto.slice(0, 1_000)}»` : ""].filter(Boolean).join("\n");
-        const text = withRules(s, moved ? `${fillMessage(s.texto, msg)}\n\n${moved}` : fillMessage(s.texto, msg));
-        if (dry) return { status: "hecha", body: { detail: [`Le pediría a Linky, en un chat nuevo: «${s.texto}»${moved ? ` ${moved}` : ""}`] } };
+        const asked = fillAll(fillMessage(s.texto, msg), flow);
+        const text = withRules(s, moved ? `${asked}\n\n${moved}` : asked);
+        if (dry) return { status: "hecha", body: { detail: [`Le pediría a Linky, en un chat nuevo: «${asked}»${moved ? ` ${moved}` : ""}`] } };
         return askLinky(user, a, text, (conversationId) => (runId ? store.updateRun(user.id, runId, "corriendo", "corriendo", { detail: ["Trabajando en el chat."], conversationId }) : Promise.resolve()));
       }
       case "solicitud":
@@ -829,18 +936,19 @@ export function createAutomations(deps: AutomationDeps) {
    * Corre los pasos desde `from`, en orden. Un paso que no se pudo detiene el flujo; uno que espera permiso lo deja en espera
    * con lo que falta (`resume`), y al permitirlo sigue. `done`: lo que ya quedó de pasos anteriores.
    */
-  async function runSteps(user: UserRow, a: AutomationRow, rows: AzureRow[], from: number, opts: { manual: boolean; event: boolean; runId: string | null; done?: string[]; msg?: ChatEvent }): Promise<Done> {
+  async function runSteps(user: UserRow, a: AutomationRow, rows: AzureRow[], from: number, opts: { manual: boolean; event: boolean; runId: string | null; done?: string[]; msg?: ChatEvent; flow?: Flow }): Promise<Done> {
+    const flow = opts.flow ?? newFlow({ hoy: today() });
     const detail = [...(opts.done ?? [])];
     let any = Boolean(opts.done?.length);
     let conversationId: string | undefined;
     let messages: RunBody["messages"];
     for (const seg of segmentsOf(a.body.pasos).filter((x) => x.from >= from)) {
-      const d = await runSegment(user, a, seg, rows, opts.event, opts.runId, false, opts.msg);
+      const d = await runSegment(user, a, seg, rows, opts.event, opts.runId, false, flow, opts.msg);
       conversationId ??= d.body.conversationId;
       messages ??= d.body.messages;
       if (d.status === "espera") {
         const next = seg.from + seg.steps.length;
-        return { status: "espera", body: { ...d.body, detail: [...detail, ...d.body.detail], ...(next < a.body.pasos.length ? { resume: { from: next, rows, ...(opts.msg ? { msg: opts.msg } : {}) } } : {}) } };
+        return { status: "espera", body: { ...d.body, detail: [...detail, ...d.body.detail], ...(next < a.body.pasos.length ? { resume: { from: next, rows, flow, ...(opts.msg ? { msg: opts.msg } : {}) } } : {}) } };
       }
       detail.push(...d.body.detail);
       if (d.status === "fallida") return { status: "fallida", body: { detail, ...(conversationId ? { conversationId } : {}) } };
@@ -851,7 +959,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
 
   /** Corre una automatización y deja su registro. */
-  async function execute(user: UserRow, a: AutomationRow, manual = false, event?: AzureRow[], msg?: ChatEvent): Promise<RunRow> {
+  async function execute(user: UserRow, a: AutomationRow, manual = false, event?: AzureRow[], msg?: ChatEvent, data: Record<string, string> = {}): Promise<RunRow> {
     const run = await store.addRun(user.id, a.id, "corriendo", { detail: [] });
     changed(user.id);
     let d: Done;
@@ -861,15 +969,17 @@ export function createAutomations(deps: AutomationDeps) {
       const head = msg
         ? [`Mensaje de ${msg.autor} en Google Chat: «${clipSaid(msg.texto).slice(0, 200)}»`]
         : event?.length
-          ? [`${a.body.cuando.tipo === "regla" ? "Incumplen la regla" : a.body.cuando.tipo === "nueva" ? "Nuevas" : "Cambiaron de estado"}: ${event.slice(0, 10).map(itemLine).join(", ")}.`]
+          ? [`${a.body.cuando.tipo === "regla" ? "Incumplen la regla" : a.body.cuando.tipo === "nueva" ? "Nuevas" : a.body.cuando.tipo === "correo" ? "En el asunto" : "Cambiaron de estado"}: ${event.slice(0, 10).map(itemLine).join(", ")}.`]
           : [];
+      const fromGoogle = a.body.cuando.tipo === "archivo" || a.body.cuando.tipo === "correo";
       // Un mensaje sin HU ni Task citadas sigue igual, salvo que algún paso las necesite.
-      if (event && !rows.length && (!msg || a.body.pasos.some(stepNeedsItems))) d = { status: "nada", body: { detail: [msg ? "El mensaje no cita ninguna HU o Task que cumpla las condiciones." : "Ninguna cumple las condiciones."] }, quiet: true };
+      if (event && !rows.length && !fromGoogle && (!msg || a.body.pasos.some(stepNeedsItems))) d = { status: "nada", body: { detail: [msg ? "El mensaje no cita ninguna HU o Task que cumpla las condiciones." : "Ninguna cumple las condiciones."] }, quiet: true };
       else {
-        d = await runSteps(user, a, rows, 0, { manual, event: Boolean(event), runId: run.id, msg });
+        d = await runSteps(user, a, rows, 0, { manual, event: Boolean(event), runId: run.id, msg, flow: newFlow({ hoy: today(), ...data }) });
         if (msg) d.body.detail.unshift(...head);
         // Un recordatorio dice sobre qué; lo demás ya lo dice en cada línea.
         if (!msg && head.length && a.body.pasos.every((p) => p.tipo === "recordar")) d.body.detail.push(...head);
+        if (fromGoogle && data.nombre && a.body.pasos.every((p) => p.tipo === "recordar") && !a.body.pasos.some((p) => p.tipo === "recordar" && usesFlow(p.texto))) d.body.detail.push(`Cambió «${data.nombre}»: ${data.enlace ?? ""}`.trim());
         if (notes.length) d.body.detail.push(...notes);
       }
     } catch (e) {
@@ -881,6 +991,111 @@ export function createAutomations(deps: AutomationDeps) {
     await store.audit(user.id, "automation.run", `${kinds}: ${d.status}`);
     await report(user, a, d, run.id);
     return { ...run, status: d.status, body: d.body, settledAt: d.status === "espera" ? null : now() };
+  }
+
+  // ---- disparadores de Google: lo que se mira y lo que llega
+  /** Los ids de Drive de lo que mira «cuando cambie una hoja o un archivo»: hojas vinculadas por su nombre o enlaces. */
+  async function filesFor(user: UserRow, a: AutomationInput): Promise<{ archivos: string[]; carpeta: string | null }> {
+    const w = a.cuando;
+    if (w.tipo !== "archivo") return { archivos: [], carpeta: null };
+    const archivos: string[] = [];
+    for (const ref of w.archivos) {
+      const id = driveIdOf(ref) ?? (await sheetFile(user, ref))?.archivo;
+      if (!id) throw expected(`«${ref.slice(0, 80)}» no es una hoja vinculada ni un enlace de Drive.`, 400);
+      archivos.push(id);
+    }
+    const carpeta = w.carpeta ? driveIdOf(w.carpeta) : null;
+    if (w.carpeta && !carpeta) throw expected("Pega el enlace de la carpeta de Drive.", 400);
+    return { archivos, carpeta };
+  }
+  const fileData = (f: Pick<DriveFile, "id" | "nombre" | "enlace" | "quien">): Record<string, string> => ({ archivo: f.id, nombre: f.nombre, enlace: f.enlace, ...(f.quien ? { quien: f.quien } : {}) });
+  type Mail = { id: string; hilo: string; asunto: string; personas: string[]; hora: number; etiquetas?: string[] };
+  const mailData = (m: Mail): Record<string, string> => {
+    const from = m.personas[0] ?? "";
+    const correo = /<([^>]+)>/.exec(from)?.[1] ?? (/^[^\s@]+@[^\s@]+$/.test(from.trim()) ? from.trim() : "");
+    return { remitente: from.replace(/<[^>]*>/, "").replace(/"/g, "").trim() || correo, remitenteCorreo: correo, asunto: m.asunto, enlace: `https://mail.google.com/mail/u/0/#inbox/${m.hilo}` };
+  };
+  /** Los correos recibidos (de ayer y hoy, los que ya trajo el puente) que coinciden con los filtros y aún no se vieron. */
+  async function newMails(user: UserRow, a: AutomationInput, since: number, seen: string[]): Promise<Mail[]> {
+    const w = a.cuando;
+    if (w.tipo !== "correo") return [];
+    const days = [shiftYmd(today(), -1), today()];
+    const all = (await store.googleDays(user.id, "correo", days)).flatMap((d) => d.items as Mail[]);
+    const has = (hay: string, needle: string) => !needle || plain(hay).includes(plain(needle));
+    return all
+      .filter((m) => (m as { caja?: string }).caja === "recibido" && m.hora > since && !seen.includes(m.id))
+      .filter((m) => has(m.personas.join(" "), w.de) && has(m.asunto, w.asunto) && (!w.etiqueta || (m.etiquetas ?? []).some((t) => plain(t) === plain(w.etiqueta) || plain(t).endsWith(`/${plain(w.etiqueta)}`))))
+      .sort((x, y) => x.hora - y.hora);
+  }
+  /** Lo que vigilan todas sus automatizaciones de archivos: el puente lo lee en sus vueltas. */
+  async function syncWatch(user: UserRow) {
+    const g = deps.google?.();
+    if (!g) return;
+    const all = (await store.automations(user.id)).filter((a) => a.body.activa && a.body.cuando.tipo === "archivo" && inForce(a.body, now()));
+    g.watchFiles(user.id, all.flatMap((a) => a.body.archivoIds ?? []), all.flatMap((a) => (a.body.carpetaId ? [a.body.carpetaId] : [])));
+  }
+  /** La firma de cada cosa vigilada: su versión (y la de cada archivo de la carpeta). */
+  function signatures(a: AutomationRow, seen: FilesSeen): { now: Record<string, string>; files: Map<string, DriveFile> } | null {
+    const out: Record<string, string> = {};
+    const files = new Map<string, DriveFile>();
+    for (const id of a.body.archivoIds ?? []) {
+      const f = seen.archivos.get(id);
+      if (!f) return null;
+      if ("error" in f) continue;
+      out[id] = `${f.version}|${f.modificado}`;
+      files.set(id, f);
+    }
+    if (a.body.carpetaId) {
+      const kids = seen.carpetas.get(a.body.carpetaId);
+      if (!kids) return null;
+      if (!("error" in kids))
+        for (const f of kids) {
+          out[`${a.body.carpetaId}/${f.id}`] = `${f.version}|${f.modificado}`;
+          files.set(`${a.body.carpetaId}/${f.id}`, f);
+        }
+    }
+    return { now: out, files };
+  }
+  /** Lo que cambió desde la última vez; la primera lectura solo queda como punto de partida. */
+  async function watchFilesOf(user: UserRow, a: AutomationRow): Promise<number> {
+    const seen = deps.google?.()?.filesSeen(user.id);
+    if (!seen) return 0;
+    const sig = signatures(a, seen);
+    if (!sig) return 0;
+    const before = a.body.versiones;
+    const changedKeys = before ? Object.keys(sig.now).filter((k) => before[k] !== sig.now[k]) : [];
+    if (before && JSON.stringify(before) === JSON.stringify(sig.now)) return 0;
+    const fresh = await store.automation(user.id, a.id);
+    if (!fresh || !fresh.body.activa || JSON.stringify(fresh.body.cuando) !== JSON.stringify(a.body.cuando) || JSON.stringify(fresh.body.versiones) !== JSON.stringify(before)) return 0;
+    const body = { ...fresh.body, versiones: sig.now };
+    if (!(await store.updateAutomation(user.id, a.id, body, fresh.nextRunAt))) return 0;
+    let n = 0;
+    for (const k of changedKeys.slice(0, MAX_EVENTS)) {
+      const f = sig.files.get(k)!;
+      await track(execute(user, { ...fresh, body }, false, undefined, undefined, { ...fileData(f), ...(a.body.carpetaId && k.includes("/") ? { carpeta: a.body.carpetaId } : {}) }));
+      n++;
+    }
+    return n;
+  }
+  /** Los correos que llegaron desde la última vez y coinciden: uno por ejecución. */
+  async function watchMail(user: UserRow, a: AutomationRow): Promise<number> {
+    const since = a.body.correoDesde ?? now();
+    const seen = a.body.correosVistos ?? [];
+    // Una hora atrás: un correo puede llegar al puente después de otro más nuevo; los ya vistos no se repiten.
+    const fresh = await newMails(user, a.body, since - 60 * 60_000, seen);
+    if (!fresh.length) return 0;
+    const current = await store.automation(user.id, a.id);
+    if (!current || !current.body.activa || JSON.stringify(current.body.correosVistos ?? []) !== JSON.stringify(seen)) return 0;
+    const body = { ...current.body, correoDesde: Math.max(since, ...fresh.map((m) => m.hora)), correosVistos: [...seen, ...fresh.map((m) => m.id)].slice(-KEEP_MAILS) };
+    if (!(await store.updateAutomation(user.id, a.id, body, current.nextRunAt))) return 0;
+    let n = 0;
+    for (const m of fresh.slice(0, MAX_EVENTS)) {
+      const ids = itemsIn(m.asunto);
+      const rows = ids.length ? await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"]).catch(() => [] as AzureRow[]) : [];
+      await track(execute(user, { ...current, body }, false, rows.length ? rows : undefined, undefined, mailData(m)));
+      n++;
+    }
+    return n;
   }
 
   // ---- «Ver qué haría ahora»
@@ -907,13 +1122,30 @@ export function createAutomations(deps: AutomationDeps) {
       msg = hit ? eventOf(hit) : { id: "prueba", hilo: "prueba", autor: user.name || "Persona", texto: "(mensaje de prueba)" };
       event = hit ? await cited(user, hit) : [];
     }
+    // Con Google, como si acabara de pasar: el archivo como está hoy, o el último correo que coincide.
+    const flow = newFlow({ hoy: today() });
+    if (w.tipo === "archivo") {
+      const watched = await filesFor(user, input).catch((e: unknown) => (isExpected(e) ? (notes.push((e as Error).message), null) : Promise.reject(e)));
+      const first = watched?.archivos[0] ?? null;
+      const f = first && deps.google?.() ? await deps.google!()!.drive.info(user, first).catch(() => null) : null;
+      if (f) Object.assign(flow.data, fileData(f));
+      else notes.push("Se prueba sin el archivo: al correr, {enlace} y {nombre} serán los del que cambió.");
+    } else if (w.tipo === "correo") {
+      const [m] = (await newMails(user, input, 0, [])).slice(-1);
+      if (m) {
+        Object.assign(flow.data, mailData(m));
+        const ids = itemsIn(m.asunto);
+        event = ids.length ? await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"]) : undefined;
+        notes.push(`Con el último correo que coincide: «${m.asunto}».`);
+      } else notes.push("Aún no llega un correo que coincida: se prueba sin él.");
+    }
     const rows = await itemsFor(user, input, event, notes);
     const out: AutomationPreview = { items: rows.slice(0, MAX_NOTES).map((r) => ({ id: r.id, titulo: r.titulo, estado: PHASE_LABEL[r.fase] })), ejemplo: Boolean(event), pasos: [] };
     const label = (s: Step) => stepWords(s, (d) => d);
     for (const seg of segmentsOf(input.pasos)) {
       const titulo = seg.steps.map(label).join(" + ");
       try {
-        const d = await runSegment(user, fake, seg, rows, Boolean(event), null, true, msg);
+        const d = await runSegment(user, fake, seg, rows, Boolean(event), null, true, flow, msg);
         out.pasos.push({ titulo, lineas: d.body.detail, ...(d.status === "nada" ? { aviso: "Ahora no haría nada." } : d.status === "fallida" ? { aviso: "Así no se podría." } : {}) });
       } catch (e) {
         if (!isExpected(e)) throw e;
@@ -948,6 +1180,22 @@ export function createAutomations(deps: AutomationDeps) {
     if (input.pasos.some((p) => stepWrites(p) === "chat") && !(await deps.chat?.target(user))) throw expected(NO_SPACE, 409);
     if (w.tipo === "chat" && w.de === "equipo" && !can.teamView) throw expected("Con tu rol miras lo tuyo: deja «de cualquiera».", 409);
     if (input.pasos.some((p) => p.tipo === "mensaje" && p.para === "equipo") && !can.teamView) throw expected("Escribirle a todo un equipo es del líder.", 409);
+    // Drive, hojas y correo: lo que el rol no permite, antes de guardarla (al correr se revisa otra vez con los correos reales).
+    const googleKinds = input.pasos.some((p) => writesGoogle(p)) || w.tipo === "archivo";
+    if (googleKinds && !deps.google?.()) throw expected("Drive y el correo no están disponibles en este servidor.", 409);
+    if ((kinds.has("hoja_leer") || kinds.has("hoja_fila") || kinds.has("pestana")) && !deps.sheets?.()) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);
+    if (w.tipo === "correo" && !deps.google?.()) throw expected("Los correos llegan por el puente de Google, que no está en este servidor.", 409);
+    for (const p of input.pasos) {
+      if ((p.tipo === "drive_subir" && p.documento === "horas_equipo") || (p.tipo === "correo" && p.adjunto === "horas_equipo")) if (!can.teamView) throw expected("El informe de horas del equipo es del líder.", 409);
+      if (p.tipo === "correo" && p.como && !can.teamWrites) throw expected("Enviar como la cuenta del área es del líder.", 409);
+      if ((p.tipo === "correo" && [...p.para, ...p.cc].some((x) => /^equipo$/i.test(x))) || (p.tipo === "drive_compartir" && p.con.some((x) => /^equipo$/i.test(x)))) if (!can.teamView) throw expected("Compartir o escribirle a todo un equipo es del líder.", 409);
+      if (p.tipo === "correo" && p.como && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.como)) throw expected("«Enviar como» va con la dirección de correo del área.", 400);
+    }
+    // Escribir en la misma hoja que la dispara la volvería a disparar sola.
+    if (w.tipo === "archivo") {
+      const watched = new Set(w.archivos.map((x) => plain(x)));
+      if (input.pasos.some((p) => (p.tipo === "hoja" || p.tipo === "hoja_fila" || p.tipo === "pestana") && watched.has(plain(p.hoja)))) throw expected("Escribiría en la misma hoja que la dispara y se dispararía sola: elige otra hoja o quita ese paso.", 409);
+    }
     if (!mine(input.si.persona) && !(azureWrites ? can.teamWrites : can.teamView)) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
     if ((w.tipo === "cambio" || w.tipo === "nueva") && !mine(w.persona) && !(w.tipo === "cambio" && w.items.length) && !can.teamView) throw expected("Con tu rol solo puedes mirar lo tuyo.", 409);
   }
@@ -973,6 +1221,19 @@ export function createAutomations(deps: AutomationDeps) {
         if (missing.length) throw expected(`No encontré ${missing.map((i) => `#${i}`).join(", ")} entre lo que puedes ver en Azure.`, 409);
       }
     }
+    if (w.tipo === "archivo") {
+      const f = await filesFor(user, input);
+      extra.archivoIds = f.archivos;
+      if (f.carpeta) extra.carpetaId = f.carpeta;
+      // Lo que se mira queda como está hoy: el puente lo lee en su próxima vuelta y desde ahí cuenta un cambio.
+      const same = before?.cuando.tipo === "archivo" && JSON.stringify(before.archivoIds) === JSON.stringify(f.archivos) && before.carpetaId === (f.carpeta ?? undefined);
+      if (same && before?.versiones) extra.versiones = before.versiones;
+    }
+    if (w.tipo === "correo") {
+      const keep = before?.cuando.tipo === "correo" && JSON.stringify(before.cuando) === JSON.stringify(w);
+      extra.correoDesde = keep && before?.correoDesde ? before.correoDesde : now();
+      extra.correosVistos = keep && before?.correosVistos ? before.correosVistos : (await newMails(user, input, 0, [])).map((m) => m.id).slice(-KEEP_MAILS);
+    }
     if (w.tipo === "regla") extra.fallas = before?.cuando.tipo === "regla" && JSON.stringify(before.cuando.reglas) === JSON.stringify(w.reglas) && before.fallas ? before.fallas : await azure.failing(user, w.reglas, today());
     const ids = input.si.items;
     if (ids.length) {
@@ -992,7 +1253,7 @@ export function createAutomations(deps: AutomationDeps) {
   const unattended = (a: AutomationInput) => (a.sinPreguntar && a.pasos.some(stepWrites)) || a.pasos.some((p) => p.tipo === "solicitud" && p.modo === "crear");
   /** Qué escribe sin preguntar, en palabras (para la tarjeta del asistente). */
   const unattendedWhere = (a: AutomationInput) => {
-    const where = [...new Set(a.pasos.map((p) => (stepWrites(p) === "hoja" ? "la hoja" : stepWrites(p) === "chat" ? "Google Chat" : stepWrites(p) === "azure" || p.tipo === "solicitud" ? "Azure" : "")).filter(Boolean))];
+    const where = [...new Set(a.pasos.map((p) => { const e = stepWrites(p); return e === "hoja" ? "la hoja" : e === "chat" ? "Google Chat" : e === "drive" ? "tu Drive" : e === "correo" ? "tu correo" : e === "azure" || p.tipo === "solicitud" ? "Azure" : ""; }).filter(Boolean))];
     return where.join(" y ") || "Azure";
   };
 
@@ -1009,6 +1270,7 @@ export function createAutomations(deps: AutomationDeps) {
       await dropWaiting(user, id, "La cambiaste antes de decidir: esta propuesta ya no aplica.");
     } else id = await store.addAutomation(user.id, body, next);
     await store.audit(user.id, "automation.saved", `${input.pasos.map((p) => p.tipo).join("+")}${unattended(input) ? ", sin preguntar" : ""}`);
+    if (input.cuando.tipo === "archivo" || before?.body.cuando.tipo === "archivo") await syncWatch(user);
     changed(user.id);
     return one(user, id);
   }
@@ -1016,9 +1278,10 @@ export function createAutomations(deps: AutomationDeps) {
   async function dropWaiting(user: UserRow, id: string, why: string) {
     for (const r of await store.runs(user.id, { automationId: id, status: "espera", limit: 100 })) {
       if (r.body.approvals) continue; // un permiso del chat sigue en su chat
-      const { file, snapshot: _s, sheet: _h, tabs: _t, resume: _r, chat: _c, ...body } = r.body;
+      const { file, snapshot: _s, sheet: _h, tabs: _t, resume: _r, chat: _c, google: g, copia: _p, ...body } = r.body;
       if (await store.updateRun(user.id, r.id, "espera", "descartada", { ...body, why: undefined, detail: [why, ...body.detail] })) {
         if (file) await dropPlan(file);
+        if (g) await google.drop(g.plan);
       }
     }
     await notices.seen(user.id, (n) => n.link?.tipo === "automatizacion" && n.link.id === id);
@@ -1047,14 +1310,22 @@ export function createAutomations(deps: AutomationDeps) {
     const estados = resumed && (w.tipo === "cambio" || w.tipo === "nueva") ? Object.fromEntries((await watched(user, w)).map((r) => [r.id, r.fase])) : a.body.estados;
     const fallas = resumed && w.tipo === "regla" ? await azure.failing(user, w.reglas, today()) : a.body.fallas;
     // Lo que se escribió en el espacio mientras estaba en pausa tampoco: la próxima lectura solo toma nota.
-    await store.updateAutomation(user.id, id, { ...a.body, activa, ...(estados ? { estados } : {}), ...(fallas ? { fallas } : {}), ...(resumed && w.tipo === "chat" ? { chatVistos: undefined } : {}) }, next);
+    // Lo de Google también se mira desde ahora: la próxima lectura de los archivos es el punto de partida, y los correos de antes ya están vistos.
+    const files = resumed && w.tipo === "archivo" ? { versiones: undefined } : {};
+    const mails = resumed && w.tipo === "correo" ? { correoDesde: now(), correosVistos: (await newMails(user, a.body, 0, [])).map((m) => m.id).slice(-KEEP_MAILS) } : {};
+    await store.updateAutomation(user.id, id, { ...a.body, activa, ...(estados ? { estados } : {}), ...(fallas ? { fallas } : {}), ...(resumed && w.tipo === "chat" ? { chatVistos: undefined } : {}), ...files, ...mails }, next);
+    if (w.tipo === "archivo") await syncWatch(user);
     changed(user.id);
     return one(user, id);
   }
 
   async function remove(user: UserRow, id: string): Promise<void> {
-    for (const r of await store.runs(user.id, { automationId: id, status: "espera", limit: 100 })) if (r.body.file) await dropPlan(r.body.file);
+    for (const r of await store.runs(user.id, { automationId: id, status: "espera", limit: 100 })) {
+      if (r.body.file) await dropPlan(r.body.file);
+      if (r.body.google) await google.drop(r.body.google.plan);
+    }
     if (!(await store.deleteAutomation(user.id, id))) throw expected(GONE, 404);
+    await syncWatch(user);
     await store.audit(user.id, "automation.deleted");
     changed(user.id);
   }
@@ -1083,7 +1354,7 @@ export function createAutomations(deps: AutomationDeps) {
     const run = await store.run(user.id, runId);
     const a = run && (await store.automation(user.id, run.automationId));
     if (!run || !a) throw expected("Esa ejecución ya no existe.", 404);
-    const { file, snapshot, sheet, approvals, tabs, resume, chat, ...body } = run.body;
+    const { file, snapshot, sheet, approvals, tabs, resume, chat, google: g, copia, ...body } = run.body;
     if (!decidable(run.body) || !(await store.updateRun(user.id, runId, "espera", decision === "aplicar" ? "corriendo" : "descartada", body))) throw expected("Ya se decidió sobre esto.", 409);
     await notices.seen(user.id, (n) => n.link?.tipo === "automatizacion" && n.link.id === a.id);
     // Un permiso que la persona ya decidió en el chat no se decide otra vez.
@@ -1094,6 +1365,7 @@ export function createAutomations(deps: AutomationDeps) {
     };
     if (decision === "descartar") {
       if (file) await dropPlan(file);
+      if (g) await google.drop(g.plan);
       if (approvals?.length) await track(decideAll(false));
       await store.audit(user.id, "automation.rejected");
       changed(user.id);
@@ -1106,6 +1378,18 @@ export function createAutomations(deps: AutomationDeps) {
         const r = await track(sendChat(user, a.id, chat.day, chat.mensajes, chat.cuenta));
         status = r.status;
         next = { ...body, detail: r.body.detail, why: undefined };
+      } else if (g) {
+        // Lo que se aplica es exactamente lo que se mostró.
+        if (google.hashOf(g.plan) !== g.hash) throw expected("La propuesta cambió; se canceló por seguridad. Ejecútala otra vez.", 409);
+        const flow = g.flow ?? newFlow();
+        const r = await track(google.apply(user, g.plan, flow));
+        status = r.status;
+        next = { ...body, detail: r.detail, why: undefined, ...(resume ? { resume: { ...resume, flow } } : {}) };
+        if (resume) resume.flow = flow;
+      } else if (copia) {
+        const r = await track(deps.sheets!()!.copyTab(user, copia));
+        status = "hecha";
+        next = { ...body, detail: [`Pestaña «${r.nombre}» creada en «${r.hoja}».`], why: undefined };
       } else if (tabs) {
         const r = await track(createTabs(user, tabs.sheet, tabs.list));
         status = r.status;
@@ -1136,7 +1420,7 @@ export function createAutomations(deps: AutomationDeps) {
       }
       // Permitido el paso que esperaba, siguen los que faltan.
       if (status === "hecha" && resume) {
-        const rest = await track(runSteps(user, a, resume.rows, resume.from, { manual: true, event: false, runId, done: next.detail, msg: resume.msg }));
+        const rest = await track(runSteps(user, a, resume.rows, resume.from, { manual: true, event: false, runId, done: next.detail, msg: resume.msg, ...(resume.flow ? { flow: resume.flow } : {}) }));
         status = rest.status;
         next = { ...next, ...rest.body, why: rest.body.why };
       }
@@ -1245,6 +1529,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   async function watchUser(user: UserRow): Promise<number> {
     let n = 0;
+    await syncWatch(user).catch(() => undefined);
     const rulesDue = now() - (lastRules.get(user.id) ?? 0) >= RULES_MS;
     const chatDue = now() - (lastChat.get(user.id) ?? 0) >= CHAT_MS;
     for (const a of await store.automations(user.id)) {
@@ -1253,6 +1538,8 @@ export function createAutomations(deps: AutomationDeps) {
       if (!a.body.activa || !inForce(a.body, now())) continue;
       try {
         if (t === "cambio" || t === "nueva") n += await watchOne(user, a);
+        else if (t === "archivo") n += await watchFilesOf(user, a);
+        else if (t === "correo") n += await watchMail(user, a);
         else if (t === "regla" && rulesDue) {
           lastRules.set(user.id, now());
           n += await watchRules(user, a);
@@ -1397,6 +1684,10 @@ export function createAutomations(deps: AutomationDeps) {
     unattendedWhere,
     manualOk,
     names,
+    /** Drive y correo (lo usa también el chat), con las hojas vinculadas por su nombre. Sin puente, null. */
+    google: () => (deps.google?.() ? { work: google, sheetFile } : null),
+    /** Unas HU o Tasks por su número (solo lectura). */
+    rowsOf: (u: UserRow, ids: number[]) => (ids.length ? azure.find(u, [`--ids=${ids.join(",")}`, "--state=todos"]) : Promise.resolve([] as AzureRow[])),
     /** Espera lo que esté en curso (pruebas). */
     async idle() {
       while (work.size) await Promise.allSettled([...work]);

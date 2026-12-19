@@ -26,6 +26,7 @@ import { cliError } from "./linky/cliError.js";
 import { editEvidence } from "./linky/evidenceEdit.js";
 import type { Connectors } from "./linky/connectors.js";
 import { createHoursReports, type HoursReports } from "./linky/hoursReport.js";
+import { teamOf } from "./linky/access.js";
 import { uncertainWrites } from "./linky/uncertain.js";
 import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
@@ -89,7 +90,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat">> & { /** Google Chat simulado: el enlace, el navegador de la cuenta del área y la Chat API. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null; googleFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat" | "hoursOf">> & { /** Google Chat simulado: el enlace, el navegador de la cuenta del área y la Chat API. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null; googleFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -136,6 +137,9 @@ export function registerRoutes(
     workspaceFor: (u) => workspaces.forUser(u),
     log: app.log,
     sheets: () => sheets,
+    // Drive y correo van por el mismo puente que las hojas: donde no hay hojas, tampoco hay Drive.
+    google: () => (sheets ? { drive: google.drive, watchFiles: google.puente.watchFiles, filesSeen: google.puente.filesSeen } : undefined),
+    hoursOf: async (u, team) => (team ? hours.team(await teamOf(store, u), (x) => workspaces.forUser(x), {}) : hours.person(u, workspaces.forUser(u), {})),
     async runChat(u, conversationId, text) {
       const said = await scheduledTurn(u, conversationId, { kind: "message", text, attachments: [] });
       return { said, waiting: (await store.pendingApprovals(u.id, conversationId)).length };

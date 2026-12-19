@@ -20,7 +20,8 @@ import type { Live } from "./live.js";
 import { nextRun } from "./when.js";
 
 type Icon = (typeof TEMPLATE_ICONS)[number];
-type Factory = { id: string; icono: Icon; titulo: string; texto: string; leader?: boolean; ai?: boolean; multi?: boolean; /** Lee el espacio: solo si la cuenta del área está conectada. */ chat?: boolean; draft: AutomationDraft };
+/** `pide`: lo que la persona pone al usarla (la carpeta de Drive o la hoja que se mira); en el borrador va vacío. `persona`: solo para quien no lidera (el líder tiene la suya). */
+type Factory = { id: string; icono: Icon; titulo: string; texto: string; leader?: boolean; persona?: boolean; ai?: boolean; multi?: boolean; /** Lee el espacio: solo si la cuenta del área está conectada. */ chat?: boolean; pide?: Array<"carpeta" | "hoja">; draft: AutomationDraft };
 
 const week = { tipo: "semanal" as const, dias: [1, 2, 3, 4, 5], saltarFestivos: true };
 const GONE = "Esa plantilla ya no existe.";
@@ -235,7 +236,91 @@ export const FACTORY: Factory[] = [
     leader: true,
     draft: { nombre: "Revisión Azure del equipo", cuando: { ...week, hora: "08:00" }, pasos: [{ tipo: "revision" }] },
   },
+  // ---- Drive, hojas y correo: la versión de cada persona y, cuando aplica, la del líder
+  {
+    id: "informe-horas-drive",
+    icono: "folder",
+    titulo: "Mi informe de horas a una carpeta de Drive",
+    texto: "Cada viernes, tu informe de horas del sprint en PDF, en la carpeta que digas.",
+    persona: true,
+    pide: ["carpeta"],
+    draft: { nombre: "Mi informe de horas a Drive", cuando: { tipo: "semanal", dias: [5], hora: "16:00", saltarFestivos: true }, pasos: [{ tipo: "drive_subir", documento: "horas", formato: "pdf", carpeta: "", nombre: "" }, { tipo: "recordar", texto: "Tu informe de horas quedó en Drive: {enlace}" }] },
+  },
+  {
+    id: "informe-horas-equipo",
+    icono: "folder",
+    titulo: "Informe semanal de horas del equipo a una carpeta de Drive",
+    texto: "Cada viernes, las horas de cada persona de tu equipo en Excel, en la carpeta del equipo, y te deja el enlace.",
+    leader: true,
+    pide: ["carpeta"],
+    draft: { nombre: "Informe de horas del equipo a Drive", cuando: { tipo: "semanal", dias: [5], hora: "16:00", saltarFestivos: true }, pasos: [{ tipo: "drive_subir", documento: "horas_equipo", formato: "xlsx", carpeta: "", nombre: "" }, { tipo: "recordar", texto: "El informe de horas del equipo quedó en Drive: {enlace}" }] },
+  },
+  {
+    id: "plan-al-entregar",
+    icono: "sheet",
+    titulo: "Actualizar el plan del área al entregar una Task",
+    texto: "Cuando entregas una Task, Linky pone al día tu pestaña del plan del área (su semana queda en terminado).",
+    draft: { nombre: "Actualizar el plan al entregar", cuando: { tipo: "cambio", objeto: "task", persona: "yo", items: [], a: "entregado" }, pasos: [{ tipo: "plan" }] },
+  },
+  {
+    id: "plan-equipo-al-entregar",
+    icono: "sheet",
+    titulo: "Marcar en la hoja del equipo lo que entregan",
+    texto: "Cuando alguien de tu equipo entrega una Task, en la fila con su número pone «Entregada» en la hoja que digas.",
+    leader: true,
+    pide: ["hoja"],
+    draft: { nombre: "Marcar lo que entrega el equipo", cuando: { tipo: "cambio", objeto: "task", persona: "equipo", items: [], a: "entregado" }, pasos: [{ tipo: "hoja", hoja: "", pestana: "", buscar: { columna: "Task", contiene: "{numero}" }, poner: [{ columna: "Estado", valor: "Entregada" }] }] },
+  },
+  {
+    id: "evidencia-drive",
+    icono: "folder",
+    titulo: "Guardar la evidencia de cada Task entregada en Drive",
+    texto: "Cuando entregas una Task, su evidencia queda en PDF en la carpeta que digas y el enlace en un comentario de la Task.",
+    persona: true,
+    pide: ["carpeta"],
+    draft: { nombre: "Evidencia de mis Tasks a Drive", cuando: { tipo: "cambio", objeto: "task", persona: "yo", items: [], a: "entregado" }, pasos: [{ tipo: "drive_subir", documento: "evidencia", formato: "pdf", carpeta: "", nombre: "" }, { tipo: "comentar", texto: "Evidencia en Drive: {enlace}" }] },
+  },
+  {
+    id: "evidencia-equipo-drive",
+    icono: "folder",
+    titulo: "Guardar la evidencia de lo que entrega el equipo en Drive",
+    texto: "Cuando alguien de tu equipo entrega una Task, su evidencia queda en PDF en la carpeta del equipo.",
+    leader: true,
+    pide: ["carpeta"],
+    draft: { nombre: "Evidencia del equipo a Drive", cuando: { tipo: "cambio", objeto: "task", persona: "equipo", items: [], a: "entregado" }, pasos: [{ tipo: "drive_subir", documento: "evidencia", formato: "pdf", carpeta: "", nombre: "" }] },
+  },
+  {
+    id: "hoja-cambio",
+    icono: "bell",
+    titulo: "Avisarme cuando cambie una hoja",
+    texto: "Cuando alguien cambie la hoja o el archivo que digas, te avisa con su enlace.",
+    pide: ["hoja"],
+    draft: { nombre: "Avisarme cuando cambie la hoja", cuando: { tipo: "archivo", archivos: [], carpeta: "" }, pasos: [{ tipo: "recordar", texto: "Cambió «{nombre}»: {enlace}" }] },
+  },
+  {
+    id: "hoja-cambio-equipo",
+    icono: "chat",
+    titulo: "Avisarle a mi equipo cuando cambie una hoja",
+    texto: "Cuando cambie la hoja que digas, le escribe a tu equipo con su enlace.",
+    leader: true,
+    multi: true,
+    pide: ["hoja"],
+    draft: { nombre: "Avisar al equipo cuando cambie la hoja", cuando: { tipo: "archivo", archivos: [], carpeta: "" }, pasos: [{ tipo: "mensaje", para: "equipo", texto: "Cambió «{nombre}»: {enlace}" }] },
+  },
 ];
+
+/** Pone en el borrador de una plantilla la carpeta o la hoja que pide (donde va vacía). */
+export function withGaps(draft: AutomationDraft, extra: { carpeta?: string; hoja?: string }): AutomationDraft {
+  const c = extra.carpeta?.trim(), h = extra.hoja?.trim();
+  const cuando = draft.cuando.tipo === "archivo" && h && !draft.cuando.archivos?.length && !draft.cuando.carpeta ? { ...draft.cuando, archivos: [h] } : draft.cuando;
+  const pasos = draft.pasos.map((p) => {
+    const q = { ...p } as Record<string, unknown>;
+    for (const k of ["carpeta", "padre"]) if (c && k in q && q[k] === "" && (p.tipo === "drive_subir" || p.tipo === "drive_mover" || p.tipo === "drive_carpeta")) q[k] = c;
+    if (h && "hoja" in q && q.hoja === "") q.hoja = h;
+    return q as typeof p;
+  });
+  return { ...draft, cuando, pasos };
+}
 
 const FACTORY_PREFIX = "fabrica:";
 const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
@@ -256,7 +341,7 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   /** La de fábrica que esta persona puede usar (por su rol, el modo del servidor y si hay IA). */
   function factoryFor(u: UserRow, area: boolean) {
     const can = roleCan(u.role);
-    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)) && (!f.chat || area));
+    return FACTORY.filter((f) => (!f.leader || can.teamView) && (!f.persona || !can.teamView) && (!f.multi || deps.tenancy === "multi") && (!f.ai || Boolean(deps.ai.model)) && (!f.chat || area));
   }
 
   /** Su equipo: a quien tiene a cargo; un admin, a todas las personas. */
@@ -280,8 +365,9 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
     }
     const area = Boolean(await deps.area?.()?.ready());
     const out: AutomationTemplate[] = factoryFor(u, area).map((f) => {
-      const draft = automationSchema.parse(f.draft);
-      return { id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta: gaps(draft), usada: used.has(`${FACTORY_PREFIX}${f.id}`) };
+      // La que pide una carpeta o una hoja no está completa hasta que la persona la pone.
+      const falta = f.pide?.length ? [...f.pide] : gaps(automationSchema.parse(f.draft));
+      return { id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta, usada: used.has(`${FACTORY_PREFIX}${f.id}`) };
     });
     for (const t of mine) out.push({ id: t.id, origen: "mia", titulo: t.body.titulo, texto: t.body.texto, icono: t.body.icono as Icon, draft: t.body.draft, compartida: t.body.compartida, falta: gaps(t.body.draft), usada: used.has(t.id) });
     // Solo vale lo que compartió quien sigue siendo su líder (o un admin).
@@ -307,16 +393,18 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   }
 
   /** La automatización que crea, con lo que faltaba. */
-  async function draftFor(u: UserRow, id: string, extra: { dia?: string; hora?: string } = {}): Promise<{ template: AutomationTemplate; input: AutomationInput }> {
+  async function draftFor(u: UserRow, id: string, extra: { dia?: string; hora?: string; carpeta?: string; hoja?: string } = {}): Promise<{ template: AutomationTemplate; input: AutomationInput }> {
     const template = await find(u, id);
-    const base = automationSchema.parse(template.draft);
-    if (template.falta.length && !(extra.dia && extra.hora)) throw expected("Di el día y la hora en que debe correr.", 409);
+    if (template.falta.includes("carpeta") && !extra.carpeta?.trim()) throw expected("Di la carpeta de Drive (su enlace) donde va.", 409);
+    if (template.falta.includes("hoja") && !extra.hoja?.trim()) throw expected("Di qué hoja o archivo de Drive (su nombre o enlace).", 409);
+    const base = automationSchema.parse(withGaps(template.draft, extra));
+    if (template.falta.includes("dia") && !(extra.dia && extra.hora)) throw expected("Di el día y la hora en que debe correr.", 409);
     const cuando = base.cuando.tipo === "una_vez" && extra.dia && extra.hora ? { ...base.cuando, dia: extra.dia, hora: extra.hora } : base.cuando.tipo !== "una_vez" && extra.hora && "hora" in base.cuando ? { ...base.cuando, hora: extra.hora } : base.cuando;
     return { template, input: automationSchema.parse({ ...base, cuando, activa: true }) };
   }
 
   /** La automatización de la persona, suya y ligada a la plantilla: la que revisó en el editor o la plantilla tal cual. */
-  async function use(u: UserRow, id: string, extra: { dia?: string; hora?: string; draft?: AutomationInput } = {}) {
+  async function use(u: UserRow, id: string, extra: { dia?: string; hora?: string; carpeta?: string; hoja?: string; draft?: AutomationInput } = {}) {
     const input = extra.draft ? (await find(u, id), extra.draft) : (await draftFor(u, id, extra)).input;
     const a = await automations.save(u, input, undefined, id);
     await store.audit(u.id, "template.used", id.startsWith(FACTORY_PREFIX) ? id : "propia o compartida");
@@ -418,4 +506,4 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
 }
 
 /** El ícono que le toca a una plantilla guardada desde una automatización. */
-const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", google_chat: "chat", revisar_persona: "chat", sin_tasks: "bell", informe_horas: "clock", cerrar_listas: "check", crear_sprint: "boards", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards" };
+const ICON_OF: Partial<Record<StepKind, Icon>> = { recordar: "bell", mensaje: "chat", pedido: "chat", solicitud: "inbox", hoja: "sheet", revision: "check", google_chat: "chat", revisar_persona: "chat", sin_tasks: "bell", informe_horas: "clock", cerrar_listas: "check", crear_sprint: "boards", plan: "sheet", pestanas: "sheet", entregar: "check", estado: "boards", crear_task: "boards", crear_hu: "boards", clonar_hu: "boards", hoja_leer: "sheet", hoja_fila: "sheet", pestana: "sheet", drive_crear: "folder", drive_copiar: "folder", drive_mover: "folder", drive_renombrar: "folder", drive_compartir: "folder", drive_subir: "folder", drive_buscar: "folder", drive_carpeta: "folder", correo: "mail" };
