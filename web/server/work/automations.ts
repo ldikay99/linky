@@ -1187,7 +1187,7 @@ export function createAutomations(deps: AutomationDeps) {
     if (w.tipo === "correo" && !deps.google?.()) throw expected("Los correos llegan por el puente de Google, que no está en este servidor.", 409);
     for (const p of input.pasos) {
       if ((p.tipo === "drive_subir" && p.documento === "horas_equipo") || (p.tipo === "correo" && p.adjunto === "horas_equipo")) if (!can.teamView) throw expected("El informe de horas del equipo es del líder.", 409);
-      if (p.tipo === "correo" && p.como && !can.teamWrites) throw expected("Enviar como la cuenta del área es del líder.", 409);
+      if (p.tipo === "correo" && p.como && !can.teamWrites) throw expected("Enviar como la dirección del área es del líder.", 409);
       if ((p.tipo === "correo" && [...p.para, ...p.cc].some((x) => /^equipo$/i.test(x))) || (p.tipo === "drive_compartir" && p.con.some((x) => /^equipo$/i.test(x)))) if (!can.teamView) throw expected("Compartir o escribirle a todo un equipo es del líder.", 409);
       if (p.tipo === "correo" && p.como && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.como)) throw expected("«Enviar como» va con la dirección de correo del área.", 400);
     }

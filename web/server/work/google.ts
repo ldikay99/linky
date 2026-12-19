@@ -5,7 +5,7 @@
  *
  * Por rol: cada persona comparte y escribe a su líder y a sus compañeros del área (y responde a quien le escribió); el líder,
  * además, a su equipo y fuera de él (eso siempre pregunta, salvo que lo autorizara al crearla), arma el informe de su equipo y
- * envía como la cuenta del área.
+ * envía como la dirección del área (la que tiene en «Enviar como» de Gmail).
  */
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
@@ -306,7 +306,7 @@ export function googleWork(deps: GoogleDeps) {
         break;
       }
       case "correo": {
-        if (s.como && !can.teamWrites) throw expected("Enviar como la cuenta del área es del líder.", 409);
+        if (s.como && !can.teamWrites) throw expected("Enviar como la dirección del área es del líder.", 409);
         if (s.adjunto === "horas_equipo" && !can.teamView) throw expected("El informe de horas del equipo es del líder.", 409);
         const per = usesItem(`${s.asunto} ${s.cuerpo}`) || s.adjunto === "evidencia";
         const list = per && rows.length ? rows.slice(0, MAX_ITEMS) : [undefined];

@@ -246,7 +246,7 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   /** Una carpeta dentro de otra (si ya hay una con ese nombre, se usa esa). */
   z.object({ tipo: z.literal("drive_carpeta"), padre: fileRef, nombre: text(200) }),
   // ---- Correo
-  /** Un correo desde el Gmail de quien la creó (el líder, también como la cuenta del área), con un adjunto que arma Linky. */
+  /** Un correo desde el Gmail de quien la creó (el líder, también como la dirección del área), con un adjunto que arma Linky. */
   z.object({
     tipo: z.literal("correo"),
     /** lider, equipo (líder), su_persona, remitente (quien escribió el correo que la disparó) o correos. */
