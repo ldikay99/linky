@@ -129,7 +129,7 @@ export function roleText(r: RoleInfo): string {
   const team = r.role === "lider" ? [r.aCargo.length ? `las personas a su cargo (${list(r.aCargo)})` : "", tag].filter(Boolean).join(" y ") : "";
   const who =
     r.role === "lider"
-      ? `Su equipo: ${team || "aún sin personas a cargo ni etiqueta en Linky (el admin los pone en Personas)"}.${r.etiqueta ? "" : " Sin etiqueta de equipo, lo que solo lleva su etiqueta no cuenta como de su equipo al escribir."}`
+      ? `Su equipo: ${team || "aún sin personas a cargo ni etiqueta en Linky; para buscar lo suyo, filtra por la etiqueta con su nombre"}. Escribir no depende de su equipo: cambia, asigna y cierra lo que su token pueda cambiar en Azure.`
       : `Su equipo son todas las personas del área${tag ? `; ${tag} es lo de su propio equipo` : ""}.`;
   return `Rol en Linky: ${r.role === "lider" ? "líder" : r.role}. ${who} Ella cierra las HU y Tasks de su equipo (las que están en Entregado esperan su cierre), crea HU, asigna y maneja los sprints; no necesita pedírselo a nadie.${r.lider ? ` Su líder: ${r.lider}.` : ""}`;
 }

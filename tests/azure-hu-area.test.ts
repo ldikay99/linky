@@ -165,11 +165,12 @@ describe("un líder crea HU con el formato del área para alguien de su equipo",
     expect(made.fields).toMatchObject({ "System.AssignedTo": CARLA.uniqueName, "System.Tags": "LUIS MORA; AD", "System.Parent": 9001 });
   });
 
-  it("si sus HU llevan la etiqueta de otro líder, lo dice; con su etiqueta pedida, va con la suya", async () => {
+  it("si sus HU llevan la etiqueta de otro líder, la crea con esa y lo dice; con su etiqueta pedida, va con la suya", async () => {
     const { preview, creates } = await setup(LIDER_ANA);
     const p = await preview({ accion: "crear_hu", titulo: "Afinamiento de consultas", descripcion: "Mejorar tiempos.", ceco: "421", persona: CARLA.uniqueName });
-    expect(p.steps).toEqual([]);
-    expect(p.blockers.join(" ")).toMatch(/Carla Ruiz trabaja con la etiqueta «LUIS MORA» \(la de sus HU en FSW_ADMINISTRACIÓN_DE_BASES.*no con la tuya \(«ANA ROJAS»\)/);
+    expect(p.blockers).toEqual([]);
+    expect(creates(p)[0].fields["System.Tags"]).toBe("LUIS MORA; AD");
+    expect(p.avisos.join(" ")).toMatch(/Carla Ruiz trabaja con la etiqueta «LUIS MORA» \(la de sus HU en FSW_ADMINISTRACIÓN_DE_BASES.*no con la tuya \(«ANA ROJAS»\): la HU va con «LUIS MORA»/);
     const q = await preview({ accion: "crear_hu", titulo: "Afinamiento de consultas", descripcion: "Mejorar tiempos.", ceco: "421", persona: CARLA.uniqueName, etiquetas: ["ANA ROJAS"] });
     expect(q.blockers).toEqual([]);
     expect(creates(q)[0].fields["System.Tags"]).toBe("ANA ROJAS; AD");

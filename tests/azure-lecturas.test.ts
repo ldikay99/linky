@@ -41,12 +41,12 @@ describe("etiqueta de equipo de un líder sin etiqueta puesta", () => {
     expect(teamTagOf({ role: "usuario", team: [], leaderTags: ["PERSONA DEMO"] }, YO)).toBeUndefined();
   });
 
-  it("con ella escribe en lo de su equipo; sin ninguna, el bloqueo dice que le falta y quién la pone", () => {
+  it("un líder escribe con o sin etiqueta; un usuario, solo en lo suyo", () => {
     const item = { "System.AssignedTo": AJENA, "System.Tags": "PERSONA DEMO" };
     expect(outOfScope(SIN_ETIQUETA, YO, 1, item)).toBeNull();
-    // Sin etiqueta puesta ni del área: basta que el item lleve la que lo nombra (solo con su token).
+    // Solo con su token: nada lo bloquea por etiqueta ni equipo (Azure decide).
     expect(outOfScope({ role: "lider", team: [] }, YO, 1, item)).toBeNull();
-    expect(outOfScope({ role: "lider", team: [] }, YO, 1, { ...item, "System.Tags": "OTRO LIDER" })).toMatch(/no tienes etiqueta de equipo en Linky \(el admin la pone en Personas\)/);
+    expect(outOfScope({ role: "lider", team: [] }, YO, 1, { ...item, "System.Tags": "OTRO LIDER" })).toBeNull();
     expect(outOfScope({ role: "usuario", team: [] }, YO, 1, item)).toMatch(/solo cambias lo que está asignado a ti/);
   });
 

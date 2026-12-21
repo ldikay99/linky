@@ -5,10 +5,9 @@
  * La web lo fija por persona y lo pasa al CLI en la variable LINKY_ACCESS (el modelo no la puede tocar):
  * - usuario: escribe solo en lo asignado a su usuario de Azure; no cierra y crea HU solo en los proyectos donde tiene el
  *   permiso «Puedo crear HU» (`huProjects`, ver huPermission.ts).
- * - lider: además, en lo de su equipo, y puede crear HU (propias o para su equipo) y cerrar. Su equipo es lo que lleva su
- *   etiqueta (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo. Sin etiqueta
- *   puesta, la suya es la única etiqueta de líder del área que nombra a la persona o, si no hay, la del item que la
- *   nombra (ver teamTagOf): basta su token.
+ * - lider: escribe, asigna y cierra lo que su token puede cambiar en Azure (Azure decide), y crea HU. Su equipo (lo que
+ *   lleva su etiqueta, p. ej. «DAVIS DIAZ», o lo de las personas a su cargo) solo sirve para filtrar «lo de mi equipo» y
+ *   para etiquetar lo que crea; nunca bloquea. Sin etiqueta puesta, ver teamTagOf.
  * - admin y owner: lo mismo que un líder, con lo de todas las personas.
  *
  * Sin LINKY_ACCESS (CLI y MCP locales) no hay alcance: rigen el perfil y el PAT de la persona.
@@ -164,21 +163,13 @@ const rawTags = (v: unknown) =>
     .split(";")
     .map((t) => t.trim())
     .filter(Boolean);
-const NO_TAG = "no tienes etiqueta de equipo en Linky (el admin la pone en Personas)";
 
 /** Por qué este item queda fuera del alcance (null: se puede escribir). */
 export function outOfScope(scope: WriteScope, me: Identity, id: number, fields: Record<string, unknown>): string | null {
+  // Líder, admin y owner: lo que su token puede cambiar en Azure; Azure decide. Linky no les pone un equipo encima.
+  if (scope.role !== "usuario") return null;
   const assignee = assigneeOf(fields["System.AssignedTo"]);
-  if (seesEveryone(scope) || samePerson(assignee, me)) return null;
-  if (scope.role !== "usuario") {
-    const tag = teamTagOf(scope, me, fields["System.Tags"]);
-    if (tag && tagsOf(fields).includes(norm(tag))) return null;
-    const team = new Set(scope.team.map(norm));
-    if (assignee?.uniqueName && team.has(norm(assignee.uniqueName))) return null;
-    return tag
-      ? `#${id} está asignado a ${who(assignee)} y no lleva tu etiqueta (${tag}): solo cambias lo tuyo y lo de tu equipo.`
-      : `#${id} está asignado a ${who(assignee)}, que no está a tu cargo, y ${NO_TAG}: solo cambias lo tuyo y lo de tu equipo.`;
-  }
+  if (samePerson(assignee, me)) return null;
   return `#${id} está asignado a ${who(assignee)}: solo cambias lo que está asignado a ti.`;
 }
 
@@ -207,23 +198,19 @@ export function writeProblem(
   if (typeof state === "string" && CLOSE_STATE.test(stateBase(state)) && !canClose(scope)) return `cerrar (${state}) lo hace el líder del equipo.`;
   if (op.kind === "create") {
     if (HU_TYPE.test(op.type) && scope.role === "usuario" && !huPlaceIn(scope.huProjects, op.where)) return HU_BY_LEADER;
-    return assignProblem(scope, me, op.patch, { "System.Tags": fieldIn(op.patch, "System.Tags") });
+    return assignProblem(scope, me, op.patch);
   }
   const outside = outOfScope(scope, me, op.id, op.fields);
   if (outside) return outside;
   const was = assigneeOf(op.fields["System.AssignedTo"]);
   const now = assigneeOf(fieldIn(op.patch, "System.AssignedTo"));
   if (now && samePerson(was, now)) return null;
-  return assignProblem(scope, me, op.patch, { "System.Tags": fieldIn(op.patch, "System.Tags") ?? op.fields["System.Tags"] });
+  return assignProblem(scope, me, op.patch);
 }
 
-/** A quién puede asignar: un usuario, a sí mismo; un líder, a sí mismo o a su equipo (a su cargo, o con su etiqueta en el item). */
-function assignProblem(scope: WriteScope, me: Identity, patch: Patch, tags: Record<string, unknown>): string | null {
+/** A quién puede asignar: un usuario, a sí mismo; líder, admin y owner, a quien sea (Azure decide). */
+function assignProblem(scope: WriteScope, me: Identity, patch: Patch): string | null {
   const assigned = assigneeOf(fieldIn(patch, "System.AssignedTo"));
-  if (!assigned || seesEveryone(scope) || samePerson(assigned, me)) return null;
-  if (scope.role === "usuario") return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
-  if (!assigned.uniqueName || scope.team.some((e) => norm(e) === norm(assigned.uniqueName))) return null;
-  const tag = teamTagOf(scope, me, tags["System.Tags"]);
-  if (tag && tagsOf(tags).includes(norm(tag))) return null;
-  return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${tag ? ` (${tag})` : ` (${NO_TAG})`}.`;
+  if (!assigned || scope.role !== "usuario" || samePerson(assigned, me)) return null;
+  return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
 }

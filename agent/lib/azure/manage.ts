@@ -776,8 +776,8 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     const forTeam = Boolean(a.si_no_esta) || Boolean(plan && !plan.leaderTag);
     const mine = scope?.role === "lider" ? teamTagOf(scope, me) : undefined;
     if (plan?.leaderTag && mine && plain(plan.leaderTag) !== plain(mine) && who && !samePerson(who, me) && !scope?.team.some((e) => plain(e) === plain(who.uniqueName ?? ""))) {
-      throw new Blocked(
-        `${nameOf(who)} trabaja con la etiqueta «${plan.leaderTag}» (${plan.leaderOrigen ?? "la que indicaste"}), no con la tuya («${mine}»): su HU la crea ese líder o un admin. Si de verdad es de tu equipo, dilo y va con tu etiqueta.`,
+      avisos.push(
+        `${nameOf(who)} trabaja con la etiqueta «${plan.leaderTag}» (${plan.leaderOrigen ?? "la que indicaste"}), no con la tuya («${mine}»): la HU va con «${plan.leaderTag}». Si es de tu equipo, dilo y va con la tuya.`,
       );
     }
     warnTitle(title, project);

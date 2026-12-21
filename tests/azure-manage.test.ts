@@ -150,19 +150,23 @@ describe("gestionar: líder y admin", () => {
     // «yo»: a quien tiene la credencial. Sin `si_no_esta`, no encontrarla sigue bloqueando.
     expect((await preview({ ...base, persona: "ana@linky.local", si_no_esta: "yo" })).mostrarAlUsuario[0]).toMatch(/asignada a Persona Demo/);
     expect((await preview({ ...base, persona: "ana@linky.local", si_no_esta: undefined })).blockers[0]).toMatch(/No encontré a «ana@linky.local» en Azure/);
-    // Está en Azure pero fuera de su equipo (sin etiqueta con qué verla): tampoco se le asigna.
+    // Está en Azure aunque no esté a su cargo ni lleve su etiqueta: un líder igual se la asigna (basta su token).
     const { preview: untagged } = await setup({ role: "lider", team: [] });
     const outside = await untagged({ ...base, persona: "Responsable Demo" });
-    expect(outside.avisos).toContain("Responsable Demo está en Azure pero no figura en tu equipo: la HU queda sin asignar.");
+    expect(outside.blockers).toEqual([]);
+    expect(outside.mostrarAlUsuario[0]).toMatch(/asignada a Responsable Demo/);
     expect(az.items.size).toBeGreaterThan(0);
   });
 
-  it("no asigna a alguien fuera de su equipo, ni cambia lo ajeno", async () => {
+  it("un líder cambia y asigna lo de cualquiera que su token pueda cambiar; un usuario, solo lo suyo", async () => {
     const { az, preview } = await setup(LIDER);
     az.items.get(4103)!.fields["System.AssignedTo"] = AJENA;
-    expect((await preview({ accion: "cambiar", ids: [4103], estado: "en_curso" })).blockers[0]).toMatch(/Fuera de tu alcance/);
+    expect((await preview({ accion: "cambiar", ids: [4103], estado: "en_curso" })).blockers).toEqual([]);
     const { preview: solo } = await setup({ ...LIDER, team: [] });
-    expect((await solo({ accion: "cambiar", ids: [4102], persona: "responsable.demo@ejemplo.com" })).blockers[0]).toMatch(/no es de tu equipo/);
+    expect((await solo({ accion: "cambiar", ids: [4102], persona: "responsable.demo@ejemplo.com" })).blockers).toEqual([]);
+    const { az: az2, preview: usuario } = await setup({ role: "usuario", team: [] });
+    az2.items.get(4103)!.fields["System.AssignedTo"] = AJENA;
+    expect((await usuario({ accion: "cambiar", ids: [4103], estado: "en_curso" })).blockers[0]).toMatch(/Fuera de tu alcance/);
   });
 
   it("clona una HU con sus Tasks al sprint siguiente: sin avance, sin entrega real y cada una en su día hábil", async () => {

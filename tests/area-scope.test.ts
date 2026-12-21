@@ -54,16 +54,15 @@ describe("alcance: quién cuenta como suyo o de su equipo", () => {
     expect(parseScope("{roto")).toEqual({ role: "usuario", team: [] });
   });
 
-  it("usuario: solo lo asignado a él; líder: además su etiqueta (sin tildes ni mayúsculas) y los correos de su equipo", () => {
+  it("usuario: solo lo asignado a él; líder, admin y owner: lo que su token puede cambiar (Linky no los recorta)", () => {
     const mine = { "System.AssignedTo": { ...ME, id: "me" } };
     const tagged = { "System.AssignedTo": OTHER, "System.Tags": "Equipo Datos; DAVIS DIAZ" };
     const teamMate = { "System.AssignedTo": "Ana Pérez <ANA@ejemplo.com>" };
     const unassigned = { "System.Tags": "Equipo Datos" };
     expect(outOfScope(USUARIO, ME, 1, mine)).toBeNull();
     for (const f of [tagged, teamMate, unassigned]) expect(outOfScope(USUARIO, ME, 1, f)).toMatch(/solo cambias lo que está asignado a ti/);
-    for (const f of [mine, tagged, teamMate]) expect(outOfScope(LIDER, ME, 1, f)).toBeNull();
-    expect(outOfScope(LIDER, ME, 1, unassigned)).toMatch(/lo tuyo y lo de tu equipo/);
-    expect(outOfScope(LIDER, ME, 1, { "System.AssignedTo": OTHER, "System.Tags": "OTRO LIDER" })).toMatch(/no lleva tu etiqueta/);
+    for (const f of [mine, tagged, teamMate, unassigned, { "System.AssignedTo": OTHER, "System.Tags": "OTRO LIDER" }]) expect(outOfScope(LIDER, ME, 1, f)).toBeNull();
+    expect(outOfScope({ role: "lider", team: [] }, ME, 1, { "System.AssignedTo": OTHER })).toBeNull();
     for (const s of [ADMIN, OWNER]) for (const f of [mine, tagged, teamMate, unassigned]) expect(outOfScope(s, ME, 1, f)).toBeNull();
   });
 });
@@ -107,7 +106,7 @@ describe("alcance al escribir en Azure", () => {
     await expect(createHttpAzureClient({ organizationUrl: DEMO_ORG, project: "Proyecto Anexo", pat: "doble" }, az.fetch).createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU ajena" }])).rejects.toThrow(/crea tu líder/);
   });
 
-  it("líder: escribe y cierra lo de su equipo (su etiqueta), cierra HU y crea HU; lo ajeno sigue bloqueado", async () => {
+  it("líder: escribe y cierra lo de su equipo y lo de otros (Azure decide), cierra HU y crea HU", async () => {
     setWriteScope(LIDER);
     const { az, ctx, client, assign } = setup();
     assign(4102, OTHER, "Equipo Datos; DAVIS DIAZ");
@@ -121,14 +120,15 @@ describe("alcance al escribir en Azure", () => {
     expect((await previewTaskUpdate({ id: 4100, state: "Cerrado" }, ctx)).blockers).toEqual([]);
     expect(resolveTaskState({ workItemType: "Task", fields: [], states: [{ name: "Removido", category: "Removed" }], transitions: [] }, "Removido", true).error).toMatch(/no cierra/);
     await client().createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU_050_CO_242_TABLERO" }]);
-    // Lo de otra persona sin su etiqueta: bloqueado.
+    // Lo de otra persona sin su etiqueta y sin estar a su cargo: también (solo con su token).
     assign(4103, OTHER, "OTRO EQUIPO");
-    expect((await previewTaskUpdate({ id: 4103, state: "cerrado" }, ctx)).blockers.join()).toMatch(/Fuera de tu alcance: #4103/);
-    await expect(client().updateWorkItem(4103, [{ op: "add", path: "/fields/System.State", value: "Cerrado" }])).rejects.toThrow(/Fuera de tu alcance/);
+    expect((await previewTaskUpdate({ id: 4103, state: "cerrado" }, ctx)).blockers).toEqual([]);
+    await client().updateWorkItem(4103, [{ op: "add", path: "/fields/System.State", value: "Cerrado" }]);
+    expect(az.items.get(4103)?.fields["System.State"]).toBe("Cerrado");
     expect(() => rejectCloseIntents({ a1: "cerrado" }, true)).not.toThrow();
   });
 
-  it("líder: crea HU para alguien de su equipo, no para otra persona; admin, para cualquiera", async () => {
+  it("líder y admin: crean HU para cualquiera", async () => {
     const { client } = setup();
     const hu = (who: string, tags = "") => client().createWorkItem("User Story", [
       { op: "add", path: "/fields/System.Title", value: "HU_051_CO_242_PRUEBA" },
@@ -138,7 +138,7 @@ describe("alcance al escribir en Azure", () => {
     setWriteScope(LIDER);
     await hu("ana@ejemplo.com");
     await hu("nueva@ejemplo.com", "Equipo Datos; DAVIS DIAZ");
-    await expect(hu("otra@ejemplo.com")).rejects.toThrow(/no es de tu equipo/);
+    await hu("otra@ejemplo.com");
     setWriteScope(ADMIN);
     await hu("otra@ejemplo.com");
   });

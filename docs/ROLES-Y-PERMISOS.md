@@ -5,7 +5,7 @@ Cada cuenta tiene un solo rol, que asigna el admin. Cada rol puede lo del anteri
 | Rol | En el código | Quién | Qué ve | Qué hace en Azure |
 |---|---|---|---|---|
 | Usuario | `usuario` | Cada persona del área | Lo suyo en la web; en Azure, lo que su token lee | Crea Tasks bajo HU existentes y trabaja lo asignado a él; crea y clona sus HU donde tiene [«Puedo crear HU»](#puedo-crear-hu) |
-| Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta; en Azure, lo que su token lee | Lo suyo y lo de su equipo: crea HU y Tasks (también para ellos), las actualiza y las cierra |
+| Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta; en Azure, lo que su token lee | En Azure, lo que su token puede cambiar: crea HU y Tasks (para quien sea), las actualiza, asigna y cierra |
 | Admin | `admin` | Responsable de Linky en el área | Lo de todas las personas, las cuentas y la auditoría | Lo mismo que un líder, con lo de todas las personas |
 | Owner | `owner` | Quien instaló Linky | Lo mismo que admin | Lo mismo que admin; si crea las HU lo elige en su perfil |
 
@@ -26,13 +26,12 @@ Con eso:
 
 - **En la web**, su equipo son las personas activas que el admin puso a su cargo. Es lo único que decide qué ve de
   otras personas; nadie se agrega solo a un equipo.
-- **En Azure**, puede escribir en lo asignado a él, en lo que lleva su etiqueta («todos los que lo etiquetan están a
-  su cargo») y en lo asignado al correo (o la cuenta en Azure) de una persona de su equipo. Lo que crea va para él, para alguien a su cargo o
-  con su etiqueta.
+- **En Azure**, escribe, asigna y cierra lo que su token puede cambiar: Azure decide, Linky no le pone un equipo encima.
+  Basta su token; no necesita perfil, etiqueta ni personas a cargo. Su equipo (su etiqueta y las personas a su cargo) solo
+  sirve para filtrar «lo de mi equipo» y para la etiqueta de lo que crea.
 - **HU para alguien que no usa Linky.** La persona se busca en Azure por su correo o su nombre; si no aparece, se dice y no
   se crea. Con el formato del área, la HU lleva la etiqueta de líder que traen las HU de esa persona (o las del servicio):
-  si es la de otro líder, la vista previa lo dice y no la crea, salvo que el líder pida que vaya con la suya. Las etiquetas
-  que salen de Azure no amplían lo que puede escribir: eso lo deciden su etiqueta en Linky y su equipo.
+  si es la de otro líder, la vista previa lo dice y la crea con esa, salvo que el líder pida que vaya con la suya.
 
 El equipo de un admin son todas las personas activas, sin ponérselas a cargo. Al pasar un líder a usuario, su equipo queda
 sin líder y él sin etiqueta.
@@ -44,7 +43,7 @@ ninguna o con varias, no se adivina. No se guarda sola: en **Personas** sale com
 escribiéndola) o, si no hay una, como «Líder sin etiqueta de equipo»; `doctor` también lo avisa. Si tampoco hay etiquetas de
 líder en el área, basta su token: «lo de mi equipo» incluye lo que lleva una etiqueta formada con su nombre (nombre y un
 apellido: «Davis Diaz Mestra» → DAVIS DIAZ o DAVIS MESTRA), y al escribir cuenta como de su equipo el item cuya etiqueta
-lo nombra con la misma regla de arriba. Así cierra lo entregado por su equipo sin que nadie configure nada.
+lo nombra con la misma regla de arriba.
 
 ### Leer y escribir en Azure
 
@@ -79,7 +78,7 @@ asistente terminaba inventando por qué. El rol protege lo que se escribe; leer 
 | Plan del área: su pestaña | Todo lo que se puede en ella (celdas, fórmulas si las pide, filas nuevas del plan); nunca crear, renombrar ni borrar pestañas ni tocar las de otros | Igual, y las de su equipo desde su hoja | Igual |
 | Publicar el puente de Google | No | No | Sí |
 | Crear, cambiar o borrar (vacío) un sprint | No | Sí | Sí |
-| Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo suyo y lo de su equipo | Todo |
+| Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo que su token puede cambiar | Todo |
 | Asignar a otra persona | No | A su equipo | A cualquiera |
 | Pedirle algo a su líder (solicitud en Mensajes; `/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
 | Mensajes con otra persona de Linky (solo modo `multi`) | Sí | Sí | Sí |
@@ -88,7 +87,7 @@ asistente terminaba inventando por qué. El rol protege lo que se escribe; leer 
 | Automatizaciones: crear o clonar HU | Con «Puedo crear HU»; el proyecto se revisa al correr | Sí | Sí |
 | Automatizaciones que atienden solicitudes del equipo (regla del líder, solo modo `multi`) | No | Sí | Sí |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
-| Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
+| Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo que su token puede cambiar | Lo de todos |
 | Personas, Plataforma, Incorporación, Registro diario, Ingresos, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
 | Topes de uso del asistente, duración de los videos y registro de lo que se frenó (`/api/admin/uso`) | 403 | 403 | Sí |
 | Informe de horas del área y su CSV | 403 | 403 | Sí |
@@ -355,6 +354,6 @@ revisión), y `--approve --snapshot <hash>` lo envía a la papelera (recuperable
 web, `azure_delete_confirm` exige el `snapshot` y el id del último preview de `azure_delete` en la conversación; si no
 coinciden, se cancela sin ejecutar nada.
 
-Cerrar work items lo hacen líder (lo suyo y lo de su equipo), admin y owner. Para un usuario, y en el CLI y el MCP locales, un intent
+Cerrar work items lo hacen líder (lo que su token puede cambiar), admin y owner. Para un usuario, y en el CLI y el MCP locales, un intent
 `cerrado` se rechaza en el preview (CLI, MCP y web) con el comando para pedir `entregado`, y el apply bloquea cualquier
 cambio a un estado de cierre. Removido nunca se aplica como estado: eso es la papelera.
