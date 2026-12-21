@@ -405,7 +405,7 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     else {
       const p = (name === "lider_pedir" ? Schemas.request : Schemas.settleRequest.extend({ id: Schemas.id })).safeParse(input);
       if (!p.success) return { ok: false, text: firstError(p.error) };
-      if ("texto" in p.data) out = { ok: true, text: `Solicitud enviada a ${(await ctx.requests.send(ctx.user, p.data.texto, p.data.items)).lider}.` };
+      if ("texto" in p.data) out = { ok: true, text: `Solicitud enviada a ${(await ctx.requests.send(ctx.user, p.data.texto, p.data.items, "para" in p.data ? p.data.para : undefined)).lider}.` };
       else {
         await ctx.requests.settle(ctx.user, p.data.id, p.data.estado, p.data.respuesta);
         out = { ok: true, text: `Solicitud ${p.data.estado}.` };
@@ -762,7 +762,11 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
       "Solo cuando la persona lo pide o acepta enviarla. Escríbela completa, con lo que el líder necesita para hacerlo.",
     schema: {
       type: "object",
-      properties: { texto: { type: "string", description: "La solicitud." }, items: { type: "array", items: { type: "number" }, description: "IDs de Azure a los que se refiere." } },
+      properties: {
+        texto: { type: "string", description: "La solicitud." },
+        items: { type: "array", items: { type: "number" }, description: "IDs de Azure a los que se refiere." },
+        para: { type: "string", description: "Nombre o correo del líder, solo si la persona no tiene líder asignado o pide enviarla a otro." },
+      },
       required: ["texto"],
       additionalProperties: false,
     },

@@ -1,10 +1,11 @@
 /**
  * Solicitudes de una persona a su líder: crear una HU, cerrar una actividad o lo que su rol no hace. Le llegan a quien la
- * tiene a cargo; si no tiene a nadie, a un admin. Aquí solo viaja el texto: el cambio en Azure lo hace el líder con su
+ * tiene a cargo o al líder que la persona nombre (`para`); sin líder asignado ni nombrado, se le pregunta a cuál (solo sin
+ * ningún líder en Linky va a un admin). Aquí solo viaja el texto: el cambio en Azure lo hace el líder con su
  * propia credencial. Modo multi: en single no hay a quién pedirle.
  */
 import type { LeaderRequest, LeaderRequests } from "../../shared/protocol.js";
-import { asksLeader, isAdmin, type Tenancy } from "../../shared/roles.js";
+import { asksLeader, isAdmin, leadsTeam, type Tenancy } from "../../shared/roles.js";
 import { expected } from "../errors.js";
 import type { RequestRow, RequestStatus, Store, UserRow } from "../store/db.js";
 
@@ -20,6 +21,32 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
     const own = u.leaderId ? await store.userById(u.leaderId) : null;
     if (own && !own.disabledAt && own.id !== u.id) return own;
     return (await store.listUsers()).find((x) => isAdmin(x) && !x.disabledAt && x.id !== u.id) ?? null;
+  }
+
+  const plainText = (s: string | null | undefined) =>
+    String(s ?? "")
+      .normalize("NFD")
+      .replace(/\p{M}/gu, "")
+      .trim()
+      .toLowerCase();
+  const leaders = async (u: UserRow) => (await store.listUsers()).filter((x) => !x.disabledAt && x.id !== u.id && leadsTeam(x.role) && x.email !== "admin@linky.local");
+  /** El líder que la persona nombra: por id, correo o nombre (todas sus palabras). */
+  async function chosenLeader(u: UserRow, para: string): Promise<UserRow> {
+    const q = plainText(para);
+    const all = await leaders(u);
+    const words = q.split(/\s+/).filter(Boolean);
+    const found = all.filter((x) => x.id === para.trim() || plainText(x.email) === q || (words.length > 0 && words.every((w) => plainText(x.name).split(/\s+/).includes(w) || plainText(x.email).startsWith(w))));
+    if (found.length === 1) return found[0];
+    const names = all.map((x) => `${x.name || x.email}${x.email ? ` <${x.email}>` : ""}`).join(", ");
+    throw expected(found.length ? `«${para}» coincide con varios líderes (${found.map((x) => x.name || x.email).join(", ")}): dime cuál.` : `No hay un líder «${para}» en Linky. Los que hay: ${names || "ninguno"}.`, 409);
+  }
+  /** Su líder asignado; sin él, si hay líderes en Linky, se pregunta a cuál (no se manda a un admin que nadie lee). */
+  async function assignedOrAsk(u: UserRow): Promise<UserRow | null> {
+    const own = u.leaderId ? await store.userById(u.leaderId) : null;
+    if (own && !own.disabledAt && own.id !== u.id) return own;
+    const all = await leaders(u);
+    if (all.length) throw expected(`No tienes líder asignado en Linky: dime a cuál se la envío (${all.map((x) => x.name || x.email).join(", ")}).`, 409);
+    return leaderOf(u);
   }
 
   async function list(u: UserRow): Promise<LeaderRequests> {
@@ -42,8 +69,9 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
   return {
     list,
     leaderOf,
-    async send(u: UserRow, text: string, items: number[]): Promise<{ id: string; lider: string }> {
-      const leader = await leaderOf(u);
+    /** `para`: id, correo o nombre del líder elegido (sin líder asignado, o si la persona pide otro). */
+    async send(u: UserRow, text: string, items: number[], para?: string): Promise<{ id: string; lider: string }> {
+      const leader = para?.trim() ? await chosenLeader(u, para) : await assignedOrAsk(u);
       if (!leader) throw expected("No hay un líder ni un admin a quien enviarle la solicitud: el admin asigna tu líder en Personas.", 409);
       const id = await store.addRequest({ fromUser: u.id, toUser: leader.id, text, items });
       await store.audit(u.id, "request.sent", `para ${leader.id}`);

@@ -4,7 +4,7 @@
  */
 import type { FastifyInstance } from "fastify";
 import { MSG } from "../../shared/messages.js";
-import type { Tenancy } from "../../shared/roles.js";
+import { leadsTeam, type Tenancy } from "../../shared/roles.js";
 import { WorkSchemas, type LeaderRulesView, type PeopleConversation, type PeopleMessage, type PeopleView, type PersonRef } from "../../shared/work.js";
 import { expected } from "../errors.js";
 import { bad, parse } from "../http.js";
@@ -107,8 +107,9 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
     const to = await other(me, id);
     if (to.disabledAt) throw expected(`${nameOf(to)} ya no tiene una cuenta activa en Linky.`, 409);
     if (asRequest) {
-      if ((await requests.leaderOf(me))?.id !== to.id) throw expected("Las solicitudes van a tu líder: a otras personas escríbeles un mensaje.", 409);
-      const r = await requests.send(me, text, items);
+      const mine = me.leaderId ? await requests.leaderOf(me) : null;
+      if (mine ? mine.id !== to.id : !leadsTeam(to.role)) throw expected("Las solicitudes van a tu líder: a otras personas escríbeles un mensaje.", 409);
+      const r = await requests.send(me, text, items, to.id);
       const sent = (await store.messages(me.id, id, { limit: 10 })).find((m) => m.requestId === r.id);
       if (sent) return view(sent, await requestsWith(me.id));
     }

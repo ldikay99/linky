@@ -7,6 +7,8 @@
  * Publicar los mensajes en Google Chat lo hace el `TeamReviewPublisher` de quien la pide (work/googleChat.ts): en el espacio de
  * su equipo, cada persona en su hilo. Sin espacio conectado, la revisión queda como vista previa.
  */
+import { nameTags } from "../../agent/lib/azure/explore.js";
+import { tagForNames } from "../../agent/lib/azure/scope.js";
 import type { FastifyInstance } from "fastify";
 import type { TeamReviewMessage, TeamReviewPublisher } from "../../agent/lib/azure/teamReview.js";
 import { reviewQuerySchema, reviewSettingsSchema, type ReviewSettings, type TeamReviewView } from "../shared/review.js";
@@ -45,7 +47,10 @@ export function createTeamReview(deps: { store: ReviewStore; workspaceFor: (u: U
 
   async function run(user: UserRow, opts: { force?: boolean } = {}): Promise<TeamReviewView> {
     if (!roleCan(user.role).teamView) throw expected("La revisión del equipo es para líder y admin.", 403);
-    const [s, tags] = await Promise.all([reviewSettings(store), areaLeaderTags(store)]);
+    const [s, area] = await Promise.all([reviewSettings(store), areaLeaderTags(store)]);
+    // Un líder sin etiqueta puesta ni en la lista del área: la que forma su nombre (basta su token).
+    const own = user.teamTag || tagForNames(area, [user.name, user.email]) ? [] : nameTags(user.name ?? undefined);
+    const tags = [...area, ...own];
     if (!tags.length) throw expected("Falta la lista de etiquetas de líder del área: el administrador la anota en Revisión Azure.", 409);
     const args = [
       "report",

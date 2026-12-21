@@ -178,7 +178,7 @@ export const Schemas = {
   /** Acciones sobre Azure (ver agent/lib/azure/manage.ts): el núcleo valida cada una y dice qué falta. */
   azureChanges: z.object({ acciones: z.array(z.looseObject({ accion: z.string().min(1).max(40) })).min(1, { error: MSG.invalid }).max(50, { error: MSG.invalid }), ...azurePlace }),
   azureApply: z.object({ snapshot: z.string().regex(/^[0-9a-f]{16,128}$/, { error: MSG.invalid }) }),
-  request: z.object({ texto: text(LIMITS.requestChars), items: z.array(workItem).max(20, { error: MSG.invalid }).default([]) }),
+  request: z.object({ texto: text(LIMITS.requestChars), items: z.array(workItem).max(20, { error: MSG.invalid }).default([]), para: z.string().trim().max(200).optional() }),
   requestId: z.object({ id }),
   settleRequest: z.object({ estado: z.enum(["hecha", "rechazada", "retirada"], { error: MSG.invalid }), respuesta: z.string().trim().max(LIMITS.requestChars, { error: MSG.tooLong(LIMITS.requestChars) }).optional() }),
 

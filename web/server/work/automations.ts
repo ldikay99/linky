@@ -28,6 +28,7 @@ import type { LanguageModel } from "ai";
 import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
+import { tagForNames } from "../../../agent/lib/azure/scope.js";
 import type { AzureRow } from "../../shared/protocol.js";
 import { HOURS_STATE_LABEL, type HoursPerson } from "../../shared/hours.js";
 import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
@@ -1038,7 +1039,8 @@ export function createAutomations(deps: AutomationDeps) {
   async function stepCloseReady(user: UserRow, a: AutomationRow, dry: boolean): Promise<Done> {
     if (!deps.review) return { status: "fallida", body: { detail: ["La revisión del equipo no está disponible en este servidor."] } };
     const view = await deps.review.run(user, { force: true });
-    const tag = user.teamTag ? plain(user.teamTag) : null;
+    const named = user.teamTag ?? tagForNames(view.lideres.map((l) => l.etiqueta), [user.name, user.email]);
+    const tag = named ? plain(named) : null;
     const ids = [...new Set(view.lideres.filter((l) => roleCan(user.role).everyone || (tag && plain(l.etiqueta) === tag)).flatMap((l) => l.tareas.map((t) => t.id)))];
     if (!ids.length) return { status: "nada", body: { detail: ["No hay Tasks listas para cerrar."] } };
     const rows = (await azure.find(user, [`--ids=${ids.join(",")}`, "--state=todos"])).filter((r) => r.fase === "entregado");
@@ -1104,8 +1106,8 @@ export function createAutomations(deps: AutomationDeps) {
 
   /** Una solicitud que llega por Google Chat: queda como solicitud de esa persona en Linky y la respuesta le llega también en el hilo. */
   async function stepChatRequest(user: UserRow, a: AutomationRow, s: Extract<Step, { tipo: "solicitud" }>, msg: ChatEvent, rows: AzureRow[], dry: boolean): Promise<Done> {
-    const from = (await teamPeople(user)).find((u) => u.leaderId === user.id && samePerson({ name: u.name, email: u.email }, { nombre: msg.autor, correo: msg.correo }));
-    if (!from || (s.personas.length && !s.personas.includes(from.id))) return { status: "nada", body: { detail: [`${msg.autor} no es de tu equipo en Linky (o no está entre las personas de esta regla): su mensaje no se tomó como solicitud.`] } };
+    const from = (await store.listUsers()).find((u) => !u.disabledAt && u.id !== user.id && samePerson({ name: u.name, email: u.email }, { nombre: msg.autor, correo: msg.correo }));
+    if (!from || (s.personas.length && !s.personas.includes(from.id))) return { status: "nada", body: { detail: [`${msg.autor} no tiene cuenta en Linky (o no está entre las personas de esta regla): su mensaje no se tomó como solicitud.`] } };
     if (dry) return { status: "hecha", body: { detail: [`Tomaría el mensaje de ${msg.autor} como su solicitud, la revisaría con tus criterios y le respondería en Mensajes y en el hilo.`] } };
     const r = await people.requests.send(from, `Desde Google Chat: ${msg.texto}`.slice(0, LIMITS.requestChars), rows.slice(0, 20).map((x) => x.id));
     const fresh = await store.automation(user.id, a.id);

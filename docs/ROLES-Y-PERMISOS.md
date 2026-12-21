@@ -43,7 +43,12 @@ ninguna o con varias, no se adivina. No se guarda sola: en **Personas** sale com
 escribiéndola) o, si no hay una, como «Líder sin etiqueta de equipo»; `doctor` también lo avisa. Si tampoco hay etiquetas de
 líder en el área, basta su token: «lo de mi equipo» incluye lo que lleva una etiqueta formada con su nombre (nombre y un
 apellido: «Davis Diaz Mestra» → DAVIS DIAZ o DAVIS MESTRA), y al escribir cuenta como de su equipo el item cuya etiqueta
-lo nombra con la misma regla de arriba.
+lo nombra con la misma regla de arriba. La «Revisión Azure» y «cerrar las listas» de un líder sin etiqueta usan esa misma
+etiqueta de su nombre, aunque el admin no haya anotado la lista del área.
+
+**Solicitudes sin líder asignado.** Quien no tiene líder en Linky le pide a cualquier líder: en Mensajes elige a quién, y
+en el chat Linky le pregunta a cuál (`lider_pedir` con `para`). Nunca se envía a ciegas a un admin. Una solicitud que llega
+por Google Chat se toma de cualquier persona con cuenta en Linky, no solo de las que el líder tiene a cargo.
 
 ### Leer y escribir en Azure
 

@@ -132,7 +132,7 @@ export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; 
   app.get("/api/requests", perMinute(60), async (req) => requests.list(req.user!));
   app.post("/api/requests", perMinute(20), async (req, reply) => {
     const b = parse(Schemas.request, req.body, reply);
-    return b ? requests.send(req.user!, b.texto, b.items) : undefined;
+    return b ? requests.send(req.user!, b.texto, b.items, b.para) : undefined;
   });
   app.post("/api/requests/:id", perMinute(30), async (req, reply) => {
     const p = parse(Schemas.requestId, req.params, reply);
