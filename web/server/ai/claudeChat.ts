@@ -8,8 +8,8 @@
  *   la marca de caché; las demás, con `defer_loading` (el modelo no las lee hasta que se las muestran). Nunca se quita
  *   una: si no aplica, la herramienta responde que no está disponible.
  * - Las que se ponen a la vista después se muestran sin tocar `tools`: las que busca el asistente vuelven como
- *   `tool_reference` en el resultado de `herramientas_buscar`, y las que trae cada pedido van en un mensaje de sistema
- *   después del mensaje de la persona (`tool_addition`), que queda en el historial.
+ *   `tool_reference` en el resultado de `herramientas_buscar` (solas: su texto va detrás), y las que trae cada pedido van
+ *   en un mensaje de sistema después del mensaje de la persona (`tool_addition`), que queda en el historial.
  * - Las instrucciones de arriba son solo las fijas. Lo de la persona (fecha, modo, recuerdos, pendientes, tema) va en ese
  *   mismo mensaje de sistema, y solo cuando cambió.
  * - El historial solo crece: nada de lo enviado se reescribe.
@@ -80,20 +80,47 @@ const order = (tools: LanguageModelV4FunctionTool[]) => {
   return [...base, ...tools.filter((t) => !BASE_TOOLS.includes(t.name)).sort((a, b) => a.name.localeCompare(b.name, "en"))];
 };
 
-/** El resultado de herramientas_buscar con las que trajo como `tool_reference` (siempre igual para el mismo resultado). */
+/** Marca del texto de herramientas_buscar que viaja fuera de su resultado (ver withReferences). */
+const SEARCHED = { linky: { buscar: true } };
+const isSearched = (m: { providerOptions?: Record<string, Record<string, unknown>> }) => Boolean(m.providerOptions?.linky?.buscar);
+
+/**
+ * El resultado de herramientas_buscar con las que trajo como `tool_reference`. Anthropic exige que ese resultado lleve
+ * solo las referencias, así que su texto (con las reglas que trajo) va en un mensaje de sistema justo después o, si ahí
+ * sigue un mensaje de la persona (el turno terminó en la búsqueda), al comienzo de ese mensaje. Depende solo del
+ * historial: lo ya enviado sale siempre igual.
+ */
 function withReferences(prompt: LanguageModelV4Prompt, deferred: Set<string>): LanguageModelV4Prompt {
-  return prompt.map((m) => {
-    if (m.role !== "tool") return m;
-    return {
-      ...m,
-      content: m.content.map((p) => {
-        if (p.type !== "tool-result" || p.toolName !== FIND_TOOL || p.output.type !== "text") return p;
-        const refs = foundIn(p.output.value).filter((n) => deferred.has(n));
-        if (!refs.length) return p;
-        return { ...p, output: { type: "content" as const, value: [{ type: "text" as const, text: p.output.value }, ...refs.map((toolName) => ({ type: "custom" as const, providerOptions: { anthropic: { type: "tool-reference", toolName } } }))] } };
-      }),
-    };
-  });
+  const out: LanguageModelV4Prompt = [];
+  let carry: string[] = [];
+  for (const [i, m] of prompt.entries()) {
+    if (m.role === "user" && carry.length) {
+      out.push({ ...m, content: [{ type: "text", text: carry.join("\n\n"), providerOptions: SEARCHED }, ...m.content] });
+      carry = [];
+      continue;
+    }
+    if (m.role !== "tool") {
+      out.push(m);
+      continue;
+    }
+    const texts: string[] = [];
+    const content = m.content.map((p) => {
+      if (p.type !== "tool-result" || p.toolName !== FIND_TOOL || p.output.type !== "text") return p;
+      const refs = foundIn(p.output.value).filter((n) => deferred.has(n));
+      if (!refs.length) return p;
+      texts.push(p.output.value);
+      return { ...p, output: { type: "content" as const, value: refs.map((toolName) => ({ type: "custom" as const, providerOptions: { anthropic: { type: "tool-reference", toolName } } })) } };
+    });
+    const next = prompt[i + 1];
+    if (!texts.length || (next && next.role !== "assistant" && next.role !== "user")) {
+      out.push(texts.length ? m : { ...m, content });
+      continue;
+    }
+    out.push({ ...m, content });
+    if (next?.role === "user") carry = texts;
+    else out.push({ role: "system", content: texts.join("\n\n"), providerOptions: SEARCHED });
+  }
+  return out;
 }
 
 /** Todas las herramientas siempre, en el mismo orden: las de base a la vista y las demás diferidas. */
@@ -132,6 +159,11 @@ export function forOtherProvider(opts: LanguageModelV4CallOptions): LanguageMode
   const lead = opts.prompt.findIndex((m) => m.role !== "system");
   const prompt: LanguageModelV4Prompt = [];
   for (const [i, m] of opts.prompt.entries()) {
+    // El texto de una búsqueda vuelve a su resultado (más abajo).
+    if (m.role === "system" && isSearched(m)) {
+      changed = true;
+      continue;
+    }
     if (m.role === "system" && lead >= 0 && i > lead) {
       changed = true;
       if (m.content) context = m.content;
@@ -140,18 +172,29 @@ export function forOtherProvider(opts: LanguageModelV4CallOptions): LanguageMode
     }
     if (m.role === "assistant") for (const p of m.content) if (p.type === "tool-call") visible.add(p.toolName);
     if (m.role === "tool") {
+      const after = opts.prompt[i + 1];
+      const searched =
+        after?.role === "system" && isSearched(after) ? after.content : after?.role === "user" ? after.content.flatMap((p) => (p.type === "text" && isSearched(p) ? [p.text] : [])).join("\n\n") : "";
       prompt.push({
         ...m,
         content: m.content.map((p) => {
           if (p.type !== "tool-result") return p;
           const refs = p.output.type === "content" && p.output.value.some((v) => v.type === "custom");
-          const text = p.output.type === "text" ? p.output.value : p.output.type === "content" ? p.output.value.flatMap((v) => (v.type === "text" ? [v.text] : [])).join("\n") : "";
+          const named = p.output.type === "content" ? p.output.value.flatMap((v) => (v.type === "custom" ? [String((v.providerOptions?.anthropic as { toolName?: string } | undefined)?.toolName ?? "")] : [])).filter(Boolean) : [];
+          const own = p.output.type === "text" ? p.output.value : p.output.type === "content" ? p.output.value.flatMap((v) => (v.type === "text" ? [v.text] : [])).join("\n") : "";
+          const text = own || searched || (named.length ? `Ya puedes usar: ${named.join(", ")}.` : "");
           if (p.toolName === FIND_TOOL) for (const n of foundIn(text)) visible.add(n);
           if (!refs) return p;
           changed = true;
           return { ...p, output: { type: "text" as const, value: text } };
         }),
       });
+      continue;
+    }
+    // El texto de una búsqueda que quedó al comienzo del mensaje de la persona ya está en el resultado.
+    if (m.role === "user" && m.content.some((p) => p.type === "text" && isSearched(p))) {
+      changed = true;
+      prompt.push({ ...m, content: m.content.filter((p) => !(p.type === "text" && isSearched(p))) });
       continue;
     }
     prompt.push(m);

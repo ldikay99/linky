@@ -537,7 +537,7 @@ rechace la llamada y vuelva a escribir toda la caché. Con ellos:
 | Qué | Cómo |
 |---|---|
 | Herramientas | Siempre todas las del rol, en el mismo orden y texto: las de base a la vista; las demás con `defer_loading` |
-| Las que se ponen a la vista | Las que trae `herramientas_buscar`, como `tool_reference` en su resultado; las de cada pedido, en un mensaje de sistema después del mensaje de la persona |
+| Las que se ponen a la vista | Las que trae `herramientas_buscar`, como `tool_reference` (solas en su resultado; su texto y reglas, en un mensaje de sistema detrás); las de cada pedido, en un mensaje de sistema después del mensaje de la persona |
 | Instrucciones | Arriba solo las fijas; lo de la persona (fecha, modo, recuerdos, pendientes, tema) en ese mismo mensaje de sistema, solo si cambió |
 | Historial | Solo crece: nada enviado se reescribe y el razonamiento vuelve tal cual |
 | Si aun así lo rechaza | La llamada se repite una vez descartando el razonamiento que no calza (`drop_block`); la conversación sigue así y queda `ai.razonamiento_descartado` en la auditoría. Pasa, por ejemplo, después de recortar o resumir lo antiguo |

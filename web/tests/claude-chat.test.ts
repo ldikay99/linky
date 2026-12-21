@@ -74,6 +74,10 @@ function anthropicDouble(reply: (body: Body, n: number) => Reply) {
     }
     bodies.push(body);
     betas.push(new Headers(init?.headers).get("anthropic-beta") ?? "");
+    // Lo que Anthropic no acepta: un resultado con referencias y algo más, o un mensaje de sistema seguido de uno de la persona.
+    const mixed = body.messages.some((m) => m.content.some((p) => p.type === "tool_result" && Array.isArray(p.content) && (p.content as Array<{ type: string }>).some((c) => c.type === "tool_reference") && (p.content as Array<{ type: string }>).some((c) => c.type !== "tool_reference")));
+    const misplaced = body.messages.some((m, i) => m.role === "system" && body.messages[i + 1] && body.messages[i + 1].role !== "assistant");
+    if (mixed || misplaced) return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: mixed ? "Tool definitions/code execution functions cannot be mixed with other content" : "system message out of place" } }), { status: 400, headers: { "content-type": "application/json" } });
     const r = reply(body, bodies.length - 1);
     if ("status" in r) return new Response(JSON.stringify({ type: "error", error: { type: "invalid_request_error", message: r.message } }), { status: r.status, headers: { "content-type": "application/json" } });
     return sse(r.blocks, r.transformations);
@@ -142,9 +146,12 @@ describe("Claude con el razonamiento atado a la conversación", () => {
     const m = bodies[0].messages;
     expect(m.map((x) => x.role)).toEqual(["user", "system"]);
     expect(JSON.stringify(m[1].content)).toContain("Persona Prueba");
-    // La herramienta que trajo la búsqueda vuelve como referencia en su resultado.
-    const found = bodies[1].messages.at(-1)!.content.find((p) => p.type === "tool_result") as { content: Array<{ type: string; tool_name?: string }> };
-    expect(found.content).toContainEqual({ type: "tool_reference", tool_name: "azure_board" });
+    // La herramienta que trajo la búsqueda vuelve como referencia, sola en su resultado; su texto, en un mensaje de sistema detrás.
+    const [result, after] = bodies[1].messages.slice(-2);
+    const found = result.content.find((p) => p.type === "tool_result") as { content: Array<{ type: string; tool_name?: string }> };
+    expect(found.content).toEqual([{ type: "tool_reference", tool_name: "azure_board" }]);
+    expect(after.role).toBe("system");
+    expect(JSON.stringify(after.content)).toContain("Ya puedes usar: azure_board.");
 
     // En el historial guardado quedan los mensajes de sistema y el razonamiento.
     const saved = (await store.conversation(user.id, conv))!;
@@ -223,14 +230,22 @@ describe("los demás proveedores no cambian", () => {
         { role: "user", content: [{ type: "text", text: "hola" }] },
         { role: "system", content: "Persona: Ana.", providerOptions: { anthropic: { toolChanges: [{ type: "tool_addition", toolName: "calendar_day" }] }, linky: { contexto: true } } },
         { role: "assistant", content: [{ type: "tool-call", toolCallId: "f1", toolName: FIND_TOOL, input: "{}" }] },
-        { role: "tool", content: [{ type: "tool-result", toolCallId: "f1", toolName: FIND_TOOL, output: { type: "content", value: [{ type: "text", text: "Ya puedes usar: azure_board." }, { type: "custom", providerOptions: { anthropic: { type: "tool-reference", toolName: "azure_board" } } }] } }] },
+        { role: "tool", content: [{ type: "tool-result", toolCallId: "f1", toolName: FIND_TOOL, output: { type: "content", value: [{ type: "custom", providerOptions: { anthropic: { type: "tool-reference", toolName: "azure_board" } } }] } }] },
+        { role: "system", content: "Ya puedes usar: azure_board.\n\nReglas del tablero.", providerOptions: { linky: { buscar: true } } },
+        { role: "assistant", content: [{ type: "tool-call", toolCallId: "f2", toolName: FIND_TOOL, input: "{}" }] },
+        { role: "tool", content: [{ type: "tool-result", toolCallId: "f2", toolName: FIND_TOOL, output: { type: "content", value: [{ type: "custom", providerOptions: { anthropic: { type: "tool-reference", toolName: "ripor_list" } } }] } }] },
+        { role: "user", content: [{ type: "text", text: "Ya puedes usar: ripor_list.", providerOptions: { linky: { buscar: true } } }, { type: "text", text: "sigue" }] },
       ],
       tools: [fn(FIND_TOOL), fn("calendar_day", true), fn("azure_board", true), fn("ripor_list", true)],
     };
     const other = forOtherProvider(opts);
-    expect(other.tools!.map((t) => t.name)).toEqual([FIND_TOOL, "calendar_day", "azure_board"]);
-    expect(other.prompt.map((m) => m.role)).toEqual(["system", "system", "user", "assistant", "tool"]);
+    expect(other.tools!.map((t) => t.name)).toEqual([FIND_TOOL, "calendar_day", "azure_board", "ripor_list"]);
+    expect(other.prompt.map((m) => m.role)).toEqual(["system", "system", "user", "assistant", "tool", "assistant", "tool", "user"]);
     expect(other.prompt[1]).toEqual({ role: "system", content: "Persona: Ana." });
+    // El texto de cada búsqueda vuelve a su resultado.
+    const results = other.prompt.flatMap((m) => (m.role === "tool" ? m.content : [])).map((p) => (p.type === "tool-result" ? p.output : null));
+    expect(results).toEqual([{ type: "text", value: "Ya puedes usar: azure_board.\n\nReglas del tablero." }, { type: "text", value: "Ya puedes usar: ripor_list." }]);
+    expect(other.prompt.at(-1)).toEqual({ role: "user", content: [{ type: "text", text: "sigue" }] });
     expect(JSON.stringify(other.prompt)).not.toContain("tool-reference");
     // Sin nada de Claude, queda igual.
     const plain: LanguageModelV4CallOptions = { prompt: [{ role: "system", content: "x" }, { role: "user", content: [{ type: "text", text: "hola" }] }], tools: [fn(FIND_TOOL)] };
