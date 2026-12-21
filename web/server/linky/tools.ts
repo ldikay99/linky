@@ -37,6 +37,14 @@ import { GOOGLE_APPROVALS, GOOGLE_LABELS, GOOGLE_TOOLS, applyGoogle, googleCard,
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 import { activateHu, createsHu, deactivateHu } from "./huPermission.js";
 
+/**
+ * Activar o quitar «Puedo crear HU» (huPermission.ts): cambia lo que la persona puede hacer en Azure, así que va con su
+ * tarjeta Permitir / No permitir aunque su modo sea Acceso total. azure_hu_permission solo lo lee.
+ */
+const HU_SET = "hu_permiso_cambiar";
+const HU_SET_ONLY =
+  "Activar o quitar «Puedo crear HU» lleva su tarjeta: es hu_permiso_cambiar, y solo si la persona lo pidió. Si vienes de un bloqueo que dice que las HU las crea el líder, ofrécele las dos salidas (pedírsela a su líder o activar «Puedo crear HU» en ese proyecto) y espera su respuesta.";
+
 export const LABELS: Record<string, string> = {
   linky_welcome: "Bienvenida",
   linky_doctor: "Revisando conexiones",
@@ -67,6 +75,7 @@ export const LABELS: Record<string, string> = {
   azure_activity: "Leyendo tu actividad en Azure",
   azure_hus: "Buscando HU abiertas",
   azure_hu_permission: "Revisando tu permiso para crear HU",
+  hu_permiso_cambiar: "Cambiando tu permiso para crear HU",
   azure_find: "Buscando en Azure",
   azure_item: "Leyendo el detalle en Azure",
   azure_board: "Leyendo el tablero del sprint",
@@ -139,6 +148,8 @@ export const APPROVALS: Record<string, { previews: string[]; title: string }> = 
   azure_delete_confirm: { previews: ["azure_delete"], title: "Enviar a la papelera de Azure" },
   chat_send: { previews: ["chat_draft"], title: "Enviar mensaje a Google Chat" },
   [SHEET_APPLY]: { previews: [SHEET_PREVIEW], title: "Escribir en la hoja de cálculo" },
+  // Cambia lo que Linky la deja hacer en Azure: con su tarjeta, nunca por decisión del asistente.
+  [HU_SET]: { previews: [], title: "Cambiar «Puedo crear HU»" },
   // Sin vista previa aparte: la tarjeta sale de los datos de la propia llamada (workTools.ts).
   ...Object.fromEntries(Object.entries(WORK_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
   ...Object.fromEntries(Object.entries(GOOGLE_APPROVALS).map(([name, title]) => [name, { previews: [], title }])),
@@ -377,22 +388,17 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     if (!ctx.teamHours) return { ok: false, text: "Las horas del equipo las consultan un líder o un admin, en el servidor del área." };
     out = { ok: true, text: JSON.stringify(await ctx.teamHours(typeof input.sprint === "string" && input.sprint.trim() ? input.sprint.trim().slice(0, 120) : undefined)) };
   } else if (name === "azure_hu_permission" && ctx.store) {
-    // En la web el permiso lo guarda el servidor (llega al CLI en LINKY_ACCESS): se comprueba en Azure sin crear nada.
-    const place = { org: typeof input.org === "string" && /^https:\/\//.test(input.org) ? input.org : undefined, proyecto: typeof input.project === "string" && input.project.trim() ? input.project.trim().slice(0, 200) : undefined };
-    if (input.action === "activar" || input.action === "quitar") {
-      const r = input.action === "activar" ? await activateHu(ctx.store, ctx.ws, ctx.user, ctx.user, place) : await deactivateHu(ctx.store, ctx.user, ctx.user, place);
-      out = { ok: true, text: JSON.stringify({ estado: r.estado, mensaje: r.mensaje, ...(r.comprobacion ? { comprobacion: r.comprobacion } : {}), proyectos: r.proyectos.map(({ org, proyecto, estado }) => ({ org, proyecto, estado })) }) };
-    } else {
-      const me = (await ctx.store.userById(ctx.user.id)) ?? ctx.user;
-      out = {
-        ok: true,
-        text: JSON.stringify({
-          porRol: roleCan(me.role).createHu,
-          proyectos: (me.huProjects ?? []).map(({ org, proyecto, estado }) => ({ org, proyecto, estado })),
-          nota: roleCan(me.role).createHu ? "Su rol ya crea HU en todo proyecto." : "Sin «Puedo crear HU» en un proyecto, las HU de ahí se piden al líder. Para activarlo: action=activar (Linky lo comprueba en Azure sin crear nada).",
-        }),
-      };
-    }
+    // Solo lee. Activarlo o quitarlo cambia lo que la persona puede hacer en Azure: va con su tarjeta (hu_permiso_cambiar).
+    if (input.action === "activar" || input.action === "quitar") return { ok: false, text: HU_SET_ONLY };
+    const me = (await ctx.store.userById(ctx.user.id)) ?? ctx.user;
+    out = {
+      ok: true,
+      text: JSON.stringify({
+        porRol: roleCan(me.role).createHu,
+        proyectos: (me.huProjects ?? []).map(({ org, proyecto, estado }) => ({ org, proyecto, estado })),
+        nota: roleCan(me.role).createHu ? "Su rol ya crea HU en todo proyecto." : "Sin «Puedo crear HU» en un proyecto, las HU de ahí se piden al líder. Activarlo es hu_permiso_cambiar, solo si la persona lo pide.",
+      }),
+    };
   } else if (name === "lider_pedir" || name === "solicitudes" || name === "solicitud_responder") {
     if (!ctx.requests) return { ok: false, text: "Las solicitudes al líder son del servidor del área." };
     if (name === "solicitudes") out = { ok: true, text: JSON.stringify(await ctx.requests.list(ctx.user)) };
@@ -528,7 +534,35 @@ export function approvalCard(name: string, history: StoredHistory, input: Record
 }
 
 /** La tarjeta de cualquier escritura que pide el modelo. */
-export const cardFor = async (name: string, ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> => (WORK_APPROVALS[name] ? workCard(name, input, ctx) : GOOGLE_APPROVALS[name] ? googleCard(name, input, ctx) : approvalCard(name, ctx.history, input));
+export const cardFor = async (name: string, ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> =>
+  name === HU_SET ? huSetCard(ctx, input) : WORK_APPROVALS[name] ? workCard(name, input, ctx) : GOOGLE_APPROVALS[name] ? googleCard(name, input, ctx) : approvalCard(name, ctx.history, input);
+
+/** Dónde se activa o se quita «Puedo crear HU»: el proyecto y la organización que dijo (sin ellos, los de su perfil). */
+const huPlace = (input: Record<string, unknown>) => ({
+  org: typeof input.org === "string" && /^https:\/\//.test(input.org) ? input.org : undefined,
+  proyecto: typeof input.project === "string" && input.project.trim() ? input.project.trim().slice(0, 200) : undefined,
+});
+
+/** La tarjeta de activar o quitar «Puedo crear HU». Activarlo se pregunta siempre, en cualquier modo de permiso. */
+async function huSetCard(ctx: ToolContext, input: Record<string, unknown>): Promise<ApprovalRequest> {
+  const on = input.action !== "quitar";
+  const place = huPlace(input);
+  const title = on ? "Activar «Puedo crear HU»" : "Quitar «Puedo crear HU»";
+  const key = `${HU_SET}:${(place.proyecto ?? "").toLowerCase()}`;
+  const blocked = (why: string): ApprovalRequest => ({ title, summary: [], blocked: why, key, backing: { ask: null } });
+  if (!ctx.store) return blocked("«Puedo crear HU» se cambia en el servidor del área.");
+  const me = (await ctx.store.userById(ctx.user.id)) ?? ctx.user;
+  if (roleCan(me.role).createHu) return blocked("Su rol ya crea HU en todo proyecto: no hay nada que activar.");
+  const where = place.proyecto ? `«${place.proyecto}»` : "el proyecto de tu configuración de Azure";
+  return on
+    ? {
+        title,
+        summary: [`En ${where} crearás, clonarás y refinarás tus HU sin pasar por tu líder, siempre con vista previa y tu permiso.`, "Linky lo comprueba en Azure con tu token sin crear nada; si Azure no lo permite, no se activa."],
+        key,
+        backing: { ask: "Cambia lo que puedes hacer en Azure.", always: true },
+      }
+    : { title, summary: [`En ${where} las HU vuelven a pedirse a tu líder.`], key, backing: { ask: "Cambia lo que puedes hacer en Azure." } };
+}
 
 /**
  * Ejecuta una escritura YA permitida por la persona (clic en Permitir, o su modo de permiso). Corre hasta el final aunque se cierre la
@@ -546,6 +580,12 @@ async function writeApproved(name: string, approval: Record<string, unknown>, tu
   // El rol se revisa otra vez antes de escribir (además, el CLI lo exige con LINKY_ACCESS).
   const denied = await roleDenies(name, ctx, approval);
   if (denied) return { ok: false, text: `No se escribió nada: ${denied}` };
+  if (name === HU_SET) {
+    if (!ctx.store) return { ok: false, text: "«Puedo crear HU» se cambia en el servidor del área." };
+    const place = huPlace(approval);
+    const r = approval.action === "quitar" ? await deactivateHu(ctx.store, ctx.user, ctx.user, place) : await activateHu(ctx.store, ctx.ws, ctx.user, ctx.user, place);
+    return { ok: r.estado !== "no" || approval.action === "quitar", text: JSON.stringify({ estado: r.estado, mensaje: r.mensaje, ...(r.comprobacion ? { comprobacion: r.comprobacion } : {}), proyectos: r.proyectos.map(({ org, proyecto, estado }) => ({ org, proyecto, estado })) }) };
+  }
   if (WORK_APPROVALS[name]) return workToolAllowed(name, ctx.work, Boolean(ctx.requests)) ? applyWork(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (GOOGLE_APPROVALS[name]) return googleToolAllowed(name, ctx.work) ? applyGoogle(name, approval, ctx) : { ok: false, text: "Esta herramienta no está disponible aquí." };
   if (name === "ripor_apply") return applyRipor(approval, ctx.ws, ctx.history, ctx.user.name);
@@ -679,8 +719,8 @@ function dayPreviewTool(role: Role, createsHuNow: boolean) {
   const hu = can.createHu
     ? can.teamWrites
       ? ` Puedes proponer HU y Tasks para la persona o para alguien ${whose}: en ese caso, la actividad lleva fields {"System.AssignedTo": "<su correo>"}${can.everyone ? "" : " y la etiqueta del equipo"}.`
-      : " Puede crear sus HU solo en los proyectos donde activó «Puedo crear HU» (azure_hu_permission); en los demás, elige una HU existente (azure_hus) o pídesela al líder."
-    : " No crees HU: elige una HU existente (azure_hus); si falta, pídesela al líder o, si en Azure sí puede crearlas, ofrécele activar «Puedo crear HU» (azure_hu_permission).";
+      : " Puede crear sus HU solo en los proyectos donde activó «Puedo crear HU» (azure_hu_permission); en los demás, elige una HU existente (azure_hus) o ofrécele pedírsela al líder o activar el permiso, y espera su respuesta."
+    : " No crees HU: elige una HU existente (azure_hus); si falta, ofrécele pedírsela al líder o, si en Azure sí puede crearlas, activar «Puedo crear HU» (hu_permiso_cambiar), y espera su respuesta.";
   return {
     name: "azure_day_preview",
     description:
@@ -692,6 +732,22 @@ function dayPreviewTool(role: Role, createsHuNow: boolean) {
 }
 
 const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
+  {
+    name: HU_SET,
+    description:
+      "Activa o quita «Puedo crear HU» de la persona en un proyecto de Azure: con él crea, clona y refina sus HU sin pasar por el líder. Linky lo comprueba en Azure con su token sin crear nada. " +
+      "Cambia lo que la persona puede hacer, así que lleva su tarjeta Permitir / No permitir. Úsalo solo si la persona lo pidió con sus palabras: un bloqueo que dice que las HU las crea el líder no es un pedido; ahí le ofreces pedírsela al líder o activar el permiso y esperas su respuesta.",
+    schema: {
+      type: "object",
+      properties: {
+        action: { type: "string", enum: ["activar", "quitar"], description: "activar | quitar." },
+        project: { type: "string", description: "Proyecto de Azure (vacío: el de su configuración)." },
+        org: { type: "string", description: "Dirección de la organización (vacío: la principal)." },
+      },
+      required: ["action"],
+      additionalProperties: false,
+    },
+  },
   {
     name: "equipo_horas",
     description:
@@ -800,6 +856,15 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
 ];
 
 const REQUEST_TOOLS = new Set(["lider_pedir", "solicitudes", "solicitud_responder"]);
+/** Leer «Puedo crear HU» y cambiarlo van juntos, y con pedírsela al líder (las dos salidas de un bloqueo). */
+const HU_PAIRS: Record<string, string[]> = { azure_hu_permission: [HU_SET, "lider_pedir"], [HU_SET]: ["azure_hu_permission", "lider_pedir"] };
+/** En la web, azure_hu_permission solo lee: cambiarlo es hu_permiso_cambiar, con tarjeta. */
+const WEB_DEFS: Record<string, { description: string; schema: Record<string, unknown> }> = {
+  azure_hu_permission: {
+    description: "Dónde tiene activo «Puedo crear HU» la persona (por proyecto) y si su rol ya crea HU. Solo lee: activarlo o quitarlo es hu_permiso_cambiar, solo si la persona lo pide.",
+    schema: { type: "object", properties: {}, additionalProperties: false },
+  },
+};
 
 /** Lo que se busca de cada herramienta (ver ai/select.ts). */
 export const toolDocs = (set: ToolSet): ToolDoc[] => Object.entries(set).map(([name, t]) => ({ name, label: LABELS[name] ?? "", description: typeof t.description === "string" ? t.description : "", size: JSON.stringify((t.inputSchema as { jsonSchema?: unknown }).jsonSchema ?? "").length }));
@@ -807,7 +872,7 @@ export const toolDocs = (set: ToolSet): ToolDoc[] => Object.entries(set).map(([n
 /** Las que van juntas: la vista previa, la que pide el permiso y la que concilia un resultado incierto. */
 export function pairsOf(name: string): string[] {
   const writes = APPROVALS[name] ? [name] : Object.keys(APPROVALS).filter((a) => APPROVALS[a].previews.includes(name));
-  return [...(APPROVALS[name]?.previews ?? []), ...writes, ...writes.map((w) => w.replace(/_(apply|send)$/, "_reconcile")).filter((r) => !writes.includes(r)), ...(WORK_PAIRS[name] ?? [])];
+  return [...(APPROVALS[name]?.previews ?? []), ...writes, ...writes.map((w) => w.replace(/_(apply|send)$/, "_reconcile")).filter((r) => !writes.includes(r)), ...(WORK_PAIRS[name] ?? []), ...(HU_PAIRS[name] ?? [])];
 }
 
 /** Set de herramientas para el modelo. Las de aprobación no tienen execute: cortan el turno y esperan a la persona. */
@@ -835,7 +900,7 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   };
   // Cada rol recibe solo sus herramientas (y runTool y runApproved lo revisan otra vez).
   const { role } = ctx.user;
-  for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
+  for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, WEB_DEFS[def.name]?.description ?? def.description, WEB_DEFS[def.name]?.schema ?? modelSchema(def));
   for (const w of [dayPreviewTool(role, createsHu(ctx.user)), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
   for (const w of FILE_TOOLS) add(w.name, w.description, w.schema);
   for (const w of DOCUMENT_TOOLS) add(w.name, w.description, w.schema);

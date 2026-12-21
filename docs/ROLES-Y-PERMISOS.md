@@ -68,7 +68,7 @@ asistente terminaba inventando por qué. El rol protege lo que se escribe; leer 
 | Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | La suya o la que pida | La de todos los líderes o la que pida |
 | Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Su equipo (su etiqueta y las personas a su cargo) o la etiqueta que pida | El área |
 | Crear HU (`allow_hu_create` lo fija el servidor por rol) | Las suyas, donde tiene [«Puedo crear HU»](#puedo-crear-hu) | Para él o su equipo | Para cualquiera |
-| Activar o quitar «Puedo crear HU» (`/api/azure/hu-permission`, `/api/team/hu-permission/:id`, herramienta `azure_hu_permission`) | El suyo | El suyo y el de su equipo | El de cualquiera |
+| Activar o quitar «Puedo crear HU» (`/api/azure/hu-permission`, `/api/team/hu-permission/:id`, herramientas `azure_hu_permission` y `hu_permiso_cambiar`) | El suyo | El suyo y el de su equipo | El de cualquiera |
 | Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo que su token lee | Lo que su token lee; `team`, lo de su equipo | Lo que su token lee |
 | PR y commits (`azure_code`) | Los que su token lee | Los que su token lee | Los que su token lee |
 | Clonar una HU, con o sin sus Tasks | Las suyas, donde tiene «Puedo crear HU» | Las suyas y las de su equipo | Todas |
@@ -115,8 +115,9 @@ cada HU va con vista previa y aprobación, el estilo aprobado y los campos del e
 área, sin fechas en la descripción y sin mencionar a Linky.
 
 - **La persona** lo activa en **Conectores › Azure DevOps › Crear HU**, en el candado de **HU** del módulo de Azure, en el
-  de los nodos de HU de las automatizaciones o en el chat (`azure_hu_permission`, sin tarjeta: es su configuración y el
-  asistente le confirma lo que quedó). También lo quita ahí.
+  de los nodos de HU de las automatizaciones o en el chat, cuando ella lo pide: `hu_permiso_cambiar` lleva su tarjeta
+  Permitir / No permitir en cualquier modo de permiso (`azure_hu_permission` solo lo lee). Si una HU sale bloqueada porque
+  la crea el líder, el asistente le ofrece pedírsela o activar el permiso y espera su respuesta. También lo quita ahí.
 - **Su líder** (solo a su equipo) o **un admin** (a cualquiera, en **Personas** o en **Conectores › Azure DevOps › Tu
   equipo**) se lo activan o se lo quitan.
 - **La comprobación.** Antes de activarlo, Linky pide a Azure validar una HU en ese proyecto (`validateOnly=true`) con el

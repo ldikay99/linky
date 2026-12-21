@@ -7,7 +7,8 @@
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { accessEnv } from "../server/linky/access.js";
 import { checkPending, createsHu } from "../server/linky/huPermission.js";
-import { buildToolSet, runTool, type ToolContext } from "../server/linky/tools.js";
+import { askReason } from "../server/linky/permissions.js";
+import { buildToolSet, cardFor, pairsOf, runApproved, runTool, type ToolContext } from "../server/linky/tools.js";
 import type { AzureApplied, AzureProposal, HuPermissionChange, HuPermissionView } from "../shared/protocol.js";
 import { FAST, addMember, bootstrapAdmin, makeApp, type Workspaces } from "./harness.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
@@ -89,16 +90,31 @@ describe.each(BACKENDS)("«Puedo crear HU» en %s", (backend) => {
     expect((await view(luis.browser)).proyectos).toMatchObject([{ proyecto: DEMO, estado: "activo", org: "https://dev.azure.com/EjemploOrg" }]);
   }, 120_000);
 
-  it("por chat: la herramienta lo comprueba y lo activa sin tarjeta, y lo quita", async () => {
+  it("por chat: leerlo no cambia nada; activarlo o quitarlo lleva su tarjeta, también en Acceso total, y el asistente no lo enciende por su cuenta", async () => {
     const { a, ana } = await area();
     const ctx = async (): Promise<ToolContext> => {
       const user = (await a.store.userById(ana.user.id))!;
       return { user, store: a.store, conversationId: "c", ws: a.workspaces.forUser(user), files: {} as never, memory: {} as never, history: { messages: [], previews: {} } };
     };
-    expect(buildToolSet(await ctx()).azure_hu_permission).toBeDefined();
-    const on = JSON.parse((await runTool("azure_hu_permission", { action: "activar" }, await ctx())).text) as { estado: string; mensaje: string };
+    const set = buildToolSet(await ctx());
+    expect(set.azure_hu_permission).toBeDefined();
+    // Cambiarlo no tiene execute: corta el turno y espera la decisión de la persona.
+    expect(set.hu_permiso_cambiar).toBeDefined();
+    expect((set.hu_permiso_cambiar as { execute?: unknown }).execute).toBeUndefined();
+    expect(pairsOf("azure_hu_permission")).toEqual(expect.arrayContaining(["hu_permiso_cambiar", "lider_pedir"]));
+    // Lo que pide un bloqueo no se activa con la herramienta de leer: dice que lleva tarjeta y que se ofrecen las dos salidas.
+    const refused = await runTool("azure_hu_permission", { action: "activar" }, await ctx());
+    expect(refused).toMatchObject({ ok: false, text: expect.stringMatching(/tarjeta.*hu_permiso_cambiar.*pedírsela a su líder o activar/s) });
+    expect((await a.store.userById(ana.user.id))!.huProjects ?? []).toEqual([]);
+    // La tarjeta: se pregunta en cualquier modo, también en Acceso total.
+    const card = await cardFor("hu_permiso_cambiar", await ctx(), { action: "activar", project: DEMO });
+    expect(card).toMatchObject({ title: "Activar «Puedo crear HU»", summary: [expect.stringMatching(new RegExp(`«${DEMO}».*sin pasar por tu líder`)), expect.stringMatching(/sin crear nada/)] });
+    expect(card.blocked).toBeUndefined();
+    for (const mode of ["normal", "total"] as const) expect(await askReason(mode, "hu_permiso_cambiar", (await ctx()).history, card.backing)).toMatch(/Cambia lo que puedes hacer en Azure/);
+    // Con su Permitir, se comprueba en Azure sin crear nada y queda activo; quitarlo lo desactiva.
+    const on = JSON.parse((await runApproved("hu_permiso_cambiar", { action: "activar" }, await ctx())).text) as { estado: string; mensaje: string };
     expect(on).toMatchObject({ estado: "activo", mensaje: expect.stringMatching(/Activo/) });
     expect(JSON.parse((await runTool("azure_hu_permission", {}, await ctx())).text)).toMatchObject({ porRol: false, proyectos: [{ proyecto: DEMO, estado: "activo" }] });
-    expect(JSON.parse((await runTool("azure_hu_permission", { action: "quitar", project: DEMO }, await ctx())).text)).toMatchObject({ estado: "no", proyectos: [] });
+    expect(JSON.parse((await runApproved("hu_permiso_cambiar", { action: "quitar", project: DEMO }, await ctx())).text)).toMatchObject({ estado: "no", proyectos: [] });
   }, 120_000);
 });
