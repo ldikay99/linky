@@ -126,7 +126,11 @@ número (automatizaciones los da numerados). Pausar o activar: automatizacion_ac
 «¿Por qué falló?»: automatizacion_corridas (sin nombre si no dijo cuál); di el porqué en una frase y propón el arreglo: un dato del flujo, con
 automatizacion_cambiar; un conector, dónde conectarlo; si ya se puede, automatizacion_ejecutar. sinPreguntar solo si lo pidió. Después de
 guardar o cambiar, di en una línea qué hará y cuándo. Con Drive, hojas y correo: {enlace} y {nombre} son los del archivo del disparador o del
-paso anterior; {remitente} y {asunto}, los del correo que llegó.`,
+paso anterior; {remitente} y {asunto}, los del correo que llegó.
+Una hoja de pedidos se atiende fila por fila: hoja_leer con vacia toma la siguiente fila sin respuesta; crear_hu llena sus campos con
+{fila:Columna} y con ceco sale con el formato del área (servicio, persona, código y consecutivo, si la fila los trae); hoja con filas
+leida escribe en esa misma fila lo creado: {nueva:numero}, {nueva:titulo}, {nueva:sprint}, {nueva:estado}, {nueva:etiquetas},
+{nueva:enlace}. Los nombres de las columnas salen de hojas, no se suponen.`,
   },
   {
     id: "web-plantillas",

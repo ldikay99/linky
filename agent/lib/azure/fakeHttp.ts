@@ -422,9 +422,35 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
   };
 }
 
-/** El doble del modo --mock del CLI. Con LINKY_AZURE_MOCK_HU=denegado, Azure niega crear HU (para probar ese camino). */
+/**
+ * El doble del modo --mock del CLI. Con LINKY_AZURE_MOCK_HU=denegado, Azure niega crear HU (para probar ese camino); con
+ * LINKY_AZURE_MOCK_AREA=1 trae además un servicio (Feature) con HU del formato del área.
+ */
 export function mockAzure(): FakeAzure {
   const fake = createFakeAzure();
   if (process.env.LINKY_AZURE_MOCK_HU === "denegado") fake.denyHu();
+  if (process.env.LINKY_AZURE_MOCK_AREA === "1") seedArea(fake);
   return fake;
+}
+
+/** Un servicio del área: su Feature y dos HU con el título del área (HU_<consecutivo>_<código>_<CECO>_<NOMBRE>) y la etiqueta del líder. */
+function seedArea(fake: FakeAzure) {
+  const org = DEMO_ORG.replace(/\/$/, "");
+  const owner = { displayName: "Responsable Demo", uniqueName: "responsable.demo@ejemplo.com" };
+  const link = (rel: string, id: number) => ({ rel: `System.LinkTypes.Hierarchy-${rel}`, url: `${org}/_apis/wit/workItems/${id}` });
+  fake.items.set(9001, {
+    id: 9001,
+    rev: 1,
+    fields: { "System.WorkItemType": "Feature", "System.TeamProject": DEMO_PROJECT, "System.Title": "FSW_ADMINISTRACIÓN_Y_MONITOREO_DE_BASES_DE_DATOS", "System.State": "En Curso", "System.AssignedTo": owner, "System.IterationPath": DEMO_PROJECT },
+    relations: [link("Forward", 9102), link("Forward", 9101)],
+  });
+  const hu = (id: number, title: string) =>
+    fake.items.set(id, {
+      id,
+      rev: 1,
+      fields: { "System.WorkItemType": "User Story", "System.TeamProject": DEMO_PROJECT, "System.Title": title, "System.State": "En Curso", "System.IterationPath": `${DEMO_PROJECT}\\Sprint 12`, "System.AreaPath": `${DEMO_PROJECT}\\Datos`, "System.AssignedTo": owner, "System.Tags": "EQUIPO DATOS; DB", "System.Parent": 9001, "System.CreatedBy": owner },
+      relations: [link("Reverse", 9001)],
+    });
+  hu(9101, "HU_041_DB_421_SOPORTE DE BASES");
+  hu(9102, "HU_042_DB_421_RESPALDOS - S12");
 }

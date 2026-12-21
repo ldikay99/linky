@@ -42,6 +42,8 @@ export type AutomationBody = AutomationInput & {
   chatVistos?: string[];
   /** Solicitudes que llegaron por Google Chat: el hilo y quién la pidió (ahí también se le responde). */
   chatSolicitudes?: Record<string, { hilo: string; autor: string }>;
+  /** «Leer una fila» con la columna vacía: las filas que ya tomó (cada una corre una vez mientras no cambie). */
+  filasTomadas?: string[];
 };
 export type AutomationRow = { id: string; userId: string; body: AutomationBody; nextRunAt: number | null; createdAt: number };
 /** Lo que guarda una ejecución. `file` y `snapshot`: la propuesta que espera permiso. */

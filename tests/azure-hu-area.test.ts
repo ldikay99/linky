@@ -223,3 +223,20 @@ describe("«Puedo crear HU»: la persona crea la suya con el mismo formato", () 
     expect((await sin.preview({ accion: "crear_hu", titulo: "Tablero de cartera", descripcion: "x", ceco: "421", servicio: "tableros" })).blockers.join(" ")).toMatch(/le corresponde a tu líder/);
   });
 });
+
+describe("clonar una HU del área al sprint siguiente", () => {
+  it("conserva el título (con el sprint nuevo al final), la Feature, las etiquetas y la persona, aunque no esté en Linky", async () => {
+    const { az, preview, creates, apply } = await setup(LIDER_LUIS);
+    const p = await preview({ accion: "clonar", ids: [9103], sprint: "siguiente" });
+    expect(p.blockers).toEqual([]);
+    const [c] = creates(p);
+    expect(c.fields).toMatchObject({ "System.Title": "HU_042_AD_421_SOPORTE DE BASES - S13", "System.IterationPath": `${DEMO_PROJECT}\\Sprint 13`, "System.Tags": "LUIS MORA; AD" });
+    expect(c.parentId).toBe(9001);
+    const r = await apply(p);
+    expect(r.ok).toBe(true);
+    const made = az.items.get(r.resultados[0].id!)!;
+    expect(made.fields).toMatchObject({ "System.Title": "HU_042_AD_421_SOPORTE DE BASES - S13", "System.Parent": 9001, "System.Tags": "LUIS MORA; AD", "System.AssignedTo": CARLA.uniqueName });
+    // El original se queda en su sprint.
+    expect(az.items.get(9103)!.fields["System.IterationPath"]).toBe(SPRINT);
+  });
+});

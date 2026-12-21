@@ -13,7 +13,9 @@ export const verdictSchema = z.object({
   cumple: z.boolean().describe("Lo que escribió la persona cumple todos los criterios del líder."),
   falta: z.array(z.string()).describe("Qué criterio falta, uno por uno. Vacío si cumple."),
   pregunta: z.string().describe("Si falta algo: mensaje breve y amable para la persona pidiéndole exactamente eso, en su idioma. Vacío si cumple."),
-  titulo: z.string().describe("Título de la HU nueva (o de la copia, si pide clonar), según el formato de las reglas. Vacío si no cumple o si pide Tasks."),
+  titulo: z.string().describe("Título de la HU nueva (o de la copia, si pide clonar), según el formato de las reglas. Si hay CECO (en las reglas o en «ceco»), solo el tema de la HU: el título del área lo arma Linky. Vacío si no cumple o si pide Tasks."),
+  ceco: z.string().nullable().default(null).describe("El CECO de la HU si la persona lo dijo (p. ej. «421» o «421 - PROYECTO BALÚ»). null si no lo dijo."),
+  servicio: z.string().nullable().default(null).describe("El servicio o la Feature donde va la HU si la persona lo dijo (su nombre o parte de él). null si no lo dijo."),
   descripcion: z.string().describe("Descripción de la HU con lo que dijo la persona, ordenada según los criterios. Vacía si no cumple o si pide Tasks."),
   tasks: z
     .array(z.object({ titulo: z.string(), descripcion: z.string(), horas: z.number().nullable().describe("Horas estimadas, solo si la persona las dijo."), dia: z.string().nullable().describe("Día de entrega como AAAA-MM-DD, solo si la persona lo dijo.") }))
@@ -88,7 +90,7 @@ export function rulesBlock(r: AiRules, sprint?: string, etiquetas?: string[]): s
     `Puedes proponer: ${can.length ? can.join("; ") : "nada (toda solicitud es «otra»)"}. Nunca borrar nada.`,
     "Formato:",
     f.tituloHu ? `- Título de la HU: ${f.tituloHu}` : "",
-    f.ceco ? `- CECO (va en el título de la HU): ${f.ceco}` : "",
+    f.ceco ? `- CECO: ${f.ceco}. Con él, Linky arma el título del área (consecutivo, código de servicio, CECO y nombre): en «titulo» va solo el tema.` : "",
     f.feature ? `- Feature: la HU va bajo la #${f.feature} (lo pone Linky).` : "",
     sprint ? `- Sprint: ${sprint} (lo pone Linky).` : "",
     etiquetas?.length ? `- Etiquetas: ${etiquetas.join(", ")} (las pone Linky).` : "",

@@ -650,7 +650,7 @@ it("el canal en vivo entrega solo lo de la persona y se cierra cuando pierde el 
 
 it("lo que escribe la persona llega al modelo como datos, entre marcas que no puede cerrar", async () => {
   let prompt = "";
-  const answer: Verdict = { pide: "hu", hu: null, cumple: false, falta: ["alcance"], pregunta: "¿Cuál es el alcance?", titulo: "", descripcion: "", tasks: [] };
+  const answer: Verdict = { pide: "hu", hu: null, cumple: false, falta: ["alcance"], pregunta: "¿Cuál es el alcance?", titulo: "", ceco: null, servicio: null, descripcion: "", tasks: [] };
   const model = new MockLanguageModelV4({
     doGenerate: async (o) => {
       prompt = JSON.stringify(o.prompt);

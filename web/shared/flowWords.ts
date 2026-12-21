@@ -32,7 +32,9 @@ const tokens = (s: string) =>
     .replace(/\{remitente\}/g, "quien escribió")
     .replace(/\{asunto\}/g, "el asunto")
     .replace(/\{hoy\}/g, "hoy")
-    .replace(/\{fila:([^{}]+)\}/g, "«$1» de la fila");
+    .replace(/\{fila:([^{}]+)\}/g, "«$1» de la fila")
+    .replace(/\{nueva:([a-z]+)\}/g, (_, k: string) => `${NEW_WORDS[k] ?? k} de la creada`);
+const NEW_WORDS: Record<string, string> = { numero: "el número", titulo: "el título", sprint: "el sprint", estado: "el estado", etiquetas: "las etiquetas", enlace: "el enlace" };
 /** Un archivo o carpeta de Drive en palabras: el del paso anterior, una hoja por su nombre o un enlace. */
 const fileWords = (ref: string, what = "el archivo") => {
   const r = ref.trim();
@@ -132,8 +134,10 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
     }
     case "crear_task":
       return `Crear la Task «${clip(tokens(str("titulo")), 60)}» ${s.hu ? `en la HU #${String(s.hu)}` : "bajo su HU"}${s.horas !== undefined ? `, ${String(s.horas)} h` : ""}${s.dia ? `, ${dayRef(s.dia as DayRef, day)}` : ""}`;
-    case "crear_hu":
-      return `Crear la HU «${clip(str("titulo"), 60)}» en ${sprintName(str("sprint") || "actual")}`;
+    case "crear_hu": {
+      const area = [s.ceco ? `CECO ${clip(tokens(str("ceco")), 40)}` : "", s.servicio ? `servicio ${clip(tokens(str("servicio")), 40)}` : "", s.persona ? `para ${clip(tokens(str("persona")), 40)}` : ""].filter(Boolean);
+      return `Crear la HU «${clip(tokens(str("titulo")), 60)}»${s.ceco ? " con el formato del área" : ""} en ${sprintName(str("sprint") || "actual")}${area.length ? ` (${list(area)})` : ""}`;
+    }
     case "clonar_hu":
       return `Clonar su HU a ${sprintName(str("sprint") || "siguiente")}${s.conTasks === false ? "" : " con sus Tasks pendientes"}`;
     case "comentar":
@@ -160,6 +164,7 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
     case "hoja": {
       const put = list(((s.poner as Array<{ columna: string; valor: string }> | undefined) ?? []).map((x) => `«${x.columna}» en ${x.valor ? `«${clip(tokens(x.valor), 40)}»` : "blanco"}`));
       const b = (s.buscar as { columna?: string; contiene?: string } | undefined) ?? {};
+      if (s.filas === "leida") return `En la hoja «${str("hoja")}»${s.pestana ? ` (${str("pestana")})` : ""}, en la fila leída, poner ${put}`;
       return `En la hoja «${str("hoja")}»${s.pestana ? ` (${str("pestana")})` : ""}${s.solo ? `, las que estén en «${PHASES[s.solo as WorkPhase]}»` : ""}: en sus filas (donde «${b.columna ?? ""}» tenga ${tokens(b.contiene ?? "{numero}")}), poner ${put}`;
     }
     case "pestanas": {
@@ -167,7 +172,8 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
       return `Crear la pestaña del plan de ${ps.length ? list(ps.map((x) => nameOf(x) ?? "una persona")) : "quien de tu equipo aún no tenga"}`;
     }
     case "hoja_leer": {
-      const b = (s.buscar as { columna?: string; contiene?: string } | undefined) ?? {};
+      const b = (s.buscar as { columna?: string; contiene?: string; vacia?: boolean } | undefined) ?? {};
+      if (b.vacia) return `Leer en la hoja «${str("hoja")}»${s.pestana ? ` (${str("pestana")})` : ""} la siguiente fila con «${b.columna ?? ""}» vacía`;
       return `Leer en la hoja «${str("hoja")}»${s.pestana ? ` (${str("pestana")})` : ""} la fila donde «${b.columna ?? ""}» tenga ${b.contiene ? `«${clip(tokens(b.contiene), 40)}»` : "…"}`;
     }
     case "hoja_fila": {

@@ -15,7 +15,8 @@
 import type { LanguageModel } from "ai";
 import type { AzureApplied } from "../../shared/protocol.js";
 import { roleCan } from "../../shared/roles.js";
-import type { AutomationStep, RunStatus } from "../../shared/work.js";
+import type { AiRules, AutomationStep, RunStatus } from "../../shared/work.js";
+import { parseHuTitle } from "../../../agent/lib/azure/ceco.js";
 import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import type { Ai } from "../ai/providers.js";
 import { isExpected } from "../errors.js";
@@ -26,6 +27,21 @@ import { outcomeOf, type azureWork } from "./azureWork.js";
 import type { People } from "./people.js";
 import { judge, type RuleInput, type Verdict } from "./requestRule.js";
 import { inForce } from "./when.js";
+
+/**
+ * El CECO y el servicio de una HU pedida: los de las reglas del líder mandan; si no los fijan, los que dijo la persona. Con CECO,
+ * el título lo arma manage.ts con el formato del área: si el modelo ya lo escribió con ese formato, se toma solo su tema (su
+ * consecutivo no se inventa). Un título ya armado sin servicio ni Feature conocidos se deja como está: no hay de dónde sacar
+ * el código de servicio.
+ */
+export function huArea(formato: AiRules["formato"], v: Pick<Verdict, "titulo" | "ceco" | "servicio">): { ceco?: string; servicio?: string; titulo?: string } {
+  const ceco = formato.ceco.trim() || v.ceco?.trim() || undefined;
+  const servicio = formato.feature ? undefined : v.servicio?.trim() || undefined;
+  const parsed = ceco ? parseHuTitle(v.titulo.trim()) : null;
+  // Ya armado (también con un código que no es de dos letras) y sin de dónde sacar el servicio: como lo escribió.
+  if (ceco && /^HU[_-][\d.]+_[A-Z]{2,5}_\d{3}_/i.test(v.titulo.trim()) && (!parsed || (!servicio && !formato.feature))) return {};
+  return { ...(ceco ? { ceco: ceco.slice(0, 120) } : {}), ...(servicio ? { servicio: servicio.slice(0, 300) } : {}), ...(parsed?.resto.trim() ? { titulo: parsed.resto.trim().slice(0, 250) } : {}) };
+}
 
 /** Cuántas veces se le pregunta a una persona por la misma solicitud antes de dejársela al líder. */
 const MAX_ASKS = 4;
@@ -132,6 +148,8 @@ export function leaderRule(deps: RuleDeps) {
       const what = task ? (tasks.length > 1 ? "Las Tasks" : "La Task") : clone ? "La copia de la HU" : "La HU";
       const many = task && tasks.length > 1;
       const tags = rule.etiquetas.length ? { etiquetas: rule.etiquetas } : {};
+      // El formato del área: el CECO y el servicio que fijan las reglas del líder (mandan) o, si no, los que dijo la persona.
+      const area = huArea(reglas.formato, v);
       // A nombre de quien pidió, por la primera forma suya que aparezca en Azure; si ninguna, como diga la regla, sin fallar.
       const [first, ...rest] = await accountsOf(from);
       const who = first ? { persona: first, ...(rest.length ? { persona_alternativas: rest } : {}), si_no_esta: rule.sinCuenta === "lider" ? "yo" : "nadie" } : {};
@@ -140,7 +158,7 @@ export function leaderRule(deps: RuleDeps) {
           ? { accion: "crear_task", hu: hu!.id, tasks, ...who, ...tags }
           : clone
             ? { accion: "clonar", ids: [hu!.id], ...(v.titulo.trim() ? { titulo: v.titulo.trim().slice(0, 250) } : {}), ...who, sprint: rule.sprint, ...tags }
-            : { accion: "crear_hu", titulo: v.titulo.trim().slice(0, 250), descripcion: v.descripcion, ...who, sprint: rule.sprint, ...tags, ...(reglas.formato.feature ? { feature: reglas.formato.feature } : {}), ...(tasks.length ? { tasks } : {}) },
+            : { accion: "crear_hu", titulo: area.titulo ?? v.titulo.trim().slice(0, 250), descripcion: v.descripcion, ...who, sprint: rule.sprint, ...tags, ...(reglas.formato.feature ? { feature: reglas.formato.feature } : {}), ...(area.ceco ? { ceco: area.ceco } : {}), ...(area.servicio ? { servicio: area.servicio } : {}), ...(tasks.length ? { tasks } : {}) },
       ]);
       const lower = `${what.charAt(0).toLowerCase()}${what.slice(1)}`;
       if (!plan) {

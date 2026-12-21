@@ -13,7 +13,7 @@ import type { AreaChatView } from "../../../../shared/areaChat";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
 import { addIf, addStep, ancestors, connect, disconnect, endOfMain, graphFor, layout, moveNode, nodeAt, parentEdge, parentEdges, removeNode, setIf, type Anchor } from "../../../../shared/flowGraph";
-import { CHAT_TOKENS, DRIVE_ROLES, DRIVE_ROLE_LABEL, EMPTY_CONDITIONS, FLOW_TOKENS, LINKY_DOC_LABEL, MAX_BRANCHES, MAX_STEPS, RULE_TRIGGERS, START, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, linearGraph, stepNeedsItems, stepWrites, walk, type AutomationConditions, type AutomationDraft, type AutomationPreview, type AutomationRun, type LinkyDoc, type NodeResult, type PersonRef, type RuleTrigger, type StepKind, type TemplateGap, type WorkPhase } from "../../../../shared/work";
+import { CHAT_TOKENS, DRIVE_ROLES, DRIVE_ROLE_LABEL, EMPTY_CONDITIONS, FLOW_TOKENS, LINKY_DOC_LABEL, MAX_BRANCHES, MAX_STEPS, NEW_TOKENS, RULE_TRIGGERS, START, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, linearGraph, stepNeedsItems, stepWrites, walk, type AutomationConditions, type AutomationDraft, type AutomationPreview, type AutomationRun, type LinkyDoc, type NodeResult, type PersonRef, type RuleTrigger, type StepKind, type TemplateGap, type WorkPhase } from "../../../../shared/work";
 import { ifWords } from "../../../../shared/flowWords";
 import { api } from "../../api";
 import { Icon, type IconName } from "../../ui/icons";
@@ -36,6 +36,8 @@ const MAX_SHOWN = 30;
 const EVENT = new Set(["cambio", "nueva", "regla", "chat", "correo"]);
 /** Pasos que eligen una hoja vinculada. */
 const SHEET_STEPS = new Set<StepKind>(["hoja", "hoja_leer", "hoja_fila", "pestana"]);
+/** Pasos que crean en Azure: lo creado ({nueva:numero}…) sirve a los que siguen. */
+const CREATES = new Set<StepKind>(["crear_hu", "crear_task", "clonar_hu"]);
 /** Pasos que dejan un archivo (su enlace y su nombre) para los siguientes. */
 const FILE_STEPS = new Set<StepKind>(["drive_crear", "drive_copiar", "drive_subir", "drive_buscar", "drive_carpeta", "drive_mover", "drive_renombrar"]);
 /** A quién, además de correos: con su texto y si es solo para líder o solo con disparador de correo. */
@@ -720,6 +722,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
       if (cols.length) cols.forEach((c) => out.push([`{fila:${c}}`, `Fila: ${c}`]));
       else out.push(["{fila:Columna}", "Fila leída"]);
     }
+    if (before.some((p) => CREATES.has(p.tipo))) out.push(...(Object.entries(NEW_TOKENS) as Array<[string, string]>));
     out.push(["{hoy}", FLOW_TOKENS["{hoy}"]]);
     return out.filter(([t], k) => out.findIndex(([x]) => x === t) === k);
   };
@@ -854,17 +857,52 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
             </div>
           </>
         );
-      case "crear_hu":
+      case "crear_hu": {
+        const fromRow = flow.filter(([t]) => t.startsWith("{fila:"));
+        /** Un dato del formato del área: escrito o tomado de la fila leída. */
+        const areaField = (label: string, key: "ceco" | "servicio" | "persona" | "codigo" | "consecutivo", placeholder: string, max: number) => (
+          <Field label={label} error={e(key)}>
+            {(id) => (
+              <>
+                <Input id={id} list={fromRow.length ? `${id}-fila` : undefined} maxLength={max} value={p[key] ?? ""} onChange={(ev) => up({ [key]: ev.target.value || undefined })} placeholder={placeholder} />
+                {fromRow.length > 0 && (
+                  <datalist id={`${id}-fila`}>
+                    {fromRow.map(([t, l]) => (
+                      <option key={t} value={t}>
+                        {l}
+                      </option>
+                    ))}
+                  </datalist>
+                )}
+              </>
+            )}
+          </Field>
+        );
         return (
           <>
-            <Field label="Título de la HU" error={e("titulo")} hint="Con el formato de tu área (p. ej. HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>).">{(id) => <Input id={id} maxLength={250} value={p.titulo} onChange={(ev) => up({ titulo: ev.target.value })} />}</Field>
+            <Field label={p.ceco ? "Tema de la HU" : "Título de la HU"} error={e("titulo")} hint={p.ceco ? "Linky arma el título del área con el consecutivo, el código de servicio y el CECO." : "Con CECO, aquí va solo el tema y el título sale con el formato de tu área."}>
+              {(id) => <Input id={id} maxLength={250} value={p.titulo} onChange={(ev) => up({ titulo: ev.target.value })} />}
+            </Field>
+            {flow.length > 0 && <Tokens flow={flow} onAdd={(t) => up({ titulo: addToken(p.titulo, t) })} />}
             {text("Descripción", "descripcion", p.descripcion, { rows: 3, max: 4000 })}
             <div className="form-grid">
               <Field label="En el sprint">{(id) => <Select id={id} value={p.sprint ?? "actual"} onChange={(sprint) => up({ sprint })} options={withCurrent([{ value: "actual", label: "El que esté en curso" }, { value: "siguiente", label: "El siguiente" }, ...sprints], p.sprint)} />}</Field>
-              <Field label="Bajo la Feature" hint="Opcional.">{(id) => <Input id={id} type="number" min={1} value={p.feature ?? ""} onChange={(ev) => up({ feature: ev.target.value ? Number(ev.target.value) : undefined })} />}</Field>
+              {areaField("CECO", "ceco", "421 o «421 - PROYECTO»", 120)}
+              {areaField("Servicio (su Feature)", "servicio", "Opcional: el nombre de la Feature", 300)}
+              {can.teamWrites && areaField("Para", "persona", "Su correo; vacío: para ti", 320)}
             </div>
+            <details className="auto-more" open={Boolean(p.codigo || p.consecutivo || p.feature)}>
+              <summary>Más del formato</summary>
+              <div className="form-grid">
+                {areaField("Código de servicio", "codigo", "Dos letras, si la Feature no lo trae", 20)}
+                {areaField("Consecutivo", "consecutivo", "Vacío: Linky propone el que sigue", 20)}
+                <Field label="Bajo la Feature (número)" hint="Opcional: en vez del servicio.">{(id) => <Input id={id} type="number" min={1} value={p.feature ?? ""} onChange={(ev) => up({ feature: ev.target.value ? Number(ev.target.value) : undefined })} />}</Field>
+              </div>
+            </details>
+            {fromRow.length > 0 && <p className="field__hint">Cada dato puede tomarse de la fila leída: escríbelo o elígelo («Fila: …»).</p>}
           </>
         );
+      }
       case "clonar_hu":
         return (
           <>
@@ -930,24 +968,36 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
       case "hoja": {
         const columns = columnsOf(p);
         const column = (label: string, value: string, onChange: (v: string) => void, error?: string | null) => columnField(columns, label, value, onChange, error);
-        const buscar = { contiene: "{numero}", ...p.buscar };
+        const buscar = { columna: "", contiene: "{numero}", ...p.buscar };
+        const read = stepsBefore(i).filter((x): x is Extract<DraftStep, { tipo: "hoja_leer" }> => x.tipo === "hoja_leer").at(-1);
+        const leida = p.filas === "leida";
         return (
           <>
+            {read && (
+              <Group label="En qué filas">
+                <Choice label="En qué filas" value={leida ? "leida" : "buscar"} onChange={(v) => up(v === "leida" ? { filas: "leida", hoja: read.hoja, pestana: read.pestana ?? "" } : { filas: undefined })} options={[{ value: "buscar", label: "Las de cada HU o Task" }, { value: "leida", label: "La fila leída antes" }]} />
+              </Group>
+            )}
             {sheetPick({ hoja: p.hoja, pestana: p.pestana ?? "" }, up, e)}
-            <div className="form-grid">
-              <Field label="Solo si está en">{(id) => <Select id={id} value={p.solo ?? ""} onChange={(solo) => up({ solo: solo || undefined })} options={[{ value: "", label: "Cualquier estado" }, ...allPhases]} />}</Field>
-            </div>
-            <div className="form-grid">
-              {column("Busca la fila donde la columna", buscar.columna, (columna) => up({ buscar: { ...buscar, columna } }), e("buscar.columna"))}
-              <Field label="Contenga">{(id) => <Select id={id} value={buscar.contiene} onChange={(contiene) => up({ buscar: { ...buscar, contiene } })} options={withCurrent([{ value: "{numero}", label: "Su número" }, { value: "{titulo}", label: "Su título" }], buscar.contiene)} />}</Field>
-            </div>
+            {!leida && (
+              <>
+                <div className="form-grid">
+                  <Field label="Solo si está en">{(id) => <Select id={id} value={p.solo ?? ""} onChange={(solo) => up({ solo: solo || undefined })} options={[{ value: "", label: "Cualquier estado" }, ...allPhases]} />}</Field>
+                </div>
+                <div className="form-grid">
+                  {column("Busca la fila donde la columna", buscar.columna, (columna) => up({ buscar: { ...buscar, columna } }), e("buscar.columna"))}
+                  <Field label="Contenga">{(id) => <Select id={id} value={buscar.contiene} onChange={(contiene) => up({ buscar: { ...buscar, contiene } })} options={withCurrent([{ value: "{numero}", label: "Su número" }, { value: "{titulo}", label: "Su título" }], buscar.contiene)} />}</Field>
+                </div>
+              </>
+            )}
             {p.poner.map((x, k) => (
               <div className="form-grid" key={k}>
                 {column(k ? "Y en la columna" : "Pon en la columna", x.columna, (columna) => up({ poner: p.poner.map((y, j) => (j === k ? { ...y, columna } : y)) }), k ? null : e("poner"))}
-                <Field label="El valor" hint={k ? undefined : "{numero}, {titulo} y {estado} se cambian por los de cada una."}>{(id) => <Input id={id} value={x.valor} maxLength={500} onChange={(ev) => up({ poner: p.poner.map((y, j) => (j === k ? { ...y, valor: ev.target.value } : y)) })} />}</Field>
+                <Field label="El valor" hint={k ? undefined : leida ? "Con los datos del flujo, como el número de la HU creada." : "{numero}, {titulo} y {estado} se cambian por los de cada una."}>{(id) => <Input id={id} value={x.valor} maxLength={500} onChange={(ev) => up({ poner: p.poner.map((y, j) => (j === k ? { ...y, valor: ev.target.value } : y)) })} />}</Field>
               </div>
             ))}
-            {p.poner.length < 3 && (
+            {leida && flow.length > 0 && <Tokens flow={flow} onAdd={(t) => { const k = Math.max(0, p.poner.length - 1); up({ poner: p.poner.map((y, j) => (j === k ? { ...y, valor: addToken(y.valor, t) } : y)) }); }} />}
+            {p.poner.length < (leida ? 10 : 3) && (
               <Button size="sm" variant="ghost" type="button" icon="plus" onClick={() => up({ poner: [...p.poner, { columna: "", valor: "" }] })}>
                 Otra columna
               </Button>
@@ -963,16 +1013,23 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
           </Group>
         );
       case "hoja_leer": {
-        const buscar = p.buscar;
+        const buscar = { contiene: "", ...p.buscar };
         return (
           <>
             {sheetPick({ hoja: p.hoja, pestana: p.pestana ?? "" }, up, e)}
+            <Group label="Qué fila">
+              <Choice label="Qué fila" value={buscar.vacia ? "vacia" : "contiene"} onChange={(v) => up({ buscar: { ...buscar, vacia: v === "vacia" ? true : undefined } })} options={[{ value: "contiene", label: "La que contenga un dato" }, { value: "vacia", label: "La siguiente por atender" }]} />
+            </Group>
             <div className="form-grid">
-              {columnField(columnsOf(p), "Busca la fila donde la columna", buscar.columna, (columna) => up({ buscar: { ...buscar, columna } }), e("buscar.columna"))}
-              <Field label="Contenga" error={e("buscar.contiene")} hint="Un número de Task, el nombre de una persona o lo que digas.">{(id) => <Input id={id} maxLength={300} value={buscar.contiene} onChange={(ev) => up({ buscar: { ...buscar, contiene: ev.target.value } })} />}</Field>
+              {columnField(columnsOf(p), buscar.vacia ? "Con la columna vacía" : "Busca la fila donde la columna", buscar.columna, (columna) => up({ buscar: { ...buscar, columna } }), e("buscar.columna"))}
+              {!buscar.vacia && <Field label="Contenga" error={e("buscar.contiene")} hint="Un número de Task, el nombre de una persona o lo que digas.">{(id) => <Input id={id} maxLength={300} value={buscar.contiene} onChange={(ev) => up({ buscar: { ...buscar, contiene: ev.target.value } })} />}</Field>}
             </div>
-            <Tokens flow={flow} onAdd={(t) => up({ buscar: { ...buscar, contiene: addToken(buscar.contiene, t) } })} />
-            <p className="field__hint">Solo lee. Los valores de esa fila quedan para los pasos siguientes («Fila: …» en sus textos).</p>
+            {!buscar.vacia && <Tokens flow={flow} onAdd={(t) => up({ buscar: { ...buscar, contiene: addToken(buscar.contiene, t) } })} />}
+            <p className="field__hint">
+              {buscar.vacia
+                ? "Solo lee. Toma la primera fila con esa columna vacía que aún no se atendió (como un pedido sin número de Azure); si cambia, vuelve a contar. Sus valores quedan para los pasos siguientes («Fila: …»)."
+                : "Solo lee. Los valores de esa fila quedan para los pasos siguientes («Fila: …» en sus textos)."}
+            </p>
           </>
         );
       }

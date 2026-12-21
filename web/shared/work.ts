@@ -181,6 +181,8 @@ export function eventMatches(s: Partial<FlowConditions>, ev: FlowEvent | undefin
 /** Lo que una automatización con IA puede crear o cambiar. Borrar, nunca. */
 export const AI_CAN = { crearHu: "Crear HU", clonarHu: "Clonar una HU que ya existe", crearTask: "Crear Tasks en una HU que ya existe", pestana: "Crear la pestaña de la persona en el plan del área (desde la pestaña modelo)" } as const;
 const longText = (max: number) => z.string().trim().max(max, { error: MSG.tooLong(max) }).default("");
+/** Un texto que puede ir vacío (y no se guarda si no se dice). */
+const optText = (max: number) => z.string().trim().max(max, { error: MSG.tooLong(max) }).optional();
 /**
  * «Reglas para la IA»: lo que sabe (contexto del área), lo que puede tocar y el formato que sigue. Visibles para el equipo del líder
  * (solo lectura); la IA las recibe como reglas, nunca lo que escribe la persona.
@@ -229,7 +231,22 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("fechas"), dia: dayRef.optional(), estimado: hours.optional(), hechas: hours.optional() }).refine((s) => s.dia !== undefined || s.estimado !== undefined || s.hechas !== undefined, { error: "Di qué fecha u horas poner." }),
   /** Una Task bajo una HU: la elegida, o la HU de cada item del flujo (la misma HU, o la de la Task). */
   z.object({ tipo: z.literal("crear_task"), titulo: text(250), hu: item.optional(), horas: hours.optional(), dia: dayRef.optional(), persona: z.string().trim().max(LIMITS.emailChars).optional() }),
-  z.object({ tipo: z.literal("crear_hu"), titulo: text(250), descripcion: z.string().trim().max(4_000, { error: MSG.tooLong(4_000) }).default(""), sprint: text(120).default("actual"), feature: item.optional() }),
+  /**
+   * Una HU nueva. Con `ceco` sale con el formato del área (agent/lib/azure/huArea.ts): `titulo` es su tema y Linky arma el título
+   * con su consecutivo, la Feature del servicio y la etiqueta del líder. Cada campo puede usar los datos del flujo ({fila:CECO}…).
+   */
+  z.object({
+    tipo: z.literal("crear_hu"),
+    titulo: text(250).describe("Con ceco, el tema de la HU (el título lo arma Linky con el formato del área); sin ceco, el título tal cual. Puede usar datos del flujo, como {fila:Título}."),
+    descripcion: z.string().trim().max(4_000, { error: MSG.tooLong(4_000) }).default(""),
+    sprint: text(120).default("actual"),
+    feature: item.optional(),
+    ceco: optText(120).describe("CECO de la HU («421» o «421 - PROYECTO BALÚ», o {fila:CECO}): con él, la HU sale con el formato del área."),
+    servicio: optText(300).describe("Servicio: el nombre o parte del nombre de su Feature, o su id (o {fila:Servicio}). Vacío: la Feature donde la persona suele tener sus HU."),
+    persona: optText(LIMITS.emailChars).describe("A quién va: su correo o su nombre en Azure (o {fila:Correo}), aunque no esté en Linky. Vacío: a quien creó la automatización."),
+    codigo: optText(20).describe("Código de servicio del título (dos letras), solo si la Feature aún no tiene HU que lo digan."),
+    consecutivo: optText(20).describe("Consecutivo del título, solo si se fija (un número o {fila:…}). Vacío: Linky propone el que sigue."),
+  }),
   /** La HU de cada item, copiada a otro sprint (con sus Tasks pendientes, si se dice). */
   z.object({ tipo: z.literal("clonar_hu"), sprint: text(120).default("siguiente"), conTasks: z.boolean().default(true) }),
   z.object({ tipo: z.literal("comentar"), texto: text(2_000) }),
@@ -249,14 +266,30 @@ export const stepSchema = z.discriminatedUnion("tipo", [
     pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""),
     /** Solo las HU o Tasks que estén en este estado. */
     solo: z.enum(WORK_PHASES).optional(),
+    /** leida: en la fila que leyó antes «Leer una fila» en esta misma hoja (p. ej. escribirle el número de la HU que se creó). */
+    filas: z.enum(["buscar", "leida"]).optional().describe("buscar (por defecto): las filas de cada HU o Task, donde la columna de buscar las nombra. leida: la fila que leyó antes hoja_leer en esta misma hoja; buscar no hace falta."),
     /** Las filas: las que en esta columna (letra o título) contengan el texto. {numero}, {titulo} y {estado} son los de cada HU o Task. */
-    buscar: z.object({ columna: text(120), contiene: text(300).default("{numero}") }),
+    buscar: z.object({ columna: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""), contiene: text(300).default("{numero}") }).default({ columna: "", contiene: "{numero}" }),
     poner: z.array(cellPut).min(1, { error: "Di qué poner." }).max(10, { error: MSG.invalid }),
-  }),
+  }).refine((s) => s.filas === "leida" || s.buscar.columna !== "", { error: MSG.required, path: ["buscar", "columna"] }),
   /** Líder: crear desde la pestaña modelo la pestaña de quien de su equipo aún no tiene (o de las personas elegidas). */
   z.object({ tipo: z.literal("pestanas"), personas: z.array(id).max(200).default([]) }),
-  /** Leer la primera fila que coincida: sus valores quedan para los pasos siguientes como {fila:Columna}. */
-  z.object({ tipo: z.literal("hoja_leer"), hoja: text(300), pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""), buscar: z.object({ columna: text(120), contiene: text(300) }) }),
+  /**
+   * Leer la primera fila que coincida: sus valores quedan para los pasos siguientes como {fila:Columna}. Con `vacia`, la primera
+   * con esa columna vacía (y otros datos) que esta automatización aún no tomó: una fila nueva por atender.
+   */
+  z
+    .object({
+      tipo: z.literal("hoja_leer"),
+      hoja: text(300),
+      pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""),
+      buscar: z.object({
+        columna: text(120),
+        contiene: z.string().trim().max(300, { error: MSG.tooLong(300) }).default(""),
+        vacia: z.boolean().optional().describe("true: la primera fila con esta columna vacía (y otros datos) que la automatización aún no tomó, como un pedido sin número de Azure. Una fila tomada no se repite mientras no cambie."),
+      }),
+    })
+    .refine((s) => s.buscar.vacia || s.buscar.contiene !== "", { error: MSG.required, path: ["buscar", "contiene"] }),
   /** Una fila nueva al final (una por cada HU o Task si los valores usan sus datos). */
   z.object({ tipo: z.literal("hoja_fila"), hoja: text(300), pestana: z.string().trim().max(120, { error: MSG.tooLong(120) }).default(""), valores: z.array(cellPut).min(1, { error: "Di qué poner." }).max(20, { error: MSG.invalid }) }),
   /** Una pestaña nueva copiada de otra (la modelo), en una hoja que vinculaste tú. */
@@ -405,9 +438,13 @@ export const stepWrites = (s: { tipo: StepKind; publicar?: boolean; donde?: stri
  */
 export const FLOW_TOKENS = { "{enlace}": "Enlace del archivo", "{nombre}": "Nombre del archivo", "{archivo}": "El archivo", "{carpeta}": "La carpeta", "{remitente}": "Quién escribió", "{asunto}": "Asunto del correo", "{hoy}": "Hoy" } as const;
 /** Los datos del flujo en un texto. Lo que no está queda como se escribió. */
-export const fillFlow = (template: string, data: Record<string, string>) => template.replace(/\{(enlace|nombre|archivo|carpeta|remitente|asunto|autor|mensaje|hoy|fila:[^{}]{1,120})\}/g, (all, k: string) => data[k] ?? all);
+export const fillFlow = (template: string, data: Record<string, string>) => template.replace(/\{(enlace|nombre|archivo|carpeta|remitente|asunto|autor|mensaje|hoy|fila:[^{}]{1,120}|nueva:[a-z]{1,20})\}/g, (all, k: string) => data[k] ?? all);
 /** ¿El texto usa un dato que deja un paso anterior o el disparador? */
-export const usesFlow = (t: string) => /\{(enlace|nombre|archivo|carpeta|remitente|asunto|autor|mensaje|fila:[^{}]{1,120})\}/.test(t);
+export const usesFlow = (t: string) => /\{(enlace|nombre|archivo|carpeta|remitente|asunto|autor|mensaje|fila:[^{}]{1,120}|nueva:[a-z]{1,20})\}/.test(t);
+/** Lo que creó en Azure un paso anterior (la primera HU o Task nueva): para escribirlo, p. ej., en la fila del pedido. */
+export const NEW_TOKENS = { "{nueva:numero}": "Creada: número", "{nueva:titulo}": "Creada: título", "{nueva:sprint}": "Creada: sprint", "{nueva:estado}": "Creada: estado", "{nueva:etiquetas}": "Creada: etiquetas", "{nueva:enlace}": "Creada: enlace" } as const;
+/** ¿El texto usa lo que creó un paso anterior? */
+export const usesNew = (t: string) => /\{nueva:[a-z]{1,20}\}/.test(t);
 
 /** Cuántos pasos y cuántos nodos Si puede tener un flujo. */
 export const MAX_STEPS = 12;
@@ -418,8 +455,12 @@ const TIME = new Set(["una_vez", "semanal", "sprint", "archivo"]);
 /** ¿El flujo trae a cuáles HU o Tasks sin que el disparador las dé? */
 const narrowed = (s: z.infer<typeof conditionsSchema>) => Boolean(s.items.length || s.estados.length || s.fecha !== "cualquiera" || s.etiqueta || s.titulo);
 /** ¿Este paso necesita HU o Tasks del flujo? También las necesita el que pone sus datos en un texto ({numero}, {titulo}…): sin ellas quedarían sin llenar. */
-export const stepNeedsItems = (s: { tipo: StepKind; hu?: number; documento?: string; adjunto?: string }) =>
-  Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu) || (s.tipo === "drive_subir" && s.documento === "evidencia") || (s.tipo === "correo" && s.adjunto === "evidencia") || usesItem(JSON.stringify(s));
+export const stepNeedsItems = (s: { tipo: StepKind; hu?: number; documento?: string; adjunto?: string; filas?: string }) =>
+  (Boolean(STEP_KINDS[s.tipo].items) && !inReadRow(s)) || (s.tipo === "crear_task" && !s.hu) || (s.tipo === "drive_subir" && s.documento === "evidencia") || (s.tipo === "correo" && s.adjunto === "evidencia") || usesItem(itemText(s));
+/** ¿Escribe en la fila que leyó un paso anterior (y no en las de cada HU o Task)? */
+export const inReadRow = (s: { tipo: StepKind; filas?: string }) => s.tipo === "hoja" && s.filas === "leida";
+/** Lo de un paso que se llena con cada HU o Task: en la fila leída, solo lo que pone (su búsqueda no se usa). */
+export const itemText = (s: { tipo: StepKind; filas?: string; poner?: unknown }) => JSON.stringify(inReadRow(s) ? s.poner : s);
 
 
 // ---- el lienzo: nodos y aristas
@@ -678,6 +719,10 @@ const flow = z
       if (a.cuando.tipo !== "correo" && texts.some((t) => /\{(remitente|asunto)\}/.test(t))) ctx.addIssue({ code: "custom", message: "{remitente} y {asunto} son del correo que llega: van con «cuando llegue un correo».", path: at(i) });
       if (a.cuando.tipo !== "chat" && texts.some((t) => /\{(autor|mensaje)\}/.test(t))) ctx.addIssue({ code: "custom", message: "{autor} y {mensaje} son del mensaje de Google Chat que dispara el flujo: van con un disparador de Google Chat.", path: at(i) });
       if (p.tipo === "correo" && p.para.some((x) => /^remitente$/i.test(x)) && a.cuando.tipo !== "correo") ctx.addIssue({ code: "custom", message: "Responderle a quien escribió va con «cuando llegue un correo».", path: at(i) });
+      // Lo que deja otro paso existe solo si ese paso corre antes.
+      const before = kinds.slice(0, i);
+      if (texts.some(usesNew) && !before.some((k) => k === "crear_hu" || k === "crear_task" || k === "clonar_hu")) ctx.addIssue({ code: "custom", message: "{nueva:…} es lo que crea en Azure un paso anterior (crear una HU o una Task, o clonar): ponlo después de ese paso.", path: at(i) });
+      if (inReadRow(p) && !before.includes("hoja_leer")) ctx.addIssue({ code: "custom", message: "Escribir en la fila leída va después de «Leer una fila».", path: at(i) });
     });
     if (a.cuando.tipo === "cambio" && !a.cuando.a && writes) ctx.addIssue({ code: "custom", message: "Elige a qué estado pasa.", path: ["cuando", "a"] });
     // Con ramas, lo que va después de un Si ya dice a cuáles: las que cumplen (o no) su condición.

@@ -692,6 +692,7 @@ pedirle.
   | **Guardar la evidencia de cada Task entregada en Drive** (PDF y su enlace comentado en la Task) | **Guardar la evidencia de lo que entrega el equipo en Drive** |
   | **Actualizar el plan del área al entregar una Task** | **Marcar en la hoja del equipo lo que entregan** |
   | **Avisarme cuando cambie una hoja** | **Avisarle a mi equipo cuando cambie una hoja** |
+  | | **Crear HU desde una hoja de pedidos** (cada fila nueva sin «ID Azure»: crea la HU con el formato del área y escribe en la fila su número, título, sprint, estado y etiquetas) |
 
 - **Tuyas**: en **Más acciones** de una automatización, **Guardar como plantilla**; o **Duplicar** una de fábrica o de tu
   líder, que abre el editor de la plantilla (su nombre arriba y su descripción en **Ajustes del flujo**). Las tuyas se usan, se
@@ -739,8 +740,8 @@ Hasta 4 **Si** y 12 pasos por flujo.
 
 | Grupo | Pasos |
 |---|---|
-| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder (o con **Puedo crear HU**): **Crear una HU**, **Clonar la HU a otro sprint**; líder: **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
-| **Hojas y Drive** | **Poner al día mi pestaña del plan** (ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja o el Excel de Drive se vincula en **Conectores › Google › Hojas de cálculo**), **Leer una fila** (sus valores quedan para los pasos siguientes), **Agregar una fila**, **Crear una pestaña desde una modelo** (en una hoja que vinculaste tú); **Crear un archivo desde una plantilla** (un Doc, una hoja o un Excel, con los textos que se cambian), **Copiar un archivo**, **Mover a una carpeta**, **Renombrar**, **Compartir**, **Subir un informe o evidencia** (tu informe de horas en Excel o PDF, la evidencia de cada Task en PDF; líder: el informe de su equipo), **Buscar un archivo y su enlace**, **Crear una carpeta**; líder: **Crear las pestañas del plan** |
+| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder (o con **Puedo crear HU**): **Crear una HU** (con **CECO**, el título sale con el formato del área: consecutivo, código de servicio, CECO y tema; también **Servicio**, **Para** y, en **Más del formato**, **Código de servicio** y **Consecutivo**, escritos o tomados de la fila leída), **Clonar la HU a otro sprint** (conserva título con el sprint nuevo al final, Feature, etiquetas y persona); líder: **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
+| **Hojas y Drive** | **Poner al día mi pestaña del plan** (ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (en las filas donde una columna tenga el número o el título de cada una, o en **La fila leída antes**, pone los valores que digas; la hoja o el Excel de Drive se vincula en **Conectores › Google › Hojas de cálculo**), **Leer una fila** (la que contenga un dato o **La siguiente por atender**: la primera con una columna vacía que la automatización aún no tomó, una por ejecución; sus valores quedan para los pasos siguientes), **Agregar una fila**, **Crear una pestaña desde una modelo** (en una hoja que vinculaste tú); **Crear un archivo desde una plantilla** (un Doc, una hoja o un Excel, con los textos que se cambian), **Copiar un archivo**, **Mover a una carpeta**, **Renombrar**, **Compartir**, **Subir un informe o evidencia** (tu informe de horas en Excel o PDF, la evidencia de cada Task en PDF; líder: el informe de su equipo), **Buscar un archivo y su enlace**, **Crear una carpeta**; líder: **Crear las pestañas del plan** |
 | **Google Chat** | **Publicar en Google Chat** (un mensaje, o uno por HU o Task, mencionando a su persona; con un disparador de Google Chat, también en el hilo del mensaje), **Volver a revisar y responder en el hilo** (con «Responden en un hilo»); líder: **Revisión Azure del equipo** (para revisar o publicada en el espacio) |
 | **Correo** | **Enviar un correo** desde tu Gmail, con un texto tuyo y, si quieres, tu informe de horas o la evidencia adjunta; líder: el informe del equipo y **Enviar como** la dirección del área (la que tiene en «Enviar como» de Gmail) |
 | **Avisos** | **Recordarme**, **Escribirle a alguien** (a tu líder, a la persona de cada HU o Task, a alguien de tu equipo o, líder, a todo el equipo), **Recordar a quien no tiene Tasks hoy** (a ti o, líder, a cada quien de tu equipo, por Linky, en el espacio o las dos) e **Informe de horas de la semana** (de lunes a hoy, Azure contra Ripor y contra la jornada; tuyo o, líder, del equipo; en un aviso o en el espacio) |
@@ -748,7 +749,7 @@ Hasta 4 **Si** y 12 pasos por flujo.
 
 En los textos, los botones **Número**, **Título**, **Estado**, **Persona** y **Su HU** ponen los datos de cada HU o Task
 del flujo; en la frase del flujo se leen como «su número», «su título». Los de los nodos anteriores también: **Enlace del
-archivo** y **Nombre del archivo** (de un paso de Drive), **Fila: …** (de **Leer una fila**), **Quién escribió** y **Su
+archivo** y **Nombre del archivo** (de un paso de Drive), **Fila: …** (de **Leer una fila**), **Creada: …** (número, título, sprint, estado, etiquetas y enlace de lo que creó un paso de Azure anterior), **Quién escribió** y **Su
 mensaje** (de un disparador de Google Chat), **Asunto del correo**. Los pasos de Azure seguidos de una misma rama van en una
 sola vista previa.
 
@@ -848,6 +849,9 @@ recibe tal cual, aparte de lo que escribe la persona:
 | **Qué sabe** | El contexto del área: lo que la IA da por sabido y no pregunta | «Área de datos: tableros y consultas para servicio al cliente» |
 | **Qué puede tocar** | Crear HU, clonar una HU que ya existe, crear Tasks en una HU que ya existe y crear la pestaña del plan de quien pide. **Nunca borra** | Sin «Clonar», una solicitud de clonar te queda en Mensajes |
 | **Formato a seguir** | Título de la HU (que diga **qué** se desarrolla), CECO, Feature, descripción, título de cada Task, filas de la hoja; en solicitudes, también sprint y etiquetas | `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, CECO 242 |
+
+Con CECO (el de las reglas o, si no lo fijan, el que diga quien pide) y el servicio que diga, la HU sale con el formato del
+área: Linky pone el consecutivo, el código de servicio, la Feature y tu etiqueta desde Azure.
 
 Tu equipo ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de tu líder para tus solicitudes**). Con **Crear la
 pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su HU o su Task.

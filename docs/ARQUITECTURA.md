@@ -357,7 +357,13 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   `settle`, al permitirlo, sigue desde ahí. Los textos llevan `{numero}`, `{titulo}`, `{estado}`, `{persona}` y `{hu}`
   (`fillItem`) y los datos del flujo (`Flow` en `work/google.ts`, `fillFlow`): `{enlace}`, `{nombre}` y `{archivo}` del archivo
   del disparador o del último paso que dejó uno (y por cada HU o Task, el suyo), `{remitente}` y `{asunto}` del correo que llegó y
-  `{fila:Columna}` de «Leer una fila». `resume` guarda también el flujo. Lo que hizo cada nodo queda en la ejecución
+  `{fila:Columna}` de «Leer una fila»; tras aplicar una propuesta de Azure, `{nueva:numero|titulo|sprint|estado|etiquetas|enlace}`
+  de lo primero que creó (`keepCreated`, también al permitirla desde `settle`). «Leer una fila» con `buscar.vacia` toma la
+  primera fila con esa columna vacía que la automatización no tomó (`filasTomadas`, por hoja, pestaña, número y contenido sin
+  las columnas que ella misma escribe): así una hoja de pedidos se atiende una fila por ejecución, y escribir en la hoja que la
+  dispara se permite solo en ese caso. «Actualizar una hoja» con `filas: "leida"` escribe en esa misma fila, con `verificar`
+  sobre lo leído: si la fila cambió, no escribe. `crear_hu` pasa CECO, servicio, persona, código y consecutivo a `manage
+  preview` (formato del área, `azure/huArea.ts`). `resume` guarda también el flujo. Lo que hizo cada nodo queda en la ejecución
   (`nodos`, por su id: estado y líneas; `esperan`, los del paso que espera permiso) para verla sobre el lienzo.
 - **«Probar» (`simulate`, `POST /api/automations/preview`).** Corre los mismos tramos en modo prueba: la vista
   previa de Azure se arma y se borra, la hoja y el plan solo se leen, los mensajes y avisos se dicen en palabras y el pedido a

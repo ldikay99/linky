@@ -272,6 +272,35 @@ export const FACTORY: Factory[] = [
     draft: { nombre: "Marcar lo que entrega el equipo", cuando: { tipo: "cambio", objeto: "task", persona: "equipo", items: [], a: "entregado" }, pasos: [{ tipo: "hoja", hoja: "", pestana: "", buscar: { columna: "Task", contiene: "{numero}" }, poner: [{ columna: "Estado", valor: "Entregada" }] }] },
   },
   {
+    id: "hu-desde-hoja",
+    icono: "sheet",
+    titulo: "Crear HU desde una hoja de pedidos",
+    texto: "Cuando agregan un pedido en la hoja que digas, crea la HU con el formato del área (CECO, servicio y técnico de la fila) y escribe en la fila su número, título, sprint, estado y etiquetas.",
+    leader: true,
+    pide: ["hoja"],
+    draft: {
+      nombre: "HU desde la hoja de pedidos",
+      cuando: { tipo: "archivo", archivos: [], carpeta: "" },
+      pasos: [
+        { tipo: "hoja_leer", hoja: "", pestana: "", buscar: { columna: "ID Azure", vacia: true } },
+        { tipo: "crear_hu", titulo: "{fila:Título}", sprint: "actual", ceco: "{fila:CECO}", servicio: "{fila:Servicio}", persona: "{fila:Correo}", codigo: "{fila:Código}" },
+        {
+          tipo: "hoja",
+          hoja: "",
+          pestana: "",
+          filas: "leida",
+          poner: [
+            { columna: "ID Azure", valor: "{nueva:numero}" },
+            { columna: "Título HU", valor: "{nueva:titulo}" },
+            { columna: "Sprint", valor: "{nueva:sprint}" },
+            { columna: "Estado", valor: "{nueva:estado}" },
+            { columna: "Etiqueta", valor: "{nueva:etiquetas}" },
+          ],
+        },
+      ],
+    },
+  },
+  {
     id: "evidencia-drive",
     icono: "folder",
     titulo: "Guardar la evidencia de cada Task entregada en Drive",

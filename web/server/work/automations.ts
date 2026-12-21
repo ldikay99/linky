@@ -20,6 +20,8 @@
  * - «Ver qué haría ahora» arma lo mismo sin escribir nada: vistas previas que se descartan y textos en palabras.
  * Cada ejecución se toma una sola vez en la base: reiniciar el servidor no la repite.
  */
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { createsHu } from "../linky/huPermission.js";
 import type { FastifyInstance } from "fastify";
 import type { LanguageModel } from "ai";
@@ -32,8 +34,8 @@ import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
 import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
 import { flowSentence, ifWords, stepWords } from "../../shared/flowWords.js";
-import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchKey, chatData, eventMatches, fillFlow, fillMessage, graphOf, hasBranches, looksAtEvent, nodeOfStep, pathsOf, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus, type FlowEvent } from "../../shared/work.js";
-import type { ApprovalPart } from "../../shared/protocol.js";
+import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchKey, chatData, eventMatches, fillFlow, fillMessage, graphOf, hasBranches, inReadRow, itemText, looksAtEvent, nodeOfStep, pathsOf, stepNeedsItems, stepWrites, usesFlow, usesItem, usesNew, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus, type FlowEvent } from "../../shared/work.js";
+import type { ApprovalPart, AzureApplied } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Drive } from "../puente/drive.js";
 import { orderKey } from "../puente/drive.js";
@@ -78,6 +80,15 @@ const RULES_MS = 30 * 60_000;
 const SPRINTS_MS = 12 * 60 * 60_000;
 /** HU o Tasks por ejecución en una hoja: cada una es una búsqueda en la hoja. */
 const MAX_SHEET_ITEMS = 30;
+/** Páginas de 200 filas que se miran buscando una fila por atender, y filas tomadas que se recuerdan por automatización. */
+const MAX_ROW_PAGES = 10;
+const MAX_TAKEN_ROWS = 500;
+/** Una fila, por su hoja, su pestaña, su número y lo que dice: si cambia, es otra. */
+const rowKey = (hoja: string, pestana: string, f: Record<string, unknown> & { fila: number }, columnas: Record<string, string>, skip: Set<string>) =>
+  createHash("sha256")
+    .update(JSON.stringify([plain(hoja), plain(pestana), f.fila, Object.entries(columnas).filter(([l, t]) => !skip.has(plain(t)) && !skip.has(plain(l))).map(([l]) => String(f[l] ?? "").trim())]))
+    .digest("hex")
+    .slice(0, 24);
 /** HU o Tasks con que corre un flujo, y mensajes o avisos por paso. */
 const MAX_ITEMS = 60;
 const MAX_NOTES = 20;
@@ -185,6 +196,10 @@ export function segmentsOf(pasos: Step[], branch: (i: number) => string = () => 
 const pathsKey = (ps: Branch[]) => ps.map(branchKey).sort().join("|");
 /** El estado de un nodo a partir del de su tramo. */
 const nodeState = (s: RunStatus): NodeResult["estado"] => (s === "corriendo" ? "hecha" : s);
+/** Lo que crea un paso de una propuesta de Azure. */
+type Made = { create: boolean; titulo?: string; sprint?: string; etiquetas?: string };
+/** Lo creado, como datos del flujo ({nueva:numero}…). */
+const newData = (x: Record<"numero" | "titulo" | "sprint" | "estado" | "etiquetas" | "enlace", string>) => Object.fromEntries(Object.entries(x).map(([k, v]) => [`nueva:${k}`, v]));
 /** Los números de HU o Task, cortos, para el lienzo. */
 const idsLine = (rows: AzureRow[]) => (rows.length ? `${rows.slice(0, 12).map((r) => `#${r.id}`).join(", ")}${rows.length > 12 ? ` y ${rows.length - 12} más` : ""}` : "ninguna");
 
@@ -221,7 +236,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   async function viewOf(user: UserRow, a: AutomationRow, who: (id: string) => string | undefined): Promise<Automation> {
     const [[last], waiting] = await Promise.all([store.runs(user.id, { automationId: a.id, limit: 1 }), store.runs(user.id, { automationId: a.id, status: "espera", limit: 50 })]);
-    const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, chatEnviados: _c, chatVistos: _v, chatSolicitudes: _q, ...body } = a.body;
+    const { seen, estados: _e, fallas: _f, sprints: _s, sprintsAt: _a, plantilla: _p, chatEnviados: _c, chatVistos: _v, chatSolicitudes: _q, filasTomadas: _t, ...body } = a.body;
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
     // Lo que escribe en Azure (o lo mira) no corre sin Azure listo: se dice en la automatización misma.
@@ -452,9 +467,17 @@ export function createAutomations(deps: AutomationDeps) {
           }
         }
       } else if (s.tipo === "crear_hu") {
-        if (usesItem(s.titulo) && !rows.length) notes.push("No había ninguna HU o Task de la que tomar el título de la HU nueva.");
-        const titles = usesItem(s.titulo) ? [...new Set(rows.map((r) => fill(s.titulo, r)))] : [s.titulo];
-        for (const titulo of titles) out.push({ accion: "crear_hu", titulo, ...(s.descripcion ? { descripcion: s.descripcion } : {}), sprint: s.sprint, ...(s.feature ? { feature: s.feature } : {}) });
+        // Cada campo con los datos del flujo (la fila leída de una hoja) o, si usa los de cada HU o Task, una HU por cada una.
+        const per = usesItem(JSON.stringify(s));
+        if (per && !rows.length) notes.push("No había ninguna HU o Task de la que tomar los datos de la HU nueva.");
+        const seen = new Set<string>();
+        for (const r of per ? rows : [undefined]) {
+          const x = huAction(s, (t) => fillAll(t, flow, r), notes);
+          const key = JSON.stringify(x);
+          if (seen.has(key)) continue;
+          seen.add(key);
+          out.push(x);
+        }
       } else if (s.tipo === "crear_sprint") out.push({ accion: "crear_sprint" });
       else if (s.tipo === "clonar_hu") {
         const hus = [...new Set(rows.map(huOf).filter((x): x is number => Boolean(x)))];
@@ -462,6 +485,24 @@ export function createAutomations(deps: AutomationDeps) {
       }
     }
     return out;
+  }
+  /** La acción de crear una HU con el formato del área (manage.ts): el tema, su CECO, el servicio, la persona, el código y el consecutivo. */
+  function huAction(s: Extract<Step, { tipo: "crear_hu" }>, fill: (t: string) => string, notes: string[]): WorkAction {
+    const val = (t?: string) => (t ? fill(t).trim() : "");
+    const [ceco, servicio, persona, codigo, consecutivo, descripcion] = [val(s.ceco), val(s.servicio), val(s.persona), val(s.codigo), val(s.consecutivo), val(s.descripcion)];
+    if (consecutivo && !/^\d{1,6}$/.test(consecutivo)) notes.push(`El consecutivo «${consecutivo.slice(0, 40)}» no es un número: Linky propone el que sigue.`);
+    return {
+      accion: "crear_hu",
+      titulo: val(s.titulo),
+      ...(descripcion ? { descripcion } : {}),
+      sprint: s.sprint,
+      ...(s.feature ? { feature: s.feature } : {}),
+      ...(ceco ? { ceco } : {}),
+      ...(servicio ? { servicio } : {}),
+      ...(persona ? { persona } : {}),
+      ...(codigo ? { tipo: codigo } : {}),
+      ...(/^\d{1,6}$/.test(consecutivo) ? { consecutivo: Number(consecutivo) } : {}),
+    };
   }
   const idsIn = (x: WorkAction) => [...((x.ids as number[] | undefined) ?? []), ...(typeof x.hu === "number" ? [x.hu] : [])];
 
@@ -499,8 +540,12 @@ export function createAutomations(deps: AutomationDeps) {
     }
     if (!plan) return blocked.length ? { status: "fallida", body: { detail: [...blocked, ...notes] } } : { status: "nada", body: { detail: notes.length ? notes : ["No había nada que cambiar en Azure."] } };
     const detail = [...plan.lines, ...plan.avisos, ...notes];
+    const made = await createsIn(plan.file);
     if (dry) {
       await dropPlan(plan.file);
+      // Lo que creará, para ver qué escribirían los pasos siguientes.
+      const first = made.find((x) => x.create);
+      if (first) Object.assign(flow.data, newData({ numero: "(número de la nueva)", titulo: first.titulo ?? "", sprint: first.sprint ?? "", estado: "(su estado inicial)", etiquetas: first.etiquetas ?? "", enlace: "(enlace de la nueva)" }));
       return { status: "hecha", body: { detail } };
     }
     const mode = (await store.userById(user.id))?.permissionMode ?? "normal";
@@ -509,7 +554,28 @@ export function createAutomations(deps: AutomationDeps) {
     if (why) return { status: "espera", body: { detail, why, file: plan.file, snapshot: plan.snapshot } };
     const r = await azure.apply(user, plan.file, plan.snapshot);
     nudge(user.id);
+    await keepCreated(user, made, r, flow);
     return { status: r.resultados.some((x) => x.ok) ? "hecha" : "fallida", body: { detail: [...outcomeOf(r), ...notes] } };
+  }
+
+  /** Lo que crea cada paso de una propuesta de Azure (título, sprint y etiquetas), leído antes de aplicarla: al aplicar se borra. */
+  async function createsIn(file: string): Promise<Made[]> {
+    try {
+      const j = JSON.parse(await readFile(file, "utf8")) as { steps?: Array<{ kind?: string; fields?: Record<string, unknown> }> };
+      return (j.steps ?? []).map((x) => ({ create: x.kind === "create", titulo: String(x.fields?.["System.Title"] ?? ""), sprint: String(x.fields?.["System.IterationPath"] ?? "").split("\\").pop() ?? "", etiquetas: String(x.fields?.["System.Tags"] ?? "") }));
+    } catch {
+      return [];
+    }
+  }
+  /** Deja en el flujo lo primero que se creó (la HU o la Task nueva) para los pasos siguientes: {nueva:numero}, {nueva:titulo}… */
+  async function keepCreated(user: UserRow, made: Made[], r: AzureApplied, flow: Flow): Promise<void> {
+    const i = r.resultados.findIndex((x, k) => x.ok && x.id && made[k]?.create);
+    if (i < 0) return;
+    const x = r.resultados[i];
+    const m = made[i];
+    // Como quedó en Azure (su estado y lo que Azure haya puesto); si no se puede leer, como iba en la propuesta.
+    const [row] = await azure.find(user, [`--ids=${x.id}`, "--state=todos"]).catch(() => [] as AzureRow[]);
+    Object.assign(flow.data, newData({ numero: String(x.id), titulo: row?.titulo ?? m.titulo ?? "", sprint: row?.sprint ?? m.sprint ?? "", estado: row?.estado ?? "", etiquetas: row ? row.etiquetas.join("; ") : (m.etiquetas ?? ""), enlace: x.url ?? row?.url ?? "" }));
   }
 
   /** Por cada HU o Task, las filas donde una columna contiene su número (o su título) y lo que se pone en ellas. Solo lee. */
@@ -541,10 +607,55 @@ export function createAutomations(deps: AutomationDeps) {
     return { rows, cells: [...cells.values()] };
   }
 
+  /**
+   * En la fila que leyó «Leer una fila» (la misma hoja y pestaña): pone los valores con los datos del flujo, p. ej. el número y el
+   * título de la HU que se acaba de crear. Solo si la fila sigue diciendo lo que se leyó (nadie la movió ni la cambió).
+   */
+  async function cellsInReadRow(user: UserRow, h: Extract<Step, { tipo: "hoja" }>, flow: Flow) {
+    const sheets = deps.sheets!()!;
+    const fila = Number(flow.data._fila);
+    if (!fila) return { error: "Antes no se leyó ninguna fila («Leer una fila»): no hay dónde escribir." };
+    const pestana = h.pestana || flow.data._pestana;
+    if (plain(flow.data._hoja ?? "") !== plain(h.hoja) || (h.pestana && plain(h.pestana) !== plain(flow.data._pestana ?? ""))) return { error: `La fila leída es de «${flow.data._hoja}»${flow.data._pestana ? ` (${flow.data._pestana})` : ""}: escribe en esa misma hoja y pestaña.` };
+    const read = await sheets.read(user, { hoja: h.hoja, pestana, desde: fila, cantidad: 1 });
+    const letter = (name: string) => {
+      const byTitle = Object.entries(read.columnas).find(([, t]) => plain(t) === plain(name))?.[0];
+      const l = byTitle ?? (/^[A-Z]{1,3}$/i.test(name.trim()) ? name.trim().toUpperCase() : undefined);
+      if (!l) throw expected(`La pestaña «${read.pestana}» no tiene una columna «${name}». Las que hay: ${Object.values(read.columnas).join(", ")}.`, 409);
+      return l;
+    };
+    const cells = [...new Map(h.poner.map((put) => [letter(put.columna), { celda: `${letter(put.columna)}${fila}`, valor: fillAll(put.valor, flow) }])).values()];
+    let seen: Record<string, string> = {};
+    try {
+      seen = JSON.parse(flow.data._celdas ?? "{}") as Record<string, string>;
+    } catch {
+      /* sin lo leído, se escribe sin comprobarlo */
+    }
+    return { pestana: read.pestana, fila, cells, verificar: Object.entries(seen).map(([l, valor]) => ({ celda: `${l}${fila}`, valor })) };
+  }
+
   /** Escribe en una hoja, sin IA. */
   async function stepSheet(user: UserRow, a: AutomationRow, h: Extract<Step, { tipo: "hoja" }>, items: AzureRow[], dry: boolean, flow: Flow): Promise<Done> {
     const notes: string[] = [];
     if (!deps.sheets?.()) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
+    if (inReadRow(h)) {
+      const at = await cellsInReadRow(user, h, flow);
+      if ("error" in at) return { status: "fallida", body: { detail: [at.error!] } };
+      if (dry) return { status: "hecha", body: { detail: [`Hoja «${h.hoja}», pestaña «${at.pestana}», fila ${at.fila}`, ...at.cells.map((c) => `${c.celda} → ${c.valor || "(vacía)"}`)] } };
+      const sheets = deps.sheets!()!;
+      let preview: Awaited<ReturnType<typeof sheets.prepare>>;
+      try {
+        preview = await sheets.prepare(user, { hoja: h.hoja, pestana: at.pestana, cambios: at.cells, verificar: at.verificar });
+      } catch (e) {
+        if (isExpected(e) && /ya tiene esos valores/.test((e as Error).message)) return { status: "nada", body: { detail: ["La fila ya estaba así."] } };
+        if (isExpected(e) && /no se preparó el cambio/i.test((e as Error).message)) return { status: "fallida", body: { detail: [`La fila ${at.fila} cambió desde que se leyó (alguien la movió o la editó): no se escribió. ${(e as Error).message}`] } };
+        throw e;
+      }
+      const detail = [...preview.resumen, ...preview.avisos];
+      if (await asks(user, a)) return { status: "espera", body: { detail, why: "Escribe en una hoja de cálculo que pueden usar otras personas.", sheet: { id: preview.id, snapshot: preview.snapshotHash } } };
+      const r = await sheets.apply(user, preview.id, preview.snapshotHash);
+      return { status: r.ok ? "hecha" : "fallida", body: { detail: r.ok ? preview.resumen : r.outcome } };
+    }
     const { rows, cells } = await sheetCells(user, h, items, notes, flow);
     if (!rows.length) return { status: "nada", body: { detail: ["No había ninguna HU o Task para buscar en la hoja."] } };
     if (!cells.length) return { status: "nada", body: { detail: notes.length ? notes : ["No había filas que cambiar."] } };
@@ -639,28 +750,76 @@ export function createAutomations(deps: AutomationDeps) {
   }
 
   // ---- hojas: leer una fila, agregar filas, copiar una pestaña
-  /** Lee la primera fila que coincida y deja sus valores en el flujo como {fila:Columna} (y por cada HU o Task si la búsqueda usa sus datos). */
-  async function stepReadRow(user: UserRow, h: Extract<Step, { tipo: "hoja_leer" }>, rows: AzureRow[], flow: Flow): Promise<Done> {
+  /**
+   * Lee la primera fila que coincida y deja sus valores en el flujo como {fila:Columna} (y por cada HU o Task si la búsqueda usa
+   * sus datos). Con `vacia`, la primera con esa columna vacía (y otros datos) que esta automatización aún no tomó: la toma (sin
+   * `dry`) para que otra ejecución no la repita mientras espera permiso o si falló; si la fila cambia, vuelve a contar como nueva.
+   * Queda dónde está la fila, para escribir después en ella («Actualizar una hoja» en la fila leída).
+   */
+  async function stepReadRow(user: UserRow, a: AutomationRow, h: Extract<Step, { tipo: "hoja_leer" }>, rows: AzureRow[], flow: Flow, dry: boolean): Promise<Done> {
     const sheets = deps.sheets?.();
     if (!sheets) return { status: "fallida", body: { detail: ["Las hojas de cálculo no están disponibles en este servidor."] } };
     const detail: string[] = [];
+    const columnOf = (columnas: Record<string, string>, pestana: string) => {
+      const key = Object.entries(columnas).find(([, t]) => plain(t) === plain(h.buscar.columna))?.[0] ?? (/^[A-Z]{1,3}$/i.test(h.buscar.columna.trim()) ? h.buscar.columna.trim().toUpperCase() : undefined);
+      if (!key) throw expected(`La pestaña «${pestana}» no tiene una columna «${h.buscar.columna}». Las que hay: ${Object.values(columnas).join(", ")}.`, 409);
+      return key;
+    };
+    const keep = (read: { pestana: string; columnas: Record<string, string> }, hit: Record<string, unknown> & { fila: number }, r?: AzureRow) => {
+      const values = Object.fromEntries(Object.entries(read.columnas).map(([letter, title]) => [`fila:${title.trim()}`, String(hit[letter] ?? "")]));
+      const cells = Object.entries(read.columnas).flatMap(([letter]) => (String(hit[letter] ?? "").trim() ? [[letter, String(hit[letter])]] : [])).slice(0, 4);
+      Object.assign(flow.data, values, { _fila: String(hit.fila), _hoja: h.hoja, _pestana: read.pestana, _celdas: JSON.stringify(Object.fromEntries(cells)) });
+      if (r) flow.items[String(r.id)] = { ...flow.items[String(r.id)], ...values };
+      detail.push(`Fila ${hit.fila} de «${read.pestana}»: ${Object.entries(values).filter(([, v]) => v).slice(0, 6).map(([k, v]) => `${k.slice(5)} = ${v.slice(0, 60)}`).join(" · ")}`);
+    };
+    if (h.buscar.vacia) {
+      const taken = new Set(a.body.filasTomadas ?? []);
+      // Lo que esta automatización escribe después en la fila (el número de la HU…) no la hace otra fila.
+      const written = new Set(a.body.pasos.flatMap((p) => (p.tipo === "hoja" && inReadRow(p) ? p.poner.map((x) => plain(x.columna)) : [])));
+      let desde = 1, pending = 0;
+      let found: { read: Awaited<ReturnType<typeof sheets.read>>; hit: Record<string, unknown> & { fila: number }; key: string } | undefined;
+      for (let page = 0; page < MAX_ROW_PAGES; page++) {
+        const read = await sheets.read(user, { hoja: h.hoja, pestana: h.pestana || undefined, desde, cantidad: 200 });
+        const col = columnOf(read.columnas, read.pestana);
+        for (const f of read.filas as Array<Record<string, unknown> & { fila: number }>) {
+          const others = Object.keys(read.columnas).filter((l) => l !== col && String(f[l] ?? "").trim());
+          if (String(f[col] ?? "").trim() || !others.length) continue;
+          const key = rowKey(h.hoja, read.pestana, f, read.columnas, written);
+          if (taken.has(key)) continue;
+          pending++;
+          found ??= { read, hit: f, key };
+        }
+        if (!read.hayMas || !read.filas.length) break;
+        desde = read.filas.at(-1)!.fila + 1;
+      }
+      if (!found) return { status: "nada", body: { detail: [`No hay filas nuevas con «${h.buscar.columna}» vacía en «${h.hoja}».`] } };
+      keep(found.read, found.hit);
+      if (pending > 1) detail.push(`Quedan ${pending - 1 === 1 ? "1 fila" : `${pending - 1} filas`} por atender: va una por ejecución.`);
+      if (!dry) await takeRow(user, a.id, found.key);
+      return { status: "hecha", body: { detail } };
+    }
     const list = usesItem(h.buscar.contiene) && rows.length ? rows.slice(0, MAX_SHEET_ITEMS) : [undefined];
     for (const r of list) {
       const needle = fillAll(h.buscar.contiene, flow, r);
       const read = await sheets.read(user, { hoja: h.hoja, pestana: h.pestana || undefined, buscar: needle, cantidad: 200 });
-      const key = Object.entries(read.columnas).find(([, t]) => plain(t) === plain(h.buscar.columna))?.[0] ?? (/^[A-Z]{1,3}$/i.test(h.buscar.columna.trim()) ? h.buscar.columna.trim().toUpperCase() : undefined);
-      if (!key) throw expected(`La pestaña «${read.pestana}» no tiene una columna «${h.buscar.columna}». Las que hay: ${Object.values(read.columnas).join(", ")}.`, 409);
-      const hit = read.filas.find((f) => plain(String((f as Record<string, unknown>)[key] ?? "")).includes(plain(needle)));
+      const key = columnOf(read.columnas, read.pestana);
+      const hit = (read.filas as Array<Record<string, unknown> & { fila: number }>).find((f) => plain(String(f[key] ?? "")).includes(plain(needle)));
       if (!hit) {
         detail.push(`Ninguna fila tiene «${needle}» en «${h.buscar.columna}».`);
         continue;
       }
-      const values = Object.fromEntries(Object.entries(read.columnas).map(([letter, title]) => [`fila:${title.trim()}`, String((hit as Record<string, unknown>)[letter] ?? "")]));
-      Object.assign(flow.data, values);
-      if (r) flow.items[String(r.id)] = { ...flow.items[String(r.id)], ...values };
-      detail.push(`Fila ${hit.fila} de «${read.pestana}»: ${Object.entries(values).filter(([, v]) => v).slice(0, 6).map(([k, v]) => `${k.slice(5)} = ${v.slice(0, 60)}`).join(" · ")}`);
+      keep(read, hit, r);
     }
     return { status: detail.some((l) => l.startsWith("Fila ")) ? "hecha" : "nada", body: { detail } };
+  }
+  /** Anota una fila tomada (sin pisar lo que otra ejecución anotó entretanto). */
+  async function takeRow(user: UserRow, id: string, key: string) {
+    for (let i = 0; i < 3; i++) {
+      const fresh = await store.automation(user.id, id);
+      if (!fresh) return;
+      const list = [...(fresh.body.filasTomadas ?? []).filter((k) => k !== key), key].slice(-MAX_TAKEN_ROWS);
+      if (await store.updateAutomation(user.id, id, { ...fresh.body, filasTomadas: list }, fresh.nextRunAt)) return;
+    }
   }
 
   /** Filas nuevas al final de una pestaña: una, o una por cada HU o Task si los valores usan sus datos. */
@@ -973,8 +1132,9 @@ export function createAutomations(deps: AutomationDeps) {
     // Una fila que un paso anterior no encontró (o una columna que no existe): sus datos no están, y el texto saldría con las llaves.
     const missing = [...new Set([...JSON.stringify(s).matchAll(/\{(fila:[^{}"\\]{1,120})\}/g)].map((m) => m[1]))].filter((k) => flow.data[k] === undefined && !rows.some((r) => flow.items[String(r.id)]?.[k] !== undefined));
     if (missing.length) return { status: "nada", body: { detail: [`Este paso usa datos de una fila (${missing.map((k) => k.slice(5)).join(", ")}) que un paso anterior no encontró, así que no corrió.`] } };
+    if (usesNew(JSON.stringify(s)) && flow.data["nueva:numero"] === undefined) return { status: "nada", body: { detail: ["Este paso usa lo que crea en Azure un paso anterior, que no creó nada, así que no corrió."] } };
     // Un texto que usa los datos de cada HU o Task, sin ninguna: saldría con las llaves sin llenar.
-    if (!rows.length && !writesAzure(s) && usesItem(JSON.stringify(s))) return { status: "nada", body: { detail: ["No había ninguna HU o Task de la que tomar los datos del texto."] } };
+    if (!rows.length && !writesAzure(s) && usesItem(itemText(s))) return { status: "nada", body: { detail: ["No había ninguna HU o Task de la que tomar los datos del texto."] } };
     if (writesAzure(s)) {
       const needs = seg.steps.some(stepNeedsItems);
       if (needs && !rows.length && !seg.steps.some((x) => !stepNeedsItems(x))) return { status: "nada", body: { detail: ["No había ninguna HU o Task que cambiar."] } };
@@ -985,7 +1145,7 @@ export function createAutomations(deps: AutomationDeps) {
       case "hoja":
         return stepSheet(user, a, s, rows, dry, flow);
       case "hoja_leer":
-        return stepReadRow(user, s, rows, flow);
+        return stepReadRow(user, a, s, rows, flow, dry);
       case "hoja_fila":
         return stepAppend(user, a, s, rows, dry, flow);
       case "pestana":
@@ -1285,7 +1445,7 @@ export function createAutomations(deps: AutomationDeps) {
     // Crear o clonar HU: por su rol o con «Puedo crear HU» (al correr, el CLI lo exige en el proyecto de la HU).
     if ((kinds.has("crear_hu") || kinds.has("clonar_hu")) && !createsHu(user)) throw expected("Crear o clonar HU le corresponde a tu líder: pídesela con un mensaje (paso «Escribirle a alguien») o, si en Azure sí puedes crearlas, activa «Puedo crear HU» en tu proyecto.", 409);
     if ((kinds.has("cerrar") || input.pasos.some((p) => p.tipo === "estado" && p.a === "cerrado")) && !can.close) throw expected("Cerrar le corresponde a tu líder: elige otro estado.", 409);
-    if (input.pasos.some((p) => (p.tipo === "asignar" || p.tipo === "crear_task") && p.persona && !mine(p.persona)) && !can.teamWrites) throw expected("Con tu rol solo asignas a ti.", 409);
+    if (input.pasos.some((p) => (p.tipo === "asignar" || p.tipo === "crear_task" || p.tipo === "crear_hu") && p.persona && !mine(p.persona)) && !can.teamWrites) throw expected("Con tu rol solo asignas a ti.", 409);
     if ((kinds.has("plan") || kinds.has("pestanas") || kinds.has("hoja")) && !deps.sheets?.()) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);
     if (kinds.has("mensaje") && !(await people.active()).length) throw expected("Los mensajes son entre personas del servidor del área.", 409);
     // «A mi líder» sin líder nunca llega a nadie: se dice al guardar, no cada vez que corre.
@@ -1313,7 +1473,9 @@ export function createAutomations(deps: AutomationDeps) {
       // El mismo archivo por su nombre o por su enlace (con o sin «/edit», «?usp=sharing», «#gid=…»).
       const same = (x: string) => driveIdOf(x) ?? plain(x);
       const watched = new Set(w.archivos.map(same));
-      if (input.pasos.some((p) => (p.tipo === "hoja" || p.tipo === "hoja_fila" || p.tipo === "pestana") && watched.has(same(p.hoja)))) throw expected("Escribiría en la misma hoja que la dispara y se dispararía sola: elige otra hoja o quita ese paso.", 409);
+      // Salvo atender una hoja de pedidos fila por fila: cada fila corre una vez y lo que escribe en ella no la vuelve a tomar.
+      const queue = (p: AutomationStep) => p.tipo === "hoja" && inReadRow(p) && input.pasos.some((q) => q.tipo === "hoja_leer" && q.buscar.vacia && same(q.hoja) === same(p.hoja));
+      if (input.pasos.some((p) => (p.tipo === "hoja" || p.tipo === "hoja_fila" || p.tipo === "pestana") && watched.has(same(p.hoja)) && !queue(p))) throw expected("Escribiría en la misma hoja que la dispara y se dispararía sola: elige otra hoja o quita ese paso.", 409);
     }
     if (!mine(input.si.persona) && !(azureWrites ? can.teamWrites : can.teamView)) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
     if ((w.tipo === "cambio" || w.tipo === "nueva") && !mine(w.persona) && !(w.tipo === "cambio" && w.items.length) && !can.teamView) throw expected("Con tu rol solo puedes mirar lo tuyo.", 409);
@@ -1534,9 +1696,15 @@ export function createAutomations(deps: AutomationDeps) {
         }
         nudge(user.id);
       } else {
+        const made = await createsIn(file!);
         const r = await track(azure.apply(user, file!, snapshot!));
         status = r.resultados.some((x) => x.ok) ? "hecha" : "fallida";
         next = { ...body, detail: outcomeOf(r), why: undefined };
+        // Lo que se creó sirve a los pasos que siguen (p. ej. escribir el número de la HU en la fila del pedido).
+        if (resume) {
+          resume.flow ??= newFlow();
+          await keepCreated(user, made, r, resume.flow);
+        }
         nudge(user.id);
         const from = body.personId ? await store.userById(body.personId) : null;
         if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks);
