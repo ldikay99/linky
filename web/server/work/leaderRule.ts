@@ -36,8 +36,10 @@ import { inForce } from "./when.js";
  * el código de servicio.
  */
 export function huArea(formato: AiRules["formato"], v: Pick<Verdict, "titulo" | "ceco" | "servicio">): { ceco?: string; servicio?: string; titulo?: string } {
-  const ceco = formato.ceco.trim() || v.ceco?.trim() || undefined;
-  const servicio = formato.feature ? undefined : v.servicio?.trim() || undefined;
+  // «N/A», «ninguno», «-»…: no es un dato, no arma título.
+  const real = (x?: string | null) => (x?.trim() && !/^(n\/?a|na|no aplica|ningun[oa]?|sin|none|-+|\?+)$/i.test(x.trim()) ? x.trim() : undefined);
+  const ceco = formato.ceco.trim() || real(v.ceco);
+  const servicio = formato.feature ? undefined : real(v.servicio);
   const parsed = ceco ? parseHuTitle(v.titulo.trim()) : null;
   // Ya armado (también con un código que no es de dos letras) y sin de dónde sacar el servicio: como lo escribió.
   if (ceco && /^HU[_-][\d.]+_[A-Z]{2,5}_\d{3}_/i.test(v.titulo.trim()) && (!parsed || (!servicio && !formato.feature))) return {};

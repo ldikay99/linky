@@ -145,6 +145,8 @@ describe("la plantilla y los datos del flujo (sin servidor)", () => {
     expect(huArea(f({}), { ceco: "005", servicio: "bases", titulo: "HU_007_AD_005_RESPALDO SEMANAL" })).toEqual({ ceco: "005", servicio: "bases", titulo: "RESPALDO SEMANAL" });
     // Ya armado y sin servicio ni Feature: queda como lo escribió (no hay de dónde sacar el código de servicio).
     expect(huArea(f({ ceco: "242" }), { ceco: null, servicio: null, titulo: "HU_101_DES_242_TABLERO" })).toEqual({});
+    // «N/A» no es un servicio ni un CECO: no arma título.
+    expect(huArea(f({}), { ceco: "N/A", servicio: "N/A", titulo: "Radicación automática" })).toEqual({});
     expect(huArea(f({ feature: 9001 }), { ceco: null, servicio: "otra cosa", titulo: "Respaldo" })).toEqual({});
   });
 });
