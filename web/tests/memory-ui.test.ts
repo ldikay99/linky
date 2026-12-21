@@ -40,7 +40,8 @@ function scripted(): Ai {
       const last = p.findLastIndex((m) => m.role === "user");
       const asked = (p[last].content as Array<{ text?: string }>)[0].text ?? "";
       const out = (name: string) => p.slice(last).flatMap((m) => (m.role === "tool" ? (m.content as Array<{ toolName?: string; output?: { value?: string } }>) : [])).find((x) => x.toolName === name)?.output?.value;
-      const id = /- \[([0-9a-f]{8})\]/.exec(String(p[0].content))?.[1];
+      // Las instrucciones viajan en varios mensajes de sistema (lo fijo y lo de la persona): los recuerdos van en el segundo.
+      const id = /- \[([0-9a-f]{8})\]/.exec(p.filter((m) => m.role === "system").map((m) => String(m.content)).join("\n"))?.[1];
       const parts = /tablero de ventas/.test(asked)
         ? [...text(TABLE), finish("stop")]
         : /listas/.test(asked)

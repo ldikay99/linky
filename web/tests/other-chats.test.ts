@@ -150,7 +150,7 @@ describe("desde el chat, con varias personas a la vez", () => {
     const model = new MockLanguageModelV4({
       doStream: async ({ prompt }) => {
         const p = prompt as unknown as Prompt;
-        const system = String(p[0].content);
+        const system = p.filter((m) => m.role === "system").map((m) => String(m.content)).join("\n");
         seen.push(system);
         const last = p.findLastIndex((m) => m.role === "user");
         const asked = (p[last].content as Array<{ text?: string }>)[0].text ?? "";
