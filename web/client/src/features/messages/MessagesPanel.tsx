@@ -196,7 +196,8 @@ function Conversation({
   const toast = useToast();
 
   // Lo que venía escrito se usa una vez: volver a abrir el chat no lo repite.
-  const { miLider } = person;
+  // A cualquier líder (o admin) se le puede enviar una solicitud, sea o no el propio.
+  const miLider = person.miLider || person.rol !== "usuario";
   useEffect(() => {
     if (!start) return;
     setText(start.texto ?? "");
@@ -371,7 +372,7 @@ function Conversation({
             ))}
           </p>
         )}
-        {person.miLider && (
+        {miLider && (
         <div className="talk__send">
             <div className="segment" role="radiogroup" aria-label="Cómo enviarlo">
               <button type="button" role="radio" aria-checked={!asRequest} className={asRequest ? "" : "is-on"} onClick={() => setAsRequest(false)}>

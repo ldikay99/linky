@@ -87,7 +87,7 @@ describe.each(BACKENDS)("panel de Azure en %s", (backend) => {
     expect((await runApproved("azure_manage_apply", { snapshot, shownPreview: card.shown }, boss)).ok).toBe(true);
     expect((await runTool("solicitud_responder", { id: got.recibidas[0].id, estado: "hecha" }, boss)).ok).toBe(true);
     const admin = { ...boss, user: { ...boss.user, role: "admin" as const } };
-    expect(buildToolSet(admin).lider_pedir).toBeUndefined();
+    expect(buildToolSet(admin).lider_pedir).toBeDefined(); // cualquier rol le pide a un líder
     expect(buildToolSet(mine).lider_pedir).toBeDefined();
     expect(buildToolSet({ ...mine, requests: undefined }).solicitudes).toBeUndefined();
   }, 60_000);

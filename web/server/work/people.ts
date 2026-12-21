@@ -106,9 +106,11 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
   async function send(me: UserRow, id: string, text: string, items: number[] = [], asRequest = false): Promise<PeopleMessage> {
     const to = await other(me, id);
     if (to.disabledAt) throw expected(`${nameOf(to)} ya no tiene una cuenta activa en Linky.`, 409);
-    if (asRequest) {
-      const mine = me.leaderId ? await requests.leaderOf(me) : null;
-      if (mine ? mine.id !== to.id : !leadsTeam(to.role)) throw expected("Las solicitudes van a tu líder: a otras personas escríbeles un mensaje.", 409);
+    // A un líder con una automatización que atiende a esta persona, un mensaje sin solicitud pendiente cuenta como solicitud:
+    // así la atiende, sin importar el rol de quien escribe ni si lo tiene a cargo. Con una pendiente, es la respuesta a ella.
+    const toRule = !asRequest && leadsTeam(to.role) && (await incoming.attends?.(to, me)) && !(await store.requests(me.id, "enviadas", 30)).some((r) => r.toUser === to.id && r.status === "pendiente");
+    if (asRequest || toRule) {
+      if (!leadsTeam(to.role)) throw expected("Las solicitudes van a un líder: a otras personas escríbeles un mensaje.", 409);
       const r = await requests.send(me, text, items, to.id);
       const sent = (await store.messages(me.id, id, { limit: 10 })).find((m) => m.requestId === r.id);
       if (sent) return view(sent, await requestsWith(me.id));
