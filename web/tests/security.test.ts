@@ -133,7 +133,7 @@ describe("conectores desde doctor", () => {
       { area: "azure https://dev.azure.com/Org (principal)", ok: true, detail: "pat: Jonathan Contreras" },
       { area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>" },
     ]).connectors.find((c) => c.id === "azure")!;
-    expect(azure.details).toEqual(["Conectado a Org como principal · falta completar la configuración inicial (proyecto, rol y horario)"]);
+    expect(azure.details).toEqual(["Conectado a Org como principal · lee Azure con tu token; para registrar tu día falta la configuración inicial (proyecto y horario)"]);
     expect(azure.details.join(" ")).not.toMatch(/pat:|perfil:|Jonathan/);
     expect(azure).toMatchObject({ state: "attention", label: "Falta configurar", hasOrg: true, profileDone: false });
   });

@@ -58,7 +58,7 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 
 | Servicio | Qué se pega |
 | --- | --- |
-| Azure DevOps | Su PAT |
+| Azure DevOps | Su PAT: la organización del área ya viene puesta (`LINKY_AZURE_ORG` o la principal del owner o de un admin) y se cambia si usa otra. Sin configuración inicial ya lee y busca en Azure |
 | Ripor | Nada: **Conectar Ripor** crea un botón de un solo uso que se pulsa en ripor.co. Alternativa: una petición copiada como cURL |
 | Google | Nada: **Conectar Google** por el [puente](../docs/PUENTE-DE-GOOGLE.md) (Calendar, Gmail y hojas de cálculo) o **Continuar con Google** si está [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), que tiene prioridad. Alternativa: la dirección secreta iCal (solo Calendar) |
 | Google Chat | El enlace entrante (webhook) del espacio; el líder puede ponerlo para su equipo. Solo envía |
@@ -889,6 +889,7 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `LINKY_WEB_IDLE_HOURS` | `12` | Horas sin uso tras las que se cierra la sesión. |
 | `LINKY_GOOGLE_CLIENT_ID`, `LINKY_GOOGLE_CLIENT_SECRET_FILE` | | Aplicación OAuth para **Continuar con Google** y el archivo con su secreto. |
 | `LINKY_GOOGLE_DOMAIN` | | Solo admite cuentas de Google de este dominio. |
+| `LINKY_AZURE_ORG` | | Organización de Azure DevOps del área (`https://dev.azure.com/<org>`): el conector de Azure la trae puesta y la persona solo pega su token (la cambia si usa otra). Vacía: la principal del owner o de un admin. |
 | `DATABASE_URL` | | PostgreSQL (`postgres://usuario@servidor:5432/base`). En Docker se pasa como `LINKY_WEB_DATABASE_URL`. |
 | `LINKY_WEB_DATABASE_PASSWORD_FILE` | | Archivo con la contraseña de la base; tiene prioridad sobre la de la URL. |
 | `LINKY_WEB_DATABASE_CA_FILE` | | Certificado (PEM) de la autoridad del servidor PostgreSQL. |

@@ -18,6 +18,8 @@ import { createJobs, type Listener, type Watch } from "./chat/jobs.js";
 import { isExpected } from "./errors.js";
 import { sniff, sniffAudio } from "./files/sniff.js";
 import { githubClientId, githubHost } from "../../agent/lib/dev/github.js";
+import { loadAzureOrgs } from "../../agent/lib/azure/orgs.js";
+import { isAdmin } from "../shared/roles.js";
 import { quickSeconds } from "./files/tracks.js";
 import { VIDEO, tooLong } from "../shared/video.js";
 import { registerPageRoutes } from "./files/pageRoutes.js";
@@ -570,6 +572,18 @@ export function registerRoutes(
     if (!id) return;
     const c = await connectors.one(user(req), ws(req), id, req.query.force === "1");
     return id === "github" ? { ...c, githubDevice: Boolean(await githubClient()) } : c;
+  });
+
+  // La organización del área, ya llena en el conector de Azure (la persona solo pega su token): la de la instalación
+  // (LINKY_AZURE_ORG) o la principal del owner o, sin ella, la de un admin. Es la dirección, no una credencial.
+  app.get("/api/connectors/azure/org", perMinute(30), async () => {
+    if (config.azureOrg) return { organizationUrl: config.azureOrg };
+    const users = (await store.listUsers()).filter((u) => !u.disabledAt && isAdmin(u)).sort((a, b) => Number(b.role === "owner") - Number(a.role === "owner") || a.createdAt - b.createdAt);
+    for (const u of users) {
+      const primary = (await loadAzureOrgs(workspaces.forUser(u).linkyDir).catch(() => null))?.primary;
+      if (primary) return { organizationUrl: primary };
+    }
+    return { organizationUrl: null };
   });
 
   app.post("/api/connectors/azure", perMinute(10), async (req, reply) => {

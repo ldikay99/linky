@@ -170,6 +170,7 @@ export const api = {
   connectors: (force = false) => request<ConnectorsResponse>("GET", `/api/connectors${force ? "?force=1" : ""}`),
   connector: (id: ConnectorId, force = false) => request<Connector>("GET", `/api/connectors/${id}${force ? "?force=1" : ""}`),
   connectorNotices: () => request<{ problems: string[]; checkedAt: number }>("GET", "/api/connectors/avisos"),
+  azureOrgDefault: () => request<{ organizationUrl: string | null }>("GET", "/api/connectors/azure/org"),
   connectAzure: (organizationUrl: string, pat: string, primary: boolean) => request<{ ok: true; user: string | null }>("POST", "/api/connectors/azure", { organizationUrl, pat, primary }),
   setAzurePrimary: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/primary", { organizationUrl }),
   disconnectAzure: (organizationUrl: string) => request<{ ok: true }>("POST", "/api/connectors/azure/disconnect", { organizationUrl }),

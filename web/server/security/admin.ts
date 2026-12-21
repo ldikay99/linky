@@ -12,6 +12,8 @@ import type { AdminReminder, AdminUser, AuditEntry, LoginAttemptEntry, SecretAcc
 import { leadsTeam, isAdmin } from "../../shared/roles.js";
 import { Schemas } from "../../shared/schemas.js";
 import { bad, parse } from "../http.js";
+import { deducedTeamTag } from "../linky/access.js";
+import { areaLeaderTags } from "../review.js";
 import type { Store, UserPatch, UserRow } from "../store/db.js";
 import { accountHash } from "./accounts.js";
 import { PASSWORD_PARAMS, hashPassword, type Argon2Params } from "./password.js";
@@ -22,8 +24,14 @@ const LIMITED = { config: { role: "admin" as const, rateLimit: { max: 30, timeWi
 export function registerAdminRoutes(app: FastifyInstance, { store, passwordParams, onDisabled }: { store: Store; passwordParams?: Argon2Params; onDisabled?: (userId: string) => Promise<void> }) {
   const params = passwordParams ?? PASSWORD_PARAMS;
 
-  async function view(u: UserRow): Promise<AdminUser> {
+  /** Para ver si a un líder le falta su etiqueta: las personas y las etiquetas de líder del área (una vez por pedido). */
+  const area = async () => {
+    const [users, tags] = await Promise.all([store.listUsers(), areaLeaderTags(store).catch(() => [] as string[])]);
+    return { users, tags };
+  };
+  async function view(u: UserRow, known?: { users: UserRow[]; tags: string[] }): Promise<AdminUser> {
     const t = u.email ? await store.accountThrottle(accountHash(u.email)) : null;
+    const a = leadsTeam(u.role) && !u.teamTag ? (known ?? (await area())) : null;
     const lockedUntil = t?.lockedUntil && t.lockedUntil > Date.now() ? t.lockedUntil : null;
     return {
       id: u.id,
@@ -32,6 +40,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
       role: u.role,
       leaderId: u.leaderId,
       teamTag: u.teamTag,
+      teamTagDeducida: a ? deducedTeamTag(u, a.users, a.tags) : null,
       azureAccount: u.azureAccount,
       huProjects: (u.huProjects ?? []).map(({ org, proyecto, estado, at }) => ({ org, proyecto, estado, at })),
       mustChangePassword: u.mustChangePassword,
@@ -82,7 +91,10 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
     return true;
   }
 
-  app.get("/api/admin/users", ADMIN, async () => Promise.all((await store.listUsers()).map(view)));
+  app.get("/api/admin/users", ADMIN, async () => {
+    const known = await area();
+    return Promise.all(known.users.map((u) => view(u, known)));
+  });
 
   app.post("/api/admin/users", LIMITED, async (req, reply) => {
     const body = parse(Schemas.newUser, req.body, reply);

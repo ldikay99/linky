@@ -251,6 +251,8 @@ export type AdminUser = {
   leaderId: string | null;
   /** Etiqueta de Azure del líder (System.Tags). */
   teamTag: string | null;
+  /** Líder sin etiqueta puesta: la que Linky usa porque lo nombra (ver linky/access.ts), o null si no hay una sola. */
+  teamTagDeducida: string | null;
   /** Su cuenta en Azure, si no es la misma de Linky. */
   azureAccount: string | null;
   /** «Puedo crear HU» por proyecto (ver HuGrantView). */

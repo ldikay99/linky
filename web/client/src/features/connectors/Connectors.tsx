@@ -71,10 +71,21 @@ export function useConnectors() {
   return { data, items, busy, error, load, refresh, aggregate };
 }
 
+const ORG_PREFIX = "https://dev.azure.com/";
+
 export function AzureConnect({ onDone, onCancel, compact, primaryDefault = true }: { onDone?: () => void; onCancel?: () => void; compact?: boolean; /** Con otras organizaciones ya conectadas, la nueva no pasa a ser la principal sin que la persona lo pida. */ primaryDefault?: boolean }) {
-  const [org, setOrg] = useState("https://dev.azure.com/");
+  const [org, setOrg] = useState(ORG_PREFIX);
   const [pat, setPat] = useState("");
   const [primary, setPrimary] = useState(primaryDefault);
+  // La primera organización viene llena con la del área: la persona solo pega su token (y la cambia si usa otra).
+  useEffect(() => {
+    if (!primaryDefault) return;
+    let live = true;
+    api.azureOrgDefault().then((r) => live && r.organizationUrl && setOrg((now) => (now === ORG_PREFIX ? r.organizationUrl! : now)), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [primaryDefault]);
   const [busy, setBusy] = useState(false);
   const [touched, setTouched] = useState<{ org?: boolean; pat?: boolean }>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -105,7 +116,7 @@ export function AzureConnect({ onDone, onCancel, compact, primaryDefault = true 
         }
       }}
     >
-      <Field label="Organización" error={touched.org ? errors.organizationUrl : null} hint="La dirección de tu organización en Azure DevOps.">
+      <Field label="Organización" error={touched.org ? errors.organizationUrl : null} hint="La dirección de tu organización en Azure DevOps. Cámbiala solo si usas otra.">
         {(id) => <Input id={id} value={org} onChange={(e) => setOrg(e.target.value)} onBlur={() => setTouched((t) => ({ ...t, org: true }))} placeholder="https://dev.azure.com/tu-organizacion" inputMode="url" autoComplete="off" spellCheck={false} aria-invalid={touched.org && !!errors.organizationUrl} />}
       </Field>
       <Field

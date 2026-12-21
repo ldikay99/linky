@@ -20,7 +20,7 @@ import { describeAttachment } from "../files/describe.js";
 import type { Files } from "../files/files.js";
 import { fileToolsFor } from "../files/tools.js";
 import { APPROVALS, LABELS, buildToolSet, cardFor, compact, pairsOf, runApproved, runTool, toolDocs, type ToolContext } from "../linky/tools.js";
-import { teamOf } from "../linky/access.js";
+import { roleInfo, teamOf } from "../linky/access.js";
 import { clearEvidence } from "../linky/evidence.js";
 import { createRequests } from "../linky/requests.js";
 import { createHoursReports, type HoursReports } from "../linky/hoursReport.js";
@@ -459,11 +459,12 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   const query = transcriptOf(lastUser ? [lastUser] : []).slice(0, 2_000);
   // Todo lo que arma las instrucciones va a la vez; el vector del mensaje se pide una sola vez y sirve para todo.
   const vector = deps.memory.vectorOf(user.id, queryOf(history));
-  const [facts, row, pending, q] = await Promise.all([
+  const [facts, row, pending, q, role] = await Promise.all([
     deps.memory.contextFacts(user.id, query, vector).then((f) => uso.recuerdos(user.id, f)).catch(() => []),
     deps.store.userById(user.id),
     pendingPermissions(deps, ctx),
     vector,
+    roleInfo(deps.store, user).catch(() => undefined),
   ]);
   const { permissionMode } = row ?? user;
   const tools = marcar(vigilar(buildToolSet(ctx), uso, user.id, lecturas, () => gasto.cuidado));
@@ -482,7 +483,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   ctx.linkChat = (c) => void links.push(c);
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}), ...(d.photo ? { photo: d.photo } : {}) });
-  const { fijo, resto } = systemParts({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user), topic: activeTopic(history.messages, history.summarizedUpTo ?? 0) });
+  const { fijo, resto } = systemParts({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user), topic: activeTopic(history.messages, history.summarizedUpTo ?? 0), role });
   const chat = deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!;
   // Claude con el razonamiento atado a la conversación (ai/claudeChat.ts): arriba solo lo fijo; lo de la persona y las
   // herramientas que se suman van en un mensaje de sistema después de su mensaje, solo si cambiaron, y ahí se quedan.

@@ -77,8 +77,8 @@ function RoleEditor({ person, people, fixed, onSave }: { person: AdminUser; peop
       <Field label="Rol">{(id) => (fixed ? <Input id={id} readOnly value={ROLE_LABEL[role]} /> : <Select id={id} value={role as AssignableRole} onChange={setRole} options={ROLE_OPTIONS} />)}</Field>
       <Field label="A cargo de">{(id) => <Select id={id} value={leaderId} onChange={setLeaderId} options={leaderOptions(people, person.id)} />}</Field>
       {leadsTeam(role) && (
-        <Field label="Etiqueta en Azure">
-          {(id) => <Input id={id} value={teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setTeamTag(e.target.value)} />}
+        <Field label="Etiqueta en Azure" hint={!person.teamTag && person.teamTagDeducida ? `Sin ponerla, Linky usa ${person.teamTagDeducida} porque lo nombra. Escríbela para confirmarla.` : undefined}>
+          {(id) => <Input id={id} value={teamTag} maxLength={LIMITS.teamTagChars} placeholder={person.teamTagDeducida ?? "La de sus Tasks"} onChange={(e) => setTeamTag(e.target.value)} />}
         </Field>
       )}
       <Field label="Cuenta en Azure" hint="Solo si en Azure usa otro correo: ahí se le asigna lo que su líder crea por ella.">
@@ -332,6 +332,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                           <span className="person__tags">
                             <span className="tag">{ROLE_LABEL[p.role]}</span>
                             {p.teamTag && <span className="tag">Etiqueta: {p.teamTag}</span>}
+                            {leadsTeam(p.role) && !p.teamTag && (p.teamTagDeducida ? <span className="tag" title="Sin etiqueta puesta: Linky usa la etiqueta de líder del área que lo nombra.">Etiqueta deducida: {p.teamTagDeducida}</span> : <span className="tag tag--warn" title="Sin ella, lo que su equipo etiqueta no cuenta como de su equipo al escribir en Azure.">Líder sin etiqueta de equipo</span>)}
                             {p.azureAccount && <span className="tag">En Azure: {p.azureAccount}</span>}
                             {!leadsTeam(p.role) && p.huProjects.some((g) => g.estado === "activo") && <span className="tag">Crea sus HU</span>}
                             {leader && <span className="tag">A cargo de {leader.name || leader.email}</span>}

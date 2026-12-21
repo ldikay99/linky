@@ -82,6 +82,8 @@ const Env = z.object({
   LINKY_GOOGLE_CLIENT_ID: z.string().optional(),
   LINKY_GOOGLE_CLIENT_SECRET_FILE: z.string().optional(),
   LINKY_GOOGLE_DOMAIN: z.string().optional(),
+  /** Organización de Azure DevOps del área: llena el conector de Azure (sin ella, la principal del owner o de un admin). */
+  LINKY_AZURE_ORG: z.string().optional(),
   /** PostgreSQL (servidor del área). Sin ella, SQLite en el directorio de datos. Mejor sin contraseña en la URL. */
   DATABASE_URL: z.string().optional(),
   /** Archivo con la contraseña de la base (secreto de Docker/Kubernetes); tiene prioridad sobre la de la URL. */
@@ -236,6 +238,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env) {
     publicUrl,
     published: e.LINKY_WEB_PUBLICADO === "1",
     google: googleOf(e, publicUrl),
+    azureOrg: e.LINKY_AZURE_ORG?.trim().replace(/\/+$/, "") || null,
     origins,
     dataDir,
     respaldo: respaldoOf(e, dataDir),

@@ -4,8 +4,8 @@ Cada cuenta tiene un solo rol, que asigna el admin. Cada rol puede lo del anteri
 
 | Rol | En el código | Quién | Qué ve | Qué hace en Azure |
 |---|---|---|---|---|
-| Usuario | `usuario` | Cada persona del área | Solo lo suyo | Crea Tasks bajo HU existentes y trabaja lo asignado a él; crea y clona sus HU donde tiene [«Puedo crear HU»](#puedo-crear-hu) |
-| Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta | Lo suyo y lo de su equipo: crea HU y Tasks (también para ellos), las actualiza y las cierra |
+| Usuario | `usuario` | Cada persona del área | Lo suyo en la web; en Azure, lo que su token lee | Crea Tasks bajo HU existentes y trabaja lo asignado a él; crea y clona sus HU donde tiene [«Puedo crear HU»](#puedo-crear-hu) |
+| Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta; en Azure, lo que su token lee | Lo suyo y lo de su equipo: crea HU y Tasks (también para ellos), las actualiza y las cierra |
 | Admin | `admin` | Responsable de Linky en el área | Lo de todas las personas, las cuentas y la auditoría | Lo mismo que un líder, con lo de todas las personas |
 | Owner | `owner` | Quien instaló Linky | Lo mismo que admin | Lo mismo que admin; si crea las HU lo elige en su perfil |
 
@@ -33,18 +33,40 @@ Con eso:
 El equipo de un admin son todas las personas activas, sin ponérselas a cargo. Al pasar un líder a usuario, su equipo queda
 sin líder y él sin etiqueta.
 
+**Líder sin etiqueta.** Si el admin no se la puso, Linky usa la etiqueta de líder del área (las de **Revisión Azure** y las
+de los demás líderes) que lo nombra: todas sus palabras, al menos dos, están en su nombre, su correo o su cuenta en Azure,
+sin tildes ni mayúsculas («DAVIS DIAZ» ↔ «Davis Díaz Mestra»), y ningún otro líder la tiene puesta. Debe ser una sola: con
+ninguna o con varias, no se adivina. No se guarda sola: en **Personas** sale como «Etiqueta deducida» (el admin la confirma
+escribiéndola) o, si no hay una, como «Líder sin etiqueta de equipo»; `doctor` también lo avisa. Sin etiqueta, el líder
+igual lee todo y busca por la etiqueta que quiera; lo que cambia es que lo que solo lleva su etiqueta no cuenta como de su
+equipo al escribir.
+
+### Leer y escribir en Azure
+
+- **Leer** (`azure_find`, `azure_board`, `azure_item`, `azure_code`, quién etiqueta, reportes) muestra todo lo que el token de
+  la persona puede leer: Azure es quien limita. «Lo mío», «lo de mi equipo» (`team`: lo suyo, lo que lleva su etiqueta y lo
+  de las personas a su cargo) o una etiqueta son filtros que se piden, no un recorte. Si nada coincide, la salida dice con qué
+  filtros se buscó; si un id pedido no sale, dice si existe con otros filtros o si el token no lo puede leer.
+- **Escribir** sí se limita al rol (abajo y en `agent/lib/azure/scope.ts`).
+- **Sin perfil.** Leer y gestionar no exigen la configuración inicial: sin proyecto pedido ni en el perfil, se usa el
+  proyecto más frecuente entre los items recientes que la persona tiene asignados, creó o cambió (o el único de la
+  organización), y la salida lo dice. La configuración inicial sigue haciendo falta para registrar el día (horario, Ripor).
+
+Se decidió así porque recortar las lecturas por rol dejaba a un líder sin etiqueta viendo vacío lo que su token sí lee, y el
+asistente terminaba inventando por qué. El rol protege lo que se escribe; leer ya lo protege el token.
+
 ## Qué ve y qué puede hacer cada rol
 
 | Vista o acción | Usuario | Líder | Admin |
 |---|---|---|---|
 | Su chat, memoria, adjuntos, conectores, recordatorios e informe de horas | Sí | Sí | Sí |
 | Horas del equipo (`GET /api/team/reports/hours`, herramienta `equipo_horas`) | 403 | Su equipo | Todas las personas |
-| Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | Su etiqueta | La de todos los líderes |
-| Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Su equipo (su etiqueta y las personas a su cargo) | El área |
+| Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | La suya o la que pida | La de todos los líderes o la que pida |
+| Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Su equipo (su etiqueta y las personas a su cargo) o la etiqueta que pida | El área |
 | Crear HU (`allow_hu_create` lo fija el servidor por rol) | Las suyas, donde tiene [«Puedo crear HU»](#puedo-crear-hu) | Para él o su equipo | Para cualquiera |
 | Activar o quitar «Puedo crear HU» (`/api/azure/hu-permission`, `/api/team/hu-permission/:id`, herramienta `azure_hu_permission`) | El suyo | El suyo y el de su equipo | El de cualquiera |
-| Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo asignado a él y las HU donde tiene Tasks | Lo suyo y lo de su equipo | Todo |
-| PR y commits (`azure_code`) | Los suyos | Los suyos y los de las personas a su cargo | Los de todos |
+| Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo que su token lee | Lo que su token lee; `team`, lo de su equipo | Lo que su token lee |
+| PR y commits (`azure_code`) | Los que su token lee | Los que su token lee | Los que su token lee |
 | Clonar una HU, con o sin sus Tasks | Las suyas, donde tiene «Puedo crear HU» | Las suyas y las de su equipo | Todas |
 | Hojas de cálculo: vincular las propias y pedir cambios en ellas | Sí | Sí | Sí |
 | Compartir una hoja (pestaña o filas) y el enlace de Google Chat | No | Con su equipo | Con cualquiera (el enlace de Chat, con su equipo) |
@@ -239,7 +261,8 @@ ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en c
 |---|---|
 | Rutas (`security/auth.ts`, `reports.ts`) | Sesión, CSRF y rol: `config.role` en las de admin, y líder o admin en las de equipo |
 | Herramientas (`linky/tools.ts`) | `buildToolSet` da a cada rol solo sus herramientas y su esquema; `runTool` y `runApproved` lo revisan otra vez antes de escribir |
-| CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla). Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera |
+| CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla), con la etiqueta puesta o deducida. Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera. Las lecturas no se recortan |
+| Asistente (`ai/system.ts`) | Recibe el rol de la persona, su equipo (personas a cargo y etiqueta) y su líder en lo de la persona: sabe quién cierra, quién crea HU y qué es «su equipo». A un líder no le ofrece pedirle a nadie lo que le toca a él |
 | Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; solo owner lo elige. «Puedo crear HU» va aparte, por proyecto |
 
 Sin `LINKY_ACCESS` (CLI y MCP locales) no hay alcance de rol: limitan el PAT y el perfil, y Linky no

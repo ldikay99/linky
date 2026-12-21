@@ -63,6 +63,8 @@ services:
       LINKY_GOOGLE_CLIENT_ID: ${LINKY_GOOGLE_CLIENT_ID:-}
       LINKY_GOOGLE_CLIENT_SECRET_FILE: /run/secrets/linky_google_secret
       LINKY_GOOGLE_DOMAIN: ${LINKY_GOOGLE_DOMAIN:-}
+      # Organización de Azure del área, ya puesta en el conector (vacío: la principal del owner o de un admin).
+      LINKY_AZURE_ORG: ${LINKY_AZURE_ORG:-}
       # La red "datos" es interna (sin salida) y no sale del anfitrión.
       DATABASE_URL: postgres://linky@postgres:5432/linky?sslmode=disable
       LINKY_WEB_DATABASE_PASSWORD_FILE: /run/secrets/linky_db_password

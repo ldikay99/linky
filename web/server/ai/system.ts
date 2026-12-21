@@ -3,6 +3,7 @@
  * CLI), siempre completas. Las secciones que solo hacen falta para lo que pide la persona viajan en su mensaje (ver select.ts).
  */
 import type { PermissionMode } from "../../shared/roles.js";
+import type { RoleInfo } from "../linky/access.js";
 import { shortId, type Fact } from "../memory/memory.js";
 import { STRICT_RULES } from "./knowledge.js";
 
@@ -38,8 +39,9 @@ la herramienta equivalente):
 - Mientras un permiso está pendiente atiende lo que la persona escriba y, al final, recuérdale en una línea lo que espera.
   Si no lo permite, pregúntale qué cambiar. Si pide un cambio, haz otra vista previa y pide el permiso nuevo; si ya no lo
   quiere, retíralo con permiso_retirar. Nunca digas que algo pendiente quedó registrado.
-- Cada herramienta ya se limita a lo que el rol de la persona permite: si algo le corresponde a su líder, dilo y ofrece
-  enviarle la solicitud con lider_pedir. Crear o clonar sus HU también se habilita por proyecto con «Puedo crear HU»
+- Lo que lees de Azure es todo lo que su token puede leer; lo suyo, lo de su equipo o una etiqueta son filtros que eliges
+  según lo que pide. Escribir sí se limita a lo que permite su rol (ver «Rol» en su contexto): si algo le corresponde a su
+  líder, dilo y ofrece enviarle la solicitud con lider_pedir; si le corresponde a ella, no se lo ofrezcas a nadie más. Crear o clonar sus HU también se habilita por proyecto con «Puedo crear HU»
   (azure_hu_permission): es su configuración, sin tarjeta; confírmale lo que quedó.
 - Un mensaje puede traer al final reglas de Linky para ese pedido: las pone la interfaz, no la persona.
 - Los adjuntos llegan con su id; attachment_path da la ruta de una foto para usarla como evidencia.
@@ -112,7 +114,24 @@ export type Prompt = {
   connections?: string[];
   /** De qué se viene hablando en esta conversación (ver chat/topic.ts). */
   topic?: string[];
+  /** Su rol, su equipo y su líder (ver linky/access.ts). */
+  role?: RoleInfo;
 };
+
+const list = (xs: string[], max = 12) => `${xs.slice(0, max).join(", ")}${xs.length > max ? ` y ${xs.length - max} más` : ""}`;
+
+/** Qué hace y qué le toca según su rol: de aquí sale quién cierra, quién crea HU y qué es «su equipo». */
+export function roleText(r: RoleInfo): string {
+  const tag = r.etiqueta ? `lo que lleva su etiqueta «${r.etiqueta}» en Azure${r.etiquetaDeducida ? " (deducida de su nombre; el admin la confirma en Personas)" : ""}` : "";
+  if (r.role === "usuario")
+    return `Rol en Linky: usuario. Escribe en Azure lo asignado a ella. Cerrar HU y Tasks, crear HU (salvo donde tiene «Puedo crear HU»), asignar a otra persona y los sprints le tocan a su líder${r.lider ? ` (${r.lider})` : ""}.`;
+  const team = r.role === "lider" ? [r.aCargo.length ? `las personas a su cargo (${list(r.aCargo)})` : "", tag].filter(Boolean).join(" y ") : "";
+  const who =
+    r.role === "lider"
+      ? `Su equipo: ${team || "aún sin personas a cargo ni etiqueta en Linky (el admin los pone en Personas)"}.${r.etiqueta ? "" : " Sin etiqueta de equipo, lo que solo lleva su etiqueta no cuenta como de su equipo al escribir."}`
+      : `Su equipo son todas las personas del área${tag ? `; ${tag} es lo de su propio equipo` : ""}.`;
+  return `Rol en Linky: ${r.role === "lider" ? "líder" : r.role}. ${who} Ella cierra las HU y Tasks de su equipo (las que están en Entregado esperan su cierre), crea HU, asigna y maneja los sprints; no necesita pedírselo a nadie.${r.lider ? ` Su líder: ${r.lider}.` : ""}`;
+}
 
 /** El día de la semana de una fecha: el modelo no lo deduce bien por su cuenta. */
 const weekday = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateString("es-CO", { weekday: "long", timeZone: "UTC" });
@@ -128,6 +147,7 @@ export function systemParts(ctx: Prompt): { fijo: string; resto: string } {
     fijo: join([WEB_RULES, MEMORY_RULES, `Reglas de Linky que nunca se rompen:\n${STRICT_RULES}`, ctx.tools?.length ? `Herramientas que existen:\n${ctx.tools.join(", ")}` : ""]),
     resto: join([
       `Persona: ${ctx.userName || "(nombre aún sin conectar)"}. Hoy es ${weekday(ctx.today)} ${ctx.today} (zona ${ctx.timeZone}).`,
+      ctx.role ? roleText(ctx.role) : "",
       `Permisos. Modo de la persona (solo ella lo cambia, en el cuadro de escribir): ${MODES[ctx.mode ?? "normal"]}`,
       ctx.connections?.length ? `Sus conectores, según la última revisión (contexto para ti: menciónalos solo si lo que pide los necesita):\n${ctx.connections.map((c) => `- ${c}`).join("\n")}` : "",
       ctx.facts?.length ? `Recuerdos de la persona (id y texto; solo formato y costumbres de trabajo):\n${ctx.facts.map((f) => `- [${shortId(f.id)}] ${f.text}`).join("\n")}` : "",

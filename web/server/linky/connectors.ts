@@ -136,7 +136,7 @@ function azureConnector(checks: Check[]): Connector {
   for (const o of silent) parts.push(`${o.name} no respondió al revisarla; tu token sigue guardado`);
   for (const o of soon) parts.push(`el token de ${o.name} vence ${daysLeft(o.expiresOn!) <= 0 ? "hoy" : `en ${daysLeft(o.expiresOn!)} día${daysLeft(o.expiresOn!) === 1 ? "" : "s"}`}: crea otro y conéctala de nuevo`);
   if (!orgs.length) parts.push("aún no conectas ninguna organización de Azure");
-  if (orgs.length && profile && !profileDone) parts.push("falta completar la configuración inicial (proyecto, rol y horario)");
+  if (orgs.length && profile && !profileDone) parts.push("lee Azure con tu token; para registrar tu día falta la configuración inicial (proyecto y horario)");
   else if (profile && !profile.ok && !soon.length) parts.push(profile.detail ?? "revisa tu token");
   const broken = bad.length ? "Token vencido" : silent.length ? "Sin respuesta" : soon.length ? "Por vencer" : undefined;
   const label = broken ?? (good.length && profile && !profileDone ? "Falta configurar" : undefined);
