@@ -340,16 +340,19 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   `POST /api/automations/runs/:id`.
 - **Flujo en grafo.** Una automatización es `cuando` (disparador) con `si` (con cuáles HU o Tasks), `pasos` (hasta 12,
   `STEP_KINDS`) y `grafo` (el lienzo): nodos `si` (hasta 4) y nodos `paso` (cada uno apunta a su número en `pasos`), unidos
-  por `aristas` desde `inicio` (el disparador); las que salen de un Si llevan `salida` (`si` o `no`). Cada nodo tiene una
-  sola arista que le llega (un árbol); `graphIssues` lo exige y `withGraph` deja `pasos` en el orden del recorrido
-  (`walk`: primero todo lo de una rama) y ordena lo que llega sin lugar (`layoutGraph`). Lo guardado sin grafo queda en fila
+  por `aristas` desde `inicio` (el disparador); las que salen de un Si llevan `salida` (`si` o `no`). Un nodo puede
+  tener varias aristas que le llegan (ramas que se juntan); `graphIssues` rechaza vueltas y conexiones repetidas, y
+  `withGraph` deja `pasos` en el orden del recorrido (`walk`: primero todo lo de una rama y un nodo después de todas sus
+  entradas, con `paths`, los caminos por los que le llega) y ordena lo que llega sin lugar (`layoutGraph`). Lo guardado sin grafo queda en fila
   (`linearGraph`). Los cambios del editor son de `shared/flowGraph.ts`.
   `itemsFor` arma las HU o Tasks del flujo: las que lo dispararon filtradas por `si`, las elegidas, o las que cumplen `si`
   ese día (`azure find` y un filtro en memoria; «anterior» y «siguiente» salen de las fechas de los sprints). `segmentsOf`
   junta los pasos de Azure seguidos en una sola `azure manage preview` (`azureActions` los traduce a acciones de `manage`:
   `cambiar`, `crear_task`, `crear_hu`, `clonar`), solo si son de la misma rama; los demás pasos van de a uno. Cada paso corre
-  con las HU o Tasks de su rama (`branchPlan`: las que pasan cada Si por la salida de su camino); una rama sin ninguna no
-  corre (`omitida`). `runSteps` los corre en orden: uno que falla
+  con las HU o Tasks de su rama (`branchPlan`: las que pasan cada Si por la salida de su camino; con varios caminos, la unión
+  sin repetir); una rama sin ninguna no corre (`omitida`). Un Si con `remitente` o `asunto` (disparador de correo) o con
+  `autor` o `mensaje` (de Google Chat) mira el correo o el mensaje (`eventMatches`, «contiene» sin tildes): manda todo por
+  una salida y lo que sigue corre aunque no traiga HU ni Tasks; uno de HU o Tasks no deja pasar el correo ni el mensaje. `runSteps` los corre en orden: uno que falla
   detiene el flujo; uno que espera permiso deja la ejecución en `espera` con `resume` (desde qué paso y con qué HU o Tasks), y
   `settle`, al permitirlo, sigue desde ahí. Los textos llevan `{numero}`, `{titulo}`, `{estado}`, `{persona}` y `{hu}`
   (`fillItem`) y los datos del flujo (`Flow` en `work/google.ts`, `fillFlow`): `{enlace}`, `{nombre}` y `{archivo}` del archivo
@@ -365,7 +368,8 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
   `…/<id>/corridas?corrida=<id>`, `/automatizaciones/plantillas/<id>` y `/automatizaciones/roles`); atrás y adelante del
   navegador cambian de página y el chat solo sigue las direcciones suyas. `AutomationEditor` arma la barra, la paleta, la
   columna de ajustes del nodo, la pestaña Corridas y la lista (teléfono); `FlowCanvas` es el lienzo (`@xyflow/react`, MIT)
-  y se carga aparte, solo al abrir el editor.
+  y se carga aparte, solo al abrir el editor. Encuadra solo (`frame`, al abrir, al cambiar el flujo y al abrirse o cerrarse
+  los ajustes): todo si cabe entre 75 % y 100 %; si no, desde el disparador y corrido lo justo para ver el nodo elegido.
   `access.ts` dice qué nodo permite cada rol (y el motivo del candado) y `catalog.ts`, los grupos de la paleta.
 - **Disparadores de Azure.** Cada 3 min por persona (`WATCH_MS`; `nudge` lo adelanta tras una escritura en Azure hecha
   desde Linky), `watchOne` lee con `azure find` lo que mira (sus elegidas, o las del sprint en curso de quien diga) y lo

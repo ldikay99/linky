@@ -641,12 +641,15 @@ darle todo el ancho (se abre desde su logo).
   el mouse y, al tocarlo, en la línea de avisos. Se toca (va después del nodo elegido) o se arrastra al lienzo.
 - **Centro, el lienzo**, todo lo que queda de la pantalla. Cada nodo es pequeño: el ícono de su grupo con su color, su nombre
   y una línea de lo que hace. Se arrastra y se conecta uniendo el punto de la derecha de uno con el de la izquierda de otro
-  (un Si tiene dos: **Sí** en verde y **No** en rojo); su **+** pone lo siguiente justo después. Abajo, acercar, alejar,
-  ver todo, **Ordenar** y ver como lista. Con el teclado: Tab llega a cada nodo, Enter lo abre y Supr lo quita.
-- **Derecha, los ajustes del nodo elegido**, en una columna fija que aparece solo al elegirlo (el lienzo se encoge) y se
-  cierra con Esc: **Sin IA: hace siempre lo mismo** o **IA** con sus reglas, los **datos del disparador y de los nodos
-  anteriores** (Número, Título, Persona, Su HU, el enlace del archivo, el mensaje del chat…) y **Va después de** (conectar
-  sin arrastrar). **Ajustes del flujo** muestra ahí qué hace el flujo en una frase, **Aplicar sin preguntarme** y las
+  (un Si tiene dos: **Sí** en verde y **No** en rojo); su **+** pone lo siguiente justo después. Un nodo puede recibir varias
+  conexiones: así dos ramas se juntan en un paso común. Un flujo que no cabe se ve desde el disparador. Abajo, acercar,
+  alejar, **Ver todo** (todo el flujo a la vista), **Ordenar** y ver como lista. Con el teclado: Tab llega a cada nodo,
+  Enter lo abre y Supr lo quita (también una conexión elegida).
+- **Derecha, los ajustes del nodo elegido**, en una columna fija que aparece solo al elegirlo (el lienzo se encoge y se
+  corre para que se vean ese nodo y lo más posible del flujo) y se cierra con Esc: **Sin IA: hace siempre lo mismo** o
+  **IA** con sus reglas, los **datos del disparador y de los nodos anteriores** (Número, Título, Persona, Su HU, el enlace
+  del archivo, el mensaje del chat…), **Le llega de** (sus entradas, cada una con su **X**) y **Va después de** u **Otra
+  entrada** (conectar sin arrastrar). **Ajustes del flujo** muestra ahí qué hace el flujo en una frase, **Aplicar sin preguntarme** y las
   fechas.
 
 En un teléfono el flujo se ve como **Lista**: cada nodo en orden, con sus ramas **Sí** y **No** sangradas.
@@ -722,8 +725,13 @@ etiqueta, título que contiene y proyecto. Un paso que toca HU o Tasks necesita 
 o un **Si** antes de él.
 
 **Si (Sí / No).** Reparte las HU o Tasks que le llegan: las que cumplen lo que mira (estado, fecha, de quién, etiqueta,
-título) siguen por **Sí**; las demás, por **No**. Cada salida lleva su propio camino, y una rama a la que no llega ninguna
-no corre. Hasta 4 **Si** y 12 pasos por flujo; cada nodo va después de uno solo.
+título) siguen por **Sí**; las demás, por **No**. Con **Llega un correo** o **Pasa algo en Google Chat**, en **Mira** puede
+elegir el correo (quién lo envía y el asunto contienen) o el mensaje (quién escribió y qué dice): si cumple, todo sigue por
+**Sí**; si no, por **No**, y lo que va después corre aunque no traiga HU ni Tasks. Cada texto es «contiene», sin importar
+mayúsculas ni tildes; un mismo Si mira el correo (o el mensaje) o las HU y Tasks, no las dos. Cada salida lleva su propio
+camino y una rama a la que no llega nada no corre. Dos ramas pueden juntarse en un paso común: corre una vez, después de
+las dos, con lo que le llegue por cualquiera (cada HU o Task una sola vez). Sin vueltas: se conecta siempre hacia adelante.
+Hasta 4 **Si** y 12 pasos por flujo.
 
 **Los pasos.** Cada uno dice qué hace; se agregan desde la paleta y se quitan con **Quitar este paso** (o Supr).
 
