@@ -114,6 +114,9 @@ describe("azure task: crear bajo una HU", () => {
     expect(text).toMatch(/La descripción no lleva fechas/);
     expect(text).toMatch(/no menciona a Linky/);
     expect(text).toMatch(/Falta Original Estimate/);
+    // El frente al final del título es el formato del área, aunque el frente se llame así.
+    const front = await previewTaskCreate({ parentId: 4100, title: "Revisar tablero - Linky", description: "Se revisó el tablero." }, ctx);
+    expect(front.blockers.join("\n")).not.toMatch(/no menciona a Linky/);
 
     const underTask = await previewTaskCreate({ parentId: 4101, title: "Algo - Datos", description: "Texto." }, ctx);
     expect(underTask.blockers.join()).toMatch(/no una HU/);

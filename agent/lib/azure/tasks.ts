@@ -274,7 +274,8 @@ export function checkTexts(texts: Array<[string, string | undefined]>, blockers:
     if (!text) continue;
     const dated = noDatesError(text);
     if (dated) blockers.push(dated.replace("La descripción", label));
-    if (mentionsLinky(text)) blockers.push(`${label}: lo que se escribe en Azure no menciona a Linky.`);
+    // El frente al final del título («… - Linky») es el formato del área: se permite solo ahí.
+    if (mentionsLinky(/t[ií]tulo/i.test(label) ? text.replace(/\s+-\s*linky\s*$/i, "") : text)) blockers.push(`${label}: lo que se escribe en Azure no menciona a Linky.`);
   }
 }
 
