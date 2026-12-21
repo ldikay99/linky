@@ -90,7 +90,8 @@ describe("el grafo en el esquema", () => {
     ]);
     const bad = (grafo: object, extra: object = {}) => {
       const p = automationSchema.safeParse({ ...branched(), grafo, ...extra });
-      return p.success ? [] : p.error.issues.map((i) => i.message);
+      // Sin el «Si» que lo precede, un texto con datos de cada HU o Task no tiene a cuáles: es otro aviso, no el del lienzo.
+      return p.success ? [] : p.error.issues.map((i) => i.message).filter((m) => !/^Di a cuáles HU o Tasks/.test(m));
     };
     const base = branched().grafo;
     // Un paso suelto, sin nada que llegue a él.

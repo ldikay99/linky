@@ -368,6 +368,8 @@ export const STEP_TOKENS = { "{numero}": "Número", "{titulo}": "Título", "{est
 export const CHAT_TOKENS = { "{autor}": "Quién escribió", "{mensaje}": "Su mensaje" } as const;
 /** Un texto con los datos del mensaje de Google Chat que disparó el flujo. */
 export const fillMessage = (t: string, m?: { autor: string; texto: string }) => (m ? t.replace(/\{autor\}/g, m.autor).replace(/\{mensaje\}/g, m.texto.length > 300 ? `${m.texto.slice(0, 300)}…` : m.texto) : t);
+/** Lo del mensaje de Google Chat que disparó el flujo, como datos del flujo: así llega a cualquier paso, no solo a los avisos y mensajes. */
+export const chatData = (m?: { autor: string; texto: string }): Record<string, string> => (m ? { autor: m.autor, mensaje: fillMessage("{mensaje}", m) } : {});
 
 /** Dónde escribe un paso: Azure, una hoja o Google Chat (la revisión, solo si se publica). */
 export const stepWrites = (s: { tipo: StepKind; publicar?: boolean; donde?: string }) =>
@@ -378,9 +380,9 @@ export const stepWrites = (s: { tipo: StepKind; publicar?: boolean; donde?: stri
  */
 export const FLOW_TOKENS = { "{enlace}": "Enlace del archivo", "{nombre}": "Nombre del archivo", "{archivo}": "El archivo", "{carpeta}": "La carpeta", "{remitente}": "Quién escribió", "{asunto}": "Asunto del correo", "{hoy}": "Hoy" } as const;
 /** Los datos del flujo en un texto. Lo que no está queda como se escribió. */
-export const fillFlow = (template: string, data: Record<string, string>) => template.replace(/\{(enlace|nombre|archivo|carpeta|remitente|asunto|hoy|fila:[^{}]{1,120})\}/g, (all, k: string) => data[k] ?? all);
+export const fillFlow = (template: string, data: Record<string, string>) => template.replace(/\{(enlace|nombre|archivo|carpeta|remitente|asunto|autor|mensaje|hoy|fila:[^{}]{1,120})\}/g, (all, k: string) => data[k] ?? all);
 /** ¿El texto usa un dato que deja un paso anterior o el disparador? */
-export const usesFlow = (t: string) => /\{(enlace|nombre|archivo|carpeta|remitente|asunto|fila:[^{}]{1,120})\}/.test(t);
+export const usesFlow = (t: string) => /\{(enlace|nombre|archivo|carpeta|remitente|asunto|autor|mensaje|fila:[^{}]{1,120})\}/.test(t);
 
 /** Cuántos pasos y cuántos nodos Si puede tener un flujo. */
 export const MAX_STEPS = 12;
@@ -390,8 +392,9 @@ export const MAX_BRANCHES = 4;
 const TIME = new Set(["una_vez", "semanal", "sprint", "archivo"]);
 /** ¿El flujo trae a cuáles HU o Tasks sin que el disparador las dé? */
 const narrowed = (s: z.infer<typeof conditionsSchema>) => Boolean(s.items.length || s.estados.length || s.fecha !== "cualquiera" || s.etiqueta || s.titulo);
-/** ¿Este paso necesita HU o Tasks del flujo? */
-export const stepNeedsItems = (s: { tipo: StepKind; hu?: number; documento?: string; adjunto?: string }) => Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu) || (s.tipo === "drive_subir" && s.documento === "evidencia") || (s.tipo === "correo" && s.adjunto === "evidencia");
+/** ¿Este paso necesita HU o Tasks del flujo? También las necesita el que pone sus datos en un texto ({numero}, {titulo}…): sin ellas quedarían sin llenar. */
+export const stepNeedsItems = (s: { tipo: StepKind; hu?: number; documento?: string; adjunto?: string }) =>
+  Boolean(STEP_KINDS[s.tipo].items) || (s.tipo === "crear_task" && !s.hu) || (s.tipo === "drive_subir" && s.documento === "evidencia") || (s.tipo === "correo" && s.adjunto === "evidencia") || usesItem(JSON.stringify(s));
 
 
 // ---- el lienzo: nodos y aristas
@@ -584,6 +587,7 @@ const flow = z
     a.pasos.forEach((p, i) => {
       const texts = Object.values(p).flatMap((v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap((x) => (typeof x === "string" ? [x] : x && typeof x === "object" ? Object.values(x).filter((y): y is string => typeof y === "string") : [])) : []));
       if (a.cuando.tipo !== "correo" && texts.some((t) => /\{(remitente|asunto)\}/.test(t))) ctx.addIssue({ code: "custom", message: "{remitente} y {asunto} son del correo que llega: van con «cuando llegue un correo».", path: at(i) });
+      if (a.cuando.tipo !== "chat" && texts.some((t) => /\{(autor|mensaje)\}/.test(t))) ctx.addIssue({ code: "custom", message: "{autor} y {mensaje} son del mensaje de Google Chat que dispara el flujo: van con un disparador de Google Chat.", path: at(i) });
       if (p.tipo === "correo" && p.para.some((x) => /^remitente$/i.test(x)) && a.cuando.tipo !== "correo") ctx.addIssue({ code: "custom", message: "Responderle a quien escribió va con «cuando llegue un correo».", path: at(i) });
     });
     if (a.cuando.tipo === "cambio" && !a.cuando.a && writes) ctx.addIssue({ code: "custom", message: "Elige a qué estado pasa.", path: ["cuando", "a"] });

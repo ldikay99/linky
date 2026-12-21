@@ -31,7 +31,7 @@ import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
 import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
 import { flowSentence, ifWords, stepWords } from "../../shared/flowWords.js";
-import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchesOf, fillFlow, fillMessage, graphOf, hasBranches, nodeOfStep, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus } from "../../shared/work.js";
+import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchesOf, chatData, fillFlow, fillMessage, graphOf, hasBranches, nodeOfStep, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus } from "../../shared/work.js";
 import type { ApprovalPart } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Drive } from "../puente/drive.js";
@@ -399,15 +399,18 @@ export function createAutomations(deps: AutomationDeps) {
           seen.add(`${hu}\n${titulo}`);
           out.push(task(hu, titulo));
         };
-        if (s.hu && (!rows.length || !usesItem(s.titulo))) add(s.hu, s.titulo);
-        else
+        if (s.hu && !usesItem(s.titulo)) add(s.hu, s.titulo);
+        else {
+          if (!rows.length) notes.push("No había ninguna HU o Task de la que tomar el título de la Task nueva.");
           for (const r of rows) {
             const hu = s.hu ?? huOf(r);
             if (hu) add(hu, fill(s.titulo, r));
             else notes.push(`#${r.id} no está bajo una HU: no se le creó Task.`);
           }
+        }
       } else if (s.tipo === "crear_hu") {
-        const titles = rows.length && usesItem(s.titulo) ? [...new Set(rows.map((r) => fill(s.titulo, r)))] : [s.titulo];
+        if (usesItem(s.titulo) && !rows.length) notes.push("No había ninguna HU o Task de la que tomar el título de la HU nueva.");
+        const titles = usesItem(s.titulo) ? [...new Set(rows.map((r) => fill(s.titulo, r)))] : [s.titulo];
         for (const titulo of titles) out.push({ accion: "crear_hu", titulo, ...(s.descripcion ? { descripcion: s.descripcion } : {}), sprint: s.sprint, ...(s.feature ? { feature: s.feature } : {}) });
       } else if (s.tipo === "crear_sprint") out.push({ accion: "crear_sprint" });
       else if (s.tipo === "clonar_hu") {
@@ -924,6 +927,11 @@ export function createAutomations(deps: AutomationDeps) {
   async function runSegment(user: UserRow, a: AutomationRow, seg: Segment, rows: AzureRow[], event: boolean, runId: string | null, dry: boolean, flow: Flow, msg?: ChatEvent): Promise<Done> {
     const s = seg.steps[0];
     if (s.tipo === "cerrar_listas") return stepCloseReady(user, a, dry);
+    // Una fila que un paso anterior no encontró (o una columna que no existe): sus datos no están, y el texto saldría con las llaves.
+    const missing = [...new Set([...JSON.stringify(s).matchAll(/\{(fila:[^{}"\\]{1,120})\}/g)].map((m) => m[1]))].filter((k) => flow.data[k] === undefined && !rows.some((r) => flow.items[String(r.id)]?.[k] !== undefined));
+    if (missing.length) return { status: "nada", body: { detail: [`Este paso usa datos de una fila (${missing.map((k) => k.slice(5)).join(", ")}) que un paso anterior no encontró, así que no corrió.`] } };
+    // Un texto que usa los datos de cada HU o Task, sin ninguna: saldría con las llaves sin llenar.
+    if (!rows.length && !writesAzure(s) && usesItem(JSON.stringify(s))) return { status: "nada", body: { detail: ["No había ninguna HU o Task de la que tomar los datos del texto."] } };
     if (writesAzure(s)) {
       const needs = seg.steps.some(stepNeedsItems);
       if (needs && !rows.length && !seg.steps.some((x) => !stepNeedsItems(x))) return { status: "nada", body: { detail: ["No había ninguna HU o Task que cambiar."] } };
@@ -1025,7 +1033,7 @@ export function createAutomations(deps: AutomationDeps) {
       // Un mensaje sin HU ni Task citadas sigue igual, salvo que algún paso las necesite.
       if (event && !rows.length && !fromGoogle && (!msg || a.body.pasos.some(stepNeedsItems))) d = { status: "nada", body: { detail: [msg ? "El mensaje no cita ninguna HU o Task que cumpla las condiciones." : "Ninguna cumple las condiciones."] }, quiet: true };
       else {
-        d = await runSteps(user, a, rows, 0, { manual, event: Boolean(event), runId: run.id, msg, flow: newFlow({ hoy: today(), ...data }), nodes: { [START]: startResult(rows, head) } });
+        d = await runSteps(user, a, rows, 0, { manual, event: Boolean(event), runId: run.id, msg, flow: newFlow({ hoy: today(), ...data, ...chatData(msg) }), nodes: { [START]: startResult(rows, head) } });
         if (msg) d.body.detail.unshift(...head);
         // Un recordatorio dice sobre qué; lo demás ya lo dice en cada línea.
         if (!msg && head.length && a.body.pasos.every((p) => p.tipo === "recordar")) d.body.detail.push(...head);
@@ -1173,7 +1181,7 @@ export function createAutomations(deps: AutomationDeps) {
       event = hit ? await cited(user, hit) : [];
     }
     // Con Google, como si acabara de pasar: el archivo como está hoy, o el último correo que coincide.
-    const flow = newFlow({ hoy: today() });
+    const flow = newFlow({ hoy: today(), ...chatData(msg) });
     if (w.tipo === "archivo") {
       const watched = await filesFor(user, input).catch((e: unknown) => (isExpected(e) ? (notes.push((e as Error).message), null) : Promise.reject(e)));
       const first = watched?.archivos[0] ?? null;
@@ -1236,6 +1244,10 @@ export function createAutomations(deps: AutomationDeps) {
     if (input.pasos.some((p) => (p.tipo === "asignar" || p.tipo === "crear_task") && p.persona && !mine(p.persona)) && !can.teamWrites) throw expected("Con tu rol solo asignas a ti.", 409);
     if ((kinds.has("plan") || kinds.has("pestanas") || kinds.has("hoja")) && !deps.sheets?.()) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);
     if (kinds.has("mensaje") && !(await people.active()).length) throw expected("Los mensajes son entre personas del servidor del área.", 409);
+    // «A mi líder» sin líder nunca llega a nadie: se dice al guardar, no cada vez que corre.
+    const toLeader = (x: string) => /^lider$/i.test(x.trim());
+    if (input.pasos.some((p) => (p.tipo === "mensaje" && p.para === "lider") || (p.tipo === "correo" && [...p.para, ...p.cc].some(toLeader)) || (p.tipo === "drive_compartir" && p.con.some(toLeader))) && !(await people.requests.leaderOf(user)))
+      throw expected("No tienes líder en Linky: elige a otra persona (un correo o alguien de tu equipo).", 409);
     const area = await deps.area?.()?.ready();
     if ((w.tipo === "chat" || input.pasos.some((p) => (p.tipo === "google_chat" && p.hilo === "responder") || p.tipo === "revisar_persona")) && !area) throw expected(NO_AREA, 409);
     if (input.pasos.some((p) => stepWrites(p) === "chat") && !(await deps.chat?.target(user))) throw expected(NO_SPACE, 409);
@@ -1254,8 +1266,10 @@ export function createAutomations(deps: AutomationDeps) {
     }
     // Escribir en la misma hoja que la dispara la volvería a disparar sola.
     if (w.tipo === "archivo") {
-      const watched = new Set(w.archivos.map((x) => plain(x)));
-      if (input.pasos.some((p) => (p.tipo === "hoja" || p.tipo === "hoja_fila" || p.tipo === "pestana") && watched.has(plain(p.hoja)))) throw expected("Escribiría en la misma hoja que la dispara y se dispararía sola: elige otra hoja o quita ese paso.", 409);
+      // El mismo archivo por su nombre o por su enlace (con o sin «/edit», «?usp=sharing», «#gid=…»).
+      const same = (x: string) => driveIdOf(x) ?? plain(x);
+      const watched = new Set(w.archivos.map(same));
+      if (input.pasos.some((p) => (p.tipo === "hoja" || p.tipo === "hoja_fila" || p.tipo === "pestana") && watched.has(same(p.hoja)))) throw expected("Escribiría en la misma hoja que la dispara y se dispararía sola: elige otra hoja o quita ese paso.", 409);
     }
     if (!mine(input.si.persona) && !(azureWrites ? can.teamWrites : can.teamView)) throw expected("Con tu rol solo puedes automatizar lo tuyo.", 409);
     if ((w.tipo === "cambio" || w.tipo === "nueva") && !mine(w.persona) && !(w.tipo === "cambio" && w.items.length) && !can.teamView) throw expected("Con tu rol solo puedes mirar lo tuyo.", 409);
