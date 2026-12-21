@@ -20,7 +20,8 @@ import { Icon, type IconName } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Select, Spinner, Switch, TextArea } from "../../ui/primitives";
 import { ago } from "../notices/Notices";
 import { AiRulesFields } from "./AiRulesFields";
-import { ROLE_SUMMARY, ifLock, stepLock, triggerLock, type AccessCtx, type Lock } from "./access";
+import { HU_LOCK, ROLE_SUMMARY, ifLock, stepLock, triggerLock, type AccessCtx, type Lock } from "./access";
+import { HuActivate, useHuPermission } from "../azure/HuPermission";
 import { PALETTE, STEP_ICON, TRIGGERS, choiceOf, groupOf, usesAi, type TriggerChoice } from "./catalog";
 import { DRAG_TYPE, RESULT_LABEL, type CanvasEdge, type CanvasNode } from "./canvasTypes";
 import { RunDetail } from "./RunDetail";
@@ -306,6 +307,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
   const [mode, setMode] = useState<"lienzo" | "lista" | null>(null);
   const view = mode ?? (narrow ? "lista" : "lienzo");
   const [problem, setProblem] = useState<string | null>(null);
+  const huPerm = useHuPermission();
   /** Lo que se toque en la paleta va aquí (el «+» de un nodo, o su salida Sí o No); si no, después del nodo elegido. */
   const [addAfter, setAddAfter] = useState<Anchor | null>(null);
   const [paletteQuery, setPaletteQuery] = useState("");
@@ -353,7 +355,8 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
     return () => m.removeEventListener("change", on);
   }, []);
   useEffect(() => {
-    if (!problem) return;
+    // El candado de HU se queda: trae el botón para activar «Puedo crear HU» y la comprobación tarda.
+    if (!problem || problem.endsWith(HU_LOCK.motivo)) return;
     const t = setTimeout(() => setProblem(null), 6_000);
     return () => clearTimeout(t);
   }, [problem]);
@@ -1208,7 +1211,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
 
   // ---- el lienzo: agregar, quitar, conectar
   const onlyRequest = w.tipo === "solicitud";
-  const ctx: AccessCtx = { role: session.user.role, multi, ai, when: w, steps: d.pasos.length };
+  const ctx: AccessCtx = { role: session.user.role, multi, ai, when: w, steps: d.pasos.length, hu: huPerm.createsIn() };
   const ifs = g.nodos.filter((n) => n.clase === "si").length;
   /** Dónde va lo que se toca en la paleta: después del nodo elegido o, si no hay, al final del primer camino. */
   const anchorOf = (id: string | null): Anchor => {
@@ -1623,7 +1626,16 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
   if (from) notes.push({ key: "from", tone: "info", icon: "bolt", text: `Desde la plantilla «${from.titulo}»: revísala, cambia lo que quieras y guárdala.${from.falta ? ` Falta ${(from.faltan?.length ? from.faltan.filter((x) => x !== "hora") : ["dia" as const]).map((x) => GAP_TEXT[x]).join(" y ")}.` : ""}` });
   if (boardError) notes.push({ key: "board", tone: "warn", icon: "alert", text: boardError });
   if (err("nombre")) notes.push({ key: "nombre", tone: "warn", icon: "alert", text: `Nombre: ${err("nombre")}`, alert: true });
-  if (problem) notes.push({ key: "problem", tone: "warn", icon: "lock", text: problem, alert: true, onClose: () => setProblem(null) });
+  if (problem)
+    notes.push({
+      key: "problem",
+      tone: "warn",
+      icon: "lock",
+      // Crear o clonar HU con candado: se puede activar «Puedo crear HU» aquí mismo (Linky lo comprueba en Azure).
+      text: problem.endsWith(HU_LOCK.motivo) ? <>{problem} <HuActivate compact onDone={(r) => r.estado === "activo" && setProblem(null)} /></> : problem,
+      alert: true,
+      onClose: () => setProblem(null),
+    });
   if (tryError) notes.push({ key: "try", tone: "warn", icon: "alert", text: tryError, alert: true, onClose: () => setTryError(null) });
   if (serverError) notes.push({ key: "server", tone: "warn", icon: "alert", text: serverError, alert: true });
   if (overlay?.tipo === "prueba")

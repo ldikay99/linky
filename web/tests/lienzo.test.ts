@@ -193,6 +193,10 @@ describe("editar el lienzo", () => {
     expect(stepLock("comentar", ctx)).toBeNull();
     expect(stepLock("comentar", { ...ctx, role: "lider" })).toBeNull();
     expect(stepLock("crear_hu", { ...ctx, role: "lider" })).toBeNull();
+    // Con «Puedo crear HU», crear y clonar HU quedan libres; lo demás del líder, no.
+    expect(stepLock("crear_hu", ctx)?.motivo).toMatch(/actívalo/);
+    for (const k of ["crear_hu", "clonar_hu"] as StepKind[]) expect(stepLock(k, { ...ctx, hu: true })).toBeNull();
+    expect(stepLock("cerrar", { ...ctx, hu: true })?.etiqueta).toBe("Solo líder");
     expect(stepLock("pedido", { ...ctx, ai: false })?.motivo).toMatch(/proveedor de IA/);
     expect(stepLock("revisar_persona", ctx)?.motivo).toMatch(/Google Chat/);
     expect(triggerLock("solicitud", ctx)?.etiqueta).toBe("Solo líder");

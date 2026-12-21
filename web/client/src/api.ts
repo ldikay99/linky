@@ -7,7 +7,7 @@ import type { Topes, UsoAdmin, UsoPropio } from "../../shared/uso";
 import type { HoursPerson, TeamHours } from "../../shared/hours";
 import type { ReviewSettings, TeamReviewView } from "../../shared/review";
 import type { AreaChatView } from "../../shared/areaChat";
-import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzureDetail, AzurePlace, AzureProjects, AzureProposal, HuPermissionChange, HuPermissionView, LeaderRequests, TeamTag, GitHubDeviceCheck, GitHubDeviceStart } from "../../shared/protocol";
 import type { GridHit, PageInfo } from "../../shared/fileView";
 import type { Automation, AutomationDraft, AutomationPreview, AutomationRun, AutomationTemplate, AutomationsView, TemplatesView, NoticesView, PeopleConversation, PeopleMessage, PeopleView } from "../../shared/work";
 import type { AssignableRole, PermissionMode } from "../../shared/roles";
@@ -248,6 +248,11 @@ export const api = {
   teamHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/admin/reports/hours${hoursQuery(sprint, force)}`),
   squadHours: (sprint = "", force = false) => request<TeamHours>("GET", `/api/team/reports/hours${hoursQuery(sprint, force)}`),
   azureProjects: () => request<AzureProjects>("GET", "/api/azure/projects"),
+  /** «Puedo crear HU»: dónde está activo (y, para líder y admin, el de su equipo). */
+  huPermission: () => request<HuPermissionView>("GET", "/api/azure/hu-permission"),
+  /** Lo comprueba en Azure sin crear nada y lo activa si Azure lo permite; con `quitar`, lo desactiva. */
+  setHuPermission: (b: { org?: string; proyecto?: string; quitar?: boolean }) => request<HuPermissionChange>("POST", "/api/azure/hu-permission", b),
+  setTeamHuPermission: (id: string, b: { org?: string; proyecto?: string; quitar?: boolean }) => request<HuPermissionChange>("POST", `/api/team/hu-permission/${encodeURIComponent(id)}`, b),
   azureBoard: (sprint: string, place?: AzurePlace) => request<AzureBoard>("GET", `/api/azure/board${query({ sprint, ...place })}`),
   azureItem: (id: number, place?: AzurePlace) => request<AzureDetail>("GET", `/api/azure/items/${id}${query({ ...place })}`),
   azurePropose: (acciones: Array<Record<string, unknown>>, place?: AzurePlace) => request<AzureProposal>("POST", "/api/azure/changes", { acciones, ...place }),

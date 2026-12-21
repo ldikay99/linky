@@ -10,6 +10,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { BridgeConnect, ChatSpace, Sheets } from "./Google";
 import { AreaChatAccount } from "./AreaChat";
 import { RiporButton } from "./RiporButton";
+import { HuPermissionSection } from "../azure/HuPermission";
 import { GitHubSection } from "./GitHub";
 import { useEvidence } from "./Evidence";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
@@ -805,6 +806,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                 </div>
               )}
               <AzureOrgs orgs={c.orgs ?? []} onChanged={() => onChanged(["azure", "dev"])} onRecheck={changed} rechecking={busy} />
+              {c.hasOrg && <HuPermissionSection />}
             </>
           )}
           {c.id === "google" && (

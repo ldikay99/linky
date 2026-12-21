@@ -4,7 +4,7 @@
  * se aplica de una vez (y se puede deshacer) y lo demás muestra antes cómo quedaría. Qué es rutina lo decide el servidor.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
-import type { AzureApplied, AzureBoard, AzureProjects, AzureProposal, AzureRow, SessionInfo } from "../../../../shared/protocol";
+import type { AzureApplied, AzureBoard, AzurePlace, AzureProjects, AzureProposal, AzureRow, SessionInfo } from "../../../../shared/protocol";
 import { asksLeader, roleCan } from "../../../../shared/roles";
 import type { AutomationDraft, WorkPhase } from "../../../../shared/work";
 import { api } from "../../api";
@@ -16,6 +16,7 @@ import { Avatar, Dropdown } from "../../ui/select";
 import { askAbout, Detail } from "./Detail";
 import { ActionForm, Proposal, Result, type FormKind } from "./Forms";
 import { Card, DRAG, ItemRow, type Edit } from "./Items";
+import { HuActivate, useHuPermission } from "./HuPermission";
 import { Projects } from "./Projects";
 import {
   ALL_PLACES,
@@ -108,7 +109,8 @@ const toAction = (row: AzureRow, e: Edit): Action => ({ accion: "cambiar", ids: 
 
 export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessage }: Props) {
   const { user } = session;
-  const can = roleCan(user.role);
+  const hu = useHuPermission();
+  const role = roleCan(user.role);
   const multi = session.tenancy === "multi";
   const [prefs, setPrefs] = useState<Prefs>(() => readPrefs(user.id, "yo"));
   const [sprint, setSprint] = useState("");
@@ -128,6 +130,7 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
   const [proposal, setProposal] = useState<{ p: AzureProposal; row?: AzureRow; edit?: Edit; quiet: boolean } | null>(null);
   const [result, setResult] = useState<AzureApplied | null>(null);
   const [busy, setBusy] = useState(false);
+  const [huLock, setHuLock] = useState(false);
   const [detail, setDetail] = useState<AzureRow | null>(null);
   const [stamp, setStamp] = useState(0);
   const [undo, setUndo] = useState<{ text: string; row: AzureRow; edit?: Edit } | null>(null);
@@ -280,6 +283,11 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
     guard(async () => {
       const { p, row, edit, quiet } = proposal!;
       const r = await api.azureApply(p.snapshot);
+      // Azure ya no le deja crear HU ahí: Linky quitó «Puedo crear HU» en ese proyecto y lo dice.
+      if (r.permisoHuRetirado) {
+        void hu.reload();
+        toast("error", r.mensaje ?? "Azure ya no te deja crear HU en este proyecto: pídesela a tu líder.");
+      }
       setForm(null);
       setPicked(new Set());
       if (quiet) {
@@ -381,6 +389,9 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
 
   const ids = chosen.map((c) => c.id);
   const anyHu = chosen.some((c) => !isTask(c));
+  // Lo que se mira: el proyecto elegido o el de su perfil. Ahí rige «Puedo crear HU».
+  const here: AzurePlace | null = place ?? (projects?.proyectos.find((p) => p.propio) ? { org: projects.proyectos.find((p) => p.propio)!.org, proyecto: projects.proyectos.find((p) => p.propio)!.proyecto } : board ? { org: "", proyecto: board.proyecto } : null);
+  const can = { ...role, createHu: hu.createsIn(here) };
   // Mensajes y automatizaciones identifican los items por su número, que solo es único dentro de la organización principal.
   const home = !place || (projects?.proyectos.find((p) => placeKey(p) === prefs.place)?.principal ?? false);
   const asks = multi && home && asksLeader(user.role);
@@ -462,10 +473,16 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
                   </button>
                 ))}
               </div>
-              {can.createHu && (
+              {can.createHu ? (
                 <Button size="sm" icon="plus" onClick={() => setForm({ kind: "hu" })}>
                   HU
                 </Button>
+              ) : (
+                hu.view && (
+                  <Button size="sm" icon="lock" aria-expanded={huLock} onClick={() => setHuLock((o) => !o)} title="Las HU de este proyecto las crea tu líder: ver cómo activarlo">
+                    HU
+                  </Button>
+                )
               )}
               <Button size="sm" icon="plus" onClick={() => setForm({ kind: "task" })} disabled={!board.hus.length}>
                 Task
@@ -476,6 +493,18 @@ export function AzurePanel({ open, onClose, session, onAsk, onSchedule, onMessag
                 </Button>
               )}
             </div>
+            {huLock && !can.createHu && (
+              <div className="notice hu-lock" role="region" aria-label="Crear una HU">
+                <Icon name="lock" size={16} />
+                <div>
+                  <p>
+                    Las HU de «{here?.proyecto ?? board.proyecto}» las crea tu líder. Si en Azure sí puedes crearlas, actívalo: Linky lo comprueba con tu token sin crear nada.
+                  </p>
+                  <HuActivate place={here} compact onAskLeader={asks ? () => message({ solicitud: true, items: [], texto: `Necesito una HU nueva en «${here?.proyecto ?? board.proyecto}».` }) : undefined} onDone={(r) => r.estado === "activo" && setHuLock(false)} />
+                </div>
+                <IconButton icon="x" size="sm" label="Cerrar" onClick={() => setHuLock(false)} />
+              </div>
+            )}
 
             <div className="az-sum" role="group" aria-label="Resumen de las Tasks">
               {PHASES.map((p) => {

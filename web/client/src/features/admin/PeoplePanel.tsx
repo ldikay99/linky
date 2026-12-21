@@ -11,6 +11,7 @@ import { ASSIGNABLE_ROLES, ROLE_LABEL, leadsTeam, type AssignableRole } from "..
 import { MSG } from "../../../../shared/messages";
 import { LIMITS, Schemas, fieldErrors, firstError } from "../../../../shared/schemas";
 import { ApiError, api, type PersonPatch } from "../../api";
+import { PersonHu } from "../azure/HuPermission";
 import { EmptyState } from "../../ui/brand";
 import { Icon } from "../../ui/icons";
 import { Button, Field, IconButton, Input, Overlay, PasswordInput, Select, Spinner, useConfirm, useToast } from "../../ui/primitives";
@@ -332,6 +333,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                             <span className="tag">{ROLE_LABEL[p.role]}</span>
                             {p.teamTag && <span className="tag">Etiqueta: {p.teamTag}</span>}
                             {p.azureAccount && <span className="tag">En Azure: {p.azureAccount}</span>}
+                            {!leadsTeam(p.role) && p.huProjects.some((g) => g.estado === "activo") && <span className="tag">Crea sus HU</span>}
                             {leader && <span className="tag">A cargo de {leader.name || leader.email}</span>}
                             {p.disabled && <span className="tag tag--warn">Desactivada</span>}
                             {!p.disabled && !p.hasPassword && <span className="tag">Sin contraseña</span>}
@@ -375,6 +377,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                           )}
                         </div>
                         <RoleEditor key={`${p.id}:${p.role}:${p.leaderId}:${p.teamTag}:${p.azureAccount}`} person={p} people={people} fixed={fixed} onSave={async (patch) => void (await act(() => api.updatePerson(p.id, patch), "Cuenta actualizada."))} />
+                        {!p.disabled && !leadsTeam(p.role) && <PersonHu id={p.id} nombre={p.name || p.email || "esta persona"} porRol={false} proyectos={p.huProjects} onChanged={() => void load()} />}
                         {editingData === p.id && <PersonData person={p} onCancel={() => setEditingData(null)} onSave={async (patch) => { if (await act(() => api.updatePerson(p.id, patch), "Datos actualizados.")) setEditingData(null); }} />}
                         {resetting === p.id && <PasswordReset person={p} onDone={() => (setResetting(null), void load())} />}
                       </li>

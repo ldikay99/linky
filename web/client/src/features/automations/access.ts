@@ -9,15 +9,19 @@ import type { DraftWhen } from "./form";
 
 /** Por qué un nodo no se puede usar: la etiqueta corta (en el candado) y el motivo completo. */
 export type Lock = { etiqueta: string; motivo: string } | null;
-export type AccessCtx = { role: Role; multi: boolean; ai: boolean; when: DraftWhen; steps: number };
+/** `hu`: tiene «Puedo crear HU» activo en algún proyecto (crea y clona sus HU ahí sin pasar por el líder). */
+export type AccessCtx = { role: Role; multi: boolean; ai: boolean; when: DraftWhen; steps: number; hu?: boolean };
 
 const LEADER: Lock = { etiqueta: "Solo líder", motivo: "Lo hace quien tiene equipo: tu líder. Si lo necesitas, pídeselo con «Escribirle a alguien»." };
+/** Crear o clonar HU sin el rol ni «Puedo crear HU»: el editor ofrece activarlo ahí mismo (ver HuPermission.tsx). */
+export const HU_LOCK = { etiqueta: "Solo líder", motivo: "Crear o clonar HU le corresponde a tu líder: pídesela con «Escribirle a alguien». Si en Azure sí puedes crear tus HU, actívalo y Linky lo comprueba sin crear nada." };
 const NO_AI: Lock = { etiqueta: "Sin IA conectada", motivo: "Necesita un proveedor de IA: lo conecta el admin en Inteligencia artificial." };
 
 /** Si este paso se puede poner, o por qué no. */
 export function stepLock(k: StepKind, c: AccessCtx): Lock {
   const can = roleCan(c.role);
-  if (STEP_KINDS[k].lider && !can.teamView) return k === "crear_hu" || k === "clonar_hu" ? { etiqueta: "Solo líder", motivo: "Crear o clonar HU le corresponde a tu líder: pídesela con «Escribirle a alguien»." } : LEADER;
+  const ownHu = k === "crear_hu" || k === "clonar_hu";
+  if (STEP_KINDS[k].lider && !can.teamView && !(ownHu && c.hu)) return ownHu ? HU_LOCK : LEADER;
   if (k === "mensaje" && !c.multi) return { etiqueta: "Con un equipo", motivo: "Los mensajes son entre personas del servidor del área." };
   if (k === "solicitud") {
     if (!c.multi) return { etiqueta: "Con un equipo", motivo: "Las solicitudes llegan de tu equipo en el servidor del área." };
@@ -44,7 +48,7 @@ export const ifLock = (c: AccessCtx): Lock => (c.when.tipo === "solicitud" ? { e
 export const ROLE_SUMMARY: Record<Role, { rol: string; texto: string }> = {
   usuario: {
     rol: "Usuario",
-    texto: "Puedes automatizar lo tuyo: tus HU y Tasks, tus hojas, tu Drive y tu correo, avisarte, publicar en Google Chat y escribirle a tu líder. Lo de tu equipo, crear o cerrar HU y los sprints los hace tu líder: esos nodos salen con candado.",
+    texto: "Puedes automatizar lo tuyo: tus HU y Tasks, tus hojas, tu Drive y tu correo, avisarte, publicar en Google Chat y escribirle a tu líder. Lo de tu equipo, cerrar HU y los sprints los hace tu líder: esos nodos salen con candado. Crear o clonar tus HU, si activas «Puedo crear HU» en tu proyecto.",
   },
   lider: {
     rol: "Líder",
@@ -67,7 +71,8 @@ export const ROLE_TABLE: Array<{ que: string; usuario: string; lider: string; ad
   { que: "Avisarse, escribirle a su líder y publicar en Google Chat", usuario: "Sí", lider: "Sí", admin: "Sí" },
   { que: "Pedirle algo a Linky (IA), con sus «Reglas para la IA»", usuario: "Sí, si hay IA", lider: "Sí, si hay IA", admin: "Sí, si hay IA" },
   { que: "Las HU y Tasks de su equipo; asignar a otros", usuario: "No", lider: "Su equipo", admin: "Todas las personas" },
-  { que: "Crear, clonar y cerrar HU; crear el sprint siguiente; cerrar las listas", usuario: "No: se lo pide al líder", lider: "Sí", admin: "Sí" },
+  { que: "Crear y clonar sus HU", usuario: "Con «Puedo crear HU» en ese proyecto; si no, se lo pide al líder", lider: "Sí", admin: "Sí" },
+  { que: "Cerrar HU; crear el sprint siguiente; cerrar las listas", usuario: "No: se lo pide al líder", lider: "Sí", admin: "Sí" },
   { que: "«Revisión Azure», informe de horas y pestañas del plan del equipo", usuario: "No", lider: "Sí", admin: "Sí" },
   { que: "Atender las solicitudes del equipo (IA)", usuario: "No", lider: "Sí, si hay IA", admin: "Sí, si hay IA" },
   { que: "Compartir fuera del equipo, escribirle a todo el equipo, enviar como la dirección del área", usuario: "No", lider: "Sí", admin: "Sí" },
