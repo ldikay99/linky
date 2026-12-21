@@ -2,7 +2,8 @@
  * Alcance en Azure según el rol (ver docs/ROLES-Y-PERMISOS.md).
  *
  * La web lo fija por persona y lo pasa al CLI en la variable LINKY_ACCESS (el modelo no la puede tocar):
- * - usuario: escribe solo en lo asignado a su usuario de Azure; no crea HU ni cierra.
+ * - usuario: escribe solo en lo asignado a su usuario de Azure; no cierra y crea HU solo en los proyectos donde tiene el
+ *   permiso «Puedo crear HU» (`huProjects`, ver huPermission.ts).
  * - lider: además, en lo de su equipo, y puede crear HU (propias o para su equipo) y cerrar. Su equipo es lo que lleva su
  *   etiqueta (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo.
  * - admin y owner: lo mismo que un líder, con lo de todas las personas.
@@ -19,8 +20,11 @@ export type Role = (typeof ROLES)[number];
  * teamTag: su etiqueta de equipo en Azure. team: correos de su equipo. tags (admin): las etiquetas de los líderes.
  * leaderTags (todos los roles): las etiquetas de líder válidas del área que definió el administrador (regla E7).
  * review (líder y admin): a quién no revisar y el proyecto del área en la «Revisión Azure» del equipo.
+ * huProjects (todos los roles): proyectos donde la persona tiene activo «Puedo crear HU» (ya comprobado en Azure).
  */
-export type WriteScope = { role: Role; teamTag?: string; team: string[]; tags?: string[]; leaderTags?: string[]; review?: { exclude: string[]; project?: string } };
+export type WriteScope = { role: Role; teamTag?: string; team: string[]; tags?: string[]; leaderTags?: string[]; review?: { exclude: string[]; project?: string }; huProjects?: HuPlace[] };
+/** Un proyecto de Azure: la organización (dirección o nombre) y el nombre del proyecto. */
+export type HuPlace = { organizationUrl: string; project: string };
 /** Usuario de la credencial (connectionData). */
 export type Identity = { id?: string; uniqueName?: string; displayName?: string };
 
@@ -29,7 +33,7 @@ export const ACCESS_ENV = "LINKY_ACCESS";
 export function parseScope(raw: string | undefined): WriteScope | null {
   if (raw === undefined || raw.trim() === "") return null;
   try {
-    const v = JSON.parse(raw) as { role?: unknown; teamTag?: unknown; team?: unknown; tags?: unknown; leaderTags?: unknown; review?: { exclude?: unknown; project?: unknown } };
+    const v = JSON.parse(raw) as { role?: unknown; teamTag?: unknown; team?: unknown; tags?: unknown; leaderTags?: unknown; review?: { exclude?: unknown; project?: unknown }; huProjects?: unknown };
     const role = ROLES.includes(v.role as Role) ? (v.role as Role) : "usuario";
     const teamTag = role !== "usuario" && typeof v.teamTag === "string" && v.teamTag.trim() ? v.teamTag.trim() : undefined;
     const team = role !== "usuario" && Array.isArray(v.team) ? v.team.filter((x): x is string => typeof x === "string" && x.includes("@")) : [];
@@ -39,11 +43,15 @@ export function parseScope(raw: string | undefined): WriteScope | null {
     const review = r
       ? { exclude: Array.isArray(r.exclude) ? r.exclude.filter((x): x is string => typeof x === "string" && Boolean(x.trim())) : [], ...(typeof r.project === "string" && r.project.trim() ? { project: r.project.trim() } : {}) }
       : null;
-    return { role, teamTag, team, ...(tags.length ? { tags } : {}), ...(leaderTags.length ? { leaderTags } : {}), ...(review ? { review } : {}) };
+    const huProjects = Array.isArray(v.huProjects) ? v.huProjects.filter(isPlace).map((x) => ({ organizationUrl: x.organizationUrl.trim(), project: x.project.trim() })) : [];
+    return { role, teamTag, team, ...(tags.length ? { tags } : {}), ...(leaderTags.length ? { leaderTags } : {}), ...(review ? { review } : {}), ...(huProjects.length ? { huProjects } : {}) };
   } catch {
     return { role: "usuario", team: [] };
   }
 }
+
+const isPlace = (x: unknown): x is HuPlace =>
+  Boolean(x) && typeof (x as HuPlace).organizationUrl === "string" && typeof (x as HuPlace).project === "string" && Boolean((x as HuPlace).organizationUrl.trim() && (x as HuPlace).project.trim());
 
 let current: WriteScope | null | undefined;
 /** Alcance del proceso (se lee una vez de LINKY_ACCESS). */
@@ -58,9 +66,31 @@ export function setWriteScope(scope: WriteScope | null | undefined) {
 
 /** Admin y owner trabajan lo de todas las personas. */
 export const seesEveryone = (s: WriteScope) => s.role === "admin" || s.role === "owner";
-/** Owner y el CLI local (sin rol) deciden en su perfil si crean HU; a los demás se lo da el rol. */
-export const canCreateHu = (s: WriteScope | null, profile: { huCreation?: string }) =>
-  !s || s.role === "owner" ? profile.huCreation !== "leader_or_third_party_only" : s.role !== "usuario";
+/** Organización comparable: «https://dev.azure.com/Org», «Org.visualstudio.com» u «Org» dan lo mismo. */
+export function orgId(org: string): string {
+  const s = org.trim().toLowerCase().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+  return (/^dev\.azure\.com\/([^/]+)/.exec(s) ?? /^([^./]+)\.visualstudio\.com/.exec(s))?.[1] ?? s;
+}
+const sameProject = (a: string, b: string) => norm(a) === norm(b);
+/** El proyecto está en la lista (misma organización y mismo nombre). */
+export const huPlaceIn = (list: HuPlace[] | undefined, where: Partial<HuPlace> | undefined) =>
+  Boolean(where?.organizationUrl && where.project && list?.some((p) => orgId(p.organizationUrl) === orgId(where.organizationUrl!) && sameProject(p.project, where.project!)));
+
+let localHu: HuPlace[] = [];
+/** Proyectos con «Puedo crear HU» del CLI y el MCP locales (los carga el CLI de ~/.linky, ver huPermission.ts). */
+export function setLocalHuProjects(list: HuPlace[]) {
+  localHu = list;
+}
+
+/**
+ * Crear HU: líder, admin y owner por su rol (owner y el CLI local, además, según su perfil); cualquiera en los proyectos
+ * donde activó «Puedo crear HU» (`where`: dónde va la HU; sin él, en alguno).
+ */
+export function canCreateHu(s: WriteScope | null, profile: { huCreation?: string }, where?: Partial<HuPlace>): boolean {
+  const granted = [...(s?.huProjects ?? []), ...(!s || s.role === "owner" ? localHu : [])];
+  if (where ? huPlaceIn(granted, where) : granted.length > 0) return true;
+  return !s || s.role === "owner" ? profile.huCreation !== "leader_or_third_party_only" : s.role !== "usuario";
+}
 export const canClose = (s: WriteScope | null) => Boolean(s && s.role !== "usuario");
 
 const norm = (v: unknown) =>
@@ -120,7 +150,9 @@ export function assertInScope(scope: WriteScope | null, me: Identity, id: number
   if (problem) throw new LinkyError(`Fuera de tu alcance: ${problem}`);
 }
 
-const HU_TYPE = /user story|historia|product backlog item|requirement|requerimiento/i;
+export const HU_TYPE = /user story|historia|product backlog item|requirement|requerimiento/i;
+/** Sin «Puedo crear HU» en ese proyecto: lo que se le dice a la persona. */
+export const HU_BY_LEADER = "las HU de este proyecto las crea tu líder: elige una HU existente, pídesela o, si en Azure sí puedes crearlas, activa «Puedo crear HU» en este proyecto.";
 const CLOSE_STATE = /^(closed|done|completed|complete|removed|cerrad[oa]|removid[oa]|finalizad[oa])$/i;
 const stateBase = (name: string) => name.trim().replace(/^[0-9A-Za-z]{1,2}\s*[.)\-]\s+/, "");
 
@@ -131,12 +163,12 @@ const fieldIn = (patch: Patch, ref: string) => patch.find((p) => p.op !== "test"
 export function writeProblem(
   scope: WriteScope,
   me: Identity,
-  op: { kind: "create"; type: string; patch: Patch } | { kind: "update"; id: number; patch: Patch; fields: Record<string, unknown> },
+  op: { kind: "create"; type: string; patch: Patch; where?: HuPlace } | { kind: "update"; id: number; patch: Patch; fields: Record<string, unknown> },
 ): string | null {
   const state = fieldIn(op.patch, "System.State");
   if (typeof state === "string" && CLOSE_STATE.test(stateBase(state)) && !canClose(scope)) return `cerrar (${state}) lo hace el líder del equipo.`;
   if (op.kind === "create") {
-    if (HU_TYPE.test(op.type) && scope.role === "usuario") return "las HU las crea el líder del equipo; elige una HU existente.";
+    if (HU_TYPE.test(op.type) && scope.role === "usuario" && !huPlaceIn(scope.huProjects, op.where)) return HU_BY_LEADER;
     return assignProblem(scope, me, op.patch, { "System.Tags": fieldIn(op.patch, "System.Tags") });
   }
   const outside = outOfScope(scope, me, op.id, op.fields);

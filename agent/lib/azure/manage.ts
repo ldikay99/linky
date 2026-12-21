@@ -361,9 +361,14 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
   const leaderOnly = (what: string) => {
     if (scope?.role === "usuario") throw new Blocked(`${what} le corresponde a tu líder: puedes pedírselo.`);
   };
-  const mayCreateHu = (what: string) => {
-    leaderOnly(what);
-    if (!canCreateHu(scope, { huCreation: ctx.profile?.huCreation })) throw new Blocked("Según tu perfil, las HU las crea tu líder: puedes pedírsela.");
+  /** Crear o clonar HU en ese proyecto: por su rol, o con «Puedo crear HU» activo ahí. */
+  const mayCreateHu = (what: string, project: string) => {
+    if (canCreateHu(scope, { huCreation: ctx.profile?.huCreation }, { organizationUrl: ctx.organizationUrl, project })) return;
+    throw new Blocked(
+      scope?.role === "usuario"
+        ? `${what} en «${project}» le corresponde a tu líder: puedes pedírselo o, si en Azure sí puedes crear HU en ese proyecto, activar «Puedo crear HU» (Linky lo comprueba sin crear nada).`
+        : "Según tu perfil, las HU las crea tu líder: puedes pedírsela o activar «Puedo crear HU» en este proyecto.",
+    );
   };
   const warnTitle = (title: string, project: string) => {
     if (!/^HU[_-]/i.test(title.trim())) return;
@@ -398,7 +403,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     }
     if (picked.skipped.length) avisos.push(`«${clip(title, 60)}» queda sin ${picked.skipped.join("; ")}.`);
     const patch = Object.entries(picked.applied).map(([k, value]) => ({ op: "add", path: `/fields/${k}`, value }));
-    if (scope) allowed(writeProblem(scope, me, { kind: "create", type: c.type, patch }));
+    if (scope) allowed(writeProblem(scope, me, { kind: "create", type: c.type, patch, where: { organizationUrl: ctx.organizationUrl, project: c.project } }));
     const day = fieldYmd(picked.applied[TARGET_DATE_REF]);
     const hours = picked.applied[REF.estimate];
     const details = [
@@ -559,12 +564,12 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
 
   /** Crear una HU, con sus Tasks si vienen. */
   const crearHu = async (a: Action) => {
-    mayCreateHu("Crear una HU");
     const title = a.titulo?.trim();
     if (!title) throw new Blocked("Falta el título de la HU.");
     texts([["El título", title], ["La descripción", a.descripcion]]);
     const like = a.como ? await read(a.como) : undefined;
     const project = like ? projectOf(like) : needProject();
+    mayCreateHu("Crear una HU", project);
     const type = like && isHu(typeOf(like)) ? typeOf(like) : "User Story";
     const [m, who, sprint] = await Promise.all([meta(project, type), assigneeFor(a, me, "la HU").then((x) => x ?? null), findSprint(project, a.sprint ?? "actual")]);
     const forTeam = Boolean(a.si_no_esta);
@@ -617,7 +622,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
       const src = await read(id);
       const project = projectOf(src);
       const hu = isHu(typeOf(src));
-      if (hu) mayCreateHu("Clonar una HU");
+      if (hu) mayCreateHu("Clonar una HU", project);
       if (scope) allowed(outOfScope(scope, me, id, src.fields));
       const to = a.sprint ? await findSprint(project, a.sprint) : undefined;
       const copy = async (w: WorkItem): Promise<Record<string, unknown>> => {

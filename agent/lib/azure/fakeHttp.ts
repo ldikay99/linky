@@ -26,6 +26,8 @@ export type FakeAzure = {
   writes(): FakeAzureRequest[];
   /** Falla la próxima petición que coincida: antes de procesarla o después (el servidor escribió y la respuesta se perdió). */
   failNext(fault: { method?: string; path: RegExp; result: "network" | number; when?: "before" | "after" }): void;
+  /** Azure niega crear HU (también al validar con validateOnly) a esta credencial: como un proyecto sin ese permiso. */
+  denyHu(on?: boolean): void;
 };
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -238,6 +240,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
   const faults: Fault[] = [];
   let nextId = 4200;
   let nextAtt = 1;
+  let huDenied = false;
 
   function applyPatch(item: WorkItem, patch: Array<{ op: string; path: string; value: unknown }>): Response | null {
     for (const p of patch) {
@@ -298,6 +301,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (project === DEMO_OTHER && rest.startsWith("classificationnodes/iterations")) return json({ id: 2, name: DEMO_OTHER, structureType: "iteration", hasChildren: false });
     if (project && project !== DEMO_PROJECT && project !== DEMO_OTHER) return json({ message: `Proyecto ${project} no existe` }, 404);
 
+    if (rest === "workitemtypes" && method === "GET") return json({ value: [{ name: "Task" }, { name: "User Story" }, { name: "Bug" }] });
     const types = /^workitemtypes\/([^/]+)\/(fields|states)$/.exec(rest);
     if (types && method === "GET") {
       const type = types[1];
@@ -348,6 +352,15 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (commented) return json({ id: 1 });
     const create = /^workitems\/\$(.+)$/.exec(rest);
     if (create && method === "POST") {
+      if (huDenied && /user story|historia/i.test(create[1])) {
+        return json({ message: "TF237111: The current user does not have permissions to save work items under the specified area path.", typeKey: "WorkItemUnauthorizedAccessException" }, 403);
+      }
+      // Validar no guarda nada: revisa las reglas y responde como si lo hubiera creado, sin número.
+      if (url.searchParams.get("validateOnly") === "true") {
+        const title = (req.body as Array<{ path: string; value: unknown }>).find((x) => x.path === "/fields/System.Title")?.value;
+        if (!title) return json({ message: "TF401320: Rule Error for field Title. Error code: Required, InvalidEmpty." }, 400);
+        return json({ id: 0, rev: 0, fields: { "System.WorkItemType": create[1], "System.Title": title } });
+      }
       const id = nextId++;
       const item: WorkItem = {
         id,
@@ -399,7 +412,17 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     items,
     attachments,
     comments,
-    writes: () => requests.filter((r) => r.method !== "GET" && !r.path.endsWith("/wiql") && !r.path.endsWith("/workitemsbatch")),
+    writes: () => requests.filter((r) => r.method !== "GET" && !r.path.endsWith("/wiql") && !r.path.endsWith("/workitemsbatch") && !/[?&]validateOnly=true/.test(r.url)),
     failNext: (f) => faults.push({ ...f, when: f.when ?? "before" }),
+    denyHu: (on = true) => {
+      huDenied = on;
+    },
   };
+}
+
+/** El doble del modo --mock del CLI. Con LINKY_AZURE_MOCK_HU=denegado, Azure niega crear HU (para probar ese camino). */
+export function mockAzure(): FakeAzure {
+  const fake = createFakeAzure();
+  if (process.env.LINKY_AZURE_MOCK_HU === "denegado") fake.denyHu();
+  return fake;
 }

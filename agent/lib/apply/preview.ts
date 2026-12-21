@@ -253,7 +253,7 @@ export async function previewDayChanges(
     } else {
       if (typeName === "User Story" || /user story|historia/i.test(typeName)) {
         // Decide el rol (lo fija la web); sin él, y para owner, la política del perfil.
-        if (!canCreateHu(access, profile) || !options.allowHuCreate) {
+        if (!canCreateHu(access, profile, { organizationUrl: profile.azure.organizationUrl, project: profile.azure.project }) || !options.allowHuCreate) {
           summary.push(`No se crea HU "${act.title}": política/aprobación. Indica workItemId existente.`);
           continue;
         }

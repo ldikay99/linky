@@ -2,7 +2,7 @@
 import type { FieldMeta, PermissionProbeResult, ProcessMeta, StateMeta } from "../types.js";
 import { SAFE_FETCH_REDIRECT, validateOrganizationUrl } from "../security/orgUrl.js";
 import { attachmentRelationPatch, CLIENT_KEY_MARKER_PREFIX, clientKeyToken } from "./attachments.js";
-import { writeProblem, writeScope, type Identity, type WriteScope } from "./scope.js";
+import { writeProblem, writeScope, type HuPlace, type Identity, type WriteScope } from "./scope.js";
 import { LinkyError } from "../cli/output.js";
 
 export type AzureAuth = {
@@ -94,14 +94,14 @@ export type AzureClient = {
  * Cliente que revisa el alcance del rol de área antes de cada escritura (ver scope.ts): cubre a todos los que escriben
  * por aquí (día, Tasks, horas, entrega planeada). Lee el item vigente y el usuario de la credencial.
  */
-export function scopedClient(client: AzureClient, scope: WriteScope, me: () => Promise<Identity>): AzureClient {
+export function scopedClient(client: AzureClient, scope: WriteScope, me: () => Promise<Identity>, where?: HuPlace): AzureClient {
   const deny = (problem: string | null) => {
     if (problem) throw new LinkyError(`Fuera de tu alcance: ${problem}`);
   };
   return {
     ...client,
     async createWorkItem(typeName, patch) {
-      deny(writeProblem(scope, await me(), { kind: "create", type: typeName, patch }));
+      deny(writeProblem(scope, await me(), { kind: "create", type: typeName, patch, where }));
       return client.createWorkItem(typeName, patch);
     },
     async updateWorkItem(id, patch, opts) {
@@ -279,7 +279,7 @@ export function createHttpAzureClient(auth: AzureAuth, fetchImpl: typeof fetch =
   };
   // Con rol de área (web en modo multi), toda escritura pasa por la revisión de alcance.
   const scope = writeScope();
-  return scope ? scopedClient(client, scope, whoAmI) : client;
+  return scope ? scopedClient(client, scope, whoAmI, { organizationUrl: base, project: auth.project }) : client;
 }
 
 export type MockAzureState = {

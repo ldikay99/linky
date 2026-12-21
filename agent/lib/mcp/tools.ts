@@ -209,6 +209,19 @@ const DEFINITIONS: ToolDef[] = [
   { name: "azure_activity", description: "Lo que la persona hizo en Azure un día (work items cambiados, estados, horas, comentarios).", properties: { date: DATE, org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."), all: bool("Todas las organizaciones.") }, toArgs: (p) => build(["azure", "activity"], p, { date: "date", org: "org", all: "all" }) },
   { name: "azure_hus", description: "HU abiertas de sus sprints donde colgar Tasks (con cuántas Tasks suyas y quién la creó).", properties: { org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."), days: num("Días hacia atrás (por defecto 45).") }, toArgs: (p) => build(["azure", "hus"], p, { org: "org", days: "days" }) },
   {
+    name: "azure_hu_permission",
+    description:
+      "«Puedo crear HU» de la persona por proyecto: con él crea, clona y refina sus HU sin pasar por el líder (siempre con vista previa y su aprobación). " +
+      "activar: lo comprueba en Azure con su token sin crear nada (validateOnly) y, si Azure lo permite, lo activa; si no, dice por qué (sin permiso, campo obligatorio…) y se ofrece pedírsela al líder. " +
+      "quitar: lo desactiva. estado (por defecto): dónde está activo. Es su configuración: no escribe en Azure; úsalo solo cuando la persona lo pide y confírmale lo que quedó.",
+    properties: {
+      action: { type: "string", enum: ["estado", "activar", "quitar"], description: "estado | activar | quitar." },
+      project: str("Proyecto de Azure (por defecto el de su perfil)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
+    },
+    toArgs: (p) => build(["azure", "hu-permission", ...(p.action === "activar" ? ["--on"] : p.action === "quitar" ? ["--off"] : [])], p, { project: "project", org: "org" }),
+  },
+  {
     name: "azure_projects",
     description: "Proyectos de Azure que ve la persona en todas sus organizaciones conectadas, cuántas HU y Tasks tiene por entregar en cada uno y cuáles son. Úsalo cuando hable de otro proyecto o de todos. Solo lectura.",
     properties: { org: str("Solo esta organización (vacío = todas).") },

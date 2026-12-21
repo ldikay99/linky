@@ -224,6 +224,12 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
+  if (sub === "hu-permission") {
+    const { runHuPermission } = await import("./huPermissionCmd.js");
+    await runHuPermission(a, dataDir);
+    return;
+  }
+
   if (sub === "team") {
     const { tagsToRead, whoTags } = await import("../azure/team.js");
     const { writeScope } = await import("../azure/scope.js");
@@ -323,7 +329,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     return;
   }
 
-  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|projects|find|item|board|code|manage|hus|team|ceco|fields|style|task|hours|delete>
+  printUsage(`linky azure <connect|login|orgs|use|expires|logout|activity|projects|find|item|board|code|manage|hus|hu-permission|team|ceco|fields|style|task|hours|delete>
   connect --org https://dev.azure.com/<org> [--primary]   PAT (preferido), entrada oculta
   login   [--org …] [--primary]                           sesión web (navegador visible, una vez)
   orgs | session                                          organizaciones conectadas y cuál es la principal
@@ -339,6 +345,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   code    [--person <correo>] [--days 14] [--all] [--repo <nombre>]   PR creados y por revisar, y commits; con --repo, sus ramas
   manage  preview --actions '<JSON>' | apply --approve --snapshot <hash>   crear, clonar, cambiar, mover y cerrar HU, Tasks y sprints
   hus     [--org …] [--days 45]                         HU abiertas donde colgar Tasks (no se crean HU)
+  hu-permission [--on|--off|--check] [--project …] [--org …]  «Puedo crear HU» por proyecto: --on lo comprueba en Azure sin crear nada y lo activa
   team    [--org …] [--tag "ETIQUETA"] [--all]           quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona
   ceco    --topic "<tema>" [--internal] [--project …]   CECO a proponer: del área (producto propio) o el de sus HU previas; avisa de títulos malformados
   fields  --type "Task|User Story" [--parent <HU>] [--like <id,id>]  cada campo que el equipo llena (antes de crear/refinar)

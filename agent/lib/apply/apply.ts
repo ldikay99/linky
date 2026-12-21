@@ -14,7 +14,8 @@ import {
   markUnknown,
 } from "./idempotency.js";
 import { enforcePoliciesOnChange } from "./policy.js";
-import { writeScope } from "../azure/scope.js";
+import { HU_TYPE, writeScope } from "../azure/scope.js";
+import { deniedNote, isHuDenied } from "../azure/huPermission.js";
 
 export type ApplyAuthorization = {
   approved: true;
@@ -166,6 +167,9 @@ export async function applyPreview(
       } else {
         await markFailed(change.clientKey, (e as Error).message, options.dataDir);
         result.errors.push({ clientKey: change.clientKey, message: (e as Error).message });
+        if (change.op === "create" && HU_TYPE.test(String(change.workItemType)) && isHuDenied((e as Error).message)) {
+          Object.assign(result, deniedNote({ organizationUrl: options.profile.azure.organizationUrl, project: options.profile.azure.project }));
+        }
       }
     }
   }

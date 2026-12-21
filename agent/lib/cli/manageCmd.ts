@@ -9,7 +9,7 @@ import path from "node:path";
 import { resolveAzureAccess } from "../azure/access.js";
 import { findItems, itemDetail, orgProjects, personCode, projectsOfRepo, resolveProjectName, sprintBoard, type ProjectRow, type Row } from "../azure/explore.js";
 import { loadAzureOrgs, orgKey } from "../azure/orgs.js";
-import { createFakeAzure, DEMO_ORG, DEMO_PROJECT } from "../azure/fakeHttp.js";
+import { DEMO_ORG, DEMO_PROJECT, mockAzure } from "../azure/fakeHttp.js";
 import { previewManage, type Action, type ManagePreview } from "../azure/manage.js";
 import { applyManage } from "../azure/manageApply.js";
 import { writeScope } from "../azure/scope.js";
@@ -31,7 +31,7 @@ const MANAGE_USAGE = `linky azure manage <preview|apply>
 type Access = { organizationUrl: string; auth: { pat?: string; cookie?: string }; fetchImpl?: typeof fetch; mock: boolean };
 
 async function access(a: Argv, org: string | undefined, dataDir?: string): Promise<Access> {
-  if (a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock") return { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: createFakeAzure().fetch, mock: true };
+  if (a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock") return { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: mockAzure().fetch, mock: true };
   const r = await resolveAzureAccess({ org, dataDir });
   return { organizationUrl: r.organizationUrl, auth: r.auth, mock: false };
 }
@@ -171,6 +171,8 @@ export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?:
     const acc = await access(a, preview.organizationUrl, dataDir);
     if (acc.organizationUrl !== preview.organizationUrl) throw new LinkyError("La organización del preview no coincide con la credencial.");
     const r = await applyManage(preview, { approved: true, snapshot: a.arg("--snapshot") }, { auth: acc.auth, scope: writeScope(), fetchImpl: acc.fetchImpl, dataDir });
+    // Azure ya no le deja crear HU ahí: «Puedo crear HU» se quita (en la web lo quita el servidor al leer esta salida).
+    if (r.permisoHuRetirado) await (await import("../azure/huPermission.js")).revokeHu({ organizationUrl: r.permisoHuRetirado.organizacion, project: r.permisoHuRetirado.proyecto }, dataDir);
     printJson(r);
     if (!r.ok) process.exitCode = 1;
     return;

@@ -15,7 +15,7 @@ export function enforcePoliciesOnChange(
     const typeName = String(change.workItemType);
     if (
       (typeName === "User Story" || /user story|historia/i.test(typeName)) &&
-      !canCreateHu(scope, profile)
+      !canCreateHu(scope, profile, { organizationUrl: profile.azure?.organizationUrl, project: profile.azure?.project })
     ) {
       return { ok: false, reason: "Política: HU solo las crea el líder o un tercero; create rechazado en apply." };
     }

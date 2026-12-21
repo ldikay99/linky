@@ -262,4 +262,7 @@ export type ApplyResult = {
   blocked: Array<{ clientKey: string; reason: string }>;
   errors: Array<{ clientKey: string; message: string }>;
   needsReconcile: string[];
+  /** Azure negó crear una HU en ese proyecto: se quita «Puedo crear HU» ahí (ver azure/huPermission.ts). */
+  permisoHuRetirado?: { organizacion: string; proyecto: string };
+  mensaje?: string;
 };

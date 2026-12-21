@@ -243,6 +243,7 @@ async function cmdApply() {
   const hash = requiredArg("--snapshot", "<hash del preview que la persona aprobó>.");
   const { client, mode, profile } = await loadClientForProfile();
   const result = await applyPreview(client, preview, { approved: true, approvedBy: by, approvedSnapshotHash: hash, note: arg("--note") }, { dataDir, profile });
+  if (result.permisoHuRetirado) await (await import("../azure/huPermission.js")).revokeHu({ organizationUrl: result.permisoHuRetirado.organizacion, project: result.permisoHuRetirado.proyecto }, dataDir);
   printJson({ mode, result });
 }
 
@@ -521,6 +522,8 @@ async function main() {
   // La organización puede llegar por su nombre o su etiqueta (así la suele nombrar el asistente): se resuelve una vez aquí.
   await normalizeOrgArgv(process.argv, dataDir);
   const cmd = process.argv[2];
+  // «Puedo crear HU» de la persona en este equipo (CLI y MCP locales; en la web llega en LINKY_ACCESS).
+  if (cmd === "azure" || cmd === "preview" || cmd === "apply") await (await import("../azure/huPermission.js")).loadHuGrants(dataDir).catch(() => []);
   const sub = has("--help") ? undefined : process.argv[3];
   const group = cmd ? GROUPS[cmd] : undefined;
   if (group) return group(sub);

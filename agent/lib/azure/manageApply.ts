@@ -9,9 +9,11 @@ import { linkyClientKeyMarker } from "./attachments.js";
 import { createHttpAzureClient, type AzureClient, type JsonPatch } from "./client.js";
 import { azureFetch, azureJsonHeaders, mapLimited, type AzureCredentials } from "./http.js";
 import { hashManage, REF, type ManagePreview, type SprintStep, type Step } from "./manage.js";
-import type { WriteScope } from "./scope.js";
+import { deniedNote, isHuDenied } from "./huPermission.js";
+import { HU_TYPE, type WriteScope } from "./scope.js";
 
-export type ManageResult = { ok: boolean; resultados: Array<{ ok: boolean; id?: number; url?: string; detalle: string }> };
+/** `permisoHuRetirado`: Azure negó crear una HU en ese proyecto; quien llama quita «Puedo crear HU» ahí (ver huPermission.ts). */
+export type ManageResult = { ok: boolean; resultados: Array<{ ok: boolean; id?: number; url?: string; detalle: string }>; permisoHuRetirado?: { organizacion: string; proyecto: string }; mensaje?: string };
 
 /** Escrituras a la vez: rápido con un sprint entero, sin que Azure empiece a rechazar. */
 const PARALLEL = 5;
@@ -48,6 +50,7 @@ export async function applyManage(
     return r;
   };
   const created = new Map<number, number>();
+  let huDenied: ReturnType<typeof deniedNote> | undefined;
   const parentLink = (project: string, id: number) => ({ op: "add", path: "/relations/-", value: { rel: "System.LinkTypes.Hierarchy-Reverse", url: `${org}/${encodeURIComponent(project)}/_apis/wit/workItems/${id}` } });
 
   const writeSprint = async (s: SprintStep) => {
@@ -112,7 +115,10 @@ export async function applyManage(
       await inTurn(() => (unsure ? markUnknown(key, msg, ctx.dataDir) : markFailed(key, msg, ctx.dataDir)));
       if (unsure) fail(`Azure no respondió (${msg}): revisa si quedó antes de repetir.`);
       else if (s.kind === "update" && /HTTP 412|TF26071/.test(msg)) fail("Cambió en Azure después de la propuesta: no se escribió; prepara una nueva.");
-      else fail(msg);
+      else if (s.kind === "create" && HU_TYPE.test(s.type) && isHuDenied(msg)) {
+        huDenied = deniedNote({ organizationUrl: org, project: s.project });
+        fail(`Azure no te dejó crear la HU en «${s.project}»: pídesela a tu líder.`);
+      } else fail(msg);
     }
   };
 
@@ -127,5 +133,5 @@ export async function applyManage(
   await batch((s) => s.kind === "create" && s.parentStep !== undefined);
   await batch((s) => s.kind === "update");
   await batch((s) => s.kind === "sprint_delete");
-  return { ok: results.every((r) => r.ok), resultados: results };
+  return { ok: results.every((r) => r.ok), resultados: results, ...huDenied };
 }

@@ -87,7 +87,7 @@ describe("alcance al escribir en Azure", () => {
   it("usuario: no crea HU, no cierra y sus Tasks van asignadas a su usuario de Azure", async () => {
     setWriteScope(USUARIO);
     const { az, ctx, client } = setup();
-    await expect(client().createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU nueva" }])).rejects.toThrow(/las HU las crea el líder/);
+    await expect(client().createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU nueva" }])).rejects.toThrow(/las HU de este proyecto las crea tu líder/);
     await expect(client().updateWorkItem(4103, [{ op: "add", path: "/fields/System.State", value: "Cerrado" }])).rejects.toThrow(/cerrar \(Cerrado\) lo hace el líder/);
     await expect(client().createWorkItem("Task", [{ op: "add", path: "/fields/System.AssignedTo", value: "otra@ejemplo.com" }])).rejects.toThrow(/asignada a ti/);
     expect(az.writes()).toEqual([]);
@@ -97,6 +97,14 @@ describe("alcance al escribir en Azure", () => {
     expect(own.campos.find((c) => c.referencia === "System.AssignedTo")).toMatchObject({ valor: expect.stringContaining("persona.demo@ejemplo.com"), origen: "tu usuario en Azure" });
     expect(() => rejectCloseIntents({ a1: "cerrado" }, false)).toThrow(/no cierra/);
     expect(resolveTaskState({ workItemType: "Task", fields: [], states: [{ name: "Cerrado", category: "Completed" }], transitions: [] }, "Cerrado").error).toMatch(/no cierra/);
+  });
+
+  it("usuario con «Puedo crear HU» en el proyecto: el cliente le deja crear la HU ahí y en otro proyecto no", async () => {
+    setWriteScope({ ...USUARIO, huProjects: [{ organizationUrl: DEMO_ORG, project: DEMO_PROJECT }] });
+    const { az } = setup();
+    const created = await createHttpAzureClient({ organizationUrl: DEMO_ORG, project: DEMO_PROJECT, pat: "doble" }, az.fetch).createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU propia" }]);
+    expect(az.items.get(created.id)?.fields["System.Title"]).toBe("HU propia");
+    await expect(createHttpAzureClient({ organizationUrl: DEMO_ORG, project: "Proyecto Anexo", pat: "doble" }, az.fetch).createWorkItem("User Story", [{ op: "add", path: "/fields/System.Title", value: "HU ajena" }])).rejects.toThrow(/crea tu líder/);
   });
 
   it("líder: escribe y cierra lo de su equipo (su etiqueta), cierra HU y crea HU; lo ajeno sigue bloqueado", async () => {
