@@ -73,6 +73,7 @@ npm run linky -- azure projects                    # proyectos de todas sus orga
 npm run linky -- azure board --org <url> --project "<p>" --sprint todos   # otro proyecto, completo
 npm run linky -- azure board                       # el sprint: HU con sus Tasks y la carga de cada persona
 npm run linky -- azure find --person "<correo>" --state abiertos
+npm run linky -- azure find --team --state entregado --sprint actual   # lo de su equipo por cerrar (líder)
 npm run linky -- azure item --id <n>               # todo lo lleno, Tasks, comentarios, PR y commits
 npm run linky -- azure manage preview --actions '[{"accion":"clonar","ids":[<HU>],"sprint":"siguiente","con_tasks":true}]'
 ```

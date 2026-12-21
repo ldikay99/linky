@@ -2,14 +2,16 @@
  * Todo lo que la persona necesita mirar en Azure, con su mismo token y solo lectura: buscar HU y Tasks, el detalle de un
  * item (campos, HU y Tasks relacionadas, comentarios, PR y commits), el tablero de un sprint y los PR y commits.
  *
- * Qué ve cada quien lo decide su rol (LINKY_ACCESS, ver scope.ts): usuario, lo suyo (sus Tasks y las HU donde las tiene);
- * líder, además lo de su equipo (personas a cargo y lo que lleva su etiqueta); admin y owner, todo. Sin rol (CLI y MCP
- * locales), lo que permita el token.
+ * Las lecturas muestran lo que el token de la persona puede leer: Azure es quien limita, no el rol. «Lo mío», «lo de mi
+ * equipo» o una etiqueta son filtros que se piden; el rol (LINKY_ACCESS, ver scope.ts) solo decide qué se puede escribir y
+ * de dónde sale «mi equipo» (su etiqueta y las personas a su cargo).
+ *
+ * Nada exige el perfil: sin proyecto pedido ni en el perfil, el de sus items más recientes (ver defaultProject).
  */
 import { LinkyError } from "../cli/output.js";
 import { utcYmdDaysAgo } from "../planning/dates.js";
 import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader } from "./http.js";
-import { assigneeOf, samePerson, seesEveryone, tagsOf, type Identity, type WriteScope } from "./scope.js";
+import { assigneeOf, samePerson, seesEveryone, teamTagOf, type Identity, type WriteScope } from "./scope.js";
 import { matchesSprint, projectIterations, sprintForDay, type SprintInfo } from "./sprint.js";
 import { stateBaseName } from "./states.js";
 import { DELIVERY_DATE_REF, fieldYmd, START_DATE_REF, TARGET_DATE_REF } from "./targetDate.js";
@@ -122,24 +124,48 @@ async function rowsOf(az: AzureReader, ids: number[]): Promise<Row[]> {
   );
 }
 
-const asFields = (r: Row): Record<string, unknown> => ({ "System.AssignedTo": { displayName: r.persona, uniqueName: r.correo }, "System.Tags": r.etiquetas.join("; ") });
-
-/** ¿Este item es de la persona o de su equipo? (las HU donde un usuario tiene Tasks se suman aparte). */
-export function visible(scope: WriteScope | null, me: Identity, r: Row): boolean {
-  if (!scope || seesEveryone(scope)) return true;
-  if (samePerson(assigneeOf(asFields(r)["System.AssignedTo"]), me)) return true;
-  if (scope.role !== "lider") return false;
-  return Boolean((scope.teamTag && tagsOf(asFields(r)).includes(plain(scope.teamTag))) || (r.correo && scope.team.some((e) => plain(e) === plain(r.correo!))));
+/**
+ * «Lo de mi equipo» como filtro WIQL: lo suyo, lo que lleva su etiqueta (la puesta o la deducida, ver teamTagOf) y lo asignado
+ * a las personas a su cargo. Admin y owner: todas las personas (sin condición). Con lo que falte, un aviso que lo dice.
+ */
+export function teamFilter(scope: WriteScope | null, me: Identity): { clause: string; etiqueta?: string; personas: number; aviso?: string } {
+  if (!scope) throw new LinkyError("«Mi equipo» lo define el admin en la web (personas a cargo y etiqueta): aquí filtra por etiqueta o por persona.");
+  if (seesEveryone(scope)) return { clause: "", personas: scope.team.length };
+  const etiqueta = teamTagOf(scope, me);
+  const parts = ["[System.AssignedTo] = @Me", ...(etiqueta ? [`[System.Tags] CONTAINS ${quote(etiqueta)}`] : []), ...(scope.team.length ? [`[System.AssignedTo] IN (${scope.team.map(quote).join(", ")})`] : [])];
+  const aviso =
+    scope.role === "usuario"
+      ? "Con rol usuario no tienes equipo a cargo: es solo lo tuyo. Para ver lo de otras personas, filtra por su nombre o su etiqueta."
+      : !etiqueta
+        ? `Sin etiqueta de equipo en Linky: es lo tuyo${scope.team.length ? " y lo de las personas a tu cargo" : ""}; lo que solo lleva tu etiqueta no entra. Filtra por tu etiqueta para verlo; el admin la pone en Personas.`
+        : !scope.team.length && !scope.teamTag
+          ? `Tu etiqueta de equipo se dedujo de tu nombre (${etiqueta}); el admin la confirma en Personas.`
+          : undefined;
+  return { clause: `(${parts.join(" OR ")})`, ...(etiqueta ? { etiqueta } : {}), personas: scope.team.length, ...(aviso ? { aviso } : {}) };
 }
 
-/** Condición WIQL que acota a lo que el rol puede ver, para no traer lo demás. Vacía: sin límite. */
-function scopeClause(scope: WriteScope | null): string {
-  if (!scope || seesEveryone(scope)) return "";
-  if (scope.role !== "lider") return "[System.AssignedTo] = @Me";
-  const parts = ["[System.AssignedTo] = @Me"];
-  if (scope.teamTag) parts.push(`[System.Tags] CONTAINS ${quote(scope.teamTag)}`);
-  if (scope.team.length) parts.push(`[System.AssignedTo] IN (${scope.team.map(quote).join(", ")})`);
-  return `(${parts.join(" OR ")})`;
+/**
+ * Proyecto por defecto sin pedirlo ni tenerlo en el perfil: el más frecuente entre los items recientes que la persona tiene
+ * asignados, creó o cambió; sin ninguno, el único de la organización. Si no se puede saber, dice cuáles hay.
+ */
+export async function defaultProject(az: AzureReader): Promise<string> {
+  const ids = await az.wiqlIds("SELECT [System.Id] FROM WorkItems WHERE ([System.AssignedTo] = @Me OR [System.ChangedBy] = @Me OR [System.CreatedBy] = @Me) ORDER BY [System.ChangedDate] DESC", 50);
+  const items = await az.workItemsBatch(ids, ["System.TeamProject"]);
+  const order = new Map(ids.map((id, i) => [id, i]));
+  const count = new Map<string, { n: number; first: number }>();
+  for (const i of items) {
+    const p = String(i.fields["System.TeamProject"] ?? "");
+    if (!p) continue;
+    const c = count.get(p) ?? { n: 0, first: order.get(i.id) ?? 0 };
+    c.n++;
+    c.first = Math.min(c.first, order.get(i.id) ?? 0);
+    count.set(p, c);
+  }
+  const best = [...count.entries()].sort((a, b) => b[1].n - a[1].n || a[1].first - b[1].first)[0]?.[0];
+  if (best) return best;
+  const names = (await az.get<{ value: Array<{ name: string }> }>("/_apis/projects?$top=500&api-version=7.1", 1)).value.map((p) => p.name);
+  if (names.length === 1) return names[0];
+  throw new LinkyError(`No sé en qué proyecto buscar: no tienes items en Azure que lo digan. Indica el proyecto${names.length ? ` (${names.slice(0, 12).join(", ")}${names.length > 12 ? "…" : ""})` : ""}.`);
 }
 
 /** El sprint pedido (nombre o ruta) o, sin pedir uno, el de hoy. */
@@ -167,7 +193,9 @@ export type FindInput = {
   hu?: number;
   dias?: number;
   sin_asignar?: boolean;
-  /** Solo estos items (los que el rol puede ver). */
+  /** Lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo (ver teamFilter). */
+  equipo?: boolean;
+  /** Solo estos items, de cualquier tipo. */
   ids?: number[];
   limite?: number;
 };
@@ -184,46 +212,77 @@ const PHASES: Record<string, Phase[]> = {
 export async function findItems(input: FindInput & Access & { project?: string; scope: WriteScope | null; todayYmd: string }) {
   const az = createAzureReader(input);
   const me = await meOf(az);
-  const { scope } = input;
   const limit = Math.min(Math.max(input.limite ?? 50, 1), 200);
   const t = plain(input.tipo ?? "");
-  const type = !t || /^(todo|todos)$/.test(t) ? "[System.WorkItemType] IN ('User Story', 'Task')" : `[System.WorkItemType] = ${quote(/^(hu|historia)/.test(t) ? "User Story" : /^(task|tarea)/.test(t) ? "Task" : input.tipo!.trim())}`;
-  const where = [type];
+  const ids = input.ids?.slice(0, 200).map(Number) ?? [];
+  const type = !t || /^(todo|todos)$/.test(t) ? (ids.length ? "" : "[System.WorkItemType] IN ('User Story', 'Task')") : `[System.WorkItemType] = ${quote(/^(hu|historia)/.test(t) ? "User Story" : /^(task|tarea)/.test(t) ? "Task" : input.tipo!.trim())}`;
+  const where = type ? [type] : [];
+  const filtros: string[] = [];
+  const avisos: string[] = [];
   const who = input.persona?.trim();
   const self = !who || /^(yo|me|mi|m[ií]o)$/i.test(who) || samePerson({ uniqueName: who }, me);
-  if (who && !self && scope?.role === "usuario") throw new LinkyError("Con tu rol ves lo tuyo: lo de otra persona lo ven su líder y el admin.");
   if (input.sin_asignar) where.push("[System.AssignedTo] = ''");
   else if (who && self) where.push("[System.AssignedTo] = @Me");
   else if (who?.includes("@")) where.push(`[System.AssignedTo] = ${quote(who)}`);
+  if (who) filtros.push(`persona ${self ? "tú" : who}`);
+  if (input.sin_asignar) filtros.push("sin asignar");
+  let equipo: ReturnType<typeof teamFilter> | undefined;
+  if (input.equipo) {
+    equipo = teamFilter(input.scope, me);
+    if (equipo.clause) where.push(equipo.clause);
+    if (equipo.aviso) avisos.push(equipo.aviso);
+    filtros.push(`tu equipo${equipo.etiqueta ? ` (etiqueta ${equipo.etiqueta}` : " (sin etiqueta"}${equipo.personas ? `, ${equipo.personas} correos a tu cargo)` : ")"}`);
+  }
   if (input.hu) where.push(`[System.Parent] = ${Number(input.hu)}`);
-  if (input.ids?.length) where.push(`[System.Id] IN (${input.ids.slice(0, 200).map(Number).join(", ")})`);
+  if (ids.length) where.push(`[System.Id] IN (${ids.join(", ")})`);
   if (input.etiqueta) where.push(`[System.Tags] CONTAINS ${quote(input.etiqueta)}`);
+  if (input.etiqueta) filtros.push(`etiqueta ${input.etiqueta}`);
   for (const w of (input.texto ?? "").split(/\s+/).filter(Boolean).slice(0, 6)) where.push(`[System.Title] CONTAINS ${quote(w)}`);
+  if (input.texto) filtros.push(`título con «${input.texto}»`);
+  let project = input.project;
   if (input.sprint) {
-    if (!input.project) throw new LinkyError("Para filtrar por sprint indica el proyecto (--project) o configúralo en el perfil.");
-    where.push(`[System.IterationPath] UNDER ${quote((await resolveSprint(az, input.project, input.todayYmd, /^(actual|este|current)$/i.test(input.sprint) ? undefined : input.sprint)).sprint?.path ?? input.project)}`);
+    // Sin proyecto pedido ni en el perfil: el de sus items más recientes.
+    if (!project) {
+      project = await defaultProject(az);
+      avisos.push(`El sprint se buscó en ${project}, el proyecto de tus items más recientes; si es otro, indícalo.`);
+    }
+    const sprint = (await resolveSprint(az, project, input.todayYmd, /^(actual|este|current)$/i.test(input.sprint) ? undefined : input.sprint)).sprint;
+    where.push(`[System.IterationPath] UNDER ${quote(sprint?.path ?? project)}`);
+    filtros.push(sprint ? `sprint ${sprint.name} de ${project}` : `${project} (sin sprint en curso)`);
   }
   if (input.dias) where.push(`[System.ChangedDate] >= '${utcYmdDaysAgo(Math.min(Math.max(input.dias, 1), 730))}'`);
-  if (input.project && !input.hu && !input.ids?.length) where.push(`[System.TeamProject] = ${quote(input.project)}`);
-  const clause = input.sin_asignar && scope && !seesEveryone(scope) ? (scope.teamTag ? `[System.Tags] CONTAINS ${quote(scope.teamTag)}` : scopeClause(scope)) : scopeClause(scope);
-  const run = async (extra: string[]) => az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${[...where, ...extra].join(" AND ")} ORDER BY [System.ChangedDate] DESC`, MAX);
-  let ids = await run(clause ? [clause] : []);
-  // Un usuario también ve las HU donde tiene Tasks, aunque estén a nombre de otra persona.
-  if (scope?.role === "usuario" && !who && !input.sin_asignar && !/^(task|tarea)/.test(t)) {
-    const parents = await myParents(az);
-    if (parents.length) ids = [...new Set([...ids, ...(await run([`[System.Id] IN (${parents.slice(0, 200).join(", ")})`]))])];
-  }
+  if (project && !input.hu && !ids.length) where.push(`[System.TeamProject] = ${quote(project)}`);
+  if (project && !input.sprint && !input.hu && !ids.length) filtros.push(`proyecto ${project}`);
+  const run = async (extra: string[]) => az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${[...where, ...extra].join(" AND ") || "[System.Id] > 0"} ORDER BY [System.ChangedDate] DESC`, MAX);
+  const found = await run([]);
   const wanted = PHASES[plain(input.estado ?? "").replace(/[\s-]+/g, "_")];
-  let rows = await rowsOf(az, ids);
+  if (input.estado) filtros.push(`estado ${input.estado}`);
+  let rows = await rowsOf(az, found);
   rows = rows.filter((r) => (wanted ? wanted.includes(r.fase) : input.estado ? plain(r.estado) === plain(input.estado) || stateBaseName(r.estado) === plain(input.estado) : r.fase !== "removido"));
   if (who && !self && !who.includes("@")) rows = rows.filter((r) => plain(r.persona).includes(plain(who)));
-  return { total: rows.length, items: rows.slice(0, limit), recortado: rows.length > limit || ids.length >= MAX };
-}
-
-/** HU donde la persona tiene Tasks recientes. */
-async function myParents(az: AzureReader): Promise<number[]> {
-  const mine = await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Task' AND [System.AssignedTo] = @Me AND [System.ChangedDate] >= '${utcYmdDaysAgo(120)}' ORDER BY [System.ChangedDate] DESC`);
-  return [...new Set((await az.workItemsBatch(mine, ["System.Parent"])).map((i) => Number(i.fields["System.Parent"])).filter((n) => n > 0))];
+  // Los ids pedidos que no salen: se dice si existen (y no cumplen los filtros) o si el token no los puede leer.
+  const missing = ids.filter((id) => !rows.some((r) => r.id === id));
+  let faltan: { otrosFiltros?: number[]; noVisibles?: number[] } | undefined;
+  if (missing.length) {
+    const exist = new Set(await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.Id] IN (${missing.join(", ")})`, 200));
+    const otrosFiltros = missing.filter((id) => exist.has(id));
+    const noVisibles = missing.filter((id) => !exist.has(id));
+    faltan = { ...(otrosFiltros.length ? { otrosFiltros } : {}), ...(noVisibles.length ? { noVisibles } : {}) };
+    const list = (xs: number[]) => xs.map((id) => `#${id}`).join(", ");
+    const one = (xs: number[], si: string, no: string) => (xs.length === 1 ? si : no);
+    if (otrosFiltros.length) avisos.push(`${list(otrosFiltros)} ${one(otrosFiltros, "existe pero no cumple", "existen pero no cumplen")} los filtros pedidos (${filtros.join(", ") || "tipo o estado"}): quita filtros para ${one(otrosFiltros, "verlo", "verlos")}.`);
+    if (noVisibles.length) avisos.push(`${list(noVisibles)} no ${one(noVisibles, "aparece", "aparecen")} en ${az.organizationUrl}: no ${one(noVisibles, "existe", "existen")}, ${one(noVisibles, "está", "están")} en otra organización o tu token no ${one(noVisibles, "lo", "los")} puede leer.`);
+  }
+  return {
+    total: rows.length,
+    items: rows.slice(0, limit),
+    recortado: rows.length > limit || found.length >= MAX,
+    ...(project ? { proyecto: project } : {}),
+    ...(equipo ? { equipo: { etiqueta: equipo.etiqueta ?? null, personasACargo: equipo.personas } } : {}),
+    ...(faltan ? { faltan } : {}),
+    ...(rows.length ? {} : { nota: `Nada coincide en lo que tu token puede leer con: ${filtros.join(", ") || "HU y Tasks no removidas"}.` }),
+    ...(avisos.length ? { avisos } : {}),
+  };
 }
 
 export type BoardHu = Row & { tasks: Row[]; ajena?: boolean };
@@ -241,6 +300,10 @@ export type Board = {
   hus: BoardHu[];
   /** Tasks cuya HU no está en el sprint o no se puede ver. */
   sueltas: Row[];
+  /** Con el filtro de equipo: la etiqueta que se usó y cuántos correos tiene a cargo. */
+  equipo?: { etiqueta: string | null; personasACargo: number };
+  /** Lo que conviene saber para leerlo bien (p. ej., tablero vacío y por qué). */
+  avisos?: string[];
 };
 
 /** Lo que se planea: fuera quedan los items de pruebas, que tienen su propio módulo en Azure. */
@@ -248,10 +311,10 @@ const PLANNED = "[System.WorkItemType] NOT IN ('Test Case', 'Test Suite', 'Test 
 const isWhole = (sprint: string | undefined) => /^todos?$/i.test(sprint?.trim() ?? "");
 
 /**
- * El tablero de un sprint: cada HU con sus Tasks, y la carga por persona, de lo que el rol puede ver. Con sprint «todos», o
- * si el proyecto no tiene un sprint en curso, es el proyecto completo.
+ * El tablero de un sprint: cada HU con sus Tasks, y la carga por persona, de lo que el token puede leer. Con sprint «todos», o
+ * si el proyecto no tiene un sprint en curso, es el proyecto completo. `persona`, `etiqueta` y `equipo` son filtros.
  */
-export async function sprintBoard(input: Access & { project: string; sprint?: string; persona?: string; scope: WriteScope | null; todayYmd: string }): Promise<Board> {
+export async function sprintBoard(input: Access & { project: string; sprint?: string; persona?: string; etiqueta?: string; equipo?: boolean; scope: WriteScope | null; todayYmd: string }): Promise<Board> {
   const az = createAzureReader(input);
   const whole = isWhole(input.sprint);
   const [found, me] = await Promise.all([resolveSprint(az, input.project, input.todayYmd, whole ? undefined : input.sprint), meOf(az)]);
@@ -263,7 +326,8 @@ export async function sprintBoard(input: Access & { project: string; sprint?: st
     .sort((a, b) => a.start.localeCompare(b.start))
     .map((s) => ({ nombre: s.name, ruta: s.path, inicio: s.start, fin: s.finish, actual: s.start <= input.todayYmd && input.todayYmd <= s.finish }));
   const empty: Board = { yo: { nombre: me.displayName ?? "", correo: me.uniqueName ?? null }, proyecto: input.project, sprint: sprint ?? null, completo: !sprint, sprints, personas: [], hus: [], sueltas: [] };
-  const clause = scopeClause(input.scope);
+  const team = input.equipo ? teamFilter(input.scope, me) : undefined;
+  const clause = [team?.clause, input.etiqueta ? `[System.Tags] CONTAINS ${quote(input.etiqueta)}` : ""].filter(Boolean).join(" AND ");
   const what = sprint ? `[System.WorkItemType] IN ('User Story', 'Task') AND [System.IterationPath] = ${quote(sprint.path)}` : `[System.TeamProject] = ${quote(input.project)} AND ${PLANNED}`;
   let ids = await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${what}${clause ? ` AND ${clause}` : ""} ORDER BY ${sprint ? "[System.Id]" : "[System.ChangedDate] DESC"}`, MAX);
   const cut = ids.length >= MAX;
@@ -290,7 +354,11 @@ export async function sprintBoard(input: Access & { project: string; sprint?: st
       if (r.fase === "planeado" || r.fase === "en_curso") p.abiertas++;
     }
   }
-  return { ...empty, ...(cut ? { recortado: true } : {}), personas: [...people.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), hus: [...hus.values()].sort((a, b) => a.persona.localeCompare(b.persona) || a.id - b.id), sueltas };
+  const avisos = [
+    ...(team?.aviso ? [team.aviso] : []),
+    ...(rows.length ? [] : [`Nada en ${sprint ? sprint.name : "el proyecto"} de ${input.project} con lo pedido${input.persona ? ` (persona ${input.persona})` : ""}${input.etiqueta ? ` (etiqueta ${input.etiqueta})` : ""}${team ? " (tu equipo)" : ""}, en lo que tu token puede leer.`]),
+  ];
+  return { ...empty, ...(cut ? { recortado: true } : {}), ...(team ? { equipo: { etiqueta: team.etiqueta ?? null, personasACargo: team.personas } } : {}), ...(avisos.length ? { avisos } : {}), personas: [...people.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), hus: [...hus.values()].sort((a, b) => a.persona.localeCompare(b.persona) || a.id - b.id), sueltas };
 }
 
 export type ProjectRow = { proyecto: string; /** A nombre de la persona. */ abiertas: number; atrasadas: number; total: number };
@@ -332,17 +400,13 @@ export function htmlText(v: unknown, max = 4000): string {
 const SKIP = /^(System\.(Id|Rev|Title|State|WorkItemType|AssignedTo|IterationPath|TeamProject|Tags|Parent|AreaId|IterationId|NodeName|AreaLevel\d|IterationLevel\d|AuthorizedDate|AuthorizedAs|RevisedDate|PersonId|Watermark|BoardColumn|BoardColumnDone|BoardLane|CommentCount|Reason|ChangedBy|ChangedDate|CreatedBy|CreatedDate)|WEF_|Custom\.definition_|Microsoft\.VSTS\.Common\.(StateChangeDate|Activated|Resolved|Closed))/;
 
 /** Detalle de un item: todo lo lleno, su HU, sus Tasks, comentarios, y los PR y commits enlazados. */
-export async function itemDetail(input: Access & { id: number; scope: WriteScope | null }) {
+export async function itemDetail(input: Access & { id: number; scope?: WriteScope | null }) {
   const az = createAzureReader(input);
   const item = await az.get<{ id: number; fields: Record<string, unknown>; relations?: Array<{ rel: string; url: string; attributes?: { name?: string } }> }>(`/_apis/wit/workitems/${input.id}?$expand=relations&api-version=7.1`);
-  const [me, [row]] = await Promise.all([meOf(az), rowsOf(az, [input.id])]);
+  const [row] = await rowsOf(az, [input.id]);
   if (!row) throw new LinkyError(`#${input.id} no existe o tu token no lo puede ver.`);
   const kids = (item.relations ?? []).filter((r) => r.rel === "System.LinkTypes.Hierarchy-Forward").map((r) => Number(r.url.split("/").pop()));
   const children = kids.length ? await rowsOf(az, kids) : [];
-  const own = visible(input.scope, me, row);
-  const shown = children.filter((c) => visible(input.scope, me, c));
-  // Una HU ajena se ve si la persona tiene Tasks ahí; lo demás ajeno, no.
-  if (!own && !(isHu(row.tipo) && shown.length)) throw new LinkyError(`#${input.id} es de ${row.persona}: con tu rol ves lo tuyo${input.scope?.role === "lider" ? " y lo de tu equipo" : ""}.`);
   const meta = await az
     .get<{ value: Array<{ referenceName: string; name: string }> }>(`/${encodeURIComponent(row.proyecto)}/_apis/wit/workitemtypes/${encodeURIComponent(row.tipo)}/fields?api-version=7.1`)
     .catch(() => ({ value: [] }));
@@ -361,8 +425,7 @@ export async function itemDetail(input: Access & { id: number; scope: WriteScope
     ...row,
     creadaPor: assigneeOf(item.fields["System.CreatedBy"])?.displayName ?? "",
     campos,
-    tasks: shown,
-    ...(shown.length < children.length ? { otrasTasks: children.length - shown.length } : {}),
+    tasks: children,
     comentarios,
     ...codigo,
     adjuntos: (item.relations ?? []).filter((r) => r.rel === "AttachedFile").map((r) => r.attributes?.name ?? "adjunto"),
@@ -394,14 +457,14 @@ async function linkedCode(az: AzureReader, relations: Array<{ rel: string; url: 
 
 export type CodeInput = Access & {
   projects: string[];
-  /** Vacío: la persona. Otra: correo, solo líder (su equipo) y admin. */
+  /** Vacío: la persona. Otra: su correo o su nombre (lo que el token pueda leer). */
   persona?: string;
   dias: number;
   /** abiertos (por defecto) | todos. */
   estado?: string;
   /** Solo este repo (nombre): además, sus ramas, la principal y en cuáles subió cambios la persona. */
   repo?: string;
-  scope: WriteScope | null;
+  scope?: WriteScope | null;
 };
 
 type RepoApi = { id: string; name: string; isDisabled?: boolean; defaultBranch?: string; project?: { name: string } };
@@ -452,8 +515,6 @@ export async function personCode(input: CodeInput) {
   let who: Identity = me;
   const asked = input.persona?.trim();
   if (asked && !/^(yo|me)$/i.test(asked) && !samePerson({ uniqueName: asked }, me)) {
-    if (input.scope?.role === "usuario") throw new LinkyError("Con tu rol ves tu código: el de otra persona lo ven su líder y el admin.");
-    if (input.scope?.role === "lider" && !input.scope.team.some((e) => plain(e) === plain(asked))) throw new LinkyError(`${asked} no está a tu cargo: usa el correo de alguien de tu equipo.`);
     who = await identityOf(az, asked);
   }
   const from = new Date(Date.now() - input.dias * 86_400_000).toISOString();

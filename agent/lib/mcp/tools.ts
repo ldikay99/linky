@@ -230,7 +230,7 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "azure_find",
     description:
-      "Busca HU y Tasks en Azure con estado, persona, sprint, fechas, horas, etiquetas y enlace. Ve lo de la persona; un líder, también lo de su equipo, y un admin, todo. Solo lectura.",
+      "Busca HU y Tasks en Azure con estado, persona, sprint, fechas, horas, etiquetas y enlace, en todo lo que el token de la persona puede leer. team=true filtra lo de su equipo (lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo): para un líder, lo entregado de su equipo es lo que le toca cerrar. Si nada coincide o un id no aparece, la salida dice por qué. Solo lectura.",
     properties: {
       text: str("Palabras del título."),
       type: str("hu, task o el nombre del tipo (vacío = HU y Tasks)."),
@@ -242,12 +242,13 @@ const DEFINITIONS: ToolDef[] = [
       ids: str("Solo estos IDs, separados por coma."),
       days: num("Solo lo cambiado en estos días."),
       unassigned: bool("Solo lo que no tiene persona."),
+      team: bool("Solo lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo."),
       limit: num("Máximo de resultados (50 por defecto, hasta 200)."),
       all_projects: bool("Buscar en todos los proyectos de la organización."),
-      project: str("Proyecto (por defecto el del perfil)."),
+      project: str("Proyecto (por defecto el del perfil o, sin él, el de sus items más recientes)."),
       org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },
-    toArgs: (p) => build(["azure", "find"], p, { text: "text", type: "type", state: "state", person: "person", sprint: "sprint", tag: "tag", hu: "hu", ids: "ids", days: "days", unassigned: "unassigned", limit: "limit", all_projects: "all-projects", project: "project", org: "org" }),
+    toArgs: (p) => build(["azure", "find"], p, { text: "text", type: "type", state: "state", person: "person", sprint: "sprint", tag: "tag", hu: "hu", ids: "ids", days: "days", unassigned: "unassigned", team: "team", limit: "limit", all_projects: "all-projects", project: "project", org: "org" }),
   },
   {
     name: "azure_item",
@@ -259,14 +260,21 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "azure_board",
     description:
-      "Tablero de un sprint: cada HU con sus Tasks, la carga de cada persona (abiertas, horas estimadas y hechas) y la lista de sprints con fechas. De la persona, de su equipo o de todos según su rol. Solo lectura.",
-    properties: { sprint: str("Nombre del sprint (vacío = el actual; «todos» = el proyecto completo)."), person: str("Solo lo de esta persona: correo o parte del nombre."), project: str("Proyecto (por defecto el del perfil)."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
-    toArgs: (p) => build(["azure", "board"], p, { sprint: "sprint", person: "person", project: "project", org: "org" }),
+      "Tablero de un sprint: cada HU con sus Tasks, la carga de cada persona (abiertas, horas estimadas y hechas) y la lista de sprints con fechas, de todo lo que el token puede leer. person, tag y team filtran. Solo lectura.",
+    properties: {
+      sprint: str("Nombre del sprint (vacío = el actual; «todos» = el proyecto completo)."),
+      person: str("Solo lo asignado a esta persona: correo o parte del nombre."),
+      tag: str("Solo lo que lleva esta etiqueta."),
+      team: bool("Solo lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo."),
+      project: str("Proyecto (por defecto el del perfil o, sin él, el de sus items más recientes)."),
+      org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
+    },
+    toArgs: (p) => build(["azure", "board"], p, { sprint: "sprint", person: "person", tag: "tag", team: "team", project: "project", org: "org" }),
   },
   {
     name: "azure_code",
-    description: "Código en Azure Repos de una persona: PR abiertos que creó, PR que le toca revisar (con el voto de cada quien) y sus commits. Con repo, además las ramas de ese repo donde subió cambios y la principal. De otra persona solo lo ven su líder y el admin. Solo lectura.",
-    properties: { person: str("Correo de la persona (vacío = la de la sesión)."), days: num("Días hacia atrás para los commits (14 por defecto)."), all: bool("Incluir también los PR completados y abandonados."), project: str("Proyecto: nombre o parte única de él (por defecto el del perfil, o el del repo)."), repo: str("Solo este repo (nombre): suma sus ramas, la principal y en cuáles subió cambios la persona."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
+    description: "Código en Azure Repos de una persona: PR abiertos que creó, PR que le toca revisar (con el voto de cada quien) y sus commits. Con repo, además las ramas de ese repo donde subió cambios y la principal. De otra persona, lo que el token pueda leer. Solo lectura.",
+    properties: { person: str("Correo de la persona (vacío = la de la sesión)."), days: num("Días hacia atrás para los commits (14 por defecto)."), all: bool("Incluir también los PR completados y abandonados."), project: str("Proyecto: nombre o parte única de él (por defecto el del perfil, el del repo o el de sus items más recientes)."), repo: str("Solo este repo (nombre): suma sus ramas, la principal y en cuáles subió cambios la persona."), org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal.") },
     timeoutMs: 180_000,
     toArgs: (p) => build(["azure", "code"], p, { person: "person", days: "days", all: "all", project: "project", repo: "repo", org: "org" }),
   },

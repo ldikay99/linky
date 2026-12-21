@@ -38,31 +38,30 @@ async function setup(scope: WriteScope | null) {
   return { az, base, preview, apply, field };
 }
 
-describe("lo que ve cada rol", () => {
-  it("usuario: lo suyo; un líder, también lo de su equipo; admin, todo", async () => {
+describe("lo que se lee: todo lo que el token puede leer, con filtros", () => {
+  it("cualquier rol lee todo; «mi equipo» filtra: usuario, lo suyo; líder, también su etiqueta y su gente; admin, todo", async () => {
     const assignAll = (az: ReturnType<typeof createFakeAzure>) => {
       az.items.get(4102)!.fields["System.AssignedTo"] = RESPONSABLE;
       az.items.get(4103)!.fields["System.AssignedTo"] = AJENA;
     };
-    const seen = async (scope: WriteScope) => {
+    const seen = async (scope: WriteScope, equipo?: boolean) => {
       const s = await setup(scope);
       assignAll(s.az);
-      return (await findItems({ ...s.base, project: DEMO_PROJECT })).items.map((i) => i.id).sort();
+      return (await findItems({ ...s.base, project: DEMO_PROJECT, equipo })).items.map((i) => i.id).sort();
     };
-    expect(await seen(USUARIO)).toEqual([4100, 4101]);
-    expect(await seen(LIDER)).toEqual([4100, 4101, 4102]);
-    expect(await seen(ADMIN)).toEqual([4100, 4101, 4102, 4103]);
+    for (const scope of [USUARIO, LIDER, ADMIN]) expect(await seen(scope)).toEqual([4100, 4101, 4102, 4103]);
+    expect(await seen(USUARIO, true)).toEqual([4100, 4101]);
+    expect(await seen(LIDER, true)).toEqual([4100, 4101, 4102]);
+    expect(await seen(ADMIN, true)).toEqual([4100, 4101, 4102, 4103]);
   });
 
-  it("un usuario no consulta lo de otra persona ni abre su Task, pero sí ve la HU donde trabaja", async () => {
+  it("un usuario consulta lo de otra persona y abre su Task; la HU trae todas sus Tasks", async () => {
     const { az, base } = await setup(USUARIO);
     az.items.get(4103)!.fields["System.AssignedTo"] = AJENA;
     az.items.get(4100)!.fields["System.AssignedTo"] = AJENA;
-    await expect(findItems({ ...base, persona: "ajena@ejemplo.com" })).rejects.toThrow(/lo tuyo/);
-    await expect(itemDetail({ ...base, id: 4103 })).rejects.toThrow(/lo tuyo/);
-    const hu = await itemDetail({ ...base, id: 4100 });
-    expect(hu.tasks.map((t) => t.id)).toEqual([4101, 4102]);
-    expect(hu).toMatchObject({ otrasTasks: 1 });
+    expect((await findItems({ ...base, persona: "ajena@ejemplo.com" })).items.map((i) => i.id).sort()).toEqual([4100, 4103]);
+    expect((await itemDetail({ ...base, id: 4103 })).persona).toBe("Persona Ajena");
+    expect((await itemDetail({ ...base, id: 4100 })).tasks.map((t) => t.id)).toEqual([4101, 4102, 4103]);
   });
 
   it("filtra por estado, texto y HU; el tablero reparte las Tasks en su HU y suma la carga", async () => {
@@ -94,13 +93,13 @@ describe("varios proyectos", () => {
     expect(r.pendientes.map((x) => x.id)).not.toContain(4501);
   });
 
-  it("un proyecto sin sprint en curso muestra todo lo que el rol puede ver, y ahí también se crea", async () => {
+  it("un proyecto sin sprint en curso muestra todo lo que el token puede leer, y ahí también se crea", async () => {
     const { az, base } = await setup(LIDER);
     add(az, 4500, { "System.WorkItemType": "Task", "System.Title": "Revisar el anexo", "System.State": "Cerrado" });
     add(az, 4501, { "System.WorkItemType": "Task", "System.Title": "De otra persona", "System.State": "En Curso", "System.AssignedTo": AJENA });
     const b = await sprintBoard({ ...base, project: DEMO_OTHER });
     expect(b).toMatchObject({ completo: true, sprint: null, sprints: [], proyecto: DEMO_OTHER });
-    expect(b.sueltas.map((t) => t.id)).toEqual([4500]);
+    expect(b.sueltas.map((t) => t.id).sort()).toEqual([4500, 4501]);
     const p = await previewManage([{ accion: "crear_hu", titulo: "Historia del anexo", descripcion: "Qué se necesita." }], { ...base, project: DEMO_OTHER });
     expect(p.blockers).toEqual([]);
     expect(p.steps[0]).toMatchObject({ kind: "create", project: DEMO_OTHER, fields: { "System.IterationPath": DEMO_OTHER } });

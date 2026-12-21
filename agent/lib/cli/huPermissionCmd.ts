@@ -8,7 +8,8 @@
  */
 import { resolveAzureAccess } from "../azure/access.js";
 import { DEMO_ORG, DEMO_PROJECT, mockAzure } from "../azure/fakeHttp.js";
-import { resolveProjectName } from "../azure/explore.js";
+import { defaultProject, resolveProjectName } from "../azure/explore.js";
+import { createAzureReader } from "../azure/http.js";
 import { checkHuCreate, grantHu, loadHuGrants, revokeHu } from "../azure/huPermission.js";
 import { canCreateHu, huPlaceIn, writeScope } from "../azure/scope.js";
 import { loadProfile } from "../profile/store.js";
@@ -23,7 +24,7 @@ export async function runHuPermission(a: Argv, dataDir?: string): Promise<void> 
   const acc = mock ? { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: mockAzure().fetch } : await resolveAzureAccess({ org: a.arg("--org"), dataDir });
   const asked = a.arg("--project");
   const project = asked ? (mock ? asked : await resolveProjectName(acc, asked)) : mock ? DEMO_PROJECT : a.arg("--org") ? undefined : profile?.azure.project;
-  const place = project ? { organizationUrl: acc.organizationUrl, project } : undefined;
+  let place = project ? { organizationUrl: acc.organizationUrl, project } : undefined;
   const lista = grants.map((g) => ({ organizacion: g.organizationUrl, proyecto: g.project, comprobado: g.checkedAt }));
 
   if (a.has("--off")) {
@@ -33,7 +34,8 @@ export async function runHuPermission(a: Argv, dataDir?: string): Promise<void> 
     return;
   }
   if (a.has("--on") || a.has("--check")) {
-    if (!place) throw new LinkyError("Indica el proyecto: azure hu-permission --on --project <nombre>.");
+    // Sin proyecto pedido ni en el perfil: el de sus items más recientes.
+    if (!place) place = { organizationUrl: acc.organizationUrl, project: await defaultProject(createAzureReader(acc)) };
     const r = await checkHuCreate({ ...acc, project: place.project });
     const on = a.has("--on") && r.puede;
     if (on) await grantHu(place, dataDir);

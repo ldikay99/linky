@@ -2,8 +2,8 @@
  * Quién etiqueta a un líder en Azure: los work items que llevan su etiqueta (System.Tags), agrupados por la persona
  * asignada, y quién de su equipo no tiene ninguno. Solo lectura.
  *
- * Qué etiquetas se pueden consultar lo decide el rol (LINKY_ACCESS, ver scope.ts): un líder, la suya; admin y owner, las
- * de todos los líderes o la que pidan; un usuario, ninguna. Sin rol (CLI y MCP locales), la que se indique.
+ * Es una lectura: cualquier etiqueta que se pida, en lo que el token puede leer. Sin pedir una, la del rol (LINKY_ACCESS,
+ * ver scope.ts): un líder, la suya; admin y owner, las de todos los líderes. Un usuario no tiene equipo que revisar.
  */
 import { LinkyError } from "../cli/output.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
@@ -23,12 +23,11 @@ export function tagsToRead(scope: WriteScope | null, asked?: string): string[] {
   const tag = asked?.trim();
   if (scope?.role === "usuario") throw new LinkyError("Ver quién etiqueta a un líder es de los roles líder y admin.");
   if (tag?.includes(";")) throw new LinkyError("Una etiqueta no lleva «;»: consulta una a la vez.");
+  if (tag) return [tag];
   if (scope && !seesEveryone(scope)) {
-    if (!scope.teamTag) throw new LinkyError("No tienes etiqueta de equipo: pídele al admin que te la ponga en Personas.");
-    if (tag && !same(tag, scope.teamTag)) throw new LinkyError(`Solo consultas tu etiqueta (${scope.teamTag}).`);
+    if (!scope.teamTag) throw new LinkyError("No tienes etiqueta de equipo en Linky (el admin la pone en Personas): indica la etiqueta que quieres ver.");
     return [scope.teamTag];
   }
-  if (tag) return [tag];
   const all = [...(scope?.teamTag ? [scope.teamTag] : []), ...(scope?.tags ?? [])];
   const unique = all.filter((t, i) => all.findIndex((x) => same(x, t)) === i);
   if (!unique.length) throw new LinkyError("Indica la etiqueta con --tag (la que el equipo pone en sus HU y Tasks).");

@@ -62,8 +62,8 @@ En este orden; pregunta solo lo que falte.
 - `azure hours [--set id=h] [--meetings-task id]`: propuesta de horas reales por Task.
 - `azure projects`: proyectos de todas sus organizaciones, con lo pendiente de la persona en cada uno. Para trabajar en otro:
   `--org` y `--project` en los comandos de abajo.
-- `azure board|find|item|code`: el sprint (`--sprint todos`: el proyecto completo), buscar HU y Tasks, el detalle de una y los PR y commits (solo lectura; lo propio,
-  lo del equipo o todo según el rol). `azure manage preview` → aprobación: crear, clonar, refinar, asignar, mover y cerrar HU
+- `azure board|find|item|code`: el sprint (`--sprint todos`: el proyecto completo), buscar HU y Tasks, el detalle de una y los PR y commits (solo lectura; todo
+  lo que su token puede leer, sin perfil: el proyecto sale de sus items; `--team` filtra lo de su equipo). `azure manage preview` → aprobación: crear, clonar, refinar, asignar, mover y cerrar HU
   y Tasks, y crear o cambiar sprints, varias acciones a la vez.
 - `report hours [--sprint …]`: horas del sprint por día, Azure contra Ripor y contra la jornada (solo lectura); cada día con
   diferencia se corrige con `azure hours` o `ripor preview --auto --date …`.

@@ -16,7 +16,7 @@ import { childWorkItemIds, createHttpAzureClient, type WorkItem } from "./client
 import { identityOf, isHu, meOf, phaseOf, type Phase } from "./explore.js";
 import { pickWritableFields } from "./fields.js";
 import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader } from "./http.js";
-import { assigneeOf, canClose, canCreateHu, outOfScope, samePerson, writeProblem, type Identity, type WriteScope } from "./scope.js";
+import { assigneeOf, canClose, canCreateHu, outOfScope, samePerson, teamTagOf, writeProblem, type Identity, type WriteScope } from "./scope.js";
 import { DELIVERY_DATE_REF, fieldYmd, isBusinessDay, START_DATE_REF, startDateAt, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
 import { deliveryField } from "./taskRules.js";
 import { checkTexts, coerce, mostCommon, plainText, resolveTaskState, textToHtml } from "./tasks.js";
@@ -264,7 +264,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
   const account = (who: Identity) => who.uniqueName ?? who.displayName ?? "";
 
   const needProject = () => {
-    if (!ctx.project) throw new Blocked("Falta el proyecto de Azure: configúralo en el perfil o indícalo.");
+    if (!ctx.project) throw new Blocked("No sé en qué proyecto de Azure va: no tienes items asignados que lo digan. Indica el proyecto.");
     return ctx.project;
   };
   const typeOf = (w: WorkItem) => str(w.fields[REF.type]);
@@ -322,7 +322,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
   };
   /** Lo que un líder deja a alguien de su equipo lleva su etiqueta: así lo sigue viendo. `forTeam`: es para su equipo aunque no se sepa su cuenta. */
   const withTeamTag = (who: Identity | null, tags: string[], forTeam = false) => {
-    const tag = scope?.role === "lider" ? scope.teamTag : undefined;
+    const tag = scope?.role === "lider" ? teamTagOf(scope, me) : undefined;
     const atMyCharge = forTeam || (who?.uniqueName && scope?.team.some((e) => plain(e) === plain(who.uniqueName!)));
     return tag && atMyCharge && !tags.some((t) => plain(t) === plain(tag)) ? [...tags, tag] : tags;
   };

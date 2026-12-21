@@ -7,7 +7,8 @@
  */
 import path from "node:path";
 import { resolveAzureAccess } from "../azure/access.js";
-import { findItems, itemDetail, orgProjects, personCode, projectsOfRepo, resolveProjectName, sprintBoard, type ProjectRow, type Row } from "../azure/explore.js";
+import { defaultProject, findItems, itemDetail, orgProjects, personCode, projectsOfRepo, resolveProjectName, sprintBoard, type ProjectRow, type Row } from "../azure/explore.js";
+import { createAzureReader } from "../azure/http.js";
 import { loadAzureOrgs, orgKey } from "../azure/orgs.js";
 import { DEMO_ORG, DEMO_PROJECT, mockAzure } from "../azure/fakeHttp.js";
 import { previewManage, type Action, type ManagePreview } from "../azure/manage.js";
@@ -74,7 +75,10 @@ export async function runAzureProjects(a: Argv, dataDir?: string): Promise<void>
   printJson({ proyectos, pendientes, errores });
 }
 
-/** Lecturas. El proyecto por defecto es el del perfil, salvo que se pida otra organización. */
+/**
+ * Lecturas, de todo lo que el token puede leer. El proyecto por defecto es el del perfil (salvo que se pida otra
+ * organización) y, sin perfil, el de los items más recientes de la persona: nada exige el onboarding.
+ */
 export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: Argv, dataDir?: string): Promise<void> {
   const acc = await access(a, a.arg("--org"), dataDir);
   const profile = await loadProfile(dataDir);
@@ -106,18 +110,19 @@ export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: A
         hu: int(a, "--hu"),
         dias: int(a, "--days"),
         sin_asignar: a.has("--unassigned"),
+        equipo: a.has("--team"),
         ids: a.arg("--ids")?.split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0),
         limite: int(a, "--limit"),
       }),
     );
     return;
   }
-  if (!project) throw new LinkyError("Falta el proyecto de Azure: indícalo con --project o configúralo en el perfil.");
+  const where = project ?? (acc.mock ? DEMO_PROJECT : await defaultProject(createAzureReader(acc)));
   if (sub === "board") {
-    printJson(await sprintBoard({ ...base, project, sprint: a.arg("--sprint"), persona: a.arg("--person") }));
+    printJson(await sprintBoard({ ...base, project: where, sprint: a.arg("--sprint"), persona: a.arg("--person"), etiqueta: a.arg("--tag"), equipo: a.has("--team") }));
     return;
   }
-  printJson(await personCode({ ...base, projects: repoProjects ?? [project], persona: a.arg("--person"), dias: Math.min(int(a, "--days") ?? 14, 120), estado: a.has("--all") ? "todos" : undefined, repo }));
+  printJson(await personCode({ ...base, projects: repoProjects ?? [where], persona: a.arg("--person"), dias: Math.min(int(a, "--days") ?? 14, 120), estado: a.has("--all") ? "todos" : undefined, repo }));
 }
 
 export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?: string): Promise<void> {
@@ -136,7 +141,8 @@ export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?:
       organizationUrl: acc.organizationUrl,
       auth: acc.auth,
       fetchImpl: acc.fetchImpl,
-      project: a.arg("--project") ?? (acc.mock ? DEMO_PROJECT : a.arg("--org") ? undefined : profile?.azure.project),
+      // Sin proyecto pedido ni en el perfil: el de sus items más recientes (si no se sabe, lo pide la acción que lo necesite).
+      project: a.arg("--project") ?? (acc.mock ? DEMO_PROJECT : ((a.arg("--org") ? undefined : profile?.azure.project) ?? (await defaultProject(createAzureReader(acc)).catch(() => undefined)))),
       scope: writeScope(),
       profile,
       todayYmd: todayYmd(),

@@ -152,11 +152,11 @@ describe("alcance al escribir en Azure", () => {
     expect(az.items.get(4102)?.fields["System.State"]).toBe("Cerrado");
   });
 
-  it("quién etiqueta: un líder consulta su etiqueta; admin, las de todos; un usuario, ninguna", async () => {
+  it("quién etiqueta: sin pedir una, un líder ve su etiqueta y admin las de todos; pedida, cualquiera (es una lectura)", async () => {
     expect(() => tagsToRead(USUARIO)).toThrow(/líder y admin/);
     expect(tagsToRead(LIDER)).toEqual(["Davis Díaz"]);
-    expect(() => tagsToRead(LIDER, "OTRO LIDER")).toThrow(/Solo consultas tu etiqueta/);
-    expect(() => tagsToRead({ role: "lider", team: [] })).toThrow(/No tienes etiqueta/);
+    expect(tagsToRead(LIDER, "OTRO LIDER")).toEqual(["OTRO LIDER"]);
+    expect(() => tagsToRead({ role: "lider", team: [] })).toThrow(/No tienes etiqueta.*indica la etiqueta/);
     expect(tagsToRead({ ...ADMIN, teamTag: "JEFA" })).toEqual(["JEFA", "Davis Díaz"]);
     expect(tagsToRead(ADMIN, "OTRO LIDER")).toEqual(["OTRO LIDER"]);
     expect(() => tagsToRead(null)).toThrow(/--tag/);

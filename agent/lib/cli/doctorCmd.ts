@@ -14,6 +14,7 @@ import { promisify } from "node:util";
 import { AzureSessionExpiredError } from "../azure/client.js";
 import { loadAzureOrgs } from "../azure/orgs.js";
 import { checkHuCeco } from "../azure/cecoHus.js";
+import { writeScope } from "../azure/scope.js";
 import { resolveLeaderTags } from "./reportCmd.js";
 import { checkSprintRules } from "../azure/sprintRules.js";
 import { todayYmd } from "../planning/dates.js";
@@ -176,6 +177,13 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
         ...(r && r.level !== "ok" ? { fallo: "revisar" as const } : {}),
       });
     }
+  }
+
+  // Líder sin etiqueta de equipo (la web ya intentó deducirla): lo que solo lleva su etiqueta no cuenta como de su equipo al
+  // escribir. Informativo: leer y buscar no dependen de ella.
+  const scope = writeScope();
+  if (want("avisos") && scope?.role === "lider" && !scope.teamTag) {
+    checks.push({ area: "azure equipo", ok: false, detail: "Líder sin etiqueta de equipo: al escribir en Azure, lo que solo lleva su etiqueta no cuenta como de su equipo", fix: "El admin pone su etiqueta en Personas (la que su equipo pone en las HU y Tasks)", fallo: "revisar" });
   }
 
   if (want("avisos") && reg.orgs.length) {
@@ -357,7 +365,7 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
 
   // "chat", las reglas del sprint y las actualizaciones son informativos: no hacen fallar el diagnóstico. Con la
   // dirección iCal, Calendar funciona sin la sesión del navegador: esa sesión (Gmail, Chat) también es informativa.
-  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", ...(ical?.ok ? ["google"] : [])]);
+  const informative = new Set(["chat", "dev", "linky", "azure sprint", "azure ceco", "azure equipo", ...(ical?.ok ? ["google"] : [])]);
   const done = (await Promise.all(checks)).filter((c) => c !== null);
   return { ok: done.filter((c) => !informative.has(c.area) && !c.area.startsWith("github ")).every((c) => c.ok), checks: done };
 }

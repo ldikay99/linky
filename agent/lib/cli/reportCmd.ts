@@ -81,10 +81,9 @@ async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
   let onlyTag = a.arg("--tag")?.trim();
   let people = list(a.arg("--people"));
   if (scope?.role === "lider") {
-    // Un líder revisa su equipo: quienes llevan su etiqueta y las personas a su cargo.
-    if (!scope.teamTag) throw new LinkyError("No tienes etiqueta de equipo: pídele al admin que te la ponga en Personas.");
-    if (onlyTag && onlyTag.toLowerCase() !== scope.teamTag.toLowerCase()) throw new LinkyError(`Solo revisas tu equipo (${scope.teamTag}).`);
-    onlyTag = scope.teamTag;
+    // Un líder revisa su equipo (quienes llevan su etiqueta y las personas a su cargo) o la etiqueta que pida.
+    onlyTag = onlyTag || scope.teamTag;
+    if (!onlyTag) throw new LinkyError("No tienes etiqueta de equipo en Linky (el admin la pone en Personas): indica la etiqueta de tu equipo con --tag.");
     people = [...new Set([...people, ...scope.team])];
   }
   const leaderTags = mock && !a.arg("--leader-tags") ? ["Equipo Datos"] : await resolveLeaderTags(a, dataDir, scope);

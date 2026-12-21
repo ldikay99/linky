@@ -4,6 +4,7 @@
  */
 import { resolveAzureAccess } from "../azure/access.js";
 import { readDayActivity, type DayActivityReport } from "../azure/activity.js";
+import { defaultProject } from "../azure/explore.js";
 import { createAzureReader, type AzureCredentials } from "../azure/http.js";
 import { AzureSessionExpiredError, type WorkItem } from "../azure/client.js";
 import {
@@ -189,8 +190,8 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const type = a.arg("--type") ?? String(refs[0]?.fields["System.WorkItemType"] ?? "");
     if (!type) throw new Error('azure fields --type "Task|User Story" [--parent <HU>] [--like <id,id>]');
     refs = refs.filter((r) => r.fields["System.WorkItemType"] === type);
-    const project = String(refs[0]?.fields["System.TeamProject"] ?? (await loadProfile(dataDir))?.azure.project ?? "");
-    if (!project) throw new Error("Indica --like <id> de un item del proyecto o configura el proyecto en onboarding.");
+    // Sin referencias ni perfil: el proyecto de sus items más recientes.
+    const project = String(refs[0]?.fields["System.TeamProject"] ?? (await loadProfile(dataDir))?.azure.project ?? (await defaultProject(az)));
     const client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project, ...access.auth });
     const usage = fieldUsage(await client.getProcessMeta(type), refs);
     printJson({

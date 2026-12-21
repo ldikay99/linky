@@ -153,9 +153,9 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
 | `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
 | `azure hu-permission` | `azure_hu_permission` | «Puedo crear HU» por proyecto: lo comprueba en Azure sin crear nada y lo activa o lo quita |
-| `azure find [--text --type --state --person --sprint …]` | `azure_find` | Busca HU y Tasks: las de la persona, las de su equipo o todas, según su rol |
+| `azure find [--text --type --state --person --sprint --tag --team --ids …]` | `azure_find` | Busca HU y Tasks en todo lo que el token puede leer; `--team`, lo de su equipo. Si nada coincide o un id no aparece, dice por qué |
 | `azure item --id` | `azure_item` | Todo de una HU o Task: campos, Tasks, comentarios, PR y commits |
-| `azure board [--sprint --person]` | `azure_board` | Tablero del sprint con la carga de cada persona y la lista de sprints |
+| `azure board [--sprint --person --tag --team]` | `azure_board` | Tablero del sprint con la carga de cada persona y la lista de sprints |
 | `azure code [--person --days --repo]` | `azure_code` | PR creados y por revisar, y commits, en Azure Repos; con `--repo`, sus ramas, la principal y dónde subió cambios la persona |
 | `azure manage preview` / `apply` | `azure_manage_preview` / `azure_manage_apply` | Crear, clonar, cambiar, asignar, mover y cerrar HU y Tasks, y crear, cambiar o borrar sprints |
 | `azure team [--tag] [--all]` | `azure_team` | Quién etiqueta a un líder: HU y Tasks con su etiqueta, por persona |

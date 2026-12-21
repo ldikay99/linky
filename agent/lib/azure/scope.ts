@@ -1,11 +1,13 @@
 /**
- * Alcance en Azure según el rol (ver docs/ROLES-Y-PERMISOS.md).
+ * Alcance de las escrituras en Azure según el rol (ver docs/ROLES-Y-PERMISOS.md). Las lecturas no se recortan: muestran
+ * lo que el token de la persona puede leer en Azure.
  *
  * La web lo fija por persona y lo pasa al CLI en la variable LINKY_ACCESS (el modelo no la puede tocar):
  * - usuario: escribe solo en lo asignado a su usuario de Azure; no cierra y crea HU solo en los proyectos donde tiene el
  *   permiso «Puedo crear HU» (`huProjects`, ver huPermission.ts).
  * - lider: además, en lo de su equipo, y puede crear HU (propias o para su equipo) y cerrar. Su equipo es lo que lleva su
- *   etiqueta (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo.
+ *   etiqueta (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo. Sin etiqueta
+ *   puesta, la suya es la única etiqueta de líder del área que nombra a la persona (ver teamTagOf).
  * - admin y owner: lo mismo que un líder, con lo de todas las personas.
  *
  * Sin LINKY_ACCESS (CLI y MCP locales) no hay alcance: rigen el perfil y el PAT de la persona.
@@ -131,15 +133,40 @@ export const tagsOf = (fields: Record<string, unknown>) =>
 
 const who = (a: Identity | null) => a?.displayName || a?.uniqueName || "nadie";
 
+const words = (s: string) => norm(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+/**
+ * La etiqueta que nombra a la persona: entre las candidatas, la única cuyas palabras (al menos dos, sin tildes ni
+ * mayúsculas) están todas en alguno de sus nombres («DAVIS DIAZ» ↔ «Davis Díaz Mestra» o «davis.diaz@…»). Con ninguna o
+ * con varias, ninguna: no se adivina.
+ */
+export function tagForNames(candidates: string[] | undefined, names: Array<string | null | undefined>): string | undefined {
+  const sets = names.filter((n): n is string => Boolean(n?.trim())).map((n) => new Set(words(n.includes("@") ? n.split("@")[0] : n)));
+  const found = [...new Map((candidates ?? []).map((t) => [norm(t), t.trim()])).values()].filter((t) => {
+    const w = words(t);
+    return w.length >= 2 && sets.some((s) => w.every((x) => s.has(x)));
+  });
+  return found.length === 1 ? found[0] : undefined;
+}
+
+/** Su etiqueta de equipo: la que puso el admin o, sin ella, la etiqueta de líder del área que la nombra en Azure. */
+export function teamTagOf(scope: WriteScope, me: Identity | null): string | undefined {
+  if (scope.role === "usuario") return undefined;
+  return scope.teamTag ?? tagForNames(scope.leaderTags, [me?.displayName, me?.uniqueName]);
+}
+const NO_TAG = "no tienes etiqueta de equipo en Linky (el admin la pone en Personas)";
+
 /** Por qué este item queda fuera del alcance (null: se puede escribir). */
 export function outOfScope(scope: WriteScope, me: Identity, id: number, fields: Record<string, unknown>): string | null {
   const assignee = assigneeOf(fields["System.AssignedTo"]);
   if (seesEveryone(scope) || samePerson(assignee, me)) return null;
   if (scope.role !== "usuario") {
-    if (scope.teamTag && tagsOf(fields).includes(norm(scope.teamTag))) return null;
+    const tag = teamTagOf(scope, me);
+    if (tag && tagsOf(fields).includes(norm(tag))) return null;
     const team = new Set(scope.team.map(norm));
     if (assignee?.uniqueName && team.has(norm(assignee.uniqueName))) return null;
-    return `#${id} está asignado a ${who(assignee)} y no lleva tu etiqueta${scope.teamTag ? ` (${scope.teamTag})` : ""}: solo cambias lo tuyo y lo de tu equipo.`;
+    return tag
+      ? `#${id} está asignado a ${who(assignee)} y no lleva tu etiqueta (${tag}): solo cambias lo tuyo y lo de tu equipo.`
+      : `#${id} está asignado a ${who(assignee)}, que no está a tu cargo, y ${NO_TAG}: solo cambias lo tuyo y lo de tu equipo.`;
   }
   return `#${id} está asignado a ${who(assignee)}: solo cambias lo que está asignado a ti.`;
 }
@@ -185,6 +212,7 @@ function assignProblem(scope: WriteScope, me: Identity, patch: Patch, tags: Reco
   if (!assigned || seesEveryone(scope) || samePerson(assigned, me)) return null;
   if (scope.role === "usuario") return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
   if (!assigned.uniqueName || scope.team.some((e) => norm(e) === norm(assigned.uniqueName))) return null;
-  if (scope.teamTag && tagsOf(tags).includes(norm(scope.teamTag))) return null;
-  return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${scope.teamTag ? ` (${scope.teamTag})` : ""}.`;
+  const tag = teamTagOf(scope, me);
+  if (tag && tagsOf(tags).includes(norm(tag))) return null;
+  return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${tag ? ` (${tag})` : ` (${NO_TAG})`}.`;
 }
