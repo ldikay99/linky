@@ -4,7 +4,7 @@ Cada cuenta tiene un solo rol, que asigna el admin. Cada rol puede lo del anteri
 
 | Rol | En el código | Quién | Qué ve | Qué hace en Azure |
 |---|---|---|---|---|
-| Usuario | `usuario` | Cada persona del área | Solo lo suyo | Crea Tasks bajo HU existentes y trabaja lo asignado a él |
+| Usuario | `usuario` | Cada persona del área | Solo lo suyo | Crea Tasks bajo HU existentes y trabaja lo asignado a él; crea y clona sus HU donde tiene [«Puedo crear HU»](#puedo-crear-hu) |
 | Líder | `lider` | Quien tiene un equipo | Lo suyo, las horas de su equipo y quién lo etiqueta | Lo suyo y lo de su equipo: crea HU y Tasks (también para ellos), las actualiza y las cierra |
 | Admin | `admin` | Responsable de Linky en el área | Lo de todas las personas, las cuentas y la auditoría | Lo mismo que un líder, con lo de todas las personas |
 | Owner | `owner` | Quien instaló Linky | Lo mismo que admin | Lo mismo que admin; si crea las HU lo elige en su perfil |
@@ -41,10 +41,11 @@ sin líder y él sin etiqueta.
 | Horas del equipo (`GET /api/team/reports/hours`, herramienta `equipo_horas`) | 403 | Su equipo | Todas las personas |
 | Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | Su etiqueta | La de todos los líderes |
 | Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Su equipo (su etiqueta y las personas a su cargo) | El área |
-| Crear HU (`allow_hu_create` lo fija el servidor por rol) | No | Para él o su equipo | Para cualquiera |
+| Crear HU (`allow_hu_create` lo fija el servidor por rol) | Las suyas, donde tiene [«Puedo crear HU»](#puedo-crear-hu) | Para él o su equipo | Para cualquiera |
+| Activar o quitar «Puedo crear HU» (`/api/azure/hu-permission`, `/api/team/hu-permission/:id`, herramienta `azure_hu_permission`) | El suyo | El suyo y el de su equipo | El de cualquiera |
 | Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo asignado a él y las HU donde tiene Tasks | Lo suyo y lo de su equipo | Todo |
 | PR y commits (`azure_code`) | Los suyos | Los suyos y los de las personas a su cargo | Los de todos |
-| Clonar una HU, con o sin sus Tasks | No | Las suyas y las de su equipo | Todas |
+| Clonar una HU, con o sin sus Tasks | Las suyas, donde tiene «Puedo crear HU» | Las suyas y las de su equipo | Todas |
 | Hojas de cálculo: vincular las propias y pedir cambios en ellas | Sí | Sí | Sí |
 | Compartir una hoja (pestaña o filas) y el enlace de Google Chat | No | Con su equipo | Con cualquiera (el enlace de Chat, con su equipo) |
 | Plan del área: definir el formato y crear, renombrar o borrar pestañas (`/api/sheets/:id/plan…`) | No (403) | En su hoja del plan, para su equipo y para él | En su hoja del plan, para cualquiera |
@@ -56,7 +57,8 @@ sin líder y él sin etiqueta.
 | Pedirle algo a su líder (solicitud en Mensajes; `/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
 | Mensajes con otra persona de Linky (solo modo `multi`) | Sí | Sí | Sí |
 | Automatizaciones: avisar, pedirle algo al asistente o pasos de Azure sobre lo propio | Sí | Sí | Sí |
-| Automatizaciones: pasos sobre lo de otra persona, crear o clonar HU, o cerrar | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Automatizaciones: pasos sobre lo de otra persona o cerrar | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
+| Automatizaciones: crear o clonar HU | Con «Puedo crear HU»; el proyecto se revisa al correr | Sí | Sí |
 | Automatizaciones que atienden solicitudes del equipo (regla del líder, solo modo `multi`) | No | Sí | Sí |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo suyo y lo de su equipo | Lo de todos |
@@ -79,9 +81,33 @@ Un id ajeno en la dirección o en la API responde como si no existiera (404) y u
 y queda en la auditoría. Lo prueban `web/tests/access.test.ts` (todas las rutas, ids ajenos, admin y usuario),
 `web/tests/roles.test.ts` (rol, equipo, herramientas) y `tests/area-scope.test.ts` (alcance en Azure).
 
+## Puedo crear HU
+
+Quien en Azure sí puede crear sus propias HU en un proyecto lo habilita en Linky por proyecto y desde ahí crea, clona y
+refina sus HU sin pasar por el líder. Líder, admin y owner ya lo hacen por su rol. Nada cambia en la regla de escribir:
+cada HU va con vista previa y aprobación, el estilo aprobado y los campos del equipo (`azure fields`), un solo CECO del
+área, sin fechas en la descripción y sin mencionar a Linky.
+
+- **La persona** lo activa en **Conectores › Azure DevOps › Crear HU**, en el candado de **HU** del módulo de Azure, en el
+  de los nodos de HU de las automatizaciones o en el chat (`azure_hu_permission`, sin tarjeta: es su configuración y el
+  asistente le confirma lo que quedó). También lo quita ahí.
+- **Su líder** (solo a su equipo) o **un admin** (a cualquiera, en **Personas** o en **Conectores › Azure DevOps › Tu
+  equipo**) se lo activan o se lo quitan.
+- **La comprobación.** Antes de activarlo, Linky pide a Azure validar una HU en ese proyecto (`validateOnly=true`) con el
+  token de la persona y los campos obligatorios de su equipo; Azure revisa permisos y reglas y **no guarda nada**. Si Azure
+  lo permite, queda `activo`; si no, no se activa y se dice por qué (sin permiso, campo obligatorio, token, proyecto) y se
+  ofrece pedírsela al líder. Si quien lo activa es el líder o un admin y la persona aún no conecta Azure, queda `pendiente`
+  y se comprueba al conectarlo; pendiente no da permiso.
+- **Por proyecto.** Se guarda en la cuenta (`users.hu_projects`) y llega al CLI en `LINKY_ACCESS` (`huProjects`, solo los
+  activos): el cliente de Azure deja crear una HU solo en ese proyecto de esa organización. Sin `LINKY_ACCESS` (CLI y MCP
+  locales) vive en `~/.linky/hu-permission.json` (`azure hu-permission --on|--off`).
+- **Si Azure deja de permitirlo.** Al crear una HU que Azure niega por permisos, nada se escribe, la salida trae
+  `permisoHuRetirado` y Linky quita el permiso de ese proyecto (en la web, el servidor al leer esa salida, venga del chat,
+  del panel o de una automatización) y ofrece pedírsela al líder.
+
 ## Solicitudes al líder
 
-Lo que el rol de una persona no hace (crear una HU, cerrar una actividad, reasignar, un sprint) se lo pide a su líder desde
+Lo que el rol de una persona no hace (crear una HU sin «Puedo crear HU», cerrar una actividad, reasignar, un sprint) se lo pide a su líder desde
 **Azure → Pedir a mi líder** o en el chat (`lider_pedir`). Una solicitud es un mensaje de tipo solicitud en **Mensajes**. Le llega
 a la persona a cargo y, sin una, a un admin activo. Pueden pedir los roles usuario y líder; admin y owner no lo necesitan.
 
@@ -129,7 +155,7 @@ llega de otra parte (una plantilla, el asistente) con algo que el rol no permite
 | Recordar, escribirle a su líder o a la persona de una HU o Task, pedirle algo al asistente | Sí | Sí | Sí |
 | Pasos de Azure sobre lo propio: estado, entregar, mover, fechas u horas, crear una Task bajo su HU, comentar, etiquetas, asignárselas a sí misma | Sí | Sí | Sí |
 | Pasos de Azure sobre lo de otra persona, asignar a otra persona y cerrar | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
-| Crear o clonar HU (también al empezar un sprint) | No: se le pide al líder | Sí | Sí |
+| Crear o clonar HU (también al empezar un sprint) | Las suyas, con «Puedo crear HU» en ese proyecto; si no, se le pide al líder | Sí | Sí |
 | Correr cuando cambie de estado o aparezca una HU o Task propia, o cuando una propia incumpla una regla del área | Sí | Sí | Sí |
 | Correr cuando cambie de estado o aparezca una de otra persona | No | Sí, de su equipo | Sí |
 | Escribirle a todo su equipo | No | Sí | Sí |
@@ -214,7 +240,7 @@ ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en c
 | Rutas (`security/auth.ts`, `reports.ts`) | Sesión, CSRF y rol: `config.role` en las de admin, y líder o admin en las de equipo |
 | Herramientas (`linky/tools.ts`) | `buildToolSet` da a cada rol solo sus herramientas y su esquema; `runTool` y `runApproved` lo revisan otra vez antes de escribir |
 | CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla). Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera |
-| Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; solo owner lo elige |
+| Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; solo owner lo elige. «Puedo crear HU» va aparte, por proyecto |
 
 Sin `LINKY_ACCESS` (CLI y MCP locales) no hay alcance de rol: limitan el PAT y el perfil, y Linky no
 cierra work items. Un `LINKY_ACCESS` ilegible cuenta como `usuario`.

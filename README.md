@@ -152,6 +152,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `azure projects` | `azure_projects` | Proyectos de todas las organizaciones conectadas, con lo pendiente de la persona en cada uno |
 | `azure activity [--org \| --all]` | `azure_activity` | Lo que la persona cambió en Azure ese día |
 | `azure hus` | `azure_hus` | HU abiertas donde colgar Tasks |
+| `azure hu-permission` | `azure_hu_permission` | «Puedo crear HU» por proyecto: lo comprueba en Azure sin crear nada y lo activa o lo quita |
 | `azure find [--text --type --state --person --sprint …]` | `azure_find` | Busca HU y Tasks: las de la persona, las de su equipo o todas, según su rol |
 | `azure item --id` | `azure_item` | Todo de una HU o Task: campos, Tasks, comentarios, PR y commits |
 | `azure board [--sprint --person]` | `azure_board` | Tablero del sprint con la carga de cada persona y la lista de sprints |

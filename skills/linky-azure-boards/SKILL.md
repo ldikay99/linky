@@ -43,8 +43,9 @@ aplica, queda vacío.
 3. `assignedDisplayName` (`System.AssignedTo`) separado del responsable: `responsibleTag` (`System.Tags`) y
    `responsibleMention` (mención en la descripción).
 4. `huCreation` y `huRefine`: `user_or_ai_with_approval` o `leader_or_third_party_only`. Con la segunda, al trabajar se
-   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU. En la web del área no lo elige la persona: sale del rol
-   que le asigna el admin (`usuario`, `lider` o `admin`).
+   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU, salvo en los proyectos donde activó «Puedo crear
+   HU» (ver abajo). En la web del área no lo elige la persona: sale del rol que le asigna el admin (`usuario`, `lider` o
+   `admin`) y de «Puedo crear HU».
 5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y quién cierra en su equipo (cierran líder y admin).
 6. Horario: el texto "lun a vie 8:30–18 y viernes 8–17" se interpreta como lunes a jueves 08:30–18:00 y viernes
    08:00–17:00; confírmalo (`confirmScheduleInterpretation: true`). `lunchMinutes` se pregunta, no se inventa.
@@ -84,8 +85,27 @@ asignar, mover de sprint o de HU, entregar, cerrar, y crear, cambiar o borrar sp
   del sprint) se le cuentan a la persona antes de aplicar.
 - Al mover o clonar a otro sprint, cada Task pasa al mismo día hábil del sprint nuevo. Con `dia` se fija otro.
 - Lo obligatorio que nadie indicó sale de lo que el equipo repite; un texto que falte se pregunta, no se inventa.
-- HU, cierres, asignaciones a otras personas y sprints son de líder, admin u owner. A un usuario se le ofrece enviarle la
-  solicitud a su líder.
+- Cierres, asignaciones a otras personas y sprints son de líder, admin u owner. Crear y clonar HU, también de quien tiene
+  «Puedo crear HU» en ese proyecto. A los demás se les ofrece enviarle la solicitud a su líder.
+
+## «Puedo crear HU»
+
+Quien en Azure sí puede crear sus HU en un proyecto lo activa por proyecto y desde ahí crea, clona y refina sus HU sin
+pasar por el líder (siempre con preview y aprobación, el estilo aprobado y los campos de `azure fields`).
+
+```bash
+npm run linky -- azure hu-permission --on --project "<proyecto>"   # lo comprueba en Azure sin crear nada y lo activa
+npm run linky -- azure hu-permission                               # dónde está activo
+npm run linky -- azure hu-permission --off --project "<proyecto>"  # lo quita
+```
+
+- La comprobación valida una HU con `validateOnly=true` (su token, los campos obligatorios que su equipo llena): Azure
+  revisa permisos y reglas y no guarda nada. Si no se puede, dice por qué (`sin_permiso`, `campo_obligatorio`…) y se
+  ofrece pedírsela al líder.
+- Es configuración propia: no escribe en Azure ni pide aprobación; se le confirma a la persona lo que quedó.
+- Si Azure luego niega crear una HU ahí, la salida trae `permisoHuRetirado`: el permiso se quita y se ofrece pedírsela al
+  líder.
+- En la web lo activan la persona, su líder (a su equipo) o un admin ([ROLES-Y-PERMISOS](../../docs/ROLES-Y-PERMISOS.md#puedo-crear-hu)).
 
 ## Dónde colgar las Tasks
 
@@ -101,7 +121,7 @@ y **confírmala**. Copia el estilo de título de sus Tasks anteriores, sin fecha
 
 ## Pedir una HU nueva
 
-Si la persona no crea HU, se le pide al responsable por chat, con borrador y aprobación:
+Si la persona no crea HU en ese proyecto, se le pide al responsable por chat, con borrador y aprobación:
 
 1. Valida el código de proyecto (CECO): `npm run linky -- azure ceco --topic "<tema>" [--internal]`. El título lleva
    **un solo** código: `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`. Producto propio del área (Linky, Vera: no son de

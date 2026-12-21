@@ -84,7 +84,8 @@ En este orden; pregunta solo lo que falte.
   guárdalo con su aprobación (`azure style --kind hu|task …`). Luego reutilízalo. Antes de crear o refinar,
   `azure fields` muestra cada campo que su equipo llena: propón valor para todos (o pregúntalo), no solo título y
   descripción. Nada de lo que se escribe en Azure menciona a Linky. Toda Task va bajo una HU; crear o refinar HU solo
-  si su política lo permite (si no, se pide al responsable).
+  si su política lo permite (rol, o «Puedo crear HU» en ese proyecto: `azure hu-permission --on` lo comprueba en Azure
+  sin crear nada y lo activa, con su pedido); si no, se pide al responsable.
 - **Organizaciones**: la principal por defecto; otra solo si la persona la pide.
 - **Sin procesos huérfanos**: Linky cierra sus navegadores al terminar o si se interrumpe. Si `doctor` o `alerts`
   reportan navegadores huérfanos, ejecuta `cleanup` (solo toca el perfil de Linky). No dejes procesos propios

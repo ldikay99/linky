@@ -65,7 +65,8 @@ Usa la web de Linky.
 | Repositorios | Solo si programas: tus repos de Azure, y tu GitHub con **Conectar con GitHub** |
 
 Cada respuesta queda guardada. **Cambiar** corrige una sin repetir las demás, y si sales a la mitad sigues donde ibas,
-también desde otro equipo. Quién crea HU y cierra Tasks lo define tu rol.
+también desde otro equipo. Quién crea HU y cierra Tasks lo define tu rol; si en Azure puedes crear tus HU, actívalo con
+**Puedo crear HU** (ver [Crear tus HU](#crear-tus-hu)).
 
 Puedes **Terminar después**: la configuración sigue en la barra lateral (**Configuración inicial** y **Conectores**).
 
@@ -430,7 +431,8 @@ todas las personas si eres admin. Elige otro sprint arriba y cambia entre **List
   área** y, si eres líder, **Ver cómo va mi equipo**.
 - **Programar** abre una automatización con ese cambio para la fecha y hora que elijas
   (ver [Automatizaciones](#automatizaciones)). **Escribirle a …** en el detalle abre un mensaje a esa persona.
-- **Task**, **HU** (si tu rol la crea) y **Sprints** (líder y admin), arriba, crean lo nuevo. En **Sprints** están
+- **Task**, **HU** (si tu rol la crea o activaste **Puedo crear HU** en ese proyecto) y **Sprints** (líder y admin), arriba,
+  crean lo nuevo. Sin el permiso, **HU** sale con candado: al tocarlo ofrece activarlo o pedírsela a tu líder. En **Sprints** están
   **Crear uno**, **Cambiar nombre o fechas** y **Borrar uno vacío**. **Mover de sprint** pasa una HU o Task a otro sprint,
   con sus Tasks pendientes si lo pides.
 - Siempre ves cómo quedaría (**Ver cómo quedaría** y luego **Aplicar en Azure**), y al final qué quedó y qué no, con su enlace.
@@ -446,6 +448,27 @@ En el chat pides lo mismo con tus palabras, y varias cosas a la vez: «clona est
 npm run linky -- azure board                                # el sprint
 npm run linky -- azure find --state abiertos --person yo
 npm run linky -- azure manage                               # crear, clonar, mover, cerrar: opciones y ejemplo
+```
+
+### Crear tus HU
+
+Si en Azure puedes crear tus propias HU en un proyecto, actívalo y Linky las crea, clona y refina contigo sin pasar por
+tu líder (siempre con vista previa y tu permiso, con tu estilo y los campos de tu equipo).
+
+- **Dónde.** En **Conectores › Azure DevOps › Crear HU**, en el candado de **HU** del módulo de Azure o en el de los nodos
+  **Crear una HU** y **Clonar la HU a otro sprint** de las automatizaciones: **Yo puedo crear HU en este proyecto**. En el
+  chat: «yo puedo crear mis HU en este proyecto» o «quítame crear HU».
+- **Qué hace.** Linky le pide a Azure validar una HU con tu token y los campos obligatorios de tu equipo, **sin crear
+  nada**. Si Azure lo permite, queda activo en ese proyecto; si no, te dice por qué (sin permiso, un campo obligatorio…)
+  y puedes pedírsela a tu líder.
+- **Por proyecto.** Activo en uno no vale en otro. **Quitar** lo desactiva.
+- **Tu líder o un admin** también te lo activan o te lo quitan (ver [Roles](ROLES-Y-PERMISOS.md#puedo-crear-hu)). Si aún no
+  conectas Azure, queda **pendiente de comprobar** hasta que lo conectes.
+- **Si Azure deja de permitirlo**, Linky te lo dice al intentarlo, lo quita y te ofrece pedírsela a tu líder.
+
+```bash
+npm run linky -- azure hu-permission --on --project "<proyecto>"   # comprueba (sin crear nada) y activa
+npm run linky -- azure hu-permission --off --project "<proyecto>"  # lo quita
 ```
 
 ## Informe de horas del sprint
@@ -635,7 +658,8 @@ En un teléfono el flujo se ve como **Lista**: cada nodo en orden, con sus ramas
 | Sus HU y Tasks (estado, entregar, fechas, comentar, etiquetas, Tasks bajo su HU), sus hojas, su Drive, su correo, sus avisos y Google Chat | Sí | Sí | Sí |
 | **Pedirle algo a Linky** (IA) | Sí, si hay IA | Sí, si hay IA | Sí, si hay IA |
 | HU y Tasks de otros; asignar a otros | No | Su equipo | Todas las personas |
-| Crear, clonar y cerrar HU; crear el sprint siguiente; cerrar las listas | No: se lo pide al líder | Sí | Sí |
+| Crear y clonar sus HU | Con **Puedo crear HU** en ese proyecto; si no, se lo pide al líder | Sí | Sí |
+| Cerrar HU; crear el sprint siguiente; cerrar las listas | No: se lo pide al líder | Sí | Sí |
 | «Revisión Azure», informe de horas y pestañas del plan del equipo; atender solicitudes (IA) | No | Sí | Sí |
 | Compartir fuera del equipo, escribirle a todo el equipo, enviar como la dirección del área | No | Sí | Sí |
 | Plantillas | Usa las suyas («Para ti») | Usa todas y comparte con su equipo | Usa todas y comparte con el área |
@@ -705,7 +729,7 @@ no corre. Hasta 4 **Si** y 12 pasos por flujo; cada nodo va después de uno solo
 
 | Grupo | Pasos |
 |---|---|
-| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder: **Crear una HU**, **Clonar la HU a otro sprint**, **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
+| **Azure** | **Cambiar el estado**, **Entregar** (con su evidencia como comentario y sus horas reales), **Asignar**, **Mover a otro sprint**, **Cambiar fechas u horas**, **Crear una Task bajo su HU**, **Comentar**, **Poner o quitar etiquetas**; líder (o con **Puedo crear HU**): **Crear una HU**, **Clonar la HU a otro sprint**; líder: **Cerrar**, **Crear el sprint siguiente** (sigue al último con su misma duración; si ya existe, no hace nada) y **Cerrar las listas para cerrar** (las de tu etiqueta que la «Revisión Azure» da por listas; siempre con tu permiso) |
 | **Hojas y Drive** | **Poner al día mi pestaña del plan** (ver [Plan de trabajo del área](#plan-de-trabajo-del-área)), **Actualizar una hoja** (en las filas donde una columna tenga el número o el título de cada una, pone los valores que digas; la hoja o el Excel de Drive se vincula en **Conectores › Google › Hojas de cálculo**), **Leer una fila** (sus valores quedan para los pasos siguientes), **Agregar una fila**, **Crear una pestaña desde una modelo** (en una hoja que vinculaste tú); **Crear un archivo desde una plantilla** (un Doc, una hoja o un Excel, con los textos que se cambian), **Copiar un archivo**, **Mover a una carpeta**, **Renombrar**, **Compartir**, **Subir un informe o evidencia** (tu informe de horas en Excel o PDF, la evidencia de cada Task en PDF; líder: el informe de su equipo), **Buscar un archivo y su enlace**, **Crear una carpeta**; líder: **Crear las pestañas del plan** |
 | **Google Chat** | **Publicar en Google Chat** (un mensaje, o uno por HU o Task, mencionando a su persona; con un disparador de Google Chat, también en el hilo del mensaje), **Volver a revisar y responder en el hilo** (con «Responden en un hilo»); líder: **Revisión Azure del equipo** (para revisar o publicada en el espacio) |
 | **Correo** | **Enviar un correo** desde tu Gmail, con un texto tuyo y, si quieres, tu informe de horas o la evidencia adjunta; líder: el informe del equipo y **Enviar como** la dirección del área (la que tiene en «Enviar como» de Gmail) |

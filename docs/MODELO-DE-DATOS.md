@@ -57,6 +57,7 @@ erDiagram
     uuid leader_id FK "a cargo de"
     text team_tag "etiqueta de Azure"
     text azure_account "cuenta en Azure si no es la de Linky"
+    text hu_projects "Puedo crear HU por proyecto (JSON)"
     boolean must_change_password
     text permission_mode "normal o total"
     boolean onboarded
@@ -268,6 +269,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`; distinta de `id` (`CHECK`) | no |
 | `team_tag` | `text` | sí | hasta 100 caracteres | no |
 | `azure_account` | `text` | sí | hasta 200 caracteres; la vincula el admin si en Azure usa otro correo | no |
+| `hu_projects` | `text` | no | JSON, por defecto `[]`, hasta 20000 caracteres: proyectos con «Puedo crear HU» (organización, proyecto, `activo` o `pendiente`, quién y cuándo) | no |
 | `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
 | `permission_mode` | `text` | no | `normal` (por defecto) o `total`: cuándo pide permiso antes de escribir | no |
 | `onboarded` | `boolean` | no | por defecto `false` | no |
@@ -788,6 +790,7 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0021 | Sin cambios (la clase de un adjunto no tiene `CHECK`) | `html` en el `CHECK` de `files.kind` |
 | Migración 0023 | `azure_account` en `users` | Lo mismo |
 | Migración 0024 | Sin cambios de tablas: `modelo` pasa a 3 al reescribir cada automatización y plantilla con su grafo | Lo mismo |
+| Migración 0025 | `hu_projects` en `users` | Lo mismo |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |
