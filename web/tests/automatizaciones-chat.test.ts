@@ -58,6 +58,20 @@ describe("cambiar por partes (sin servidor)", () => {
     expect(() => patchFlow(branched, { quitar: [7] })).toThrow(/del 1 al 3/);
     expect(() => patchFlow(base, { quitar: [1, 2] })).toThrow(/sin pasos/);
   });
+
+  it("con ramas que se juntan: quitar el paso común deja lo que seguía después de las dos ramas", () => {
+    const joined = flow({
+      ...base,
+      pasos: [{ tipo: "comentar", texto: "Sí" }, { tipo: "recordar", texto: "No" }, { tipo: "recordar", texto: "Común" }, { tipo: "recordar", texto: "Al final" }],
+      grafo: {
+        nodos: [{ id: "s1", clase: "si", si: { fecha: "entrega_hoy" } }, { id: "a", clase: "paso", paso: 0 }, { id: "b", clase: "paso", paso: 1 }, { id: "c", clase: "paso", paso: 2 }, { id: "d", clase: "paso", paso: 3 }],
+        aristas: [{ de: "inicio", a: "s1" }, { de: "s1", a: "a", salida: "si" }, { de: "s1", a: "b", salida: "no" }, { de: "a", a: "c" }, { de: "b", a: "c" }, { de: "c", a: "d" }],
+      },
+    });
+    const next = flow(patchFlow(joined, { quitar: [3] }));
+    const idOf = (texto: string) => next.grafo.nodos.find((n) => n.clase === "paso" && (next.pasos[n.paso] as { texto: string }).texto === texto)!.id;
+    expect(next.grafo.aristas.filter((e) => e.a === idOf("Al final")).map((e) => e.de).sort()).toEqual([idOf("Sí"), idOf("No")].sort());
+  });
 });
 
 describe("desde el chat", () => {

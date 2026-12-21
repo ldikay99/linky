@@ -134,10 +134,13 @@ export function patchFlow(cur: AutomationInput, p: FlowPatch): Loose {
     steps[i].gone = true;
     const id = nodeOfKey(steps[i].key);
     if (!id) continue;
-    const into = g.aristas.find((e) => e.a === id);
+    // Lo que seguía pasa a cada nodo que le llegaba (si dos ramas se juntaban en él, a las dos), sin repetir conexiones.
+    const ins = g.aristas.filter((e) => e.a === id);
     const kids = g.aristas.filter((e) => e.de === id);
     g.aristas = g.aristas.filter((e) => e.a !== id && e.de !== id);
-    if (into) for (const k of kids) g.aristas.push({ de: into.de, a: k.a, ...(into.salida ? { salida: into.salida } : {}) });
+    for (const into of ins)
+      for (const k of kids)
+        if (!g.aristas.some((e) => e.de === into.de && e.a === k.a && e.salida === into.salida)) g.aristas.push({ de: into.de, a: k.a, ...(into.salida ? { salida: into.salida } : {}) });
     g.nodos = g.nodos.filter((x) => x.id !== id);
     keyOfNode.delete(id);
     moved = true;

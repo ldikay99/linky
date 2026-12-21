@@ -320,10 +320,18 @@ describe.each(BACKENDS)("las ramas al correr en %s", (backend) => {
     expect(run.estado).toBe("hecha");
     expect(run.nodos?.c).toEqual({ estado: "hecha", lineas: ["Juntos 4101", "Juntos 4102", "Juntos 4103"] });
     expect(run.detalle.filter((l) => l.startsWith("Juntos"))).toEqual(["Juntos 4101", "Juntos 4102", "Juntos 4103"]);
-    // Un camino que ya trae todo (desde el disparador) y otro que trae una parte: la parte no se repite.
-    const wide = joined({ nombre: "Ancha", grafo: { ...joined().grafo, aristas: [...branched().grafo.aristas, { de: "a", a: "c" }, { de: "inicio", a: "c" }] } });
-    const r = await runNow(lider, (await create(lider, wide)).id);
-    expect(r.nodos?.c).toEqual({ estado: "hecha", lineas: ["Juntos 4101", "Juntos 4102", "Juntos 4103"] });
+    // Dos caminos que traen las mismas (el Sí de un Si y, detrás, el Sí de otro que las deja pasar): cada una una sola vez.
+    const overlap = joined({
+      nombre: "Encimadas",
+      grafo: {
+        nodos: [...joined().grafo.nodos, { id: "si2", clase: "si", si: { tipo: "task" } }],
+        aristas: [{ de: "inicio", a: "si1" }, { de: "si1", a: "si2", salida: "si" }, { de: "si2", a: "a", salida: "si" }, { de: "si1", a: "b", salida: "no" }, { de: "si1", a: "c", salida: "si" }, { de: "si2", a: "c", salida: "si" }],
+      },
+    });
+    const made2 = await create(lider, overlap);
+    expect(made2.id, JSON.stringify(made2)).toBeTruthy();
+    const r = await runNow(lider, made2.id);
+    expect(r.nodos?.c).toEqual({ estado: "hecha", lineas: ["Juntos 4102"] });
     // Si a ninguna rama le llega nada, el paso común tampoco corre.
     const none = joined({ nombre: "Nada", si: { tipo: "task", persona: "yo", etiqueta: "No existe" } });
     const n = await runNow(lider, (await create(lider, none)).id);
