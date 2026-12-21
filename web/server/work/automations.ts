@@ -32,7 +32,7 @@ import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
 import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
 import { flowSentence, ifWords, stepWords } from "../../shared/flowWords.js";
-import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchesOf, chatData, fillFlow, fillMessage, graphOf, hasBranches, nodeOfStep, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus } from "../../shared/work.js";
+import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchKey, chatData, eventMatches, fillFlow, fillMessage, graphOf, hasBranches, looksAtEvent, nodeOfStep, pathsOf, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus, type FlowEvent } from "../../shared/work.js";
 import type { ApprovalPart } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Drive } from "../puente/drive.js";
@@ -181,7 +181,8 @@ export function segmentsOf(pasos: Step[], branch: (i: number) => string = () => 
   });
   return out;
 }
-const branchKey = (b: Branch) => b.map((x) => `${x.nodo}:${x.salida}`).join("/");
+/** Los caminos de un paso, como clave: dos pasos de Azure seguidos van juntos solo si les llega lo mismo. */
+const pathsKey = (ps: Branch[]) => ps.map(branchKey).sort().join("|");
 /** El estado de un nodo a partir del de su tramo. */
 const nodeState = (s: RunStatus): NodeResult["estado"] => (s === "corriendo" ? "hecha" : s);
 /** Los números de HU o Task, cortos, para el lienzo. */
@@ -330,31 +331,72 @@ export function createAutomations(deps: AutomationDeps) {
   };
   /**
    * Las ramas del flujo con unas HU o Tasks: a qué nodo va cada paso, con cuáles corre (las que pasan sus Si por la salida de
-   * su rama) y lo que hizo cada Si (cuáles siguieron por Sí y cuáles por No).
+   * su camino; si le llegan varios caminos, las de todos, cada una una sola vez) y lo que hizo cada Si (cuáles siguieron por Sí
+   * y cuáles por No). Un Si que mira el correo o el mensaje de Google Chat (`ev`) manda todo por Sí o todo por No, y el correo
+   * o el mensaje sigue por esa salida: lo que va después corre aunque no traiga HU ni Tasks. Un Si de HU o Tasks no lo deja
+   * pasar: después de él corre lo que tenga alguna.
    */
-  function branchPlan(user: UserRow, a: AutomationInput, rows: AzureRow[]) {
-    const branches = branchesOf(a);
+  function branchPlan(user: UserRow, a: AutomationInput, rows: AzureRow[], ev?: FlowEvent) {
+    const paths = pathsOf(a);
     const nodes = nodeOfStep(a);
-    const memo = new Map<string, AzureRow[]>();
-    const rowsOf = (b: Branch): AzureRow[] => {
+    type Got = { rows: AzureRow[]; ev: boolean };
+    const memo = new Map<string, Got>();
+    const along = (b: Branch): Got => {
       const key = branchKey(b);
-      if (!memo.has(key)) memo.set(key, b.reduce((left, c) => {
-        const yes = new Set(matching(user, left, c.si).map((r) => r.id));
-        return left.filter((r) => yes.has(r.id) === (c.salida === "si"));
-      }, rows));
+      if (!memo.has(key))
+        memo.set(
+          key,
+          b.reduce<Got>(
+            (left, c) => {
+              if (looksAtEvent(c.si)) return eventMatches(c.si, ev) === (c.salida === "si") ? left : { rows: [], ev: false };
+              const yes = new Set(matching(user, left.rows, c.si).map((r) => r.id));
+              return { rows: left.rows.filter((r) => yes.has(r.id) === (c.salida === "si")), ev: false };
+            },
+            { rows, ev: Boolean(ev) },
+          ),
+        );
       return memo.get(key)!;
+    };
+    /** Lo que llega por todos los caminos, sin repetir una HU o Task. */
+    const union = (ps: Branch[]): Got => {
+      const got = ps.map(along);
+      const ids = new Set(got.flatMap((g) => g.rows.map((r) => r.id)));
+      return { rows: rows.filter((r) => ids.has(r.id)), ev: got.some((g) => g.ev) };
     };
     const ifs: Record<string, NodeResult> = {};
     for (const x of walk(graphOf(a))) {
       if (x.node.clase !== "si") continue;
-      const came = rowsOf(x.branch);
-      const yes = new Set(matching(user, came, x.node.si).map((r) => r.id));
-      ifs[x.node.id] = came.length
-        ? { estado: "hecha", lineas: [`Sí (${yes.size}): ${idsLine(came.filter((r) => yes.has(r.id)))}`, `No (${came.length - yes.size}): ${idsLine(came.filter((r) => !yes.has(r.id)))}`, `Si ${ifWords(x.node.si)}.`] }
+      const came = union(x.paths);
+      if (looksAtEvent(x.node.si)) {
+        const ok = eventMatches(x.node.si, ev);
+        const what = a.cuando.tipo === "chat" ? "El mensaje" : "El correo";
+        ifs[x.node.id] = came.ev || came.rows.length ? { estado: "hecha", lineas: [ok ? `Sí: ${what.toLowerCase()} cumple.` : `No: ${what.toLowerCase()} no cumple.`, ...(came.rows.length ? [`Con: ${idsLine(came.rows)}`] : []), `Si ${ifWords(x.node.si)}.`] } : { estado: "omitida", lineas: [ev ? "No le llegó nada." : `${what} no llegó: no se miró.`] };
+        continue;
+      }
+      const yes = new Set(matching(user, came.rows, x.node.si).map((r) => r.id));
+      ifs[x.node.id] = came.rows.length
+        ? { estado: "hecha", lineas: [`Sí (${yes.size}): ${idsLine(came.rows.filter((r) => yes.has(r.id)))}`, `No (${came.rows.length - yes.size}): ${idsLine(came.rows.filter((r) => !yes.has(r.id)))}`, `Si ${ifWords(x.node.si)}.`] }
         : { estado: "omitida", lineas: ["No le llegó ninguna HU o Task."] };
     }
-    return { nodes, ifs, rowsFor: (i: number) => (branches[i]?.length ? rowsOf(branches[i]) : rows), branched: (i: number) => Boolean(branches[i]?.length), key: (i: number) => branchKey(branches[i] ?? []) };
+    const branched = (i: number) => (paths[i] ?? [[]]).every((b) => b.length > 0);
+    return {
+      nodes,
+      ifs,
+      rowsFor: (i: number) => (branched(i) ? union(paths[i]).rows : rows),
+      /** Un paso después de un Si al que no le llegó nada no corre. */
+      skip: (i: number) => {
+        if (!branched(i)) return false;
+        const got = union(paths[i]);
+        return !got.rows.length && !got.ev;
+      },
+      key: (i: number) => pathsKey(paths[i] ?? [[]]),
+    };
   }
+  /** El correo o el mensaje que disparó el flujo, para los Si que lo miran. */
+  const eventOfFlow = (a: AutomationInput, flow: Flow, msg?: ChatEvent): FlowEvent | undefined =>
+    a.cuando.tipo === "chat" && msg ? { autor: `${msg.autor} ${msg.correo ?? ""}`.trim(), mensaje: msg.texto } : a.cuando.tipo === "correo" && flow.data.asunto !== undefined ? { remitente: `${flow.data.remitente ?? ""} ${flow.data.remitenteCorreo ?? ""}`.trim(), asunto: flow.data.asunto } : undefined;
+  /** Lo que dice un nodo al que no le llegó nada por su rama. */
+  const nothingCame = (a: AutomationInput, would = false) => (a.cuando.tipo === "chat" || a.cuando.tipo === "correo" ? `No ${would ? "le llegaría" : "le llegó"} nada por esta rama: no ${would ? "correría" : "corrió"}.` : `No ${would ? "le llegaría" : "le llegó"} ninguna HU o Task por esta rama: no ${would ? "correría" : "corrió"}.`);
   /** Lo que trae el disparador, para su nodo en el lienzo. */
   const startResult = (rows: AzureRow[], head: string[] = []): NodeResult => ({ estado: "hecha", lineas: [...head, ...(rows.length ? [`Con ${rows.length === 1 ? "esta" : `estas ${rows.length}`}: ${idsLine(rows)}`] : [])] });
 
@@ -992,13 +1034,13 @@ export function createAutomations(deps: AutomationDeps) {
     let conversationId: string | undefined;
     let messages: RunBody["messages"];
     // Cada rama corre con las HU o Tasks que le llegan; lo que hizo cada nodo queda para verlo sobre el lienzo.
-    const plan = branchPlan(user, a.body, rows);
+    const plan = branchPlan(user, a.body, rows, eventOfFlow(a.body, flow, opts.msg));
     const nodos: Record<string, NodeResult> = { ...(opts.nodes ?? {}), ...(from === 0 ? plan.ifs : {}) };
     for (const seg of segmentsOf(a.body.pasos, plan.key).filter((x) => x.from >= from)) {
       const ids = seg.steps.map((_, k) => plan.nodes[seg.from + k]);
       const mine = plan.rowsFor(seg.from);
-      if (plan.branched(seg.from) && !mine.length) {
-        for (const id of ids) nodos[id] = { estado: "omitida", lineas: ["No le llegó ninguna HU o Task por esta rama: no corrió."] };
+      if (plan.skip(seg.from)) {
+        for (const id of ids) nodos[id] = { estado: "omitida", lineas: [nothingCame(a.body)] };
         continue;
       }
       const d = await runSegment(user, a, seg, mine, opts.event, opts.runId, false, flow, opts.msg);
@@ -1199,7 +1241,7 @@ export function createAutomations(deps: AutomationDeps) {
       } else notes.push("Aún no llega un correo que coincida: se prueba sin él.");
     }
     const rows = await itemsFor(user, input, event, notes);
-    const plan = branchPlan(user, input, rows);
+    const plan = branchPlan(user, input, rows, eventOfFlow(input, flow, msg));
     const out: AutomationPreview = { items: rows.slice(0, MAX_NOTES).map((r) => ({ id: r.id, titulo: r.titulo, estado: PHASE_LABEL[r.fase] })), ejemplo: Boolean(event), pasos: [], nodos: { [START]: startResult(rows, notes.slice()), ...plan.ifs } };
     const label = (s: Step) => stepWords(s, (d) => d);
     for (const seg of segmentsOf(input.pasos, plan.key)) {
@@ -1207,9 +1249,9 @@ export function createAutomations(deps: AutomationDeps) {
       const ids = seg.steps.map((_, k) => plan.nodes[seg.from + k]);
       const mine = plan.rowsFor(seg.from);
       const mark = (r: NodeResult) => ids.forEach((id) => (out.nodos[id] = r));
-      if (plan.branched(seg.from) && !mine.length) {
-        mark({ estado: "omitida", lineas: ["No le llegaría ninguna HU o Task por esta rama: no correría."] });
-        out.pasos.push({ titulo, lineas: [], aviso: "Por esta rama no llegaría ninguna HU o Task." });
+      if (plan.skip(seg.from)) {
+        mark({ estado: "omitida", lineas: [nothingCame(input, true)] });
+        out.pasos.push({ titulo, lineas: [], aviso: input.cuando.tipo === "chat" || input.cuando.tipo === "correo" ? "Por esta rama no llegaría nada." : "Por esta rama no llegaría ninguna HU o Task." });
         continue;
       }
       try {

@@ -285,6 +285,38 @@ describe.each(BACKENDS)("Drive, hojas y correo en las automatizaciones (%s)", (b
     expect(await runs()).toHaveLength(1);
   });
 
+  it("un Si mira el correo que llegó: quién lo envía y el asunto mandan todo por Sí o por No, y el paso común corre con los dos", async () => {
+    const s = await setup(backend);
+    const { a, ana, anaUser, minutes, work } = s;
+    const day = ymdInTimeZone(Date.now(), "America/Bogota");
+    const auto = (await ana.req("POST", "/api/automations", {
+      nombre: "Correos según quién",
+      cuando: { tipo: "correo", etiqueta: "Clientes" },
+      pasos: [{ tipo: "recordar", texto: "Del cliente: {asunto}" }, { tipo: "recordar", texto: "De otra persona: {remitente}" }, { tipo: "recordar", texto: "Leído: {asunto}" }],
+      grafo: {
+        nodos: [{ id: "s", clase: "si", si: { remitente: "cliente@otra.co", asunto: "revisar" } }, { id: "a", clase: "paso", paso: 0 }, { id: "b", clase: "paso", paso: 1 }, { id: "c", clase: "paso", paso: 2 }],
+        aristas: [{ de: "inicio", a: "s" }, { de: "s", a: "a", salida: "si" }, { de: "s", a: "b", salida: "no" }, { de: "a", a: "c" }, { de: "b", a: "c" }],
+      },
+    })).body as unknown as Automation;
+    expect(auto.id, JSON.stringify(auto)).toBeTruthy();
+    const runs = async () => ((await ana.req("GET", `/api/automations/${auto.id}/runs`)).body as unknown as AutomationRun[]);
+    const arrive = async (m: { id: string; asunto: string; de: string }) => {
+      const now = (await a.store.googleDays(anaUser.id, "correo", [day]))[0].items;
+      await a.store.putGoogleDay(anaUser.id, "correo", day, [...now, { id: m.id, hilo: m.id, caja: "recibido", asunto: m.asunto, personas: [m.de], hora: Date.now(), etiquetas: ["Clientes"] }]);
+      s.advance(4 * 60_000);
+      await minutes.ana(work().automations.tick());
+      await work().automations.idle();
+    };
+    await arrive({ id: "c1", asunto: "Revisar el tablero", de: "Cliente Demo <cliente@otra.co>" });
+    const [yes] = await runs();
+    expect(yes, JSON.stringify(yes)).toMatchObject({ estado: "hecha", nodos: { s: { estado: "hecha", lineas: ["Sí: el correo cumple.", expect.stringMatching(/^Si el correo es de/)] }, a: { estado: "hecha", lineas: ["Del cliente: Revisar el tablero"] }, b: { estado: "omitida" }, c: { estado: "hecha", lineas: ["Leído: Revisar el tablero"] } } });
+    // Con tildes y mayúsculas distintas igual cumple; de otra persona, va por No.
+    await arrive({ id: "c2", asunto: "Revisar otra vez", de: "Luis Gómez <luis@otra.co>" });
+    const [no] = await runs();
+    expect(no, JSON.stringify(no)).toMatchObject({ estado: "hecha", nodos: { s: { lineas: ["No: el correo no cumple.", expect.any(String)] }, a: { estado: "omitida", lineas: ["No le llegó nada por esta rama: no corrió."] }, b: { estado: "hecha", lineas: ["De otra persona: Luis Gómez"] }, c: { estado: "hecha", lineas: ["Leído: Revisar otra vez"] } } });
+    expect(await runs()).toHaveLength(2);
+  });
+
   it("plantillas: la persona ve las suyas y el líder las del equipo; las que piden carpeta u hoja se usan con ella", async () => {
     const s = await setup(backend);
     const { ana, lider } = s;

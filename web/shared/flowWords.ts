@@ -231,16 +231,34 @@ export function ifWords(s: Partial<AutomationConditions> | undefined): string {
     si.titulo ? `dicen «${si.titulo}» en el título` : "",
     si.proyecto ? `son del proyecto ${si.proyecto}` : "",
     si.sprint ? `son de ${sprintName(si.sprint)}` : "",
+    si.remitente ? `el correo es de «${si.remitente}»` : "",
+    si.asunto ? `el asunto dice «${si.asunto}»` : "",
+    si.autor ? `escribió «${si.autor}»` : "",
+    si.mensaje ? `el mensaje dice «${si.mensaje}»` : "",
   ].filter(Boolean);
   return parts.length ? list(parts) : "…";
 }
 
 type Flowish = { cuando: W; si?: Partial<AutomationConditions>; pasos: Array<Partial<AutomationStep> & { tipo: AutomationStep["tipo"] }>; grafo?: FlowGraphInput };
 const lower = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
-/** Los pasos con sus ramas, en palabras: «comentar; si están vencidas: recordarte…; si no: …». */
+/**
+ * Los pasos con sus ramas, en palabras: «comentar; si están vencidas: recordarte…; si no: …». Lo que junta dos ramas va
+ * después del Si que las abrió: «…; si no: …; luego, en los dos casos: …».
+ */
 function treeWords(a: Flowish & { grafo: FlowGraphInput }, day: (ymd: string) => string, nameOf?: (id: string) => string | undefined): string[] {
   const g = a.grafo;
   const seen = new Set<string>();
+  // Cuántas entradas le faltan a cada nodo: uno con varias se dice cuando llega la última, después de las ramas.
+  const left = new Map<string, number>();
+  for (const e of g.aristas) left.set(e.a, (left.get(e.a) ?? 0) + 1);
+  const joins: string[] = [];
+  const reach = (id: string): string[] => {
+    const k = (left.get(id) ?? 1) - 1;
+    left.set(id, k);
+    if (k > 0) return [];
+    if (g.aristas.filter((e) => e.a === id).length > 1) return (joins.push(id), []);
+    return one(id);
+  };
   const one = (id: string): string[] => {
     const n = g.nodos.find((x) => x.id === id);
     if (!n || seen.has(id)) return [];
@@ -250,12 +268,14 @@ function treeWords(a: Flowish & { grafo: FlowGraphInput }, day: (ymd: string) =>
       return [...(p ? [lower(stepWords(p, day, nameOf).replace(/[.…]+$/, ""))] : []), ...after(n.id)];
     }
     const out = childrenOf(g, n.id);
-    const yes = out.filter((e) => e.salida !== "no").flatMap((e) => one(e.a));
-    const no = out.filter((e) => e.salida === "no").flatMap((e) => one(e.a));
-    return [`si ${ifWords(n.si)}: ${list(yes) || "nada"}${no.length ? `; si no: ${list(no)}` : ""}`];
+    const from = joins.length;
+    const yes = out.filter((e) => e.salida !== "no").flatMap((e) => reach(e.a));
+    const no = out.filter((e) => e.salida === "no").flatMap((e) => reach(e.a));
+    const then = joins.splice(from).flatMap(one);
+    return [`si ${ifWords(n.si)}: ${list(yes) || "nada"}${no.length ? `; si no: ${list(no)}` : ""}${then.length ? `; luego, en los dos casos: ${list(then)}` : ""}`];
   };
-  const after = (id: string) => childrenOf(g, id).flatMap((e) => one(e.a));
-  return after(START);
+  const after = (id: string) => childrenOf(g, id).flatMap((e) => reach(e.a));
+  return [...after(START), ...joins.splice(0).flatMap(one)];
 }
 
 /** La frase de arriba: «Cada viernes a las 17:00, tus Tasks en curso con entrega ese día → entregarlas y poner al día tu pestaña». */

@@ -208,6 +208,30 @@ describe.each(BACKENDS)("cuenta del área para Google Chat en %s", (backend) => 
     void ping;
   }, 180_000);
 
+  it("un Si mira el mensaje: lo que dice y quién lo escribió lo mandan por Sí o por No, y el paso común corre una vez por mensaje", async () => {
+    const { space, pass, lider } = await area();
+    await lider.browser.req("PUT", "/api/connectors/chat/area", { enlace: ROOM, nombre: "Equipo Datos" });
+    const made = (await lider.browser.req("POST", "/api/automations", {
+      nombre: "Urgentes del espacio",
+      cuando: { tipo: "chat", evento: "mensaje", hilo: "cualquiera" },
+      pasos: [{ tipo: "recordar", texto: "Urgente de {autor}" }, { tipo: "recordar", texto: "Sin prisa: {mensaje}" }, { tipo: "recordar", texto: "Leído" }],
+      grafo: {
+        nodos: [{ id: "s", clase: "si", si: { mensaje: "urgente" } }, { id: "a", clase: "paso", paso: 0 }, { id: "b", clase: "paso", paso: 1 }, { id: "c", clase: "paso", paso: 2 }],
+        aristas: [{ de: "inicio", a: "s" }, { de: "s", a: "a", salida: "si" }, { de: "s", a: "b", salida: "no" }, { de: "a", a: "c" }, { de: "b", a: "c" }],
+      },
+    })).body as unknown as Automation;
+    expect(made.id, JSON.stringify(made)).toBeTruthy();
+    await pass();
+    space.post({ autor: ANA, texto: "Es URGENTE: el tablero no carga" });
+    space.post({ autor: { nombre: "Luis Gómez" }, texto: "Mañana reviso lo de ventas" });
+    await pass();
+    const runs = ((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).body as unknown as AutomationRun[]).slice().reverse();
+    expect(runs.map((r) => r.nodos)).toMatchObject([
+      { s: { lineas: ["Sí: el mensaje cumple.", expect.any(String)] }, a: { estado: "hecha", lineas: ["Urgente de Ana Pérez"] }, b: { estado: "omitida" }, c: { estado: "hecha", lineas: ["Leído"] } },
+      { s: { lineas: ["No: el mensaje no cumple.", expect.any(String)] }, a: { estado: "omitida" }, b: { estado: "hecha", lineas: ["Sin prisa: Mañana reviso lo de ventas"] }, c: { estado: "hecha", lineas: ["Leído"] } },
+    ]);
+  }, 180_000);
+
   it("responder en el hilo pide la cuenta del área y un disparador de Google Chat", async () => {
     const { lider } = await area();
     const base = { nombre: "x", cuando: { tipo: "semanal", dias: [1], hora: "08:00" }, pasos: [{ tipo: "google_chat", texto: "Hola", hilo: "responder" }] };

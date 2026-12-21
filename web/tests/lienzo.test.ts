@@ -96,8 +96,9 @@ describe("el grafo en el esquema", () => {
     const base = branched().grafo;
     // Un paso suelto, sin nada que llegue a él.
     expect(bad({ ...base, aristas: base.aristas.filter((e) => e.a !== "b") })).toEqual([expect.stringMatching(/^Conéctalo a un nodo anterior/)]);
-    // Dos aristas que llegan al mismo nodo.
-    expect(bad({ ...base, aristas: [...base.aristas, { de: "a", a: "b" }] })).toEqual(expect.arrayContaining([expect.stringMatching(/^Cada nodo va después de uno solo/)]));
+    // Una vuelta (b vuelve a a) y la misma conexión dos veces.
+    expect(bad({ ...base, aristas: [...base.aristas, { de: "a", a: "b" }, { de: "b", a: "a" }] })).toEqual(expect.arrayContaining([expect.stringMatching(/^Así el flujo daría una vuelta/)]));
+    expect(bad({ ...base, aristas: [...base.aristas, { de: "si1", a: "a", salida: "si" }] })).toEqual([expect.stringMatching(/^Esa conexión está dos veces/)]);
     // Desde un Si, por su salida; desde un paso, sin ella.
     expect(bad({ ...base, aristas: base.aristas.map((e) => (e.a === "a" ? { de: "si1", a: "a" } : e)) })).toEqual([expect.stringMatching(/salida Sí o No/)]);
     expect(bad({ ...base, nodos: [...base.nodos, { id: "c", clase: "paso", paso: 2 }], aristas: [...base.aristas, { de: "a", a: "c", salida: "si" }] }, { pasos: [...branched().pasos, { tipo: "recordar", texto: "c" }] })).toEqual([expect.stringMatching(/^Solo un «Si» tiene salidas/)]);
@@ -158,9 +159,14 @@ describe("editar el lienzo", () => {
     // Conectar hacia atrás haría una vuelta; al disparador no llega nada.
     expect(connect(d, c.id, a.id)).toMatch(/vuelta/);
     expect(connect(d, a.id, START)).toMatch(/disparador/);
-    // Conectar cambia el nodo anterior (cada nodo va después de uno solo).
-    const moved = connect(d, a.id, n.id) as AutomationDraft;
+    // Conectar agrega otra entrada (dos ramas se juntan); con «replace», esa es la única. La misma dos veces, no.
+    const joined = connect(d, a.id, n.id) as AutomationDraft;
+    expect(graphFor(joined).aristas.filter((e) => e.a === n.id)).toEqual([{ de: s.id, a: n.id, salida: "no" }, { de: a.id, a: n.id }]);
+    expect(connect(joined, a.id, n.id)).toMatch(/Ya están conectados/);
+    const moved = connect(d, a.id, n.id, undefined, true) as AutomationDraft;
     expect(graphFor(moved).aristas.filter((e) => e.a === n.id)).toEqual([{ de: a.id, a: n.id }]);
+    // Desconectar una entrada deja la otra.
+    expect(graphFor(disconnect(joined, n.id, a.id)).aristas.filter((e) => e.a === n.id)).toEqual([{ de: s.id, a: n.id, salida: "no" }]);
     // Ordenar: cada nivel en su columna, el No debajo del Sí.
     const g = graphFor(layout(d));
     const at = (id: string) => g.nodos.find((x) => x.id === id)!;
@@ -204,6 +210,70 @@ describe("editar el lienzo", () => {
   });
 });
 
+/** El Sí y el No se juntan en un paso común. */
+const joined = (extra: object = {}) => {
+  const b = branched();
+  return {
+    ...b,
+    pasos: [...b.pasos, { tipo: "recordar", texto: "Juntos {numero}" }],
+    grafo: { nodos: [...b.grafo.nodos, { id: "c", clase: "paso", paso: 2 }], aristas: [...b.grafo.aristas, { de: "a", a: "c" }, { de: "b", a: "c" }] },
+    ...extra,
+  };
+};
+
+describe("ramas que se juntan", () => {
+  it("un nodo con varias entradas corre después de todas, con cada camino; la frase y la tarjeta lo dicen una vez", () => {
+    const f = automationSchema.parse(joined());
+    expect(walk(f.grafo).map((x) => x.node.id)).toEqual(["si1", "a", "b", "c"]);
+    expect(f.pasos.map((p) => (p as { texto: string }).texto)).toEqual(["Sí {numero}", "No {numero}", "Juntos {numero}"]);
+    const c = walk(f.grafo).find((x) => x.node.id === "c")!;
+    expect(c.paths.map((p) => p.map((x) => x.salida))).toEqual([["si"], ["no"]]);
+    expect(c.depth).toBe(3);
+    expect(flowSentence(f, day)).toBe("De lunes a viernes a las 17:30, menos festivos, tus Tasks → Si están en curso: recordarte: Sí su número; si no: recordarte: No su número; luego, en los dos casos: recordarte: Juntos su número.");
+    // El Sí y el No que se juntan son «siempre»: el paso común no dice rama.
+    expect(cardLines(f)).toEqual(expect.arrayContaining(["3. Recordarte: Juntos su número"]));
+    // Ordenar: el paso común a la derecha de las dos ramas.
+    const g = layout(f as AutomationDraft).grafo!;
+    const at = (id: string) => g.nodos.find((x) => x.id === id)!;
+    expect(at("c").x).toBe(3 * GRID.x);
+    expect(at("c").x).toBeGreaterThan(Math.max(at("a").x, at("b").x));
+  });
+
+  it("quitar una rama que se junta pasa lo suyo a lo de antes, y quitar el Si junta sus dos caminos sin repetir conexiones", () => {
+    const d = automationSchema.parse(joined()) as AutomationDraft;
+    const noA = graphFor(removeNode(d, "a"));
+    expect(noA.aristas.filter((e) => e.a === "c")).toEqual([{ de: "b", a: "c" }, { de: "si1", a: "c", salida: "si" }]);
+    expect(automationSchema.safeParse(removeNode(d, "a")).success).toBe(true);
+    const noIf = graphFor(removeNode(d, "si1"));
+    expect(noIf.aristas.filter((e) => e.de === START).map((e) => e.a)).toEqual(["a", "b"]);
+  });
+});
+
+describe("un Si que mira el correo o el mensaje", () => {
+  const onMail = (si: object, cuando: object = { tipo: "correo", etiqueta: "Clientes" }) => ({
+    nombre: "Correos",
+    cuando,
+    pasos: [{ tipo: "recordar", texto: "Cliente" }, { tipo: "recordar", texto: "Otro" }],
+    grafo: {
+      nodos: [{ id: "s", clase: "si", si }, { id: "a", clase: "paso", paso: 0 }, { id: "b", clase: "paso", paso: 1 }],
+      aristas: [{ de: "inicio", a: "s" }, { de: "s", a: "a", salida: "si" }, { de: "s", a: "b", salida: "no" }],
+    },
+  });
+  const errors = (v: object) => {
+    const p = automationSchema.safeParse(v);
+    return p.success ? [] : p.error.issues.map((i) => i.message);
+  };
+  it("va con su disparador, sin mezclarse con las HU o Tasks, y se dice en palabras", () => {
+    expect(errors(onMail({ remitente: "cliente@otra.co", asunto: "revisar" }))).toEqual([]);
+    expect(errors(onMail({ remitente: "cliente@otra.co" }, week))).toEqual([expect.stringMatching(/^El remitente y el asunto son del correo/)]);
+    expect(errors(onMail({ mensaje: "urgente" }))).toEqual([expect.stringMatching(/^Quién escribió y el mensaje son de Google Chat/)]);
+    expect(errors(onMail({ mensaje: "urgente" }, { tipo: "chat", evento: "mensaje", hilo: "cualquiera" }))).toEqual([]);
+    expect(errors(onMail({ asunto: "revisar", estados: ["en_curso"] }))).toEqual([expect.stringMatching(/^Un «Si» mira el correo \(o el mensaje\) o las HU y Tasks/)]);
+    expect(errors({ ...onMail({ asunto: "revisar" }), si: { asunto: "revisar" } })).toEqual([expect.stringMatching(/^El correo o el mensaje se miran en un «Si»/)]);
+    expect(flowSentence(automationSchema.parse(onMail({ remitente: "cliente@otra.co", asunto: "revisar" })), day)).toMatch(/Si el correo es de «cliente@otra\.co» y el asunto dice «revisar»: recordarte: Cliente; si no: recordarte: Otro\.$/);
+  });
+});
+
 describe.each(BACKENDS)("las ramas al correr en %s", (backend) => {
   async function area() {
     let work!: Work;
@@ -240,6 +310,24 @@ describe.each(BACKENDS)("las ramas al correr en %s", (backend) => {
     const r = await runNow(lider, none.id);
     expect(r.nodos?.a).toEqual({ estado: "omitida", lineas: [expect.stringMatching(/^No le llegó ninguna HU o Task por esta rama/)] });
     expect(r.nodos?.b.estado).toBe("hecha");
+    await work.automations.idle();
+  }, 120_000);
+
+  it("dos ramas que se juntan: el paso común corre una vez, con cada HU o Task que le llega por cualquiera, sin repetir", async () => {
+    const { work, lider } = await area();
+    const made = await create(lider, joined());
+    const run = await runNow(lider, made.id);
+    expect(run.estado).toBe("hecha");
+    expect(run.nodos?.c).toEqual({ estado: "hecha", lineas: ["Juntos 4101", "Juntos 4102", "Juntos 4103"] });
+    expect(run.detalle.filter((l) => l.startsWith("Juntos"))).toEqual(["Juntos 4101", "Juntos 4102", "Juntos 4103"]);
+    // Un camino que ya trae todo (desde el disparador) y otro que trae una parte: la parte no se repite.
+    const wide = joined({ nombre: "Ancha", grafo: { ...joined().grafo, aristas: [...branched().grafo.aristas, { de: "a", a: "c" }, { de: "inicio", a: "c" }] } });
+    const r = await runNow(lider, (await create(lider, wide)).id);
+    expect(r.nodos?.c).toEqual({ estado: "hecha", lineas: ["Juntos 4101", "Juntos 4102", "Juntos 4103"] });
+    // Si a ninguna rama le llega nada, el paso común tampoco corre.
+    const none = joined({ nombre: "Nada", si: { tipo: "task", persona: "yo", etiqueta: "No existe" } });
+    const n = await runNow(lider, (await create(lider, none)).id);
+    expect(n.nodos?.c).toEqual({ estado: "omitida", lineas: [expect.stringMatching(/^No le llegó ninguna HU o Task por esta rama/)] });
     await work.automations.idle();
   }, 120_000);
 

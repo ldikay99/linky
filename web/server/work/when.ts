@@ -3,7 +3,7 @@ import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
 import { workTimeZone } from "../../../agent/lib/planning/schedule.js";
 import { holidayName } from "../../../agent/lib/ripor/holidays.js";
 import { conditionsWords, ifWords, rulesText, stepWords, whenWords } from "../../shared/flowWords.js";
-import { branchesOf, dayNote, stepNeedsItems, stepWrites, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
+import { dayNote, pathsOf, simplePaths, stepNeedsItems, stepWrites, type AutomationInput, type AutomationWhen, type WorkPhase } from "../../shared/work.js";
 
 export { rulesText };
 
@@ -73,10 +73,12 @@ export function describe(a: AutomationInput, nameOf: (id: string) => string | un
   if (note) out.push(note);
   const si = conditionsWords(a.si, a.cuando, a.pasos.some(stepNeedsItems));
   if (si) out.push(`Si: ${si}`);
-  const branches = branchesOf(a);
+  const paths = pathsOf(a);
   a.pasos.forEach((p, i) => {
-    // Con ramas, cada paso dice por cuál va: «si están vencidas →» o «si no están vencidas →».
-    const via = (branches[i] ?? []).map((b) => `${b.salida === "si" ? "si" : "si no"} ${ifWords(b.si)}`).join(", ");
+    // Con ramas, cada paso dice por cuál va: «si están vencidas →» o «si no están vencidas →»; si le llegan varias, cada una.
+    const via = simplePaths(paths[i] ?? [])
+      .map((b) => b.map((c) => `${c.salida === "si" ? "si" : "si no"} ${ifWords(c.si)}`).join(", "))
+      .join(" o ");
     out.push(`${a.pasos.length > 1 ? `${i + 1}. ` : ""}${via ? `${via} → ` : ""}${stepWords(p, day, nameOf)}`);
     if (p.tipo === "solicitud") {
       out.push(`Criterios: ${p.criterios}`);

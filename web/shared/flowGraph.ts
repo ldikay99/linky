@@ -1,10 +1,10 @@
 /**
  * Editar el flujo en el lienzo: agregar un nodo (después de otro o suelto), quitarlo, conectar y desconectar, y ordenar.
  * Trabaja sobre el mismo borrador que valida el servidor (shared/work.ts): `pasos` con las acciones y `grafo` con los nodos
- * y sus aristas. Cada operación devuelve un borrador nuevo; las reglas (un solo nodo anterior, sin vueltas, el disparador no
- * se quita) se cuidan aquí y el esquema las vuelve a revisar al guardar.
+ * y sus aristas. Cada operación devuelve un borrador nuevo; las reglas (sin vueltas, sin la misma conexión dos veces, el
+ * disparador no se quita) se cuidan aquí y el esquema las vuelve a revisar al guardar. Un nodo puede tener varias entradas.
  */
-import { EMPTY_CONDITIONS, GRID, START, childrenOf, layoutGraph, linearGraph, placed, type AutomationConditions, type AutomationDraft, type FlowGraph, type GraphNode } from "./work.js";
+import { EMPTY_CONDITIONS, GRID, START, childrenOf, layoutGraph, linearGraph, placed, walk, type AutomationConditions, type AutomationDraft, type FlowGraph, type GraphNode } from "./work.js";
 
 type Draft = AutomationDraft;
 type Step = Draft["pasos"][number];
@@ -31,20 +31,37 @@ export function freshId(g: FlowGraph): string {
   while (g.nodos.some((n) => n.id === `n${i}`)) i++;
   return `n${i}`;
 }
-/** La arista que llega a un nodo (su nodo anterior), si tiene. */
+/** La primera arista que llega a un nodo, si tiene. */
 export const parentEdge = (g: FlowGraph, id: string): Edge | undefined => g.aristas.find((e) => e.a === id);
-/** Los nodos anteriores, del disparador hacia el nodo (sin el disparador ni el nodo). */
-export function ancestors(g: FlowGraph, id: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  for (let e = parentEdge(g, id); e && e.de !== START && !seen.has(e.de); e = parentEdge(g, e.de)) {
-    seen.add(e.de);
-    out.unshift(e.de);
+/** Todas las aristas que llegan a un nodo (más de una si se juntan ramas). */
+export const parentEdges = (g: FlowGraph, id: string): Edge[] => g.aristas.filter((e) => e.a === id);
+/** Todo lo que está antes de un nodo por alguno de sus caminos (sin el disparador ni el nodo). */
+function upstream(g: FlowGraph, id: string): Set<string> {
+  const out = new Set<string>();
+  const next = [id];
+  while (next.length) {
+    const x = next.pop()!;
+    for (const e of parentEdges(g, x)) if (e.de !== START && !out.has(e.de)) (out.add(e.de), next.push(e.de));
   }
   return out;
 }
-/** ¿`a` está debajo de `de` (o es el mismo)? Conectar así haría una vuelta. */
-const below = (g: FlowGraph, de: string, a: string) => de === a || ancestors(g, de).includes(a);
+/**
+ * Los nodos que corren antes de este por todos sus caminos, del disparador hacia el nodo (sin el disparador ni el nodo): sus
+ * datos siempre están cuando el nodo corre.
+ */
+export function ancestors(g: FlowGraph, id: string): string[] {
+  const always = (x: string, seen: Set<string>): Set<string> => {
+    const ins = parentEdges(g, x).filter((e) => !seen.has(e.de));
+    if (!ins.length) return new Set();
+    const sets = ins.map((e) => (e.de === START ? new Set<string>() : new Set([e.de, ...always(e.de, new Set([...seen, x]))])));
+    return sets.reduce((acc, s2) => new Set([...acc].filter((y) => s2.has(y))));
+  };
+  const set = always(id, new Set([id]));
+  const order = new Map(walk(g).map((x, k) => [x.node.id, k]));
+  return [...set].sort((p, q) => (order.get(p) ?? 0) - (order.get(q) ?? 0));
+}
+/** ¿`a` está antes de `de` por algún camino (o es el mismo)? Conectar `de` → `a` haría una vuelta. */
+const below = (g: FlowGraph, de: string, a: string) => de === a || upstream(g, de).has(a);
 /** Lo que cuelga de un nodo, sin él. */
 function descendants(g: FlowGraph, id: string): string[] {
   const out: string[] = [];
@@ -120,16 +137,20 @@ export function addIf(d: Draft, after: Anchor | null, at?: { x: number; y: numbe
 }
 
 /**
- * Quita un nodo (el disparador no se quita). Lo que colgaba de él pasa a colgar de su nodo anterior, por la misma salida;
- * si era un paso, sale de `pasos` y los demás nodos apuntan a su número nuevo.
+ * Quita un nodo (el disparador no se quita). Lo que colgaba de él pasa a colgar de cada nodo que le llegaba, por la misma
+ * salida; si era un paso, sale de `pasos` y los demás nodos apuntan a su número nuevo.
  */
 export function removeNode(d: Draft, id: string): Draft {
   const g = graphFor(d);
   const node = nodeAt(g, id);
   if (!node) return d;
-  const up = parentEdge(g, id);
   const aristas = g.aristas.filter((e) => e.a !== id && e.de !== id);
-  if (up) for (const e of g.aristas.filter((x) => x.de === id)) aristas.push({ de: up.de, a: e.a, ...(up.salida ? { salida: up.salida } : {}) });
+  const has = (e: Edge) => aristas.some((x) => x.de === e.de && x.a === e.a && x.salida === e.salida);
+  for (const up of parentEdges(g, id))
+    for (const e of g.aristas.filter((x) => x.de === id)) {
+      const next: Edge = { de: up.de, a: e.a, ...(up.salida ? { salida: up.salida } : {}) };
+      if (!has(next)) aristas.push(next);
+    }
   let nodos = g.nodos.filter((n) => n.id !== id);
   let pasos = d.pasos;
   if (node.clase === "paso") {
@@ -140,23 +161,25 @@ export function removeNode(d: Draft, id: string): Draft {
 }
 
 /**
- * Conecta `de` (por su salida Sí o No si es un Si) con `a`. Un nodo va después de uno solo: si `a` ya tenía uno anterior,
- * se cambia. Devuelve el porqué si no se puede (al disparador, a sí mismo o haciendo una vuelta).
+ * Conecta `de` (por su salida Sí o No si es un Si) con `a`, como una entrada más de `a`: dos ramas pueden juntarse en un
+ * nodo. Con `replace`, esa es su única entrada. Devuelve el porqué si no se puede (al disparador, a sí mismo, haciendo una
+ * vuelta o una conexión que ya está).
  */
-export function connect(d: Draft, de: string, a: string, salida?: "si" | "no"): Draft | string {
+export function connect(d: Draft, de: string, a: string, salida?: "si" | "no", replace = false): Draft | string {
   const g = graphFor(d);
   if (a === START) return "El disparador va primero: nada llega a él.";
   if (!nodeAt(g, a) || (de !== START && !nodeAt(g, de))) return "Ese nodo ya no está.";
   if (de !== START && below(g, de, a)) return "Así el flujo daría una vuelta: conecta hacia adelante.";
   const from = de === START ? null : nodeAt(g, de);
   const out = from?.clase === "si" ? (salida ?? "si") : undefined;
-  const aristas = [...g.aristas.filter((e) => e.a !== a), { de, a, ...(out ? { salida: out } : {}) }];
-  return withG(d, { ...g, aristas });
+  const kept = replace ? g.aristas.filter((e) => e.a !== a) : g.aristas;
+  if (kept.some((e) => e.de === de && e.a === a && e.salida === out)) return "Ya están conectados así.";
+  return withG(d, { ...g, aristas: [...kept, { de, a, ...(out ? { salida: out } : {}) }] });
 }
-/** Quita la arista que llega a `a`: queda suelto (y lo marca el esquema hasta que se conecte otra vez). */
-export function disconnect(d: Draft, a: string): Draft {
+/** Quita una entrada de `a` (la que viene de `de`, por `salida`) o, sin `de`, todas: sin ninguna queda suelto (y lo marca el esquema). */
+export function disconnect(d: Draft, a: string, de?: string, salida?: "si" | "no"): Draft {
   const g = graphFor(d);
-  return withG(d, { ...g, aristas: g.aristas.filter((e) => e.a !== a) });
+  return withG(d, { ...g, aristas: g.aristas.filter((e) => e.a !== a || (de !== undefined && (e.de !== de || (e.salida ?? undefined) !== salida))) });
 }
 /** Mueve un nodo (o el disparador) en el lienzo. */
 export function moveNode(d: Draft, id: string, x: number, y: number): Draft {
