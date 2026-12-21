@@ -30,8 +30,8 @@ import { HOURS_STATE_LABEL, type HoursPerson } from "../../shared/hours.js";
 import { ATTENTION_STATES } from "../../../agent/lib/report/hours.js";
 import { LIMITS } from "../../shared/limits.js";
 import { roleCan } from "../../shared/roles.js";
-import { ifWords, stepWords } from "../../shared/flowWords.js";
-import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchesOf, fillFlow, fillMessage, graphOf, hasBranches, nodeOfStep, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus } from "../../shared/work.js";
+import { flowSentence, ifWords, stepWords } from "../../shared/flowWords.js";
+import { RULE_TRIGGERS, START, STEP_KINDS, WorkSchemas, branchesOf, fillFlow, fillMessage, graphOf, hasBranches, nodeOfStep, stepNeedsItems, stepWrites, usesFlow, usesItem, walk, type Automation, type AutomationInput, type AutomationPreview, type AutomationRun, type AutomationProblem, type AutomationStep, type AutomationsView, type Branch, type DayRef, type NodeResult, type RunStatus } from "../../shared/work.js";
 import type { ApprovalPart } from "../../shared/protocol.js";
 import type { Sheets } from "../puente/sheets.js";
 import type { Drive } from "../puente/drive.js";
@@ -60,6 +60,7 @@ import type { People } from "./people.js";
 import type { RuleInput, Verdict } from "./requestRule.js";
 import { PHASE_LABEL, inForce, nextRun, rulesText } from "./when.js";
 import { planWork } from "../puente/plan.js";
+import { stripView } from "./patch.js";
 
 /** Con más retraso que esto (Linky estuvo apagado) ya no corre sola: se avisa y la persona decide. Un recordatorio llega igual. */
 const LATE_MS = 60 * 60_000;
@@ -138,7 +139,7 @@ export type AutomationDeps = {
   /** Hojas de cálculo por el puente; sin él, los pasos de hoja no corren. */
   sheets?: () => Pick<Sheets, "read" | "prepare" | "apply" | "planOf" | "planTab" | "view" | "prepareAppend" | "copyTab" | "fileOf"> | undefined;
   /** Drive y correo por el puente, y lo que el puente lee de las hojas y archivos que se vigilan; sin él, esos pasos no corren. */
-  google?: () => { drive: Drive; watchFiles(userId: string, archivos: string[], carpetas: string[]): void; filesSeen(userId: string): FilesSeen | null } | undefined;
+  google?: () => { drive: Drive; watchFiles(userId: string, archivos: string[], carpetas: string[]): void; filesSeen(userId: string): FilesSeen | null; /** La persona conectó su Google. */ linked?(user: UserRow): Promise<boolean> } | undefined;
   /** El informe de horas de la persona o de su equipo (para subirlo o adjuntarlo). */
   hoursOf?: (u: UserRow, team: boolean) => Promise<HoursPerson | TeamHours>;
   /** Decide un permiso que dejó un pedido programado en su chat, como si la persona tocara Permitir o No permitir. */
@@ -222,8 +223,9 @@ export function createAutomations(deps: AutomationDeps) {
     // Lo que espera permiso se muestra primero, aunque después haya corrido otra vez.
     const shown = waiting[0] ?? last;
     // Lo que escribe en Azure (o lo mira) no corre sin Azure listo: se dice en la automatización misma.
-    const falta = usesAzure(a.body) ? await azure.missing(user).catch(() => null) : null;
-    return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt, ...(falta ? { falta } : {}) };
+    const problemas = await problems(user, a.body).catch(() => []);
+    const falta = problemas.find((p) => p.arreglo === "azure")?.texto;
+    return { ...body, id: a.id, vistas: seen, proxima: body.activa ? a.nextRunAt : null, ultima: shown ? publicRun(shown, who) : null, esperan: waiting.length, creada: a.createdAt, ...(falta ? { falta } : {}), ...(problemas.length ? { problemas } : {}) };
   }
   async function list(user: UserRow): Promise<AutomationsView> {
     const [rows, who] = await Promise.all([store.automations(user.id), names()]);
@@ -1725,6 +1727,109 @@ export function createAutomations(deps: AutomationDeps) {
       }
     }
   }
+  // ---- lo que impide correr, por nombre, duplicar, el equipo y por qué falló (para el chat y el editor)
+  /** Lo que hoy le impide correr, con dónde se arregla. Solo lee lo guardado (no llama a Azure ni a Google): sirve para la lista. */
+  async function problems(user: UserRow, a: Pick<AutomationInput, "cuando" | "pasos">): Promise<AutomationProblem[]> {
+    const out: AutomationProblem[] = [];
+    const w = a.cuando;
+    if (usesAzure(a)) {
+      const m = await azure.missing(user).catch(() => null);
+      if (m) out.push({ texto: m, arreglo: "azure" });
+    }
+    const SHEET_STEPS = new Set(["hoja", "hoja_leer", "hoja_fila", "pestana", "plan", "pestanas"]);
+    const usesGoogle = w.tipo === "archivo" || w.tipo === "correo" || a.pasos.some((p) => writesGoogle(p) || SHEET_STEPS.has(p.tipo));
+    const g = deps.google?.();
+    if (usesGoogle && g?.linked && !(await g.linked(user).catch(() => true))) out.push({ texto: "Tu cuenta de Google no está conectada: conéctala en Conectores › Google.", arreglo: "google" });
+    else if (usesGoogle && g) {
+      // Las hojas por su nombre deben estar vinculadas; un enlace de Drive se usa tal cual.
+      const sheetsNamed = [...a.pasos.flatMap((p) => ("hoja" in p && typeof p.hoja === "string" ? [p.hoja] : [])), ...(w.tipo === "archivo" ? w.archivos : [])].filter((h) => h && !h.includes("{") && !driveIdOf(h));
+      for (const h of [...new Set(sheetsNamed)]) if (!(await sheetFile(user, h).catch(() => null))) out.push({ texto: `La hoja «${h}» no está vinculada: vincúlala en Conectores › Google › Hojas de cálculo (o pega su enlace).`, arreglo: "hoja" });
+      // Carpetas y archivos de Drive: su enlace (o un dato de un paso anterior).
+      const refs = a.pasos.flatMap((p) => [p.tipo === "drive_subir" || p.tipo === "drive_mover" ? p.carpeta : "", p.tipo === "drive_carpeta" ? p.padre : "", p.tipo === "drive_crear" ? p.plantilla : "", (p.tipo === "drive_copiar" || p.tipo === "drive_crear" || p.tipo === "drive_buscar") && p.carpeta ? p.carpeta : "", p.tipo === "drive_copiar" || p.tipo === "drive_mover" || p.tipo === "drive_renombrar" || p.tipo === "drive_compartir" ? p.archivo : ""]);
+      const folder = w.tipo === "archivo" && w.carpeta ? [w.carpeta] : [];
+      for (const r of [...new Set([...refs, ...folder])]) if (r && !r.includes("{") && !driveIdOf(r) && !(await sheetFile(user, r).catch(() => null))) out.push({ texto: `«${r.slice(0, 80)}» no es un enlace de Drive: pega el enlace de la carpeta o del archivo.`, arreglo: "editar" });
+    }
+    if (a.pasos.some((p) => p.tipo === "pedido" || p.tipo === "solicitud") && !deps.ai.model) out.push({ texto: "No hay un proveedor de IA conectado: lo conecta el admin en «Inteligencia artificial». Sin él, este paso no corre.", arreglo: "ia" });
+    return out;
+  }
+
+  /** Una automatización suya por su id o por su nombre (completo o una parte que la distinga). */
+  async function byName(user: UserRow, ref: string): Promise<AutomationRow> {
+    const q = plain(ref);
+    if (!q) throw expected("Di cuál automatización (su nombre).", 400);
+    const all = await store.automations(user.id);
+    const hit = all.find((a) => a.id === ref.trim()) ?? all.filter((a) => plain(a.body.nombre) === q)[0];
+    if (hit) return hit;
+    const words = q.split(" ").filter((x) => x.length > 2);
+    const near = all.filter((a) => plain(a.body.nombre).includes(q) || (words.length > 0 && words.every((x) => plain(a.body.nombre).includes(x))));
+    if (near.length === 1) return near[0];
+    const names = (l: AutomationRow[]) => l.slice(0, 8).map((a) => `«${a.body.nombre}»`).join(", ");
+    if (near.length > 1) throw expected(`Hay ${near.length} que se llaman así: ${names(near)}. ¿Cuál?`, 409);
+    throw expected(all.length ? `No tienes una automatización «${ref.slice(0, 80)}». Las tuyas: ${names(all)}.` : "Aún no tienes automatizaciones.", 404);
+  }
+
+  /** Una copia guardada, en pausa y sin «Aplicar sin preguntarme»: se revisa y se activa. */
+  async function duplicate(user: UserRow, id: string, nombre?: string): Promise<Automation> {
+    const a = await row(user, id);
+    const copy = WorkSchemas.automation.parse({ ...stripView(a.body), nombre: (nombre?.trim() || `${a.body.nombre} (copia)`).slice(0, 120), activa: false, sinPreguntar: false });
+    return save(user, copy, undefined, a.body.plantilla);
+  }
+
+  /** Líder: las automatizaciones de su equipo que le tocan (las que usan sus plantillas o le escriben a él). Solo lectura. */
+  async function teamList(user: UserRow): Promise<Array<{ persona: string; id: string; nombre: string; activa: boolean; enPalabras: string; porQue: string; ultima: { estado: RunStatus; detalle: string; cuando: number } | null; problemas: string[] }>> {
+    const team = await teamPeople(user);
+    if (!team.length) return [];
+    const mine = new Set((await store.templates(user.id)).map((t) => t.id));
+    const out: Awaited<ReturnType<typeof teamList>> = [];
+    for (const m of team.slice(0, 100)) {
+      for (const a of await store.automations(m.id)) {
+        const writesMe = a.body.pasos.some((p) => (p.tipo === "mensaje" && p.para === "lider") || (p.tipo === "correo" && p.para.some((x) => /^lider$/i.test(x))));
+        const fromMe = Boolean(a.body.plantilla && mine.has(a.body.plantilla));
+        if (!writesMe && !fromMe) continue;
+        const [last] = await store.runs(m.id, { automationId: a.id, limit: 1 });
+        out.push({
+          persona: m.name || m.email || "Persona",
+          id: a.id,
+          nombre: a.body.nombre,
+          activa: a.body.activa,
+          enPalabras: flowSentence(a.body, (d) => d),
+          porQue: fromMe ? "Usa una plantilla que compartiste" : "Te escribe a ti",
+          ultima: last ? { estado: last.status, detalle: last.body.detail[0] ?? "", cuando: last.createdAt } : null,
+          problemas: (await problems(m, a.body).catch(() => [])).map((p) => p.texto),
+        });
+      }
+    }
+    return out;
+  }
+
+  /** Por qué no se hizo una corrida y cómo se arregla, en palabras; null si no hay nada que arreglar. */
+  function diagnose(run: AutomationRun, a: Pick<AutomationInput, "pasos" | "grafo">): { porque: string; arreglo: string; pasos: Array<{ paso: number; que: string; lineas: string[] }> } | null {
+    if (run.estado === "hecha" || run.estado === "corriendo" || run.estado === "nada") return null;
+    const nodes = nodeOfStep(a);
+    const failed = Object.entries(run.nodos ?? {}).filter(([, r]) => r.estado === "fallida" || r.estado === "espera" || r.estado === "descartada");
+    const pasos = failed.flatMap(([id, r]) => {
+      const i = nodes.indexOf(id);
+      return i >= 0 ? [{ paso: i + 1, que: stepWords(a.pasos[i], (d) => d), lineas: r.lineas }] : [];
+    });
+    const text = [run.porque ?? "", ...run.detalle, ...pasos.flatMap((p) => p.lineas)].join(" ");
+    const rules: Array<[RegExp, string]> = [
+      [/No se supo si quedó/i, "Google no confirmó: mira en Drive, en tu correo o en el espacio si quedó antes de repetirla. Si la ejecutas otra vez hoy, lo que ya quedó no se duplica."],
+      [/No has conectado Azure|configuración inicial/i, "Conecta Azure y completa tu configuración inicial en Conectores; después ejecútala otra vez."],
+      [/Google no respondió|puente de Google|cuenta de Google no está conectada/i, "Google no estaba disponible: revisa que tu Google siga conectado (Conectores › Google) y ejecútala otra vez."],
+      [/espacio de Google Chat conectado|cuenta del área para Google Chat/i, "Conecta el espacio de Google Chat en Conectores (la cuenta del área la conecta el admin o un líder)."],
+      [/no es un enlace de Drive|no es una carpeta|No puedes agregar archivos|Falta la carpeta|No encontré «/i, "Cambia la carpeta o el archivo del paso por un enlace de Drive donde puedas agregar archivos."],
+      [/no está vinculada|hoja vinculada/i, "Vincula la hoja en Conectores › Google › Hojas de cálculo, o cambia el paso a una hoja vinculada."],
+      [/le corresponde a tu líder|es del líder|Con tu rol/i, "Tu rol no permite ese paso: cámbialo por uno tuyo o pídeselo a tu líder."],
+      [/Linky estaba apagado|Linky se reinició/i, "Linky no estaba corriendo a esa hora: ejecútala ahora si todavía sirve."],
+      [/propuesta cambió|ya no está como|ya no está así/i, "Algo cambió desde que se preparó: ejecútala otra vez para ver la propuesta nueva."],
+      [/proveedor de IA/i, "Sin IA conectada no corre ese paso: el admin la conecta en «Inteligencia artificial»."],
+    ];
+    if (run.estado === "espera") return { porque: run.porque ?? "Espera tu permiso.", arreglo: "Permítela o no (automatizacion_permitir), o activa «Aplicar sin preguntarme» si quieres que no pregunte.", pasos };
+    if (run.estado === "descartada") return { porque: run.detalle[0] ?? "No la permitiste.", arreglo: "No hay nada roto: la próxima vez corre otra vez y vuelve a preguntar.", pasos };
+    const hit = rules.find(([re]) => re.test(text));
+    return { porque: pasos[0]?.lineas[0] ?? run.detalle[0] ?? "No se pudo completar.", arreglo: hit?.[1] ?? "Mira lo que dice el paso que falló; si es un dato del paso (carpeta, hoja, texto), cámbialo y pruébala.", pasos };
+  }
+
   const runs = async (user: UserRow, id: string) => {
     const [l, who] = await Promise.all([store.runs(user.id, { automationId: id, limit: 40 }), names()]);
     return l.map((r) => publicRun(r, who));
@@ -1749,6 +1854,13 @@ export function createAutomations(deps: AutomationDeps) {
     unattendedWhere,
     manualOk,
     names,
+    /** Lo que su rol no permite o el servidor no tiene: lo mismo que se revisa al guardar (sin guardar nada). */
+    validate: check,
+    problems,
+    byName,
+    duplicate,
+    teamList,
+    diagnose,
     /** Drive y correo (lo usa también el chat), con las hojas vinculadas por su nombre. Sin puente, null. */
     google: () => (deps.google?.() ? { work: google, sheetFile } : null),
     /** Unas HU o Tasks por su número (solo lectura). */

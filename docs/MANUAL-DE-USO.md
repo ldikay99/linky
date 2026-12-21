@@ -818,12 +818,29 @@ recibe tal cual, aparte de lo que escribe la persona:
 Tu equipo ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de tu líder para tus solicitudes**). Con **Crear la
 pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su HU o su Task.
 
-**Desde el chat.** Si hay un proveedor de IA conectado, pídela en una frase («créame una automatización que me avise si una
-Task se vence y le escriba a mi líder», «cada viernes sube mi informe de horas a esta carpeta»), en el chat o en **Que Linky la
-cree** de la lista. Linky arma el mismo flujo (con sus **Si** si hacen falta), puede probarlo como **Probar** y
-te muestra la tarjeta con cada paso y su rama antes de guardarla; ya guardada, **Abrir en el lienzo** abre su página en el editor. Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder»,
-«envíale a Laura mi informe de horas en PDF» muestran la tarjeta con los nombres reales y se hacen con tu permiso, con las
-mismas reglas de rol.
+### Automatizaciones desde el chat
+
+Con un proveedor de IA conectado, todo lo de esta página también se pide en el chat (o en **Que Linky la cree** de la lista). Cada
+cambio llega como una tarjeta en palabras, sin JSON, y se aplica con tu permiso; después, **Abrir en el editor** abre la página
+de esa automatización.
+
+| Lo que dices | Lo que hace Linky |
+|---|---|
+| «Créame una que me avise si una Task se vence y le escriba a mi líder» | Arma el flujo (con sus **Si** si hacen falta), lo prueba y muestra cada paso. Si una plantilla sirve, la usa. Si falta un dato (la hora, la carpeta, la hoja), lo pregunta en una sola pregunta; nunca inventa ids ni enlaces |
+| «¿Qué automatizaciones tengo?», «¿qué me sirve automatizar?» | Lista las tuyas con sus pasos numerados, si están activas, la próxima vez y cómo les fue; o te propone plantillas según tu rol |
+| «Cámbiale la hora a las 4», «que también me avise en Google Chat», «quítale el paso de comentar», «que solo mire las vencidas», «cámbiale las reglas para la IA» | Cambia solo eso, por su nombre. La tarjeta dice el antes → después: «Cuándo: cada viernes a las 17:00 → cada viernes a las 16:00», «Se quita: Comentar…» |
+| «Pausa la del cierre», «actívala», «duplícala», «bórrala» | Pausar, activar y duplicar (la copia queda en pausa) con su tarjeta; borrar pide permiso siempre |
+| «¿Qué haría ahora?», «córrela ya» | La prueba sin escribir nada, o la ejecuta |
+| «¿Por qué falló mi automatización de ayer?» | Mira sus corridas, dice qué paso falló y por qué en una frase, y propone el arreglo: cambiar el dato del paso, conectar lo que falta o correrla otra vez |
+| Líder: «¿qué automatizaciones de mi equipo me escriben?» | Las de tu equipo que usan tus plantillas o te escriben, con cómo les fue (solo lectura) |
+
+**Lo que le impide correr.** Al guardarla (en el editor o en el chat) y en la lista, Linky dice todo lo que hoy no la dejaría
+correr, cada cosa con su botón: **Completar ahora** (Azure y tu configuración inicial), **Conectar Google**, **Vincular la hoja**,
+**Conectar Google Chat**, **Corregir en el editor** (un enlace que no es de Drive) o, sin IA, **Pedírsela al admin**. Lo que tu
+rol no permite no se guarda y se dice antes de permitir la tarjeta.
+
+Lo de una sola vez también: «sube este informe a la carpeta …», «comparte la hoja con mi líder», «envíale a Laura mi informe de
+horas en PDF» muestran la tarjeta con los nombres reales y se hacen con tu permiso, con las mismas reglas de rol.
 
 **Cada automatización.**
 

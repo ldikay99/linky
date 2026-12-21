@@ -7,7 +7,7 @@
  *   pinta cada nodo; al guardarla se queda en el editor y, en la pestaña Corridas, la corrida se pinta nodo por nodo.
  * - El rol en la barra y «Qué puede cada rol» como página; al volver, el borrador sigue ahí.
  * - Persona: la paleta con candado y el motivo al pasar el mouse; las plantillas de líder con candado.
- * - Desde el chat: «Abrir en el lienzo» abre la página del editor.
+ * - Desde el chat: «Abrir en el editor» abre la página del editor.
  * - En 1366×768 y 1920×1080 la página del editor no se desplaza; en un teléfono, el flujo va como lista.
  * Sin Chrome ni Edge se salta. Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas en los dos tamaños.
  */
@@ -264,7 +264,7 @@ describe("editor de automatizaciones en el lienzo (navegador sin ventana)", () =
     await panel.getByRole("button", { name: "Automatizaciones" }).click();
     await member.locator(".nav-btn--primary").click();
 
-    // 8. Desde el chat: el asistente guarda el mismo grafo (con su rama) y «Abrir en el lienzo» abre la página del editor.
+    // 8. Desde el chat: el asistente guarda el mismo grafo (con su rama) y «Abrir en el editor» abre la página del editor.
     const branchy = {
       nombre: "Mis Tasks del viernes",
       cuando: { tipo: "semanal", dias: [5], hora: "16:00" },
@@ -291,10 +291,10 @@ describe("editor de automatizaciones en el lienzo (navegador sin ventana)", () =
     await member.getByRole("button", { name: "Enviar" }).click();
     const card = member.locator(".approval", { hasText: "Guardar automatización" });
     // Solo se avisa a sí misma: es de rutina y se guarda sin preguntar; la tarjeta dice cada paso con su rama.
-    await card.getByRole("button", { name: "Abrir en el lienzo" }).waitFor();
+    await card.getByRole("button", { name: "Abrir en el editor" }).waitFor();
     expect(await card.locator(".approval__summary li", { hasText: "si entregan ese día → Recordarte" }).count()).toBe(1);
     expect(await card.locator(".approval__summary li", { hasText: "si no entregan ese día → Recordarte" }).count()).toBe(1);
-    await card.getByRole("button", { name: "Abrir en el lienzo" }).click();
+    await card.getByRole("button", { name: "Abrir en el editor" }).click();
     panel = editorOf(member);
     await node(panel, /^Condición: Condición · Si\. entregan ese día/).waitFor();
     const [fromChat] = await a.store.automations(jonathan.user.id);

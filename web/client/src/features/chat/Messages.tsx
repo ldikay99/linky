@@ -135,9 +135,11 @@ function EvidenceThumb({ photo, onOpen }: { photo: Attachment; onOpen: (a: Attac
   );
 }
 
-/** Una automatización que el asistente guardó: su id, para abrirla en el lienzo. */
+/** Las que dejan una automatización guardada (nueva, cambiada, activada o pausada, o copiada). */
+const SAVES = new Set(["automatizacion_guardar", "automatizacion_cambiar", "automatizacion_activar", "automatizacion_duplicar", "plantilla_usar"]);
+/** Una automatización que el asistente guardó: su id, para abrirla en el editor. */
 const savedAutomation = (p: ApprovalPart): string | null => {
-  if (p.status !== "approved" || !p.result || (p.toolName !== "automatizacion_guardar" && p.toolName !== "plantilla_usar")) return null;
+  if (p.status !== "approved" || !p.result || !SAVES.has(p.toolName)) return null;
   try {
     const id = (JSON.parse(p.result) as { id?: unknown }).id;
     return typeof id === "string" && id ? id : null;
@@ -228,7 +230,7 @@ function ApprovalCard({ part, onDecide, busy, evidence, onEvidence, onOpen, onAc
           ))}
           {saved && (
             <Button size="sm" variant="secondary" icon="branch" onClick={() => onAction("open-automation", saved)}>
-              Abrir en el lienzo
+              Abrir en el editor
             </Button>
           )}
         </div>

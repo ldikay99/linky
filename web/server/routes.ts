@@ -138,7 +138,7 @@ export function registerRoutes(
     log: app.log,
     sheets: () => sheets,
     // Drive y correo van por el mismo puente que las hojas: donde no hay hojas, tampoco hay Drive.
-    google: () => (sheets ? { drive: google.drive, watchFiles: google.puente.watchFiles, filesSeen: google.puente.filesSeen } : undefined),
+    google: () => (sheets ? { drive: google.drive, watchFiles: google.puente.watchFiles, filesSeen: google.puente.filesSeen, linked: async (u) => (await google.puente.status(u)).enlazado } : undefined),
     hoursOf: async (u, team) => (team ? hours.team(await teamOf(store, u), (x) => workspaces.forUser(x), {}) : hours.person(u, workspaces.forUser(u), {})),
     async runChat(u, conversationId, text) {
       const said = await scheduledTurn(u, conversationId, { kind: "message", text, attachments: [] });

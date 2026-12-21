@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SessionInfo } from "../../../../shared/protocol";
-import type { Automation, AutomationDraft, AutomationRun, AutomationTemplate, TemplatesView } from "../../../../shared/work";
+import type { Automation, AutomationDraft, AutomationProblem, AutomationRun, AutomationTemplate, TemplatesView } from "../../../../shared/work";
 import { api } from "../../api";
 import { AUTO, cameFromApp, navigate, type Route } from "../../state/route";
 import { useLive } from "../../state/useLive";
@@ -85,7 +85,12 @@ function History({ a, onOpenChat, onCanvas }: { a: Automation; onOpenChat: (id: 
   );
 }
 
-type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onCanvas: (r: AutomationRun) => void; onSetup?: () => void };
+type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onCanvas: (r: AutomationRun) => void; onFix?: (arreglo: AutomationProblem["arreglo"]) => void };
+
+/** El botón que arregla cada cosa que le impide correr. */
+const FIX_LABEL: Record<AutomationProblem["arreglo"], string> = { azure: "Completar ahora", google: "Conectar Google", hoja: "Vincular la hoja", chat: "Conectar Google Chat", ia: "Pedírsela al admin", editar: "Corregir en el editor" };
+/** Lo que le impide correr: lo que dice el servidor o, si no lo trae, lo que falta de Azure. */
+const problemsOf = (a: Automation): AutomationProblem[] => a.problemas ?? (a.falta ? [{ texto: a.falta, arreglo: "azure" }] : []);
 
 function Row({ a, focused, running, actions }: { a: Automation; focused: boolean; running: boolean; actions: RowActions }) {
   const [menu, setMenu] = useState(false);
@@ -120,17 +125,17 @@ function Row({ a, focused, running, actions }: { a: Automation; focused: boolean
         </label>
       </header>
       <p className="auto__what">{flowWords(a)}</p>
-      {a.falta && (
-        <p className="hours-note hours-note--warn auto__missing">
+      {problemsOf(a).map((p, i) => (
+        <p key={i} className="hours-note hours-note--warn auto__missing">
           <Icon name="alert" size={14} />
-          <span>No puede correr todavía. {a.falta}</span>
-          {actions.onSetup && (
-            <Button size="sm" variant="secondary" onClick={actions.onSetup}>
-              Completar ahora
+          <span>No puede correr todavía. {p.texto}</span>
+          {(p.arreglo === "editar" || actions.onFix) && (
+            <Button size="sm" variant="secondary" onClick={() => (p.arreglo === "editar" ? actions.onEdit() : actions.onFix?.(p.arreglo))}>
+              {FIX_LABEL[p.arreglo]}
             </Button>
           )}
         </p>
-      )}
+      ))}
       <footer className="auto__foot">
         <span className="muted small">
           {!a.activa ? "En pausa" : a.proxima ? `Próxima: ${nextWords(a.proxima)}` : (ATTENTIVE[a.cuando.tipo] ?? "Sin más fechas")}
@@ -247,8 +252,8 @@ export function AutomationsPage({
   onOpenChat: (id: string) => void;
   /** Un borrador que llega de otra parte (Azure, Mensajes): se abre en «nueva». `n` cambia con cada uno. */
   initial?: { draft: Partial<AutomationDraft>; n: number } | null;
-  /** Abre la configuración inicial de Azure (proyecto, rol y horario). */
-  onSetup?: () => void;
+  /** Abre donde se arregla lo que le impide correr: la configuración inicial de Azure, Conectores o la IA. */
+  onSetup?: (arreglo: AutomationProblem["arreglo"]) => void;
   onToggleSidebar: () => void;
 }) {
   const { view, error, refresh } = automations;
@@ -365,7 +370,7 @@ export function AutomationsPage({
       setEditing(fromAutomation(a));
       if (!editing.id) navigate({ page: "editor", id: a.id, tab: "editor" }, { replace: true });
       await refresh();
-      if (a.falta) await offerSetup(a);
+      if (problemsOf(a).length) await offerSetup(a);
       else toast("ok", a.proxima ? `Guardada. Corre ${nextWords(a.proxima)}.` : "Guardada.");
     } catch (e) {
       setSaveError((e as Error).message);
@@ -374,11 +379,16 @@ export function AutomationsPage({
     }
   };
 
-  /** Guardada o activada sin Azure listo: se dice y se ofrece completarlo ya. */
+  /** Guardada o activada con algo que le impide correr: se dice y se ofrece arreglarlo ya, con un clic. */
   const offerSetup = async (a: Automation) => {
-    const message = `«${a.nombre}» quedó guardada, pero no puede correr todavía. ${a.falta}`;
-    if (!onSetup) return toast("error", message);
-    if (await confirm({ title: "Falta configurar Azure", message, confirmLabel: "Completar ahora" })) onSetup();
+    const [first, ...rest] = problemsOf(a);
+    if (!first) return;
+    const message = `«${a.nombre}» quedó guardada, pero no puede correr todavía. ${first.texto}${rest.length ? ` Y ${rest.length === 1 ? "una cosa más" : `${rest.length} cosas más`}: míralas en la lista.` : ""}`;
+    if (first.arreglo !== "editar" && !onSetup) return toast("error", message);
+    if (await confirm({ title: "Falta algo para que corra", message, confirmLabel: FIX_LABEL[first.arreglo] })) {
+      if (first.arreglo === "editar") navigate({ page: "editor", id: a.id, tab: "editor" });
+      else onSetup?.(first.arreglo);
+    }
   };
 
   const decide = (r: AutomationRun, decision: "aplicar" | "descartar") =>
@@ -409,7 +419,7 @@ export function AutomationsPage({
   const toggle = (a: Automation, v: boolean) =>
     attempt(a.id, async () => {
       await api.toggleAutomation(a.id, v);
-      if (v && a.falta) await offerSetup(a);
+      if (v && problemsOf(a).length) await offerSetup(a);
     });
 
   // Plantillas: usar abre el editor lleno con la plantilla; duplicar y editar abren el de la plantilla.
@@ -560,7 +570,7 @@ export function AutomationsPage({
                         }),
                       onRun: () => void runNow(a),
                       onToggle: (v) => void toggle(a, v),
-                      onSetup,
+                      onFix: onSetup,
                       onDelete: () => void remove(a),
                       onOpenChat,
                       onCanvas: (r) => navigate({ page: "editor", id: a.id, tab: "corridas", corrida: r.id }),

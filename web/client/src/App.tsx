@@ -390,7 +390,10 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
             onAsk={askChat}
             onOpenChat={(id) => goChat(id)}
             initial={autoDraft}
-            onSetup={() => {
+            onSetup={(arreglo) => {
+              // Azure, con su configuración inicial; la IA, en su panel (del admin); lo demás, en Conectores.
+              if (arreglo === "ia") return isAdmin(session.user) ? setPanel({ id: "ai" }) : setPanel({ id: "messages", start: null });
+              if (arreglo !== "azure") return setPanel({ id: "connectors" });
               setOnboardingAt(undefined);
               setOnboarding(true);
             }}

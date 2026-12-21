@@ -279,6 +279,9 @@ Lo decide el servidor con la vista previa (`web/server/linky/permissions.ts`): e
 | Mensaje a otra persona de Linky (`mensaje_enviar`, lo escribe el asistente) | Pide permiso | Aplica |
 | Guardar una automatización | Aplica; si escribe a otras personas, pide permiso | Aplica |
 | Ver qué haría una automatización (`automatizacion_probar`, solo lectura) | Aplica | Aplica |
+| Cambiar una automatización guardada (`automatizacion_cambiar`: la tarjeta dice antes → después), pausarla o activarla (`automatizacion_activar`) | Pide permiso | Aplica |
+| Duplicar una automatización (`automatizacion_duplicar`: la copia queda en pausa) | Aplica | Aplica |
+| Ver sus corridas y por qué falló una (`automatizacion_corridas`, solo lectura) | Aplica | Aplica |
 | Guardar una automatización que escribirá en Azure sin preguntar (autorizada por la persona, o regla del líder en modo `crear`) | Pide permiso | Aplica |
 | Borrar una automatización (`automatizacion_borrar`) | Pide permiso | Pide permiso |
 | Permitir lo que una automatización dejó esperando (`automatizacion_permitir`); no permitirlo aplica | Pide permiso | Pide permiso |

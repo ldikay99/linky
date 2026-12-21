@@ -32,7 +32,7 @@ import type { Work } from "../work/index.js";
 import type { Requests } from "./requests.js";
 import { RIPOR_PREVIEWS, applyRipor, riporApprovalCard, runRiporPreview, type RiporPreviewTool } from "./ripor.js";
 import { SHEET_APPLY, SHEET_LABELS, SHEET_PREVIEW, SHEET_TOOLS, applySheet, isSheetTool, runSheetTool } from "./sheetTools.js";
-import { WORK_APPROVALS, WORK_LABELS, WORK_TOOLS, applyWork, isWorkTool, runWorkTool, workCard, workToolAllowed } from "./workTools.js";
+import { WORK_APPROVALS, WORK_LABELS, WORK_PAIRS, WORK_TOOLS, applyWork, isWorkTool, runWorkTool, workCard, workToolAllowed } from "./workTools.js";
 import { GOOGLE_APPROVALS, GOOGLE_LABELS, GOOGLE_TOOLS, applyGoogle, googleCard, googleToolAllowed, isGoogleTool, runGoogleTool } from "./googleTools.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
 
@@ -785,7 +785,7 @@ export const toolDocs = (set: ToolSet): ToolDoc[] => Object.entries(set).map(([n
 /** Las que van juntas: la vista previa, la que pide el permiso y la que concilia un resultado incierto. */
 export function pairsOf(name: string): string[] {
   const writes = APPROVALS[name] ? [name] : Object.keys(APPROVALS).filter((a) => APPROVALS[a].previews.includes(name));
-  return [...(APPROVALS[name]?.previews ?? []), ...writes, ...writes.map((w) => w.replace(/_(apply|send)$/, "_reconcile")).filter((r) => !writes.includes(r))];
+  return [...(APPROVALS[name]?.previews ?? []), ...writes, ...writes.map((w) => w.replace(/_(apply|send)$/, "_reconcile")).filter((r) => !writes.includes(r)), ...(WORK_PAIRS[name] ?? [])];
 }
 
 /** Set de herramientas para el modelo. Las de aprobación no tienen execute: cortan el turno y esperan a la persona. */

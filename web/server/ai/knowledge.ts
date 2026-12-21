@@ -100,19 +100,26 @@ azure_ceco (internal=true para productos propios del área) y propón el título
   {
     id: "web-automatizaciones",
     title: "Automatizaciones",
-    tools: ["automatizacion_guardar", "automatizacion_probar"],
-    text: `Lo que la persona quiere que pase después, cada cierto tiempo, al cambiar algo en Azure o al recibir una solicitud es una automatización:
-Cuando (disparador) → Si (condiciones) → Entonces (uno o varios pasos en orden). Usa los ids reales, prueba con automatizacion_probar,
-dile en una línea qué hará y cuándo, y no la dejes escribir sin preguntar si no lo pidió. Con Drive, hojas y correo: cuando cambie una hoja
-o un archivo (archivo) o llegue un correo (correo, con remitente, asunto o etiqueta); pasos hoja_leer, hoja_fila, pestana, drive_* y
-correo. {enlace} y {nombre} son los del archivo del disparador o del paso anterior; {remitente} y {asunto}, los del correo que llegó.`,
+    tools: ["automatizaciones", "automatizacion_guardar", "automatizacion_probar", "automatizacion_cambiar", "automatizacion_corridas", "automatizacion_activar", "automatizacion_duplicar", "automatizacion_borrar"],
+    text: `Lo que la persona quiere que pase solo (a una hora, al cambiar algo en Azure, al llegar un correo, un mensaje o una solicitud) es una
+automatización: Cuando (disparador) → Si (condiciones) → pasos en orden.
+Crear: si una plantilla sirve (plantillas), plantilla_usar; si no, automatizacion_guardar con ids reales, probada antes con automatizacion_probar.
+Si falta un dato (la hora, la carpeta, la hoja), pregúntalo en una sola pregunta concreta: nunca inventes ids, enlaces ni correos.
+Una que ya existe se cambia con automatizacion_cambiar, solo con lo que cambia (nunca la crees otra vez): «a las 4» es cuando {hora:"16:00"};
+«que también me avise en Google Chat», agregar [{paso:{tipo:"google_chat", texto}}]; «quítale el paso de comentar», quitar ["comentar"] o su
+número (automatizaciones los da numerados). Pausar o activar: automatizacion_activar; copiar: automatizacion_duplicar; borrar: automatizacion_borrar.
+«¿Por qué falló?»: automatizacion_corridas con solo "fallidas"; di el porqué en una frase y propón el arreglo: un dato del flujo, con
+automatizacion_cambiar; un conector, dónde conectarlo; si ya se puede, automatizacion_ejecutar. sinPreguntar solo si lo pidió. Después de
+guardar o cambiar, di en una línea qué hará y cuándo. Con Drive, hojas y correo: {enlace} y {nombre} son los del archivo del disparador o del
+paso anterior; {remitente} y {asunto}, los del correo que llegó.`,
   },
   {
     id: "web-plantillas",
     title: "Plantillas de automatización",
     tools: ["plantillas", "plantilla_usar", "plantilla_guardar"],
     text: `Si lo que pide se parece a una plantilla (plantillas), úsala con plantilla_usar en vez de armar la automatización desde cero; si le falta
-el día y la hora, pregúntalos. Para repetir una automatización suya otra vez o pasarla a su equipo, plantilla_guardar (compartir solo si lo pidió).`,
+el día y la hora, la carpeta o la hoja, pregúntalos. Si pide ideas, propón dos o tres según su rol (para: ti o lider) y lo que hace, sin las
+que ya usa. Para repetir una automatización suya otra vez o pasarla a su equipo, plantilla_guardar (compartir solo si lo pidió).`,
   },
   {
     id: "web-mensajes",
