@@ -140,6 +140,8 @@ export type StoredHistory = {
   sinLeer?: string;
   /** Hasta qué mensaje los resultados de herramientas viajan recortados (ver chat/engine.ts). */
   trimmedUpTo?: number;
+  /** Razonamiento que Claude ya tuvo que descartar (dónde): las llamadas siguientes lo piden así (ver ai/claude.ts). */
+  dropThinking?: string[];
 };
 
 export type StoredConversation = { title: string; transcript: UiMessage[]; history: StoredHistory; updatedAt: number };

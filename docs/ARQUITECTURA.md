@@ -530,6 +530,21 @@ un milisegundo. Con un proveedor de vectores conectado se combinan con los suyos
 Lo que se trajo sigue a la vista y lo nuevo se agrega al final; las reglas viajan en el mensaje que las necesitó. Así el comienzo
 no cambia y el proveedor lo reutiliza. Esto no da permisos: el rol y la aprobación se revisan al ejecutar.
 
+Con los modelos de Claude que atan su razonamiento a la conversación (Sonnet, Opus y Haiku 5.5, Opus 5, Opus 4.8, Fable y
+Mythos; `ai/claudeChat.ts`), cambiar las herramientas o las instrucciones de arriba a mitad de una conversación hace que Anthropic
+rechace la llamada y vuelva a escribir toda la caché. Con ellos:
+
+| Qué | Cómo |
+|---|---|
+| Herramientas | Siempre todas las del rol, en el mismo orden y texto: las de base a la vista; las demás con `defer_loading` |
+| Las que se ponen a la vista | Las que trae `herramientas_buscar`, como `tool_reference` en su resultado; las de cada pedido, en un mensaje de sistema después del mensaje de la persona |
+| Instrucciones | Arriba solo las fijas; lo de la persona (fecha, modo, recuerdos, pendientes, tema) en ese mismo mensaje de sistema, solo si cambió |
+| Historial | Solo crece: nada enviado se reescribe y el razonamiento vuelve tal cual |
+| Si aun así lo rechaza | La llamada se repite una vez descartando el razonamiento que no calza (`drop_block`); la conversación sigue así y queda `ai.razonamiento_descartado` en la auditoría. Pasa, por ejemplo, después de recortar o resumir lo antiguo |
+
+Los demás proveedores reciben solo las herramientas a la vista, como antes; si el plan B de un chat de Claude es otro proveedor,
+recibe lo mismo (`forOtherProvider`).
+
 ## Módulos
 
 ### Núcleo (`agent/lib/`)

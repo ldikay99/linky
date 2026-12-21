@@ -10,7 +10,8 @@ import { MSG } from "../../shared/messages.js";
 import type { ApprovalPart, Attachment, FilePart, StreamEvent, ToolPart, UiMessage, UiPart } from "../../shared/protocol.js";
 import type { Ai } from "../ai/providers.js";
 import { BASE_TOOLS, FIND_TOOL, queryOf, rulesText, select, showOnly, type RulesPart } from "../ai/select.js";
-import { CACHE } from "../ai/claude.js";
+import { CACHE, DROP_BLOCK } from "../ai/claude.js";
+import { boundModel, contextMessage, fixedTools, isContext, shownIn, travels } from "../ai/claudeChat.js";
 import { systemParts } from "../ai/system.js";
 import { activeTopic } from "./topic.js";
 import type { Config } from "../config.js";
@@ -129,7 +130,7 @@ export function trimOldResults(history: StoredHistory): void {
  * Convierte el historial guardado en mensajes del modelo; solo los últimos turnos llevan los bytes de adjuntos. El texto de los
  * adjuntos va marcado como información y cabe en `maxAdjuntos`: lo que no alcanzó queda en `lecturas`, para decírselo a la persona.
  */
-async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal: AbortSignal | undefined, maxAdjuntos: number, lecturas: Lecturas): Promise<ModelMessage[]> {
+async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal: AbortSignal | undefined, maxAdjuntos: number, lecturas: Lecturas, bound: boolean): Promise<ModelMessage[]> {
   const adjuntos: AdjuntoEnviado[] = [];
   // Solo lo posterior al resumen: lo anterior viaja resumido en las instrucciones del sistema.
   trimOldResults(history);
@@ -139,6 +140,8 @@ async function hydrate(history: StoredHistory, deps: Deps, user: UserRow, signal
   const recent = new Set(userIdx.slice(-HYDRATE_LAST_USER_TURNS));
   const out: ModelMessage[] = [];
   for (const [i, m] of msgs.entries()) {
+    // Lo de la persona y las herramientas que se suman (ai/claudeChat.ts): solo con Claude y solo donde Anthropic lo acepta.
+    if (isContext(m) && (!bound || !travels(msgs, i))) continue;
     if (m.role !== "user" || !Array.isArray(m.content)) {
       const old = m.role === "tool" && from + i < (history.trimmedUpTo ?? 0);
       out.push((old ? { ...m, content: (m.content as ToolResult[]).map(trimResult) } : m) as ModelMessage);
@@ -286,6 +289,10 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
       else parts.push({ type: "text", text: delta });
       emit({ type: "text", delta });
     };
+    const gap = () => {
+      const last = parts[parts.length - 1];
+      return last?.type !== "text" || !last.text || last.text.endsWith("\n\n") ? "" : last.text.endsWith("\n") ? "\n" : "\n\n";
+    };
     const pushPart = (part: ToolPart | ApprovalPart | FilePart | Extract<UiPart, { type: "notice" }>) => {
       dirty = true;
       parts.push(part);
@@ -307,7 +314,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
 
     try {
       if (deps.ai.model) {
-        const sink: Sink = { pushText, pushPart, patchTool, patchApproval, replace };
+        const sink: Sink = { pushText, gap, pushPart, patchTool, patchApproval, replace };
         const g = gasto!;
         const v: Vigilancia = { uso, gasto: g, lecturas: { faltan: [], vistos: new Set() } };
         for (let round = 0; (await modelTurn(deps, user, ctx, history, sink, signal, v)) && !signal.aborted; round++) {
@@ -319,7 +326,7 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
         if (g.fin === "length") history.messages.push({ role: "assistant", content: [{ type: "text", text: CORTADA }] });
         for (const n of signal.aborted ? [] : cierre(v, user.id, history)) pushPart(n);
       }
-      else await localTurn(deps, ctx, input, { pushText, pushPart, patchTool, patchApproval, replace });
+      else await localTurn(deps, ctx, input, { pushText, gap, pushPart, patchTool, patchApproval, replace });
     } catch (e) {
       if (!signal.aborted) pushPart({ type: "notice", tone: "error", text: aiErrorMessage(e) });
     } finally {
@@ -350,6 +357,8 @@ export async function runTurn(deps: Deps, user: UserRow, conversationId: string,
 
 type Sink = {
   pushText: (d: string) => void;
+  /** Lo que va antes de un bloque de texto nuevo: nada si es el primero o ya termina en salto de línea. */
+  gap: () => string;
   pushPart: (p: ToolPart | ApprovalPart | FilePart | Extract<UiPart, { type: "notice" }>) => void;
   patchTool: (id: string, patch: Partial<ToolPart>) => void;
   patchApproval: (id: string, patch: Partial<ApprovalPart>) => void;
@@ -361,6 +370,7 @@ const msgSize = (m: unknown) => JSON.stringify(m).length;
 /** Texto plano de mensajes del modelo (para resumir): roles, textos y herramientas usadas, sin bytes de adjuntos. */
 function transcriptOf(messages: unknown[]): string {
   return (messages as Array<{ role: string; content: unknown }>)
+    .filter((m) => m.role !== "system")
     .map((m) => {
       const parts = typeof m.content === "string" ? [{ type: "text", text: m.content }] : ((m.content ?? []) as Array<Record<string, unknown>>);
       const text = parts
@@ -473,18 +483,26 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   // Un documento recién creado aparece en el chat como su tarjeta, junto a la herramienta que lo armó.
   ctx.deliver = (d) => sink.pushPart({ type: "file", file: d.file, format: d.format, version: d.version, ...(d.size ? { pages: d.size } : {}), ...(d.changes ? { changes: d.changes } : {}), ...(d.photo ? { photo: d.photo } : {}) });
   const { fijo, resto } = systemParts({ userName: user.name, today: todayIn(TZ), timeZone: TZ, facts, summary: history.summary, mode: permissionMode, pending, tools: selection.names.filter((n) => !BASE_TOOLS.includes(n)), connections: deps.connections?.(user), topic: activeTopic(history.messages, history.summarizedUpTo ?? 0) });
+  const chat = deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!;
+  // Claude con el razonamiento atado a la conversación (ai/claudeChat.ts): arriba solo lo fijo; lo de la persona y las
+  // herramientas que se suman van en un mensaje de sistema después de su mensaje, solo si cambiaron, y ahí se quedan.
+  const bound = boundModel(chat);
+  if (bound) {
+    const shown = shownIn(history.messages.slice(history.summarizedUpTo ?? 0));
+    const more = selection.tools().filter((n) => !BASE_TOOLS.includes(n) && !shown.tools.has(n));
+    if (more.length || shown.context !== resto) history.messages.push(contextMessage(shown.context === resto ? "" : resto, more));
+  }
   // Lo fijo lleva su marca de caché: de un mensaje a otro (y entre personas del mismo rol) se reutiliza aunque cambie lo demás.
-  const system: SystemModelMessage[] = [
-    { role: "system", content: fijo, providerOptions: CACHE },
-    { role: "system", content: resto },
-  ];
+  const system: SystemModelMessage[] = [{ role: "system", content: fijo, providerOptions: CACHE }, ...(bound ? [] : [{ role: "system" as const, content: resto }])];
   const cabe = Math.max(20_000, gasto.topes.paso - fijo.length - resto.length);
   const vueltas = Math.min(deps.config.ai.maxSteps, gasto.restan);
   const result = streamText({
     // Con el hub: anota el consumo de la persona y, si el principal falla, sigue con otro proveedor conectado.
-    model: showOnly(deps.ai.modelFor?.(user.id, "chat") ?? deps.ai.model!, selection.tools),
+    // Claude: siempre todas las herramientas del rol, igual en cada llamada; los demás, solo las que están a la vista.
+    model: bound ? fixedTools(chat) : showOnly(chat, selection.tools),
     system,
-    messages: await hydrate(history, deps, user, signal, gasto.topes.adjuntos, lecturas),
+    messages: await hydrate(history, deps, user, signal, gasto.topes.adjuntos, lecturas, bound),
+    allowSystemInMessages: bound,
     tools,
     // La que el modelo usó sin tenerla a la vista queda para los pasos siguientes.
     prepareStep: async ({ steps, messages }) => {
@@ -494,19 +512,29 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
       // Lo que se envía de verdad en esta llamada, ya con adjuntos y resultados, cabe en su tope.
       const menos = ajustarPaso(messages, cabe);
       if (menos?.textos) lecturas.corto = true;
-      return menos ? { messages: menos.messages } : undefined;
+      // Si un paso ya tuvo que descartar razonamiento, los siguientes lo piden así: no vuelve a rechazarse.
+      const drop = bound && Boolean(history.dropThinking?.length || steps.some((s) => droppedIn(s.providerMetadata).length));
+      return menos || drop ? { ...(menos ? { messages: menos.messages } : {}), ...(drop ? { providerOptions: DROPPING } : {}) } : undefined;
     },
     maxOutputTokens: gasto.topes.salida,
     // Claude: la conversación también queda en caché, para el paso siguiente y el próximo mensaje (los demás lo ignoran).
-    providerOptions: CACHE,
+    // Si en esta conversación ya hubo que descartar razonamiento que no calzaba, se sigue pidiendo así (ver ai/claude.ts).
+    providerOptions: bound && history.dropThinking?.length ? DROPPING : CACHE,
     stopWhen: [stepCountIs(vueltas), () => gasto.agotado],
     abortSignal: signal,
   });
   const approvalCalls: Array<{ toolCallId: string; toolName: string; input: Record<string, unknown> }> = [];
+  // Lo que dice antes y después de una herramienta son párrafos aparte, aunque la herramienta no se muestre.
+  let block = false;
   for await (const part of result.fullStream) {
     switch (part.type) {
+      case "text-start":
+        block = true;
+        break;
       case "text-delta":
-        sink.pushText(part.text);
+        if (!part.text) break;
+        sink.pushText(block ? `${sink.gap()}${part.text}` : part.text);
+        block = false;
         break;
       case "tool-call":
         // La búsqueda interna de herramientas no le dice nada a la persona.
@@ -532,6 +560,7 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
         break;
       case "finish-step":
         gasto.paso(part.finishReason, part.usage);
+        if (bound) await noteDropped(deps, user, history, part.providerMetadata);
         break;
       case "error":
         throw part.error instanceof Error ? part.error : new Error(String(part.error));
@@ -583,6 +612,28 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
   }
   return !waiting;
 }
+
+/**
+ * Anthropic descartó razonamiento que ya no calzaba con la conversación (la red de seguridad de ai/claude.ts): desde ahí
+ * la conversación sigue pidiéndolo así y queda en el registro.
+ */
+async function noteDropped(deps: Deps, user: UserRow, history: StoredHistory, meta: unknown): Promise<void> {
+  // Mientras siga en el historial, el mismo bloque se descarta en cada llamada: se registra una vez.
+  const known = new Set(history.dropThinking ?? []);
+  const fresh = [...new Set(droppedIn(meta).map((d) => d.path ?? "?"))].filter((p) => !known.has(p));
+  if (!fresh.length) return;
+  history.dropThinking = [...known, ...fresh].slice(-50);
+  await deps.store.audit(user.id, "ai.razonamiento_descartado", `${fresh.length} bloque(s) desde ${fresh[0]}`).catch(() => undefined);
+}
+
+/** Los bloques que Anthropic descartó porque lo de antes cambió (no los de un cambio de modelo, que son normales). */
+function droppedIn(meta: unknown): Array<{ path?: string }> {
+  const list = (meta as { anthropic?: { inputTransformations?: unknown } } | undefined)?.anthropic?.inputTransformations;
+  return Array.isArray(list) ? (list as Array<{ type?: string; reason?: string; path?: string }>).filter((t) => t.type === "thinking_dropped" && t.reason === "prefix_binding_mismatch") : [];
+}
+
+/** Las opciones de Claude en una conversación que ya tuvo que descartar razonamiento. */
+const DROPPING = { anthropic: { ...CACHE.anthropic, thinking: DROP_BLOCK } };
 
 /** Revisa el texto que de verdad se va a escribir: el de la vista previa guardada, completo, y no el resumen de la tarjeta. */
 async function revisarEscritura(uso: Uso, tool: string, input: Record<string, unknown>, ctx: ToolContext, shown: unknown, consulta = false) {

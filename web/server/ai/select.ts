@@ -6,7 +6,8 @@
  * Todo se agrega y nada se quita: lo que se trajo sigue a la vista, y las reglas viajan en el mensaje que las necesitó (parte
  * `rules`), no en las instrucciones. Así el comienzo se repite igual de un mensaje a otro y el proveedor lo reutiliza.
  * Esto no da permisos: el rol y la aprobación se revisan al ejecutar (linky/tools.ts).
- * Con Claude, el comienzo se marca para su caché (ver showOnly y ai/claude.ts); los demás proveedores lo reutilizan solos.
+ * Con Claude, el comienzo se marca para su caché (ver showOnly y ai/claude.ts); los demás proveedores lo reutilizan solos. Los
+ * modelos de Claude que atan su razonamiento a la conversación reciben siempre todas las herramientas (ai/claudeChat.ts).
  */
 import { cosineSimilarity, embedMany, wrapLanguageModel, type EmbeddingModel, type LanguageModel } from "ai";
 import { tokens } from "../memory/terms.js";

@@ -4,6 +4,7 @@
  * Un adjunto que el proveedor de respaldo no lee directo se le pasa como un aviso de texto (no rompe la llamada).
  */
 import type { LanguageModelV4, LanguageModelV4CallOptions, LanguageModelV4Prompt, LanguageModelV4StreamPart, LanguageModelV4Usage } from "@ai-sdk/provider";
+import { forOtherProvider } from "./claudeChat.js";
 
 /** connection y name: la conexión del panel que la ofrece (varias pueden ser del mismo proveedor). */
 export type Candidate = { provider: string; modelId: string; connection?: string; name?: string; model: LanguageModelV4; reads: (mediaType: string) => boolean };
@@ -42,7 +43,11 @@ async function capped<T>(opts: LanguageModelV4CallOptions, run: (o: LanguageMode
 export function failoverModel(chain: Candidate[], onUsage: UsageSink, onFail?: (c: Candidate, e: unknown) => void): LanguageModelV4 {
   if (!chain.length) throw new Error("Sin modelos.");
   const first = chain[0];
-  const options = (c: Candidate, opts: LanguageModelV4CallOptions, i: number): LanguageModelV4CallOptions => (i === 0 ? opts : { ...opts, prompt: adaptPrompt(opts.prompt, c.reads) });
+  // Un chat de Claude con herramientas fijas (ai/claudeChat.ts) llega a otro proveedor con lo que ese espera.
+  const options = (c: Candidate, opts: LanguageModelV4CallOptions, i: number): LanguageModelV4CallOptions => {
+    const own = c.model.provider.startsWith("anthropic") ? opts : forOtherProvider(opts);
+    return i === 0 ? own : { ...own, prompt: adaptPrompt(own.prompt, c.reads) };
+  };
   return {
     specificationVersion: "v4",
     provider: first.model.provider,
