@@ -284,6 +284,7 @@ const DEFINITIONS: ToolDef[] = [
       "Propuesta para gestionar Azure en una sola aprobación: una lista de acciones sobre HU, Tasks y sprints. No escribe nada; muestra 'mostrarAlUsuario' y 'avisos', resuelve 'blockers', y aplica con azure_manage_apply. " +
       "Acciones (cada una es {accion, …}): " +
       "crear_hu {titulo, descripcion, persona, sprint, etiquetas, campos, feature (Feature padre), como (HU de ejemplo), tasks:[{titulo, descripcion, persona, dia, estimado, campos}]}; " +
+      "con ceco (y servicio: nombre o parte de su Feature) titulo es el tema: el título con el formato de sus HU, el consecutivo, la Feature y la etiqueta del líder salen de Azure (consecutivo y tipo solo si la persona los fija); una acción crear_hu por HU, todas en el mismo preview; " +
       "crear_task {hu, titulo, descripcion, persona, dia, estimado, campos} o {hu, tasks:[…]}; " +
       "clonar {ids, titulo, sprint, persona, con_tasks}; " +
       "cambiar {ids, titulo, descripcion, persona, estado, sprint, hu, dia, estimado, hechas, etiquetas, quitar_etiquetas, campos, comentario, con_tasks}: solo lo que cambia; sirve para refinar, asignar, entregar, cerrar, mover de sprint o de HU; " +

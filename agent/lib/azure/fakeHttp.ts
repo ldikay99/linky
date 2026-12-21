@@ -229,7 +229,9 @@ export const DEMO_ITERATIONS = [
   { name: "Sprint 12", start: "2026-11-16", finish: "2026-12-04" },
 ];
 
-export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name: string; start: string; finish: string }> } = {}): FakeAzure {
+/** `identities`: más personas de la organización (las encuentra la búsqueda de identidades por nombre o correo). */
+export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name: string; start: string; finish: string }>; identities?: Array<{ displayName: string; mail: string }> } = {}): FakeAzure {
+  const people = [...IDENTITIES, ...(opts.identities ?? []).map((p, i) => ({ id: `7d1f6a52-0000-4000-8000-${String(0xb000 + i).padStart(12, "0")}`, providerDisplayName: p.displayName, properties: { Mail: { $value: p.mail } } }))];
   const iterations = (opts.iterations ?? DEMO_ITERATIONS).map((i) => ({ ...i }));
   const org = (opts.org ?? DEMO_ORG).replace(/\/$/, "");
   const orgPath = new URL(org).pathname.replace(/\/$/, "");
@@ -271,7 +273,7 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
     if (url.hostname.startsWith("vssps.")) {
       if (url.pathname.endsWith("/_apis/identities")) {
         const q = (url.searchParams.get("filterValue") ?? "").toLowerCase();
-        const value = IDENTITIES.filter((i) => i.providerDisplayName.toLowerCase() === q || i.properties.Mail.$value.toLowerCase() === q);
+        const value = people.filter((i) => i.providerDisplayName.toLowerCase() === q || i.properties.Mail.$value.toLowerCase() === q);
         return json({ count: value.length, value });
       }
       return json({ message: "no encontrado" }, 404);

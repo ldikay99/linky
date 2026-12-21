@@ -29,6 +29,10 @@ Con eso:
 - **En Azure**, puede escribir en lo asignado a él, en lo que lleva su etiqueta («todos los que lo etiquetan están a
   su cargo») y en lo asignado al correo (o la cuenta en Azure) de una persona de su equipo. Lo que crea va para él, para alguien a su cargo o
   con su etiqueta.
+- **HU para alguien que no usa Linky.** La persona se busca en Azure por su correo o su nombre; si no aparece, se dice y no
+  se crea. Con el formato del área, la HU lleva la etiqueta de líder que traen las HU de esa persona (o las del servicio):
+  si es la de otro líder, la vista previa lo dice y no la crea, salvo que el líder pida que vaya con la suya. Las etiquetas
+  que salen de Azure no amplían lo que puede escribir: eso lo deciden su etiqueta en Linky y su equipo.
 
 El equipo de un admin son todas las personas activas, sin ponérselas a cargo. Al pasar un líder a usuario, su equipo queda
 sin líder y él sin etiqueta.

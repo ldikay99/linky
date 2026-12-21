@@ -89,6 +89,41 @@ asignar, mover de sprint o de HU, entregar, cerrar, y crear, cambiar o borrar sp
 - Cierres, asignaciones a otras personas y sprints son de líder, admin u owner. Crear y clonar HU, también de quien tiene
   «Puedo crear HU» en ese proyecto. A los demás se les ofrece enviarle la solicitud a su líder.
 
+## HU con el formato del área
+
+Un líder la pide para alguien de su equipo («créale a <correo> una HU de <tema> en el CECO <x>»), aunque esa persona nunca
+haya entrado a Linky; quien tiene «Puedo crear HU», para sí. Varias HU (una lista pegada) son varias acciones `crear_hu` en
+el mismo preview.
+
+```bash
+npm run linky -- azure manage preview --actions '[{"accion":"crear_hu","titulo":"<tema>","descripcion":"<qué se necesita>","ceco":"<CECO>","persona":"<correo>","servicio":"<parte del nombre de su Feature>"}]'
+```
+
+Con `ceco` (o `servicio`, `tipo`, `consecutivo`, o un título que ya trae el formato), `titulo` es el tema y lo demás sale de
+las HU que el proyecto ya tiene en Azure (`agent/lib/azure/huArea.ts`); nada del área está escrito en el código:
+
+- **Formato**: si la mayoría de sus HU se titulan `HU_<consecutivo>_<código de servicio>_<CECO>_<NOMBRE>`, la nueva
+  también, con los mismos dígitos y el nombre en mayúsculas si así lo escriben.
+- **Feature**: la del `servicio` (nombre o parte, sin tildes; con empate se pregunta) entre las abiertas de la carpeta de
+  sprints del año; sin `servicio`, aquella donde la persona tiene la mitad o más de sus HU recientes, dicho en los avisos.
+- **Código de servicio**: el que usan las HU de esa Feature (cada Feature usa uno). Si aún no tiene HU, `tipo`.
+- **Consecutivo**: la HU del mismo tema (mismo código, CECO y nombre, sin el «- S<n>» del sprint) conserva su número; un
+  tema nuevo lleva el siguiente al más alto de ese código en la carpeta de sprints del año, y otra HU nueva del mismo
+  preview, el que sigue. En Azure los números se repiten entre temas distintos, así que va en avisos para que la persona lo
+  confirme o fije otro (`consecutivo`).
+- **Etiqueta del líder**: la que más llevan las HU de esa persona en ese servicio, luego sus HU, luego las del servicio y,
+  sin ninguna, la que nombra a quien lleva la Feature; si no hay, la del líder que la pide. Es etiqueta de líder la del
+  administrador o la que nombra a quien lleva una Feature o crea HU del proyecto. Se suman las que repite la mayoría de las
+  HU del servicio, o de ese código y CECO (p. ej. el código de servicio o la del proyecto del cliente).
+- **Sprint** actual, **área** y **campos obligatorios**: los que repiten las HU del servicio. Un texto obligatorio solo se
+  hereda si es una marca corta que el equipo pone en temas distintos (p. ej. «Refinar!»); el contenido de otra HU no.
+- **Persona**: se busca en Azure por correo o nombre; si no está, se dice. Para un líder, si sus HU llevan la etiqueta de
+  otro líder, el preview lo dice y no la crea, salvo que pida que vaya con la suya.
+
+Lo que no se pueda deducir (CECO, servicio, código, descripción u otro obligatorio) sale en `blockers`: se pregunta y se
+repite el preview. Sin `ceco` en un proyecto con ese formato, la HU no se bloquea y el aviso explica cómo se arma.
+Pendiente: el work item de revisión por pares (cada persona tiene un par) no se crea todavía.
+
 ## «Puedo crear HU»
 
 Quien en Azure sí puede crear sus HU en un proyecto lo activa por proyecto y desde ahí crea, clona y refina sus HU sin

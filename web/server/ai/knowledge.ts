@@ -89,6 +89,19 @@ por qué. Para crear o clonar HU, refinar, asignar, mover, cerrar o cambiar spri
 pedido juntas y luego azure_manage_apply.`,
   },
   {
+    id: "web-hu",
+    title: "Crear HU para alguien del equipo o para uno mismo",
+    tools: ["azure_manage_preview"],
+    text: `Una HU nueva es crear_hu en azure_manage_preview: una acción por HU y todas en el mismo preview (una lista pegada son varias
+acciones). Con ceco, titulo es solo el tema y Linky arma lo demás desde las HU que el área ya tiene en Azure: el título en su
+formato, el consecutivo, la Feature del servicio, el sprint actual, la etiqueta del líder y los campos que el equipo repite.
+persona es el correo o el nombre de quien la va a trabajar, aunque nunca haya entrado a Linky: se busca en Azure. servicio
+(el nombre o parte del nombre de su Feature) va si la persona lo dijo; si no, Linky propone el de sus HU anteriores.
+consecutivo y tipo solo si la persona los fija. Lo que Azure no deja deducir sale en blockers (CECO, servicio, código,
+descripción u otro campo obligatorio): pregúntalo tal cual y repite el preview. Los avisos (consecutivo propuesto, servicio
+deducido, HU con el mismo título) se le muestran antes de su sí.`,
+  },
+  {
     id: "web-reglas",
     title: "Reglas del área sobre el sprint",
     tools: ["report_rules", "report_team_review", "azure_task_target"],

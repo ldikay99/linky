@@ -11,11 +11,12 @@ import { isYmd, shiftYmd } from "../planning/dates.js";
 import { sha256Hex } from "../security/hash.js";
 import { errorLine } from "../security/redact.js";
 import type { LinkyProfile, ProcessMeta } from "../types.js";
-import { areaCecoFromProject, checkHuTitle } from "./ceco.js";
+import { areaCecoFromProject, checkHuTitle, parseHuTitle } from "./ceco.js";
 import { childWorkItemIds, createHttpAzureClient, type WorkItem } from "./client.js";
 import { identityOf, isHu, meOf, phaseOf, type Phase } from "./explore.js";
 import { pickWritableFields } from "./fields.js";
-import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader } from "./http.js";
+import { buildHuTitle, cecoCode, consecutiveFor, conventionOf, huName, leaderTagFor, leaderTagsOf, matchFeature, serviceCodeOf, serviceTagsOf, topicKey, usualFeature, type FeatureRef, type HuRef } from "./huArea.js";
+import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader, type WorkItemFields } from "./http.js";
 import { assigneeOf, canClose, canCreateHu, outOfScope, samePerson, teamTagOf, writeProblem, type Identity, type WriteScope } from "./scope.js";
 import { DELIVERY_DATE_REF, fieldYmd, isBusinessDay, START_DATE_REF, startDateAt, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
 import { deliveryField } from "./taskRules.js";
@@ -47,6 +48,17 @@ export type Action = {
   hu?: number;
   /** Feature bajo la que va una HU nueva. */
   feature?: number;
+  /**
+   * Formato del área (huArea.ts). CECO de la HU («421» o «421 - PROYECTO BALÚ»): con él, `titulo` es el tema y el título se
+   * arma como las HU del proyecto, con su consecutivo, la Feature del servicio y la etiqueta del líder.
+   */
+  ceco?: string;
+  /** Servicio: nombre o parte del nombre de su Feature, o su id. Sin él, la Feature donde la persona suele tener sus HU. */
+  servicio?: string;
+  /** Código de servicio del título (dos letras) si la Feature aún no tiene HU que lo digan. */
+  tipo?: string;
+  /** Consecutivo del título, si la persona lo fija; sin él, se propone. */
+  consecutivo?: number;
   etiquetas?: string[];
   quitar_etiquetas?: string[];
   /** Otros campos por su nombre visible o su referencia. */
@@ -121,6 +133,22 @@ const splitTags = (v: unknown) => String(v ?? "").split(";").map((t) => t.trim()
 const pending = (f: Phase) => f === "planeado" || f === "en_curso";
 const asHtml = (s: string) => (/<\w+[^>]*>/.test(s) ? s : textToHtml(s));
 const str = (v: unknown) => String(v ?? "");
+
+/** Texto corto que se repite en items de temas distintos (una marca del equipo, no el contenido de uno de ellos). */
+export function placeholderOf(refs: WorkItem[], ref: string): { value: unknown; n: number } | undefined {
+  const by = new Map<string, { value: unknown; n: number; topics: Set<string> }>();
+  for (const r of refs) {
+    const v = r.fields[ref];
+    if (v === undefined || v === null || v === "" || plainText(v).length > 40) continue;
+    const k = JSON.stringify(v);
+    const e = by.get(k) ?? { value: v, n: 0, topics: new Set<string>() };
+    e.n++;
+    e.topics.add(topicKey(parseHuTitle(str(r.fields[REF.title]))?.resto ?? str(r.fields[REF.title])));
+    by.set(k, e);
+  }
+  const best = [...by.values()].filter((e) => e.topics.size >= 2).sort((a, b) => b.n - a.n)[0];
+  return best && { value: best.value, n: best.n };
+}
 
 export function hashManage(p: ManagePreview): string {
   const { snapshotHash: _omit, ...rest } = p;
@@ -320,8 +348,12 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     const has = (r: string) => m.fields.some((f) => f.referenceName === r);
     return { ...(has(START_DATE_REF) ? { [START_DATE_REF]: startDateAt(day) } : {}), ...(has(TARGET_DATE_REF) ? { [TARGET_DATE_REF]: targetDateAt(day) } : {}) };
   };
-  /** Lo que un líder deja a alguien de su equipo lleva su etiqueta: así lo sigue viendo. `forTeam`: es para su equipo aunque no se sepa su cuenta. */
-  const withTeamTag = (who: Identity | null, tags: string[], forTeam = false) => {
+  /**
+   * Lo que un líder deja a alguien de su equipo lleva su etiqueta: así lo sigue viendo. `forTeam`: es para su equipo aunque no
+   * se sepa su cuenta. `leaders`: si ya lleva una de estas etiquetas de líder, no se le suma otra.
+   */
+  const withTeamTag = (who: Identity | null, tags: string[], forTeam = false, leaders: string[] = []) => {
+    if (tags.some((t) => leaders.some((l) => plain(l) === plain(t)))) return tags;
     const tag = scope?.role === "lider" ? teamTagOf(scope, me) : undefined;
     const atMyCharge = forTeam || (who?.uniqueName && scope?.team.some((e) => plain(e) === plain(who.uniqueName!)));
     return tag && atMyCharge && !tags.some((t) => plain(t) === plain(tag)) ? [...tags, tag] : tags;
@@ -384,16 +416,18 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
   const tasksUnder = async (hu: WorkItem | undefined, like?: number) => (await readAll([...(like ? [like] : []), ...(hu ? childWorkItemIds(hu).slice(0, 6) : [])])).filter((x) => !isHu(typeOf(x)));
 
   /** Arma un item nuevo. Lo obligatorio que nadie indicó sale de lo que su equipo ya usa (y el preview lo dice). */
-  const create = async (c: { project: string; type: string; fields: Record<string, unknown>; refs: WorkItem[]; parentId?: number; parentStep?: number; verbo?: string }): Promise<number> => {
+  const create = async (c: { project: string; type: string; fields: Record<string, unknown>; refs: WorkItem[]; parentId?: number; parentStep?: number; verbo?: string; origen?: string[] }): Promise<number> => {
     const m = await meta(c.project, c.type);
     const title = str(c.fields[REF.title]);
     const desired = Object.fromEntries(Object.entries(c.fields).filter(([, v]) => v !== undefined && v !== null && v !== ""));
     const heredado: string[] = [];
     for (const f of m.fields) {
       if (!f.required || f.readOnly || desired[f.referenceName] !== undefined || f.defaultValue != null || /^System\./.test(f.referenceName) || /date/i.test(f.type)) continue;
-      const common = mostCommon(c.refs, f.referenceName);
-      // Un texto libre solo se hereda si el equipo repite el mismo (p. ej. un «por refinar»): el de otra HU no es de esta.
-      if (!common || (!f.allowedValues?.length && /string|html|plain/i.test(f.type) && common.n < 2)) continue;
+      // Un texto libre solo se hereda si es una marca corta que el equipo repite en temas distintos (p. ej. «Refinar!»): el
+      // contenido de otra HU, o el de sus copias de un sprint a otro, no es de esta.
+      const free = !f.allowedValues?.length && /string|html|plain/i.test(f.type);
+      const common = free ? placeholderOf(c.refs, f.referenceName) : mostCommon(c.refs, f.referenceName);
+      if (!common) continue;
       desired[f.referenceName] = common.value;
       heredado.push(`${f.name}: ${clip(plainText(common.value), 60)}`);
     }
@@ -414,12 +448,13 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
       typeof hours === "number" ? `${hours} h estimadas` : "",
       picked.applied[REF.tags] ? `etiquetas ${str(picked.applied[REF.tags])}` : "",
       heredado.length ? `como las demás del equipo: ${heredado.join(", ")}` : "",
+      ...(c.origen ?? []),
     ].filter(Boolean);
     steps.push({ kind: "create", project: c.project, type: c.type, fields: picked.applied, parentId: c.parentId, parentStep: c.parentStep, resumen: `${c.parentStep !== undefined ? "↳ " : ""}${c.verbo ?? "Crear"} ${isHu(c.type) ? "HU" : c.type} «${title}»: ${details.join(", ")}` });
     return steps.length - 1;
   };
 
-  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[]; forTeam?: boolean }, porDefecto: Identity | null) => {
+  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[]; forTeam?: boolean; lideres?: string[] }, porDefecto: Identity | null) => {
     const title = t.titulo?.trim();
     if (!title) throw new Blocked("Cada Task necesita su título.");
     texts([["El título", title], ["La descripción", t.descripcion]]);
@@ -441,7 +476,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
         [REF.assigned]: who ? account(who) : undefined,
         [REF.iteration]: hu.path,
         [REF.area]: hu.area,
-        [REF.tags]: withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], hu.forTeam).join("; "),
+        [REF.tags]: withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], hu.forTeam, hu.lideres).join("; "),
         [REF.estimate]: t.estimado,
         ...dayFields(m, day, sprint, `«${clip(title, 60)}»`),
         ...otherFields(m, t.campos),
@@ -562,43 +597,222 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     return { item, hu, closes };
   };
 
+  // ---------- HU con el formato del área (huArea.ts): lo que sus HU en Azure dicen ----------
+
+  const HU_FIELDS = [REF.title, REF.iteration, REF.tags, REF.assigned, "System.CreatedBy", REF.parent, REF.type];
+  const chunks = (ids: number[]) => Array.from({ length: Math.ceil(ids.length / 200) }, (_, i) => ids.slice(i * 200, (i + 1) * 200));
+  const batch = async (ids: number[], fields: string[]) => {
+    const rows = new Map((await mapLimited(chunks(ids), (p) => az.workItemsBatch(p, fields))).flat().map((w) => [w.id, w] as const));
+    return ids.flatMap((id) => (rows.has(id) ? [rows.get(id)!] : [])) as WorkItemFields[];
+  };
+  const huRefs = async (ids: number[]): Promise<HuRef[]> =>
+    (await batch(ids, HU_FIELDS))
+      .filter((w) => isHu(str(w.fields[REF.type])))
+      .map((w) => ({
+        id: w.id,
+        title: str(w.fields[REF.title]),
+        iteration: str(w.fields[REF.iteration]),
+        tags: splitTags(w.fields[REF.tags]),
+        assigned: assigneeOf(w.fields[REF.assigned]),
+        createdBy: assigneeOf(w.fields["System.CreatedBy"]),
+        parent: Number(w.fields[REF.parent]) || undefined,
+      }));
+  /** HU de una consulta (clave: «tope\nWIQL»), de la más nueva a la más vieja. */
+  const husWhere = once(async (key: string) => {
+    const i = key.indexOf("\n");
+    const ids = await az.wiqlIds(key.slice(i + 1), Number(key.slice(0, i))).catch(() => [] as number[]);
+    return huRefs(ids.sort((x, y) => y - x));
+  });
+  const huQuery = (project: string, type: string, more = "") => `SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = ${quote(type)}${more} ORDER BY [System.Id] DESC`;
+  const recentHus = (project: string, type: string) => husWhere(`60\n${huQuery(project, type)}`);
+  const personHus = (project: string, type: string, who: Identity | null) => (who?.uniqueName ? husWhere(`40\n${huQuery(project, type, ` AND [System.AssignedTo] = ${quote(who.uniqueName)}`)}`) : Promise.resolve([] as HuRef[]));
+  const codeHus = (project: string, type: string, folder: string, tipo: string) =>
+    husWhere(`2000\n${huQuery(project, type, ` AND [System.IterationPath] UNDER ${quote(folder)} AND [System.Title] CONTAINS ${quote(`_${tipo}_`)}`)}`);
+  const featureHus = once(async (id: number) => huRefs(childWorkItemIds(await read(id)).slice(0, 40)));
+  /** Features abiertas del proyecto: cada una es un servicio. */
+  const featuresOf = once(async (project: string): Promise<Array<FeatureRef & { iteration: string }>> => {
+    const ids = await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = 'Feature' ORDER BY [System.Id] DESC`, 300).catch(() => [] as number[]);
+    const [rows, cats] = await Promise.all([batch(ids, [REF.title, REF.state, REF.assigned, REF.iteration]), az.stateCategories(project, "Feature").catch(() => new Map<string, string>())]);
+    return rows
+      .filter((w) => !["Completed", "Removed"].includes(cats.get(str(w.fields[REF.state])) ?? ""))
+      .map((w) => ({ id: w.id, title: str(w.fields[REF.title]), owner: assigneeOf(w.fields[REF.assigned]), iteration: str(w.fields[REF.iteration]) }));
+  });
+  /** Las Features de la carpeta de sprints de la HU (las del año); si ninguna está ahí, todas. */
+  const featuresIn = async (project: string, folder: string) => {
+    const all = await featuresOf(project);
+    const here = all.filter((f) => plain(f.iteration) === plain(folder) || plain(f.iteration).startsWith(`${plain(folder)}\\`));
+    return here.length ? here : all;
+  };
+  const listFeatures = (fs: FeatureRef[]) => fs.slice(0, 20).map((f) => `#${f.id} ${f.title}`).join(", ");
+  const topCodes = (hus: HuRef[], part: "codigo" | "tipo") => {
+    const n = new Map<string, number>();
+    for (const h of hus) {
+      const c = parseHuTitle(h.title)?.[part];
+      if (c) n.set(c, (n.get(c) ?? 0) + 1);
+    }
+    return [...n].sort((x, y) => y[1] - x[1]).slice(0, 4).map(([c, k]) => `${c} (${k})`).join(", ");
+  };
+  /** Consecutivos ya usados en esta misma propuesta, por proyecto y código: dos HU nuevas no llevan el mismo. */
+  const reservados = new Map<string, Set<number>>();
+  /** Etiquetas de líder que ya conoce Linky: las del administrador, la del rol y la del perfil. */
+  const knownLeaderTags = () => [...(scope?.leaderTags ?? []), ...(scope?.tags ?? []), ...(scope ? [teamTagOf(scope, me)] : []), ctx.profile?.responsibility?.responsibleTag].filter((t): t is string => Boolean(t?.trim()));
+
+  type AreaPlan = { title: string; feature?: number; tags: string[]; leaderTag?: string; leaderOrigen?: string; origen: string[]; lideres: string[] };
+  /**
+   * Arma la HU como las del área: con `ceco`, `servicio`, `tipo` o `consecutivo` (o un título que ya trae el formato), el
+   * título, la Feature, el código de servicio, el consecutivo y las etiquetas salen de sus HU en Azure. Lo que no se pueda
+   * deducir bloquea si se pidió el formato; con solo un título con formato, queda en avisos.
+   */
+  const areaHu = async (a: Action, c: { project: string; type: string; title: string; who: Identity | null; sprint: Iteration }): Promise<AreaPlan | null> => {
+    const parsed = parseHuTitle(c.title);
+    const explicit = Boolean(a.ceco?.trim() || a.servicio?.trim() || a.tipo?.trim() || a.consecutivo !== undefined);
+    const recent = await recentHus(c.project, c.type);
+    if (!explicit && !parsed) {
+      const conv = conventionOf(recent.map((h) => h.title));
+      if (conv.formato) avisos.push(`Las HU de ${c.project} se titulan como «${conv.ejemplo}»: con su CECO, Linky arma el título de «${clip(c.title, 60)}» con su consecutivo, la Feature del servicio y la etiqueta del líder.`);
+      return null;
+    }
+    const label = clip(c.title, 60);
+    const missing: string[] = [];
+    const origen: string[] = [];
+    const folder = c.sprint.parent ?? c.sprint.path;
+    const [features, mine] = await Promise.all([featuresIn(c.project, folder), personHus(c.project, c.type, c.who)]);
+    const tipoAsked = a.tipo?.trim().toUpperCase() || parsed?.tipo;
+    if (tipoAsked && !/^[A-Z]{2}$/.test(tipoAsked)) throw new Blocked(`«${a.tipo}» no es un código de servicio: son dos letras${topCodes(recent, "tipo") ? `, como ${topCodes(recent, "tipo")}` : ""}.`);
+
+    let feature: FeatureRef | undefined;
+    if (a.feature) {
+      const f = await read(a.feature);
+      feature = { id: a.feature, title: str(f.fields[REF.title]), owner: assigneeOf(f.fields[REF.assigned]) };
+    } else if (a.servicio?.trim()) {
+      // Primero entre las del año; si ninguna calza, entre todas las abiertas.
+      let m = matchFeature(features, a.servicio);
+      if (!m.opciones.length) m = matchFeature(await featuresOf(c.project), a.servicio);
+      if (!m.feature) {
+        throw new Blocked(
+          m.opciones.length > 1
+            ? `«${a.servicio}» calza con varias Features de ${c.project}: ${listFeatures(m.opciones)}. ¿Cuál es?`
+            : `Ninguna Feature abierta de ${c.project} es «${a.servicio}». Las abiertas: ${listFeatures(features) || "ninguna"}.`,
+        );
+      }
+      feature = m.feature;
+    } else {
+      const u = usualFeature(mine, features, tipoAsked);
+      if (u) {
+        feature = u.feature;
+        avisos.push(`«${label}» va bajo #${u.feature.id} ${u.feature.title}, donde ${nameOf(c.who)} tiene ${u.n} de sus últimas ${u.de} HU: si es de otro servicio, dilo.`);
+      } else missing.push(`el servicio (su Feature${features.length ? `: ${listFeatures(features)}` : ""})`);
+    }
+
+    const servicio = feature ? await featureHus(feature.id) : [];
+    const code = serviceCodeOf(servicio);
+    if (tipoAsked && code && code.tipo !== tipoAsked) avisos.push(`Las HU de ${feature!.title} usan el código ${code.tipo} y «${label}» lleva ${tipoAsked}.`);
+    const tipo = tipoAsked ?? code?.tipo;
+    if (!tipo && feature) missing.push(`el código de servicio (las HU de ${feature.title} aún no lo traen${topCodes(recent, "tipo") ? `; en el proyecto se usan ${topCodes(recent, "tipo")}` : ""})`);
+    if (a.ceco?.trim() && !cecoCode(a.ceco)) throw new Blocked(`«${a.ceco}» no trae un CECO de tres dígitos (p. ej. el ${topCodes(mine, "codigo").split(" ")[0] || "de sus HU"}).`);
+    const ceco = cecoCode(a.ceco) ?? parsed?.codigo;
+    if (!ceco) missing.push(`el CECO${topCodes(mine, "codigo") ? ` (sus HU recientes usan ${topCodes(mine, "codigo")})` : ""}`);
+    if (missing.length) {
+      const msg = `Para «${label}» falta ${missing.join(" y ")}.`;
+      if (explicit) throw new Blocked(msg);
+      avisos.push(msg);
+    }
+
+    let title = c.title;
+    let hus: HuRef[] = [];
+    if (tipo && ceco && (explicit || !parsed)) {
+      const conv = conventionOf((servicio.length >= 3 ? servicio : recent).map((h) => h.title));
+      hus = await codeHus(c.project, c.type, folder, tipo);
+      const nombre = parsed ? parsed.resto : huName(c.title.replace(/^HU\s*(de|:|-)?\s+/i, ""), conv);
+      const key = `${c.project}\n${tipo}`;
+      const used = reservados.get(key) ?? new Set<number>();
+      let cons: { numero: number; razon: string; continua?: number };
+      if (a.consecutivo !== undefined) {
+        if (!Number.isInteger(Number(a.consecutivo)) || Number(a.consecutivo) < 0) throw new Blocked(`El consecutivo de «${label}» va como número entero.`);
+        cons = { numero: Number(a.consecutivo), razon: "el que indicaste" };
+      } else if (parsed && /^\d+$/.test(parsed.numero)) cons = { numero: Number(parsed.numero), razon: "el del título" };
+      else cons = consecutiveFor({ hus, tipo, ceco, nombre, carpeta: last(folder), reservados: used });
+      if (!cons.continua) used.add(cons.numero);
+      reservados.set(key, used);
+      title = buildHuTitle(conv, cons.numero, tipo, ceco, nombre);
+      if (a.consecutivo === undefined && !parsed) avisos.push(`«${clip(title, 70)}»: consecutivo ${String(cons.numero).padStart(conv.digitos, "0")}, ${cons.razon}. En el área hay números repetidos entre HU: confírmalo o di otro.`);
+      const known = new Set([...hus, ...recent, ...mine, ...servicio].flatMap((h) => parseHuTitle(h.title)?.codigo ?? []));
+      if (!known.has(ceco) && ceco !== areaCecoFromProject(c.project)) avisos.push(`El CECO ${ceco} de «${clip(title, 70)}» no aparece en otras HU de ${c.project}: confírmalo.`);
+    }
+    if (feature) origen.push(`Feature #${feature.id} ${feature.title}${code ? ` (código ${code.tipo})` : ""}`);
+
+    const lideres = leaderTagsOf([...recent, ...servicio, ...mine], features, knownLeaderTags());
+    const given = a.etiquetas ?? [];
+    const hasLeader = given.some((t) => lideres.some((l) => plain(l) === plain(t)));
+    const lt = hasLeader ? undefined : leaderTagFor({ candidatas: lideres, persona: mine, servicio, feature });
+    // El código de otro servicio no es etiqueta de este.
+    const seen = [...hus, ...recent, ...mine, ...servicio];
+    const otherCodes = new Set(seen.flatMap((h) => parseHuTitle(h.title)?.tipo ?? []).filter((t) => t !== tipo).map(plain));
+    const fresh = (list: string[], before: string[]) => list.filter((t) => !otherCodes.has(plain(t)) && !before.some((g) => plain(g) === plain(t)));
+    const extra = feature ? fresh(serviceTagsOf(servicio, lideres), given) : [];
+    const sameCeco = ceco && tipo ? [...new Map(seen.map((h) => [h.id, h])).values()].filter((h) => parseHuTitle(h.title)?.codigo === ceco && parseHuTitle(h.title)?.tipo === tipo).sort((x, y) => y.id - x.id) : [];
+    const cecoTags = fresh(serviceTagsOf(sameCeco, lideres), [...given, ...extra]);
+    if (lt?.tag) origen.push(`etiqueta ${lt.tag}: ${lt.origen}`);
+    if (extra.length) origen.push(`${extra.join(", ")}: la llevan la mayoría de las HU de ${feature!.title}`);
+    if (cecoTags.length) origen.push(`${cecoTags.join(", ")}: la llevan la mayoría de las HU ${tipo} del CECO ${ceco}`);
+    const tags = [...new Map([...given, ...(lt?.tag ? [lt.tag] : []), ...extra, ...cecoTags].map((t) => [plain(t), t.trim()])).values()];
+    return { title, feature: feature?.id, tags, leaderTag: lt?.tag ?? (hasLeader ? given.find((t) => lideres.some((l) => plain(l) === plain(t))) : undefined), leaderOrigen: lt?.origen, origen, lideres };
+  };
+
   /** Crear una HU, con sus Tasks si vienen. */
   const crearHu = async (a: Action) => {
-    const title = a.titulo?.trim();
-    if (!title) throw new Blocked("Falta el título de la HU.");
-    texts([["El título", title], ["La descripción", a.descripcion]]);
+    const asked = a.titulo?.trim();
+    if (!asked) throw new Blocked("Falta el título de la HU.");
+    texts([["El título", asked], ["La descripción", a.descripcion]]);
     const like = a.como ? await read(a.como) : undefined;
     const project = like ? projectOf(like) : needProject();
     mayCreateHu("Crear una HU", project);
     const type = like && isHu(typeOf(like)) ? typeOf(like) : "User Story";
     const [m, who, sprint] = await Promise.all([meta(project, type), assigneeFor(a, me, "la HU").then((x) => x ?? null), findSprint(project, a.sprint ?? "actual")]);
-    const forTeam = Boolean(a.si_no_esta);
+    const plan = await areaHu(a, { project, type, title: asked, who, sprint });
+    const title = plan?.title ?? asked;
+    if (plan) texts([["El título", title]]);
+    // Con la etiqueta de líder que traen sus HU, esa; sin ninguna, la de quien la pide (si es líder): es para su equipo.
+    const forTeam = Boolean(a.si_no_esta) || Boolean(plan && !plan.leaderTag);
+    const mine = scope?.role === "lider" ? teamTagOf(scope, me) : undefined;
+    if (plan?.leaderTag && mine && plain(plan.leaderTag) !== plain(mine) && who && !samePerson(who, me) && !scope?.team.some((e) => plain(e) === plain(who.uniqueName ?? ""))) {
+      throw new Blocked(
+        `${nameOf(who)} trabaja con la etiqueta «${plan.leaderTag}» (${plan.leaderOrigen ?? "la que indicaste"}), no con la tuya («${mine}»): su HU la crea ese líder o un admin. Si de verdad es de tu equipo, dilo y va con tu etiqueta.`,
+      );
+    }
     warnTitle(title, project);
     await warnTwins(project, type, title);
     if (!a.descripcion?.trim()) avisos.push(`La HU «${clip(title, 60)}» queda sin descripción.`);
+    // Lo obligatorio que nadie indicó se toma de las HU recientes del mismo servicio (su Feature) y del proyecto.
+    const sameService = plan?.feature && !like ? await readAll(childWorkItemIds(await read(plan.feature)).slice(0, 12)).then((l) => l.filter((x) => isHu(typeOf(x)))) : [];
     const recent = like
       ? [like]
-      : await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = ${quote(type)} ORDER BY [System.Id] DESC`, 5).then(readAll, () => []);
+      : [...new Map([...sameService, ...(await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = ${quote(project)} AND [System.WorkItemType] = ${quote(type)} ORDER BY [System.Id] DESC`, sameService.length ? 15 : 5).then(readAll, () => []))].map((w) => [w.id, w])).values()];
     const area = like?.fields[REF.area] ?? mostCommon(recent, REF.area)?.value;
     if (a.feature && /user story|historia|task|tarea/i.test(typeOf(await read(a.feature)))) throw new Blocked(`#${a.feature} no es una Feature: la HU va bajo una Feature.`);
+    const tags = plan ? withTeamTag(who, plan.tags, forTeam, plan.lideres) : withTeamTag(who, a.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], forTeam);
+    if (plan && !tags.some((t) => plan.lideres.some((l) => plain(l) === plain(t)))) avisos.push(`«${clip(title, 60)}» queda sin etiqueta de líder (${plan.leaderOrigen ?? "no se encontró"}): dila si su equipo la usa.`);
     const step = await create({
       project,
       type,
-      parentId: a.feature,
+      parentId: a.feature ?? plan?.feature,
       refs: recent,
+      origen: plan?.origen,
       fields: {
         [REF.title]: title,
         [REF.desc]: a.descripcion?.trim() ? asHtml(a.descripcion) : undefined,
         [REF.assigned]: who ? account(who) : undefined,
         [REF.iteration]: sprint.path,
         [REF.area]: area,
-        [REF.tags]: withTeamTag(who, a.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], forTeam).join("; "),
+        [REF.tags]: tags.join("; "),
         ...otherFields(m, a.campos),
       },
     });
     if (!a.tasks?.length) return;
-    const refs = (await Promise.all(recent.map((r) => tasksUnder(r)))).flat().slice(0, 12);
-    for (const t of a.tasks) await newTask(t, { project, path: sprint.path, area, refs, step, etiquetas: a.etiquetas, forTeam }, who);
+    const refs = (await Promise.all(recent.slice(0, 5).map((r) => tasksUnder(r)))).flat().slice(0, 12);
+    // Sus Tasks llevan la misma etiqueta de líder que la HU.
+    const taskTags = plan?.leaderTag ? [...new Set([...(a.etiquetas ?? []), plan.leaderTag])] : a.etiquetas;
+    for (const t of a.tasks) await newTask(t, { project, path: sprint.path, area, refs, step, etiquetas: taskTags, forTeam, lideres: plan?.lideres }, who);
   };
 
   const crearTask = async (a: Action) => {
