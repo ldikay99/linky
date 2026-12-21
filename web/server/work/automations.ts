@@ -1709,7 +1709,7 @@ export function createAutomations(deps: AutomationDeps) {
         }
         nudge(user.id);
         const from = body.personId ? await store.userById(body.personId) : null;
-        if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks);
+        if (from && body.requestId) await rule.close(user, from, body.requestId, r, body.tasks, body.unassigned);
       }
       next = { ...next, nodos: marked(nodeState(status), next.detail), ...(status === "espera" && esperan ? { esperan } : {}) };
       // Permitido el paso que esperaba, siguen los que faltan.

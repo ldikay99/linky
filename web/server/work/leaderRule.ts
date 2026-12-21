@@ -172,9 +172,10 @@ export function leaderRule(deps: RuleDeps) {
       // Sin su cuenta en Azure: queda sin asignar o a nombre del líder, y se dice a los dos.
       const unassigned = plan.sinPersona.length ? (rule.sinCuenta === "lider" ? "a nombre de tu líder, porque no encontré tu cuenta en Azure" : "sin asignar, porque no encontré tu cuenta en Azure") : "";
       const twin = plan.avisos.find((x) => /^Ya existe/.test(x)) ?? ((await azure.check(leader, plan.file)) === "sin_revisar" ? "No se pudo revisar su contenido en este momento." : undefined);
-      if (rule.modo === "preparar" || twin) {
+      // Crear o clonar una HU siempre lo aprueba el líder: queda lista y él solo da el permiso. Solo una Task se crea sola en modo «crear».
+      if (rule.modo === "preparar" || twin || !task) {
         await tell(leader, from, request.id, `Tu solicitud ya tiene todo. ${what} ${many ? "quedaron listas y esperan" : "quedó lista y espera"} el permiso de tu líder para crearse en Azure${unassigned ? `; ${many ? "quedarán" : "quedará"} ${unassigned}` : ""}. Te aviso cuando quede.`);
-        return finish("espera", { detail: [...plan.lines, ...plan.avisos, ...(reglas.puede.pestana ? await tabNote(leader, from) : [])], file: plan.file, snapshot: plan.snapshot, ...(task ? { tasks: true } : {}), why: twin ?? `${nameOf(from)} pidió ${task ? "una Task" : clone ? "clonar una HU" : "una HU"} y cumple tus criterios.` });
+        return finish("espera", { detail: [...plan.lines, ...plan.avisos, ...(reglas.puede.pestana ? await tabNote(leader, from) : [])], file: plan.file, snapshot: plan.snapshot, ...(task ? { tasks: true } : {}), ...(unassigned ? { unassigned } : {}), why: twin ?? `${nameOf(from)} pidió ${task ? "una Task" : clone ? "clonar una HU" : "una HU"} y cumple tus criterios.` });
       }
       const r = await azure.apply(leader, plan.file, plan.snapshot);
       await close(leader, from, request.id, r, task, unassigned);

@@ -440,9 +440,11 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
   const verdict = (x: Partial<Verdict> = {}): Verdict => ({ pide: "hu", hu: null, cumple: true, falta: [], pregunta: "", titulo: "Reporte de tiempos de respuesta - Datos", descripcion: "Como analista necesito el reporte de tiempos de respuesta.", tasks: [], ...x });
   const rule = (extra: object = {}) => ({ nombre: "HU del equipo", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: "Qué se necesita, para quién y cómo se sabe que quedó bien.", ...extra } });
 
-  it("regla del líder: pregunta lo que falta, vuelve a revisar con la respuesta y crea la HU a nombre de quien la pidió", async () => {
+  it("regla del líder: pregunta lo que falta, vuelve a revisar con la respuesta y, con el permiso del líder, crea la HU a nombre de quien la pidió", async () => {
     const { work, seen, lider, ana } = await area([verdict({ cumple: false, falta: ["para quién"], pregunta: "¿Para quién es el reporte?", titulo: "" }), verdict()]);
-    expect((await lider.browser.req("POST", "/api/automations", rule({ modo: "crear", sprint: "Sprint 12", etiquetas: ["Equipo Datos"] }))).status).toBe(200);
+    const madeRule = await lider.browser.req("POST", "/api/automations", rule({ modo: "crear", sprint: "Sprint 12", etiquetas: ["Equipo Datos"] }));
+    expect(madeRule.status).toBe(200);
+    const ruleId = (madeRule.body as unknown as Automation).id;
     await ana.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Necesito una HU para el reporte de tiempos.", solicitud: true });
     await work.automations.idle();
     const talk = async () => ((await ana.browser.req("GET", `/api/people/${lider.user.id}/messages`)).body as unknown as PeopleConversation).mensajes;
@@ -451,6 +453,11 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     await work.automations.idle();
     expect(seen).toHaveLength(2);
     expect(seen[1]).toMatchObject({ criterios: expect.stringContaining("para quién"), persona: "Ana Pérez", mensajes: [{ de: "persona" }, { de: "linky", texto: "¿Para quién es el reporte?" }, { de: "persona", texto: "Para el equipo de servicio." }] });
+    // Aun en modo «crear», una HU siempre la aprueba el líder: queda lista y él da el permiso.
+    const [waiting] = JSON.parse((await lider.browser.req("GET", `/api/automations/${ruleId}/runs`)).raw) as AutomationRun[];
+    expect(waiting).toMatchObject({ estado: "espera" });
+    expect((await talk()).at(-1)).toMatchObject({ automatico: true, texto: expect.stringMatching(/quedó lista y espera el permiso de tu líder/) });
+    expect((await lider.browser.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" })).body).toMatchObject({ estado: "hecha" });
     const end = await talk();
     expect(end[0].solicitud).toMatchObject({ estado: "hecha", respuesta: expect.stringMatching(/^HU #\d+ creada\.$/) });
     expect(end.at(-1)).toMatchObject({ automatico: true, texto: expect.stringMatching(/tu HU es la #\d+/), items: [expect.any(Number)] });
@@ -511,21 +518,31 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
   const told = async (who: { browser: { req: (m: string, u: string, b?: unknown) => Promise<{ body: unknown }> } }, leaderId: string) =>
     ((await who.browser.req("GET", `/api/people/${leaderId}/messages`)).body as PeopleConversation).mensajes.filter((m) => m.automatico).map((m) => m.texto);
 
-  it("solicitud de alguien sin cuenta en Azure: la HU se crea sin asignar y se le dice; con su cuenta vinculada en Personas, va a su nombre", async () => {
+  it("solicitud de alguien sin cuenta en Azure: con el permiso del líder, la HU se crea sin asignar y se le dice; con su cuenta vinculada en Personas, va a su nombre", async () => {
     const { a, work, admin, lider } = await area([verdict(), verdict()]);
     const nueva = await addMember(a, admin, "nueva.persona@empresa.co", "Nueva Persona", "203.0.113.44", { leaderId: lider.user.id });
     const made = (await lider.browser.req("POST", "/api/automations", rule({ modo: "crear", sprint: "Sprint 12" }))).body as unknown as Automation;
     expect(made.falta).toBeUndefined();
     await nueva.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Necesito una HU para el reporte de tiempos.", solicitud: true });
     await work.automations.idle();
+    const approve = async () => {
+      const [w] = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
+      expect(w).toMatchObject({ estado: "espera" });
+      expect((await lider.browser.req("POST", `/api/automations/runs/${w.id}`, { decision: "aplicar" })).body).toMatchObject({ estado: "hecha" });
+      return w;
+    };
+    // Lo que el líder ve al aprobar ya dice que va sin asignar.
+    expect((await approve()).detalle).toEqual(expect.arrayContaining([expect.stringMatching(/asignada a nadie/), "No encontré a nueva.persona@empresa.co en Azure: la HU queda sin asignar."]));
     const [run] = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
-    expect(run).toMatchObject({ estado: "hecha", detalle: expect.arrayContaining([expect.stringMatching(/asignada a nadie/), "No encontré a nueva.persona@empresa.co en Azure: la HU queda sin asignar."]) });
-    const [said] = await told(nueva, lider.user.id);
+    expect(run).toMatchObject({ estado: "hecha", detalle: expect.arrayContaining([expect.stringMatching(/asignada a nadie/)]) });
+    const [first, said] = await told(nueva, lider.user.id);
+    expect(first).toMatch(/quedó lista y espera el permiso de tu líder/);
     expect(said).toMatch(/^Listo: tu HU es la #\d+: https:\/\/\S+\/_workitems\/edit\/\d+\. Quedó sin asignar, porque no encontré tu cuenta en Azure: tu líder te la puede asignar\.$/);
     // El admin vincula su cuenta de Azure en Personas: la siguiente va a su nombre.
     expect((await admin.req("PATCH", `/api/admin/users/${nueva.user.id}`, { azureAccount: "responsable.demo@ejemplo.com" })).body).toMatchObject({ azureAccount: "responsable.demo@ejemplo.com" });
     await nueva.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Y otra para el tablero.", solicitud: true });
     await work.automations.idle();
+    await approve();
     const runs = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
     expect(runs[0]).toMatchObject({ estado: "hecha", detalle: [expect.stringMatching(/asignada a Responsable Demo/)] });
     expect((await told(nueva, lider.user.id)).at(-1)).toMatch(/^Listo: tu HU es la #\d+: https:\S+\.$/);

@@ -311,6 +311,12 @@ describe.each(BACKENDS)("reglas para la IA del líder (%s)", (backend) => {
     // Ana aún no tiene pestaña: al crearle la HU, la recibe.
     await minutes.lider(ana.req("POST", `/api/people/${jefe.id}/messages`, { texto: "Necesito alertas de vencimiento en el tablero, para servicio.", solicitud: true }));
     await minutes.lider(s.work().automations.idle());
+    // La HU siempre la aprueba el líder: queda lista y él da el permiso.
+    const first = (await lider.req("GET", "/api/automations")).body.automatizaciones as Automation[];
+    const [waiting] = JSON.parse((await lider.req("GET", `/api/automations/${first[0].id}/runs`)).raw) as AutomationRun[];
+    expect(waiting).toMatchObject({ estado: "espera" });
+    await minutes.lider(lider.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" }));
+    await minutes.lider(s.work().automations.idle());
     const talk = (await ana.req("GET", `/api/people/${jefe.id}/messages`)).body as unknown as PeopleConversation;
     expect(talk.mensajes.map((m) => m.texto), JSON.stringify(talk.mensajes)).toEqual(expect.arrayContaining([expect.stringMatching(/tu HU es la #\d+/), "Tu líder te creó tu pestaña «Ana» en el plan del área: Linky la mantiene con tus HU y Tasks."]));
     const book = await workbookGrid("r.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));

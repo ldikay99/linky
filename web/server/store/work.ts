@@ -55,6 +55,8 @@ export type RunBody = {
   requestId?: string;
   /** Lo pedido son Tasks de una HU que ya existe. */
   tasks?: boolean;
+  /** Solicitud que espera al líder: por qué no quedará a nombre de quien la pidió (se le dice al crearla). */
+  unassigned?: string;
   file?: string;
   snapshot?: string;
   /** Revisión Azure del equipo: cada mensaje como se publicaría. */

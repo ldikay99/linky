@@ -56,7 +56,7 @@ async function taskRisk(b: Backing): Promise<string | null> {
 
 type ManageFile = { steps?: Array<{ kind?: string; type?: string; fields?: Record<string, unknown>; parentId?: number }>; avisos?: unknown[] };
 
-/** Cambios de azure_manage: lo de un solo item y de rutina pasa; lo demás lo decide la persona. `borra`: en cualquier modo. */
+/** Cambios de azure_manage: lo de un solo item y de rutina pasa; lo demás lo decide la persona. `borra` (borrar, crear o clonar una HU): en cualquier modo. */
 async function manageRisk(b: Backing): Promise<{ borra?: boolean; why: string } | null> {
   let steps: NonNullable<ManageFile["steps"]>;
   let avisos: unknown[];
@@ -68,6 +68,8 @@ async function manageRisk(b: Backing): Promise<{ borra?: boolean; why: string } 
     return { why: "No se pudo revisar la vista previa." };
   }
   if (steps.some((s) => s.kind === "sprint_delete")) return { borra: true, why: "Es un borrado." };
+  // Crear o clonar una HU siempre lo aprueba una persona, en cualquier modo: Linky la deja lista y ella da el permiso.
+  if (steps.some((s) => s.kind === "create" && s.type !== "Task")) return { borra: true, why: "Crea o clona una HU: siempre con tu permiso." };
   if (steps.some((s) => s.kind?.startsWith("sprint"))) return { why: "Cambia los sprints del equipo." };
   if (steps.length !== 1) return { why: `Son ${steps.length} cambios a la vez.` };
   const [s] = steps;
