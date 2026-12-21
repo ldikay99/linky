@@ -140,12 +140,18 @@ export function teamFilter(scope: WriteScope | null, me: Identity): { clause: st
     scope.role === "usuario"
       ? "Con rol usuario no tienes equipo a cargo: es solo lo tuyo. Para ver lo de otras personas, filtra por su nombre o su etiqueta."
       : !etiqueta
-        ? `Sin etiqueta de equipo en Linky: es lo tuyo${scope.team.length ? ", lo de las personas a tu cargo" : ""}${porNombre.length ? ` y lo que lleva una etiqueta con tu nombre (${porNombre.join(" o ")})` : ""}. Si tu etiqueta es otra, filtra por ella; el admin la puede poner en Personas.`
-        : !scope.team.length && !scope.teamTag
-          ? `Tu etiqueta de equipo se dedujo de tu nombre (${etiqueta}); el admin la confirma en Personas.`
-          : undefined;
+        ? `Es lo tuyo${porNombre.length ? ` y lo que lleva una etiqueta con tu nombre (${porNombre.join(" o ")})` : ""}. Si tu etiqueta es otra, filtra por ella.`
+        : undefined;
   return { clause: `(${parts.join(" OR ")})`, ...(etiqueta ? { etiqueta } : {}), personas: scope.team.length, ...(aviso ? { aviso } : {}) };
 }
+
+/** Las palabras de un nombre buscado (hasta 4, de 2 letras o más). */
+const nameWords = (who: string) => who.trim().toLowerCase().split(/\s+/).filter((w) => w.length > 1).slice(0, 4);
+/** El item es de esa persona: todas las palabras pedidas están en su nombre o su correo, en cualquier orden. */
+const namesPerson = (r: { persona: string; correo?: string | null }, who: string) => {
+  const have = `${plain(r.persona)} ${plain(r.correo ?? "").replace(/[@._-]+/g, " ")}`;
+  return nameWords(who).every((w) => have.includes(plain(w)));
+};
 
 /** Etiquetas de líder que forma un nombre: nombre + cada apellido posible, en mayúsculas («Davis Diaz Mestra» → DAVIS DIAZ, DAVIS MESTRA). */
 export function nameTags(displayName: string | undefined): string[] {
@@ -234,6 +240,8 @@ export async function findItems(input: FindInput & Access & { project?: string; 
   if (input.sin_asignar) where.push("[System.AssignedTo] = ''");
   else if (who && self) where.push("[System.AssignedTo] = @Me");
   else if (who?.includes("@")) where.push(`[System.AssignedTo] = ${quote(who)}`);
+  // Por nombre: Azure busca cada palabra («julian garcia» encuentra a «Julian David Gonzalez Garcia»), no los recientes.
+  else if (who) for (const w of nameWords(who)) where.push(`[System.AssignedTo] CONTAINS ${quote(w)}`);
   if (who) filtros.push(`persona ${self ? "tú" : who}`);
   if (input.sin_asignar) filtros.push("sin asignar");
   let equipo: ReturnType<typeof teamFilter> | undefined;
@@ -241,7 +249,7 @@ export async function findItems(input: FindInput & Access & { project?: string; 
     equipo = teamFilter(input.scope, me);
     if (equipo.clause) where.push(equipo.clause);
     if (equipo.aviso) avisos.push(equipo.aviso);
-    filtros.push(`tu equipo${equipo.etiqueta ? ` (etiqueta ${equipo.etiqueta}` : " (sin etiqueta"}${equipo.personas ? `, ${equipo.personas} correos a tu cargo)` : ")"}`);
+    filtros.push(`tu equipo${equipo.etiqueta ? ` (etiqueta ${equipo.etiqueta})` : ""}`);
   }
   if (input.hu) where.push(`[System.Parent] = ${Number(input.hu)}`);
   if (ids.length) where.push(`[System.Id] IN (${ids.join(", ")})`);
@@ -269,7 +277,7 @@ export async function findItems(input: FindInput & Access & { project?: string; 
   if (input.estado) filtros.push(`estado ${input.estado}`);
   let rows = await rowsOf(az, found);
   rows = rows.filter((r) => (wanted ? wanted.includes(r.fase) : input.estado ? plain(r.estado) === plain(input.estado) || stateBaseName(r.estado) === plain(input.estado) : r.fase !== "removido"));
-  if (who && !self && !who.includes("@")) rows = rows.filter((r) => plain(r.persona).includes(plain(who)));
+  if (who && !self && !who.includes("@")) rows = rows.filter((r) => namesPerson(r, who));
   // Los ids pedidos que no salen: se dice si existen (y no cumplen los filtros) o si el token no los puede leer.
   const missing = ids.filter((id) => !rows.some((r) => r.id === id));
   let faltan: { otrosFiltros?: number[]; noVisibles?: number[] } | undefined;
@@ -288,7 +296,7 @@ export async function findItems(input: FindInput & Access & { project?: string; 
     items: rows.slice(0, limit),
     recortado: rows.length > limit || found.length >= MAX,
     ...(project ? { proyecto: project } : {}),
-    ...(equipo ? { equipo: { etiqueta: equipo.etiqueta ?? null, personasACargo: equipo.personas } } : {}),
+    ...(equipo?.etiqueta ? { equipo: { etiqueta: equipo.etiqueta } } : {}),
     ...(faltan ? { faltan } : {}),
     ...(rows.length ? {} : { nota: `Nada coincide en lo que tu token puede leer con: ${filtros.join(", ") || "HU y Tasks no removidas"}.` }),
     ...(avisos.length ? { avisos } : {}),
@@ -310,8 +318,8 @@ export type Board = {
   hus: BoardHu[];
   /** Tasks cuya HU no está en el sprint o no se puede ver. */
   sueltas: Row[];
-  /** Con el filtro de equipo: la etiqueta que se usó y cuántos correos tiene a cargo. */
-  equipo?: { etiqueta: string | null; personasACargo: number };
+  /** Con el filtro de equipo: la etiqueta que se usó. */
+  equipo?: { etiqueta: string };
   /** Lo que conviene saber para leerlo bien (p. ej., tablero vacío y por qué). */
   avisos?: string[];
 };
@@ -344,7 +352,7 @@ export async function sprintBoard(input: Access & { project: string; sprint?: st
   // En un proyecto enorme entra lo más reciente y, siempre, lo de quien mira.
   if (cut) ids = [...new Set([...(await az.wiqlIds(`SELECT [System.Id] FROM WorkItems WHERE ${what} AND [System.AssignedTo] = @Me ORDER BY [System.ChangedDate] DESC`, MAX)), ...ids])];
   let rows = (await rowsOf(az, ids)).filter((r) => r.fase !== "removido");
-  if (input.persona) rows = rows.filter((r) => plain(r.persona).includes(plain(input.persona!)) || plain(r.correo ?? "") === plain(input.persona!));
+  if (input.persona) rows = rows.filter((r) => namesPerson(r, input.persona!) || plain(r.correo ?? "") === plain(input.persona!));
   const hus = new Map<number, BoardHu>(rows.filter((r) => isHu(r.tipo)).map((r) => [r.id, { ...r, tasks: [] }]));
   const tasks = rows.filter((r) => !isHu(r.tipo));
   // Las HU de las Tasks visibles, aunque sean de otra persona: dan contexto (solo su encabezado).
@@ -368,7 +376,7 @@ export async function sprintBoard(input: Access & { project: string; sprint?: st
     ...(team?.aviso ? [team.aviso] : []),
     ...(rows.length ? [] : [`Nada en ${sprint ? sprint.name : "el proyecto"} de ${input.project} con lo pedido${input.persona ? ` (persona ${input.persona})` : ""}${input.etiqueta ? ` (etiqueta ${input.etiqueta})` : ""}${team ? " (tu equipo)" : ""}, en lo que tu token puede leer.`]),
   ];
-  return { ...empty, ...(cut ? { recortado: true } : {}), ...(team ? { equipo: { etiqueta: team.etiqueta ?? null, personasACargo: team.personas } } : {}), ...(avisos.length ? { avisos } : {}), personas: [...people.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), hus: [...hus.values()].sort((a, b) => a.persona.localeCompare(b.persona) || a.id - b.id), sueltas };
+  return { ...empty, ...(cut ? { recortado: true } : {}), ...(team?.etiqueta ? { equipo: { etiqueta: team.etiqueta } } : {}), ...(avisos.length ? { avisos } : {}), personas: [...people.values()].sort((a, b) => a.nombre.localeCompare(b.nombre)), hus: [...hus.values()].sort((a, b) => a.persona.localeCompare(b.persona) || a.id - b.id), sueltas };
 }
 
 export type ProjectRow = { proyecto: string; /** A nombre de la persona. */ abiertas: number; atrasadas: number; total: number };

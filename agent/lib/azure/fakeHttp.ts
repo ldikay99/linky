@@ -190,7 +190,12 @@ function matchWiql(query: string, all: WorkItem[]): WorkItem[] {
     // Sin System.ChangedDate guardado, el item cuenta como reciente.
     if (m[1] === "System.ChangedDate" && !have) return true;
     if (m[2] === "NOT IN") return !list.includes(have);
-    if (m[2] === "CONTAINS") return have.includes(list[0]);
+    // En una identidad, Azure busca en «Nombre <correo>».
+    if (m[2] === "CONTAINS") {
+      const v = i.fields[m[1]];
+      const full = v && typeof v === "object" ? `${(v as { displayName?: string }).displayName ?? ""} <${(v as { uniqueName?: string }).uniqueName ?? ""}>`.toLowerCase() : have;
+      return full.includes(list[0]);
+    }
     if (m[2] === "UNDER") return have === list[0] || have.startsWith(`${list[0]}\\`);
     if (m[2] === "<>") return have !== list[0];
     if (m[2] === "<" || m[2] === ">") return Boolean(have) && (m[2] === "<" ? have < list[0] : have.slice(0, 10) > list[0]);

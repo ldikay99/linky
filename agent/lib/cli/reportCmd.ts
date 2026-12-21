@@ -83,7 +83,7 @@ async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
   if (scope?.role === "lider") {
     // Un líder revisa su equipo (quienes llevan su etiqueta y las personas a su cargo) o la etiqueta que pida.
     onlyTag = onlyTag || scope.teamTag;
-    if (!onlyTag) throw new LinkyError("No tienes etiqueta de equipo en Linky (el admin la pone en Personas): indica la etiqueta de tu equipo con --tag.");
+    if (!onlyTag) throw new LinkyError("Indica la etiqueta de tu equipo con --tag (la que lleva tu nombre en Azure).");
     people = [...new Set([...people, ...scope.team])];
   }
   const leaderTags = mock && !a.arg("--leader-tags") ? ["Equipo Datos"] : await resolveLeaderTags(a, dataDir, scope);

@@ -51,6 +51,8 @@ export function createTeamReview(deps: { store: ReviewStore; workspaceFor: (u: U
     // Un líder sin etiqueta puesta ni en la lista del área: la que forma su nombre (basta su token).
     const own = user.teamTag || tagForNames(area, [user.name, user.email]) ? [] : nameTags(user.name ?? undefined);
     const tags = [...area, ...own];
+    // Su revisión es la de su etiqueta: la puesta, la del área que lo nombra o la de su nombre.
+    const mine = user.role === "lider" && !user.teamTag ? (tagForNames(area, [user.name, user.email]) ?? own[0]) : undefined;
     if (!tags.length) throw expected("Falta la lista de etiquetas de líder del área: el administrador la anota en Revisión Azure.", 409);
     const args = [
       "report",
@@ -59,6 +61,7 @@ export function createTeamReview(deps: { store: ReviewStore; workspaceFor: (u: U
       ...(s.excluir.length ? [`--exclude=${s.excluir.join(",")}`] : []),
       ...(s.proyecto ? [`--project=${s.proyecto}`] : []),
       ...(opts.force ? ["--fresh"] : []),
+      ...(mine ? [`--tag=${mine}`] : []),
     ];
     const r = await cli(deps.workspaceFor(user), args, { timeoutMs: 290_000 });
     const view = r.json as TeamReviewView | null;

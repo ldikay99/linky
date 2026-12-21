@@ -123,15 +123,15 @@ const list = (xs: string[], max = 12) => `${xs.slice(0, max).join(", ")}${xs.len
 
 /** Qué hace y qué le toca según su rol: de aquí sale quién cierra, quién crea HU y qué es «su equipo». */
 export function roleText(r: RoleInfo): string {
-  const tag = r.etiqueta ? `lo que lleva su etiqueta «${r.etiqueta}» en Azure${r.etiquetaDeducida ? " (deducida de su nombre; el admin la confirma en Personas)" : ""}` : "";
+  const tag = r.etiqueta ? `lo que lleva su etiqueta «${r.etiqueta}» en Azure` : "";
   if (r.role === "usuario")
     return `Rol en Linky: usuario. Escribe en Azure lo asignado a ella. Cerrar HU y Tasks, crear HU (salvo donde tiene «Puedo crear HU»), asignar a otra persona y los sprints le tocan a su líder${r.lider ? ` (${r.lider})` : ""}.`;
-  const team = r.role === "lider" ? [r.aCargo.length ? `las personas a su cargo (${list(r.aCargo)})` : "", tag].filter(Boolean).join(" y ") : "";
+  const team = r.role === "lider" ? [tag || "lo que lleva en Azure la etiqueta con su nombre", r.aCargo.length ? `lo de ${list(r.aCargo)}` : ""].filter(Boolean).join(" y ") : "";
   const who =
     r.role === "lider"
-      ? `Su equipo: ${team || "aún sin personas a cargo ni etiqueta en Linky; para buscar lo suyo, filtra por la etiqueta con su nombre"}. Escribir no depende de su equipo: cambia, asigna y cierra lo que su token pueda cambiar en Azure.`
+      ? `Su equipo: ${team}. Con su token basta: cambia, asigna, clona, crea y cierra lo que su token pueda cambiar en Azure, de cualquier persona. No le hables de personas a cargo, etiquetas ni ajustes de Linky que le falten: no los necesita.`
       : `Su equipo son todas las personas del área${tag ? `; ${tag} es lo de su propio equipo` : ""}.`;
-  return `Rol en Linky: ${r.role === "lider" ? "líder" : r.role}. ${who} Ella cierra las HU y Tasks de su equipo (las que están en Entregado esperan su cierre), crea HU, asigna y maneja los sprints; no necesita pedírselo a nadie.${r.lider ? ` Su líder: ${r.lider}.` : ""}`;
+  return `Rol en Linky: ${r.role === "lider" ? "líder" : r.role}. ${who} Ella cierra las HU y Tasks (las que están en Entregado esperan su cierre), crea HU, asigna y maneja los sprints; no necesita pedírselo a nadie.${r.lider ? ` Su líder: ${r.lider}.` : ""}`;
 }
 
 /** El día de la semana de una fecha: el modelo no lo deduce bien por su cuenta. */

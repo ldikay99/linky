@@ -17,10 +17,10 @@ export type RequestHooks = { sent?: (from: UserRow, to: UserRow, row: RequestRow
 export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHooks = {}) {
   /** A quién le llega: su líder activo o, sin uno, el primer admin activo. */
   async function leaderOf(u: UserRow): Promise<UserRow | null> {
+    // Solo el que le asignaron: nunca se supone que un admin u owner es su líder.
     if (tenancy !== "multi" || !asksLeader(u.role)) return null;
     const own = u.leaderId ? await store.userById(u.leaderId) : null;
-    if (own && !own.disabledAt && own.id !== u.id) return own;
-    return (await store.listUsers()).find((x) => isAdmin(x) && !x.disabledAt && x.id !== u.id) ?? null;
+    return own && !own.disabledAt && own.id !== u.id ? own : null;
   }
 
   const plainText = (s: string | null | undefined) =>
@@ -46,7 +46,7 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
     if (own && !own.disabledAt && own.id !== u.id) return own;
     const all = await leaders(u);
     if (all.length) throw expected(`No tienes líder asignado en Linky: dime a cuál se la envío (${all.map((x) => x.name || x.email).join(", ")}).`, 409);
-    return leaderOf(u);
+    return (await store.listUsers()).find((x) => isAdmin(x) && !x.disabledAt && x.id !== u.id) ?? null;
   }
 
   async function list(u: UserRow): Promise<LeaderRequests> {

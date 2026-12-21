@@ -235,8 +235,10 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const { tagsToRead, whoTags } = await import("../azure/team.js");
     const { writeScope } = await import("../azure/scope.js");
     const scope = writeScope();
-    const tags = tagsToRead(scope, a.arg("--tag"));
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
+    const { createAzureReader } = await import("../azure/http.js");
+    const u = a.arg("--tag") || !scope || scope.teamTag ? null : (await createAzureReader({ organizationUrl: access.organizationUrl, auth: access.auth }).connectionData().catch(() => null))?.authenticatedUser;
+    const tags = tagsToRead(scope, a.arg("--tag"), u ? { id: u.id, displayName: u.providerDisplayName, uniqueName: u.properties?.Account?.$value } : null);
     printJson({
       organizacion: access.organizationUrl,
       etiquetas: await whoTags({ organizationUrl: access.organizationUrl, auth: access.auth, tags, team: scope?.role === "lider" ? scope.team : undefined, all: a.has("--all") }),

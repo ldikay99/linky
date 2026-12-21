@@ -45,9 +45,10 @@ describe.each(BACKENDS)("líder sin etiqueta en %s", (backend) => {
     expect(info).toMatchObject({ role: "lider", etiqueta: "DARIO RIOS", etiquetaDeducida: true, aCargo: ["Ana Pérez"] });
     const text = roleText(info);
     expect(text).toMatch(/Rol en Linky: líder/);
-    expect(text).toMatch(/personas a su cargo \(Ana Pérez\)/);
-    expect(text).toMatch(/«DARIO RIOS».*deducida/);
-    expect(text).toMatch(/cierra las HU y Tasks de su equipo \(las que están en Entregado esperan su cierre\).*no necesita pedírselo a nadie/);
+    expect(text).toMatch(/Su equipo: lo que lleva su etiqueta «DARIO RIOS» en Azure y lo de Ana Pérez/);
+    expect(text).toMatch(/Con su token basta.*de cualquier persona\. No le hables de personas a cargo/);
+    expect(text).toMatch(/cierra las HU y Tasks \(las que están en Entregado esperan su cierre\).*no necesita pedírselo a nadie/);
+    expect(text).not.toMatch(/el admin|Su líder/);
     const usuario = roleText(await roleInfo(a.store, (await a.store.userById(ana.user.id))!));
     expect(usuario).toMatch(/Rol en Linky: usuario.*le tocan a su líder \(Darío Ríos Mena\)/);
     // Va en lo de la persona (el mensaje de sistema que se añade), no en lo fijo.

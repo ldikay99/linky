@@ -156,7 +156,9 @@ describe("alcance al escribir en Azure", () => {
     expect(() => tagsToRead(USUARIO)).toThrow(/líder y admin/);
     expect(tagsToRead(LIDER)).toEqual(["Davis Díaz"]);
     expect(tagsToRead(LIDER, "OTRO LIDER")).toEqual(["OTRO LIDER"]);
-    expect(() => tagsToRead({ role: "lider", team: [] })).toThrow(/No tienes etiqueta.*indica la etiqueta/);
+    // Sin etiqueta puesta: la que forma su nombre; sin nombre, se pide.
+    expect(tagsToRead({ role: "lider", team: [] }, undefined, { displayName: "Davis Diaz Mestra" })).toEqual(["DAVIS DIAZ", "DAVIS MESTRA"]);
+    expect(() => tagsToRead({ role: "lider", team: [] })).toThrow(/indica la etiqueta/);
     expect(tagsToRead({ ...ADMIN, teamTag: "JEFA" })).toEqual(["JEFA", "Davis Díaz"]);
     expect(tagsToRead(ADMIN, "OTRO LIDER")).toEqual(["OTRO LIDER"]);
     expect(() => tagsToRead(null)).toThrow(/--tag/);

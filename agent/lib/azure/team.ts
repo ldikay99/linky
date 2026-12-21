@@ -7,7 +7,8 @@
  */
 import { LinkyError } from "../cli/output.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
-import { assigneeOf, seesEveryone, type WriteScope } from "./scope.js";
+import { nameTags } from "./explore.js";
+import { assigneeOf, seesEveryone, tagForNames, type Identity, type WriteScope } from "./scope.js";
 
 export type TaggedItem = { id: number; tipo: string; titulo: string; estado: string; sprint: string; url: string };
 export type TaggedPerson = { nombre: string; correo?: string; hu: number; tasks: number; items: TaggedItem[] };
@@ -19,14 +20,18 @@ const wiqlText = (s: string) => `'${s.replace(/'/g, "''")}'`;
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 /** Etiquetas que puede consultar, según su rol. */
-export function tagsToRead(scope: WriteScope | null, asked?: string): string[] {
+export function tagsToRead(scope: WriteScope | null, asked?: string, me?: Identity | null): string[] {
   const tag = asked?.trim();
   if (scope?.role === "usuario") throw new LinkyError("Ver quién etiqueta a un líder es de los roles líder y admin.");
   if (tag?.includes(";")) throw new LinkyError("Una etiqueta no lleva «;»: consulta una a la vez.");
   if (tag) return [tag];
   if (scope && !seesEveryone(scope)) {
-    if (!scope.teamTag) throw new LinkyError("No tienes etiqueta de equipo en Linky (el admin la pone en Personas): indica la etiqueta que quieres ver.");
-    return [scope.teamTag];
+    const own = scope.teamTag ?? tagForNames(scope.leaderTags, [me?.displayName, me?.uniqueName]);
+    if (own) return [own];
+    // Sin etiqueta puesta: las que forma su nombre (basta su token).
+    const byName = nameTags(me?.displayName);
+    if (byName.length) return byName;
+    throw new LinkyError("No sé tu etiqueta de líder: indica la etiqueta que quieres ver.");
   }
   const all = [...(scope?.teamTag ? [scope.teamTag] : []), ...(scope?.tags ?? [])];
   const unique = all.filter((t, i) => all.findIndex((x) => same(x, t)) === i);

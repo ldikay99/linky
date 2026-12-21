@@ -63,8 +63,8 @@ describe("etiqueta de equipo de un líder sin etiqueta puesta", () => {
     const { base } = setup(SIN_ETIQUETA);
     const r = await findItems({ ...base, equipo: true, estado: "entregado" });
     expect(r.items.map((i) => i.id).sort()).toEqual([4101, 4102, 4103]);
-    expect(r.equipo).toEqual({ etiqueta: "PERSONA DEMO", personasACargo: 0 });
-    expect(r.avisos?.join()).toMatch(/se dedujo de tu nombre/);
+    expect(r.equipo).toEqual({ etiqueta: "PERSONA DEMO" });
+    expect(r.avisos ?? []).toEqual([]);
     const p = await previewManage([{ accion: "cambiar", ids: [4102, 4103], estado: "cerrado" }], { ...base, project: DEMO_PROJECT });
     expect(p.blockers).toEqual([]);
   });
@@ -75,7 +75,8 @@ describe("etiqueta de equipo de un líder sin etiqueta puesta", () => {
     expect((await findItems({ ...base, etiqueta: "OTRO LIDER" })).items.map((i) => i.id).sort()).toEqual([4102, 4103]);
     const r = await findItems({ ...base, equipo: true, estado: "entregado" });
     expect(r.items.map((i) => i.id)).toEqual([4101]);
-    expect(r.avisos?.join()).toMatch(/Sin etiqueta de equipo en Linky.*el admin la puede poner en Personas/);
+    expect(r.avisos?.join()).toMatch(/Es lo tuyo y lo que lleva una etiqueta con tu nombre \(PERSONA DEMO\)\. Si tu etiqueta es otra, filtra por ella/);
+    expect(r.avisos?.join()).not.toMatch(/a cargo|admin/);
   });
 });
 
@@ -98,8 +99,18 @@ describe("búsquedas que nunca vuelven vacías sin decir por qué", () => {
     expect(b.hus).toEqual([]);
     expect(b.avisos?.join()).toMatch(/Nada en Sprint 12 de .* \(etiqueta NADIE\)/);
     const team = await sprintBoard({ ...base, scope: SIN_ETIQUETA, project: DEMO_PROJECT, equipo: true });
-    expect(team.equipo).toEqual({ etiqueta: "PERSONA DEMO", personasACargo: 0 });
+    expect(team.equipo).toEqual({ etiqueta: "PERSONA DEMO" });
     expect(team.hus[0].tasks.map((t) => t.id)).toEqual([4101, 4102, 4103]);
+  });
+});
+
+describe("buscar por persona", () => {
+  it("cada palabra del nombre, en cualquier orden y con otros nombres en medio", async () => {
+    const { az, base } = setup({ role: "lider", team: [] });
+    az.items.get(4102)!.fields["System.AssignedTo"] = { displayName: "Julian David Gonzalez Garcia", uniqueName: "julian.gonzalez@ejemplo.com" };
+    expect((await findItems({ ...base, persona: "julian garcia", estado: "todos" })).items.map((i) => i.id)).toEqual([4102]);
+    expect((await findItems({ ...base, persona: "Garcia Julian", estado: "todos" })).items.map((i) => i.id)).toEqual([4102]);
+    expect((await findItems({ ...base, persona: "julian perez", estado: "todos" })).items).toEqual([]);
   });
 });
 
