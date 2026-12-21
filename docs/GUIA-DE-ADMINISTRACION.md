@@ -71,8 +71,17 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
    Sonnet es el más rápido con el mismo acierto; Haiku cuesta unas diez veces menos y conviene para tareas internas
    (revisión de uso, resúmenes, revisor de solicitudes) cuando se separen del chat; Opus no mejora el acierto y cuesta el
    doble. La caché de Anthropic queda activa (instrucciones fijas, herramientas base y conversación): desde la segunda
-   llamada se lee de caché casi todo el prefijo. Falta medir pedidos de varios pasos (repartir horas, crear Tasks,
-   documentos con gráficas, hojas) antes de cambiar este valor por defecto.
+   llamada se lee de caché casi todo el prefijo.
+
+   También se midieron pedidos de varios pasos con Azure, Ripor y Google simulados (revisar el día, registrar las horas en
+   Azure y en Ripor, crear una automatización, pedirle una HU al líder, crear una Task, subir el informe de horas a Drive,
+   armar un Excel, revisar las reglas del sprint del equipo y un pedido ambiguo). Con `low` el modelo eligió bien las
+   herramientas y el orden en todos: los cambios llegaron a la tarjeta de permiso sin escribir antes, lo que faltaba (la
+   descripción de una Task, el estilo, el día que no se podía respaldar) lo preguntó en vez de inventarlo y el pedido ambiguo
+   terminó en una pregunta. Cada pedido tardó de 5 a 12 s en 2 a 4 vueltas de modelo, más una revisión corta de 1 s al
+   comenzar. `medium` no mejoró ninguno y piensa más, así que `low` basta para todas estas tareas. Costo por pedido: entre
+   US$ 0,005 y 0,02 con la caché caliente; la primera llamada de cada cinco minutos y cada herramienta que se abre a mitad
+   del turno reescriben unos 10.000 tokens de caché (hasta US$ 0,14 en la automatización, de cuatro vueltas).
 4. **Google.** Publica el [puente](#puente-de-google) (sin Google Cloud) o activa [Continuar con Google](#continuar-con-google).
 5. **Más gente a la vez.** Cada consulta que hace una persona ocupa unos 140 MB mientras dura, y Linky corre hasta dos por
    núcleo; las demás esperan turno. Los procesos quedan listos un par de minutos para la misma persona (unos 80 MB cada uno) y salen
