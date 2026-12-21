@@ -6,11 +6,16 @@
  */
 import "@xyflow/react/dist/style.css";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
-import { Background, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, useReactFlow, type Edge, type Node, type NodeChangeset, type NodeProps } from "@xyflow/react";
+import { Background, Handle, MarkerType, Panel, Position, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, type Edge, type Node, type NodeChangeset, type NodeProps } from "@xyflow/react";
 import { Icon } from "../../ui/icons";
 import { DRAG_TYPE, RESULT_LABEL, type CanvasEdge, type CanvasNode } from "./canvasTypes";
 
 type Data = CanvasNode & { selected: boolean; readOnly: boolean; onPick: (id: string) => void; onAdd: (id: string, salida?: "si" | "no") => void };
+
+/** Lo más que se achican los nodos al encuadrar solo (con «Ver todo» o el zoom, más). */
+const MIN_READABLE = 0.75;
+/** «Ver todo» siempre cabe: hasta el flujo más ancho (12 pasos y 4 Si en fila) en un lienzo angosto. */
+const MIN_ZOOM = 0.15;
 
 const RESULT_ICON = { hecha: "check", fallida: "x", descartada: "x", espera: "shield", nada: "info", omitida: "info" } as const;
 
@@ -91,7 +96,8 @@ type Props = {
   onSelect: (id: string | null) => void;
   onMove: (id: string, x: number, y: number) => void;
   onConnect: (de: string, a: string, salida?: "si" | "no") => string | null;
-  onDisconnect: (a: string) => void;
+  /** Quita la conexión de `de` (por `salida`) hacia `a`. */
+  onDisconnect: (a: string, de: string, salida?: "si" | "no") => void;
   onRemove: (id: string) => void;
   onAdd: (id: string, salida?: "si" | "no") => void;
   onDrop: (kind: string, x: number, y: number) => void;
@@ -132,7 +138,7 @@ function Canvas(p: Props) {
   const edges = useMemo<Edge[]>(
     () =>
       p.edges.map((e) => ({
-        id: `${e.de}>${e.a}`,
+        id: `${e.de}>${e.a}${e.salida ? `:${e.salida}` : ""}`,
         source: e.de,
         target: e.a,
         // Por cuál salida va lo dice el Si (Sí en verde, No en rojo y punteado); la arista no repite la etiqueta.
@@ -145,11 +151,41 @@ function Canvas(p: Props) {
       })),
     [p.edges, p.nodes, p.readOnly],
   );
-  // Encuadre: todo el flujo a la vista sin achicar los nodos de más (entre 85 % y 100 %); si no cabe, se desplaza. El nodo
-  // elegido siempre queda a la vista.
+  // Encuadre: todo el flujo a la vista sin achicar los nodos de más (entre 75 % y 100 %). Si no cabe, se ve desde el disparador
+  // y, si el nodo elegido quedaría fuera, se corre lo justo para verlo: así queda a la vista él y lo más posible del flujo.
   const box = useRef<HTMLDivElement>(null);
   const chosen = useRef(p.selected);
   chosen.current = p.selected;
+  const frame = useCallback(
+    (id: string | null, duration = 150) => {
+      const el = box.current;
+      const all = flow.getNodes();
+      if (!el || !all.length) return;
+      const W = el.clientWidth;
+      const H = el.clientHeight;
+      const m = 40;
+      const b = flow.getNodesBounds(all);
+      const zoom = Math.min(1, Math.max(MIN_READABLE, Math.min((W - 2 * m) / Math.max(b.width, 1), (H - 2 * m) / Math.max(b.height, 1))));
+      // Cada eje: centrado si cabe; si no, desde el comienzo del flujo (el disparador, arriba a la izquierda).
+      const axis = (start: number, size: number, room: number) => (size * zoom <= room - 2 * m ? (room - size * zoom) / 2 - start * zoom : m - start * zoom);
+      let x = axis(b.x, b.width, W);
+      let y = axis(b.y, b.height, H);
+      const n = id ? flow.getNode(id) : undefined;
+      if (n) {
+        const nx = n.position.x * zoom + x;
+        const ny = n.position.y * zoom + y;
+        const nw = (n.measured?.width ?? 180) * zoom;
+        const nh = (n.measured?.height ?? 56) * zoom;
+        if (nx + nw > W - m) x -= nx + nw - (W - m);
+        if (nx < m) x += m - nx;
+        if (ny + nh > H - m) y -= ny + nh - (H - m);
+        if (ny < m) y += m - ny;
+      }
+      void flow.setViewport({ x, y, zoom }, { duration });
+    },
+    [flow],
+  );
+  /** Solo lo justo para que el nodo elegido se vea, sin cambiar el zoom (al elegir otro nodo). */
   const showNode = useCallback(
     (id: string | null, duration = 150) => {
       const el = box.current;
@@ -167,20 +203,17 @@ function Canvas(p: Props) {
     },
     [flow],
   );
-  const fit = useCallback(
-    (duration: number) =>
-      void flow.fitView({ padding: 0.12, minZoom: 0.85, maxZoom: 1, duration }).then(() => {
-        if (chosen.current) showNode(chosen.current, 120);
-      }),
-    [flow, showNode],
-  );
+  const fit = useCallback((duration: number) => frame(chosen.current, duration), [frame]);
   const fitted = useRef("");
+  // Con los nodos ya medidos (su tamaño cuenta para encuadrar).
+  const measured = useNodesInitialized();
   useEffect(() => {
-    if (fitted.current === p.fitKey) return;
+    if (!measured || fitted.current === p.fitKey) return;
+    const first = !fitted.current;
     fitted.current = p.fitKey;
-    // Al cambiar la forma del flujo, todo vuelve a quedar a la vista.
-    requestAnimationFrame(() => fit(200));
-  }, [p.fitKey, fit]);
+    // Al abrir y al cambiar la forma del flujo, vuelve a encuadrarse.
+    requestAnimationFrame(() => fit(first ? 0 : 200));
+  }, [p.fitKey, fit, measured]);
   useEffect(() => {
     requestAnimationFrame(() => showNode(p.selected));
   }, [p.selected, showNode]);
@@ -229,15 +262,13 @@ function Canvas(p: Props) {
         isValidConnection={(c) => !p.readOnly && c.target !== "inicio" && c.source !== c.target}
         nodesConnectable={!p.readOnly}
         onNodesDelete={(ns) => ns.forEach((n) => n.id !== "inicio" && p.onRemove(n.id))}
-        onEdgesDelete={(es) => es.forEach((e) => p.onDisconnect(e.target))}
+        onEdgesDelete={(es) => es.forEach((e) => p.onDisconnect(e.target, e.source, (e.sourceHandle as "si" | "no" | null) ?? undefined))}
         onPaneClick={() => p.onSelect(null)}
         deleteKeyCode={p.readOnly ? null : ["Delete", "Backspace"]}
         nodesFocusable
         edgesFocusable
-        minZoom={0.3}
+        minZoom={MIN_ZOOM}
         maxZoom={1.6}
-        fitView
-        fitViewOptions={{ padding: 0.12, minZoom: 0.85, maxZoom: 1 }}
         proOptions={{ hideAttribution: true }}
         defaultEdgeOptions={{ type: "smoothstep" }}
       >
@@ -249,7 +280,7 @@ function Canvas(p: Props) {
           <button type="button" onClick={() => void flow.zoomOut({ duration: 150 })} aria-label="Alejar" title="Alejar">
             <Icon name="zoomOut" size={15} />
           </button>
-          <button type="button" onClick={() => void flow.fitView({ padding: 0.12, maxZoom: 1, duration: 200 })} aria-label="Ver todo el flujo" title="Ver todo">
+          <button type="button" onClick={() => void flow.fitView({ padding: 0.08, minZoom: MIN_ZOOM, maxZoom: 1, duration: 200 })} aria-label="Ver todo el flujo" title="Ver todo">
             <Icon name="fit" size={15} />
           </button>
           {!p.readOnly && (

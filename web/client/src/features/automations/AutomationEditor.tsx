@@ -12,7 +12,7 @@ import type { SheetsView } from "../../../../shared/puente";
 import type { AreaChatView } from "../../../../shared/areaChat";
 import { roleCan } from "../../../../shared/roles";
 import { fieldErrors } from "../../../../shared/schemas";
-import { addIf, addStep, ancestors, connect, disconnect, endOfMain, graphFor, layout, moveNode, nodeAt, parentEdge, removeNode, setIf, type Anchor } from "../../../../shared/flowGraph";
+import { addIf, addStep, ancestors, connect, disconnect, endOfMain, graphFor, layout, moveNode, nodeAt, parentEdge, parentEdges, removeNode, setIf, type Anchor } from "../../../../shared/flowGraph";
 import { CHAT_TOKENS, DRIVE_ROLES, DRIVE_ROLE_LABEL, EMPTY_CONDITIONS, FLOW_TOKENS, LINKY_DOC_LABEL, MAX_BRANCHES, MAX_STEPS, RULE_TRIGGERS, START, STEP_KINDS, STEP_TOKENS, automationSchema, dayNote, linearGraph, stepNeedsItems, stepWrites, walk, type AutomationConditions, type AutomationDraft, type AutomationPreview, type AutomationRun, type LinkyDoc, type NodeResult, type PersonRef, type RuleTrigger, type StepKind, type TemplateGap, type WorkPhase } from "../../../../shared/work";
 import { ifWords } from "../../../../shared/flowWords";
 import { api } from "../../api";
@@ -1319,7 +1319,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
       </p>
       <div className="flow-palette__list">
         {triggers.length > 0 && palGroup("Disparadores", "trigger", "bolt", triggers.length, triggers.map((t) => <PaletteItem key={t.id} kind={`cuando:${t.id}`} icon={t.icon} title={t.title} text={choiceOf(w) === t.id ? "El de este flujo (uno por flujo)." : `${t.text} Reemplaza al de este flujo.`} lock={triggerLock(t.id, ctx)} onPick={() => add(`cuando:${t.id}`, null)} onLocked={setProblem} />))}
-        {showIf && palGroup("Condiciones", "if", "branch", 1, <PaletteItem kind="si" icon="branch" title="Si (Sí / No)" text="Reparte las HU o Tasks: las que cumplen siguen por Sí; las demás, por No." lock={ifLock(ctx)} onPick={() => add("si", target)} onLocked={setProblem} />)}
+        {showIf && palGroup("Condiciones", "if", "branch", 1, <PaletteItem kind="si" icon="branch" title="Si (Sí / No)" text={w.tipo === "correo" || w.tipo === "chat" ? `Reparte las HU o Tasks, o mira ${w.tipo === "correo" ? "el correo" : "el mensaje"}: lo que cumple sigue por Sí; lo demás, por No.` : "Reparte las HU o Tasks: las que cumplen siguen por Sí; las demás, por No."} lock={ifLock(ctx)} onPick={() => add("si", target)} onLocked={setProblem} />)}
         {PALETTE.map(paletteGroup)}
         {!triggers.length && !showIf && !PALETTE.some((x) => x.kinds.some((k) => hit(STEP_KINDS[k].titulo, STEP_KINDS[k].texto, x.grupo))) && <p className="pal-help">Ningún nodo coincide.</p>}
       </div>
@@ -1336,10 +1336,63 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
 
   // ---- el inspector: lo del nodo elegido
   const ifFields = (id: string, c: AutomationConditions) => {
-    const up = (patch: Partial<AutomationConditions>) => setDraft(setIf(d, id, { ...c, ...patch }));
+    // Con un correo o un mensaje de Google Chat de disparador, el Si puede mirar ese correo o ese mensaje en vez de las HU o Tasks.
+    const source = w.tipo === "correo" ? "correo" : w.tipo === "chat" ? "mensaje" : null;
+    const eventKeys = c.remitente !== undefined || c.asunto !== undefined || c.autor !== undefined || c.mensaje !== undefined;
+    const onEvent = Boolean(source) && eventKeys;
+    const NO_ITEMS = { items: [], estados: [], fecha: "cualquiera" as const, tipo: undefined, persona: undefined, proyecto: undefined, sprint: undefined, etiqueta: undefined, titulo: undefined };
+    const NO_EVENT = { remitente: undefined, asunto: undefined, autor: undefined, mensaje: undefined };
+    // Si el disparador ya no es un correo ni Google Chat, lo que miraba de ellos se quita al cambiar cualquier cosa.
+    const up = (patch: Partial<AutomationConditions>) => setDraft(setIf(d, id, { ...c, ...(!source && eventKeys ? NO_EVENT : {}), ...patch }));
+    const looks = source && (
+      <Field label="Mira">
+        {(fid) => (
+          <Select
+            id={fid}
+            value={onEvent ? "evento" : "items"}
+            onChange={(v) => setDraft(setIf(d, id, v === "evento" ? { ...c, ...NO_ITEMS, ...(source === "correo" ? { remitente: "", asunto: "" } : { autor: "", mensaje: "" }) } : { ...c, ...NO_EVENT, fecha: "vencidas" }))}
+            options={[
+              { value: "evento", label: source === "correo" ? "El correo que llegó" : "El mensaje de Google Chat" },
+              { value: "items", label: "Las HU o Tasks" },
+            ]}
+          />
+        )}
+      </Field>
+    );
+    if (onEvent)
+      return (
+        <>
+          <p className="field__hint">
+            {source === "correo" ? "Mira el correo que llegó" : "Mira el mensaje que llegó"}: si cumple todo lo que pongas, sigue por <strong>Sí</strong>; si no, por <strong>No</strong>. Cada texto es «contiene», sin importar mayúsculas ni tildes.
+          </p>
+          <div className="form-grid">
+            {looks}
+            {source === "correo" ? (
+              <>
+                <Field label="Quién lo envía contiene" hint="Nombre o correo.">{(fid) => <Input id={fid} maxLength={254} value={c.remitente ?? ""} onChange={(e) => up({ remitente: e.target.value })} placeholder="cliente@empresa.co" />}</Field>
+                <Field label="El asunto contiene">{(fid) => <Input id={fid} maxLength={200} value={c.asunto ?? ""} onChange={(e) => up({ asunto: e.target.value })} />}</Field>
+              </>
+            ) : (
+              <>
+                <Field label="Quién escribió contiene" hint="Nombre o correo.">{(fid) => <Input id={fid} maxLength={254} value={c.autor ?? ""} onChange={(e) => up({ autor: e.target.value })} />}</Field>
+                <Field label="El mensaje contiene">{(fid) => <Input id={fid} maxLength={200} value={c.mensaje ?? ""} onChange={(e) => up({ mensaje: e.target.value })} placeholder="urgente" />}</Field>
+              </>
+            )}
+          </div>
+        </>
+      );
     return (
       <>
         <p className="field__hint">Reparte las HU o Tasks que le llegan: las que cumplen esto siguen por <strong>Sí</strong>; las demás, por <strong>No</strong>. Una rama a la que no llega ninguna no corre.</p>
+        {!source && eventKeys && (
+          <p className="field__hint">
+            Miraba el correo o el mensaje del disparador anterior.{" "}
+            <Button type="button" size="sm" variant="ghost" onClick={() => up({ fecha: c.fecha === "cualquiera" ? "vencidas" : c.fecha })}>
+              Mirar las HU o Tasks
+            </Button>
+          </p>
+        )}
+        {looks && <div className="form-grid">{looks}</div>}
         <div className="form-grid">
           <Field label="Qué">{(fid) => <Select id={fid} value={c.tipo ?? ""} onChange={(tipo) => up({ tipo: (tipo || undefined) as AutomationConditions["tipo"] })} options={[{ value: "", label: "HU y Tasks" }, { value: "task", label: "Tasks" }, { value: "hu", label: "HU" }]} />}</Field>
           <Field label="Con fecha">{(fid) => <Select id={fid} value={c.fecha} onChange={(fecha) => up({ fecha: fecha as AutomationConditions["fecha"] })} options={[{ value: "cualquiera", label: "Cualquiera" }, { value: "inicia_hoy", label: "Empiezan ese día" }, { value: "entrega_hoy", label: "Entregan ese día" }, { value: "vencidas", label: "Vencidas" }]} />}</Field>
@@ -1357,39 +1410,56 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
       </>
     );
   };
-  /** «Va después de»: conectar sin arrastrar (con teclado o en la lista). */
+  /** «Le llega de»: sus entradas (dos ramas pueden juntarse aquí), cada una se quita; y otra más, sin arrastrar (teclado o lista). */
   const parentField = (id: string) => {
-    const up = parentEdge(g, id);
+    const ins = parentEdges(g, id);
     const below = new Set<string>();
     const mark = (x: string) => g.aristas.filter((e) => e.de === x).forEach((e) => (below.add(e.a), mark(e.a)));
     mark(id);
+    const nameOf = (de: string, salida?: "si" | "no") => {
+      if (de === START) return `El disparador (${trigger?.title ?? "Cuando"})`;
+      const v = nodeView(de);
+      return `${v.kind === "si" ? "Si" : `${v.order ?? "·"}. ${v.title}`}${salida ? ` › ${salida === "si" ? "Sí" : "No"}` : ""}`;
+    };
+    const taken = new Set(ins.map((e) => `${e.de}|${e.salida ?? ""}`));
     const options = [
-      { value: "", label: "Sin conectar" },
-      { value: `${START}|`, label: `El disparador (${trigger?.title ?? "Cuando"})` },
+      { value: "", label: ins.length ? "Agregar otra entrada…" : "Sin conectar" },
+      { value: `${START}|`, label: nameOf(START) },
       ...g.nodos
         .filter((n) => n.id !== id && !below.has(n.id))
-        .flatMap((n) => {
-          const v = nodeView(n.id);
-          const name = `${v.kind === "si" ? "Si" : `${v.order ?? "·"}. ${v.title}`}`;
-          return n.clase === "si" ? [{ value: `${n.id}|si`, label: `${name} › Sí` }, { value: `${n.id}|no`, label: `${name} › No` }] : [{ value: `${n.id}|`, label: name }];
-        }),
-    ];
+        .flatMap((n) => (n.clase === "si" ? [{ value: `${n.id}|si`, label: nameOf(n.id, "si") }, { value: `${n.id}|no`, label: nameOf(n.id, "no") }] : [{ value: `${n.id}|`, label: nameOf(n.id) }])),
+    ].filter((o) => !taken.has(o.value));
     return (
-      <Field label="Va después de" hint="También puedes unirlo arrastrando desde el punto de la derecha de otro nodo.">
-        {(fid) => (
-          <Select
-            id={fid}
-            value={up ? `${up.de}|${up.salida ?? ""}` : ""}
-            onChange={(v) => {
-              if (!v) return setDraft(disconnect(d, id));
-              const [de, salida] = v.split("|");
-              const why = link(de, id, (salida || undefined) as "si" | "no" | undefined);
-              if (why) setProblem(why);
-            }}
-            options={options}
-          />
+      <section className="flow-inputs" aria-label="Le llega de">
+        {ins.length > 0 && (
+          <>
+            <span className="field__label">Le llega de</span>
+            <ul className="flow-inputs__list">
+              {ins.map((e) => (
+                <li key={`${e.de}|${e.salida ?? ""}`}>
+                  <span>{nameOf(e.de, e.salida)}</span>
+                  <IconButton type="button" icon="x" size="sm" label={`Quitar la entrada desde ${nameOf(e.de, e.salida)}`} onClick={() => setDraft(disconnect(d, id, e.de, e.salida))} />
+                </li>
+              ))}
+            </ul>
+          </>
         )}
-      </Field>
+        <Field label={ins.length ? "Otra entrada" : "Va después de"} hint={ins.length ? "Dos ramas pueden juntarse aquí: corre una vez, con lo que le llegue por cualquiera." : "También puedes unirlo arrastrando desde el punto de la derecha de otro nodo."}>
+          {(fid) => (
+            <Select
+              id={fid}
+              value=""
+              onChange={(v) => {
+                if (!v) return;
+                const [de, salida] = v.split("|");
+                const why = link(de, id, (salida || undefined) as "si" | "no" | undefined);
+                if (why) setProblem(why);
+              }}
+              options={options}
+            />
+          )}
+        </Field>
+      </section>
     );
   };
   /** Los datos que un paso puede usar en sus textos: los de cada HU o Task, los del disparador y los de los nodos anteriores. */
@@ -1705,7 +1775,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
           onSelect={(id) => (pick(id), id && setSettingsOpen(false))}
           onMove={(id, x, y) => onDraft(moveNode(d, id, x, y))}
           onConnect={link}
-          onDisconnect={(to) => setDraft(disconnect(d, to))}
+          onDisconnect={(to, de, salida) => setDraft(disconnect(d, to, de, salida))}
           onRemove={remove}
           onAdd={(id, salida) => {
             setSelected(id);

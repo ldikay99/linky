@@ -1865,6 +1865,30 @@
   flex-wrap: wrap;
   gap: 0.25rem;
 }
+/* Las entradas de un nodo: dos ramas pueden juntarse en él; cada una se quita con su X. */
+.flow-inputs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.flow-inputs__list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.flow-inputs__list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.125rem 0.125rem 0.125rem 0.5rem;
+  border-radius: var(--r-sm);
+  background: var(--bg-2);
+  font-size: 0.8125rem;
+}
 .flow-inspector .auto-detail {
   margin: 0;
   padding-inline-start: 1rem;
