@@ -16,6 +16,8 @@ type Data = CanvasNode & { selected: boolean; readOnly: boolean; onPick: (id: st
 const MIN_READABLE = 0.75;
 /** «Ver todo» siempre cabe: hasta el flujo más ancho (12 pasos y 4 Si en fila) en un lienzo angosto. */
 const MIN_ZOOM = 0.15;
+/** Margen de «Ver todo», en píxeles (un número suelto son píxeles en @xyflow). */
+const FIT_PADDING = 32;
 
 const RESULT_ICON = { hecha: "check", fallida: "x", descartada: "x", espera: "shield", nada: "info", omitida: "info" } as const;
 
@@ -280,7 +282,7 @@ function Canvas(p: Props) {
           <button type="button" onClick={() => void flow.zoomOut({ duration: 150 })} aria-label="Alejar" title="Alejar">
             <Icon name="zoomOut" size={15} />
           </button>
-          <button type="button" onClick={() => void flow.fitView({ padding: 0.08, minZoom: MIN_ZOOM, maxZoom: 1, duration: 200 })} aria-label="Ver todo el flujo" title="Ver todo">
+          <button type="button" onClick={() => void flow.fitView({ padding: FIT_PADDING, minZoom: MIN_ZOOM, maxZoom: 1, duration: 200 })} aria-label="Ver todo el flujo" title="Ver todo">
             <Icon name="fit" size={15} />
           </button>
           {!p.readOnly && (
