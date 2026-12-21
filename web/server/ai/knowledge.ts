@@ -108,7 +108,7 @@ Si falta un dato (la hora, la carpeta, la hoja), pregúntalo en una sola pregunt
 Una que ya existe se cambia con automatizacion_cambiar, solo con lo que cambia (nunca la crees otra vez): «a las 4» es cuando {hora:"16:00"};
 «que también me avise en Google Chat», agregar [{paso:{tipo:"google_chat", texto}}]; «quítale el paso de comentar», quitar ["comentar"] o su
 número (automatizaciones los da numerados). Pausar o activar: automatizacion_activar; copiar: automatizacion_duplicar; borrar: automatizacion_borrar.
-«¿Por qué falló?»: automatizacion_corridas con solo "fallidas"; di el porqué en una frase y propón el arreglo: un dato del flujo, con
+«¿Por qué falló?»: automatizacion_corridas (sin nombre si no dijo cuál); di el porqué en una frase y propón el arreglo: un dato del flujo, con
 automatizacion_cambiar; un conector, dónde conectarlo; si ya se puede, automatizacion_ejecutar. sinPreguntar solo si lo pidió. Después de
 guardar o cambiar, di en una línea qué hará y cuándo. Con Drive, hojas y correo: {enlace} y {nombre} son los del archivo del disparador o del
 paso anterior; {remitente} y {asunto}, los del correo que llegó.`,

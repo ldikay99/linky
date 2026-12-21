@@ -84,8 +84,8 @@ export const WORK_TOOLS: Array<{ name: string; description: string; schema: Reco
   },
   {
     name: "automatizacion_corridas",
-    description: "Cómo le fue a una automatización cada vez que corrió: qué hizo cada paso y, si falló o espera, por qué y cómo se arregla. Para «¿por qué falló mi automatización?». Solo lectura.",
-    schema: object({ automatizacion: str("Nombre o ID."), solo: { type: "string", enum: ["todas", "fallidas"], description: "fallidas: solo las que no se hicieron." } }, ["automatizacion"]),
+    description: "Cómo le fue a una automatización cada vez que corrió: qué hizo cada paso y, si falló o espera, por qué y cómo se arregla. Sin automatizacion: lo último que falló en cualquiera de las suyas. Para «¿por qué falló mi automatización?». Solo lectura.",
+    schema: object({ automatizacion: str("Nombre o ID (vacío: las que fallaron, de todas)."), solo: { type: "string", enum: ["todas", "fallidas"], description: "fallidas: solo las que no se hicieron." } }),
   },
   {
     name: "automatizacion_cambiar",
@@ -258,11 +258,30 @@ export async function runWorkTool(name: string, input: Input, ctx: Ctx): Promise
             proxima: a.proxima ? at(a.proxima, all.zona) : null,
             ultima: ultima ? { estado: RUN_WORDS[ultima.estado], cuando: at(ultima.creada, all.zona), detalle: ultima.detalle.slice(0, 3) } : null,
             ...(problemas?.length ? { noPuedeCorrer: problemas.map((x) => x.texto) } : {}),
-            ...(id ? { definicion: { cuando: a.cuando, si: a.si, pasos: a.pasos }, items: vistas } : {}),
+            // Con pocas (o una), también sus campos: así se cambia el que es (p. ej. publicar en la revisión) y no se agrega otro paso.
+            ...(id || list.length <= 10 ? { definicion: { cuando: a.cuando, si: a.si, pasos: a.pasos } } : {}),
+            ...(id ? { items: vistas } : {}),
           })),
           ...(esperan.length ? { esperanPermiso: esperan.map((r) => ({ ejecucion: r.id, automatizacion: r.automatizacion, porque: r.porque, detalle: r.detalle, ...(r.persona ? { persona: r.persona } : {}) })) } : {}),
           ...(historial ? { historial } : {}),
           ...(equipo ? { equipo: equipo.map((e) => ({ ...e, ultima: e.ultima ? { estado: RUN_WORDS[e.ultima.estado], detalle: e.ultima.detalle, cuando: at(e.ultima.cuando, all.zona) } : null })) } : {}),
+        }),
+      };
+    }
+    if (name === "automatizacion_corridas" && !refOf(input)) {
+      // «¿Por qué falló mi automatización?» sin decir cuál: lo último que no se hizo, en cualquiera de las suyas.
+      const zona = workTimeZone();
+      const all = (await work.automations.list(user)).automatizaciones;
+      const bad = (await Promise.all(all.map(async (a) => (await work.automations.runs(user, a.id)).filter((r) => r.estado === "fallida" || r.estado === "omitida" || r.estado === "espera").map((r) => ({ a, r }))))).flat();
+      const list = bad.sort((x, y) => y.r.creada - x.r.creada).slice(0, 6);
+      return {
+        ok: true,
+        text: JSON.stringify({
+          corridas: list.map(({ a, r }) => {
+            const d = work.automations.diagnose(r, a);
+            return { automatizacion: a.nombre, ejecucion: r.id, estado: RUN_WORDS[r.estado], cuando: at(r.creada, zona), detalle: r.detalle.slice(0, 6), ...(d ? { porQue: d.porque, comoArreglarla: d.arreglo, ...(d.pasos.length ? { pasos: d.pasos } : {}) } : {}), ...(a.problemas?.length ? { hoyNoPuedeCorrer: a.problemas } : {}) };
+          }),
+          ...(list.length ? {} : { nota: "Ninguna de sus automatizaciones tiene corridas fallidas ni pendientes." }),
         }),
       };
     }

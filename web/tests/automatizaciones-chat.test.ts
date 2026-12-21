@@ -152,6 +152,9 @@ describe("desde el chat", () => {
     expect(r.corridas).toHaveLength(1);
     expect(r.corridas[0]).toMatchObject({ estado: "No se pudo", porQue: expect.stringMatching(/no es un enlace de Drive/), comoArreglarla: expect.stringMatching(/enlace de Drive/), pasos: [{ paso: 2, que: "Recordarte: Cierra la semana" }] });
 
+    // Sin decir cuál: lo último que falló, en cualquiera de las suyas.
+    expect((await read("automatizacion_corridas", {}, ctx)).corridas).toEqual([expect.objectContaining({ automatizacion: "Cierre del viernes", estado: "No se pudo", comoArreglarla: expect.stringMatching(/enlace de Drive/) })]);
+
     // Sin Azure conectado: se guarda, y tanto la tarjeta como el resultado dicen qué falta y dónde se arregla.
     const lctx = await ctxOf(luis.user.id);
     const azure = { ...weekly, nombre: "Pasar a en curso", pasos: [{ tipo: "estado", a: "en_curso" }] };
