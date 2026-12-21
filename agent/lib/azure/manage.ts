@@ -431,6 +431,14 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
       desired[f.referenceName] = common.value;
       heredado.push(`${f.name}: ${clip(plainText(common.value), 60)}`);
     }
+    // Un texto obligatorio que nadie indicó ni el equipo repite: «Refinar!», la marca del área para completarlo al refinar.
+    // No se bloquea por eso: Azure solo exige que no esté vacío.
+    for (const f of m.fields) {
+      if (!f.required || f.readOnly || desired[f.referenceName] !== undefined || f.defaultValue != null || /^System\./.test(f.referenceName) || /date/i.test(f.type)) continue;
+      if (f.allowedValues?.length || !/string|html|plain/i.test(f.type)) continue;
+      desired[f.referenceName] = "Refinar!";
+      heredado.push(`${f.name}: Refinar! (complétalo al refinar)`);
+    }
     const picked = pickWritableFields(m, desired);
     if (picked.missingRequired.length) {
       throw new Blocked(`«${clip(title, 80)}»: falta ${picked.missingRequired.map((r) => m.fields.find((f) => f.referenceName === r)?.name ?? r).join(", ")}, obligatorio en su proceso.`);

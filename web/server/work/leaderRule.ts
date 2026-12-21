@@ -12,6 +12,7 @@
  * si no aparece, queda sin asignar o a nombre del líder, según su regla, y se le dice. Lo que se le responde dice lo que de
  * verdad pasó: creada (con número y enlace), esperando al líder, o que no se pudo y por qué.
  */
+import { stripDates } from "../../../agent/lib/planning/noDates.js";
 import type { LanguageModel } from "ai";
 import type { AzureApplied } from "../../shared/protocol.js";
 import { roleCan } from "../../shared/roles.js";
@@ -158,7 +159,7 @@ export function leaderRule(deps: RuleDeps) {
           ? { accion: "crear_task", hu: hu!.id, tasks, ...who, ...tags }
           : clone
             ? { accion: "clonar", ids: [hu!.id], ...(v.titulo.trim() ? { titulo: v.titulo.trim().slice(0, 250) } : {}), ...who, sprint: rule.sprint, ...tags }
-            : { accion: "crear_hu", titulo: area.titulo ?? v.titulo.trim().slice(0, 250), descripcion: v.descripcion, ...who, sprint: rule.sprint, ...tags, ...(reglas.formato.feature ? { feature: reglas.formato.feature } : {}), ...(area.ceco ? { ceco: area.ceco } : {}), ...(area.servicio ? { servicio: area.servicio } : {}), ...(tasks.length ? { tasks } : {}) },
+            : { accion: "crear_hu", titulo: area.titulo ?? v.titulo.trim().slice(0, 250), descripcion: stripDates(v.descripcion), ...who, sprint: rule.sprint, ...tags, ...(reglas.formato.feature ? { feature: reglas.formato.feature } : {}), ...(area.ceco ? { ceco: area.ceco } : {}), ...(area.servicio ? { servicio: area.servicio } : {}), ...(tasks.length ? { tasks } : {}) },
       ]);
       const lower = `${what.charAt(0).toLowerCase()}${what.slice(1)}`;
       if (!plan) {

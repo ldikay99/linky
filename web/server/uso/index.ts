@@ -8,6 +8,7 @@
  */
 import type { LanguageModel } from "ai";
 import { formatCount, USO_AVISO } from "../../shared/limits.js";
+import { leadsTeam } from "../../shared/roles.js";
 import type { Attachment, UiMessage } from "../../shared/protocol.js";
 import type { Categoria, Topes, UsoPropio } from "../../shared/uso.js";
 import type { Ai } from "../ai/providers.js";
@@ -104,8 +105,9 @@ export function createUso({ config, store, ai, files }: UsoDeps) {
 
   /** Con qué empieza el turno. null: ya no le queda consumo hoy. */
   async function empezar(userId: string): Promise<Gasto | null> {
-    const [t, antes] = await Promise.all([topes(), hoy(userId)]);
-    const g = new Gasto(t, antes);
+    const [t, antes, u] = await Promise.all([topes(), hoy(userId), store.userById(userId).catch(() => null)]);
+    // Líder, admin y owner no tienen tope diario: el tope es para quien usa el asistente para lo suyo.
+    const g = new Gasto(u && leadsTeam(u.role) ? { ...t, diario: 0 } : t, antes);
     if (!g.agotado) return g;
     await anotar(userId, "tope", "consumo del día");
     return null;
