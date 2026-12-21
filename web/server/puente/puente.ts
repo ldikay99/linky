@@ -132,12 +132,13 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
     return ago < QUIET_PAUSE_S * 1000 && quiet(clock() - ago) ? QUIET_PAUSE_S * 1000 - ago : 0;
   }
   /** Repite `check` cada vez que llega algo del puente, hasta que dé un valor o se acabe el tiempo. */
-  async function until<T>(userId: string, check: () => Promise<T | null>, ms?: number, signal?: AbortSignal): Promise<T | null> {
+  /** `cap`: tope de toda la espera, descanso incluido (el tiempo que le queda a quien pide). */
+  async function until<T>(userId: string, check: () => Promise<T | null>, ms?: number, signal?: AbortSignal, cap = Infinity): Promise<T | null> {
     // En descanso se espera a que el puente vuelva, y queda atento desde entonces: no hay que llamar más veces a Google.
     const rest = ms === undefined ? await restLeft(userId) : 0;
     const a = attentive.get(userId);
     if (rest && a) a.until = Math.max(a.until, now() + rest + ATTENTIVE_MS);
-    const end = performance.now() + (ms ?? waitMs) + rest; // un ajuste del reloj del equipo no corta la espera
+    const end = performance.now() + Math.min((ms ?? waitMs) + rest, cap); // un ajuste del reloj del equipo no corta la espera
     for (;;) {
       const v = await check();
       if (v !== null) return v;
@@ -489,7 +490,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   }
 
   /** Lo que un comando del CLI necesita de Google: un archivo cifrado con una llave de esa llamada, que se borra al terminar. */
-  async function forCli(ws: Workspace, args: string[]): Promise<{ env: Record<string, string>; done: () => Promise<void> } | null> {
+  async function forCli(ws: Workspace, args: string[], limitMs?: number): Promise<{ env: Record<string, string>; done: () => Promise<void> } | null> {
     const [cmd, sub] = args;
     const chat = cmd === "chat" || cmd === "doctor";
     const reads = READERS.has(cmd) && (cmd !== "azure" || sub === "hours" || sub === "expires");
@@ -525,7 +526,8 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
         const set = of(wanted, user.id, () => new Set());
         first.forEach((n) => set.add(n));
         beAttentive(user.id);
-        await until(user.id, async () => ((await missing()).length ? null : true));
+        // Nunca más que el tiempo que le da quien llama: sin respuesta, el comando sigue con lo que ya hay.
+        await until(user.id, async () => ((await missing()).length ? null : true), undefined, undefined, limitMs);
       }
     }
     const [calendario, correo] = await Promise.all([store.googleDays(user.id, "calendario", days), store.googleDays(user.id, "correo", [date])]);

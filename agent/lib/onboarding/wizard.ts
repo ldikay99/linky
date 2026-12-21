@@ -100,6 +100,15 @@ async function registeredExpiry(organizationUrl: string, tz: string, deps: { dat
   return v > today ? v : undefined;
 }
 
+/** Azure no contestó (tiempo agotado o sin red): no es una negativa, así que no impide guardar el perfil. */
+export function isNoAnswer(e: unknown): boolean {
+  const err = e as { name?: string; message?: string; cause?: { code?: string } } | null;
+  if (!err) return false;
+  if (err.name === "TimeoutError" || err.name === "AbortError") return true;
+  return err.name === "TypeError" && /fetch failed|network|socket|ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(`${err.message ?? ""} ${err.cause?.code ?? ""}`);
+}
+const NO_ANSWER_NOTE = "Azure no respondió a tiempo al guardar el perfil: el acceso se comprueba la próxima vez que se use.";
+
 export async function runOnboarding(
   answers: OnboardingAnswers,
   deps: {
@@ -173,22 +182,29 @@ export async function runOnboarding(
         dataDir: deps.dataDir,
       });
 
+  // Azure ya validó el token al conectarlo: si ahora no responde a tiempo, el perfil se guarda igual y se comprueba al usarlo.
+  // Solo una respuesta de Azure que niega el acceso (proyecto o token) detiene el guardado.
   const client = deps.createClient(org.organizationUrl, answers.project, answers.pat);
-  const probe = await client.probePermissions();
+  const probe = await client.probePermissions().catch((e: unknown) => {
+    if (!isNoAnswer(e)) throw e;
+    return { canRead: true, canCreateWorkItems: false, canUpdateWorkItems: false, canChangeState: false, notes: [NO_ANSWER_NOTE] };
+  });
   if (!probe.canRead) throw new Error(`Sin acceso de lectura: ${probe.notes.join(" ")}`);
 
   const types = deps.workItemTypes ?? ["Task", "User Story"];
   const processCache: LinkyProfile["processCache"] = {};
   const fieldNotes: string[] = [];
-  for (const tName of types) {
-    try {
-      const meta = await detectProcessMeta(client, tName);
-      processCache[tName] = meta;
-      fieldNotes.push(`--- ${tName} ---`, ...summarizeFieldAvailability(meta.fields));
-    } catch (e) {
-      fieldNotes.push(`No se pudo detectar metadata de ${tName}: ${(e as Error).message}`);
+  // Los campos de cada tipo se leen a la vez; el que falte se lee de Azure cuando haga falta (apply/preview.ts).
+  const metas = await Promise.allSettled(types.map((tName) => detectProcessMeta(client, tName)));
+  types.forEach((tName, i) => {
+    const m = metas[i];
+    if (m.status === "fulfilled") {
+      processCache[tName] = m.value;
+      fieldNotes.push(`--- ${tName} ---`, ...summarizeFieldAvailability(m.value.fields));
+    } else {
+      fieldNotes.push(`No se pudo detectar metadata de ${tName}: ${(m.reason as Error)?.message ?? String(m.reason)}`);
     }
-  }
+  });
 
   const schedule = defaultSchedule();
   schedule.timezone = tz === "America/Bogota" || !answers.deviceTimeZone ? "America/Bogota" : tz;

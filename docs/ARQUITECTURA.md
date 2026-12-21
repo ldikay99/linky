@@ -479,6 +479,8 @@ Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una au
   vez (`agent/lib/mcp/cliEntry.ts`, en `node_modules/.cache/linky`) y se vuelve a compilar solo si cambia `agent/`. La imagen
   de Docker lo trae compilado.
 - **Cupo.** `web/server/linky/slots.ts` limita los procesos a la vez en todo el servidor y reparte los turnos por persona.
+  La espera por un puesto, y la de Google, cuentan dentro del tiempo de cada llamada (`cli` en `linky/workspace.ts`): ninguna
+  espera más que su límite. Guardar el perfil y anotar una reunión no hacen fila.
 - **Navegador.** Solo hace fila quien lo usa de principio a fin (Google Chat, Gmail, descargas). En las demás consultas el
   núcleo da el turno del navegador a la parte que lo necesita.
 - **Conexiones al abrir la interfaz.** `doctor --no-browser`: comprobaciones a la vez, sin navegador (la sesión de Google es

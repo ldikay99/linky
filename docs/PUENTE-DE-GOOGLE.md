@@ -145,6 +145,8 @@ sequenceDiagram
   cada uno (y lo reciente de una carpeta) cada 5 minutos, o cada 30 fuera de horas. Un día más viejo se pide cuando hace falta y llega en un minuto.
 - **Descanso, solo en directo.** De 20:00 a 6:00 y en fin de semana el puente pregunta cada tres minutos. Lo que se pide entonces (un día o
   una hoja) espera esa vuelta, y desde ahí se responde igual de rápido que en horario. Por el navegador no hay descanso.
+- **Una herramienta espera a Google a lo más la mitad de su tiempo.** Si no llega, sigue con lo que ya trajo el puente y lo dice;
+  guardar el perfil y lo demás que no lee Google nunca lo espera.
 - **Mientras alguien usa una hoja**, el puente pregunta cada 4 segundos (hasta una hora al día por persona).
 - **Cada persona tiene su límite:** 90 vueltas por minuto. Aunque todas lleguen desde las mismas direcciones de Google, las de una no gastan las de otra.
 - **Sin señal por 15 minutos**, el conector lo dice con su arreglo (por el navegador: **Actualizar Google**). Un servicio sin permiso aparece por su nombre.

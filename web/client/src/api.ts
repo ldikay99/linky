@@ -62,6 +62,8 @@ async function send(method: string, url: string, init: RequestInit, retried = fa
   try {
     res = await fetch(url, { ...init, method, headers, credentials: "same-origin" });
   } catch (e) {
+    // Pasó el tiempo que se le dio: nunca se queda esperando para siempre (un proxy o un túnel que no cierra la conexión).
+    if ((e as Error).name === "TimeoutError") throw new ApiError(MSG.slowAnswer, 0, "timeout");
     if ((e as Error).name === "AbortError") throw e;
     throw new ApiError(MSG.network, 0);
   }
@@ -75,16 +77,24 @@ async function send(method: string, url: string, init: RequestInit, retried = fa
   return res;
 }
 
-async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+/** `signal`: quién cancela, o un número de milisegundos como tiempo máximo de la respuesta. */
+async function request<T>(method: string, url: string, body?: unknown, signal?: AbortSignal | number): Promise<T> {
   const res = await send(method, url, {
     headers: body !== undefined ? { "Content-Type": "application/json" } : {},
     body: body !== undefined ? JSON.stringify(body) : undefined,
-    signal,
+    signal: typeof signal === "number" ? AbortSignal.timeout(signal) : signal,
   });
   const data = (await res.json().catch(() => ({}))) as T & ErrorBody;
-  if (!res.ok) throw new ApiError(data.error ?? MSG.internal, res.status, data.code);
+  // Un 502, 503 o 504 sin cuerpo de Linky lo puso el proxy: Linky no alcanzó a responder.
+  if (!res.ok) throw new ApiError(data.error ?? (res.status >= 502 && res.status <= 504 ? MSG.unavailable : MSG.internal), res.status, data.code);
   return data;
 }
+
+/**
+ * Tiempo máximo de cada paso de la configuración inicial: un poco más que el del servidor (web/server/onboarding.ts), que
+ * siempre responde antes. Si aun así no llega nada, la pantalla lo dice y se reintenta sin perder lo llenado.
+ */
+export const ONBOARDING_WAIT_MS = { draft: 20_000, deduce: 120_000, ripor: 150_000, riporSetup: 90_000, meetings: 210_000, classify: 90_000, profile: 90_000 } as const;
 
 export type MemoryFact = { id: string; text: string; createdAt: number; /** Quiere cambiar quién es Linky o sus reglas: no se usa. */ ignorado?: boolean };
 
@@ -231,14 +241,14 @@ export const api = {
   devEvidence: () => request<{ ok: true; data: EvidenceRules | null }>("GET", "/api/connectors/dev/evidence"),
   setDevEvidence: (change: { exclude: string } | { include: string } | { all: true }) => request<{ ok: true; data: EvidenceRules | null }>("POST", "/api/connectors/dev/evidence", change),
 
-  onboardingDraft: () => request<OnboardingDraft>("GET", "/api/onboarding/draft"),
-  saveOnboardingDraft: (draft: OnboardingDraft) => request<{ ok: true }>("PUT", "/api/onboarding/draft", draft),
-  onboardingDeduced: () => request<OnboardingDeduction>("GET", "/api/onboarding/deduced"),
-  riporDeduced: () => request<RiporDeduction>("GET", "/api/onboarding/ripor"),
-  saveRiporSetup: (s: { project: string; task: string; transport: string }) => request<{ ok: true }>("POST", "/api/onboarding/ripor", s),
-  meetings: (weeks: number) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/onboarding/meetings?weeks=${weeks}`),
-  classifyMeeting: (title: string, action: "confirm" | "ignore") => request<{ ok: true }>("POST", "/api/onboarding/meetings", { title, action }),
-  saveProfile: (form: ProfileForm) => request<{ ok: true }>("POST", "/api/onboarding/profile", form),
+  onboardingDraft: () => request<OnboardingDraft>("GET", "/api/onboarding/draft", undefined, ONBOARDING_WAIT_MS.draft),
+  saveOnboardingDraft: (draft: OnboardingDraft) => request<{ ok: true }>("PUT", "/api/onboarding/draft", draft, ONBOARDING_WAIT_MS.draft),
+  onboardingDeduced: () => request<OnboardingDeduction>("GET", "/api/onboarding/deduced", undefined, ONBOARDING_WAIT_MS.deduce),
+  riporDeduced: () => request<RiporDeduction>("GET", "/api/onboarding/ripor", undefined, ONBOARDING_WAIT_MS.ripor),
+  saveRiporSetup: (s: { project: string; task: string; transport: string }) => request<{ ok: true }>("POST", "/api/onboarding/ripor", s, ONBOARDING_WAIT_MS.riporSetup),
+  meetings: (weeks: number) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/onboarding/meetings?weeks=${weeks}`, undefined, ONBOARDING_WAIT_MS.meetings),
+  classifyMeeting: (title: string, action: "confirm" | "ignore") => request<{ ok: true }>("POST", "/api/onboarding/meetings", { title, action }, ONBOARDING_WAIT_MS.classify),
+  saveProfile: (form: ProfileForm) => request<{ ok: true }>("POST", "/api/onboarding/profile", form, ONBOARDING_WAIT_MS.profile),
 
   memory: () => request<{ facts: MemoryFact[]; chunks: number; semantic: boolean }>("GET", "/api/memory"),
   addMemory: (text: string) => request<{ ok: true; id: string; duplicate: boolean }>("POST", "/api/memory", { text }),

@@ -19,6 +19,10 @@ export const MSG = {
   session: "Sesión vencida. Recarga la página.",
   forbidden: "No tienes permiso para esta acción.",
   timeout: "Tardó demasiado. Intenta de nuevo.",
+  serverBusy: "Linky está muy ocupado y esto no alcanzó a empezar; no se cambió nada. Intenta de nuevo en un momento.",
+  personBusy: "Otra tarea tuya en Linky sigue en curso y esta no alcanzó a empezar; no se cambió nada. Intenta de nuevo en unos minutos.",
+  unavailable: "Linky no respondió a tiempo. Intenta de nuevo en un momento.",
+  slowAnswer: "Linky tardó demasiado en responder. Lo que llenaste sigue aquí: intenta de nuevo en un momento.",
 
   // cuentas y sesiones
   loginRequired: "Inicia sesión para continuar.",

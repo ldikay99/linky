@@ -192,8 +192,8 @@ export const Schemas = {
     context: z.string().trim().max(1200).optional(),
     leads: z.boolean().optional(),
     schedule: z.object({ mondayToThursday: span, friday: span, lunchStart: hhmm, lunchEnd: hhmm }).optional(),
-    /** Preguntas que respondió o dejó para después (reuniones, chat, repositorios…). */
-    skipped: z.array(z.enum(["google", "ripor", "chat", "meetings", "dev"])).max(5).optional(),
+    /** Preguntas que respondió o dejó para después (reuniones, chat, repositorios… y el perfil, que se completa luego). */
+    skipped: z.array(z.enum(["google", "ripor", "chat", "meetings", "dev", "profile"])).max(6).optional(),
   }),
 
   profile: z

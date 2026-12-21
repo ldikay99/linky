@@ -87,7 +87,7 @@ export type FakeAzure = Server & {
    * Falla de la próxima escritura (una sola vez): `before` corta la conexión sin escribir; `after` escribe y corta la
    * conexión antes de responder (la respuesta se pierde y la escritura quedó hecha).
    */
-  fault: { next?: "before" | "after" };
+  fault: { next?: "before" | "after"; /** Los tipos del proyecto responden 404, como un proyecto que el token no lee. */ noTypes?: boolean };
 };
 
 /** `day`: fecha de la prueba (YYYY-MM-DD). `pat`: el único token que Azure acepta. */
@@ -165,7 +165,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
     const states = /^\/([^/]+)\/_apis\/wit\/workitemtypes\/Task\/states$/.exec(p);
     if (states && hit.method === "GET") return send(res, { value: TASK_STATES });
     // Tipos del proyecto (la configuración inicial comprueba con ellos que el token lee).
-    if (/^\/([^/]+)\/_apis\/wit\/workitemtypes$/.test(p) && hit.method === "GET") return send(res, { value: [{ name: "Task" }, { name: "User Story" }] });
+    if (/^\/([^/]+)\/_apis\/wit\/workitemtypes$/.test(p) && hit.method === "GET") return fault.noTypes ? send(res, { message: "TF200016: el proyecto no existe" }, 404) : send(res, { value: [{ name: "Task" }, { name: "User Story" }] });
     // Campos del proceso (los pide el preview de crear o cambiar Tasks).
     if (/^\/([^/]+)\/_apis\/wit\/workitemtypes\/[^/]+\/fields$/.test(p) && hit.method === "GET") return send(res, { value: TASK_FIELDS });
     const one = /^(?:\/([^/]+))?\/_apis\/wit\/workitems\/(\d+)$/i.exec(p);

@@ -126,6 +126,10 @@ async function cmdOnboardingDeduce() {
   });
 }
 
+/** Al guardar el perfil, cada lectura de Azure tiene poco tiempo: si no contesta, el perfil se guarda igual (ver wizard.ts). */
+const ONBOARDING_AZURE_MS = 15_000;
+const briefFetch: typeof fetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(ONBOARDING_AZURE_MS)]) });
+
 async function cmdOnboarding() {
   if (has("--deduce")) return cmdOnboardingDeduce();
   const answers = await readJsonFile<OnboardingAnswers>(requiredArg("--answers", "<json>"));
@@ -147,7 +151,7 @@ async function cmdOnboarding() {
     secretFallbackBackend: fallback ?? (useMock ? "session" : undefined),
     patStoredIn,
     secretStore: useMock && !fallback ? createSessionSecretStore() : undefined,
-    createClient: (org, project, pat) => (useMock ? createMockAzureClient().client : createHttpAzureClient({ organizationUrl: org, project, pat })),
+    createClient: (org, project, pat) => (useMock ? createMockAzureClient().client : createHttpAzureClient({ organizationUrl: org, project, pat }, briefFetch)),
   });
   const life = result.profile.patLifecycle;
   printJson({

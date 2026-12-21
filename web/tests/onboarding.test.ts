@@ -126,6 +126,16 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
     await ask(m, "¿Este es tu horario?");
     expect(await m.getByText("Analista de datos").isVisible()).toBe(true);
     await shot(m, "onb-4-celular");
+    // Azure niega el proyecto al guardar: lo dice, y se puede seguir sin el perfil y responderlo después sin repetir nada.
+    azure.fault.noTypes = true;
+    await press(m, "Sí, ese es");
+    await ask(m, "No pude guardar tu perfil");
+    await m.getByText(/Sin acceso de lectura/).waitFor();
+    await press(m, "Seguir sin guardarlo");
+    await ask(m, "Conecta tu Google");
+    azure.fault.noTypes = false;
+    await m.locator(".onb__done li", { hasText: "Horario" }).getByRole("button", { name: "Responder" }).click();
+    await ask(m, "¿Este es tu horario?");
     await press(m, "Sí, ese es");
     await ask(m, "Conecta tu Google");
     await m.context().close();

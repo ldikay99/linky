@@ -11,12 +11,14 @@ import type { Connector, ConnectorId, ConnectorsResponse, GitHubAccountView, Mee
 import { toMinutes } from "../../shared/schemas.js";
 import type { UserRow } from "../store/db.js";
 import { CLI_HINT, cliError } from "./cliError.js";
-import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
+import { cli, serializedFor, withTempJson, type CliResult, type Workspace } from "./workspace.js";
 
 type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
 type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string; navegador?: boolean };
 
 const CACHE_MS = 90_000;
+/** Tiempo total para guardar el perfil (la interfaz espera un poco más antes de decir que no alcanzó). */
+export const PROFILE_TIMEOUT_MS = 60_000;
 export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev", "github"] as const satisfies readonly ConnectorId[];
 
 /** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
@@ -459,7 +461,8 @@ export function createConnectors() {
   }
 
   async function classifyMeeting(ws: Workspace, title: string, action: "confirm" | "ignore") {
-    return cli(ws, ["calendar", action, "--title", title], { timeoutMs: 60_000 });
+    // Solo anota la decisión en su archivo: no hace fila detrás de procesos largos.
+    return cli(ws, ["calendar", action, "--title", title], { timeoutMs: 60_000, quick: true });
   }
 
   async function devRepos(ws: Workspace) {
@@ -532,12 +535,25 @@ export function createConnectors() {
     return r;
   }
 
-  async function saveProfile(user: UserRow, ws: Workspace, form: ProfileForm) {
-    const r = await withTempJson(ws, onboardingAnswers(form), (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: 180_000 }));
-    invalidate(user, "azure");
-    // El vencimiento del PAT sale del correo de Azure: se lee por detrás (abre el navegador) y la persona no espera.
-    if (r.ok) void serializedFor(user.id, () => cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 })).then((x) => x.ok && invalidate(user, "azure"), () => undefined);
-    return r;
+  /** Perfiles guardándose: si la persona reintenta mientras tanto, espera el mismo guardado en vez de lanzar otro. */
+  const saving = new Map<string, Promise<CliResult>>();
+
+  /**
+   * Guarda el perfil sin depender de nada que pueda quedarse esperando: no hace fila detrás de otros procesos, Azure tiene un
+   * tiempo corto para responder (si no, se guarda igual y se comprueba al usarlo; ver wizard.ts) y el vencimiento del token se lee
+   * del correo después, por detrás y en la cola de la persona.
+   */
+  function saveProfile(user: UserRow, ws: Workspace, form: ProfileForm): Promise<CliResult> {
+    const now = saving.get(user.id);
+    if (now) return now;
+    const p = withTempJson(ws, onboardingAnswers(form), (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: PROFILE_TIMEOUT_MS, quick: true })).then((r) => {
+      invalidate(user, "azure");
+      if (r.ok) void serializedFor(user.id, () => cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 })).then((x) => x.ok && invalidate(user, "azure"), () => undefined);
+      return r;
+    });
+    saving.set(user.id, p);
+    void p.finally(() => saving.delete(user.id)).catch(() => undefined);
+    return p;
   }
 
   return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect, saveProfile };

@@ -112,3 +112,30 @@ describe("onboarding", () => {
     ).rejects.toThrow(/no permitida|HTTPS|dev\.azure/i);
   });
 });
+
+describe("onboarding sin esperar a Azure", () => {
+  const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+  const offline = () => Object.assign(new TypeError("fetch failed"), { cause: { code: "ECONNRESET" } });
+
+  it("si Azure no contesta a tiempo, el perfil se guarda igual y los campos se leen cuando hagan falta", async () => {
+    const dataDir = await tempDir("linky-test-");
+    const { client } = createMockAzureClient();
+    const silent = { ...client, probePermissions: () => Promise.reject(timeout()), getProcessMeta: () => Promise.reject(offline()) };
+    const result = await runOnboarding(baseAnswers, { dataDir, createClient: () => silent, secretStore: createFakeSecretStore(), nowMs: Date.parse("2026-11-05T15:00:00.000Z") });
+    const profile = (await loadProfile(dataDir))!;
+    expect(profile.azure.project).toBe("Example Project");
+    expect(profile.processCache).toEqual({});
+    expect(result.permissionNotes.join(" ")).toMatch(/no respondió a tiempo/);
+    expect(result.fieldNotes.join(" ")).toMatch(/fetch failed/);
+  });
+
+  it("una negativa de Azure (proyecto o token) sí detiene el guardado", async () => {
+    const dataDir = await tempDir("linky-test-");
+    const { client } = createMockAzureClient();
+    const denied = { ...client, probePermissions: async () => ({ canRead: false, canCreateWorkItems: false, canUpdateWorkItems: false, canChangeState: false, notes: ["No se pudo leer tipos (HTTP 404)."] }) };
+    await expect(runOnboarding(baseAnswers, { dataDir, createClient: () => denied, secretStore: createFakeSecretStore(), nowMs: Date.parse("2026-11-05T15:00:00.000Z") })).rejects.toThrow(/Sin acceso de lectura/);
+    const expired = { ...client, probePermissions: () => Promise.reject(Object.assign(new Error("Azure redirigió al inicio de sesión"), { name: "AzureSessionExpiredError" })) };
+    await expect(runOnboarding(baseAnswers, { dataDir, createClient: () => expired, secretStore: createFakeSecretStore(), nowMs: Date.parse("2026-11-05T15:00:00.000Z") })).rejects.toThrow(/inicio de sesión/);
+    expect(await loadProfile(dataDir)).toBeNull();
+  });
+});

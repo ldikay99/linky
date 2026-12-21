@@ -68,7 +68,9 @@ Cada respuesta queda guardada. **Cambiar** corrige una sin repetir las demás, y
 también desde otro equipo. Quién crea HU y cierra Tasks lo define tu rol; si en Azure puedes crear tus HU, actívalo con
 **Puedo crear HU** (ver [Crear tus HU](#crear-tus-hu)).
 
-Puedes **Terminar después**: la configuración sigue en la barra lateral (**Configuración inicial** y **Conectores**).
+Puedes **Terminar después**: la configuración sigue en la barra lateral (**Configuración inicial** y **Conectores**). Si
+tu perfil no se puede guardar, Linky te dice por qué: **Intentar de nuevo** no te hace repetir nada y **Seguir sin guardarlo**
+lo deja para después. Con solo tu token ya lee tu Azure; el perfil hace falta para registrar tu día.
 
 <p align="center">
   <img src="assets/web-configuracion.png" alt="Configuración inicial: una pregunta a la vez" width="720">

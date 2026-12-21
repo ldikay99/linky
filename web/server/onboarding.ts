@@ -2,6 +2,8 @@
  * Configuración inicial: lo que Linky deduce (Azure, último día de Ripor, reuniones de varias semanas) para que la
  * persona solo confirme, y sus respuestas a medias para retomarla en otro momento o en otro equipo. Deducir no guarda
  * nada en Azure ni en Ripor; el perfil se guarda cuando la persona ya confirmó.
+ * Cada paso tiene su tiempo total (esperar a Google o a un puesto libre cuenta dentro de él, ver linky/workspace.ts) y siempre
+ * responde antes que la interfaz se canse de esperar (ONBOARDING_WAIT_MS en client/src/api.ts).
  */
 import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";

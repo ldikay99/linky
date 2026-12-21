@@ -13,13 +13,15 @@ import { forgetWarm, runCli, warmLimits } from "../../../agent/lib/mcp/server.js
 import { recordSecretAccess } from "../../../agent/lib/security/secretAudit.js";
 import type { Config } from "../config.js";
 import { removeInside } from "../files/safeRemove.js";
+import { MSG } from "../../shared/messages.js";
+import { expected } from "../errors.js";
 import type { KeyRing } from "../security/crypto.js";
 import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
 import { accessEnv, type AccessStore } from "./access.js";
 import { deniedIn, revokeDenied } from "./huPermission.js";
 import type { Store } from "../store/db.js";
-import { createSlots, defaultHosts, defaultSlots } from "./slots.js";
+import { NoSlot, createSlots, defaultHosts, defaultSlots } from "./slots.js";
 
 export type Workspace = {
   /** Persona dueña del espacio (a su nombre quedan los accesos a secretos). */
@@ -31,8 +33,8 @@ export type Workspace = {
   env: Record<string, string>;
   /** Alcance del rol para el CLI (LINKY_ACCESS), leído en cada llamada: si el admin lo cambia, rige ya. */
   access?: () => Promise<string>;
-  /** Lo que trajo el puente de Google, para los comandos que lo usan (ver puente/puente.ts). */
-  google?: (args: string[]) => Promise<{ env: Record<string, string>; done: () => Promise<void> } | null>;
+  /** Lo que trajo el puente de Google, para los comandos que lo usan (ver puente/puente.ts). `limitMs`: lo más que puede esperar a Google. */
+  google?: (args: string[], limitMs?: number) => Promise<{ env: Record<string, string>; done: () => Promise<void> } | null>;
   /** Azure negó crear una HU en ese proyecto: se quita su «Puedo crear HU» ahí (ver huPermission.ts). */
   huDenied?: (place: { org: string; proyecto: string }) => Promise<unknown>;
 };
@@ -43,7 +45,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
   const access = (userId: string) => () => accessEnv(store, userId);
   const writable = store?.updateUser && store.audit ? (store as Pick<Store, "userById" | "updateUser" | "audit">) : null;
   /** Lo completa puente/index.ts al registrar sus rutas. */
-  const extra: { google?: (ws: Workspace, args: string[]) => ReturnType<NonNullable<Workspace["google"]>> } = {};
+  const extra: { google?: (ws: Workspace, args: string[], limitMs?: number) => ReturnType<NonNullable<Workspace["google"]>> } = {};
   /** En un servidor para otras personas ningún comando abre un navegador. */
   const noBrowser: Record<string, string> = config.ownMachine ? {} : { LINKY_NO_BROWSER: "1" };
 
@@ -79,7 +81,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
       };
     }
     const mine = ws;
-    mine.google = async (args) => (await extra.google?.(mine, args)) ?? null;
+    mine.google = async (args, limitMs) => (await extra.google?.(mine, args, limitMs)) ?? null;
     if (writable) mine.huDenied = (place) => revokeDenied(writable, user.id, place);
     cache.set(user.id, ws);
     return ws;
@@ -111,28 +113,67 @@ const MAX_PROCESSES = Number(process.env.LINKY_WEB_MAX_PROCESOS) || defaultSlots
 const slots = createSlots(MAX_PROCESSES);
 warmLimits({ max: defaultHosts(MAX_PROCESSES), spares: Math.max(1, Math.min(4, MAX_PROCESSES >> 2)) });
 
-/** Cola por persona para las herramientas que usan su perfil de navegador (una a la vez). */
+/** Lo más que una tarea de la persona espera a que termine la anterior de su cola. */
+export const SERIAL_WAIT_MS = 5 * 60_000;
+
+/**
+ * Cola por persona para las herramientas que usan su perfil de navegador (una a la vez). Si la anterior sigue después de
+ * `maxWaitMs`, esta no corre y falla con un mensaje para la persona: una tarea colgada no deja a las demás esperando para siempre.
+ */
 const queues = new Map<string, Promise<unknown>>();
-export function serializedFor<T>(userId: string, fn: () => Promise<T>): Promise<T> {
+export function serializedFor<T>(userId: string, fn: () => Promise<T>, maxWaitMs = SERIAL_WAIT_MS): Promise<T> {
   const prev = queues.get(userId) ?? Promise.resolve();
-  const next = prev.then(fn, fn);
-  queues.set(userId, next.catch(() => undefined));
+  const turn = new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => resolve(false), maxWaitMs);
+    timer.unref?.();
+    void prev.then(() => (clearTimeout(timer), resolve(true)));
+  });
+  const busy = expected(MSG.personBusy, 409);
+  const next = turn.then((mine) => (mine ? fn() : Promise.reject(busy)));
+  // Si no le tocó, la fila sigue esperando a la que no ha terminado.
+  queues.set(userId, next.then(() => undefined, (e: unknown) => (e === busy ? prev : undefined)));
   return next;
 }
 
 export type CliResult = { ok: boolean; text: string; json: unknown | null; timedOut: boolean };
 
-export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal; waitsForPerson?: boolean } = {}): Promise<CliResult> {
+/** Google espera a lo más la mitad del tiempo de la llamada; la otra mitad es del comando. Un poco de margen antes de seguir sin él. */
+const GOOGLE_SHARE = 0.5, GOOGLE_GRACE_MS = 2_000;
+
+/** El gancho de Google, con su límite: si no responde a tiempo se sigue sin él y lo que traiga tarde se limpia. */
+async function googleWithin(ws: Workspace, args: string[], limitMs: number) {
+  const hook = ws.google?.(args, limitMs);
+  if (!hook) return null;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), limitMs + GOOGLE_GRACE_MS)));
+  const r = await Promise.race([hook, late]).finally(() => clearTimeout(timer));
+  if (r === null) void hook.then((x) => x?.done(), () => undefined);
+  return r;
+}
+
+/**
+ * Corre el CLI de la persona. `timeoutMs` es el tiempo total de la llamada: lo que se espere a Google y a un puesto libre cuenta
+ * dentro de él, así que ninguna llamada pasa de ahí. `quick`: comandos cortos que la persona espera en pantalla (guardar su
+ * perfil): no hacen fila detrás de procesos largos. `waitsForPerson`: inicios de sesión que esperan minutos a la persona sin
+ * gastar nada; tampoco ocupan cupo ni un proceso caliente.
+ */
+export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: number; env?: Record<string, string>; signal?: AbortSignal; waitsForPerson?: boolean; quick?: boolean } = {}): Promise<CliResult> {
+  const total = opts.timeoutMs ?? 120_000;
+  const end = Date.now() + total;
+  const left = () => end - Date.now();
   await mkdir(ws.scratchDir, { recursive: true, mode: 0o700 });
   const auditFile = path.join(ws.scratchDir, `${randomUUID()}.secretos.jsonl`);
+  const google = await googleWithin(ws, args, Math.floor(total * GOOGLE_SHARE));
   // Siempre se fija (vacío = sin rol): un LINKY_ACCESS del proceso del servidor no se hereda.
-  const google = (await ws.google?.(args)) ?? null;
   const env = { ...ws.env, ...google?.env, ...opts.env, LINKY_ACCESS: ws.access ? await ws.access() : "", LINKY_SECRET_ACTOR: "web", LINKY_SECRET_AUDIT_FILE: auditFile };
   let r: Awaited<ReturnType<typeof runCli>>;
   try {
-    const launch = () => runCli(args, opts.timeoutMs ?? 120_000, { env, signal: opts.signal, ...(opts.waitsForPerson ? {} : { owner: ws.userId }) });
-    // Un inicio de sesión espera minutos a la persona sin gastar nada: no ocupa cupo ni un proceso caliente.
-    r = await (opts.waitsForPerson ? launch() : slots.run(ws.userId, launch));
+    const launch = () => runCli(args, Math.max(1_000, left()), { env, signal: opts.signal, ...(opts.waitsForPerson ? {} : { owner: ws.userId }) });
+    // El comando conserva al menos la mitad de su tiempo: sin puesto antes de eso no empieza, y no cambia nada.
+    r = await (opts.waitsForPerson || opts.quick ? launch() : slots.run(ws.userId, launch, { maxWaitMs: Math.max(0, left() - total / 2) }));
+  } catch (e) {
+    if (!(e instanceof NoSlot)) throw e;
+    return { ok: false, text: MSG.serverBusy, json: null, timedOut: true };
   } finally {
     await google?.done();
     await ingestSecretAccessFile(ws.userId, auditFile).catch(() => 0);

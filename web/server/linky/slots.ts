@@ -5,7 +5,16 @@
  */
 import { availableParallelism, totalmem } from "node:os";
 
-export type Slots = { run<T>(userId: string, fn: () => Promise<T>): Promise<T>; idle(userId: string, ms: number): Promise<void>; active(): number; waiting(): number };
+/** `maxWaitMs`: lo más que espera un puesto; si no lo consigue, no corre y falla con NoSlot (nada empezó). */
+export type Slots = { run<T>(userId: string, fn: () => Promise<T>, opts?: { maxWaitMs?: number }): Promise<T>; idle(userId: string, ms: number): Promise<void>; active(): number; waiting(): number };
+
+/** No hubo un puesto libre a tiempo: el proceso nunca empezó, así que no cambió nada. */
+export class NoSlot extends Error {
+  constructor() {
+    super("Sin puesto libre a tiempo");
+    this.name = "NoSlot";
+  }
+}
 
 const MB = 1024 * 1024;
 /** Lo que ocupa la web y lo que llega a ocupar cada proceso del CLI. */
@@ -56,9 +65,20 @@ export function createSlots(max: number = defaultSlots()): Slots {
   };
 
   return {
-    async run(userId, fn) {
+    async run(userId, fn, opts = {}) {
       if (total < max && !queue.length) take(userId);
-      else await new Promise<void>((go) => queue.push({ userId, go }));
+      else {
+        await new Promise<void>((go, fail) => {
+          const w = { userId, go: () => (clearTimeout(timer), go()) };
+          // Esperar cuenta dentro del tiempo de quien pide: pasado el suyo, sale de la fila sin haber empezado.
+          const timer = opts.maxWaitMs === undefined ? undefined : setTimeout(() => {
+            const i = queue.indexOf(w);
+            if (i >= 0) queue.splice(i, 1);
+            fail(new NoSlot());
+          }, Math.max(0, opts.maxWaitMs));
+          queue.push(w);
+        });
+      }
       try {
         return await fn();
       } finally {

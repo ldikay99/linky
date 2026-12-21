@@ -71,6 +71,8 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
     [draft, saved],
   );
   const skipped = draft?.skipped ?? [];
+  /** Dejó el perfil para después: con solo el token Linky ya lee su Azure; registrar el día lo pide cuando haga falta. */
+  const later = skipped.includes("profile");
 
   const keep = (next: OnboardingDraft) => {
     setDraft(next);
@@ -120,14 +122,17 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
   };
 
   const ok = (id: ConnectorId) => items[id]?.state === "connected";
+  /** Una pregunta del perfil: respondida, o para después si dejó el perfil para luego. */
+  const part = (id: OnboardingStepId, answered: boolean, summary: string): Step => (answered || !later ? { id, done: answered, summary } : { id, done: true, summary: "Para después", later: true });
+  const stored = profileSaved || items.azure?.profileDone === true;
   const steps: Step[] = [
     { id: "azure", done: hasOrg, summary: [items.azure?.account, items.azure?.orgs?.map((o) => o.name).join(", ")].filter(Boolean).join(" · ") },
-    { id: "project", done: !!a.project, summary: a.project ?? "" },
-    { id: "tag", done: a.tag !== undefined, summary: a.tag || "Sin etiqueta" },
-    { id: "work", done: !!a.occupation && !!a.context, summary: a.occupation ?? "" },
-    ...(owner ? [{ id: "who" as const, done: a.leads !== undefined, summary: a.leads ? "Las creo y cierro yo" : "Las crea y cierra mi líder" }] : []),
+    part("project", !!a.project, a.project ?? ""),
+    part("tag", a.tag !== undefined, a.tag || "Sin etiqueta"),
+    part("work", !!a.occupation && !!a.context, a.occupation ?? ""),
+    ...(owner ? [part("who", a.leads !== undefined, a.leads ? "Las creo y cierro yo" : "Las crea y cierra mi líder")] : []),
     // La última del perfil: está hecha cuando el perfil quedó guardado, no solo respondida.
-    { id: "schedule", done: !!a.schedule && !saveError && (profileSaved || items.azure?.profileDone === true), summary: a.schedule ? scheduleText(a.schedule) : "" },
+    part("schedule", !!a.schedule && !saveError && stored, a.schedule ? scheduleText(a.schedule) : ""),
     { id: "google", done: ok("google") || skipped.includes("google"), summary: ok("google") ? (items.google?.account ?? "Conectado") : "Para después", later: !ok("google") },
     { id: "ripor", done: ok("ripor") || skipped.includes("ripor"), summary: ok("ripor") ? (items.ripor?.account ?? "Conectado") : "Para después", later: !ok("ripor") },
     ...(ok("google") ? [{ id: "meetings" as const, done: skipped.includes("meetings"), summary: "Clasificadas" }] : []),
@@ -174,6 +179,9 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
                 <Button variant="ghost" onClick={() => setEditing("azure")}>
                   Revisar la conexión
                 </Button>
+                <Button variant="ghost" onClick={() => skip("profile")}>
+                  Seguir sin esto
+                </Button>
               </>
             }
           >
@@ -201,10 +209,20 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
                 >
                   Revisar mis respuestas
                 </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setSaveError(null);
+                    skip("profile");
+                  }}
+                >
+                  Seguir sin guardarlo
+                </Button>
               </>
             }
           >
             <Failed text={saveError} />
+            <p>Tus respuestas quedan guardadas. Con tu token ya leo tu Azure; el perfil lo necesito para registrar tu día.</p>
           </Ask>
         );
       }
@@ -267,7 +285,8 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
       );
     }
     if (current === "dev") return <DevStep connected={ok("dev") || ok("github")} github={items.github} onChanged={() => void refresh(["dev", "github"], false)} onDone={() => skip("dev")} />;
-    const pending = steps.filter((s) => s.later).map((s) => TITLE[s.id]);
+    const names = steps.filter((s) => s.later && !FROM_AZURE.includes(s.id)).map((s) => TITLE[s.id]);
+    const pending = later && !stored ? ["Tu perfil", ...names] : names;
     return (
       <Ask
         title={pending.length ? "Listo por ahora" : "Listo, ya puedo registrar tu día"}
@@ -277,7 +296,7 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
           </Button>
         }
       >
-        <p>{pending.length ? `Te quedó para después: ${pending.join(" y ")}. Lo conectas cuando quieras desde Conectores.` : "Pídeme «registra mi día» y te muestro todo antes de escribir."}</p>
+        <p>{pending.length ? `Te quedó para después: ${pending.length > 1 ? `${pending.slice(0, -1).join(", ")} y ${pending.at(-1)}` : pending[0]}. ${later && !stored ? "Tu perfil lo completas aquí cuando quieras (Configuración inicial en la barra lateral); lo demás, desde Conectores." : "Lo conectas cuando quieras desde Conectores."}` : "Pídeme «registra mi día» y te muestro todo antes de escribir."}</p>
       </Ask>
     );
   };
@@ -305,7 +324,7 @@ export function Onboarding({ session, connectors, onClose, onFinish, startAt }: 
                   <span className="onb__q">{TITLE[s.id]}</span>
                   <span className="onb__a">{s.summary}</span>
                   <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(s.id)}>
-                    {s.id === "azure" ? "Agregar" : s.later ? "Conectar" : "Cambiar"}
+                    {s.id === "azure" ? "Agregar" : s.later ? (FROM_AZURE.includes(s.id) ? "Responder" : "Conectar") : "Cambiar"}
                   </Button>
                 </li>
               ))}
