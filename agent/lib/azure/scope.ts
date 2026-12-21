@@ -7,7 +7,8 @@
  *   permiso «Puedo crear HU» (`huProjects`, ver huPermission.ts).
  * - lider: además, en lo de su equipo, y puede crear HU (propias o para su equipo) y cerrar. Su equipo es lo que lleva su
  *   etiqueta (System.Tags, p. ej. «DAVIS DIAZ») o lo asignado a una persona que el admin puso a su cargo. Sin etiqueta
- *   puesta, la suya es la única etiqueta de líder del área que nombra a la persona (ver teamTagOf).
+ *   puesta, la suya es la única etiqueta de líder del área que nombra a la persona o, si no hay, la del item que la
+ *   nombra (ver teamTagOf): basta su token.
  * - admin y owner: lo mismo que un líder, con lo de todas las personas.
  *
  * Sin LINKY_ACCESS (CLI y MCP locales) no hay alcance: rigen el perfil y el PAT de la persona.
@@ -148,11 +149,21 @@ export function tagForNames(candidates: string[] | undefined, names: Array<strin
   return found.length === 1 ? found[0] : undefined;
 }
 
-/** Su etiqueta de equipo: la que puso el admin o, sin ella, la etiqueta de líder del área que la nombra en Azure. */
-export function teamTagOf(scope: WriteScope, me: Identity | null): string | undefined {
+/**
+ * Su etiqueta de equipo: la que puso el admin o, sin ella, la etiqueta de líder del área que la nombra en Azure. Con
+ * `itemTags`, si aún no hay etiqueta, la del item que la nombra («DAVIS DIAZ» en un item de su equipo): así un líder
+ * con solo su token trabaja lo de su equipo sin que nadie configure nada.
+ */
+export function teamTagOf(scope: WriteScope, me: Identity | null, itemTags?: unknown): string | undefined {
   if (scope.role === "usuario") return undefined;
-  return scope.teamTag ?? tagForNames(scope.leaderTags, [me?.displayName, me?.uniqueName]);
+  const names = [me?.displayName, me?.uniqueName];
+  return scope.teamTag ?? tagForNames(scope.leaderTags, names) ?? (itemTags === undefined ? undefined : tagForNames(rawTags(itemTags), names));
 }
+const rawTags = (v: unknown) =>
+  String(v ?? "")
+    .split(";")
+    .map((t) => t.trim())
+    .filter(Boolean);
 const NO_TAG = "no tienes etiqueta de equipo en Linky (el admin la pone en Personas)";
 
 /** Por qué este item queda fuera del alcance (null: se puede escribir). */
@@ -160,7 +171,7 @@ export function outOfScope(scope: WriteScope, me: Identity, id: number, fields: 
   const assignee = assigneeOf(fields["System.AssignedTo"]);
   if (seesEveryone(scope) || samePerson(assignee, me)) return null;
   if (scope.role !== "usuario") {
-    const tag = teamTagOf(scope, me);
+    const tag = teamTagOf(scope, me, fields["System.Tags"]);
     if (tag && tagsOf(fields).includes(norm(tag))) return null;
     const team = new Set(scope.team.map(norm));
     if (assignee?.uniqueName && team.has(norm(assignee.uniqueName))) return null;
@@ -212,7 +223,7 @@ function assignProblem(scope: WriteScope, me: Identity, patch: Patch, tags: Reco
   if (!assigned || seesEveryone(scope) || samePerson(assigned, me)) return null;
   if (scope.role === "usuario") return `una Task tuya va asignada a ti, no a ${who(assigned)}.`;
   if (!assigned.uniqueName || scope.team.some((e) => norm(e) === norm(assigned.uniqueName))) return null;
-  const tag = teamTagOf(scope, me);
+  const tag = teamTagOf(scope, me, tags["System.Tags"]);
   if (tag && tagsOf(tags).includes(norm(tag))) return null;
   return `${who(assigned)} no es de tu equipo: asígnalo a alguien a tu cargo o ponle tu etiqueta${tag ? ` (${tag})` : ` (${NO_TAG})`}.`;
 }

@@ -44,7 +44,19 @@ describe("etiqueta de equipo de un líder sin etiqueta puesta", () => {
   it("con ella escribe en lo de su equipo; sin ninguna, el bloqueo dice que le falta y quién la pone", () => {
     const item = { "System.AssignedTo": AJENA, "System.Tags": "PERSONA DEMO" };
     expect(outOfScope(SIN_ETIQUETA, YO, 1, item)).toBeNull();
-    expect(outOfScope({ role: "lider", team: [] }, YO, 1, item)).toMatch(/no tienes etiqueta de equipo en Linky \(el admin la pone en Personas\)/);
+    // Sin etiqueta puesta ni del área: basta que el item lleve la que lo nombra (solo con su token).
+    expect(outOfScope({ role: "lider", team: [] }, YO, 1, item)).toBeNull();
+    expect(outOfScope({ role: "lider", team: [] }, YO, 1, { ...item, "System.Tags": "OTRO LIDER" })).toMatch(/no tienes etiqueta de equipo en Linky \(el admin la pone en Personas\)/);
+    expect(outOfScope({ role: "usuario", team: [] }, YO, 1, item)).toMatch(/solo cambias lo que está asignado a ti/);
+  });
+
+  it("solo con su token: «por cerrar» sale con la etiqueta de su nombre y el cierre no se bloquea", async () => {
+    const { base } = setup({ role: "lider", team: [] });
+    const r = await findItems({ ...base, equipo: true, estado: "entregado" });
+    expect(r.items.map((i) => i.id).sort()).toEqual([4101, 4102, 4103]);
+    expect(r.avisos?.join()).toMatch(/etiqueta con tu nombre \(PERSONA DEMO\)/);
+    const p = await previewManage([{ accion: "cambiar", ids: [4102, 4103], estado: "cerrado" }], { ...base, project: DEMO_PROJECT });
+    expect(p.blockers).toEqual([]);
   });
 
   it("«por cerrar» de un líder: lo entregado de su equipo sale y se puede cerrar", async () => {
@@ -58,11 +70,12 @@ describe("etiqueta de equipo de un líder sin etiqueta puesta", () => {
   });
 
   it("sin etiqueta que lo nombre: igual lee todo, y el filtro de equipo dice qué le falta", async () => {
-    const { base } = setup({ role: "lider", team: [] });
-    expect((await findItems({ ...base, etiqueta: "PERSONA DEMO" })).items.map((i) => i.id).sort()).toEqual([4102, 4103]);
+    const { az, base } = setup({ role: "lider", team: [] });
+    for (const id of [4102, 4103]) az.items.get(id)!.fields["System.Tags"] = "Datos; OTRO LIDER";
+    expect((await findItems({ ...base, etiqueta: "OTRO LIDER" })).items.map((i) => i.id).sort()).toEqual([4102, 4103]);
     const r = await findItems({ ...base, equipo: true, estado: "entregado" });
     expect(r.items.map((i) => i.id)).toEqual([4101]);
-    expect(r.avisos?.join()).toMatch(/Sin etiqueta de equipo en Linky.*el admin la pone en Personas/);
+    expect(r.avisos?.join()).toMatch(/Sin etiqueta de equipo en Linky.*el admin la puede poner en Personas/);
   });
 });
 

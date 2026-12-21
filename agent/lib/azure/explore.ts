@@ -132,16 +132,26 @@ export function teamFilter(scope: WriteScope | null, me: Identity): { clause: st
   if (!scope) throw new LinkyError("«Mi equipo» lo define el admin en la web (personas a cargo y etiqueta): aquí filtra por etiqueta o por persona.");
   if (seesEveryone(scope)) return { clause: "", personas: scope.team.length };
   const etiqueta = teamTagOf(scope, me);
-  const parts = ["[System.AssignedTo] = @Me", ...(etiqueta ? [`[System.Tags] CONTAINS ${quote(etiqueta)}`] : []), ...(scope.team.length ? [`[System.AssignedTo] IN (${scope.team.map(quote).join(", ")})`] : [])];
+  // Líder sin etiqueta: las que su nombre forma («Davis Diaz Mestra» → DAVIS DIAZ o DAVIS MESTRA), como hace el área.
+  const porNombre = !etiqueta && scope.role !== "usuario" ? nameTags(me.displayName) : [];
+  const tags = etiqueta ? [etiqueta] : porNombre;
+  const parts = ["[System.AssignedTo] = @Me", ...tags.map((t) => `[System.Tags] CONTAINS ${quote(t)}`), ...(scope.team.length ? [`[System.AssignedTo] IN (${scope.team.map(quote).join(", ")})`] : [])];
   const aviso =
     scope.role === "usuario"
       ? "Con rol usuario no tienes equipo a cargo: es solo lo tuyo. Para ver lo de otras personas, filtra por su nombre o su etiqueta."
       : !etiqueta
-        ? `Sin etiqueta de equipo en Linky: es lo tuyo${scope.team.length ? " y lo de las personas a tu cargo" : ""}; lo que solo lleva tu etiqueta no entra. Filtra por tu etiqueta para verlo; el admin la pone en Personas.`
+        ? `Sin etiqueta de equipo en Linky: es lo tuyo${scope.team.length ? ", lo de las personas a tu cargo" : ""}${porNombre.length ? ` y lo que lleva una etiqueta con tu nombre (${porNombre.join(" o ")})` : ""}. Si tu etiqueta es otra, filtra por ella; el admin la puede poner en Personas.`
         : !scope.team.length && !scope.teamTag
           ? `Tu etiqueta de equipo se dedujo de tu nombre (${etiqueta}); el admin la confirma en Personas.`
           : undefined;
   return { clause: `(${parts.join(" OR ")})`, ...(etiqueta ? { etiqueta } : {}), personas: scope.team.length, ...(aviso ? { aviso } : {}) };
+}
+
+/** Etiquetas de líder que forma un nombre: nombre + cada apellido posible, en mayúsculas («Davis Diaz Mestra» → DAVIS DIAZ, DAVIS MESTRA). */
+export function nameTags(displayName: string | undefined): string[] {
+  const w = String(displayName ?? "").trim().toUpperCase().split(/\s+/).filter((x) => /\p{L}/u.test(x));
+  if (w.length < 2) return [];
+  return [...new Set(w.slice(1).map((x) => `${w[0]} ${x}`))];
 }
 
 /**

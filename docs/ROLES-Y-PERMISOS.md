@@ -41,9 +41,10 @@ sin líder y él sin etiqueta.
 de los demás líderes) que lo nombra: todas sus palabras, al menos dos, están en su nombre, su correo o su cuenta en Azure,
 sin tildes ni mayúsculas («DAVIS DIAZ» ↔ «Davis Díaz Mestra»), y ningún otro líder la tiene puesta. Debe ser una sola: con
 ninguna o con varias, no se adivina. No se guarda sola: en **Personas** sale como «Etiqueta deducida» (el admin la confirma
-escribiéndola) o, si no hay una, como «Líder sin etiqueta de equipo»; `doctor` también lo avisa. Sin etiqueta, el líder
-igual lee todo y busca por la etiqueta que quiera; lo que cambia es que lo que solo lleva su etiqueta no cuenta como de su
-equipo al escribir.
+escribiéndola) o, si no hay una, como «Líder sin etiqueta de equipo»; `doctor` también lo avisa. Si tampoco hay etiquetas de
+líder en el área, basta su token: «lo de mi equipo» incluye lo que lleva una etiqueta formada con su nombre (nombre y un
+apellido: «Davis Diaz Mestra» → DAVIS DIAZ o DAVIS MESTRA), y al escribir cuenta como de su equipo el item cuya etiqueta
+lo nombra con la misma regla de arriba. Así cierra lo entregado por su equipo sin que nadie configure nada.
 
 ### Leer y escribir en Azure
 
