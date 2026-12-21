@@ -29,6 +29,8 @@ export type UserRow = {
   mustChangePassword: boolean;
   /** Cuándo pide permiso antes de escribir (ver linky/permissions.ts). */
   permissionMode: PermissionMode;
+  /** «Puedo crear HU» por proyecto de Azure (ver linky/huPermission.ts). */
+  huProjects: HuGrant[];
   onboarded: boolean;
   createdAt: number;
   disabledAt: number | null;
@@ -44,7 +46,24 @@ export type UserPatch = {
   azureAccount?: string | null;
   mustChangePassword?: boolean;
   permissionMode?: PermissionMode;
+  huProjects?: HuGrant[];
 };
+/**
+ * «Puedo crear HU» en un proyecto: `activo` (Azure lo permitió al comprobarlo con el token de la persona) o `pendiente`
+ * (lo activó su líder o un admin y la persona aún no tiene Azure conectado). `por`: quién lo activó; `at`: cuándo.
+ */
+export type HuGrant = { org: string; proyecto: string; estado: "activo" | "pendiente"; por: string; at: number };
+/** La columna `hu_projects` (JSON): lo que no tiene forma de permiso se descarta. */
+export function huGrantsOf(raw: unknown): HuGrant[] {
+  try {
+    const v = JSON.parse(String(raw ?? "[]")) as unknown;
+    return Array.isArray(v)
+      ? v.filter((g): g is HuGrant => Boolean(g) && typeof g.org === "string" && typeof g.proyecto === "string" && (g.estado === "activo" || g.estado === "pendiente")).map((g) => ({ org: g.org, proyecto: g.proyecto, estado: g.estado, por: String(g.por ?? ""), at: Number(g.at) || 0 }))
+      : [];
+  } catch {
+    return [];
+  }
+}
 /** El CSRF solo queda como hash: el token se deriva del id de sesión (ver auth.ts). */
 export type SessionRow = { userId: string; csrfHash: string; expiresAt: number; lastSeen: number };
 /** Intentos fallidos de inicio de sesión por llave (ver security/accounts.ts): cuenta, dirección, cuenta desde una dirección o equipo conocido. */

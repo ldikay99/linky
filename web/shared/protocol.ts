@@ -223,7 +223,23 @@ export type AzureDetail = AzureRow & {
   adjuntos: string[];
   enlaces: string[];
 };
-export type AzureApplied = { ok: boolean; resultados: Array<{ ok: boolean; id?: number; url?: string; detalle: string }> };
+export type AzureApplied = { ok: boolean; resultados: Array<{ ok: boolean; id?: number; url?: string; detalle: string }>; permisoHuRetirado?: { organizacion: string; proyecto: string }; mensaje?: string };
+
+/** «Puedo crear HU» en un proyecto: activo (Azure lo permitió) o pendiente de comprobar (la persona aún no conecta Azure). */
+export type HuGrantView = { org: string; proyecto: string; estado: "activo" | "pendiente"; at: number };
+/** `porRol`: su rol ya crea HU en todo proyecto (líder, admin, owner). `equipo`: a quién puede activárselo (líder y admin). */
+export type HuPermissionView = {
+  porRol: boolean;
+  proyectos: HuGrantView[];
+  equipo?: Array<{ id: string; nombre: string; porRol: boolean; proyectos: HuGrantView[] }>;
+};
+/** Resultado de activar o quitar: lo que respondió Azure al comprobarlo y cómo quedó. */
+export type HuPermissionChange = {
+  estado: "activo" | "pendiente" | "no";
+  mensaje: string;
+  comprobacion?: { puede: boolean; motivo: string; detalle: string; organizacion?: string; proyecto?: string; campos?: string[] };
+  proyectos: HuGrantView[];
+};
 
 /** Persona vista por el admin: identidad, rol y estado de acceso. Nada de su contenido ni de sus secretos. */
 export type AdminUser = {
@@ -237,6 +253,8 @@ export type AdminUser = {
   teamTag: string | null;
   /** Su cuenta en Azure, si no es la misma de Linky. */
   azureAccount: string | null;
+  /** «Puedo crear HU» por proyecto (ver HuGrantView). */
+  huProjects: HuGrantView[];
   /** La contraseña la puso el admin y la persona aún no la cambia. */
   mustChangePassword: boolean;
   disabled: boolean;

@@ -35,6 +35,7 @@ import { SHEET_APPLY, SHEET_LABELS, SHEET_PREVIEW, SHEET_TOOLS, applySheet, isSh
 import { WORK_APPROVALS, WORK_LABELS, WORK_PAIRS, WORK_TOOLS, applyWork, isWorkTool, runWorkTool, workCard, workToolAllowed } from "./workTools.js";
 import { GOOGLE_APPROVALS, GOOGLE_LABELS, GOOGLE_TOOLS, applyGoogle, googleCard, googleToolAllowed, isGoogleTool, runGoogleTool } from "./googleTools.js";
 import { cli, serializedFor, withTempJson, type Workspace } from "./workspace.js";
+import { activateHu, createsHu, deactivateHu } from "./huPermission.js";
 
 export const LABELS: Record<string, string> = {
   linky_welcome: "Bienvenida",
@@ -65,6 +66,7 @@ export const LABELS: Record<string, string> = {
   azure_projects: "Leyendo tus proyectos de Azure",
   azure_activity: "Leyendo tu actividad en Azure",
   azure_hus: "Buscando HU abiertas",
+  azure_hu_permission: "Revisando tu permiso para crear HU",
   azure_find: "Buscando en Azure",
   azure_item: "Leyendo el detalle en Azure",
   azure_board: "Leyendo el tablero del sprint",
@@ -330,8 +332,9 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
     out = await withTempJson(ctx.ws, input.day, async (dayFile) => {
       const args = ["preview", "--day", dayFile, "--out", outFile];
       if (input.intents && typeof input.intents === "object") args.push("--intents", JSON.stringify(input.intents));
-      // Crear HU lo decide el rol, no el modelo. Owner lo eligió en su perfil: lo pide el modelo y decide el perfil.
-      if (role === "owner" ? input.allow_hu_create === true : roleCan(role).createHu) args.push("--allow-hu-create");
+      // Crear HU lo decide el rol o «Puedo crear HU» (el CLI lo revisa por proyecto), no el modelo. Owner lo eligió en su
+      // perfil: lo pide el modelo y decide el perfil.
+      if (role === "owner" ? input.allow_hu_create === true : createsHu(ctx.user)) args.push("--allow-hu-create");
       const r = await cli(ctx.ws, args, { timeoutMs: 300_000, signal: ctx.signal });
       return { ok: r.ok, text: r.text };
     });
@@ -373,6 +376,23 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
   } else if (name === "equipo_horas") {
     if (!ctx.teamHours) return { ok: false, text: "Las horas del equipo las consultan un líder o un admin, en el servidor del área." };
     out = { ok: true, text: JSON.stringify(await ctx.teamHours(typeof input.sprint === "string" && input.sprint.trim() ? input.sprint.trim().slice(0, 120) : undefined)) };
+  } else if (name === "azure_hu_permission" && ctx.store) {
+    // En la web el permiso lo guarda el servidor (llega al CLI en LINKY_ACCESS): se comprueba en Azure sin crear nada.
+    const place = { org: typeof input.org === "string" && /^https:\/\//.test(input.org) ? input.org : undefined, proyecto: typeof input.project === "string" && input.project.trim() ? input.project.trim().slice(0, 200) : undefined };
+    if (input.action === "activar" || input.action === "quitar") {
+      const r = input.action === "activar" ? await activateHu(ctx.store, ctx.ws, ctx.user, ctx.user, place) : await deactivateHu(ctx.store, ctx.user, ctx.user, place);
+      out = { ok: true, text: JSON.stringify({ estado: r.estado, mensaje: r.mensaje, ...(r.comprobacion ? { comprobacion: r.comprobacion } : {}), proyectos: r.proyectos.map(({ org, proyecto, estado }) => ({ org, proyecto, estado })) }) };
+    } else {
+      const me = (await ctx.store.userById(ctx.user.id)) ?? ctx.user;
+      out = {
+        ok: true,
+        text: JSON.stringify({
+          porRol: roleCan(me.role).createHu,
+          proyectos: (me.huProjects ?? []).map(({ org, proyecto, estado }) => ({ org, proyecto, estado })),
+          nota: roleCan(me.role).createHu ? "Su rol ya crea HU en todo proyecto." : "Sin «Puedo crear HU» en un proyecto, las HU de ahí se piden al líder. Para activarlo: action=activar (Linky lo comprueba en Azure sin crear nada).",
+        }),
+      };
+    }
   } else if (name === "lider_pedir" || name === "solicitudes" || name === "solicitud_responder") {
     if (!ctx.requests) return { ok: false, text: "Las solicitudes al líder son del servidor del área." };
     if (name === "solicitudes") out = { ok: true, text: JSON.stringify(await ctx.requests.list(ctx.user)) };
@@ -608,7 +628,7 @@ const CLOSE_STATE = /^(?:\S{1,2}\s*[.)-]\s+)?(closed|done|completed|complete|cer
 async function roleDenies(name: string, ctx: ToolContext, approval: Record<string, unknown>): Promise<string | null> {
   const { role } = ctx.user;
   if (!toolAllowed(name, role)) return "esta herramienta no está disponible con tu rol.";
-  const can = roleCan(role);
+  const can = { ...roleCan(role), createHu: createsHu(ctx.user) };
   if (name === "azure_day_apply" && ctx.history.dayPreviewFile) {
     let changes: Array<{ op?: string; workItemType?: string; toState?: string; intent?: string }> = [];
     try {
@@ -641,8 +661,8 @@ function modelSchema(def: Pick<ToolDef, "properties" | "required">) {
  * Preview del día según el rol: usuario no crea HU ni cierra; los demás crean HU (el servidor lo decide, el modelo no) y
  * cierran. Para owner, el modelo pide crear HU y decide su perfil, como en el CLI.
  */
-function dayPreviewTool(role: Role) {
-  const can = roleCan(role);
+function dayPreviewTool(role: Role, createsHuNow: boolean) {
+  const can = { ...roleCan(role), createHu: createsHuNow };
   const whose = can.everyone ? "de cualquier persona" : "de tu equipo";
   const intents = can.close ? [...DEFAULT_SAFE_INTENTS, "cerrado"] : [...DEFAULT_SAFE_INTENTS];
   const properties: Record<string, unknown> = {
@@ -657,8 +677,10 @@ function dayPreviewTool(role: Role) {
   };
   if (role === "owner") properties.allow_hu_create = { type: "boolean", description: "Permitir crear HU (solo si su política lo permite)." };
   const hu = can.createHu
-    ? ` Puedes proponer HU y Tasks para la persona o para alguien ${whose}: en ese caso, la actividad lleva fields {"System.AssignedTo": "<su correo>"}${can.everyone ? "" : " y la etiqueta del equipo"}.`
-    : " No crees HU: elige una HU existente (azure_hus); si falta, pídesela al líder.";
+    ? can.teamWrites
+      ? ` Puedes proponer HU y Tasks para la persona o para alguien ${whose}: en ese caso, la actividad lleva fields {"System.AssignedTo": "<su correo>"}${can.everyone ? "" : " y la etiqueta del equipo"}.`
+      : " Puede crear sus HU solo en los proyectos donde activó «Puedo crear HU» (azure_hu_permission); en los demás, elige una HU existente (azure_hus) o pídesela al líder."
+    : " No crees HU: elige una HU existente (azure_hus); si falta, pídesela al líder o, si en Azure sí puede crearlas, ofrécele activar «Puedo crear HU» (azure_hu_permission).";
   return {
     name: "azure_day_preview",
     description:
@@ -814,7 +836,7 @@ export function buildToolSet(ctx: ToolContext): ToolSet {
   // Cada rol recibe solo sus herramientas (y runTool y runApproved lo revisan otra vez).
   const { role } = ctx.user;
   for (const def of TOOLS) if (toolAllowed(def.name, role)) add(def.name, def.description, modelSchema(def));
-  for (const w of [dayPreviewTool(role), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
+  for (const w of [dayPreviewTool(role, createsHu(ctx.user)), ...WEB_TOOLS]) if (toolAllowed(w.name, role) && (w.name !== "equipo_horas" || ctx.teamHours) && (!REQUEST_TOOLS.has(w.name) || ctx.requests)) add(w.name, w.description, w.schema);
   for (const w of FILE_TOOLS) add(w.name, w.description, w.schema);
   for (const w of DOCUMENT_TOOLS) add(w.name, w.description, w.schema);
   if (ctx.sheets) for (const w of SHEET_TOOLS) add(w.name, w.description, w.schema);

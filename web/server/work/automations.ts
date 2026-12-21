@@ -20,6 +20,7 @@
  * - «Ver qué haría ahora» arma lo mismo sin escribir nada: vistas previas que se descartan y textos en palabras.
  * Cada ejecución se toma una sola vez en la base: reiniciar el servidor no la repite.
  */
+import { createsHu } from "../linky/huPermission.js";
 import type { FastifyInstance } from "fastify";
 import type { LanguageModel } from "ai";
 import { shiftYmd, ymdInTimeZone } from "../../../agent/lib/planning/dates.js";
@@ -1239,7 +1240,8 @@ export function createAutomations(deps: AutomationDeps) {
     if ((kinds.has("crear_sprint") || kinds.has("cerrar_listas")) && !can.teamView) throw expected("Crear sprints y cerrar las listas para cerrar le corresponde a tu líder.", 409);
     if (input.pasos.some((p) => p.tipo === "informe_horas" && p.alcance === "equipo") && !can.teamView) throw expected("El informe de horas del equipo es del líder: elige el tuyo.", 409);
     if (kinds.has("informe_horas") && !deps.hours) throw expected("El informe de horas no está disponible en este servidor.", 409);
-    if ((kinds.has("crear_hu") || kinds.has("clonar_hu")) && !can.createHu) throw expected("Crear o clonar HU le corresponde a tu líder: pídesela con un mensaje (paso «Escribirle a alguien»).", 409);
+    // Crear o clonar HU: por su rol o con «Puedo crear HU» (al correr, el CLI lo exige en el proyecto de la HU).
+    if ((kinds.has("crear_hu") || kinds.has("clonar_hu")) && !createsHu(user)) throw expected("Crear o clonar HU le corresponde a tu líder: pídesela con un mensaje (paso «Escribirle a alguien») o, si en Azure sí puedes crearlas, activa «Puedo crear HU» en tu proyecto.", 409);
     if ((kinds.has("cerrar") || input.pasos.some((p) => p.tipo === "estado" && p.a === "cerrado")) && !can.close) throw expected("Cerrar le corresponde a tu líder: elige otro estado.", 409);
     if (input.pasos.some((p) => (p.tipo === "asignar" || p.tipo === "crear_task") && p.persona && !mine(p.persona)) && !can.teamWrites) throw expected("Con tu rol solo asignas a ti.", 409);
     if ((kinds.has("plan") || kinds.has("pestanas") || kinds.has("hoja")) && !deps.sheets?.()) throw expected("Las hojas de cálculo no están disponibles en este servidor.", 409);

@@ -203,6 +203,10 @@ describe.each(BACKENDS)("automatizaciones por pasos en %s", (backend) => {
     }
     expect((await ana.browser.req("POST", "/api/automations", { ...base, si: { estados: ["en_curso"], persona: "equipo" }, pasos: [{ tipo: "estado", a: "entregado" }] })).status).toBe(409);
     expect((await ana.browser.req("POST", "/api/automations", { ...base, pasos: [{ tipo: "mensaje", para: "lider", texto: "Revisa la {numero}" }] })).status).toBe(200);
+    // Con «Puedo crear HU» activo, crear o clonar sus HU ya se guarda; cerrar sigue siendo del líder.
+    await a.store.updateUser(ana.user.id, { huProjects: [{ org: "https://dev.azure.com/EjemploOrg", proyecto: "Proyecto Demo", estado: "activo", por: ana.user.id, at: 1 }] });
+    expect((await ana.browser.req("POST", "/api/automations", { ...base, pasos: [{ tipo: "clonar_hu" }] })).status).toBe(200);
+    expect((await ana.browser.req("POST", "/api/automations", { ...base, pasos: [{ tipo: "cerrar" }] })).status).toBe(409);
     // El líder le escribe a una persona con los datos de la Task.
     const msg = await create(lider, { ...base, nombre: "Avisar a Ana", pasos: [{ tipo: "mensaje", para: ana.user.id, texto: "Revisa la {numero} «{titulo}»" }] });
     expect(await runNow(lider, msg.id)).toMatchObject({ estado: "hecha", detalle: [expect.stringMatching(/^Mensaje a Ana Pérez: «Revisa la 4102 «/)] });

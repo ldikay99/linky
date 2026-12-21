@@ -17,6 +17,8 @@ import type { KeyRing } from "../security/crypto.js";
 import { ingestSecretAccessFile } from "../security/secretAccess.js";
 import type { UserRow } from "../store/db.js";
 import { accessEnv, type AccessStore } from "./access.js";
+import { deniedIn, revokeDenied } from "./huPermission.js";
+import type { Store } from "../store/db.js";
 import { createSlots, defaultHosts, defaultSlots } from "./slots.js";
 
 export type Workspace = {
@@ -31,12 +33,15 @@ export type Workspace = {
   access?: () => Promise<string>;
   /** Lo que trajo el puente de Google, para los comandos que lo usan (ver puente/puente.ts). */
   google?: (args: string[]) => Promise<{ env: Record<string, string>; done: () => Promise<void> } | null>;
+  /** Azure negó crear una HU en ese proyecto: se quita su «Puedo crear HU» ahí (ver huPermission.ts). */
+  huDenied?: (place: { org: string; proyecto: string }) => Promise<unknown>;
 };
 
 /** `store`: para leer el rol en cada llamada al CLI (modo multi). Sin él, en multi rige el rol más estrecho. */
-export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessStore) {
+export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessStore & Partial<Pick<Store, "updateUser" | "audit">>) {
   const cache = new Map<string, Workspace>();
   const access = (userId: string) => () => accessEnv(store, userId);
+  const writable = store?.updateUser && store.audit ? (store as Pick<Store, "userById" | "updateUser" | "audit">) : null;
   /** Lo completa puente/index.ts al registrar sus rutas. */
   const extra: { google?: (ws: Workspace, args: string[]) => ReturnType<NonNullable<Workspace["google"]>> } = {};
   /** En un servidor para otras personas ningún comando abre un navegador. */
@@ -75,6 +80,7 @@ export function createWorkspaces(config: Config, keys: KeyRing, store?: AccessSt
     }
     const mine = ws;
     mine.google = async (args) => (await extra.google?.(mine, args)) ?? null;
+    if (writable) mine.huDenied = (place) => revokeDenied(writable, user.id, place);
     cache.set(user.id, ws);
     return ws;
   }
@@ -139,6 +145,9 @@ export async function cli(ws: Workspace, args: string[], opts: { timeoutMs?: num
     json = null;
   }
   if (r.timedOut) return { ok: false, text: "Tiempo agotado; el proceso se cerró por completo.", json: null, timedOut: true };
+  // Chat, panel o automatización: si Azure negó crear una HU, «Puedo crear HU» se quita ahí mismo.
+  const denied = ws.huDenied && text.includes("permisoHuRetirado") ? deniedIn(text) : null;
+  if (denied) await ws.huDenied!(denied).catch(() => false);
   return { ok: r.code === 0, text, json, timedOut: false };
 }
 

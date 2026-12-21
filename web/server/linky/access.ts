@@ -29,7 +29,9 @@ export async function accessEnv(store: AccessStore | undefined, userId: string):
   const role: Role = u && !u.disabledAt ? u.role : "usuario";
   // Sin cuenta activa, el alcance más estrecho: ni siquiera las etiquetas del área.
   const leaderTags = u && !u.disabledAt && store?.platformSetting ? await areaLeaderTags(store as Pick<Store, "platformSetting" | "listUsers">).catch(() => []) : [];
-  const area = leaderTags.length ? { leaderTags } : {};
+  // «Puedo crear HU»: solo los proyectos donde Azure ya lo permitió (los pendientes de comprobar no cuentan).
+  const hu = u && !u.disabledAt ? (u.huProjects ?? []).filter((g) => g.estado === "activo").map((g) => ({ organizationUrl: g.org, project: g.proyecto })) : [];
+  const area = { ...(leaderTags.length ? { leaderTags } : {}), ...(hu.length ? { huProjects: hu } : {}) };
   if (!u || !leadsTeam(role)) return JSON.stringify({ role, ...area });
   // Su correo de Linky y, si el admin la vinculó, su cuenta en Azure.
   const team = [...new Set((await teamOf(store!, u)).flatMap((m) => [m.email, m.azureAccount]).filter((e): e is string => Boolean(e)))];

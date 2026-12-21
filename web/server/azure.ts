@@ -7,7 +7,11 @@ import { randomUUID } from "node:crypto";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import type { FastifyInstance, FastifyRequest } from "fastify";
-import type { AzureApplied, AzureBoard, AzureProjects, AzureProposal } from "../shared/protocol.js";
+import type { AzureApplied, AzureBoard, AzureProjects, AzureProposal, HuGrantView, HuPermissionChange, HuPermissionView } from "../shared/protocol.js";
+import { roleCan } from "../shared/roles.js";
+import { teamOf } from "./linky/access.js";
+import { activateHu, deactivateHu, mayManage, type HuChange } from "./linky/huPermission.js";
+import type { HuGrant } from "./store/db.js";
 import { Schemas } from "../shared/schemas.js";
 import { bad, parse } from "./http.js";
 import { cliError } from "./linky/cliError.js";
@@ -93,6 +97,35 @@ export function registerAzureRoutes(app: FastifyInstance, deps: { store: Store; 
     await store.audit(req.user!.id, "azure.manage", j?.resultados ? `${j.resultados.filter((x) => x.ok).length} de ${j.resultados.length} cambios` : "error");
     await rm(p.file, { force: true }).catch(() => undefined);
     return j?.resultados ? j : bad(reply, failed(r), 422);
+  });
+
+  // ---- «Puedo crear HU»: la persona, su líder (a su equipo) o un admin; se comprueba en Azure sin crear nada
+  const grants = (list: HuGrant[]): HuGrantView[] => list.map(({ org, proyecto, estado, at }) => ({ org, proyecto, estado, at }));
+  const view = (c: HuChange): HuPermissionChange => ({ ...c, proyectos: grants(c.proyectos) });
+  app.get("/api/azure/hu-permission", perMinute(60), async (req) => {
+    const me = (await store.userById(req.user!.id)) ?? req.user!;
+    const team = roleCan(me.role).teamView ? await teamOf(store, me) : [];
+    return {
+      porRol: roleCan(me.role).createHu,
+      proyectos: grants(me.huProjects ?? []),
+      ...(team.length ? { equipo: team.map((u) => ({ id: u.id, nombre: u.name, porRol: roleCan(u.role).createHu, proyectos: grants(u.huProjects ?? []) })) } : {}),
+    } satisfies HuPermissionView;
+  });
+  app.post("/api/azure/hu-permission", perMinute(20), async (req, reply) => {
+    const b = parse(Schemas.huPermission, req.body, reply);
+    if (!b) return;
+    const me = req.user!;
+    return view(b.quitar ? await deactivateHu(store, me, me, b) : await activateHu(store, workspaces.forUser(me), me, me, b));
+  });
+  app.post("/api/team/hu-permission/:id", perMinute(20), async (req, reply) => {
+    const p = parse(Schemas.requestId, req.params, reply);
+    const b = p && parse(Schemas.huPermission, req.body, reply);
+    if (!p || !b) return;
+    const target = await store.userById(p.id);
+    // Otra persona solo si es de su equipo (o es admin); a cualquier otra, como si no existiera.
+    if (!target || target.id === req.user!.id || !(await mayManage(store, req.user!, target))) return bad(reply, "Esa persona no está en tu equipo.", 404);
+    if (!b.quitar && !b.proyecto) return bad(reply, "Indica el proyecto de Azure.", 400);
+    return view(b.quitar ? await deactivateHu(store, req.user!, target, b) : await activateHu(store, workspaces.forUser(target), req.user!, target, b));
   });
 
   // ---- solicitudes al líder

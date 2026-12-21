@@ -18,6 +18,7 @@ import { sqliteAiStore } from "./ai.js";
 import { workStore, type Run } from "./work.js";
 import { puenteStore } from "./puente.js";
 import {
+  huGrantsOf,
   MEMORY_SEARCH_MAX,
   THROTTLE_KEEP_MS,
   accountKeys,
@@ -88,6 +89,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     azureAccount: r.azure_account ? String(r.azure_account) : null,
     mustChangePassword: Number(r.must_change_password) === 1,
     permissionMode: r.permission_mode === "total" ? "total" : "normal",
+    huProjects: huGrantsOf(r.hu_projects),
     onboarded: Number(r.onboarded) === 1,
     createdAt: Number(r.created_at),
     disabledAt: r.disabled_at === null || r.disabled_at === undefined ? null : Number(r.disabled_at),
@@ -254,6 +256,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       if (patch.leaderId !== undefined) db.prepare("UPDATE users SET leader_id = ? WHERE id = ?").run(patch.leaderId, id);
       if (patch.teamTag !== undefined) db.prepare("UPDATE users SET team_tag = ? WHERE id = ?").run(patch.teamTag, id);
       if (patch.azureAccount !== undefined) db.prepare("UPDATE users SET azure_account = ? WHERE id = ?").run(patch.azureAccount, id);
+      if (patch.huProjects !== undefined) db.prepare("UPDATE users SET hu_projects = ? WHERE id = ?").run(JSON.stringify(patch.huProjects), id);
       if (patch.permissionMode) db.prepare("UPDATE users SET permission_mode = ? WHERE id = ?").run(patch.permissionMode, id);
       if (patch.mustChangePassword !== undefined) db.prepare("UPDATE users SET must_change_password = ? WHERE id = ?").run(patch.mustChangePassword ? 1 : 0, id);
     },

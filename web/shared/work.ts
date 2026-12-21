@@ -330,7 +330,7 @@ export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Drive" | 
   mover: { grupo: "Azure", titulo: "Mover a otro sprint", texto: "Al siguiente o al que elijas; la entrega pasa al mismo día del nuevo sprint.", items: true, escribe: "azure" },
   fechas: { grupo: "Azure", titulo: "Cambiar fechas u horas", texto: "El día de inicio y entrega, las horas estimadas o las completadas.", items: true, escribe: "azure" },
   crear_task: { grupo: "Azure", titulo: "Crear una Task bajo su HU", texto: "Una Task nueva en la HU del item que disparó el flujo, o en la HU que elijas.", escribe: "azure" },
-  crear_hu: { grupo: "Azure", titulo: "Crear una HU", texto: "Una HU nueva en el sprint que digas. Según tu rol (si no, se la pides a tu líder).", escribe: "azure", lider: true },
+  crear_hu: { grupo: "Azure", titulo: "Crear una HU", texto: "Una HU nueva en el sprint que digas. Según tu rol o con «Puedo crear HU» en ese proyecto (si no, se la pides a tu líder).", escribe: "azure", lider: true },
   clonar_hu: { grupo: "Azure", titulo: "Clonar la HU a otro sprint", texto: "Copia la HU (y sus Tasks pendientes) al sprint siguiente o al que elijas.", items: true, escribe: "azure", lider: true },
   comentar: { grupo: "Azure", titulo: "Comentar", texto: "Deja un comentario en cada HU o Task.", items: true, escribe: "azure" },
   etiquetar: { grupo: "Azure", titulo: "Poner o quitar etiquetas", texto: "Agrega o quita etiquetas en cada HU o Task.", items: true, escribe: "azure" },

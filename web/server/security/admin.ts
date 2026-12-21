@@ -33,6 +33,7 @@ export function registerAdminRoutes(app: FastifyInstance, { store, passwordParam
       leaderId: u.leaderId,
       teamTag: u.teamTag,
       azureAccount: u.azureAccount,
+      huProjects: (u.huProjects ?? []).map(({ org, proyecto, estado, at }) => ({ org, proyecto, estado, at })),
       mustChangePassword: u.mustChangePassword,
       disabled: Boolean(u.disabledAt),
       hasPassword: Boolean(await store.passwordHash(u.id)),

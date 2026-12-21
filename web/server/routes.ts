@@ -32,6 +32,7 @@ import { createPlatform, type Platform } from "./backup/platform.js";
 import { registerPlatformRoutes, watchServerErrors } from "./backup/routes.js";
 import { connectorsSource, createIncorporation, registerIncorporationRoutes, type Incorporation } from "./incorporacion.js";
 import { registerAzureRoutes } from "./azure.js";
+import { checkPending } from "./linky/huPermission.js";
 import { registerGoogleRoutes } from "./google.js";
 import { createKeepRipor } from "./puente/keepRipor.js";
 import { registerPuente, type Google } from "./puente/index.js";
@@ -581,6 +582,8 @@ export function registerRoutes(
     const who = (r.json as { user?: string | { displayName?: string } } | null)?.user;
     const name = typeof who === "string" ? who : who?.displayName;
     if (name && !user(req).name) await store.updateUser(user(req).id, { name });
+    // «Puedo crear HU» que su líder o un admin dejó pendiente: se comprueba ya con su token (sin hacerla esperar).
+    if (user(req).huProjects?.some((g) => g.estado === "pendiente")) void checkPending(store, ws(req), user(req)).catch(() => undefined);
     return { ok: true, user: name ?? null };
   });
 

@@ -173,6 +173,8 @@ export const Schemas = {
   azureBoard: z.object({ sprint: z.string().trim().min(1).max(200, { error: MSG.tooLong(200) }).optional(), ...azurePlace }),
   azureItem: z.object({ id: workItem }),
   azurePlace: z.object(azurePlace),
+  /** «Puedo crear HU» en un proyecto (sin proyecto: el de su perfil); `quitar` lo desactiva. */
+  huPermission: z.object({ ...azurePlace, quitar: z.boolean().optional() }),
   /** Acciones sobre Azure (ver agent/lib/azure/manage.ts): el núcleo valida cada una y dice qué falta. */
   azureChanges: z.object({ acciones: z.array(z.looseObject({ accion: z.string().min(1).max(40) })).min(1, { error: MSG.invalid }).max(50, { error: MSG.invalid }), ...azurePlace }),
   azureApply: z.object({ snapshot: z.string().regex(/^[0-9a-f]{16,128}$/, { error: MSG.invalid }) }),
