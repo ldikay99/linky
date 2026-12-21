@@ -15,6 +15,7 @@ const DE: Array<[RegExp, string]> = [
   [/^dev_/, "los repositorios"],
   [/^github_/, "GitHub"],
   [/^chat_/, "Google Chat"],
+  [/^drive_/, "Google Drive"],
   [/^(hojas$|hoja_leer|hoja_preparar)/, "una hoja de cálculo"],
   [/^(mensajes|solicitudes)/, "mensajes de otras personas"],
   [/^(memoria_buscar|otro_chat)/, "otras conversaciones"],
