@@ -9,7 +9,7 @@
   align-items: center;
   gap: clamp(0.625rem, 2dvh, 1.125rem);
   padding: clamp(0.75rem, 3dvh, 1.5rem) max(1rem, env(safe-area-inset-right)) max(clamp(0.75rem, 3dvh, 1.5rem), env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
-  background: radial-gradient(1200px 600px at 50% -10%, #33333c 0%, var(--bg-1) 60%);
+  background: radial-gradient(1200px 600px at 50% -10%, var(--glow) 0%, var(--bg-1) 60%);
 }
 .auth__card {
   width: 100%;

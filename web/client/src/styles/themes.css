@@ -1,0 +1,123 @@
+/*
+ * Tema «LinkTIC»: los colores de la marca (linktic.com) sobre los mismos tokens de tokens.css. Fondos en azul marino desde
+ * #001D33 con un paso claro entre niveles, acento cian y texto azul muy pálido. Todo el texto cumple AA (theme.test.ts).
+ */
+:root[data-theme="linktic"] {
+  --bg-0: #001424;
+  --bg-1: #001d33;
+  --bg-2: #07294a;
+  --bg-3: #0c345c;
+  --bg-4: #12416f;
+  --bg-5: #174f83;
+  --bg-6: #1f6099;
+  --sidebar-bg: #0e1c56;
+
+  --line-1: rgba(150, 205, 255, 0.2);
+  --line-2: rgba(150, 205, 255, 0.32);
+  --line-3: rgba(150, 205, 255, 0.52);
+
+  --text-1: #f5faff;
+  --text-2: #def0ff;
+  --text-3: #b7d3ee;
+  --text-4: #96b8da;
+  --text-5: #7598bd;
+
+  --accent: #01d9ff;
+  --accent-hover: #6ee8ff;
+  --accent-ink: #001d33;
+
+  --ok: #6fe35c;
+  --warn: #ffc046;
+  --danger: #ffa194;
+  --ok-bg: rgba(28, 206, 2, 0.16);
+  --warn-bg: rgba(255, 192, 70, 0.16);
+  --danger-bg: rgba(232, 88, 70, 0.22);
+
+  --tint: 150 205 255;
+  --link: #01d9ff;
+  --link-line: rgba(1, 217, 255, 0.5);
+  --ring: 0 0 0 1px var(--bg-1), 0 0 0 3px #0094ff;
+
+  --glow: #0a3f74;
+  --glow-soft: #07325c;
+  --scrim: rgba(0, 9, 18, 0.76);
+  --scrim-soft: rgba(0, 9, 18, 0.62);
+  --scrim-panel: rgba(0, 9, 18, 0.76);
+  --drop-bg: rgba(0, 29, 51, 0.88);
+
+  --panel-bg: #08294a;
+  --panel-head-bg: #0e1c56;
+  --panel-card: #0b3158;
+  --panel-field: #001526;
+  --panel-bg-3: #103d69;
+  --panel-bg-4: #16487a;
+  --panel-bg-5: #1c568d;
+  --panel-bg-6: #2767a3;
+  --panel-line-1: rgba(150, 205, 255, 0.26);
+  --panel-line-2: rgba(150, 205, 255, 0.56);
+  --panel-line-3: rgba(150, 205, 255, 0.68);
+  --panel-text-1: #ffffff;
+  --panel-text-2: #def0ff;
+  --panel-text-3: #c2dcf5;
+  --panel-text-4: #a6c5e4;
+  --menu-line-2: rgba(150, 205, 255, 0.56);
+  --panel-ok-bg: rgba(28, 206, 2, 0.18);
+  --panel-warn-bg: rgba(255, 192, 70, 0.18);
+  --panel-danger-bg: rgba(232, 88, 70, 0.24);
+
+  --avatar-0: #015b9d;
+  --avatar-1: #3b3f8f;
+  --avatar-2: #0d6b3a;
+  --avatar-3: #8a5a12;
+  --avatar-4: #9c3b4a;
+  --avatar-5: #0b6673;
+
+  --brand-tile-1: #015b9d;
+  --brand-tile-2: #0e1c56;
+  --brand-ink-1: #ffffff;
+  --brand-ink-2: #01d9ff;
+  --mascot-bg: #0e1c56;
+  --mascot-head-1: #013a66;
+  --mascot-head-2: #015b9d;
+  --mascot-head-3: #0b7fd0;
+  --mascot-beak-1: #f0fbff;
+  --mascot-beak-2: #8fe9ff;
+  --mascot-eye: #0094ff;
+  --mascot-crest-1: #01b4e0;
+  --mascot-crest-2: #01d9ff;
+  --mascot-fold: #6fdcf5;
+  --mascot-shade: #2b86b8;
+  --mascot-wing: #1a86d0;
+}
+
+/* Editor de flujos: la IA y el color de cada grupo (en Grafito están en work.css). La insignia de IA sale también fuera de él. */
+:root[data-theme="linktic"],
+:root[data-theme="linktic"] .flow-studio {
+  --ai: #c9bbff;
+  --ai-bg: rgba(168, 148, 255, 0.18);
+  --ai-line: rgba(190, 174, 255, 0.55);
+  --tone-trigger: #ffc046;
+  --tone-if: #ff9f86;
+  --tone-azure: #6cc3ff;
+  --tone-drive: #6fe35c;
+  --tone-chat: #01d9ff;
+  --tone-mail: #ffc9a3;
+  --tone-notice: #def0ff;
+}
+
+/* Lo elegido lleva además una marca cian: se reconoce como de la marca y no depende solo del brillo del fondo. */
+:root[data-theme="linktic"] :is(.conv.is-active, .talker.is-active, .flow-run.is-on) {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-theme="linktic"] :is(.seg button.is-on, .segment button.is-on, .flow-tabs button.is-on) {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+:root[data-theme="linktic"] .people-tabs button.is-active {
+  border-bottom-color: var(--accent);
+}
+:root[data-theme="linktic"] .nav-btn--primary {
+  box-shadow: 0 0 0 1px rgba(1, 217, 255, 0.6) inset;
+}
+:root[data-theme="linktic"] .nav-btn--primary .nav-btn__icon {
+  color: var(--accent);
+}

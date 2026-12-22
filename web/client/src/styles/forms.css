@@ -88,33 +88,30 @@
  * los campos son huecos oscuros y sus bordes cumplen 3:1 contra lo que tienen al lado. Los componentes siguen usando los
  * mismos nombres; aquí solo cambia su valor. */
 .overlay__panel {
-  --panel: #2b2b32;
-  --panel-head: #383841;
-  --bg-1: #17171b;
-  --bg-2: #17171b;
-  --bg-3: #3a3a44;
-  --bg-4: #43434e;
-  --bg-5: #50505d;
-  --bg-6: #60606e;
-  --line-1: rgba(255, 255, 255, 0.22);
-  --line-2: rgba(255, 255, 255, 0.42);
-  --line-3: rgba(255, 255, 255, 0.55);
-  --text-1: #ffffff;
-  --text-2: #e4e4ea;
-  --text-3: #c6c6cf;
-  --text-4: #a9a9b4;
-  --ok: #a9dcc0;
-  --warn: #ecd08c;
-  --danger: #f5b5b5;
-  --ok-bg: rgba(169, 220, 192, 0.18);
-  --warn-bg: rgba(236, 208, 140, 0.18);
-  --danger-bg: rgba(245, 181, 181, 0.2);
+  --panel: var(--panel-bg);
+  --panel-head: var(--panel-head-bg);
+  --bg-1: var(--panel-field);
+  --bg-2: var(--panel-field);
+  --bg-3: var(--panel-bg-3);
+  --bg-4: var(--panel-bg-4);
+  --bg-5: var(--panel-bg-5);
+  --bg-6: var(--panel-bg-6);
+  --line-1: var(--panel-line-1);
+  --line-2: var(--panel-line-2);
+  --line-3: var(--panel-line-3);
+  --text-1: var(--panel-text-1);
+  --text-2: var(--panel-text-2);
+  --text-3: var(--panel-text-3);
+  --text-4: var(--panel-text-4);
+  --ok-bg: var(--panel-ok-bg);
+  --warn-bg: var(--panel-warn-bg);
+  --danger-bg: var(--panel-danger-bg);
   color: var(--text-1);
   background: var(--panel);
   box-shadow: var(--shadow-3), 0 0 0 1px var(--line-3);
 }
 .overlay__scrim {
-  background: rgba(0, 0, 0, 0.72);
+  background: var(--scrim-panel);
 }
 .sheet__head {
   background: var(--panel-head);
@@ -125,17 +122,17 @@
 }
 /* Las Tasks van sobre el gris del panel y su HU, más clara, encima: antes eran casi negras. */
 .overlay__panel .az-hu > .az-item:not(:hover):not(.is-picked) {
-  background: #2f2f37;
+  background: var(--panel-card);
 }
 /* Listas y menús flotan sobre cualquier superficie: un tono propio y un borde claro. */
 .listbox,
 .menu {
-  --bg-2: #17171b;
-  --bg-4: #3a3a44;
-  --bg-5: #50505d;
-  --line-1: rgba(255, 255, 255, 0.22);
-  --line-2: rgba(255, 255, 255, 0.5);
-  --text-1: #ffffff;
-  --text-2: #e4e4ea;
-  --text-3: #c6c6cf;
+  --bg-2: var(--panel-field);
+  --bg-4: var(--panel-bg-3);
+  --bg-5: var(--panel-bg-5);
+  --line-1: var(--panel-line-1);
+  --line-2: var(--menu-line-2);
+  --text-1: var(--panel-text-1);
+  --text-2: var(--panel-text-2);
+  --text-3: var(--panel-text-3);
 }
