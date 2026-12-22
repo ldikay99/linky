@@ -30,7 +30,7 @@ export type AiConnectionRow = {
   /** La llave guardada no abre con la clave maestra actual: el proveedor no se usa y hay que volver a conectarlo. */
   unreadable?: true;
 };
-export type NewAiUsage = { userId: string; day: string; provider: string; model: string; connection?: string; purpose: AiPurpose; inputTokens: number; outputTokens: number };
+export type NewAiUsage = { userId: string; day: string; provider: string; model: string; connection?: string; purpose: AiPurpose; inputTokens: number; outputTokens: number; /** De los de entrada, los reutilizados de la caché del proveedor. */ cachedTokens?: number };
 export type AiUsageEntry = NewAiUsage & { calls: number };
 
 export interface AiStore {
@@ -108,6 +108,7 @@ const toUsage = (r: Row): AiUsageEntry => ({
   purpose: r.purpose as AiPurpose,
   calls: Number(r.calls),
   inputTokens: Number(r.input_tokens),
+  cachedTokens: Number(r.cached_tokens ?? 0),
   outputTokens: Number(r.output_tokens),
 });
 
@@ -172,9 +173,9 @@ export function sqliteAiStore(db: DatabaseSync, keys: KeyRing): AiStore {
     },
     async addAiUsage(u) {
       db.prepare(
-        `INSERT INTO ai_usage (user_id, day, provider, model, connection, purpose, calls, input_tokens, output_tokens) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)
-         ON CONFLICT(user_id, day, provider, model, connection, purpose) DO UPDATE SET calls = calls + 1, input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens`,
-      ).run(u.userId, u.day, u.provider.slice(0, 40), u.model.slice(0, 120), (u.connection ?? "").slice(0, 80), u.purpose, tokens(u.inputTokens), tokens(u.outputTokens));
+        `INSERT INTO ai_usage (user_id, day, provider, model, connection, purpose, calls, input_tokens, output_tokens, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
+         ON CONFLICT(user_id, day, provider, model, connection, purpose) DO UPDATE SET calls = calls + 1, input_tokens = input_tokens + excluded.input_tokens, output_tokens = output_tokens + excluded.output_tokens, cached_tokens = cached_tokens + excluded.cached_tokens`,
+      ).run(u.userId, u.day, u.provider.slice(0, 40), u.model.slice(0, 120), (u.connection ?? "").slice(0, 80), u.purpose, tokens(u.inputTokens), tokens(u.outputTokens), tokens(u.cachedTokens ?? 0));
     },
     async aiUsage(sinceDay) {
       return (db.prepare("SELECT * FROM ai_usage WHERE day >= ? ORDER BY day").all(sinceDay) as Row[]).map(toUsage);
@@ -249,9 +250,9 @@ export function postgresAiStore(pool: pg.Pool, keys: KeyRing): AiStore {
     },
     async addAiUsage(u) {
       await pool.query(
-        `INSERT INTO ai_usage (user_id, day, provider, model, connection, purpose, calls, input_tokens, output_tokens) VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8)
-         ON CONFLICT (user_id, day, provider, model, connection, purpose) DO UPDATE SET calls = ai_usage.calls + 1, input_tokens = ai_usage.input_tokens + excluded.input_tokens, output_tokens = ai_usage.output_tokens + excluded.output_tokens`,
-        [u.userId, u.day, u.provider.slice(0, 40), u.model.slice(0, 120), (u.connection ?? "").slice(0, 80), u.purpose, tokens(u.inputTokens), tokens(u.outputTokens)],
+        `INSERT INTO ai_usage (user_id, day, provider, model, connection, purpose, calls, input_tokens, output_tokens, cached_tokens) VALUES ($1, $2, $3, $4, $5, $6, 1, $7, $8, $9)
+         ON CONFLICT (user_id, day, provider, model, connection, purpose) DO UPDATE SET calls = ai_usage.calls + 1, input_tokens = ai_usage.input_tokens + excluded.input_tokens, output_tokens = ai_usage.output_tokens + excluded.output_tokens, cached_tokens = ai_usage.cached_tokens + excluded.cached_tokens`,
+        [u.userId, u.day, u.provider.slice(0, 40), u.model.slice(0, 120), (u.connection ?? "").slice(0, 80), u.purpose, tokens(u.inputTokens), tokens(u.outputTokens), tokens(u.cachedTokens ?? 0)],
       );
     },
     async aiUsage(sinceDay) {

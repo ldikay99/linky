@@ -4,7 +4,10 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { registerAzureOrg, saveOrgPat, setPrimaryAzureOrg } from "../agent/lib/azure/orgs.js";
+import { argvHelpers } from "../agent/lib/cli/args.js";
 import { runDoctor } from "../agent/lib/cli/doctorCmd.js";
+import { runProfile } from "../agent/lib/cli/profileCmd.js";
+import { TOOLS } from "../agent/lib/mcp/tools.js";
 import { ensureProfile, patReminderOf, profileOrNull, profileView, setProfile } from "../agent/lib/profile/auto.js";
 import { deduceFromAzure } from "../agent/lib/profile/deduce.js";
 import { createEmptyProfile, loadProfile, projectOf, saveProfile } from "../agent/lib/profile/store.js";
@@ -81,7 +84,7 @@ describe("perfil automático", () => {
     const w = world();
     const { dataDir, fetchImpl } = await account(w);
     const p = await ensureProfile(dataDir, { fetchImpl });
-    expect(profileView(p)).toMatchObject({ organizacion: ORG, proyecto: "Nuevo", nombre: ME.displayName, correo: ME.uniqueName, etiqueta: "LIDER UNO", contexto: "Trabaja en: TABLERO DE SOLICITUDES.", ocupacion: null, creaHu: null, aMano: [], sinSaber: [] });
+    expect(profileView(p)).toMatchObject({ organizacion: ORG, proyecto: "Nuevo", nombre: ME.displayName, cuenta: ME.uniqueName, etiqueta: "LIDER UNO", contexto: "Trabaja en: TABLERO DE SOLICITUDES.", ocupacion: null, creaHu: null, aMano: [], sinSaber: [] });
     expect(await loadProfile(dataDir)).toMatchObject({ azure: { project: "Nuevo" } });
     // Completo, no se vuelve a llamar a Azure.
     const calls = w.calls;
@@ -153,16 +156,41 @@ describe("lo que la persona pone a mano", () => {
     const { dataDir, fetchImpl } = await account(world());
     const old = createEmptyProfile({ azure: { organizationUrl: ORG, project: " ", defaultTags: [] }, workContext: { occupation: "Analista", projectContext: "Reportes del área" }, huCreation: "leader_or_third_party_only" });
     await saveProfile(old, dataDir);
-    expect(profileView(await ensureProfile(dataDir, { fetchImpl }))).toMatchObject({ proyecto: "Nuevo", nombre: null, etiqueta: null, ocupacion: "Analista", contexto: "Reportes del área", creaHu: false });
+    expect(profileView(await ensureProfile(dataDir, { fetchImpl }))).toMatchObject({ proyecto: "Nuevo", nombre: ME.displayName, etiqueta: null, ocupacion: "Analista", contexto: "Reportes del área", creaHu: false });
   });
 
   it("horario, ocupación y política de HU se guardan validados; lo que no existe se rechaza", async () => {
     const { dataDir, fetchImpl } = await account(world());
     const horario = { lunesAJueves: { start: "07:00", end: "16:30" }, viernes: { start: "07:00", end: "15:00" }, almuerzo: { start: "12:00", end: "13:00" } };
-    expect(profileView(await setProfile({ horario, ocupacion: "Líder de datos", creaHu: true }, dataDir, { fetchImpl }))).toMatchObject({ horario: { ...horario, minutosDeAlmuerzo: 60 }, ocupacion: "Líder de datos", creaHu: true });
+    expect(profileView(await setProfile({ horario, ocupacion: "Líder de datos", creaHu: true }, dataDir, { fetchImpl, terminal: true }))).toMatchObject({ horario: { ...horario, minutosDeAlmuerzo: 60 }, ocupacion: "Líder de datos", creaHu: true });
     await expect(setProfile({ horario: { ...horario, viernes: { start: "15:00", end: "07:00" } } }, dataDir, { fetchImpl })).rejects.toThrow(/horario\.viernes/);
     await expect(setProfile({ lider: "x" } as never, dataDir, { fetchImpl })).rejects.toThrow(/no conozco lider/);
     await expect(setProfile({ proyecto: "Inexistente" }, dataDir, { fetchImpl })).rejects.toThrow(/No hay un proyecto «Inexistente»/);
+  });
+});
+
+describe("lo que no se cambia desde el perfil", () => {
+  it("el permiso de crear HU: fuera de la terminal se rechaza y no queda nada guardado, tampoco por la herramienta MCP", async () => {
+    const { dataDir, fetchImpl } = await account(world());
+    await ensureProfile(dataDir, { fetchImpl });
+    await expect(setProfile({ creaHu: true, ocupacion: "Analista" }, dataDir, { fetchImpl })).rejects.toThrow(/hu-permission/);
+    expect(await loadProfile(dataDir)).toMatchObject({ manual: [], workContext: {} });
+    expect((await loadProfile(dataDir))?.huCreation).toBeUndefined();
+    const tool = TOOLS.find((t) => t.name === "linky_profile")!;
+    expect(JSON.stringify(tool)).not.toContain("creaHu");
+    // La herramienta corre este mismo comando, sin terminal.
+    const a = argvHelpers(["node", "linky", ...tool.toArgs({ set: { creaHu: true } })]);
+    await expect(runProfile(a, dataDir)).rejects.toThrow(/hu-permission/);
+  });
+
+  it("quién es en Azure: el nombre que pone la persona es cómo se le habla, y la identidad sigue siendo la de su token", async () => {
+    const { dataDir, fetchImpl } = await account(world());
+    const p = await setProfile({ nombre: OTHER.displayName }, dataDir, { fetchImpl });
+    expect(profileView(p)).toMatchObject({ nombre: OTHER.displayName, cuenta: ME.uniqueName });
+    expect(p.azure.identity).toEqual({ id: expect.any(String), uniqueName: ME.uniqueName, displayName: ME.displayName });
+    // Un perfil de antes, sin identidad, la toma del token aunque no le falte nada más.
+    await saveProfile({ ...p, azure: { ...p.azure, identity: undefined }, deducedAt: undefined }, dataDir);
+    expect((await ensureProfile(dataDir, { fetchImpl })).azure.identity?.uniqueName).toBe(ME.uniqueName);
   });
 });
 
@@ -209,7 +237,7 @@ describe("lo que se lee de Azure", () => {
     ];
     const read = (over: Partial<World>) => deduceFromAzure({ organizationUrl: ORG, auth: { pat: "x" }, fetchImpl: azure({ [ORG]: world(over) }) });
     const r = await read({ items, projects: [{ name: "Aparte" }, { name: "Datos" }, { name: "Otro" }] });
-    expect(r).toMatchObject({ nombre: ME.displayName, correo: ME.uniqueName, proyecto: "Datos", etiqueta: "LIDER UNO", contexto: "Trabaja en: TABLERO DE SOLICITUDES." });
+    expect(r).toMatchObject({ nombre: ME.displayName, identidad: ME, proyecto: "Datos", etiqueta: "LIDER UNO", contexto: "Trabaja en: TABLERO DE SOLICITUDES." });
     expect(r.proyectos.map((p) => p.nombre)).toEqual(["Datos", "Otro", "Aparte"]);
     expect(r.hus.map((h) => [h.id, h.tusTasks])).toEqual([[10, 2], [11, 1]]);
     // Sin actividad: el proyecto solo si es el único, con sus propias palabras.

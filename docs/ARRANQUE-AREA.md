@@ -22,26 +22,28 @@ npm install
 npm run linky -- welcome
 ```
 
-`welcome` muestra el logo y los pasos del onboarding. Si no hay errores, la instalación está lista.
+`welcome` muestra el logo y los primeros pasos. Si no hay errores, la instalación está lista.
 
 ## Abrir con tu asistente
 
 Abre la carpeta `linky` con tu asistente. El repo trae `.mcp.json` y `.vscode/mcp.json`: el asistente detecta el
 servidor `linky` y pide aprobarlo una vez. Si no lo detecta, ejecuta `npm run linky -- mcp-config` y registra lo que
-imprime. El asistente sigue [AGENTS.md](../AGENTS.md); solo dile: "Haz el onboarding de Linky".
+imprime. El asistente sigue [AGENTS.md](../AGENTS.md); solo dile: "Conecta mi Linky".
 
-## Onboarding
+## Primeros pasos
 
-Con tu asistente o por comandos, en este orden:
+Con tu asistente o por comandos. Solo conectas cuentas: lo demás lo saca Linky de ahí.
 
-1. **Azure DevOps.** `azure connect --org https://dev.azure.com/<org> --primary`, `onboarding --deduce` (propone tu
-   proyecto, tu etiqueta y en qué trabajas) y `onboarding --answers <json>` con lo que confirmes.
+1. **Azure DevOps.** `azure connect --org https://dev.azure.com/<org> --primary`. Tu proyecto, tu etiqueta y en qué trabajas
+   salen de tu Azure.
 2. **Google.** `google login`, una sola vez: habilita Calendar, Gmail, Chat y el inicio de sesión de Ripor.
-3. **Ripor.** `ripor login`, `ripor catalog --recent` (lo de tu último día reportado) y `ripor setup` con el proyecto de tu área.
-4. **Chat (opcional).** Si tu equipo reporta inicio y cierre de jornada en Google Chat: `chat login` y `chat template`.
-5. **Reuniones.** `calendar meetings --weeks 3`: confirma cuáles eventos son reuniones de trabajo.
-6. **Desarrollo (opcional).** Si programas: `dev azure` busca tus repos en Azure con tu mismo token.
-7. **Revisión.** `doctor` debe quedar en verde.
+3. **Ripor.** `ripor login`. El proyecto de tu área, la tarea y el transporte son los de tu último día reportado.
+4. **Revisión.** `doctor` debe quedar en verde.
+
+`profile` muestra lo que Linky sabe de ti; si algo no es así, díselo a tu asistente o usa `profile --set`.
+
+Opcional: `calendar meetings --weeks 3` para marcar tus reuniones de trabajo, `chat login` y `chat template` si tu equipo
+reporta inicio y cierre en Google Chat, y `dev azure` si programas.
 
 ## Primer día registrado
 
@@ -58,8 +60,7 @@ Cada línea en rojo trae el comando exacto que la arregla en `fix`: ejecútalo y
 | Aviso | Qué hacer |
 |---|---|
 | Sin organizaciones conectadas | `azure connect --org <url> --primary` |
-| Sin onboarding de Azure | `onboarding --answers <json>` |
-| Sin setup de Ripor | `ripor login`, `ripor catalog` y `ripor setup` |
+| Sin un día reportado reciente de dónde tomar el proyecto de área | `ripor catalog` y `ripor setup` |
 | Sin sesión de Ripor o de Google | `ripor login` o `google login` |
 | Navegadores huérfanos | `cleanup` |
 | Hay cambios nuevos de Linky | `git pull && npm install` |

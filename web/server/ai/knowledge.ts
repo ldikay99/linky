@@ -84,7 +84,7 @@ que devuelve attachment_path.`,
     title: "Mirar y gestionar Azure",
     tools: ["azure_manage_preview"],
     text: `azure_board (el sprint), azure_find (buscar) y azure_item (todo de una HU o Task) solo leen, en todo lo que su token puede leer:
-persona, etiqueta y equipo (lo suyo, su etiqueta y las personas a su cargo) son filtros. Si no sale nada o falta un id, su salida dice
+persona, etiqueta y equipo (lo suyo y lo que lleva su etiqueta) son filtros. Si no sale nada o falta un id, su salida dice
 por qué. Para crear o clonar HU, refinar, asignar, mover, cerrar o cambiar sprints: azure_manage_preview con todas las acciones del
 pedido juntas y luego azure_manage_apply.`,
   },

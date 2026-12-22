@@ -46,7 +46,7 @@ export async function checkHu(ws: Workspace, place: HuPlaceAsk): Promise<HuCheck
 
 const upsert = (list: HuGrant[], g: HuGrant) => [...list.filter((x) => !sameGrant(x, g)), g];
 
-/** Quién puede cambiárselo a quién: la persona a sí misma; su líder (si la tiene a cargo) o un admin. */
+/** Quién puede cambiárselo a quién: la persona a sí misma; el líder que ella eligió o un admin. */
 export async function mayManage(store: Pick<Store, "userById" | "listUsers">, actor: UserRow, target: UserRow): Promise<boolean> {
   if (actor.id === target.id) return true;
   if (target.disabledAt) return false;

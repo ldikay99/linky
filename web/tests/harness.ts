@@ -167,14 +167,16 @@ export async function bootstrapAdmin(a: App, email = "admin@empresa.co", name = 
   return b;
 }
 
-export type NewMember = { role?: AssignableRole; leaderId?: string | null; teamTag?: string | null };
+/** `leaderId`: el líder que la persona elige después de entrar. */
+export type NewMember = { role?: AssignableRole; leaderId?: string | null };
 
 /** El admin crea a la persona con usuario y contraseña inicial; ella entra y la cambia. */
-export async function addMember(a: App, admin: Browser, email: string, name = "Persona Miembro", ip?: string, extra: NewMember = {}) {
+export async function addMember(a: App, admin: Browser, email: string, name = "Persona Miembro", ip?: string, { leaderId, ...extra }: NewMember = {}) {
   const r = await admin.req("POST", "/api/admin/users", { name, email, role: "usuario", password: INITIAL, ...extra });
   expect(r.status).toBe(200);
   const user = r.body as unknown as AdminUser;
   const b = new Browser(a, ip);
   await firstLogin(b, email, INITIAL);
+  if (leaderId) expect((await b.req("PUT", "/api/me/leader", { lider: leaderId })).status).toBe(200);
   return { browser: b, user };
 }

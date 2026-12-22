@@ -1,7 +1,7 @@
 /**
  * Contrato de salida del CLI (lo leen la IA por MCP, la web y quien lo ejecuta a mano):
  *
- * - stdout lleva siempre UN objeto JSON. Avisos de progreso y la bienvenida del onboarding van por stderr.
+ * - stdout lleva siempre UN objeto JSON. Avisos de progreso y la bienvenida van por stderr.
  *   Única excepción: `welcome` imprime el logo tal cual (se muestra dentro de un bloque de código).
  * - Éxito: el objeto del comando. Claves comunes con el mismo nombre en todos los comandos:
  *     avisos     string[]  lo que la persona debe saber, no impide seguir

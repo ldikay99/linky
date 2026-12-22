@@ -49,31 +49,29 @@ Usa la web de Linky.
 1. No hay registro: quien administra Linky crea tu cuenta y te da tu correo y una contraseña inicial. Al entrar, Linky te
    pide cambiarla: de 8 a 128 caracteres (mínimo 12 para owner y admin), que no sea común ni contenga tu correo o tu nombre.
 2. Después entras con **Inicia sesión** usando tu correo y tu contraseña. La sesión dura hasta 7 días o 12 horas sin uso.
-3. Linky mira primero en tu Azure, tu Ripor y tu calendario, y te pregunta una cosa a la vez. Casi todo es confirmar:
+3. Entras directo al chat. Abre **Conectores** y conecta tus cuentas; no hay preguntas que responder. Linky saca lo demás de ahí:
 
-| Pregunta | De dónde sale la propuesta |
+| Dato | De dónde sale |
 |---|---|
-| Azure DevOps | Conectas tu organización con un token personal (PAT) |
-| Proyecto | Donde tienes más Tasks |
-| Etiqueta de tu líder | La que llevan tus Tasks, o la del líder que te asignó el admin |
-| A qué te dedicas | Lo escribes tú; en qué trabajas sale de tu proyecto y tus HU |
-| Horario | El de la jornada, para confirmar o cambiar |
-| Google | Conectas tu cuenta |
+| Proyecto | Donde trabajaste más recientemente en Azure |
+| Etiqueta de tus Tasks | La que llevan la mayoría |
+| En qué trabajas | Tu proyecto y tus HU |
 | Ripor | El proyecto, la tarea y el transporte de tu último día reportado |
-| Reuniones | Los eventos de tus últimas tres semanas: marcas cuáles son de trabajo |
-| Google Chat | Solo en tu equipo, si avisan ahí la entrada y la salida |
-| Repositorios | Solo si programas: tus repos de Azure, y tu GitHub con **Conectar con GitHub** |
+| Horario | La jornada: lunes a jueves 8,5 h y viernes 8 h |
 
-Cada respuesta queda guardada. **Cambiar** corrige una sin repetir las demás, y si sales a la mitad sigues donde ibas,
-también desde otro equipo. Quién crea HU y cierra Tasks lo define tu rol; si en Azure puedes crear tus HU, actívalo con
-**Puedo crear HU** (ver [Crear tus HU](#crear-tus-hu)).
+Si algo no es así, corrígelo en la tarjeta de donde salió. Lo que cambias queda como lo pusiste: Linky no lo vuelve a tocar.
 
-Puedes **Terminar después**: la configuración sigue en la barra lateral (**Configuración inicial** y **Conectores**). Si
-tu perfil no se puede guardar, Linky te dice por qué: **Intentar de nuevo** no te hace repetir nada y **Seguir sin guardarlo**
-lo deja para después. Con solo tu token ya lee tu Azure; el perfil hace falta para registrar tu día.
+| Tarjeta | Qué ves y cambias |
+|---|---|
+| Azure DevOps | **Ver tu proyecto, etiqueta y horario** |
+| Google | **Elegir tus reuniones de trabajo**: solo esas cuentan como horas |
+| Ripor | **Ver con qué proyecto, tarea y transporte reportas** |
+
+Quién crea HU y cierra Tasks lo define tu rol; si en Azure puedes crear tus HU, actívalo con **Puedo crear HU** (ver
+[Crear tus HU](#crear-tus-hu)).
 
 <p align="center">
-  <img src="assets/web-configuracion.png" alt="Configuración inicial: una pregunta a la vez" width="720">
+  <img src="assets/web-perfil.png" alt="Lo que Linky sabe de tu trabajo, en la tarjeta de Azure" width="720">
 </p>
 
 ## Conectar Azure, Google y Ripor
@@ -91,7 +89,7 @@ anterior sigue sirviendo. Una cuenta en «No respondió» sigue guardada: ofrece
 | Conectado | Se comprobó y funciona |
 | Sesión vencida, Token vencido, Permiso vencido | Hay que conectarlo de nuevo |
 | Sin respuesta | El servicio no contestó; tu conexión sigue guardada |
-| Falta configurar | Conectado, pero falta elegir algo |
+| Elige tu proyecto | Ripor está conectado, pero no tienes un día reportado de dónde tomarlo |
 | Sin conectar | Nunca se conectó o lo desconectaste |
 
 <p align="center">
@@ -103,7 +101,7 @@ anterior sigue sirviendo. Una cuenta en «No respondió» sigue guardada: ofrece
 1. En Azure DevOps: *User settings → Personal access tokens*, nuevo token con **Full access** y **90 días**.
 2. En **Conectores → Azure DevOps** pega la dirección de tu organización (`https://dev.azure.com/<org>`) y el token.
    El token se guarda cifrado y no se vuelve a mostrar.
-3. Si la tarjeta dice **Falta configurar**, pulsa **Configuración inicial** y responde lo que falte.
+3. Tu perfil se arma solo en unos segundos; no hay que esperarlo.
 
 Para otra organización, **Agregar organización**. Para cambiar el token de una conectada: **Cambiar token** en su fila (ya
 trae la organización), pega el nuevo y **Probar y guardar**. **Hacer principal** cambia la organización por defecto sin pegar
@@ -135,15 +133,15 @@ Lo que pegas se guarda cifrado y no se vuelve a mostrar. Desde la terminal de tu
 
 ```bash
 npm run linky -- google login                  # Calendar, Gmail, Chat y Ripor con Google
-npm run linky -- ripor login
-npm run linky -- ripor catalog --recent         # proyecto, tarea y transporte de tu último día
-npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "<proyecto de área>" --transporte "<transporte>"
+npm run linky -- ripor login                   # toma lo de tu último día reportado
+npm run linky -- profile                       # lo que Linky sabe de ti; --set '<json>' lo corrige
 npm run linky -- chat login                    # opcional
 npm run linky -- calendar meetings --weeks 3   # luego calendar confirm|ignore --title "<evento>"
 npm run linky -- doctor                        # todo en verde
 ```
 
-El proyecto de Ripor es el de tu **área**, distinto de los proyectos de Azure.
+El proyecto de Ripor es el de tu **área**, distinto de los proyectos de Azure. Sin un día reportado, lo eliges con `ripor catalog`
+y `ripor setup`.
 
 ## Varios chats a la vez
 
@@ -873,7 +871,7 @@ de esa automatización.
 | Líder: «¿qué automatizaciones de mi equipo me escriben?» | Las de tu equipo que usan tus plantillas o te escriben, con cómo les fue (solo lectura) |
 
 **Lo que le impide correr.** Al guardarla (en el editor o en el chat) y en la lista, Linky dice todo lo que hoy no la dejaría
-correr, cada cosa con su botón: **Completar ahora** (Azure y tu configuración inicial), **Conectar Google**, **Vincular la hoja**,
+correr, cada cosa con su botón: **Conectar Azure** (sin conectar o con un token que no funciona), **Conectar Google**, **Vincular la hoja**,
 **Conectar Google Chat**, **Corregir en el editor** (un enlace que no es de Drive) o, sin IA, **Pedírsela al admin**. Lo que tu
 rol no permite no se guarda y se dice antes de permitir la tarjeta.
 

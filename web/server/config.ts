@@ -64,9 +64,9 @@ const Env = z.object({
   LINKY_AI_API_KEY_FILE: z.string().optional(),
   /** Cuánto piensa Claude: un nivel para todos o por modelo («claude-sonnet-5-5=low,claude-opus-5-5=medium»); ver ai/claude.ts. */
   LINKY_AI_EFFORT: z.string().optional(),
-  LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(40).default(16),
+  LINKY_AI_MAX_STEPS: z.coerce.number().int().min(1).max(100).default(40),
   /** Presupuesto de contexto (caracteres) que se envía al modelo; lo más antiguo se resume. ~3,5 caracteres por token. */
-  LINKY_AI_CONTEXT_CHARS: z.coerce.number().int().min(20_000).max(2_000_000).default(140_000),
+  LINKY_AI_CONTEXT_CHARS: z.coerce.number().int().min(20_000).max(4_000_000).default(3_000_000),
   /** Topes de uso (shared/limits.ts). Lo que el admin guarde en el panel Inteligencia artificial tiene prioridad. */
   LINKY_AI_MAX_OUTPUT_TOKENS: tope("salida"),
   LINKY_AI_ATTACHMENT_CHARS: tope("adjuntos"),

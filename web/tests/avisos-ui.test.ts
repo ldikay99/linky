@@ -45,7 +45,7 @@ async function area() {
   let routes: ReturnType<typeof registerRoutes> | null = null;
   const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { workspaces: mock, staticDir: ui!.dist, onRoutes: (r) => void (routes = r) });
   const admin = await bootstrapAdmin(a);
-  const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
+  const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider" });
   const persona = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
   for (const m of [camila, persona]) {
     await a.store.forgetDevices(m.user.id);

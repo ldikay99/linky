@@ -10,15 +10,14 @@
    alcanza para leer metadatos, escribir work items y subir adjuntos.
 5. Conectarlo: `npm run linky -- azure connect --org https://dev.azure.com/<org>` (pide el token con entrada oculta).
 
-`azure connect` valida el token contra la organización antes de guardarlo. `onboarding` comprueba que puede leer el
-proyecto y no escribe work items. Linky no lee los scopes del token: el alcance lo declara la persona en `onboarding`
-(`scopeChoice`: `full_access`, que exige `fullAccessAcknowledged: true`, o `work_items_rw`, el valor por defecto).
+`azure connect` valida el token contra la organización antes de guardarlo y arma el perfil con lo que el token lee; no
+escribe work items. Linky no lee los scopes del token: si le falta un permiso, Azure lo niega al usarlo y Linky lo dice.
 
 ## Dónde se guarda
 
 | Almacén | Cuándo | Ubicación |
 |---|---|---|
-| Llavero del sistema (`@napi-rs/keyring`) | Por defecto | Servicio `linky-azure-devops`, cuenta `pat:<organización>` (y `pat` para el de `onboarding`) |
+| Llavero del sistema (`@napi-rs/keyring`) | Por defecto | Servicio `linky-azure-devops`, cuenta `pat:<organización>` |
 | Bóveda cifrada | Con `LINKY_VAULT_KEY` (web en Docker y servidores) | `<datos>/secrets/vault.json` |
 | Memoria del proceso | `LINKY_SECRET_BACKEND=session` o `env` | No se escribe |
 | Variable de entorno | `LINKY_AZURE_PAT` definida | Tiene prioridad sobre lo guardado |

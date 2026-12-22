@@ -9,10 +9,8 @@
 2. `npm run linky -- azure expires --from-mail` la vuelve a leer para todas las organizaciones conectadas.
 3. Si la persona la sabe: `azure connect --expires YYYY-MM-DD` o `azure expires --org <url> --date YYYY-MM-DD`.
 
-La fecha queda en `azure-orgs.json` (campo `expiresOn` de cada organización en `azure orgs`). `onboarding` no la
-pide: toma la de su organización y, si no hay (o ya pasó), sigue sin fecha. `patExpiresOn` en las respuestas solo
-reemplaza esa fecha. El correo de Azure la corrige al leerse, y un token vencido o revocado se detecta cuando deja de
-funcionar.
+La fecha queda en `azure-orgs.json` (campo `expiresOn` de cada organización en `azure orgs`). Sin fecha, todo funciona
+igual. El correo de Azure la corrige al leerse, y un token vencido o revocado se detecta cuando deja de funcionar.
 
 ## Avisos
 
@@ -27,7 +25,7 @@ Cada aviso trae el arreglo: crear un PAT nuevo ([PERMISOS-PAT.md](PERMISOS-PAT.m
 ## Recordatorio del sistema operativo
 
 Linky no instala tareas programadas. `npm run linky -- status` devuelve `patReminder` (días restantes; `null` sin
-fecha) y `localOsReminderPlan` (desactivado salvo `localOsReminderOptIn: true` en el onboarding, con el comando de
+fecha) y `localOsReminderPlan` (siempre desactivado: solo trae el comando de
 Windows de la tabla). Para programarlo, la persona agenda `npm run linky -- alerts` en su sistema:
 
 | Sistema | Cómo |

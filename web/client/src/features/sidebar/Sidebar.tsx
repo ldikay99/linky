@@ -6,6 +6,7 @@ import { LIMITS, Schemas } from "../../../../shared/schemas";
 import { EmptyState, Isotype, Logotype } from "../../ui/brand";
 import { Menu, Tooltip, type MenuItem } from "../../ui/floating";
 import { Icon, type IconName } from "../../ui/icons";
+import { THEMES, currentTheme, setTheme } from "../../ui/theme";
 import { IconButton, StatusDot, useConfirm, useToast } from "../../ui/primitives";
 
 function groupOf(ts: number) {
@@ -256,6 +257,8 @@ export function Sidebar({
         if (ok) await onDeleteData();
       },
     },
+    { id: "sep-tema", separator: true },
+    ...THEMES.map((t): MenuItem => ({ id: `tema-${t.id}`, label: `Tema: ${t.label}`, icon: "eye", checked: currentTheme() === t.id, onSelect: () => setTheme(t.id) })),
     ...(multi
       ? ([
           { id: "sep2", separator: true },

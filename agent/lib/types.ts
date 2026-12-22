@@ -45,9 +45,8 @@ export type WorkContextProfile = {
  * Tags ≠ menciones ≠ Assigned To.
  */
 export type ResponsibilityProfile = {
-  /** System.AssignedTo — persona asignada al work item. */
+  /** Cómo se le habla a la persona. No es una identidad: a nombre de quién va un work item sale de `azure.identity`. */
   assignedDisplayName?: string;
-  assignedEmail?: string;
   /** Responsable (p. ej. líder): System.Tags y/o mención en Description — NO mezclar con AssignedTo. */
   responsibleDisplayName?: string;
   responsibleTag?: string;
@@ -85,13 +84,15 @@ export type DescriptionStyle = {
   requireShortDirect: true;
 };
 
+export type AzureIdentity = { id: string; uniqueName?: string; displayName: string };
+
 export type AzureConnectionProfile = {
   organizationUrl: string;
   /** El de su actividad en Azure o el que eligió la persona; sin valor mientras Azure no lo diga (ver profile/auto.ts). */
   project?: string;
   team?: string;
-  identityDisplayName?: string;
-  identityEmail?: string;
+  /** Dueña del token según Azure (connectionData). Solo la escribe quien la lee de Azure: lo que edita la persona no llega aquí. */
+  identity?: AzureIdentity;
   defaultTags: string[];
   /**
    * Valores por defecto para campos obligatorios del proceso al crear Tasks

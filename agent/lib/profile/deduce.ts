@@ -8,11 +8,13 @@ import { createAzureReader, type AzureCredentials } from "../azure/http.js";
 import { htmlToText } from "../azure/html.js";
 import { HU_TYPE, assigneeOf, samePerson, type Identity } from "../azure/scope.js";
 import { utcYmdDaysAgo } from "../planning/dates.js";
+import type { AzureIdentity } from "../types.js";
 
 export type AzureDeduction = {
   organizacion: string;
   nombre: string;
-  correo?: string;
+  /** Quién es, según el token. */
+  identidad?: AzureIdentity;
   /** Proyecto de su actividad más reciente (lo último que cambió, creó o tiene asignado); sin actividad, solo si hay uno. */
   proyecto?: string;
   /** Los proyectos que puede elegir, primero donde trabaja. */
@@ -82,7 +84,7 @@ export async function deduceFromAzure(input: { organizationUrl: string; auth: Az
   return {
     organizacion: az.organizationUrl,
     nombre: me.providerDisplayName ?? "",
-    ...(me.properties?.Account?.$value?.includes("@") ? { correo: me.properties.Account.$value } : {}),
+    ...(me.id ? { identidad: { id: me.id, displayName: me.providerDisplayName ?? "", ...(me.properties?.Account?.$value ? { uniqueName: me.properties.Account.$value } : {}) } } : {}),
     ...(proyecto ? { proyecto } : {}),
     proyectos: [...byProject.map(([nombre, tusTasks]) => ({ nombre, tusTasks })), ...projects.filter((p) => !worked.has(p.name)).map((p) => ({ nombre: p.name, tusTasks: 0 })).sort((a, b) => a.nombre.localeCompare(b.nombre))],
     ...(tags[0] && tags[0][1] >= Math.max(MIN_TAGGED, own.length * COMMON_TAG) ? { etiqueta: tags[0][0] } : {}),

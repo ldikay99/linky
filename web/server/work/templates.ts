@@ -6,7 +6,6 @@
  * asistente la usa tal cual, con el día y la hora si le faltan.
  */
 import type { FastifyInstance } from "fastify";
-import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "../../shared/criteria.js";
 import { leadsTeam, roleCan, type Tenancy } from "../../shared/roles.js";
 import { STEP_KINDS, WorkSchemas, automationSchema, type AutomationDraft, type AutomationInput, type AutomationTemplate, type StepKind, type TemplateGap, type TemplatesView, TEMPLATE_ICONS } from "../../shared/work.js";
 import type { Ai } from "../ai/providers.js";
@@ -111,12 +110,12 @@ export const FACTORY: Factory[] = [
   {
     id: "solicitudes",
     icono: "inbox",
-    titulo: "Atender solicitudes de mi equipo",
-    texto: "Si la solicitud cumple tus criterios, Linky prepara o crea la HU o la Task.",
+    titulo: "Atender lo que me piden",
+    texto: "Quien te escriba pide una HU, una Task, un cambio o un cierre; Linky lo deja listo y tú solo lo apruebas.",
     leader: true,
     ai: true,
     multi: true,
-    draft: { nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, pasos: [{ tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" }] },
+    draft: { nombre: "Atender lo que me piden", cuando: { tipo: "solicitud" }, pasos: [{ tipo: "solicitud", modo: "preparar" }] },
   },
   {
     id: "pestanas",
@@ -188,12 +187,12 @@ export const FACTORY: Factory[] = [
     id: "solicitudes-chat",
     icono: "inbox",
     titulo: "Atender las solicitudes que me hacen en Google Chat",
-    texto: "Cuando alguien de tu equipo te menciona en el espacio pidiendo una HU o una Task, Linky la revisa con tus criterios y le responde en Mensajes y en el hilo.",
+    texto: "Cuando alguien te menciona en el espacio pidiendo algo, Linky lo deja listo para tu permiso y le responde en Mensajes y en el hilo.",
     leader: true,
     ai: true,
     multi: true,
     chat: true,
-    draft: { nombre: "Atender las solicitudes de Google Chat", cuando: { tipo: "chat", evento: "mencion", de: "equipo" }, pasos: [{ tipo: "solicitud", criterios: exampleCriteria(), criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar" }] },
+    draft: { nombre: "Atender las solicitudes de Google Chat", cuando: { tipo: "chat", evento: "mencion", de: "cualquiera" }, pasos: [{ tipo: "solicitud", modo: "preparar" }] },
   },
   {
     id: "revision-espacio",
@@ -378,7 +377,7 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   /** Para quién es una propia o compartida: de líder si usa algo que solo hace el líder. */
   const forWhom = (d: AutomationDraft): AutomationTemplate["para"] => (d.pasos.some((p) => STEP_KINDS[p.tipo].lider) || d.cuando.tipo === "solicitud" ? "lider" : "ti");
 
-  /** Su equipo: a quien tiene a cargo; un admin, a todas las personas. */
+  /** Su equipo: quienes lo eligieron como líder; un admin, a todas las personas. */
   async function team(u: UserRow): Promise<string[]> {
     const can = roleCan(u.role);
     return (await store.listUsers()).filter((x) => x.id !== u.id && !x.disabledAt && (can.everyone || x.leaderId === u.id)).map((x) => x.id);

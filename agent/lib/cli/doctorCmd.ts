@@ -178,13 +178,6 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
     );
   }
 
-  // Líder sin etiqueta de equipo (la web ya intentó deducirla): lo que solo lleva su etiqueta no cuenta como de su equipo al
-  // escribir. Informativo: leer y buscar no dependen de ella.
-  const scope = writeScope();
-  if (want("avisos") && scope?.role === "lider" && !scope.teamTag) {
-    checks.push({ area: "azure equipo", ok: false, detail: "Líder sin etiqueta de equipo: al escribir en Azure, lo que solo lleva su etiqueta no cuenta como de su equipo", fix: "El admin pone su etiqueta en Personas (la que su equipo pone en las HU y Tasks)", fallo: "revisar" });
-  }
-
   if (want("avisos") && reg.orgs.length) {
     // Reglas del área sobre el sprint actual (AREA_RULES). Informativo: no hace fallar el diagnóstico.
     checks.push(

@@ -284,7 +284,7 @@ describe.each(BACKENDS)("las ramas al correr en %s", (backend) => {
       onRoutes: (r) => (work = r.work),
     });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "persona.demo@ejemplo.com", "Laura Ríos", "203.0.113.41", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, "persona.demo@ejemplo.com", "Laura Ríos", "203.0.113.41", { role: "lider" });
     return { a, work, lider };
   }
   type Person = Awaited<ReturnType<typeof area>>["lider"];

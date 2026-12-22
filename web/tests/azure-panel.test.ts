@@ -22,7 +22,7 @@ describe.each(BACKENDS)("panel de Azure en %s", (backend) => {
   async function area() {
     const a = await makeApp(backend, "multi", {}, FAST, false, { workspaces: mock });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.31", { role: "lider", teamTag: "DAVIS DIAZ" });
+    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.31", { role: "lider" });
     const ana = await addMember(a, admin, "ana@empresa.co", "Ana Pérez", "203.0.113.32", { leaderId: lider.user.id });
     const luis = await addMember(a, admin, "luis@empresa.co", "Luis Gómez", "203.0.113.33");
     return { a, admin, lider, ana, luis };
@@ -41,10 +41,13 @@ describe.each(BACKENDS)("panel de Azure en %s", (backend) => {
     expect((await lider.browser.req("POST", `/api/requests/${id}`, { estado: "hecha", respuesta: "Es la #4200." })).status).toBe(200);
     expect((await lider.browser.req("POST", `/api/requests/${id}`, { estado: "rechazada" })).status).toBeGreaterThanOrEqual(400);
     expect((await ana.browser.req("GET", "/api/requests")).body).toMatchObject({ enviadas: [{ persona: "Davis Díaz", estado: "hecha", respuesta: "Es la #4200." }], lider: "Davis Díaz" });
-    // Sin líder asignado: se le pregunta a cuál (nunca se manda a ciegas); con el que nombra, le llega. Un admin no le pide a nadie.
+    // Sin haber elegido líder: va al único que hay; con varios se le pregunta a cuál, y con el que nombra, le llega.
+    expect((await luis.browser.req("POST", "/api/requests", { texto: "Cerrar la Task." })).body).toMatchObject({ lider: "Davis Díaz" });
+    await addMember(a, admin, "julia@empresa.co", "Julia Gil", "203.0.113.39", { role: "lider" });
+    await a.store.deleteUserData(luis.user.id);
     const ask = await luis.browser.req("POST", "/api/requests", { texto: "Cerrar la Task." });
     expect(ask.status).toBe(409);
-    expect(JSON.stringify(ask.body)).toMatch(/No tienes líder asignado en Linky: dime a cuál se la envío \(.*Davis Díaz/);
+    expect(JSON.stringify(ask.body)).toMatch(/¿A quién se la envío\? .*Davis Díaz/);
     expect((await luis.browser.req("POST", "/api/requests", { texto: "Cerrar la Task.", para: "administración del área" })).body).toMatchObject({ lider: "Administración del área" });
     expect((await admin.req("GET", "/api/requests")).body).toMatchObject({ lider: null, recibidas: [{ persona: "Luis Gómez" }] });
     // Al borrar sus datos, sus solicitudes se van.

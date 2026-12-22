@@ -153,7 +153,7 @@ describe("panel de Azure (navegador sin ventana)", () => {
       workspaces: (base) => ({ ...base, forUser: (u) => Object.assign(base.forUser(u), { env: { ...base.forUser(u).env, ...net } }) }),
     });
     const admin = await bootstrapAdmin(a);
-    const me = await addMember(a, admin, ME.mail, ME.displayName, undefined, { role: "lider", teamTag: "DAVIS DIAZ" });
+    const me = await addMember(a, admin, ME.mail, ME.displayName, undefined, { role: "lider" });
     for (const p of [ANA, LUIS]) await addMember(a, admin, p.uniqueName, p.displayName, undefined, { leaderId: me.user.id });
     expect((await me.browser.req("POST", "/api/connectors/azure", { organizationUrl: ORG, pat: PAT, primary: true })).status).toBe(200);
     // Su perfil se arma solo al conectar: nadie elige el proyecto.

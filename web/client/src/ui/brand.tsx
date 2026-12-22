@@ -12,12 +12,12 @@ export function Isotype({ size = 32, animated = false, tile = true }: { size?: n
     <svg width={size} height={size} viewBox="0 0 64 64" className={animated ? "iso iso--animated" : "iso"} role="img" aria-label="Linky">
       <defs>
         <linearGradient id={`t${id}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#3b3b42" />
-          <stop offset="1" stopColor="#131315" />
+          <stop offset="0" style={{ stopColor: "var(--brand-tile-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--brand-tile-2)" }} />
         </linearGradient>
         <linearGradient id={`s${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#ffffff" />
-          <stop offset="1" stopColor="#bdbdc4" />
+          <stop offset="0" style={{ stopColor: "var(--brand-ink-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--brand-ink-2)" }} />
         </linearGradient>
         <radialGradient id={`g${id}`} cx="0.3" cy="0.2" r="0.9">
           <stop offset="0" stopColor="#ffffff" stopOpacity="0.16" />
@@ -54,13 +54,13 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC", mood
     <svg width={size} height={size} viewBox="0 0 120 120" className={`mascot mascot--${mood}`} {...a11y}>
       <defs>
         <linearGradient id={`h${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#26262c" />
-          <stop offset="0.38" stopColor="#4b4b55" />
-          <stop offset="1" stopColor="#646470" />
+          <stop offset="0" style={{ stopColor: "var(--mascot-head-1)" }} />
+          <stop offset="0.38" style={{ stopColor: "var(--mascot-head-2)" }} />
+          <stop offset="1" style={{ stopColor: "var(--mascot-head-3)" }} />
         </linearGradient>
         <linearGradient id={`b${id}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#f1f1f4" />
-          <stop offset="1" stopColor="#c9c9d0" />
+          <stop offset="0" style={{ stopColor: "var(--mascot-beak-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--mascot-beak-2)" }} />
         </linearGradient>
         <radialGradient id={`s${id}`} cx="0.35" cy="0.18" r="0.7">
           <stop offset="0" stopColor="#ffffff" stopOpacity="0.14" />
@@ -70,18 +70,18 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC", mood
           <circle cx="60" cy="60" r="56" />
         </clipPath>
       </defs>
-      <circle cx="60" cy="60" r="56" fill="#1b1b1f" />
+      <circle cx="60" cy="60" r="56" style={{ fill: "var(--mascot-bg)" }} />
       <circle cx="60" cy="60" r="55.4" fill="none" stroke="#ffffff" strokeOpacity="0.07" strokeWidth="1.2" />
       <g clipPath={`url(#c${id})`}>
         <g className="mascot__bird">
           <g className="mascot__wing">
-            <path d="M97 74 C110 84 116 102 112 122 L90 122 C93 104 93 88 97 74 Z" fill="#9a9aa4" />
-            <path d="M97 74 C104 80 108 88 110 98 C104 92 99 90 95 90 Z" fill="#b7b7c0" />
+            <path d="M97 74 C110 84 116 102 112 122 L90 122 C93 104 93 88 97 74 Z" style={{ fill: "var(--mascot-crest-1)" }} />
+            <path d="M97 74 C104 80 108 88 110 98 C104 92 99 90 95 90 Z" style={{ fill: "var(--mascot-crest-2)" }} />
           </g>
           <path d="M20 122 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V122 Z" fill={`url(#h${id})`} />
           <path d="M20 122 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V122 Z" fill={`url(#s${id})`} />
-          <circle cx="39" cy="55" r="13" fill="#6a6a76" />
-          <circle cx="81" cy="55" r="13" fill="#6a6a76" />
+          <circle cx="39" cy="55" r="13" style={{ fill: "var(--mascot-eye)" }} />
+          <circle cx="81" cy="55" r="13" style={{ fill: "var(--mascot-eye)" }} />
           <g className="mascot__pupil">
             <circle cx="39" cy="54" r="6.6" fill="#0b0b0d" />
             <circle cx="41.6" cy="51.6" r="2.1" fill="#ffffff" />
@@ -94,8 +94,8 @@ export function Mascot({ size = 96, label = "Linky, la mascota de LinkTIC", mood
           </g>
           <path className="mascot__eye-wink" d="M74.5 55.5 L87 51 M74.5 55.5 L87 59" stroke="#0b0b0d" strokeWidth="3.2" strokeLinecap="round" fill="none" />
           <path d="M48 46 L66 40 C71 46 73 56 70 66 L60 82 L50 66 C47 60 46 52 48 46 Z" fill={`url(#b${id})`} />
-          <path d="M66 40 C71 46 73 56 70 66 L60 82 L61 54 Z" fill="#a7a7b0" />
-          <path d="M50 66 L60 82 L55 70 Z" fill="#7e7e88" />
+          <path d="M66 40 C71 46 73 56 70 66 L60 82 L61 54 Z" style={{ fill: "var(--mascot-fold)" }} />
+          <path d="M50 66 L60 82 L55 70 Z" style={{ fill: "var(--mascot-shade)" }} />
         </g>
       </g>
     </svg>
@@ -110,36 +110,36 @@ function FlyingBird() {
   const id = useId().replace(/:/g, "");
   const wing = (
     <g className="flybird__wing">
-      <path d="M64 70 C46 46 20 38 4 44 C14 50 20 56 24 62 C12 62 6 68 4 76 C16 72 28 74 36 80 C28 84 24 90 24 96 C38 88 52 86 64 88 Z" fill="#8a8a94" />
-      <path d="M64 70 C48 54 30 48 16 50 C28 54 40 62 50 72 Z" fill="#b7b7c0" />
+      <path d="M64 70 C46 46 20 38 4 44 C14 50 20 56 24 62 C12 62 6 68 4 76 C16 72 28 74 36 80 C28 84 24 90 24 96 C38 88 52 86 64 88 Z" style={{ fill: "var(--mascot-wing)" }} />
+      <path d="M64 70 C48 54 30 48 16 50 C28 54 40 62 50 72 Z" style={{ fill: "var(--mascot-crest-2)" }} />
     </g>
   );
   return (
     <svg viewBox="0 0 200 150" width="100%" height="100%" overflow="visible" aria-hidden="true" focusable="false">
       <defs>
         <linearGradient id={`fh${id}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor="#26262c" />
-          <stop offset="0.38" stopColor="#4b4b55" />
-          <stop offset="1" stopColor="#646470" />
+          <stop offset="0" style={{ stopColor: "var(--mascot-head-1)" }} />
+          <stop offset="0.38" style={{ stopColor: "var(--mascot-head-2)" }} />
+          <stop offset="1" style={{ stopColor: "var(--mascot-head-3)" }} />
         </linearGradient>
         <linearGradient id={`fb${id}`} x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#f1f1f4" />
-          <stop offset="1" stopColor="#c9c9d0" />
+          <stop offset="0" style={{ stopColor: "var(--mascot-beak-1)" }} />
+          <stop offset="1" style={{ stopColor: "var(--mascot-beak-2)" }} />
         </linearGradient>
       </defs>
       {wing}
       <g transform="translate(200 0) scale(-1 1)">{wing}</g>
       <g transform="translate(40 0)">
-        <path d="M52 126 L60 144 L68 126 Z" fill="#7e7e88" />
+        <path d="M52 126 L60 144 L68 126 Z" style={{ fill: "var(--mascot-shade)" }} />
         <path d="M20 96 V64 C20 34 38 16 60 16 C82 16 100 34 100 64 V96 C100 118 82 130 60 130 C38 130 20 118 20 96 Z" fill={`url(#fh${id})`} />
-        <circle cx="39" cy="55" r="13" fill="#6a6a76" />
-        <circle cx="81" cy="55" r="13" fill="#6a6a76" />
+        <circle cx="39" cy="55" r="13" style={{ fill: "var(--mascot-eye)" }} />
+        <circle cx="81" cy="55" r="13" style={{ fill: "var(--mascot-eye)" }} />
         <circle cx="40" cy="55" r="6.6" fill="#0b0b0d" />
         <circle cx="42.6" cy="52.6" r="2.1" fill="#ffffff" />
         <circle cx="82" cy="55" r="6.6" fill="#0b0b0d" />
         <circle cx="84.6" cy="52.6" r="2.1" fill="#ffffff" />
         <path d="M48 46 L66 40 C71 46 73 56 70 66 L60 82 L50 66 C47 60 46 52 48 46 Z" fill={`url(#fb${id})`} />
-        <path d="M66 40 C71 46 73 56 70 66 L60 82 L61 54 Z" fill="#a7a7b0" />
+        <path d="M66 40 C71 46 73 56 70 66 L60 82 L61 54 Z" style={{ fill: "var(--mascot-fold)" }} />
       </g>
     </svg>
   );

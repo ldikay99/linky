@@ -32,7 +32,7 @@ describe("Revisión Azure desde la interfaz (navegador sin ventana)", () => {
     const origin = `http://127.0.0.1:${port}`;
     const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { workspaces: mock, staticDir: ui!.dist });
     const admin = await bootstrapAdmin(a);
-    const camila = await addMember(a, admin, "camila.lider@ejemplo.com", "Camila Restrepo", "203.0.113.61", { role: "lider", teamTag: "CAMILA RESTREPO" });
+    const camila = await addMember(a, admin, "camila.lider@ejemplo.com", "Camila Restrepo", "203.0.113.61", { role: "lider" });
     const andres = await addMember(a, admin, "andres.molina@ejemplo.com", "Andrés Molina", "203.0.113.62", { leaderId: camila.user.id });
     const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
     for (const id of [adminId, camila.user.id, andres.user.id]) {

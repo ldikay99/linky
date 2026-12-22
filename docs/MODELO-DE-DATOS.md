@@ -272,7 +272,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `hu_projects` | `text` | no | JSON, por defecto `[]`, hasta 20000 caracteres: proyectos con «Puedo crear HU» (organización, proyecto, `activo` o `pendiente`, quién y cuándo) | no |
 | `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
 | `permission_mode` | `text` | no | `normal` (por defecto) o `total`: cuándo pide permiso antes de escribir | no |
-| `onboarded` | `boolean` | no | por defecto `false` | no |
+| `onboarded` | `boolean` | no | por defecto `false`; sin uso | no |
 | `created_at` | `timestamptz` | no | por defecto `now()` | no |
 | `disabled_at` | `timestamptz` | sí | con valor: la cuenta no inicia sesión | no |
 

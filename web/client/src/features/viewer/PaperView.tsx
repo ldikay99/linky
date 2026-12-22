@@ -11,8 +11,8 @@ import { Pager } from "./paginate";
 
 const SLIDE_CSS = `
 .tag{position:absolute;left:8px;top:8px;padding:2px 8px;border-radius:6px;background:#1b2430;color:#fff;font:600 12px/1.5 Arial,sans-serif;z-index:5}
-.say{margin:8px auto 0;width:calc(var(--w)*var(--k)*1px);max-width:100%;font:13px/1.5 "Segoe UI",Arial,sans-serif;color:#dcdce3}
-.say summary{cursor:pointer;width:fit-content;padding:2px 0;color:#b9b9c3}
+.say{margin:8px auto 0;width:calc(var(--w)*var(--k)*1px);max-width:100%;font:13px/1.5 "Segoe UI",Arial,sans-serif;color:var(--text-2)}
+.say summary{cursor:pointer;width:fit-content;padding:2px 0;color:var(--text-3)}
 .say p{margin:4px 0 0}
 `;
 

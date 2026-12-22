@@ -41,7 +41,7 @@ async function setup() {
   const dataDir = await tempDir("linky-eve-");
   await saveProfile(
     createEmptyProfile({
-      azure: { organizationUrl: PRINCIPAL, project: "Proyecto Demo", defaultTags: [] },
+      azure: { organizationUrl: PRINCIPAL, project: "Proyecto Demo", defaultTags: [], identity: { id: "1", displayName: "Persona Demo" } },
       workContext: { occupation: "Analista", projectContext: "Tableros sintéticos" },
       responsibility: {},
     }),

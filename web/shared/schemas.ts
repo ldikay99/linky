@@ -38,13 +38,6 @@ const isIcalAddress = (v: string) => {
   }
 };
 const role = z.enum(ASSIGNABLE_ROLES, { error: MSG.invalid });
-/** Etiqueta de Azure de un líder (System.Tags): sin «;», que separa etiquetas. Vacía = sin etiqueta. */
-const teamTag = z
-  .string({ error: MSG.invalid })
-  .trim()
-  .max(LIMITS.teamTagChars, { error: MSG.tooLong(LIMITS.teamTagChars) })
-  .refine((v) => !v.includes(";"), { error: MSG.teamTag })
-  .transform((v) => v || null);
 /** Cuenta de Azure de una persona (correo o usuario), si no es la de Linky. Vacía = la de Linky. */
 const azureAccount = z
   .string({ error: MSG.invalid })
@@ -129,8 +122,6 @@ export const Schemas = {
       email,
       role,
       password: newPassword,
-      leaderId: id.nullable().default(null),
-      teamTag: teamTag.nullable().default(null),
     })
     .superRefine((v, ctx) => {
       // El largo mínimo depende del rol que va a tener.
@@ -143,14 +134,14 @@ export const Schemas = {
       email: email.optional(),
       role: role.optional(),
       disabled: z.boolean().optional(),
-      leaderId: id.nullable().optional(),
-      teamTag: teamTag.nullable().optional(),
       azureAccount: azureAccount.nullable().optional(),
     })
     .refine((p) => Object.values(p).some((v) => v !== undefined), { error: MSG.invalid }),
   /** Contraseña nueva que pone el admin (la persona la cambia al entrar). */
   resetPassword: z.object({ password: newPassword }),
 
+  /** El líder que la persona elige (null: ninguno). */
+  myLeader: z.object({ lider: id.nullable() }),
   permissionMode: z.object({ mode: z.enum(PERMISSION_MODES, { error: MSG.invalid }) }),
 
   reminderSettings: z

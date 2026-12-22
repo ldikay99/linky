@@ -54,7 +54,7 @@ En la web: escribe «estado» en el chat, o abre **Conectores** (pulsa el botón
 | `navegador` | `playwright-core` instalado (solo para logins y Google) |
 | `llavero` | Dónde se guardan los secretos |
 | `azure …` | Cada organización conectada: el token funciona |
-| `azure perfil` | Configuración inicial (proyecto, rol, horario) y vencimiento del token |
+| `azure perfil` | Lo que Linky dedujo de la persona (proyecto) y el vencimiento del token |
 | `ripor setup`, `ripor sesión`, `ripor journal` | Proyecto de área, sesión (comprobada contra Ripor) y operaciones pendientes de conciliar |
 | `procesos` | Navegadores de Linky huérfanos |
 | `google puente` | El puente de Google sigue reportando y Google dio todos los permisos |
@@ -76,10 +76,10 @@ Para el servidor, quien administra revisa además `./servidor.sh estado` y los l
 | Síntoma | Causa | Arreglo |
 |---|---|---|
 | `doctor`: «Sin organizaciones conectadas» o el token de Azure no funciona (401) | Token vencido, revocado o sin permisos | Crea un PAT (Full access, 90 días) y conéctalo: web **Conectores → Azure DevOps**, o `npm run linky -- azure connect --org https://dev.azure.com/<org> --primary` |
-| `doctor`: «Sin onboarding de Azure» / tarjeta **Falta configurar** | No se guardó el perfil | Web: **Configuración inicial**. CLI: `npm run linky -- onboarding --answers <json>` |
-| Aviso de vencimiento del PAT | Faltan 7 días o menos | Crea un PAT nuevo y conéctalo de nuevo; después vuelve a guardar el perfil (`onboarding`) |
+| El proyecto o la etiqueta no son los suyos | Salen de su actividad más reciente en Azure | Web: **Conectores → Azure DevOps → Ver tu proyecto, etiqueta y horario**. CLI: `npm run linky -- profile --set '{"proyecto":"<nombre>"}'` |
+| Aviso de vencimiento del PAT | Faltan 7 días o menos | Crea un PAT nuevo y conéctalo de nuevo |
 | `doctor`: «Sin sesión» en `ripor sesión` | La sesión de Ripor no existe o venció | En tu equipo: `npm run linky -- ripor login` |
-| `doctor`: «Sin setup de Ripor» | Falta el proyecto de área | `npm run linky -- ripor catalog --recent` y luego `ripor setup` (ver [manual](MANUAL-DE-USO.md#conectar-azure-google-y-ripor)) |
+| Tarjeta de Ripor en **Elige tu proyecto** / `doctor`: `ripor setup` | No hay un día reportado reciente de dónde tomarlo | Web: elegirlo en la tarjeta. CLI: `npm run linky -- ripor catalog` y luego `ripor setup` |
 | `ripor journal` bloqueado | Una escritura a Ripor quedó incierta | `npm run linky -- ripor reconcile`; no repitas el registro hasta conciliar |
 | Escritura incierta en Azure o Chat | Se perdió la respuesta al escribir | `azure task reconcile`, `reconcile --key <clave>` o `chat reconcile`; nunca reintentar a ciegas |
 | «La huella aprobada no coincide» / «snapshot no coincide» | El preview cambió o es otro | Pide un preview nuevo, revísalo y apruébalo de nuevo |

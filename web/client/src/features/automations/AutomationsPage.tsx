@@ -88,7 +88,7 @@ function History({ a, onOpenChat, onCanvas }: { a: Automation; onOpenChat: (id: 
 type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onCanvas: (r: AutomationRun) => void; onFix?: (arreglo: AutomationProblem["arreglo"]) => void };
 
 /** El botón que arregla cada cosa que le impide correr. */
-const FIX_LABEL: Record<AutomationProblem["arreglo"], string> = { azure: "Completar ahora", google: "Conectar Google", hoja: "Vincular la hoja", chat: "Conectar Google Chat", ia: "Pedírsela al admin", editar: "Corregir en el editor" };
+const FIX_LABEL: Record<AutomationProblem["arreglo"], string> = { azure: "Conectar Azure", google: "Conectar Google", hoja: "Vincular la hoja", chat: "Conectar Google Chat", ia: "Pedírsela al admin", editar: "Corregir en el editor" };
 /** Lo que le impide correr: lo que dice el servidor o, si no lo trae, lo que falta de Azure. */
 const problemsOf = (a: Automation): AutomationProblem[] => a.problemas ?? (a.falta ? [{ texto: a.falta, arreglo: "azure" }] : []);
 
@@ -441,7 +441,8 @@ export function AutomationsPage({
       });
     },
   };
-  const team = (people.view?.hilos ?? []).map((t) => t.persona).filter((p) => p.miEquipo);
+  const everyone = (people.view?.hilos ?? []).map((t) => t.persona);
+  const team = everyone.filter((p) => p.miEquipo);
   const nameOf = (id: string) => list.find((a) => a.id === id)?.nombre ?? "Automatización";
   const back = (to: Route = { page: "lista" }) => (cameFromApp() ? window.history.back() : navigate(to));
 
@@ -493,6 +494,7 @@ export function AutomationsPage({
         onToggleSidebar={onToggleSidebar}
         session={session}
         team={team}
+        everyone={everyone}
         ai={view?.ia ?? session.ai.configured}
         saving={saving}
         serverError={saveError}

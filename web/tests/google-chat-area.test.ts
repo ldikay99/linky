@@ -100,7 +100,7 @@ describe.each(BACKENDS)("cuenta del área para Google Chat en %s", (backend) => 
     let work!: Parameters<NonNullable<Parameters<typeof makeApp>[5]["onRoutes"]>>[0]["work"];
     const a = await makeApp(backend, "multi", {}, FAST, false, { workspaces: mock, workOptions: { areaDriver: withDriver ? space.driver : null, now: () => clock.t }, onRoutes: (r) => (work = r.work) });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, LAURA.correo, LAURA.nombre, "203.0.113.71", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, LAURA.correo, LAURA.nombre, "203.0.113.71", { role: "lider" });
     const ana = await addMember(a, admin, ANA.correo, ANA.nombre, "203.0.113.72", { leaderId: lider.user.id });
     const luis = await addMember(a, admin, "luis@ejemplo.com", "Luis Gómez", "203.0.113.73");
     await admin.req("PUT", "/api/admin/review/settings", { etiquetasLider: ["Equipo Datos"], excluir: [], proyecto: "Proyecto Demo" });

@@ -69,7 +69,7 @@ describe("«Puedo crear HU» desde la interfaz (navegador sin ventana)", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
-    const camila = await addMember(a, admin, "camila.restrepo@ejemplo.com", "Camila Restrepo", "203.0.113.51", { role: "lider", teamTag: "CAMILA RESTREPO" });
+    const camila = await addMember(a, admin, "camila.restrepo@ejemplo.com", "Camila Restrepo", "203.0.113.51", { role: "lider" });
     const jonathan = await addMember(a, admin, "jonathan.contreras@ejemplo.com", "Jonathan Contreras", "203.0.113.52", { leaderId: camila.user.id });
     const luis = await addMember(a, admin, "luis.gomez@ejemplo.com", "Luis Gómez", "203.0.113.53", { leaderId: camila.user.id });
     const ana = await addMember(a, admin, "ana.perez@ejemplo.com", "Ana Pérez", "203.0.113.54", { leaderId: camila.user.id });

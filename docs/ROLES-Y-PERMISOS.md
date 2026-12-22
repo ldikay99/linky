@@ -57,9 +57,9 @@ por Google Chat se toma de cualquier persona con cuenta en Linky, no solo de las
   de las personas a su cargo) o una etiqueta son filtros que se piden, no un recorte. Si nada coincide, la salida dice con qué
   filtros se buscó; si un id pedido no sale, dice si existe con otros filtros o si el token no lo puede leer.
 - **Escribir** sí se limita al rol (abajo y en `agent/lib/azure/scope.ts`).
-- **Sin perfil.** Leer y gestionar no exigen la configuración inicial: sin proyecto pedido ni en el perfil, se usa el
+- **Sin perfil.** El perfil se arma solo y nada lo exige: sin proyecto pedido ni en el perfil, se usa el
   proyecto más frecuente entre los items recientes que la persona tiene asignados, creó o cambió (o el único de la
-  organización), y la salida lo dice. La configuración inicial sigue haciendo falta para registrar el día (horario, Ripor).
+  organización), y la salida lo dice.
 
 Se decidió así porque recortar las lecturas por rol dejaba a un líder sin etiqueta viendo vacío lo que su token sí lee, y el
 asistente terminaba inventando por qué. El rol protege lo que se escribe; leer ya lo protege el token.
@@ -273,7 +273,7 @@ ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en c
 | Herramientas (`linky/tools.ts`) | `buildToolSet` da a cada rol solo sus herramientas y su esquema; `runTool` y `runApproved` lo revisan otra vez antes de escribir |
 | CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla), con la etiqueta puesta o deducida. Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera. Las lecturas no se recortan |
 | Asistente (`ai/system.ts`) | Recibe el rol de la persona, su equipo (personas a cargo y etiqueta) y su líder en lo de la persona: sabe quién cierra, quién crea HU y qué es «su equipo». A un líder no le ofrece pedirle a nadie lo que le toca a él |
-| Perfil (`/api/onboarding/profile`) | `huCreation` sale del rol; solo owner lo elige. «Puedo crear HU» va aparte, por proyecto |
+| Perfil (`/api/connectors/azure/profile`, `linky_profile`) | No cambia permisos ni identidad: rechaza `creaHu` (solo `azure hu-permission`, que lo comprueba en Azure) y el nombre editado no cuenta como cuenta de Azure, que sale del token |
 
 Sin `LINKY_ACCESS` (CLI y MCP locales) no hay alcance de rol: limitan el PAT y el perfil, y Linky no
 cierra work items. Un `LINKY_ACCESS` ilegible cuenta como `usuario`.

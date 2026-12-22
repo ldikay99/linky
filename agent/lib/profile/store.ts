@@ -110,7 +110,7 @@ export function profileExistsSummary(profile: LinkyProfile): string[] {
     `Proyecto: ${profile.azure.project ?? "(aún sin actividad en Azure)"}`,
     ...(profile.workContext.occupation ? [`Ocupación: ${profile.workContext.occupation}`] : []),
     ...(profile.workContext.projectContext ? [`Trabajo: ${profile.workContext.projectContext.slice(0, 80)}…`] : []),
-    `Asignado: ${profile.responsibility.assignedDisplayName ?? profile.azure.identityDisplayName ?? "(n/d)"}`,
+    `Asignado: ${profile.azure.identity?.displayName ?? profile.responsibility.assignedDisplayName ?? "(n/d)"}`,
     `Responsable tag/mención: ${profile.responsibility.responsibleTag ?? ""} / ${profile.responsibility.responsibleMention ?? ""}`,
     `HU crea/refina: ${profile.huCreation ?? "según su rol y Azure"} / ${profile.huRefine ?? "según su rol y Azure"}`,
     `Cierre solo con intención explícita: ${profile.closeRequiresExplicitUserIntent}`,

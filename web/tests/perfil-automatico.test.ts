@@ -1,7 +1,7 @@
 /**
  * El perfil se arma solo: al conectar Azure (proyecto, etiqueta, contexto) y Ripor (su último día reportado), y en una
  * cuenta que nunca lo tuvo, en el momento en que algo lo necesita. Lo que la persona puso a mano no se toca. Servidor y CLI
- * reales contra un Azure en memoria y un Ripor simulado; el modelo que revisa solicitudes es simulado.
+ * reales contra un Azure en memoria y un Ripor simulado; el asistente que atiende solicitudes es simulado.
  */
 import { randomBytes } from "node:crypto";
 import { rm } from "node:fs/promises";
@@ -18,7 +18,9 @@ import type { AzureProfile, RiporDefaults } from "../shared/protocol.js";
 import type { Automation, AutomationRun, AutomationsView } from "../shared/work.js";
 import { cli } from "../server/linky/workspace.js";
 import type { registerRoutes } from "../server/routes.js";
-import type { RuleInput } from "../server/work/requestRule.js";
+import { azureWork } from "../server/work/azureWork.js";
+import type { AgentInput } from "../server/work/requestAgent.js";
+import { agente, hu } from "./agente.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { ME, ORG, RIPOR_AREA, RIPOR_AUTH_COOKIE, RIPOR_TRANSPORT, riporCookieValue, riporRawReport, startFakeRipor } from "./e2e/fakes.js";
 import { addMember, bootstrapAdmin, makeApp } from "./harness.js";
@@ -78,17 +80,12 @@ describe.each(BACKENDS)("perfil automático (%s)", (backend) => {
     const ripor = await startFakeRipor({ cookie });
     cleanup.push(() => ripor.close());
     const net = { LINKY_TEST_NET_MAP: JSON.stringify({ "https://dev.azure.com": azure.url, "https://vssps.dev.azure.com": azure.url, "https://ripor.co": ripor.url }), NODE_OPTIONS: `--import=${GUARD}` };
-    const seen: RuleInput[] = [];
+    const seen: AgentInput[] = [];
     let work!: ReturnType<typeof registerRoutes>["work"];
     const a = await makeApp(backend, "multi", {}, undefined, false, {
       workspaces: (base) => ({ ...base, forUser: (u) => Object.assign(base.forUser(u), { env: { ...base.forUser(u).env, ...net } }) }),
       ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model: new MockLanguageModelV4({ doGenerate: revisor() }), transcriber: null, embedder: null, problem: null },
-      workOptions: {
-        judge: async (_m, input) => {
-          seen.push(input);
-          return { pide: "hu", hu: null, cumple: true, falta: [], pregunta: "", titulo: "Reporte de tiempos de respuesta - Datos", descripcion: "Como analista necesito el reporte de tiempos de respuesta.", tasks: [] };
-        },
-      },
+      workOptions: { agente: agente([hu()], seen) },
       onRoutes: (r) => (work = r.work),
     });
     cleanup.push(() => a.app.close());
@@ -109,7 +106,7 @@ describe.each(BACKENDS)("perfil automático (%s)", (backend) => {
     const { me, ws, connect } = await area();
     expect((await me.session()).body).not.toHaveProperty("onboarded");
     await connect();
-    expect(await loadProfile(ws.linkyDir)).toMatchObject({ azure: { project: DEMO_PROJECT }, responsibility: { responsibleTag: "LAURA RIOS", assignedDisplayName: ME.displayName, assignedEmail: ME.mail }, manual: [] });
+    expect(await loadProfile(ws.linkyDir)).toMatchObject({ azure: { project: DEMO_PROJECT, identity: { id: ME.id, uniqueName: ME.mail } }, responsibility: { responsibleTag: "LAURA RIOS", assignedDisplayName: ME.displayName }, manual: [] });
     const card = (await me.req("GET", "/api/connectors/azure")).body;
     expect(card).toMatchObject({ state: "connected", hasOrg: true });
     const seen = (await me.req("GET", "/api/connectors/azure/profile")).body as unknown as AzureProfile;
@@ -128,6 +125,17 @@ describe.each(BACKENDS)("perfil automático (%s)", (backend) => {
     await me.req("GET", "/api/connectors/azure/profile");
     expect(await loadProfile(ws.linkyDir)).toMatchObject({ azure: { project: DEMO_OTHER }, responsibility: { responsibleTag: "MI LIDER" } });
     expect((await me.req("PUT", "/api/connectors/azure/profile", {})).status).toBe(400);
+  }, 180_000);
+
+  it("la cuenta de Azure de la persona es la de su token: ni su nombre ni el permiso de crear HU se cambian por el perfil", async () => {
+    const { a, user, ws, connect } = await area();
+    await connect();
+    expect((await cli(ws, ["profile", '--set={"nombre":"Ana Pérez"}'])).ok).toBe(true);
+    expect((await loadProfile(ws.linkyDir))?.responsibility.assignedDisplayName).toBe("Ana Pérez");
+    expect(await azureWork(a.store, a.workspaces.forUser).ownAccount((await a.store.userById(user.id))!)).toEqual([ME.mail, ME.displayName]);
+    const hu = await cli(ws, ["profile", '--set={"creaHu":true}']);
+    expect([hu.ok, hu.text]).toEqual([false, expect.stringMatching(/hu-permission/)]);
+    expect((await loadProfile(ws.linkyDir))?.huCreation).toBeUndefined();
   }, 180_000);
 
   it("Ripor toma el proyecto, la tarea y el transporte del último día reportado, y sin un día reportado se eligen en su tarjeta", async () => {

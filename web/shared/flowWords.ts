@@ -218,7 +218,7 @@ export function stepWords(p: AutomationStep | (Partial<AutomationStep> & { tipo:
     case "pedido":
       return `Pedirle a Linky: ${clip(str("texto"))}`;
     case "solicitud":
-      return s.modo === "crear" ? `Revisar la solicitud con tus criterios y, si los cumple, crear la HU${s.criteriosTask ? " o la Task" : ""} en Azure` : `Revisar la solicitud con tus criterios y, si los cumple, dejarte la HU${s.criteriosTask ? " o la Task" : ""} lista para aprobar`;
+      return `Entender lo que te piden, buscarlo en Azure y dejarlo listo para tu permiso${s.modo === "crear" ? " (una Task nueva se crea sola)" : ""}`;
   }
 }
 

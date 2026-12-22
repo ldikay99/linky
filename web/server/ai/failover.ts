@@ -8,10 +8,10 @@ import { forOtherProvider } from "./claudeChat.js";
 
 /** connection y name: la conexión del panel que la ofrece (varias pueden ser del mismo proveedor). */
 export type Candidate = { provider: string; modelId: string; connection?: string; name?: string; model: LanguageModelV4; reads: (mediaType: string) => boolean };
-export type Used = { input: number; output: number };
+export type Used = { input: number; output: number; /** De los de entrada, los que salieron de la caché. */ cached?: number };
 export type UsageSink = (c: Candidate, used: Used) => void;
 
-export const usageOf = (u: LanguageModelV4Usage | undefined): Used => ({ input: u?.inputTokens?.total ?? 0, output: u?.outputTokens?.total ?? 0 });
+export const usageOf = (u: LanguageModelV4Usage | undefined): Used => ({ input: u?.inputTokens?.total ?? 0, output: u?.outputTokens?.total ?? 0, cached: u?.inputTokens?.cacheRead ?? 0 });
 
 const aborted = (e: unknown, opts: LanguageModelV4CallOptions) => Boolean(opts.abortSignal?.aborted) || (e as Error)?.name === "AbortError";
 

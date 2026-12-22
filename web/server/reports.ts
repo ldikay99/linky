@@ -1,6 +1,6 @@
 /**
- * Informe de horas del sprint (solo lectura). Cada persona ve el suyo; un líder (modo multi), el de las personas
- * que el admin puso a su cargo, y nadie más; admin (y owner), el de todas las personas activas y lo exporta a CSV. Las personas se leen con su propio espacio y sus propias credenciales: aquí no pasa ningún token,
+ * Informe de horas del sprint (solo lectura). Cada persona ve el suyo; un líder (modo multi), el de quienes
+ * lo eligieron como su líder, y nadie más; admin (y owner), el de todas las personas activas y lo exporta a CSV. Las personas se leen con su propio espacio y sus propias credenciales: aquí no pasa ningún token,
  * y nada se escribe en Azure ni en Ripor.
  */
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -58,7 +58,7 @@ export function registerReportRoutes(app: FastifyInstance, deps: { store: Store;
     return { etiquetas: (r.json as { etiquetas?: TeamTag[] } | null)?.etiquetas ?? [] };
   });
 
-  // Mi equipo (modo multi): de un líder, solo las personas activas a su cargo; de admin, todas. A un usuario, 403.
+  // Mi equipo (modo multi): de un líder, solo quienes lo eligieron; de admin, todas. A un usuario, 403.
   app.get("/api/team/reports/hours", ADMIN_RATE, async (req, reply) => {
     const me = req.user!;
     if (!(await mayLead(req, reply))) return reply;

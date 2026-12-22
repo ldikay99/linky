@@ -6,7 +6,7 @@
  * - usuario: escribe solo en lo asignado a su usuario de Azure; no cierra y crea HU solo en los proyectos donde tiene el
  *   permiso «Puedo crear HU» (`huProjects`, ver huPermission.ts).
  * - lider: escribe, asigna y cierra lo que su token puede cambiar en Azure (Azure decide), y crea HU. Su equipo (lo que
- *   lleva su etiqueta, p. ej. «DAVIS DIAZ», o lo de las personas a su cargo) solo sirve para filtrar «lo de mi equipo» y
+ *   lleva su etiqueta, p. ej. «DAVIS DIAZ», o lo de quienes lo eligieron en Linky) solo sirve para filtrar «lo de mi equipo» y
  *   para etiquetar lo que crea; nunca bloquea. Sin etiqueta puesta, ver teamTagOf.
  * - admin y owner: lo mismo que un líder, con lo de todas las personas.
  *
@@ -149,7 +149,7 @@ export function tagForNames(candidates: string[] | undefined, names: Array<strin
 }
 
 /**
- * Su etiqueta de equipo: la que puso el admin o, sin ella, la etiqueta de líder del área que la nombra en Azure. Con
+ * Su etiqueta de equipo: la que deduce la web (LINKY_ACCESS) o la etiqueta de líder del área que la nombra en Azure. Con
  * `itemTags`, si aún no hay etiqueta, la del item que la nombra («DAVIS DIAZ» en un item de su equipo): así un líder
  * con solo su token trabaja lo de su equipo sin que nadie configure nada.
  */

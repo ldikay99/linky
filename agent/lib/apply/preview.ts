@@ -137,10 +137,8 @@ export async function previewDayChanges(
     if (tags) baseDesired["System.Tags"] = tags;
     if (hoursActual != null) baseDesired["Microsoft.VSTS.Scheduling.CompletedWork"] = Number(hoursActual.toFixed(2));
     if (hoursEstimate != null) baseDesired["Microsoft.VSTS.Scheduling.OriginalEstimate"] = Number(hoursEstimate.toFixed(2));
-    if (profile.responsibility.assignedDisplayName || profile.azure.identityDisplayName) {
-      baseDesired["System.AssignedTo"] =
-        profile.responsibility.assignedDisplayName ?? profile.azure.identityDisplayName;
-    }
+    const me = profile.azure.identity;
+    if (me) baseDesired["System.AssignedTo"] = me.uniqueName ?? me.displayName;
 
     if (act.workItemId) {
       const scope = `${profile.azure.organizationUrl}/${project}`;

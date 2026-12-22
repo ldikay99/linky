@@ -1,7 +1,7 @@
 /**
- * Solicitudes de una persona a su líder: crear una HU, cerrar una actividad o lo que su rol no hace. Le llegan a quien la
- * tiene a cargo o al líder que la persona nombre (`para`); sin líder asignado ni nombrado, se le pregunta a cuál (solo sin
- * ningún líder en Linky va a un admin). Aquí solo viaja el texto: el cambio en Azure lo hace el líder con su
+ * Solicitudes de una persona a un líder: crear una HU, cerrar una actividad o lo que su rol no hace. Le llegan al que la
+ * persona nombre (`para`) o, sin nombrarlo, al que eligió como suyo, al único que hay o al último al que le pidió algo; si no
+ * se sabe, se le pregunta a cuál (sin ningún líder en Linky va a un admin). Aquí solo viaja el texto: el cambio en Azure lo hace el líder con su
  * propia credencial. Modo multi: en single no hay a quién pedirle.
  */
 import type { LeaderRequest, LeaderRequests } from "../../shared/protocol.js";
@@ -15,9 +15,8 @@ export type Requests = ReturnType<typeof createRequests>;
 export type RequestHooks = { sent?: (from: UserRow, to: UserRow, row: RequestRow) => Promise<void>; settled?: (by: UserRow, other: UserRow, row: RequestRow, auto: boolean) => Promise<void> };
 
 export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHooks = {}) {
-  /** A quién le llega: su líder activo o, sin uno, el primer admin activo. */
+  /** El líder que la persona eligió, si sigue activo. Nunca se supone uno. */
   async function leaderOf(u: UserRow): Promise<UserRow | null> {
-    // Solo el que le asignaron: nunca se supone que un admin u owner es su líder.
     if (tenancy !== "multi" || !asksLeader(u.role)) return null;
     const own = u.leaderId ? await store.userById(u.leaderId) : null;
     return own && !own.disabledAt && own.id !== u.id ? own : null;
@@ -40,12 +39,17 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
     const names = all.map((x) => `${x.name || x.email}${x.email ? ` <${x.email}>` : ""}`).join(", ");
     throw expected(found.length ? `«${para}» coincide con varios líderes (${found.map((x) => x.name || x.email).join(", ")}): dime cuál.` : `No hay un líder «${para}» en Linky. Los que hay: ${names || "ninguno"}.`, 409);
   }
-  /** Su líder asignado; sin él, si hay líderes en Linky, se pregunta a cuál (no se manda a un admin que nadie lee). */
+  /** El que eligió, el único que hay o el último al que le pidió; si no, se pregunta a cuál (no se manda a un admin que nadie lee). */
   async function assignedOrAsk(u: UserRow): Promise<UserRow | null> {
     const own = u.leaderId ? await store.userById(u.leaderId) : null;
     if (own && !own.disabledAt && own.id !== u.id) return own;
     const all = await leaders(u);
-    if (all.length) throw expected(`No tienes líder asignado en Linky: dime a cuál se la envío (${all.map((x) => x.name || x.email).join(", ")}).`, 409);
+    const only = all.filter((x) => x.role === "lider");
+    if (only.length === 1) return only[0];
+    const last = (await store.requests(u.id, "enviadas", 1))[0]?.toUser;
+    const again = all.find((x) => x.id === last);
+    if (again) return again;
+    if (all.length) throw expected(`¿A quién se la envío? ${all.map((x) => x.name || x.email).join(", ")}.`, 409);
     return (await store.listUsers()).find((x) => isAdmin(x) && !x.disabledAt && x.id !== u.id) ?? null;
   }
 
@@ -69,14 +73,28 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
   return {
     list,
     leaderOf,
-    /** `para`: id, correo o nombre del líder elegido (sin líder asignado, o si la persona pide otro). */
+    /** La persona elige su líder (id, correo o nombre) o lo quita (null). */
+    async choose(u: UserRow, para: string | null): Promise<UserRow | null> {
+      const leader = para ? await chosenLeader(u, para) : null;
+      await store.updateUser(u.id, { leaderId: leader?.id ?? null });
+      await store.audit(u.id, "leader.chosen", leader ? `eligió a ${leader.id}` : "sin líder");
+      return leader;
+    },
+    /** `para`: id, correo o nombre del líder elegido (si la persona nombra uno). */
     async send(u: UserRow, text: string, items: number[], para?: string): Promise<{ id: string; lider: string }> {
       const leader = para?.trim() ? await chosenLeader(u, para) : await assignedOrAsk(u);
-      if (!leader) throw expected("No hay un líder ni un admin a quien enviarle la solicitud: el admin asigna tu líder en Personas.", 409);
+      if (!leader) throw expected("Aún no hay otra cuenta de líder en Linky a quien enviarle la solicitud.", 409);
       const id = await store.addRequest({ fromUser: u.id, toUser: leader.id, text, items });
       await store.audit(u.id, "request.sent", `para ${leader.id}`);
       await hooks.sent?.(u, leader, { id, fromUser: u.id, toUser: leader.id, text, items, status: "pendiente", reply: null, createdAt: Date.now(), resolvedAt: null });
       return { id, lider: leader.name || leader.email || "" };
+    },
+    /** Una solicitud que nace de un mensaje ya enviado: no se envía otra vez ni avisa aparte. */
+    async open(u: UserRow, leader: UserRow, message: { id: string; text: string; items: number[] }): Promise<RequestRow> {
+      const id = await store.addRequest({ fromUser: u.id, toUser: leader.id, text: message.text, items: message.items });
+      await store.linkMessage(u.id, message.id, id);
+      await store.audit(u.id, "request.sent", `para ${leader.id}`);
+      return { id, fromUser: u.id, toUser: leader.id, text: message.text, items: message.items, status: "pendiente", reply: null, createdAt: Date.now(), resolvedAt: null };
     },
     async settle(u: UserRow, id: string, status: Exclude<RequestStatus, "pendiente">, reply?: string, auto = false): Promise<void> {
       const row = hooks.settled ? (await store.requests(u.id, status === "retirada" ? "enviadas" : "recibidas")).find((r) => r.id === id) : undefined;

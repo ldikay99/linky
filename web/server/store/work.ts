@@ -55,10 +55,16 @@ export type RunBody = {
   requestId?: string;
   /** Lo pedido son Tasks de una HU que ya existe. */
   tasks?: boolean;
+  /** Se le hizo una pregunta a quien pidió. */
+  pregunta?: boolean;
+  /** Lo pedido son cambios sobre lo que ya existe, o varias cosas a la vez: se cuenta cada una. */
+  cambio?: boolean;
   /** Solicitud que espera al líder: por qué no quedará a nombre de quien la pidió (se le dice al crearla). */
   unassigned?: string;
   file?: string;
   snapshot?: string;
+  /** Items que van a la papelera de Azure con el mismo permiso, cada uno con su huella. */
+  borrar?: Array<{ id: number; snapshot: string }>;
   /** Revisión Azure del equipo: cada mensaje como se publicaría. */
   messages?: Array<{ para: string; texto: string }>;
   /** Un cambio de hoja que espera permiso: su vista previa y su huella. */
@@ -100,6 +106,8 @@ export interface WorkStore {
   addMessage(m: MessageBody & { fromUser: string; toUser: string; auto?: boolean }): Promise<MessageRow>;
   /** Del más reciente al más antiguo, anteriores a `before`. */
   messages(userId: string, other: string, opts?: { before?: number; limit?: number }): Promise<MessageRow[]>;
+  /** Une un mensaje ya enviado a la solicitud que resultó ser. */
+  linkMessage(fromUser: string, id: string, requestId: string): Promise<boolean>;
   /** El último mensaje con cada persona y cuántos faltan por leer. */
   threads(userId: string): Promise<ThreadRow[]>;
   readMessages(userId: string, from: string): Promise<number>;
@@ -204,6 +212,12 @@ export function workStore(run: Run, keys: KeyRing): WorkStore {
         [userId, other, before ?? Number.MAX_SAFE_INTEGER, limit],
       );
       return readable("people_messages", rows, toMessage);
+    },
+    async linkMessage(fromUser, id, requestId) {
+      const r = UUID.test(id) ? (await run(fromUser, "SELECT * FROM people_messages WHERE id = $2 AND from_user = $1", [fromUser, id])).rows[0] : undefined;
+      if (!r) return false;
+      const { text, items } = toMessage(r);
+      return (await run(fromUser, "UPDATE people_messages SET body = $3 WHERE id = $2 AND from_user = $1", [fromUser, id, message.seal(fromUser, id, { text, items, requestId })])).count === 1;
     },
     async threads(userId) {
       const { rows } = await run(

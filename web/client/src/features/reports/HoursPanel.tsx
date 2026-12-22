@@ -298,7 +298,7 @@ function TeamTags() {
 
 export function HoursPanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const team = canManagePeople(session.user, session.tenancy);
-  // Un líder (modo multi): las personas a su cargo, solo ellas. Un admin ve a todas en «Área».
+  // Un líder (modo multi): quienes lo eligieron como su líder. Un admin ve a todas en «Área».
   const squad = !team && session.tenancy === "multi" && roleCan(session.user.role).teamView;
   const [view, setView] = useState<View>("mine");
   const [sprint, setSprint] = useState("");

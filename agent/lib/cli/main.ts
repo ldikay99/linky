@@ -420,7 +420,7 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   report hours [--sprint] [--org]   horas del sprint por día: Azure, Ripor, jornada y diferencias
   report rules [--sprint] [--org]   cumplimiento de cada regla del área sobre el sprint, con lo afectado y el arreglo
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
-  profile [--deduce] [--set '<json>']   tu perfil, que Linky arma solo desde Azure; --set lo corrige: proyecto, nombre, etiqueta, ocupacion, contexto, horario, creaHu
+  profile [--deduce] [--set '<json>']   tu perfil, que Linky arma solo desde Azure; --set lo corrige: proyecto, nombre, etiqueta, ocupacion, contexto, horario
   plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
   preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]   HU y Tasks del día en Azure (preview)
   apply --approve --by <quien> --snapshot <hash> [--preview f]   escribe el preview aprobado (por defecto el último)

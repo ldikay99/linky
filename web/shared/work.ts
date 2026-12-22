@@ -359,13 +359,13 @@ export const stepSchema = z.discriminatedUnion("tipo", [
   z.object({ tipo: z.literal("pedido"), texto: text(4_000), reglas: aiRulesSchema.optional() }),
   z.object({
     tipo: z.literal("solicitud"),
-    /** Lo que debe traer una solicitud para convertirse en HU, en palabras del líder. */
-    criterios: text(4_000),
-    /** Lo que debe decir para crear una Task en una HU que ya existe. Vacío: esas solicitudes las atiende el líder. */
+    /** Lo que el líder quiere que se tenga en cuenta en las HU, en sus palabras. Opcional. */
+    criterios: z.string().trim().max(4_000, { error: MSG.tooLong(4_000) }).default(""),
+    /** Lo mismo para las Tasks. Opcional. */
     criteriosTask: z.string().trim().max(4_000, { error: MSG.tooLong(4_000) }).default(""),
-    /** crear: la HU queda en Azure; preparar: queda lista y el líder la aprueba. */
+    /** crear: una Task nueva queda en Azure sin esperar; todo lo demás, y con preparar también las Tasks, lo aprueba el líder. */
     modo: z.enum(["crear", "preparar"]).default("preparar"),
-    /** De quién (vacío: todo su equipo). */
+    /** De quién (vacío: cualquiera que le escriba). */
     personas: z.array(id).max(200).default([]),
     /** actual, siguiente o el nombre de un sprint. */
     sprint: text(120).default("actual"),
@@ -418,7 +418,7 @@ export const STEP_KINDS: Record<StepKind, { grupo: "Azure" | "Hoja" | "Drive" | 
   revisar_persona: { grupo: "Avisar", titulo: "Volver a revisar y responder en el hilo", texto: "Revisa otra vez las reglas del área de quien escribió y le contesta en el hilo si quedó al día o qué sigue faltando.", escribe: "chat" },
   revision: { grupo: "Avisar", titulo: "Revisión Azure del equipo", texto: "El mensaje de cada persona y las listas para cerrar: para revisar o publicados en el espacio, cada persona en su hilo.", lider: true },
   pedido: { grupo: "IA", titulo: "Pedirle algo a Linky", texto: "Un resumen, revisar algo o preparar tu registro, con tus «Reglas para la IA»." },
-  solicitud: { grupo: "IA", titulo: "Atender la solicitud", texto: "Si cumple tus criterios, prepara o crea la HU o la Task.", lider: true },
+  solicitud: { grupo: "IA", titulo: "Atender la solicitud", texto: "Entiende lo que te piden, lo busca en Azure y lo deja listo para tu permiso.", lider: true },
 };
 /** Datos del disparador que se pueden poner en un texto. */
 export const STEP_TOKENS = { "{numero}": "Número", "{titulo}": "Título", "{estado}": "Estado", "{persona}": "Persona", "{hu}": "Su HU" } as const;
@@ -946,7 +946,7 @@ export type PersonRef = {
   rol: "owner" | "admin" | "lider" | "usuario";
   /** A quien le llegan las solicitudes de quien mira. */
   miLider: boolean;
-  /** Está a cargo de quien mira. */
+  /** Eligió como líder a quien mira. */
   miEquipo: boolean;
 };
 export type PeopleMessage = {

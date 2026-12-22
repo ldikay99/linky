@@ -99,7 +99,7 @@ describe.each(BACKENDS)("automatizaciones por pasos en %s", (backend) => {
       onRoutes: (r) => (work = r.work),
     });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "persona.demo@ejemplo.com", "Laura Ríos", "203.0.113.41", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, "persona.demo@ejemplo.com", "Laura Ríos", "203.0.113.41", { role: "lider" });
     const ana = await addMember(a, admin, "responsable.demo@ejemplo.com", "Ana Pérez", "203.0.113.42", { leaderId: lider.user.id });
     return { a, work, clock, lider, ana };
   }

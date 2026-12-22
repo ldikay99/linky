@@ -73,7 +73,7 @@ describe("editor de automatizaciones en el lienzo (navegador sin ventana)", () =
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
-    const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
+    const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider" });
     const jonathan = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
     for (const m of [camila, jonathan]) {
       await a.store.forgetDevices(m.user.id);

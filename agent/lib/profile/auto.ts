@@ -6,6 +6,7 @@
  * - Solo se llena lo que está vacío. Lo que la persona puso a mano (`setProfile`) nunca se cambia, tampoco si lo dejó sin valor.
  * - Lo que Azure no dice queda sin valor y no impide lo demás; se vuelve a mirar cada cierto tiempo.
  * - Cada organización tiene su proyecto, su etiqueta y su identidad: al cambiar la principal se guardan los de la anterior.
+ * - Quién es en Azure (`azure.identity`) solo lo dice el token; el nombre que ponga la persona es cómo se le habla.
  * - Sin token, o con uno que Azure rechaza, falla con ese error: es lo único que de verdad falta.
  */
 import { resolveAzureAccess } from "../azure/access.js";
@@ -44,6 +45,8 @@ function blanks(p: LinkyProfile): ProfileField[] {
   ];
   return empty.filter(([f, none]) => none && !hand.has(f)).map(([f]) => f);
 }
+/** Falta algo por leer de Azure: un dato sin valor o quién es la dueña del token. */
+const incomplete = (p: LinkyProfile) => !p.azure.identity || blanks(p).length > 0;
 
 /** El perfil sirve tal cual: es de la organización principal y tiene proyecto. No llama a Azure. */
 export async function profileReady(dataDir?: string): Promise<boolean> {
@@ -81,8 +84,8 @@ function fill(p: LinkyProfile, d: AzureDeduction, nowMs: number): LinkyProfile {
   const tag = empty.has("etiqueta") && same ? d.etiqueta : undefined;
   return {
     ...p,
-    azure: { ...p.azure, project, ...(tag ? { defaultTags: [...new Set([...p.azure.defaultTags, tag])] } : {}), ...(empty.has("nombre") && d.nombre ? { identityDisplayName: d.nombre, ...(d.correo ? { identityEmail: d.correo } : {}) } : {}) },
-    responsibility: { ...p.responsibility, ...(empty.has("nombre") && d.nombre ? { assignedDisplayName: d.nombre, ...(d.correo ? { assignedEmail: d.correo } : {}) } : {}), ...(tag ? { responsibleTag: tag } : {}) },
+    azure: { ...p.azure, project, ...(tag ? { defaultTags: [...new Set([...p.azure.defaultTags, tag])] } : {}), identity: d.identidad ?? p.azure.identity },
+    responsibility: { ...p.responsibility, ...(empty.has("nombre") && d.nombre ? { assignedDisplayName: d.nombre } : {}), ...(tag ? { responsibleTag: tag } : {}) },
     workContext: { ...p.workContext, ...(empty.has("contexto") && same && d.contexto ? { projectContext: d.contexto } : {}) },
     manual: [...byHand(p)],
     deducedAt: new Date(nowMs).toISOString(),
@@ -102,6 +105,8 @@ export type EnsureOptions = {
   force?: boolean;
   /** Doble de Azure del modo --mock: se usa sin guardarlo. */
   mock?: boolean;
+  /** Lo pide la persona en su terminal: solo ahí se acepta `creaHu`. */
+  terminal?: boolean;
   /** Para pruebas. */
   fetchImpl?: typeof fetch;
   nowMs?: number;
@@ -124,7 +129,7 @@ export async function completeProfile(dataDir?: string, opts: EnsureOptions & { 
   if (right && !opts.options) {
     const missing = blanks(right);
     const since = now - Date.parse(right.deducedAt ?? "1970-01-01");
-    if (!missing.length || (!opts.force && since < (missing.includes("proyecto") ? RETRY_PROJECT_MS : RETRY_REST_MS))) return { profile: right, filled: [] };
+    if (!incomplete(right) || (!opts.force && since < (missing.includes("proyecto") ? RETRY_PROJECT_MS : RETRY_REST_MS))) return { profile: right, filled: [] };
   }
   let d: AzureDeduction;
   try {
@@ -159,6 +164,7 @@ export type ProfilePatch = {
   etiqueta?: string;
   ocupacion?: string;
   horario?: { lunesAJueves: WorkdayHours; viernes: WorkdayHours; almuerzo: WorkdayHours; zona?: string };
+  /** Solo con `terminal`: un asistente o la web lo activan con `azure hu-permission --on`, que lo comprueba en Azure. */
   creaHu?: boolean;
 };
 const PATCH_FIELDS: ProfileField[] = ["proyecto", "nombre", "contexto", "etiqueta", "ocupacion", "horario", "creaHu"];
@@ -172,6 +178,7 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
   for (const f of ["proyecto", "nombre", "contexto", "etiqueta", "ocupacion"] as const) {
     if (patch[f] !== undefined && typeof patch[f] !== "string") throw new LinkyError(`profile --set: ${f} va como texto.`);
   }
+  if ("creaHu" in patch && !opts.terminal) throw new LinkyError("creaHu no se cambia desde aquí: el permiso de crear HU se activa con azure hu-permission --on, que lo comprueba en Azure.", "npm run linky -- azure hu-permission --on");
   if (patch.creaHu !== undefined && typeof patch.creaHu !== "boolean") throw new LinkyError("profile --set: creaHu es true o false.");
   if (patch.horario) checkSchedule(patch.horario);
   const text = (v: string | undefined) => v?.trim() || undefined;
@@ -205,11 +212,7 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
     if (!hand.has("contexto")) next.workContext.projectContext = undefined;
     if (!hand.has("etiqueta")) setTag(undefined);
   }
-  if (patch.nombre !== undefined) {
-    next.responsibility.assignedDisplayName = next.azure.identityDisplayName = text(patch.nombre);
-    // El correo era de la persona deducida: con otro nombre ya no se sabe si corresponde.
-    next.responsibility.assignedEmail = next.azure.identityEmail = undefined;
-  }
+  if (patch.nombre !== undefined) next.responsibility.assignedDisplayName = text(patch.nombre);
   if (patch.contexto !== undefined) next.workContext.projectContext = text(patch.contexto);
   if (patch.ocupacion !== undefined) next.workContext.occupation = text(patch.ocupacion);
   if (patch.etiqueta !== undefined) setTag(text(patch.etiqueta));
@@ -219,7 +222,7 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
     Object.assign(next.schedule, { mondayToThursday: lunesAJueves, friday: viernes, lunchStart: almuerzo.start, lunchEnd: almuerzo.end, lunchMinutes: parseHm(almuerzo.end) - parseHm(almuerzo.start), ...(zona ? { timezone: zona } : {}) });
   }
   await saveProfile(next, dataDir);
-  return blanks(next).length ? ((await profileOrNull(dataDir, { ...opts, force: true })) ?? next) : next;
+  return incomplete(next) ? ((await profileOrNull(dataDir, { ...opts, force: true })) ?? next) : next;
 }
 
 function checkSchedule(h: NonNullable<ProfilePatch["horario"]>): void {
@@ -234,8 +237,9 @@ export function profileView(p: LinkyProfile) {
   return {
     organizacion: p.azure.organizationUrl,
     proyecto: p.azure.project ?? null,
-    nombre: p.responsibility.assignedDisplayName ?? p.azure.identityDisplayName ?? null,
-    correo: p.responsibility.assignedEmail ?? p.azure.identityEmail ?? null,
+    nombre: p.responsibility.assignedDisplayName ?? p.azure.identity?.displayName ?? null,
+    /** La cuenta de Azure de su token: no se edita. */
+    cuenta: p.azure.identity?.uniqueName ?? null,
     etiqueta: p.responsibility.responsibleTag ?? null,
     ocupacion: p.workContext.occupation ?? null,
     contexto: p.workContext.projectContext ?? null,

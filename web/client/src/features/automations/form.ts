@@ -4,7 +4,6 @@
  */
 import { ensureGraph } from "../../../../shared/flowGraph";
 import { EMPTY_AI_RULES, EMPTY_CONDITIONS, aiRulesSchema, type AiRules, type AutomationDraft, type StepKind } from "../../../../shared/work";
-import { EXAMPLE_TASK_CRITERIA } from "../messages/criteria";
 import { stepWords } from "./words";
 
 export type Draft = AutomationDraft;
@@ -127,7 +126,7 @@ export function newStep(tipo: StepKind): DraftStep {
     case "correo":
       return { tipo, para: ["lider"], cc: [], asunto: "", cuerpo: "", adjunto: "ninguno", formato: "pdf", como: "" };
     case "solicitud":
-      return { tipo, criterios: "", criteriosTask: EXAMPLE_TASK_CRITERIA, modo: "preparar", personas: [], sprint: "actual", etiquetas: [], conTasks: false, sinCuenta: "nadie", reglas: structuredClone(EMPTY_AI_RULES) };
+      return { tipo, criterios: "", criteriosTask: "", modo: "preparar", personas: [], sprint: "actual", etiquetas: [], conTasks: false, sinCuenta: "nadie", reglas: structuredClone(EMPTY_AI_RULES) };
   }
 }
 

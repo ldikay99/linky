@@ -1,5 +1,6 @@
 /*
- * Tokens de Linky. Una sola paleta propia de grises; no se lee el tema del sistema ni del navegador.
+ * Tokens de Linky. Dos temas propios: «Grafito» (grises, el de siempre; aquí en :root) y «LinkTIC» (themes.css), que elige la
+ * persona en el menú de su cuenta. No se lee el tema del sistema ni del navegador.
  * La app va un paso más oscura que los paneles que se abren encima (forms.css), y cada nivel se distingue del siguiente
  * también con el brillo de la pantalla bajo.
  */
@@ -39,6 +40,64 @@
   --ok-bg: rgba(169, 220, 192, 0.15);
   --warn-bg: rgba(236, 208, 140, 0.15);
   --danger-bg: rgba(245, 181, 181, 0.16);
+
+  /* Tinte de los brillos y bordes translúcidos (canales RGB) */
+  --tint: 255 255 255;
+
+  /* Resplandor de fondo, velos y zona para soltar archivos */
+  --glow: #33333c;
+  --glow-soft: #2a2a31;
+  --scrim: rgba(4, 4, 5, 0.74);
+  --scrim-soft: rgba(4, 4, 5, 0.6);
+  --scrim-panel: rgba(0, 0, 0, 0.72);
+  --drop-bg: rgba(32, 32, 37, 0.86);
+
+  /* Paneles que se abren encima (forms.css) */
+  --panel-bg: #2b2b32;
+  --panel-head-bg: #383841;
+  --panel-card: #2f2f37;
+  --panel-field: #17171b;
+  --panel-bg-3: #3a3a44;
+  --panel-bg-4: #43434e;
+  --panel-bg-5: #50505d;
+  --panel-bg-6: #60606e;
+  --panel-line-1: rgba(255, 255, 255, 0.22);
+  --panel-line-2: rgba(255, 255, 255, 0.42);
+  --panel-line-3: rgba(255, 255, 255, 0.55);
+  --panel-text-1: #ffffff;
+  --panel-text-2: #e4e4ea;
+  --panel-text-3: #c6c6cf;
+  --panel-text-4: #a9a9b4;
+  --menu-line-2: rgba(255, 255, 255, 0.5);
+  --panel-ok-bg: rgba(169, 220, 192, 0.18);
+  --panel-warn-bg: rgba(236, 208, 140, 0.18);
+  --panel-danger-bg: rgba(245, 181, 181, 0.2);
+
+  /* Avatares de personas */
+  --avatar-0: #3d4a5c;
+  --avatar-1: #4d4460;
+  --avatar-2: #3c5348;
+  --avatar-3: #5c4a3a;
+  --avatar-4: #5a3f4a;
+  --avatar-5: #3a5357;
+
+  /* Isotipo y mascota (ui/brand.tsx) */
+  --brand-tile-1: #3b3b42;
+  --brand-tile-2: #131315;
+  --brand-ink-1: #ffffff;
+  --brand-ink-2: #bdbdc4;
+  --mascot-bg: #1b1b1f;
+  --mascot-head-1: #26262c;
+  --mascot-head-2: #4b4b55;
+  --mascot-head-3: #646470;
+  --mascot-beak-1: #f1f1f4;
+  --mascot-beak-2: #c9c9d0;
+  --mascot-eye: #6a6a76;
+  --mascot-crest-1: #9a9aa4;
+  --mascot-crest-2: #b7b7c0;
+  --mascot-fold: #a7a7b0;
+  --mascot-shade: #7e7e88;
+  --mascot-wing: #8a8a94;
 
   /* Forma */
   --r-xs: 0.375rem;

@@ -12,7 +12,7 @@ import type { Automation, AutomationRun, NoticesView, PeopleConversation, Templa
 import type { AreaDriver } from "../server/work/areaChat.js";
 import { createHoursReports } from "../server/linky/hoursReport.js";
 import type { CliResult, Workspace } from "../server/linky/workspace.js";
-import type { Verdict } from "../server/work/requestRule.js";
+import { agente, pregunta, type Guion } from "./agente.js";
 import { FAST, addMember, bootstrapAdmin, makeApp, type Workspaces } from "./harness.js";
 import { revisor } from "./revisor.js";
 import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
@@ -58,7 +58,7 @@ function doubles() {
 }
 
 describe.each(BACKENDS)("paquete del líder en %s", (backend) => {
-  async function area(verdicts: Verdict[] = []) {
+  async function area(guion: Guion[] = []) {
     const d = doubles();
     const clock = { t: at("2026-11-19T10:00") };
     let work!: Parameters<NonNullable<Parameters<typeof makeApp>[5]["onRoutes"]>>[0]["work"];
@@ -67,11 +67,11 @@ describe.each(BACKENDS)("paquete del líder en %s", (backend) => {
       workspaces: mock,
       hours: d.hours,
       ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model, transcriber: null, embedder: null, problem: null },
-      workOptions: { now: () => clock.t, chatFetch: d.chatFetch, areaDriver: d.areaDriver, judge: async () => verdicts.shift()! },
+      workOptions: { now: () => clock.t, chatFetch: d.chatFetch, areaDriver: d.areaDriver, agente: agente(guion) },
       onRoutes: (r) => (work = r.work),
     });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "lider@ejemplo.com", "Laura Ríos", "203.0.113.81", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, "lider@ejemplo.com", "Laura Ríos", "203.0.113.81", { role: "lider" });
     const ana = await addMember(a, admin, "responsable.demo@ejemplo.com", "Ana Pérez", "203.0.113.82", { leaderId: lider.user.id });
     const pedro = await addMember(a, admin, "persona.demo@ejemplo.com", "Pedro Demo", "203.0.113.83", { leaderId: lider.user.id });
     await admin.req("PUT", "/api/admin/review/settings", { etiquetasLider: ["Equipo Datos"], excluir: [], proyecto: "Proyecto Demo" });
@@ -158,10 +158,10 @@ describe.each(BACKENDS)("paquete del líder en %s", (backend) => {
   }, 180_000);
 
   it("una solicitud que llega por Google Chat queda en Mensajes y lo que Linky le pregunta le llega también en el hilo", async () => {
-    const { d, pass, lider, ana } = await area([{ pide: "hu", hu: null, cumple: false, falta: ["para quién"], pregunta: "¿Para quién es el tablero?", titulo: "", descripcion: "", tasks: [] }]);
+    const { d, pass, lider, ana } = await area([pregunta("¿Para quién es el tablero?")]);
     await lider.browser.req("PUT", "/api/connectors/chat/area", { enlace: ROOM, nombre: "Equipo Datos" });
     const made = (await lider.browser.req("POST", "/api/automation-templates/fabrica:solicitudes-chat/use", {})).body as unknown as Automation;
-    expect(made.cuando).toMatchObject({ tipo: "chat", evento: "mencion", de: "equipo" });
+    expect(made.cuando).toMatchObject({ tipo: "chat", evento: "mencion", de: "cualquiera" });
     await pass();
     const asked = d.post({ autor: { nombre: "Ana Pérez", correo: "responsable.demo@ejemplo.com" }, texto: "@Laura Ríos necesito una HU para el tablero de solicitudes", menciones: [{ nombre: "Laura Ríos", correo: "lider@ejemplo.com" }] });
     await pass();

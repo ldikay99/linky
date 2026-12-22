@@ -93,7 +93,7 @@ async function streamEvents(reply: FastifyReply, attach: (send: Listener) => Pro
 
 export function registerRoutes(
   app: FastifyInstance,
-  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "judge" | "sheets" | "runChat" | "decideChat" | "hoursOf">> & { /** Google Chat simulado: el enlace, el navegador de la cuenta del área y la Chat API. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null; googleFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
+  input: Deps & { platform?: Platform; hours?: HoursReports; reminders?: Reminders; incorporation?: Incorporation; passwordParams?: Argon2Params; /** Reloj y revisor simulados (pruebas). */ workOptions?: Partial<Pick<AutomationDeps, "now" | "agente" | "sheets" | "runChat" | "decideChat" | "hoursOf">> & { /** Google Chat simulado: el enlace, el navegador de la cuenta del área y la Chat API. */ chatFetch?: typeof fetch; areaDriver?: AreaDriver | null; googleFetch?: typeof fetch }; /** Esperas y límites del puente de Google (pruebas). */ puente?: PuenteLimits },
   connectors: Connectors,
 ) {
   // IA de la plataforma: los proveedores que conecta el admin (o, sin ninguno, la del entorno), sin reiniciar.
@@ -221,6 +221,13 @@ export function registerRoutes(
     await store.updateUser(user(req).id, { permissionMode: body.mode });
     await store.audit(user(req).id, "permissions.mode", body.mode);
     return { ok: true, mode: body.mode };
+  });
+
+  /** Su líder: lo elige solo la persona. Le deja ver sus horas y es a quien le llegan sus solicitudes. */
+  app.put("/api/me/leader", perMinute(30), async (req, reply) => {
+    const body = parse(Schemas.myLeader, req.body, reply);
+    if (!body) return;
+    return { lider: (await work.people.requests.choose(user(req), body.lider))?.id ?? null };
   });
 
   // ---- datos de la persona

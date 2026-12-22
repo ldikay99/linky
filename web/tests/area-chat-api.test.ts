@@ -87,7 +87,7 @@ describe.each(BACKENDS)("cuenta del área por la Google Chat API en %s", (backen
     let work!: Parameters<NonNullable<Parameters<typeof makeApp>[5]["onRoutes"]>>[0]["work"];
     const a = await makeApp(backend, "multi", {}, FAST, false, { workspaces: mock, workOptions: { areaDriver: null, googleFetch: g.fetch, now: () => clock.t }, onRoutes: (r) => (work = r.work) });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "lider@ejemplo.com", "Laura Ríos", "203.0.113.111", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, "lider@ejemplo.com", "Laura Ríos", "203.0.113.111", { role: "lider" });
     const ana = await addMember(a, admin, "responsable.demo@ejemplo.com", "Ana Pérez", "203.0.113.112", { leaderId: lider.user.id });
     await admin.req("PUT", "/api/admin/review/settings", { etiquetasLider: ["Equipo Datos"], excluir: [], proyecto: "Proyecto Demo" });
     const view = async (who = lider) => (await who.browser.req("GET", "/api/connectors/chat/area")).body as unknown as AreaChatView;

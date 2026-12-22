@@ -11,38 +11,42 @@ asistente que la persona prefiera.
   detecta el servidor `linky`; si pide aprobarlo, apruébalo tú en la configuración local del proyecto. Si el cliente
   no lee esa configuración, ejecuta `npm run linky -- mcp-config` y regístralo tú. La persona no copia ni pega nada.
 - **Sin MCP:** `npm run linky -- <comando>` (salida JSON).
-- Cada comando tiene su herramienta MCP salvo los inicios de sesión y la configuración inicial (tabla en
+- Cada comando tiene su herramienta MCP salvo los inicios de sesión y lo que se elige una vez (tabla en
   [README.md](README.md#comandos-y-herramientas-mcp)).
 - Skills: `skills/linky-azure-boards`, `linky-ripor`, `linky-calendar`, `linky-mail`, `linky-chat`, `linky-dev`.
 
 ## Bienvenida
 
-Al empezar el onboarding con la persona, ejecuta `npm run linky -- welcome` (o `linky_welcome`) y muestra su salida
+Al empezar con una persona nueva, ejecuta `npm run linky -- welcome` (o `linky_welcome`) y muestra su salida
 **tal cual, dentro de un bloque de código** (logo de Linky y créditos a Jonathan Contreras).
 
-## Onboarding
+## Primeros pasos
 
-En este orden; pregunta solo lo que falte.
+Solo se conectan cuentas; no hay nada que responder. Linky arma el perfil con lo que lee el token y lo completa cuando
+hace falta: no preguntes proyecto, etiqueta, rol ni horario, y no detengas nada porque falte uno. Solo un token que falta o
+no funciona lo impide.
 
 0. Si no existe `node_modules`, ejecuta `npm install` (sin eso no arrancan el CLI ni el servidor MCP).
-1. `azure connect --org <url> --primary` (PAT con entrada oculta; recomendar Full access y 90 días). Cada
-   organización adicional, con su propio PAT. El vencimiento no se le pregunta a la persona: Linky lo lee del correo
-   que Azure envía al crear el token (`azure expires --from-mail`); sin correo, lo detecta cuando el token deja de
-   funcionar. Antes de preguntar, `onboarding --deduce`: nombre, proyecto, HU, etiqueta de su líder y de qué trata su
-   trabajo salen de su Azure; la persona solo confirma, una cosa a la vez. Luego `onboarding --answers <json>` con lo
-   confirmado, sin `patExpiresOn`: toma el vencimiento que registró `azure connect` (ver [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md)).
+1. `azure connect --org <url> --primary` (PAT con entrada oculta; recomendar Full access y 90 días). Cada organización
+   adicional, con su propio PAT. De ahí salen el nombre, el proyecto donde trabajó más recientemente, la etiqueta de sus
+   Tasks y de qué trata su trabajo. El vencimiento se lee del correo de Azure (ver [docs/RECORDATORIO-PAT.md](docs/RECORDATORIO-PAT.md)).
 2. `google login` (una vez): habilita Calendar, Gmail, Chat y el inicio de sesión de Ripor con Google.
-3. `ripor login` → `ripor catalog --recent` (proyecto de área, tarea y transporte de su último día reportado) →
-   `ripor setup` con lo que confirme. El proyecto de área es distinto de los de Azure.
-4. Opcional: pregunta si su equipo reporta inicio y cierre de jornada en Google Chat. Solo si dice que sí:
-   `chat login` (chat de reporte) y `chat template` con el formato de su área.
-5. `calendar meetings --weeks 3`: pregunta cuáles eventos son reuniones de trabajo (`calendar confirm|ignore --title`).
-6. Opcional, si desarrolla: `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin
-   carpetas ni rutas); muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`. Los repos
-   personales (también de GitHub) se marcan con `dev evidence --exclude`: no se leen ni se muestran. Si
-   también sube a GitHub (de empresa o personal): `github device` le da un código para github.com/login/device y
-   `github device --check` termina; con varias cuentas, una por vez. Linky solo lee: nunca crea, cambia ni borra nada en GitHub.
-7. `doctor` debe quedar en verde (chat y actualizaciones de Linky son informativos: no lo hacen fallar).
+3. `ripor login`: el proyecto de área (distinto de los de Azure), la tarea y el transporte se toman de su último día
+   reportado. Solo si no hay ninguno, `ripor catalog` y `ripor setup` con lo que elija.
+4. `doctor` debe quedar en verde (chat y actualizaciones de Linky son informativos: no lo hacen fallar).
+
+`profile` muestra el perfil, `profile --deduce` lo vuelve a leer de Azure y `profile --set '<json>'` corrige lo que la persona
+pida (`linky_profile`): lo puesto a mano no se vuelve a cambiar.
+
+Cuando la persona lo pida o haga falta:
+
+- **Reuniones:** `calendar meetings --weeks 3` y `calendar confirm|ignore --title` con lo que diga que es de trabajo.
+- **Inicio y cierre en Google Chat:** `chat login` (chat de reporte) y `chat template` con el formato de su área.
+- **Desarrollo:** `dev azure` busca con su token de Azure los repos donde subió cambios y los vincula (sin carpetas ni rutas);
+  muéstrale la lista y quita los que no son de trabajo con `dev remove`. Otro repo: `dev add`. Los repos personales (también de
+  GitHub) se marcan con `dev evidence --exclude`: no se leen ni se muestran. Si también sube a GitHub: `github device` le da un
+  código para github.com/login/device y `github device --check` termina; con varias cuentas, una por vez. Linky solo lee:
+  nunca crea, cambia ni borra nada en GitHub.
 
 ## Uso diario
 
