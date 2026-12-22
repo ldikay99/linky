@@ -6,10 +6,12 @@ import { readFileSync } from "node:fs";
 import { strFromU8, unzipSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { runDocumentTool } from "../server/documents/index.js";
+import { readXlsx } from "../server/files/extract/office.js";
 import { createFiles } from "../server/files/files.js";
 import { applyGoogle, googleCard, runGoogleTool, seenOutside } from "../server/linky/googleTools.js";
 import type { Google } from "../server/puente/index.js";
 import type { Work } from "../server/work/index.js";
+import { pdfOf } from "./archivos-fixtures.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { LINKY, startGoogleApps, withMinutes } from "./e2e/googleApps.js";
 import { FAST, addMember, bootstrapAdmin, makeApp } from "./harness.js";
@@ -55,7 +57,7 @@ async function setup(backend: (typeof BACKENDS)[number]) {
   await g.item({ id: DIA, title: "20261221", folder: true, parents: [AREA] });
   await g.item({ id: VIEJO, title: "archivo.docx", mime: DOCX, parents: [ANTES], bytes });
   await g.item({ id: WORD, title: "archivo.docx", mime: DOCX, parents: [DIA], bytes });
-  await g.item({ id: GDOC, title: "Notas del área", doc: "Notas", parents: [AREA], office: bytes });
+  await g.item({ id: GDOC, title: "Notas del área", doc: "Notas", parents: [AREA], office: pdfOf("Notas del comite").toString("base64") });
   const admin = await bootstrapAdmin(a);
   expect((await admin.req("PUT", "/api/admin/google/bridge", { url: PUBLISHED })).status).toBe(200);
   const { browser, user } = await addMember(a, admin, ANA, "Ana Pérez", "203.0.113.41");
@@ -167,15 +169,45 @@ describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
     expect(seenOutside([], "")).toBe(true);
   });
 
-  it("un Doc de Google llega como Word y su original no se reemplaza; un comprimido no entra", async () => {
+  it("un Doc de Google llega en PDF y su original no se reemplaza; un comprimido no entra", async () => {
     const s = await setup(backend);
     const traido = await s.json("drive_traer", { enlace: link(GDOC) });
-    expect(traido).toMatchObject({ nombre: "Notas del área.docx", deGoogle: expect.any(String) });
+    expect(traido).toMatchObject({ nombre: "Notas del área.pdf", deGoogle: expect.stringMatching(/PDF/) });
     const card = await s.minutes(googleCard("drive_hacer", { accion: "reemplazar", archivo_id: traido.id }, s.ctx));
     expect(card.blocked).toMatch(/documento de Google/);
     const zip = "1ComprimidoDeLaEntrega0123456789abcdefghi";
     await s.g.item({ id: zip, title: "todo.zip", mime: "application/zip", parents: [DIA], bytes: Buffer.from([0x50, 0x4b, 5, 6, ...Array(18).fill(0)]).toString("base64") });
     const no = await s.call("drive_traer", { enlace: link(zip) });
     expect(no).toMatchObject({ ok: false, text: expect.stringMatching(/comprimido|zip/i) });
+  });
+
+  it("una hoja de Google llega como Excel con los valores de cada pestaña", async () => {
+    const s = await setup(backend);
+    const id = "1HojaDeGoogleDelPlanDelArea0123456789abcdef";
+    const largo = "Plan de trabajo del área de datos";
+    await s.g.file({ id, title: "Plan del área", people: [ANA], sheets: [
+      { gid: 0, name: "Avance: 2026/12", data: [["Tarea", "Horas", "Lista"], ["Tablero <A> & \"B\"", 8.5, true], ["", "", ""], ["Acta\u0007 de cierre", 0, false]] },
+      { gid: 1, name: `${largo} uno`, data: [["1"]] }, { gid: 2, name: `${largo} dos`, data: [] },
+    ] });
+    const r = await s.json("drive_traer", { enlace: `https://docs.google.com/spreadsheets/d/${id}/edit` });
+    expect(r).toMatchObject({ nombre: "Plan del área.xlsx", deGoogle: expect.stringMatching(/Excel/) });
+    expect(r.incompleto).toBeUndefined();
+    const { contenido } = await s.minutes(s.ctx.work.automations.google()!.work.drive().download(s.ctx.user, id));
+    const bytes = Buffer.from(contenido, "base64");
+    expect(strFromU8(unzipSync(bytes)["xl/workbook.xml"]).match(/sheet name="[^"]*"/g)).toEqual(["Avance  2026 12", largo.slice(0, 31), `${largo.slice(0, 27)} 2`].map((x) => `sheet name="${x}"`));
+    const { sheets } = await readXlsx(bytes);
+    expect(sheets!.map((x) => x.rows)).toEqual([[["Tarea", "Horas", "Lista"], ['Tablero <A> & "B"', "8.5", "true"], ["", "", ""], ["Acta de cierre", "0", "false"]], [["1"]], []]);
+
+    // No cabe entera: la grande se recorta y se dice; la pequeña, aunque va después, llega completa.
+    const grande = "1HojaDeGoogleMuyGrandeDelArea0123456789abcd";
+    await s.g.file({ id: grande, title: "Grande", people: [ANA], sheets: [{ gid: 0, name: "Todo", data: [["inicio"]], maxRows: 300_010 }, { gid: 1, name: "Chica", data: [["a", "b"], ["c", "d"]] }] });
+    await s.g.put(grande, 0, "A300001", "fin");
+    const g = await s.json("drive_traer", { enlace: `https://docs.google.com/spreadsheets/d/${grande}/edit` });
+    expect(g.incompleto).toMatch(/pestañas más grandes/);
+    const cortada = await s.minutes(s.ctx.work.automations.google()!.work.drive().download(s.ctx.user, grande));
+    const xml = unzipSync(Buffer.from(cortada.contenido, "base64"));
+    expect(strFromU8(xml["xl/worksheets/sheet1.xml"])).toContain("inicio");
+    expect(strFromU8(xml["xl/worksheets/sheet1.xml"])).not.toContain("fin<");
+    expect(strFromU8(xml["xl/worksheets/sheet2.xml"]).match(/<c /g)).toHaveLength(4);
   });
 });

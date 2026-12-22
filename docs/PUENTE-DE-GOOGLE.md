@@ -198,8 +198,9 @@ Un puente de una versión anterior no inserta filas ni toca pestañas: Linky no 
 ### Archivos de Drive en el chat (versión 6)
 
 - **Buscar** por nombre o por ruta (`Carpeta\Subcarpeta\archivo.docx`), también en subcarpetas y sin importar tildes ni mayúsculas.
-- **Traer** un archivo a la conversación para leerlo y cambiarlo. Un Doc, una hoja o una presentación de Google llega como Word, Excel
-  o PowerPoint.
+- **Traer** un archivo a la conversación para leerlo y cambiarlo. Un Doc o una presentación de Google llega en PDF; una hoja de
+  Google, como Excel con los valores de cada pestaña, sin fórmulas ni formato (hasta 300 000 celdas: si no cabe, se recortan las
+  pestañas más grandes y Linky lo dice).
 - **Reemplazar** el mismo archivo (enlace y permisos iguales; Drive guarda la versión anterior), solo si sigue como se trajo. En
   cualquier modo de permiso pregunta si el archivo no se trajo a la conversación o si lo puede ver gente de fuera de la empresa.
   Lo mismo al subir, copiar o mover a una carpeta que ve gente de fuera.

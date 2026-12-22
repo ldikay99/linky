@@ -16,7 +16,7 @@
  *   otra fila, y crea (copiando la pestaña modelo), renombra o borra pestañas cuando lo pide el líder.
  * - Un Excel guardado en Drive lo baja y lo sube entero, como versión nueva del mismo archivo; el cambio lo arma y lo comprueba
  *   Linky. Solo sube si Drive sigue teniendo el archivo que Linky vio (md5), y después lo baja otra vez para que Linky lo compare.
- * - De Drive busca por nombre o por ruta y trae a Linky el archivo que se le pide (lo de Google, como Word, Excel o PowerPoint).
+ * - De Drive busca por nombre o por ruta y trae a Linky el archivo que se le pide (un Doc o una presentación de Google, en PDF; una hoja, en Excel).
  * - En Drive (lo que la persona permitió en Linky): crea desde una plantilla, copia, mueve, renombra, comparte, sube un documento,
  *   reemplaza el contenido de un archivo (solo si sigue como Linky lo vio; Drive guarda la versión anterior) y
  *   crea carpetas. Lo que crea lleva la clave de Linky (appProperties): si la misma orden llega dos veces, devuelve lo que ya hizo.
@@ -41,10 +41,12 @@ var MAX_HONDO = 4;
 var MAX_HALLADOS = 20;
 // Lo de Google se baja como Office.
 var EXPORTA = {
-  'application/vnd.google-apps.document': ['.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
-  'application/vnd.google-apps.spreadsheet': ['.xlsx', XLSX],
-  'application/vnd.google-apps.presentation': ['.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']
+  'application/vnd.google-apps.document': '.pdf',
+  'application/vnd.google-apps.presentation': '.pdf',
+  'application/vnd.google-apps.spreadsheet': '.xlsx'
 };
+// Una hoja de Google como Excel: cuántas celdas se leen.
+var MAX_LIBRO = 300000;
 
 // ---------------------------------------------------------------------------------------------------------- entradas
 
@@ -939,13 +941,19 @@ function driveRuta_(t) {
 
 // ---- traer y reemplazar
 
-/** El archivo para Linky: el suyo tal cual, o un Doc, una hoja o una presentación de Google como Office. Solo lee. */
+/** El archivo para Linky: el suyo tal cual; un Doc o una presentación de Google, en PDF; una hoja, en Excel. Solo lee. */
 function driveBajar_(t) {
-  var m = metaDe_(t.archivo), como = EXPORTA[m.mimeType], bytes;
+  var m = metaDe_(t.archivo), como = EXPORTA[m.mimeType], bytes, cortado;
   if (m.mimeType === CARPETA) throw falla_('limite', 'Es una carpeta: se traen archivos.');
   if (como) {
-    var salida = Drive.Files.export(t.archivo, como[1], { alt: 'media' });
-    bytes = salida && salida.getBytes ? salida.getBytes() : salida;
+    // Drive.Files.export no sirve aquí: Apps Script devuelve como error todo lo que no es texto.
+    if (como === '.xlsx') {
+      var libro = libroExcel_(t.archivo);
+      bytes = libro.bytes;
+      cortado = libro.cortado || undefined;
+    } else {
+      bytes = DriveApp.getFileById(t.archivo).getAs('application/pdf').getBytes();
+    }
   } else {
     if (String(m.mimeType).indexOf('application/vnd.google-apps.') === 0) throw falla_('limite', 'Ese tipo de archivo de Google no se puede traer.');
     if (Number(m.size) > MAX_SUBIDA) throw falla_('limite', 'El archivo pesa más de 10 MB.');
@@ -953,7 +961,63 @@ function driveBajar_(t) {
     if (m.md5Checksum && md5_(bytes) !== m.md5Checksum) throw falla_('google', 'El archivo cambió mientras se leía. Intenta de nuevo.');
   }
   if (!bytes || bytes.length > MAX_SUBIDA) throw falla_('limite', 'El archivo pesa más de 10 MB.');
-  return archivo_(m, { ruta: rutaDe_(m, {}), exportado: como ? como[0] : undefined, contenido: Utilities.base64Encode(bytes) });
+  return archivo_(m, { ruta: rutaDe_(m, {}), exportado: como, cortado: cortado, contenido: Utilities.base64Encode(bytes) });
+}
+
+/** Una hoja de Google como Excel: cada pestaña con sus valores (sin fórmulas ni formato). `cortado`: no cupo entera. */
+function libroExcel_(id) {
+  var XML = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
+  var NS = 'http://schemas.openxmlformats.org/', REL = NS + 'officeDocument/2006/relationships';
+  var TIPO = 'application/vnd.openxmlformats-officedocument.spreadsheetml.';
+  var seguro = function (s) {
+    return String(s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  };
+  var letra = function (n) { var s = ''; for (; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + ((n - 1) % 26)) + s; return s; };
+  var usados = {}, quedan = MAX_LIBRO, cortado = false, partes = [];
+  // Excel admite nombres de 31 letras, sin estos signos y sin repetir.
+  var nombre = function (s) {
+    var base = String(s).replace(/[\[\]:*?\/\\]/g, ' ').replace(/^'+|'+$/g, '').slice(0, 31) || 'Hoja', x = base;
+    for (var k = 2; usados[x.toLowerCase()]; k++) x = base.slice(0, 27) + ' ' + k;
+    usados[x.toLowerCase()] = true;
+    return x;
+  };
+  var parte = function (ruta, xml) { partes.push(Utilities.newBlob(XML + xml, 'text/xml', ruta)); };
+  var pestanas = abrir_(id).getSheets().filter(function (h) { return String(h.getType()) === 'GRID'; }).map(function (h) {
+    return { hoja: h, alto: h.getLastRow(), ancho: h.getLastColumn(), filas: 0 };
+  });
+  // Primero las pequeñas: si no cabe todo, solo se recortan las más grandes.
+  pestanas.slice().sort(function (a, b) { return a.alto * a.ancho - b.alto * b.ancho; }).forEach(function (p) {
+    p.filas = p.ancho ? Math.min(p.alto, Math.floor(quedan / p.ancho)) : 0;
+    if (p.filas < p.alto) cortado = true;
+    quedan -= p.filas * p.ancho;
+  });
+  var hojas = pestanas.map(function (p, i) {
+    var xml = '';
+    if (p.filas) {
+      var rango = p.hoja.getRange(1, 1, p.filas, p.ancho), valores = rango.getValues(), vistos = rango.getDisplayValues();
+      xml = valores.map(function (fila, y) {
+        var celdas = fila.map(function (v, x) {
+          if (v === '' || v === null) return '';
+          var r = ' r="' + letra(x + 1) + (y + 1) + '"';
+          if (typeof v === 'number' && isFinite(v)) return '<c' + r + '><v>' + v + '</v></c>';
+          if (typeof v === 'boolean') return '<c' + r + ' t="b"><v>' + (v ? 1 : 0) + '</v></c>';
+          return '<c' + r + ' t="inlineStr"><is><t xml:space="preserve">' + seguro(typeof v === 'string' ? v : vistos[y][x]) + '</t></is></c>';
+        }).join('');
+        return celdas ? '<row r="' + (y + 1) + '">' + celdas + '</row>' : '';
+      }).join('');
+    }
+    parte('xl/worksheets/sheet' + (i + 1) + '.xml', '<worksheet xmlns="' + NS + 'spreadsheetml/2006/main"><sheetData>' + xml + '</sheetData></worksheet>');
+    return nombre(p.hoja.getName());
+  });
+  if (!hojas.length) throw falla_('limite', 'Esa hoja de Google no tiene pestañas con celdas.');
+  var cada = function (f) { return hojas.map(function (n, i) { return f(i + 1, n); }).join(''); };
+  var estilos = hojas.length + 1;
+  parte('xl/styles.xml', '<styleSheet xmlns="' + NS + 'spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>');
+  parte('xl/workbook.xml', '<workbook xmlns="' + NS + 'spreadsheetml/2006/main" xmlns:r="' + REL + '"><sheets>' + cada(function (n, s) { return '<sheet name="' + seguro(s) + '" sheetId="' + n + '" r:id="rId' + n + '"/>'; }) + '</sheets></workbook>');
+  parte('xl/_rels/workbook.xml.rels', '<Relationships xmlns="' + NS + 'package/2006/relationships">' + cada(function (n) { return '<Relationship Id="rId' + n + '" Type="' + REL + '/worksheet" Target="worksheets/sheet' + n + '.xml"/>'; }) + '<Relationship Id="rId' + estilos + '" Type="' + REL + '/styles" Target="styles.xml"/></Relationships>');
+  parte('_rels/.rels', '<Relationships xmlns="' + NS + 'package/2006/relationships"><Relationship Id="rId1" Type="' + REL + '/officeDocument" Target="xl/workbook.xml"/></Relationships>');
+  parte('[Content_Types].xml', '<Types xmlns="' + NS + 'package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="' + TIPO + 'sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="' + TIPO + 'styles+xml"/>' + cada(function (n) { return '<Override PartName="/xl/worksheets/sheet' + n + '.xml" ContentType="' + TIPO + 'worksheet+xml"/>'; }) + '</Types>');
+  return { bytes: Utilities.zip(partes, 'libro.xlsx').getBytes(), cortado: cortado };
 }
 
 /** Contenido nuevo para el mismo archivo (id, enlace y permisos), solo si sigue como Linky lo vio (`base`, `antes`). */

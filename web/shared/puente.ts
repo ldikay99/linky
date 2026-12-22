@@ -135,8 +135,8 @@ export const DriveSchemas = {
   lista: z.object({ archivos: z.array(driveFile).max(50) }),
   /** Lo hallado por ruta. `falta`: la parte que no está; `hay`: lo que sí hay donde se buscó; `cortado`: se llegó al tope. */
   ruta: z.object({ archivos: z.array(driveFile).max(50), total: z.number().int().nonnegative().default(0), falta: text(500).optional(), hay: z.array(text(500)).max(30).optional(), cortado: z.boolean().optional() }),
-  /** Un archivo con su contenido; `exportado`: la extensión con la que sale uno de Google. */
-  bajar: driveFile.extend({ contenido: base64, exportado: text(10).optional() }),
+  /** Un archivo con su contenido; `exportado`: la extensión con la que sale uno de Google; `cortado`: no cupo entero. */
+  bajar: driveFile.extend({ contenido: base64, exportado: text(10).optional(), cortado: z.boolean().optional() }),
   versiones: z.object({
     archivos: z.array(z.union([driveFile, z.object({ id: z.string().max(200), error: text(300) })])).max(20),
     carpetas: z.array(z.union([z.object({ id: z.string().max(200), hijos: z.array(driveFile).max(50) }), z.object({ id: z.string().max(200), error: text(300) })])).max(5),

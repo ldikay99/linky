@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { parentPort, receiveMessageOnPort, workerData } from "node:worker_threads";
+import { zipSync } from "fflate";
 
 const { file, port, signal, linky } = workerData;
 const code = readFileSync(file, "utf8").replaceAll("https://linky.example.com", linky);
@@ -167,7 +168,7 @@ function driveApi(email, denied) {
         return meta(nid, world.files[nid], email);
       },
       // Un Doc de Google sale como Word: aquí, los bytes que se le pusieron (o su texto).
-      export: (id) => { const f = find(id); return { getBytes: () => signed(f.office ?? Buffer.from(f.doc ?? "")) }; },
+      export: (id) => { find(id); throw new Error("Código de respuesta: 200. Mensaje: PK"); }, // Como Google: lo que no es texto sale como error.
       update: (res, id, blob, o = {}) => {
         const f = find(id);
         if (blob && f.bytes) {
@@ -233,7 +234,7 @@ function person(email) {
     Utilities: {
       sleep: (ms) => { p.offset += ms; world.slept = (world.slept ?? 0) + ms; }, Charset: { UTF_8: "utf8" }, DigestAlgorithm: { SHA_256: "sha256", MD5: "md5" },
       computeDigest: (alg, t) => signed(Array.isArray(t) ? createHash(alg).update(unsigned(t)).digest() : createHash(alg).update(t, "utf8").digest()), base64EncodeWebSafe: (b) => Buffer.from(b).toString("base64url"),
-      base64Encode: (b) => (typeof b === "string" ? Buffer.from(b, "utf8") : unsigned(b)).toString("base64"), base64Decode: (s) => signed(Buffer.from(s, "base64")), newBlob: (bytes, type, name) => ({ bytes, type, name }), getUuid: () => crypto.randomUUID(),
+      base64Encode: (b) => (typeof b === "string" ? Buffer.from(b, "utf8") : unsigned(b)).toString("base64"), base64Decode: (s) => signed(Buffer.from(s, "base64")), newBlob: (bytes, type, name) => ({ bytes, type, name }), zip: (blobs) => ({ getBytes: () => signed(Buffer.from(zipSync(Object.fromEntries(blobs.map((b) => [b.name, typeof b.bytes === "string" ? Buffer.from(b.bytes, "utf8") : unsigned(b.bytes)]))))) }), getUuid: () => crypto.randomUUID(),
       formatDate: (d, _z, f) => { const s = ymd(d); return f === "yyyy-MM-dd" ? s.slice(0, 10) : s.slice(0, 19); },
       parseDate: (s) => new Date(s.length > 10 ? `${s}-05:00` : `${s}T05:00:00Z`),
     },
@@ -259,7 +260,7 @@ function person(email) {
         return { getBody: () => part, getHeader: () => null, getFooter: () => null, saveAndClose: () => undefined };
       },
     },
-    DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (!f?.xlsx && !f?.bytes) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx ?? f.bytes) }) }; } },
+    DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (f?.office) return { getAs: (type) => { if (type !== "application/pdf") throw new Error(`No es posible realizar la conversión a ${type}.`); return { getBytes: () => signed(f.office) }; } }; if (!f?.xlsx && !f?.bytes) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx ?? f.bytes) }) }; } },
     Drive: (() => {
       const api = driveApi(email, denied);
       return {
