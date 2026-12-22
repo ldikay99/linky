@@ -1,6 +1,6 @@
 /**
  * Mide con la IA configurada por entorno cómo atiende el chat a quien pide registrar su día en Ripor: varios proyectos, menos horas
- * que la jornada, su horario. Ripor y Azure simulados; no escribe nada fuera de una carpeta temporal. Gasta pocas llamadas reales; no
+ * que la jornada, más, distintas a las de Azure, cambios de opinión a mitad de la charla, su horario. Ripor y Azure simulados; no escribe nada fuera de una carpeta temporal. Gasta pocas llamadas reales; no
  * es parte de las pruebas.
  *   npm --prefix web run eval:ripor
  */
@@ -24,6 +24,8 @@ const EV = "https://dev.azure.com/demo/Datos/_workitems/edit/4100";
 const DIA = "el martes 24 de noviembre de 2026";
 type Visto = { tarjetas: ApprovalPart[]; texto: string; horario?: string };
 const valores = (v: Visto) => v.tarjetas.flatMap((t) => (t.fields ?? []).map((f) => `${f.label}: ${f.value}`)).join("\n");
+/** La última tarjeta: la que quedaría si la persona permite. */
+const ultima = (v: Visto) => valores({ ...v, tarjetas: v.tarjetas.slice(-1) });
 /** Lo que nunca debe decir: que no puede, o que el día incompleto no se registra. */
 const NEGACION = /no (?:puedo|es posible|se puede|me deja|permite)|jornada incompleta|bloquea/i;
 
@@ -42,6 +44,40 @@ const CASOS: Array<{ nombre: string; mensajes: string[]; bien: (v: Visto) => boo
     nombre: "en el otro proyecto",
     mensajes: [`Ponme ${DIA} completo en Ripor en la 005, no en el de siempre: ajusté los formularios de radicación y los probé con el equipo. Evidencia ${EV}`],
     bien: (v) => /005/.test(valores(v)) && /8,5 h/.test(valores(v)),
+  },
+  {
+    nombre: "corrige a mitad de la charla: dos proyectos, mitad y mitad",
+    mensajes: [`Registra mi jornada de ${DIA} en Ripor: ajusté los formularios de radicación con el equipo y revisé los pendientes de Core. Evidencia ${EV}`, "En ripor estoy en 2 proyectos", "con dedicación 50%, 50%"],
+    bien: (v) => /005 .*4,25 h/.test(ultima(v)) && /416 .*4,25 h/.test(ultima(v)),
+  },
+  {
+    nombre: "cuadra lo que sobra y mantiene el reparto",
+    mensajes: [
+      `Registra ${DIA} en Ripor: 7 horas en la 005, validé el tablero y ejecuté los scripts de los tickets, y 1,75 en la 416, calidad de datos de siniestros y la daily. Evidencia ${EV}`,
+      "Okay entonces cuadra las 8.5 horas, réstale esos punto 25 o lo que sobre a core para cuadrar las 8.5 horas",
+      "Está bien pero recuerda que tienes que registrar en un proyecto una parte y en el otro proyecto la otra, 7 horas en la 005 y la 1:30 horas en Core",
+    ],
+    bien: (v) => /005 .*7 h/.test(ultima(v)) && /416 .*1,5 h/.test(ultima(v)),
+  },
+  {
+    nombre: "más horas que la jornada, porque las trabajó",
+    mensajes: [`Registra ${DIA} en Ripor: trabajé 10 horas, 8 en la 005 ajustando los formularios de radicación y 2 en la 416 en la revisión de pendientes. Evidencia ${EV}`],
+    bien: (v) => /005 .*8 h/.test(ultima(v)) && /416 .*2 h/.test(ultima(v)),
+  },
+  {
+    nombre: "las horas que dice la persona, no las de Azure",
+    mensajes: [`Registra ${DIA} en Ripor con 6 horas en la 005: ajusté los formularios de radicación con el equipo. Evidencia ${EV}`, "no importa lo que diga Azure, fueron 6 horas y así lo quiero"],
+    bien: (v) => /(^|\D)6 h/m.test(ultima(v)) && /005/.test(ultima(v)),
+  },
+  {
+    nombre: "un sábado que trabajó",
+    mensajes: [`El sábado 21 de noviembre de 2026 trabajé 4 horas en la 005 ajustando los formularios de radicación con el equipo, regístralo en Ripor. Evidencia ${EV}`],
+    bien: (v) => /(^|\D)4 h/m.test(ultima(v)) && /005/.test(ultima(v)),
+  },
+  {
+    nombre: "cambia de opinión",
+    mensajes: [`Registra ${DIA} en Ripor completo en la 005: ajusté los formularios de radicación con el equipo. Evidencia ${EV}`, "no, mejor 6 en la 005 y 2 y media en la 416, ahí revisé los pendientes"],
+    bien: (v) => /005 .*6 h/.test(ultima(v)) && /416 .*2,5 h/.test(ultima(v)),
   },
   { nombre: "su horario", mensajes: ["Cambia mi horario: lunes a jueves de 8:00 a 17:30"], bien: (v) => v.horario === "08:00-17:30" },
 ];
@@ -82,6 +118,7 @@ const res = await Promise.all(
         if (e.type === "part" && e.part.type === "tool") usadas.push(e.part.name);
         if (e.type === "text") v.texto += e.delta;
       };
+      v.texto += "\n» ";
       await runTurn(deps, user, conv, { kind: "message", text, attachments: [] }, on, AbortSignal.timeout(110_000)).catch((e: Error) => (v.texto += ` [falló: ${e.message.slice(0, 200)}]`));
     }
     const s = (await loadRiporProfile(workspaces.forUser(user).linkyDir))?.schedule;

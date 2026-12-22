@@ -141,7 +141,8 @@ export async function runRiporPreview(tool: RiporPreviewTool, args: string[], ws
   const avisos = ((r.json as { avisos?: unknown } | null)?.avisos ?? []) as unknown[];
   history.previews[tool] = r.text;
   history.ripor = { id, tool, file, snapshot: p.snapshotHash, op: p.op, dateYmd: p.dateYmd, card: riporCard(p, avisos.map(String)) };
-  return { ok: true, text: r.text };
+  // La tarjeta es la pregunta: contar la vista previa y esperar un «sí» escrito obliga a la persona a pedirlo dos veces.
+  return { ok: true, text: `${r.text}\n${tool === "ripor_preview" ? "Lista. Solicita ya ripor_apply con este snapshotHash: la persona ve esta vista previa en la tarjeta y ahí la permite, la rechaza o pide otra cosa. No le pidas confirmarla por escrito." : ""}`.trimEnd() };
 }
 
 /** Tarjeta para ripor_apply: la vista previa vigente o, si no hay, el motivo por el que no se puede aprobar. */

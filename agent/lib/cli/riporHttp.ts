@@ -157,6 +157,9 @@ export async function riporParts(raw: unknown, a: Argv, adapter: RiporUiAdapter,
       ),
     });
   }
+  // Con un solo enlace para el día, sustenta todos los reportes: la vista previa lo muestra en cada uno.
+  const shared = [...new Set([...a.all("--evidence"), ...parts.flatMap((p) => p.fields.evidenceUrls)])];
+  if (shared.length === 1) for (const p of parts) if (!p.fields.evidenceUrls.length) p.fields.evidenceUrls = shared;
   return { parts, errors };
 }
 

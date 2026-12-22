@@ -1,6 +1,8 @@
 /** Varios proyectos de Ripor en un día: elegir el proyecto como lo dice la persona y repartir el día en una sola aprobación. */
 import { describe, expect, it } from "vitest";
 import { createMockRiporUiAdapter } from "../agent/lib/browser/adapter.js";
+import { argvHelpers } from "../agent/lib/cli/args.js";
+import { riporParts } from "../agent/lib/cli/riporHttp.js";
 import { applyRiporDay, previewRiporDay, type RiporDayPart } from "../agent/lib/ripor/day.js";
 import { catalogFromPageData } from "../agent/lib/ripor/http/reports.js";
 import { assignedOn, matchProjects, resolveProject, type RiporProjectReader } from "../agent/lib/ripor/projects.js";
@@ -73,6 +75,17 @@ describe("el día repartido en varios reportes", () => {
     expect(r.reportIds).toHaveLength(2);
     expect(new Set(seen)).toEqual(new Set([SGD.label, CORE.label]));
     expect((await adapter.listReportsForDate(DATE)).map((x) => x.hours).sort()).toEqual([1.5, 7]);
+  });
+
+  it("un solo enlace para el día sirve en todos los reportes; con dos distintos, el que falta se pide", async () => {
+    const adapter = { ...createMockRiporUiAdapter(), catalog: async () => catalogFromPageData(page), reportsForDate: async () => [] } as never;
+    const [a, b] = ["https://dev.azure.com/demo/P/_workitems/edit/1", "https://dev.azure.com/demo/P/_workitems/edit/2"];
+    const links = async (list: Array<string | undefined>, ...flags: string[]) =>
+      (await riporParts(list.map((evidencia, i) => ({ proyecto: i ? "416" : "005", horas: 2, notas: "Se revisaron los pendientes.", evidencia })), argvHelpers(["node", "linky", ...flags]), adapter, profile(), DATE)).parts.map((p) => p.fields.evidenceUrls);
+    expect(await links([a, undefined])).toEqual([[a], [a]]);
+    expect(await links([undefined, undefined], "--evidence", a)).toEqual([[a], [a]]);
+    expect(await links([a, b])).toEqual([[a], [b]]);
+    expect(await links([a, b, undefined])).toEqual([[a], [b], []]);
   });
 
   it("si suman más que la jornada no pasa; si suman menos, avisa y pasa", async () => {

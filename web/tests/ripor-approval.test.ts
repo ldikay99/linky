@@ -169,7 +169,8 @@ describe("Registro del día en Ripor desde el chat", () => {
 
   it("una tarjeta vieja no aplica la vista previa nueva: hay que aprobar la que se mostró", async () => {
     const { ctx } = await setup();
-    expect((await runTool("ripor_preview", day(TUESDAY), ctx)).ok).toBe(true);
+    // La tarjeta es la pregunta: la vista previa lista manda a pedir el permiso, no un «sí» escrito.
+    expect(await runTool("ripor_preview", day(TUESDAY), ctx)).toMatchObject({ ok: true, text: expect.stringMatching(/Solicita ya ripor_apply/) });
     const shownA = approvalCard("ripor_apply", ctx.history).shown!;
     // La persona pide un cambio y Linky arma otra vista previa (otras notas).
     expect((await runTool("ripor_preview", day(TUESDAY, { notes: `${NOTES} También se documentaron los hallazgos.` }), ctx)).ok).toBe(true);

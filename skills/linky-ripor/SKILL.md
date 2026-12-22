@@ -59,7 +59,8 @@ Solo si no hay un día reportado, o la persona pide cambiarlo:
    - Horas: la jornada (8,5 de lunes a jueves y 8 el viernes) o las que diga la persona, sumando todos los reportes del día.
      Con menos se guarda igual: dile lo que falta, que sale en `avisos`, sin frenarla.
    - Varios proyectos el mismo día: `--partes '[{"proyecto":"…","horas":N,"notas":"…","evidencia":"<url>"}, …]'`. Reparte según lo
-     que diga la persona o según la HU y las etiquetas de sus Tasks; la dedicación es una guía, no lo trabajado. Muestra todos
+     que diga la persona o según la HU y las etiquetas de sus Tasks; la dedicación es una guía, no lo trabajado. Un solo enlace
+     de evidencia sirve para todos: deja vacío el que falte. Muestra todos
      los reportes juntos: es una sola aprobación.
 6. Muestra `mostrarAlUsuario` y pide aprobación explícita.
 7. Aplica con el hash del preview aprobado:
