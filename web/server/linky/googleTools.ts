@@ -144,7 +144,21 @@ const forget = () => {
   for (const [k, v] of shown) if (Date.now() - v.at > KEEP_MS) shown.delete(k);
 };
 
+/** El plan y, si deja contenido donde lo ve gente de fuera, por qué pregunta en cualquier modo. */
 async function planFor(name: string, input: Input, ctx: Ctx): Promise<GooglePlan> {
+  const plan = await resolvePlan(name, input, ctx);
+  // Una copia sin carpeta queda junto al original: la ve quien lo ve a él.
+  const places = [...new Set(plan.acciones.flatMap((x) => (x.op === "subir" || x.op === "mover" ? [x.carpeta] : x.op === "copiar" ? [x.carpeta ?? x.archivo] : [])))];
+  if (plan.siempre || !places.length) return plan;
+  const drive = ctx.work!.automations.google()!.work.drive();
+  const access = await Promise.all(places.map((id) => drive.locate(ctx.user, id).then((f) => f.acceso, () => undefined)));
+  const open = access.filter((a) => seenOutside(a, ctx.user.email ?? ""));
+  if (!open.length) return plan;
+  const known = open.some((a) => a !== undefined);
+  return { ...plan, avisos: [...plan.avisos, known ? "Lo puede ver gente de fuera de tu empresa." : "No se pudo leer con quién está compartida la carpeta."], siempre: known ? "Queda donde lo puede ver gente de fuera de tu empresa." : "No se sabe con quién está compartida la carpeta." };
+}
+
+async function resolvePlan(name: string, input: Input, ctx: Ctx): Promise<GooglePlan> {
   const g = ctx.work?.automations.google();
   if (!g) throw expected(OFF.text, 409);
   if (name === "drive_hacer" && input.accion === "reemplazar") return planReplace(input, ctx);

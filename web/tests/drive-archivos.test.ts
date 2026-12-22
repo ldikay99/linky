@@ -149,6 +149,16 @@ describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
     const fuera = await s.minutes(googleCard("drive_hacer", { accion: "reemplazar", archivo_id: v2 }, s.ctx));
     expect(fuera.backing).toEqual({ ask: expect.stringMatching(/gente de fuera/), always: true });
     expect(fuera.summary.join(" ")).toMatch(/Lo puede ver gente de fuera de tu empresa/);
+
+    // Subir, copiar y mover: según quién ve la carpeta de destino.
+    const subir = { accion: "subir", documento: "archivo", archivo_id: v2, carpeta: link(DIA) };
+    expect((await s.minutes(googleCard("drive_hacer", subir, s.ctx))).backing).toEqual({ ask: "Cambia archivos de tu Drive." });
+    await s.g.item({ id: ANTES, title: "20261220", folder: true, parents: [AREA], owner: "alguien@otra-empresa.co" });
+    for (const input of [{ ...subir, carpeta: link(ANTES) }, { accion: "copiar", archivo: link(VIEJO), nombre: "Copia", carpeta: link(ANTES) }, { accion: "mover", archivo: link(WORD), carpeta: link(ANTES) }, { accion: "copiar", archivo: link(WORD), nombre: "Copia" }]) {
+      const card = await s.minutes(googleCard("drive_hacer", input, s.ctx));
+      expect(card.blocked, input.accion).toBeFalsy();
+      expect(card.backing, JSON.stringify(input)).toEqual({ ask: expect.stringMatching(/gente de fuera/), always: true });
+    }
   });
 
   it("quién es de fuera: otro dominio, cualquiera con el enlace o no saberlo", () => {

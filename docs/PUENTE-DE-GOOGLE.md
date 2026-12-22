@@ -202,6 +202,7 @@ Un puente de una versión anterior no inserta filas ni toca pestañas: Linky no 
   o PowerPoint.
 - **Reemplazar** el mismo archivo (enlace y permisos iguales; Drive guarda la versión anterior), solo si sigue como se trajo. En
   cualquier modo de permiso pregunta si el archivo no se trajo a la conversación o si lo puede ver gente de fuera de la empresa.
+  Lo mismo al subir, copiar o mover a una carpeta que ve gente de fuera.
   El contenido de un documento de Google no se reemplaza: la versión nueva se sube aparte.
 
 ### Drive y correo (versión 5)
