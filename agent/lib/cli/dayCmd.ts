@@ -17,10 +17,9 @@ import { loadMeetingRules } from "../calendar/meetings.js";
 import { devDay, devView } from "./devCmd.js";
 import { loadChatConfig } from "../chat/config.js";
 import { deliveredOn, myOpenTasks, renderDayMessage, type TaskLine } from "../chat/dayMessages.js";
-import { loadRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
 import { resolveAzureAccess } from "./azureCmd.js";
-import { futureDateBlocker, openRiporHttpFresh } from "./riporHttp.js";
+import { currentRiporProfile, futureDateBlocker, openRiporHttpFresh, requireRiporSetup } from "./riporHttp.js";
 import { dateArg, type Argv } from "./args.js";
 import { printJson } from "./output.js";
 import { errorLine } from "../security/redact.js";
@@ -29,7 +28,7 @@ import { workTimeZone } from "../planning/schedule.js";
 export async function runDay(a: Argv, dataDir?: string): Promise<void> {
   const dateYmd = dateArg(a);
   const errores: Record<string, string> = {};
-  const [riporProfile, chatCfg, reg] = await Promise.all([loadRiporProfile(dataDir), loadChatConfig(dataDir), loadAzureOrgs(dataDir)]);
+  const [riporProfile, chatCfg, reg] = await Promise.all([currentRiporProfile(dataDir), loadChatConfig(dataDir), loadAzureOrgs(dataDir)]);
   const orgs = a.has("--all") ? reg.orgs.map((o) => o.organizationUrl) : [a.arg("--org") ?? reg.primary];
 
   // Azure, Ripor y Calendar en paralelo: el total ≈ la parte más lenta.
@@ -58,12 +57,8 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
   })();
 
   const riporJob = (async () => {
-    if (!riporProfile?.setupComplete) {
-      errores.ripor = "Sin setup de Ripor (ripor catalog + ripor setup).";
-      return undefined;
-    }
     try {
-      const { adapter } = await openRiporHttpFresh(riporProfile);
+      const { adapter } = await openRiporHttpFresh(requireRiporSetup(riporProfile));
       return await adapter.reportsForDate(dateYmd);
     } catch (e) {
       errores.ripor = errorLine(e, 200);
@@ -136,9 +131,8 @@ export async function runDay(a: Argv, dataDir?: string): Promise<void> {
   if (googleSessionExpired) pasos.push(browserForbidden() ? "Google: conéctalo otra vez en Conectores › Google y vuelve a pedir el día." : "Google: la sesión venció. Ejecuta `npm run linky -- google login` y vuelve a pedir el día.");
   if (faltaron.length) pasos.push(`Día parcial: falta ${faltaron.join(", ")} (detalle en errores). Lo demás sí cargó.`);
   if (calendar?.aviso) pasos.push(calendar.aviso);
-  if (!reg.orgs.length || !riporProfile?.setupComplete) {
-    pasos.push("Falta el onboarding: `npm run linky -- doctor` muestra cada paso pendiente y cómo resolverlo.");
-  }
+  const sinConectar = [...(reg.orgs.length ? [] : ["Azure"]), ...(riporProfile?.setupComplete ? [] : ["Ripor"])];
+  if (sinConectar.length) pasos.push(`Falta conectar ${sinConectar.join(" y ")}: \`npm run linky -- doctor\` dice cómo.`);
   const future = futureDateBlocker(dateYmd);
   if (future) pasos.push(future);
   else if (!workday) pasos.push(holidays.length ? `Festivo (${holidays.join(", ")}): no reportar Ripor.` : "Fin de semana: no reportar Ripor.");

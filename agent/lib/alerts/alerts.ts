@@ -31,7 +31,7 @@ export function buildAlerts(input: {
     out.push({ nivel: "alta", area: "azure", mensaje: "Azure DevOps no está conectado.", accion: "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary" });
   }
   if (input.sinConfigurar?.includes("ripor")) {
-    out.push({ nivel: "alta", area: "ripor", mensaje: "Ripor no está configurado.", accion: "npm run linky -- ripor login → ripor catalog --from-date <día ya reportado> → ripor setup" });
+    out.push({ nivel: "alta", area: "ripor", mensaje: "Ripor no está conectado, o no tienes un día reportado de dónde tomar tu proyecto de área.", accion: "npm run linky -- ripor login (sin reportes: ripor catalog → ripor setup)" });
   }
   const r = input.ripor;
   if (r) {

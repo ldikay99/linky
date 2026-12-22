@@ -151,7 +151,7 @@ export async function crearMundo(opts: Opciones): Promise<Mundo> {
       return { ok: r.code === 0, code: r.code, json: parse(r.stdout), text };
     };
 
-    // La persona conecta Azure con su PAT (entrada de un solo uso) y Ripor con su sesión, como en el onboarding.
+    // La persona conecta Azure con su PAT (entrada de un solo uso) y Ripor con su sesión.
     const conectar = await runCli(["azure", "connect", "--org", ORG, "--primary"], CLI_TIMEOUT, { env: { ...env, LINKY_AZURE_PAT_INPUT: pat } });
     expect(conectar.code, conectar.stdout + conectar.stderr).toBe(0);
     const login = await runCli(["ripor", "login", "--paste"], CLI_TIMEOUT, { env: { ...env, LINKY_RIPOR_SESSION_INPUT: `cookie: _ga=GA1.1; ${RIPOR_AUTH_COOKIE}=${cookie}` } });

@@ -412,7 +412,7 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
     const note = nonBusinessDayNote(startYmd, "La fecha de inicio", ctx.extraHolidays);
     if (note) avisos.push(note);
   }
-  const assignee = req.assignedTo ?? ctx.profile?.responsibility.assignedEmail ?? ctx.profile?.responsibility.assignedDisplayName ?? ctx.profile?.azure.identityEmail ?? ctx.profile?.azure.identityDisplayName;
+  const assignee = req.assignedTo ?? ctx.profile?.azure.identity?.uniqueName ?? ctx.profile?.azure.identity?.displayName;
   const scope = writeScope();
   if (scope?.role === "usuario") {
     // Rol usuario: sus Tasks van asignadas a su usuario de Azure (el de la credencial), nunca a otra persona.

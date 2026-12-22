@@ -1,17 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { createEmptyProfile } from "../agent/lib/profile/store.js";
 import { validateDayCoverage } from "../agent/lib/planning/coverage.js";
-import { interpretAmbiguousWorkweekText } from "../agent/lib/planning/scheduleParse.js";
 import { applyPlanningMargin } from "../agent/lib/planning/estimates.js";
 
-describe("coverage and schedule interpretation", () => {
-  it("interpreta texto ambiguo lun-vie + viernes", () => {
-    const r = interpretAmbiguousWorkweekText("lunes a viernes 8:30–18 y viernes 8–17");
-    expect(r.interpretation.mondayToThursday).toEqual({ start: "08:30", end: "18:00" });
-    expect(r.interpretation.friday).toEqual({ start: "08:00", end: "17:00" });
-    expect(r.needsConfirmation).toBe(true);
-  });
-
+describe("cobertura de la jornada", () => {
   it("reporta huecos sin inventar actividades", () => {
     const profile = createEmptyProfile({
       azure: { organizationUrl: "https://dev.azure.com/ExampleOrg", project: "Example Project", defaultTags: [] },
@@ -20,11 +12,9 @@ describe("coverage and schedule interpretation", () => {
         timezone: "America/Bogota",
         mondayToThursday: { start: "08:30", end: "18:00" },
         friday: { start: "08:00", end: "17:00" },
-        lunchAsked: true,
         lunchMinutes: 60,
         lunchStart: "12:00",
         lunchEnd: "13:00",
-        scheduleInterpretationConfirmed: true,
         holidays: [],
         absences: [],
       },

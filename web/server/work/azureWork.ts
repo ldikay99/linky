@@ -3,9 +3,10 @@
  * dueña. Aplicar exige la huella de la vista previa, como en el panel.
  */
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { loadAzureOrgs } from "../../../agent/lib/azure/orgs.js";
+import { profileReady } from "../../../agent/lib/profile/auto.js";
 import { loadProfile } from "../../../agent/lib/profile/store.js";
 import type { AzureApplied, AzureDetail, AzureRow } from "../../shared/protocol.js";
 import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
@@ -27,31 +28,66 @@ export const DANINO = `${NO_SALIO} ${SI_ES_ERROR}`;
 /** Azure simulado (pruebas): ni organización ni perfil hacen falta. El CLI hereda el entorno del servidor, así que cuenta el de los dos. */
 const simulated = (ws: Workspace) => (ws.env.LINKY_AZURE_MODE ?? process.env.LINKY_AZURE_MODE) === "mock";
 
+const BAD_TOKEN = "Tu token de Azure no funciona (venció, lo revocaron o le faltan permisos): conéctalo de nuevo en Conectores.";
+/** Lo que responde el CLI cuando el problema es el token y no Azure (ver agent/lib/azure/client.ts y access.ts). */
+const isBadToken = (text: string) => /AZURE_AUTH_INVALID|credencial no válida|ya no funciona|Sin acceso a|HTTP 40[13]/i.test(text);
+/** Cada cuánto se vuelve a mirar por detrás un perfil que no se pudo armar. */
+const RETRY_MS = 10 * 60_000;
+
 export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace, uso?: Uso) {
+  /** Por persona: lo último que se supo al armar su perfil. `rev`: su lista de organizaciones; al reconectar cambia y se mira otra vez. */
+  const seen = new Map<string, { at: number; rev: number; run: Promise<string | null>; problem: string | null }>();
+
+  /** Arma el perfil con lo que lee el token. Solo un token que no sirve es un problema: si Azure no contesta, se sigue. */
+  function repair(user: UserRow, ws: Workspace, rev: number): Promise<string | null> {
+    const run = cli(ws, ["profile"], { timeoutMs: 120_000 }).then((r) => (!r.ok && isBadToken(r.text) ? BAD_TOKEN : null), () => null);
+    const entry = { at: Date.now(), rev, run, problem: seen.get(user.id)?.rev === rev ? seen.get(user.id)!.problem : null };
+    seen.set(user.id, entry);
+    return run.then((problem) => (entry.problem = problem));
+  }
+  /** Lo último que se supo con estas organizaciones; `fresh`, si es reciente. */
+  async function known(user: UserRow, ws: Workspace) {
+    const rev = await stat(path.join(ws.linkyDir, "azure-orgs.json")).then((s) => s.mtimeMs, () => 0);
+    const last = seen.get(user.id)?.rev === rev ? seen.get(user.id)! : null;
+    return { rev, last, fresh: last && Date.now() - last.at < RETRY_MS ? last : null };
+  }
+
   return {
     /**
-     * Lo que falta para escribir en Azure con la credencial de la persona, sin llamar a Azure ni a ningún modelo: una
-     * organización conectada y la configuración inicial con su proyecto. null: nada.
+     * Lo que impide usar Azure con la credencial de la persona: que no lo haya conectado o que su token no funcione. null:
+     * nada. Si aún no tiene perfil, se arma en ese momento. `wait` false: responde con lo que ya se sabe y lo arma por detrás.
      */
-    async missing(user: UserRow): Promise<string | null> {
+    async missing(user: UserRow, wait = true): Promise<string | null> {
       const ws = workspaceFor(user);
       if (simulated(ws)) return null;
-      const [orgs, profile] = await Promise.all([loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] })), loadProfile(ws.linkyDir).catch(() => null)]);
+      const orgs = await loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] }));
       if (!orgs.orgs.length) return "No has conectado Azure: conéctalo en Conectores.";
-      if (!profile?.azure.project?.trim()) return "Falta tu configuración inicial de Azure (el proyecto donde trabajas): complétala en Conectores.";
-      return null;
+      if (await profileReady(ws.linkyDir).catch(() => false)) return null;
+      const { rev, last, fresh } = await known(user, ws);
+      if (wait) return fresh && !fresh.problem ? fresh.run : repair(user, ws, rev);
+      if (!fresh) void repair(user, ws, rev);
+      return last?.problem ?? null;
     },
     /** ¿Tiene en Linky una credencial de Azure con la que leer? */
     async reads(user: UserRow): Promise<boolean> {
       const ws = workspaceFor(user);
       return simulated(ws) || (await loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] }))).orgs.length > 0;
     },
-    /** Cómo aparece la persona en Azure según lo que ella misma configuró en Linky (su correo o su nombre de Azure). */
+    /**
+     * Quién es la persona en Azure según su token; si su perfil aún no lo tiene, se lee en ese momento. Lo que ella edita
+     * (su nombre) no cuenta: no es una identidad.
+     */
     async ownAccount(user: UserRow): Promise<string[]> {
       const ws = workspaceFor(user);
       if (simulated(ws)) return [];
-      const p = await loadProfile(ws.linkyDir).catch(() => null);
-      return [p?.responsibility.assignedEmail, p?.azure.identityEmail, p?.responsibility.assignedDisplayName, p?.azure.identityDisplayName].filter((x): x is string => Boolean(x?.trim()));
+      const identity = () => loadProfile(ws.linkyDir).then((p) => p?.azure.identity, () => undefined);
+      let me = await identity();
+      if (!me && (await this.reads(user))) {
+        const { rev, fresh } = await known(user, ws);
+        await (fresh?.run ?? repair(user, ws, rev));
+        me = await identity();
+      }
+      return [me?.uniqueName, me?.displayName].filter((x): x is string => Boolean(x?.trim()));
     },
     /** El texto de una propuesta, antes de aplicarla. Sin poder leerla o revisarla, no se aplica sola. */
     async check(user: UserRow, file: string, consulta = true): Promise<Revision> {

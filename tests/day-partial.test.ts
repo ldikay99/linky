@@ -22,9 +22,10 @@ vi.mock("../agent/lib/azure/activity.js", () => ({
 }));
 vi.mock("../agent/lib/chat/dayMessages.js", () => ({ myOpenTasks: async () => [], deliveredOn: async () => [], renderDayMessage: () => "" }));
 vi.mock("../agent/lib/chat/config.js", () => ({ loadChatConfig: async () => null }));
-vi.mock("../agent/lib/ripor/profileStore.js", () => ({ loadRiporProfile: async () => ({ setupComplete: true }) }));
 vi.mock("../agent/lib/cli/riporHttp.js", () => ({
   futureDateBlocker: () => undefined,
+  currentRiporProfile: async () => ({ setupComplete: true }),
+  requireRiporSetup: (p: unknown) => p,
   openRiporHttpFresh: async () => ({ adapter: { reportsForDate: async () => [{ id: 1, hours: 4, description: "Avance", evidence: "x" }] } }),
 }));
 vi.mock("../agent/lib/cli/devCmd.js", async (original) => ({ ...(await original<typeof import("../agent/lib/cli/devCmd.js")>()), devDay: async () => ({ commits: [], prs: [], errores: [] }) }));

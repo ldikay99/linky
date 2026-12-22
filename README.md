@@ -52,7 +52,7 @@ Linky tiene un solo núcleo, el **CLI** (`agent/lib/cli/main.ts`), y tres formas
 | **Web** | El área, desde el navegador (chat con su propio proveedor de IA) | El servidor web ejecuta el CLI por persona; las escrituras se permiten con la tarjeta **Permitir / No permitir**, según el modo de la persona |
 
 El CLI y el MCP exponen lo mismo: cada comando tiene su herramienta MCP, salvo los inicios de sesión con navegador
-visible o entrada oculta y la configuración inicial (`CLI_ONLY` en `agent/lib/cli/commands.ts`). La prueba
+visible o entrada oculta y lo que se elige una vez (`CLI_ONLY` en `agent/lib/cli/commands.ts`). La prueba
 `tests/cli-contract.test.ts` verifica esa paridad.
 
 Toda escritura sigue el mismo flujo: **preview** (lo que se enviará, con un hash) → la persona lo revisa → **apply**
@@ -107,23 +107,21 @@ carpeta, el cliente detecta el servidor `linky` y pide aprobarlo una vez. Si el 
 `npm run linky -- mcp-config` imprime la configuración para registrarlo. El servidor también arranca con
 `npm run mcp` o `npm run linky -- mcp`.
 
-El asistente sigue [AGENTS.md](AGENTS.md) (onboarding, uso diario y reglas) y las skills de `skills/`.
+El asistente sigue [AGENTS.md](AGENTS.md) (primeros pasos, uso diario y reglas) y las skills de `skills/`.
 
 ### Sin asistente
 
-La configuración inicial, en el orden de [AGENTS.md](AGENTS.md#onboarding):
+Conecta tus cuentas, en el orden de [AGENTS.md](AGENTS.md#primeros-pasos). No hay nada que responder:
 
 ```bash
-npm run linky -- azure connect --org https://dev.azure.com/<org> --primary   # pide el PAT con entrada oculta
-npm run linky -- onboarding --answers <respuestas.json>                       # perfil de la persona
+npm run linky -- azure connect --org https://dev.azure.com/<org> --primary   # pide el PAT con entrada oculta y arma tu perfil
 npm run linky -- google login                                                 # Calendar, Gmail, Chat y Ripor con Google
-npm run linky -- ripor login
-npm run linky -- ripor catalog --recent                                      # lo de tu último día reportado
-npm run linky -- ripor setup --answers <archivo que imprime catalog> --project "<proyecto de área>" --transporte "<transporte>"
+npm run linky -- ripor login                                                  # toma proyecto, tarea y transporte de tu último día reportado
 npm run linky -- doctor                                                       # estado y arreglo de cada problema
 ```
 
-Ejemplos de respuestas en `examples/synthetic/`. `npm run linky -- welcome` muestra el logo y estos pasos:
+`npm run linky -- profile` muestra lo que Linky sabe de ti y `profile --set '<json>'` lo corrige. Sin un día reportado en Ripor,
+lo eliges con `ripor catalog` y `ripor setup`. `npm run linky -- welcome` muestra el logo y estos pasos:
 
 <p align="center">
   <img src="docs/assets/cli-welcome.png" alt="Salida de npm run linky -- welcome en una terminal" width="640">
@@ -142,6 +140,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `reminders [--date] [--include-today]` | `linky_reminders` | Días laborables del mes por registrar (Ripor incompleto o Azure sin cuadrar) y el texto del recordatorio; solo lectura, para programarlo ([Manual de uso](docs/MANUAL-DE-USO.md#recordatorios-del-registro-diario)) |
 | `cleanup` | `linky_cleanup` | Cierra navegadores huérfanos del perfil de Linky |
 | `status` | `linky_status` | Perfil configurado, PAT presente (nunca su valor), recordatorio de vencimiento |
+| `profile [--deduce] [--set '<json>']` | `linky_profile` | Tu perfil, armado desde Azure: `--deduce` lo vuelve a leer y dice qué proyectos y etiquetas hay; `--set` corrige `proyecto`, `nombre`, `etiqueta`, `ocupacion`, `contexto` u `horario`, y eso ya no cambia solo |
 | `secrets audit [--limit N]` | `secrets_audit` | Últimos accesos a secretos, sin valores |
 | `plan --day <json>` | `azure_day_plan` | Plan del día sin escribir |
 | `preview --day <json>` | `azure_day_preview` | Preview de las HU y Tasks del día |
@@ -196,7 +195,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 Solo CLI (inicio de sesión o configuración): `azure connect|login|use|expires|logout`, `ripor login|logout|catalog|setup`,
 `calendar connect|disconnect` (dirección secreta iCal: Calendar sin navegador), `google login|logout`,
 `google connect|disconnect` («Continuar con Google» de la web), `chat login|disconnect|template`, `dev scan|remove` (scan: carpetas locales, solo para repos fuera de Azure),
-`onboarding` (con `--deduce`, lo que se sabe de la persona por su Azure, sin guardar nada), `browser setup|status`, `mcp`, `mcp-config`.
+`browser setup|status`, `mcp`, `mcp-config`.
 
 `--org` acepta la dirección de la organización, su nombre o su etiqueta; `--project`, el nombre o una parte única de él; `--date`,
 YYYY-MM-DD, DD/MM/YYYY, «hoy», «ayer» o un día de la semana («el lunes»: el último que pasó). Las herramientas MCP igual, y los ids
@@ -262,11 +261,11 @@ Detalle: [datos sensibles, cifrado y borrado](docs/DATOS-SENSIBLES.md), [roles y
 
 | Documento | Contenido |
 |---|---|
-| [docs/ARRANQUE-AREA.md](docs/ARRANQUE-AREA.md) | Primer registro de cada persona del área: requisitos, instalación, onboarding, primer día, si `doctor` marca algo, e invitación para el chat |
+| [docs/ARRANQUE-AREA.md](docs/ARRANQUE-AREA.md) | Primer registro de cada persona del área: requisitos, instalación, primeros pasos, primer día, si `doctor` marca algo, e invitación para el chat |
 | [docs/MANUAL-DE-USO.md](docs/MANUAL-DE-USO.md) | Manual para las personas del área: primer ingreso, conectar, registrar el día, aprobar, preguntas frecuentes |
 | [docs/GUIA-DE-ADMINISTRACION.md](docs/GUIA-DE-ADMINISTRACION.md) | Instalación en el servidor, cuentas, roles, secretos, actualizaciones, seguridad, respaldos y monitoreo |
 | [docs/SOPORTE.md](docs/SOPORTE.md) | Procedimiento de soporte: cómo reportar, diagnóstico, problemas comunes, escalamiento y tiempos |
-| [AGENTS.md](AGENTS.md) | Instrucciones para el asistente: onboarding, uso diario, reglas |
+| [AGENTS.md](AGENTS.md) | Instrucciones para el asistente: primeros pasos, uso diario, reglas |
 | [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md) | Componentes, flujo de datos, módulos, despliegue |
 | [docs/FUENTES-DE-DATOS.md](docs/FUENTES-DE-DATOS.md) | Qué lee, escribe y guarda Linky de cada servicio |
 | [docs/DATOS-SENSIBLES.md](docs/DATOS-SENSIBLES.md) | Clasificación, cifrado, retención y borrado |

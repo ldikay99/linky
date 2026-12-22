@@ -127,7 +127,6 @@ export async function world(day: string, previousDay: string, opts: { overrides?
   });
   const admin = await bootstrapAdmin(a);
   const { browser: person, user } = await addMember(a, admin, ME.mail, ME.displayName);
-  await a.store.updateUser(user.id, { onboarded: true });
 
   // Azure: la persona conecta su organización con su PAT desde Conectores (queda en su bóveda cifrada).
   const connected = await person.req("POST", "/api/connectors/azure", { organizationUrl: ORG, pat, primary: true });

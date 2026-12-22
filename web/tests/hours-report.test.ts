@@ -176,12 +176,12 @@ describe.each(BACKENDS)("informe de horas del sprint (%s)", (backend) => {
 
   it("si Ripor no cargó, el informe sale con Azure y el motivo en palabras para la persona", async () => {
     const t = await setup();
-    const partial = { ...cliJson({ azure: { "2026-11-30": 8.5 }, ripor: {} }), fuentes: { azure: true, ripor: false }, errores: { ripor: "Falta ripor setup: npm run linky -- ripor login" }, avisos: ["Sin Ripor no se puede comparar con Azure: Falta ripor setup."] };
+    const partial = { ...cliJson({ azure: { "2026-11-30": 8.5 }, ripor: {} }), fuentes: { azure: true, ripor: false }, errores: { ripor: "Falta el proyecto de área de Ripor: npm run linky -- ripor login" }, avisos: ["Sin Ripor no se puede comparar con Azure: Falta ripor setup."] };
     partial.dias = buildHoursReport({ start: SPRINT.inicio, finish: SPRINT.fin, todayYmd: "2026-12-04", azureByDay: { "2026-11-30": 8.5 }, riporByDay: null }).dias;
     t.answers.set(t.ana.user.id, () => ok(partial));
     const mine = (await t.ana.browser.req("GET", "/api/reports/hours")).body as unknown as HoursPerson;
     expect(mine.report!.fuentes).toEqual({ azure: true, ripor: false });
-    expect(mine.report!.errores!.ripor).toBe("Falta ripor setup");
+    expect(mine.report!.errores!.ripor).toBe("Falta el proyecto de área de Ripor");
     expect(mine.report!.dias[0]).toMatchObject({ azure: 8.5, ripor: null, diferencia: null, estado: "sin_lectura" });
   });
 

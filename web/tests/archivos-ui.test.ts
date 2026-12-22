@@ -84,7 +84,6 @@ describe("archivos desde la interfaz (navegador sin ventana)", () => {
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
     const { user } = await addMember(a, admin, "jonathan.contreras@ejemplo.com", "Jonathan Contreras");
-    await a.store.updateUser(user.id, { onboarded: true });
     wsOf.dir = a.workspaces.forUser((await a.store.userById(user.id))!).scratchDir;
 
     const context = await ui!.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1280, height: 900 } });

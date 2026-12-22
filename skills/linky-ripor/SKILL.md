@@ -24,17 +24,19 @@ técnico en `docs/REFERENCIA-RIPOR.md`.
 
 ## Configuración (una vez)
 
-1. `npm run linky -- ripor login`
-2. `npm run linky -- ripor catalog --recent` (o `--from-date <YYYY-MM-DD>`): IDs exactos de proyecto,
-   tarea y transporte, guardados en `ripor-setup-answers.json`. Sin reporte previo: `ripor catalog` (heurístico) y
-   confirmar con la persona.
-3. Pregunta y confirma (nunca copies valores de otra persona ni de ejemplos):
+`npm run linky -- ripor login` basta: el proyecto de área, la tarea y el transporte se toman del último día reportado.
+
+Solo si no hay un día reportado, o la persona pide cambiarlo:
+
+1. `npm run linky -- ripor catalog --recent` (o `--from-date <YYYY-MM-DD>`; sin reporte previo, `ripor catalog`): IDs exactos de
+   proyecto, tarea y transporte, guardados en `ripor-setup-answers.json`.
+2. Que elija (nunca copies valores de otra persona ni de ejemplos):
    - **Proyecto de área** de Ripor (el de su área o contrato), distinto de los proyectos de Azure.
    - **Tarea**: "Tarea Personalizada" salvo que pida otra.
    - **Transporte por defecto**: 🚗 Vehículo particular · 🏍️ Moto particular · 🚌 Transporte público · 🚲 Bicicleta ·
      🛴 Patineta eléctrica · 🚶 Caminata · 🚗 Carro Compartido · 📱 Apps de movilidad (Uber, Picap, etc.) ·
      🏠 Trabajo Remoto. Usa el texto exacto en `--transporte`.
-4. `npm run linky -- ripor setup --answers <ripor-setup-answers.json> --project "<proyecto>" --transporte "<transporte>" [--task "<tarea>"]`
+3. `npm run linky -- ripor setup --answers <ripor-setup-answers.json> --project "<proyecto>" --transporte "<transporte>" [--task "<tarea>"]`
 
 ## Registro diario
 

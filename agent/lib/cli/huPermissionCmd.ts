@@ -12,13 +12,13 @@ import { defaultProject, resolveProjectName } from "../azure/explore.js";
 import { createAzureReader } from "../azure/http.js";
 import { checkHuCreate, grantHu, loadHuGrants, revokeHu } from "../azure/huPermission.js";
 import { canCreateHu, huPlaceIn, writeScope } from "../azure/scope.js";
-import { loadProfile } from "../profile/store.js";
+import { profileOrNull } from "../profile/auto.js";
 import type { Argv } from "./args.js";
 import { LinkyError, printJson } from "./output.js";
 
 export async function runHuPermission(a: Argv, dataDir?: string): Promise<void> {
   const mock = a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock";
-  const profile = await loadProfile(dataDir);
+  const profile = await profileOrNull(dataDir, { mock });
   const grants = await loadHuGrants(dataDir);
   const scope = writeScope();
   const acc = mock ? { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: mockAzure().fetch } : await resolveAzureAccess({ org: a.arg("--org"), dataDir });

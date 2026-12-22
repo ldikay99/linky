@@ -39,7 +39,6 @@ describe("Google, hojas, Ripor y Chat en la interfaz", () => {
     const admin = await bootstrapAdmin(a, ADMIN);
     const { user: jefe } = await addMember(a, admin, LIDER, "Persona Líder", "203.0.113.12", { role: "lider" });
     const { user: ana } = await addMember(a, admin, ANA, "Ana Pérez", "203.0.113.13", { leaderId: jefe.id });
-    for (const email of [ADMIN, LIDER, ANA]) await a.store.updateUser((await a.store.userByEmail(email))!.id, { onboarded: true });
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     // Los minutos pasan para quien ya conectó.

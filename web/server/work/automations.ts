@@ -173,7 +173,7 @@ const team = (p?: string) => /^equipo$/i.test(p ?? "");
 const writesAzure = (s: Step) => STEP_KINDS[s.tipo].escribe === "azure";
 /** Disparadores que corren solos al pasar algo (en Azure, en Google Chat o en Google). */
 const EVENT = new Set(["cambio", "nueva", "regla", "chat", "archivo", "correo"]);
-/** Escribe en Azure, atiende solicitudes o la dispara algo de Azure: necesita Azure conectado y su configuración inicial. */
+/** Escribe en Azure, atiende solicitudes o la dispara algo de Azure: necesita Azure conectado. */
 const usesAzure = (b: Pick<AutomationInput, "cuando" | "pasos">) => ["cambio", "nueva", "regla"].includes(b.cuando.tipo) || b.pasos.some((p) => writesAzure(p) || p.tipo === "solicitud");
 /** Cuántas cosas nuevas (archivos que cambiaron, correos que llegaron) corren en una pasada, y cuántos correos vistos se recuerdan. */
 const MAX_EVENTS = 5, KEEP_MAILS = 300;
@@ -1961,7 +1961,7 @@ export function createAutomations(deps: AutomationDeps) {
     const out: AutomationProblem[] = [];
     const w = a.cuando;
     if (usesAzure(a)) {
-      const m = await azure.missing(user).catch(() => null);
+      const m = await azure.missing(user, false).catch(() => null);
       if (m) out.push({ texto: m, arreglo: "azure" });
     }
     const SHEET_STEPS = new Set(["hoja", "hoja_leer", "hoja_fila", "pestana", "plan", "pestanas"]);
@@ -2042,7 +2042,7 @@ export function createAutomations(deps: AutomationDeps) {
     const text = [run.porque ?? "", ...run.detalle, ...pasos.flatMap((p) => p.lineas)].join(" ");
     const rules: Array<[RegExp, string]> = [
       [/No se supo si quedó/i, "Google no confirmó: mira en Drive, en tu correo o en el espacio si quedó antes de repetirla. Si la ejecutas otra vez hoy, lo que ya quedó no se duplica."],
-      [/No has conectado Azure|configuración inicial/i, "Conecta Azure y completa tu configuración inicial en Conectores; después ejecútala otra vez."],
+      [/No has conectado Azure|token de Azure/i, "Conecta Azure con un token que funcione en Conectores; después ejecútala otra vez."],
       [/Google no respondió|puente de Google|cuenta de Google no está conectada/i, "Google no estaba disponible: revisa que tu Google siga conectado (Conectores › Google) y ejecútala otra vez."],
       [/espacio de Google Chat conectado|cuenta del área para Google Chat/i, "Conecta el espacio de Google Chat en Conectores (la cuenta del área la conecta el admin o un líder)."],
       [/no es un enlace de Drive|no es una carpeta|No puedes agregar archivos|Falta la carpeta|No encontré «/i, "Cambia la carpeta o el archivo del paso por un enlace de Drive donde puedas agregar archivos."],

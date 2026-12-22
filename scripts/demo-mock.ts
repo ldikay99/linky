@@ -6,19 +6,16 @@ import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createMockAzureClient } from "../agent/lib/azure/client.js";
-import { runOnboarding } from "../agent/lib/onboarding/wizard.js";
 import { buildDayPlan } from "../agent/lib/planning/day.js";
 import { previewDayChanges } from "../agent/lib/apply/preview.js";
 import { applyPreview } from "../agent/lib/apply/apply.js";
 import { writeDayMessageDrafts } from "../agent/lib/messaging/drafts.js";
-import { loadProfile } from "../agent/lib/profile/store.js";
-import { createFakeSecretStore } from "../agent/lib/security/secretStore.js";
+import { createEmptyProfile, loadProfile, saveProfile } from "../agent/lib/profile/store.js";
 
 async function main() {
   const dataDir = await mkdtemp(path.join(tmpdir(), "linky-demo-"));
   // Datos de la demo en un temporal que se borra al salir (también si falla).
   process.once("exit", () => rmSync(dataDir, { recursive: true, force: true }));
-  const fakeSecrets = createFakeSecretStore();
   const { client, state } = createMockAzureClient();
   const hu = await client.createWorkItem("User Story", [
     { op: "add", path: "/fields/System.Title", value: "HU seed" },
@@ -28,29 +25,14 @@ async function main() {
     { op: "add", path: "/fields/System.State", value: "In Progress" },
   ]);
 
-  await runOnboarding(
-    {
-      organizationUrl: "https://dev.azure.com/ExampleOrg",
-      project: "Example Project",
-      occupation: "Ingeniero de datos",
-      projectContext: "Demo pipelines sintéticos",
-      assignedDisplayName: "Persona Demo",
-      responsibleTag: "DEMO-TAG",
-      lunchMinutes: 60,
-      confirmScheduleInterpretation: true,
-      pat: "synthetic-pat-not-real-demo",
-      patCreatedOn: "2026-10-01",
-      patExpiresOn: "2027-06-01",
-      deviceTimeZone: "America/Bogota",
-      confirmDeviceTimeZone: true,
-      scopeChoice: "work_items_rw",
-      defaultTags: ["DEMO TAG"],
+  await saveProfile(
+    createEmptyProfile({
+      azure: { organizationUrl: "https://dev.azure.com/ExampleOrg", project: "Example Project", defaultTags: ["DEMO TAG"] },
+      workContext: { occupation: "Ingeniero de datos", projectContext: "Demo pipelines sintéticos" },
+      responsibility: { assignedDisplayName: "Persona Demo", responsibleTag: "DEMO-TAG" },
       huCreation: "leader_or_third_party_only",
-      taskDelivery: "same_user",
-      taskClose: "ask_each_time",
-      huClose: "leader_or_third_party",
-    },
-    { dataDir, createClient: () => client, secretStore: fakeSecrets, nowMs: Date.parse("2026-11-05T15:00:00.000Z") },
+    }),
+    dataDir,
   );
 
   const profile = (await loadProfile(dataDir))!;
@@ -106,8 +88,6 @@ async function main() {
     applied,
     drafts: drafts.map((d) => ({ kind: d.kind, filePath: d.filePath })),
     itemCount: state.items.size,
-    secretDumpHasPat: Object.values(fakeSecrets.dump()).some((v) => v.includes("synthetic-pat")),
-    profileHasPat: JSON.stringify(profile).includes("synthetic-pat"),
   };
   await writeFile(path.join(dataDir, "demo-report.json"), JSON.stringify(out, null, 2));
   console.log(JSON.stringify(out, null, 2));

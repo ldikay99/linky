@@ -80,17 +80,22 @@ describe("informe de horas del sprint con el CLI real y Azure y Ripor simulados"
   );
 
   it(
-    "si Ripor no está configurado el informe sale con Azure, dice por qué y no inventa diferencias",
+    "sin perfil de Ripor se arma con el último día reportado; si no hay ninguno, el informe sale con Azure, dice por qué y no inventa diferencias",
     async () => {
       const w = await sprintWorld();
       const { rm } = await import("node:fs/promises");
       const { join } = await import("node:path");
       const user = (await w.a.store.userByEmail(ME.mail))!;
-      await rm(join(w.a.workspaces.forUser(user).linkyDir, "ripor-profile.json"), { force: true });
+      const forget = () => rm(join(w.a.workspaces.forUser(user).linkyDir, "ripor-profile.json"), { force: true });
+      await forget();
+      const alone = (await w.person.req("GET", "/api/reports/hours?sprint=Sprint%2011&force=1")).body as unknown as HoursPerson;
+      expect(alone.report!.fuentes).toEqual({ azure: true, ripor: true });
+      await forget();
+      w.ripor.reports.length = 0;
       const r = (await w.person.req("GET", "/api/reports/hours?sprint=Sprint%2011&force=1")).body as unknown as HoursPerson;
       expect(r.status).toBe("ok");
       expect(r.report!.fuentes).toEqual({ azure: true, ripor: false });
-      expect(r.report!.errores!.ripor).toMatch(/Falta ripor setup/);
+      expect(r.report!.errores!.ripor).toMatch(/Falta el proyecto de área de Ripor/);
       expect(r.report!.totales.azure).toBe(52.5);
       expect(r.report!.dias.find((d) => d.fecha === "2026-11-23")).toMatchObject({ estado: "sin_lectura", ripor: null, diferencia: null });
       assertNoRealNetwork(w);

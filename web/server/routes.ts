@@ -39,7 +39,7 @@ import { registerGoogleRoutes } from "./google.js";
 import { createKeepRipor } from "./puente/keepRipor.js";
 import { registerPuente, type Google } from "./puente/index.js";
 import { BRIDGE_URL, type PuenteLimits } from "./puente/puente.js";
-import { registerOnboardingRoutes } from "./onboarding.js";
+import { registerProfileRoutes } from "./linky/profile.js";
 import { registerReportRoutes } from "./reports.js";
 import { createTeamReview } from "./review.js";
 import { createGoogleChat } from "./work/googleChat.js";
@@ -205,7 +205,6 @@ export function registerRoutes(
       csrf: req.csrf!,
       ai: ai.status,
       stt: ai.dictation ?? (ai.transcriber ? "server" : "browser"),
-      onboarded: u.onboarded,
       tenancy: config.tenancy,
       maxUploadMb: maxMb,
       interactiveLogin: windowLogin(u),
@@ -236,11 +235,6 @@ export function registerRoutes(
     const body = parse(Schemas.myTeam, req.body, reply);
     if (!body) return;
     await work.people.requests.confirm(user(req), (req.params as { id: string }).id, body.esDeMiEquipo);
-    return { ok: true };
-  });
-
-  app.post("/api/onboarding/complete", async (req) => {
-    await store.updateUser(user(req).id, { onboarded: true });
     return { ok: true };
   });
 
@@ -794,8 +788,8 @@ export function registerRoutes(
   });
   registerGoogleRoutes(app, { config, store, workspaces, connectors });
 
-  // ---- configuración inicial
-  registerOnboardingRoutes(app, { store, workspaces, connectors });
+  // ---- lo que Linky deduce de la persona, para verlo y corregirlo en cada conector
+  registerProfileRoutes(app, { store, workspaces, connectors });
 
   // ---- recordatorios del registro diario
   registerReminderRoutes(app, { store, reminders });

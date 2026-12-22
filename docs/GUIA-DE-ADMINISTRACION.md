@@ -358,7 +358,7 @@ En **Inteligencia artificial**, debajo del consumo:
 
 **Personas → Incorporación** muestra, arriba, cuántas personas tienen la incorporación completa y, abajo, una fila por
 persona activa: Azure DevOps, Google, Ripor y Chat (opcional) conectados o no, si ya hizo su primer registro, si recibe
-recordatorios y el siguiente paso. Una persona está completa con su cuenta activa, Azure (con su configuración inicial),
+recordatorios y el siguiente paso. Una persona está completa con su cuenta activa, Azure,
 Google y Ripor conectados, el primer registro hecho y los recordatorios activos. El primer registro es haber aprobado
 alguna escritura o tener historial de recordatorios. Las herramientas se leen con el diagnóstico de cada persona
 (**Actualizar** lo repite); solo ves estados, nunca tokens, sesiones ni el contenido de sus registros. Cada consulta

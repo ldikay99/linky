@@ -76,7 +76,6 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
     const { user } = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras");
-    await a.store.updateUser(user.id, { onboarded: true });
     await a.store.forgetDevices(user.id);
     const me = (await a.store.userById(user.id))!;
     const wsDir = a.workspaces.forUser(me).scratchDir;
@@ -215,7 +214,6 @@ describe("tareas programadas y documentos de evidencia (navegador sin ventana)",
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
     const { user } = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras");
-    await a.store.updateUser(user.id, { onboarded: true });
     await a.store.forgetDevices(user.id);
     await a.store.addSheet(user.id, { archivo: "1AbCdEfGhIjKlMnOpQrStUvWxYz0123456789abcd", titulo: "Seguimiento del área", pestanas: [{ gid: 0, nombre: "Avance", encabezado: 1, columnas: ["Actividad", "Observación", "Responsable", "Avance"], filas: 40 }] });
     const me = (await a.store.userById(user.id))!;

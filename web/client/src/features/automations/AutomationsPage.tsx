@@ -88,7 +88,7 @@ function History({ a, onOpenChat, onCanvas }: { a: Automation; onOpenChat: (id: 
 type RowActions = { onEdit: () => void; onCopy: () => void; onTemplate: () => void; onRun: () => void; onToggle: (v: boolean) => void; onDelete: () => void; onOpenChat: (id: string) => void; onCanvas: (r: AutomationRun) => void; onFix?: (arreglo: AutomationProblem["arreglo"]) => void };
 
 /** El botón que arregla cada cosa que le impide correr. */
-const FIX_LABEL: Record<AutomationProblem["arreglo"], string> = { azure: "Completar ahora", google: "Conectar Google", hoja: "Vincular la hoja", chat: "Conectar Google Chat", ia: "Pedírsela al admin", editar: "Corregir en el editor" };
+const FIX_LABEL: Record<AutomationProblem["arreglo"], string> = { azure: "Conectar Azure", google: "Conectar Google", hoja: "Vincular la hoja", chat: "Conectar Google Chat", ia: "Pedírsela al admin", editar: "Corregir en el editor" };
 /** Lo que le impide correr: lo que dice el servidor o, si no lo trae, lo que falta de Azure. */
 const problemsOf = (a: Automation): AutomationProblem[] => a.problemas ?? (a.falta ? [{ texto: a.falta, arreglo: "azure" }] : []);
 
@@ -252,7 +252,7 @@ export function AutomationsPage({
   onOpenChat: (id: string) => void;
   /** Un borrador que llega de otra parte (Azure, Mensajes): se abre en «nueva». `n` cambia con cada uno. */
   initial?: { draft: Partial<AutomationDraft>; n: number } | null;
-  /** Abre donde se arregla lo que le impide correr: la configuración inicial de Azure, Conectores o la IA. */
+  /** Abre donde se arregla lo que le impide correr: Conectores o la IA. */
   onSetup?: (arreglo: AutomationProblem["arreglo"]) => void;
   onToggleSidebar: () => void;
 }) {

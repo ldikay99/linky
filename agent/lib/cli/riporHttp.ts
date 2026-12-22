@@ -8,7 +8,7 @@ import { browserForbidden } from "../browser/shared.js";
 import { createMockRiporUiAdapter } from "../browser/adapter.js";
 import { todayYmd } from "../planning/dates.js";
 import { linkyDataDir } from "../security/paths.js";
-import { loadOrEmptyRiporProfile } from "../ripor/profileStore.js";
+import { loadOrEmptyRiporProfile, loadRiporProfile, saveRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate } from "../ripor/schedule.js";
 import { loadRiporJournal, reconcileRiporJournalEntry } from "../ripor/journal.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
@@ -16,7 +16,7 @@ import { errorLine } from "../security/redact.js";
 import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { argvHelpers, dateArg, type Argv } from "./args.js";
 import { LinkyError, printJson } from "./output.js";
-import type { RiporSetupInput } from "../ripor/setup.js";
+import { buildRiporProfileFromSetup, emptyRiporProfile, type RiporSetupInput } from "../ripor/setup.js";
 import type {
   RiporAreaProject,
   RiporCoverageProof,
@@ -52,10 +52,10 @@ export type RiporDraftPayload = {
   coverageProof?: RiporCoverageProof;
 };
 
-/** Perfil de Ripor listo para reportar; si falta, el error dice los tres pasos del onboarding. */
+/** Perfil de Ripor listo para reportar (ver currentRiporProfile). */
 export function requireRiporSetup(profile: RiporProfile | null): RiporProfile {
   if (!profile?.setupComplete) {
-    throw new LinkyError("Falta ripor setup: npm run linky -- ripor login → ripor catalog --from-date <día ya reportado> → ripor setup", "npm run linky -- ripor login");
+    throw new LinkyError("Falta el proyecto de área de Ripor: Linky lo toma, con la tarea y el transporte, de tu último día reportado al conectar Ripor; si no tienes reportes, los eliges tú.", "npm run linky -- ripor login");
   }
   return profile;
 }
@@ -196,7 +196,7 @@ async function verifiedSession(session: RiporSession): Promise<RiporSession> {
   return { ...session, cookies };
 }
 
-export async function cmdRiporLogin(a: Argv) {
+export async function cmdRiporLogin(a: Argv, dataDir?: string) {
   const store = await resolveRiporSecretStore();
   let cookies;
   let source: "browser" | "paste";
@@ -216,7 +216,9 @@ export async function cmdRiporLogin(a: Argv) {
   }
   const session = await verifiedSession({ cookies, savedAt: new Date().toISOString(), source });
   await saveRiporSession(session, store);
-  printJson({ ok: true, backend: store.backend, session: describeRiporSession(session) });
+  // Con --no-profile lo hace después quien llama (la web, con `ripor setup --auto`, sin hacer esperar a la persona).
+  const profile = a.has("--no-profile") ? null : await currentRiporProfile(dataDir, { force: true });
+  printJson({ ok: true, backend: store.backend, session: describeRiporSession(session), ...(profile?.setupComplete ? { proyectoArea: profile.areaProject?.label, tarea: profile.defaultTaskLabel, transporte: profile.defaultTransport?.label } : {}) });
 }
 
 export async function cmdRiporLogout() {
@@ -271,9 +273,10 @@ async function lastReportedDay(adapter: { reportsForDate(d: string): Promise<unk
   return undefined;
 }
 
-export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
-  const profile = await loadOrEmptyRiporProfile(dataDir);
-  const { adapter } = await openRiporHttpFresh(profile);
+type RiporReader = Awaited<ReturnType<typeof openRiporHttp>>["adapter"];
+
+/** Lo que Ripor le ofrece a la persona y lo que usó en un día ya reportado (`fromDate`, o el último con `recent`). */
+async function riporChoices(adapter: RiporReader, opts: { fromDate?: string; recent?: boolean; azureProjectHints: string[] }) {
   const warnings: string[] = [];
   let catalog: RiporCatalog | undefined;
   try {
@@ -292,10 +295,11 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
   const tasks: RiporTaskOption[] = (catalog?.tasks ?? []).map((t) => ({ label: t.label, uiValue: String(t.id), verifiedFromUi: true }));
   const observedTransports = [...(catalog?.transports ?? [])];
   let chosenProject = "";
+  let chosenTask = "";
   let chosenTransport = "";
 
-  const fromDate = a.arg("--from-date") ?? (a.has("--recent") ? await lastReportedDay(adapter) : undefined);
-  if (a.has("--recent") && !fromDate) warnings.push("No hay reportes en los últimos 45 días: el proyecto, la tarea y el transporte los elige la persona.");
+  const fromDate = opts.fromDate ?? (opts.recent ? await lastReportedDay(adapter) : undefined);
+  if (opts.recent && !fromDate) warnings.push("No hay reportes en los últimos 45 días: el proyecto, la tarea y el transporte los elige la persona.");
   if (fromDate) {
     // Reporte real ya registrado en la web → IDs exactos y verificados.
     const reports = await adapter.reportsForDate(fromDate);
@@ -308,6 +312,7 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
         else areaProjects.push(entry);
         chosenProject ||= r.projectName;
       }
+      if (r.taskLabel) chosenTask ||= r.taskLabel;
       if (r.taskLabel && r.taskId !== undefined && !tasks.some((t) => t.uiValue === String(r.taskId))) {
         tasks.push({ label: r.taskLabel, uiValue: String(r.taskId), verifiedFromUi: true });
       }
@@ -325,11 +330,51 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
     uiAreaProjects: areaProjects,
     chosenAreaProjectLabel: areaProjects.length === 1 ? areaProjects[0].label : chosenProject,
     uiTaskOptions: tasks,
-    chosenTaskLabel: tasks.find((t) => /tarea personalizada/i.test(t.label))?.label ?? tasks[0]?.label,
+    chosenTaskLabel: (tasks.find((t) => t.label === chosenTask) ?? tasks.find((t) => /tarea personalizada/i.test(t.label)) ?? tasks[0])?.label,
     uiTransportOptions: transports,
     chosenTransportLabel,
-    azureProjectHints: profile.azureProjectHints,
+    azureProjectHints: opts.azureProjectHints,
   };
+  return { answers, catalog, fromDate, warnings };
+}
+
+/** Lo del perfil que no sale del catálogo: elegir otro proyecto no lo borra. */
+export const riporExtras = (p: RiporProfile | null) => ({ ...(p?.extraHolidays ? { extraHolidays: p.extraHolidays } : {}), ...(p?.descriptionMaxChars ? { descriptionMaxChars: p.descriptionMaxChars } : {}) });
+
+/** Cada cuánto se vuelve a buscar un día reportado a quien aún no tiene ninguno. */
+const RIPOR_RETRY_MS = 10 * 60_000;
+
+/**
+ * El perfil de Ripor. Si no está completo y hay sesión, sale del último día reportado: su proyecto de área, su tarea y
+ * su transporte. Lo que ya se eligió no cambia. Nunca falla: sin sesión, sin reportes o con Ripor caído, devuelve lo
+ * guardado (`requireRiporSetup` dice qué falta).
+ */
+export async function currentRiporProfile(dataDir?: string, opts: { force?: boolean } = {}): Promise<RiporProfile | null> {
+  const saved = await loadRiporProfile(dataDir);
+  if (saved?.setupComplete || process.env.LINKY_RIPOR_MODE === "mock") return saved;
+  if (!opts.force && Date.now() - Date.parse(saved?.autoTriedAt ?? "1970-01-01") < RIPOR_RETRY_MS) return saved;
+  const store = await resolveRiporSecretStore();
+  if (!(await loadRiporSession(store).catch(() => null))) return saved;
+  const base = saved ?? emptyRiporProfile();
+  const built = await openRiporHttp(base, { store })
+    .then(({ adapter }) => riporChoices(adapter, { recent: true, azureProjectHints: base.azureProjectHints }))
+    .then((c) => (c.fromDate ? buildRiporProfileFromSetup(c.answers).profile : undefined))
+    .catch(() => undefined);
+  // Se lee otra vez: mientras Ripor contestaba, la persona pudo elegirlo.
+  const latest = await loadRiporProfile(dataDir);
+  if (latest?.setupComplete) return latest;
+  const next: RiporProfile = built
+    ? { ...built, ...riporExtras(latest) }
+    : { ...(latest ?? emptyRiporProfile()), autoTriedAt: new Date().toISOString() };
+  await saveRiporProfile(next, dataDir);
+  return next;
+}
+
+export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
+  const profile = await loadOrEmptyRiporProfile(dataDir);
+  const { adapter } = await openRiporHttpFresh(profile);
+  const { answers, catalog, fromDate, warnings } = await riporChoices(adapter, { fromDate: a.arg("--from-date"), recent: a.has("--recent"), azureProjectHints: profile.azureProjectHints });
+  const { uiAreaProjects: areaProjects, uiTaskOptions: tasks = [], uiTransportOptions: transports } = answers;
 
   const answersPath = path.join(linkyDataDir(dataDir), "ripor-setup-answers.json");
   await writePrivateJson(answersPath, answers);
@@ -357,6 +402,7 @@ export async function cmdRiporCatalog(a: Argv, dataDir?: string) {
     tasks: tasks.map((t) => t.label),
     transports: transports.map((t) => `${t.label}${t.verifiedFromUi ? " ✓" : " (no verificado)"}`),
     chosen: { project: answers.chosenAreaProjectLabel, task: answers.chosenTaskLabel, transport: answers.chosenTransportLabel },
+    ...(profile.setupComplete ? { actual: { project: profile.areaProject?.label, task: profile.defaultTaskLabel, transport: profile.defaultTransport?.label } } : {}),
     topLevelKeys: catalog?.topLevelKeys ?? [],
     avisos: warnings,
     siguiente: `npm run linky -- ripor setup --answers "${answersPath}"`,
@@ -456,7 +502,7 @@ export async function autoDraftPayload(a: Argv, profile: RiporProfile, dataDir?:
  * cuadra en Azure y ninguna de las dos respuestas contradice a la otra. Azure no se lee con `--solo-ripor`.
  */
 export async function cmdRiporMonth(a: Argv, dataDir?: string) {
-  const profile = requireRiporSetup(await loadOrEmptyRiporProfile(dataDir));
+  const profile = requireRiporSetup(await currentRiporProfile(dataDir));
   const { classifyMonth, monthDays } = await import("../ripor/month.js");
   const today = todayYmd();
   const monthYm = a.arg("--month") ?? today.slice(0, 7);

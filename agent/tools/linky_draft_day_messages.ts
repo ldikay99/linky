@@ -1,6 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { loadProfile } from "#lib/profile/store";
+import { errorOutput } from "#lib/cli/output";
+import { ensureProfile } from "#lib/profile/auto";
 import { buildDayPlan } from "#lib/planning/day";
 import { writeDayMessageDrafts } from "#lib/messaging/drafts";
 
@@ -25,10 +26,13 @@ export default defineTool({
     ),
   }),
   async execute(input) {
-    const profile = await loadProfile(input.dataDir);
-    if (!profile) return { error: "Sin perfil" };
-    const plan = buildDayPlan(profile, { date: input.date, activities: input.activities });
-    const drafts = await writeDayMessageDrafts(profile, plan, input.dataDir);
-    return { drafts, schedulingEnabled: profile.messaging.schedulingEnabled };
+    try {
+      const profile = await ensureProfile(input.dataDir);
+      const plan = buildDayPlan(profile, { date: input.date, activities: input.activities });
+      const drafts = await writeDayMessageDrafts(profile, plan, input.dataDir);
+      return { drafts, schedulingEnabled: profile.messaging.schedulingEnabled };
+    } catch (e) {
+      return errorOutput(e);
+    }
   },
 });

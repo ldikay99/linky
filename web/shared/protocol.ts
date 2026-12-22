@@ -71,7 +71,7 @@ export type NoticePart = {
   type: "notice";
   tone: "info" | "warn" | "error";
   text: string;
-  action?: "open-connectors" | "open-onboarding" | "open-chat" | "continue" | "open-automation";
+  action?: "open-connectors" | "open-chat" | "continue" | "open-automation";
   /** Con open-chat: cuál de sus chats (con open-automation: cuál automatización abrir en el lienzo). */
   chatId?: string;
 };
@@ -122,7 +122,6 @@ export type SessionInfo = {
   csrf: string;
   ai: AiStatus;
   stt: "server" | "browser";
-  onboarded: boolean;
   tenancy: Tenancy;
   maxUploadMb: number;
   /** false en modo multi y en servidores sin pantalla: la ventana de inicio de sesión de Google y Ripor no se abre. */
@@ -338,12 +337,10 @@ export type Connector = {
   optional: boolean;
   /** Qué falla, en una línea por comprobación (solo lo que no está bien). */
   issues?: string[];
-  /** Texto del estado cuando "Revisar" no dice qué falta (p. ej. "Falta configurar"). */
+  /** Texto del estado cuando "Revisar" no dice qué falta (p. ej. "Token vencido"). */
   label?: string;
   /** Solo Azure: hay al menos una organización con token que funciona. */
   hasOrg?: boolean;
-  /** Solo Azure: la configuración inicial (proyecto, rol y horario) ya se guardó. */
-  profileDone?: boolean;
   /** Solo Google: Calendar se lee con la dirección iCal secreta guardada. */
   calendarIcal?: boolean;
   /** Solo Ripor: hay una sesión que funciona, aunque falte elegir el proyecto. */
@@ -388,31 +385,27 @@ export type ConnectorsResponse = {
   unreadable?: boolean;
 };
 
-export type OnboardingStepId = "azure" | "project" | "tag" | "work" | "who" | "schedule" | "google" | "ripor" | "meetings" | "chat" | "dev";
-
 /** times: cuántas veces aparece en las semanas leídas. */
 export type MeetingItem = { title: string; status: "confirmed" | "pending" | "ignored"; times?: number };
 
-export type OnboardingSchedule = { mondayToThursday: { start: string; end: string }; friday: { start: string; end: string }; lunchStart: string; lunchEnd: string };
-export type OnboardingDraft = z.infer<typeof Schemas.onboardingDraft>;
-/** Lo que Azure dice de la persona, para que confirme en vez de escribir. `profile`: lo que ya había guardado. */
-export type OnboardingDeduction = {
+type Span = { start: string; end: string };
+type Counted = Array<{ name: string; tasks: number }>;
+/** Lo que Linky dedujo de Azure o la persona corrigió (vacío: aún no se sabe), con los proyectos y etiquetas que puede elegir. */
+export type AzureProfile = {
   organizationUrl: string;
-  name: string;
-  email?: string;
-  project?: string;
-  projects: Array<{ name: string; tasks: number }>;
-  tag?: string;
-  tags: Array<{ name: string; tasks: number }>;
-  hus: Array<{ id: number; title: string; tasks: number }>;
-  context?: string;
-  profile?: { project: string; tag: string; occupation: string; context: string; schedule?: OnboardingSchedule; leads: boolean };
+  project: string;
+  tag: string;
+  occupation: string;
+  context: string;
+  schedule: { mondayToThursday: Span; friday: Span; lunch: Span | null };
+  projects: Counted;
+  tags: Counted;
+  notice?: string;
 };
-/** Lo que la persona usó en su último día reportado en Ripor. */
-export type RiporDeduction = { date?: string; project: string; task: string; transport: string; projects: string[]; tasks: string[]; transports: string[] };
-
-/** Perfil del onboarding: el mismo esquema que valida el servidor (shared/schemas.ts). */
-export type ProfileForm = z.input<typeof Schemas.profile>;
+/** Solo lo que cambia: el mismo esquema que valida el servidor (shared/schemas.ts). */
+export type AzureProfilePatch = z.input<typeof Schemas.azureProfile>;
+/** Con qué reporta en Ripor (de su último día reportado, `date`, o lo que eligió) y lo que puede elegir. */
+export type RiporDefaults = { date?: string; project: string; task: string; transport: string; projects: string[]; tasks: string[]; transports: string[] };
 
 export type FilePreview =
   | { kind: "html"; html: string }

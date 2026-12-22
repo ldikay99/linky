@@ -18,7 +18,7 @@ import {
   unregisterAzureOrg,
 } from "../azure/orgs.js";
 import { clearAzureWebSession, loginAzureWithBrowser, saveAzureWebSession } from "../azure/webSession.js";
-import { loadProfile } from "../profile/store.js";
+import { profileOrNull, profileView } from "../profile/auto.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { errorLine, safeErrorText } from "../security/redact.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
@@ -52,7 +52,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
   const orgArg = a.arg("--org");
 
   if (sub === "connect") {
-    if (!orgArg) throw new Error("azure connect --org https://dev.azure.com/<org> [--primary] [--label <nombre>] [--expires YYYY-MM-DD | --no-mail]");
+    if (!orgArg) throw new Error("azure connect --org https://dev.azure.com/<org> [--primary] [--label <nombre>] [--expires YYYY-MM-DD | --no-mail] [--no-profile]");
     const organizationUrl = validateOrganizationUrl(orgArg).organizationUrl;
     // PAT: entrada oculta; en entornos sin TTY, variable explícita LINKY_AZURE_PAT_INPUT (no se persiste en disco).
     const fromEnv = process.env.LINKY_AZURE_PAT_INPUT?.trim();
@@ -79,7 +79,9 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
         vence = undefined; // sin sesión de Google o sin correo: se detecta al fallar el token
       }
     }
-    printJson({ ok: true, organizationUrl, user, primary: reg.primary, vence: vence ?? "(se detectará por correo o al fallar el token)", backend: store.backend });
+    // El perfil se arma con lo que el token deja leer. Con --no-profile lo hace después quien llama (la web, con `profile --deduce`).
+    const profile = a.has("--no-profile") ? null : await profileOrNull(dataDir, { force: true });
+    printJson({ ok: true, organizationUrl, user, primary: reg.primary, ...(profile ? { perfil: profileView(profile) } : {}), vence: vence ?? "(se detectará por correo o al fallar el token)", backend: store.backend });
     return;
   }
 
@@ -90,7 +92,8 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
       { organizationUrl: session.organizationUrl, auth: "web", label: a.arg("--label") },
       { primary: a.has("--primary"), dataDir },
     );
-    printJson({ ok: true, organizationUrl: session.organizationUrl, user: session.userDisplayName, primary: reg.primary });
+    const profile = await profileOrNull(dataDir, { force: true });
+    printJson({ ok: true, organizationUrl: session.organizationUrl, user: session.userDisplayName, primary: reg.primary, ...(profile ? { perfil: profileView(profile) } : {}) });
     return;
   }
 
@@ -152,7 +155,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     if (!topic) throw new Error('azure ceco --topic "<tema de la HU, p. ej. PQRD>"');
     const { projectCodesForTopic } = await import("../azure/cecoHus.js");
     const access = await resolveAzureAccess({ org: orgArg, dataDir });
-    const profile = await loadProfile(dataDir);
+    const profile = await profileOrNull(dataDir);
     const r = await projectCodesForTopic({
       organizationUrl: access.organizationUrl,
       auth: access.auth,
@@ -191,7 +194,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     if (!type) throw new Error('azure fields --type "Task|User Story" [--parent <HU>] [--like <id,id>]');
     refs = refs.filter((r) => r.fields["System.WorkItemType"] === type);
     // Sin referencias ni perfil: el proyecto de sus items más recientes.
-    const project = String(refs[0]?.fields["System.TeamProject"] ?? (await loadProfile(dataDir))?.azure.project ?? (await defaultProject(az)));
+    const project = String(refs[0]?.fields["System.TeamProject"] ?? (await profileOrNull(dataDir))?.azure.project ?? (await defaultProject(az)));
     const client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project, ...access.auth });
     const usage = fieldUsage(await client.getProcessMeta(type), refs);
     printJson({

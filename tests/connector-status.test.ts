@@ -1,6 +1,5 @@
 /**
- * Estado real de cada conexión y lo que el onboarding deduce: \`doctor --only\` distingue "nunca conectado", "venció" y
- * "no respondió"; la deducción sale de Azure sin guardar nada. Sin red: Azure y Google son simulados.
+ * Estado real de cada conexión: \`doctor --only\` distingue "nunca conectado", "venció" y "no respondió". Sin red: Azure y Google son simulados.
  */
 import { mkdir, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,7 +12,6 @@ import { addMeetingRule, loadMeetingRules } from "../agent/lib/calendar/meetings
 import { disconnectChat, loadChatConfig, loadChatPreferences, saveChatConfig } from "../agent/lib/chat/config.js";
 import { fetchAtMostEvery, runDoctor } from "../agent/lib/cli/doctorCmd.js";
 import { findOrphanBrowsers, profileInUse } from "../agent/lib/browser/cleanup.js";
-import { deduceFromAzure } from "../agent/lib/onboarding/deduce.js";
 import { resolveRiporSecretStore } from "../agent/lib/ripor/http/session.js";
 import { rememberGoogleSession } from "../agent/lib/browser/googleState.js";
 
@@ -101,46 +99,6 @@ describe("doctor por partes", () => {
     await disconnectChat(dataDir);
     expect(await loadChatConfig(dataDir)).toBeNull();
     expect((await loadChatPreferences(dataDir))?.templates).toEqual({ inicio: "Hola" });
-  });
-});
-
-describe("lo que el onboarding deduce de Azure", () => {
-  const tasks = [
-    ["Datos", "LIDER UNO; otra", 10],
-    ["Datos", "LIDER UNO", 10],
-    ["Datos", "lider dos", 11],
-    ["Otro", "X", 12],
-  ].map(([project, tags, parent], i) => ({ id: i + 1, rev: 1, fields: { "System.TeamProject": project, "System.Tags": tags, "System.Parent": parent } }));
-  const azure = (over: { tasks?: typeof tasks; projects?: unknown[] } = {}) =>
-    (async (url: string | URL, init?: RequestInit) => {
-      const u = String(url);
-      const mine = over.tasks ?? tasks;
-      if (u.includes("connectionData")) return json({ authenticatedUser: { id: "1", providerDisplayName: "Persona Prueba", properties: { Account: { $value: "persona@empresa.co" } } } });
-      if (u.includes("/wiql")) return json({ workItems: mine.map((t) => ({ id: t.id })) });
-      if (u.includes("/_apis/projects")) return json({ value: over.projects ?? [{ name: "Aparte" }, { name: "Datos" }, { name: "Otro" }] });
-      const { ids } = JSON.parse(String(init?.body)) as { ids: number[] };
-      const hus = [
-        { id: 10, rev: 1, fields: { "System.Title": "HU_001_ID_242_TABLERO_DE_SOLICITUDES - S20" } },
-        { id: 11, rev: 1, fields: { "System.Title": "HU_002_ID_242_TABLERO DE SOLICITUDES - S21" } },
-      ];
-      return json({ value: [...mine, ...hus].filter((t) => ids.includes(t.id)) });
-    }) as typeof fetch;
-
-  it("propone el proyecto con más Tasks, la etiqueta más usada y de qué trata, sin repetir la HU de cada sprint", async () => {
-    const r = await deduceFromAzure({ organizationUrl: ORG, auth: { pat: "x" }, fetchImpl: azure() });
-    expect(r).toMatchObject({ nombre: "Persona Prueba", correo: "persona@empresa.co", proyecto: "Datos", etiqueta: "LIDER UNO", contexto: "Trabaja en: TABLERO DE SOLICITUDES." });
-    expect(r.proyectos.map((p) => p.nombre)).toEqual(["Datos", "Otro", "Aparte"]);
-    expect(r.hus.map((h) => [h.id, h.tusTasks])).toEqual([[10, 2], [11, 1]]);
-  });
-
-  it("sin Tasks no adivina: ofrece los proyectos que ve y nada más", async () => {
-    const r = await deduceFromAzure({ organizationUrl: ORG, auth: { pat: "x" }, fetchImpl: azure({ tasks: [] }) });
-    expect(r.proyecto).toBeUndefined();
-    expect(r.etiqueta).toBeUndefined();
-    expect(r.contexto).toBeUndefined();
-    expect(r.proyectos).toHaveLength(3);
-    const one = await deduceFromAzure({ organizationUrl: ORG, auth: { pat: "x" }, fetchImpl: azure({ tasks: [], projects: [{ name: "Datos", description: "Tableros y reportes del área para toda la empresa." }] }) });
-    expect(one).toMatchObject({ proyecto: "Datos", contexto: "Tableros y reportes del área para toda la empresa." });
   });
 });
 

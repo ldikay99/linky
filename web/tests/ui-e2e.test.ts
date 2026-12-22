@@ -172,7 +172,6 @@ describe("chats que siguen trabajando en la interfaz (navegador sin ventana)", (
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
-    await a.store.updateUser(me.id, { onboarded: true });
 
     const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 768 } });
     cleanup.push(() => context.close());
@@ -286,7 +285,6 @@ describe("modos de permiso en la interfaz (navegador sin ventana)", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     const me = await a.store.createUser("Jonathan Contreras", null, "owner");
-    await a.store.updateUser(me.id, { onboarded: true });
 
     const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 900 } });
     cleanup.push(() => context.close());
@@ -317,7 +315,7 @@ describe("modos de permiso en la interfaz (navegador sin ventana)", () => {
       t.end();
     };
 
-    // El estilo de la Task se acuerda antes (como en el onboarding), para que la vista previa no traiga pendientes.
+    // El estilo de la Task se acuerda antes, para que la vista previa no traiga pendientes.
     await ask("Usa el estilo de mi equipo y crea la Task del tablero");
     const first = await step(1);
     first.call("azure_style", { kind: "task", title: "<Verbo> <objeto> - <frente>", description: "Qué se hizo.", mention: "Responsable Demo" });
@@ -395,7 +393,6 @@ describe("recordatorio del registro diario en la interfaz (navegador sin ventana
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
-    await a.store.updateUser(me.id, { onboarded: true });
     await a.store.syncReminders(me.id, {
       pending: [
         { day: "2026-11-03", reasons: ["ripor"] },

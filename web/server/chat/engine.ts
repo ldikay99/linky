@@ -679,7 +679,7 @@ async function localTurn(deps: Deps, ctx: ToolContext, input: TurnInput, sink: S
   const plan = planLocal(input.text, TZ);
   if (plan.kind === "text") {
     sink.pushText(plan.text);
-    if (plan.action) sink.pushPart({ type: "notice", tone: "info", text: plan.action === "open-connectors" ? "Abrir Conectores" : "Abrir configuración inicial", action: plan.action });
+    if (plan.action) sink.pushPart({ type: "notice", tone: "info", text: "Abrir Conectores", action: plan.action });
     return;
   }
   sink.pushText(`${plan.intro}\n\n`);

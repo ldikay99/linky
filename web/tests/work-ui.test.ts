@@ -76,7 +76,6 @@ async function area() {
   const jonathan = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
   const andres = await addMember(a, admin, "andres.molina@empresa.co", "Andrés Molina", "203.0.113.43", { leaderId: camila.user.id });
   for (const m of [camila, jonathan, andres]) {
-    await a.store.updateUser(m.user.id, { onboarded: true });
     // El navegador de la prueba es su primer equipo: sin aviso de equipo nuevo.
     await a.store.forgetDevices(m.user.id);
   }

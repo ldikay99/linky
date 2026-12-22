@@ -24,9 +24,9 @@ const progress = (over: Partial<{ activated: boolean; tools: Partial<Tools>; fir
 describe("siguiente paso de la incorporación", () => {
   it("sigue el orden: cuenta, Azure, Google, Ripor, primer registro y recordatorios", () => {
     expect(nextStep(progress({ activated: false }))).toBe("Entrar con la contraseña inicial y cambiarla por la suya.");
-    expect(nextStep(progress({ tools: { azure: "missing", google: "missing", ripor: "missing" } }))).toBe("Conectar Azure DevOps y completar su configuración inicial.");
+    expect(nextStep(progress({ tools: { azure: "missing", google: "missing", ripor: "missing" } }))).toBe("Conectar Azure DevOps.");
     expect(nextStep(progress({ tools: { google: "missing", ripor: "missing" } }))).toBe("Conectar su cuenta de Google.");
-    expect(nextStep(progress({ tools: { ripor: "missing" } }))).toBe("Conectar Ripor y elegir su proyecto de área.");
+    expect(nextStep(progress({ tools: { ripor: "missing" } }))).toBe("Conectar Ripor.");
     expect(nextStep(progress({ firstRegistration: false, reminders: false }))).toBe("Registrar su primer día.");
     expect(nextStep(progress({ reminders: false }))).toBe("Activar los recordatorios del registro diario.");
   });
@@ -45,9 +45,9 @@ describe("herramientas a partir del diagnóstico de conectores", () => {
   const conn = (id: string, state: string, extra = {}) => ({ id, name: id, description: "", optional: false, state, details: [], issues: [], ...extra });
   const response = (connectors: unknown[], extra = {}) => ({ connectors, checkedAt: 1, problems: [], ...extra }) as unknown as ConnectorsResponse;
 
-  it("conectado es conectado; lo demás falta; Azure sin su configuración inicial cuenta como falta", () => {
-    expect(toolsFrom(response([conn("azure", "connected", { profileDone: true }), conn("google", "connected"), conn("ripor", "attention"), conn("chat", "optional")]))).toEqual({ azure: "connected", google: "connected", ripor: "missing", chat: "missing" });
-    expect(toolsFrom(response([conn("azure", "connected", { profileDone: false }), conn("google", "disconnected"), conn("ripor", "disconnected"), conn("chat", "connected")]))).toEqual({ azure: "missing", google: "missing", ripor: "missing", chat: "connected" });
+  it("conectado es conectado; lo demás falta", () => {
+    expect(toolsFrom(response([conn("azure", "connected"), conn("google", "connected"), conn("ripor", "attention"), conn("chat", "optional")]))).toEqual({ azure: "connected", google: "connected", ripor: "missing", chat: "missing" });
+    expect(toolsFrom(response([conn("azure", "attention"), conn("google", "disconnected"), conn("ripor", "disconnected"), conn("chat", "connected")]))).toEqual({ azure: "missing", google: "missing", ripor: "missing", chat: "connected" });
   });
 
   it("un diagnóstico sin datos no es 'falta': es ilegible", () => {

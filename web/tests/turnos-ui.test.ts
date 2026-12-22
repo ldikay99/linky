@@ -57,7 +57,6 @@ describe("turnos entre pestañas (navegador sin ventana)", () => {
     let work!: Work;
     const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { staticDir: given || dist, onRoutes: (r) => void (work = r.work) });
     const { user } = await addMember(a, await bootstrapAdmin(a), "persona.demo@ejemplo.com", "Ana Pérez");
-    await a.store.updateUser(user.id, { onboarded: true });
     await a.store.forgetDevices(user.id);
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());

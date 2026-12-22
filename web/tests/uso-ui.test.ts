@@ -111,8 +111,6 @@ describe("uso del asistente desde la interfaz (navegador sin ventana)", () => {
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
     const ana = await addMember(a, admin, "ana@ejemplo.com", "Ana Pérez");
-    await a.store.updateUser(ana.user.id, { onboarded: true });
-    await a.store.updateUser((await a.store.userByEmail("admin@empresa.co"))!.id, { onboarded: true });
 
     const pageErrors: string[] = [];
     const open = async (email: string) => {

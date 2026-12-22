@@ -130,7 +130,6 @@ describe("Continuar con Google", () => {
     if (!ui) ctx.skip();
     const port = await freePort();
     const { a, origin } = await setup({ staticDir: ui!.dist, port });
-    await a.store.updateUser((await a.store.userByEmail(MAIL))!.id, { onboarded: true });
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     const context = await ui!.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1280, height: 860 } });

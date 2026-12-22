@@ -164,7 +164,7 @@ export async function startFakeAzure(opts: { day: string; pat: string; previousD
     }
     const states = /^\/([^/]+)\/_apis\/wit\/workitemtypes\/Task\/states$/.exec(p);
     if (states && hit.method === "GET") return send(res, { value: TASK_STATES });
-    // Tipos del proyecto (la configuración inicial comprueba con ellos que el token lee).
+    // Tipos del proyecto (permiten comprobar que el token lo lee).
     if (/^\/([^/]+)\/_apis\/wit\/workitemtypes$/.test(p) && hit.method === "GET") return fault.noTypes ? send(res, { message: "TF200016: el proyecto no existe" }, 404) : send(res, { value: [{ name: "Task" }, { name: "User Story" }] });
     // Campos del proceso (los pide el preview de crear o cambiar Tasks).
     if (/^\/([^/]+)\/_apis\/wit\/workitemtypes\/[^/]+\/fields$/.test(p) && hit.method === "GET") return send(res, { value: TASK_FIELDS });

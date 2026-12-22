@@ -4,7 +4,7 @@
  */
 export type LocalPlan =
   | { kind: "tool"; name: string; input: Record<string, unknown>; intro: string }
-  | { kind: "text"; text: string; action?: "open-connectors" | "open-onboarding" };
+  | { kind: "text"; text: string; action?: "open-connectors" };
 
 export function todayIn(timeZone: string, offsetDays = 0): string {
   const d = new Date(Date.now() + offsetDays * 86_400_000);
@@ -49,8 +49,8 @@ export function planLocal(text: string, timeZone: string): LocalPlan {
   if (/\b(conector|conectar|vincular|token|pat)\b/.test(t)) {
     return { kind: "text", text: "Las cuentas se conectan desde el panel **Conectores**: ahí ingresas tu token de Azure de forma segura e inicias sesión en Google y Ripor.", action: "open-connectors" };
   }
-  if (/\b(onboarding|empezar|configurar|bienvenida)\b/.test(t)) {
-    return { kind: "text", text: "Te llevo a la configuración inicial, paso a paso.", action: "open-onboarding" };
+  if (/\b(empezar|configurar|bienvenida)\b/.test(t)) {
+    return { kind: "text", text: "Solo conecta tus cuentas en **Conectores** (Azure, Google y Ripor): Linky saca de ahí tu proyecto y lo demás, sin preguntarte nada.", action: "open-connectors" };
   }
   if (/\b(estado|doctor|conexion|conexiones|diagnostic)/.test(t)) return { kind: "tool", name: "linky_doctor", input: {}, intro: "Reviso el estado de todo lo conectado." };
   if (/\b(regla|reglas|cumplimiento)\b/.test(t)) return { kind: "tool", name: "report_rules", input: {}, intro: "Reviso las reglas del área en tu sprint." };

@@ -3,6 +3,7 @@
  * Organización: la pedida (dirección, nombre o etiqueta, ver resolveOrgInput) > la principal registrada > la del perfil > la de la sesión web anterior a las organizaciones.
  * Credencial: PAT de esa organización (`azure connect`) → PAT global → sesión web de esa organización.
  */
+import { LinkyError } from "../cli/output.js";
 import { loadProfile } from "../profile/store.js";
 import { resolveRiporSecretStore } from "../ripor/http/session.js";
 import { validateOrganizationUrl } from "../security/orgUrl.js";
@@ -19,7 +20,7 @@ export async function resolveAzureAccess(opts: { org?: string; dataDir?: string 
   const profile = await loadProfile(opts.dataDir);
   const legacyWeb = opts.org || reg.primary || profile ? null : await loadAzureWebSession(store);
   const raw = (opts.org ? resolveOrgInput(opts.org, reg) : undefined) ?? reg.primary ?? profile?.azure.organizationUrl ?? legacyWeb?.organizationUrl;
-  if (!raw) throw new Error("Falta organización Azure: azure connect --org https://dev.azure.com/<org> --primary (o azure login).");
+  if (!raw) throw new LinkyError("Falta organización Azure: azure connect --org https://dev.azure.com/<org> --primary (o azure login).", "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary");
   const organizationUrl = validateOrganizationUrl(raw).organizationUrl;
 
   const orgPat = await readOrgPat(store, organizationUrl);
@@ -30,5 +31,5 @@ export async function resolveAzureAccess(opts: { org?: string; dataDir?: string 
   if (globalPat && !web) return { organizationUrl, auth: { pat: globalPat }, method: "pat" };
   if (web) return { organizationUrl, auth: { cookie: azureCookieHeader({ ...web, organizationUrl }) }, method: "web" };
   const others = reg.orgs.map((o) => validateOrganizationUrl(o.organizationUrl).organization);
-  throw new Error(`Sin acceso a ${organizationUrl}: azure connect --org ${organizationUrl} (PAT) o azure login --org ${organizationUrl}.${others.length ? ` Conectadas: ${others.join(", ")}.` : ""}`);
+  throw new LinkyError(`Sin acceso a ${organizationUrl}: azure connect --org ${organizationUrl} (PAT) o azure login --org ${organizationUrl}.${others.length ? ` Conectadas: ${others.join(", ")}.` : ""}`, `npm run linky -- azure connect --org ${organizationUrl}`);
 }

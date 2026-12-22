@@ -8,10 +8,9 @@ import { reminderPrompt } from "../reminders/pending.js";
 import { workTimeZone } from "../planning/schedule.js";
 import { ymdInTimeZone } from "../planning/dates.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
-import { loadRiporProfile } from "../ripor/profileStore.js";
 import { errorLine } from "../security/redact.js";
 import { azureHoursReader } from "./hoursReaders.js";
-import { openRiporHttpFresh } from "./riporHttp.js";
+import { currentRiporProfile, openRiporHttpFresh } from "./riporHttp.js";
 import { dateArg, type Argv } from "./args.js";
 import { printJson } from "./output.js";
 
@@ -32,7 +31,7 @@ async function byDay(days: string[], width: number, one: (d: string) => Promise<
 export async function runReminders(a: Argv, dataDir?: string): Promise<void> {
   const now = new Date();
   const today = dateArg(a, now);
-  const rp = await loadRiporProfile(dataDir);
+  const rp = await currentRiporProfile(dataDir);
 
   // Hoy cuenta desde el fin de la jornada (o siempre con --include-today).
   const hhmm = new Intl.DateTimeFormat("en-GB", { timeZone: workTimeZone(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(now);

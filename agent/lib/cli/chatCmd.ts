@@ -1,5 +1,5 @@
 /**
- * Google Chat: login + elección del chat (onboarding), lectura, borradores y envío con aprobación.
+ * Google Chat: login + elección del chat, lectura, borradores y envío con aprobación.
  */
 import { readFile } from "node:fs/promises";
 import path from "node:path";

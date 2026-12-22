@@ -4,7 +4,7 @@
  */
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { MockLanguageModelV4 } from "ai/test";
 import type { AutomationRun, AutomationsView, NoticesView, PeopleConversation, PeopleMessage, PeopleView, Automation, LiveEvent } from "../shared/work.js";
 import { automationSchema } from "../shared/work.js";
@@ -72,7 +72,7 @@ describe("cuándo corre", () => {
 
 describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) => {
   /** `guion`: lo que hace el asistente simulado, una por vez que lo llaman. */
-  /** `sinAzure`: correos cuyo espacio no tiene Azure simulado (ni organización ni configuración inicial). */
+  /** `sinAzure`: correos cuyo espacio no tiene Azure simulado (ni organización). */
   async function area(guion: Guion[] = [], extra: Partial<AutomationDeps> = {}, sinAzure: string[] = []) {
     const clock = { t: Date.now() };
     const seen: AgentInput[] = [];
@@ -593,23 +593,23 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
     expect(((await lider.browser.req("GET", "/api/requests")).body as unknown as LeaderRequests).recibidas[0]).toMatchObject({ estado: "pendiente" });
   }, 120_000);
 
-  it("líder sin la configuración inicial de Azure: la automatización lo advierte, y una solicitud no gasta el modelo ni se promete", async () => {
+  it("líder sin Azure o con un token que no sirve: la automatización lo dice con esas palabras, y una solicitud no gasta el modelo ni se promete", async () => {
     const { a, work, seen, lider, ana } = await area([hu()], {}, ["persona.demo@ejemplo.com"]);
     const made = (await lider.browser.req("POST", "/api/automations", rule({ modo: "crear" }))).body as unknown as Automation;
     expect(made.falta).toMatch(/No has conectado Azure/);
-    // Con la organización pero sin el proyecto, lo que falta es la configuración inicial.
+    // Con la organización pero sin una credencial que sirva, lo que falla es el token: nunca se le pide configurar nada.
     const ws = a.workspaces.forUser((await row(a, lider.user.id))!);
     await mkdir(ws.linkyDir, { recursive: true });
     await writeFile(path.join(ws.linkyDir, "azure-orgs.json"), JSON.stringify({ primary: "https://dev.azure.com/Ejemplo", orgs: [{ organizationUrl: "https://dev.azure.com/Ejemplo", auth: "pat" }] }));
-    const list = (await lider.browser.req("GET", "/api/automations")).body as unknown as AutomationsView;
-    expect(list.automatizaciones[0].falta).toMatch(/configuración inicial de Azure \(el proyecto/);
+    // La lista no espera: lo revisa por detrás y lo muestra cuando lo sabe.
+    await vi.waitFor(async () => expect(((await lider.browser.req("GET", "/api/automations")).body as unknown as AutomationsView).automatizaciones[0].falta).toMatch(/^Tu token de Azure no funciona/), { timeout: 30_000, interval: 300 });
     // Un recordatorio no necesita Azure: no se advierte.
     expect(((await lider.browser.req("POST", "/api/automations", remind)).body as unknown as Automation).falta).toBeUndefined();
     await ana.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Necesito una HU para el reporte de tiempos.", solicitud: true });
     await work.automations.idle();
     expect(seen).toHaveLength(0);
     const [run] = JSON.parse((await lider.browser.req("GET", `/api/automations/${made.id}/runs`)).raw) as AutomationRun[];
-    expect(run).toMatchObject({ estado: "fallida", detalle: [expect.stringMatching(/te espera en Mensajes\. Falta tu configuración inicial de Azure/)] });
+    expect(run).toMatchObject({ estado: "fallida", detalle: [expect.stringMatching(/te espera en Mensajes\. Tu token de Azure no funciona/)] });
     expect(await told(ana, lider.user.id)).toEqual(["No pude dejar esto listo ahora. Le quedó a Laura Ríos en sus mensajes para resolverlo."]);
   }, 120_000);
 

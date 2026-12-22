@@ -97,7 +97,6 @@ describe("franja de recordatorios en la interfaz (navegador sin ventana)", () =>
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
-    await a.store.updateUser(me.id, { onboarded: true });
     const seed = (pending: Array<{ day: string; reasons: Array<"ripor" | "azure"> }>) =>
       a.store.syncReminders(me.id, { pending, resolve: true, runDay: "2026-11-11", checkedAt: Date.parse("2026-11-11T18:00:00-05:00") });
     await seed([

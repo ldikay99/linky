@@ -7,7 +7,7 @@ description: Evidencia de desarrollo (opcional) — commits y PR del día de la 
 
 **Autor:** Jonathan Contreras
 
-No todas las personas hacen commits. En el onboarding, pregunta si desarrolla; si no, omite esta skill. Herramientas
+No todas las personas hacen commits. Úsala solo si la persona desarrolla o pide sus commits. Herramientas
 MCP: `dev_azure`, `dev_add`, `dev_repos`, `dev_day`, `dev_evidence`, `github_device`, `github_status` y `github_emails` (`dev remove`,
 `dev scan`, `github connect` y `github disconnect` son solo CLI).
 

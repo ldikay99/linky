@@ -138,7 +138,6 @@ describe("dictado desde la interfaz (navegador sin ventana)", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a);
-    await a.store.updateUser((await a.store.userByEmail("admin@empresa.co"))!.id, { onboarded: true });
 
     const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1280, height: 900 } });
     cleanup.push(() => context.close());

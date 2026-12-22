@@ -13,9 +13,9 @@ import { cleanupLinkyBrowsers } from "../browser/cleanup.js";
 import { riporBrowserProfileDir } from "../browser/paths.js";
 import { browserSetupStatus, writeBrowserSetup } from "../browser/setup.js";
 import { writeDayMessageDrafts } from "../messaging/drafts.js";
-import { runOnboarding, type OnboardingAnswers } from "../onboarding/wizard.js";
 import { buildDayPlan, type DayInput } from "../planning/day.js";
-import { loadProfile, profileExistsSummary } from "../profile/store.js";
+import { ensureProfile, patReminderOf, profileOrNull } from "../profile/auto.js";
+import { profileExistsSummary, projectOf } from "../profile/store.js";
 import { applyRiporMutation, previewRiporMutation } from "../ripor/apply.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/index.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
@@ -24,12 +24,9 @@ import { buildRiporProfileFromSetup, type RiporSetupInput } from "../ripor/setup
 import { RIPOR_PUBLIC_URL, type RiporApproval } from "../ripor/types.js";
 import { checkObservedRipor, gateObservedRipor, type UiCheckInput } from "../ripor/uiCheck.js";
 import { planLocalOsReminder } from "../security/localReminder.js";
-import { patReminderFor } from "../security/patLifecycle.js";
 import { linkyDataDir } from "../security/paths.js";
 import { patStatusLabel, readAzurePat } from "../security/secrets.js";
-import { createSessionSecretStore, type SecretStore } from "../security/secretStore.js";
-import { normalizeOrgArgv, readOrgPat } from "../azure/orgs.js";
-import { parseVaultKey } from "../security/vaultStore.js";
+import { loadAzureOrgs, normalizeOrgArgv } from "../azure/orgs.js";
 import { parseJsonText, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import type { ApplyPreview } from "../types.js";
 import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from "../azure/states.js";
@@ -47,6 +44,7 @@ import { runGitHubCommand } from "./githubCmd.js";
 import { DOCTOR_PARTS, runDoctor, type DoctorPart } from "./doctorCmd.js";
 import { runGoogleCommand } from "./googleCmd.js";
 import { runMailCommand } from "./mailCmd.js";
+import { runProfile } from "./profileCmd.js";
 import { runReportCommand } from "./reportCmd.js";
 import { LinkyError, printError, printJson, printUsage } from "./output.js";
 import {
@@ -58,12 +56,14 @@ import {
   cmdRiporMonth,
   cmdRiporReconcile,
   cmdRiporSession,
+  currentRiporProfile,
   draftPayloadFromFlags,
   fillDraftDefaults,
   futureDateBlocker,
   requireRiporSetup,
   mockRiporAdapter,
   riporAdapterFor,
+  riporExtras,
   riporSuggestion,
   type RiporDraftPayload,
 } from "./riporHttp.js";
@@ -82,97 +82,18 @@ function requiredArg(flag: string, usage: string): string {
 const azureMock = () => has("--mock") || process.env.LINKY_AZURE_MODE === "mock";
 const riporMock = () => has("--mock") || process.env.LINKY_RIPOR_MODE === "mock";
 
-async function requireProfile() {
-  const profile = await loadProfile(dataDir);
-  if (!profile) throw new LinkyError("No hay perfil de Linky: falta el onboarding.", "npm run linky -- onboarding --answers <respuestas.json>");
-  return profile;
-}
+/** El perfil de la persona; si no lo hay, se arma ahora desde Azure (sin token, el error es ese). */
+const requireProfile = () => ensureProfile(dataDir, { mock: azureMock() });
 
-/**
- * Backend explícito de secretos para el onboarding. Sin él, o con keyring o vault, el almacén por defecto: la bóveda
- * de la persona si hay LINKY_VAULT_KEY (la web), si no el llavero del sistema.
- */
-function secretBackendArg(): "env" | "session" | undefined {
-  const raw = arg("--secret-backend") || process.env.LINKY_SECRET_BACKEND || undefined;
-  if (raw === "vault" && !parseVaultKey(process.env.LINKY_VAULT_KEY)) throw new Error("--secret-backend vault necesita LINKY_VAULT_KEY.");
-  if (raw === undefined || raw === "keyring" || raw === "vault") return undefined;
-  if (raw === "env" || raw === "session") return raw;
-  throw new Error(`--secret-backend inválido: ${raw} (usa env, session, keyring o vault).`);
-}
-
-/** Lo que se puede saber de la persona sin preguntarle, y su perfil actual si ya lo tiene. */
-async function cmdOnboardingDeduce() {
-  const { deduceFromAzure } = await import("../onboarding/deduce.js");
-  const access = await resolveAzureAccess({ org: arg("--org"), dataDir });
-  const [azure, profile] = await Promise.all([deduceFromAzure(access), loadProfile(dataDir)]);
-  printJson({
-    azure,
-    perfil: profile
-      ? {
-          organizacion: profile.azure.organizationUrl,
-          proyecto: profile.azure.project,
-          ocupacion: profile.workContext.occupation,
-          contexto: profile.workContext.projectContext,
-          etiqueta: profile.responsibility.responsibleTag,
-          lunesAJueves: profile.schedule.mondayToThursday,
-          viernes: profile.schedule.friday,
-          almuerzo: profile.schedule.lunchStart && profile.schedule.lunchEnd ? { start: profile.schedule.lunchStart, end: profile.schedule.lunchEnd } : undefined,
-          creaHu: profile.huCreation,
-          cierraTask: profile.taskClose,
-          cierraHu: profile.huClose,
-        }
-      : null,
-    nota: "Propuestas para confirmar con la persona: nada queda guardado. Pregunta solo lo que falte.",
-  });
-}
-
-/** Al guardar el perfil, cada lectura de Azure tiene poco tiempo: si no contesta, el perfil se guarda igual (ver wizard.ts). */
-const ONBOARDING_AZURE_MS = 15_000;
-const briefFetch: typeof fetch = (url, init) => fetch(url, { ...init, signal: AbortSignal.any([...(init?.signal ? [init.signal] : []), AbortSignal.timeout(ONBOARDING_AZURE_MS)]) });
-
-async function cmdOnboarding() {
-  if (has("--deduce")) return cmdOnboardingDeduce();
-  const answers = await readJsonFile<OnboardingAnswers>(requiredArg("--answers", "<json>"));
-  const useMock = azureMock();
-  // Bienvenida por stderr: stdout queda como JSON para la IA.
-  process.stderr.write(`${renderBanner({ color: Boolean(process.stderr.isTTY) && !process.env.NO_COLOR })}\n`);
-  // Sin "pat" en el JSON: usar el que `azure connect` ya guardó en el llavero (nunca escribir el token a archivos).
-  let patStoredIn: SecretStore["backend"] | undefined;
-  if (!answers.pat?.trim() && !useMock) {
-    const access = await resolveAzureAccess({ org: answers.organizationUrl, dataDir });
-    if (!access.auth.pat) throw new Error("Falta PAT: ejecuta primero npm run linky -- azure connect --org <url>.");
-    answers.pat = access.auth.pat;
-    const store = await resolveRiporSecretStore();
-    if (await readOrgPat(store, access.organizationUrl)) patStoredIn = store.backend;
-  }
-  const fallback = secretBackendArg();
-  const result = await runOnboarding(answers, {
-    dataDir,
-    secretFallbackBackend: fallback ?? (useMock ? "session" : undefined),
-    patStoredIn,
-    secretStore: useMock && !fallback ? createSessionSecretStore() : undefined,
-    createClient: (org, project, pat) => (useMock ? createMockAzureClient().client : createHttpAzureClient({ organizationUrl: org, project, pat }, briefFetch)),
-  });
-  const life = result.profile.patLifecycle;
-  printJson({
-    profilePath: result.profilePath,
-    summary: profileExistsSummary(result.profile),
-    permissionNotes: result.permissionNotes,
-    fieldNotes: result.fieldNotes,
-    secretBackend: result.secretBackend,
-    pat: patStatusLabel(true),
-    fullAccessWarning: result.fullAccessWarning ?? null,
-    patLifecycle: life ? { dateSource: life.dateSource, expiresOn: life.expiresOn, scopeChoice: life.scopeChoice, deviceTimeZone: life.deviceTimeZone } : null,
-    mode: useMock ? "mock" : "http",
-  });
-}
+/** El perfil de Ripor; sin él, sale de su último día reportado. */
+const riporProfile = async () => requireRiporSetup(riporMock() ? await loadRiporProfile(dataDir) : await currentRiporProfile(dataDir));
 
 async function loadClientForProfile() {
   const profile = await requireProfile();
   if (azureMock()) return { profile, client: createMockAzureClient().client, mode: "mock" as const };
   // PAT (preferido) o sesión web de `azure login`.
   const access = await resolveAzureAccess({ org: profile.azure.organizationUrl, dataDir });
-  const client = createHttpAzureClient({ organizationUrl: profile.azure.organizationUrl, project: profile.azure.project, ...access.auth });
+  const client = createHttpAzureClient({ organizationUrl: profile.azure.organizationUrl, project: projectOf(profile), ...access.auth });
   return { profile, client, mode: "http" as const };
 }
 
@@ -258,7 +179,7 @@ async function cmdReconcile() {
 }
 
 async function cmdStatus() {
-  const profile = await loadProfile(dataDir);
+  const [profile, reg] = await Promise.all([profileOrNull(dataDir, { mock: azureMock() }), loadAzureOrgs(dataDir)]);
   if (!profile) {
     printJson({ configured: false, dataDir: linkyDataDir(dataDir) });
     return;
@@ -269,14 +190,19 @@ async function cmdStatus() {
     dataDir: linkyDataDir(dataDir),
     summary: profileExistsSummary(profile),
     pat: patStatusLabel(Boolean(pat)),
-    secretBackend: profile.secretBackend ?? null,
     schedulingEnabled: profile.messaging.schedulingEnabled,
-    patReminder: patReminderFor(profile.patLifecycle),
-    localOsReminderPlan: profile.patLifecycle ? planLocalOsReminder(profile.patLifecycle) : null,
+    patReminder: patReminderOf(profile, reg),
+    localOsReminderPlan: planLocalOsReminder(),
   });
 }
 
 async function cmdRiporSetup() {
+  if (has("--auto")) {
+    const auto = await currentRiporProfile(dataDir, { force: true });
+    if (!auto?.setupComplete) throw new LinkyError("No hay un día reportado reciente de dónde tomar el proyecto de área, la tarea y el transporte: elígelos.", "npm run linky -- ripor catalog");
+    printJson({ ok: true, areaProject: auto.areaProject, defaultTaskLabel: auto.defaultTaskLabel, defaultTransport: auto.defaultTransport });
+    return;
+  }
   const answers = await readJsonFile<RiporSetupInput>(requiredArg("--answers", "<ripor-setup.json>"));
   // Overrides del usuario sobre las respuestas del catálogo.
   answers.chosenAreaProjectLabel = arg("--project") ?? answers.chosenAreaProjectLabel;
@@ -288,7 +214,7 @@ async function cmdRiporSetup() {
     process.exitCode = 1;
     return;
   }
-  const p = await saveRiporProfile(result.profile, dataDir);
+  const p = await saveRiporProfile({ ...result.profile, ...riporExtras(await loadRiporProfile(dataDir)) }, dataDir);
   printJson({
     ok: true,
     path: p,
@@ -305,7 +231,7 @@ async function cmdRiporSetup() {
 }
 
 async function cmdRiporPreview() {
-  const profile = requireRiporSetup(await loadRiporProfile(dataDir));
+  const profile = await riporProfile();
   const draftFile = arg("--draft");
   const auto = !draftFile && has("--auto") ? await autoDraftPayload(a, profile, dataDir) : undefined;
   const payload: RiporDraftPayload = draftFile ? await readJsonFile<RiporDraftPayload>(draftFile) : (auto ?? draftPayloadFromFlags(a, profile));
@@ -361,7 +287,7 @@ async function cmdRiporApply() {
     arg("--preview") ?? path.join(linkyDataDir(dataDir), has("--delete-confirmed") ? "last-ripor-delete-preview.json" : "last-ripor-preview.json");
   const preview = await readJsonFile<Awaited<ReturnType<typeof previewRiporMutation>>>(previewFile);
   const hash = requiredArg("--snapshot", "<hash del preview que la persona aprobó>.");
-  const profile = requireRiporSetup(await loadRiporProfile(dataDir));
+  const profile = await riporProfile();
   const approval: RiporApproval = {
     op: preview.op,
     dateYmd: preview.dateYmd,
@@ -396,7 +322,7 @@ async function cmdRiporDeletePreview() {
   const dateYmd = arg("--date");
   const id = arg("--id");
   if (!dateYmd || !id) throw new Error("Delete preview requiere --date YYYY-MM-DD y --id <reportId>");
-  const profile = requireRiporSetup(await loadRiporProfile(dataDir));
+  const profile = await riporProfile();
   const adapter = riporMock()
     ? await mockRiporAdapter({ existing: { [dateYmd]: [{ id, hours: Number(arg("--hours") ?? 8.5) }] } })
     : await riporAdapterFor(profile, false);
@@ -408,8 +334,7 @@ async function cmdRiporDeletePreview() {
 
 async function cmdRiporUiCheck(gate: boolean) {
   const input = await jsonInput<UiCheckInput>("input", "<observación-local-de-la-UI.json> (o --input-json '<json>'; nunca mock ni cookies).");
-  const profile = await loadRiporProfile(dataDir);
-  if (!profile) throw new Error("Falta ripor setup: npm run linky -- ripor setup.");
+  const profile = await riporProfile();
   if (gate) {
     const snapshotHash = arg("--snapshot");
     if (!has("--approve") || !arg("--by") || !snapshotHash) throw new Error("gate requiere --approve --by --snapshot (aprobación específica de la persona).");
@@ -446,7 +371,7 @@ async function cmdRiporStatus() {
 }
 
 async function cmdRiporSuggest() {
-  const profile = requireRiporSetup(await loadRiporProfile(dataDir));
+  const profile = await riporProfile();
   const s = await riporSuggestion(a, profile, dataDir);
   printJson({ ...s, siguiente: `npm run linky -- ripor preview --auto --date ${s.dateYmd}  (o con --notes/--evidence propios)` });
 }
@@ -457,7 +382,7 @@ const RIPOR_COMMANDS: Record<string, () => Promise<void>> = {
   apply: cmdRiporApply,
   "delete-preview": cmdRiporDeletePreview,
   status: cmdRiporStatus,
-  login: () => cmdRiporLogin(a),
+  login: () => cmdRiporLogin(a, dataDir),
   logout: cmdRiporLogout,
   session: () => cmdRiporSession(a, dataDir),
   catalog: () => cmdRiporCatalog(a, dataDir),
@@ -470,10 +395,10 @@ const RIPOR_COMMANDS: Record<string, () => Promise<void>> = {
 };
 
 const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   (${RIPOR_PUBLIC_URL}; HTTP con la sesión de la persona)
-  login [--paste] [--channel chrome|msedge]        inicia sesión (navegador visible una vez; --paste: header cookie oculto)
+  login [--paste] [--channel chrome|msedge] [--no-profile]   inicia sesión (navegador visible una vez; --paste: header cookie oculto) y toma el proyecto de tu último día reportado
   logout | session [--check | --renew] | status   cerrar sesión local, estado de la sesión, estado del perfil y journal
   catalog [--from-date YYYY-MM-DD | --recent] [--raw-out f]   proyectos, tareas y transportes (con un día ya reportado: IDs exactos; --recent busca el último)
-  setup --answers <json> [--project …] [--task …] [--transporte …]   guarda el proyecto de ÁREA y los valores por defecto
+  setup --auto | --answers <json> [--project …] [--task …] [--transporte …]   proyecto de ÁREA, tarea y transporte: de tu último día reportado, o los que elijas
   list [--date]                                    reportes de un día
   month [--month YYYY-MM] [--suggest] [--solo-ripor]  días laborables pendientes del mes (y lo que falta en Azure)
   suggest [--date] [--org …]                       descripción, evidencia y horas sustentadas desde Azure
@@ -495,8 +420,7 @@ const MAIN_USAGE = `linky <comando> [--data-dir <ruta>]   (salida JSON; npm run 
   report hours [--sprint] [--org]   horas del sprint por día: Azure, Ripor, jornada y diferencias
   report rules [--sprint] [--org]   cumplimiento de cada regla del área sobre el sprint, con lo afectado y el arreglo
   azure | ripor | calendar | mail | chat | dev | google | secrets <subcomando>   (--help en cada uno)
-  onboarding --answers <json> [--mock] [--secret-backend env|session|keyring|vault]   perfil de la persona
-  onboarding --deduce [--org …]   lo que se puede saber sin preguntar: nombre, proyecto, etiqueta y HU desde Azure
+  profile [--deduce] [--set '<json>']   tu perfil, que Linky arma solo desde Azure; --set lo corrige: proyecto, nombre, etiqueta, ocupacion, contexto, horario
   plan --day <json>           plan del día sin escribir (--day-json '<json>' en lugar del archivo)
   preview --day <json> [--intents <json>] [--allow-hu-create] [--out f]   HU y Tasks del día en Azure (preview)
   apply --approve --by <quien> --snapshot <hash> [--preview f]   escribe el preview aprobado (por defecto el último)
@@ -533,8 +457,8 @@ async function main() {
   if (group) return group(sub);
   if (has("--help") || cmd === "help") return printUsage(MAIN_USAGE);
   switch (cmd) {
-    case "onboarding":
-      return cmdOnboarding();
+    case "profile":
+      return runProfile(a, dataDir);
     case "plan":
       return printJson((await readDayPlan()).plan);
     case "preview":

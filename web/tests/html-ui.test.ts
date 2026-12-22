@@ -228,7 +228,6 @@ describe("una página ajena en el visor", () => {
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
-    await a.store.updateUser(me.id, { onboarded: true });
     const c = await browser!.newContext({ locale: "es-CO", viewport: { width: 1366, height: 860 }, acceptDownloads: true });
     cleanup.push(() => c.close());
     const page = await c.newPage();
@@ -310,7 +309,6 @@ describe("una página ajena en el visor", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
-    await a.store.updateUser((await a.store.userByEmail("jonathan@ejemplo.com"))!.id, { onboarded: true });
     const own = (await buildDocument({ formato: "html", titulo: "Plan comercial", diapositivas: DECK.slice(0, 6) }, { author: AUTHOR, today: TODAY })).bytes;
     for (const [name, width, height] of [["portatil", 1366, 860], ["celular", 390, 844]] as const) {
       const c = await browser!.newContext({ locale: "es-CO", viewport: { width, height }, hasTouch: name === "celular", isMobile: name === "celular" });

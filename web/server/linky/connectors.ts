@@ -7,18 +7,15 @@
 import { ICAL_INPUT_ENV } from "../../../agent/lib/calendar/ical.js";
 import { RIPOR_SESSION_INPUT_ENV } from "../../../agent/lib/ripor/http/session.js";
 import { GITHUB_CLIENT_ID_ENV, GITHUB_TOKEN_INPUT_ENV } from "../../../agent/lib/dev/github.js";
-import type { Connector, ConnectorId, ConnectorsResponse, GitHubAccountView, MeetingItem, ProfileForm } from "../../shared/protocol.js";
-import { toMinutes } from "../../shared/schemas.js";
+import type { Connector, ConnectorId, ConnectorsResponse, GitHubAccountView, MeetingItem } from "../../shared/protocol.js";
 import type { UserRow } from "../store/db.js";
 import { CLI_HINT, cliError } from "./cliError.js";
-import { cli, serializedFor, withTempJson, type CliResult, type Workspace } from "./workspace.js";
+import { cli, serializedFor, type Workspace } from "./workspace.js";
 
 type Fallo = "falta" | "vencida" | "sin_respuesta" | "revisar";
 type Check = { area: string; ok: boolean; detail?: string; fix?: string; fallo?: Fallo; cuenta?: string; vence?: string; navegador?: boolean };
 
 const CACHE_MS = 90_000;
-/** Tiempo total para guardar el perfil (la interfaz espera un poco más antes de decir que no alcanzó). */
-export const PROFILE_TIMEOUT_MS = 60_000;
 export const CONNECTOR_IDS = ["azure", "google", "ripor", "chat", "dev", "github"] as const satisfies readonly ConnectorId[];
 
 /** Arreglo que se puede mostrar en la web: los del CLI ("npm run linky -- …") aquí se hacen con botones. */
@@ -62,12 +59,9 @@ function sentence(id: ConnectorId, checks: Check[]): { text: string; label?: str
     const noSetup = bad(/^ripor setup/);
     const journal = failed(/^ripor journal/);
     if (session?.fallo === "sin_respuesta") return { text: noAnswer("Ripor"), label: "Sin respuesta", broken: true };
-    if (session?.fallo === "vencida") return { text: `Tu sesión de Ripor venció: vuelve a iniciarla${noSetup ? " y elige tu proyecto" : ""}.`, label: "Sesión vencida", broken: true };
-    const noSession = bad(/^ripor sesión/);
-    if (!checks.length || noSession || noSetup) {
-      const what = noSession && noSetup ? "inicia sesión y elige tu proyecto" : noSession ? "inicia sesión" : "elige tu proyecto";
-      return { text: `Falta configurar Ripor: ${checks.length ? what : "inicia sesión y elige tu proyecto"}.`, label: "Falta configurar" };
-    }
+    if (session?.fallo === "vencida") return { text: `Tu sesión de Ripor venció: vuelve a iniciarla.`, label: "Sesión vencida", broken: true };
+    if (!checks.length || bad(/^ripor sesión/)) return { text: "Sin conectar: inicia sesión en Ripor. Tu proyecto, tu tarea y tu transporte salen de tu último día reportado.", label: "Sin conectar" };
+    if (noSetup) return { text: "Conectado, pero no tienes un día reportado reciente de dónde tomar tu proyecto de área: elígelo aquí.", label: "Elige tu proyecto" };
     if (journal) return { text: "Hay un registro de Ripor sin confirmar: pídele al asistente que lo concilie antes de repetirlo.", label: "Revisar", broken: true };
     return { text: "Conectado: Ripor está listo para registrar tu día." };
   }
@@ -85,7 +79,7 @@ function connector(id: ConnectorId, checks: Check[]): Connector {
     name,
     description,
     optional,
-    state: none ? (optional ? "optional" : "disconnected") : bad.length === 0 ? "connected" : broken ? "attention" : optional ? "optional" : bad.length === checks.length ? "disconnected" : "attention",
+    state: label === "Sin conectar" ? "disconnected" : none ? (optional ? "optional" : "disconnected") : bad.length === 0 ? "connected" : broken ? "attention" : optional ? "optional" : bad.length === checks.length ? "disconnected" : "attention",
     details: text ? [text] : checks.map((c) => `${c.area}: ${c.detail ?? ""}`.trim()),
     fix: bad.map((c) => webFix(c.fix)).find(Boolean),
     issues: bad.length || none ? (text ? [text] : []) : [],
@@ -118,15 +112,13 @@ const daysLeft = (ymd: string) => Math.ceil((Date.parse(`${ymd}T23:59:59-05:00`)
  */
 function azureConnector(checks: Check[]): Connector {
   const base = connector("azure", checks);
-  if (!checks.length) return { ...base, hasOrg: false, profileDone: false, orgs: [], details: ["Aún no conectas ninguna organización de Azure."] };
+  if (!checks.length) return { ...base, hasOrg: false, orgs: [], details: ["Aún no conectas ninguna organización de Azure."] };
   const orgs = checks.flatMap((c) => {
     const m = /^azure (https?:\/\/\S+?)( \(principal\))?$/.exec(c.area);
     if (!m) return [];
     const silent = !c.ok && c.fallo === "sin_respuesta";
     return [{ organizationUrl: m[1], name: orgName(m[1]), primary: Boolean(m[2]), state: c.ok ? ("connected" as const) : silent ? ("unanswered" as const) : ("expired" as const), ...(c.cuenta ? { account: c.cuenta } : {}), ...(c.vence ? { expiresOn: c.vence } : {}) }];
   });
-  const profile = checks.find((c) => c.area === "azure perfil");
-  const profileDone = !!profile && !/^Sin onboarding/.test(profile.detail ?? "");
   const good = orgs.filter((o) => o.state === "connected");
   const bad = orgs.filter((o) => o.state === "expired");
   const silent = orgs.filter((o) => o.state === "unanswered");
@@ -138,21 +130,17 @@ function azureConnector(checks: Check[]): Connector {
   for (const o of silent) parts.push(`${o.name} no respondió al revisarla; tu token sigue guardado`);
   for (const o of soon) parts.push(`el token de ${o.name} vence ${daysLeft(o.expiresOn!) <= 0 ? "hoy" : `en ${daysLeft(o.expiresOn!)} día${daysLeft(o.expiresOn!) === 1 ? "" : "s"}`}: crea otro y conéctala de nuevo`);
   if (!orgs.length) parts.push("aún no conectas ninguna organización de Azure");
-  if (orgs.length && profile && !profileDone) parts.push("lee Azure con tu token; para registrar tu día falta la configuración inicial (proyecto y horario)");
-  else if (profile && !profile.ok && !soon.length) parts.push(profile.detail ?? "revisa tu token");
   const broken = bad.length ? "Token vencido" : silent.length ? "Sin respuesta" : soon.length ? "Por vencer" : undefined;
-  const label = broken ?? (good.length && profile && !profileDone ? "Falta configurar" : undefined);
   const first = orgs.find((o) => o.primary) ?? orgs[0];
   return {
     ...base,
-    state: !orgs.length ? "disconnected" : broken ? "attention" : base.state,
+    state: !orgs.length ? "disconnected" : broken ? "attention" : "connected",
     details: [capital(parts.join(" · "))],
     hasOrg: good.length + silent.length > 0,
-    profileDone,
     orgs,
     ...(first?.account ? { account: first.account } : {}),
     ...(first?.expiresOn ? { expiresOn: first.expiresOn } : {}),
-    ...(label ? { label } : {}),
+    ...(broken ? { label: broken } : {}),
     ...(broken ? { error: capital(parts.slice(good.length ? 1 : 0).join(" · ")) } : {}),
   };
 }
@@ -374,38 +362,48 @@ export function createConnectors() {
     return c ? [`${c.name}: ${c.details.join(" ") || (c.state === "connected" ? "conectado" : "sin conectar")}`] : [];
   });
 
-  /** Lecturas del vencimiento que siguen en segundo plano (las pruebas y el apagado las esperan). */
-  const expiries = new Set<Promise<unknown>>();
-  const settled = () => Promise.allSettled([...expiries]).then(() => undefined);
+  /** Lo que sigue en segundo plano después de conectar (las pruebas lo esperan). */
+  const pending = new Set<Promise<unknown>>();
+  const settled = async () => {
+    while (pending.size) await Promise.allSettled([...pending]);
+  };
+  /** Un comando por detrás, en la cola de la persona; al terminar, su conector se vuelve a leer. */
+  const later = (user: UserRow, ws: Workspace, args: string[], ...ids: ConnectorId[]) => {
+    const p = serializedFor(user.id, () => cli(ws, args, { timeoutMs: 180_000 }));
+    pending.add(p);
+    void p.then((x) => x.ok && invalidate(user, ...ids), () => undefined).finally(() => pending.delete(p));
+  };
 
   /**
-   * Valida y guarda el token sin hacer esperar a la persona por el correo de Azure (leerlo puede tardar medio minuto): el
-   * vencimiento se lee después, en segundo plano y en su cola, solo si tiene Google conectado.
+   * Valida y guarda el token sin hacer esperar a la persona: su perfil (proyecto, etiqueta, contexto) se arma después, por
+   * detrás, y el vencimiento se lee del correo de Azure solo si tiene Google conectado.
    */
   async function connectAzure(user: UserRow, ws: Workspace, input: { organizationUrl: string; pat: string; primary: boolean }) {
     const org = input.organizationUrl.trim().replace(/\/$/, "");
-    const args = ["azure", "connect", "--org", org, "--no-mail"];
+    const args = ["azure", "connect", "--org", org, "--no-mail", "--no-profile"];
     if (input.primary) args.push("--primary");
     const r = await cli(ws, args, { timeoutMs: 180_000, env: { LINKY_AZURE_PAT_INPUT: input.pat.trim() } });
     invalidate(user, "azure", "dev");
-    if (r.ok && of(user).get("google")?.state === "connected") {
-      const later = serializedFor(user.id, () => cli(ws, ["azure", "expires", "--from-mail", "--org", org], { timeoutMs: 180_000 }));
-      expiries.add(later);
-      void later.then((x) => x.ok && invalidate(user, "azure"), () => undefined).finally(() => expiries.delete(later));
-    }
+    if (r.ok) later(user, ws, ["profile", "--deduce"], "azure");
+    if (r.ok && of(user).get("google")?.state === "connected") later(user, ws, ["azure", "expires", "--from-mail", "--org", org], "azure");
     return r;
   }
 
   async function login(user: UserRow, ws: Workspace, which: "google" | "ripor" | "chat") {
-    const r = await serializedFor(user.id, () => cli(ws, [which, "login"], { timeoutMs: 600_000, waitsForPerson: true }));
+    const r = await serializedFor(user.id, () => cli(ws, [which, "login", ...(which === "ripor" ? ["--no-profile"] : [])], { timeoutMs: 600_000, waitsForPerson: true }));
     invalidate(user, "google", "ripor", "chat");
+    if (r.ok && which === "ripor") later(user, ws, ["ripor", "setup", "--auto"], "ripor");
     return r;
   }
 
-  /** Sesión de Ripor pegada (cabecera Cookie o «Copiar como cURL»): sin ventana, sirve en el servidor del área. */
+  /**
+   * Sesión de Ripor pegada (cabecera Cookie o «Copiar como cURL»): sin ventana, sirve en el servidor del área. El proyecto de
+   * área, la tarea y el transporte se toman después, por detrás, del último día reportado.
+   */
   async function connectRipor(user: UserRow, ws: Workspace, session: string) {
-    const r = await cli(ws, ["ripor", "login", "--paste"], { timeoutMs: 60_000, env: { [RIPOR_SESSION_INPUT_ENV]: session.trim() } });
+    const r = await cli(ws, ["ripor", "login", "--paste", "--no-profile"], { timeoutMs: 60_000, env: { [RIPOR_SESSION_INPUT_ENV]: session.trim() } });
     invalidate(user, "ripor");
+    if (r.ok) later(user, ws, ["ripor", "setup", "--auto"], "ripor");
     return r;
   }
 
@@ -439,6 +437,7 @@ export function createConnectors() {
   async function setAzurePrimary(user: UserRow, ws: Workspace, organizationUrl: string) {
     const r = await cli(ws, ["azure", "use", "--org", organizationUrl.trim().replace(/\/$/, "")], { timeoutMs: 60_000 });
     forget(user, "azure", "dev");
+    if (r.ok) later(user, ws, ["profile", "--deduce"], "azure");
     return r;
   }
 
@@ -535,54 +534,7 @@ export function createConnectors() {
     return r;
   }
 
-  /** Perfiles guardándose: si la persona reintenta mientras tanto, espera el mismo guardado en vez de lanzar otro. */
-  const saving = new Map<string, Promise<CliResult>>();
-
-  /**
-   * Guarda el perfil sin depender de nada que pueda quedarse esperando: no hace fila detrás de otros procesos, Azure tiene un
-   * tiempo corto para responder (si no, se guarda igual y se comprueba al usarlo; ver wizard.ts) y el vencimiento del token se lee
-   * del correo después, por detrás y en la cola de la persona.
-   */
-  function saveProfile(user: UserRow, ws: Workspace, form: ProfileForm): Promise<CliResult> {
-    const now = saving.get(user.id);
-    if (now) return now;
-    const p = withTempJson(ws, onboardingAnswers(form), (file) => cli(ws, ["onboarding", "--answers", file], { timeoutMs: PROFILE_TIMEOUT_MS, quick: true })).then((r) => {
-      invalidate(user, "azure");
-      if (r.ok) void serializedFor(user.id, () => cli(ws, ["azure", "expires", "--from-mail"], { timeoutMs: 120_000 })).then((x) => x.ok && invalidate(user, "azure"), () => undefined);
-      return r;
-    });
-    saving.set(user.id, p);
-    void p.finally(() => saving.delete(user.id)).catch(() => undefined);
-    return p;
-  }
-
-  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect, saveProfile };
-}
-
-/** Respuestas del onboarding a partir del formulario. El vencimiento del PAT no se le pregunta a la persona. */
-export function onboardingAnswers(form: ProfileForm) {
-  return {
-    organizationUrl: form.organizationUrl,
-    project: form.project,
-    occupation: form.occupation,
-    projectContext: form.projectContext,
-    assignedDisplayName: form.assignedDisplayName,
-    responsibleTag: form.responsibleTag || undefined,
-    huCreation: form.huCreation,
-    taskDelivery: "same_user",
-    taskClose: form.taskClose,
-    huClose: form.huClose,
-    mondayToThursday: form.mondayToThursday,
-    friday: form.friday,
-    lunchStart: form.lunchStart,
-    lunchEnd: form.lunchEnd,
-    lunchMinutes: toMinutes(form.lunchEnd) - toMinutes(form.lunchStart),
-    confirmScheduleInterpretation: true,
-    scopeChoice: "full_access",
-    fullAccessAcknowledged: true,
-    ...(form.timeZone ? { deviceTimeZone: form.timeZone } : {}),
-    confirmDeviceTimeZone: true,
-  };
+  return { settled, status, one, lines, notices, invalidate, forget, connectGitHubToken, githubDeviceStart, githubDeviceCheck, disconnectGitHub, githubEmails, githubEmail, connectAzure, disconnectAzure, setAzurePrimary, login, logout, connectRipor, connectCalendar, disconnectCalendar, meetings, classifyMeeting, devRepos, devAzureFind, devAzureAll, devAdd, devRemove, devEvidence, devDisconnect };
 }
 
 export type Connectors = ReturnType<typeof createConnectors>;

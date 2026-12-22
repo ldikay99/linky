@@ -30,12 +30,11 @@ import { bridgeNotice, loadBridge } from "../google/bridge.js";
 import { googleAccessToken, GoogleAuthError } from "../google/oauth.js";
 import { listAzureRepos } from "../dev/azureRepos.js";
 import { loadDevConfig } from "../dev/git.js";
-import { loadProfile } from "../profile/store.js";
 import { openRiporHttp, RiporSessionExpiredError } from "../ripor/http/index.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
 import { loadOrEmptyRiporProfile, loadRiporProfile } from "../ripor/profileStore.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
-import { patReminderFor } from "../security/patLifecycle.js";
+import { patReminderOf, profileOrNull } from "../profile/auto.js";
 import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 
@@ -164,19 +163,19 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
         }).then((c) => (c.ok ? { ...c, ...vence } : { ...c, ...vence, fix: `npm run linky -- azure connect --org ${o.organizationUrl}` })),
       );
     }
-    const profile = await loadProfile(opts.dataDir);
-    if (!profile) {
-      checks.push({ area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>", fallo: "falta" });
-    } else {
-      const r = patReminderFor(profile.patLifecycle);
-      checks.push({
-        area: "azure perfil",
-        ok: !r || r.level === "ok",
-        detail: `${profile.azure.project}${r ? ` · PAT: ${r.message}` : ""}`,
-        fix: r && r.level !== "ok" ? "Crea un PAT nuevo (Full access, 90 días) y ejecuta azure connect + onboarding" : undefined,
-        ...(r && r.level !== "ok" ? { fallo: "revisar" as const } : {}),
-      });
-    }
+    // El perfil se arma aquí si falta. Sin él, lo que pasa es el token, y eso ya lo dice la fila de su organización.
+    checks.push(
+      profileOrNull(opts.dataDir).then((profile): Check | null => {
+        if (!profile) return null;
+        const r = patReminderOf(profile, reg);
+        return {
+          area: "azure perfil",
+          ok: !r || r.level === "ok",
+          detail: `${profile.azure.project ?? "Sin actividad en Azure todavía: el proyecto se completa solo"}${r ? ` · PAT: ${r.message}` : ""}`,
+          ...(r && r.level !== "ok" ? { fix: "Crea un PAT nuevo (Full access, 90 días) y ejecuta azure connect", fallo: "revisar" as const } : {}),
+        };
+      }),
+    );
   }
 
   if (want("avisos") && reg.orgs.length) {
@@ -207,13 +206,18 @@ export async function runDoctor(opts: { dataDir?: string; skipBrowser?: boolean;
 
   if (want("ripor")) {
     // Ripor: setup + sesión (comprobada contra Ripor) + journal.
-    const rp = await loadRiporProfile(opts.dataDir);
+    const sesion = attempt("ripor sesión", () => checkRiporSession(opts.dataDir, !opts.skipBrowser, processes));
     checks.push(
-      rp?.setupComplete
-        ? { area: "ripor setup", ok: true, detail: `${rp.areaProject?.label} · ${rp.defaultTaskLabel} · ${rp.defaultTransport?.label}` }
-        : { area: "ripor setup", ok: false, detail: "Sin setup de Ripor", fix: "npm run linky -- ripor catalog --from-date <día ya reportado> && ripor setup --answers …", fallo: "falta" },
+      // Con la sesión comprobada, lo que falte sale del último día reportado.
+      sesion.then(async (s): Promise<Check> => {
+        const rp = s.ok ? await import("./riporHttp.js").then((m) => m.currentRiporProfile(opts.dataDir)) : await loadRiporProfile(opts.dataDir);
+        if (rp?.setupComplete) return { area: "ripor setup", ok: true, detail: `${rp.areaProject?.label} · ${rp.defaultTaskLabel} · ${rp.defaultTransport?.label}` };
+        return s.ok
+          ? { area: "ripor setup", ok: false, detail: "Sin un día reportado reciente de dónde tomar el proyecto de área, la tarea y el transporte: elígelos", fix: "npm run linky -- ripor catalog && ripor setup --answers …", fallo: "falta" }
+          : { area: "ripor setup", ok: false, detail: "El proyecto de área, la tarea y el transporte salen de tu último día reportado al conectar Ripor", fix: "npm run linky -- ripor login", fallo: "falta" };
+      }),
     );
-    checks.push(attempt("ripor sesión", () => checkRiporSession(opts.dataDir, !opts.skipBrowser, processes)));
+    checks.push(sesion);
     const journal = riporJournalBlocksMutations(await loadRiporJournal(opts.dataDir));
     checks.push({ area: "ripor journal", ok: !journal.blocked, detail: journal.blocked ? journal.reason! : "sin operaciones pendientes", ...(journal.blocked ? { fix: "npm run linky -- ripor reconcile", fallo: "revisar" as const } : {}) });
   }

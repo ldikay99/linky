@@ -26,12 +26,11 @@ const unknownTools: Tools = { azure: "unknown", google: "unknown", ripor: "unkno
 const only = (v: unknown): IncorporationTool => (v === "connected" || v === "missing" ? v : "unknown");
 const clean = (t: Tools): Tools => ({ azure: only(t.azure), google: only(t.google), ripor: only(t.ripor), chat: only(t.chat) });
 
-/** Estado de las herramientas a partir del diagnóstico de conectores. Azure cuenta con su configuración inicial hecha. */
+/** Estado de las herramientas a partir del diagnóstico de conectores. */
 export function toolsFrom(r: ConnectorsResponse): Tools | null {
   if (r.unreadable) return null;
-  const find = (id: string) => r.connectors.find((c) => c.id === id);
-  const state = (id: string, extra = true): IncorporationTool => (find(id)?.state === "connected" && extra ? "connected" : "missing");
-  return { azure: state("azure", find("azure")?.profileDone !== false), google: state("google"), ripor: state("ripor"), chat: state("chat") };
+  const state = (id: string): IncorporationTool => (r.connectors.find((c) => c.id === id)?.state === "connected" ? "connected" : "missing");
+  return { azure: state("azure"), google: state("google"), ripor: state("ripor"), chat: state("chat") };
 }
 
 export type Progress = { activated: boolean; tools: Tools; firstRegistration: boolean; reminders: boolean };
@@ -41,9 +40,9 @@ export function nextStep(p: Progress): string | null {
   if (!p.activated) return "Entrar con la contraseña inicial y cambiarla por la suya.";
   const t = p.tools;
   if ([t.azure, t.google, t.ripor].includes("unknown")) return "No se pudo leer sus herramientas; revisa de nuevo más tarde.";
-  if (t.azure !== "connected") return "Conectar Azure DevOps y completar su configuración inicial.";
+  if (t.azure !== "connected") return "Conectar Azure DevOps.";
   if (t.google !== "connected") return "Conectar su cuenta de Google.";
-  if (t.ripor !== "connected") return "Conectar Ripor y elegir su proyecto de área.";
+  if (t.ripor !== "connected") return "Conectar Ripor.";
   if (!p.firstRegistration) return "Registrar su primer día.";
   if (!p.reminders) return "Activar los recordatorios del registro diario.";
   return null;

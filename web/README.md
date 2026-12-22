@@ -58,7 +58,7 @@ credencial, que queda cifrada en su bóveda y no se vuelve a mostrar:
 
 | Servicio | Qué se pega |
 | --- | --- |
-| Azure DevOps | Su PAT: la organización del área ya viene puesta (`LINKY_AZURE_ORG` o la principal del owner o de un admin) y se cambia si usa otra. Sin configuración inicial ya lee y busca en Azure |
+| Azure DevOps | Su PAT: la organización del área ya viene puesta (`LINKY_AZURE_ORG` o la principal del owner o de un admin) y se cambia si usa otra. |
 | Ripor | Nada: **Conectar Ripor** crea un botón de un solo uso que se pulsa en ripor.co. Alternativa: una petición copiada como cURL |
 | Google | Nada: **Conectar Google** por el [puente](../docs/PUENTE-DE-GOOGLE.md) (Calendar, Gmail y hojas de cálculo) o **Continuar con Google** si está [configurado](../docs/GUIA-DE-ADMINISTRACION.md#continuar-con-google), que tiene prioridad. Alternativa: la dirección secreta iCal (solo Calendar) |
 | Google Chat | El enlace entrante (webhook) del espacio; el líder puede ponerlo para su equipo. Solo envía |
@@ -85,12 +85,20 @@ por persona. Si Google no alcanza al servidor, los mismos datos pasan por el nav
 responde. Distingue lo que nunca se conectó, lo que venció y lo que no respondió: si una revisión falla, queda el último
 estado conocido con el aviso. Una credencial se comprueba contra el servicio antes de guardarla.
 
-**Configuración inicial.** `GET /api/onboarding/deduced` y `/api/onboarding/ripor` traen las propuestas de Azure y del último
-día de Ripor, sin guardar nada; las respuestas a medias quedan en `onboarding-web.json` del espacio de la persona. Guardar el
-perfil (`POST /api/onboarding/profile`) no hace fila detrás de otros procesos y responde en menos de un minuto: si Azure no
-contesta en 15 s, se guarda igual y el acceso se comprueba al usarlo; solo una negativa de Azure lo detiene. Cada paso tiene su
-tiempo máximo en la interfaz, mayor que el del servidor: al pasarlo lo dice, se reintenta sin perder lo llenado y el perfil se
-puede dejar para después (**Seguir sin guardarlo**).
+**Perfil automático.** Una cuenta nueva entra directo al chat: no hay configuración inicial. Al conectar Azure, el servidor
+corre `profile --deduce` por detrás (`later` en `linky/connectors.ts`) y al conectar Ripor, `ripor setup --auto`; conectar no los
+espera. Si al usar algo aún no hay perfil, se arma en ese momento (`missing` en `work/azureWork.ts` y `ensureProfile` en el
+núcleo): solo un token que falta o no funciona detiene. Cada tarjeta de **Conectores** muestra lo suyo y lo corrige
+(`linky/profile.ts`, `client/src/features/connectors/Profile.tsx`):
+
+| Ruta | Qué trae o cambia |
+| --- | --- |
+| `GET` y `PUT /api/connectors/azure/profile` | Proyecto, etiqueta, ocupación, contexto y horario. `PUT` recibe solo lo que cambia |
+| `GET` y `POST /api/connectors/ripor/setup` | Proyecto de área, tarea y transporte |
+| `GET` y `POST /api/connectors/google/meetings` | Qué eventos son reuniones de trabajo |
+
+Lo que la persona pone a mano no se vuelve a cambiar. Quién es en Azure sale solo de su token (`azure.identity`): su nombre
+se edita, su identidad no.
 
 **Tiempo de cada llamada al CLI.** Su límite cubre todo: lo que espera a Google (a lo más la mitad), a un puesto libre (si no
 lo consigue con la mitad del tiempo aún disponible, no empieza y lo dice) y el comando. La cola de cada persona (navegador,

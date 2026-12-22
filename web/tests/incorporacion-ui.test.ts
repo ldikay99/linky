@@ -112,8 +112,6 @@ describe("incorporación desde la interfaz (navegador sin ventana)", () => {
     const luis = await addMember(a, admin, "luis@ejemplo.com", "Luis Gómez");
     const eva = await addMember(a, admin, "eva@ejemplo.com", "Eva Ruiz");
     for (const p of [ana, luis, eva]) byId.set(p.user.id, p.user.email!);
-    for (const p of [ana, luis, eva]) await a.store.updateUser(p.user.id, { onboarded: true });
-    await a.store.updateUser((await a.store.userByEmail("admin@empresa.co"))!.id, { onboarded: true });
     await a.store.audit(ana.user.id, "approval.approved", "azure_task_apply");
     await a.store.syncReminders(eva.user.id, { pending: [], resolve: true, runDay: "2026-11-04", checkedAt: 1 });
     await a.store.setReminderPrefs(eva.user.id, { enabled: false });

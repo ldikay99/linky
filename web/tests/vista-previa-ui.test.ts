@@ -63,7 +63,6 @@ describe("vista previa de los archivos en el chat", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "ana@ejemplo.com", "Ana Prueba");
-    await a.store.updateUser((await a.store.userByEmail("ana@ejemplo.com"))!.id, { onboarded: true });
     const c = await ui!.browser.newContext({ locale: "es-CO", viewport: { width: 1366, height: 900 } });
     cleanup.push(() => c.close());
     const page = await c.newPage();
@@ -201,7 +200,6 @@ describe("vista previa de los archivos en el chat", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "ana@ejemplo.com", "Ana Prueba");
-    await a.store.updateUser((await a.store.userByEmail("ana@ejemplo.com"))!.id, { onboarded: true });
     const c = await ui!.browser.newContext({ locale: "es-CO", viewport: { width: 1280, height: 720 } });
     cleanup.push(() => c.close());
     const page = await c.newPage();

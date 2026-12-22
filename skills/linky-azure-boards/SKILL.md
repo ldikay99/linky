@@ -1,6 +1,6 @@
 ---
 name: linky-azure-boards
-description: Conexión, onboarding y registro diario en Azure Boards con el CLI de Linky (cualquier asistente de IA). HU, Tasks, día completo, horas reales.
+description: Conexión, perfil automático y registro diario en Azure Boards con el CLI de Linky (cualquier asistente de IA). HU, Tasks, día completo, horas reales.
 ---
 
 # Linky — Azure Boards
@@ -29,31 +29,25 @@ npm run linky -- azure use --org https://dev.azure.com/<org>                    
 - Si la persona pega el PAT en el chat, guárdalo con `azure connect` vía `LINKY_AZURE_PAT_INPUT` (nunca en archivos) y
   dile una vez que quedó en el historial; rotarlo es decisión suya.
 
-## Perfil (`onboarding`)
+## Perfil (`profile`)
 
-Cada persona tiene su configuración: nunca copies valores de otra persona, de ejemplos ni del repo. Con la credencial
-conectada, **propón** respuestas desde sus datos reales y **confírmalas**: proyecto y HU donde tiene Tasks, campos de
-sus Tasks, quién crea sus HU (`System.CreatedBy`), su nombre en Azure. Lo que no se pueda leer se pregunta; si no
-aplica, queda vacío.
+Se arma solo con el token: no preguntes estos datos ni detengas nada porque falte uno. Nunca copies valores de otra persona, de
+ejemplos ni del repo.
 
-`npm run linky -- onboarding --answers <json>` (ejemplo sintético: `examples/synthetic/onboarding.json`):
+```bash
+npm run linky -- profile                                   # lo que se sabe (y qué puso la persona a mano)
+npm run linky -- profile --deduce                          # volver a leer Azure: completa lo vacío y lista proyectos y etiquetas
+npm run linky -- profile --set '{"proyecto":"<nombre>"}'   # corregir solo lo que la persona pida
+```
 
-1. `organizationUrl` y `project` (nombre exacto; no se infiere).
-2. `occupation` y `projectContext`: rol de la persona y de qué trata el proyecto, para redactar HU y Tasks.
-3. `assignedDisplayName` (`System.AssignedTo`) separado del responsable: `responsibleTag` (`System.Tags`) y
-   `responsibleMention` (mención en la descripción).
-4. `huCreation` y `huRefine`: `user_or_ai_with_approval` o `leader_or_third_party_only`. Con la segunda, al trabajar se
-   pide el ID de una HU existente; nunca se crea, clona ni mueve una HU, salvo en los proyectos donde activó «Puedo crear
-   HU» (ver abajo). En la web del área no lo elige la persona: sale del rol que le asigna el admin (`usuario`, `lider` o
-   `admin`) y de «Puedo crear HU».
-5. `taskDelivery`, `taskClose`, `huClose`: quién entrega y quién cierra en su equipo (cierran líder y admin).
-6. Horario: el texto "lun a vie 8:30–18 y viernes 8–17" se interpreta como lunes a jueves 08:30–18:00 y viernes
-   08:00–17:00; confírmalo (`confirmScheduleInterpretation: true`). `lunchMinutes` se pregunta, no se inventa.
-7. `scopeChoice`: `full_access` (el recomendado, con `fullAccessAcknowledged: true`) o `work_items_rw`. El vencimiento
-   del PAT no se pregunta: el onboarding toma el que registró `azure connect` (ver `docs/RECORDATORIO-PAT.md`).
-8. Opcional: `titleConvention`, `defaultTags`.
-
-Sin `pat` en el JSON, usa el que guardó `azure connect`.
+- `proyecto`: el de su actividad más reciente. `etiqueta` (`System.Tags`): la de la mayoría de sus Tasks. `contexto`: la
+  descripción del proyecto o sus HU, para redactar. Vacíos `proyecto`, `nombre` o `contexto`, vuelven a salir de Azure.
+- `ocupacion` y `horario` (`lunesAJueves`, `viernes` y `almuerzo`, cada uno con `start` y `end` en HH:mm): solo si la persona los
+  dice; sin ellos vale la jornada del área.
+- `nombre` es cómo se le habla. A nombre de quién va una Task sale de la cuenta de su token (`cuenta`), que no se edita.
+- Lo puesto a mano (`aMano`) no se vuelve a cambiar. Lo que Azure no dice queda en `sinSaber`.
+- Crear HU no va en el perfil: lo dan el rol y «Puedo crear HU» (`azure hu-permission --on`, ver abajo). Sin permiso, pide el ID
+  de una HU existente.
 
 ## Leer lo que hizo la persona
 

@@ -128,28 +128,27 @@ describe("conectores desde doctor", () => {
     expect(r.connectors.find((c) => c.id === "chat")?.state).toBe("optional");
     expect(r.problems[0]).toMatch(/almacén de secretos/);
   });
-  it("Azure sin configuración inicial: dice en palabras qué está bien y qué falta, sin el nombre como token", () => {
+  it("Azure con un token que lee está conectado, aunque del perfil aún no se sepa el proyecto; sin mostrar el nombre como token", () => {
     const azure = mapDoctor([
       { area: "azure https://dev.azure.com/Org (principal)", ok: true, detail: "pat: Jonathan Contreras" },
-      { area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)", fix: "npm run linky -- onboarding --answers <json>" },
+      { area: "azure perfil", ok: true, detail: "Sin proyecto: no hay HU ni Tasks tuyas" },
     ]).connectors.find((c) => c.id === "azure")!;
-    expect(azure.details).toEqual(["Conectado a Org como principal · lee Azure con tu token; para registrar tu día falta la configuración inicial (proyecto y horario)"]);
-    expect(azure.details.join(" ")).not.toMatch(/pat:|perfil:|Jonathan/);
-    expect(azure).toMatchObject({ state: "attention", label: "Falta configurar", hasOrg: true, profileDone: false });
+    expect(azure.details).toEqual(["Conectado a Org como principal"]);
+    expect(azure).toMatchObject({ state: "connected", hasOrg: true });
+    expect(azure.label).toBeUndefined();
   });
   it("Azure completo queda conectado, y sin organización o con token roto no se maquilla", () => {
     const ok = mapDoctor([
       { area: "azure https://dev.azure.com/Org (principal)", ok: true, detail: "pat: Persona" },
       { area: "azure perfil", ok: true, detail: "Proyecto Datos" },
     ]).connectors.find((c) => c.id === "azure")!;
-    expect(ok).toMatchObject({ state: "connected", hasOrg: true, profileDone: true });
+    expect(ok).toMatchObject({ state: "connected", hasOrg: true });
     expect(ok.label).toBeUndefined();
     expect(ok.details).toEqual(["Conectado a Org como principal"]);
     const none = mapDoctor([
       { area: "azure", ok: false, detail: "Sin organizaciones conectadas" },
-      { area: "azure perfil", ok: false, detail: "Sin onboarding de Azure (proyecto, rol, horario)" },
     ]).connectors.find((c) => c.id === "azure")!;
-    expect(none).toMatchObject({ hasOrg: false, profileDone: false });
+    expect(none).toMatchObject({ hasOrg: false, state: "disconnected" });
     expect(none.label).toBeUndefined();
     expect(none.details[0]).toMatch(/^Aún no conectas ninguna organización/);
     const broken = mapDoctor([{ area: "azure https://dev.azure.com/Org (principal)", ok: false, detail: "401" }]).connectors.find((c) => c.id === "azure")!;
@@ -167,7 +166,7 @@ describe("conectores desde doctor", () => {
     ]);
     const c = (id: string) => r.connectors.find((x) => x.id === id)!;
     expect(c("google").details).toEqual(["Sin conectar: conecta tu cuenta de Google para leer Calendar y Gmail."]);
-    expect(c("ripor")).toMatchObject({ state: "attention", label: "Falta configurar", details: ["Falta configurar Ripor: inicia sesión y elige tu proyecto."] });
+    expect(c("ripor")).toMatchObject({ state: "disconnected", label: "Sin conectar", details: [expect.stringMatching(/^Sin conectar: inicia sesión en Ripor\./)] });
     expect(c("chat")).toMatchObject({ state: "optional", details: ["Opcional: el chat de reporte no está configurado."] });
     const all = JSON.stringify(r);
     expect(all).not.toMatch(/playwright|npm |google:|setup:|chat:|sesión: Sin/);
@@ -184,9 +183,11 @@ describe("conectores desde doctor", () => {
     expect(google([{ area: "google calendar", ok: true }, { area: "google", ok: true }])).toMatchObject({ state: "connected", calendarIcal: true, details: ["Conectado: Linky lee tu Calendar y tu Gmail."] });
     expect(google([{ area: "google", ok: false, detail: "Sin sesión de Google" }])).toMatchObject({ state: "disconnected", calendarIcal: false });
   });
-  it("solo la sesión o solo el proyecto de Ripor, y el conector listo", () => {
+  it("Ripor sin sesión, conectado sin un día de dónde tomar el proyecto, y listo", () => {
     const sesion = mapDoctor([{ area: "ripor setup", ok: true }, { area: "ripor sesión", ok: false, detail: "Sin sesión" }]).connectors.find((x) => x.id === "ripor")!;
-    expect(sesion.details[0]).toBe("Falta configurar Ripor: inicia sesión.");
+    expect(sesion).toMatchObject({ state: "disconnected", label: "Sin conectar" });
+    const sinDia = mapDoctor([{ area: "ripor setup", ok: false, detail: "Sin un día reportado" }, { area: "ripor sesión", ok: true }]).connectors.find((x) => x.id === "ripor")!;
+    expect(sinDia).toMatchObject({ state: "attention", label: "Elige tu proyecto", riporSession: true, details: [expect.stringMatching(/elígelo aquí/)] });
     const listo = mapDoctor([{ area: "ripor setup", ok: true }, { area: "ripor sesión", ok: true }, { area: "ripor journal", ok: true }, { area: "google", ok: true }, { area: "chat", ok: true }]);
     expect(listo.connectors.find((x) => x.id === "ripor")).toMatchObject({ state: "connected", details: ["Conectado: Ripor está listo para registrar tu día."] });
     expect(listo.connectors.find((x) => x.id === "google")?.details[0]).toMatch(/^Conectado/);

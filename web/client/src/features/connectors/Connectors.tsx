@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Connector, ConnectorId, ConnectorsResponse, OnboardingStepId } from "../../../../shared/protocol";
+import type { Connector, ConnectorId, ConnectorsResponse } from "../../../../shared/protocol";
 import { MSG } from "../../../../shared/messages";
 import { LIMITS, Schemas, fieldErrors } from "../../../../shared/schemas";
 import { api } from "../../api";
@@ -13,6 +13,7 @@ import { RiporButton } from "./RiporButton";
 import { HuPermissionSection } from "../azure/HuPermission";
 import { GitHubSection } from "./GitHub";
 import { useEvidence } from "./Evidence";
+import { AzureProfileSection, MeetingsSection, RiporSetupSection } from "./Profile";
 import { Button, Field, IconButton, Input, Overlay, SecretInput, Spinner, StatusDot, Switch, useConfirm, useToast } from "../../ui/primitives";
 
 const ICON: Record<Connector["id"], IconName> = { azure: "boards", google: "account", ripor: "clock", chat: "message", dev: "branch", github: "code" };
@@ -736,19 +737,19 @@ function Facts({ c }: { c: Connector }) {
 }
 
 /** El formulario de conectar, a la vista si hace falta; con todo conectado, detrás de un botón. */
-export function Reveal({ label, hidden, children }: { label: string; hidden: boolean; children: ReactNode }) {
+export function Reveal({ label, icon = "plus", hidden, children }: { label: string; icon?: IconName; hidden: boolean; children: ReactNode }) {
   const [shown, setShown] = useState(false);
   if (!hidden || shown) return <>{children}</>;
   return (
     <div className="conn__row">
-      <Button variant="ghost" icon="plus" onClick={() => setShown(true)}>
+      <Button variant="ghost" icon={icon} onClick={() => setShown(true)}>
         {label}
       </Button>
     </div>
   );
 }
 
-function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: boolean; onChanged: (ids: ConnectorId[]) => void; onProfile: (at?: OnboardingStepId) => void }) {
+function ConnectorCard({ c, busy, onChanged }: { c: Connector; busy: boolean; onChanged: (ids: ConnectorId[]) => void }) {
   const [open, setOpen] = useState(c.state !== "connected" && !c.optional);
   const session = useSession();
   const interactive = session?.interactiveLogin !== false;
@@ -809,14 +810,12 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
           )}
           {c.id === "azure" && (
             <>
-              {c.hasOrg && c.profileDone === false && (
-                <div className="conn__row">
-                  <Button variant="primary" icon="steps" onClick={() => onProfile()}>
-                    Configuración inicial
-                  </Button>
-                </div>
-              )}
               <AzureOrgs orgs={c.orgs ?? []} onChanged={() => onChanged(["azure", "dev"])} onRecheck={changed} rechecking={busy} />
+              {c.hasOrg && (
+                <Reveal label="Ver tu proyecto, etiqueta y horario" icon="sliders" hidden>
+                  <AzureProfileSection onChanged={changed} />
+                </Reveal>
+              )}
               {c.hasOrg && <HuPermissionSection />}
             </>
           )}
@@ -857,6 +856,11 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
                 )
               )}
               {!interactive && !signIn && !bridge && <LocalOnly text={MSG.googleLocalOnly} />}
+              {(c.googleSession || c.googleAccount || c.googleBridge || c.calendarIcal) && (
+                <Reveal label="Elegir tus reuniones de trabajo" icon="calendar" hidden>
+                  <MeetingsSection />
+                </Reveal>
+              )}
             </>
           )}
           {c.id === "ripor" && !interactive && (
@@ -864,15 +868,15 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
               <RiporConnect onDone={changed} />
             </Reveal>
           )}
-          {c.id === "ripor" && (
+          {c.id === "ripor" && interactive && (
             <div className="conn__row">
-              {interactive && <LoginAction which="ripor" label={c.account ? "Renovar sesión de Ripor" : "Iniciar sesión en Ripor"} onDone={changed} />}
-              {c.label === "Falta configurar" && c.riporSession && (
-                <Button variant="primary" icon="steps" onClick={() => onProfile("ripor")}>
-                  Elegir proyecto
-                </Button>
-              )}
+              <LoginAction which="ripor" label={c.account ? "Renovar sesión de Ripor" : "Iniciar sesión en Ripor"} onDone={changed} />
             </div>
+          )}
+          {c.id === "ripor" && c.riporSession && (
+            <Reveal key={c.label ?? "lista"} label="Ver con qué proyecto, tarea y transporte reportas" icon="sliders" hidden={c.label !== "Elige tu proyecto"}>
+              <RiporSetupSection onChanged={changed} />
+            </Reveal>
           )}
           {c.id === "chat" && <LoginAction which="chat" label={c.account || c.state === "connected" ? "Cambiar el chat de reporte" : "Conectar el chat de reporte"} onDone={changed} />}
           {c.id === "chat" && <AreaChatAccount />}
@@ -912,7 +916,7 @@ function ConnectorCard({ c, busy, onChanged, onProfile }: { c: Connector; busy: 
   );
 }
 
-export function ConnectorsPanel({ open, onClose, state, onProfile }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors>; onProfile: (at?: OnboardingStepId) => void }) {
+export function ConnectorsPanel({ open, onClose, state }: { open: boolean; onClose: () => void; state: ReturnType<typeof useConnectors> }) {
   const { data, items, busy, error, refresh } = state;
   return (
     <Overlay open={open} onClose={onClose} kind="sheet" label="Conectores">
@@ -954,18 +958,7 @@ export function ConnectorsPanel({ open, onClose, state, onProfile }: { open: boo
                 </div>
               ) : null;
             }
-            return (
-              <ConnectorCard
-                key={id}
-                c={c}
-                busy={busy.has(id)}
-                onChanged={(ids) => void refresh(ids)}
-                onProfile={(at) => {
-                  onClose();
-                  onProfile(at);
-                }}
-              />
-            );
+            return <ConnectorCard key={id} c={c} busy={busy.has(id)} onChanged={(ids) => void refresh(ids)} />;
           })}
           {!!data?.problems.length && (
             <section className="problems">

@@ -124,7 +124,7 @@ describe("herramientas del chat según el rol", () => {
   const ctxFor = async (role: Role, teamHours?: ToolContext["teamHours"]): Promise<ToolContext> => {
     const dir = await mkdtemp(path.join(tmpdir(), "linky-roles-"));
     const ws: Workspace = { userId: "u1", linkyDir: dir, scratchDir: dir, env: {} };
-    const user = { id: "u1", name: "Persona", email: "p@empresa.co", role, leaderId: null, mustChangePassword: false, onboarded: true, createdAt: 0, disabledAt: null } as const;
+    const user = { id: "u1", name: "Persona", email: "p@empresa.co", role, leaderId: null, mustChangePassword: false, createdAt: 0, disabledAt: null } as const;
     return { user: { ...user }, teamHours, conversationId: "c1", ws, files: {} as never, memory: {} as never, history: { messages: [], previews: {} } };
   };
   const daySchema = (set: Record<string, unknown>) => JSON.stringify((set.azure_day_preview as { inputSchema: { jsonSchema: unknown } }).inputSchema.jsonSchema);

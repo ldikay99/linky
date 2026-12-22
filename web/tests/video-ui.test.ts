@@ -70,7 +70,6 @@ async function open(ctx: TestContext, options: BrowserContextOptions = {}) {
   cleanup.push(() => a.app.close());
   const admin = await bootstrapAdmin(a);
   const { user } = await addMember(a, admin, "persona@ejemplo.com", "Persona de Prueba");
-  await a.store.updateUser(user.id, { onboarded: true });
   const context = await ui!.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1280, height: 860 }, ...options });
   cleanup.push(() => context.close());
   const page: Page = await context.newPage();
@@ -267,7 +266,6 @@ describe("videos desde la interfaz (navegador sin ventana)", () => {
   it("el admin cambia la duración máxima desde el panel", async (ctx) => {
     const w = await open(ctx);
     const boss = (await w.a.store.listUsers()).find((u) => u.email === "admin@empresa.co")!;
-    await w.a.store.updateUser(boss.id, { onboarded: true });
     const context = await ui!.browser.newContext({ locale: "es-CO", viewport: { width: 1280, height: 900 } });
     cleanup.push(() => context.close());
     const page = await context.newPage();

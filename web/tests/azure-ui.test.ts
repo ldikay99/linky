@@ -156,12 +156,9 @@ describe("panel de Azure (navegador sin ventana)", () => {
     const me = await addMember(a, admin, ME.mail, ME.displayName, undefined, { role: "lider" });
     for (const p of [ANA, LUIS]) await addMember(a, admin, p.uniqueName, p.displayName, undefined, { leaderId: me.user.id });
     expect((await me.browser.req("POST", "/api/connectors/azure", { organizationUrl: ORG, pat: PAT, primary: true })).status).toBe(200);
-    const span = { start: "08:30", end: "18:00" };
-    const profile = { organizationUrl: ORG, project: DEMO_PROJECT, occupation: "Analista de datos", projectContext: "Tableros del área", assignedDisplayName: ME.displayName, mondayToThursday: span, friday: { start: "08:00", end: "17:00" }, lunchStart: "12:45", lunchEnd: "13:45", huCreation: "user_or_ai_with_approval", taskClose: "same_user", huClose: "same_user" };
-    const saved = await me.browser.req("POST", "/api/onboarding/profile", profile);
-    expect(saved.status, saved.raw).toBe(200);
+    // Su perfil se arma solo al conectar: nadie elige el proyecto.
+    await a.connectors.settled();
     expect((await me.browser.req("POST", "/api/connectors/azure", { organizationUrl: OTHER.url, pat: PAT, primary: false })).status).toBe(200);
-    await a.store.updateUser(me.user.id, { onboarded: true });
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
 
