@@ -542,7 +542,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     stopWhen: [stepCountIs(vueltas), () => gasto.agotado],
     abortSignal: signal,
   });
-  const approvalCalls: Array<{ toolCallId: string; toolName: string; input: Record<string, unknown> }> = [];
+  const riporAntes = history.ripor?.id;
+  const approvalCalls: Array<{ toolCallId: string; toolName: string; input: Record<string, unknown>; olvidado?: true }> = [];
   // Lo que dice antes y después de una herramienta son párrafos aparte, aunque la herramienta no se muestre.
   let block = false;
   for await (const part of result.fullStream) {
@@ -588,6 +589,12 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     }
   }
   history.messages.push(...((await result.responseMessages) as unknown[]));
+  // La vista previa de Ripor quedó lista y el modelo no pidió el permiso (a veces hasta dice que la tarjeta ya está): sale igual.
+  if (history.ripor && history.ripor.id !== riporAntes && !signal.aborted && !approvalCalls.some((c) => c.toolName === "ripor_apply")) {
+    const call = { toolCallId: randomUUID(), toolName: "ripor_apply", input: { snapshot: history.ripor.snapshot } };
+    history.messages.push({ role: "assistant", content: [{ type: "tool-call", ...call }] });
+    approvalCalls.push({ ...call, olvidado: true });
+  }
   gasto.pendiente = !approvalCalls.length;
   if (!approvalCalls.length || signal.aborted) return false;
   let waiting = false;
@@ -605,7 +612,8 @@ async function modelTurn(deps: Deps, user: UserRow, ctx: ToolContext, history: S
     }
     // El modo se lee en cada escritura: si la persona lo cambia a mitad del trabajo, rige desde la siguiente.
     const mode = (await deps.store.userById(user.id))?.permissionMode ?? "normal";
-    let why = await askReason(mode, call.toolName, history, backing);
+    // El que el modelo no pidió lo decide siempre la persona, en cualquier modo.
+    let why = call.olvidado ? "Revisa la vista previa y decide si se registra." : await askReason(mode, call.toolName, history, backing);
     // Lo que se aplicaría solo exige que su texto se haya podido revisar; si no, decide la persona.
     if (why === null && gasto.cuidado) why = "La revisión de tu pedido no fue clara: decide tú antes de escribir.";
     if (why === null && (await revisarEscritura(uso, call.toolName, call.input, ctx, shown, true)) === "sin_revisar") why = "No se pudo revisar su contenido en este momento.";

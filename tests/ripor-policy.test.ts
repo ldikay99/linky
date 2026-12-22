@@ -93,11 +93,13 @@ describe("ripor policy: lo que falta se avisa, no se bloquea", () => {
     for (const bad of [0, -1, Number.NaN]) expect(of(bad).ok, String(bad)).toBe(false);
   });
 
-  it("más de la jornada solo si la persona lo pidió, y nunca más de un día", () => {
-    const of = (hours: number, nonWorkdayConfirmed?: boolean) => evaluateRiporPolicy({ op: "create", dateYmd: "2026-11-05", draft: baseDraft({ hours, nonWorkdayConfirmed }), existingSameDay: [{ id: "e", dateYmd: "2026-11-05", hours: 8.5 }], profile: profile() });
-    expect(of(2).ok).toBe(false);
-    expect(of(2, true)).toMatchObject({ ok: true, avisos: ["El día queda en 10,5 h, más que la jornada de 8,5 h, como pidió la persona."] });
-    expect(of(16, true).blockers.join(" ")).toMatch(/un día tiene 24/);
+  it("el tope del día es el de Ripor (8,5 h, 8 h el viernes) y dice qué hacer con lo extra", () => {
+    const of = (hours: number, dateYmd = "2026-11-05", schedule = {}) => evaluateRiporPolicy({ op: "create", dateYmd, draft: baseDraft({ dateYmd, hours }), existingSameDay: [], profile: { ...profile(), schedule: { ...profile().schedule, ...schedule } } });
+    expect(of(8.5).ok).toBe(true);
+    expect(of(12).blockers).toEqual(["Ripor recibe hasta 8,5 h ese día y quedaría en 12 h. En Ripor va hasta ese tope. Las horas extra se acuerdan aparte con su líder; en Azure van todas las que trabajó."]);
+    expect(of(8.5, "2026-11-06").blockers.join()).toMatch(/hasta 8 h/);
+    // Con una jornada propia más corta manda igual el tope de Ripor.
+    expect(of(8, "2026-11-05", { expectedHoursMonThu: 4 }).ok).toBe(true);
   });
 
   it("activitiesCoverFullDay sin prueba tampoco bloquea", () => {
@@ -229,7 +231,7 @@ describe("ripor policy: lo que falta se avisa, no se bloquea", () => {
       activitiesCoverFullDay: true,
     });
     expect(r.ok).toBe(false);
-    expect(r.blockers.some((b) => /Excede/i.test(b))).toBe(true);
+    expect(r.blockers.some((b) => /Ripor recibe hasta/.test(b))).toBe(true);
   });
 
   it("NaN existing hours blocks (not treated as 0)", () => {

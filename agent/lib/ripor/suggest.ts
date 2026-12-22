@@ -95,6 +95,16 @@ export async function dayTasks(input: { organizationUrl: string; auth: AzureCred
   });
 }
 
+export type DayTask = Awaited<ReturnType<typeof dayTasks>>[number];
+
+/** La Task con más horas que va en ese proyecto de Ripor: su número («416 - …») está en las etiquetas o en el título de su HU. */
+export function taskForProject(label: string, tasks: DayTask[]): DayTask | undefined {
+  const n = /^\s*0*(\d+)/.exec(label)?.[1];
+  if (!n) return undefined;
+  const has = new RegExp(`(?<!\\d)0*${n}(?!\\d)`);
+  return tasks.filter((t) => has.test(`${t.etiquetas} ${"tituloHu" in t ? `${t.tituloHu} ${t.etiquetasHu}` : ""}`)).sort((x, y) => (y.horas ?? 0) - (x.horas ?? 0))[0];
+}
+
 export function suggestionWarnings(s: Omit<RiporSuggestion, "warnings">): string[] {
   const w: string[] = [];
   if (s.notes.length < RIPOR_DESCRIPTION_MIN_CHARS) w.push(`Descripción corta (${s.notes.length}); completar con la persona (mínimo ${RIPOR_DESCRIPTION_MIN_CHARS}).`);

@@ -9,7 +9,8 @@ import { createMockRiporUiAdapter } from "../browser/adapter.js";
 import { todayYmd } from "../planning/dates.js";
 import { linkyDataDir } from "../security/paths.js";
 import { loadOrEmptyRiporProfile, loadRiporProfile, saveRiporProfile } from "../ripor/profileStore.js";
-import { expectedHoursForDate } from "../ripor/schedule.js";
+import { EXTRA } from "../ripor/policy.js";
+import { expectedHoursForDate, isWorkday, riporDayLimit } from "../ripor/schedule.js";
 import { assignedOn, projectOfReport, resolveProject, type RiporProjectReader } from "../ripor/projects.js";
 import { loadRiporJournal, reconcileRiporJournalEntry } from "../ripor/journal.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
@@ -18,6 +19,7 @@ import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { argvHelpers, dateArg, type Argv } from "./args.js";
 import { LinkyError, printJson } from "./output.js";
 import type { RiporDayPart } from "../ripor/day.js";
+import type { DayTask } from "../ripor/suggest.js";
 import { buildRiporProfileFromSetup, emptyRiporProfile, type RiporSetupInput } from "../ripor/setup.js";
 import type {
   RiporAreaProject,
@@ -151,7 +153,6 @@ export async function riporParts(raw: unknown, a: Argv, adapter: RiporUiAdapter,
           evidenceUrls: [p?.evidencia ?? []].flat().filter(Boolean),
           transportLabel: p?.transporte ?? a.arg("--transporte") ?? "",
           transportIsDailyOverride: Boolean(p?.transporte ?? a.arg("--transporte")),
-          nonWorkdayConfirmed: a.has("--trabajo-extra") || undefined,
         },
         own,
       ),
@@ -214,10 +215,6 @@ export function draftPayloadFromFlags(a: Argv, profile: RiporProfile, now = new 
   if (underReason !== undefined && a.arg("--hours") === undefined) {
     throw new Error("--under-hours requiere --hours explícito (petición limitada a fecha + cantidad).");
   }
-  const nonWorkday = a.has("--trabajo-extra");
-  if (nonWorkday && a.arg("--hours") === undefined) {
-    throw new Error("--trabajo-extra (fin de semana o festivo trabajado) requiere --hours con las horas que la persona indicó.");
-  }
   const transport = a.arg("--transporte");
   const draft = fillDraftDefaults(
     {
@@ -231,7 +228,6 @@ export function draftPayloadFromFlags(a: Argv, profile: RiporProfile, now = new 
       transportIsDailyOverride: Boolean(transport) && transport !== profile.defaultTransport?.label,
       explicitUnderHoursRequest:
         underReason !== undefined ? { dateYmd, hours, reason: underReason || undefined } : undefined,
-      nonWorkdayConfirmed: nonWorkday || undefined,
     },
     profile,
   );
@@ -558,6 +554,66 @@ export async function riporSuggestion(a: Argv, profile: RiporProfile, dataDir?: 
   const tareas = await dayTasks({ organizationUrl: access.organizationUrl, auth: access.auth, activity }).catch(() => undefined);
   if (!a.arg("--project")) warnings.push(`En Ripor tiene ${proyectos.length} proyectos: ${proyectos.map((p) => `${p.proyecto} (${p.dedicacion} %)`).join(", ")}. Si el día fue de varios, va repartido, un reporte por proyecto.`);
   return { dateYmd, ...base, evidenciasAlternativas, proyectos, ...(tareas?.length ? { tareas } : {}), avisos: warnings };
+}
+
+/**
+ * Un reporte con más horas que el tope de Ripor queda en el tope y lo dice, en vez de frenar a la persona. Si ese día ya tiene otros
+ * reportes no se ajusta: puede ser una corrección, y lo decide ella.
+ */
+export async function fitToLimit(draft: RiporDraftFields, o: { adapter: RiporUiAdapter; dateYmd: string; reportId?: string }): Promise<string[]> {
+  const limit = riporDayLimit(o.dateYmd);
+  if (!(draft.hours > limit) || !isWorkday(o.dateYmd)) return [];
+  const others = await o.adapter.listReportsForDate(o.dateYmd).catch(() => undefined);
+  if (!others || others.some((r) => r.id !== o.reportId)) return [];
+  const h = (n: number) => `${String(Math.round(n * 100) / 100).replace(".", ",")} h`;
+  const aviso = `De ${h(draft.hours)}, en Ripor van ${h(limit)}: es su tope por día. ${EXTRA}`;
+  draft.hours = limit;
+  return [aviso];
+}
+
+/** El enlace vigente de un reporte ya guardado. */
+export async function reportEvidence(adapter: RiporUiAdapter, dateYmd: string, id: string): Promise<string | undefined> {
+  return (await (await projectReader(adapter)).reportsForDate(dateYmd)).find((r) => r.id === id)?.evidence;
+}
+
+type EvidenceSource = { main?: { url: string; title: string }; tasks: DayTask[] };
+
+async function azureEvidence(a: Argv, dateYmd: string, split: boolean, dataDir?: string): Promise<EvidenceSource> {
+  const { resolveAzureAccess } = await import("./azureCmd.js");
+  const { readDayActivity } = await import("../azure/activity.js");
+  const { dayTasks, parentEvidence } = await import("../ripor/suggest.js");
+  const { organizationUrl, auth } = await resolveAzureAccess({ org: a.arg("--org"), dataDir });
+  const input = { organizationUrl, auth, activity: await readDayActivity({ organizationUrl, auth, dateYmd }) };
+  const [main, tasks] = await Promise.all([parentEvidence(input), split ? dayTasks(input) : []]);
+  return { main, tasks };
+}
+
+/**
+ * Ripor no guarda un reporte sin enlace de evidencia. Si la persona no dio uno, va el que ya tenía el reporte que edita o el de su
+ * trabajo en Azure ese día (repartido, el de la Task de cada proyecto). Devuelve qué enlace se puso, para que lo vea antes de aprobar.
+ */
+export async function fillEvidence(
+  drafts: Array<Pick<RiporDraftFields, "areaProjectLabel" | "evidenceUrls">>,
+  o: { a: Argv; dateYmd: string; dataDir?: string; editing?: string; read?: (split: boolean) => Promise<EvidenceSource> },
+): Promise<string[]> {
+  const missing = drafts.filter((d) => !d.evidenceUrls.length);
+  if (!missing.length) return [];
+  const kept = (o.editing ?? "").split(/[\s,]+/).filter((u) => /^https?:/i.test(u));
+  if (kept.length) {
+    for (const d of missing) d.evidenceUrls = kept;
+    return [];
+  }
+  const { taskForProject } = await import("../ripor/suggest.js");
+  const src = await (o.read ?? ((split) => azureEvidence(o.a, o.dateYmd, split, o.dataDir)))(drafts.length > 1).catch(() => undefined);
+  const avisos: string[] = [];
+  for (const d of missing) {
+    const t = src && taskForProject(d.areaProjectLabel, src.tasks);
+    const found = t ? { url: t.url, title: t.titulo } : src?.main;
+    if (!found) continue;
+    d.evidenceUrls = [found.url];
+    avisos.push(`Sin enlace de la persona: como evidencia${drafts.length > 1 ? ` de ${d.areaProjectLabel}` : ""} va «${found.title}», de su Azure de ese día.`);
+  }
+  return avisos;
 }
 
 /** `ripor preview --auto`: completa notas/evidencia/horas sustentadas con la sugerencia (lo explícito gana). */

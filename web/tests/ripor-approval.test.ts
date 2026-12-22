@@ -157,6 +157,22 @@ describe("Registro del día en Ripor desde el chat", () => {
     expect(await reports(TUESDAY)).toHaveLength(1);
   }, 120_000);
 
+  it("si el asistente arma la vista previa y no pide el permiso, la tarjeta sale igual y decide la persona en cualquier modo", async () => {
+    const { deps, store, user, responses, conv } = await setup();
+    await store.updateUser(user.id, { permissionMode: "total" });
+    responses.push(call("p1", "ripor_preview", day(TUESDAY)), say("Ya quedó: la tarjeta espera tu permiso."));
+    const card = cardOf(await turn(deps, user, conv, { kind: "message", text: "registra mi martes", attachments: [] }));
+    expect(card).toMatchObject({ toolName: "ripor_apply", status: "pending", why: "Revisa la vista previa y decide si se registra." });
+    expect(await reports(TUESDAY)).toEqual([]);
+    responses.push(say("Listo: quedó registrado."));
+    const second = await turn(deps, user, conv, { kind: "approval", approvalId: card.id, approve: true });
+    expect(updateOf(second, card.id).status).toBe("approved");
+    expect(await reports(TUESDAY)).toHaveLength(1);
+    // Un mensaje después, sin vista previa nueva, no saca otra tarjeta.
+    responses.push(say("De nada."));
+    expect((await turn(deps, user, conv, { kind: "message", text: "gracias", attachments: [] })).filter((e) => e.type === "part" && e.part.type === "approval")).toEqual([]);
+  }, 120_000);
+
   it("Cancelar no escribe nada y el asistente lo sabe", async () => {
     const { deps, user, responses, model, conv } = await setup();
     responses.push(call("p1", "ripor_preview", day(TUESDAY)), applyCall, say("Entendido, no lo registro. ¿Qué cambio?"));
@@ -230,8 +246,7 @@ describe("Registro del día en Ripor desde el chat", () => {
     // Una vista previa que no pasa las reglas deja sin efecto la anterior: no queda nada viejo por aprobar.
     const cases: Array<[string, Record<string, unknown>, RegExp]> = [
       ["fecha en las notas", day(TUESDAY, { notes: `El 24 de noviembre ${NOTES.toLowerCase()}` }), /La descripción no lleva fechas \(24 de noviembre\)/],
-      ["más que la jornada", day(TUESDAY, { hours: 10 }), /Excede la jornada: el día quedaría en 10 h y son 8,5 h/],
-      ["domingo", day("2026-11-22"), /Fin de semana: solo se reporta si la persona trabajó ese día/],
+      ["domingo", day("2026-11-22"), /Fin de semana: en Ripor no se registra/],
       ["festivo", day("2026-11-16"), /Festivo \(Independencia de Cartagena\)/],
     ];
     for (const [name, input, why] of cases) {
@@ -245,15 +260,18 @@ describe("Registro del día en Ripor desde el chat", () => {
     // El viernes la jornada es de 8 h.
     expect((await runTool("ripor_preview", day("2026-11-20", { sustained: 8 }), ctx)).ok).toBe(true);
     expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("8 h de una jornada de 8 h");
+    // Más horas que el tope de Ripor tampoco: queda en el tope y la tarjeta lo dice.
+    expect((await runTool("ripor_preview", day(TUESDAY, { hours: 12 }), ctx)).ok).toBe(true);
+    expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("8,5 h de una jornada de 8,5 h");
+    expect(approvalCard("ripor_apply", ctx.history)).toMatchObject({ warnings: expect.arrayContaining([expect.stringMatching(/^De 12 h, en Ripor van 8,5 h.*en Azure van todas/)]) });
     // Menos horas no frena nada: la tarjeta dice cuánto falta.
     expect((await runTool("ripor_preview", day(TUESDAY, { hours: 6, sustained: 6 }), ctx)).ok).toBe(true);
     expect(approvalCard("ripor_apply", ctx.history)).toMatchObject({ warnings: expect.arrayContaining(["Con esto el día queda en 6 h de 8,5 h: faltan 2,5 h."]) });
     expect(approvalCard("ripor_apply", ctx.history).blocked).toBeFalsy();
-    // Lo que la persona pide para esa fecha se respeta y la tarjeta lo dice: menos horas o un domingo trabajado.
+    // Lo que la persona pide para esa fecha se respeta y la tarjeta lo dice: menos horas. Un domingo no va en Ripor.
     expect((await runTool("ripor_preview", day(TUESDAY, { hours: 6, sustained: 6, under_hours: "cita médica" }), ctx)).ok).toBe(true);
     expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("6 h de una jornada de 8,5 h (menos horas, como pediste: cita médica)");
-    expect((await runTool("ripor_preview", day("2026-11-22", { hours: 4, sustained: 4, trabajo_extra: true }), ctx)).ok).toBe(true);
-    expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("4 h en un día no laborable que pediste reportar");
+    expect((await runTool("ripor_preview", day("2026-11-22", { hours: 4, sustained: 4 }), ctx)).ok).toBe(false);
     expect(await readState()).toEqual({});
   }, 240_000);
 

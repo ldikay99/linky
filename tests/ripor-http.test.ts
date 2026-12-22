@@ -242,7 +242,7 @@ describe("adaptador HTTP + núcleo de políticas", () => {
     await approveAndApply(ctx, "create", draft());
     const r = await approveAndApply(ctx, "create", draft({ hours: 1, explicitUnderHoursRequest: { dateYmd: DATE, hours: 1 } }));
     expect(r.ok).toBe(false);
-    expect(r.errors.join(" ")).toMatch(/Excede la jornada: el día quedaría en 9,5 h y son 8,5 h \(ya hay 8,5 h reportadas/);
+    expect(r.errors.join(" ")).toMatch(/Ripor recibe hasta 8,5 h ese día y quedaría en 9,5 h \(ya hay 8,5 h reportadas/);
     expect(ctx.server.posted).toHaveLength(1);
   });
 

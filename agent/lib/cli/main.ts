@@ -62,6 +62,9 @@ import {
   currentRiporProfile,
   draftPayloadFromFlags,
   fillDraftDefaults,
+  fillEvidence,
+  fitToLimit,
+  reportEvidence,
   futureDateBlocker,
   requireRiporSetup,
   mockRiporAdapter,
@@ -247,6 +250,7 @@ async function cmdRiporDayPreview(raw: string) {
   const adapter = await riporAdapterFor(profile, riporMock());
   const dateYmd = dateArg(a);
   const { parts, errors } = await riporParts(parseJsonText<unknown>(raw, "--partes"), a, adapter, profile, dateYmd);
+  const avisosEvidencia = await fillEvidence(parts.map((p) => p.fields), { a, dateYmd, dataDir });
   const preview = await previewRiporDay({ adapter, profile, dateYmd, parts });
   const future = futureDateBlocker(dateYmd);
   preview.blockers = [...new Set([...errors, ...preview.blockers, ...parts.flatMap((p) => formBlockers(adapter.kind, { ...profile, areaProject: p.areaProject }, p.fields)), ...(future ? [future] : [])])];
@@ -264,7 +268,7 @@ async function cmdRiporDayPreview(raw: string) {
     proposedTotalHours: preview.proposedTotalHours,
     expectedHoursForDay: preview.expectedHoursForDay,
     blockers: preview.blockers,
-    avisos: preview.avisos,
+    avisos: [...avisosEvidencia, ...preview.avisos],
     adapterKind: adapter.kind,
     siguiente: preview.blockers.length ? "Corregir blockers y repetir preview." : `Tras aprobación del usuario: npm run linky -- ripor apply --preview "${out}" --approve --by <usuario> --snapshot ${preview.snapshotHash}`,
   });
@@ -281,6 +285,9 @@ async function cmdRiporPreview() {
   const auto = !draftFile && has("--auto") ? await autoDraftPayload(a, profile, dataDir) : undefined;
   const payload: RiporDraftPayload = draftFile ? await readJsonFile<RiporDraftPayload>(draftFile) : (auto ?? draftPayloadFromFlags(a, profile));
   if (payload.draft) payload.draft = fillDraftDefaults(payload.draft, profile);
+  const editing = payload.reportId && payload.draft && !payload.draft.evidenceUrls.length ? await reportEvidence(adapter, payload.dateYmd, payload.reportId) : undefined;
+  const avisosEvidencia = payload.draft ? await fillEvidence([payload.draft], { a, dateYmd: payload.dateYmd, dataDir, editing }) : [];
+  const avisosTope = payload.draft ? await fitToLimit(payload.draft, { adapter, dateYmd: payload.dateYmd, reportId: payload.reportId }) : [];
   const preview = await previewRiporMutation({
     adapter,
     profile,
@@ -316,7 +323,7 @@ async function cmdRiporPreview() {
     proposedTotalHours: preview.proposedTotalHours,
     expectedHoursForDay: preview.expectedHoursForDay,
     blockers: preview.blockers,
-    avisos: [...new Set([...(auto?.avisos ?? []), ...preview.avisos, ...(preview.faltante ? [preview.faltante] : [])])],
+    avisos: [...new Set([...(auto?.avisos ?? []), ...avisosTope, ...avisosEvidencia, ...preview.avisos, ...(preview.faltante ? [preview.faltante] : [])])],
     adapterKind: adapter.kind,
     siguiente: preview.blockers.length
       ? "Corregir blockers y repetir preview."
@@ -464,7 +471,7 @@ const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   ($
   month [--month YYYY-MM] [--suggest] [--solo-ripor]  días laborables pendientes del mes (y lo que falta en Azure)
   suggest [--date] [--org …]                       descripción, evidencia y horas sustentadas desde Azure
   preview [--date] (--auto | --notes … --evidence …) [--hours h] [--sustained h] [--transporte …] [--task …]
-          [--project "<proyecto>"] [--partes '[{"proyecto","horas","notas","evidencia"}]'] [--update <id>] [--under-hours "<motivo>"] [--trabajo-extra] [--draft <json>] [--out f]
+          [--project "<proyecto>"] [--partes '[{"proyecto","horas","notas","evidencia"}]'] [--update <id>] [--under-hours "<motivo>"] [--draft <json>] [--out f]
   apply --approve --by <quien> --snapshot <hash> [--preview f] [--delete-confirmed] [--dry-run]
   delete-preview --date YYYY-MM-DD --id <reporte>  preview de borrado (apply con --delete-confirmed)
   reconcile [--id <journal> --status ok|failed]    operaciones inciertas: revisar antes de repetir

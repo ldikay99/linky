@@ -50,7 +50,7 @@ describe("jornada y día de las horas", () => {
   );
 
   it(
-    "fin de semana: jornada 0 h; solo se reporta si la persona lo pide con sus horas",
+    "fin de semana: jornada 0 h y en Ripor no se registra, tampoco con horas",
     async () => {
       const h = await w.cli("azure", "hours", "--date", "2026-11-21"); // sábado
       expect(h.json).toMatchObject({ jornada: 0, pendiente: 0, tareas: [] });
@@ -58,9 +58,8 @@ describe("jornada y día de las horas", () => {
       const sinPedir = await w.cli(...base);
       expect(sinPedir.ok).toBe(false);
       expect(sinPedir.json.blockers.join(" ")).toMatch(/festivo|no laborable|fin de semana/i);
-      const pedido = await w.cli(...base, "--hours", "3", "--trabajo-extra");
-      expect(pedido.json.proposedTotalHours).toBe(3);
-      expect(pedido.json.blockers.join(" ")).not.toMatch(/festivo|no laborable|fin de semana/i);
+      const conHoras = await w.cli(...base, "--hours", "3");
+      expect(conHoras.json.blockers.join(" ")).toMatch(/fin de semana.*en Azure van todas/i);
       expect(w.ripor.posts).toEqual([]); // un preview nunca escribe
     },
     TIMEOUT,

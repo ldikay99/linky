@@ -27,6 +27,11 @@ export function expectedHoursForDate(
   return 0;
 }
 
+/** Lo que el formulario de Ripor recibe por día, sea cual sea el horario de la persona. */
+export function riporDayLimit(dateYmd: string): number {
+  return weekdayLocalFromYmd(dateYmd) === 5 ? DEFAULT_RIPOR_SCHEDULE.expectedHoursFriday : DEFAULT_RIPOR_SCHEDULE.expectedHoursMonThu;
+}
+
 export function workWindowLabel(
   dateYmd: string,
   schedule: RiporScheduleConfig = DEFAULT_RIPOR_SCHEDULE,

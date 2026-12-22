@@ -165,12 +165,12 @@ const DEFINITIONS: ToolDef[] = [
     description:
       "Preview de lo que se reporta en Ripor un día (crear o, con update, editar). Un reporte va en el proyecto de siempre o en el que se diga (proyecto); " +
       "si el día fue de varios proyectos, partes lleva un reporte por cada uno y la persona los aprueba juntos. auto=true completa con la sugerencia. " +
-      "Un día puede quedar con menos horas que la jornada: se avisa y no impide guardar. Muestra 'mostrarAlUsuario' y los avisos a la persona antes de aplicar.",
+      "Un día puede quedar con menos horas que la jornada: se avisa y no impide guardar. Ripor recibe hasta 8,5 h de lunes a jueves y 8 h el viernes, sin fines de semana ni festivos; en Azure van todas las horas. Muestra 'mostrarAlUsuario' y los avisos a la persona antes de aplicar.",
     properties: {
       date: DATE,
       auto: bool("Completar descripción/evidencia/horas desde Azure."),
       notes: str("Descripción breve (50–500, en pasado, SIN fechas)."),
-      evidence: { type: "array", items: { type: "string" }, description: "Enlace(s) de evidencia (preferir uno)." },
+      evidence: { type: "array", items: { type: "string" }, description: "Enlace(s) de evidencia (preferir uno): su HU o Task, un Meet, un PR, un documento o el que dé la persona. Vacío: va el de su Azure de ese día." },
       hours: num("Horas (por defecto la jornada exacta)."),
       proyecto: str("Proyecto de Ripor si no es el de siempre: su nombre, código, número o parte del nombre."),
       partes: {
@@ -182,7 +182,7 @@ const DEFINITIONS: ToolDef[] = [
             proyecto: str("Proyecto de Ripor: nombre, código, número o parte del nombre."),
             horas: num("Horas de este reporte."),
             notas: str("Descripción breve de lo hecho en ese proyecto (50–500, en pasado, SIN fechas)."),
-            evidencia: str("Un enlace que lo sustente. Si la persona dio uno solo para el día, déjalo vacío donde falte: va ese."),
+            evidencia: str("Un enlace que lo sustente. Vacío: va el único que dio la persona para el día o el de su Task de ese proyecto en Azure."),
           },
           required: ["proyecto", "horas", "notas"],
         },
@@ -191,9 +191,8 @@ const DEFINITIONS: ToolDef[] = [
       transporte: str("Transporte del día si cambia (label exacto)."),
       update: str("ID del reporte a editar."),
       under_hours: str("Motivo de jornada menor pedida explícitamente por la persona (requiere hours)."),
-      trabajo_extra: bool("Fin de semana, festivo u horas de más en un día laborable que la persona trabajó y PIDIÓ reportar (con sus horas)."),
     },
-    toArgs: (p) => build(["ripor", "preview"], { ...p, partes: Array.isArray(p.partes) && p.partes.length ? JSON.stringify(p.partes) : undefined }, { date: "date", auto: "auto", notes: "notes", evidence: "evidence", hours: "hours", proyecto: "project", partes: "partes", sustained: "sustained", transporte: "transporte", update: "update", under_hours: "under-hours", trabajo_extra: "trabajo-extra" }),
+    toArgs: (p) => build(["ripor", "preview"], { ...p, partes: Array.isArray(p.partes) && p.partes.length ? JSON.stringify(p.partes) : undefined }, { date: "date", auto: "auto", notes: "notes", evidence: "evidence", hours: "hours", proyecto: "project", partes: "partes", sustained: "sustained", transporte: "transporte", update: "update", under_hours: "under-hours" }),
   },
   {
     name: "ripor_apply",

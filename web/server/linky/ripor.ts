@@ -43,7 +43,6 @@ type PreviewFile = {
     taskLabel: string;
     transportLabel: string;
     explicitUnderHoursRequest?: { hours: number; reason?: string };
-    nonWorkdayConfirmed?: boolean;
   };
   before?: { id: string; hours: number; description?: string };
   existingHoursSameDay: number;
@@ -92,11 +91,7 @@ export function riporCard(p: PreviewFile, avisos: string[] = []): ApprovalCard {
   const f = p.fields;
   const others = p.existingHoursSameDay > 0 && p.op === "create" ? ` (ya hay ${hoursText(p.existingHoursSameDay)} ese día; total ${hoursText(p.proposedTotalHours)})` : "";
   const under = f?.explicitUnderHoursRequest;
-  const hours = f?.nonWorkdayConfirmed
-    ? p.expectedHoursForDay > 0 && [0, 6].every((d) => new Date(`${p.dateYmd}T12:00:00Z`).getUTCDay() !== d)
-      ? `${hoursText(f.hours)} de más, como pediste${others}`
-      : `${hoursText(f.hours)} en un día no laborable que pediste reportar`
-    : `${hoursText(f?.hours ?? 0)} de una jornada de ${hoursText(p.expectedHoursForDay)}${under ? ` (menos horas, como pediste${under.reason ? `: ${under.reason}` : ""})` : ""}${others}`;
+  const hours = `${hoursText(f?.hours ?? 0)} de una jornada de ${hoursText(p.expectedHoursForDay)}${under ? ` (menos horas, como pediste${under.reason ? `: ${under.reason}` : ""})` : ""}${others}`;
   const fields = [
     fecha,
     { label: "Horas", value: hours },

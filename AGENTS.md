@@ -80,8 +80,8 @@ Cuando la persona lo pida o haga falta:
 - **No inventar**: ni horas, ni tareas, ni reuniones, ni evidencias. Si falta información, preguntar.
 - **Sin fechas en descripciones** (Ripor y Azure): la fecha va solo en su campo. Linky lo bloquea.
 - **Jornada**: lunes a jueves 8,5 h, viernes 8 h. Festivos de Colombia, sábados y domingos no se exigen ni se llenan;
-  si la persona trabajó un fin de semana o festivo, u horas de más, y lo pide, se respeta. Menos horas se registran igual:
-  dile cuánto falta, sin frenarla. Un día puede ir en varios proyectos de Ripor, un reporte por cada uno.
+  Ripor no recibe más que eso por día ni esos días: lo extra se acuerda aparte con el líder. En Azure van todas las horas que
+  la persona trabajó, sin tope. Menos horas se registran igual: dile cuánto falta, sin frenarla. Un día puede ir en varios proyectos de Ripor, un reporte por cada uno.
 - **Reuniones**: solo las que la persona confirmó (`calendar confirm`). Eventos generales (pausas, charlas) no cuentan.
 - **HU y Tasks**: no asumir el estilo. Si `azure style` no tiene uno aprobado, no te detengas: arma la primera HU o Task con el
   formato (de sus HU y Tasks anteriores o, si no hay, de las plantillas de `skills/linky-azure-boards`), muéstralo y

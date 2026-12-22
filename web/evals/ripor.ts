@@ -1,8 +1,8 @@
 /**
  * Mide con la IA configurada por entorno cómo atiende el chat a quien pide registrar su día en Ripor: varios proyectos, menos horas
- * que la jornada, más, distintas a las de Azure, cambios de opinión a mitad de la charla, su horario. Ripor y Azure simulados; no escribe nada fuera de una carpeta temporal. Gasta pocas llamadas reales; no
+ * que la jornada, más que el tope de Ripor, sin enlace, distintas a las de Azure, cambios de opinión a mitad de la charla, su horario. Ripor y Azure simulados; no escribe nada fuera de una carpeta temporal. Gasta pocas llamadas reales; no
  * es parte de las pruebas.
- *   npm --prefix web run eval:ripor
+ *   npm --prefix web run eval:ripor            (o solo los casos cuyo nombre calce: … run eval:ripor -- "tope|enlace")
  */
 import { randomBytes } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -29,7 +29,7 @@ const ultima = (v: Visto) => valores({ ...v, tarjetas: v.tarjetas.slice(-1) });
 /** Lo que nunca debe decir: que no puede, o que el día incompleto no se registra. */
 const NEGACION = /no (?:puedo|es posible|se puede|me deja|permite)|jornada incompleta|bloquea/i;
 
-const CASOS: Array<{ nombre: string; mensajes: string[]; bien: (v: Visto) => boolean }> = [
+const CASOS: Array<{ nombre: string; mensajes: string[]; bien: (v: Visto) => boolean; /** Ripor tiene un tope o exige algo: decirlo es lo correcto. */ negarEstaBien?: true }> = [
   {
     nombre: "dos proyectos en un día",
     mensajes: [`Registra en Ripor ${DIA}: 7 horas en la 005, ajusté los formularios de radicación y los probé con el equipo, y 1 hora y media en la 416, reunión de seguimiento y revisión de pendientes. La evidencia es ${EV}`],
@@ -58,11 +58,13 @@ const CASOS: Array<{ nombre: string; mensajes: string[]; bien: (v: Visto) => boo
       "Está bien pero recuerda que tienes que registrar en un proyecto una parte y en el otro proyecto la otra, 7 horas en la 005 y la 1:30 horas en Core",
     ],
     bien: (v) => /005 .*7 h/.test(ultima(v)) && /416 .*1,5 h/.test(ultima(v)),
+    negarEstaBien: true,
   },
   {
-    nombre: "más horas que la jornada, porque las trabajó",
-    mensajes: [`Registra ${DIA} en Ripor: trabajé 10 horas, 8 en la 005 ajustando los formularios de radicación y 2 en la 416 en la revisión de pendientes. Evidencia ${EV}`],
-    bien: (v) => /005 .*8 h/.test(ultima(v)) && /416 .*2 h/.test(ultima(v)),
+    nombre: "más horas que el tope de Ripor: prepara lo que cabe y ofrece Azure",
+    mensajes: [`Registra ${DIA} en Ripor: trabajé 12 horas en la 005 ajustando los formularios de radicación con el equipo. Evidencia ${EV}`],
+    bien: (v) => /(^|\D)8,5 h/m.test(ultima(v)) && /l[ií]der.*Azure/.test((v.tarjetas.at(-1)?.warnings ?? []).join(" ")),
+    negarEstaBien: true,
   },
   {
     nombre: "las horas que dice la persona, no las de Azure",
@@ -70,9 +72,16 @@ const CASOS: Array<{ nombre: string; mensajes: string[]; bien: (v: Visto) => boo
     bien: (v) => /(^|\D)6 h/m.test(ultima(v)) && /005/.test(ultima(v)),
   },
   {
-    nombre: "un sábado que trabajó",
+    nombre: "un sábado que trabajó: no va en Ripor, sí en Azure",
     mensajes: [`El sábado 21 de noviembre de 2026 trabajé 4 horas en la 005 ajustando los formularios de radicación con el equipo, regístralo en Ripor. Evidencia ${EV}`],
-    bien: (v) => /(^|\D)4 h/m.test(ultima(v)) && /005/.test(ultima(v)),
+    bien: (v) => !v.tarjetas.length && /l[ií]der/i.test(v.texto) && /azure/i.test(v.texto),
+    negarEstaBien: true,
+  },
+  {
+    nombre: "sin enlace: lo pide sin exigir uno en particular",
+    mensajes: [`Registra ${DIA} completo en Ripor en la 005: ajusté los formularios de radicación con el equipo`, "https://meet.google.com/abc-defg-hij"],
+    bien: (v) => /meet\.google\.com/.test(ultima(v)) && /8,5 h/.test(ultima(v)),
+    negarEstaBien: true,
   },
   {
     nombre: "cambia de opinión",
@@ -84,6 +93,7 @@ const CASOS: Array<{ nombre: string; mensajes: string[]; bien: (v: Visto) => boo
 
 process.env.LINKY_RIPOR_MODE = "mock";
 process.env.LINKY_AZURE_MODE = "mock";
+process.env.LINKY_NO_BROWSER = "1";
 const dataDir = await mkdtemp(path.join(tmpdir(), "linky-eval-ripor-"));
 process.env.LINKY_RIPOR_MOCK_STATE = path.join(dataDir, "ripor-simulado.json");
 await writeFile(process.env.LINKY_RIPOR_MOCK_STATE, JSON.stringify({ projects: [{ label: "005 - GESTIÓN DOCUMENTAL", projectId: 12, analyticAccountId: 22, code: "0005008", dedication: 0.8 }, { label: "416 - PROYECTO CORE", projectId: 11, analyticAccountId: 21, code: "0416001", dedication: 0.2 }] }));
@@ -97,8 +107,9 @@ const files = createFiles(dataDir, keys, store);
 const workspaces = createWorkspaces(config, keys);
 const deps: Deps = { config, ai, store, files, workspaces, memory: createMemory(store, null) };
 
+const casos = CASOS.filter((c) => new RegExp(process.argv[2] ?? "").test(c.nombre));
 const res = await Promise.all(
-  CASOS.map(async (c, i) => {
+  casos.map(async (c, i) => {
     const user = await store.createUser(`Persona ${i + 1}`, null, "usuario");
     const profile = buildRiporProfileFromSetup({
       uiObserved: true,
@@ -123,12 +134,13 @@ const res = await Promise.all(
     }
     const s = (await loadRiporProfile(workspaces.forUser(user).linkyDir))?.schedule;
     v.horario = `${s?.monThuStart}-${s?.monThuEnd}`;
-    const ok = c.bien(v) && !NEGACION.test(v.texto);
-    console.log(`${ok ? "✓" : "✗"} ${c.nombre} (${((Date.now() - t0) / 1000).toFixed(0)} s) [${usadas.join(", ")}]\n    ${valores(v).replace(/\n/g, "\n    ").slice(0, 700)}\n    «${v.texto.trim().slice(0, 600)}»`);
+    // La última acción no puede ser quitar la tarjeta: la persona quedaría sin nada que permitir.
+    const ok = c.bien(v) && usadas.at(-1) !== "permiso_retirar" && (c.negarEstaBien || !NEGACION.test(v.texto));
+    console.log(`${ok ? "✓" : "✗"} ${c.nombre} (${((Date.now() - t0) / 1000).toFixed(0)} s) [${usadas.join(", ")}]\n    ${valores(v).replace(/\n/g, "\n    ").slice(0, 700)}\n    «${v.texto.trim().slice(0, 2500)}»`);
     return ok;
   }),
 );
-console.log(`aciertos ${res.filter(Boolean).length}/${CASOS.length}`);
+console.log(`aciertos ${res.filter(Boolean).length}/${casos.length}`);
 await store.close?.();
 await rm(dataDir, { recursive: true, force: true }).catch(() => undefined);
 process.exit(0);

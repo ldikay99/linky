@@ -35,7 +35,7 @@ export function validateEvidenceUrls(raw: string[] | string): EvidenceValidation
     urls.push(parsed.toString());
   }
   if (urls.length === 0 && errors.length === 0) {
-    errors.push("Se requiere al menos un enlace de evidencia válido.");
+    errors.push("Ripor no guarda un reporte sin enlace de evidencia y no hay uno en su Azure de ese día. Sirve cualquiera: su HU o Task, la reunión de Meet, un PR, un correo o un archivo de Drive (una foto o un documento se sube a Drive y queda su enlace).");
   }
   return { ok: errors.length === 0 && urls.length > 0, urls, errors };
 }

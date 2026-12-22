@@ -7,7 +7,7 @@ import type {
   RiporScheduleConfig,
 } from "./types.js";
 import { DEFAULT_RIPOR_SCHEDULE } from "./types.js";
-import { expectedHoursForDate, isWorkday } from "./schedule.js";
+import { expectedHoursForDate, isWorkday, riporDayLimit } from "./schedule.js";
 import { validateEvidenceUrls } from "./evidence.js";
 import { noDatesError } from "../planning/noDates.js";
 import { holidayName } from "./holidays.js";
@@ -104,6 +104,9 @@ export function evaluateCoverage(input: { draftHours: number; coverageProof?: Ri
   return { blockers: [], avisos: sustained + EPS < input.draftHours ? [`En Azure hay ${h(sustained)} h de las ${h(input.draftHours)} h de este reporte: el resto lo confirma la persona.`] : [] };
 }
 
+/** Ripor tiene su tope; Azure no. */
+export const EXTRA = "Las horas extra se acuerdan aparte con su líder; en Azure van todas las que trabajó.";
+
 /**
  * Políticas Ripor (fail-closed).
  */
@@ -124,15 +127,8 @@ export function evaluateRiporPolicy(input: {
   const blockers: string[] = [];
   const notes: string[] = [];
   const decisions: string[] = [];
-  // Fin de semana, festivo u horas de más que la persona trabajó y pidió reportar: se reportan las que indicó.
   const nonWorkday = !isWorkday(input.dateYmd) || Boolean(holidayName(input.dateYmd, input.profile.extraHolidays));
-  const extraDay = nonWorkday && input.draft?.nonWorkdayConfirmed === true && input.op !== "delete";
-  const existingForExtra = sumExistingHoursStrict(input.existingSameDay, { dateYmd: input.dateYmd });
-  const expected = extraDay
-    ? (existingForExtra.ok ? existingForExtra.total : 0) + (input.draft?.hours ?? 0)
-    : nonWorkday
-      ? 0
-      : expectedHoursForDate(input.dateYmd, schedule);
+  const expected = nonWorkday ? 0 : expectedHoursForDate(input.dateYmd, schedule);
   const targetId = input.reportId;
 
   const sumAll = sumExistingHoursStrict(input.existingSameDay, { dateYmd: input.dateYmd });
@@ -191,17 +187,10 @@ export function evaluateRiporPolicy(input: {
     };
   }
 
-  // Festivo (Colombia + extra configurados): no se reporta, igual que fin de semana.
-  const holiday = isWorkday(input.dateYmd) ? holidayName(input.dateYmd, input.profile.extraHolidays) : undefined;
-  if (extraDay) {
-    notes.push(`Día no laborable (${holiday ? `festivo: ${holiday}` : "fin de semana"}) trabajado: se reporta porque la persona lo pidió.`);
-  } else if (holiday) {
-    blockers.push(`Festivo (${holiday}): solo se reporta si la persona trabajó ese día y lo pide (trabajo extra, con sus horas).`);
-  }
-
-  // Weekend: under NO bypass (salvo trabajo extra confirmado por la persona)
-  if (!isWorkday(input.dateYmd) && !extraDay) {
-    blockers.push("Fin de semana: solo se reporta si la persona trabajó ese día y lo pide (trabajo extra, con sus horas).");
+  // Fin de semana y festivo (Colombia + extra configurados): Ripor no los lleva; las horas extra se acuerdan aparte.
+  if (nonWorkday) {
+    const holiday = isWorkday(input.dateYmd) ? holidayName(input.dateYmd, input.profile.extraHolidays) : undefined;
+    blockers.push(`${holiday ? `Festivo (${holiday})` : "Fin de semana"}: en Ripor no se registra. ${EXTRA}`);
   }
 
   if (!input.draft) {
@@ -279,10 +268,9 @@ export function evaluateRiporPolicy(input: {
   const avisos: string[] = [];
   let faltante: string | undefined;
   if (Number.isFinite(proposedTotal) && expected > 0) {
-    if (proposedTotal > 24) blockers.push(`El día quedaría en ${h(proposedTotal)} h: un día tiene 24.`);
-    else if (proposedTotal > expected + EPS && draft.nonWorkdayConfirmed) avisos.push(`El día queda en ${h(proposedTotal)} h, más que la jornada de ${h(expected)} h, como pidió la persona.`);
-    else if (proposedTotal > expected + EPS) {
-      blockers.push(`Excede la jornada: el día quedaría en ${h(proposedTotal)} h y son ${h(expected)} h${others > 0 ? ` (ya hay ${h(others)} h reportadas: si es una corrección, se edita ese reporte)` : ""}. Si la persona trabajó más y pide reportarlo, va como trabajo extra.`);
+    const limit = riporDayLimit(input.dateYmd);
+    if (proposedTotal > limit + EPS) {
+      blockers.push(`Ripor recibe hasta ${h(limit)} h ese día y quedaría en ${h(proposedTotal)} h${others > 0 ? ` (ya hay ${h(others)} h reportadas: si es una corrección, se edita ese reporte)` : ""}. En Ripor va hasta ese tope. ${EXTRA}`);
     } else if (proposedTotal < expected - EPS && !draft.explicitUnderHoursRequest) faltante = `Con esto el día queda en ${h(proposedTotal)} h de ${h(expected)} h: faltan ${h(expected - proposedTotal)} h.`;
   }
 

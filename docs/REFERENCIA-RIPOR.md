@@ -57,16 +57,16 @@ creación (`ripor list` lo indica). Cambiar la evidencia visible exige borrar y 
 | Viernes | 8 |
 
 - La fecha por defecto es el día en Colombia (`LINKY_TZ` la cambia). Fechas futuras bloqueadas.
-- Fines de semana, festivos de Colombia (calculados sin red) y `extraHolidays` del perfil bloqueados salvo
-  `--trabajo-extra`, con las horas que la persona indique. Sirve igual para horas de más en un día laborable.
-- El máximo es la jornada, sumando todos los reportes del día. Menos horas se guardan: el preview dice cuánto falta y cuánto
+- Fines de semana, festivos de Colombia (calculados sin red) y `extraHolidays` del perfil bloqueados: lo extra se
+  acuerda aparte con el líder. En Azure van todas las horas trabajadas.
+- El máximo es el de Ripor (8,5 h de lunes a jueves, 8 h el viernes), sumando todos los reportes del día. Menos horas se guardan: el preview dice cuánto falta y cuánto
   sustenta Azure (`avisos`), y la persona decide al aprobar. `--under-hours "<motivo>"` deja escrito por qué.
 - Proyecto: el de siempre, el del reporte que se edita o el de `--project` (nombre, código, número o parte del nombre). Las
   opciones, con su dedicación, salen de la página de Ripor; `ripor status` y `ripor suggest` las muestran.
 - Varios proyectos en un día: `--partes '[{"proyecto","horas","notas","evidencia"}, …]'`, un reporte por cada uno con una sola
   aprobación. Se guardan uno por uno; si uno falla, se para y se dice cuáles quedaron.
 - Descripción de 50 a 500 caracteres (tope configurable con `descriptionMaxChars` del perfil de Ripor), sin fechas.
-  Evidencia: una sola URL.
+  Evidencia: una sola URL, obligatoria en Ripor. Si no se da, va la HU o Task de su Azure de ese día y `avisos` lo dice.
 
 ## Transporte
 

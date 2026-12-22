@@ -61,7 +61,12 @@ const WEB_NOTES: Section[] = [
     text: `ripor_preview con la fecha, las horas (la jornada si no te dicen otra), notas en pasado y sin fechas, la evidencia y sustained con
 las horas sustentadas en actividad real (o auto=true para tomarlo de Azure). Quien está en varios proyectos de Ripor reparte el
 día con partes, un reporte por proyecto: según lo que diga o según la HU y las etiquetas de sus Tasks (ripor_suggest trae sus
-proyectos y sus Tasks); un solo enlace de evidencia sirve para todos. Las horas son las que diga la persona, aunque Azure diga otras. Un día con menos horas se registra igual: di cuánto falta y sigue. Si trae blockers, resuelve tú lo que
+proyectos y sus Tasks); Ripor exige un enlace de evidencia: si la
+persona no da uno, déjalo vacío y va el de su HU o Task de ese día; si ese día no tiene, pídele cualquiera que tenga (HU, Task, Meet,
+documento). Las horas son las que diga la persona, aunque Azure diga otras. Un día con menos horas se registra igual: di cuánto falta y
+sigue. El tope de Ripor (8,5 h de lunes a jueves, 8 h el viernes, sin fines de semana ni festivos) no se pasa: un
+reporte con más horas sale ajustado al tope; si es un reparto, propón a cuál quitarle y prepáralo. Dile en una línea que lo extra se
+acuerda con su líder y que en Azure van todas sus horas, sin tope. Si trae blockers, resuelve tú lo que
 puedas y pregunta solo lo que falte. Luego ripor_apply con su snapshot. Si el resultado queda incierto, no lo repitas: ripor_reconcile y pídele a la
 persona que revise el día en Ripor.`,
   },

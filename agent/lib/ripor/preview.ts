@@ -89,7 +89,6 @@ export function buildRiporPreview(input: {
                 reason: draft.explicitUnderHoursRequest.reason ?? null,
               }
             : null,
-          trabajoExtra: draft.nonWorkdayConfirmed ?? false,
           skipDay: draft.skipDay ?? false,
         }
       : null,

@@ -107,11 +107,6 @@ export type RiporDraftFields = {
    * dateYmd DEBE coincidir con la fecha de la mutación (vinculada).
    */
   explicitUnderHoursRequest?: { dateYmd: string; hours: number; reason?: string };
-  /**
-   * Fin de semana, festivo u horas de más en un día laborable que la persona SÍ trabajó y pidió reportar (no se exigen
-   * ni se llenan por defecto). Las horas son las que ella indica.
-   */
-  nonWorkdayConfirmed?: boolean;
   /** Ausencia / festivo / sin trabajo: no crear inventando */
   skipDay?: boolean;
   skipReason?: string;
