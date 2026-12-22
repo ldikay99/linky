@@ -59,9 +59,9 @@ h4 {
 }
 
 a {
-  color: var(--text-1);
+  color: var(--link, var(--text-1));
   text-decoration: underline;
-  text-decoration-color: var(--text-4);
+  text-decoration-color: var(--link-line, var(--text-4));
   text-underline-offset: 3px;
   transition: text-decoration-color var(--t-fast) var(--ease);
 }
@@ -105,7 +105,7 @@ kbd {
 }
 
 ::selection {
-  background: rgba(255, 255, 255, 0.2);
+  background: rgb(var(--tint) / 0.2);
   color: var(--text-1);
 }
 
