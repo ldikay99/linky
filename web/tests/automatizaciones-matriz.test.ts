@@ -255,7 +255,7 @@ async function build() {
     ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model, transcriber: null, embedder: null, problem: null },
     workOptions: {
       now: () => clock.t,
-      judge: async () => ({ pide: "otra", hu: null, cumple: false, falta: ["Para quién es"], pregunta: "¿Para quién es?", titulo: "", descripcion: "", tasks: [] }),
+      agente: async () => ({ tipo: "preguntar", texto: "¿Para quién es?" }),
       areaDriver: space.driver,
       chatFetch: hook.fetch,
       sheets: () => sheets.sheets,
@@ -268,7 +268,7 @@ async function build() {
   });
   const admin = await bootstrapAdmin(a);
   const adminUser = (await a.store.listUsers()).find((u) => u.email === "admin@empresa.co")!;
-  const lider = await addMember(a, admin, LAURA.correo, LAURA.nombre, "203.0.113.41", { role: "lider", teamTag: "LAURA RIOS" });
+  const lider = await addMember(a, admin, LAURA.correo, LAURA.nombre, "203.0.113.41", { role: "lider" });
   const ana = await addMember(a, admin, ANA.correo, ANA.nombre, "203.0.113.42", { leaderId: lider.user.id });
   const luis = await addMember(a, admin, "luis@ejemplo.com", "Luis Gómez", "203.0.113.43");
   await admin.req("PUT", "/api/admin/review/settings", { etiquetasLider: ["Equipo Datos"], excluir: [], proyecto: "Proyecto Demo" });
@@ -491,7 +491,7 @@ const ITEM = "{numero}|{titulo}|{estado}|{persona}|{hu}";
 
 describe("lo que un paso deja al siguiente, y lo que no se repite", () => {
   useWorld();
-  it("«a mi líder» sin nadie a quien escribirle (el administrador) se rechaza al guardar; quien tiene líder, o admin al que ir, lo guarda", async () => {
+  it("«a mi líder» sin haberlo elegido se rechaza al guardar y dice cómo elegirlo; quien ya lo eligió, lo guarda", async () => {
     const steps = [
       { tipo: "mensaje", para: "lider", texto: "Hola" },
       { tipo: "correo", para: ["lider"], asunto: "Hola", cuerpo: "Hola" },
@@ -500,15 +500,14 @@ describe("lo que un paso deja al siguiente, y lo que no se repite", () => {
     const luis: Actor = { role: "usuario", browser: W.luis.browser, id: W.luis.user.id, email: "luis@ejemplo.com" };
     for (const paso of steps) {
       const draft = { nombre: "A mi líder", cuando: DAILY, pasos: [paso] };
-      const none = await req(W.actors.admin, "POST", "/api/automations", draft);
-      expect(none.status, `${paso.tipo} como admin: ${msg(none)}`).toBe(409);
-      expect(msg(none)).toMatch(/No tienes líder/);
-      // Un líder le escribe al administrador y, sin líder asignado, a un usuario también le llega.
-      for (const who of [W.actors.lider, W.actors.usuario, luis]) {
-        const ok = await req(who, "POST", "/api/automations", draft);
-        expect(ok.status, `${paso.tipo}: ${msg(ok)}`).toBe(200);
-        await req(who, "DELETE", `/api/automations/${made(ok).id}`);
+      for (const who of [W.actors.admin, W.actors.lider, luis]) {
+        const none = await req(who, "POST", "/api/automations", draft);
+        expect(none.status, `${paso.tipo}: ${msg(none)}`).toBe(409);
+        expect(msg(none)).toMatch(/Aún no has elegido tu líder/);
       }
+      const ok = await req(W.actors.usuario, "POST", "/api/automations", draft);
+      expect(ok.status, `${paso.tipo}: ${msg(ok)}`).toBe(200);
+      await req(W.actors.usuario, "DELETE", `/api/automations/${made(ok).id}`);
     }
   });
 

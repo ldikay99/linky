@@ -270,15 +270,15 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     expect(await store.session(c, HOUR)).not.toBeNull();
   });
 
-  it("rol de área, persona a cargo, etiqueta y cambio de contraseña pendiente; borrar a la persona a cargo la deja sin nadie", async () => {
+  it("rol de área, líder elegido y cambio de contraseña pendiente", async () => {
     const { store } = await openTestStore(backend);
     const u = await store.createUser("Persona", "persona@empresa.co", "usuario");
-    expect(u).toMatchObject({ role: "usuario", leaderId: null, teamTag: null, mustChangePassword: false });
+    expect(u).toMatchObject({ role: "usuario", leaderId: null, mustChangePassword: false });
     const lider = await store.createUser("Líder", "lider@empresa.co", "usuario");
-    await store.updateUser(lider.id, { role: "lider", teamTag: "DAVIS DIAZ" });
+    await store.updateUser(lider.id, { role: "lider" });
     await store.updateUser(u.id, { leaderId: lider.id, mustChangePassword: true });
     expect(await store.userById(u.id)).toMatchObject({ leaderId: lider.id, mustChangePassword: true });
-    expect(await store.userById(lider.id)).toMatchObject({ role: "lider", teamTag: "DAVIS DIAZ" });
+    expect(await store.userById(lider.id)).toMatchObject({ role: "lider" });
     await store.updateUser(u.id, { leaderId: null, mustChangePassword: false });
     expect(await store.userById(u.id)).toMatchObject({ leaderId: null, mustChangePassword: false });
     await expect(store.updateUser(u.id, { role: "jefe" as never })).rejects.toThrow();

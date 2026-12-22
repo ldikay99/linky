@@ -441,7 +441,8 @@ export function AutomationsPage({
       });
     },
   };
-  const team = (people.view?.hilos ?? []).map((t) => t.persona).filter((p) => p.miEquipo);
+  const everyone = (people.view?.hilos ?? []).map((t) => t.persona);
+  const team = everyone.filter((p) => p.miEquipo);
   const nameOf = (id: string) => list.find((a) => a.id === id)?.nombre ?? "Automatización";
   const back = (to: Route = { page: "lista" }) => (cameFromApp() ? window.history.back() : navigate(to));
 
@@ -493,6 +494,7 @@ export function AutomationsPage({
         onToggleSidebar={onToggleSidebar}
         session={session}
         team={team}
+        everyone={everyone}
         ai={view?.ia ?? session.ai.configured}
         saving={saving}
         serverError={saveError}

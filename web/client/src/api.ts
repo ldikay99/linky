@@ -128,8 +128,8 @@ const hoursQuery = (sprint: string, force: boolean) => {
 /** Cuenta nueva: la crea el admin con una contraseña inicial que la persona cambia al entrar. */
 /** Qué repos cuentan como evidencia (dev evidence). */
 export type EvidenceRules = { noUsarComoEvidencia: string[]; soloEstosComoEvidencia: string[]; nota: string };
-export type NewPerson = { name: string; email: string; role: AssignableRole; password: string; leaderId: string | null; teamTag: string | null };
-export type PersonPatch = { name?: string; email?: string; role?: AssignableRole; disabled?: boolean; leaderId?: string | null; teamTag?: string | null; azureAccount?: string | null };
+export type NewPerson = { name: string; email: string; role: AssignableRole; password: string };
+export type PersonPatch = { name?: string; email?: string; role?: AssignableRole; disabled?: boolean; azureAccount?: string | null };
 
 export const api = {
   signIn: (email: string, password: string) => authRequest<{ ok: true }>("/api/auth/login", { email, password }),
@@ -296,6 +296,7 @@ export const api = {
   notices: () => request<NoticesView>("GET", "/api/notices"),
   readNotices: (ids?: string[]) => request<NoticesView>("POST", "/api/notices/read", ids ? { ids } : {}),
   testNotice: () => request<{ ok: true }>("POST", "/api/notices/test", {}),
+  chooseLeader: (lider: string | null) => request<{ lider: string | null }>("PUT", "/api/me/leader", { lider }),
   teamTags: () => request<{ etiquetas: TeamTag[] }>("GET", "/api/team/tags"),
   teamReview: (force = false) => request<TeamReviewView>("GET", `/api/team/review${force ? "?force=1" : ""}`),
   reviewSettings: () => request<{ ajustes: ReviewSettings; etiquetas: string[] }>("GET", "/api/admin/review/settings"),

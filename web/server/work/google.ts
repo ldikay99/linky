@@ -71,7 +71,7 @@ export function googleWork(deps: GoogleDeps) {
   };
 
   // ---- a quién: su líder, su equipo, compañeros del área o fuera
-  /** Quién está dentro del área de la persona (su equipo) y, para el líder, a quién tiene a cargo. */
+  /** Quién está dentro del área de la persona (su equipo) y, para el líder, quiénes lo eligieron. */
   async function circle(user: UserRow) {
     const all = (await deps.store.listUsers()).filter((u) => !u.disabledAt && u.email);
     const can = roleCan(user.role);
@@ -92,7 +92,7 @@ export function googleWork(deps: GoogleDeps) {
     for (const raw of list) {
       const x = raw.trim();
       if (/^lider$/i.test(x)) {
-        if (!c.leader?.email) throw expected("No tienes líder en Linky.", 409);
+        if (!c.leader?.email) throw expected("Aún no has elegido tu líder en Mensajes.", 409);
         out.add(plain(c.leader.email));
       } else if (/^equipo$/i.test(x)) {
         if (!can.teamView) throw expected(`${what} con todo un equipo es del líder.`, 409);

@@ -35,7 +35,7 @@ describe.each(BACKENDS)("«Puedo crear HU» en %s", (backend) => {
     denegado.clear();
     const a = await makeApp(backend, "multi", {}, FAST, false, { workspaces: mock });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.41", { role: "lider", teamTag: "DAVIS DIAZ" });
+    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.41", { role: "lider" });
     const ana = await addMember(a, admin, "ana@empresa.co", "Ana Pérez", "203.0.113.42", { leaderId: lider.user.id });
     const luis = await addMember(a, admin, "luis@empresa.co", "Luis Gómez", "203.0.113.43");
     return { a, admin, lider, ana, luis };

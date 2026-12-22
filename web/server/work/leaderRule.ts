@@ -1,20 +1,17 @@
 /**
- * Atiende las solicitudes que le llegan a un líder con su propia regla: si cumple los criterios, la HU (o la Task dentro de
- * una HU que ya existe) se crea, o queda lista para que el líder la apruebe, a nombre de quien la pidió; si falta algo, se lo pregunta a la persona en el mismo chat y
- * vuelve a revisar cuando responde. Lo que pide otra cosa o no se pudo resolver le queda al líder en Mensajes.
- * Las «Reglas para la IA» del líder dicen qué sabe, qué puede proponer (crear o clonar una HU, crear Tasks; nunca borrar) y con
- * qué formato; lo que sus reglas no dejan, le queda al líder. Si lo permiten, quien pide sin tener pestaña en el plan del área
- * recibe la suya, copiada de la pestaña modelo. Si la solicitud llegó por Google Chat, lo que se le responde le llega también en
- * su hilo (`echo`).
+ * Atiende lo que le escriben a un líder con una automatización «cuando llegue una solicitud»: su asistente (requestAgent.ts)
+ * entiende qué pide la persona, busca en Azure con la credencial del líder y deja la propuesta lista. Aquí se decide lo que el
+ * modelo no decide: a nombre de quién va, qué ponen siempre las reglas del líder (sprint, etiquetas, CECO, Feature), qué
+ * espera su permiso y qué se le dice a cada quien.
  *
- * Antes de gastar el modelo se revisa lo que no depende de él: que el líder tenga Azure listo para escribir. La HU va a nombre
- * de quien pidió según su cuenta en Azure (la que vinculó el admin, la de su propia configuración, su correo o su nombre);
- * si no aparece, queda sin asignar o a nombre del líder, según su regla, y se le dice. Lo que se le responde dice lo que de
- * verdad pasó: creada (con número y enlace), esperando al líder, o que no se pudo y por qué.
+ * Todo lo que se escribe en Azure espera el permiso del líder; en modo «crear», una Task nueva queda sin esperar. Un mensaje
+ * suelto que pide algo se vuelve una solicitud con su estado; uno que no pide nada queda como mensaje. Si la persona agrega
+ * algo mientras la propuesta espera, la nueva reemplaza a la anterior. Lo que no se pudo preparar le queda al líder en
+ * Mensajes y la persona lo sabe. Si la solicitud llegó por Google Chat, lo que se le responde le llega también en su hilo (`echo`).
  */
 import { stripDates } from "../../../agent/lib/planning/noDates.js";
-import type { LanguageModel } from "ai";
 import type { AzureApplied } from "../../shared/protocol.js";
+import { ownCriteria } from "../../shared/criteria.js";
 import { roleCan } from "../../shared/roles.js";
 import type { AiRules, AutomationStep, RunStatus } from "../../shared/work.js";
 import { parseHuTitle } from "../../../agent/lib/azure/ceco.js";
@@ -22,11 +19,11 @@ import { todayYmd } from "../../../agent/lib/planning/dates.js";
 import type { Ai } from "../ai/providers.js";
 import { isExpected } from "../errors.js";
 import type { RequestRow, Store, UserRow } from "../store/db.js";
-import type { AutomationRow, RunBody } from "../store/work.js";
+import type { AutomationRow, RunBody, RunRow } from "../store/work.js";
 import type { Uso } from "../uso/index.js";
-import { outcomeOf, type azureWork } from "./azureWork.js";
+import { dropPlan, outcomeOf, type Plan, type WorkAction, type azureWork } from "./azureWork.js";
 import type { People } from "./people.js";
-import { judge, type RuleInput, type Verdict } from "./requestRule.js";
+import { requestAgent, type Agent, type AgentInput, type Kit, type Said } from "./requestAgent.js";
 import { inForce } from "./when.js";
 
 /**
@@ -35,7 +32,7 @@ import { inForce } from "./when.js";
  * consecutivo no se inventa). Un título ya armado sin servicio ni Feature conocidos se deja como está: no hay de dónde sacar
  * el código de servicio.
  */
-export function huArea(formato: AiRules["formato"], v: Pick<Verdict, "titulo" | "ceco" | "servicio">): { ceco?: string; servicio?: string; titulo?: string } {
+export function huArea(formato: AiRules["formato"], v: { titulo: string; ceco?: string | null; servicio?: string | null }): { ceco?: string; servicio?: string; titulo?: string } {
   // «N/A», «ninguno», «-»…: no es un dato, no arma título.
   const real = (x?: string | null) => (x?.trim() && !/^(n\/?a|na|no aplica|ningun[oa]?|sin|none|-+|\?+)$/i.test(x.trim()) ? x.trim() : undefined);
   const ceco = formato.ceco.trim() || real(v.ceco);
@@ -47,7 +44,9 @@ export function huArea(formato: AiRules["formato"], v: Pick<Verdict, "titulo" | 
 }
 
 /** Cuántas veces se le pregunta a una persona por la misma solicitud antes de dejársela al líder. */
-const MAX_ASKS = 4;
+const MAX_ASKS = 3;
+/** Cuánto de la conversación lee el asistente. */
+const TALK = 40;
 const nameOf = (u: UserRow) => u.name || u.email || "la persona";
 /** El paso «atender la solicitud» de una automatización (va solo, con «cuando llegue una solicitud»). */
 export const requestStep = (a: AutomationRow): Extract<AutomationStep, { tipo: "solicitud" }> | null => {
@@ -64,7 +63,8 @@ export type RuleDeps = {
   track: <T>(p: Promise<T>) => Promise<T>;
   stopped: () => boolean;
   now: () => number;
-  judge?: (model: LanguageModel, input: RuleInput) => Promise<Verdict>;
+  /** El asistente simulado (pruebas). */
+  agente?: Agent;
   log?: { warn(o: unknown, msg: string): void };
   uso?: Uso;
   /** Crea la pestaña del plan de la persona si aún no tiene. El nombre de la pestaña, o null si ya tenía o no se pudo. */
@@ -75,14 +75,14 @@ export type RuleDeps = {
 
 export function leaderRule(deps: RuleDeps) {
   const { store, people, azure, report } = deps;
-  const decide = deps.judge ?? judge;
+  const think = deps.agente ?? requestAgent;
   /** Le escribe a quien pidió algo en Mensajes y, si lo pidió por otro lado, también allá. */
   const tell = async (leader: UserRow, from: UserRow, requestId: string, text: string, items?: number[]) => {
     await people.sendAuto(leader, from, text, items);
     await deps.echo?.(leader, requestId, text).catch(() => undefined);
   };
 
-  /** La regla activa y vigente para esta persona: primero la que la nombra, luego la de todo el equipo. */
+  /** La regla activa y vigente para esta persona: primero la que la nombra, luego la que atiende a cualquiera. */
   async function ruleFor(leader: UserRow, from: UserRow): Promise<AutomationRow | null> {
     if (!roleCan(leader.role).teamView) return null;
     const rules = (await store.automations(leader.id)).flatMap((a) => {
@@ -98,132 +98,238 @@ export function leaderRule(deps: RuleDeps) {
     return [...new Set([from.azureAccount, ...own, from.email, from.name].map((x) => x?.trim() ?? "").filter(Boolean))];
   }
 
-  async function attend(leader: UserRow, from: UserRow, request: RequestRow): Promise<void> {
+  type Message = { id: string; text: string; items: number[] };
+  type Proposal = { plan: Plan | null; borrar: Array<{ id: number; snapshot: string }>; lines: string[]; resumen: string; tasks: boolean; cambio: boolean; solo: boolean };
+
+  /** Lo que el modelo propone, con lo que pone el servidor: a nombre de quién y los valores de las reglas del líder. */
+  function prepare(a: WorkAction, rule: NonNullable<ReturnType<typeof requestStep>>, leader: UserRow, accounts: string[]): WorkAction {
+    const { formato } = rule.reglas;
+    const fresh = a.accion === "crear_hu" || a.accion === "crear_task" || a.accion === "clonar";
+    const out: WorkAction = { ...a };
+    const said = typeof a.persona === "string" ? a.persona.trim() : "";
+    if (/^(el |la )?(solicitante|persona)$/i.test(said) || (fresh && !said)) {
+      const [first, ...rest] = accounts;
+      delete out.persona;
+      if (first) Object.assign(out, { persona: first }, fresh ? { ...(rest.length ? { persona_alternativas: rest } : {}), si_no_esta: rule.sinCuenta === "lider" ? "yo" : "nadie" } : {});
+    } else if (/^(el |la )?l[ií]der$/i.test(said) || said === leader.name) out.persona = "yo";
+    for (const k of ["titulo", "descripcion", "comentario"] as const) if (typeof out[k] === "string") out[k] = stripDates(out[k] as string);
+    if (typeof out.titulo === "string") out.titulo = out.titulo.slice(0, 250);
+    if (Array.isArray(a.tasks)) out.tasks = (a.tasks as Array<{ titulo: string; descripcion?: string }>).map((t) => ({ ...t, titulo: stripDates(t.titulo).slice(0, 250), ...(t.descripcion ? { descripcion: stripDates(t.descripcion) } : {}) }));
+    if (fresh && rule.etiquetas.length) out.etiquetas = [...new Set([...((a.etiquetas as string[] | undefined) ?? []), ...rule.etiquetas])];
+    if ((a.accion === "crear_hu" || a.accion === "clonar") && !a.sprint) out.sprint = rule.sprint;
+    if (a.accion === "crear_hu") {
+      const area = huArea(formato, { titulo: String(out.titulo ?? ""), ceco: a.ceco as string | undefined, servicio: a.servicio as string | undefined });
+      delete out.ceco;
+      delete out.servicio;
+      Object.assign(out, area, formato.feature ? { feature: formato.feature } : {});
+    }
+    return out;
+  }
+
+  /** `message`: el mensaje suelto que escribió; si resulta ser un pedido, se vuelve una solicitud. */
+  async function attend(leader: UserRow, from: UserRow, asked: RequestRow | null, message?: Message): Promise<void> {
     const a = await ruleFor(leader, from);
     const rule = a && requestStep(a);
     if (!a || !rule) return;
+    let request = asked;
+    const boss = nameOf(leader);
+    const who = nameOf(from);
+    const open = async () => (request ??= await people.requests.open(from, leader, message!));
     const finish = async (status: RunStatus, body: RunBody, quiet = false) => {
-      const run = await store.addRun(leader.id, a.id, status, { personId: from.id, requestId: request.id, ...body });
+      const run = await store.addRun(leader.id, a.id, status, { personId: from.id, requestId: (await open()).id, ...body });
       await store.audit(leader.id, "automation.request", status);
       await report(leader, a, { status, body, quiet }, run.id);
     };
-    const before = (await store.runs(leader.id, { automationId: a.id, limit: 60 })).filter((r) => r.body.requestId === request.id);
-    if (before.some((r) => r.status === "espera")) return; // ya hay una HU lista esperando al líder
-    /** No se revisó: se le dice a la persona, sin culpas ni detalles del líder, y le queda a él. */
+    const say = async (text: string, items?: number[]) => tell(leader, from, (await open()).id, text, items);
+    const before: RunRow[] = request ? (await store.runs(leader.id, { automationId: a.id, limit: 60 })).filter((r) => r.body.requestId === request!.id) : [];
+    const waiting = before.find((r) => r.status === "espera");
+    /** No se atendió: la persona lo sabe, sin detalles de la cuenta del líder, y él ve por qué. */
     const notNow = async (why: string) => {
-      await tell(leader, from, request.id, `Linky no pudo revisar tu solicitud ahora. Le quedó a tu líder en sus mensajes y te responde.`);
+      await say(`No pude dejar esto listo ahora. Le quedó a ${boss} en sus mensajes para resolverlo.`);
       return finish("fallida", { detail: [why] });
     };
     // Lo que no depende del modelo va primero: sin Azure listo no se gasta.
     const missing = await azure.missing(leader);
-    if (missing) {
-      await tell(leader, from, request.id, "Linky no pudo revisar tu solicitud: tu líder aún no termina de configurar Azure en Linky. Le quedó en sus mensajes y te responde.");
-      return finish("fallida", { detail: [`La solicitud de ${nameOf(from)} te espera en Mensajes. ${missing}`] });
-    }
+    if (missing) return notNow(`Lo que pide ${who} te espera en Mensajes. ${missing}`);
     const model = deps.ai.modelFor?.(leader.id, "chat") ?? deps.ai.model;
-    if (!model) return notNow(`No hay una inteligencia artificial conectada: la solicitud de ${nameOf(from)} te espera en Mensajes.`);
-    if (deps.uso && !(await deps.uso.empezar(leader.id))) return notNow(`Llegaste a tu tope de uso del asistente por hoy: la solicitud de ${nameOf(from)} te espera en Mensajes.`);
+    if (!model) return notNow(`No hay una inteligencia artificial conectada: lo que pide ${who} te espera en Mensajes.`);
+    if (deps.uso && !(await deps.uso.empezar(leader.id))) return notNow(`Llegaste a tu tope de uso del asistente por hoy: lo que pide ${who} te espera en Mensajes.`);
+
+    let proposal: Proposal | null = null;
     try {
-      const talk = (await store.messages(leader.id, from.id, { limit: 30 })).filter((m) => m.createdAt >= request.createdAt && m.requestId !== request.id && (m.fromUser === from.id || m.auto)).reverse();
-      const mensajes: RuleInput["mensajes"] = [{ de: "persona", texto: request.text }, ...talk.map((m) => ({ de: m.fromUser === from.id ? ("persona" as const) : ("linky" as const), texto: m.text }))];
-      const titulos = await azure.find(leader, ["--type=hu", "--state=todos", "--days=60"]).then((r) => r.slice(0, 8).map((x) => x.titulo), () => []);
-      const reglas = rule.reglas;
-      const v = await decide(model, { criterios: rule.criterios, criteriosTask: rule.criteriosTask, hoy: todayYmd(new Date(deps.now())), items: request.items, conTasks: rule.conTasks, persona: nameOf(from), titulos, mensajes, reglas, sprint: rule.sprint, etiquetas: rule.etiquetas });
-      const task = v.pide === "task";
-      const clone = v.pide === "clonar";
-      // Lo que sus reglas no dejan a la IA le queda al líder.
-      const allowed = v.pide === "hu" ? reglas.puede.crearHu : task ? reglas.puede.crearTask && Boolean(rule.criteriosTask) : clone ? reglas.puede.clonarHu : false;
-      if (!allowed) return finish("nada", { detail: [`${nameOf(from)} pide ${task ? "una Task en una HU que ya existe" : clone ? "clonar una HU" : v.pide === "hu" ? "una HU nueva, que tus reglas no dejan crear a la IA" : "otra cosa, no una HU nueva"}: te espera en Mensajes.`] }, true);
-      // La HU de una Task (o la que se clona) la confirma Azure con el alcance del líder: un número que no es suyo, o no es una HU abierta, no sirve.
-      const huId = (task || clone) && v.hu ? v.hu : null;
-      const hu = huId && v.cumple ? await azure.openHu(leader, huId) : null;
-      const noHu = (task || clone) && v.cumple && !hu;
-      if (noHu) v.pregunta = huId ? `No encontré una HU abierta con el número ${huId}. ${clone ? "¿Cuál HU se copia?" : "¿En cuál HU va la Task?"}` : clone ? "¿Cuál HU se copia? Escríbeme su número." : "¿En cuál HU va la Task? Escríbeme su número.";
-      if (!v.cumple || noHu || (task ? !v.tasks.some((t) => t.titulo.trim()) : !clone && !v.titulo.trim())) {
-        const falta = v.falta.join("; ") || (noHu ? (clone ? "la HU que se copia" : "la HU donde va la Task") : "completar los criterios");
-        if (before.length >= MAX_ASKS) return finish("fallida", { detail: [`Después de ${before.length} intentos, a la solicitud de ${nameOf(from)} todavía le falta: ${falta}.`] });
-        // Lo escribió el modelo y lo lee otra persona: sin revisar, va la pregunta fija.
-        if (!noHu && deps.uso && (await deps.uso.revisar(leader.id, v.pregunta.trim() || falta, "Mensaje a otra persona")) !== "bien") v.pregunta = "A tu solicitud le falta información. Tu líder te cuenta qué necesita.";
-        await tell(leader, from, request.id, v.pregunta.trim() || `Para crearla falta: ${falta}.`);
-        return finish("hecha", { detail: [`A la solicitud de ${nameOf(from)} le falta: ${falta}. Linky ya se lo preguntó.`] }, true);
+      const talk = (await store.messages(leader.id, from.id, { limit: TALK })).reverse();
+      const mensajes: Said[] = talk.map((m) => ({ de: m.auto ? "linky" : m.fromUser === from.id ? "persona" : "lider", texto: `${m.text}${m.items.length ? ` (${m.items.map((i) => `#${i}`).join(", ")})` : ""}` }));
+      const [accounts, titulos] = await Promise.all([accountsOf(from), azure.find(leader, ["--type=hu", "--state=todos", "--days=60"]).then((r) => r.slice(0, 8).map((x) => x.titulo), () => [] as string[])]);
+      const input: AgentInput = {
+        lider: boss,
+        persona: who,
+        hoy: todayYmd(new Date(deps.now())),
+        mensajes,
+        items: [...new Set([...(request?.items ?? []), ...(message?.items ?? [])])],
+        ...(request ? { pendiente: request.text } : {}),
+        ...(waiting ? { esperando: waiting.body.detail } : {}),
+        criterios: ownCriteria(rule.criterios),
+        criteriosTask: ownCriteria(rule.criteriosTask),
+        conTasks: rule.conTasks,
+        titulos,
+        reglas: rule.reglas,
+        sprint: rule.sprint,
+        etiquetas: rule.etiquetas,
+      };
+      /** Lo que falla en Azure se le dice al asistente para que lo corrija; una falla nuestra se registra. */
+      const tried = async <T>(fn: () => Promise<T>): Promise<T | { error: string }> => {
+        try {
+          return await fn();
+        } catch (e) {
+          if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "falló una consulta al atender una solicitud");
+          return { error: isExpected(e) ? (e as Error).message : "Azure no respondió." };
+        }
+      };
+      const brief = (r: { id: number; tipo: string; titulo: string; estado: string; persona: string; sprint: string; hu?: number; entrega?: string }) => ({ id: r.id, tipo: r.tipo, titulo: r.titulo, estado: r.estado, persona: r.persona, sprint: r.sprint, ...(r.hu ? { hu: r.hu } : {}), ...(r.entrega ? { entrega: r.entrega } : {}) });
+      const kit: Kit = {
+        buscar: (q) =>
+          tried(async () => {
+            const flag = (k: string, v?: string) => (v?.trim() ? [`--${k}=${v.trim()}`] : []);
+            const rows = await azure.find(leader, q.ids?.length ? [`--ids=${q.ids.join(",")}`, "--state=todos"] : [...flag("text", q.texto), ...flag("type", q.tipo), ...flag("state", q.estado), ...flag("person", q.persona), ...flag("sprint", q.sprint)]);
+            return { total: rows.length, items: rows.slice(0, 40).map(brief) };
+          }),
+        ver: (id) =>
+          tried(async () => {
+            const it = await azure.item(leader, id);
+            const desc = it.campos.find((c) => c.referencia === "System.Description")?.valor ?? "";
+            return { ...brief(it), etiquetas: it.etiquetas, descripcion: desc.slice(0, 4_000), tasks: (it.tasks ?? []).slice(0, 40).map(brief) };
+          }),
+        sprints: () => tried(() => azure.sprints(leader)),
+        async proponer({ acciones, borrar, resumen }) {
+          if (!acciones.length && !borrar.length) return { lista: false, motivos: ["La propuesta está vacía."] };
+          const ready = acciones.map((x) => prepare(x, rule, leader, accounts));
+          const bins: Array<{ id: number; snapshot: string; lines: string[] }> = [];
+          for (const id of [...new Set(borrar)]) {
+            const t = await tried(() => azure.trash(leader, id));
+            if ("error" in t) return { lista: false, motivos: [`#${id}: ${t.error}`] };
+            bins.push({ id, ...t });
+          }
+          const p = ready.length ? await tried(() => azure.preview(leader, ready)) : null;
+          if (p && "error" in p) return { lista: false, motivos: [p.error] };
+          if (p && !p.plan) return { lista: false, motivos: p.blocked.length ? p.blocked : ["En Azure ya está así: no hay nada que cambiar."] };
+          const kinds = new Set(ready.map((x) => x.accion));
+          const tasks = kinds.size === 1 && kinds.has("crear_task") && !bins.length;
+          // Sin esperar permiso solo van Tasks nuevas a nombre de quien pide, en una HU abierta.
+          const solo = tasks && acciones.every((x) => !x.persona || /solicitante/i.test(String(x.persona))) && (await Promise.all(ready.map((x) => azure.openHu(leader, Number(x.hu)).catch(() => null)))).every(Boolean);
+          if (proposal?.plan) await dropPlan(proposal.plan.file);
+          proposal = {
+            plan: p?.plan ?? null,
+            borrar: bins.map(({ id, snapshot }) => ({ id, snapshot })),
+            lines: [...(p?.plan?.lines ?? []), ...bins.flatMap((b) => b.lines), ...(p?.plan?.avisos ?? [])],
+            resumen: resumen.trim().replace(/[.\s]+$/, ""),
+            tasks,
+            cambio: !tasks && !(ready.length === 1 && !bins.length && (kinds.has("crear_hu") || kinds.has("clonar"))),
+            solo,
+          };
+          return { lista: true };
+        },
+      };
+
+      const end = await think(model, input, kit);
+      if (end.tipo === "callar") return;
+      /** Lo escribió el modelo y lo lee otra persona: si no pasa la revisión, va el texto fijo. */
+      const checked = async (text: string, fixed: string) => (text.trim() && (!deps.uso || (await deps.uso.revisar(leader.id, text, "Mensaje a otra persona")) !== "danino") ? text.trim() : fixed);
+
+      if (end.tipo === "responder") {
+        const text = await checked(end.texto, "Cuéntame qué necesitas y lo dejo preparado.");
+        if (request) await say(text);
+        else await people.sendAuto(leader, from, text);
+        if (end.retira && request) {
+          if (waiting) await discard(leader, waiting);
+          await people.requests.settle(from, request.id, "retirada", undefined, true).catch((e: unknown) => {
+            if (!isExpected(e)) throw e;
+          });
+        }
+        return;
       }
-      const tasks = task || rule.conTasks ? v.tasks.filter((t) => t.titulo.trim()).slice(0, 20).map((t) => ({ titulo: t.titulo.trim().slice(0, 250), ...(t.descripcion.trim() ? { descripcion: t.descripcion } : {}), ...(t.horas ? { estimado: t.horas } : {}), ...(task && t.dia && /^\d{4}-\d{2}-\d{2}$/.test(t.dia) ? { dia: t.dia } : {}) })) : [];
-      const what = task ? (tasks.length > 1 ? "Las Tasks" : "La Task") : clone ? "La copia de la HU" : "La HU";
-      const many = task && tasks.length > 1;
-      const tags = rule.etiquetas.length ? { etiquetas: rule.etiquetas } : {};
-      // El formato del área: el CECO y el servicio que fijan las reglas del líder (mandan) o, si no, los que dijo la persona.
-      const area = huArea(reglas.formato, v);
-      // A nombre de quien pidió, por la primera forma suya que aparezca en Azure; si ninguna, como diga la regla, sin fallar.
-      const [first, ...rest] = await accountsOf(from);
-      const who = first ? { persona: first, ...(rest.length ? { persona_alternativas: rest } : {}), si_no_esta: rule.sinCuenta === "lider" ? "yo" : "nadie" } : {};
-      const { plan, blocked } = await azure.preview(leader, [
-        task
-          ? { accion: "crear_task", hu: hu!.id, tasks, ...who, ...tags }
-          : clone
-            ? { accion: "clonar", ids: [hu!.id], ...(v.titulo.trim() ? { titulo: v.titulo.trim().slice(0, 250) } : {}), ...who, sprint: rule.sprint, ...tags }
-            : { accion: "crear_hu", titulo: area.titulo ?? v.titulo.trim().slice(0, 250), descripcion: stripDates(v.descripcion), ...who, sprint: rule.sprint, ...tags, ...(reglas.formato.feature ? { feature: reglas.formato.feature } : {}), ...(area.ceco ? { ceco: area.ceco } : {}), ...(area.servicio ? { servicio: area.servicio } : {}), ...(tasks.length ? { tasks } : {}) },
-      ]);
-      const lower = `${what.charAt(0).toLowerCase()}${what.slice(1)}`;
-      if (!plan) {
-        const why = blocked.join(" ") || "Azure no devolvió nada que crear.";
-        await tell(leader, from, request.id, `Tu solicitud cumple lo que pide tu líder, pero Linky no pudo prepararla en Azure: ${why} Le quedó a tu líder en sus mensajes para crearla él.`);
-        return finish("fallida", { detail: [`La solicitud de ${nameOf(from)} cumple, pero ${lower} no se ${many ? "pudieron" : "pudo"} preparar: ${why}`] });
+      if (end.tipo === "preguntar") {
+        if (before.filter((r) => r.body.pregunta).length < MAX_ASKS) {
+          const text = await checked(end.texto, "¿Me cuentas un poco más de lo que necesitas?");
+          await say(text);
+          return finish("hecha", { detail: [`A ${who} se le preguntó: ${text}`], pregunta: true }, true);
+        }
+        await say(`Se lo dejé a ${boss} para que lo vea directamente contigo.`);
+        return finish("nada", { detail: [`${who} pide algo que no quedó claro después de ${MAX_ASKS} preguntas. Te espera en Mensajes.`] });
       }
-      // Sin su cuenta en Azure: queda sin asignar o a nombre del líder, y se dice a los dos.
-      const unassigned = plan.sinPersona.length ? (rule.sinCuenta === "lider" ? "a nombre de tu líder, porque no encontré tu cuenta en Azure" : "sin asignar, porque no encontré tu cuenta en Azure") : "";
-      const twin = plan.avisos.find((x) => /^Ya existe/.test(x)) ?? ((await azure.check(leader, plan.file)) === "sin_revisar" ? "No se pudo revisar su contenido en este momento." : undefined);
-      // Crear o clonar una HU siempre lo aprueba el líder: queda lista y él solo da el permiso. Solo una Task se crea sola en modo «crear».
-      if (rule.modo === "preparar" || twin || !task) {
-        await tell(leader, from, request.id, `Tu solicitud ya tiene todo. ${what} ${many ? "quedaron listas y esperan" : "quedó lista y espera"} el permiso de tu líder para crearse en Azure${unassigned ? `; ${many ? "quedarán" : "quedará"} ${unassigned}` : ""}. Te aviso cuando quede.`);
-        return finish("espera", { detail: [...plan.lines, ...plan.avisos, ...(reglas.puede.pestana ? await tabNote(leader, from) : [])], file: plan.file, snapshot: plan.snapshot, ...(task ? { tasks: true } : {}), ...(unassigned ? { unassigned } : {}), why: twin ?? `${nameOf(from)} pidió ${task ? "una Task" : clone ? "clonar una HU" : "una HU"} y cumple tus criterios.` });
+      const p = proposal as Proposal | null;
+      if (end.tipo === "dejar" || !p) {
+        const motivo = end.tipo === "dejar" ? end.motivo.trim() : "";
+        await say(await checked(end.tipo === "dejar" ? end.texto : "", `Esto lo tiene que ver ${boss}: le quedó en sus mensajes.`));
+        return finish("nada", { detail: [`${motivo || `${who} pide algo que no se pudo preparar.`} Te espera en Mensajes.`] });
       }
-      const r = await azure.apply(leader, plan.file, plan.snapshot);
-      await close(leader, from, request.id, r, task, unassigned);
-      return finish(r.resultados.every((x) => x.ok) ? "hecha" : "fallida", { detail: [...outcomeOf(r), ...(plan.sinPersona.length ? plan.avisos.filter((x) => / en Azure/.test(x)) : [])] });
+
+      // Una propuesta nueva reemplaza a la que esperaba.
+      if (waiting) await discard(leader, waiting);
+      const unassigned = p.plan?.sinPersona.length ? (rule.sinCuenta === "lider" ? `a nombre de ${boss}, porque no encontré tu cuenta en Azure` : "sin asignar, porque no encontré tu cuenta en Azure") : "";
+      const twin = p.plan?.avisos.find((x) => /^Ya existe/.test(x)) ?? (p.plan && (await azure.check(leader, p.plan.file)) === "sin_revisar" ? "No se pudo revisar su contenido en este momento." : undefined);
+      const kind = { ...(p.tasks ? { tasks: true } : {}), ...(p.cambio ? { cambio: true } : {}) };
+      if (p.solo && p.plan && rule.modo === "crear" && !twin) {
+        const r = await azure.apply(leader, p.plan.file, p.plan.snapshot);
+        await close(leader, from, (await open()).id, r, { ...kind, unassigned });
+        return finish(r.resultados.every((x) => x.ok) ? "hecha" : "fallida", { detail: [...outcomeOf(r), ...(p.plan.sinPersona.length ? p.plan.avisos.filter((x) => / en Azure/.test(x)) : [])] });
+      }
+      const what = await checked(p.resumen, "lo que pediste");
+      await say(`Dejé listo: ${what}${unassigned ? ` (quedará ${unassigned})` : ""}. Falta que ${boss} lo apruebe; te aviso cuando quede en Azure.`);
+      return finish("espera", {
+        detail: [...p.lines, ...(rule.reglas.puede.pestana && !p.cambio ? tabNote() : [])],
+        ...(p.plan ? { file: p.plan.file, snapshot: p.plan.snapshot } : {}),
+        ...(p.borrar.length ? { borrar: p.borrar } : {}),
+        ...kind,
+        ...(unassigned ? { unassigned } : {}),
+        why: twin ?? `${who} lo pidió en Mensajes.`,
+      });
     } catch (e) {
-      if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "no se pudo revisar una solicitud");
-      await tell(leader, from, request.id, "Linky no pudo terminar de revisar tu solicitud. Le quedó a tu líder en sus mensajes y te responde.").catch(() => undefined);
-      return finish("fallida", { detail: [`No se pudo revisar la solicitud de ${nameOf(from)}: ${isExpected(e) ? (e as Error).message : "la inteligencia artificial no respondió"}. Te espera en Mensajes.`] });
+      const left = (proposal as Proposal | null)?.plan;
+      if (left) await dropPlan(left.file);
+      if (!isExpected(e)) deps.log?.warn({ err: (e as Error).message }, "no se pudo atender una solicitud");
+      return notNow(`No se pudo preparar lo que pide ${who}: ${isExpected(e) ? (e as Error).message : "la inteligencia artificial no respondió"}. Te espera en Mensajes.`);
     }
   }
 
+  /** La propuesta que esperaba ya no va: se quita su permiso pendiente. */
+  async function discard(leader: UserRow, run: RunRow): Promise<void> {
+    const { file, snapshot: _s, borrar: _b, ...body } = run.body;
+    if (!(await store.updateRun(leader.id, run.id, "espera", "descartada", { ...body, detail: [...body.detail, "La reemplazó lo que la persona escribió después."] }))) return;
+    if (file) await dropPlan(file);
+  }
+
   /** Lo que dirá la vista previa si la persona aún no tiene pestaña en el plan. */
-  const tabNote = async (_leader: UserRow, _from: UserRow) => (deps.ensureTab ? ["Si aún no tiene pestaña en el plan del área, se le crea desde la pestaña modelo."] : []);
+  const tabNote = () => (deps.ensureTab ? ["Si aún no tiene pestaña en el plan del área, se le crea desde la pestaña modelo."] : []);
 
   /**
    * Ya en Azure: la solicitud queda hecha y la persona recibe el número y el enlace; lo que no quedó, se le dice. `tasks`:
-   * pidió Tasks, no una HU. `unassigned`: por qué no quedó a su nombre.
+   * pidió Tasks. `cambio`: cambios o varias cosas a la vez. `unassigned`: por qué no quedó a su nombre.
    */
-  async function close(leader: UserRow, from: UserRow, requestId: string, r: AzureApplied, tasks = false, unassigned = ""): Promise<void> {
+  async function close(leader: UserRow, from: UserRow, requestId: string, r: AzureApplied, body: Pick<RunBody, "tasks" | "cambio" | "unassigned"> = {}): Promise<void> {
+    const boss = nameOf(leader);
+    const good = r.resultados.filter((x) => x.ok);
     const failed = r.resultados.find((x) => !x.ok);
-    const note = unassigned ? ` Quedó ${unassigned}: tu líder te la puede asignar.` : "";
-    const made = r.resultados.flatMap((x) => (x.ok && x.id ? [x.id] : []));
+    if (!good.length) {
+      await tell(leader, from, requestId, `No se pudo hacer en Azure: ${failed?.detalle ?? "Azure no respondió"}. Le quedó a ${boss} en sus mensajes.`);
+      return;
+    }
+    const ids = [...new Set(good.flatMap((x) => (x.id ? [x.id] : [])))];
     // Sus reglas dejan crear la pestaña del plan de quien pide: si aún no tiene, la recibe.
-    const rule = made.length && deps.ensureTab ? await ruleFor(leader, from) : null;
+    const rule = !body.cambio && ids.length && deps.ensureTab ? await ruleFor(leader, from) : null;
     if (rule && requestStep(rule)?.reglas.puede.pestana) {
       const tab = await deps.ensureTab!(leader, from).catch(() => null);
-      if (tab) await people.sendAuto(leader, from, `Tu líder te creó tu pestaña «${tab}» en el plan del área: Linky la mantiene con tus HU y Tasks.`);
+      if (tab) await people.sendAuto(leader, from, `${boss} te creó tu pestaña «${tab}» en el plan del área: se mantiene con tus HU y Tasks.`);
     }
-    const missed = failed ? ` No quedó todo: ${failed.detalle}. Tu líder lo revisa.` : "";
-    if (tasks) {
-      if (!made.length) {
-        if (failed) await tell(leader, from, requestId, `No se pudo crear en Azure: ${failed.detalle}. Le quedó a tu líder en sus mensajes y te responde.`);
-        return;
-      }
-      const ids = made.map((i) => `#${i}`).join(", ");
-      const link = made.length === 1 ? linkOf(r, made[0]) : "";
-      await settled(leader, requestId, made.length > 1 ? `Tasks ${ids} creadas.` : `Task ${ids} creada.`);
-      await tell(leader, from, requestId, `${made.length > 1 ? `Listo: tus Tasks son ${ids}.` : `Listo: tu Task es la ${ids}${link}.`}${note}${missed}`, made.slice(0, 20));
-      return;
-    }
-    const hu = r.resultados[0];
-    if (!hu?.ok || !hu.id) {
-      await tell(leader, from, requestId, `No se pudo crear la HU en Azure: ${hu?.detalle ?? "Azure no respondió"}. Le quedó a tu líder en sus mensajes y te responde.`);
-      return;
-    }
-    const more = r.resultados.slice(1).filter((x) => x.ok).length;
-    await settled(leader, requestId, `HU #${hu.id} creada.`);
-    await tell(leader, from, requestId, `Listo: tu HU es la #${hu.id}${more ? `, con ${more} Task${more === 1 ? "" : "s"}` : ""}${linkOf(r, hu.id)}.${note}${missed}`, [hu.id]);
+    const note = `${body.unassigned ? ` Quedó ${body.unassigned}: ${boss} te la puede asignar.` : ""}${failed ? ` No quedó todo: ${failed.detalle}. ${boss} lo revisa.` : ""}`;
+    const names = ids.map((i) => `#${i}`).join(", ");
+    const more = good.length - 1;
+    const [answer, text] = body.cambio
+      ? [`Hecho en Azure${names ? `: ${names}` : ""}.`, `Listo, ya quedó en Azure: ${good.map((x) => x.detalle).join("; ")}.`]
+      : body.tasks
+        ? [ids.length > 1 ? `Tasks ${names} creadas.` : `Task ${names} creada.`, ids.length > 1 ? `Listo: tus Tasks son ${names}.` : `Listo: tu Task es la ${names}${linkOf(r, ids[0])}.`]
+        : [`HU #${ids[0]} creada.`, `Listo: tu HU es la #${ids[0]}${more ? `, con ${more} Task${more === 1 ? "" : "s"}` : ""}${linkOf(r, ids[0])}.`];
+    await settled(leader, requestId, answer);
+    await tell(leader, from, requestId, `${text}${note}`, body.tasks || body.cambio ? ids.slice(0, 20) : ids.slice(0, 1));
   }
   /** « (enlace)» del item en Azure, si vino. */
   const linkOf = (r: AzureApplied, id: number) => {
@@ -236,31 +342,38 @@ export function leaderRule(deps: RuleDeps) {
       if (!isExpected(e)) throw e; // ya estaba resuelta
     });
 
-  // Una solicitud a la vez por líder: la respuesta de la persona no se cruza con la revisión anterior.
+  // Una a la vez entre las mismas dos personas: lo que responde no se cruza con lo anterior. Personas distintas no se esperan.
   const queue = new Map<string, Promise<unknown>>();
-  const inOrder = (leaderId: string, fn: () => Promise<void>) => {
-    const next = (queue.get(leaderId) ?? Promise.resolve())
+  const newest = new Map<string, string>();
+  const inOrder = (leader: UserRow, from: UserRow, fn: () => Promise<void>) => {
+    const key = `${leader.id}:${from.id}`;
+    const next: Promise<unknown> = (queue.get(key) ?? Promise.resolve())
       .then(() => (deps.stopped() ? undefined : fn()))
-      .catch((e: unknown) => deps.log?.warn({ err: (e as Error).message }, "no se pudo atender una solicitud"));
-    queue.set(leaderId, next);
+      .catch((e: unknown) => deps.log?.warn({ err: (e as Error).message }, "no se pudo atender una solicitud"))
+      .finally(() => queue.get(key) === next && queue.delete(key));
+    queue.set(key, next);
     void deps.track(next);
   };
+  const pendingOf = async (leader: UserRow, from: UserRow) => (await store.requests(leader.id, "recibidas")).find((r) => r.fromUser === from.id && r.status === "pendiente") ?? null;
 
   people.incoming.attends = async (leader, from) => Boolean(await ruleFor(leader, from));
   people.incoming.rules = async (leader, from) => {
     const a = await ruleFor(leader, from);
     const h = a && requestStep(a);
     if (!a || !h) return null;
-    return { automatizacion: a.body.nombre, criterios: h.criterios, criteriosTask: h.criteriosTask, modo: h.modo, sprint: h.sprint, etiquetas: h.etiquetas, reglas: h.reglas };
+    return { automatizacion: a.body.nombre, criterios: ownCriteria(h.criterios), criteriosTask: ownCriteria(h.criteriosTask), modo: h.modo, sprint: h.sprint, etiquetas: h.etiquetas, reglas: h.reglas };
   };
-  people.incoming.request = (leader, from, request) => inOrder(leader.id, () => attend(leader, from, request));
-  people.incoming.message = (leader, from) =>
-    inOrder(leader.id, async () => {
-      // Responde a lo que Linky le preguntó: se revisa otra vez la solicitud que sigue pendiente.
-      const pending = (await store.requests(leader.id, "recibidas")).find((r) => r.fromUser === from.id && r.status === "pendiente");
-      const a = pending && (await ruleFor(leader, from));
-      if (a && (await store.runs(leader.id, { automationId: a.id, limit: 60 })).some((r) => r.body.requestId === pending.id && r.status === "hecha")) await attend(leader, from, pending);
+  people.incoming.request = (leader, from, request) => inOrder(leader, from, () => attend(leader, from, request));
+  people.incoming.message = (leader, from, message) => {
+    const key = `${leader.id}:${from.id}`;
+    newest.set(key, message.id);
+    inOrder(leader, from, async () => {
+      // Varios mensajes seguidos se atienden juntos, con el último.
+      if (newest.get(key) !== message.id) return;
+      newest.delete(key);
+      if (await ruleFor(leader, from)) await attend(leader, from, await pendingOf(leader, from), message);
     });
+  };
 
   return { close };
 }

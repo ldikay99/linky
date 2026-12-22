@@ -16,7 +16,6 @@ import { Button, IconButton, Input, Overlay, Spinner, useToast } from "../../ui/
 import { Avatar } from "../../ui/select";
 import { NotifyOffer } from "../notices/Notices";
 import type { Notices } from "../notices/useNotices";
-import { EXAMPLE_TASK_CRITERIA, exampleCriteria } from "./criteria";
 import { ItemLink, TextWithItems, refsIn } from "./ItemPeek";
 import type { People } from "./usePeople";
 
@@ -303,6 +302,19 @@ function Conversation({
     }
   };
 
+  /** Quién es su líder lo decide la persona, aquí. */
+  const chooseLeader = async () => {
+    setBusy(true);
+    try {
+      await api.chooseLeader(person.miLider ? null : other);
+      onChanged();
+    } catch (e) {
+      toast("error", (e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const actions: RequestActions = {
     busy,
     canAutomate: roleCan(session.user.role).teamView,
@@ -311,7 +323,7 @@ function Conversation({
       onAsk(
         `${person.nombre}${person.correo ? ` (${person.correo})` : ""} me pidió: «${m.texto}»${m.items.length ? `, sobre ${m.items.map((i) => `#${i}`).join(", ")}` : ""}. Prepáralo y, cuando quede en Azure, marca la solicitud como hecha.`,
       ),
-    onAutomate: (m) => onAutomate({ nombre: "Atender solicitudes de mi equipo", cuando: { tipo: "solicitud" }, pasos: [{ tipo: "solicitud", criterios: exampleCriteria(m.texto), criteriosTask: EXAMPLE_TASK_CRITERIA }] }),
+    onAutomate: (m) => onAutomate({ nombre: "Atender lo que me piden", cuando: { tipo: "solicitud" }, pasos: [{ tipo: "solicitud", criterios: "" }] }),
   };
 
   return (
@@ -321,8 +333,20 @@ function Conversation({
         <Avatar name={person.nombre} />
         <div className="talk__who">
           <strong>{person.nombre}</strong>
-          <span className="muted small">{person.miLider ? "Tu líder" : person.miEquipo ? "Tu equipo" : ROLE_LABEL[person.rol]}</span>
+          <span className="muted small">{person.miLider ? "Tu líder" : person.miEquipo ? "Te eligió como líder" : ROLE_LABEL[person.rol]}</span>
         </div>
+        {person.rol !== "usuario" && !person.miEquipo && (
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={person.miLider ? "x" : "check"}
+            disabled={busy}
+            title={person.miLider ? "Deja de ver tus horas y ya no recibe tus solicitudes por defecto." : "Le llegan tus solicitudes por defecto y puede ver tus horas."}
+            onClick={() => void chooseLeader()}
+          >
+            {person.miLider ? "Ya no es mi líder" : "Es mi líder"}
+          </Button>
+        )}
       </header>
       <div className="talk__list" ref={scroller} role="log" aria-label="Mensajes">
         {error && !list ? (
@@ -351,7 +375,7 @@ function Conversation({
       </div>
       {attended && (
         <p className="talk__attended">
-          <Icon name="chat" size={14} /> Linky revisa las solicitudes que le haces a {person.nombre}: te dice qué falta y te avisa cuando la HU o la Task quede.
+          <Icon name="chat" size={14} /> Linky atiende lo que le pides a {person.nombre}: lo deja listo para que solo dé el permiso y te avisa cuando quede.
         </p>
       )}
       {attended && rules && <LeaderRules rules={rules} />}
@@ -382,7 +406,7 @@ function Conversation({
                 Solicitud
               </button>
             </div>
-          <span className="muted small talk__hint">{asRequest ? "Queda pendiente hasta que tu líder la resuelva." : ""}</span>
+          <span className="muted small talk__hint">{asRequest ? "Queda pendiente hasta que se resuelva." : ""}</span>
         </div>
         )}
         <div className="talk__box">
@@ -393,7 +417,7 @@ function Conversation({
           value={text}
           maxLength={LIMITS.requestChars}
           aria-label={`Mensaje para ${person.nombre}`}
-          placeholder={asRequest ? "Di qué necesitas, para qué y para cuándo" : "Escribe un mensaje"}
+          placeholder={asRequest ? "Di qué necesitas" : "Escribe un mensaje"}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
             if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
@@ -539,19 +563,21 @@ function LeaderRules({ rules }: { rules: LeaderRulesView }) {
   return (
     <details className="talk__rules">
       <summary>
-        <Icon name="shield" size={14} /> Reglas de tu líder para tus solicitudes
+        <Icon name="shield" size={14} /> Cómo atiende tus solicitudes
       </summary>
       <dl className="ai-rules ai-rules--view">
-        <dt>Para una HU nueva</dt>
-        <dd>{rules.criterios}</dd>
+        {rules.criterios && (
+          <>
+            <dt>Sobre las HU</dt>
+            <dd>{rules.criterios}</dd>
+          </>
+        )}
         {rules.criteriosTask && (
           <>
-            <dt>Para una Task en una HU que ya existe</dt>
+            <dt>Sobre las Tasks</dt>
             <dd>{rules.criteriosTask}</dd>
           </>
         )}
-        <dt>Cuando cumple</dt>
-        <dd>{rules.modo === "crear" ? "Se crea en Azure a tu nombre." : "Queda lista y tu líder la aprueba."}</dd>
         <dt>Sprint</dt>
         <dd>{rules.sprint === "actual" ? "El que esté en curso" : rules.sprint === "siguiente" ? "El siguiente" : rules.sprint}</dd>
         {!!rules.etiquetas.length && (

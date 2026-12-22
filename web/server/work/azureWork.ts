@@ -102,6 +102,24 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       }
       return { plan: { file, snapshot: j.snapshotHash, lines: j.mostrarAlUsuario, avisos: j.avisos ?? [], sinPersona: j.sinPersona ?? [] }, blocked: [] };
     },
+    /** Lo que iría a la papelera de Azure y su huella. */
+    async trash(user: UserRow, id: number): Promise<{ snapshot: string; lines: string[] }> {
+      const r = await cli(workspaceFor(user), ["azure", "delete", `--id=${id}`], { timeoutMs: 60_000 });
+      const j = r.json as { snapshotHash?: string; mostrarAlUsuario?: string[] } | null;
+      if (!r.ok || !j?.snapshotHash) throw expected(cliError(r.text), 422);
+      return { snapshot: j.snapshotHash, lines: (j.mostrarAlUsuario ?? []).slice(0, 1) };
+    },
+    /** Envía a la papelera exactamente lo que se mostró. Lo que no se pudo queda dicho, sin frenar lo demás. */
+    async recycle(user: UserRow, list: Array<{ id: number; snapshot: string }>): Promise<AzureApplied["resultados"]> {
+      const out: AzureApplied["resultados"] = [];
+      for (const { id, snapshot } of list) {
+        const r = await cli(workspaceFor(user), ["azure", "delete", `--id=${id}`, "--approve", `--snapshot=${snapshot}`], { timeoutMs: 60_000 });
+        const ok = r.ok && (r.json as { ok?: boolean } | null)?.ok === true;
+        out.push({ ok, id, detalle: ok ? `#${id} quedó en la papelera de Azure` : `#${id} no se borró: ${cliError(r.text)}` });
+      }
+      await store.audit(user.id, "automation.azure", `${out.filter((x) => x.ok).length} de ${out.length} a la papelera`);
+      return out;
+    },
     async apply(user: UserRow, file: string, snapshot: string): Promise<AzureApplied> {
       if ((await this.check(user, file, false)) === "danino") {
         await dropPlan(file);

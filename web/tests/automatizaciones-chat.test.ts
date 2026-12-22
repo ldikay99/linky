@@ -86,7 +86,7 @@ describe("desde el chat", () => {
       onRoutes: (r) => (work = r.work),
     });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "persona.demo@ejemplo.com", "Laura Ríos", "203.0.113.41", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, "persona.demo@ejemplo.com", "Laura Ríos", "203.0.113.41", { role: "lider" });
     const ana = await addMember(a, admin, "responsable.demo@ejemplo.com", "Ana Pérez", "203.0.113.42", { leaderId: lider.user.id });
     const luis = await addMember(a, admin, "luis.sin.azure@ejemplo.com", "Luis Gómez", "203.0.113.43", { leaderId: lider.user.id });
     const ctxOf = async (id: string): Promise<ToolContext> => {

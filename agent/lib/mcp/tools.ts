@@ -230,7 +230,7 @@ const DEFINITIONS: ToolDef[] = [
   {
     name: "azure_find",
     description:
-      "Busca HU y Tasks en Azure con estado, persona, sprint, fechas, horas, etiquetas y enlace, en todo lo que el token de la persona puede leer. team=true filtra lo de su equipo (lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo): para un líder, lo entregado de su equipo es lo que le toca cerrar. Si nada coincide o un id no aparece, la salida dice por qué. Solo lectura.",
+      "Busca HU y Tasks en Azure con estado, persona, sprint, fechas, horas, etiquetas y enlace, en todo lo que el token de la persona puede leer. team=true filtra lo de su equipo (lo suyo, lo que lleva la etiqueta con su nombre y lo de quienes lo eligieron como líder): para un líder, lo entregado de su equipo es lo que le toca cerrar. Si nada coincide o un id no aparece, la salida dice por qué. Solo lectura.",
     properties: {
       text: str("Palabras del título."),
       type: str("hu, task o el nombre del tipo (vacío = HU y Tasks)."),
@@ -242,7 +242,7 @@ const DEFINITIONS: ToolDef[] = [
       ids: str("Solo estos IDs, separados por coma."),
       days: num("Solo lo cambiado en estos días."),
       unassigned: bool("Solo lo que no tiene persona."),
-      team: bool("Solo lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo."),
+      team: bool("Solo lo de su equipo: lo suyo, lo que lleva la etiqueta con su nombre y lo de quienes lo eligieron como líder."),
       limit: num("Máximo de resultados (50 por defecto, hasta 200)."),
       all_projects: bool("Buscar en todos los proyectos de la organización."),
       project: str("Proyecto (por defecto el del perfil o, sin él, el de sus items más recientes)."),
@@ -265,7 +265,7 @@ const DEFINITIONS: ToolDef[] = [
       sprint: str("Nombre del sprint (vacío = el actual; «todos» = el proyecto completo)."),
       person: str("Solo lo asignado a esta persona: correo o parte del nombre."),
       tag: str("Solo lo que lleva esta etiqueta."),
-      team: bool("Solo lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo."),
+      team: bool("Solo lo de su equipo: lo suyo, lo que lleva la etiqueta con su nombre y lo de quienes lo eligieron como líder."),
       project: str("Proyecto (por defecto el del perfil o, sin él, el de sus items más recientes)."),
       org: str("Organización: su nombre (p. ej. Contoso) o dirección; por defecto la principal."),
     },

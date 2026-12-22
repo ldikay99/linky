@@ -48,13 +48,10 @@ export function registerOnboardingRoutes(app: FastifyInstance, deps: { store: St
   });
 
   app.get("/api/onboarding/deduced", perMinute(20), async (req, reply) => {
-    const u = req.user!;
     const r = await cli(ws(req), ["onboarding", "--deduce"], { timeoutMs: 90_000 });
     if (!r.ok) return bad(reply, cliError(r.text), 422);
     const { azure: a, perfil: p } = r.json as AzureJson;
-    // Si el admin ya le puso un líder, su etiqueta es la de ese líder: no se adivina.
-    const leader = u.leaderId ? await store.userById(u.leaderId) : null;
-    const tag = leader?.teamTag ?? a.etiqueta;
+    const tag = a.etiqueta;
     const same = p && p.organizacion.toLowerCase() === a.organizacion.toLowerCase() ? p : null;
     const value: OnboardingDeduction = {
       organizationUrl: a.organizacion,

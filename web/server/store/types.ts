@@ -14,8 +14,8 @@ import type { KeyStore } from "./keyCheck.js";
 
 export type { Role };
 /**
- * role: uno solo por cuenta (ver shared/roles.ts). leaderId: líder a cargo de la persona. teamTag: etiqueta de Azure
- * del líder (p. ej. «DAVIS DIAZ»). mustChangePassword: la contraseña la puso el admin y la persona debe cambiarla.
+ * role: uno solo por cuenta (ver shared/roles.ts). leaderId: el líder que la persona eligió (nadie más lo pone).
+ * mustChangePassword: la contraseña la puso el admin y la persona debe cambiarla.
  */
 export type UserRow = {
   id: string;
@@ -23,7 +23,6 @@ export type UserRow = {
   email: string | null;
   role: Role;
   leaderId: string | null;
-  teamTag: string | null;
   /** Su cuenta en Azure (correo o usuario), si no es la misma de Linky: la vincula el admin en Personas. */
   azureAccount: string | null;
   mustChangePassword: boolean;
@@ -42,7 +41,6 @@ export type UserPatch = {
   role?: Role;
   disabledAt?: number | null;
   leaderId?: string | null;
-  teamTag?: string | null;
   azureAccount?: string | null;
   mustChangePassword?: boolean;
   permissionMode?: PermissionMode;

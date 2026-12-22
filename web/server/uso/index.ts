@@ -20,7 +20,7 @@ import { sha256 } from "../security/crypto.js";
 import type { Store } from "../store/db.js";
 import { textoDe } from "./legible.js";
 import { acompanar, intencionDe, recuerdosInvalidos, saleDanino, type Idioma, type Juicio, type Pedido, type Previo } from "./revision.js";
-import { Gasto, readTopes } from "./topes.js";
+import { Gasto, cuenta, readTopes } from "./topes.js";
 
 const TZ = process.env.LINKY_TZ || "America/Bogota";
 /** Una revisión que no contesta en esto se da por perdida. */
@@ -94,7 +94,7 @@ export function createUso({ config, store, ai, files }: UsoDeps) {
   // Otro modelo puede juzgar distinto: lo recordado vale mientras responda el mismo.
   const huella = (kind: string, text: string) => sha256(`${kind}\0${ai.status.provider}:${ai.status.model}\0${text}`);
   const topes = (): Promise<Topes> => readTopes(store, config.ai.topes);
-  const hoy = async (userId: string) => (await store.aiUsage(todayIn(TZ))).reduce((n, r) => n + (r.userId === userId ? r.inputTokens + r.outputTokens : 0), 0);
+  const hoy = async (userId: string) => (await store.aiUsage(todayIn(TZ))).reduce((n, r) => n + (r.userId === userId ? cuenta(r) : 0), 0);
 
   const anotar = (userId: string, categoria: Exclude<Categoria, "sin_revisar">, donde: string) => store.audit(userId, BLOQUEADO, `${categoria} · ${donde}`).catch(() => undefined);
   async function anotarFalla(userId: string, donde: string) {

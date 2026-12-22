@@ -44,7 +44,7 @@ describe("crear una HU con el formato del área en el editor (navegador sin vent
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.61", { role: "lider", teamTag: "CAMILA RESTREPO" });
+    const lider = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.61", { role: "lider" });
     await a.store.updateUser(lider.user.id, { onboarded: true });
     await a.store.forgetDevices(lider.user.id);
     const errors: string[] = [];

@@ -130,7 +130,7 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     await g.item({ id: MY_FOLDER_ID, title: "Informes de Jonathan", folder: true });
     const admin = await bootstrapAdmin(a);
     expect((await admin.req("PUT", "/api/admin/google/bridge", { url: PUBLISHED })).status).toBe(200);
-    const camila = await addMember(a, admin, LEAD, "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
+    const camila = await addMember(a, admin, LEAD, "Camila Restrepo", "203.0.113.41", { role: "lider" });
     const jonathan = await addMember(a, admin, MEMBER, "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
     for (const [m, email] of [[camila, LEAD], [jonathan, MEMBER]] as const) {
       await a.store.updateUser(m.user.id, { onboarded: true });

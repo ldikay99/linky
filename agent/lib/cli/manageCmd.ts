@@ -31,7 +31,7 @@ const MANAGE_USAGE = `linky azure manage <preview|apply>
 
 type Access = { organizationUrl: string; auth: { pat?: string; cookie?: string }; fetchImpl?: typeof fetch; mock: boolean };
 
-async function access(a: Argv, org: string | undefined, dataDir?: string): Promise<Access> {
+export async function access(a: Argv, org: string | undefined, dataDir?: string): Promise<Access> {
   if (a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock") return { organizationUrl: DEMO_ORG, auth: { pat: "doble-de-pruebas" }, fetchImpl: mockAzure().fetch, mock: true };
   const r = await resolveAzureAccess({ org, dataDir });
   return { organizationUrl: r.organizationUrl, auth: r.auth, mock: false };

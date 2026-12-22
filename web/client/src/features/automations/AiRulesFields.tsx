@@ -19,7 +19,8 @@ const FORMAT: Array<{ key: Exclude<keyof AiRules["formato"], "feature">; label: 
 /** Las reglas para editarlas (líder) o leerlas (su equipo). `extra`: campos de la automatización que también son formato (sprint, etiquetas). */
 export function AiRulesFields({ value, onChange, readOnly, extra, solicitud }: { value: AiRules; onChange?: (r: AiRules) => void; readOnly?: boolean; extra?: ReactNode; /** Atender solicitudes: puede crear y clonar HU, crear Tasks y pestañas. */ solicitud?: boolean }) {
   const set = (patch: Partial<AiRules>) => onChange?.({ ...value, ...patch });
-  const can = (Object.keys(AI_CAN) as Can[]).filter((k) => solicitud || k === "crearHu" || k === "crearTask");
+  // Al atender solicitudes todo espera el permiso del líder: solo se elige lo de la pestaña.
+  const can: Can[] = solicitud ? ["pestana"] : ["crearHu", "crearTask"];
   if (readOnly) return <AiRulesView value={value} extra={extra} solicitud={solicitud} />;
   return (
     <section className="ai-rules" aria-label="Reglas para la IA">
@@ -27,21 +28,23 @@ export function AiRulesFields({ value, onChange, readOnly, extra, solicitud }: {
         <h4>
           <Icon name="shield" size={15} /> Reglas para la IA
         </h4>
-        <p className="field__hint">La IA las sigue al pie de la letra. Tu equipo ve estas reglas (sin poder cambiarlas).</p>
+        <p className="field__hint">La IA las sigue. Quien te escribe las ve, sin poder cambiarlas.</p>
       </header>
       <Field label="Qué sabe" hint="El contexto del área: proyectos, clientes, cómo trabaja el equipo. La IA no se lo pregunta a la persona.">
         {(id) => <TextArea id={id} rows={3} maxLength={4000} value={value.contexto} onChange={(e) => set({ contexto: e.target.value })} />}
       </Field>
       <div className="field">
-        <span className="field__label">Qué puede tocar</span>
+        <span className="field__label">{solicitud ? "Además" : "Qué puede tocar"}</span>
         <div className="ai-rules__can">
           {can.map((k) => (
             <Switch key={k} checked={value.puede[k]} onChange={(v) => set({ puede: { ...value.puede, [k]: v } })} label={AI_CAN[k]} />
           ))}
         </div>
-        <p className="field__hint">
-          <Icon name="lock" size={12} /> Nunca borra nada.
-        </p>
+        {!solicitud && (
+          <p className="field__hint">
+            <Icon name="lock" size={12} /> Nunca borra nada.
+          </p>
+        )}
       </div>
       <div className="field">
         <span className="field__label">Formato a seguir</span>
@@ -65,7 +68,7 @@ export function AiRulesFields({ value, onChange, readOnly, extra, solicitud }: {
 
 /** Solo lectura: lo que su equipo ve. */
 export function AiRulesView({ value, extra, solicitud = true }: { value: AiRules; extra?: ReactNode; solicitud?: boolean }) {
-  const can = (Object.keys(AI_CAN) as Can[]).filter((k) => (solicitud || k === "crearHu" || k === "crearTask") && value.puede[k]);
+  const can = (["crearHu", "crearTask"] as Can[]).filter((k) => value.puede[k]);
   const f = value.formato;
   const rows = [...FORMAT.map((x) => [x.label, f[x.key]] as const), ["Feature", f.feature ? `#${f.feature}` : ""] as const].filter(([, v]) => v);
   return (
@@ -78,7 +81,7 @@ export function AiRulesView({ value, extra, solicitud = true }: { value: AiRules
           </>
         )}
         <dt>Qué puede tocar</dt>
-        <dd>{can.length ? can.map((k) => AI_CAN[k]).join(" · ") : "Nada por su cuenta"}. Nunca borra nada.</dd>
+        <dd>{solicitud ? "Deja todo listo; en Azure queda cuando el líder lo aprueba." : `${can.length ? can.map((k) => AI_CAN[k]).join(" · ") : "Nada por su cuenta"}. Nunca borra nada.`}</dd>
         {rows.map(([k, v]) => (
           <div key={k} className="ai-rules__row">
             <dt>{k}</dt>

@@ -84,8 +84,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     name: String(r.name),
     email: r.email ? String(r.email) : null,
     role: r.role as Role,
-    leaderId: r.leader_id ? String(r.leader_id) : null,
-    teamTag: r.team_tag ? String(r.team_tag) : null,
+    leaderId: r.chosen_leader_id ? String(r.chosen_leader_id) : null,
     azureAccount: r.azure_account ? String(r.azure_account) : null,
     mustChangePassword: Number(r.must_change_password) === 1,
     permissionMode: r.permission_mode === "total" ? "total" : "normal",
@@ -253,8 +252,7 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       if (patch.email !== undefined) db.prepare("UPDATE users SET email = ? WHERE id = ?").run(patch.email?.toLowerCase() ?? null, id);
       if (patch.role) db.prepare("UPDATE users SET role = ? WHERE id = ?").run(patch.role, id);
       if (patch.disabledAt !== undefined) db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(patch.disabledAt, id);
-      if (patch.leaderId !== undefined) db.prepare("UPDATE users SET leader_id = ? WHERE id = ?").run(patch.leaderId, id);
-      if (patch.teamTag !== undefined) db.prepare("UPDATE users SET team_tag = ? WHERE id = ?").run(patch.teamTag, id);
+      if (patch.leaderId !== undefined) db.prepare("UPDATE users SET chosen_leader_id = ? WHERE id = ?").run(patch.leaderId, id);
       if (patch.azureAccount !== undefined) db.prepare("UPDATE users SET azure_account = ? WHERE id = ?").run(patch.azureAccount, id);
       if (patch.huProjects !== undefined) db.prepare("UPDATE users SET hu_projects = ? WHERE id = ?").run(JSON.stringify(patch.huProjects), id);
       if (patch.permissionMode) db.prepare("UPDATE users SET permission_mode = ? WHERE id = ?").run(patch.permissionMode, id);

@@ -5,7 +5,7 @@
  * Una sola escala, de más a menos:
  * - owner: quien instaló Linky en su equipo (modo single). Puede lo mismo que admin; ninguna otra cuenta lo cambia.
  * - admin: gestiona las cuentas y ve y trabaja lo de todas las personas.
- * - lider: ve y trabaja lo suyo y lo de su equipo.
+ * - lider: ve y trabaja en Azure todo lo que su token permite, sin configurar nada en Linky.
  * - usuario: solo lo suyo.
  */
 export const ROLES = ["owner", "admin", "lider", "usuario"] as const;
@@ -27,7 +27,7 @@ export const isAdmin = (u: { role: Role }) => u.role === "admin" || u.role === "
 /** Personas (cuentas, auditoría y accesos a secretos): admin, y solo en modo multi (en single no hay otras cuentas). */
 export const canManagePeople = (u: { role: Role }, tenancy: Tenancy) => tenancy === "multi" && isAdmin(u);
 
-/** Puede tener personas a cargo y una etiqueta de equipo en Azure: todos menos usuario. */
+/** Trabaja lo de otras personas en Azure (lo que su token permita): todos menos usuario. */
 export const leadsTeam = (r: Role) => r !== "usuario";
 
 /** Lo que permite cada rol en Azure y en la web. */
@@ -40,7 +40,7 @@ export const roleCan = (r: Role) => ({
   teamWrites: leadsTeam(r),
   /** Ver las horas de su equipo y quién lo etiqueta en Azure. */
   teamView: leadsTeam(r),
-  /** Su equipo son todas las personas, sin que se las pongan a cargo. */
+  /** Su equipo son todas las personas. */
   everyone: isAdmin({ role: r }),
 });
 

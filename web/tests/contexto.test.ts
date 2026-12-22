@@ -67,6 +67,37 @@ describe("contexto: el tema de la conversación y los recuerdos llegan al modelo
     });
   }
 
+  it("una conversación de cientos de miles de tokens viaja completa; si al modelo no le cabe, se resume y sigue sin que la persona haga nada", async () => {
+    const dataDir = await mkdtemp(path.join(tmpdir(), "linky-contexto-"));
+    const config = loadConfig({ LINKY_WEB_DATA_DIR: dataDir, LINKY_WEB_TENANCY: "single" });
+    const keys = new KeyRing(randomBytes(32));
+    const store = await openStore(dataDir, keys);
+    const user = await store.createUser("Persona Prueba", null, "usuario");
+    // 40 turnos de 40.000 caracteres: 1.600.000, cerca de medio millón de tokens.
+    const messages = Array.from({ length: 80 }, (_, i) => ({ role: i % 2 ? "assistant" : "user", content: [{ type: "text", text: `turno ${i} ${"dato ".repeat(4_000)}` }] }));
+    const run = async (modelId: string, doStream: (o: { prompt: unknown }) => Promise<unknown>) => {
+      const model = new MockLanguageModelV4({ modelId, doStream: doStream as never, doGenerate: async () => ({ content: [{ type: "text", text: "RESUMEN DE LO ANTERIOR" }], finishReason: { unified: "stop", raw: "stop" }, usage, warnings: [] }) as never });
+      const ai: Ai = { status: { configured: true, provider: "anthropic", model: modelId }, model, transcriber: null, embedder: null, problem: null };
+      const deps: Deps = { config, ai, store, files: createFiles(dataDir, keys, store), workspaces: createWorkspaces(config, keys), memory: createMemory(store, null) };
+      const conv = await store.createConversation(user.id, "Larga");
+      const c = (await store.conversation(user.id, conv))!;
+      await store.saveConversation(user.id, conv, { transcript: c.transcript, history: { ...c.history, messages: structuredClone(messages) as never } });
+      await runTurn(deps, user, conv, { kind: "message", text: "¿qué te dije al comienzo?", attachments: [] }, () => undefined, new AbortController().signal);
+      return { model, saved: (await store.conversation(user.id, conv))! };
+    };
+    const big = await run("grande", async () => answer());
+    expect(big.model.doStreamCalls).toHaveLength(1);
+    expect(JSON.stringify(big.model.doStreamCalls[0].prompt)).toContain("turno 0 dato");
+    expect(big.saved.history.summary).toBeUndefined();
+
+    const small = await run("chico", async (o) => {
+      if (JSON.stringify(o.prompt).length > 700_000) throw Object.assign(new Error("prompt is too long: 520000 tokens > 200000 maximum"), { statusCode: 400 });
+      return answer();
+    });
+    expect(small.saved.history.summary).toContain("RESUMEN DE LO ANTERIOR");
+    expect(small.saved.transcript.at(-1)!.parts!.filter((p) => p.type !== "tool")).toMatchObject([{ type: "text", text: "Listo." }]);
+  });
+
   it("el tema es lo último: primero lo más reciente, sin contenido de archivos ni resultados, y con tope", () => {
     const msgs = [
       { role: "user", content: [{ type: "attachment", id: "a", name: "viejo.pdf", mediaType: "application/pdf" }] },

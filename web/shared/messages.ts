@@ -33,7 +33,7 @@ export const MSG = {
   passwordSame: "La contraseña nueva debe ser distinta de la actual.",
   passwordChangeRequired: "Cambia la contraseña que te dio quien administra Linky para seguir.",
   teamTag: "La etiqueta no puede llevar «;» (separa etiquetas en Azure).",
-  leaderInvalid: "La persona a cargo debe ser una cuenta activa con rol Líder o Admin, y no la misma persona.",
+  leaderInvalid: "Elige una cuenta activa con rol Líder o Admin, que no sea la tuya.",
   passwordShort: (min: number) => `Usa al menos ${min} caracteres.`,
   passwordLong: `Máximo ${PASSWORD_MAX} caracteres.`,
   passwordCommon: "Esa contraseña es muy común. Usa una frase que solo tú conozcas.",

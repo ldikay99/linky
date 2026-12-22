@@ -23,8 +23,8 @@ const about = (text: string, items: number[]) => {
   return `${text}${rest.length ? ` (${rest.map((i) => `#${i}`).join(", ")})` : ""}`;
 };
 
-/** Lo que las automatizaciones del líder hacen con lo que llega (ver requestRule.ts). */
-export type Incoming = { request?: (leader: UserRow, from: UserRow, request: RequestRow) => void; message?: (to: UserRow, from: UserRow) => void; /** ¿Hay una regla de ese líder que revise las solicitudes de esta persona? */ attends?: (leader: UserRow, from: UserRow) => Promise<boolean>; /** Las reglas con que ese líder revisa sus solicitudes (solo lectura). */ rules?: (leader: UserRow, from: UserRow) => Promise<LeaderRulesView | null> };
+/** Lo que las automatizaciones del líder hacen con lo que llega (ver leaderRule.ts). */
+export type Incoming = { request?: (leader: UserRow, from: UserRow, request: RequestRow) => void; message?: (to: UserRow, from: UserRow, message: { id: string; text: string; items: number[] }) => void; /** ¿Hay una regla de ese líder que revise las solicitudes de esta persona? */ attends?: (leader: UserRow, from: UserRow) => Promise<boolean>; /** Las reglas con que ese líder revisa sus solicitudes (solo lectura). */ rules?: (leader: UserRow, from: UserRow) => Promise<LeaderRulesView | null> };
 
 export type People = ReturnType<typeof createPeople>;
 
@@ -94,9 +94,9 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
   async function conversation(me: UserRow, id: string, before?: number): Promise<PeopleConversation> {
     const u = await other(me, id);
     const [rows, known, leader] = await Promise.all([store.messages(me.id, id, { before, limit: PAGE + 1 }), requestsWith(me.id), requests.leaderOf(me)]);
-    return { persona: ref(me, leader?.id ?? null, u), mensajes: rows.slice(0, PAGE).reverse().map((m) => view(m, known)), hayMas: rows.length > PAGE, ...(leader?.id === id ? await attending(u, me) : {}) };
+    return { persona: ref(me, leader?.id ?? null, u), mensajes: rows.slice(0, PAGE).reverse().map((m) => view(m, known)), hayMas: rows.length > PAGE, ...(leadsTeam(u.role) ? await attending(u, me) : {}) };
   }
-  /** Si su líder revisa sus solicitudes con una regla, y con qué reglas. */
+  /** Si ese líder atiende lo que le escriben con una automatización, y cómo. */
   async function attending(leader: UserRow, me: UserRow): Promise<Pick<PeopleConversation, "atiende" | "reglas">> {
     if (!(await incoming.attends?.(leader, me))) return {};
     const reglas = await incoming.rules?.(leader, me);
@@ -106,19 +106,15 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
   async function send(me: UserRow, id: string, text: string, items: number[] = [], asRequest = false): Promise<PeopleMessage> {
     const to = await other(me, id);
     if (to.disabledAt) throw expected(`${nameOf(to)} ya no tiene una cuenta activa en Linky.`, 409);
-    // A un líder con una automatización que atiende a esta persona, un mensaje sin solicitud pendiente cuenta como solicitud:
-    // así la atiende, sin importar el rol de quien escribe ni si lo tiene a cargo. Con una pendiente, es la respuesta a ella.
-    // Un «gracias» justo después de resolverla no es otra solicitud: media hora después de la última, sí.
-    const recent = (r: { status: string; resolvedAt: number | null }) => r.status === "pendiente" || (r.resolvedAt !== null && Date.now() - r.resolvedAt < 30 * 60_000);
-    const toRule = !asRequest && leadsTeam(to.role) && (await incoming.attends?.(to, me)) && !(await store.requests(me.id, "enviadas", 30)).some((r) => r.toUser === to.id && recent(r));
-    if (asRequest || toRule) {
+    if (asRequest) {
       if (!leadsTeam(to.role)) throw expected("Las solicitudes van a un líder: a otras personas escríbeles un mensaje.", 409);
       const r = await requests.send(me, text, items, to.id);
       const sent = (await store.messages(me.id, id, { limit: 10 })).find((m) => m.requestId === r.id);
       if (sent) return view(sent, await requestsWith(me.id));
     }
+    // Un mensaje a un líder con una automatización lo mira su asistente: si pide algo, él abre la solicitud (ver leaderRule.ts).
     const m = await deliver(me, to, { text, items });
-    incoming.message?.(to, me);
+    incoming.message?.(to, me, { id: m.id, text, items });
     return m;
   }
 

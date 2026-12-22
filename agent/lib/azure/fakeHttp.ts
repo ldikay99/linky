@@ -385,6 +385,10 @@ export function createFakeAzure(opts: { org?: string; iterations?: Array<{ name:
       const item = items.get(Number(one[1]));
       if (!item) return json({ message: `Work item ${one[1]} no existe` }, 404);
       if (method === "GET") return json(structuredClone(item));
+      if (method === "DELETE") {
+        items.delete(item.id);
+        return json({ id: item.id });
+      }
       if (method === "PATCH") {
         const err = applyPatch(item, req.body as Array<{ op: string; path: string; value: unknown }>);
         return err ?? json(structuredClone(item));

@@ -19,7 +19,7 @@ describe.each(BACKENDS)("Revisión Azure del equipo en %s", (backend) => {
   async function area() {
     const a = await makeApp(backend, "multi", {}, FAST, false, { workspaces: mock });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "lider@ejemplo.com", "Laura Ríos", "203.0.113.51", { role: "lider", teamTag: "LAURA RIOS" });
+    const lider = await addMember(a, admin, "lider@ejemplo.com", "Laura Ríos", "203.0.113.51", { role: "lider" });
     const ana = await addMember(a, admin, "responsable.demo@ejemplo.com", "Ana Pérez", "203.0.113.52", { leaderId: lider.user.id });
     return { a, admin, lider, ana };
   }

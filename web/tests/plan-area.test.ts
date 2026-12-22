@@ -15,7 +15,7 @@ import { workbookGrid } from "../server/documents/edit/index.js";
 import type { Google } from "../server/puente/index.js";
 import { checkPlan, expectedBook } from "../server/puente/excel.js";
 import { planWork, type PlanTask } from "../server/puente/plan.js";
-import type { Verdict } from "../server/work/requestRule.js";
+import { agente, hu, propone, type Guion } from "./agente.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
 import { LINKY, startGoogleApps, withMinutes } from "./e2e/googleApps.js";
 import { FAST, addMember, bootstrapAdmin, makeApp, type Workspaces } from "./harness.js";
@@ -124,12 +124,11 @@ describe("plan del área: qué cambiar, sin escribir", () => {
 });
 
 // ------------------------------------------------------------------------------------------------------ montaje
-async function setup(backend: (typeof BACKENDS)[number], kind: "excel" | "google", opts: { verdicts?: Verdict[] } = {}) {
+async function setup(backend: (typeof BACKENDS)[number], kind: "excel" | "google", opts: { guion?: Guion[] } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "linky-plan-area-"));
   cleanup.push(() => rm(dir, { recursive: true, force: true }));
   let google!: Google;
   let work!: { automations: { idle(): Promise<void> } };
-  const verdicts = [...(opts.verdicts ?? [])];
   const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false, publicUrl: LINKY }, FAST, true, {
     workspaces: mock,
     onRoutes: (r) => {
@@ -137,7 +136,7 @@ async function setup(backend: (typeof BACKENDS)[number], kind: "excel" | "google
       work = r.work;
     },
     puente: { waitMs: 20_000, lapsPerMinute: 100_000, clock: () => Date.parse("2026-12-16T10:00:00-05:00") },
-    ...(opts.verdicts ? { ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model: new MockLanguageModelV4({ doGenerate: revisor() }), transcriber: null, embedder: null, problem: null }, workOptions: { judge: async () => verdicts.shift()! } } : {}),
+    ...(opts.guion ? { ai: { status: { configured: true, provider: "anthropic", model: "mock" }, model: new MockLanguageModelV4({ doGenerate: revisor() }), transcriber: null, embedder: null, problem: null }, workOptions: { agente: agente([...opts.guion]) } } : {}),
   });
   const g = await startGoogleApps(() => a.app, { linky: LINKY, direct: true });
   cleanup.push(g.close);
@@ -299,11 +298,10 @@ describe.each(BACKENDS)("plan del área en una hoja de Google (%s)", (backend) =
 });
 
 describe.each(BACKENDS)("reglas para la IA del líder (%s)", (backend) => {
-  const verdict = (x: Partial<Verdict> = {}): Verdict => ({ pide: "hu", hu: null, cumple: true, falta: [], pregunta: "", titulo: "HU_101_DES_242_TABLERO: alertas de vencimiento por canal", descripcion: "Alertas cuando una solicitud está por vencer.", tasks: [], ...x });
   const rules = { contexto: "Área de datos: tableros y consultas para servicio al cliente.", puede: { crearHu: true, clonarHu: true, crearTask: true, pestana: true }, formato: { tituloHu: "HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>: que diga qué se desarrolla", ceco: "242", feature: null, descripcionHu: "", tituloTask: "", hoja: "" } };
 
   it("el revisor recibe las reglas aparte; la HU se crea a nombre de quien pide, recibe su pestaña del plan y su equipo ve las reglas sin poder cambiarlas", async () => {
-    const s = await setup(backend, "excel", { verdicts: [verdict(), verdict({ pide: "clonar", hu: 4100, titulo: "" })] });
+    const s = await setup(backend, "excel", { guion: [hu({ titulo: "HU_101_DES_242_TABLERO: alertas de vencimiento por canal", descripcion: "Alertas cuando una solicitud está por vencer." }), propone([{ accion: "clonar", ids: [4100] }], [], "una copia de la HU #4100")] });
     const { g, lider, ana, jefe, minutes } = s;
     await planWithAna(s, false);
     const made = await lider.req("POST", "/api/automations", { nombre: "Atender solicitudes", cuando: { tipo: "solicitud" }, hacer: { tipo: "solicitud", criterios: "Qué se necesita y para quién.", modo: "crear", sprint: "Sprint 12", reglas: { ...rules, puede: { ...rules.puede, clonarHu: false } } } });
@@ -318,18 +316,18 @@ describe.each(BACKENDS)("reglas para la IA del líder (%s)", (backend) => {
     await minutes.lider(lider.req("POST", `/api/automations/runs/${waiting.id}`, { decision: "aplicar" }));
     await minutes.lider(s.work().automations.idle());
     const talk = (await ana.req("GET", `/api/people/${jefe.id}/messages`)).body as unknown as PeopleConversation;
-    expect(talk.mensajes.map((m) => m.texto), JSON.stringify(talk.mensajes)).toEqual(expect.arrayContaining([expect.stringMatching(/tu HU es la #\d+/), "Tu líder te creó tu pestaña «Ana» en el plan del área: Linky la mantiene con tus HU y Tasks."]));
+    expect(talk.mensajes.map((m) => m.texto), JSON.stringify(talk.mensajes)).toEqual(expect.arrayContaining([expect.stringMatching(/tu HU es la #\d+/), expect.stringMatching(/te creó tu pestaña «Ana» en el plan del área/)]));
     const book = await workbookGrid("r.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));
     expect(book.map((x) => x.name)).toEqual(["Modelo", "Ana"]);
     // Las reglas se ven desde el chat con el líder, sin poder cambiarlas.
     expect(talk).toMatchObject({ atiende: true, reglas: { automatizacion: "Atender solicitudes", modo: "crear", sprint: "Sprint 12", reglas: { contexto: rules.contexto, formato: { ceco: "242" }, puede: { clonarHu: false, pestana: true } } } });
     const auto = (await lider.req("GET", "/api/automations")).body.automatizaciones as Automation[];
     expect((await ana.req("PUT", `/api/automations/${auto[0].id}`, { nombre: "x", cuando: { tipo: "una_vez", dia: "2030-01-15", hora: "17:00" }, hacer: { tipo: "recordar", texto: "x" } })).status).toBe(404);
-    // Clonar no está permitido a la IA: le queda al líder.
+    // Clonar también queda listo para el permiso del líder, aunque sus reglas de antes no lo nombraran.
     await minutes.lider(ana.req("POST", `/api/people/${jefe.id}/messages`, { texto: "Clona la 4100 para el sprint que viene.", solicitud: true, items: [4100] }));
     await minutes.lider(s.work().automations.idle());
     const runs = JSON.parse((await lider.req("GET", `/api/automations/${auto[0].id}/runs`)).raw) as AutomationRun[];
-    expect(runs[0]).toMatchObject({ estado: "nada", detalle: [expect.stringMatching(/clonar una HU: te espera en Mensajes/)] });
+    expect(runs[0]).toMatchObject({ estado: "espera", persona: "Ana Pérez" });
   });
 });
 

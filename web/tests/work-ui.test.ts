@@ -72,7 +72,7 @@ async function area() {
   const origin = `http://127.0.0.1:${port}`;
   const a = await makeApp("sqlite", "multi", { origins: new Set([ORIGIN, origin]), port }, FAST, true, { workspaces: mock, staticDir: dist });
   const admin = await bootstrapAdmin(a);
-  const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
+  const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider" });
   const jonathan = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
   const andres = await addMember(a, admin, "andres.molina@empresa.co", "Andrés Molina", "203.0.113.43", { leaderId: camila.user.id });
   for (const m of [camila, jonathan, andres]) {

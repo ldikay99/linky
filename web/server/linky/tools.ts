@@ -122,6 +122,7 @@ export const LABELS: Record<string, string> = {
   attachment_path: "Preparando evidencia adjunta",
   equipo_horas: "Leyendo las horas de tu equipo",
   lider_pedir: "Enviando la solicitud a tu líder",
+  lider_elegir: "Guardando quién es tu líder",
   solicitudes: "Leyendo las solicitudes",
   solicitud_responder: "Respondiendo la solicitud",
   memoria_guardar: "Guardando en la memoria",
@@ -399,10 +400,13 @@ export async function runTool(name: string, input: Record<string, unknown>, ctx:
         nota: roleCan(me.role).createHu ? "Su rol ya crea HU en todo proyecto." : "Sin «Puedo crear HU» en un proyecto, las HU de ahí se piden al líder. Activarlo es hu_permiso_cambiar, solo si la persona lo pide.",
       }),
     };
-  } else if (name === "lider_pedir" || name === "solicitudes" || name === "solicitud_responder") {
+  } else if (name === "lider_elegir" || name === "lider_pedir" || name === "solicitudes" || name === "solicitud_responder") {
     if (!ctx.requests) return { ok: false, text: "Las solicitudes al líder son del servidor del área." };
     if (name === "solicitudes") out = { ok: true, text: JSON.stringify(await ctx.requests.list(ctx.user)) };
-    else {
+    else if (name === "lider_elegir") {
+      const l = await ctx.requests.choose(ctx.user, String(input.lider ?? "").trim() || null);
+      out = { ok: true, text: l ? `Su líder quedó: ${l.name || l.email}.` : "Quedó sin líder." };
+    } else {
       const p = (name === "lider_pedir" ? Schemas.request : Schemas.settleRequest.extend({ id: Schemas.id })).safeParse(input);
       if (!p.success) return { ok: false, text: firstError(p.error) };
       if ("texto" in p.data) out = { ok: true, text: `Solicitud enviada a ${(await ctx.requests.send(ctx.user, p.data.texto, p.data.items, "para" in p.data ? p.data.para : undefined)).lider}.` };
@@ -655,7 +659,7 @@ async function applyCard(name: string, shown: string, input: Record<string, unkn
 
 /** Un usuario no recibe las herramientas de equipo. */
 export function toolAllowed(name: string, role: Role): boolean {
-  if (name === "lider_pedir") return asksLeader(role);
+  if (name === "lider_pedir" || name === "lider_elegir") return asksLeader(role);
   // En la web GitHub se conecta en su tarjeta (con la aplicación del área); el asistente no muestra códigos de acceso.
   if (name === "github_device") return false;
   return !(TEAM_TOOLS as readonly string[]).includes(name) || roleCan(role).teamView;
@@ -751,29 +755,34 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   {
     name: "equipo_horas",
     description:
-      "Horas del sprint por día de cada persona del equipo (Azure contra Ripor y la jornada): de un líder, su equipo; de un admin, todas las personas. " +
+      "Horas del sprint por día de cada persona del equipo (Azure contra Ripor y la jornada): de un líder, quienes lo eligieron como su líder; de un admin, todas las personas. " +
       "Sin conversaciones ni credenciales de nadie.",
     schema: { type: "object", properties: { sprint: { type: "string", description: "Sprint por nombre o ruta (vacío = el actual)." } }, additionalProperties: false },
   },
   {
     name: "lider_pedir",
     description:
-      "Envía una solicitud al líder de la persona para lo que su rol no puede hacer: crear o clonar una HU, cerrar una actividad, reasignar, cambiar un sprint. " +
-      "Solo cuando la persona lo pide o acepta enviarla. Escríbela completa, con lo que el líder necesita para hacerlo.",
+      "Envía una solicitud a un líder para lo que el rol de la persona no puede hacer: crear o clonar una HU, cerrar una actividad, reasignar, cambiar un sprint. " +
+      "Solo cuando la persona lo pide o acepta enviarla. Escríbela con lo que dijo la persona, sin pedirle datos que no hacen falta (fechas, criterios, CECO).",
     schema: {
       type: "object",
       properties: {
         texto: { type: "string", description: "La solicitud." },
         items: { type: "array", items: { type: "number" }, description: "IDs de Azure a los que se refiere." },
-        para: { type: "string", description: "Nombre o correo del líder, solo si la persona no tiene líder asignado o pide enviarla a otro." },
+        para: { type: "string", description: "Nombre o correo del líder, si la persona lo nombra. Sin él va al suyo o al último al que le pidió; si no se sabe, la respuesta dice cuáles hay." },
       },
       required: ["texto"],
       additionalProperties: false,
     },
   },
   {
+    name: "lider_elegir",
+    description: "Guarda quién es el líder de la persona, cuando ella lo dice: a él le llegan sus solicitudes y él ve sus horas. Vacío: deja de tenerlo.",
+    schema: { type: "object", properties: { lider: { type: "string", description: "Nombre o correo del líder." } }, required: ["lider"], additionalProperties: false },
+  },
+  {
     name: "solicitudes",
-    description: "Solicitudes que la persona recibió de su equipo y las que envió a su líder, con su estado y respuesta.",
+    description: "Solicitudes que le llegaron a la persona y las que envió, con su estado y respuesta.",
     schema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -859,7 +868,7 @@ const WEB_TOOLS: Array<{ name: string; description: string; schema: Record<strin
   },
 ];
 
-const REQUEST_TOOLS = new Set(["lider_pedir", "solicitudes", "solicitud_responder"]);
+const REQUEST_TOOLS = new Set(["lider_pedir", "lider_elegir", "solicitudes", "solicitud_responder"]);
 /** Leer «Puedo crear HU» y cambiarlo van juntos, y con pedírsela al líder (las dos salidas de un bloqueo). */
 const HU_PAIRS: Record<string, string[]> = { azure_hu_permission: [HU_SET, "lider_pedir"], [HU_SET]: ["azure_hu_permission", "lider_pedir"] };
 /** En la web, azure_hu_permission solo lee: cambiarlo es hu_permiso_cambiar, con tarjeta. */

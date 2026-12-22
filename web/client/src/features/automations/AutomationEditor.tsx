@@ -7,6 +7,7 @@
  * se pide) el flujo se ve como lista. Valida con el mismo esquema del servidor y marca cada error en su nodo.
  */
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ownCriteria } from "../../../../shared/criteria";
 import type { AzureBoard, SessionInfo } from "../../../../shared/protocol";
 import type { SheetsView } from "../../../../shared/puente";
 import type { AreaChatView } from "../../../../shared/areaChat";
@@ -235,15 +236,17 @@ const readPalette = (): { open: boolean; closed: string[] } => {
   }
 };
 
-export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, team, ai, saving, serverError, onSave, template, from, picked: pickedStart = [], automationId, lastRun = "", tab, runId, onTab, onRunNow, running = false, onActive, onDecide, onOpenChat, onRoles, onBack, onToggleSidebar }: {
+export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, team, everyone, ai, saving, serverError, onSave, template, from, picked: pickedStart = [], automationId, lastRun = "", tab, runId, onTab, onRunNow, running = false, onActive, onDecide, onOpenChat, onRoles, onBack, onToggleSidebar }: {
   draft: Draft;
   onDraft: (d: Draft) => void;
   /** Hay cambios sin guardar. */
   dirty: boolean;
   editing: boolean;
   session: SessionInfo;
-  /** Personas a cargo (para elegir de quién atender solicitudes, a quién escribir y de quién crear pestañas). */
+  /** Quienes lo eligieron como su líder (a quién escribir y de quién crear pestañas). */
   team: PersonRef[];
+  /** Cualquiera con cuenta: a quién atender. */
+  everyone: PersonRef[];
   /** Hay un proveedor de IA conectado. */
   ai: boolean;
   saving: boolean;
@@ -636,7 +639,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
           <p className="field__hint">Solo lee el asunto, quién lo envía y sus etiquetas, nunca el contenido. Si el asunto trae el número de una HU o Task, los pasos se aplican a ella. Linky revisa tu correo cada pocos minutos; cada correo corre una sola vez.</p>
         </>
       )}
-      {w.tipo === "solicitud" && <p className="field__hint">Corre cada vez que alguien de tu equipo te manda una solicitud en Mensajes. Su paso es atender la solicitud con tus criterios.</p>}
+      {w.tipo === "solicitud" && <p className="field__hint">Corre cada vez que alguien te escribe o te manda una solicitud en Mensajes. Lo que no pide nada queda como un mensaje.</p>}
     </>
   );
 
@@ -1009,7 +1012,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
         return (
           <Group label="Personas" hint={(p.personas ?? []).length ? undefined : "Sin marcar a nadie, crea la de quien de tu equipo aún no tenga."}>
             <Toggles label="Personas" value={p.personas ?? []} onChange={(personas) => up({ personas })} options={team.map((x) => ({ value: x.id, label: x.nombre }))} />
-            {!team.length && <span className="muted small">Aún no tienes personas a cargo.</span>}
+            {!team.length && <span className="muted small">Aún nadie te eligió como su líder en Mensajes.</span>}
           </Group>
         );
       case "hoja_leer": {
@@ -1237,17 +1240,17 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
                 <Icon name="alert" size={14} /> Necesita un proveedor de IA conectado. Sin él, las solicitudes te llegan para hacerlas a mano.
               </p>
             )}
-            {text("Tus criterios para una HU", "criterios", p.criterios, { rows: 8, max: 4000, hint: "Escríbelos como se los dirías a una persona." })}
-            <Switch checked={Boolean(p.criteriosTask)} onChange={(v) => up({ criteriosTask: v ? "La HU donde va (su número) y qué se entrega cada día." : "" })} label="Atender también Tasks para una HU que ya existe" />
-            {Boolean(p.criteriosTask) && text("Tus criterios para una Task", "criteriosTask", p.criteriosTask, { rows: 6, max: 4000, hint: "La Task queda en la HU que diga la persona, si es de tu equipo y está abierta." })}
-            <Group label="Cuando cumpla">
-              <Choice label="Cuando cumpla" value={p.modo ?? "preparar"} onChange={(modo) => up({ modo })} options={[{ value: "preparar", label: "Dejarla lista para que yo apruebe" }, { value: "crear", label: "Crearla en Azure" }]} />
+            <p className="field__hint">Entiende lo que te piden (crear, clonar, cambiar, asignar, mover, cerrar o borrar), lo busca en Azure y lo deja listo. Tú solo lo apruebas.</p>
+            {text("Qué quieres que tenga en cuenta (opcional)", "criterios", ownCriteria(p.criterios ?? ""), { rows: 5, max: 4000, placeholder: "Las de tableros van con el prefijo BI y a nombre de quien las pide.", hint: "Como se lo dirías a una persona de tu equipo." })}
+            {text("Y en las Tasks (opcional)", "criteriosTask", ownCriteria(p.criteriosTask ?? ""), { rows: 3, max: 4000 })}
+            <Group label="Una Task nueva en una HU abierta" hint="Lo demás siempre espera tu permiso.">
+              <Choice label="Una Task nueva en una HU abierta" value={p.modo ?? "preparar"} onChange={(modo) => up({ modo })} options={[{ value: "preparar", label: "Espera mi permiso" }, { value: "crear", label: "Se crea sola" }]} />
             </Group>
             <Group label="Si no encuentro su cuenta en Azure" hint="Se busca por la cuenta en Azure que tenga en Personas, la de su configuración, su correo y su nombre.">
               <Choice label="Si no encuentro su cuenta en Azure" value={p.sinCuenta ?? "nadie"} onChange={(sinCuenta) => up({ sinCuenta })} options={[{ value: "nadie", label: "Crearla sin asignar" }, { value: "lider", label: "Crearla a mi nombre" }]} />
             </Group>
-            <Group label="De quién" hint={(p.personas ?? []).length ? undefined : "Sin marcar a nadie, atiende a todo tu equipo."}>
-              <Toggles label="De quién" value={p.personas ?? []} onChange={(personas) => up({ personas })} options={team.map((x) => ({ value: x.id, label: x.nombre }))} />
+            <Group label="De quién" hint={(p.personas ?? []).length ? undefined : "Sin marcar a nadie, atiende a cualquiera que te escriba."}>
+              <Toggles label="De quién" value={p.personas ?? []} onChange={(personas) => up({ personas })} options={everyone.map((x) => ({ value: x.id, label: x.nombre }))} />
             </Group>
             <Switch checked={Boolean(p.conTasks)} onChange={(conTasks) => up({ conTasks })} label="Con la HU, crear también las Tasks que describa" />
             <AiRulesFields

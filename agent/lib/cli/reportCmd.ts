@@ -81,7 +81,7 @@ async function runTeamReview(a: Argv, dataDir?: string): Promise<void> {
   let onlyTag = a.arg("--tag")?.trim();
   let people = list(a.arg("--people"));
   if (scope?.role === "lider") {
-    // Un líder revisa su equipo (quienes llevan su etiqueta y las personas a su cargo) o la etiqueta que pida.
+    // Un líder revisa su equipo (quienes llevan su etiqueta y quienes lo eligieron en Linky) o la etiqueta que pida.
     onlyTag = onlyTag || scope.teamTag;
     if (!onlyTag) throw new LinkyError("Indica la etiqueta de tu equipo con --tag (la que lleva tu nombre en Azure).");
     people = [...new Set([...people, ...scope.team])];

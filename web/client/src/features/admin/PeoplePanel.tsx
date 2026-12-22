@@ -1,6 +1,6 @@
 /**
  * Personas (solo admin): crear cuentas con correo y contraseña inicial (sin enlaces), asignar el rol
- * (admin, líder o usuario), la persona a cargo y la etiqueta de Azure de cada líder, desactivar,
+ * (admin, líder o usuario) y su cuenta en Azure, desactivar,
  * desbloquear, poner una contraseña nueva y ver la auditoría (acciones y accesos a secretos). El servidor vuelve a
  * validar el rol en cada ruta.
  */
@@ -51,36 +51,21 @@ const shortDay = (ymd: string) => new Date(`${ymd}T12:00:00Z`).toLocaleDateStrin
 const when = (ms: number) => new Date(ms).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 
 const ROLE_OPTIONS = [...ASSIGNABLE_ROLES].reverse().map((r) => ({ value: r, label: ROLE_LABEL[r] }));
-const NO_LEADER = "";
 
-/** Líderes y admins activos que pueden tener a alguien a cargo (nunca la misma persona). */
-const leaderOptions = (people: AdminUser[], selfId: string | null) => [
-  { value: NO_LEADER, label: "Nadie" },
-  ...people.filter((p) => !p.disabled && leadsTeam(p.role) && p.id !== selfId).map((p) => ({ value: p.id, label: `${p.name || p.email} (${ROLE_LABEL[p.role]})` })),
-];
-
-/** Rol, persona a cargo, etiqueta de Azure y cuenta en Azure de una cuenta. `fixed`: su propia cuenta u owner, que aquí no cambian de rol. */
-function RoleEditor({ person, people, fixed, onSave }: { person: AdminUser; people: AdminUser[]; fixed: boolean; onSave: (patch: PersonPatch) => Promise<void> }) {
+/** Rol y cuenta en Azure de una cuenta. `fixed`: su propia cuenta u owner, que aquí no cambian de rol. */
+function RoleEditor({ person, fixed, onSave }: { person: AdminUser; fixed: boolean; onSave: (patch: PersonPatch) => Promise<void> }) {
   const [role, setRole] = useState(person.role);
-  const [leaderId, setLeaderId] = useState(person.leaderId ?? NO_LEADER);
-  const [teamTag, setTeamTag] = useState(person.teamTag ?? "");
   const [azure, setAzure] = useState(person.azureAccount ?? "");
   const [busy, setBusy] = useState(false);
-  const dirty = role !== person.role || leaderId !== (person.leaderId ?? NO_LEADER) || (leadsTeam(role) && teamTag.trim() !== (person.teamTag ?? "")) || azure.trim() !== (person.azureAccount ?? "");
+  const dirty = role !== person.role || azure.trim() !== (person.azureAccount ?? "");
   const save = async () => {
     setBusy(true);
-    await onSave({ ...(role !== person.role ? { role: role as AssignableRole } : {}), leaderId: leaderId || null, ...(leadsTeam(role) ? { teamTag: teamTag.trim() || null } : {}), azureAccount: azure.trim() || null });
+    await onSave({ ...(role !== person.role ? { role: role as AssignableRole } : {}), azureAccount: azure.trim() || null });
     setBusy(false);
   };
   return (
     <div className="person__area form-grid form-grid--go">
       <Field label="Rol">{(id) => (fixed ? <Input id={id} readOnly value={ROLE_LABEL[role]} /> : <Select id={id} value={role as AssignableRole} onChange={setRole} options={ROLE_OPTIONS} />)}</Field>
-      <Field label="A cargo de">{(id) => <Select id={id} value={leaderId} onChange={setLeaderId} options={leaderOptions(people, person.id)} />}</Field>
-      {leadsTeam(role) && (
-        <Field label="Etiqueta en Azure" hint={!person.teamTag && person.teamTagDeducida ? `Sin ponerla, Linky usa ${person.teamTagDeducida} porque lo nombra. Escríbela para confirmarla.` : undefined}>
-          {(id) => <Input id={id} value={teamTag} maxLength={LIMITS.teamTagChars} placeholder={person.teamTagDeducida ?? "La de sus Tasks"} onChange={(e) => setTeamTag(e.target.value)} />}
-        </Field>
-      )}
       <Field label="Cuenta en Azure" hint="Solo si en Azure usa otro correo: ahí se le asigna lo que su líder crea por ella.">
         {(id) => <Input id={id} value={azure} maxLength={200} placeholder={person.email ?? "correo@empresa.com"} onChange={(e) => setAzure(e.target.value)} />}
       </Field>
@@ -166,7 +151,7 @@ function PasswordReset({ person, onDone }: { person: AdminUser; onDone: () => vo
   );
 }
 
-const EMPTY_FORM = { name: "", email: "", role: "usuario" as AssignableRole, password: "", leaderId: NO_LEADER, teamTag: "" };
+const EMPTY_FORM = { name: "", email: "", role: "usuario" as AssignableRole, password: "" };
 
 export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose: () => void; session: SessionInfo }) {
   const [people, setPeople] = useState<AdminUser[] | null>(null);
@@ -217,7 +202,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
-    const v = Schemas.newUser.safeParse({ ...form, leaderId: form.leaderId || null, teamTag: leadsTeam(form.role) ? form.teamTag : null });
+    const v = Schemas.newUser.safeParse(form);
     if (!v.success) return setErrors(fieldErrors(v.error));
     setErrors({});
     setBusy(true);
@@ -296,14 +281,6 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                 </div>
                 <div className="form-grid form-grid--go">
                 <Field label="Rol">{(id) => <Select id={id} value={form.role} onChange={(role) => setForm({ ...form, role })} options={ROLE_OPTIONS} />}</Field>
-                <Field label="A cargo de" error={errors.leaderId}>
-                  {(id) => <Select id={id} value={form.leaderId} onChange={(leaderId) => setForm({ ...form, leaderId })} options={leaderOptions(people ?? [], null)} />}
-                </Field>
-                {leadsTeam(form.role) && (
-                  <Field label="Etiqueta en Azure" error={errors.teamTag}>
-                    {(id) => <Input id={id} value={form.teamTag} maxLength={LIMITS.teamTagChars} placeholder="La de sus Tasks" onChange={(e) => setForm({ ...form, teamTag: e.target.value })} />}
-                  </Field>
-                )}
                 <div className="form-go">
                   <Button variant="primary" icon="plus" type="submit" loading={busy}>
                     Crear cuenta
@@ -321,7 +298,6 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                     const self = p.id === session.user.id;
                     const fixed = self || p.role === "owner";
                     const locked = p.lockedUntil && p.lockedUntil > Date.now();
-                    const leader = p.leaderId ? people.find((x) => x.id === p.leaderId) : undefined;
                     return (
                       <li key={p.id} className={`person ${p.disabled ? "is-disabled" : ""}`}>
                         <div className="person__meta">
@@ -331,11 +307,8 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                           <span className="person__sub">{p.email ?? "sin correo"}</span>
                           <span className="person__tags">
                             <span className="tag">{ROLE_LABEL[p.role]}</span>
-                            {p.teamTag && <span className="tag">Etiqueta: {p.teamTag}</span>}
-                            {leadsTeam(p.role) && !p.teamTag && (p.teamTagDeducida ? <span className="tag" title="Sin etiqueta puesta: Linky usa la etiqueta de líder del área que lo nombra.">Etiqueta deducida: {p.teamTagDeducida}</span> : <span className="tag tag--warn" title="Sin ella, lo que su equipo etiqueta no cuenta como de su equipo al escribir en Azure.">Líder sin etiqueta de equipo</span>)}
                             {p.azureAccount && <span className="tag">En Azure: {p.azureAccount}</span>}
                             {!leadsTeam(p.role) && p.huProjects.some((g) => g.estado === "activo") && <span className="tag">Crea sus HU</span>}
-                            {leader && <span className="tag">A cargo de {leader.name || leader.email}</span>}
                             {p.disabled && <span className="tag tag--warn">Desactivada</span>}
                             {!p.disabled && !p.hasPassword && <span className="tag">Sin contraseña</span>}
                             {!p.disabled && p.mustChangePassword && <span className="tag">Debe cambiar su contraseña</span>}
@@ -377,7 +350,7 @@ export function PeoplePanel({ open, onClose, session }: { open: boolean; onClose
                             </Button>
                           )}
                         </div>
-                        <RoleEditor key={`${p.id}:${p.role}:${p.leaderId}:${p.teamTag}:${p.azureAccount}`} person={p} people={people} fixed={fixed} onSave={async (patch) => void (await act(() => api.updatePerson(p.id, patch), "Cuenta actualizada."))} />
+                        <RoleEditor key={`${p.id}:${p.role}:${p.azureAccount}`} person={p} fixed={fixed} onSave={async (patch) => void (await act(() => api.updatePerson(p.id, patch), "Cuenta actualizada."))} />
                         {!p.disabled && !leadsTeam(p.role) && <PersonHu id={p.id} nombre={p.name || p.email || "esta persona"} porRol={false} proyectos={p.huProjects} onChanged={() => void load()} />}
                         {editingData === p.id && <PersonData person={p} onCancel={() => setEditingData(null)} onSave={async (patch) => { if (await act(() => api.updatePerson(p.id, patch), "Datos actualizados.")) setEditingData(null); }} />}
                         {resetting === p.id && <PasswordReset person={p} onDone={() => (setResetting(null), void load())} />}

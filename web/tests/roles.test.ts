@@ -28,44 +28,40 @@ describe.each(BACKENDS)("roles en %s", (backend) => {
   async function area() {
     const a = await makeApp(backend, "multi", {}, FAST, false, { hours: offline() });
     const admin = await bootstrapAdmin(a);
-    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.31", { role: "lider", teamTag: "DAVIS DIAZ" });
+    const lider = await addMember(a, admin, "davis@empresa.co", "Davis Díaz", "203.0.113.31", { role: "lider" });
     const ana = await addMember(a, admin, "ana@empresa.co", "Ana Pérez", "203.0.113.32", { leaderId: lider.user.id });
     const luis = await addMember(a, admin, "luis@empresa.co", "Luis Gómez", "203.0.113.33");
     return { a, admin, lider, ana, luis };
   }
 
-  it("solo el admin asigna rol, persona a cargo y etiqueta; con reglas: la persona a cargo es líder o admin activo", async () => {
+  it("solo el admin asigna rol; su líder lo elige cada persona, entre los que pueden serlo, y nadie más se lo pone", async () => {
     const { a, admin, lider, ana, luis } = await area();
-    expect(lider.user).toMatchObject({ role: "lider", teamTag: "DAVIS DIAZ", leaderId: null });
-    expect(ana.user).toMatchObject({ role: "usuario", leaderId: lider.user.id, teamTag: null });
-    // La persona a cargo: ni un usuario, ni ella misma, ni una cuenta que no existe.
-    for (const leaderId of [luis.user.id, ana.user.id, "00000000-0000-4000-8000-000000000000"]) {
-      expect((await admin.req("PATCH", `/api/admin/users/${ana.user.id}`, { leaderId })).body.error).toBe(MSG.leaderInvalid);
-    }
-    expect((await admin.req("PATCH", `/api/admin/users/${lider.user.id}`, { teamTag: "DAVIS; DIAZ" })).body.error).toBe(MSG.teamTag);
-    expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role: "jefe" })).status).toBe(400);
-    for (const role of ["scrum", "member", "owner"]) expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role })).status).toBe(400);
-    // Un usuario no lleva etiqueta de equipo aunque se envíe.
-    expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { teamTag: "LUIS" })).body).toMatchObject({ teamTag: null });
-    // El admin se pone etiqueta, no otro rol.
-    const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
-    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { teamTag: "ADMIN AREA" })).body).toMatchObject({ role: "admin", teamTag: "ADMIN AREA" });
-    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "lider" })).body.error).toBe(MSG.selfChange);
-    // Nadie se asigna rol ni equipo a sí mismo sin ser admin.
-    for (const b of [ana.browser, lider.browser]) {
-      const r = await b.req("PATCH", `/api/admin/users/${ana.user.id}`, { role: "lider", leaderId: null });
-      expect(r.status).toBe(403);
-    }
     expect(await a.store.userById(ana.user.id)).toMatchObject({ role: "usuario", leaderId: lider.user.id });
+    // Ni un usuario, ni ella misma, ni una cuenta que no existe.
+    for (const id of [luis.user.id, ana.user.id, "00000000-0000-4000-8000-000000000000"]) {
+      expect((await ana.browser.req("PUT", "/api/me/leader", { lider: id })).status).toBeGreaterThanOrEqual(400);
+    }
+    expect(await a.store.userById(ana.user.id)).toMatchObject({ leaderId: lider.user.id });
+    for (const role of ["jefe", "scrum", "member", "owner"]) expect((await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role })).status).toBe(400);
+    const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
+    expect((await admin.req("PATCH", `/api/admin/users/${adminId}`, { role: "lider" })).body.error).toBe(MSG.selfChange);
+    // El admin no ve ni pone líder ni etiqueta: no hay nada que configurar.
+    const people = (await admin.req("GET", "/api/admin/users")).raw;
+    expect(people).not.toMatch(/leaderId|teamTag/);
+    // Nadie se asigna rol a sí mismo sin ser admin.
+    for (const b of [ana.browser, lider.browser]) expect((await b.req("PATCH", `/api/admin/users/${ana.user.id}`, { role: "lider" })).status).toBe(403);
     // La sesión dice el rol que rige.
     expect((await ana.browser.session()).body.user).toMatchObject({ role: "usuario", mustChangePassword: false });
     expect((await lider.browser.session()).body.user).toMatchObject({ role: "lider" });
-    // Bajar a usuario quita la etiqueta y suelta a su equipo.
-    expect(((await admin.req("PATCH", `/api/admin/users/${lider.user.id}`, { role: "usuario" })).body as unknown as AdminUser).teamTag).toBeNull();
+    // La persona puede dejar de tenerlo; y si el líder baja a usuario, deja de serlo de todos.
+    expect((await ana.browser.req("PUT", "/api/me/leader", { lider: null })).status).toBe(200);
+    expect((await a.store.userById(ana.user.id))?.leaderId).toBeNull();
+    await ana.browser.req("PUT", "/api/me/leader", { lider: lider.user.id });
+    await admin.req("PATCH", `/api/admin/users/${lider.user.id}`, { role: "usuario" });
     expect((await a.store.userById(ana.user.id))?.leaderId).toBeNull();
   });
 
-  it("horas del equipo: el líder ve solo a quienes tiene a cargo; un usuario recibe 403; nadie ve el contenido de otra persona", async () => {
+  it("horas del equipo: el líder ve solo a quienes lo eligieron; un usuario recibe 403; nadie ve el contenido de otra persona", async () => {
     const { a, admin, lider, ana, luis } = await area();
     const team = await lider.browser.req("GET", "/api/team/reports/hours");
     expect(team.status).toBe(200);
@@ -75,13 +71,13 @@ describe.each(BACKENDS)("roles en %s", (backend) => {
       expect(r.status).toBe(403);
       expect(r.raw).not.toContain("ana@empresa.co");
     }
-    // Un admin ve a todas las personas, sin que se las pongan a cargo.
+    // Un admin ve a todas las personas, sin que lo elijan.
     const everyone = await admin.req("GET", "/api/team/reports/hours");
     expect((everyone.body as unknown as TeamHours).people.map((p) => p.email).sort()).toEqual(["ana@empresa.co", "davis@empresa.co", "luis@empresa.co"]);
     // Quién etiqueta a su líder: tampoco es de un usuario.
     for (const b of [ana.browser, luis.browser]) expect((await b.req("GET", "/api/team/tags")).status).toBe(403);
-    // Desactivar o cambiar de líder saca a la persona del equipo.
-    await admin.req("PATCH", `/api/admin/users/${ana.user.id}`, { leaderId: null });
+    // Quien deja de tenerlo como líder sale de su equipo.
+    await ana.browser.req("PUT", "/api/me/leader", { lider: null });
     expect(((await lider.browser.req("GET", "/api/team/reports/hours")).body as unknown as TeamHours).people).toEqual([]);
     // Ni el líder lee por id el chat, la memoria o los archivos de su equipo, ni las rutas de admin.
     const conv = await a.store.createConversation(ana.user.id, "Chat de Ana");
@@ -108,16 +104,16 @@ describe.each(BACKENDS)("roles en %s", (backend) => {
     // El espacio de Linky lo lee al llamar al CLI: si el admin cambia el rol, rige ya.
     const ws = a.workspaces.forUser((await a.store.userById(luis.user.id))!);
     expect(JSON.parse(await ws.access!())).toEqual({ role: "usuario", leaderTags: ["DAVIS DIAZ"] });
-    await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role: "lider", teamTag: "LUIS G" });
-    expect(JSON.parse(await ws.access!())).toEqual({ role: "lider", teamTag: "LUIS G", team: [], leaderTags: ["DAVIS DIAZ", "LUIS G"] });
+    await admin.req("PATCH", `/api/admin/users/${luis.user.id}`, { role: "lider" });
+    expect(JSON.parse(await ws.access!())).toEqual({ role: "lider", teamTag: expect.stringMatching(/^LUIS G/), team: [], leaderTags: ["DAVIS DIAZ", expect.stringMatching(/^LUIS G/)] });
   });
 
   it("una cuenta nueva entra con usuario y contraseña inicial, no hay enlaces, y la persona la cambia", async () => {
     const { a, admin } = await area();
-    const r = await admin.req("POST", "/api/admin/users", { name: "Eva Ríos", email: "eva@empresa.co", role: "lider", password: INITIAL, teamTag: "EVA RIOS" });
+    const r = await admin.req("POST", "/api/admin/users", { name: "Eva Ríos", email: "eva@empresa.co", role: "lider", password: INITIAL });
     expect(r.status).toBe(200);
     expect(JSON.stringify(r.body)).not.toMatch(/link|invitacion|https?:\/\//);
-    expect(r.body).toMatchObject({ role: "lider", teamTag: "EVA RIOS", mustChangePassword: true });
+    expect(r.body).toMatchObject({ role: "lider", mustChangePassword: true });
     const eva = new Browser(a, "203.0.113.40");
     expect((await eva.login("eva@empresa.co", INITIAL)).status).toBe(200);
     expect((await eva.req("GET", "/api/team/reports/hours")).body).toMatchObject({ code: "password-change" });
@@ -128,7 +124,7 @@ describe("herramientas del chat según el rol", () => {
   const ctxFor = async (role: Role, teamHours?: ToolContext["teamHours"]): Promise<ToolContext> => {
     const dir = await mkdtemp(path.join(tmpdir(), "linky-roles-"));
     const ws: Workspace = { userId: "u1", linkyDir: dir, scratchDir: dir, env: {} };
-    const user = { id: "u1", name: "Persona", email: "p@empresa.co", role, leaderId: null, teamTag: null, mustChangePassword: false, onboarded: true, createdAt: 0, disabledAt: null } as const;
+    const user = { id: "u1", name: "Persona", email: "p@empresa.co", role, leaderId: null, mustChangePassword: false, onboarded: true, createdAt: 0, disabledAt: null } as const;
     return { user: { ...user }, teamHours, conversationId: "c1", ws, files: {} as never, memory: {} as never, history: { messages: [], previews: {} } };
   };
   const daySchema = (set: Record<string, unknown>) => JSON.stringify((set.azure_day_preview as { inputSchema: { jsonSchema: unknown } }).inputSchema.jsonSchema);

@@ -191,7 +191,7 @@ describe.each(BACKENDS)("conectar Ripor con un clic (%s)", (backend) => {
     expect((await lider.req("PUT", "/api/connectors/chat/space", { enlace: "https://evil.co/v1/spaces/A/messages?key=a&token=b", nombre: "x" })).body.error).toBe(MSG.chatLink);
     expect((await lider.req("PUT", "/api/connectors/chat/space", { enlace, nombre: "Equipo de Datos", equipo: true })).status).toBe(200);
     expect((await ana.req("GET", "/api/connectors/chat/space")).body).toEqual({ espacio: null, puedeCompartir: false });
-    expect((await admin.req("PATCH", `/api/admin/users/${user.id}`, { leaderId: jefe.id })).status).toBe(200);
+    await a.store.updateUser(user.id, { leaderId: jefe.id });
     const mine = await ana.req("GET", "/api/connectors/chat/space");
     expect(mine.body).toEqual({ espacio: { nombre: "Equipo de Datos", propio: false, equipo: true }, puedeCompartir: false });
     expect((await ana.req("GET", "/api/connectors/chat?force=1")).body).toMatchObject({ state: "connected", account: "Equipo de Datos" });

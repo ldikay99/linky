@@ -47,7 +47,7 @@ import type { AiStatus } from "../../shared/protocol.js";
 import { MSG } from "../../shared/messages.js";
 import { todayIn } from "../chat/local.js";
 import { expected } from "../errors.js";
-import { readTopes } from "../uso/topes.js";
+import { cuenta, readTopes } from "../uso/topes.js";
 import type { Config } from "../config.js";
 import { effortFor, withEffort, type Effort } from "./claude.js";
 import { newAiConnectionId, type AiConnectionRow, type AiSecret } from "../store/ai.js";
@@ -181,9 +181,9 @@ export function createAiHub(deps: AiHubDeps): AiHub {
   const readCache = new Map<string, string>();
   let stamp = "";
 
-  const record = (userId: string | null, purpose: AiPurpose, provider: string, model: string, input: number, output: number, connection?: string) => {
+  const record = (userId: string | null, purpose: AiPurpose, provider: string, model: string, input: number, output: number, connection?: string, cached = 0) => {
     if (!userId) return;
-    void store.addAiUsage({ userId, day: todayIn(TZ), provider, model, connection, purpose, inputTokens: input, outputTokens: output }).catch(() => undefined);
+    void store.addAiUsage({ userId, day: todayIn(TZ), provider, model, connection, purpose, inputTokens: input, outputTokens: output, cachedTokens: cached }).catch(() => undefined);
   };
 
   function envState(): State {
@@ -283,7 +283,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
   /** El chat (o el lector de adjuntos) para una persona: anota su consumo en ese uso. */
   function modelOf(chain: Candidate[], userId: string | null, purpose: AiPurpose): LanguageModel | null {
     if (!chain.length) return null;
-    return failoverModel(chain, (c, u) => record(userId, purpose, c.provider, c.modelId, u.input, u.output, c.connection));
+    return failoverModel(chain, (c, u) => record(userId, purpose, c.provider, c.modelId, u.input, u.output, c.connection, u.cached));
   }
 
   async function readAttachment(userId: string, file: AttachmentBytes, signal?: AbortSignal): Promise<string | null> {
@@ -318,7 +318,7 @@ export function createAiHub(deps: AiHubDeps): AiHub {
     const cost = Math.ceil(Math.max(0, seconds) * AUDIO_TOKENS_PER_SECOND);
     const { diario } = await readTopes(store, deps.config.ai.topes);
     if (diario > 0) {
-      const today = (await store.aiUsage(todayIn(TZ))).reduce((n, r) => n + (r.userId === userId ? r.inputTokens + r.outputTokens : 0), 0);
+      const today = (await store.aiUsage(todayIn(TZ))).reduce((n, r) => n + (r.userId === userId ? cuenta(r) : 0), 0);
       if (today + cost > diario) throw expected(MSG.transcribeDaily, 429);
     }
     const list: Array<{ provider: string; modelId: string; model: TranscriptionModel; connection?: string }> = state.dictation.length

@@ -4,7 +4,7 @@
  *
  * Las lecturas muestran lo que el token de la persona puede leer: Azure es quien limita, no el rol. «Lo mío», «lo de mi
  * equipo» o una etiqueta son filtros que se piden; el rol (LINKY_ACCESS, ver scope.ts) solo decide qué se puede escribir y
- * de dónde sale «mi equipo» (su etiqueta y las personas a su cargo).
+ * de dónde sale «mi equipo» (su etiqueta y quienes lo eligieron en Linky).
  *
  * Nada exige el perfil: sin proyecto pedido ni en el perfil, el de sus items más recientes (ver defaultProject).
  */
@@ -125,11 +125,11 @@ async function rowsOf(az: AzureReader, ids: number[]): Promise<Row[]> {
 }
 
 /**
- * «Lo de mi equipo» como filtro WIQL: lo suyo, lo que lleva su etiqueta (la puesta o la deducida, ver teamTagOf) y lo asignado
- * a las personas a su cargo. Admin y owner: todas las personas (sin condición). Con lo que falte, un aviso que lo dice.
+ * «Lo de mi equipo» como filtro WIQL: lo suyo, lo que lleva su etiqueta (ver teamTagOf) y lo asignado
+ * a quienes lo eligieron como líder. Admin y owner: todas las personas (sin condición). Con lo que falte, un aviso que lo dice.
  */
 export function teamFilter(scope: WriteScope | null, me: Identity): { clause: string; etiqueta?: string; personas: number; aviso?: string } {
-  if (!scope) throw new LinkyError("«Mi equipo» lo define el admin en la web (personas a cargo y etiqueta): aquí filtra por etiqueta o por persona.");
+  if (!scope) throw new LinkyError("Aquí no hay un equipo definido: filtra por etiqueta o por persona.");
   if (seesEveryone(scope)) return { clause: "", personas: scope.team.length };
   const etiqueta = teamTagOf(scope, me);
   // Líder sin etiqueta: las que su nombre forma («Davis Diaz Mestra» → DAVIS DIAZ o DAVIS MESTRA), como hace el área.
@@ -138,7 +138,7 @@ export function teamFilter(scope: WriteScope | null, me: Identity): { clause: st
   const parts = ["[System.AssignedTo] = @Me", ...tags.map((t) => `[System.Tags] CONTAINS ${quote(t)}`), ...(scope.team.length ? [`[System.AssignedTo] IN (${scope.team.map(quote).join(", ")})`] : [])];
   const aviso =
     scope.role === "usuario"
-      ? "Con rol usuario no tienes equipo a cargo: es solo lo tuyo. Para ver lo de otras personas, filtra por su nombre o su etiqueta."
+      ? "Es solo lo tuyo. Para ver lo de otras personas, filtra por su nombre o su etiqueta."
       : !etiqueta
         ? `Es lo tuyo${porNombre.length ? ` y lo que lleva una etiqueta con tu nombre (${porNombre.join(" o ")})` : ""}. Si tu etiqueta es otra, filtra por ella.`
         : undefined;
@@ -153,9 +153,9 @@ const namesPerson = (r: { persona: string; correo?: string | null }, who: string
   return nameWords(who).every((w) => have.includes(plain(w)));
 };
 
-/** Etiquetas de líder que forma un nombre: nombre + cada apellido posible, en mayúsculas («Davis Diaz Mestra» → DAVIS DIAZ, DAVIS MESTRA). */
+/** Etiquetas de líder que forma un nombre: nombre + cada apellido posible, en mayúsculas y sin tildes, como se escriben en Azure («Davis Díaz Mestra» → DAVIS DIAZ, DAVIS MESTRA). */
 export function nameTags(displayName: string | undefined): string[] {
-  const w = String(displayName ?? "").trim().toUpperCase().split(/\s+/).filter((x) => /\p{L}/u.test(x));
+  const w = String(displayName ?? "").normalize("NFD").replace(/[\u0300-\u0302\u0304-\u036f]/g, "").normalize("NFC").trim().toUpperCase().split(/\s+/).filter((x) => /\p{L}/u.test(x));
   if (w.length < 2) return [];
   return [...new Set(w.slice(1).map((x) => `${w[0]} ${x}`))];
 }
@@ -209,7 +209,7 @@ export type FindInput = {
   hu?: number;
   dias?: number;
   sin_asignar?: boolean;
-  /** Lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de las personas a su cargo (ver teamFilter). */
+  /** Lo de su equipo: lo suyo, lo que lleva su etiqueta y lo de quienes lo eligieron (ver teamFilter). */
   equipo?: boolean;
   /** Solo estos items, de cualquier tipo. */
   ids?: number[];

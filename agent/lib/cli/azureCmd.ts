@@ -296,7 +296,7 @@ export async function runAzureCommand(sub: string | undefined, a: Argv, dataDir?
     const id = assertWorkItemId(a.arg("--id"));
     // Con --approve, la huella se exige antes de leer credenciales.
     if (a.has("--approve") && !a.arg("--snapshot")) throw new LinkyError("Borrar requiere --snapshot con la huella del preview que la persona confirmó.", `npm run linky -- azure delete --id ${id}`);
-    const access = await resolveAzureAccess({ org: orgArg, dataDir });
+    const access = await (await import("./manageCmd.js")).access(a, orgArg, dataDir);
     if (!a.has("--approve")) {
       const p = await previewRecycle(access, id);
       printJson({ ...p, siguiente: `Mostrar a la persona y, solo con su sí: npm run linky -- azure delete --id ${id} --approve --snapshot ${p.snapshotHash}` });

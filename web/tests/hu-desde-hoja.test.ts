@@ -93,7 +93,7 @@ async function build() {
     onRoutes: (r) => (work = r.work),
   });
   const admin = await bootstrapAdmin(a);
-  const lider = await addMember(a, admin, LIDER.correo, LIDER.nombre, "203.0.113.51", { role: "lider", teamTag: "EQUIPO DATOS" });
+  const lider = await addMember(a, admin, LIDER.correo, LIDER.nombre, "203.0.113.51", { role: "lider" });
   await addMember(a, admin, ANA.correo, ANA.nombre, "203.0.113.52", { leaderId: lider.user.id });
   return { a, clock, sheet, lider: lider.browser, work: () => work };
 }
@@ -190,7 +190,7 @@ describe("de punta a punta: cada pedido nuevo, una HU con el formato del área y
     expect(last.estado, said(trail)).toBe("hecha");
     const row = W.sheet.rows[0];
     expect(Number(row.F)).toBeGreaterThan(0);
-    expect(row).toMatchObject({ G: "HU_043_DB_421_MONITOREO NOCTURNO", J: "EQUIPO DATOS" });
+    expect(row).toMatchObject({ G: "HU_043_DB_421_MONITOREO NOCTURNO", J: "LAURA RIOS" });
     expect(row.H).toBe("Sprint 12");
     // Se escribió solo si la fila seguía como se leyó.
     expect(W.sheet.prepared.at(-1)!.verificar).toEqual(expect.arrayContaining([{ celda: "A2", valor: "Monitoreo nocturno" }]));
