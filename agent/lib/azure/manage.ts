@@ -714,9 +714,9 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
 
     const servicio = feature ? await featureHus(feature.id) : [];
     const code = serviceCodeOf(servicio);
-    if (tipoAsked && code && code.tipo !== tipoAsked) avisos.push(`Las HU de ${feature!.title} usan el código ${code.tipo} y «${label}» lleva ${tipoAsked}.`);
+    if (tipoAsked && code && code.tipo !== tipoAsked) avisos.push(`Las HU de #${feature!.id} ${feature!.title} usan el código ${code.tipo} y «${label}» lleva ${tipoAsked}.`);
     const tipo = tipoAsked ?? code?.tipo;
-    if (!tipo && feature) missing.push(`el código de servicio (las HU de ${feature.title} aún no lo traen${topCodes(recent, "tipo") ? `; en el proyecto se usan ${topCodes(recent, "tipo")}` : ""})`);
+    if (!tipo && feature) missing.push(`el código de servicio (las HU de #${feature.id} ${feature.title} aún no lo traen${topCodes(recent, "tipo") ? `; en el proyecto se usan ${topCodes(recent, "tipo")}` : ""})`);
     if (a.ceco?.trim() && !cecoCode(a.ceco)) throw new Blocked(`«${a.ceco}» no trae un CECO de tres dígitos (p. ej. el ${topCodes(mine, "codigo").split(" ")[0] || "de sus HU"}).`);
     const ceco = cecoCode(a.ceco) ?? parsed?.codigo;
     if (!ceco) missing.push(`el CECO${topCodes(mine, "codigo") ? ` (sus HU recientes usan ${topCodes(mine, "codigo")})` : ""}`);

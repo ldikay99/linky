@@ -223,14 +223,21 @@ export function leaderRule(deps: RuleDeps) {
           const ready = acciones.map((x) => prepare(x, rule, leader, accounts));
           await readable.ids([...borrar, ...ready.flatMap((x) => [x.hu, x.feature, ...((x.ids as unknown[] | undefined) ?? [])]).map(Number).filter(Number.isInteger)]);
           const bins: Array<{ id: number; snapshot: string; lines: string[] }> = [];
+          /** Por qué no se pudo, sin nada reservado: también cuentan las Tasks que van con su HU. */
+          const why = async (texts: string[]) => {
+            const parents = ready.filter((x) => x.con_tasks).flatMap((x) => (x.ids as number[] | undefined) ?? []).slice(0, 10);
+            const kids = await Promise.all(parents.map((i) => azure.item(leader, i).then((it) => (it.tasks ?? []).map((t) => t.id), () => [])));
+            await readable.ids(kids.flat());
+            return readable.clean(texts);
+          };
           for (const id of [...new Set(borrar)]) {
             const t = await tried(() => azure.trash(leader, id));
-            if ("error" in t) return { lista: false, motivos: await readable.clean([`#${id}: ${t.error}`]) };
+            if ("error" in t) return { lista: false, motivos: await why([`#${id}: ${t.error}`]) };
             bins.push({ id, ...t });
           }
           const p = ready.length ? await tried(() => azure.preview(leader, ready)) : null;
-          if (p && "error" in p) return { lista: false, motivos: await readable.clean([p.error]) };
-          if (p && !p.plan) return { lista: false, motivos: p.blocked.length ? await readable.clean(p.blocked) : ["En Azure ya está así: no hay nada que cambiar."] };
+          if (p && "error" in p) return { lista: false, motivos: await why([p.error]) };
+          if (p && !p.plan) return { lista: false, motivos: p.blocked.length ? await why(p.blocked) : ["En Azure ya está así: no hay nada que cambiar."] };
           const kinds = new Set(ready.map((x) => x.accion));
           const tasks = kinds.size === 1 && kinds.has("crear_task") && !bins.length;
           // Sin esperar permiso solo van Tasks nuevas a nombre de quien pide, en una HU abierta.

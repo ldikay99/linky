@@ -184,7 +184,7 @@ describe("un líder crea HU con el formato del área para alguien de su equipo",
     expect(p.mostrarAlUsuario[0]).toContain("etiqueta ANA ROJAS: la de las HU de FSW_TABLEROS_DE_NEGOCIO (4 de 4)");
 
     const sinCodigo = await preview({ accion: "crear_hu", titulo: "Glosario", descripcion: "Términos del área.", ceco: "421", persona: NUEVO.uniqueName, servicio: "gobierno" });
-    expect(sinCodigo.blockers.join(" ")).toMatch(/falta el código de servicio \(las HU de FSW_GOBIERNO_DE_DATOS aún no lo traen; en el proyecto se usan/);
+    expect(sinCodigo.blockers.join(" ")).toMatch(/falta el código de servicio \(las HU de #\d+ FSW_GOBIERNO_DE_DATOS aún no lo traen; en el proyecto se usan/);
     const conCodigo = await preview({ accion: "crear_hu", titulo: "Glosario", descripcion: "Términos del área.", ceco: "421", persona: NUEVO.uniqueName, servicio: "gobierno", tipo: "gd" });
     expect(conCodigo.blockers).toEqual([]);
     expect(creates(conCodigo)[0].fields).toMatchObject({ "System.Title": "HU_001_GD_421_GLOSARIO", "System.Tags": "ANA ROJAS" });

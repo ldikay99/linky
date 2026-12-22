@@ -40,19 +40,13 @@ export function readableBy(deps: { accounts: string[]; asReader: ((ids: number[]
       if (missing.length) await check(await deps.asLeader(missing).catch(() => []));
     },
     /**
-     * Lo que arma Azure (un bloqueo, una vista previa) para que lo lea el asistente: una línea que nombra algo que la persona no puede
-     * leer se cambia por su número. Un título puede ir cortado o cambiado, así que no se busca: con algo reservado de por medio, lo que
-     * va entre comillas en las demás líneas tampoco pasa.
+     * Lo que arma Azure (un bloqueo, una vista previa) para que lo lea el asistente. Si toca algo que la persona no puede leer, no pasa
+     * nada de ese texto, solo los números: un título puede ir cortado, cambiado o sin comillas.
      */
     async clean(texts: string[]): Promise<string[]> {
-      const idsOf = (t: string) => [...new Set([...t.matchAll(/#(\d+)/g)].map((m) => Number(m[1])))];
-      await this.ids(texts.flatMap(idsOf));
-      const reserved = [...named].some((i) => !can(i));
-      return texts.map((t) => {
-        const closed = idsOf(t).filter((i) => !can(i));
-        if (closed.length) return `${closed.map((i) => `#${i}`).join(", ")}: no existe o es algo que la persona no puede ver.`;
-        return reserved ? t.replace(/«[^»]*(»|$)|"[^"]*("|$)|“[^”]*(”|$)/g, "«(reservado)»") : t;
-      });
+      await this.ids(texts.flatMap((t) => [...t.matchAll(/#(\d+)/g)].map((m) => Number(m[1]))));
+      const closed = [...named].filter((i) => !can(i));
+      return closed.length ? [`Toca algo que no existe o que la persona no puede ver: ${closed.slice(0, 10).map((i) => `#${i}`).join(", ")}.`] : texts;
     },
   };
 }
