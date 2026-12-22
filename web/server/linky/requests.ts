@@ -83,10 +83,8 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
     },
     /** El líder dice si quien lo eligió es de su equipo (le llega lo que comparte) o no (deja de tenerlo como líder). */
     async confirm(leader: UserRow, personId: string, yes: boolean): Promise<void> {
-      const p = await store.userById(personId);
-      if (!p || p.leaderId !== leader.id) throw expected("Esa persona no te tiene como su líder.", 409);
-      await store.updateUser(p.id, yes ? { leaderConfirmed: true } : { leaderId: null });
-      await store.audit(leader.id, "leader.confirmed", `${yes ? "confirmó" : "quitó"} a ${p.id}`);
+      if (!(await store.confirmLeader(personId, leader.id, yes))) throw expected("Esa persona no te tiene como su líder.", 409);
+      await store.audit(leader.id, "leader.confirmed", `${yes ? "confirmó" : "quitó"} a ${personId}`);
     },
     /** `para`: id, correo o nombre del líder elegido (si la persona nombra uno). */
     async send(u: UserRow, text: string, items: number[], para?: string): Promise<{ id: string; lider: string }> {

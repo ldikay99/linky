@@ -279,7 +279,12 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     await store.updateUser(u.id, { leaderId: lider.id, mustChangePassword: true });
     expect(await store.userById(u.id)).toMatchObject({ leaderId: lider.id, mustChangePassword: true });
     expect(await store.userById(lider.id)).toMatchObject({ role: "lider" });
+    // Solo lo confirma quien la persona tiene elegido; cambiar de líder quita la confirmación.
+    expect(await store.confirmLeader(u.id, u.id, true)).toBe(false);
+    expect(await store.confirmLeader(u.id, lider.id, true)).toBe(true);
+    expect(await store.userById(u.id)).toMatchObject({ leaderConfirmed: true });
     await store.updateUser(u.id, { leaderId: null, mustChangePassword: false });
+    expect(await store.userById(u.id)).toMatchObject({ leaderConfirmed: false });
     expect(await store.userById(u.id)).toMatchObject({ leaderId: null, mustChangePassword: false });
     await expect(store.updateUser(u.id, { role: "jefe" as never })).rejects.toThrow();
     await store.purgeExpired(HOUR);

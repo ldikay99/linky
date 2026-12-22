@@ -1012,7 +1012,7 @@ export function AutomationEditor({ draft: d, onDraft, dirty, editing, session, t
         return (
           <Group label="Personas" hint={(p.personas ?? []).length ? undefined : "Sin marcar a nadie, crea la de quien de tu equipo aún no tenga."}>
             <Toggles label="Personas" value={p.personas ?? []} onChange={(personas) => up({ personas })} options={team.map((x) => ({ value: x.id, label: x.nombre }))} />
-            {!team.length && <span className="muted small">Aún nadie te eligió como su líder en Mensajes.</span>}
+            {!team.length && <span className="muted small">Aún no tienes a nadie en tu equipo. Quien te elige como su líder aparece en Mensajes para que lo confirmes.</span>}
           </Group>
         );
       case "hoja_leer": {

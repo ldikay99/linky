@@ -720,7 +720,7 @@ export function createAutomations(deps: AutomationDeps) {
   }
   /** Quién no tiene pestaña y cómo se llamaría la suya (su nombre; si ya hay una así, su nombre completo). */
   async function tabsToCreate(user: UserRow, sheet: { pestanas: Array<{ nombre: string }>; plan?: { personas?: Array<{ persona: string }> } }, only: string[]) {
-    const all = (await store.listUsers()).filter((u) => !u.disabledAt && u.id !== user.id && (roleCan(user.role).everyone || u.leaderId === user.id));
+    const all = (await store.listUsers()).filter((u) => !u.disabledAt && u.id !== user.id && (roleCan(user.role).everyone || (u.leaderId === user.id && u.leaderConfirmed)));
     const has = new Set((sheet.plan?.personas ?? []).map((p) => p.persona));
     const taken = new Set(sheet.pestanas.map((t) => plain(t.nombre)));
     const out: Array<{ persona: string; nombre: string; quien: string }> = [];
@@ -876,7 +876,7 @@ export function createAutomations(deps: AutomationDeps) {
       if (!l) throw expected("Aún no has elegido tu líder en Mensajes: el mensaje no tiene a quién llegar.", 409);
       return [{ to: l, rows }];
     }
-    if (para === "equipo") return users.filter((u) => roleCan(user.role).everyone || u.leaderId === user.id).map((to) => ({ to, rows }));
+    if (para === "equipo") return users.filter((u) => roleCan(user.role).everyone || (u.leaderId === user.id && u.leaderConfirmed)).map((to) => ({ to, rows }));
     if (para === "su_persona") {
       const by = new Map<string, { to: UserRow; rows: AzureRow[] }>();
       for (const r of rows) {
@@ -1087,7 +1087,7 @@ export function createAutomations(deps: AutomationDeps) {
     const day = today();
     const monday = shiftYmd(day, -((new Date(`${day}T12:00:00Z`).getUTCDay() + 6) % 7));
     const list = s.alcance === "equipo" ? await deps.hours.team(await teamPeople(user)) : [await deps.hours.person(user)];
-    if (!list.length) return { status: "nada", body: { detail: ["Aún nadie te eligió como su líder en Mensajes."] } };
+    if (!list.length) return { status: "nada", body: { detail: ["Aún no tienes a nadie en tu equipo: quien te elige como su líder en Mensajes aparece ahí para que lo confirmes."] } };
     const h = (n: number) => `${String(Math.round(n * 10) / 10).replace(".", ",")} h`;
     const DAY_NAMES = ["domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado"];
     const lines = list.map((p) => {
@@ -1766,7 +1766,7 @@ export function createAutomations(deps: AutomationDeps) {
   async function teamPeople(user: UserRow): Promise<UserRow[]> {
     if (!roleCan(user.role).teamView) return [];
     const everyone = roleCan(user.role).everyone;
-    return (await store.listUsers()).filter((u) => !u.disabledAt && u.id !== user.id && (everyone || u.leaderId === user.id));
+    return (await store.listUsers()).filter((u) => !u.disabledAt && u.id !== user.id && (everyone || (u.leaderId === user.id && u.leaderConfirmed)));
   }
   const eventOf = (m: SpaceMessage): ChatEvent => ({ id: m.id, hilo: m.hilo, autor: m.autor.nombre, ...(m.autor.correo ? { correo: m.autor.correo } : {}), texto: m.texto });
   /** Las HU o Tasks que cita un mensaje y la persona puede ver. */

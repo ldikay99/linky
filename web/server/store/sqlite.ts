@@ -247,6 +247,9 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
       db.prepare("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES (?, ?, ?, ?, 0, ?)").run(id, name, email?.toLowerCase() ?? null, role, now());
       return userById(id)!;
     },
+    async confirmLeader(id, leaderId, yes) {
+      return db.prepare(`UPDATE users SET ${yes ? "leader_confirmed = 1" : "leader_confirmed = 0, chosen_leader_id = NULL"} WHERE id = ? AND chosen_leader_id = ?`).run(id, leaderId).changes > 0;
+    },
     async updateUser(id, patch) {
       if (patch.name) db.prepare("UPDATE users SET name = ? WHERE id = ?").run(patch.name, id);
       if (patch.onboarded !== undefined) db.prepare("UPDATE users SET onboarded = ? WHERE id = ?").run(patch.onboarded ? 1 : 0, id);

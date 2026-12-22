@@ -222,6 +222,8 @@ export interface Store extends AccessStore, AiStore, WorkStore, PuenteStore, Key
   listUsers(): Promise<UserRow[]>;
   owner(): Promise<UserRow | null>;
   createUser(name: string, email: string | null, role: Role): Promise<UserRow>;
+  /** El líder confirma o quita a quien lo tiene elegido en ese momento. false: ya no lo tiene. */
+  confirmLeader(id: string, leaderId: string, yes: boolean): Promise<boolean>;
   updateUser(id: string, patch: UserPatch): Promise<void>;
 
   // ---- contraseñas (solo el hash argon2id) e intentos fallidos

@@ -361,6 +361,10 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
       ).rows[0] as Row;
       return toUser(r);
     },
+    async confirmLeader(id, leaderId, yes) {
+      if (!isUuid(id)) return false;
+      return ((await pool.query(`UPDATE users SET ${yes ? "leader_confirmed = true" : "leader_confirmed = false, chosen_leader_id = NULL"} WHERE id = $1 AND chosen_leader_id = $2`, [id, leaderId])).rowCount ?? 0) > 0;
+    },
     async updateUser(id, patch) {
       if (!isUuid(id)) return;
       if (patch.name) await pool.query("UPDATE users SET name = $1 WHERE id = $2", [patch.name, id]);

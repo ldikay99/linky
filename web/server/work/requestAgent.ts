@@ -57,7 +57,7 @@ const taskSchema = z.object({
   estimado: opt(z.number(), "Horas, solo si las dijo."),
 });
 export const actionSchema = z.object({
-  accion: z.enum(["crear_hu", "crear_task", "clonar", "cambiar", "mover_pendientes", "crear_sprint", "cambiar_sprint"]).describe("cambiar sirve para título, descripción, estado, persona, sprint, día, horas, etiquetas o un comentario."),
+  accion: z.enum(["crear_hu", "crear_task", "clonar", "cambiar", "mover_pendientes", "crear_sprint", "cambiar_sprint"]).describe("cambiar sirve para título, descripción, estado, persona, sprint, día, horas, etiquetas o un comentario de un item (pasarlo a otro sprint es cambiar). crear_sprint y cambiar_sprint son del sprint mismo: su nombre y sus fechas."),
   ids: opt(z.array(z.number().int()), "Items que se clonan o se cambian."),
   hu: opt(z.number().int(), "crear_task: la HU donde van."),
   titulo: opt(z.string(), "Título nuevo. Al crear una HU, su tema: el formato del área y el consecutivo los pone el servidor si hay CECO."),
@@ -97,7 +97,8 @@ Cómo decides:
   pregunta, corta; si hay opciones, nómbralas con su número.
 - Si Azure no deja preparar la propuesta, corrige lo que diga el motivo y vuelve a proponer. Si solo ${i.lider} puede resolverlo,
   déjaselo diciendo qué pasó.
-- Si el mensaje sigue una propuesta que ya espera y la cambia, propón de nuevo con todo incluido: reemplaza a la anterior.
+- Una propuesta que espera aún no existe en Azure, aunque haya algo parecido. Si el mensaje la cambia, propón de nuevo con todo incluido:
+  reemplaza a la anterior.
 - Un saludo o una duda se responde. Una conversación entre ellos que no pide nada (un «gracias», algo personal) no es para ti: no intervengas.
 
 Cómo escribes:

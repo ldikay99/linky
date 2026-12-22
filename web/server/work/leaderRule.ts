@@ -204,7 +204,9 @@ export function leaderRule(deps: RuleDeps) {
             const rows = await azure.find(leader, q.ids?.length ? [`--ids=${q.ids.join(",")}`, "--state=todos"] : [...flag("text", q.texto), ...flag("type", q.tipo), ...flag("state", q.estado), ...flag("person", q.persona), ...flag("sprint", q.sprint)]);
             const top = rows.slice(0, 40);
             await readable.check(top);
-            return { total: rows.length, items: top.map(shown) };
+            // Lo que no puede leer no sale en una búsqueda, ni cuántos hay; si dio el número, se ve que está reservado.
+            if (q.ids?.length) return { items: top.map(shown) };
+            return { items: top.filter((r) => readable.can(r.id)).map(brief), ...(reads ? {} : { nota: `${who} no tiene su Azure en Linky: solo sale lo que tiene asignado. Si lo que pide no está aquí, déjaselo a ${boss}.` }) };
           }),
         ver: (id) =>
           tried(async () => {
@@ -219,6 +221,7 @@ export function leaderRule(deps: RuleDeps) {
         async proponer({ acciones, borrar, resumen }) {
           if (!acciones.length && !borrar.length) return { lista: false, motivos: ["La propuesta está vacía."] };
           const ready = acciones.map((x) => prepare(x, rule, leader, accounts));
+          await readable.ids([...borrar, ...ready.flatMap((x) => [x.hu, x.feature, ...((x.ids as unknown[] | undefined) ?? [])]).map(Number).filter(Number.isInteger)]);
           const bins: Array<{ id: number; snapshot: string; lines: string[] }> = [];
           for (const id of [...new Set(borrar)]) {
             const t = await tried(() => azure.trash(leader, id));

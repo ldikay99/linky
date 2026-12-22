@@ -71,13 +71,13 @@ export function googleWork(deps: GoogleDeps) {
   };
 
   // ---- a quién: su líder, su equipo, compañeros del área o fuera
-  /** Quién está dentro del área de la persona (su equipo) y, para el líder, quiénes lo eligieron. */
+  /** Quién está dentro del área de la persona (su equipo) y, para el líder, quiénes confirmó. */
   async function circle(user: UserRow) {
     const all = (await deps.store.listUsers()).filter((u) => !u.disabledAt && u.email);
     const can = roleCan(user.role);
     const leader = await deps.leaderOf(user);
-    const mates = all.filter((u) => u.id === user.id || u.id === leader?.id || (user.leaderId && user.leaderConfirmed && u.leaderId === user.leaderId && u.leaderConfirmed) || u.leaderId === user.id || can.everyone);
-    const team = all.filter((u) => u.id !== user.id && (can.everyone || u.leaderId === user.id));
+    const mates = all.filter((u) => u.id === user.id || u.id === leader?.id || (user.leaderId && user.leaderConfirmed && u.leaderId === user.leaderId && u.leaderConfirmed) || (u.leaderId === user.id && u.leaderConfirmed) || can.everyone);
+    const team = all.filter((u) => u.id !== user.id && (can.everyone || (u.leaderId === user.id && u.leaderConfirmed)));
     return { area: new Set(mates.map((u) => plain(u.email!))), team, leader };
   }
   /**

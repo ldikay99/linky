@@ -442,7 +442,7 @@ export function AutomationsPage({
     },
   };
   const everyone = (people.view?.hilos ?? []).map((t) => t.persona);
-  const team = everyone.filter((p) => p.miEquipo);
+  const team = everyone.filter((p) => p.miEquipo && !p.porConfirmar);
   const nameOf = (id: string) => list.find((a) => a.id === id)?.nombre ?? "Automatización";
   const back = (to: Route = { page: "lista" }) => (cameFromApp() ? window.history.back() : navigate(to));
 

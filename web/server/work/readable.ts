@@ -33,13 +33,23 @@ export function readableBy(deps: { accounts: string[]; asReader: ((ids: number[]
   return {
     check,
     can,
-    /** Un texto que arma Azure (un bloqueo, una vista previa) sin los títulos de lo que la persona no puede leer. */
-    async clean(texts: string[]): Promise<string[]> {
-      const ids = [...new Set(texts.flatMap((t) => [...t.matchAll(/#(\d+)/g)].map((m) => Number(m[1]))))];
-      const missing = ids.filter((i) => !known.has(i));
+    /** Lee y revisa esos números. */
+    async ids(list: number[]): Promise<void> {
+      const missing = [...new Set(list)].filter((i) => i > 0 && !known.has(i));
       if (missing.length) await check(await deps.asLeader(missing).catch(() => []));
+    },
+    /**
+     * Un texto que arma Azure (un bloqueo, una vista previa) sin los títulos de lo que la persona no puede leer. Si nombra algo que no
+     * se pudo revisar, va solo su número.
+     */
+    async clean(texts: string[]): Promise<string[]> {
+      const idsOf = (t: string) => [...new Set([...t.matchAll(/#(\d+)/g)].map((m) => Number(m[1])))];
+      await this.ids(texts.flatMap(idsOf));
       const hidden = [...titles].filter(([i, t]) => t && !can(i)).map(([, t]) => t);
-      return texts.map((t) => hidden.reduce((s, x) => s.replaceAll(x, "(reservado)"), t));
+      return texts.map((t) => {
+        const lost = idsOf(t).filter((i) => !known.has(i));
+        return lost.length ? `Azure no deja preparar eso con ${lost.map((i) => `#${i}`).join(", ")}: no existe o no se puede leer.` : hidden.reduce((s, x) => s.replaceAll(x, "(reservado)"), t);
+      });
     },
   };
 }
