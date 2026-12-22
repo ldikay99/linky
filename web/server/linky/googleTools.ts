@@ -10,7 +10,7 @@ import path from "node:path";
 import { firstError } from "../../shared/schemas.js";
 import { DOC_FORMATS } from "../../shared/documents.js";
 import type { FileKind } from "../../shared/protocol.js";
-import { isDriveRoot, type DriveFile } from "../../shared/puente.js";
+import { cannot, isDriveRoot, ownerOf, seenOutside, type DriveFile } from "../../shared/puente.js";
 import { DRIVE_ROLES, LINKY_DOCS, stepSchema } from "../../shared/work.js";
 import type { Delivered } from "../documents/index.js";
 import { expected, isExpected } from "../errors.js";
@@ -146,8 +146,19 @@ const forget = () => {
   for (const [k, v] of shown) if (Date.now() - v.at > KEEP_MS) shown.delete(k);
 };
 
+/** Mover, renombrar o compartir algo que no es de la persona: la tarjeta dice de quién es y se pregunta en cualquier modo. */
+async function foreign(plan: GooglePlan, ctx: Ctx): Promise<GooglePlan> {
+  const ids = [...new Set(plan.acciones.flatMap((x) => (x.op === "mover" || x.op === "renombrar" || x.op === "compartir" ? [x.archivo] : [])))];
+  if (!ids.length) return plan;
+  const drive = ctx.work!.automations.google()!.work.drive();
+  const theirs = (await Promise.all(ids.map((id) => drive.info(ctx.user, id)))).flatMap((f) => (ownerOf(f) ? [`«${f.nombre}» ${ownerOf(f)}.`] : []));
+  return theirs.length ? { ...plan, avisos: [...plan.avisos, ...theirs], siempre: plan.siempre ?? "Cambia algo que no es tuyo." } : plan;
+}
+
 /** El plan y, si deja contenido donde lo ve gente de fuera, por qué pregunta en cualquier modo. */
-async function planFor(name: string, input: Input, ctx: Ctx): Promise<GooglePlan> {
+const planFor = async (name: string, input: Input, ctx: Ctx): Promise<GooglePlan> => foreign(await seenPlan(name, input, ctx), ctx);
+
+async function seenPlan(name: string, input: Input, ctx: Ctx): Promise<GooglePlan> {
   const plan = await resolvePlan(name, input, ctx);
   // Una copia sin carpeta queda junto al original: la ve quien lo ve a él.
   const places = [...new Set(plan.acciones.flatMap((x) => (x.op === "subir" || x.op === "mover" ? [x.carpeta] : x.op === "copiar" ? [x.carpeta ?? x.archivo] : [])))];
@@ -198,12 +209,6 @@ async function planUpload(ctx: Ctx, step: Extract<GoogleStep, { tipo: "drive_sub
 const extension = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toLowerCase() ?? "";
 const md5 = (b: Buffer) => createHash("md5").update(b).digest("hex");
 
-/** Si lo puede ver alguien de fuera de la empresa de la persona (otro dominio o cualquiera con el enlace), o no se sabe. */
-export function seenOutside(acceso: string[] | undefined, email: string): boolean {
-  const own = email.split("@").at(-1)!.toLowerCase();
-  return !acceso || !own || acceso.some((x) => x.split("@").at(-1)!.toLowerCase() !== own);
-}
-
 /**
  * Reemplazar el contenido de un archivo de Drive con la última versión de uno de esta conversación. Si se trajo de Drive, allá debe
  * seguir como se leyó (o como alguna versión de aquí); si no, no se pisa.
@@ -228,7 +233,7 @@ async function planReplace(input: Input, ctx: Ctx): Promise<GooglePlan> {
   const now = await drive.locate(ctx.user, target);
   if (now.carpeta) throw expected(`«${now.nombre}» es una carpeta: se reemplaza el contenido de un archivo.`, 400);
   if (!now.md5) throw expected(`«${now.nombre}» es un documento de Google: Linky no reemplaza su contenido porque se perdería su formato. La versión nueva se puede subir como archivo aparte (accion subir).`, 409);
-  if (!now.puedeEditar) throw expected(`Puedes ver «${now.nombre}», pero no editarlo.`, 409);
+  if (!now.puedeEditar) throw expected(`${cannot(now, "editarlo")} Pide permiso de edición a quien lo compartió, o sube la versión nueva como archivo aparte (accion subir).`, 409);
   const brought = from && from.id === now.id ? from : null;
   if (brought) {
     const ours = new Set([brought.md5]);
@@ -245,14 +250,15 @@ async function planReplace(input: Input, ctx: Ctx): Promise<GooglePlan> {
   if (md5(f.bytes) === now.md5 && nombre === now.nombre) return { acciones: [], lineas: [], avisos: [`«${now.nombre}» ya tiene en Drive ese contenido.`], siempre: null };
   // En cualquier modo pregunta si el archivo no es el que se trajo o si lo ve gente de fuera: el contenido les llegaría.
   const outside = seenOutside(now.acceso, ctx.user.email ?? "");
-  const siempre = !brought ? "Reemplaza un archivo de Drive que no se trajo a esta conversación." : outside ? "Reemplaza un archivo que puede ver gente de fuera de tu empresa." : null;
+  const de = ownerOf(now);
+  const siempre = !brought ? "Reemplaza un archivo de Drive que no se trajo a esta conversación." : outside ? "Reemplaza un archivo que puede ver gente de fuera de tu empresa." : de ? "Reemplaza un archivo que no es tuyo." : null;
   await mkdir(ctx.ws.scratchDir, { recursive: true, mode: 0o700 });
   const file = path.join(ctx.ws.scratchDir, `automatizacion-${randomUUID()}`);
   await writeFile(file, f.bytes, { mode: 0o600 });
   return {
     acciones: [{ op: "reemplazar", archivo: now.id, antes: now.nombre, nombre, base: now.md5, doc: { nombre, tipo: f.row.mediaType, file, sha: createHash("sha256").update(f.bytes).digest("hex") } }],
     lineas: [`Reemplazar el contenido de «${now.nombre}»${now.ruta ? `, en la carpeta «${now.ruta}»,` : ""} con «${f.row.name}» de esta conversación${nombre === now.nombre ? "" : ` y renombrarlo como «${nombre}»`}`],
-    avisos: ["Mismo enlace y permisos; Drive guarda la versión anterior en su historial.", ...(brought ? [] : [`No se trajo de Drive en esta conversación: se reemplaza lo que hay ahora${now.quien ? ` (lo guardó ${now.quien})` : ""}.`]), ...(outside ? [now.acceso ? "Lo puede ver gente de fuera de tu empresa." : "No se pudo leer con quién está compartido."] : [])],
+    avisos: ["Mismo enlace y permisos; Drive guarda la versión anterior en su historial.", ...(de ? [`«${now.nombre}» ${de}.`] : []), ...(brought ? [] : [`No se trajo de Drive en esta conversación: se reemplaza lo que hay ahora${now.quien ? ` (lo guardó ${now.quien})` : ""}.`]), ...(outside ? [now.acceso ? "Lo puede ver gente de fuera de tu empresa." : "No se pudo leer con quién está compartido."] : [])],
     siempre,
   };
 }
@@ -292,7 +298,7 @@ export async function runGoogleTool(name: string, input: Input, ctx: Ctx): Promi
   const text = (k: string) => (typeof input[k] === "string" ? (input[k] as string).trim() : "");
   try {
     if (name === "drive_traer") return await bring(text("enlace"), ctx);
-    const shape = (f: DriveFile) => ({ id: f.id, nombre: f.nombre, ...(f.ruta ? { ruta: f.ruta } : {}), carpeta: f.carpeta, tipo: f.tipo, enlace: f.enlace, version: f.version, modificado: f.modificado, ...(f.quien ? { quien: f.quien } : {}), puedeEditar: f.puedeEditar, puedeCompartir: f.puedeCompartir, ...(f.hijos ? { contiene: f.hijos } : {}), ...(f.hayMas ? { hayMas: "La carpeta tiene más de lo que se lista: busca por nombre dentro de ella." } : {}) });
+    const shape = (f: DriveFile) => ({ id: f.id, nombre: f.nombre, ...(f.ruta ? { ruta: f.ruta } : {}), carpeta: f.carpeta, tipo: f.tipo, enlace: f.enlace, version: f.version, modificado: f.modificado, ...(f.quien ? { quien: f.quien } : {}), deQuien: f.propio ? "de la persona" : (ownerOf(f) ?? "no se sabe"), acceso: f.puedeEditar ? "puede editar" : "solo lectura", puedeCompartir: f.puedeCompartir, ...(f.puedeCopiar === false ? { puedeCopiar: false } : {}), ...(f.hijos ? { contiene: f.hijos } : {}), ...(f.hayMas ? { hayMas: "La carpeta tiene más de lo que se lista: busca por nombre dentro de ella." } : {}) });
     const ruta = partsOf(text("nombre"));
     const desde = text("carpeta") || (ruta.length && isDriveRoot(ruta[0]) ? ROOT : "");
     const partes = ruta.length && isDriveRoot(ruta[0]) ? ruta.slice(1) : ruta;

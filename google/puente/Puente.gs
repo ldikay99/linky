@@ -507,7 +507,19 @@ function hojaLeer_(t) {
       filas.push(fila);
     }
   });
-  return { titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
+  return { protegidas: t.filas ? protegidas_(hoja) : undefined, titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
+}
+
+/** Lo que el dueño de la hoja protegió y esta persona no puede cambiar: cada zona, con lo que dejó libre dentro. */
+function protegidas_(hoja) {
+  var zona = function (r) { return { f: r.getRow(), c: r.getColumn(), h: r.getNumRows(), w: r.getNumColumns() }; };
+  try {
+    return hoja.getProtections(SpreadsheetApp.ProtectionType.SHEET).concat(hoja.getProtections(SpreadsheetApp.ProtectionType.RANGE)).filter(function (p) { return !p.isWarningOnly() && !p.canEdit(); }).slice(0, 200).map(function (p) {
+      var z = zona(p.getRange());
+      z.libres = p.getUnprotectedRanges().slice(0, 200).map(zona);
+      return z;
+    });
+  } catch (err) { return undefined; } // Sin poder verlas, Google las hace valer al escribir.
 }
 
 var ERROR_FORMULA = /^#(¡|¿)?(ERROR|NAME|NOMBRE|REF|N\/A|VALUE|VALOR|DIV|NUM)/i;
@@ -782,7 +794,7 @@ function excelRestaurar_(t) {
 
 // ------------------------------------------------------------------------------------------------------------- Drive
 
-var CAMPOS = 'id,name,mimeType,md5Checksum,size,parents,webViewLink,modifiedTime,version,trashed,capabilities(canEdit,canShare,canAddChildren),lastModifyingUser/displayName,appProperties';
+var CAMPOS = 'id,name,mimeType,md5Checksum,size,parents,webViewLink,modifiedTime,version,trashed,ownedByMe,driveId,owners(displayName,emailAddress),capabilities(canEdit,canShare,canAddChildren,canCopy),lastModifyingUser/displayName,appProperties';
 var ROL = { lector: 'reader', comentador: 'commenter', editor: 'writer' };
 var NIVEL = { reader: 1, commenter: 2, writer: 3, fileOrganizer: 4, organizer: 4, owner: 5 };
 
@@ -812,6 +824,11 @@ function archivo_(m, extra) {
     version: Number(m.version) || 0, modificado: m.modifiedTime || '', quien: m.lastModifyingUser && m.lastModifyingUser.displayName,
     puedeEditar: !!c.canEdit, puedeCompartir: !!c.canShare, puedeAgregar: !!c.canAddChildren
   };
+  if (c.canCopy !== undefined) r.puedeCopiar = !!c.canCopy;
+  // De quién es: de la persona, de quien se lo compartió o de una unidad compartida.
+  if (m.driveId) r.unidad = true;
+  else if (m.ownedByMe !== undefined) r.propio = !!m.ownedByMe;
+  if (!m.ownedByMe && (m.owners || [])[0]) r.dueno = m.owners[0].displayName || m.owners[0].emailAddress;
   if (m.md5Checksum) r.md5 = m.md5Checksum;
   if (m.size !== undefined) r.tamano = Number(m.size);
   Object.keys(extra || {}).forEach(function (k) { r[k] = extra[k]; });

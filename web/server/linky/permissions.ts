@@ -99,10 +99,24 @@ const RISK: Record<string, string> = {
   hoja_aplicar: "Cambia una hoja de cálculo que pueden usar otras personas.",
 };
 
+/** Lo que dejó dicho la vista previa de la hoja: se pregunta en cualquier modo. */
+function sheetAlways(preview: string | undefined): string | null {
+  try {
+    const { siempre } = JSON.parse(preview ?? "{}") as { siempre?: unknown };
+    return typeof siempre === "string" ? siempre : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Por qué hay que pedir permiso para esta escritura, o null si se aplica sin preguntar. */
 export async function askReason(mode: PermissionMode, tool: string, history: StoredHistory, backing: Backing): Promise<string | null> {
   if (backing.ask !== undefined) return mode === "total" && !backing.always ? null : backing.ask;
   if (deletes(tool, history)) return "Es un borrado.";
+  if (tool === "hoja_aplicar") {
+    const why = sheetAlways(history.previews.hoja_preparar);
+    if (why) return why;
+  }
   if (tool === "azure_manage_apply") {
     const risk = await manageRisk(backing);
     return risk && (risk.borra || mode !== "total") ? risk.why : null;

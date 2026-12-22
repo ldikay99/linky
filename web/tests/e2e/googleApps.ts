@@ -55,6 +55,8 @@ export async function startGoogleApps(app: () => FastifyInstance, { linky = LINK
     item: (f: { id: string; title: string; folder?: boolean; doc?: string; parents?: string[]; people?: string[]; readers?: string[]; mime?: string; owner?: string; /** Contenido en base64. */ bytes?: string; /** Un Doc de Google: su PDF, en base64. */ office?: string }) => call<void>("item", f),
     content: (o: { id: string }) => call<{ bytes?: string; previous: string[] }>("content", o),
     lists: () => call<number>("lists"),
+    /** Quién solo puede ver un archivo. */
+    readers: (x: { id: string; readers: string[] }) => call<void>("readers", x),
     look: (o: { id: string }) => call<{ title: string; parents: string[]; version: number; doc?: string; perms: Array<{ correo: string; rol: string; aviso: boolean }>; app: Record<string, string>; size: number; mime?: string }>("look", o),
     children: (o: { id: string }) => call<Array<{ id: string; title: string; mime?: string; size: number; bytes?: string }>>("children", o),
     /** Alguien cambia el archivo desde Google: su versión sube. */

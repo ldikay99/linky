@@ -124,7 +124,7 @@ describe.each(BACKENDS)("Excel guardado en Drive (%s)", (backend) => {
   });
 
   it("no edita si el archivo cambió desde la vista previa, en esas celdas o en otra parte, ni con permiso de solo lectura", async () => {
-    const { g, google, me, id, minutes } = await setup(backend, { readers: [ANA] });
+    const { g, google, me, id, minutes } = await setup(backend);
     const { sheets } = google;
     // Luis cambió la celda que Ana iba a cambiar.
     const p1 = await minutes(sheets.prepare(me, { hoja: id, cambios: [{ celda: "C6", valor: 2 }] }));
@@ -136,9 +136,11 @@ describe.each(BACKENDS)("Excel guardado en Drive (%s)", (backend) => {
     await g.driveSave(XID, b64(plan({ C6: 1, C5: 0 })), "Luis Gómez");
     expect(await minutes(sheets.apply(me, p2.id, p2.snapshotHash))).toMatchObject({ ok: false, text: expect.stringMatching(/Luis Gómez lo guardó en otra parte/) });
     expect((await g.drive(XID)).uploads).toBe(0);
-    // Ana puede ver el archivo pero no editarlo: el script no sube nada.
+    // Le quitaron la edición después de la vista previa: el script no sube nada, y otra vista previa lo dice de una vez.
     const p3 = await minutes(sheets.prepare(me, { hoja: id, cambios: [{ celda: "C6", valor: 2 }] }));
+    await g.readers({ id: XID, readers: [ANA] });
     expect(await minutes(sheets.apply(me, p3.id, p3.snapshotHash))).toMatchObject({ ok: false, text: expect.stringMatching(/puede ver este archivo, pero no editarlo/) });
+    await expect(minutes(sheets.prepare(me, { hoja: id, cambios: [{ celda: "C6", valor: 2 }] }))).rejects.toThrow(/pero no editarlo.*Pide permiso de edición/);
     expect((await g.drive(XID)).uploads).toBe(0);
     const view = await sheets.view(me);
     expect(view.cambios.slice(0, 3).map((c) => c.estado)).toEqual(["No se aplicó", "No se aplicó: la hoja cambió", "No se aplicó: la hoja cambió"]);

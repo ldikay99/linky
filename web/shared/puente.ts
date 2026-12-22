@@ -67,6 +67,7 @@ const row = z.union([
 
 const deliveries = z.array(z.object({ id: z.string().min(1).max(80), datos: z.unknown().optional(), error: z.object({ clase: text(30), texto: text(300) }).optional() })).max(20).default([]);
 
+const zone = z.object({ f: z.number().int(), c: z.number().int(), h: z.number().int(), w: z.number().int() });
 /** Una entrega del puente: los datos de una tarea o por qué no se pudo. */
 export const PuenteSchemas = {
   canje: z.object({ codigo: z.string().min(20).max(200), correo: z.string().trim().toLowerCase().max(320), version: z.number().int() }),
@@ -81,7 +82,8 @@ export const PuenteSchemas = {
     idioma: text(20),
     pestanas: z.array(z.object({ gid: z.number().int().nonnegative(), nombre: text(200), filas: z.number().int().nonnegative(), columnas: z.number().int().nonnegative(), muestra: z.array(z.array(text(300)).max(200)).max(15) })).max(60),
   }),
-  hojaLeer: z.object({ titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
+  /** `protegidas`: zonas que el dueño protegió y la persona no puede cambiar (`libres`: lo que sí, dentro de ellas). */
+  hojaLeer: z.object({ protegidas: z.array(zone.extend({ libres: z.array(zone).max(200) })).max(200).optional(), titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
   /** Crear, renombrar o borrar una pestaña (solo el líder, en la hoja del plan del área). */
   pestana: z.object({ gid: z.number().int().nonnegative(), nombre: text(200), borrada: z.boolean().optional() }),
   hojaCambio: z.object({ estado: z.enum(["hecha", "cambio", "rechazada", "incierta", "sin_aplicar", "distinta"]), motivo: text(400).optional(), celdas: z.array(text(12)).max(200).optional() }),
@@ -118,6 +120,11 @@ const driveFile = z.object({
   puedeEditar: z.boolean().default(false),
   puedeCompartir: z.boolean().default(false),
   puedeAgregar: z.boolean().default(false),
+  puedeCopiar: z.boolean().optional(),
+  /** De quién es: de la persona (`propio`), de otra (`dueno`) o de una unidad compartida. Sin ellos, no se sabe. */
+  propio: z.boolean().optional(),
+  dueno: text(320).optional(),
+  unidad: z.boolean().optional(),
   ya: z.boolean().optional(),
   md5: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   /** Lo que tiene una carpeta; `hayMas`: tiene más. */
@@ -148,6 +155,14 @@ export const DriveSchemas = {
   enviado: z.object({ id: text(100), hilo: text(100), de: text(320).default(""), ya: z.boolean().optional() }),
 };
 export type DriveFile = z.infer<typeof driveFile>;
+/** De quién es, si no es de la persona. */
+export const ownerOf = (f: Pick<DriveFile, "propio" | "dueno" | "unidad">): string | null =>
+  f.unidad ? "está en una unidad compartida" : f.propio === false ? (f.dueno ? `es de ${f.dueno}` : "es de otra persona") : null;
+/** Por qué no se puede (`que`: «editarlo», «moverlo»…) y de quién es, para saber a quién pedírselo. */
+export const cannot = (f: Pick<DriveFile, "nombre" | "propio" | "dueno" | "unidad">, que: string) => {
+  const de = ownerOf(f);
+  return `Puedes ver «${f.nombre}», pero no ${que}${de ? `: ${de}` : ""}.`;
+};
 export type SheetRead = z.infer<typeof PuenteSchemas.hojaLeer>;
 export type SheetReadRow = Extract<SheetRead["filas"][number], { h: string }>;
 export type RawValue = z.infer<typeof raw>;
@@ -158,7 +173,7 @@ export type RawValue = z.infer<typeof raw>;
 export type SheetLimit = { tipo: "todo" } | { tipo: "filas"; columna: string; valor: string };
 export type SheetTab = { gid: number; nombre: string; encabezado: number; columnas: string[]; filas: number };
 /** `excel`: un archivo .xlsx guardado en Drive; se edita en su sitio, como nueva versión del mismo archivo. */
-export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[]; excel?: boolean; /** Es la hoja del plan de trabajo del área. */ plan?: PlanBody };
+export type SheetBody = { archivo: string; titulo: string; pestanas: SheetTab[]; excel?: boolean; /** La vinculó el chat por su enlace, no la persona en Conectores. */ sola?: boolean; /** Es la hoja del plan de trabajo del área. */ plan?: PlanBody };
 /** `plan`: la pestaña es la de la persona en el plan del área, con su formato. */
 export type SheetShareBody = { archivo: string; titulo: string; pestana: SheetTab; limite: SheetLimit; excel?: boolean; plan?: PlanFormat };
 
@@ -177,7 +192,8 @@ export type SheetView = {
 };
 export type SheetChange = { id: string; hoja: string; pestana: string; estado: string; detalle: string[]; motivo?: string; creado: number; deshacer: boolean; /** No se supo si quedó: la persona mira la hoja y lo dice. */ porConfirmar: boolean; /** Excel de Drive: lo que cambió de verdad, leído otra vez del archivo después de subirlo. */ verificado?: string[] };
 export type SheetsView = { hojas: SheetView[]; cambios: SheetChange[]; equipo: Array<{ id: string; nombre: string }>; conectado: boolean };
-export type SheetPreview = { id: string; snapshotHash: string; resumen: string[]; avisos: string[] };
+/** `siempre`: por qué se pregunta en cualquier modo. */
+export type SheetPreview = { id: string; snapshotHash: string; resumen: string[]; avisos: string[]; siempre?: string };
 
 const gid = z.number({ error: MSG.invalid }).int().nonnegative();
 export const SheetSchemas = {
@@ -204,6 +220,12 @@ export const SheetSchemas = {
   /** Desde ripor.co: solo las cookies de su sesión. */
   riporHandOff: z.object({ codigo: z.string().min(20).max(200), sesion: z.string().min(20).max(20_000) }),
 };
+
+/** Si lo puede ver alguien de fuera de la empresa de la persona (otro dominio o cualquiera con el enlace), o no se sabe. */
+export function seenOutside(acceso: string[] | undefined, email: string): boolean {
+  const own = email.split("@").at(-1)!.toLowerCase();
+  return !acceso || !own || acceso.some((x) => x.split("@").at(-1)!.toLowerCase() !== own);
+}
 
 /** La raíz del Drive de la persona, como la nombra la gente. */
 export const isDriveRoot = (s: string) => /^(ra[ií]z|root|(la )?ra[ií]z de (mi )?(drive|unidad)|mi (unidad|drive)|my drive)$/i.test(s.normalize("NFC").replace(/\s+/g, " ").trim());

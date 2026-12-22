@@ -12,7 +12,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { HOURS_STATE_LABEL, type HoursPerson, type TeamHours } from "../../shared/hours.js";
 import type { AzureDetail, AzureRow } from "../../shared/protocol.js";
-import { driveIdOf, type DriveFile } from "../../shared/puente.js";
+import { cannot, driveIdOf, type DriveFile } from "../../shared/puente.js";
 import { roleCan } from "../../shared/roles.js";
 import { DRIVE_ROLE_LABEL, LINKY_DOC_LABEL, fillFlow, fillItem, usesItem, type AutomationStep, type LinkyDoc } from "../../shared/work.js";
 import { buildDocument } from "../documents/build.js";
@@ -61,6 +61,9 @@ const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const safeName = (s: string) => s.replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
 const fileLine = (f: Pick<DriveFile, "nombre">) => `«${f.nombre}»`;
+const canAdd = (f: DriveFile) => {
+  if (!f.puedeAgregar) throw expected(cannot(f, "agregarle archivos"), 409);
+};
 const sha = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 const strip = (html: string) => html.replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|li)>/gi, "\n").replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\n{3,}/g, "\n\n").trim();
 
@@ -228,6 +231,8 @@ export function googleWork(deps: GoogleDeps) {
           const to = s.carpeta ? await folder(s.carpeta, r) : null;
           const nombre = fillAll(s.nombre, flow, r).trim() || (from ? `Copia de ${from.nombre}` : "Copia");
           const reemplazos = s.tipo === "drive_crear" ? s.reemplazos.map((x) => ({ buscar: x.buscar, poner: fillAll(x.poner, flow, r) })) : [];
+          if (from?.puedeCopiar === false) throw expected(cannot(from, "copiarlo"), 409);
+          if (to) canAdd(to);
           if (from?.carpeta) throw expected(`«${from.nombre}» es una carpeta: se copian archivos.`, 400);
           out.lineas.push(`Crear «${nombre}» copiando ${from ? fileLine(from) : later}${to ? ` en la carpeta ${fileLine(to)}` : ""}${reemplazos.length ? `, con ${reemplazos.map((x) => `«${x.buscar}» → «${x.poner}»`).join(", ")}` : ""}`);
           if (from) out.acciones.push({ op: "copiar", archivo: from.id, origen: from.nombre, nombre, ...(to ? { carpeta: to.id } : {}), reemplazos, clave: o.key(r?.id ?? "uno"), ...(r ? { item: r.id } : {}) });
@@ -242,6 +247,8 @@ export function googleWork(deps: GoogleDeps) {
             out.avisos.push(`${fileLine(f)} ya está en ${fileLine(to)}.`);
             continue;
           }
+          if (f && !f.puedeEditar) throw expected(cannot(f, "moverlo"), 409);
+          if (to) canAdd(to);
           out.lineas.push(`Mover ${f ? fileLine(f) : later} a la carpeta ${to ? fileLine(to) : "del paso anterior"}`);
           if (f && to) out.acciones.push({ op: "mover", archivo: f.id, nombre: f.nombre, carpeta: to.id, antes: f.padres, ...(r ? { item: r.id } : {}) });
         }
@@ -255,6 +262,7 @@ export function googleWork(deps: GoogleDeps) {
             out.avisos.push(`${fileLine(f)} ya se llama así.`);
             continue;
           }
+          if (f && !f.puedeEditar) throw expected(cannot(f, "renombrarlo"), 409);
           out.lineas.push(`Renombrar ${f ? fileLine(f) : later} como «${nombre}»`);
           if (f) out.acciones.push({ op: "renombrar", archivo: f.id, antes: f.nombre, nombre, ...(r ? { item: r.id } : {}) });
         }
@@ -268,6 +276,7 @@ export function googleWork(deps: GoogleDeps) {
             out.avisos.push("No había con quién compartir.");
             continue;
           }
+          if (f && !f.puedeCompartir) throw expected(cannot(f, "compartirlo"), 409);
           out.lineas.push(`Compartir ${f ? fileLine(f) : later} con ${who.correos.join(", ")} (${DRIVE_ROLE_LABEL[s.rol]})${s.avisar ? ", con aviso por correo" : ""}`);
           if (who.fuera.length) out.siempre = `Comparte fuera de tu equipo: ${who.fuera.join(", ")}.`;
           if (f) out.acciones.push({ op: "compartir", archivo: f.id, nombre: f.nombre, personas: who.correos.map((correo) => ({ correo, rol: s.rol })), avisar: s.avisar, ...(r ? { item: r.id } : {}) });
@@ -290,7 +299,7 @@ export function googleWork(deps: GoogleDeps) {
             continue;
           }
           if (!to) throw expected("Falta la carpeta de Drive donde subirlo.", 400);
-          if (!to.puedeAgregar) throw expected(`No puedes agregar archivos en la carpeta ${fileLine(to)}.`, 409);
+          canAdd(to);
           const made = await makeDoc(user, s.documento, s.formato, nombre, r);
           out.lineas.push(`Subir «${made.doc.nombre}» a la carpeta ${fileLine(to)}: ${made.resumen}`);
           out.acciones.push({ op: "subir", carpeta: to.id, doc: made.doc, clave: o.key(r?.id ?? "uno"), ...(r ? { item: r.id } : {}) });
@@ -301,6 +310,7 @@ export function googleWork(deps: GoogleDeps) {
         for (const r of each([s.padre, s.nombre])) {
           const parent = await folder(s.padre, r);
           const nombre = fillAll(s.nombre, flow, r).trim();
+          if (parent) canAdd(parent);
           out.lineas.push(`Crear la carpeta «${nombre}» en ${parent ? fileLine(parent) : "la carpeta del paso anterior"} (si ya existe, usa esa)`);
           if (parent) out.acciones.push({ op: "carpeta", padre: parent.id, nombre, clave: o.key(r?.id ?? "uno"), ...(r ? { item: r.id } : {}) });
         }
@@ -462,7 +472,7 @@ export function googleWork(deps: GoogleDeps) {
     if (!id) throw expected("Di la carpeta de Drive (su enlace).", 400);
     const f = await drive().info(user, id);
     if (!f.carpeta) throw expected(`«${f.nombre}» no es una carpeta: pega el enlace de una carpeta de Drive.`, 400);
-    if (!f.puedeAgregar) throw expected(`No puedes agregar archivos en la carpeta ${fileLine(f)}.`, 409);
+    canAdd(f);
     return f;
   }
 

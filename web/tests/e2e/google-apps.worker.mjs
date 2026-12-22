@@ -54,7 +54,7 @@ function save(f, bytes, by) { f.xlsx = Buffer.from(bytes); f.revisions.push({ id
 const ymd = (d) => new Date(d.getTime() - 5 * 3600_000).toISOString();
 
 class Sheet {
-  constructor(book, s) { Object.assign(this, { book, gid: s.gid, name: s.name, rows: s.maxRows ?? 1000, cols: s.maxCols ?? 26, cells: new Map(), merges: s.merges ?? [], reject: s.reject ?? {}, locked: s.locked ?? [], formats: s.formats ?? {}, conditional: s.conditional ?? [] });
+  constructor(book, s) { Object.assign(this, { book, gid: s.gid, name: s.name, rows: s.maxRows ?? 1000, cols: s.maxCols ?? 26, cells: new Map(), merges: s.merges ?? [], reject: s.reject ?? {}, locked: s.locked ?? [], closed: s.closed ?? [], formats: s.formats ?? {}, conditional: s.conditional ?? [] });
     (s.data ?? []).forEach((r, i) => r.forEach((v, j) => v !== null && v !== "" && this.put(i + 1, j + 1, v))); }
   put(f, c, v) { this.book.version = (this.book.version ?? 1) + 1; this.cells.set(`${f}:${c}`, typeof v === "string" && v.startsWith("=") ? { formula: v } : { v: typeof v === "object" && v.fecha ? new Date(`${v.fecha}T05:00:00Z`) : v }); }
   raw(f, c) { const x = this.cells.get(`${f}:${c}`); return x ? (x.formula ? this.calc(x.formula) : x.v) : ""; }
@@ -115,6 +115,8 @@ const sheetApi = (s) => ({
   deleteRows: (start, n) => s.deleteRows(start, n),
   setName: (name) => { s.name = name; return sheetApi(s); },
   copyTo: (book) => { const b = book.__b; const gid = Math.max(...b.sheets.map((x) => x.gid)) + 1000; const copy = new Sheet(b, { gid, name: `Copia de ${s.name}`, maxRows: s.rows, maxCols: s.cols, merges: [...s.merges], formats: s.formats, conditional: s.conditional }); copy.cells = new Map([...s.cells].map(([k, v]) => [k, { ...v }])); b.sheets.push(copy); return sheetApi(copy); },
+  // `closed`: zonas que el dueño protegió; `open`: lo que dejó libre dentro.
+  getProtections: (type) => (type === "RANGE" ? s.closed : []).map((p) => { const at = (ref) => { const [a, b = a] = ref.split(":").map(cellAt); return range(s, a[0], a[1], b[0] - a[0] + 1, b[1] - a[1] + 1); }; return { isWarningOnly: () => Boolean(p.warn), canEdit: () => false, getRange: () => at(p.at), getUnprotectedRanges: () => (p.open ?? []).map(at) }; }),
   getSheetId: () => s.gid, getName: () => s.name, getType: () => "GRID", getLastRow: () => s.last(0), getLastColumn: () => s.last(1), getMaxRows: () => s.rows, getMaxColumns: () => s.cols,
   getRange: (f, c, h = 1, w = 1) => { if (f < 1 || c < 1 || f + h - 1 > s.rows || c + w - 1 > s.cols) throw new Error("Las coordenadas del intervalo están fuera de las dimensiones de la hoja."); return range(s, f, c, h, w); },
 });
@@ -133,7 +135,7 @@ function meta(id, f, email) {
   const last = f.revisions?.at(-1);
   return {
     id, name: f.title, mimeType: mimeOf(f), parents: f.parents ?? [], webViewLink: `https://drive.google.com/open?id=${id}`, modifiedTime: f.modified ?? "2026-01-01T00:00:00Z", version: String(f.version ?? 1), trashed: false,
-    capabilities: { canEdit: edit, canShare: edit && !f.noShare, canAddChildren: edit && Boolean(f.folder) }, lastModifyingUser: { displayName: f.by ?? last?.by ?? "Persona Simulada" }, appProperties: f.app ?? {},
+    capabilities: { canEdit: edit, canShare: edit && !f.noShare, canAddChildren: edit && Boolean(f.folder), canCopy: !f.noCopy }, ownedByMe: (f.owner ?? email) === email, owners: [{ displayName: f.owner ?? email, emailAddress: f.owner ?? email }], lastModifyingUser: { displayName: f.by ?? last?.by ?? "Persona Simulada" }, appProperties: f.app ?? {},
     ...(f.xlsx ? { md5Checksum: last.md5, size: String(f.xlsx.length), headRevisionId: last.id } : f.bytes ? { md5Checksum: md5(f.bytes), size: String(f.bytes.length) } : {}),
   };
 }
@@ -251,6 +253,7 @@ function person(email) {
     HtmlService: { createHtmlOutput: (html) => { const o = { html, setTitle: () => o, addMetaTag: () => o, setXFrameOptionsMode: (m) => ((o.frame = m), o) }; return o; }, XFrameOptionsMode: { ALLOWALL: "ALLOWALL" } },
     SpreadsheetApp: {
       flush: () => undefined,
+      ProtectionType: { SHEET: "SHEET", RANGE: "RANGE" },
       CopyPasteType: { PASTE_FORMAT: "PASTE_FORMAT" },
       openById: (id) => {
         denied("SpreadsheetApp");
@@ -309,13 +312,14 @@ function person(email) {
 
 const strip = (html) => html.replace(/<[^>]+>/g, " ").replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n))).replace(/\s+/g, " ").trim();
 const ops = {
-  file: ({ id, title, sheets, people, excel, xlsx, readers, mime }) => { const b = { title, people, excel, readers, mime, revisions: [] }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); if (xlsx) save(b, Buffer.from(xlsx, "base64"), "Persona Líder"); world.files[id] = b; },
+  file: ({ id, title, sheets, people, excel, xlsx, readers, mime, owner }) => { const b = { title, people, excel, readers, mime, owner, revisions: [] }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); if (xlsx) save(b, Buffer.from(xlsx, "base64"), "Persona Líder"); world.files[id] = b; },
   // Un Excel en Drive: lo que tiene ahora y sus versiones; otra persona lo guarda; Drive guarda otra cosa en la siguiente subida.
   /** Un archivo o una carpeta de Drive (los Docs llevan su texto). */
   item: ({ id, title, folder, doc, parents, people, readers, mime, owner, bytes, office }) => { world.files[id] = { title, folder: Boolean(folder), doc, parents: parents ?? [], people, readers, mime, owner, perms: [], revisions: [], version: 1, ...(bytes ? { bytes: Buffer.from(bytes, "base64") } : {}), ...(office ? { office: Buffer.from(office, "base64") } : {}) }; },
   /** El contenido de un archivo de Drive, lo que tuvo antes y cuántas búsquedas van. */
   content: ({ id }) => { const f = world.files[id]; return { bytes: f.bytes?.toString("base64"), previous: (f.previous ?? []).map((b) => Buffer.from(b).toString("base64")) }; },
   lists: () => world.lists ?? 0,
+  readers: ({ id, readers }) => { world.files[id].readers = readers; },
   /** Cómo quedó un archivo de Drive (sin los bytes). */
   look: ({ id }) => { const f = world.files[id]; return f && { title: f.title, parents: f.parents ?? [], version: f.version ?? 1, doc: f.doc, perms: (f.perms ?? []).map((x) => ({ correo: x.emailAddress, rol: x.role, aviso: x.aviso })), app: f.app ?? {}, size: f.bytes?.length ?? 0, mime: f.mime }; },
   /** Lo que hay en una carpeta. */

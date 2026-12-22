@@ -5,7 +5,7 @@
  */
 import { createHash } from "node:crypto";
 import { MSG } from "../../shared/messages.js";
-import { PUENTE, PuenteSchemas, columnName, parseCell, sheetIdOf, type RawValue, type SheetBody, type SheetChange, type SheetLimit, type SheetPreview, type SheetRead, type SheetReadRow, type SheetShareBody, type SheetTab, type SheetView, type SheetsView } from "../../shared/puente.js";
+import { DriveSchemas, PUENTE, PuenteSchemas, cannot, columnName, ownerOf, parseCell, seenOutside, sheetIdOf, type DriveFile, type RawValue, type SheetBody, type SheetChange, type SheetLimit, type SheetPreview, type SheetRead, type SheetReadRow, type SheetShareBody, type SheetTab, type SheetView, type SheetsView } from "../../shared/puente.js";
 import { suggestPlan as suggestFrom, type PlanFormat, type PlanSuggestion, type PlanTabAction } from "../../shared/plan.js";
 import { leadsTeam, roleCan } from "../../shared/roles.js";
 import { todayYmd } from "../../../agent/lib/planning/dates.js";
@@ -28,7 +28,7 @@ type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; des
  */
 export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string; /** Filas nuevas (plan del área), de abajo hacia arriba, después de escribir las celdas. */ insertar?: PlanInsert[] };
 /** `plan`: la pestaña es la de la persona en el plan del área (o la propia del líder en su plan). */
-type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit; plan?: PlanFormat }>; planDe?: { personas: Array<{ persona: string; gid: number }>; formato: PlanFormat } };
+type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; sola?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit; plan?: PlanFormat }>; planDe?: { personas: Array<{ persona: string; gid: number }>; formato: PlanFormat } };
 /** `exacto`: al deshacer, el valor tal como estaba (un texto «5» no se vuelve número). */
 export type CellInput = { celda: string; valor?: unknown; formula?: string; exacto?: { tipo: CellValue["tipo"]; valor: RawValue } };
 
@@ -95,6 +95,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
         archivo: s.body.archivo,
         titulo: s.body.titulo,
         ...(s.body.excel ? { excel: true } : {}),
+        ...(s.body.sola ? { sola: true } : {}),
         ...(plan ? { planDe: plan } : {}),
         pestanas: s.body.pestanas.map((p) => ({ ...p, limite: { tipo: "todo" as const }, ...(mine?.gid === p.gid ? { plan: plan!.formato, encabezado: plan!.formato.encabezado } : {}) })),
       };
@@ -123,7 +124,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     if (!all.length) throw expected("No hay hojas vinculadas. Se vinculan con su enlace en Conectores › Google › Hojas de cálculo.", 404);
     const id = sheetIdOf(hoja)?.id;
     const q = plain(hoja);
-    const sheet = all.find((s) => s.id === hoja || s.archivo === id) ?? all.find((s) => plain(s.titulo) === q) ?? (q ? all.find((s) => plain(s.titulo).includes(q)) : all.length === 1 ? all[0] : undefined);
+    const sheet = all.find((s) => s.id === hoja || s.archivo === (id ?? hoja.trim())) ?? all.find((s) => plain(s.titulo) === q) ?? (q ? all.find((s) => plain(s.titulo).includes(q)) : all.length === 1 ? all[0] : undefined);
     if (!sheet) throw expected(`No hay una hoja vinculada que se llame así. Las que hay: ${all.map((s) => s.titulo).join(", ")}.`, 404);
     const t = plain(pestana ?? "");
     const tab = t ? (sheet.pestanas.find((p) => plain(p.nombre) === t) ?? sheet.pestanas.find((p) => plain(p.nombre).includes(t))) : sheet.pestanas.length === 1 ? sheet.pestanas[0] : undefined;
@@ -131,7 +132,14 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     return { sheet, tab };
   }
 
-  async function link(user: UserRow, enlace: string): Promise<SheetView> {
+  /** El chat recibió el enlace (o el id) de una hoja que la persona no ha vinculado: se vincula con su permiso de Google. */
+  async function reach(user: UserRow, hoja: string): Promise<void> {
+    const id = sheetIdOf(hoja)?.id ?? (/^[\w-]{25,100}$/.test(hoja.trim()) ? hoja.trim() : null);
+    if (!id || (await access(user)).some((s) => s.archivo === id || s.id === id)) return;
+    await link(user, sheetIdOf(hoja) ? hoja : `https://docs.google.com/spreadsheets/d/${id}/edit`, true);
+  }
+
+  async function link(user: UserRow, enlace: string, sola = false): Promise<SheetView> {
     const ref = sheetIdOf(enlace);
     if (!ref) throw expected(MSG.sheetLink, 400);
     // Un Excel guardado en Drive se edita en su sitio; un enlace de Drive puede ser también de una hoja de Google.
@@ -144,6 +152,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       archivo: ref.id,
       titulo: info.titulo,
       ...(isExcel ? { excel: true } : {}),
+      ...(sola ? { sola: true } : {}),
       pestanas: info.pestanas.map((p) => {
         const encabezado = headerRow(p.muestra);
         return { gid: p.gid, nombre: p.nombre, encabezado, columnas: encabezado ? p.muestra[encabezado - 1] : [], filas: p.filas };
@@ -351,10 +360,17 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       return { ...at, valor: String(v.valor).slice(0, 300) };
     });
     const anchors = insertar.flatMap((x) => [x.despues, x.despues + 1, ...x.filas.map((y) => y.como)]);
+    const file = fileInfo(user, sheet.archivo, signal);
     const r = await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f), ...anchors])] }, signal);
     const rows = new Map(r.filas.map((x) => [x.n, x]));
     const header = (c: number) => r.encabezados[c - 1]?.trim() ?? "";
     const { limite } = tab;
+    // Compartida solo para ver o con celdas protegidas: se dice antes de mostrar una tarjeta que no se podría cumplir.
+    const info = await file;
+    if (info && !info.puedeEditar) throw expected(`${cannot(info, "editarlo")} Pide permiso de edición a quien lo compartió, o haz el cambio en una copia tuya.`, 403);
+    const inside = (z: { f: number; c: number; h: number; w: number }, f: number, c: number) => f >= z.f && f < z.f + z.h && c >= z.c && c < z.c + z.w;
+    const closed = list.filter((x) => r.protegidas?.some((z) => inside(z, x.f, x.c) && !z.libres.some((l) => inside(l, x.f, x.c)))).map((x) => `${columnName(x.c)}${x.f}`);
+    if (closed.length) throw expected(`En «${r.pestana}» ${closed.length === 1 ? `la celda ${closed[0]} está protegida` : `las celdas ${closed.slice(0, 10).join(", ")} están protegidas`}: solo las cambia quien autorizó el dueño de la hoja${info?.dueno ? ` (${info.dueno})` : ""}.`, 403);
     for (const v of checks) {
       const row = rows.get(v.f);
       const a1 = `${columnName(v.c)}${v.f}`;
@@ -395,6 +411,11 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       resumen.push(`${x.filas.length === 1 ? "Fila nueva" : `${x.filas.length} filas nuevas`} después de la ${x.despues}, con el formato y las fórmulas de la ${[...new Set(x.filas.map((y) => y.como))].join(" y la ")}: ${lines.join(" | ")}`);
     }
     if (!celdas.length && !insertar.length) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
+    const de = info && ownerOf(info);
+    if (de) avisos.push(`La hoja ${de}; el cambio lo ven quienes la tienen compartida.`);
+    // Una hoja que vinculó el chat por su enlace: si no es de la persona, la ve gente de fuera o no se sabe, se pregunta en cualquier modo.
+    const why = de ? `La hoja ${de}.` : !info?.acceso ? "No se sabe con quién está compartida la hoja." : seenOutside(info.acceso, user.email ?? "") ? "La ve gente de fuera de tu empresa." : undefined;
+    const siempre = sheet.sola ? why : undefined;
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
     const change: Change = {
       archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas),
@@ -406,8 +427,12 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       ...(insertar.length ? { insertar } : {}),
     };
     const id = await store.addGoogleTask(user.id, "hoja_aplicar", "propuesta", change);
-    return { id, snapshotHash: hashOf(change), resumen: [`${sheet.excel ? "Excel en Drive" : "Hoja"} «${r.titulo}», pestaña «${r.pestana}»`, ...resumen, ...checks.map((v) => `Comprobado: ${columnName(v.c)}${v.f} dice «${v.valor}»`)], avisos: [...avisos, ...(sheet.excel ? ["Se guarda como versión nueva del mismo archivo en Drive; antes y después se compara celda por celda."] : [])] };
+    return { id, snapshotHash: hashOf(change), resumen: [`${sheet.excel ? "Excel en Drive" : "Hoja"} «${r.titulo}», pestaña «${r.pestana}»`, ...resumen, ...checks.map((v) => `Comprobado: ${columnName(v.c)}${v.f} dice «${v.valor}»`)], avisos: [...avisos, ...(sheet.excel ? ["Se guarda como versión nueva del mismo archivo en Drive; antes y después se compara celda por celda."] : [])], ...(siempre ? { siempre } : {}) };
   }
+
+  /** Qué puede hacer la persona con el archivo, de quién es y quién lo ve. undefined: no se pudo saber (un puente anterior o sin Drive). */
+  const fileInfo = (user: UserRow, archivo: string, signal?: AbortSignal): Promise<DriveFile | undefined> =>
+    puente.ask(user, "hoja_leer", { op: "drive_info", archivo, ruta: true }, signal).then((v) => DriveSchemas.archivo.parse(v)).catch(() => undefined);
 
   /**
    * Vista previa de filas nuevas al final de una pestaña: cada una, columna (letra o título) por valor. En una pestaña compartida por
@@ -531,5 +556,5 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     return s ? { archivo: s.archivo, titulo: s.titulo } : null;
   }
 
-  return { view, link, confirm, setShares, read, prepare, prepareAppend, copyTab, fileOf, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
+  return { view, link, reach, confirm, setShares, read, prepare, prepareAppend, copyTab, fileOf, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
 }

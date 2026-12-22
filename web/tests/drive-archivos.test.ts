@@ -8,8 +8,11 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { runDocumentTool } from "../server/documents/index.js";
 import { readXlsx } from "../server/files/extract/office.js";
 import { createFiles } from "../server/files/files.js";
-import { applyGoogle, googleCard, runGoogleTool, seenOutside } from "../server/linky/googleTools.js";
+import { applyGoogle, googleCard, runGoogleTool } from "../server/linky/googleTools.js";
+import { askReason } from "../server/linky/permissions.js";
+import { runSheetTool } from "../server/linky/sheetTools.js";
 import type { Google } from "../server/puente/index.js";
+import { seenOutside } from "../shared/puente.js";
 import type { Work } from "../server/work/index.js";
 import { pdfOf } from "./archivos-fixtures.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
@@ -219,6 +222,57 @@ describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
     await s.g.item({ id: zip, title: "todo.zip", mime: "application/zip", parents: [DIA], bytes: Buffer.from([0x50, 0x4b, 5, 6, ...Array(18).fill(0)]).toString("base64") });
     const no = await s.call("drive_traer", { enlace: link(zip) });
     expect(no).toMatchObject({ ok: false, text: expect.stringMatching(/comprimido|zip/i) });
+  });
+
+  it("con el enlace basta para cambiar una hoja; de otra persona, dice de quién es y pregunta; de solo lectura o protegida, lo dice antes de la tarjeta", async () => {
+    const s = await setup(backend);
+    const sheets = s.google().sheets;
+    const ctx = { ...s.ctx, sheets, history: { messages: [], previews: {} } as never };
+    const url = (id: string) => `https://docs.google.com/spreadsheets/d/${id}/edit`;
+    const data = [["Tarea", "Horas", "Estado"], ["Tablero", 4, "Pendiente"], ["Reporte", 3, "Pendiente"]];
+    const hoja = (id: string, title: string, o: object = {}) => s.g.file({ id, title, people: [ANA], sheets: [{ gid: 0, name: "Avance", data, ...(o as { closed?: unknown }).closed ? { closed: (o as { closed: unknown }).closed } : {} }], ...o } as never);
+    const MIA = "1HojaPropiaDeAnaSinVincular0123456789abcdefg", DE_LUIS = "1HojaDeLuisConEdicion0123456789abcdefghijkl", VER = "1HojaDeLuisSoloLectura0123456789abcdefghijk", CERRADA = "1HojaDeLuisConCeldas0123456789abcdefghijklm";
+    await hoja(MIA, "Avance mío");
+    await hoja(DE_LUIS, "Avance de Luis", { owner: "luis@empresa.co" });
+    await hoja(VER, "Tablero oficial", { owner: "luis@empresa.co", readers: [ANA] });
+    await hoja(CERRADA, "Horas del área", { owner: "luis@empresa.co", closed: [{ at: "A1:C3", open: ["C2:C3"] }, { at: "C3", warn: true }] });
+    const put = (id: string, celda: string, valor: unknown) => s.minutes(runSheetTool("hoja_preparar", { hoja: url(id), cambios: [{ celda, valor }] }, ctx));
+
+    // Propia: con el enlace, sin vincularla antes; en Acceso total no pregunta.
+    const mia = await put(MIA, "C3", "Terminado");
+    expect(mia.ok, mia.text).toBe(true);
+    const p = JSON.parse(mia.text);
+    expect(p.siempre).toBeUndefined();
+    const why = (text: string) => askReason("total", "hoja_aplicar", { messages: [], previews: { hoja_preparar: text } } as never, {});
+    expect(await why(mia.text)).toBeNull();
+    expect(await s.minutes(sheets.apply(s.ctx.user, p.id, p.snapshotHash))).toMatchObject({ ok: true });
+    expect((await s.g.read(MIA, 0)).cells).toMatchObject({ C3: "Terminado", B3: 3 });
+
+    // De otra persona, con edición: se puede, pero dice de quién es y pregunta en cualquier modo.
+    const luis = await put(DE_LUIS, "B3", 5);
+    expect(luis.ok, luis.text).toBe(true);
+    expect(JSON.parse(luis.text).mostrarAlUsuario).toContainEqual(expect.stringMatching(/La hoja es de luis@empresa\.co/));
+    expect(await why(luis.text)).toMatch(/es de luis@empresa\.co/);
+
+    // Solo lectura: se lee, pero no se propone el cambio; se dice de quién es.
+    expect((await s.minutes(runSheetTool("hoja_leer", { hoja: url(VER) }, ctx))).text).toContain("Tablero");
+    expect(await put(VER, "B3", 5)).toMatchObject({ ok: false, text: expect.stringMatching(/Puedes ver «Tablero oficial», pero no editarlo: es de luis@empresa\.co\. Pide permiso de edición/) });
+
+    // Celdas que el dueño protegió: no; las que dejó libres, sí.
+    expect(await put(CERRADA, "B3", 5)).toMatchObject({ ok: false, text: expect.stringMatching(/la celda B3 está protegida.*luis@empresa\.co/) });
+    expect((await put(CERRADA, "C3", "Listo")).ok).toBe(true);
+
+    // Lo mismo con archivos y carpetas: qué se puede y de quién es, y sin tarjeta para lo que Google no dejaría.
+    expect(await s.json("drive_archivo", { enlace: url(VER) })).toMatchObject({ acceso: "solo lectura", deQuien: "es de luis@empresa.co" });
+    expect(await s.json("drive_archivo", { enlace: url(MIA) })).toMatchObject({ acceso: "puede editar", deQuien: "de la persona" });
+    const AJENA = "1CarpetaDeLuisSoloLectura0123456789abcdefg";
+    await s.g.item({ id: AJENA, title: "Oficiales", folder: true, owner: "luis@empresa.co", readers: [ANA] });
+    const card = (input: Record<string, unknown>) => s.minutes(googleCard("drive_hacer", input, s.ctx));
+    expect((await card({ accion: "renombrar", archivo: url(VER), nombre: "Otro" })).blocked).toMatch(/pero no renombrarlo: es de luis/);
+    expect((await card({ accion: "mover", archivo: url(MIA), carpeta: link(AJENA) })).blocked).toMatch(/«Oficiales», pero no agregarle archivos/);
+    expect((await card({ accion: "carpeta", carpeta: link(AJENA), nombre: "Nueva" })).blocked).toMatch(/no agregarle archivos/);
+    expect((await card({ accion: "renombrar", archivo: url(DE_LUIS), nombre: "Otro" })).backing).toMatchObject({ always: true });
+    expect((await card({ accion: "renombrar", archivo: url(MIA), nombre: "Otro" })).backing?.always).toBeFalsy();
   });
 
   it("una hoja de Google llega como Excel con los valores de cada pestaña", async () => {

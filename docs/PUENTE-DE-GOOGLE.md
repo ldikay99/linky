@@ -226,6 +226,19 @@ Con un puente de una versión anterior, Linky no lo intenta y pide publicar la v
 archivos y publica una versión nueva (ver **Una versión nueva** arriba), y cada persona pulsa **Volver a conectar Google** y acepta los
 permisos nuevos (`gmail.send` y `documents`).
 
+### Propio, compartido o de solo lectura
+
+Linky mira qué puede hacer la persona con cada archivo antes de proponer un cambio; manda el permiso que tiene en Google.
+
+| El archivo | Qué hace Linky |
+|---|---|
+| Es de la persona | Lo cambia según su modo de permiso |
+| Se lo compartieron con edición, o está en una unidad compartida | La tarjeta dice de quién es. Reemplazarlo, moverlo, renombrarlo o compartirlo pregunta en cualquier modo; igual una hoja que llegó por su enlace en el chat |
+| Se lo compartieron de solo lectura | Lo lee. No muestra tarjeta: dice de quién es y ofrece una copia o pedir acceso |
+| Una hoja con celdas protegidas | Dice cuáles no puede cambiar; las libres, sí |
+
+En el chat basta el enlace de una hoja o de un Excel: no hace falta vincularlo antes en Conectores.
+
 ### Excel guardado en Drive
 
 Un `.xlsx` en Drive (enlace con `rtpof=true` o de `drive.google.com`) se vincula igual y se edita **en su sitio**: el mismo archivo, con
