@@ -16,14 +16,16 @@
  *   otra fila, y crea (copiando la pestaña modelo), renombra o borra pestañas cuando lo pide el líder.
  * - Un Excel guardado en Drive lo baja y lo sube entero, como versión nueva del mismo archivo; el cambio lo arma y lo comprueba
  *   Linky. Solo sube si Drive sigue teniendo el archivo que Linky vio (md5), y después lo baja otra vez para que Linky lo compare.
- * - En Drive (lo que la persona permitió en Linky): crea desde una plantilla, copia, mueve, renombra, comparte, sube un documento y
+ * - De Drive busca por nombre o por ruta y trae a Linky el archivo que se le pide (lo de Google, como Word, Excel o PowerPoint).
+ * - En Drive (lo que la persona permitió en Linky): crea desde una plantilla, copia, mueve, renombra, comparte, sube un documento,
+ *   reemplaza el contenido de un archivo (solo si sigue como Linky lo vio; Drive guarda la versión anterior) y
  *   crea carpetas. Lo que crea lleva la clave de Linky (appProperties): si la misma orden llega dos veces, devuelve lo que ya hizo.
  *   Mover y renombrar solo si el archivo sigue como Linky lo vio.
  * - Correo: lee asunto, personas, hora y etiquetas (gmail.metadata; nunca el cuerpo) y envía lo permitido (gmail.send), con la
  *   clave de Linky en una cabecera: si ya se envió, no se repite.
  */
 var LINKY = 'https://linky.example.com';
-var VERSION = 5;
+var VERSION = 6;
 var MAX_CELDAS = 200;
 var MAX_COLUMNAS = 150;
 var MAX_FILAS = 500;
@@ -33,6 +35,16 @@ var XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 var CARPETA = 'application/vnd.google-apps.folder';
 var MAX_ARCHIVOS = 50;
 var MAX_SUBIDA = 10 * 1024 * 1024;
+// Buscar por ruta: cuántas consultas a Drive, cuántos niveles de subcarpetas y cuántos resultados.
+var MAX_CONSULTAS = 60;
+var MAX_HONDO = 4;
+var MAX_HALLADOS = 20;
+// Lo de Google se baja como Office.
+var EXPORTA = {
+  'application/vnd.google-apps.document': ['.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'],
+  'application/vnd.google-apps.spreadsheet': ['.xlsx', XLSX],
+  'application/vnd.google-apps.presentation': ['.pptx', 'application/vnd.openxmlformats-officedocument.presentationml.presentation']
+};
 
 // ---------------------------------------------------------------------------------------------------------- entradas
 
@@ -166,7 +178,7 @@ function hacer_(t) {
   try {
     var hacer = {
       calendario: calendario_, correo: correo_, hoja_info: hojaInfo_, hoja_leer: hojaLeer_, hoja_aplicar: hojaAplicar_, hoja_revisar: hojaRevisar_, excel_bajar: excelBajar_, excel_subir: excelSubir_, excel_restaurar: excelRestaurar_, pestana_cambiar: pestanaCambiar_,
-      drive_info: driveInfo_, drive_versiones: driveVersiones_, drive_buscar: driveBuscar_, drive_copiar: driveCopiar_, drive_mover: driveMover_, drive_renombrar: driveRenombrar_, drive_compartir: driveCompartir_, drive_subir: driveSubir_, drive_carpeta: driveCarpeta_, correo_enviar: correoEnviar_
+      drive_info: driveInfo_, drive_versiones: driveVersiones_, drive_buscar: driveBuscar_, drive_copiar: driveCopiar_, drive_mover: driveMover_, drive_renombrar: driveRenombrar_, drive_compartir: driveCompartir_, drive_subir: driveSubir_, drive_carpeta: driveCarpeta_, drive_ruta: driveRuta_, drive_bajar: driveBajar_, drive_reemplazar: driveReemplazar_, correo_enviar: correoEnviar_
     }[t.tipo];
     if (!hacer) return { id: t.id, error: { clase: 'desconocida', texto: 'El puente es de una versión anterior.' } };
     return { id: t.id, datos: hacer(t) };
@@ -766,7 +778,7 @@ function excelRestaurar_(t) {
 
 // ------------------------------------------------------------------------------------------------------------- Drive
 
-var CAMPOS = 'id,name,mimeType,parents,webViewLink,modifiedTime,version,trashed,capabilities(canEdit,canShare,canAddChildren),lastModifyingUser/displayName,appProperties';
+var CAMPOS = 'id,name,mimeType,md5Checksum,size,parents,webViewLink,modifiedTime,version,trashed,capabilities(canEdit,canShare,canAddChildren),lastModifyingUser/displayName,appProperties';
 var ROL = { lector: 'reader', comentador: 'commenter', editor: 'writer' };
 var NIVEL = { reader: 1, commenter: 2, writer: 3, fileOrganizer: 4, organizer: 4, owner: 5 };
 
@@ -796,12 +808,160 @@ function archivo_(m, extra) {
     version: Number(m.version) || 0, modificado: m.modifiedTime || '', quien: m.lastModifyingUser && m.lastModifyingUser.displayName,
     puedeEditar: !!c.canEdit, puedeCompartir: !!c.canShare, puedeAgregar: !!c.canAddChildren
   };
+  if (m.md5Checksum) r.md5 = m.md5Checksum;
+  if (m.size !== undefined) r.tamano = Number(m.size);
   Object.keys(extra || {}).forEach(function (k) { r[k] = extra[k]; });
   return r;
 }
 
 function driveInfo_(t) {
-  return archivo_(metaDe_(t.archivo));
+  var m = metaDe_(t.archivo);
+  return archivo_(m, t.ruta ? { ruta: rutaDe_(m, {}) } : {});
+}
+
+/** Las carpetas donde está (hasta 6 hacia arriba, las que la persona puede ver). */
+function rutaDe_(m, vistas) {
+  var nombres = [], id = (m.parents || [])[0];
+  for (var i = 0; id && i < 6; i++) {
+    if (!vistas[id]) {
+      try { vistas[id] = Drive.Files.get(id, { supportsAllDrives: true, fields: 'name,parents' }); } catch (err) { break; }
+    }
+    nombres.unshift(vistas[id].name);
+    id = (vistas[id].parents || [])[0];
+  }
+  return nombres.join(' / ');
+}
+
+// ---- buscar por nombre o por ruta
+
+/** Sin tildes, mayúsculas ni espacios de más. */
+function llano_(s) {
+  return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/ ?([-_]) ?/g, '$1').trim();
+}
+
+/** 2: es ese nombre (con o sin extensión); 1: lleva todas sus palabras; 0: no. */
+function parecido_(nombre, buscado) {
+  var n = llano_(nombre), b = llano_(buscado);
+  if (n === b || n.replace(/\.[a-z0-9]{1,8}$/, '') === b) return 2;
+  var palabras = b.split(/[\s_-]+/).filter(function (x) { return x; });
+  return palabras.length && palabras.every(function (p) { return n.indexOf(p) >= 0; }) ? 1 : 0;
+}
+
+/** Una búsqueda de Drive por páginas, contra el tope de consultas de esta orden. */
+function consultar_(q, paginas, cuenta) {
+  var out = [], pagina;
+  for (var i = 0; i < paginas; i++) {
+    if (cuenta.n >= MAX_CONSULTAS) { cuenta.cortado = true; break; }
+    cuenta.n++;
+    var r = Drive.Files.list({ q: q, pageSize: 100, pageToken: pagina, orderBy: 'modifiedTime desc', supportsAllDrives: true, includeItemsFromAllDrives: true, fields: 'nextPageToken,files(' + CAMPOS + ')' });
+    out = out.concat(r.files || []);
+    pagina = r.nextPageToken;
+    if (!pagina) return out;
+  }
+  if (pagina) cuenta.cortado = true;
+  return out;
+}
+
+/** Los que más se parecen: si alguno es exacto, solo los exactos. */
+function mejores_(lista, buscado) {
+  var exactos = lista.filter(function (m) { return parecido_(m.name, buscado) === 2; });
+  return exactos.length ? exactos : lista.filter(function (m) { return parecido_(m.name, buscado) === 1; });
+}
+
+/** En todo su Drive, por sus palabras (o el texto tal cual). */
+function enTodo_(buscado, carpetas, cuenta) {
+  var tipo = carpetas ? " and mimeType = '" + CARPETA + "'" : '';
+  var palabras = String(buscado).split(/[^0-9A-Za-zÀ-ÿ]+/).filter(function (x) { return x.length > 2; }).sort(function (a, b) { return b.length - a.length; }).slice(0, 3);
+  var q = (palabras.length ? palabras : [buscado]).map(function (p) { return "name contains '" + q_(p) + "'"; }).join(' and ');
+  var halladas = mejores_(consultar_(q + ' and trashed = false' + tipo, 1, cuenta), buscado);
+  // Con otra tilde o escrito distinto, Drive no lo encuentra: se miran sus carpetas y se comparan aquí.
+  if (!halladas.length && carpetas) halladas = mejores_(consultar_('trashed = false' + tipo, 5, cuenta), buscado);
+  return halladas;
+}
+
+/** Dentro de `bases` y, si ahí no está, en sus subcarpetas, nivel por nivel. `vistos`: lo que hay a la mano, para decirlo si no está. */
+function bajo_(bases, buscado, soloCarpetas, cuenta, vistos) {
+  var nivel = bases, ya = {};
+  for (var hondo = 0; nivel.length && hondo <= MAX_HONDO; hondo++) {
+    var hijos = [], sub = [];
+    nivel.forEach(function (id) {
+      consultar_("'" + q_(id) + "' in parents and trashed = false", 3, cuenta).forEach(function (m) {
+        if (ya[m.id]) return;
+        ya[m.id] = true;
+        hijos.push(m);
+        if (m.mimeType === CARPETA) sub.push(m.id);
+      });
+    });
+    if (!hondo) hijos.slice(0, 30).forEach(function (m) { vistos.push(m.name); });
+    var halladas = mejores_(hijos.filter(function (m) { return !soloCarpetas || m.mimeType === CARPETA; }), buscado);
+    if (halladas.length) return halladas;
+    nivel = sub;
+  }
+  return [];
+}
+
+/** Por una ruta («Carpeta», «Subcarpeta», «archivo») o un nombre, en todo su Drive o bajo `carpeta`. Solo lee. */
+function driveRuta_(t) {
+  sinDrive_();
+  var partes = (t.partes || []).slice(0, 10), cuenta = { n: 0, cortado: false }, vistos = [], falta = '';
+  var bases = t.carpeta ? [t.carpeta] : null, halladas = [];
+  for (var i = 0; i < partes.length; i++) {
+    var ultima = i === partes.length - 1;
+    vistos = [];
+    if (bases) halladas = bajo_(bases, partes[i], !ultima, cuenta, vistos);
+    else {
+      halladas = enTodo_(partes[i], !ultima, cuenta);
+      if (!halladas.length && ultima) halladas = bajo_(['root'], partes[i], false, cuenta, vistos);
+    }
+    if (!halladas.length) { falta = partes[i]; break; }
+    bases = halladas.map(function (m) { return m.id; }).slice(0, 10);
+  }
+  var carpetas = {};
+  return {
+    archivos: halladas.slice(0, MAX_HALLADOS).map(function (m) { return archivo_(m, { ruta: rutaDe_(m, carpetas) }); }),
+    total: halladas.length, falta: falta || undefined, hay: falta ? vistos : undefined, cortado: cuenta.cortado || undefined
+  };
+}
+
+// ---- traer y reemplazar
+
+/** El archivo para Linky: el suyo tal cual, o un Doc, una hoja o una presentación de Google como Office. Solo lee. */
+function driveBajar_(t) {
+  var m = metaDe_(t.archivo), como = EXPORTA[m.mimeType], bytes;
+  if (m.mimeType === CARPETA) throw falla_('limite', 'Es una carpeta: se traen archivos.');
+  if (como) {
+    var salida = Drive.Files.export(t.archivo, como[1], { alt: 'media' });
+    bytes = salida && salida.getBytes ? salida.getBytes() : salida;
+  } else {
+    if (String(m.mimeType).indexOf('application/vnd.google-apps.') === 0) throw falla_('limite', 'Ese tipo de archivo de Google no se puede traer.');
+    if (Number(m.size) > MAX_SUBIDA) throw falla_('limite', 'El archivo pesa más de 10 MB.');
+    bytes = DriveApp.getFileById(t.archivo).getBlob().getBytes();
+    if (m.md5Checksum && md5_(bytes) !== m.md5Checksum) throw falla_('google', 'El archivo cambió mientras se leía. Intenta de nuevo.');
+  }
+  if (!bytes || bytes.length > MAX_SUBIDA) throw falla_('limite', 'El archivo pesa más de 10 MB.');
+  return archivo_(m, { ruta: rutaDe_(m, {}), exportado: como ? como[0] : undefined, contenido: Utilities.base64Encode(bytes) });
+}
+
+/** Contenido nuevo para el mismo archivo (id, enlace y permisos), solo si sigue como Linky lo vio (`base`, `antes`). */
+function driveReemplazar_(t) {
+  sinDrive_();
+  if (!t.contenido) throw falla_('limite', 'Falta el archivo por subir.');
+  var bytes = Utilities.base64Decode(t.contenido);
+  if (bytes.length > MAX_SUBIDA) throw falla_('limite', 'El archivo pesa más de 10 MB.');
+  if (md5_(bytes) !== t.md5) throw falla_('limite', 'El archivo llegó incompleto al puente. No se subió nada.');
+  var candado = LockService.getScriptLock();
+  if (!candado.tryLock(20000)) throw falla_('ocupada', 'Otra persona está guardando en Drive. No se cambió nada.');
+  try {
+    var m = metaDe_(t.archivo), nombre = t.nombre || m.name;
+    if (!m.md5Checksum) throw falla_('limite', 'No es un archivo cuyo contenido se pueda reemplazar.');
+    if (m.md5Checksum === t.md5 && m.name === nombre) return archivo_(m, { ya: true });
+    if (m.md5Checksum !== t.base && m.md5Checksum !== t.md5) throw hayCambio_('El archivo cambió en Drive después de la vista previa.');
+    if (m.name !== t.antes && m.name !== nombre) throw hayCambio_('Ahora se llama «' + m.name + '».');
+    if (!(m.capabilities || {}).canEdit) throw falla_('sin_permiso', 'Tu cuenta de Google puede ver este archivo, pero no editarlo.');
+    return archivo_(Drive.Files.update({ name: nombre }, t.archivo, Utilities.newBlob(bytes, m.mimeType, nombre), { supportsAllDrives: true, fields: CAMPOS }));
+  } finally {
+    candado.releaseLock();
+  }
 }
 
 /** Comillas y barras de un texto para una búsqueda de Drive. */

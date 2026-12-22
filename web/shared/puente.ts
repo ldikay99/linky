@@ -7,7 +7,7 @@ import { MSG } from "./messages.js";
 import type { PlanBody, PlanFormat, PlanView } from "./plan.js";
 
 export const PUENTE = {
-  version: 5,
+  version: 6,
   /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
   codeMs: 10 * 60_000,
   /** Sin noticias por más de esto, el puente dejó de funcionar. */
@@ -119,6 +119,10 @@ const driveFile = z.object({
   puedeCompartir: z.boolean().default(false),
   puedeAgregar: z.boolean().default(false),
   ya: z.boolean().optional(),
+  md5: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+  tamano: z.number().int().nonnegative().optional(),
+  /** Las carpetas donde está. */
+  ruta: text(2_000).optional(),
   cambiados: z.number().int().nonnegative().optional(),
   avisos: z.array(text(300)).max(10).optional(),
   compartido: z.array(z.object({ correo: text(320), rol: text(20), ya: z.boolean().optional() })).max(50).optional(),
@@ -127,6 +131,10 @@ const driveFile = z.object({
 export const DriveSchemas = {
   archivo: driveFile,
   lista: z.object({ archivos: z.array(driveFile).max(50) }),
+  /** Lo hallado por ruta. `falta`: la parte que no está; `hay`: lo que sí hay donde se buscó; `cortado`: se llegó al tope. */
+  ruta: z.object({ archivos: z.array(driveFile).max(50), total: z.number().int().nonnegative().default(0), falta: text(500).optional(), hay: z.array(text(500)).max(30).optional(), cortado: z.boolean().optional() }),
+  /** Un archivo con su contenido; `exportado`: la extensión con la que sale uno de Google. */
+  bajar: driveFile.extend({ contenido: base64, exportado: text(10).optional() }),
   versiones: z.object({
     archivos: z.array(z.union([driveFile, z.object({ id: z.string().max(200), error: text(300) })])).max(20),
     carpetas: z.array(z.union([z.object({ id: z.string().max(200), hijos: z.array(driveFile).max(50) }), z.object({ id: z.string().max(200), error: text(300) })])).max(5),

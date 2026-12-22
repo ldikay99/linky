@@ -12,13 +12,15 @@ import type { Puente } from "./puente.js";
 
 /** Versión del puente que sabe de Drive y de enviar correos. */
 export const DRIVE_BRIDGE = 5;
+/** Buscar por ruta, traer archivos y reemplazar su contenido. */
+export const DRIVE_FILES_BRIDGE = 6;
 export const DRIVE_NEW_BRIDGE = "Para Drive y el correo hace falta la versión nueva del puente de Google: quien administra Linky la publica en Personas › Plataforma › Puente de Google y luego cada persona pulsa Volver a conectar Google.";
 /** Errores del script antes de escribir: se sabe que no quedó nada. Cualquier otro, o ninguna respuesta, deja la duda. */
 const BEFORE = new Set(["permiso", "sin_permiso", "limite", "cambio", "no_abre", "sin_drive", "sin_gmail", "desconocida", "ocupada"]);
 /** Lo que se escribe espera más: una subida o un correo con adjunto puede tardar. */
 const WRITE_WAIT_MS = 5 * 60_000;
 
-export type DriveOp = "drive_copiar" | "drive_mover" | "drive_renombrar" | "drive_compartir" | "drive_subir" | "drive_carpeta";
+export type DriveOp = "drive_copiar" | "drive_mover" | "drive_renombrar" | "drive_compartir" | "drive_subir" | "drive_carpeta" | "drive_reemplazar";
 export type Sent = { id: string; hilo: string; de: string; ya?: boolean };
 /** `uncertain`: no se sabe si quedó; repetirla es seguro (la clave evita duplicar), pero primero se mira. */
 export type WriteResult<T> = { ok: true; value: T } | { ok: false; uncertain: boolean; text: string };
@@ -31,18 +33,18 @@ export const orderKey = (...parts: Array<string | number>) => createHash("sha256
 export function createDrive(deps: { puente: Puente }) {
   const { puente } = deps;
 
-  async function ready(user: UserRow) {
+  async function ready(user: UserRow, min = DRIVE_BRIDGE) {
     const v = await puente.version(user.id);
     if (!v) throw expected("Conecta tu Google en Conectores › Google para usar Drive y el correo.", 409);
-    if (v < DRIVE_BRIDGE) throw expected(DRIVE_NEW_BRIDGE, 409);
+    if (v < min) throw expected(DRIVE_NEW_BRIDGE, 409);
   }
   const idOf = (ref: string) => {
     const id = driveIdOf(ref);
     if (!id) throw expected(`«${ref.slice(0, 80)}» no es un enlace de Drive. Pega el enlace del archivo o de la carpeta.`, 400);
     return id;
   };
-  const read = async <T>(user: UserRow, body: Record<string, unknown>, parse: (v: unknown) => T, signal?: AbortSignal): Promise<T> => {
-    await ready(user);
+  const read = async <T>(user: UserRow, body: Record<string, unknown>, parse: (v: unknown) => T, signal?: AbortSignal, min?: number): Promise<T> => {
+    await ready(user, min);
     try {
       return parse(await puente.ask(user, "hoja_leer", body, signal));
     } catch (e) {
@@ -55,6 +57,16 @@ export function createDrive(deps: { puente: Puente }) {
   const info = (user: UserRow, ref: string, signal?: AbortSignal) => read(user, { op: "drive_info", archivo: idOf(ref) }, (v) => DriveSchemas.archivo.parse(v), signal);
   /** Archivos por su nombre, en una carpeta o en todo su Drive. Solo lee. */
   const find = (user: UserRow, nombre: string, carpeta?: string, signal?: AbortSignal) => read(user, { op: "drive_buscar", nombre, ...(carpeta ? { carpeta: idOf(carpeta) } : {}) }, (v) => DriveSchemas.lista.parse(v).archivos, signal);
+
+  /** Por nombre o ruta, también dentro de subcarpetas. Con un puente anterior, solo un nombre y sin bajar a subcarpetas. */
+  async function search(user: UserRow, partes: string[], carpeta?: string, signal?: AbortSignal) {
+    if (partes.length === 1 && (await puente.version(user.id)) === DRIVE_BRIDGE) return { archivos: await find(user, partes[0], carpeta, signal), total: 0 };
+    return read(user, { op: "drive_ruta", partes, ...(carpeta ? { carpeta: idOf(carpeta) } : {}) }, (v) => DriveSchemas.ruta.parse(v), signal, DRIVE_FILES_BRIDGE);
+  }
+  /** Un archivo con su ruta y su versión de ahora. Solo lee. */
+  const locate = (user: UserRow, ref: string, signal?: AbortSignal) => read(user, { op: "drive_info", archivo: idOf(ref), ruta: true }, (v) => DriveSchemas.archivo.parse(v), signal, DRIVE_FILES_BRIDGE);
+  /** El archivo con su contenido (lo de Google, como Office). Solo lee. */
+  const download = (user: UserRow, ref: string, signal?: AbortSignal) => read(user, { op: "drive_bajar", archivo: idOf(ref) }, (v) => DriveSchemas.bajar.parse(v), signal, DRIVE_FILES_BRIDGE);
 
   /** Hace lo permitido y espera la respuesta. `extra`: lo pesado (el archivo o los adjuntos), que no pasa por la base. */
   async function write<T>(user: UserRow, op: DriveOp | "correo_enviar", body: Record<string, unknown>, parse: (v: unknown) => T, extra?: Record<string, unknown>): Promise<WriteResult<T>> {
@@ -81,6 +93,11 @@ export function createDrive(deps: { puente: Puente }) {
     idOf,
     info,
     find,
+    search,
+    locate,
+    download,
+    /** Contenido nuevo para el mismo archivo, solo si sigue como se vio (`base`: su md5; `antes`: su nombre). */
+    replace: (user: UserRow, o: { archivo: string; nombre: string; antes: string; base: string }, bytes: Buffer) => write(user, "drive_reemplazar", { ...o, md5: createHash("md5").update(bytes).digest("hex") }, file, { contenido: bytes.toString("base64") }),
     /** Una copia (de una plantilla, con los textos cambiados en un Doc o una hoja de Google). */
     copy: (user: UserRow, o: { archivo: string; nombre: string; carpeta?: string; reemplazos?: Array<{ buscar: string; poner: string }>; clave: string }) => write(user, "drive_copiar", o, file),
     /** A otra carpeta, solo si sigue en las que se vieron (`antes`). */

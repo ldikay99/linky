@@ -60,6 +60,9 @@ const EXCEL_OPS = {
   drive_compartir: DriveSchemas.archivo,
   drive_subir: DriveSchemas.archivo,
   drive_carpeta: DriveSchemas.archivo,
+  drive_ruta: DriveSchemas.ruta,
+  drive_bajar: DriveSchemas.bajar,
+  drive_reemplazar: DriveSchemas.archivo,
   correo_enviar: DriveSchemas.enviado,
 } as const;
 export type ExcelOp = keyof typeof EXCEL_OPS;
