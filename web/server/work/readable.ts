@@ -12,13 +12,13 @@ export function readableBy(deps: { accounts: string[]; asReader: ((ids: number[]
   const plain = (s: string | null | undefined) => (s ?? "").trim().toLowerCase();
   const mine = new Set(deps.accounts.map(plain));
   const known = new Map<number, boolean>();
-  const titles = new Map<number, string>();
+  /** Los números que nombran la propuesta o los textos de Azure. */
+  const named = new Set<number>();
 
   /** Cuáles de estas puede leer. El título debe ser el mismo: en otra organización el mismo número es otra cosa. */
   async function check(rows: Row[]): Promise<void> {
     const rest: Row[] = [];
     for (const r of rows) {
-      titles.set(r.id, r.titulo);
       if (known.has(r.id)) continue;
       if (r.correo && mine.has(plain(r.correo))) known.set(r.id, true);
       else rest.push(r);
@@ -35,20 +35,23 @@ export function readableBy(deps: { accounts: string[]; asReader: ((ids: number[]
     can,
     /** Lee y revisa esos números. */
     async ids(list: number[]): Promise<void> {
+      for (const i of list) if (i > 0) named.add(i);
       const missing = [...new Set(list)].filter((i) => i > 0 && !known.has(i));
       if (missing.length) await check(await deps.asLeader(missing).catch(() => []));
     },
     /**
-     * Un texto que arma Azure (un bloqueo, una vista previa) sin los títulos de lo que la persona no puede leer. Si nombra algo que no
-     * se pudo revisar, va solo su número.
+     * Lo que arma Azure (un bloqueo, una vista previa) para que lo lea el asistente: una línea que nombra algo que la persona no puede
+     * leer se cambia por su número. Un título puede ir cortado o cambiado, así que no se busca: con algo reservado de por medio, lo que
+     * va entre comillas en las demás líneas tampoco pasa.
      */
     async clean(texts: string[]): Promise<string[]> {
       const idsOf = (t: string) => [...new Set([...t.matchAll(/#(\d+)/g)].map((m) => Number(m[1])))];
       await this.ids(texts.flatMap(idsOf));
-      const hidden = [...titles].filter(([i, t]) => t && !can(i)).map(([, t]) => t);
+      const reserved = [...named].some((i) => !can(i));
       return texts.map((t) => {
-        const lost = idsOf(t).filter((i) => !known.has(i));
-        return lost.length ? `Azure no deja preparar eso con ${lost.map((i) => `#${i}`).join(", ")}: no existe o no se puede leer.` : hidden.reduce((s, x) => s.replaceAll(x, "(reservado)"), t);
+        const closed = idsOf(t).filter((i) => !can(i));
+        if (closed.length) return `${closed.map((i) => `#${i}`).join(", ")}: no existe o es algo que la persona no puede ver.`;
+        return reserved ? t.replace(/«[^»]*(»|$)|"[^"]*("|$)|“[^”]*(”|$)/g, "«(reservado)»") : t;
       });
     },
   };
