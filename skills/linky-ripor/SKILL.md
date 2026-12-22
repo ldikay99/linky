@@ -45,18 +45,22 @@ Solo si no hay un día reportado, o la persona pide cambiarlo:
 2. `npm run linky -- ripor list --date <día>`: si ya hay reporte, se corrige con `--update`, no se duplica.
 3. Lo hecho: `npm run linky -- azure activity --date <día>` (`--all` si trabaja en varias organizaciones).
 4. Atajo: `npm run linky -- ripor suggest --date <día>` propone descripción (desde Azure), evidencia (HU padre más
-   frecuente o un PR) y horas sustentadas, con avisos si Azure no cubre la jornada: pregunta, no inventes.
+   frecuente o un PR) y horas sustentadas, con avisos si Azure no cubre la jornada: pregunta, no inventes. Si la persona
+   está en varios proyectos de Ripor, trae `proyectos` (dedicación y horas) y `tareas` (HU, etiquetas y horas de cada una).
    `ripor preview --auto --date <día>` arma el preview con esa sugerencia; lo explícito (`--notes`, `--evidence`,
    `--sustained`) tiene prioridad.
 5. Preview manual:
    ```bash
    npm run linky -- ripor preview --notes "<descripción>" --evidence <url> --sustained <horas sustentadas en Azure>
-   # opcionales: --date YYYY-MM-DD --transporte "<texto>" --task "<texto>" --update <reportId>
+   # opcionales: --date YYYY-MM-DD --hours N --project "<proyecto>" --transporte "<texto>" --task "<texto>" --update <reportId>
    ```
    - Descripción breve, en pasado, que resuma el trabajo real: 50 a 500 caracteres, sin fechas.
    - Evidencia: **un** enlace real que abra, sin credenciales; mejor la HU padre de las Tasks del día.
-   - Horas: 8,5 de lunes a jueves y 8 el viernes, sumando todos los reportes del día. Menos solo si la persona lo pide
-     para esa fecha: `--under-hours "<motivo>" --hours N`.
+   - Horas: la jornada (8,5 de lunes a jueves y 8 el viernes) o las que diga la persona, sumando todos los reportes del día.
+     Con menos se guarda igual: dile lo que falta, que sale en `avisos`, sin frenarla.
+   - Varios proyectos el mismo día: `--partes '[{"proyecto":"…","horas":N,"notas":"…","evidencia":"<url>"}, …]'`. Reparte según lo
+     que diga la persona o según la HU y las etiquetas de sus Tasks; la dedicación es una guía, no lo trabajado. Muestra todos
+     los reportes juntos: es una sola aprobación.
 6. Muestra `mostrarAlUsuario` y pide aprobación explícita.
 7. Aplica con el hash del preview aprobado:
    ```bash
@@ -77,7 +81,8 @@ Si preguntan por Ripor y en Azure falta algo, dilo (`--solo-ripor` no lo lee).
   Sábados, domingos y festivos no se exigen ni se llenan; si hay horas reportadas ahí, salen como `extra` y se
   respetan.
 - Si la persona **trabajó** un día no laborable y **pide** reportarlo:
-  `ripor preview --date <día> --trabajo-extra --hours <las que indicó>` (tope de una jornada). Nunca lo propongas.
+  `ripor preview --date <día> --trabajo-extra --hours <las que indicó>`. Nunca lo propongas. Las horas de
+  más en un día laborable van igual.
 - `--suggest` propone el reporte de cada día pendiente; para cada uno: `ripor preview --auto --date <día>`.
 - `report hours [--sprint <nombre>]` compara por día las horas de Azure (CompletedWork de las Tasks del sprint) con las de
   Ripor y con la jornada, y marca los días que faltan o no cuadran. Solo lectura; no corrige nada.

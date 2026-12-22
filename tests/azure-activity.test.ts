@@ -113,6 +113,22 @@ describe("azure activity del día", () => {
     expect(vie.items[0].stateChanges).toEqual(["1. En Planeacion → 3. Entregado"]);
   });
 
+  it("vaciar las horas y volver a ponerlas no las duplica", async () => {
+    const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
+    const at = (rev: number, hour: string, cw: { oldValue?: number; newValue?: number }) => ({ id: rev, rev, revisedBy: { id: ME }, fields: { "System.ChangedDate": { newValue: `2026-11-04T${hour}:00:00Z` }, "Microsoft.VSTS.Scheduling.CompletedWork": cw } });
+    const fetchImpl = (async (input: string | URL) => {
+      const u = String(input);
+      if (u.includes("connectionData")) return json({ authenticatedUser: { id: ME } });
+      if (u.includes("/wiql")) return json({ workItems: [{ id: 7 }] });
+      if (u.includes("workitemsbatch")) return json({ value: [{ id: 7, fields: { "System.Title": "Una", "System.TeamProject": "P" } }] });
+      return json({ value: [at(1, "14", { newValue: 3 }), at(2, "15", { oldValue: 3 }), at(3, "16", { newValue: 3 })] });
+    }) as typeof fetch;
+    const base = { organizationUrl: ORG, auth: { pat: "synthetic-pat-x" }, timeZone: "America/Bogota", fetchImpl };
+    const r = await readDayActivity({ ...base, dateYmd: "2026-11-04" });
+    expect([r.completedWorkHours, r.items[0].completedWorkDelta]).toEqual([3, 3]);
+    expect(await readCompletedHours({ ...base, days: ["2026-11-04"] })).toEqual({ "2026-11-04": 3 });
+  });
+
   it("las horas de varios días salen iguales que día por día y leen el historial de cada item una sola vez", async () => {
     const { fetchImpl, calls } = fakeAzure();
     const base = { organizationUrl: ORG, auth: { pat: "synthetic-pat-x" }, timeZone: "America/Bogota", fetchImpl };
@@ -192,13 +208,13 @@ describe("descripción breve Ripor", () => {
     expect(evaluateRiporPolicy({ ...base, profile: { ...profile, descriptionMaxChars: 100 }, draft: draft("y".repeat(120)) }).ok).toBe(false);
   });
 
-  it("fin de semana: bloqueado salvo trabajo extra que la persona pidió, con tope de una jornada", () => {
+  it("fin de semana: solo como trabajo extra que la persona pidió, con las horas que indicó", () => {
     const sabado = { ...base, dateYmd: "2026-11-07", coverageProof: { ...base.coverageProof, sustainedActivityHours: 4 } };
     const d = { ...draft("Se atendió el despliegue programado del fin de semana con el equipo de soporte."), dateYmd: "2026-11-07", hours: 4 };
     expect(evaluateRiporPolicy({ ...sabado, draft: d }).ok).toBe(false);
     expect(evaluateRiporPolicy({ ...sabado, draft: { ...d, nonWorkdayConfirmed: true } }).ok).toBe(true);
     const largo = { ...d, hours: 10, nonWorkdayConfirmed: true };
-    expect(evaluateRiporPolicy({ ...sabado, coverageProof: { ...base.coverageProof, sustainedActivityHours: 10 }, draft: largo }).ok).toBe(false);
+    expect(evaluateRiporPolicy({ ...sabado, coverageProof: { ...base.coverageProof, sustainedActivityHours: 10 }, draft: largo }).ok).toBe(true);
   });
 });
 

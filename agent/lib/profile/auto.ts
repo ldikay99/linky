@@ -16,6 +16,7 @@ import type { AzureCredentials } from "../azure/http.js";
 import { loadAzureOrgs, orgKey, type AzureOrgRegistry } from "../azure/orgs.js";
 import { LinkyError } from "../cli/output.js";
 import { parseHm } from "../planning/scheduleParse.js";
+import { loadRiporProfile, saveRiporProfile } from "../ripor/profileStore.js";
 import { detectDeviceTimeZone, patReminderFor, type PatReminderStatus } from "../security/patLifecycle.js";
 import type { LinkyProfile, ProfileField, WorkdayHours } from "../types.js";
 import { deduceFromAzure, type AzureDeduction } from "./deduce.js";
@@ -163,7 +164,8 @@ export type ProfilePatch = {
   /** Vacío: sus Tasks van sin etiqueta. */
   etiqueta?: string;
   ocupacion?: string;
-  horario?: { lunesAJueves: WorkdayHours; viernes: WorkdayHours; almuerzo: WorkdayHours; zona?: string };
+  /** Solo la parte que cambia. */
+  horario?: { lunesAJueves?: WorkdayHours; viernes?: WorkdayHours; almuerzo?: WorkdayHours; zona?: string };
   /** Solo con `terminal`: un asistente o la web lo activan con `azure hu-permission --on`, que lo comprueba en Azure. */
   creaHu?: boolean;
 };
@@ -219,7 +221,15 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
   if (patch.creaHu !== undefined) next.huCreation = next.huRefine = patch.creaHu ? "user_or_ai_with_approval" : "leader_or_third_party_only";
   if (patch.horario) {
     const { lunesAJueves, viernes, almuerzo, zona } = patch.horario;
-    Object.assign(next.schedule, { mondayToThursday: lunesAJueves, friday: viernes, lunchStart: almuerzo.start, lunchEnd: almuerzo.end, lunchMinutes: parseHm(almuerzo.end) - parseHm(almuerzo.start), ...(zona ? { timezone: zona } : {}) });
+    Object.assign(next.schedule, {
+      ...(lunesAJueves ? { mondayToThursday: lunesAJueves } : {}),
+      ...(viernes ? { friday: viernes } : {}),
+      ...(almuerzo ? { lunchStart: almuerzo.start, lunchEnd: almuerzo.end, lunchMinutes: parseHm(almuerzo.end) - parseHm(almuerzo.start) } : {}),
+      ...(zona ? { timezone: zona } : {}),
+    });
+    // Ripor muestra el mismo horario.
+    const ripor = await loadRiporProfile(dataDir);
+    if (ripor) await saveRiporProfile({ ...ripor, schedule: { ...ripor.schedule, ...(lunesAJueves ? { monThuStart: lunesAJueves.start, monThuEnd: lunesAJueves.end } : {}), ...(viernes ? { friStart: viernes.start, friEnd: viernes.end } : {}) } }, dataDir);
   }
   await saveProfile(next, dataDir);
   return incomplete(next) ? ((await profileOrNull(dataDir, { ...opts, force: true })) ?? next) : next;
@@ -227,6 +237,7 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
 
 function checkSchedule(h: NonNullable<ProfilePatch["horario"]>): void {
   for (const [name, s] of [["lunesAJueves", h.lunesAJueves], ["viernes", h.viernes], ["almuerzo", h.almuerzo]] as const) {
+    if (s === undefined) continue;
     if (!s?.start || !s.end || parseHm(s.end) <= parseHm(s.start)) throw new LinkyError(`profile --set: horario.${name} va como {"start":"HH:mm","end":"HH:mm"}, con el fin después del inicio.`);
   }
 }

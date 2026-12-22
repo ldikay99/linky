@@ -18,10 +18,12 @@ import { ensureProfile, patReminderOf, profileOrNull } from "../profile/auto.js"
 import { profileExistsSummary, projectOf } from "../profile/store.js";
 import { applyRiporMutation, previewRiporMutation } from "../ripor/apply.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/index.js";
+import { applyRiporDay, previewRiporDay, type RiporDayPreview } from "../ripor/day.js";
+import { resolveFormIds } from "../ripor/http/adapter.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
 import { loadOrEmptyRiporProfile, loadRiporProfile, saveRiporProfile } from "../ripor/profileStore.js";
 import { buildRiporProfileFromSetup, type RiporSetupInput } from "../ripor/setup.js";
-import { RIPOR_PUBLIC_URL, type RiporApproval } from "../ripor/types.js";
+import { RIPOR_PUBLIC_URL, type RiporApproval, type RiporDraftFields, type RiporPreview, type RiporProfile } from "../ripor/types.js";
 import { checkObservedRipor, gateObservedRipor, type UiCheckInput } from "../ripor/uiCheck.js";
 import { planLocalOsReminder } from "../security/localReminder.js";
 import { linkyDataDir } from "../security/paths.js";
@@ -33,7 +35,8 @@ import { DEFAULT_SAFE_INTENTS, rejectCloseIntents, type DeliveryIntent } from ".
 import { canClose, writeScope } from "../azure/scope.js";
 import { runAlerts } from "./alertsCmd.js";
 import { runReminders } from "./remindersCmd.js";
-import { argvHelpers, dataDirFrom } from "./args.js";
+import { argvHelpers, dataDirFrom, dateArg } from "./args.js";
+import { todayYmd } from "../planning/dates.js";
 import { resolveAzureAccess, runAzureCommand } from "./azureCmd.js";
 import { renderBanner } from "./banner.js";
 import { runCalendarCommand } from "./calendarCmd.js";
@@ -62,7 +65,10 @@ import {
   futureDateBlocker,
   requireRiporSetup,
   mockRiporAdapter,
+  profileForReport,
   riporAdapterFor,
+  riporAssignments,
+  riporParts,
   riporExtras,
   riporSuggestion,
   type RiporDraftPayload,
@@ -230,13 +236,51 @@ async function cmdRiporSetup() {
   });
 }
 
-async function cmdRiporPreview() {
+/** Lo que el formulario no aceptaría (proyecto sin datos, tarea o transporte desconocidos) se dice antes de pedir el permiso. */
+const formBlockers = (kind: string, profile: RiporProfile, f?: RiporDraftFields) => {
+  const r = kind === "http" && f ? resolveFormIds(profile, { project: f.areaProjectLabel, task: f.taskLabel, transport: f.transportLabel }) : undefined;
+  return r && !r.ok ? r.errors : [];
+};
+
+async function cmdRiporDayPreview(raw: string) {
   const profile = await riporProfile();
+  const adapter = await riporAdapterFor(profile, riporMock());
+  const dateYmd = dateArg(a);
+  const { parts, errors } = await riporParts(parseJsonText<unknown>(raw, "--partes"), a, adapter, profile, dateYmd);
+  const preview = await previewRiporDay({ adapter, profile, dateYmd, parts });
+  const future = futureDateBlocker(dateYmd);
+  preview.blockers = [...new Set([...errors, ...preview.blockers, ...parts.flatMap((p) => formBlockers(adapter.kind, { ...profile, areaProject: p.areaProject }, p.fields)), ...(future ? [future] : [])])];
+  const out = arg("--out") ?? path.join(linkyDataDir(dataDir), "last-ripor-preview.json");
+  await writePrivateJson(out, preview);
+  printJson({
+    out,
+    snapshotHash: preview.snapshotHash,
+    op: preview.op,
+    mostrarAlUsuario: {
+      fecha: dateYmd,
+      reportes: preview.parts.map((p) => ({ proyectoArea: p.areaProject.label, horas: p.fields.hours, descripcion: p.fields.description, evidencia: p.fields.evidenceUrls, tarea: p.fields.taskLabel, transporte: p.fields.transportLabel })),
+    },
+    existingHoursSameDay: preview.existingHoursSameDay,
+    proposedTotalHours: preview.proposedTotalHours,
+    expectedHoursForDay: preview.expectedHoursForDay,
+    blockers: preview.blockers,
+    avisos: preview.avisos,
+    adapterKind: adapter.kind,
+    siguiente: preview.blockers.length ? "Corregir blockers y repetir preview." : `Tras aprobación del usuario: npm run linky -- ripor apply --preview "${out}" --approve --by <usuario> --snapshot ${preview.snapshotHash}`,
+  });
+  if (preview.blockers.length) process.exitCode = 1;
+}
+
+async function cmdRiporPreview() {
+  const split = arg("--partes");
+  if (split) return cmdRiporDayPreview(split);
+  const usual = await riporProfile();
+  const adapter = await riporAdapterFor(usual, riporMock());
+  const { profile, error: projectError } = await profileForReport(adapter, usual, { project: arg("--project"), dateYmd: dateArg(a), reportId: arg("--update") });
   const draftFile = arg("--draft");
   const auto = !draftFile && has("--auto") ? await autoDraftPayload(a, profile, dataDir) : undefined;
   const payload: RiporDraftPayload = draftFile ? await readJsonFile<RiporDraftPayload>(draftFile) : (auto ?? draftPayloadFromFlags(a, profile));
   if (payload.draft) payload.draft = fillDraftDefaults(payload.draft, profile);
-  const adapter = await riporAdapterFor(profile, riporMock());
   const preview = await previewRiporMutation({
     adapter,
     profile,
@@ -250,6 +294,8 @@ async function cmdRiporPreview() {
   });
   const future = futureDateBlocker(preview.dateYmd);
   if (future) preview.blockers.push(future);
+  if (projectError) preview.blockers.unshift(projectError);
+  else preview.blockers.push(...formBlockers(adapter.kind, profile, preview.fields));
   const out = arg("--out") ?? path.join(linkyDataDir(dataDir), "last-ripor-preview.json");
   await writePrivateJson(out, preview);
   printJson({
@@ -270,7 +316,7 @@ async function cmdRiporPreview() {
     proposedTotalHours: preview.proposedTotalHours,
     expectedHoursForDay: preview.expectedHoursForDay,
     blockers: preview.blockers,
-    avisos: auto?.avisos ?? [],
+    avisos: [...new Set([...(auto?.avisos ?? []), ...preview.avisos, ...(preview.faltante ? [preview.faltante] : [])])],
     adapterKind: adapter.kind,
     siguiente: preview.blockers.length
       ? "Corregir blockers y repetir preview."
@@ -285,9 +331,21 @@ async function cmdRiporApply() {
   // Sin --preview: el último preview (o el de borrado). Es seguro porque el hash aprobado debe coincidir.
   const previewFile =
     arg("--preview") ?? path.join(linkyDataDir(dataDir), has("--delete-confirmed") ? "last-ripor-delete-preview.json" : "last-ripor-preview.json");
-  const preview = await readJsonFile<Awaited<ReturnType<typeof previewRiporMutation>>>(previewFile);
+  const saved = await readJsonFile<RiporPreview | RiporDayPreview>(previewFile);
   const hash = requiredArg("--snapshot", "<hash del preview que la persona aprobó>.");
-  const profile = await riporProfile();
+  const usual = await riporProfile();
+  if ("parts" in saved) {
+    const future = futureDateBlocker(saved.dateYmd);
+    if (future) throw new Error(future);
+    const adapterFor = (p: RiporProfile) => (riporMock() ? mockRiporAdapter() : riporAdapterFor(p, false));
+    const result = await applyRiporDay({ adapterFor, profile: usual, preview: saved, snapshot: hash, dataDir, dryRun: has("--dry-run") });
+    printJson({ approvedBy: by, mode: riporMock() ? "mock" : "http", result });
+    if (!result.ok) process.exitCode = 1;
+    return;
+  }
+  const preview = saved;
+  // El proyecto de este reporte puede no ser el de siempre.
+  const profile = preview.areaProject ? { ...usual, areaProject: preview.areaProject } : usual;
   const approval: RiporApproval = {
     op: preview.op,
     dateYmd: preview.dateYmd,
@@ -352,11 +410,14 @@ async function cmdRiporUiCheck(gate: boolean) {
 
 async function cmdRiporStatus() {
   const profile = await loadOrEmptyRiporProfile(dataDir);
+  const today = todayYmd();
+  const proyectos = profile.setupComplete ? await riporAdapterFor(profile, riporMock()).then((x) => riporAssignments(x, profile, today)).catch(() => undefined) : undefined;
   const journal = await loadRiporJournal(dataDir);
   printJson({
     publicUrl: RIPOR_PUBLIC_URL,
     setupComplete: profile.setupComplete,
     areaProject: profile.areaProject ?? null,
+    ...(proyectos?.length ? { proyectosAsignados: proyectos } : {}),
     defaultTaskLabel: profile.defaultTaskLabel,
     defaultTransport: profile.defaultTransport ?? null,
     azureProjectHints: profile.azureProjectHints,
@@ -403,7 +464,7 @@ const RIPOR_USAGE = `linky ripor <${Object.keys(RIPOR_COMMANDS).join("|")}>   ($
   month [--month YYYY-MM] [--suggest] [--solo-ripor]  días laborables pendientes del mes (y lo que falta en Azure)
   suggest [--date] [--org …]                       descripción, evidencia y horas sustentadas desde Azure
   preview [--date] (--auto | --notes … --evidence …) [--hours h] [--sustained h] [--transporte …] [--task …]
-          [--update <id>] [--under-hours "<motivo>"] [--trabajo-extra] [--draft <json>] [--out f]
+          [--project "<proyecto>"] [--partes '[{"proyecto","horas","notas","evidencia"}]'] [--update <id>] [--under-hours "<motivo>"] [--trabajo-extra] [--draft <json>] [--out f]
   apply --approve --by <quien> --snapshot <hash> [--preview f] [--delete-confirmed] [--dry-run]
   delete-preview --date YYYY-MM-DD --id <reporte>  preview de borrado (apply con --delete-confirmed)
   reconcile [--id <journal> --status ok|failed]    operaciones inciertas: revisar antes de repetir

@@ -346,7 +346,7 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
     if (ceco) avisos.push(ceco);
   }
   if (!ctx.style?.title && !ctx.style?.description) {
-    blockers.push("Sin estilo de Task aprobado: proponer el formato a la persona y guardarlo con su aprobación (azure style --kind task …).");
+    avisos.push("Aún no tiene un formato de Task guardado: si aprueba esta, se puede guardar como el suyo (azure style --kind task …).");
   }
   if (!req.title?.trim()) blockers.push("Falta el título.");
   if (!req.description?.trim()) blockers.push("Falta la descripción.");
@@ -486,7 +486,8 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   checkEvidence(req.evidence, ctx.evidencePolicy, blockers);
   const who = req.mention ?? ctx.style?.mention ?? ctx.profile?.responsibility.responsibleMention;
   const mention = who?.trim() ? await mentionHtml(ctx, who) : undefined;
-  const clientKey = buildClientKey(["task-create", `${ctx.organizationUrl}/${project}`, req.parentId, sha256Hex(`${req.title}\n${req.description}`, 12)]);
+  // El día cuenta: la misma Task en otro día es otra Task, no una repetida.
+  const clientKey = buildClientKey(["task-create", `${ctx.organizationUrl}/${project}`, req.parentId, sha256Hex(`${req.title}\n${req.description}\n${startYmd}`, 12)]);
   set(REF.title, req.title?.trim(), "indicado");
   const descriptionHtml = `${textToHtml(req.description ?? "")}${evidenceHtml(req.evidence ?? {}, attachments)}${mention ? `<div>${mention.html}</div>` : ""}${linkyClientKeyMarker(clientKey)}`;
   set(REF.description, descriptionHtml, "indicado");

@@ -97,7 +97,7 @@ describe("ripor preview/apply adversarial", () => {
     ).toBe(false);
   });
 
-  it("editable flag alone does not approve", async () => {
+  it("sin aprobación no se guarda, aunque el preview esté bien", async () => {
     const profile = await readyProfile();
     const p = buildRiporPreview({
       op: "create",
@@ -107,7 +107,11 @@ describe("ripor preview/apply adversarial", () => {
       profile,
       activitiesCoverFullDay: true,
     });
-    expect(p.blockers.length).toBeGreaterThan(0);
+    expect(p.blockers).toEqual([]);
+    const adapter = createMockRiporUiAdapter();
+    const r = await applyRiporMutation({ adapter, profile, op: "create", dateYmd: "2026-11-05", draft: draft(), approval: { op: "create", dateYmd: "2026-11-05", snapshotHash: "otra-huella" }, dataDir: await tempDir("linky-ripor-") });
+    expect(r.ok).toBe(false);
+    expect(await adapter.listReportsForDate("2026-11-05")).toEqual([]);
   });
 
   it("create preview+apply mock with proof", async () => {

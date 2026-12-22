@@ -15,6 +15,9 @@ import { holidayName } from "./holidays.js";
 export type PolicyResult = {
   ok: boolean;
   blockers: string[];
+  /** Lo que la persona debe ver y no impide guardar. */
+  avisos?: string[];
+  faltante?: string;
   notes: string[];
   decisions: string[];
   proposedTotalHours: number;
@@ -88,88 +91,17 @@ function validUnder(
   return { ok: true, hours: under.hours };
 }
 
+const h = (n: number) => String(Math.round(n * 100) / 100).replace(".", ",");
+
 /**
- * Cobertura fail-closed.
- *
- * DECISIÓN (ambigüedad → bloqueo):
- * - No basta `activitiesCoverFullDay: true` editable sin sustained numérico.
- * - Create/update exigen `coverageProof` con sustained finito ≥ draft.hours,
- *   O under-hours válido (fecha vinculada + cantidad).
- * - Sustained se compara con la dedicación del DRAFT (no se suma de nuevo el
- *   trabajo de otros reportes existentes del día → evita doble conteo).
- * - `activitiesCoverFullDay === false` + under válido + sustained ≥ draft → OK.
- * - `activitiesCoverFullDay === false` sin under → bloqueo.
- * - Flags/sustained ausentes → bloqueo (no aprobar por omisión).
- * - Fin de semana: under NO habilita create/update (evita bypass). Solo workday
- *   o bloqueo; excepción weekend requeriría campo futuro explícito (no inventado).
+ * Lo que Azure sustenta de este reporte. Que no lo cubra todo no impide guardar: hay trabajo que no queda en Azure
+ * (reuniones, soporte), así que se le dice a la persona y ella decide al aprobar.
  */
-export function evaluateCoverage(input: {
-  draftHours: number;
-  proposedTotal: number;
-  expected: number;
-  underOk: boolean;
-  coverageProof?: RiporCoverageProof;
-  /** Flag editable: solo se usa junto con proof; false sin under bloquea. */
-  activitiesCoverFullDay?: boolean;
-}): { blockers: string[]; notes: string[]; decisions: string[] } {
-  const blockers: string[] = [];
-  const notes: string[] = [];
-  const decisions: string[] = [
-    "Cobertura: fail-closed; proof positiva o under fecha+cantidad; no confiar solo en flags.",
-    "Sustained vs draft.hours (no duplicar existentes del día).",
-    "Weekend: under no bypass; create/update bloqueados en no-laborables.",
-  ];
-
-  const proof = input.coverageProof;
-  if (!proof && !input.underOk) {
-    blockers.push(
-      "Falta coverageProof (sustained+coversDraftDedication) o under-hours autorizado fecha+cantidad. No aprobar por omisión.",
-    );
-    return { blockers, notes, decisions };
-  }
-
-  if (proof) {
-    if (proof.coversDraftDedication !== true) {
-      blockers.push("coverageProof.coversDraftDedication debe ser literal true.");
-    }
-    if (proof.source !== "azure_confirmed") {
-      blockers.push('coverageProof.source debe ser "azure_confirmed".');
-    }
-    if (!Number.isFinite(proof.sustainedActivityHours) || proof.sustainedActivityHours < 0) {
-      blockers.push("coverageProof.sustainedActivityHours debe ser finito ≥ 0 (NaN no cuenta como 0).");
-    } else if (proof.sustainedActivityHours + EPS < input.draftHours) {
-      blockers.push(
-        `Sustained ${proof.sustainedActivityHours}h < draft ${input.draftHours}h: no inflar dedicación sobre actividades confirmadas.`,
-      );
-    }
-  } else if (input.underOk) {
-    notes.push("Under-hours válido: coverageProof opcional pero recomendado; sin proof no se exige sustained.");
-    // Still fail-closed on under path without proof? Parent: "prueba positiva de cobertura o excepción autorizada"
-    // Exception alone is enough for under path.
-    decisions.push("Under autorizado exime coverageProof; sustained no obligatorio en under.");
-  }
-
-  if (input.activitiesCoverFullDay === false && !input.underOk) {
-    blockers.push(
-      "activitiesCoverFullDay=false sin under-hours autorizado: bloqueado (faltantes o excepción fecha+cantidad).",
-    );
-  }
-
-  if (input.activitiesCoverFullDay === true && !proof) {
-    blockers.push(
-      "activitiesCoverFullDay=true sin coverageProof: flag editable no basta (fail-closed).",
-    );
-  }
-
-  if (!input.underOk && input.expected > 0 && Math.abs(input.proposedTotal - input.expected) > EPS) {
-    if (input.proposedTotal < input.expected) {
-      blockers.push(
-        `Jornada incompleta: total propuesto ${input.proposedTotal}h < esperado ${input.expected}h. Pedir faltantes o under fecha+cantidad.`,
-      );
-    }
-  }
-
-  return { blockers, notes, decisions };
+export function evaluateCoverage(input: { draftHours: number; coverageProof?: RiporCoverageProof }): { blockers: string[]; avisos: string[] } {
+  const sustained = input.coverageProof?.sustainedActivityHours;
+  if (sustained === undefined) return { blockers: [], avisos: [] };
+  if (!Number.isFinite(sustained) || sustained < 0) return { blockers: ["Las horas sustentadas deben ser un número de 0 en adelante (NaN no cuenta como 0)."], avisos: [] };
+  return { blockers: [], avisos: sustained + EPS < input.draftHours ? [`En Azure hay ${h(sustained)} h de las ${h(input.draftHours)} h de este reporte: el resto lo confirma la persona.`] : [] };
 }
 
 /**
@@ -192,12 +124,12 @@ export function evaluateRiporPolicy(input: {
   const blockers: string[] = [];
   const notes: string[] = [];
   const decisions: string[] = [];
-  // Fin de semana o festivo trabajado y pedido por la persona: se reportan sus horas, nunca más de una jornada.
+  // Fin de semana, festivo u horas de más que la persona trabajó y pidió reportar: se reportan las que indicó.
   const nonWorkday = !isWorkday(input.dateYmd) || Boolean(holidayName(input.dateYmd, input.profile.extraHolidays));
   const extraDay = nonWorkday && input.draft?.nonWorkdayConfirmed === true && input.op !== "delete";
   const existingForExtra = sumExistingHoursStrict(input.existingSameDay, { dateYmd: input.dateYmd });
   const expected = extraDay
-    ? Math.min((existingForExtra.ok ? existingForExtra.total : 0) + (input.draft?.hours ?? 0), schedule.expectedHoursMonThu)
+    ? (existingForExtra.ok ? existingForExtra.total : 0) + (input.draft?.hours ?? 0)
     : nonWorkday
       ? 0
       : expectedHoursForDate(input.dateYmd, schedule);
@@ -262,20 +194,14 @@ export function evaluateRiporPolicy(input: {
   // Festivo (Colombia + extra configurados): no se reporta, igual que fin de semana.
   const holiday = isWorkday(input.dateYmd) ? holidayName(input.dateYmd, input.profile.extraHolidays) : undefined;
   if (extraDay) {
-    notes.push(`Día no laborable (${holiday ? `festivo: ${holiday}` : "fin de semana"}) trabajado: se reporta porque la persona lo pidió; tope ${schedule.expectedHoursMonThu} h.`);
-    if ((input.draft?.hours ?? 0) > schedule.expectedHoursMonThu + 1e-9) {
-      blockers.push(`Trabajo extra: ${input.draft?.hours} h supera una jornada completa (${schedule.expectedHoursMonThu} h).`);
-    }
+    notes.push(`Día no laborable (${holiday ? `festivo: ${holiday}` : "fin de semana"}) trabajado: se reporta porque la persona lo pidió.`);
   } else if (holiday) {
-    blockers.push(`Festivo (${holiday}): no se reporta en Ripor.`);
+    blockers.push(`Festivo (${holiday}): solo se reporta si la persona trabajó ese día y lo pide (trabajo extra, con sus horas).`);
   }
 
   // Weekend: under NO bypass (salvo trabajo extra confirmado por la persona)
   if (!isWorkday(input.dateYmd) && !extraDay) {
-    blockers.push(
-      "Fin de semana / no laboral: create/update bloqueados. Under-hours no habilita weekend (sin campo weekend-exception).",
-    );
-    decisions.push("DECISIÓN: under no bypass weekend; ambigüedad → bloqueo.");
+    blockers.push("Fin de semana: solo se reporta si la persona trabajó ese día y lo pide (trabajo extra, con sus horas).");
   }
 
   if (!input.draft) {
@@ -350,10 +276,14 @@ export function evaluateRiporPolicy(input: {
   const proposedTotal =
     Number.isFinite(others) && Number.isFinite(hours) && hours > 0 ? others + hours : Number.NaN;
 
-  if (Number.isFinite(proposedTotal) && expected > 0 && proposedTotal > expected + EPS) {
-    blockers.push(
-      `Excede máximo del día: propuesto ${proposedTotal}h > esperado ${expected}h (suma todos los reportes de la fecha).`,
-    );
+  const avisos: string[] = [];
+  let faltante: string | undefined;
+  if (Number.isFinite(proposedTotal) && expected > 0) {
+    if (proposedTotal > 24) blockers.push(`El día quedaría en ${h(proposedTotal)} h: un día tiene 24.`);
+    else if (proposedTotal > expected + EPS && draft.nonWorkdayConfirmed) avisos.push(`El día queda en ${h(proposedTotal)} h, más que la jornada de ${h(expected)} h, como pidió la persona.`);
+    else if (proposedTotal > expected + EPS) {
+      blockers.push(`Excede la jornada: el día quedaría en ${h(proposedTotal)} h y son ${h(expected)} h${others > 0 ? ` (ya hay ${h(others)} h reportadas: si es una corrección, se edita ese reporte)` : ""}. Si la persona trabajó más y pide reportarlo, va como trabajo extra.`);
+    } else if (proposedTotal < expected - EPS && !draft.explicitUnderHoursRequest) faltante = `Con esto el día queda en ${h(proposedTotal)} h de ${h(expected)} h: faltan ${h(expected - proposedTotal)} h.`;
   }
 
   const underResult = validUnder(draft, input.dateYmd);
@@ -378,17 +308,9 @@ export function evaluateRiporPolicy(input: {
     notes.push("coverageProof sintetizado desde sustained+activitiesCoverFullDay=true (legacy).");
   }
 
-  const cov = evaluateCoverage({
-    draftHours: Number.isFinite(hours) ? hours : Number.NaN,
-    proposedTotal: Number.isFinite(proposedTotal) ? proposedTotal : Number.NaN,
-    expected,
-    underOk: underResult.ok === true && Boolean(draft.explicitUnderHoursRequest),
-    coverageProof: proof,
-    activitiesCoverFullDay: input.activitiesCoverFullDay,
-  });
+  const cov = evaluateCoverage({ draftHours: hours, coverageProof: proof });
   blockers.push(...cov.blockers);
-  notes.push(...cov.notes);
-  decisions.push(...cov.decisions);
+  avisos.push(...cov.avisos);
 
   notes.push(
     "Horas = dedicación numérica; no timestamps inventados.",
@@ -399,6 +321,8 @@ export function evaluateRiporPolicy(input: {
   return {
     ok: blockers.length === 0,
     blockers,
+    avisos,
+    ...(faltante ? { faltante } : {}),
     notes,
     decisions,
     proposedTotalHours: proposedTotal,

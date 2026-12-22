@@ -159,7 +159,8 @@ Las evidencias de una Task (fotos, videos y documentos PDF, Word, Excel, PowerPo
 adjuntos de la conversación (`attachment_path`); una ruta fuera de ellos se rechaza.
 
 **Ripor** (`server/linky/ripor.ts`): las reglas son las del núcleo (sin fechas en la descripción, jornada de 8,5 h
-lun–jue y 8 h vie, festivos y fines de semana, horas sustentadas); un preview con bloqueos no queda para aprobar.
+lun–jue y 8 h vie como máximo, festivos y fines de semana); un preview con bloqueos no queda para aprobar. Lo que falte para la
+jornada o no sustente Azure va como aviso en la tarjeta. Un día en varios proyectos (`partes`) es una tarjeta con todos sus reportes.
 
 - La tarjeta muestra fecha, horas frente a la jornada, notas, evidencias, proyecto, tarea y transporte.
 - Cada preview se guarda en un archivo propio de la conversación y se aplica ese mismo archivo con su hash; el núcleo

@@ -10,12 +10,14 @@ import { todayYmd } from "../planning/dates.js";
 import { linkyDataDir } from "../security/paths.js";
 import { loadOrEmptyRiporProfile, loadRiporProfile, saveRiporProfile } from "../ripor/profileStore.js";
 import { expectedHoursForDate } from "../ripor/schedule.js";
+import { assignedOn, projectOfReport, resolveProject, type RiporProjectReader } from "../ripor/projects.js";
 import { loadRiporJournal, reconcileRiporJournalEntry } from "../ripor/journal.js";
 import { readHiddenPrompt } from "../security/hiddenInput.js";
 import { errorLine } from "../security/redact.js";
 import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { argvHelpers, dateArg, type Argv } from "./args.js";
 import { LinkyError, printJson } from "./output.js";
+import type { RiporDayPart } from "../ripor/day.js";
 import { buildRiporProfileFromSetup, emptyRiporProfile, type RiporSetupInput } from "../ripor/setup.js";
 import type {
   RiporAreaProject,
@@ -66,7 +68,7 @@ export function futureDateBlocker(dateYmd: string, now = new Date()): string | u
 }
 
 type MockReports = Record<string, Array<{ id: string; hours: number; summary?: string }>>;
-type MockRiporState = { existing?: MockReports; nextId?: number; applyError?: string };
+type MockRiporState = { existing?: MockReports; nextId?: number; applyError?: string; projects?: RiporCatalog["areaProjects"] };
 
 /**
  * Ripor simulado (`--mock` o LINKY_RIPOR_MODE=mock): nunca toca Ripor real. Con LINKY_RIPOR_MOCK_STATE=<archivo.json>
@@ -78,7 +80,7 @@ export async function mockRiporAdapter(seed?: { existing?: MockReports }): Promi
   if (!file) return createMockRiporUiAdapter(seed);
   const state = await readJsonFileOr<MockRiporState>(file, {});
   const existing = state.existing ?? {};
-  const nextId = state.nextId ?? 1;
+  let nextId = state.nextId ?? 1;
   const adapter = createMockRiporUiAdapter({ existing: structuredClone(existing), nextId });
   return {
     ...adapter,
@@ -87,11 +89,75 @@ export async function mockRiporAdapter(seed?: { existing?: MockReports }): Promi
       const r = await adapter.applyUiAction(action);
       if (r.ok) {
         existing[action.dateYmd] = (await adapter.listReportsForDate(action.dateYmd)).map(({ id, hours, summary }) => ({ id, hours, summary }));
-        await writePrivateJson(file, { ...state, existing, nextId: action.op === "create" ? nextId + 1 : nextId });
+        if (action.op === "create") nextId++;
+        await writePrivateJson(file, { ...state, existing, nextId });
       }
       return r;
     },
   };
+}
+
+/** Lo que hace falta para saber en qué proyecto va un reporte (en las pruebas, `projects` del archivo de estado). */
+async function projectReader(adapter: RiporUiAdapter): Promise<RiporProjectReader> {
+  if ("catalog" in adapter && "reportsForDate" in adapter) return adapter as unknown as RiporProjectReader;
+  const file = process.env.LINKY_RIPOR_MOCK_STATE;
+  const state = file ? await readJsonFileOr<MockRiporState>(file, {}) : {};
+  return { catalog: async () => ({ areaProjects: state.projects ?? [] }), reportsForDate: async () => [] };
+}
+
+const recentDays = (dateYmd: string, n = 42) => Array.from({ length: n }, (_, i) => new Date(Date.parse(`${dateYmd}T12:00:00Z`) - i * 86_400_000).toISOString().slice(0, 10));
+
+/**
+ * El perfil con el proyecto de este reporte: el que pidió la persona, el del reporte que se edita o el de siempre.
+ */
+export async function profileForReport(adapter: RiporUiAdapter, profile: RiporProfile, opts: { project?: string; dateYmd: string; reportId?: string }): Promise<{ profile: RiporProfile; error?: string }> {
+  const reader = await projectReader(adapter);
+  if (opts.project) {
+    const r = await resolveProject(opts.project, profile, reader, opts.dateYmd, recentDays(opts.dateYmd));
+    return "error" in r ? { profile, error: r.error } : { profile: { ...profile, areaProject: r.project } };
+  }
+  const editing = opts.reportId ? (await reader.reportsForDate(opts.dateYmd)).find((r) => r.id === opts.reportId) : undefined;
+  const own = editing && projectOfReport(editing);
+  return { profile: own ? { ...profile, areaProject: own } : profile };
+}
+
+/** Los proyectos de Ripor que la persona tiene asignados ese día y qué parte de la jornada le toca en cada uno. */
+export async function riporAssignments(adapter: RiporUiAdapter, profile: RiporProfile, dateYmd: string): Promise<Array<{ proyecto: string; dedicacion: number; horas: number; habitual?: true }>> {
+  const list = assignedOn((await (await projectReader(adapter)).catalog()).areaProjects, dateYmd);
+  const day = expectedHoursForDate(dateYmd, profile.schedule);
+  return list.map((p) => ({ proyecto: p.label, dedicacion: Math.round(p.dedication! * 100), horas: Math.round(day * p.dedication! * 100) / 100, ...(p.label === profile.areaProject?.label ? { habitual: true as const } : {}) }));
+}
+
+export type RiporPartInput = { proyecto?: string; horas?: number; notas?: string; evidencia?: string | string[]; tarea?: string; transporte?: string };
+
+/** `--partes`: el día repartido en varios reportes, cada uno en su proyecto. */
+export async function riporParts(raw: unknown, a: Argv, adapter: RiporUiAdapter, profile: RiporProfile, dateYmd: string): Promise<{ parts: RiporDayPart[]; errors: string[] }> {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 10) throw new LinkyError("partes es una lista de 1 a 10 reportes: [{proyecto, horas, notas, evidencia}].");
+  const errors: string[] = [];
+  const parts: RiporDayPart[] = [];
+  for (const [i, p] of (raw as RiporPartInput[]).entries()) {
+    const { profile: own, error } = await profileForReport(adapter, profile, { project: p?.proyecto?.trim(), dateYmd });
+    if (error) errors.push(error);
+    if (!Number.isFinite(Number(p?.horas)) || Number(p?.horas) <= 0) errors.push(`Reporte ${i + 1}: faltan sus horas.`);
+    parts.push({
+      areaProject: own.areaProject!,
+      fields: fillDraftDefaults(
+        {
+          dateYmd,
+          areaProjectLabel: "",
+          taskLabel: p?.tarea ?? "",
+          hours: Number(p?.horas),
+          description: p?.notas ?? "",
+          evidenceUrls: [p?.evidencia ?? []].flat().filter(Boolean),
+          transportLabel: p?.transporte ?? a.arg("--transporte") ?? "",
+          transportIsDailyOverride: Boolean(p?.transporte ?? a.arg("--transporte")),
+          nonWorkdayConfirmed: a.has("--trabajo-extra") || undefined,
+        },
+        own,
+      ),
+    });
+  }
+  return { parts, errors };
 }
 
 export async function riporAdapterFor(profile: RiporProfile, mock: boolean): Promise<RiporUiAdapter> {
@@ -290,7 +356,7 @@ async function riporChoices(adapter: RiporReader, opts: { fromDate?: string; rec
     projectId: p.projectId,
     analyticAccountId: p.analyticAccountId,
     code: p.code,
-    verifiedFromUi: false,
+    verifiedFromUi: p.projectId !== undefined && p.analyticAccountId !== undefined && Boolean(p.code),
   }));
   const tasks: RiporTaskOption[] = (catalog?.tasks ?? []).map((t) => ({ label: t.label, uiValue: String(t.id), verifiedFromUi: true }));
   const observedTransports = [...(catalog?.transports ?? [])];
@@ -482,7 +548,13 @@ export async function riporSuggestion(a: Argv, profile: RiporProfile, dataDir?: 
   });
   for (const err of dev?.errores ?? []) warnings.push(`PRs no leídos de ${err}`);
   const evidenciasAlternativas = dev?.prs.map((p) => ({ url: p.url, titulo: p.title, motivo: `PR ${p.event} ese día${p.privado ? " (repositorio privado: solo lo abre quien tenga acceso)" : ""}` })) ?? [];
-  return { dateYmd, ...base, evidenciasAlternativas, avisos: warnings };
+  // En varios proyectos de Ripor, el día se reparte: con sus Tasks (HU, etiquetas y horas) se sabe cuál va en cada uno.
+  const proyectos = await riporAdapterFor(profile, process.env.LINKY_RIPOR_MODE === "mock" || a.has("--mock")).then((x) => riporAssignments(x, profile, dateYmd)).catch(() => []);
+  if (proyectos.length < 2) return { dateYmd, ...base, evidenciasAlternativas, avisos: warnings };
+  const { dayTasks } = await import("../ripor/suggest.js");
+  const tareas = await dayTasks({ organizationUrl: access.organizationUrl, auth: access.auth, activity }).catch(() => undefined);
+  if (!a.arg("--project")) warnings.push(`En Ripor tiene ${proyectos.length} proyectos: ${proyectos.map((p) => `${p.proyecto} (${p.dedicacion} %)`).join(", ")}. Si el día fue de varios, va repartido, un reporte por proyecto.`);
+  return { dateYmd, ...base, evidenciasAlternativas, proyectos, ...(tareas?.length ? { tareas } : {}), avisos: warnings };
 }
 
 /** `ripor preview --auto`: completa notas/evidencia/horas sustentadas con la sugerencia (lo explícito gana). */

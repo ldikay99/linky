@@ -171,7 +171,7 @@ Cada comando acepta `--help`. Fechas en formato `YYYY-MM-DD`; por defecto, la fe
 | `ripor list` | `ripor_list` | Reportes de un día |
 | `ripor month [--suggest] [--solo-ripor]` | `ripor_month` | Días laborables del mes sin reporte completo, y lo que falta en Azure |
 | `ripor suggest` | `ripor_suggest` | Descripción, evidencia y horas sustentadas desde Azure |
-| `ripor preview` / `ripor apply` | `ripor_preview` / `ripor_apply` | Crear o editar el reporte de un día |
+| `ripor preview` / `ripor apply` | `ripor_preview` / `ripor_apply` | Crear o editar el reporte de un día, en el proyecto que se diga o repartido en varios (`--partes`) |
 | `ripor delete-preview --date --id` | `ripor_delete_preview` | Preview de borrado (se aplica con `ripor apply --delete-confirmed`) |
 | `ripor reconcile` | `ripor_reconcile` | Operaciones inciertas en el journal |
 | `ripor status` / `ripor session` | `ripor_status` / `ripor_session` | Perfil de Ripor, journal y sesión |

@@ -89,6 +89,7 @@ export function buildRiporPreview(input: {
                 reason: draft.explicitUnderHoursRequest.reason ?? null,
               }
             : null,
+          trabajoExtra: draft.nonWorkdayConfirmed ?? false,
           skipDay: draft.skipDay ?? false,
         }
       : null,
@@ -153,6 +154,9 @@ export function buildRiporPreview(input: {
     snapshotHash,
     policyNotes,
     blockers,
+    avisos: policy.avisos ?? [],
+    ...(policy.faltante ? { faltante: policy.faltante } : {}),
+    areaProject: input.profile.areaProject,
     coverageProof: input.coverageProof
       ?? (input.sustainedActivityHours !== undefined && input.activitiesCoverFullDay === true
         ? {

@@ -103,13 +103,18 @@ describe("azure task: crear bajo una HU", () => {
     const again = await apply(p);
     expect(again.detalle[0]).toMatch(/no se duplica/);
     expect(az.writes().length).toBe(writes);
+    // La misma Task en otro día es otra Task.
+    const base = { parentId: 4100, title: "Atender el soporte - Datos", description: "Se atienden los casos del equipo.", estimate: 1 };
+    const keys = await Promise.all(["2026-11-25", "2026-11-26", "2026-11-25"].map(async (startDate) => (await previewTaskCreate({ ...base, startDate }, ctx)).clientKey));
+    expect(keys[0]).toBe(keys[2]);
+    expect(keys[1]).not.toBe(keys[0]);
   });
 
   it("bloquea lo que rompe las reglas y pide lo que falta", async () => {
     const { az, ctx } = await setup();
     const p = await previewTaskCreate({ parentId: 4100, title: "Revisar tablero 24/11/2026", description: "Lo hizo Linky el 24 de noviembre." }, { ...ctx, style: undefined });
     const text = p.blockers.join("\n");
-    expect(text).toMatch(/Sin estilo de Task aprobado/);
+    expect(p.avisos.join(" ")).toMatch(/Aún no tiene un formato de Task guardado/);
     expect(text).toMatch(/El título no lleva fechas/);
     expect(text).toMatch(/La descripción no lleva fechas/);
     expect(text).toMatch(/no menciona a Linky/);

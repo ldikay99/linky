@@ -11,7 +11,7 @@ type Prop = {
   description: string;
   enum?: string[];
   pattern?: string;
-  items?: { type: string };
+  items?: { type: string; properties?: Record<string, Prop>; required?: string[] };
   /** Objetos: forma de cada valor (p. ej. un enum). */
   additionalProperties?: { type: string; enum?: string[] } | boolean;
 };
@@ -93,7 +93,7 @@ const DEFINITIONS: ToolDef[] = [
       "Con set lo corrige, solo con lo que la persona pidió cambiar: eso Linky ya no lo vuelve a tocar. No le preguntes estos datos: si falta uno, sigue sin él. El permiso de crear HU no va aquí: es azure_hu_permission.",
     properties: {
       deduce: bool("Volver a leer Azure y completar lo que falte."),
-      set: { type: "object", description: "Solo lo que cambia: {proyecto?, nombre?, etiqueta?, ocupacion?, contexto?, horario?: {lunesAJueves, viernes, almuerzo: {start, end} en HH:mm}}. proyecto, nombre o contexto vacíos vuelven a salir de Azure." },
+      set: { type: "object", description: "Solo lo que cambia: {proyecto?, nombre?, etiqueta?, ocupacion?, contexto?, horario?: {lunesAJueves?, viernes?, almuerzo?: {start, end} en HH:mm} (solo la parte que cambia)}. proyecto, nombre o contexto vacíos vuelven a salir de Azure." },
     },
     toArgs: (p) => ["profile", ...(p.set && typeof p.set === "object" ? [`--set=${JSON.stringify(p.set)}`] : p.deduce ? ["--deduce"] : [])],
   },
@@ -159,23 +159,41 @@ const DEFINITIONS: ToolDef[] = [
 
   { name: "ripor_month", description: "Días laborables del mes que faltan o están incompletos en Ripor (festivos y fines de semana no se exigen). Trae aparte lo que falta en Azure con la misma regla de linky_reminders: si preguntan por Ripor y en Azure falta algo, dilo.", properties: { month: { type: "string", pattern: "^\\d{4}-(0[1-9]|1[0-2])$", description: "Mes YYYY-MM." }, suggest: bool("Sugerir reporte para cada día pendiente."), solo_ripor: bool("No leer Azure (más rápido): solo lo de Ripor.") }, timeoutMs: 300_000, toArgs: (p) => build(["ripor", "month"], p, { month: "month", suggest: "suggest", solo_ripor: "solo-ripor" }) },
   { name: "ripor_list", description: "Reportes de Ripor de un día.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "list"], p, { date: "date" }) },
-  { name: "ripor_suggest", description: "Sugerencia de reporte Ripor desde Azure: descripción breve (sin fechas), evidencia (HU padre o PR) y horas sustentadas.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "suggest"], p, { date: "date" }) },
+  { name: "ripor_suggest", description: "Sugerencia de reporte Ripor desde Azure: descripción breve (sin fechas), evidencia (HU padre o PR) y horas sustentadas. A quien está en varios proyectos de Ripor le trae también cada proyecto con su dedicación y sus Tasks del día con HU, etiquetas y horas, para repartirlo.", properties: { date: DATE }, toArgs: (p) => build(["ripor", "suggest"], p, { date: "date" }) },
   {
     name: "ripor_preview",
-    description: "Preview de un reporte Ripor (crear o, con update, editar). auto=true completa con la sugerencia. Muestra 'mostrarAlUsuario' a la persona antes de aplicar.",
+    description:
+      "Preview de lo que se reporta en Ripor un día (crear o, con update, editar). Un reporte va en el proyecto de siempre o en el que se diga (proyecto); " +
+      "si el día fue de varios proyectos, partes lleva un reporte por cada uno y la persona los aprueba juntos. auto=true completa con la sugerencia. " +
+      "Un día puede quedar con menos horas que la jornada: se avisa y no impide guardar. Muestra 'mostrarAlUsuario' y los avisos a la persona antes de aplicar.",
     properties: {
       date: DATE,
       auto: bool("Completar descripción/evidencia/horas desde Azure."),
       notes: str("Descripción breve (50–500, en pasado, SIN fechas)."),
       evidence: { type: "array", items: { type: "string" }, description: "Enlace(s) de evidencia (preferir uno)." },
       hours: num("Horas (por defecto la jornada exacta)."),
+      proyecto: str("Proyecto de Ripor si no es el de siempre: su nombre, código, número o parte del nombre."),
+      partes: {
+        type: "array",
+        description: "El día repartido en varios proyectos: un reporte por cada uno, con sus horas.",
+        items: {
+          type: "object",
+          properties: {
+            proyecto: str("Proyecto de Ripor: nombre, código, número o parte del nombre."),
+            horas: num("Horas de este reporte."),
+            notas: str("Descripción breve de lo hecho en ese proyecto (50–500, en pasado, SIN fechas)."),
+            evidencia: str("Un enlace que lo sustente."),
+          },
+          required: ["proyecto", "horas", "notas", "evidencia"],
+        },
+      },
       sustained: num("Horas sustentadas en actividad real."),
       transporte: str("Transporte del día si cambia (label exacto)."),
       update: str("ID del reporte a editar."),
       under_hours: str("Motivo de jornada menor pedida explícitamente por la persona (requiere hours)."),
-      trabajo_extra: bool("Fin de semana o festivo que la persona trabajó y PIDIÓ reportar (requiere hours; tope una jornada)."),
+      trabajo_extra: bool("Fin de semana, festivo u horas de más en un día laborable que la persona trabajó y PIDIÓ reportar (con sus horas)."),
     },
-    toArgs: (p) => build(["ripor", "preview"], p, { date: "date", auto: "auto", notes: "notes", evidence: "evidence", hours: "hours", sustained: "sustained", transporte: "transporte", update: "update", under_hours: "under-hours", trabajo_extra: "trabajo-extra" }),
+    toArgs: (p) => build(["ripor", "preview"], { ...p, partes: Array.isArray(p.partes) && p.partes.length ? JSON.stringify(p.partes) : undefined }, { date: "date", auto: "auto", notes: "notes", evidence: "evidence", hours: "hours", proyecto: "project", partes: "partes", sustained: "sustained", transporte: "transporte", update: "update", under_hours: "under-hours", trabajo_extra: "trabajo-extra" }),
   },
   {
     name: "ripor_apply",
@@ -190,7 +208,7 @@ const DEFINITIONS: ToolDef[] = [
   { name: "ripor_delete_preview", description: "Preview para borrar un reporte (fecha + id). Borrar requiere luego ripor_apply con delete_confirmed.", properties: { date: DATE, id: str("ID del reporte.") }, required: ["date", "id"], toArgs: (p) => build(["ripor", "delete-preview"], p, { date: "date", id: "id" }) },
   { name: "ripor_reconcile", description: "Revisa operaciones Ripor inciertas; con id+status las marca tras verificar.", properties: { id: str("ID de journal."), status: { type: "string", enum: ["ok", "failed"], description: "Resultado verificado." } }, toArgs: (p) => build(["ripor", "reconcile"], p, { id: "id", status: "status" }) },
 
-  { name: "ripor_status", description: "Perfil de Ripor (proyecto de área, tarea y transporte por defecto, jornada), journal abierto y estado de la sesión.", properties: {}, toArgs: () => ["ripor", "status"] },
+  { name: "ripor_status", description: "Perfil de Ripor (proyecto de siempre, los proyectos que tiene asignados con su dedicación, tarea y transporte por defecto, jornada), journal abierto y estado de la sesión.", properties: {}, toArgs: () => ["ripor", "status"] },
   { name: "ripor_session", description: "Sesión de Ripor guardada (presente, vencimiento, sin valores); con check=true la valida contra Ripor.", properties: { check: bool("Validar contra Ripor (renueva sin ventana si venció).") }, toArgs: (p) => build(["ripor", "session"], p, { check: "check" }) },
   {
     name: "ripor_check",

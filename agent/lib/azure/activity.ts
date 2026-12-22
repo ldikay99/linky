@@ -72,7 +72,8 @@ export async function readCompletedHours(input: { organizationUrl: string; auth:
   const updates = await mapLimited(ids, (id) => az.get<{ value: Update[] }>(`/_apis/wit/workItems/${id}/updates?api-version=7.1`));
   for (const u of updates.flatMap((r) => r.value)) {
     const cw = u.fields?.[COMPLETED];
-    if (u.revisedBy?.id !== me.id || cw?.newValue === undefined) continue;
+    // Vaciar el campo también cuenta: llega sin valor nuevo y resta lo que había.
+    if (u.revisedBy?.id !== me.id || !cw) continue;
     const day = workDayOf(u, timeZone);
     if (day && day in hours) hours[day] += Number(cw.newValue ?? 0) - Number(cw.oldValue ?? 0);
   }
@@ -133,7 +134,7 @@ export async function readDayActivity(input: {
       const st = f["System.State"];
       if (st?.newValue !== undefined) item.stateChanges.push(`${st.oldValue ?? "∅"} → ${st.newValue}`);
       const cw = f["Microsoft.VSTS.Scheduling.CompletedWork"];
-      if (cw?.newValue !== undefined) item.completedWorkDelta += Number(cw.newValue ?? 0) - Number(cw.oldValue ?? 0);
+      if (cw) item.completedWorkDelta += Number(cw.newValue ?? 0) - Number(cw.oldValue ?? 0);
       const hist = f["System.History"]?.newValue;
       if (typeof hist === "string" && hist.trim()) item.comments.push(htmlToText(hist).slice(0, 300));
     }

@@ -242,15 +242,15 @@ describe("adaptador HTTP + núcleo de políticas", () => {
     await approveAndApply(ctx, "create", draft());
     const r = await approveAndApply(ctx, "create", draft({ hours: 1, explicitUnderHoursRequest: { dateYmd: DATE, hours: 1 } }));
     expect(r.ok).toBe(false);
-    expect(r.errors.join(" ")).toMatch(/Excede máximo/);
+    expect(r.errors.join(" ")).toMatch(/Excede la jornada: el día quedaría en 9,5 h y son 8,5 h \(ya hay 8,5 h reportadas/);
     expect(ctx.server.posted).toHaveLength(1);
   });
 
-  it("menos de la jornada sin petición explícita se bloquea", async () => {
+  it("menos de la jornada se guarda con las horas que son", async () => {
     const ctx = await setup();
     const r = await approveAndApply(ctx, "create", draft({ hours: 4 }));
-    expect(r.ok).toBe(false);
-    expect(ctx.server.posted).toHaveLength(0);
+    expect(r.ok, r.errors.join(";")).toBe(true);
+    expect(ctx.server.posted[0].form.get("hours")).toBe("4");
   });
 
   it("update envía id, report original y reportDate; verifica cambios", async () => {

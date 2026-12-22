@@ -236,7 +236,8 @@ npm run linky -- azure task reconcile                              # solo si el 
 
 Crear:
 
-- La HU debe existir, ser HU y estar abierta. Sin estilo de Task aprobado, el preview se bloquea.
+- La HU debe existir, ser HU y estar abierta. Sin un formato guardado, sigue el de sus Tasks hermanas:
+  el preview lo avisa y no se bloquea. La misma Task en otro día es otra Task. Varias a la vez: `azure manage preview`.
 - Campos: Iteración y Área de la HU; `taskFieldDefaults` y etiquetas del perfil; en listas de valores (Activity,
   SubActividad…), el más usado por sus Tasks hermanas; fecha de inicio = día del trabajo (`--date`); asignada a la
   persona. Lo que indique la persona manda.

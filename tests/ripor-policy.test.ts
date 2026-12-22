@@ -72,8 +72,8 @@ describe("ripor description", () => {
   });
 });
 
-describe("ripor policy coverage fail-closed", () => {
-  it("blocks when coverageProof and under are both missing", () => {
+describe("ripor policy: lo que falta se avisa, no se bloquea", () => {
+  it("sin prueba de Azure se puede reportar: lo aprueba la persona", () => {
     const r = evaluateRiporPolicy({
       op: "create",
       dateYmd: "2026-11-05",
@@ -81,11 +81,26 @@ describe("ripor policy coverage fail-closed", () => {
       existingSameDay: [],
       profile: profile(),
     });
-    expect(r.ok).toBe(false);
-    expect(r.blockers.some((b) => /coverageProof|omisión/i.test(b))).toBe(true);
+    expect(r).toMatchObject({ ok: true, blockers: [], avisos: [] });
+    expect(r.faltante).toBeUndefined();
   });
 
-  it("blocks activitiesCoverFullDay=true without sustained proof", () => {
+  it("un reporte de menos horas se guarda y dice cuánto falta; con horas inválidas no", () => {
+    const of = (hours: number, existing: number[] = []) => evaluateRiporPolicy({ op: "create", dateYmd: "2026-11-05", draft: baseDraft({ hours }), existingSameDay: existing.map((h, i) => ({ id: `e${i}`, dateYmd: "2026-11-05", hours: h })), profile: profile() });
+    expect(of(7)).toMatchObject({ ok: true, faltante: "Con esto el día queda en 7 h de 8,5 h: faltan 1,5 h." });
+    expect(of(1.5, [7])).toMatchObject({ ok: true, proposedTotalHours: 8.5 });
+    expect(of(1.5, [7]).faltante).toBeUndefined();
+    for (const bad of [0, -1, Number.NaN]) expect(of(bad).ok, String(bad)).toBe(false);
+  });
+
+  it("más de la jornada solo si la persona lo pidió, y nunca más de un día", () => {
+    const of = (hours: number, nonWorkdayConfirmed?: boolean) => evaluateRiporPolicy({ op: "create", dateYmd: "2026-11-05", draft: baseDraft({ hours, nonWorkdayConfirmed }), existingSameDay: [{ id: "e", dateYmd: "2026-11-05", hours: 8.5 }], profile: profile() });
+    expect(of(2).ok).toBe(false);
+    expect(of(2, true)).toMatchObject({ ok: true, avisos: ["El día queda en 10,5 h, más que la jornada de 8,5 h, como pidió la persona."] });
+    expect(of(16, true).blockers.join(" ")).toMatch(/un día tiene 24/);
+  });
+
+  it("activitiesCoverFullDay sin prueba tampoco bloquea", () => {
     const r = evaluateRiporPolicy({
       op: "create",
       dateYmd: "2026-11-05",
@@ -94,7 +109,7 @@ describe("ripor policy coverage fail-closed", () => {
       profile: profile(),
       activitiesCoverFullDay: true,
     });
-    expect(r.ok).toBe(false);
+    expect(r.ok).toBe(true);
   });
 
   it("allows full day with coverageProof sustained >= draft", () => {
@@ -110,7 +125,7 @@ describe("ripor policy coverage fail-closed", () => {
     expect(r.ok).toBe(true);
   });
 
-  it("blocks inflate: sustained < draft.hours", () => {
+  it("lo que Azure no sustenta se le dice a la persona", () => {
     const r = evaluateRiporPolicy({
       op: "create",
       dateYmd: "2026-11-05",
@@ -120,8 +135,7 @@ describe("ripor policy coverage fail-closed", () => {
       coverageProof: proof(4),
       activitiesCoverFullDay: true,
     });
-    expect(r.ok).toBe(false);
-    expect(r.blockers.some((b) => /Sustained/i.test(b))).toBe(true);
+    expect(r).toMatchObject({ ok: true, avisos: ["En Azure hay 4 h de las 8,5 h de este reporte: el resto lo confirma la persona."] });
   });
 
   it("under válido + fullDay false no bloquea automáticamente", () => {

@@ -94,7 +94,8 @@ export function createRiporHttpClient(
 
   return {
     async getPageData() {
-      const res = await request(`${base}/__data.json?x-sveltekit-invalidated=11`, {});
+      // Un 1 por cada nivel de la página: con menos, los últimos (los proyectos y el mes) llegan vacíos.
+      const res = await request(`${base}/__data.json?x-sveltekit-invalidated=1111`, {});
       const text = await res.text();
       if (!res.ok) throw new Error(`__data.json: HTTP ${res.status}`);
       try {

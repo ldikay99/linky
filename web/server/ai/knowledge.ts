@@ -59,8 +59,10 @@ const WEB_NOTES: Section[] = [
     title: "Registro del día en Ripor",
     tools: ["ripor_preview"],
     text: `ripor_preview con la fecha, las horas (la jornada si no te dicen otra), notas en pasado y sin fechas, la evidencia y sustained con
-las horas sustentadas en actividad real (o auto=true para tomarlo de Azure). Si trae blockers, corrígelos con la persona y
-repite. Luego ripor_apply con su snapshot. Si el resultado queda incierto, no lo repitas: ripor_reconcile y pídele a la
+las horas sustentadas en actividad real (o auto=true para tomarlo de Azure). Quien está en varios proyectos de Ripor reparte el
+día con partes, un reporte por proyecto: según lo que diga o según la HU y las etiquetas de sus Tasks (ripor_suggest trae sus
+proyectos y sus Tasks). Un día con menos horas se registra igual: di cuánto falta y sigue. Si trae blockers, resuelve tú lo que
+puedas y pregunta solo lo que falte. Luego ripor_apply con su snapshot. Si el resultado queda incierto, no lo repitas: ripor_reconcile y pídele a la
 persona que revise el día en Ripor.`,
   },
   {

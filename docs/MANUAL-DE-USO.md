@@ -1045,7 +1045,9 @@ hora y deja los mensajes en su registro o los publica en el espacio, cada person
 
 Linky reparte las horas de la jornada entre tus Tasks según tu actividad, descuenta las reuniones que confirmaste y
 suma lo ya registrado en tus otras organizaciones de Azure. Solo cuentan las reuniones que tú marcaste como de trabajo
-(`calendar confirm`); pausas y charlas generales no. Registras menos horas solo si lo pides para esa fecha.
+(`calendar confirm`); pausas y charlas generales no. Si un día llevas menos horas, se registra
+igual y la tarjeta te dice cuánto falta. Si en Ripor estás en varios proyectos, pídele a Linky que reparta el día («7 horas en
+SGDEA y 1,5 en el otro»): arma un reporte por proyecto y los apruebas juntos.
 
 ## Preguntas frecuentes
 

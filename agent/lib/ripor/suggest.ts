@@ -80,6 +80,21 @@ export async function parentEvidence(input: {
   };
 }
 
+/** Las Tasks del día con su HU, sus etiquetas y sus horas: de ahí sale a qué proyecto de Ripor va cada una. */
+export async function dayTasks(input: { organizationUrl: string; auth: AzureCredentials; activity: DayActivityReport; fetchImpl?: typeof fetch }) {
+  const tasks = input.activity.items.filter((i) => /task|tarea|bug/i.test(i.type)).slice(0, 60);
+  if (!tasks.length) return [];
+  const az = createAzureReader(input);
+  const own = new Map((await az.workItemsBatch(tasks.map((t) => t.id), ["System.Id", "System.Parent", "System.Tags"])).map((w) => [w.id, w.fields]));
+  const parents = [...new Set([...own.values()].map((f) => Number(f["System.Parent"])).filter((n) => n > 0))];
+  const hus = new Map(parents.length ? (await az.workItemsBatch(parents, ["System.Id", "System.Title", "System.Tags"])).map((w) => [w.id, w.fields]) : []);
+  return tasks.map((t) => {
+    const f = own.get(t.id) ?? {};
+    const hu = hus.get(Number(f["System.Parent"]));
+    return { id: t.id, titulo: t.title, horas: t.completedWorkDelta, etiquetas: String(f["System.Tags"] ?? ""), ...(hu ? { hu: Number(f["System.Parent"]), tituloHu: String(hu["System.Title"] ?? ""), etiquetasHu: String(hu["System.Tags"] ?? "") } : {}), url: t.url };
+  });
+}
+
 export function suggestionWarnings(s: Omit<RiporSuggestion, "warnings">): string[] {
   const w: string[] = [];
   if (s.notes.length < RIPOR_DESCRIPTION_MIN_CHARS) w.push(`Descripción corta (${s.notes.length}); completar con la persona (mínimo ${RIPOR_DESCRIPTION_MIN_CHARS}).`);
@@ -87,7 +102,7 @@ export function suggestionWarnings(s: Omit<RiporSuggestion, "warnings">): string
   if (s.sustainedHours < s.expectedHours) {
     w.push(
       `Azure sustenta ${s.sustainedHours} h de ${s.expectedHours} h. No inventar: preguntar a la persona qué más hizo ` +
-        "(reuniones de calendar day, soporte, etc.) o si es una jornada menor explícita.",
+        "(reuniones de calendar day, soporte, etc.).",
     );
   }
   return w;

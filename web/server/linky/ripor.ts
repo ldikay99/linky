@@ -1,6 +1,7 @@
 /**
  * Registro del día en Ripor desde el chat, con las mismas reglas del CLI y el MCP (el núcleo las aplica: sin fechas en
- * la descripción, jornada de 8,5 h lun–jue y 8 h vie, festivos y fines de semana, cobertura sustentada).
+ * la descripción, la jornada como máximo, festivos y fines de semana). Lo que falte para la jornada va como aviso. Un
+ * día de varios proyectos son varios reportes en una sola tarjeta.
  *
  * - La vista previa se guarda en un archivo propio de la conversación: lo que se aplica es exactamente lo que la
  *   tarjeta mostró, aunque otra conversación o el CLI hagan su propio preview.
@@ -28,8 +29,9 @@ export type RiporShown = { id: string; tool: RiporPreviewTool; file: string; sna
 
 export type RiporOutcome = { ok: boolean; text: string; outcome: string[]; uncertain: boolean };
 
-/** Lo que el núcleo guarda en el archivo del preview (agent/lib/ripor/types.ts, RiporPreview). */
+/** Lo que el núcleo guarda en el archivo del preview (agent/lib/ripor/types.ts, RiporPreview; con `parts`, day.ts). */
 type PreviewFile = {
+  parts?: Array<{ fields: { hours: number; description: string; evidenceUrls: string[]; transportLabel: string }; areaProject: { label: string } }>;
   op: "create" | "update" | "delete";
   dateYmd: string;
   reportId?: string;
@@ -73,11 +75,27 @@ export function riporCard(p: PreviewFile, avisos: string[] = []): ApprovalCard {
       warnings: avisos,
     };
   }
+  if (p.parts) {
+    const already = p.existingHoursSameDay > 0 ? ` (ya hay ${hoursText(p.existingHoursSameDay)} ese día)` : "";
+    return {
+      title: "Registrar en Ripor",
+      summary: [p.parts.length === 1 ? "Se creará este reporte del día." : `Se crearán ${p.parts.length} reportes ese día, uno por proyecto.`],
+      fields: [
+        fecha,
+        { label: "Total del día", value: `${hoursText(p.proposedTotalHours)} de una jornada de ${hoursText(p.expectedHoursForDay)}${already}` },
+        ...p.parts.map((x, i) => ({ label: `Reporte ${i + 1}`, value: [`${x.areaProject.label} · ${hoursText(x.fields.hours)}`, x.fields.description, ...x.fields.evidenceUrls].join("\n") })),
+        { label: "Transporte", value: [...new Set(p.parts.map((x) => x.fields.transportLabel))].join(", ") },
+      ].filter((x) => x.value),
+      warnings: avisos,
+    };
+  }
   const f = p.fields;
   const others = p.existingHoursSameDay > 0 && p.op === "create" ? ` (ya hay ${hoursText(p.existingHoursSameDay)} ese día; total ${hoursText(p.proposedTotalHours)})` : "";
   const under = f?.explicitUnderHoursRequest;
   const hours = f?.nonWorkdayConfirmed
-    ? `${hoursText(f.hours)} en un día no laborable que pediste reportar`
+    ? p.expectedHoursForDay > 0 && [0, 6].every((d) => new Date(`${p.dateYmd}T12:00:00Z`).getUTCDay() !== d)
+      ? `${hoursText(f.hours)} de más, como pediste${others}`
+      : `${hoursText(f.hours)} en un día no laborable que pediste reportar`
     : `${hoursText(f?.hours ?? 0)} de una jornada de ${hoursText(p.expectedHoursForDay)}${under ? ` (menos horas, como pediste${under.reason ? `: ${under.reason}` : ""})` : ""}${others}`;
   const fields = [
     fecha,
@@ -137,7 +155,7 @@ export function riporApprovalCard(history: StoredHistory): ApprovalCard & { show
 
 const UNCERTAIN = /incierta|unknown|pending|reconciliar|FAIL_CLOSED/i;
 
-type ApplyJson = { result?: { ok?: boolean; message?: string; errors?: string[]; journalId?: string; reportId?: string } };
+type ApplyJson = { result?: { ok?: boolean; message?: string; errors?: string[]; journalId?: string; reportId?: string; reportIds?: string[] } };
 
 /** Aplica la vista previa vigente, YA aprobada por la persona en la tarjeta. */
 export async function applyRipor(input: Record<string, unknown>, ws: Workspace, history: StoredHistory, by: string): Promise<RiporOutcome> {
@@ -165,7 +183,8 @@ export async function applyRipor(input: Record<string, unknown>, ws: Workspace, 
   if (r.ok && res?.ok) {
     await consume();
     const what = shown.op === "delete" ? "Se borró el reporte de Ripor" : shown.op === "update" ? "Se editó el reporte en Ripor" : "Quedó registrado en Ripor";
-    const id = res.reportId ? ` (reporte ${res.reportId})` : "";
+    const ids = res.reportIds ?? (res.reportId ? [res.reportId] : []);
+    const id = ids.length ? ` (${ids.length > 1 ? "reportes" : "reporte"} ${ids.join(", ")})` : "";
     return { ok: true, text: r.text, outcome: [`${what}${id}: ${dayText(shown.dateYmd)}.`], uncertain: false };
   }
 
@@ -187,6 +206,11 @@ export async function applyRipor(input: Record<string, unknown>, ws: Workspace, 
   if (/snapshotHash mismatch|Política falló/i.test(message)) {
     await consume();
     return fail("Ripor cambió desde la vista previa (por ejemplo, ya hay otro reporte ese día); no se aplicó nada. Pide una nueva vista previa.", r.text);
+  }
+  // Quedaron unos sí y otros no: lo que falta necesita otra vista previa.
+  if (res?.reportIds?.length) {
+    await consume();
+    return fail(res.message ?? "No quedaron todos los reportes.", r.text);
   }
   return fail(`No se pudo registrar en Ripor: ${res?.message ?? "revisa la conexión en Conectores"}.`, r.text);
 }

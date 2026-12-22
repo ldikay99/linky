@@ -108,8 +108,8 @@ export type RiporDraftFields = {
    */
   explicitUnderHoursRequest?: { dateYmd: string; hours: number; reason?: string };
   /**
-   * Fin de semana o festivo que la persona SÍ trabajó y pidió reportar (no se exige ni se llena por defecto).
-   * Las horas son las que ella indica, con tope de una jornada completa.
+   * Fin de semana, festivo u horas de más en un día laborable que la persona SÍ trabajó y pidió reportar (no se exigen
+   * ni se llenan por defecto). Las horas son las que ella indica.
    */
   nonWorkdayConfirmed?: boolean;
   /** Ausencia / festivo / sin trabajo: no crear inventando */
@@ -142,6 +142,12 @@ export type RiporPreview = {
   snapshotHash: string;
   policyNotes: string[];
   blockers: string[];
+  /** Lo que la persona debe ver antes de aprobar y no impide guardar. */
+  avisos: string[];
+  /** Cuánto falta para la jornada con este reporte. */
+  faltante?: string;
+  /** Proyecto de Ripor de este reporte, con sus IDs. */
+  areaProject?: RiporAreaProject;
   /** Affirmación de cobertura hasheada; reutilizar en apply (no editar a mano). */
   coverageProof?: RiporCoverageProof;
   activitiesCoverFullDay?: boolean;

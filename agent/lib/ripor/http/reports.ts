@@ -3,6 +3,8 @@
  * Defensivo: campos ausentes → NaN/undefined (las políticas fallan cerrado, nunca 0).
  */
 
+import { mergeProjects } from "../projects.js";
+
 export type RiporHttpReport = {
   id: string;
   dateYmd: string;
@@ -95,7 +97,8 @@ export function extractReports(payload: unknown): RiporHttpReport[] {
 }
 
 export type RiporCatalog = {
-  areaProjects: Array<{ label: string; projectId?: number; analyticAccountId?: number; code?: string }>;
+  /** `dedication`: qué parte de su jornada tiene asignada en él (0 a 1); `from` y `to`, desde y hasta cuándo. */
+  areaProjects: Array<{ label: string; projectId?: number; analyticAccountId?: number; code?: string; dedication?: number; from?: string; to?: string }>;
   tasks: Array<{ label: string; id: number }>;
   transports: string[];
   monthReportDates: string[];
@@ -136,11 +139,16 @@ export function catalogFromPageData(nodes: unknown[]): RiporCatalog {
     if (name && id !== undefined && (str(o.code) || num(o.analytic_account_id) !== undefined || num(o.account_id) !== undefined)) {
       const isTask = num(o.task_group_id) !== undefined;
       if (!isTask) {
+        // Con cuenta analítica aparte, el id es el del proyecto; sin ella, el de la cuenta.
+        const account = num(o.analytic_account_id) ?? num(o.account_id);
         const entry = {
           label: name,
-          projectId: num(o.project_id) ?? (str(o.code) ? undefined : id),
-          analyticAccountId: num(o.analytic_account_id) ?? num(o.account_id) ?? (str(o.code) ? id : undefined),
+          projectId: num(o.project_id) ?? (account !== undefined ? id : undefined),
+          analyticAccountId: account ?? id,
           code: str(o.code),
+          dedication: num(o.occupation_perc),
+          from: str(o.date_start)?.slice(0, 10),
+          to: str(o.date_end)?.slice(0, 10),
         };
         const k = `${entry.label}|${entry.code ?? ""}`;
         if (!projectKeys.has(k)) {
@@ -162,6 +170,7 @@ export function catalogFromPageData(nodes: unknown[]): RiporCatalog {
     if (isObj(n)) cat.topLevelKeys.push(...Object.keys(n));
     visit(n, "", 0);
   }
+  cat.areaProjects = mergeProjects(cat.areaProjects);
   cat.monthReportDates = [...new Set(cat.monthReportDates)].sort();
   return cat;
 }

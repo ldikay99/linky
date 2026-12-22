@@ -53,7 +53,7 @@ afterAll(() => {
   }
 });
 
-type MockState = { existing?: Record<string, Array<{ id: string; hours: number; summary?: string }>>; nextId?: number; applyError?: string };
+type MockState = { projects?: Array<Record<string, unknown>>; existing?: Record<string, Array<{ id: string; hours: number; summary?: string }>>; nextId?: number; applyError?: string };
 const readState = async (): Promise<MockState> => JSON.parse(await readFile(stateFile, "utf8").catch(() => "{}")) as MockState;
 const writeState = (s: MockState) => writeFile(stateFile, JSON.stringify(s));
 
@@ -223,14 +223,14 @@ describe("Registro del día en Ripor desde el chat", () => {
     expect(await reports(TUESDAY)).toEqual([]);
   }, 120_000);
 
-  it("mismas reglas que el CLI: sin fechas en las notas, jornada exacta, festivos y fines de semana", async () => {
+  it("mismas reglas que el CLI: sin fechas en las notas, la jornada como máximo, festivos y fines de semana", async () => {
     const { ctx } = await setup();
     expect((await runTool("ripor_preview", day(TUESDAY), ctx)).ok).toBe(true);
     // Una vista previa que no pasa las reglas deja sin efecto la anterior: no queda nada viejo por aprobar.
     const cases: Array<[string, Record<string, unknown>, RegExp]> = [
       ["fecha en las notas", day(TUESDAY, { notes: `El 24 de noviembre ${NOTES.toLowerCase()}` }), /La descripción no lleva fechas \(24 de noviembre\)/],
-      ["menos horas sin pedirlo", day(TUESDAY, { hours: 6, sustained: 6 }), /Jornada incompleta: total propuesto 6h < esperado 8\.5h/],
-      ["domingo", day("2026-11-22"), /Fin de semana \/ no laboral/],
+      ["más que la jornada", day(TUESDAY, { hours: 10 }), /Excede la jornada: el día quedaría en 10 h y son 8,5 h/],
+      ["domingo", day("2026-11-22"), /Fin de semana: solo se reporta si la persona trabajó ese día/],
       ["festivo", day("2026-11-16"), /Festivo \(Independencia de Cartagena\)/],
     ];
     for (const [name, input, why] of cases) {
@@ -244,6 +244,10 @@ describe("Registro del día en Ripor desde el chat", () => {
     // El viernes la jornada es de 8 h.
     expect((await runTool("ripor_preview", day("2026-11-20", { sustained: 8 }), ctx)).ok).toBe(true);
     expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("8 h de una jornada de 8 h");
+    // Menos horas no frena nada: la tarjeta dice cuánto falta.
+    expect((await runTool("ripor_preview", day(TUESDAY, { hours: 6, sustained: 6 }), ctx)).ok).toBe(true);
+    expect(approvalCard("ripor_apply", ctx.history)).toMatchObject({ warnings: expect.arrayContaining(["Con esto el día queda en 6 h de 8,5 h: faltan 2,5 h."]) });
+    expect(approvalCard("ripor_apply", ctx.history).blocked).toBeFalsy();
     // Lo que la persona pide para esa fecha se respeta y la tarjeta lo dice: menos horas o un domingo trabajado.
     expect((await runTool("ripor_preview", day(TUESDAY, { hours: 6, sustained: 6, under_hours: "cita médica" }), ctx)).ok).toBe(true);
     expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("6 h de una jornada de 8,5 h (menos horas, como pediste: cita médica)");
@@ -251,6 +255,30 @@ describe("Registro del día en Ripor desde el chat", () => {
     expect(field(approvalCard("ripor_apply", ctx.history), "Horas")).toBe("4 h en un día no laborable que pediste reportar");
     expect(await readState()).toEqual({});
   }, 240_000);
+
+  it("7 h en un proyecto y 1,5 h en otro: una sola tarjeta con los dos reportes, y quedan los dos", async () => {
+    const { ctx } = await setup();
+    await writeState({ projects: [{ label: "005 - GESTIÓN DOCUMENTAL", projectId: 12, analyticAccountId: 22, code: "0005008", dedication: 0.8 }, { label: "Área Demo", projectId: 11, analyticAccountId: 21, code: "0416001", dedication: 0.2 }] });
+    const partes = [
+      { proyecto: "005", horas: 7, notas: "Se ajustaron los formularios de radicación y se probaron con el equipo.", evidencia: EVIDENCE },
+      { proyecto: "área demo", horas: 1.5, notas: "Se hizo el seguimiento semanal y se revisaron los pendientes del equipo.", evidencia: EVIDENCE },
+    ];
+    // Un proyecto que no existe se dice con las opciones, antes de pedir permiso.
+    const bad = await runTool("ripor_preview", { date: TUESDAY, partes: [{ ...partes[0], proyecto: "nómina" }] }, ctx);
+    expect(bad.ok).toBe(false);
+    expect(bad.text).toMatch(/«nómina».*«005 - GESTIÓN DOCUMENTAL»/);
+    const r = await runTool("ripor_preview", { date: TUESDAY, partes }, ctx);
+    expect(r.ok, r.text).toBe(true);
+    const card = approvalCard("ripor_apply", ctx.history);
+    expect(card.blocked).toBeFalsy();
+    expect(card.summary).toEqual(["Se crearán 2 reportes ese día, uno por proyecto."]);
+    expect(field(card, "Total del día")).toBe("8,5 h de una jornada de 8,5 h");
+    expect(field(card, "Reporte 1")).toMatch(/^005 - GESTIÓN DOCUMENTAL · 7 h\nSe ajustaron/);
+    expect(field(card, "Reporte 2")).toMatch(/^Área Demo · 1,5 h/);
+    const done = await runApproved("ripor_apply", { shownPreview: card.shown }, ctx);
+    expect(done.ok, done.text).toBe(true);
+    expect((await reports(TUESDAY)).map((x) => x.hours)).toEqual([7, 1.5]);
+  }, 120_000);
 
   it("borrar un reporte pide su propia tarjeta y aplica la confirmación de borrado", async () => {
     const { ctx } = await setup();
