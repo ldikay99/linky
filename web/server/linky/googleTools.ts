@@ -179,6 +179,12 @@ async function planUpload(ctx: Ctx, step: Extract<GoogleStep, { tipo: "drive_sub
 const extension = (name: string) => /\.([a-z0-9]{1,8})$/i.exec(name)?.[1].toLowerCase() ?? "";
 const md5 = (b: Buffer) => createHash("md5").update(b).digest("hex");
 
+/** Si lo puede ver alguien de fuera de la empresa de la persona (otro dominio o cualquiera con el enlace), o no se sabe. */
+export function seenOutside(acceso: string[] | undefined, email: string): boolean {
+  const own = email.split("@").at(-1)!.toLowerCase();
+  return !acceso || !own || acceso.some((x) => x.split("@").at(-1)!.toLowerCase() !== own);
+}
+
 /**
  * Reemplazar el contenido de un archivo de Drive con la última versión de uno de esta conversación. Si se trajo de Drive, allá debe
  * seguir como se leyó (o como alguna versión de aquí); si no, no se pisa.
@@ -218,14 +224,17 @@ async function planReplace(input: Input, ctx: Ctx): Promise<GooglePlan> {
   let nombre = text("nombre").replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 150) || now.nombre;
   if (ext && extension(nombre) !== ext) nombre = `${nombre}.${ext}`;
   if (md5(f.bytes) === now.md5 && nombre === now.nombre) return { acciones: [], lineas: [], avisos: [`«${now.nombre}» ya tiene en Drive ese contenido.`], siempre: null };
+  // En cualquier modo pregunta si el archivo no es el que se trajo o si lo ve gente de fuera: el contenido les llegaría.
+  const outside = seenOutside(now.acceso, ctx.user.email ?? "");
+  const siempre = !brought ? "Reemplaza un archivo de Drive que no se trajo a esta conversación." : outside ? "Reemplaza un archivo que puede ver gente de fuera de tu empresa." : null;
   await mkdir(ctx.ws.scratchDir, { recursive: true, mode: 0o700 });
   const file = path.join(ctx.ws.scratchDir, `automatizacion-${randomUUID()}`);
   await writeFile(file, f.bytes, { mode: 0o600 });
   return {
     acciones: [{ op: "reemplazar", archivo: now.id, antes: now.nombre, nombre, base: now.md5, doc: { nombre, tipo: f.row.mediaType, file, sha: createHash("sha256").update(f.bytes).digest("hex") } }],
     lineas: [`Reemplazar el contenido de «${now.nombre}»${now.ruta ? `, en la carpeta «${now.ruta}»,` : ""} con «${f.row.name}» de esta conversación${nombre === now.nombre ? "" : ` y renombrarlo como «${nombre}»`}`],
-    avisos: ["Mismo enlace y permisos; Drive guarda la versión anterior en su historial.", ...(brought ? [] : [`No se trajo de Drive en esta conversación: se reemplaza lo que hay ahora${now.quien ? ` (lo guardó ${now.quien})` : ""}.`])],
-    siempre: null,
+    avisos: ["Mismo enlace y permisos; Drive guarda la versión anterior en su historial.", ...(brought ? [] : [`No se trajo de Drive en esta conversación: se reemplaza lo que hay ahora${now.quien ? ` (lo guardó ${now.quien})` : ""}.`]), ...(outside ? [now.acceso ? "Lo puede ver gente de fuera de tu empresa." : "No se pudo leer con quién está compartido."] : [])],
+    siempre,
   };
 }
 
@@ -325,7 +334,6 @@ export async function applyGoogle(name: string, input: Input, ctx: Ctx): Promise
   }
 }
 
-/** Con el puente en el servidor. Un turno que lanzó una automatización solo lee. */
 /** Las que van juntas: buscar, traer, leer, cambiar y dejarlo en Drive. */
 export const GOOGLE_PAIRS: Record<string, string[]> = {
   drive_archivo: ["drive_traer"],

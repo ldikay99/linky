@@ -17,6 +17,7 @@
     "eval:uso": "tsx evals/uso.ts",
     "eval:contexto": "tsx evals/contexto.ts",
     "eval:solicitudes": "tsx evals/solicitudes.ts",
+    "eval:ripor": "tsx evals/ripor.ts",
     "eval:documentos": "tsx evals/documentos.ts",
     "typecheck": "tsc -p tsconfig.json",
     "audit": "npm audit"

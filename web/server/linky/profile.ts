@@ -24,7 +24,7 @@ const counted = (l: Counted = []) => l.map((x) => ({ name: x.nombre, tasks: x.tu
 
 function view({ perfil: p, opciones, aviso }: ProfileJson): AzureProfile {
   return {
-    organizationUrl: p.organizacion,
+    organizationUrl: p.organizacion ?? "",
     project: p.proyecto ?? "",
     tag: p.etiqueta ?? "",
     occupation: p.ocupacion ?? "",

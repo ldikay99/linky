@@ -8,9 +8,11 @@ import { argvHelpers } from "../agent/lib/cli/args.js";
 import { runDoctor } from "../agent/lib/cli/doctorCmd.js";
 import { runProfile } from "../agent/lib/cli/profileCmd.js";
 import { TOOLS } from "../agent/lib/mcp/tools.js";
-import { ensureProfile, patReminderOf, profileOrNull, profileView, setProfile } from "../agent/lib/profile/auto.js";
+import { ensureProfile, patReminderOf, pendingProfile, profileOrNull, profileView, setProfile } from "../agent/lib/profile/auto.js";
 import { deduceFromAzure } from "../agent/lib/profile/deduce.js";
 import { createEmptyProfile, loadProfile, projectOf, saveProfile } from "../agent/lib/profile/store.js";
+import { loadRiporProfile, saveRiporProfile } from "../agent/lib/ripor/profileStore.js";
+import { emptyRiporProfile } from "../agent/lib/ripor/setup.js";
 import { resolveRiporSecretStore } from "../agent/lib/ripor/http/session.js";
 import { tempDir } from "./support/tempDir.js";
 
@@ -170,6 +172,24 @@ describe("lo que la persona pone a mano", () => {
 });
 
 describe("lo que no se cambia desde el perfil", () => {
+  it("sin Azure conectado también se guarda: Ripor lo toma ya y el perfil apenas haya Azure; se puede cambiar solo una parte", async () => {
+    const dataDir = await tempDir("linky-perfil-");
+    await saveRiporProfile({ ...emptyRiporProfile(), setupComplete: true }, dataDir);
+    const lunesAJueves = { start: "08:00", end: "17:30" };
+    expect(profileView(await setProfile({ horario: { lunesAJueves } }, dataDir))).toMatchObject({ organizacion: null, horario: { lunesAJueves, viernes: { start: "08:00", end: "17:00" } } });
+    expect((await loadRiporProfile(dataDir))!.schedule).toMatchObject({ monThuStart: "08:00", monThuEnd: "17:30", friStart: "08:00" });
+    await setProfile({ ocupacion: "analista", horario: { viernes: { start: "07:00", end: "16:00" } } }, dataDir);
+    expect(await loadProfile(dataDir)).toBeNull();
+    expect((await pendingProfile(dataDir))!.schedule).toMatchObject({ mondayToThursday: lunesAJueves, friday: { start: "07:00", end: "16:00" } });
+
+    await saveOrgPat(await resolveRiporSecretStore(), ORG, "x".repeat(52));
+    await registerAzureOrg({ organizationUrl: ORG, auth: "pat" }, { primary: true, dataDir });
+    const p = await ensureProfile(dataDir, { fetchImpl: azure({ [ORG]: world() }) });
+    expect(profileView(p)).toMatchObject({ organizacion: ORG, proyecto: "Nuevo", ocupacion: "analista", horario: { lunesAJueves, viernes: { start: "07:00", end: "16:00" } } });
+    expect(p.manual).toEqual(expect.arrayContaining(["horario", "ocupacion"]));
+    expect(await pendingProfile(dataDir)).toBeNull();
+  });
+
   it("el permiso de crear HU: fuera de la terminal se rechaza y no queda nada guardado, tampoco por la herramienta MCP", async () => {
     const { dataDir, fetchImpl } = await account(world());
     await ensureProfile(dataDir, { fetchImpl });

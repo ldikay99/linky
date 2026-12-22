@@ -7,7 +7,7 @@ import { strFromU8, unzipSync } from "fflate";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { runDocumentTool } from "../server/documents/index.js";
 import { createFiles } from "../server/files/files.js";
-import { applyGoogle, googleCard, runGoogleTool } from "../server/linky/googleTools.js";
+import { applyGoogle, googleCard, runGoogleTool, seenOutside } from "../server/linky/googleTools.js";
 import type { Google } from "../server/puente/index.js";
 import type { Work } from "../server/work/index.js";
 import { cleanup, runCleanup } from "./e2e/day.js";
@@ -136,6 +136,25 @@ describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
     expect(done.text).toMatch(/cambió en Drive/);
     expect((await s.minutes(googleCard("drive_hacer", input, s.ctx))).blocked).toMatch(/cambió en Drive desde que se trajo/);
     expect((await s.g.content({ id: WORD })).bytes).toBe(ajeno);
+  });
+
+  it("pregunta en cualquier modo si el archivo no se trajo aquí o si lo ve gente de fuera", async () => {
+    const s = await setup(backend);
+    const traido = await s.json("drive_traer", { enlace: link(WORD) });
+    const v2 = await s.change(traido.id, "1601");
+    // Con el enlace de otro archivo, aunque el contenido salga de uno que sí se trajo.
+    const otro = await s.minutes(googleCard("drive_hacer", { accion: "reemplazar", archivo: link(VIEJO), archivo_id: v2 }, s.ctx));
+    expect(otro.backing).toEqual({ ask: expect.stringMatching(/no se trajo a esta conversación/), always: true });
+    await s.g.item({ id: WORD, title: "archivo.docx", mime: DOCX, parents: [DIA], bytes: s.bytes, owner: "alguien@otra-empresa.co" });
+    const fuera = await s.minutes(googleCard("drive_hacer", { accion: "reemplazar", archivo_id: v2 }, s.ctx));
+    expect(fuera.backing).toEqual({ ask: expect.stringMatching(/gente de fuera/), always: true });
+    expect(fuera.summary.join(" ")).toMatch(/Lo puede ver gente de fuera de tu empresa/);
+  });
+
+  it("quién es de fuera: otro dominio, cualquiera con el enlace o no saberlo", () => {
+    expect(seenOutside(["ana@empresa.co", "EMPRESA.co"], "luis@empresa.co")).toBe(false);
+    for (const acceso of [["ana@empresa.co", "x@otra.co"], ["*"], ["otra.co"], ["x@noempresa.co"], undefined]) expect(seenOutside(acceso, "luis@empresa.co"), String(acceso)).toBe(true);
+    expect(seenOutside([], "")).toBe(true);
   });
 
   it("un Doc de Google llega como Word y su original no se reemplaza; un comprimido no entra", async () => {

@@ -9,6 +9,8 @@
  * - Quién es en Azure (`azure.identity`) solo lo dice el token; el nombre que ponga la persona es cómo se le habla.
  * - Sin token, o con uno que Azure rechaza, falla con ese error: es lo único que de verdad falta.
  */
+import { rm } from "node:fs/promises";
+import path from "node:path";
 import { resolveAzureAccess } from "../azure/access.js";
 import { resolveProjectName } from "../azure/explore.js";
 import { DEMO_ORG, mockAzure } from "../azure/fakeHttp.js";
@@ -17,6 +19,8 @@ import { loadAzureOrgs, orgKey, type AzureOrgRegistry } from "../azure/orgs.js";
 import { LinkyError } from "../cli/output.js";
 import { parseHm } from "../planning/scheduleParse.js";
 import { loadRiporProfile, saveRiporProfile } from "../ripor/profileStore.js";
+import { profilePath } from "../security/paths.js";
+import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { detectDeviceTimeZone, patReminderFor, type PatReminderStatus } from "../security/patLifecycle.js";
 import type { LinkyProfile, ProfileField, WorkdayHours } from "../types.js";
 import { deduceFromAzure, type AzureDeduction } from "./deduce.js";
@@ -98,6 +102,16 @@ function fresh(organizationUrl: string): LinkyProfile {
   return { ...createEmptyProfile({ azure: { organizationUrl, defaultTags: [] }, workContext: {} }), huCreation: undefined, huRefine: undefined, manual: [] };
 }
 
+/** Lo que la persona pidió cambiar antes de conectar Azure: se guarda y queda en su perfil apenas lo haya. */
+const pendingPath = (dataDir?: string) => path.join(path.dirname(profilePath(dataDir)), "perfil-pendiente.json");
+const loadPending = (dataDir?: string) => readJsonFileOr<ProfilePatch | null>(pendingPath(dataDir), null);
+
+/** Sin Azure todavía: el perfil con lo que la persona ya pidió, o null. */
+export async function pendingProfile(dataDir?: string): Promise<LinkyProfile | null> {
+  const pending = await loadPending(dataDir);
+  return pending && withPatch(fresh(""), pending);
+}
+
 /** Con proyecto ya se puede trabajar: completar lo demás no hace esperar por un Azure lento. */
 const BRIEF_MS = 8_000;
 
@@ -145,10 +159,12 @@ export async function completeProfile(dataDir?: string, opts: EnsureOptions & { 
   }
   // Se lee otra vez: mientras Azure contestaba, la persona pudo cambiar algo a mano.
   const latest = await loadProfile(dataDir);
-  const base = !latest ? fresh(d.organizacion) : mock || orgKey(latest.azure.organizationUrl) === orgKey(d.organizacion) ? latest : moveTo(latest, d.organizacion);
+  const pending = latest ? null : await loadPending(dataDir);
+  const base = !latest ? withPatch(fresh(d.organizacion), pending ?? {}) : mock || orgKey(latest.azure.organizationUrl) === orgKey(d.organizacion) ? latest : moveTo(latest, d.organizacion);
   const before = blanks(base);
   const profile = fill(base, d, now);
   if (!mock) await saveProfile(profile, dataDir);
+  if (pending && !mock) await rm(pendingPath(dataDir), { force: true });
   const after = new Set(blanks(profile));
   return { profile, azure: d, filled: before.filter((f) => !after.has(f)) };
 }
@@ -183,7 +199,6 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
   if ("creaHu" in patch && !opts.terminal) throw new LinkyError("creaHu no se cambia desde aquí: el permiso de crear HU se activa con azure hu-permission --on, que lo comprueba en Azure.", "npm run linky -- azure hu-permission --on");
   if (patch.creaHu !== undefined && typeof patch.creaHu !== "boolean") throw new LinkyError("profile --set: creaHu es true o false.");
   if (patch.horario) checkSchedule(patch.horario);
-  const text = (v: string | undefined) => v?.trim() || undefined;
 
   let project = text(patch.proyecto);
   if (project) {
@@ -194,10 +209,25 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
   await profileOrNull(dataDir, opts);
   const reg = await loadAzureOrgs(dataDir);
   const stored = await loadProfile(dataDir);
-  if (!stored && !reg.primary) throw new LinkyError("Falta conectar Azure.", "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary");
+  if (patch.horario) await riporSchedule(patch.horario, dataDir);
+  if (!stored && !reg.primary) {
+    const pending = { ...(await loadPending(dataDir)) };
+    Object.assign(pending, patch, patch.horario ? { horario: { ...pending.horario, ...patch.horario } } : {});
+    await writePrivateJson(pendingPath(dataDir), pending);
+    return withPatch(fresh(""), pending);
+  }
   const p = !stored ? fresh(reg.primary!) : sameOrg(stored, reg) ? stored : moveTo(stored, reg.primary!);
+  const next = withPatch(p, patch.proyecto === undefined ? patch : { ...patch, proyecto: project ?? "" });
+  await saveProfile(next, dataDir);
+  return incomplete(next) ? ((await profileOrNull(dataDir, { ...opts, force: true })) ?? next) : next;
+}
 
+const text = (v: string | undefined) => v?.trim() || undefined;
+
+/** El perfil con lo que la persona cambió, marcado como puesto a mano. */
+function withPatch(p: LinkyProfile, patch: ProfilePatch): LinkyProfile {
   const hand = byHand(p);
+  const project = text(patch.proyecto);
   for (const f of Object.keys(patch) as ProfileField[]) {
     if (BACK_TO_AUTO.includes(f) && !text(patch[f as "proyecto"])) hand.delete(f);
     else hand.add(f);
@@ -227,12 +257,14 @@ export async function setProfile(patch: ProfilePatch, dataDir?: string, opts: En
       ...(almuerzo ? { lunchStart: almuerzo.start, lunchEnd: almuerzo.end, lunchMinutes: parseHm(almuerzo.end) - parseHm(almuerzo.start) } : {}),
       ...(zona ? { timezone: zona } : {}),
     });
-    // Ripor muestra el mismo horario.
-    const ripor = await loadRiporProfile(dataDir);
-    if (ripor) await saveRiporProfile({ ...ripor, schedule: { ...ripor.schedule, ...(lunesAJueves ? { monThuStart: lunesAJueves.start, monThuEnd: lunesAJueves.end } : {}), ...(viernes ? { friStart: viernes.start, friEnd: viernes.end } : {}) } }, dataDir);
   }
-  await saveProfile(next, dataDir);
-  return incomplete(next) ? ((await profileOrNull(dataDir, { ...opts, force: true })) ?? next) : next;
+  return next;
+}
+
+/** Ripor muestra el mismo horario. */
+async function riporSchedule({ lunesAJueves, viernes }: NonNullable<ProfilePatch["horario"]>, dataDir?: string): Promise<void> {
+  const ripor = await loadRiporProfile(dataDir);
+  if (ripor) await saveRiporProfile({ ...ripor, schedule: { ...ripor.schedule, ...(lunesAJueves ? { monThuStart: lunesAJueves.start, monThuEnd: lunesAJueves.end } : {}), ...(viernes ? { friStart: viernes.start, friEnd: viernes.end } : {}) } }, dataDir);
 }
 
 function checkSchedule(h: NonNullable<ProfilePatch["horario"]>): void {
@@ -246,7 +278,7 @@ function checkSchedule(h: NonNullable<ProfilePatch["horario"]>): void {
 export function profileView(p: LinkyProfile) {
   const s = p.schedule;
   return {
-    organizacion: p.azure.organizationUrl,
+    organizacion: p.azure.organizationUrl || null,
     proyecto: p.azure.project ?? null,
     nombre: p.responsibility.assignedDisplayName ?? p.azure.identity?.displayName ?? null,
     /** La cuenta de Azure de su token: no se edita. */

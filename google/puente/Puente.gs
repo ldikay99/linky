@@ -816,7 +816,21 @@ function archivo_(m, extra) {
 
 function driveInfo_(t) {
   var m = metaDe_(t.archivo);
-  return archivo_(m, t.ruta ? { ruta: rutaDe_(m, {}) } : {});
+  return archivo_(m, t.ruta ? { ruta: rutaDe_(m, {}), acceso: accesoDe_(t.archivo) } : {});
+}
+
+/** Quién lo puede ver: correos, dominios o cualquiera con el enlace. Sin poder leerlo, nada: Linky lo trata como abierto. */
+function accesoDe_(id) {
+  var todos = [], pagina;
+  try {
+    do {
+      var r = Drive.Permissions.list(id, { supportsAllDrives: true, pageSize: 100, pageToken: pagina, fields: 'nextPageToken,permissions(emailAddress,domain,type)' });
+      todos = todos.concat(r.permissions || []);
+      pagina = r.nextPageToken;
+    } while (pagina && todos.length < 500);
+  } catch (err) { return undefined; }
+  if (pagina) return undefined;
+  return todos.map(function (p) { return p.type === 'anyone' ? '*' : String(p.emailAddress || p.domain || '*').toLowerCase(); });
 }
 
 /** Las carpetas donde está (hasta 6 hacia arriba, las que la persona puede ver). */

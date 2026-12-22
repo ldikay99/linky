@@ -4,7 +4,7 @@
  *   --deduce         vuelve a leer Azure, completa lo que falte y dice qué proyectos y etiquetas hay para elegir
  *   --set '<json>'   corrige a mano (también un archivo JSON): eso Linky ya no lo cambia. `creaHu`, solo en una terminal
  */
-import { completeProfile, ensureProfile, profileView, setProfile, type ProfilePatch } from "../profile/auto.js";
+import { completeProfile, ensureProfile, pendingProfile, profileView, setProfile, type ProfilePatch } from "../profile/auto.js";
 import { loadProfile } from "../profile/store.js";
 import { errorLine } from "../security/redact.js";
 import { parseJsonText, readJsonFile } from "../storage/jsonFile.js";
@@ -33,5 +33,10 @@ export async function runProfile(a: Argv, dataDir?: string): Promise<void> {
     }
     return;
   }
-  printJson({ perfil: profileView(await ensureProfile(dataDir, { mock })) });
+  const profile = await ensureProfile(dataDir, { mock }).catch(async (e) => {
+    const pending = await pendingProfile(dataDir);
+    if (!pending) throw e;
+    return pending;
+  });
+  printJson({ perfil: profileView(profile) });
 }

@@ -49,7 +49,7 @@ que el código aún no cumple está en [Pendiente](#pendiente). `<datos>` es el 
 | Chat de reporte y ejemplos de mensajes propios (`chat.json`) | Personal confidencial | `<datos>` | `0600` |
 | Adjuntos de reuniones descargados | Personal confidencial | `<datos>/evidence/<fecha>/` | Carpeta `0700`, archivos `0600` |
 | Copias descifradas de adjuntos de la web (fotos de evidencia) | Personal confidencial | `scratch/evidence/<adjunto>/` en `LINKY_WEB_DATA_DIR` | `0600`; se borran al terminar el turno que las descifró y al arrancar el servidor |
-| Perfil (rol, proyecto, horario) | Interno | `<datos>/profile.json` | `0600` |
+| Perfil (rol, proyecto, horario) | Interno | `<datos>/profile.json`; lo cambiado antes de conectar Azure, `perfil-pendiente.json` | `0600` |
 | Organizaciones de Azure y vencimiento del PAT | Interno | `<datos>/azure-orgs.json` | `0600`; sin el token |
 | Formato aprobado de HU y Tasks | Interno | `<datos>/azure-style.json` | `0600` |
 | Perfil de Ripor y respuestas de configuración | Interno | `<datos>/ripor-profile.json`, `ripor-setup-answers.json` | `0600` |

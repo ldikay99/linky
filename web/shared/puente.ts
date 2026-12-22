@@ -123,6 +123,8 @@ const driveFile = z.object({
   tamano: z.number().int().nonnegative().optional(),
   /** Las carpetas donde está. */
   ruta: text(2_000).optional(),
+  /** Quién lo puede ver: correos, dominios o `*` (cualquiera con el enlace). Sin él, no se sabe. */
+  acceso: z.array(text(320)).max(600).optional(),
   cambiados: z.number().int().nonnegative().optional(),
   avisos: z.array(text(300)).max(10).optional(),
   compartido: z.array(z.object({ correo: text(320), rol: text(20), ya: z.boolean().optional() })).max(50).optional(),

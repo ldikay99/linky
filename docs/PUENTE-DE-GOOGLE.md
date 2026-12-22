@@ -195,6 +195,15 @@ Dos cosas más que en una hoja cualquiera, con la versión 4 del puente:
 
 Un puente de una versión anterior no inserta filas ni toca pestañas: Linky no lo intenta y pide publicar la versión nueva.
 
+### Archivos de Drive en el chat (versión 6)
+
+- **Buscar** por nombre o por ruta (`Carpeta\Subcarpeta\archivo.docx`), también en subcarpetas y sin importar tildes ni mayúsculas.
+- **Traer** un archivo a la conversación para leerlo y cambiarlo. Un Doc, una hoja o una presentación de Google llega como Word, Excel
+  o PowerPoint.
+- **Reemplazar** el mismo archivo (enlace y permisos iguales; Drive guarda la versión anterior), solo si sigue como se trajo. En
+  cualquier modo de permiso pregunta si el archivo no se trajo a la conversación o si lo puede ver gente de fuera de la empresa.
+  El contenido de un documento de Google no se reemplaza: la versión nueva se sube aparte.
+
 ### Drive y correo (versión 5)
 
 Las automatizaciones y el chat crean, copian, mueven, renombran, comparten y suben en el Drive de la persona, y envían correos desde su
