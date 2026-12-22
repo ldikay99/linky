@@ -190,7 +190,9 @@ describe("de punta a punta: cada pedido nuevo, una HU con el formato del área y
     expect(last.estado, said(trail)).toBe("hecha");
     const row = W.sheet.rows[0];
     expect(Number(row.F)).toBeGreaterThan(0);
-    expect(row).toMatchObject({ G: "HU_043_DB_421_MONITOREO NOCTURNO", J: "LAURA RIOS" });
+    // La etiqueta es la que llevan sus HU anteriores en Azure, no el nombre de quien lidera.
+    expect(row).toMatchObject({ G: "HU_043_DB_421_MONITOREO NOCTURNO", J: "Equipo Datos" });
+    expect(said(trail)).toMatch(/etiqueta Equipo Datos: la de sus HU en .*\(2 de 2\)/);
     expect(row.H).toBe("Sprint 12");
     // Se escribió solo si la fila seguía como se leyó.
     expect(W.sheet.prepared.at(-1)!.verificar).toEqual(expect.arrayContaining([{ celda: "A2", valor: "Monitoreo nocturno" }]));
