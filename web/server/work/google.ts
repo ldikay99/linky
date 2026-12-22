@@ -192,7 +192,7 @@ export function googleWork(deps: GoogleDeps) {
     if (id) return id;
     const s = sheetFile ? await sheetFile(user, v) : null;
     if (s) return s.archivo;
-    throw expected(`«${v.slice(0, 80)}» no es un enlace de Drive ni una hoja vinculada. Pega el enlace del archivo o de la carpeta.`, 400);
+    throw expected(`«${v.slice(0, 80)}» no es un enlace de Drive, «Mi unidad» ni una hoja vinculada. Búscalo por su nombre o pega su enlace.`, 400);
   }
 
   /**

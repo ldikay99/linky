@@ -163,6 +163,44 @@ describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
     }
   });
 
+  it("halla el archivo como lo diría la persona: sin tildes, con palabras de más y «2» por «02»; si ninguno calza, los más cercanos", async () => {
+    const s = await setup(backend);
+    const INFORME = "1InformeDeSeguimientoDelArea0123456789abc", ANEXO = "1AnexoDosDelCronograma0123456789abcdefghi", REVISION = "1RevisionTecnicaDelTablero0123456789abcd";
+    await s.g.item({ id: INFORME, title: "Informe_Seguimiento_AREA_Jun2026", doc: "Informe", parents: [DIA] });
+    await s.g.item({ id: ANEXO, title: "Anexo 02 - Cronograma definitivo.docx", mime: DOCX, parents: [DIA] });
+    await s.g.item({ id: "1AnexoDoceDelCronograma0123456789abcdefgh", title: "Anexo 12 - Cronograma de pagos.docx", mime: DOCX, parents: [DIA] });
+    await s.g.item({ id: REVISION, title: "Revisión técnica del año.pdf", mime: "application/pdf", parents: [DIA] });
+    const ids = async (nombre: string) => {
+      const r = await s.json("drive_archivo", { nombre });
+      return { ids: r.archivos.map((x: { id: string }) => x.id), cerca: Boolean(r.parecidos), falta: r.noEncontrado };
+    };
+    for (const [nombre, id] of [["informe de seguimiento del area jun2026", INFORME], ["el anexo 2 cronograma", ANEXO], ["revision tecnica del ano", REVISION], ["REVISIÓN TECNICA", REVISION]]) expect(await ids(nombre), nombre).toEqual({ ids: [id], cerca: false, falta: undefined });
+    expect(await ids("informe de seguimiento del area julio")).toEqual({ ids: [INFORME], cerca: true, falta: undefined });
+    expect(await ids("factura de energia marzo")).toEqual({ ids: [], cerca: false, falta: "factura de energia marzo" });
+  });
+
+  it("«Mi unidad» sirve de lugar: carpeta nueva y subida sin decir dónde, su enlace y una ruta que empieza por ella", async () => {
+    const s = await setup(backend);
+    const hacer = async (input: Record<string, unknown>) => {
+      const card = await s.minutes(googleCard("drive_hacer", input, s.ctx));
+      expect(card.blocked, card.blocked).toBeFalsy();
+      expect(card.backing).toEqual({ ask: "Cambia archivos de tu Drive." }); // Solo la ve la persona: no es de fuera.
+      const r = await s.minutes(applyGoogle("drive_hacer", { ...input, shownPreview: card.shown }, s.ctx));
+      expect(r.ok, r.text).toBe(true);
+      return { card, ...JSON.parse(r.text) };
+    };
+    const nueva = await hacer({ accion: "carpeta", nombre: "Pruebas" });
+    expect(nueva.card.summary.join(" ")).toMatch(/Pruebas.*Mi unidad/);
+    await hacer({ accion: "carpeta", nombre: "Actas", carpeta: "https://drive.google.com/drive/u/0/my-drive" });
+    const doc = await s.json("drive_traer", { enlace: link(WORD) });
+    await hacer({ accion: "subir", documento: "archivo", archivo_id: doc.id, nombre: "suelto.docx" });
+    const raiz = await s.json("drive_archivo", { nombre: "Mi unidad" });
+    expect(raiz).toMatchObject({ nombre: "Mi unidad", carpeta: true });
+    expect((await s.g.children({ id: raiz.id })).map((x) => x.title).sort()).toEqual(["Actas", "Pruebas", "suelto.docx"]);
+    await hacer({ accion: "mover", archivo: (await s.json("drive_archivo", { nombre: "Mi unidad / suelto.docx" })).archivos[0].enlace, carpeta: nueva.enlace });
+    expect((await s.json("drive_archivo", { nombre: "Mi unidad/Pruebas/suelto" })).archivos).toMatchObject([{ nombre: "suelto.docx", ruta: "Mi unidad / Pruebas" }]);
+  });
+
   it("quién es de fuera: otro dominio, cualquiera con el enlace o no saberlo", () => {
     expect(seenOutside(["ana@empresa.co", "EMPRESA.co"], "luis@empresa.co")).toBe(false);
     for (const acceso of [["ana@empresa.co", "x@otra.co"], ["*"], ["otra.co"], ["x@noempresa.co"], undefined]) expect(seenOutside(acceso, "luis@empresa.co"), String(acceso)).toBe(true);

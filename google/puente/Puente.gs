@@ -855,12 +855,31 @@ function llano_(s) {
   return String(s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').replace(/ ?([-_]) ?/g, '$1').trim();
 }
 
-/** 2: es ese nombre (con o sin extensión); 1: lleva todas sus palabras; 0: no. */
+var VACIAS = ' de del la las el los lo y e o u en a al mi mis tu su sus un una unos unas para por con que '.split(' ');
+
+/** La extensión de un nombre («.docx»), o nada. */
+function extension_(s) {
+  return (/\.[a-z][a-z0-9]{1,4}$/i.exec(String(s).trim()) || [''])[0].toLowerCase();
+}
+
+/** Las palabras que dicen algo, sin la extensión («informe de avance.docx»: informe, avance); si no queda ninguna, todas. */
+function palabras_(s) {
+  var todas = String(s).trim().replace(/\.[a-z][a-z0-9]{1,4}$/i, '').normalize('NFC').split(/[^0-9A-Za-zÀ-ÿ]+/).filter(function (x) { return x; });
+  var utiles = todas.filter(function (x) { return VACIAS.indexOf(llano_(x)) < 0; });
+  return utiles.length ? utiles : todas;
+}
+
+/** 2: es ese nombre (con o sin extensión); 1: lleva todas sus palabras; menos: la parte que lleva, o tiene otra extensión. «2» también es «02». */
 function parecido_(nombre, buscado) {
   var n = llano_(nombre), b = llano_(buscado);
   if (n === b || n.replace(/\.[a-z0-9]{1,8}$/, '') === b) return 2;
-  var palabras = b.split(/[\s_-]+/).filter(function (x) { return x; });
-  return palabras.length && palabras.every(function (p) { return n.indexOf(p) >= 0; }) ? 1 : 0;
+  var palabras = palabras_(b), sueltas = n.split(/[^0-9a-z]+/);
+  var estan = palabras.filter(function (p) {
+    if (/^\d{1,2}$/.test(p)) return sueltas.some(function (x) { return /^\d+$/.test(x) && Number(x) === Number(p); });
+    return n.indexOf(p) >= 0;
+  });
+  var ext = extension_(b), suya = extension_(n);
+  return palabras.length ? estan.length / palabras.length * (ext && suya && ext !== suya ? 0.9 : 1) : 0;
 }
 
 /** Una búsqueda de Drive por páginas, contra el tope de consultas de esta orden. */
@@ -878,26 +897,37 @@ function consultar_(q, paginas, cuenta) {
   return out;
 }
 
-/** Los que más se parecen: si alguno es exacto, solo los exactos. */
-function mejores_(lista, buscado) {
-  var exactos = lista.filter(function (m) { return parecido_(m.name, buscado) === 2; });
-  return exactos.length ? exactos : lista.filter(function (m) { return parecido_(m.name, buscado) === 1; });
+/** Los que más se parecen: si alguno es exacto, solo los exactos. `casi`: si no, los que llevan más de sus palabras (más de la mitad). */
+function mejores_(lista, buscado, casi) {
+  var notas = lista.map(function (m) { return parecido_(m.name, buscado); });
+  var alta = notas.reduce(function (a, b) { return Math.max(a, b); }, 0);
+  if (alta < (casi ? 0.6 : 1)) return [];
+  return lista.filter(function (m, i) { return notas[i] === alta; });
 }
 
-/** En todo su Drive, por sus palabras (o el texto tal cual). */
+/** Drive distingue tildes: la palabra como se escribió, sin ellas y con una en cada vocal (o la ñ). */
+function conTildes_(palabra) {
+  var base = palabra.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''), otras = [palabra.toLowerCase(), base], CON = { a: 'á', e: 'é', i: 'í', o: 'ó', u: 'ú', n: 'ñ' };
+  for (var i = 0; i < base.length && otras.length < 12; i++) if (CON[base[i]]) otras.push(base.slice(0, i) + CON[base[i]] + base.slice(i + 1));
+  return '(' + otras.filter(function (x, k) { return otras.indexOf(x) === k; }).map(function (x) { return "name contains '" + q_(x) + "'"; }).join(' or ') + ')';
+}
+
+/** En todo su Drive, por sus palabras; si ninguno las lleva todas, los que más se parecen (`cuenta.parecidos`). */
 function enTodo_(buscado, carpetas, cuenta) {
-  var tipo = carpetas ? " and mimeType = '" + CARPETA + "'" : '';
-  var palabras = String(buscado).split(/[^0-9A-Za-zÀ-ÿ]+/).filter(function (x) { return x.length > 2; }).sort(function (a, b) { return b.length - a.length; }).slice(0, 3);
-  var q = (palabras.length ? palabras : [buscado]).map(function (p) { return "name contains '" + q_(p) + "'"; }).join(' and ');
-  var halladas = mejores_(consultar_(q + ' and trashed = false' + tipo, 1, cuenta), buscado);
-  // Con otra tilde o escrito distinto, Drive no lo encuentra: se miran sus carpetas y se comparan aquí.
-  if (!halladas.length && carpetas) halladas = mejores_(consultar_('trashed = false' + tipo, 5, cuenta), buscado);
+  var tipo = carpetas ? " and mimeType = '" + CARPETA + "'" : '', fin = ' and trashed = false' + tipo;
+  var claves = palabras_(buscado).filter(function (x) { return x.length > 2; }).sort(function (a, b) { return b.length - a.length; }).slice(0, 4).map(conTildes_);
+  var halladas = mejores_(consultar_((claves.length ? claves.join(' and ') : "name contains '" + q_(buscado) + "'") + fin, 2, cuenta), buscado);
+  if (halladas.length) return halladas;
+  // Escrito distinto: se miran sus carpetas y se comparan aquí.
+  if (carpetas) return mejores_(consultar_('trashed = false' + tipo, 5, cuenta), buscado);
+  if (claves.length > 1) halladas = mejores_(consultar_('(' + claves.join(' or ') + ')' + fin, 3, cuenta), buscado, true);
+  cuenta.parecidos = halladas.length > 0;
   return halladas;
 }
 
 /** Dentro de `bases` y, si ahí no está, en sus subcarpetas, nivel por nivel. `vistos`: lo que hay a la mano, para decirlo si no está. */
 function bajo_(bases, buscado, soloCarpetas, cuenta, vistos) {
-  var nivel = bases, ya = {};
+  var nivel = bases, ya = {}, todos = [];
   for (var hondo = 0; nivel.length && hondo <= MAX_HONDO; hondo++) {
     var hijos = [], sub = [];
     nivel.forEach(function (id) {
@@ -905,6 +935,7 @@ function bajo_(bases, buscado, soloCarpetas, cuenta, vistos) {
         if (ya[m.id]) return;
         ya[m.id] = true;
         hijos.push(m);
+        todos.push(m);
         if (m.mimeType === CARPETA) sub.push(m.id);
       });
     });
@@ -913,7 +944,10 @@ function bajo_(bases, buscado, soloCarpetas, cuenta, vistos) {
     if (halladas.length) return halladas;
     nivel = sub;
   }
-  return [];
+  if (soloCarpetas) return [];
+  var casi = mejores_(todos, buscado, true);
+  cuenta.parecidos = casi.length > 0;
+  return casi;
 }
 
 /** Por una ruta («Carpeta», «Subcarpeta», «archivo») o un nombre, en todo su Drive o bajo `carpeta`. Solo lee. */
@@ -935,7 +969,7 @@ function driveRuta_(t) {
   var carpetas = {};
   return {
     archivos: halladas.slice(0, MAX_HALLADOS).map(function (m) { return archivo_(m, { ruta: rutaDe_(m, carpetas) }); }),
-    total: halladas.length, falta: falta || undefined, hay: falta ? vistos : undefined, cortado: cuenta.cortado || undefined
+    total: halladas.length, falta: falta || undefined, hay: falta ? vistos : undefined, cortado: cuenta.cortado || undefined, parecidos: cuenta.parecidos || undefined
   };
 }
 

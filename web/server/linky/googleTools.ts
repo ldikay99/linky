@@ -10,7 +10,7 @@ import path from "node:path";
 import { firstError } from "../../shared/schemas.js";
 import { DOC_FORMATS } from "../../shared/documents.js";
 import type { FileKind } from "../../shared/protocol.js";
-import type { DriveFile } from "../../shared/puente.js";
+import { isDriveRoot, type DriveFile } from "../../shared/puente.js";
 import { DRIVE_ROLES, LINKY_DOCS, stepSchema } from "../../shared/work.js";
 import type { Delivered } from "../documents/index.js";
 import { expected, isExpected } from "../errors.js";
@@ -32,6 +32,8 @@ const object = (properties: Record<string, unknown>, required: string[] = []) =>
 const ACCIONES = ["crear", "copiar", "mover", "renombrar", "compartir", "subir", "reemplazar", "carpeta"] as const;
 /** Separadores de una ruta: «Carpeta\Subcarpeta\archivo», con \, / o >. */
 const partsOf = (ruta: string) => ruta.split(/[\\/>]+/).map((x) => x.trim()).filter(Boolean);
+/** Donde queda lo nuevo si la persona no dice otra carpeta. */
+const ROOT = "Mi unidad";
 
 export const GOOGLE_LABELS: Record<string, string> = {
   drive_archivo: "Mirando en tu Drive",
@@ -45,7 +47,7 @@ export const GOOGLE_TOOLS: Array<{ name: string; description: string; schema: Re
   {
     name: "drive_archivo",
     description: "Un archivo o carpeta de Drive por su enlace (nombre, tipo, enlace, carpeta, versión, quién lo cambió), o los que se llaman así, por nombre o por ruta («Carpeta\\Subcarpeta\\archivo.docx»), también dentro de subcarpetas y sin importar mayúsculas, tildes ni espacios. Cada uno trae su ruta y su enlace, que sirven en drive_traer y drive_hacer. Solo lectura, con el permiso de Google de la persona.",
-    schema: object({ enlace: str("Enlace del archivo o de la carpeta."), nombre: str("Nombre o ruta a buscar (con \\, / o >)."), carpeta: str("Enlace de la carpeta donde buscar (vacío: todo su Drive).") }),
+    schema: object({ enlace: str("Enlace del archivo o de la carpeta."), nombre: str("Nombre o ruta a buscar (con \\, / o >)."), carpeta: str("Enlace de la carpeta donde buscar, o «Mi unidad» (vacío: todo su Drive).") }),
   },
   {
     name: "drive_traer",
@@ -61,7 +63,7 @@ export const GOOGLE_TOOLS: Array<{ name: string; description: string; schema: Re
       {
         accion: { type: "string", enum: [...ACCIONES], description: "Qué hacer." },
         archivo: str("Enlace del archivo (copiar, mover, renombrar, compartir), de la plantilla (crear) o del que se reemplaza (no hace falta si se trajo con drive_traer)."),
-        carpeta: str("Enlace de la carpeta de destino (crear, copiar, mover, subir) o donde va la carpeta nueva."),
+        carpeta: str("Enlace de la carpeta de destino (crear, copiar, mover, subir) o donde va la carpeta nueva. «Mi unidad»: la raíz de su Drive, que es donde queda lo que se sube y la carpeta nueva si no se dice otra."),
         nombre: str("Nombre nuevo (crear, copiar, renombrar, carpeta; reemplazar, solo si pide renombrarlo) o del documento que se sube."),
         reemplazos: { type: "array", items: object({ buscar: str("Texto de la plantilla."), poner: str("Lo que va en su lugar.") }, ["buscar", "poner"]), description: "Crear: textos que se cambian en el Doc o la hoja." },
         con: list("Compartir: lider, equipo (líder), correos."),
@@ -116,7 +118,7 @@ function stepOf(name: string, input: Input): { step: GoogleStep; task?: number; 
     if (!(ACCIONES as readonly string[]).includes(accion)) throw expected(`accion: ${ACCIONES.join(", ")}.`, 400);
     if (accion === "subir" && text("documento") === "archivo") {
       if (!text("archivo_id")) throw expected("archivo_id: el id del archivo de esta conversación que se sube.", 400);
-      raw = { tipo: "drive_subir", documento: "horas", formato: "pdf", carpeta: text("carpeta"), nombre: text("nombre") };
+      raw = { tipo: "drive_subir", documento: "horas", formato: "pdf", carpeta: text("carpeta").trim() || ROOT, nombre: text("nombre") };
       const p = stepSchema.safeParse(raw);
       if (!p.success) throw expected(`${p.error.issues[0].path.join(".")}: ${firstError(p.error)}`, 400);
       return { step: p.data as GoogleStep, fileId: text("archivo_id") };
@@ -127,8 +129,8 @@ function stepOf(name: string, input: Input): { step: GoogleStep; task?: number; 
       : accion === "mover" ? { tipo: "drive_mover", archivo: text("archivo"), carpeta: text("carpeta") }
       : accion === "renombrar" ? { tipo: "drive_renombrar", archivo: text("archivo"), nombre: text("nombre") }
       : accion === "compartir" ? { tipo: "drive_compartir", archivo: text("archivo"), con: arr("con"), rol: text("rol") || "lector", avisar: input.avisar === true }
-      : accion === "subir" ? { tipo: "drive_subir", documento: text("documento") || "horas", formato: text("formato") || "xlsx", carpeta: text("carpeta"), nombre: text("nombre") }
-      : { tipo: "drive_carpeta", padre: text("carpeta"), nombre: text("nombre") };
+      : accion === "subir" ? { tipo: "drive_subir", documento: text("documento") || "horas", formato: text("formato") || "xlsx", carpeta: text("carpeta").trim() || ROOT, nombre: text("nombre") }
+      : { tipo: "drive_carpeta", padre: text("carpeta").trim() || ROOT, nombre: text("nombre") };
   }
   const p = stepSchema.safeParse(raw);
   if (!p.success) throw expected(`${p.error.issues[0].path.join(".")}: ${firstError(p.error)}`, 400);
@@ -288,14 +290,16 @@ export async function runGoogleTool(name: string, input: Input, ctx: Ctx): Promi
   try {
     if (name === "drive_traer") return await bring(text("enlace"), ctx);
     const shape = (f: DriveFile) => ({ id: f.id, nombre: f.nombre, ...(f.ruta ? { ruta: f.ruta } : {}), carpeta: f.carpeta, tipo: f.tipo, enlace: f.enlace, version: f.version, modificado: f.modificado, ...(f.quien ? { quien: f.quien } : {}), puedeEditar: f.puedeEditar, puedeCompartir: f.puedeCompartir });
-    const partes = partsOf(text("nombre"));
+    const ruta = partsOf(text("nombre"));
+    const desde = text("carpeta") || (ruta.length && isDriveRoot(ruta[0]) ? ROOT : "");
+    const partes = ruta.length && isDriveRoot(ruta[0]) ? ruta.slice(1) : ruta;
     if (!text("enlace") && partes.length) {
-      const carpeta = text("carpeta") ? await g.work.fileOf(ctx.user, text("carpeta"), newFlow(), undefined, g.sheetFile) : null;
+      const carpeta = desde ? await g.work.fileOf(ctx.user, desde, newFlow(), undefined, g.sheetFile) : null;
       const r = await g.work.drive().search(ctx.user, partes, carpeta ?? undefined);
-      const { falta, hay, cortado } = r as { falta?: string; hay?: string[]; cortado?: boolean };
-      return { ok: true, text: JSON.stringify({ archivos: r.archivos.map(shape), ...(r.total > r.archivos.length ? { total: r.total } : {}), ...(falta ? { noEncontrado: falta, ...(hay?.length ? { loQueHay: hay } : {}) } : {}), ...(cortado ? { aviso: "La búsqueda llegó a su tope: puede haber más en otras carpetas." } : {}) }) };
+      const { falta, hay, cortado, parecidos } = r as { falta?: string; hay?: string[]; cortado?: boolean; parecidos?: boolean };
+      return { ok: true, text: JSON.stringify({ archivos: r.archivos.map(shape), ...(r.total > r.archivos.length ? { total: r.total } : {}), ...(falta ? { noEncontrado: falta, ...(hay?.length ? { loQueHay: hay } : {}) } : {}), ...(parecidos ? { parecidos: "Ninguno lleva todas esas palabras; estos son los más cercanos. Si uno calza con lo que pidió, usa su enlace sin buscar otra vez." } : {}), ...(cortado ? { aviso: "La búsqueda llegó a su tope: puede haber más en otras carpetas." } : {}) }) };
     }
-    const r = await g.work.look(ctx.user, { enlace: text("enlace"), nombre: text("nombre"), carpeta: text("carpeta") }, g.sheetFile);
+    const r = await g.work.look(ctx.user, { enlace: text("enlace") || (ruta.length ? desde : ""), nombre: text("nombre"), carpeta: text("carpeta") }, g.sheetFile);
     return { ok: true, text: JSON.stringify(Array.isArray(r) ? { archivos: r.map(shape) } : shape(r)) };
   } catch (e) {
     return { ok: false, text: message(e) };

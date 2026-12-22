@@ -133,8 +133,9 @@ const driveFile = z.object({
 export const DriveSchemas = {
   archivo: driveFile,
   lista: z.object({ archivos: z.array(driveFile).max(50) }),
-  /** Lo hallado por ruta. `falta`: la parte que no está; `hay`: lo que sí hay donde se buscó; `cortado`: se llegó al tope. */
-  ruta: z.object({ archivos: z.array(driveFile).max(50), total: z.number().int().nonnegative().default(0), falta: text(500).optional(), hay: z.array(text(500)).max(30).optional(), cortado: z.boolean().optional() }),
+  /** Lo hallado por ruta. `falta`: la parte que no está; `hay`: lo que sí hay donde se buscó; `cortado`: se llegó al tope;
+   * `parecidos`: ninguno lleva todas sus palabras, son los más cercanos. */
+  ruta: z.object({ archivos: z.array(driveFile).max(50), total: z.number().int().nonnegative().default(0), falta: text(500).optional(), hay: z.array(text(500)).max(30).optional(), cortado: z.boolean().optional(), parecidos: z.boolean().optional() }),
   /** Un archivo con su contenido; `exportado`: la extensión con la que sale uno de Google; `cortado`: no cupo entero. */
   bajar: driveFile.extend({ contenido: base64, exportado: text(10).optional(), cortado: z.boolean().optional() }),
   versiones: z.object({
@@ -201,14 +202,22 @@ export const SheetSchemas = {
   riporHandOff: z.object({ codigo: z.string().min(20).max(200), sesion: z.string().min(20).max(20_000) }),
 };
 
-/** Id de un archivo o carpeta de Drive: de su enlace (Docs, Sheets, Slides, Drive o una carpeta) o el id tal cual. */
+/** La raíz del Drive de la persona, como la nombra la gente. */
+export const isDriveRoot = (s: string) => /^(ra[ií]z|root|(la )?ra[ií]z de (mi )?(drive|unidad)|mi (unidad|drive)|my drive)$/i.test(s.normalize("NFC").replace(/\s+/g, " ").trim());
+
+// El de una unidad («Mi unidad» o compartida) es más corto que los demás.
+const DRIVE_ID = /^(?:[\w-]{20,100}|0A[\w-]{6,30}PVA)$/;
+
+/** Id de un archivo o carpeta de Drive: de su enlace (Docs, Sheets, Slides, Drive o una carpeta), el id tal cual o «Mi unidad» (`root`). */
 export function driveIdOf(ref: string): string | null {
   const v = ref.trim();
-  if (/^[\w-]{20,100}$/.test(v)) return v;
+  if (isDriveRoot(v)) return "root";
+  if (DRIVE_ID.test(v)) return v;
   const u = URL.canParse(v) ? new URL(v) : null;
   if (!u || u.protocol !== "https:" || !["docs.google.com", "drive.google.com"].includes(u.hostname)) return null;
-  const id = /\/(?:d|folders)\/([\w-]{20,100})/.exec(u.pathname)?.[1] ?? u.searchParams.get("id");
-  return id && /^[\w-]{20,100}$/.test(id) ? id : null;
+  if (/^\/drive\/(?:u\/\d+\/)?my-drive\/?$/.test(u.pathname)) return "root";
+  const id = /\/(?:d|folders)\/([\w-]+)/.exec(u.pathname)?.[1] ?? u.searchParams.get("id");
+  return id && DRIVE_ID.test(id) ? id : null;
 }
 
 /** Id del archivo de un enlace de Google Sheets o de Drive; `excel` si es un archivo de Excel guardado en Drive. */

@@ -139,11 +139,15 @@ function meta(id, f, email) {
 }
 function bump(f, email) { f.version = (f.version ?? 1) + 1; f.by = email; }
 function driveApi(email, denied) {
-  const find = (id) => { denied("Drive"); const f = world.files[id]; if (!f || !canSee(f, email) || f.trashed) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`); return f; };
+  // «Mi unidad»: una carpeta de cada persona, con un id más corto; Google también la llama `root`.
+  const rootId = `0A${createHash("md5").update(email).digest("hex").slice(0, 11)}Uk9PVA`;
+  world.files[rootId] ??= { title: "Mi unidad", folder: true, parents: [], people: [email], owner: email, perms: [], revisions: [], version: 1 };
+  const real = (id) => (id === "root" ? rootId : id);
+  const find = (ref) => { denied("Drive"); const id = real(ref), f = world.files[id]; if (!f || !canSee(f, email) || f.trashed) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`); return f; };
   const drop = () => { if (world.dropNext) { world.dropNext = false; world.net = "pierde"; } };
   return {
     Files: {
-      get: (id) => meta(id, find(id), email),
+      get: (id) => meta(real(id), find(id), email),
       list: (o) => {
         denied("Drive");
         const q = o.q;
@@ -151,9 +155,16 @@ function driveApi(email, denied) {
         const key = /appProperties has \{ key='linky' and value='([^']+)' \}/.exec(q)?.[1];
         const parent = /'([^']+)' in parents/.exec(q)?.[1];
         const exact = /name = '((?:[^'\\]|\\.)*)'/.exec(q)?.[1]?.replace(/\\(.)/g, "$1");
-        const has = /name contains '((?:[^'\\]|\\.)*)'/.exec(q)?.[1]?.replace(/\\(.)/g, "$1");
+        // Como Drive: «contains» mira el comienzo de cada palabra y distingue tildes, no mayúsculas; se combina con and, or y paréntesis.
+        const words = (s) => s.toLowerCase().split(/[^0-9a-zà-ÿ]+/);
+        const starts = (title, v) => (v.includes(" ") || !/[0-9a-zà-ÿ]/i.test(v) ? title.toLowerCase().includes(v.toLowerCase()) : ` ${words(title).join(" ")}`.includes(` ${words(v).filter(Boolean).join(" ")}`));
+        const named = (title) => {
+          const said = q.replace(/name contains '((?:[^'\\]|\\.)*)'/g, (_, v) => (starts(title, v.replace(/\\(.)/g, "$1")) ? " 1 " : " 0 ")).replace(/appProperties has \{[^}]*\}|'[^']*' in \w+|(?:name|mimeType|trashed) = (?:'(?:[^'\\]|\\.)*'|\w+)/g, " 1 ");
+          if (/[^01\s()a-z]/.test(said) || /[a-z]/.test(said.replace(/\b(and|or)\b/g, ""))) throw new Error(`Búsqueda de Drive que el simulador no conoce: ${q}`);
+          return Boolean(vm.runInNewContext(said.replace(/\band\b/g, "&&").replace(/\bor\b/g, "||")));
+        };
         const mime = /mimeType = '([^']+)'/.exec(q)?.[1];
-        const hit = all.filter(([, f]) => (!key || f.app?.linky === key) && (!parent || (f.parents ?? []).includes(parent)) && (exact === undefined || f.title === exact) && (has === undefined || f.title.toLowerCase().includes(has.toLowerCase())) && (!mime || mimeOf(f) === mime));
+        const hit = all.filter(([, f]) => (!key || f.app?.linky === key) && (!parent || (f.parents ?? []).includes(real(parent))) && (exact === undefined || f.title === exact) && named(f.title) && (!mime || mimeOf(f) === mime));
         world.lists = (world.lists ?? 0) + 1;
         const from = Number(o.pageToken ?? 0), size = o.pageSize ?? 50;
         return { files: hit.slice(from, from + size).map(([id, f]) => meta(id, f, email)), nextPageToken: hit.length > from + size ? String(from + size) : undefined };
@@ -167,7 +178,6 @@ function driveApi(email, denied) {
         drop();
         return meta(nid, world.files[nid], email);
       },
-      // Un Doc de Google sale como Word: aquí, los bytes que se le pusieron (o su texto).
       export: (id) => { find(id); throw new Error("Código de respuesta: 200. Mensaje: PK"); }, // Como Google: lo que no es texto sale como error.
       update: (res, id, blob, o = {}) => {
         const f = find(id);
@@ -261,21 +271,7 @@ function person(email) {
       },
     },
     DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (f?.office) return { getAs: (type) => { if (type !== "application/pdf") throw new Error(`No es posible realizar la conversión a ${type}.`); return { getBytes: () => signed(f.office) }; } }; if (!f?.xlsx && !f?.bytes) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx ?? f.bytes) }) }; } },
-    Drive: (() => {
-      const api = driveApi(email, denied);
-      return {
-        Permissions: api.Permissions,
-        Files: {
-          ...api.Files,
-          get: (id) => {
-            denied("Drive");
-            const f = world.files[id];
-            if (!f || (f.people && !f.people.includes(email) && !canSee(f, email))) throw new Error(`GoogleJsonResponseException: File not found: ${id}.`);
-            return meta(id, f, email);
-          },
-        },
-      };
-    })(),
+    Drive: driveApi(email, denied),
     Calendar: {
       Events: { list: (_c, o) => { denied("Calendar"); if (p.noAdvanced) throw new Error("Google Calendar API has not been used in project"); return { items: p.events.filter((e) => Date.parse(e.start.dateTime ?? `${e.start.date}T05:00:00Z`) < Date.parse(o.timeMax) && Date.parse(e.end.dateTime ?? `${e.end.date}T05:00:00Z`) > Date.parse(o.timeMin)) }; } },
     },

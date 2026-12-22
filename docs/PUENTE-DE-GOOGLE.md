@@ -197,7 +197,8 @@ Un puente de una versión anterior no inserta filas ni toca pestañas: Linky no 
 
 ### Archivos de Drive en el chat (versión 6)
 
-- **Buscar** por nombre o por ruta (`Carpeta\Subcarpeta\archivo.docx`), también en subcarpetas y sin importar tildes ni mayúsculas.
+- **Buscar** por nombre o por ruta (`Carpeta\Subcarpeta\archivo.docx`), también en subcarpetas y sin importar tildes, mayúsculas ni palabras
+  como «de»; si ninguno calza, trae los más parecidos. «Mi unidad» sirve de lugar para buscar, subir y crear carpetas.
 - **Traer** un archivo a la conversación para leerlo y cambiarlo. Un Doc o una presentación de Google llega en PDF; una hoja de
   Google, como Excel con los valores de cada pestaña, sin fórmulas ni formato (hasta 300 000 celdas: si no cabe, se recortan las
   pestañas más grandes y Linky lo dice).
