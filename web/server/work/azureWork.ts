@@ -45,6 +45,12 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
     seen.set(user.id, entry);
     return run.then((problem) => (entry.problem = problem));
   }
+  /** Lo último que se supo con estas organizaciones; `fresh`, si es reciente. */
+  async function known(user: UserRow, ws: Workspace) {
+    const rev = await stat(path.join(ws.linkyDir, "azure-orgs.json")).then((s) => s.mtimeMs, () => 0);
+    const last = seen.get(user.id)?.rev === rev ? seen.get(user.id)! : null;
+    return { rev, last, fresh: last && Date.now() - last.at < RETRY_MS ? last : null };
+  }
 
   return {
     /**
@@ -57,19 +63,31 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       const orgs = await loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] }));
       if (!orgs.orgs.length) return "No has conectado Azure: conéctalo en Conectores.";
       if (await profileReady(ws.linkyDir).catch(() => false)) return null;
-      const rev = await stat(path.join(ws.linkyDir, "azure-orgs.json")).then((s) => s.mtimeMs, () => 0);
-      const last = seen.get(user.id);
-      const fresh = last?.rev === rev && Date.now() - last.at < RETRY_MS ? last : null;
+      const { rev, last, fresh } = await known(user, ws);
       if (wait) return fresh && !fresh.problem ? fresh.run : repair(user, ws, rev);
       if (!fresh) void repair(user, ws, rev);
-      return last?.rev === rev ? last.problem : null;
+      return last?.problem ?? null;
     },
-    /** Quién es la persona en Azure según su token. Lo que ella edita en su perfil (su nombre) no cuenta: no es una identidad. */
+    /** ¿Tiene en Linky una credencial de Azure con la que leer? */
+    async reads(user: UserRow): Promise<boolean> {
+      const ws = workspaceFor(user);
+      return simulated(ws) || (await loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] }))).orgs.length > 0;
+    },
+    /**
+     * Quién es la persona en Azure según su token; si su perfil aún no lo tiene, se lee en ese momento. Lo que ella edita
+     * (su nombre) no cuenta: no es una identidad.
+     */
     async ownAccount(user: UserRow): Promise<string[]> {
       const ws = workspaceFor(user);
       if (simulated(ws)) return [];
-      const p = await loadProfile(ws.linkyDir).catch(() => null);
-      return [p?.azure.identity?.uniqueName, p?.azure.identity?.displayName].filter((x): x is string => Boolean(x?.trim()));
+      const identity = () => loadProfile(ws.linkyDir).then((p) => p?.azure.identity, () => undefined);
+      let me = await identity();
+      if (!me && (await this.reads(user))) {
+        const { rev, fresh } = await known(user, ws);
+        await (fresh?.run ?? repair(user, ws, rev));
+        me = await identity();
+      }
+      return [me?.uniqueName, me?.displayName].filter((x): x is string => Boolean(x?.trim()));
     },
     /** El texto de una propuesta, antes de aplicarla. Sin poder leerla o revisarla, no se aplica sola. */
     async check(user: UserRow, file: string, consulta = true): Promise<Revision> {

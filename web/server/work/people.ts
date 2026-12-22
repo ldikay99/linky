@@ -33,6 +33,10 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
   const incoming: Incoming = {};
 
   const requests = createRequests(store, tenancy, {
+    async chosen(by, leader) {
+      live.publish(leader.id, { tipo: "cambio", de: "mensajes" });
+      await notices.send(leader.id, "mensaje", { title: `${nameOf(by)} te eligió como su líder`, text: "Confirma en su chat si es de tu equipo.", link: { tipo: "mensajes", persona: by.id } });
+    },
     async sent(from, to, row) {
       await deliver(from, to, { text: row.text, items: row.items, requestId: row.id }, row);
       await notices.send(to.id, "solicitud", { title: `${nameOf(from)} te pide algo`, text: about(row.text, row.items), link: { tipo: "mensajes", persona: from.id } });
@@ -50,7 +54,7 @@ export function createPeople(deps: { store: Store; live: Live; notices: Notices;
   });
 
   const active = async (): Promise<UserRow[]> => (tenancy === "multi" ? (await store.listUsers()).filter((u) => !u.disabledAt) : []);
-  const ref = (me: UserRow, leaderId: string | null, u: UserRow): PersonRef => ({ id: u.id, nombre: nameOf(u), correo: u.email, rol: u.role, miLider: u.id === leaderId, miEquipo: u.leaderId === me.id });
+  const ref = (me: UserRow, leaderId: string | null, u: UserRow): PersonRef => ({ id: u.id, nombre: nameOf(u), correo: u.email, rol: u.role, miLider: u.id === leaderId, miEquipo: u.leaderId === me.id, porConfirmar: u.leaderId === me.id && !u.leaderConfirmed });
 
   /** Estado al día de las solicitudes entre dos personas, por id. */
   async function requestsWith(me: string): Promise<Map<string, RequestRow>> {

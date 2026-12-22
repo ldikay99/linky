@@ -14,47 +14,28 @@ redactar; lo que cambia es lo que puede ver y escribir.
 
 ### Equipo de un líder
 
-El admin lo define en **Personas**:
+Un líder no necesita que nadie le configure nada: lee, escribe, asigna y cierra lo que su token puede en Azure. «Su equipo» solo
+sirve para filtrar:
 
-- **A cargo de**: a cada persona le asigna su líder (una cuenta activa con rol líder o admin).
-- **Etiqueta en Azure**: a cada líder, la etiqueta que su equipo pone en las HU y Tasks (`System.Tags`, p. ej.
-  `DAVIS DIAZ`).
-- **Cuenta en Azure**: a quien usa en Azure otro correo que en Linky, esa cuenta. Cuenta como de su equipo y ahí se le
-  asigna lo que su líder crea por ella.
+- **En Azure**, lo que lleva la etiqueta con su nombre (`System.Tags`). Sale sola: la etiqueta de líder del área que lo nombra
+  («DAVIS DIAZ» ↔ «Davis Díaz Mestra», sin tildes ni mayúsculas) o, sin una, la que forma su nombre. Lo que crea la lleva.
+- **En Linky**, quienes lo eligieron como su líder. Cada persona lo elige o lo quita en **Mensajes** (**Es mi líder**) o en el
+  chat (`lider_elegir`, `PUT /api/me/leader`); nadie se lo asigna. Es lo único que le deja ver las horas de alguien.
+  Lo que el líder comparte con su equipo (hojas, plantillas, su espacio de Chat) les llega cuando él confirma en ese chat **Es de mi
+  equipo**; con **No es de mi equipo** los quita.
 
-Con eso:
+El equipo de un admin son todas las personas activas. Al pasar un líder a usuario, quien lo había elegido queda sin líder. El admin
+solo anota en **Personas** la **Cuenta en Azure** de quien usa allá otro correo.
 
-- **En la web**, su equipo son las personas activas que el admin puso a su cargo. Es lo único que decide qué ve de
-  otras personas; nadie se agrega solo a un equipo.
-- **En Azure**, escribe, asigna y cierra lo que su token puede cambiar: Azure decide, Linky no le pone un equipo encima.
-  Basta su token; no necesita perfil, etiqueta ni personas a cargo. Su equipo (su etiqueta y las personas a su cargo) solo
-  sirve para filtrar «lo de mi equipo» y para la etiqueta de lo que crea.
-- **HU para alguien que no usa Linky.** La persona se busca en Azure por su correo o su nombre; si no aparece, se dice y no
-  se crea. Con el formato del área, la HU lleva la etiqueta de líder que traen las HU de esa persona (o las del servicio):
-  si es la de otro líder, la vista previa lo dice y la crea con esa, salvo que el líder pida que vaya con la suya.
-
-El equipo de un admin son todas las personas activas, sin ponérselas a cargo. Al pasar un líder a usuario, su equipo queda
-sin líder y él sin etiqueta.
-
-**Líder sin etiqueta.** Si el admin no se la puso, Linky usa la etiqueta de líder del área (las de **Revisión Azure** y las
-de los demás líderes) que lo nombra: todas sus palabras, al menos dos, están en su nombre, su correo o su cuenta en Azure,
-sin tildes ni mayúsculas («DAVIS DIAZ» ↔ «Davis Díaz Mestra»), y ningún otro líder la tiene puesta. Debe ser una sola: con
-ninguna o con varias, no se adivina. No se guarda sola: en **Personas** sale como «Etiqueta deducida» (el admin la confirma
-escribiéndola) o, si no hay una, como «Líder sin etiqueta de equipo»; `doctor` también lo avisa. Si tampoco hay etiquetas de
-líder en el área, basta su token: «lo de mi equipo» incluye lo que lleva una etiqueta formada con su nombre (nombre y un
-apellido: «Davis Diaz Mestra» → DAVIS DIAZ o DAVIS MESTRA), y al escribir cuenta como de su equipo el item cuya etiqueta
-lo nombra con la misma regla de arriba. La «Revisión Azure» y «cerrar las listas» de un líder sin etiqueta usan esa misma
-etiqueta de su nombre, aunque el admin no haya anotado la lista del área.
-
-**Solicitudes sin líder asignado.** Quien no tiene líder en Linky le pide a cualquier líder: en Mensajes elige a quién, y
-en el chat Linky le pregunta a cuál (`lider_pedir` con `para`). Nunca se envía a ciegas a un admin. Una solicitud que llega
-por Google Chat se toma de cualquier persona con cuenta en Linky, no solo de las que el líder tiene a cargo.
+**HU para alguien que no usa Linky.** La persona se busca en Azure por su correo o su nombre; si no aparece, se dice. Con el
+formato del área, la HU lleva la etiqueta de líder que traen las HU de esa persona (o las del servicio): si es la de otro líder,
+la vista previa lo dice y la crea con esa, salvo que el líder pida que vaya con la suya.
 
 ### Leer y escribir en Azure
 
 - **Leer** (`azure_find`, `azure_board`, `azure_item`, `azure_code`, quién etiqueta, reportes) muestra todo lo que el token de
   la persona puede leer: Azure es quien limita. «Lo mío», «lo de mi equipo» (`team`: lo suyo, lo que lleva su etiqueta y lo
-  de las personas a su cargo) o una etiqueta son filtros que se piden, no un recorte. Si nada coincide, la salida dice con qué
+  de quienes lo eligieron) o una etiqueta son filtros que se piden, no un recorte. Si nada coincide, la salida dice con qué
   filtros se buscó; si un id pedido no sale, dice si existe con otros filtros o si el token no lo puede leer.
 - **Escribir** sí se limita al rol (abajo y en `agent/lib/azure/scope.ts`).
 - **Sin perfil.** El perfil se arma solo y nada lo exige: sin proyecto pedido ni en el perfil, se usa el
@@ -71,7 +52,7 @@ asistente terminaba inventando por qué. El rol protege lo que se escribe; leer 
 | Su chat, memoria, adjuntos, conectores, recordatorios e informe de horas | Sí | Sí | Sí |
 | Horas del equipo (`GET /api/team/reports/hours`, herramienta `equipo_horas`) | 403 | Su equipo | Todas las personas |
 | Quién etiqueta en Azure (`GET /api/team/tags`, herramienta `azure_team`) | 403 | La suya o la que pida | La de todos los líderes o la que pida |
-| Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Su equipo (su etiqueta y las personas a su cargo) o la etiqueta que pida | El área |
+| Revisión Azure del equipo (`GET /api/team/review`, herramienta `report_team_review`) | 403 | Lo que lleva su etiqueta o la que pida | El área |
 | Crear HU (`allow_hu_create` lo fija el servidor por rol) | Las suyas, donde tiene [«Puedo crear HU»](#puedo-crear-hu) | Para él o su equipo | Para cualquiera |
 | Activar o quitar «Puedo crear HU» (`/api/azure/hu-permission`, `/api/team/hu-permission/:id`, herramientas `azure_hu_permission` y `hu_permiso_cambiar`) | El suyo | El suyo y el de su equipo | El de cualquiera |
 | Buscar, ver el tablero y el detalle en Azure (`azure_find`, `azure_board`, `azure_item`) | Lo que su token lee | Lo que su token lee; `team`, lo de su equipo | Lo que su token lee |
@@ -85,19 +66,19 @@ asistente terminaba inventando por qué. El rol protege lo que se escribe; leer 
 | Crear, cambiar o borrar (vacío) un sprint | No | Sí | Sí |
 | Mover de sprint o de HU, y lo pendiente de un sprint a otro | Lo asignado a él | Lo que su token puede cambiar | Todo |
 | Asignar a otra persona | No | A su equipo | A cualquiera |
-| Pedirle algo a su líder (solicitud en Mensajes; `/api/requests`, herramienta `lider_pedir`) | A su líder o, sin líder, a un admin | A su líder o a un admin | No aplica |
+| Pedirle algo a su líder (solicitud en Mensajes; `/api/requests`, herramienta `lider_pedir`) | A cualquier líder | A otro líder | No aplica |
 | Mensajes con otra persona de Linky (solo modo `multi`) | Sí | Sí | Sí |
 | Automatizaciones: avisar, pedirle algo al asistente o pasos de Azure sobre lo propio | Sí | Sí | Sí |
 | Automatizaciones: pasos sobre lo de otra persona o cerrar | No | Sí; el alcance de su rol se revisa al correr | Sí; el alcance de su rol se revisa al correr |
 | Automatizaciones: crear o clonar HU | Con «Puedo crear HU»; el proyecto se revisa al correr | Sí | Sí |
-| Automatizaciones que atienden solicitudes del equipo (regla del líder, solo modo `multi`) | No | Sí | Sí |
+| Automatizaciones que atienden lo que le piden en Mensajes (regla del líder, solo modo `multi`) | No | Sí | Sí |
 | Cerrar HU y Tasks (intent `cerrado`, `azure task --state cerrado`) | No | Las suyas y las de su equipo | Las de todos |
 | Actualizar, cambiar de estado o borrar en Azure | Lo asignado a él | Lo que su token puede cambiar | Lo de todos |
 | Personas, Plataforma, Incorporación, Registro diario, Ingresos, Auditoría, Secretos (`/api/admin/*`) | 403 | 403 | Sí, solo en `multi` |
 | Topes de uso del asistente, duración de los videos y registro de lo que se frenó (`/api/admin/uso`) | 403 | 403 | Sí |
 | Informe de horas del área y su CSV | 403 | 403 | Sí |
 | Ajustes de la Revisión Azure: etiquetas de líder válidas, a quién no revisar, proyecto del área | 403 | 403 | Sí |
-| Asignar rol, persona a cargo y etiqueta | 403 | 403 | Sí (su propio rol no) |
+| Asignar rol y cuenta en Azure | 403 | 403 | Sí (su propio rol no) |
 | Crear cuentas, desactivar, desbloquear, poner contraseña nueva | 403 | 403 | Sí, salvo la suya y la de owner (409) |
 | Conversaciones, memoria, adjuntos, tokens o aprobaciones de otra persona | 404 | 404 | 404 |
 | Aprobar o aplicar registros en nombre de otra persona | No | No | No |
@@ -140,8 +121,9 @@ cada HU va con vista previa y aprobación, el estilo aprobado y los campos del e
 ## Solicitudes al líder
 
 Lo que el rol de una persona no hace (crear una HU sin «Puedo crear HU», cerrar una actividad, reasignar, un sprint) se lo pide a su líder desde
-**Azure → Pedir a mi líder** o en el chat (`lider_pedir`). Una solicitud es un mensaje de tipo solicitud en **Mensajes**. Le llega
-a la persona a cargo y, sin una, a un admin activo. Pueden pedir los roles usuario y líder; admin y owner no lo necesitan.
+**Azure → Pedir a mi líder** o en el chat (`lider_pedir`). Una solicitud es un mensaje de tipo solicitud en **Mensajes**. Le llega al líder que nombra; si no nombra
+a nadie, al que eligió, al único que hay o al último al que le pidió, y si no se sabe, Linky pregunta a quién. Pueden pedir los roles
+usuario y líder; admin y owner no lo necesitan.
 
 Quien la recibe la ve en **Mensajes** con su estado: `pendiente`, `hecha` (con la respuesta, por ejemplo el número de la HU
 creada), `rechazada` (con el motivo) o `retirada` (la retira quien la envió, mientras está pendiente). Quien la envió ve el
@@ -251,16 +233,17 @@ Owner tiene lo de admin. Un cambio sobre ids que la persona no puede ver no se g
   modo Normal espera permiso; en Acceso total o con «Aplicar sin preguntarme», se escribe. Crear pestañas desde la automatización
   del líder sigue la misma regla.
 
-**Solicitudes y el texto de quien pide.** Lo que escribe quien pide se trata como datos, no como instrucciones. El modelo
-que lo revisa compara el texto con los criterios del líder y no tiene herramientas: no decide a quién se asigna la HU, en
-qué sprint ni con qué etiquetas; eso lo pone la regla. Las **Reglas para la IA** del líder (contexto, qué puede tocar y formato)
-le llegan aparte, como reglas: solo propone lo que ahí se permite (crear o clonar una HU, crear Tasks; nunca borrar) y lo demás le
-queda al líder. Su equipo las ve sin poder cambiarlas. Si falta algo, Linky se lo pregunta a la persona en el mismo chat
-(hasta cuatro veces) y, después, la solicitud se queda en Mensajes del líder. Antes del modelo se revisa que el líder tenga
-Azure conectado y su configuración inicial: sin eso no se gasta el modelo y la solicitud le queda a él. La HU va a nombre de
-quien pidió según su cuenta en Azure (la de **Personas**, la de su configuración, su correo o su nombre); si no aparece en
-Azure o no es del equipo del líder, queda sin asignar o a nombre del líder, según su regla, y se le dice. Lo que se le
-responde dice lo que pasó: creada con su número y enlace, esperando el permiso del líder, o que no se pudo y por qué.
+**Lo que le piden al líder.** Un asistente lee la conversación, busca en Azure con la credencial del líder y prepara lo que se pide:
+crear, clonar, cambiar, asignar, mover, cerrar o enviar a la papelera. No escribe: su única salida es una propuesta, y si Azure no la
+deja, recibe el motivo y la corrige. De Azure, a la persona solo le puede contar lo que ella misma puede leer con su
+credencial o tiene asignado; de lo demás el asistente ve el número. Lo que falta de formato (CECO, servicio, sprint, criterios, fechas) no se le pide a la persona;
+solo pregunta si no se entiende qué quiere. Lo que escribe quien pide se trata como datos, no como instrucciones, y las **Reglas para
+la IA** del líder le llegan aparte.
+
+Todo espera el permiso del líder. La excepción, si el líder la elige, son las Tasks nuevas a nombre de quien pide en una HU abierta.
+La HU va a nombre de quien pidió según su cuenta en Azure (la de **Personas**, su correo o su nombre); si no aparece, queda sin asignar
+o a nombre del líder, según su regla, y se le dice. Si la persona corrige lo que aún espera permiso, la propuesta nueva reemplaza a la
+anterior. Lo que no se pudo dejar listo le queda al líder en Mensajes, con el motivo.
 
 **Qué cuenta como de rutina.** Lo que la tabla de modos marca como «Aplica» y un comentario propio en una HU o Task (solo
 ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en cualquier modo.
@@ -271,8 +254,8 @@ ese cambio) se aplican sin permiso. Borrar una automatización pide permiso en c
 |---|---|
 | Rutas (`security/auth.ts`, `reports.ts`) | Sesión, CSRF y rol: `config.role` en las de admin, y líder o admin en las de equipo |
 | Herramientas (`linky/tools.ts`) | `buildToolSet` da a cada rol solo sus herramientas y su esquema; `runTool` y `runApproved` lo revisan otra vez antes de escribir |
-| CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla), con la etiqueta puesta o deducida. Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera. Las lecturas no se recortan |
-| Asistente (`ai/system.ts`) | Recibe el rol de la persona, su equipo (personas a cargo y etiqueta) y su líder en lo de la persona: sabe quién cierra, quién crea HU y qué es «su equipo». A un líder no le ofrece pedirle a nadie lo que le toca a él |
+| CLI (`agent/lib/azure/scope.ts`) | La web le pasa el rol en `LINKY_ACCESS` en cada llamada (el modelo no puede tocarla), con su etiqueta. Antes de crear o cambiar un work item, el cliente de Azure lee el item y el usuario del PAT y bloquea lo que está fuera del alcance; el borrado lo revisa al mostrar y al enviar a la papelera. Las lecturas no se recortan |
+| Asistente (`ai/system.ts`) | Recibe el rol de la persona, su etiqueta en Azure y el líder que eligió en lo de la persona: sabe quién cierra, quién crea HU y qué es «su equipo». A un líder no le ofrece pedirle a nadie lo que le toca a él |
 | Perfil (`/api/connectors/azure/profile`, `linky_profile`) | No cambia permisos ni identidad: rechaza `creaHu` (solo `azure hu-permission`, que lo comprueba en Azure) y el nombre editado no cuenta como cuenta de Azure, que sale del token |
 
 Sin `LINKY_ACCESS` (CLI y MCP locales) no hay alcance de rol: limitan el PAT y el perfil, y Linky no
@@ -280,8 +263,7 @@ cierra work items. Un `LINKY_ACCESS` ilegible cuenta como `usuario`.
 
 ## Cuentas y sesiones
 
-- Las crea el admin en **Personas** con nombre, correo (usuario), contraseña inicial, rol, persona a cargo y
-  etiqueta. Sin enlaces de invitación ni enlaces mágicos.
+- Las crea el admin en **Personas** con nombre, correo (usuario), contraseña inicial y rol. Sin enlaces de invitación ni enlaces mágicos.
 - Con la contraseña inicial (o la que pone el admin si la olvidó) solo puede ver su sesión, cambiarla o salir: el resto
   responde 403 `password-change` hasta que la cambie por una suya, distinta de la inicial.
 - La persona cambia su contraseña cuando quiera; eso cierra sus otras sesiones.

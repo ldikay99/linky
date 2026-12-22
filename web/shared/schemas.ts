@@ -142,6 +142,7 @@ export const Schemas = {
 
   /** El líder que la persona elige (null: ninguno). */
   myLeader: z.object({ lider: id.nullable() }),
+  myTeam: z.object({ esDeMiEquipo: z.boolean({ error: MSG.invalid }) }),
   permissionMode: z.object({ mode: z.enum(PERMISSION_MODES, { error: MSG.invalid }) }),
 
   reminderSettings: z

@@ -230,6 +230,14 @@ export function registerRoutes(
     return { lider: (await work.people.requests.choose(user(req), body.lider))?.id ?? null };
   });
 
+  /** El líder confirma o quita a quien lo eligió. */
+  app.put("/api/me/team/:id", perMinute(60), async (req, reply) => {
+    const body = parse(Schemas.myTeam, req.body, reply);
+    if (!body) return;
+    await work.people.requests.confirm(user(req), (req.params as { id: string }).id, body.esDeMiEquipo);
+    return { ok: true };
+  });
+
   // ---- datos de la persona
   /**
    * Escrituras inciertas sin conciliar (Ripor, Azure, Google Chat; un registro dañado cuenta como una): mientras haya

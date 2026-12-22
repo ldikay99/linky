@@ -140,10 +140,13 @@ describe.each(BACKENDS)("mensajes, automatizaciones y avisos en %s", (backend) =
 
   it("una solicitud viaja como mensaje con su estado, avisa al líder y la respuesta avisa a quien la pidió", async () => {
     const { lider, ana, luis } = await area();
+    // Elegirlo como líder ya le avisó; al abrir el chat queda leído.
+    expect((await lider.browser.req("GET", "/api/notices")).body).toMatchObject({ avisos: [{ titulo: expect.stringMatching(/te eligió como su líder/) }] });
+    await lider.browser.req("POST", `/api/people/${ana.user.id}/read`);
     expect((await ana.browser.req("POST", `/api/people/${luis.user.id}/messages`, { texto: "Una HU", solicitud: true })).status).toBe(409);
     const sent = (await ana.browser.req("POST", `/api/people/${lider.user.id}/messages`, { texto: "Cerrar la 4102.", items: [4102], solicitud: true })).body as unknown as PeopleMessage;
     expect(sent.solicitud).toMatchObject({ estado: "pendiente" });
-    expect((await lider.browser.req("GET", "/api/notices")).body).toMatchObject({ sinLeer: 1, avisos: [{ clase: "solicitud", enlace: { tipo: "mensajes", persona: ana.user.id } }] });
+    expect((await lider.browser.req("GET", "/api/notices")).body).toMatchObject({ sinLeer: 1, avisos: [{ clase: "solicitud", enlace: { tipo: "mensajes", persona: ana.user.id } }, { leido: true }] });
     // Abrir el chat deja leído también su aviso.
     await lider.browser.req("POST", `/api/people/${ana.user.id}/read`);
     expect((await lider.browser.req("GET", "/api/notices")).body).toMatchObject({ sinLeer: 0 });

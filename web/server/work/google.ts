@@ -76,7 +76,7 @@ export function googleWork(deps: GoogleDeps) {
     const all = (await deps.store.listUsers()).filter((u) => !u.disabledAt && u.email);
     const can = roleCan(user.role);
     const leader = await deps.leaderOf(user);
-    const mates = all.filter((u) => u.id === user.id || u.id === leader?.id || (user.leaderId && u.leaderId === user.leaderId) || u.leaderId === user.id || can.everyone);
+    const mates = all.filter((u) => u.id === user.id || u.id === leader?.id || (user.leaderId && user.leaderConfirmed && u.leaderId === user.leaderId && u.leaderConfirmed) || u.leaderId === user.id || can.everyone);
     const team = all.filter((u) => u.id !== user.id && (can.everyone || u.leaderId === user.id));
     return { area: new Set(mates.map((u) => plain(u.email!))), team, leader };
   }

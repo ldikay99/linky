@@ -102,7 +102,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     for (const s of shares.filter((x) => x.toUser === user.id)) {
       const from = await store.userById(s.fromUser);
       // Quien la compartió ya no es su líder: deja de valer.
-      if (!from || from.disabledAt || !(user.leaderId === from.id || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
+      if (!from || from.disabledAt || !((user.leaderId === from.id && user.leaderConfirmed) || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
       const tab = { ...s.body.pestana, limite: s.body.limite, ...(s.body.plan ? { plan: s.body.plan } : {}) };
       const known = out.find((x) => x.id === s.sheetId);
       if (known) known.pestanas.push(tab);
@@ -115,7 +115,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
   async function team(user: UserRow): Promise<UserRow[]> {
     const can = roleCan(user.role);
     if (!can.teamView) return [];
-    return (await store.listUsers()).filter((u) => u.id !== user.id && !u.disabledAt && (can.everyone || u.leaderId === user.id));
+    return (await store.listUsers()).filter((u) => u.id !== user.id && !u.disabledAt && (can.everyone || (u.leaderId === user.id && u.leaderConfirmed)));
   }
 
   async function find(user: UserRow, hoja: string, pestana?: string): Promise<{ sheet: Access; tab: Access["pestanas"][number] }> {

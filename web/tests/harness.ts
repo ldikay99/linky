@@ -178,5 +178,7 @@ export async function addMember(a: App, admin: Browser, email: string, name = "P
   const b = new Browser(a, ip);
   await firstLogin(b, email, INITIAL);
   if (leaderId) expect((await b.req("PUT", "/api/me/leader", { lider: leaderId })).status).toBe(200);
+  // Y el líder lo confirma.
+  if (leaderId) await a.store.updateUser(user.id, { leaderConfirmed: true });
   return { browser: b, user };
 }

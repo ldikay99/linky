@@ -23,6 +23,8 @@ export type UserRow = {
   email: string | null;
   role: Role;
   leaderId: string | null;
+  /** El líder confirmó que es de su equipo: solo entonces le llega lo que él comparte. */
+  leaderConfirmed: boolean;
   /** Su cuenta en Azure (correo o usuario), si no es la misma de Linky: la vincula el admin en Personas. */
   azureAccount: string | null;
   mustChangePassword: boolean;
@@ -38,7 +40,9 @@ export type UserPatch = {
   email?: string | null;
   role?: Role;
   disabledAt?: number | null;
+  /** Cambiarlo quita la confirmación. */
   leaderId?: string | null;
+  leaderConfirmed?: boolean;
   azureAccount?: string | null;
   mustChangePassword?: boolean;
   permissionMode?: PermissionMode;

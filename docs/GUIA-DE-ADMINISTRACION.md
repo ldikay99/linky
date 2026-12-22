@@ -69,7 +69,7 @@ sirve, lo dice y no instala nada; `./servidor.sh revisar` hace solo esa revisió
    | `deepseek-flash` (referencia) | 20 de 20 | 0,9 a 2,3 s | — |
 
    Sonnet es el más rápido con el mismo acierto; Haiku cuesta unas diez veces menos y conviene para tareas internas
-   (revisión de uso, resúmenes, revisor de solicitudes) cuando se separen del chat; Opus no mejora el acierto y cuesta el
+   (revisión de uso, resúmenes, asistente de solicitudes) cuando se separen del chat; Opus no mejora el acierto y cuesta el
    doble. La caché de Anthropic queda activa (instrucciones fijas, herramientas base y conversación): desde la segunda
    llamada se lee de caché casi todo el prefijo.
 
@@ -223,10 +223,10 @@ Las cuentas las crea el admin con el correo de la persona como usuario y una con
 ellos y Linky le pide cambiarla antes de hacer cualquier otra cosa; la nueva debe ser distinta de la inicial.
 
 - **Crear una cuenta**: en la web, menú de tu cuenta → **Personas** → nombre, correo, contraseña inicial, rol en Linky
-  (**Usuario**, **Líder** o **Admin**), «A cargo de» y etiqueta en Azure → **Crear cuenta**; entrega la contraseña
+  (**Usuario**, **Líder** o **Admin**) → **Crear cuenta**; entrega la contraseña
   inicial a la persona.
 - **Editar datos**: en **Personas** cambia el nombre o el correo de una cuenta (el correo no puede repetirse; queda en la
-  auditoría). El rol, la persona a cargo, la etiqueta y la **Cuenta en Azure** (solo si en Azure usa otro correo) se
+  auditoría). El rol y la **Cuenta en Azure** (solo si en Azure usa otro correo) se
   cambian en la misma fila.
 - **Contraseña nueva** (la olvidó): en **Personas** → **Contraseña nueva**, o
   `npm run servidor:cuentas -- clave --correo <correo>` (genera una al azar y la muestra una vez). Cierra sus sesiones,
@@ -253,7 +253,7 @@ Contraseñas, sesiones y bloqueo: [web/README.md](../web/README.md#cuentas-y-acc
 | `lider` | Quien tiene un equipo | Lo mismo, más ver las horas de su equipo y quién lo etiqueta en Azure, crearle HU y Tasks y cerrarlas |
 | `admin` | Responsable de Linky | Lo de un líder con todas las personas, más crear, desactivar y desbloquear cuentas, asignar roles, poner contraseñas nuevas y consultar auditoría y accesos a secretos |
 
-El equipo de un líder son las personas que el admin le pone «A cargo de» y, en Azure, lo que lleva su etiqueta. Detalle en
+El equipo de un líder no se configura: en Azure es lo que lleva la etiqueta con su nombre y, en Linky, quienes lo eligieron. Detalle en
 [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md).
 
 Las automatizaciones siguen el mismo rol: un usuario arma flujos sobre lo suyo (avisos, pasos de Azure en sus HU y Tasks,
@@ -348,7 +348,7 @@ dar acceso a más personas. Qué cubre: [CONTRIBUTING.md](../CONTRIBUTING.md#seg
 
 En **Inteligencia artificial**, debajo del consumo:
 
-- **Topes de uso:** tokens por persona y día (3.000.000 por defecto; 0, sin tope), llamadas por mensaje, tokens por respuesta, texto de
+- **Topes de uso:** tokens por persona y día (20.000.000 por defecto; 0, sin tope; líder, admin y owner no tienen), llamadas por mensaje, tokens por respuesta, texto de
   adjuntos, caracteres por llamada, segundos por video, segundos por audio y segundos que se transcriben. Rigen desde el siguiente mensaje. A cada persona se le avisa al 80 % de su día; al llegar
   al tope el asistente para y los paneles siguen funcionando.
 - **Lo que se frenó:** quién, cuándo, por qué y dónde, sin el texto. «Siguió sin revisar» quiere decir que el proveedor no contestó la

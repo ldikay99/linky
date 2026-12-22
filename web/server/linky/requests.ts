@@ -12,7 +12,7 @@ import type { RequestRow, RequestStatus, Store, UserRow } from "../store/db.js";
 export type Requests = ReturnType<typeof createRequests>;
 
 /** Quien avisa a las dos personas (ver work/people.ts). `auto`: la resolvió una automatización, que ya escribió lo suyo. */
-export type RequestHooks = { sent?: (from: UserRow, to: UserRow, row: RequestRow) => Promise<void>; settled?: (by: UserRow, other: UserRow, row: RequestRow, auto: boolean) => Promise<void> };
+export type RequestHooks = { chosen?: (by: UserRow, leader: UserRow) => Promise<void>; sent?: (from: UserRow, to: UserRow, row: RequestRow) => Promise<void>; settled?: (by: UserRow, other: UserRow, row: RequestRow, auto: boolean) => Promise<void> };
 
 export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHooks = {}) {
   /** El líder que la persona eligió, si sigue activo. Nunca se supone uno. */
@@ -78,7 +78,15 @@ export function createRequests(store: Store, tenancy: Tenancy, hooks: RequestHoo
       const leader = para ? await chosenLeader(u, para) : null;
       await store.updateUser(u.id, { leaderId: leader?.id ?? null });
       await store.audit(u.id, "leader.chosen", leader ? `eligió a ${leader.id}` : "sin líder");
+      if (leader && leader.id !== u.leaderId) await hooks.chosen?.(u, leader);
       return leader;
+    },
+    /** El líder dice si quien lo eligió es de su equipo (le llega lo que comparte) o no (deja de tenerlo como líder). */
+    async confirm(leader: UserRow, personId: string, yes: boolean): Promise<void> {
+      const p = await store.userById(personId);
+      if (!p || p.leaderId !== leader.id) throw expected("Esa persona no te tiene como su líder.", 409);
+      await store.updateUser(p.id, yes ? { leaderConfirmed: true } : { leaderId: null });
+      await store.audit(leader.id, "leader.confirmed", `${yes ? "confirmó" : "quitó"} a ${p.id}`);
     },
     /** `para`: id, correo o nombre del líder elegido (si la persona nombra uno). */
     async send(u: UserRow, text: string, items: number[], para?: string): Promise<{ id: string; lider: string }> {

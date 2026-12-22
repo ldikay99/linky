@@ -23,6 +23,7 @@ import type { AutomationRow, RunBody, RunRow } from "../store/work.js";
 import type { Uso } from "../uso/index.js";
 import { dropPlan, outcomeOf, type Plan, type WorkAction, type azureWork } from "./azureWork.js";
 import type { People } from "./people.js";
+import { readableBy } from "./readable.js";
 import { requestAgent, type Agent, type AgentInput, type Kit, type Said } from "./requestAgent.js";
 import { inForce } from "./when.js";
 
@@ -42,6 +43,10 @@ export function huArea(formato: AiRules["formato"], v: { titulo: string; ceco?: 
   if (ceco && /^HU[_-][\d.]+_[A-Z]{2,5}_\d{3}_/i.test(v.titulo.trim()) && (!parsed || (!servicio && !formato.feature))) return {};
   return { ...(ceco ? { ceco: ceco.slice(0, 120) } : {}), ...(servicio ? { servicio: servicio.slice(0, 300) } : {}), ...(parsed?.resto.trim() ? { titulo: parsed.resto.trim().slice(0, 250) } : {}) };
 }
+
+/** A nombre de quien pide: lo escribió así el modelo, o no dijo a quién. */
+const SELF = /^(el |la )?(solicitante|persona)$/i;
+const personOf = (a: WorkAction) => (typeof a.persona === "string" ? a.persona.trim() : "");
 
 /** Cuántas veces se le pregunta a una persona por la misma solicitud antes de dejársela al líder. */
 const MAX_ASKS = 3;
@@ -106,8 +111,8 @@ export function leaderRule(deps: RuleDeps) {
     const { formato } = rule.reglas;
     const fresh = a.accion === "crear_hu" || a.accion === "crear_task" || a.accion === "clonar";
     const out: WorkAction = { ...a };
-    const said = typeof a.persona === "string" ? a.persona.trim() : "";
-    if (/^(el |la )?(solicitante|persona)$/i.test(said) || (fresh && !said)) {
+    const said = personOf(a);
+    if (SELF.test(said) || (fresh && !said)) {
       const [first, ...rest] = accounts;
       delete out.persona;
       if (first) Object.assign(out, { persona: first }, fresh ? { ...(rest.length ? { persona_alternativas: rest } : {}), si_no_esta: rule.sinCuenta === "lider" ? "yo" : "nadie" } : {});
@@ -159,7 +164,11 @@ export function leaderRule(deps: RuleDeps) {
     try {
       const talk = (await store.messages(leader.id, from.id, { limit: TALK })).reverse();
       const mensajes: Said[] = talk.map((m) => ({ de: m.auto ? "linky" : m.fromUser === from.id ? "persona" : "lider", texto: `${m.text}${m.items.length ? ` (${m.items.map((i) => `#${i}`).join(", ")})` : ""}` }));
-      const [accounts, titulos] = await Promise.all([accountsOf(from), azure.find(leader, ["--type=hu", "--state=todos", "--days=60"]).then((r) => r.slice(0, 8).map((x) => x.titulo), () => [] as string[])]);
+      const byIds = (u: UserRow) => (ids: number[]) => azure.find(u, [`--ids=${ids.join(",")}`, "--state=todos"]);
+      const [accounts, recent, reads] = await Promise.all([accountsOf(from), azure.find(leader, ["--type=hu", "--state=todos", "--days=60"]).then((r) => r.slice(0, 8), () => []), azure.reads(from)]);
+      const readable = readableBy({ accounts: [from.azureAccount, from.email].filter((x): x is string => Boolean(x)), asReader: reads ? byIds(from) : null, asLeader: byIds(leader) });
+      await readable.check(recent);
+      const titulos = recent.filter((r) => readable.can(r.id)).map((r) => r.titulo);
       const input: AgentInput = {
         lider: boss,
         persona: who,
@@ -167,7 +176,7 @@ export function leaderRule(deps: RuleDeps) {
         mensajes,
         items: [...new Set([...(request?.items ?? []), ...(message?.items ?? [])])],
         ...(request ? { pendiente: request.text } : {}),
-        ...(waiting ? { esperando: waiting.body.detail } : {}),
+        ...(waiting ? { esperando: await readable.clean(waiting.body.detail) } : {}),
         criterios: ownCriteria(rule.criterios),
         criteriosTask: ownCriteria(rule.criteriosTask),
         conTasks: rule.conTasks,
@@ -186,18 +195,25 @@ export function leaderRule(deps: RuleDeps) {
         }
       };
       const brief = (r: { id: number; tipo: string; titulo: string; estado: string; persona: string; sprint: string; hu?: number; entrega?: string }) => ({ id: r.id, tipo: r.tipo, titulo: r.titulo, estado: r.estado, persona: r.persona, sprint: r.sprint, ...(r.hu ? { hu: r.hu } : {}), ...(r.entrega ? { entrega: r.entrega } : {}) });
+      /** De lo que quien pide no puede leer, solo el número. */
+      const shown = (r: Parameters<typeof brief>[0]) => (readable.can(r.id) ? brief(r) : { id: r.id, reservado: true });
       const kit: Kit = {
         buscar: (q) =>
           tried(async () => {
             const flag = (k: string, v?: string) => (v?.trim() ? [`--${k}=${v.trim()}`] : []);
             const rows = await azure.find(leader, q.ids?.length ? [`--ids=${q.ids.join(",")}`, "--state=todos"] : [...flag("text", q.texto), ...flag("type", q.tipo), ...flag("state", q.estado), ...flag("person", q.persona), ...flag("sprint", q.sprint)]);
-            return { total: rows.length, items: rows.slice(0, 40).map(brief) };
+            const top = rows.slice(0, 40);
+            await readable.check(top);
+            return { total: rows.length, items: top.map(shown) };
           }),
         ver: (id) =>
           tried(async () => {
             const it = await azure.item(leader, id);
+            const tasks = (it.tasks ?? []).slice(0, 40);
+            await readable.check([it, ...tasks]);
+            if (!readable.can(it.id)) return shown(it);
             const desc = it.campos.find((c) => c.referencia === "System.Description")?.valor ?? "";
-            return { ...brief(it), etiquetas: it.etiquetas, descripcion: desc.slice(0, 4_000), tasks: (it.tasks ?? []).slice(0, 40).map(brief) };
+            return { ...brief(it), etiquetas: it.etiquetas, descripcion: desc.slice(0, 4_000), tasks: tasks.map(shown) };
           }),
         sprints: () => tried(() => azure.sprints(leader)),
         async proponer({ acciones, borrar, resumen }) {
@@ -206,16 +222,16 @@ export function leaderRule(deps: RuleDeps) {
           const bins: Array<{ id: number; snapshot: string; lines: string[] }> = [];
           for (const id of [...new Set(borrar)]) {
             const t = await tried(() => azure.trash(leader, id));
-            if ("error" in t) return { lista: false, motivos: [`#${id}: ${t.error}`] };
+            if ("error" in t) return { lista: false, motivos: await readable.clean([`#${id}: ${t.error}`]) };
             bins.push({ id, ...t });
           }
           const p = ready.length ? await tried(() => azure.preview(leader, ready)) : null;
-          if (p && "error" in p) return { lista: false, motivos: [p.error] };
-          if (p && !p.plan) return { lista: false, motivos: p.blocked.length ? p.blocked : ["En Azure ya está así: no hay nada que cambiar."] };
+          if (p && "error" in p) return { lista: false, motivos: await readable.clean([p.error]) };
+          if (p && !p.plan) return { lista: false, motivos: p.blocked.length ? await readable.clean(p.blocked) : ["En Azure ya está así: no hay nada que cambiar."] };
           const kinds = new Set(ready.map((x) => x.accion));
           const tasks = kinds.size === 1 && kinds.has("crear_task") && !bins.length;
           // Sin esperar permiso solo van Tasks nuevas a nombre de quien pide, en una HU abierta.
-          const solo = tasks && acciones.every((x) => !x.persona || /solicitante/i.test(String(x.persona))) && (await Promise.all(ready.map((x) => azure.openHu(leader, Number(x.hu)).catch(() => null)))).every(Boolean);
+          const solo = tasks && acciones.every((x) => !personOf(x) || SELF.test(personOf(x))) && (await Promise.all(ready.map((x) => azure.openHu(leader, Number(x.hu)).catch(() => null)))).every(Boolean);
           if (proposal?.plan) await dropPlan(proposal.plan.file);
           proposal = {
             plan: p?.plan ?? null,

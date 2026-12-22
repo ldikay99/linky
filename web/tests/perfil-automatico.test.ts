@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { MockLanguageModelV4 } from "ai/test";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { DEMO_OTHER, DEMO_PROJECT, createFakeAzure } from "../../agent/lib/azure/fakeHttp.js";
-import { loadProfile } from "../../agent/lib/profile/store.js";
+import { loadProfile, saveProfile } from "../../agent/lib/profile/store.js";
 import { loadRiporProfile } from "../../agent/lib/ripor/profileStore.js";
 import type { AzureProfile, RiporDefaults } from "../shared/protocol.js";
 import type { Automation, AutomationRun, AutomationsView } from "../shared/work.js";
@@ -132,7 +132,12 @@ describe.each(BACKENDS)("perfil automático (%s)", (backend) => {
     await connect();
     expect((await cli(ws, ["profile", '--set={"nombre":"Ana Pérez"}'])).ok).toBe(true);
     expect((await loadProfile(ws.linkyDir))?.responsibility.assignedDisplayName).toBe("Ana Pérez");
-    expect(await azureWork(a.store, a.workspaces.forUser).ownAccount((await a.store.userById(user.id))!)).toEqual([ME.mail, ME.displayName]);
+    const account = async () => azureWork(a.store, a.workspaces.forUser).ownAccount((await a.store.userById(user.id))!);
+    expect(await account()).toEqual([ME.mail, ME.displayName]);
+    // Un perfil de antes, sin la identidad: se lee del token en ese momento.
+    const p = (await loadProfile(ws.linkyDir))!;
+    await saveProfile({ ...p, azure: { ...p.azure, identity: undefined }, deducedAt: undefined }, ws.linkyDir);
+    expect(await account()).toEqual([ME.mail, ME.displayName]);
     const hu = await cli(ws, ["profile", '--set={"creaHu":true}']);
     expect([hu.ok, hu.text]).toEqual([false, expect.stringMatching(/hu-permission/)]);
     expect((await loadProfile(ws.linkyDir))?.huCreation).toBeUndefined();
