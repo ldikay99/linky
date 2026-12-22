@@ -196,8 +196,8 @@ error de una persona no tumba el de las demás. Consultas y exportaciones del á
 
 **Revisión Azure** en la barra lateral (líder y admin). Es el comando `report team-review`: las reglas del área sobre
 cada persona del equipo, en todos los proyectos donde tiene Tasks, con el texto exacto de cada mensaje para Google Chat
-(por persona, «Listas para cerrar» por líder y el general) y un botón para copiarlo. Un líder ve su equipo (su etiqueta
-y las personas a su cargo); admin y owner, el área. Solo lectura: no escribe en Azure y todavía no publica en Chat.
+(por persona, «Listas para cerrar» por líder y el general) y un botón para copiarlo. Un líder ve lo que lleva su
+etiqueta; admin y owner, el área. Solo lectura: no escribe en Azure y todavía no publica en Chat.
 
 | Quién | Qué hace | Ruta |
 | --- | --- | --- |
@@ -258,15 +258,16 @@ mensaje. Sin cambios, los del entorno.
 
 | Tope | Variable | Por defecto | Rango |
 | --- | --- | --- | --- |
-| Tokens por persona y día, de entrada y salida, con todos los proveedores | `LINKY_AI_DAILY_TOKENS` | 3.000.000 | 0 (sin tope) a 1.000.000.000 |
-| Llamadas al modelo por mensaje | `LINKY_AI_CALLS_PER_TURN` | 60 | 4 a 400 |
+| Tokens por persona y día, de entrada y salida, con todos los proveedores | `LINKY_AI_DAILY_TOKENS` | 20.000.000 | 0 (sin tope) a 1.000.000.000 |
+| Llamadas al modelo por mensaje | `LINKY_AI_CALLS_PER_TURN` | 100 | 4 a 400 |
 | Tokens por respuesta, con su razonamiento | `LINKY_AI_MAX_OUTPUT_TOKENS` | 64.000 | 1.000 a 128.000 |
-| Caracteres de texto de adjuntos, sumados | `LINKY_AI_ATTACHMENT_CHARS` | 100.000 | 5.000 a 1.000.000 |
-| Caracteres por llamada: instrucciones, conversación, adjuntos y resultados | `LINKY_AI_STEP_CHARS` | 260.000 | 80.000 a 3.000.000 |
+| Caracteres de texto de adjuntos, sumados | `LINKY_AI_ATTACHMENT_CHARS` | 800.000 | 5.000 a 3.000.000 |
+| Caracteres por llamada: instrucciones, conversación, adjuntos y resultados | `LINKY_AI_STEP_CHARS` | 3.000.000 | 80.000 a 4.000.000 |
 | Segundos que dura un [video de evidencia](#videos-de-evidencia) | `LINKY_WEB_VIDEO_SECONDS` | 180 | 30 a 600 |
 | Segundos que dura un audio adjunto | `LINKY_WEB_AUDIO_SECONDS` | 1.800 | 30 a 7.200 |
 | Segundos de audio que se mandan a transcribir, en un adjunto o en un trozo de dictado; cada uno cuenta 32 tokens en el consumo del día | `LINKY_WEB_TRANSCRIBE_SECONDS` | 600 | 30 a 3.600 |
 
+- El tope diario es de los usuarios: líder, admin y owner no tienen. Lo que el proveedor relee de su caché cuenta una décima parte.
 - La descripción de las herramientas (unos 10.000 caracteres) va aparte del tope por llamada; una imagen o un PDF que el proveedor lee
   directo no cuenta como texto.
 - Máximo de salida según la documentación de cada proveedor: DeepSeek 384.000 tokens, Anthropic 128.000, OpenAI (GPT-6) 128.000 y Gemini 3
@@ -312,7 +313,8 @@ escribirlo en el sistema y avisar a un admin.
 ## Contexto y memoria
 
 - **Conversación:** el historial completo se guarda cifrado. Al modelo va lo reciente dentro de
-  `LINKY_AI_CONTEXT_CHARS`; lo anterior viaja como un resumen que se actualiza solo.
+  `LINKY_AI_CONTEXT_CHARS` (cerca de un millón de tokens); lo anterior viaja como un resumen que se actualiza solo. Con un modelo que
+  lee menos, viaja lo que le cabe (`server/ai/window.ts`).
 - **Recuerdos:** lo estable sobre cómo trabaja la persona (etiquetas, a quién mencionar, formatos). El asistente los guarda,
   los cambia y los borra mientras conversan, y dice qué hizo; la persona los ve, agrega y borra en *Memoria*.
 - **Otros chats:** si la persona pregunta por algo que habló en otro chat suyo, el asistente dice en cuál está, con un enlace para
@@ -579,7 +581,7 @@ En el servidor del área es `npm run servidor:cuentas -- …`. Si alguien olvida
 todos los equipos**.
 
 Las demás cuentas las crean owner y admin en **Personas**
-(nombre, correo, contraseña inicial, rol, «A cargo de» y etiqueta en Azure). El admin crea cada cuenta con un correo
+(nombre, correo, contraseña inicial y rol). El admin crea cada cuenta con un correo
 (el usuario) y una contraseña inicial. La persona entra con ellos y Linky le pide cambiarla antes de seguir: hasta
 entonces cualquier ruta salvo `GET /api/session`, `POST /api/auth/password` y cerrar sesión responde 403
 `password-change`, y la nueva debe ser distinta de la inicial. Si alguien olvida su contraseña, el admin le pone una
@@ -609,7 +611,7 @@ cambia al entrar.
 | Dirección | La que ve el proxy (`X-Forwarded-For` de un solo salto): lo que mande el cliente en esa cabecera no cuenta. En IPv6 cuenta la red /64. |
 | Sesión | Id nuevo al iniciar sesión y al cambiar la contraseña. Vence a los 7 días o tras 12 h sin uso. "Cerrar sesión" cierra la actual; "Cerrar sesión en todos los equipos", todas. Cambiar la contraseña cierra las demás. |
 | CSRF | Se deriva del id de sesión; en la base solo queda su hash. |
-| Roles | `admin` gestiona cuentas (crear, roles, desactivar, desbloquear, contraseña nueva) y consulta la auditoría y los accesos a secretos. `lider` ve las horas de su equipo y quién lo etiqueta (pestaña **Mi equipo**), y le crea y cierra HU y Tasks. `usuario` solo lo suyo. El admin asigna el rol, a quién tiene a cargo cada líder y su etiqueta en Azure. Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
+| Roles | `admin` gestiona cuentas (crear, roles, desactivar, desbloquear, contraseña nueva) y consulta la auditoría y los accesos a secretos. `lider` ve las horas de su equipo y quién lo etiqueta (pestaña **Mi equipo**), y le crea y cierra HU y Tasks. `usuario` solo lo suyo. El admin asigna el rol; su líder lo elige cada persona. Detalle en [docs/ROLES-Y-PERMISOS.md](../docs/ROLES-Y-PERMISOS.md). |
 | Auditoría | Inicios de sesión correctos, bloqueos, cambios de contraseña, cierres de sesión, accesos denegados, aprobaciones y acciones del admin; sin contraseñas, correos ni IP. |
 | Accesos a secretos | Cada lectura, escritura y borrado de un secreto: proceso (`web`, `cli`, `mcp`) y su pid, persona, secreto por nombre lógico, acción, resultado y almacén; nunca el valor. Personas → Secretos (`GET /api/admin/secret-access`). |
 
@@ -862,8 +864,8 @@ Ese volcado no es el que usa el panel ni `web:respaldos`; guárdalo cifrado y ap
 | `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `GOOGLE_GENERATIVE_AI_API_KEY`, `MISTRAL_API_KEY`, `DEEPSEEK_API_KEY` | | Clave del proveedor. |
 | `LINKY_AI_API_KEY_FILE` | | Archivo con la clave del proveedor elegido (en Docker, `.secrets/ai.key`). La variable de la clave tiene prioridad. |
 | `GOOGLE_VERTEX_PROJECT`, `GOOGLE_VERTEX_LOCATION` | | Vertex AI, con credenciales ADC de Google Cloud (los compose no las montan). |
-| `LINKY_AI_CONTEXT_CHARS` | `140000` | Presupuesto de contexto por turno; lo más antiguo se resume. |
-| `LINKY_AI_MAX_STEPS` | `16` | Pasos seguidos del asistente antes de revisar si sigue. |
+| `LINKY_AI_CONTEXT_CHARS` | `3000000` | Presupuesto de contexto por turno; lo más antiguo se resume. |
+| `LINKY_AI_MAX_STEPS` | `40` | Pasos seguidos del asistente antes de revisar si sigue. |
 | `LINKY_AI_DAILY_TOKENS`, `LINKY_AI_CALLS_PER_TURN`, `LINKY_AI_MAX_OUTPUT_TOKENS`, `LINKY_AI_ATTACHMENT_CHARS`, `LINKY_AI_STEP_CHARS`, `LINKY_WEB_VIDEO_SECONDS`, `LINKY_WEB_AUDIO_SECONDS`, `LINKY_WEB_TRANSCRIBE_SECONDS` | [tabla](#topes-de-uso) | Topes de uso; lo que guarde el admin en el panel tiene prioridad. |
 | `LINKY_EMBED_PROVIDER` | `auto` | Embeddings de la memoria: `openai`, `google`, `vertex`, `mistral` o `none`. `auto` usa el del proveedor de IA si lo tiene (no Anthropic ni DeepSeek). |
 | `LINKY_EMBED_MODEL` | según proveedor | `text-embedding-3-small`, `gemini-embedding-001`, `text-embedding-005` o `mistral-embed`. |

@@ -302,11 +302,11 @@ function Conversation({
     }
   };
 
-  /** Quién es su líder lo decide la persona, aquí. */
-  const chooseLeader = async () => {
+  /** Quién es su líder lo decide la persona, aquí; el líder confirma si es de su equipo. */
+  const relate = async (change: () => Promise<unknown>) => {
     setBusy(true);
     try {
-      await api.chooseLeader(person.miLider ? null : other);
+      await change();
       onChanged();
     } catch (e) {
       toast("error", (e as Error).message);
@@ -342,10 +342,22 @@ function Conversation({
             icon={person.miLider ? "x" : "check"}
             disabled={busy}
             title={person.miLider ? "Deja de ver tus horas y ya no recibe tus solicitudes por defecto." : "Le llegan tus solicitudes por defecto y puede ver tus horas."}
-            onClick={() => void chooseLeader()}
+            onClick={() => void relate(() => api.chooseLeader(person.miLider ? null : other))}
           >
             {person.miLider ? "Ya no es mi líder" : "Es mi líder"}
           </Button>
+        )}
+        {person.miEquipo && (
+          <>
+            {person.porConfirmar && (
+              <Button size="sm" variant="ghost" icon="check" disabled={busy} title="Le llega lo que compartes con tu equipo: hojas, plantillas y tu espacio de Chat." onClick={() => void relate(() => api.confirmTeam(other, true))}>
+                Es de mi equipo
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" icon="x" disabled={busy} title="Deja de tenerte como su líder." onClick={() => void relate(() => api.confirmTeam(other, false))}>
+              No es de mi equipo
+            </Button>
+          </>
         )}
       </header>
       <div className="talk__list" ref={scroller} role="log" aria-label="Mensajes">

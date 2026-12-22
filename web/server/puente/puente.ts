@@ -483,7 +483,7 @@ export function createPuente(deps: PuenteLimits & { store: Store; origin: string
   /** El enlace de Google Chat de la persona: el suyo o, sin uno, el que su líder puso para el equipo. */
   async function chatSpaceOf(user: UserRow) {
     const own = await store.chatSpace(user.id);
-    if (own || !user.leaderId) return own ? { ...own, own: true } : null;
+    if (own || !user.leaderId || !user.leaderConfirmed) return own ? { ...own, own: true } : null;
     const leader = await store.userById(user.leaderId);
     const shared = leader && !leader.disabledAt ? await store.chatSpace(leader.id) : null;
     return shared?.team ? { ...shared, own: false } : null;

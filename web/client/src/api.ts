@@ -297,6 +297,7 @@ export const api = {
   readNotices: (ids?: string[]) => request<NoticesView>("POST", "/api/notices/read", ids ? { ids } : {}),
   testNotice: () => request<{ ok: true }>("POST", "/api/notices/test", {}),
   chooseLeader: (lider: string | null) => request<{ lider: string | null }>("PUT", "/api/me/leader", { lider }),
+  confirmTeam: (id: string, esDeMiEquipo: boolean) => request<{ ok: true }>("PUT", `/api/me/team/${id}`, { esDeMiEquipo }),
   teamTags: () => request<{ etiquetas: TeamTag[] }>("GET", "/api/team/tags"),
   teamReview: (force = false) => request<TeamReviewView>("GET", `/api/team/review${force ? "?force=1" : ""}`),
   reviewSettings: () => request<{ ajustes: ReviewSettings; etiquetas: string[] }>("GET", "/api/admin/review/settings"),

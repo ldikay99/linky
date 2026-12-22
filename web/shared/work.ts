@@ -948,6 +948,8 @@ export type PersonRef = {
   miLider: boolean;
   /** Eligió como líder a quien mira. */
   miEquipo: boolean;
+  /** Lo eligió, pero quien mira aún no confirma que es de su equipo. */
+  porConfirmar?: boolean;
 };
 export type PeopleMessage = {
   id: string;

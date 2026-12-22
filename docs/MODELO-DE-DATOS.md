@@ -24,7 +24,7 @@ describe el esquema de PostgreSQL (`web/server/store/migrations/postgres/`); las
 erDiagram
   users ||--o{ sessions : "inicia"
   users ||--o| credentials : "tiene"
-  users ||--o{ users : "a cargo de"
+  users ||--o{ users : "eligió como líder"
   users ||--o{ conversations : "tiene"
   users ||--o{ files : "sube"
   users ||--o{ approvals : "decide"
@@ -54,8 +54,8 @@ erDiagram
     text name
     text email "único sin distinguir mayúsculas"
     text role "owner, admin, lider o usuario"
-    uuid leader_id FK "a cargo de"
-    text team_tag "etiqueta de Azure"
+    uuid chosen_leader_id FK "el líder que la persona eligió"
+    boolean leader_confirmed "es de su equipo"
     text azure_account "cuenta en Azure si no es la de Linky"
     text hu_projects "Puedo crear HU por proyecto (JSON)"
     boolean must_change_password
@@ -266,8 +266,9 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 | `name` | `text` | no | hasta 200 caracteres; vacío permitido (en contenedores el nombre llega al conectar Azure) | no |
 | `email` | `text` | sí | hasta 320 caracteres, con `@`; único sin distinguir mayúsculas | no |
 | `role` | `text` | no | `owner`, `admin`, `lider` o `usuario` (`CHECK`) | no |
-| `leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`; distinta de `id` (`CHECK`) | no |
-| `team_tag` | `text` | sí | hasta 100 caracteres | no |
+| `chosen_leader_id` | `uuid` | sí | FK `users`, `ON DELETE SET NULL`: el líder que la persona eligió | no |
+| `leader_confirmed` | `boolean` | no | El líder confirmó que es de su equipo | no |
+| `leader_id`, `team_tag` | `uuid`, `text` | sí | Sin uso | no |
 | `azure_account` | `text` | sí | hasta 200 caracteres; la vincula el admin si en Azure usa otro correo | no |
 | `hu_projects` | `text` | no | JSON, por defecto `[]`, hasta 20000 caracteres: proyectos con «Puedo crear HU» (organización, proyecto, `activo` o `pendiente`, quién y cuándo) | no |
 | `must_change_password` | `boolean` | no | por defecto `false`; con `true` la persona solo puede cambiar su contraseña | no |
@@ -280,7 +281,7 @@ de la persona (ids, fechas, tipos, estados) o es su identidad básica (nombre, c
 `owner`) y `users_leader`.
 
 Roles: los de [ROLES-Y-PERMISOS.md](ROLES-Y-PERMISOS.md), uno por cuenta. `owner` es la cuenta de quien instaló Linky (la crea
-la herramienta de cuentas). El equipo de un líder son las cuentas con su `leader_id`; su `team_tag` es la etiqueta que su equipo pone en Azure.
+la herramienta de cuentas). El equipo de un líder son las cuentas con su `chosen_leader_id`; su etiqueta en Azure sale de su nombre.
 
 El correo se guarda en minúsculas. Desactivar (`disabled_at`) también borra sus sesiones.
 
@@ -791,6 +792,8 @@ Mismo modelo y mismo cifrado; cambian los tipos y lo que la base valida.
 | Migración 0023 | `azure_account` en `users` | Lo mismo |
 | Migración 0024 | Sin cambios de tablas: `modelo` pasa a 3 al reescribir cada automatización y plantilla con su grafo | Lo mismo |
 | Migración 0025 | `hu_projects` en `users` | Lo mismo |
+| Migración 0026 | `chosen_leader_id` y `leader_confirmed` en `users` | Lo mismo |
+| Migración 0027 | `cached_tokens` en `ai_usage` | Lo mismo |
 | Concurrencia | Un proceso, una conexión, modo WAL | Pool de conexiones; candado de la base al migrar |
 | Transporte | Archivo local | TLS con `verify-full` fuera de loopback, salvo `LINKY_WEB_DATABASE_ALLOW_PLAINTEXT=1` |
 | `schema_migrations.applied_at` | `INTEGER` en milisegundos | `timestamptz`, por defecto `now()` |

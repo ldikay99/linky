@@ -41,6 +41,11 @@ export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace,
       if (!profile?.azure.project?.trim()) return "Falta tu configuración inicial de Azure (el proyecto donde trabajas): complétala en Conectores.";
       return null;
     },
+    /** ¿Tiene en Linky una credencial de Azure con la que leer? */
+    async reads(user: UserRow): Promise<boolean> {
+      const ws = workspaceFor(user);
+      return simulated(ws) || (await loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] }))).orgs.length > 0;
+    },
     /** Cómo aparece la persona en Azure según lo que ella misma configuró en Linky (su correo o su nombre de Azure). */
     async ownAccount(user: UserRow): Promise<string[]> {
       const ws = workspaceFor(user);

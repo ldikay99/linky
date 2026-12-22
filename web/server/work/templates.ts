@@ -380,7 +380,7 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
   /** Su equipo: quienes lo eligieron como líder; un admin, a todas las personas. */
   async function team(u: UserRow): Promise<string[]> {
     const can = roleCan(u.role);
-    return (await store.listUsers()).filter((x) => x.id !== u.id && !x.disabledAt && (can.everyone || x.leaderId === u.id)).map((x) => x.id);
+    return (await store.listUsers()).filter((x) => x.id !== u.id && !x.disabledAt && (can.everyone || (x.leaderId === u.id && x.leaderConfirmed))).map((x) => x.id);
   }
   /** Las copias de su equipo quedan como la plantilla está hoy (y llegan a quien entró al equipo después). */
   async function syncShares(u: UserRow, t: TemplateRow) {
@@ -407,7 +407,7 @@ export function createTemplates(deps: { store: Store; automations: Automations; 
     const people = new Map((await store.listUsers()).map((x) => [x.id, x]));
     for (const s of received) {
       const from = people.get(s.fromUser);
-      if (!from || from.disabledAt || !(u.leaderId === from.id || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
+      if (!from || from.disabledAt || !((u.leaderId === from.id && u.leaderConfirmed) || (leadsTeam(from.role) && roleCan(from.role).everyone))) continue;
       out.push({ id: s.templateId, origen: "compartida", titulo: s.body.titulo, texto: s.body.texto, icono: s.body.icono as Icon, draft: s.body.draft, de: nameOf(from), falta: gaps(s.body.draft), usada: used.has(s.templateId), para: forWhom(s.body.draft) });
     }
     const locked: AutomationTemplate[] = leaderOnly(u, area).map((f) => ({ id: `${FACTORY_PREFIX}${f.id}`, origen: "fabrica", titulo: f.titulo, texto: f.texto, icono: f.icono, draft: f.draft, falta: [], usada: false, para: "lider", bloqueo: "Solo líder: la usa quien tiene equipo. Si te sirve, pídesela a tu líder." }));

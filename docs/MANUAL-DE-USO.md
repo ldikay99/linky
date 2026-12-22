@@ -609,17 +609,19 @@ cuentas: el servidor del área y, por defecto, la cuenta de tu equipo.
   al tocarla se ve su resumen sin salir del chat.
 - Si llegas desde Azure con **Pedir a mi líder** o **Escribirle a …**, los números aparecen en **Sobre**. Cada uno tiene su
   **x** para quitarlo.
-- **Solicitud a tu líder.** Si escribes a tu líder, puedes elegir **Mensaje** o **Solicitud**. Una solicitud queda
-  **Pendiente** hasta que tu líder la resuelva; se envía con **Enviar solicitud**. Mientras esté pendiente, puedes
+- **Tu líder.** Abre el chat con esa persona y pulsa **Es mi líder**; con **Ya no es mi líder** lo quitas. Verá tus horas y le llegará lo
+  que pidas. Si eres el líder, en ese chat confirmas **Es de mi equipo** para que le llegue lo que compartes, o lo quitas.
+- **Solicitud a un líder.** Si escribes a un líder, puedes elegir **Mensaje** o **Solicitud**. Una solicitud queda
+  **Pendiente** hasta que la resuelva; se envía con **Enviar solicitud**. Mientras esté pendiente, puedes
   **Retirar** la tuya.
 - **Cómo la atiende el líder.** La tarjeta de la solicitud tiene:
   - **Hacerlo con Linky**: el asistente abre con el pedido escrito. Cuando quede en Azure, se marca como hecha.
-  - **Automatizar**: abre el editor con **Llega una solicitud › Atender la solicitud** y criterios de ejemplo
+  - **Automatizar**: abre el editor con **Llega una solicitud › Atender la solicitud**
     (ver [Automatizaciones](#automatizaciones)).
   - **Rechazar** y **Marcar hecha**, con una **Respuesta (opcional)**.
 
-  Los estados son **Pendiente**, **Hecha**, **No aprobada** y **Retirada**. Si la persona no tiene líder, la solicitud
-  llega a un admin.
+  Los estados son **Pendiente**, **Hecha**, **No aprobada** y **Retirada**. Sin un líder
+  elegido, Linky pregunta a quién enviarla.
 
 ## Automatizaciones
 
@@ -712,7 +714,7 @@ pedirle.
 | **Pasa algo en Google Chat** | Con la cuenta del área conectada: **Responden en un hilo**, **Me mencionan** o **Escriben en el espacio**; opcional, **Solo si dice** un texto. Tú miras tus hilos (los que abriste, los que te mencionan o te hablan); un líder elige también los hilos de la «Revisión Azure» y **De mi equipo** |
 | **Cambia una hoja o un archivo** | Cuando cambia una hoja vinculada, un archivo de Drive (por su enlace) o algo en una carpeta. Los pasos reciben su nombre y su enlace |
 | **Llega un correo** | Cuando llega a tu Gmail uno de alguien, con un texto en el asunto o con una etiqueta (al menos un filtro). Solo se lee el asunto, quién lo envía y sus etiquetas, nunca el contenido. Si el asunto trae el número de una HU o Task (`#4102`), los pasos se aplican a ella |
-| **Llega una solicitud** | Solo líder, admin y owner: cuando alguien de su equipo le manda una solicitud |
+| **Llega una solicitud** | Solo líder, admin y owner: cuando alguien le escribe o le pide algo en Mensajes |
 
 Los de Azure y los de Google Chat se revisan cada pocos minutos (los de Azure, en seguida si el cambio lo hizo Linky) y cada
 cambio o mensaje corre una sola vez, con la HU o Task que lo disparó (en Google Chat, las que cite el mensaje, como «#4101»).
@@ -830,16 +832,18 @@ sin preguntarme**.
   y si llega de otra parte (una plantilla, el chat), no se guarda y el editor lo dice.
 - Nada se borra solo.
 
-**Solicitudes (la regla del líder).** En **Tus criterios para una HU** escribes lo que debe traer una solicitud. Con **Atender también Tasks
-para una HU que ya existe** escribes los de una Task: la persona dice en qué HU va, y debe estar abierta. Si cumple, en
-**Cuando cumpla** eliges **Dejarla lista para que yo apruebe** (la aprueba con un clic) o **Crearla en Azure**. Si falta
-algo, Linky se lo pregunta a la persona en el mismo chat y vuelve a revisar cuando responde. En **De quién** marcas las
-personas; sin ninguna, atiende a todo tu equipo. En **Si no encuentro su cuenta en Azure** eliges si la HU se crea sin
-asignar o a tu nombre (se busca por la cuenta en Azure que tenga en **Personas**, la de su configuración, su correo y su
-nombre), y se le dice. Necesita un proveedor de IA conectado; sin él, las solicitudes llegan para hacerlas a mano. Sin
-Azure conectado o sin tu configuración inicial, la automatización lo dice al guardarla y en la lista, con **Completar
-ahora**, y las solicitudes te quedan a ti sin pasar por la IA. Lo demás, o lo que no se pudo resolver, le queda al líder en **Mensajes**. El
-historial de la automatización guarda cada revisión: de quién era, qué faltaba y qué se creó.
+**Atender lo que me piden (líder).** Con esta automatización, quien te escribe en Mensajes pide como te lo pediría a ti: crear o clonar
+una HU, una Task, un cambio, una asignación, un cierre o borrar algo. Linky lo entiende, lo busca en Azure y lo deja listo; tú solo lo
+apruebas. No pide fechas, criterios ni CECO: solo pregunta si no entiende qué se necesita. Si la persona corrige algo antes de que lo
+apruebes, la propuesta se actualiza.
+
+- **Qué quieres que tenga en cuenta (opcional)**: se lo dices como a alguien de tu equipo.
+- **Una Task nueva en una HU abierta**: **Espera mi permiso** o **Se crea sola**. Lo demás siempre espera tu permiso.
+- **De quién**: marcas personas; sin ninguna, atiende a cualquiera que te escriba.
+- **Si no encuentro su cuenta en Azure**: la HU queda sin asignar o a tu nombre, y se le dice.
+
+Necesita un proveedor de IA y tu Azure conectado. Lo que no se pudo dejar listo te queda en **Mensajes**, y el historial de la
+automatización guarda cada caso.
 
 **Reglas para la IA.** Las automatizaciones que usan IA (atender solicitudes y pedirle algo a Linky) tienen esta sección, que la IA
 recibe tal cual, aparte de lo que escribe la persona:
@@ -847,13 +851,13 @@ recibe tal cual, aparte de lo que escribe la persona:
 | Parte | Qué va | Ejemplo |
 |---|---|---|
 | **Qué sabe** | El contexto del área: lo que la IA da por sabido y no pregunta | «Área de datos: tableros y consultas para servicio al cliente» |
-| **Qué puede tocar** | Crear HU, clonar una HU que ya existe, crear Tasks en una HU que ya existe y crear la pestaña del plan de quien pide. **Nunca borra** | Sin «Clonar», una solicitud de clonar te queda en Mensajes |
+| **Qué puede tocar** | Al pedirle algo a Linky, crear HU y crear Tasks; al atender lo que te piden, crear la pestaña del plan de quien pide | Con «Crear HU» apagado, el pedido no crea ninguna |
 | **Formato a seguir** | Título de la HU (que diga **qué** se desarrolla), CECO, Feature, descripción, título de cada Task, filas de la hoja; en solicitudes, también sprint y etiquetas | `HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>`, CECO 242 |
 
 Con CECO (el de las reglas o, si no lo fijan, el que diga quien pide) y el servicio que diga, la HU sale con el formato del
 área: Linky pone el consecutivo, el código de servicio, la Feature y tu etiqueta desde Azure.
 
-Tu equipo ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de tu líder para tus solicitudes**). Con **Crear la
+Quien te escribe ve estas reglas, sin poder cambiarlas, en su chat contigo (**Reglas de tu líder para tus solicitudes**). Con **Crear la
 pestaña del plan**, quien pide sin tener pestaña recibe la suya al crearse su HU o su Task.
 
 ### Automatizaciones desde el chat
@@ -1025,8 +1029,8 @@ la terminal van con `--leader-tags "NOMBRE LÍDER,OTRO LÍDER"` y, sin ellas, cu
 `npm run linky -- report team-review` (en la web, **Revisión Azure**; en el chat, `report_team_review`) arma la
 revisión que el área publica cada día en Google Chat: un mensaje por persona con lo que debe corregir, agrupado por
 proyecto y sprint (y sus Tasks sin sprint), «Listas para cerrar» para cada líder (las Tasks con su etiqueta en Entregado
-que cumplen todo) y el mensaje general. Cada mensaje trae su texto exacto. Un líder revisa su equipo (su etiqueta y las
-personas a su cargo); el admin, el área. Se lee con tu credencial: lo que no puedes ver en Azure no aparece. Solo lee; la
+que cumplen todo) y el mensaje general. Cada mensaje trae su texto exacto. Un líder revisa lo que lleva su
+etiqueta; el admin, el área. Se lee con tu credencial: lo que no puedes ver en Azure no aparece. Solo lee; la
 publica en Google Chat la automatización (paso **Revisión Azure del equipo** con **Publicarlos en el espacio**). Con `--date` de un día pasado, Azure se lee como estaba ese día a las 11:00 de Colombia, la hora a la que el área la
 publica (`--as-of YYYY-MM-DDTHH:mm` para otra hora): nada de lo que pasó después entra en la revisión. «Listas para
 cerrar» incluye también las que el líder ya cerró ese mismo día. En la web, el admin anota las etiquetas de líder válidas, a quién no revisar (cuentas de
