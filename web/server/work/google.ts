@@ -36,6 +36,7 @@ export type GoogleAction =
   | { op: "renombrar"; archivo: string; antes: string; nombre: string; item?: number }
   | { op: "compartir"; archivo: string; nombre: string; personas: Who[]; avisar: boolean; item?: number }
   | { op: "subir"; carpeta: string; doc: Doc; clave: string; item?: number }
+  | { op: "reemplazar"; archivo: string; antes: string; nombre: string; base: string; doc: Doc; item?: number }
   | { op: "carpeta"; padre: string; nombre: string; clave: string; item?: number }
   | { op: "correo"; para: string[]; cc: string[]; asunto: string; cuerpo: string; de?: string; adjuntos: Doc[]; clave: string; item?: number };
 /** `siempre`: por qué pregunta aunque su modo no lo pida (compartir o escribir fuera de su equipo). */
@@ -407,6 +408,11 @@ export function googleWork(deps: GoogleDeps) {
           if (!r.ok) return fail(`«${x.doc.nombre}»`, r);
           put(flow, r.value, x.item);
           detail.push(`${r.value.ya ? "Ya estaba en Drive" : "Subido"} ${fileLine(r.value)}: ${r.value.enlace}`);
+        } else if (x.op === "reemplazar") {
+          const r = await d.replace(user, { archivo: x.archivo, nombre: x.nombre, antes: x.antes, base: x.base }, await bytesOf(x.doc));
+          if (!r.ok) return fail(`el reemplazo de «${x.antes}»`, r);
+          put(flow, r.value, x.item);
+          detail.push(`${r.value.ya ? "Ya tenía ese contenido" : "Reemplazado el contenido de"} ${fileLine(r.value)}: ${r.value.enlace}`);
         } else if (x.op === "carpeta") {
           const r = await d.folder(user, { padre: x.padre, nombre: x.nombre, clave: x.clave });
           if (!r.ok) return fail(`la carpeta «${x.nombre}»`, r);
@@ -432,7 +438,7 @@ export function googleWork(deps: GoogleDeps) {
 
   /** Borra los documentos armados para una vista previa que ya no se usa. */
   async function drop(p: Pick<GooglePlan, "acciones">) {
-    for (const x of p.acciones) for (const doc of x.op === "subir" ? [x.doc] : x.op === "correo" ? x.adjuntos : []) await rm(doc.file, { force: true }).catch(() => undefined);
+    for (const x of p.acciones) for (const doc of x.op === "subir" || x.op === "reemplazar" ? [x.doc] : x.op === "correo" ? x.adjuntos : []) await rm(doc.file, { force: true }).catch(() => undefined);
   }
 
   /** La huella de lo que se mostró (sin los bytes, con la de cada documento). */
@@ -460,6 +466,6 @@ export function googleWork(deps: GoogleDeps) {
     return f;
   }
 
-  return { plan, apply, find, drop, hashOf, recipients, makeDoc, fileOf, look, folderOf };
+  return { plan, apply, find, drop, hashOf, recipients, makeDoc, fileOf, look, folderOf, drive };
 }
 export type GoogleWork = ReturnType<typeof googleWork>;

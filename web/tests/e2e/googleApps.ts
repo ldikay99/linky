@@ -52,7 +52,9 @@ export async function startGoogleApps(app: () => FastifyInstance, { linky = LINK
     driveNext: (o: { mangle?: string; saveAfter?: { xlsx: string; by: string } }) => call<void>("driveNext", o),
     person: (p: { email: string; events?: unknown[]; mail?: unknown[]; scopes?: Record<string, boolean>; noAdvanced?: boolean; busy?: boolean; labels?: Array<{ id: string; name: string }>; aliases?: string[] }) => call<void>("person", p),
     /** Un archivo o una carpeta de Drive (un Doc lleva su texto en `doc`). */
-    item: (f: { id: string; title: string; folder?: boolean; doc?: string; parents?: string[]; people?: string[]; readers?: string[]; mime?: string; owner?: string }) => call<void>("item", f),
+    item: (f: { id: string; title: string; folder?: boolean; doc?: string; parents?: string[]; people?: string[]; readers?: string[]; mime?: string; owner?: string; /** Contenido en base64. */ bytes?: string; /** Un Doc de Google: cómo sale exportado, en base64. */ office?: string }) => call<void>("item", f),
+    content: (o: { id: string }) => call<{ bytes?: string; previous: string[] }>("content", o),
+    lists: () => call<number>("lists"),
     look: (o: { id: string }) => call<{ title: string; parents: string[]; version: number; doc?: string; perms: Array<{ correo: string; rol: string; aviso: boolean }>; app: Record<string, string>; size: number; mime?: string }>("look", o),
     children: (o: { id: string }) => call<Array<{ id: string; title: string; mime?: string; size: number; bytes?: string }>>("children", o),
     /** Alguien cambia el archivo desde Google: su versión sube. */

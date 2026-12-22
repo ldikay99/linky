@@ -1,0 +1,152 @@
+/**
+ * Un archivo de Drive en el chat: hallarlo por su ruta, traerlo a la conversación, cambiarlo y dejarlo en el mismo archivo. El
+ * Puente.gs real en el Apps Script simulado; nada llega a Google y ninguna prueba llama a una IA.
+ */
+import { readFileSync } from "node:fs";
+import { strFromU8, unzipSync } from "fflate";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { runDocumentTool } from "../server/documents/index.js";
+import { createFiles } from "../server/files/files.js";
+import { applyGoogle, googleCard, runGoogleTool } from "../server/linky/googleTools.js";
+import type { Google } from "../server/puente/index.js";
+import type { Work } from "../server/work/index.js";
+import { cleanup, runCleanup } from "./e2e/day.js";
+import { LINKY, startGoogleApps, withMinutes } from "./e2e/googleApps.js";
+import { FAST, addMember, bootstrapAdmin, makeApp } from "./harness.js";
+import { BACKENDS, closeTestStores, dropTestSchemas } from "./stores.js";
+
+vi.setConfig({ testTimeout: 240_000 });
+afterEach(async () => {
+  await runCleanup();
+  await closeTestStores();
+});
+afterAll(dropTestSchemas);
+
+const PUBLISHED = "https://script.google.com/a/macros/empresa.co/s/AKfycbx0123456789abcdefghij/exec";
+const ANA = "ana.archivos@empresa.co";
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const AREA = "1CarpetaDelAreaCorePositiva0123456789abcd";
+const DIA = "1CarpetaDelDiaDeEntrega0123456789abcdefgh";
+const ANTES = "1CarpetaDelDiaAnterior0123456789abcdefghi";
+const WORD = "1ArchivoWordDeLaEntrega0123456789abcdefgh";
+const VIEJO = "1ArchivoWordDelDiaAnterior0123456789abcde";
+const GDOC = "1DocumentoDeGoogleDelArea0123456789abcdef";
+const link = (id: string) => `https://drive.google.com/open?id=${id}`;
+
+// Un Word que no hizo Linky: se cambia en su sitio, como el de cualquier persona.
+const WORD_BYTES = readFileSync(new URL("./fixtures/ajenos/contrato.docx", import.meta.url));
+const textOf = (b64: string) => strFromU8(unzipSync(Buffer.from(b64, "base64"))["word/document.xml"]);
+
+async function setup(backend: (typeof BACKENDS)[number]) {
+  let google!: Google;
+  let work!: Work;
+  const a = await makeApp(backend, "multi", { ownMachine: false, interactiveLogin: false, publicUrl: LINKY }, FAST, true, {
+    onRoutes: (r) => {
+      google = r.google;
+      work = r.work;
+    },
+    puente: { waitMs: 20_000, lapsPerMinute: 100_000 },
+  });
+  const g = await startGoogleApps(() => a.app, { linky: LINKY, direct: true });
+  cleanup.push(g.close);
+  const bytes = WORD_BYTES.toString("base64");
+  await g.item({ id: AREA, title: "416 - Core Positiva", folder: true });
+  await g.item({ id: ANTES, title: "20261220", folder: true, parents: [AREA] });
+  await g.item({ id: DIA, title: "20261221", folder: true, parents: [AREA] });
+  await g.item({ id: VIEJO, title: "archivo.docx", mime: DOCX, parents: [ANTES], bytes });
+  await g.item({ id: WORD, title: "archivo.docx", mime: DOCX, parents: [DIA], bytes });
+  await g.item({ id: GDOC, title: "Notas del área", doc: "Notas", parents: [AREA], office: bytes });
+  const admin = await bootstrapAdmin(a);
+  expect((await admin.req("PUT", "/api/admin/google/bridge", { url: PUBLISHED })).status).toBe(200);
+  const { browser, user } = await addMember(a, admin, ANA, "Ana Pérez", "203.0.113.41");
+  expect(await g.open(ANA, String((await browser.req("POST", "/api/connectors/google/puente/start")).body.url))).toMatch(/^Listo/);
+  const me = (await a.store.userById(user.id))!;
+  const files = createFiles(a.t.dir, a.t.keys, a.store);
+  const ctx = { user: me, work, files, ws: a.workspaces.forUser(me), conversationId: await a.store.createConversation(me.id, "Chat") };
+  const minutes = <T>(w: Promise<T>) => withMinutes(g, ANA, w);
+  const call = async (name: string, input: Record<string, unknown>) => minutes(runGoogleTool(name, input, ctx));
+  const json = async (name: string, input: Record<string, unknown>) => {
+    const r = await call(name, input);
+    expect(r.ok, r.text).toBe(true);
+    return JSON.parse(r.text);
+  };
+  const change = async (id: string, cell: string) => {
+    const r = await runDocumentTool("documento_cambiar", { id, cambios: [{ accion: "celdas", en: "t1", valores: { C2: cell } }] }, ctx);
+    expect(r.ok, r.text).toBe(true);
+    return JSON.parse(r.text).id as string;
+  };
+  return { a, g, ctx, google: () => google, minutes, call, json, change, bytes };
+}
+
+describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
+  it("halla por ruta y en subcarpetas, sin importar tildes, mayúsculas ni separadores; si no está, dice qué hay", async () => {
+    const s = await setup(backend);
+    for (const nombre of ["416 - Core Positiva\\20261221\\archivo.docx", "416-core positiva / 20261221 / ARCHIVO", "Core Positiva > 20261221 > Árchivo.docx"]) {
+      const r = await s.json("drive_archivo", { nombre });
+      expect(r.archivos, nombre).toEqual([expect.objectContaining({ id: WORD, ruta: "416 - Core Positiva / 20261221" })]);
+    }
+    // Una parte que no está justo debajo se busca más adentro.
+    expect((await s.json("drive_archivo", { nombre: "416 - Core Positiva\\archivo.docx" })).archivos.map((x: { id: string }) => x.id).sort()).toEqual([VIEJO, WORD].sort());
+    expect((await s.json("drive_archivo", { nombre: "archivo.docx", carpeta: link(AREA) })).archivos).toHaveLength(2);
+    expect(await s.json("drive_archivo", { nombre: "416 - Core Positiva\\20261221\\otro.docx" })).toMatchObject({ archivos: [], noEncontrado: "otro.docx", loQueHay: ["archivo.docx"] });
+  });
+
+  it("lo trae, se lee y se cambia, y la versión nueva queda en el mismo archivo; se puede repetir y renombrar", async () => {
+    const s = await setup(backend);
+    const traido = await s.json("drive_traer", { enlace: link(WORD) });
+    expect(traido).toMatchObject({ nombre: "archivo.docx", carpeta: "416 - Core Positiva / 20261221" });
+    const leido = await runDocumentTool("documento_leer", { id: traido.id }, s.ctx);
+    expect(leido.text).toContain("Contrato de servicios");
+
+    const v2 = await s.change(traido.id, "1601");
+    // Aunque se nombre la primera, va la última.
+    const input = { accion: "reemplazar", archivo_id: traido.id };
+    const card = await s.minutes(googleCard("drive_hacer", input, s.ctx));
+    expect(card, JSON.stringify(card)).toMatchObject({ title: "Hacer en Drive", summary: [expect.stringMatching(/^Reemplazar el contenido de «archivo\.docx», en la carpeta «416 - Core Positiva \/ 20261221», con «archivo v2\.docx»/), expect.stringMatching(/versión anterior/)], backing: { ask: "Cambia archivos de tu Drive." } });
+    expect(textOf((await s.g.content({ id: WORD })).bytes!)).not.toContain("1601");
+    const done = await s.minutes(applyGoogle("drive_hacer", { ...input, shownPreview: card.shown }, s.ctx));
+    expect(done.ok, done.text).toBe(true);
+    const now = await s.g.content({ id: WORD });
+    expect(textOf(now.bytes!)).toContain("1601");
+    expect(now.previous).toEqual([s.bytes]);
+    expect((await s.g.look({ id: WORD })).title).toBe("archivo.docx");
+    // El otro archivo del mismo nombre no se tocó.
+    expect((await s.g.content({ id: VIEJO })).bytes).toBe(s.bytes);
+
+    // Otro cambio sobre lo que Linky subió, con nombre nuevo.
+    const again = { accion: "reemplazar", archivo_id: await s.change(v2, "1702"), nombre: "Acta final" };
+    const second = await s.minutes(googleCard("drive_hacer", again, s.ctx));
+    expect(second.summary[0]).toMatch(/y renombrarlo como «Acta final\.docx»$/);
+    expect((await s.minutes(applyGoogle("drive_hacer", { ...again, shownPreview: second.shown }, s.ctx))).ok).toBe(true);
+    expect(textOf((await s.g.content({ id: WORD })).bytes!)).toContain("1702");
+    expect((await s.g.look({ id: WORD })).title).toBe("Acta final.docx");
+  });
+
+  it("si cambió en Drive desde que se leyó, no lo pisa: ni al pedir la tarjeta ni con la tarjeta ya mostrada", async () => {
+    const s = await setup(backend);
+    const traido = await s.json("drive_traer", { enlace: link(WORD) });
+    const input = { accion: "reemplazar", archivo_id: await s.change(traido.id, "1601") };
+    const card = await s.minutes(googleCard("drive_hacer", input, s.ctx));
+    expect(card.shown, card.blocked).toBeTruthy();
+    const ajeno = Buffer.concat([WORD_BYTES, Buffer.from("x")]).toString("base64");
+    const otraVez = () => s.g.item({ id: WORD, title: "archivo.docx", mime: DOCX, parents: [DIA], bytes: ajeno });
+    await otraVez();
+    const done = await s.minutes(applyGoogle("drive_hacer", { ...input, shownPreview: card.shown }, s.ctx));
+    expect(done.ok).toBe(false);
+    expect(done.text).toMatch(/cambió en Drive/);
+    expect((await s.minutes(googleCard("drive_hacer", input, s.ctx))).blocked).toMatch(/cambió en Drive desde que se trajo/);
+    expect((await s.g.content({ id: WORD })).bytes).toBe(ajeno);
+  });
+
+  it("un Doc de Google llega como Word y su original no se reemplaza; un comprimido no entra", async () => {
+    const s = await setup(backend);
+    const traido = await s.json("drive_traer", { enlace: link(GDOC) });
+    expect(traido).toMatchObject({ nombre: "Notas del área.docx", deGoogle: expect.any(String) });
+    const card = await s.minutes(googleCard("drive_hacer", { accion: "reemplazar", archivo_id: traido.id }, s.ctx));
+    expect(card.blocked).toMatch(/documento de Google/);
+    const zip = "1ComprimidoDeLaEntrega0123456789abcdefghi";
+    await s.g.item({ id: zip, title: "todo.zip", mime: "application/zip", parents: [DIA], bytes: Buffer.from([0x50, 0x4b, 5, 6, ...Array(18).fill(0)]).toString("base64") });
+    const no = await s.call("drive_traer", { enlace: link(zip) });
+    expect(no).toMatchObject({ ok: false, text: expect.stringMatching(/comprimido|zip/i) });
+  });
+});

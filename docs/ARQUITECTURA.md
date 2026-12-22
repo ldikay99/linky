@@ -464,8 +464,9 @@ flujo en palabras igual en la interfaz, la tarjeta de permiso y el asistente.
 | `plantillas` | Las plantillas que la persona puede usar, con lo que hace cada una y lo que le falta | No |
 | `plantilla_usar` | Crea con una plantilla la automatización de la persona (con `dia` y `hora` si le faltan) | Como `automatizacion_guardar` |
 | `plantilla_guardar` | Guarda una automatización propia como plantilla; `compartir`, con su equipo | Tarjeta solo si la comparte y su modo es Normal |
-| `drive_archivo` | Un archivo o carpeta de Drive por su enlace, o los que se llaman así (`linky/googleTools.ts`) | No |
-| `drive_hacer` | Crear desde una plantilla, copiar, mover, renombrar, compartir, subir (informe, evidencia o un archivo del chat) o crear una carpeta | Tarjeta con los nombres reales; en Acceso total no, salvo fuera del equipo |
+| `drive_archivo` | Un archivo o carpeta de Drive por su enlace, o por nombre o ruta, también en subcarpetas (`linky/googleTools.ts`) | No |
+| `drive_traer` | Trae un archivo de Drive a la conversación (lo de Google, como Office), con los topes y validaciones de los adjuntos | No |
+| `drive_hacer` | Crear desde una plantilla, copiar, mover, renombrar, compartir, subir (informe, evidencia o un archivo del chat), reemplazar el contenido de un archivo (mismo id; no si cambió desde que se leyó) o crear una carpeta | Tarjeta con los nombres reales; en Acceso total no, salvo fuera del equipo |
 | `correo_enviar` | Envía un correo desde su Gmail, con un informe o una evidencia adjunta | Igual que `drive_hacer` |
 
 Las herramientas de Mensajes solo existen en `multi`. Un turno que lanzó una automatización no recibe

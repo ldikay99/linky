@@ -284,12 +284,12 @@ export function createFiles(dataDir: string, keys: KeyRing, store: Store, opts: 
   const link = (userId: string, conversationId: string, ids: string[]) => store.linkFiles(userId, conversationId, ids);
 
   /** El archivo que subió la persona pasa a ser la primera versión de un documento: así se puede volver a él. */
-  async function adopt(userId: string, id: string): Promise<FileDoc> {
+  async function adopt(userId: string, id: string, drive?: FileDocBody["drive"]): Promise<FileDoc> {
     const known = await store.fileDoc(userId, id);
     if (known) return known;
     const row = await store.file(userId, id);
     if (!row) throw expected(MSG.fileMissing, 404);
-    const doc: FileDoc = { fileId: id, userId, rootId: id, fromId: null, version: 1, body: { v: 1, formato: extOf(row.name) ?? "", cambios: [] }, createdAt: row.createdAt };
+    const doc: FileDoc = { fileId: id, userId, rootId: id, fromId: null, version: 1, body: { v: 1, formato: extOf(row.name) ?? "", cambios: [], ...(drive ? { drive } : {}) }, createdAt: row.createdAt };
     await store.addFileDoc(doc);
     return doc;
   }

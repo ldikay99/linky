@@ -133,7 +133,7 @@ function meta(id, f, email) {
   return {
     id, name: f.title, mimeType: mimeOf(f), parents: f.parents ?? [], webViewLink: `https://drive.google.com/open?id=${id}`, modifiedTime: f.modified ?? "2026-01-01T00:00:00Z", version: String(f.version ?? 1), trashed: false,
     capabilities: { canEdit: edit, canShare: edit && !f.noShare, canAddChildren: edit && Boolean(f.folder) }, lastModifyingUser: { displayName: f.by ?? last?.by ?? "Persona Simulada" }, appProperties: f.app ?? {},
-    ...(f.xlsx ? { md5Checksum: last.md5, size: String(f.xlsx.length), headRevisionId: last.id } : {}),
+    ...(f.xlsx ? { md5Checksum: last.md5, size: String(f.xlsx.length), headRevisionId: last.id } : f.bytes ? { md5Checksum: md5(f.bytes), size: String(f.bytes.length) } : {}),
   };
 }
 function bump(f, email) { f.version = (f.version ?? 1) + 1; f.by = email; }
@@ -153,7 +153,9 @@ function driveApi(email, denied) {
         const has = /name contains '((?:[^'\\]|\\.)*)'/.exec(q)?.[1]?.replace(/\\(.)/g, "$1");
         const mime = /mimeType = '([^']+)'/.exec(q)?.[1];
         const hit = all.filter(([, f]) => (!key || f.app?.linky === key) && (!parent || (f.parents ?? []).includes(parent)) && (exact === undefined || f.title === exact) && (has === undefined || f.title.toLowerCase().includes(has.toLowerCase())) && (!mime || mimeOf(f) === mime));
-        return { files: hit.slice(0, o.pageSize ?? 50).map(([id, f]) => meta(id, f, email)) };
+        world.lists = (world.lists ?? 0) + 1;
+        const from = Number(o.pageToken ?? 0), size = o.pageSize ?? 50;
+        return { files: hit.slice(from, from + size).map(([id, f]) => meta(id, f, email)), nextPageToken: hit.length > from + size ? String(from + size) : undefined };
       },
       copy: (res, id) => {
         const f = find(id);
@@ -164,8 +166,19 @@ function driveApi(email, denied) {
         drop();
         return meta(nid, world.files[nid], email);
       },
+      // Un Doc de Google sale como Word: aquí, los bytes que se le pusieron (o su texto).
+      export: (id) => { const f = find(id); return { getBytes: () => signed(f.office ?? Buffer.from(f.doc ?? "")) }; },
       update: (res, id, blob, o = {}) => {
         const f = find(id);
+        if (blob && f.bytes) {
+          if ((f.readers ?? []).includes(email)) throw new Error("The user does not have sufficient permissions for this file.");
+          (f.previous ??= []).push(f.bytes);
+          f.bytes = unsigned(blob.bytes);
+          if (res.name) f.title = res.name;
+          bump(f, email);
+          drop();
+          return meta(id, f, email);
+        }
         if (blob) {
           world.uploads = (world.uploads ?? 0) + 1;
           save(f, world.mangle ?? unsigned(blob.bytes), email);
@@ -246,7 +259,7 @@ function person(email) {
         return { getBody: () => part, getHeader: () => null, getFooter: () => null, saveAndClose: () => undefined };
       },
     },
-    DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (!f?.xlsx) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx) }) }; } },
+    DriveApp: { getFileById: (id) => { denied("Drive"); const f = world.files[id]; if (!f?.xlsx && !f?.bytes) throw new Error("No se encontró el elemento"); return { getBlob: () => ({ getBytes: () => signed(f.xlsx ?? f.bytes) }) }; } },
     Drive: (() => {
       const api = driveApi(email, denied);
       return {
@@ -302,7 +315,10 @@ const ops = {
   file: ({ id, title, sheets, people, excel, xlsx, readers, mime }) => { const b = { title, people, excel, readers, mime, revisions: [] }; b.sheets = (sheets ?? []).map((s) => new Sheet(b, s)); if (xlsx) save(b, Buffer.from(xlsx, "base64"), "Persona Líder"); world.files[id] = b; },
   // Un Excel en Drive: lo que tiene ahora y sus versiones; otra persona lo guarda; Drive guarda otra cosa en la siguiente subida.
   /** Un archivo o una carpeta de Drive (los Docs llevan su texto). */
-  item: ({ id, title, folder, doc, parents, people, readers, mime, owner }) => { world.files[id] = { title, folder: Boolean(folder), doc, parents: parents ?? [], people, readers, mime, owner, perms: [], revisions: [], version: 1 }; },
+  item: ({ id, title, folder, doc, parents, people, readers, mime, owner, bytes, office }) => { world.files[id] = { title, folder: Boolean(folder), doc, parents: parents ?? [], people, readers, mime, owner, perms: [], revisions: [], version: 1, ...(bytes ? { bytes: Buffer.from(bytes, "base64") } : {}), ...(office ? { office: Buffer.from(office, "base64") } : {}) }; },
+  /** El contenido de un archivo de Drive, lo que tuvo antes y cuántas búsquedas van. */
+  content: ({ id }) => { const f = world.files[id]; return { bytes: f.bytes?.toString("base64"), previous: (f.previous ?? []).map((b) => Buffer.from(b).toString("base64")) }; },
+  lists: () => world.lists ?? 0,
   /** Cómo quedó un archivo de Drive (sin los bytes). */
   look: ({ id }) => { const f = world.files[id]; return f && { title: f.title, parents: f.parents ?? [], version: f.version ?? 1, doc: f.doc, perms: (f.perms ?? []).map((x) => ({ correo: x.emailAddress, rol: x.role, aviso: x.aviso })), app: f.app ?? {}, size: f.bytes?.length ?? 0, mime: f.mime }; },
   /** Lo que hay en una carpeta. */
