@@ -47,6 +47,8 @@ var EXPORTA = {
 };
 // Una hoja de Google como Excel: cuántas celdas se leen.
 var MAX_LIBRO = 300000;
+// Lo que hay en una carpeta: cuántos se dicen.
+var MAX_HIJOS = 100;
 
 // ---------------------------------------------------------------------------------------------------------- entradas
 
@@ -817,8 +819,17 @@ function archivo_(m, extra) {
 }
 
 function driveInfo_(t) {
-  var m = metaDe_(t.archivo);
-  return archivo_(m, t.ruta ? { ruta: rutaDe_(m, {}), acceso: accesoDe_(t.archivo) } : {});
+  var m = metaDe_(t.archivo), extra = t.ruta ? { ruta: rutaDe_(m, {}), acceso: accesoDe_(t.archivo) } : {};
+  return archivo_(m, t.contenido ? conHijos_(m, extra) : extra);
+}
+
+/** Si es una carpeta, lo que tiene (`hayMas`: tiene más de lo que se trae). */
+function conHijos_(m, extra) {
+  if (m.mimeType !== CARPETA) return extra;
+  var r = Drive.Files.list({ q: "'" + q_(m.id) + "' in parents and trashed = false", pageSize: MAX_HIJOS, orderBy: 'folder,name_natural', supportsAllDrives: true, includeItemsFromAllDrives: true, fields: 'nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink)' });
+  extra.hijos = (r.files || []).map(function (x) { return { nombre: x.name, tipo: x.mimeType, carpeta: x.mimeType === CARPETA, enlace: x.webViewLink || ('https://drive.google.com/open?id=' + x.id), modificado: x.modifiedTime || '' }; });
+  if (r.nextPageToken) extra.hayMas = true;
+  return extra;
 }
 
 /** Quién lo puede ver: correos, dominios o cualquiera con el enlace. Sin poder leerlo, nada: Linky lo trata como abierto. */
@@ -968,7 +979,7 @@ function driveRuta_(t) {
   }
   var carpetas = {};
   return {
-    archivos: halladas.slice(0, MAX_HALLADOS).map(function (m) { return archivo_(m, { ruta: rutaDe_(m, carpetas) }); }),
+    archivos: halladas.slice(0, MAX_HALLADOS).map(function (m) { var extra = { ruta: rutaDe_(m, carpetas) }; return archivo_(m, halladas.length === 1 ? conHijos_(m, extra) : extra); }),
     total: halladas.length, falta: falta || undefined, hay: falta ? vistos : undefined, cortado: cuenta.cortado || undefined, parecidos: cuenta.parecidos || undefined
   };
 }

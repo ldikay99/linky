@@ -450,7 +450,7 @@ export function googleWork(deps: GoogleDeps) {
     if (o.enlace) {
       const id = await fileOf(user, o.enlace, newFlow(), undefined, sheetFile);
       if (!id) throw expected("Pega el enlace del archivo o de la carpeta.", 400);
-      return d.info(user, id);
+      return d.open(user, id);
     }
     if (!o.nombre) throw expected("Di el enlace o el nombre.", 400);
     const carpeta = o.carpeta ? await fileOf(user, o.carpeta, newFlow(), undefined, sheetFile) : null;

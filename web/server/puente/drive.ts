@@ -55,6 +55,8 @@ export function createDrive(deps: { puente: Puente }) {
 
   /** Un archivo o una carpeta por su enlace (o id). Solo lee. */
   const info = (user: UserRow, ref: string, signal?: AbortSignal) => read(user, { op: "drive_info", archivo: idOf(ref) }, (v) => DriveSchemas.archivo.parse(v), signal);
+  /** Lo mismo y, si es una carpeta, lo que tiene. Solo lee. */
+  const open = (user: UserRow, ref: string, signal?: AbortSignal) => read(user, { op: "drive_info", archivo: idOf(ref), contenido: true }, (v) => DriveSchemas.archivo.parse(v), signal);
   /** Archivos por su nombre, en una carpeta o en todo su Drive. Solo lee. */
   const find = (user: UserRow, nombre: string, carpeta?: string, signal?: AbortSignal) => read(user, { op: "drive_buscar", nombre, ...(carpeta ? { carpeta: idOf(carpeta) } : {}) }, (v) => DriveSchemas.lista.parse(v).archivos, signal);
 
@@ -92,6 +94,7 @@ export function createDrive(deps: { puente: Puente }) {
     ready,
     idOf,
     info,
+    open,
     find,
     search,
     locate,

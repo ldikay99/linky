@@ -120,6 +120,9 @@ const driveFile = z.object({
   puedeAgregar: z.boolean().default(false),
   ya: z.boolean().optional(),
   md5: z.string().regex(/^[0-9a-f]{32}$/).optional(),
+  /** Lo que tiene una carpeta; `hayMas`: tiene más. */
+  hijos: z.array(z.object({ nombre: text(500), tipo: text(200), carpeta: z.boolean(), enlace: link, modificado: text(40).default("") })).max(100).optional(),
+  hayMas: z.boolean().optional(),
   tamano: z.number().int().nonnegative().optional(),
   /** Las carpetas donde está. */
   ruta: text(2_000).optional(),

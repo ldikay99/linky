@@ -46,7 +46,7 @@ export const GOOGLE_APPROVALS: Record<string, string> = { drive_hacer: "Hacer en
 export const GOOGLE_TOOLS: Array<{ name: string; description: string; schema: Record<string, unknown> }> = [
   {
     name: "drive_archivo",
-    description: "Un archivo o carpeta de Drive por su enlace (nombre, tipo, enlace, carpeta, versión, quién lo cambió), o los que se llaman así, por nombre o por ruta («Carpeta\\Subcarpeta\\archivo.docx»), también dentro de subcarpetas y sin importar mayúsculas, tildes ni espacios. Cada uno trae su ruta y su enlace, que sirven en drive_traer y drive_hacer. Solo lectura, con el permiso de Google de la persona.",
+    description: "Un archivo o carpeta de Drive por su enlace (nombre, tipo, enlace, carpeta, versión, quién lo cambió), o los que se llaman así, por nombre o por ruta («Carpeta\\Subcarpeta\\archivo.docx»), también dentro de subcarpetas y sin importar mayúsculas, tildes ni espacios. Cada uno trae su ruta y su enlace, que sirven en drive_traer y drive_hacer; una carpeta trae también lo que contiene. Solo lectura, con el permiso de Google de la persona.",
     schema: object({ enlace: str("Enlace del archivo o de la carpeta."), nombre: str("Nombre o ruta a buscar (con \\, / o >)."), carpeta: str("Enlace de la carpeta donde buscar, o «Mi unidad» (vacío: todo su Drive).") }),
   },
   {
@@ -183,7 +183,10 @@ async function planUpload(ctx: Ctx, step: Extract<GoogleStep, { tipo: "drive_sub
   await mkdir(ctx.ws.scratchDir, { recursive: true, mode: 0o700 });
   const file = path.join(ctx.ws.scratchDir, `automatizacion-${randomUUID()}`);
   await writeFile(file, f.bytes, { mode: 0o600 });
-  const nombre = (step.nombre.trim() || f.row.name).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 150);
+  const dicho = (step.nombre.trim() || f.row.name).replace(/[\\/:*?"<>|]+/g, " ").trim().slice(0, 140);
+  // Sin su extensión, en Drive no se sabe qué es y al descargarlo no abre.
+  const ext = extension(f.row.name);
+  const nombre = ext && extension(dicho) !== ext ? `${dicho}.${ext}` : dicho;
   return {
     acciones: [{ op: "subir", carpeta: folder.id, doc: { nombre, tipo: f.row.mediaType, file, sha: createHash("sha256").update(f.bytes).digest("hex") }, clave }],
     lineas: [`Subir «${nombre}» (de esta conversación) a la carpeta «${folder.nombre}»`],
@@ -289,7 +292,7 @@ export async function runGoogleTool(name: string, input: Input, ctx: Ctx): Promi
   const text = (k: string) => (typeof input[k] === "string" ? (input[k] as string).trim() : "");
   try {
     if (name === "drive_traer") return await bring(text("enlace"), ctx);
-    const shape = (f: DriveFile) => ({ id: f.id, nombre: f.nombre, ...(f.ruta ? { ruta: f.ruta } : {}), carpeta: f.carpeta, tipo: f.tipo, enlace: f.enlace, version: f.version, modificado: f.modificado, ...(f.quien ? { quien: f.quien } : {}), puedeEditar: f.puedeEditar, puedeCompartir: f.puedeCompartir });
+    const shape = (f: DriveFile) => ({ id: f.id, nombre: f.nombre, ...(f.ruta ? { ruta: f.ruta } : {}), carpeta: f.carpeta, tipo: f.tipo, enlace: f.enlace, version: f.version, modificado: f.modificado, ...(f.quien ? { quien: f.quien } : {}), puedeEditar: f.puedeEditar, puedeCompartir: f.puedeCompartir, ...(f.hijos ? { contiene: f.hijos } : {}), ...(f.hayMas ? { hayMas: "La carpeta tiene más de lo que se lista: busca por nombre dentro de ella." } : {}) });
     const ruta = partsOf(text("nombre"));
     const desde = text("carpeta") || (ruta.length && isDriveRoot(ruta[0]) ? ROOT : "");
     const partes = ruta.length && isDriveRoot(ruta[0]) ? ruta.slice(1) : ruta;

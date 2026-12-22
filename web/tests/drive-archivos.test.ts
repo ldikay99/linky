@@ -193,9 +193,11 @@ describe.each(BACKENDS)("archivos de Drive en el chat (%s)", (backend) => {
     expect(nueva.card.summary.join(" ")).toMatch(/Pruebas.*Mi unidad/);
     await hacer({ accion: "carpeta", nombre: "Actas", carpeta: "https://drive.google.com/drive/u/0/my-drive" });
     const doc = await s.json("drive_traer", { enlace: link(WORD) });
-    await hacer({ accion: "subir", documento: "archivo", archivo_id: doc.id, nombre: "suelto.docx" });
+    await hacer({ accion: "subir", documento: "archivo", archivo_id: doc.id, nombre: "suelto" }); // Sin extensión: la pone Linky.
     const raiz = await s.json("drive_archivo", { nombre: "Mi unidad" });
     expect(raiz).toMatchObject({ nombre: "Mi unidad", carpeta: true });
+    expect(raiz.contiene.map((x: { nombre: string }) => x.nombre).sort()).toEqual(["Actas", "Pruebas", "suelto.docx"]);
+    expect((await s.json("drive_archivo", { nombre: "20261221" })).archivos).toMatchObject([{ carpeta: true, contiene: [{ nombre: "archivo.docx", carpeta: false, enlace: expect.stringContaining(WORD) }] }]);
     expect((await s.g.children({ id: raiz.id })).map((x) => x.title).sort()).toEqual(["Actas", "Pruebas", "suelto.docx"]);
     await hacer({ accion: "mover", archivo: (await s.json("drive_archivo", { nombre: "Mi unidad / suelto.docx" })).archivos[0].enlace, carpeta: nueva.enlace });
     expect((await s.json("drive_archivo", { nombre: "Mi unidad/Pruebas/suelto" })).archivos).toMatchObject([{ nombre: "suelto.docx", ruta: "Mi unidad / Pruebas" }]);
