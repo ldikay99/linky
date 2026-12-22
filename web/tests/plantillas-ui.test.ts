@@ -96,7 +96,7 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     const lead = await enter("responsable.demo@ejemplo.com");
     // Agrupadas por rol («Para ti», «Para líder»); cada una dice de dónde viene: de fábrica, tuya o de tu líder.
     const factory = lead.panel.getByRole("region", { name: "Plantillas" }).locator(".auto--template:has(.is-fabrica)");
-    await factory.getByRole("button", { name: "Usar Atender solicitudes de mi equipo" }).waitFor();
+    await factory.getByRole("button", { name: "Usar Atender lo que me piden" }).waitFor();
     await factory.getByRole("button", { name: "Más acciones de la plantilla Recordarme entregar" }).click();
     expect(await lead.page.getByRole("menuitem").allInnerTexts()).toEqual(["Duplicar"]);
     await lead.page.keyboard.press("Escape");

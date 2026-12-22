@@ -164,13 +164,13 @@ describe("lo que se le manda de más", () => {
       { role: "tool", content: [{ type: "tool-result", toolCallId: `t${i}`, toolName: "linky_day", output: { type: "text", value: "x".repeat(3_200) } }] },
     ];
     const h: StoredHistory = { messages: [0, 1, 2].flatMap(turn), previews: {} };
-    trimOldResults(h);
+    trimOldResults(h, 36_000);
     expect(h.trimmedUpTo).toBeUndefined(); // aún cabe
     h.messages.push(...[3, 4, 5].flatMap(turn));
-    trimOldResults(h);
+    trimOldResults(h, 36_000);
     expect(h.trimmedUpTo).toBe(9); // los tres últimos turnos van completos
     h.messages.push(...turn(6));
-    trimOldResults(h);
+    trimOldResults(h, 36_000);
     expect(h.trimmedUpTo).toBe(9); // el corte no se mueve en cada mensaje
     expect(JSON.stringify(h.messages)).toContain("x".repeat(3_200));
   });

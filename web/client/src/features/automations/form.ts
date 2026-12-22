@@ -143,7 +143,7 @@ export function toDraft(a?: Partial<Draft> | null): Draft {
   return ensureGraph({ ...base, ...rest, ...(grafo ? { grafo: structuredClone(grafo) } : { grafo: undefined }), si: { ...EMPTY_CONDITIONS, ...(a.si ?? {}) }, pasos: (a.pasos ?? []).map((p) => structuredClone(p)), cuando: a.cuando ?? base.cuando });
 }
 
-const NAMED: Partial<Record<StepKind, string>> = { solicitud: "Atender solicitudes de mi equipo", revision: "Revisión Azure del equipo", google_chat: "Publicar en Google Chat", plan: "Mantener mi pestaña del plan", pestanas: "Crear las pestañas del plan" };
+const NAMED: Partial<Record<StepKind, string>> = { solicitud: "Atender lo que me piden", revision: "Revisión Azure del equipo", google_chat: "Publicar en Google Chat", plan: "Mantener mi pestaña del plan", pestanas: "Crear las pestañas del plan" };
 /** Sin nombre escrito, lo dice su primer paso. */
 export function autoName(d: Draft): string {
   const first = d.pasos[0];

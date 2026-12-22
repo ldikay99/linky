@@ -191,7 +191,7 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
       await panel.getByRole("button", { name: "Automatizaciones" }).click();
     };
     // Un usuario no usa las plantillas del líder (las ve con candado, para saber qué pedirle).
-    expect(await panel.getByRole("button", { name: "Usar Atender solicitudes de mi equipo" }).count()).toBe(0);
+    expect(await panel.getByRole("button", { name: "Usar Atender lo que me piden" }).count()).toBe(0);
     const node = (name: RegExp) => panel.locator(".flow-canvas .fnode__main").and(panel.getByRole("button", { name }));
 
     // De una plantilla: se abre lista en el constructor y queda creada y activa al guardar.
@@ -285,13 +285,15 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await lead.getByRole("button", { name: "Automatizar", exact: true }).click();
     // Abre la página del editor con la regla ya armada.
     const panel = lead.getByRole("main", { name: "Editor de automatización" });
-    await panel.getByLabel("Tus criterios para una HU").waitFor();
+    await panel.getByLabel("Qué quieres que tenga en cuenta (opcional)").waitFor();
     expect(new URL(lead.url()).pathname).toBe("/automatizaciones/nueva");
-    expect(await panel.getByLabel("Tus criterios para una HU").inputValue()).toContain("informe semanal");
+    expect(await panel.getByLabel("Qué quieres que tenga en cuenta (opcional)").inputValue()).toBe("");
     expect(await panel.getByRole("button", { name: "Jonathan Contreras" }).getAttribute("aria-pressed")).toBe("false");
     await shot(lead, "linky-programadas-18-5-regla-del-lider");
     await panel.getByRole("button", { name: "Guardar", exact: true }).click();
     await panel.getByRole("button", { name: "Guardado" }).waitFor();
+    // Aquí no hay IA conectada: al guardar lo dice.
+    await lead.getByRole("button", { name: "Cancelar" }).click();
     await panel.getByRole("button", { name: "Automatizaciones" }).click();
     await lead.getByRole("main", { name: "Automatizaciones" }).getByText("Atenta a las solicitudes").waitFor();
     const [rule] = await a.store.automations(camila.user.id);
@@ -301,7 +303,7 @@ describe("mensajes, automatizaciones y avisos (navegador sin ventana)", () => {
     await me.reload();
     await nav(me, "Mensajes").click();
     await me.locator(".talker", { hasText: "Camila Restrepo" }).click();
-    await me.locator(".talk__attended", { hasText: "Linky revisa las solicitudes que le haces a Camila Restrepo:" }).waitFor();
+    await me.locator(".talk__attended", { hasText: "Linky atiende lo que le pides a Camila Restrepo" }).waitFor();
     expect(errors).toEqual([]);
   }, 240_000);
 });

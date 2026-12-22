@@ -175,7 +175,7 @@ describe("Google, hojas, Ripor y Chat en la interfaz", () => {
     const chat = card(lead, "Google Chat");
     await unfold(chat);
     await chat.getByLabel("Enlace del espacio").fill("https://chat.googleapis.com/v1/spaces/AAAA/messages?key=a1&token=b2");
-    await chat.getByLabel("Nombre del espacio").fill("Equipo de Datos");
+    await chat.locator("form", { has: lead.getByLabel("Enlace del espacio") }).getByLabel("Nombre del espacio").fill("Equipo de Datos");
     await chat.getByText("Que también lo use mi equipo").click();
     await chat.getByRole("button", { name: "Conectar Google Chat" }).click();
     await chat.getByText(/y tu equipo también/).waitFor();

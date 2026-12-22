@@ -152,12 +152,14 @@ describe("«Puedo crear HU» desde la interfaz (navegador sin ventana)", () => {
     await shot(anaPage, "3-nodo-crear-hu-con-candado");
 
     script.push(
-      calls(["h1", "azure_hu_permission", { action: "activar" }]),
+      calls(["h1", "hu_permiso_cambiar", { action: "activar" }]),
       say("Listo: «Puedo crear HU» quedó activo en Proyecto Demo. Lo comprobé en Azure con tu token y no se creó nada. Desde ahora creas y clonas tus HU ahí, siempre con vista previa y tu permiso."),
     );
     await anaPage.goto(origin);
     await anaPage.getByRole("textbox", { name: "Mensaje" }).fill("Yo puedo crear mis HU en este proyecto, actívamelo.");
     await anaPage.getByRole("button", { name: "Enviar" }).click();
+    // Cambiarlo por chat lleva su tarjeta.
+    await anaPage.getByRole("button", { name: "Permitir", exact: true }).click();
     await anaPage.getByText("quedó activo en Proyecto Demo").waitFor();
     expect((await a.store.userById(ana.user.id))!.huProjects).toMatchObject([{ proyecto: "Proyecto Demo", estado: "activo" }]);
     await quiet(anaPage);

@@ -150,12 +150,12 @@ describe("plan del área en la interfaz", () => {
     const book = await workbookGrid("p.xlsx", Buffer.from((await g.drive(PLAN_XID)).xlsx, "base64"));
     expect(book.map((s) => s.name)).toEqual(["Modelo", "Ana", "Luis"]);
 
-    // ---- el líder escribe sus reglas para la IA en «Atender solicitudes de mi equipo»
+    // ---- el líder escribe sus reglas para la IA en «Atender lo que me piden»
     await lead.keyboard.press("Escape");
     await lead.getByRole("button", { name: "Automatizaciones" }).first().click();
     await lead.getByRole("button", { name: "Nueva automatización" }).click();
     await lead.getByRole("radio", { name: /Llega una solicitud/ }).click();
-    await lead.getByLabel("Tus criterios para una HU").fill("Qué se necesita, para quién y cómo se sabrá que quedó listo.");
+    await lead.getByLabel("Qué quieres que tenga en cuenta (opcional)").fill("Qué se necesita, para quién y cómo se sabrá que quedó listo.");
     const rules = lead.getByRole("region", { name: "Reglas para la IA" }).or(lead.locator("section.ai-rules")).first();
     await rules.getByLabel("Qué sabe").fill("Área de datos: tableros y consultas para servicio al cliente. Las HU van en el proyecto del área.");
     await rules.getByLabel("Título de la HU").fill("HU_<consecutivo>_<TIPO>_<CECO>_<NOMBRE>: que diga qué se desarrolla");
@@ -166,7 +166,7 @@ describe("plan del área en la interfaz", () => {
     await lead.getByRole("button", { name: "Guardar", exact: true }).click();
     await lead.getByRole("button", { name: "Guardado" }).waitFor();
     await lead.locator(".flow-top .crumb").click();
-    await lead.getByRole("region", { name: "Tus automatizaciones" }).or(lead.locator("section.auto-list")).first().getByText("Atender solicitudes de mi equipo").first().waitFor();
+    await lead.getByRole("region", { name: "Tus automatizaciones" }).or(lead.locator("section.auto-list")).first().getByText("Atender lo que me piden").first().waitFor();
 
     // ---- Ana ve las reglas de su líder, sin poder cambiarlas
     const page = await enter(ANA);

@@ -225,8 +225,10 @@ export function leaderRule(deps: RuleDeps) {
           const bins: Array<{ id: number; snapshot: string; lines: string[] }> = [];
           /** Por qué no se pudo, sin nada reservado: también cuentan las Tasks que van con su HU. */
           const why = async (texts: string[]) => {
-            const parents = ready.filter((x) => x.con_tasks).flatMap((x) => (x.ids as number[] | undefined) ?? []).slice(0, 10);
-            const kids = await Promise.all(parents.map((i) => azure.item(leader, i).then((it) => (it.tasks ?? []).map((t) => t.id), () => [])));
+            const parents = ready.filter((x) => x.con_tasks).flatMap((x) => (x.ids as number[] | undefined) ?? []);
+            // Si no se puede saber qué Tasks van, no se cuenta el motivo.
+            const kids = parents.length > 10 ? null : await Promise.all(parents.map((i) => azure.item(leader, i).then((it) => (it.tasks ?? []).map((t) => t.id)))).catch(() => null);
+            if (!kids) return [`Azure no lo deja preparar así con sus Tasks: prueba sin ellas${parents.length > 10 ? " o de a menos HU" : ""}.`];
             await readable.ids(kids.flat());
             return readable.clean(texts);
           };
