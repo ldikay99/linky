@@ -1,5 +1,5 @@
 /**
- * Bienvenida de Linky (logo ASCII + créditos). La IA la muestra al iniciar el onboarding.
+ * Bienvenida de Linky (logo ASCII + créditos). La IA la muestra al empezar con la persona.
  * Color solo en terminal interactiva (respeta NO_COLOR); en salida capturada va en texto plano.
  */
 const LOGO = [
@@ -29,13 +29,14 @@ export function renderBanner(opts?: { color?: boolean }): string {
     "   Sin API keys: funciona con el asistente de IA que prefieras.",
     "   Tus credenciales se quedan en el llavero de tu equipo.",
     "",
-    "   Onboarding:",
+    "   Primeros pasos:",
     "     1. Azure DevOps   →  azure connect --org <url> --primary   (PAT Full access · 90 días)",
     "     2. Google         →  google login   (Chat, Calendar, Gmail y Ripor con Google)",
-    "     3. Ripor          →  ripor login  ·  ripor catalog  ·  ripor setup",
+    "     3. Ripor          →  ripor login",
     "     4. Revisión       →  doctor",
     "     5. Tu día         →  \"registra mi día con lo que hice en Azure\"",
     "",
+    "   Tu perfil (proyecto, etiqueta, contexto) se arma solo con lo que conectas:  profile",
     "   Opcional:  chat login (inicio/cierre en Google Chat)  ·  dev azure (si desarrollas)",
     "",
   ];

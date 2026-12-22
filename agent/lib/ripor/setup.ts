@@ -116,6 +116,6 @@ export function emptyRiporProfile(): RiporProfile {
     schedule: { ...DEFAULT_RIPOR_SCHEDULE },
     azureProjectHints: [],
     setupComplete: false,
-    notes: ["Setup incompleto: elegir proyecto de área y transporte desde UI."],
+    notes: ["Sin proyecto de área ni transporte: salen del último día reportado o los elige la persona."],
   };
 }

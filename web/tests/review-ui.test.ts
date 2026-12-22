@@ -36,7 +36,6 @@ describe("Revisión Azure desde la interfaz (navegador sin ventana)", () => {
     const andres = await addMember(a, admin, "andres.molina@ejemplo.com", "Andrés Molina", "203.0.113.62", { leaderId: camila.user.id });
     const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
     for (const id of [adminId, camila.user.id, andres.user.id]) {
-      await a.store.updateUser(id, { onboarded: true });
       await a.store.forgetDevices(id);
     }
     await a.app.listen({ host: "127.0.0.1", port });

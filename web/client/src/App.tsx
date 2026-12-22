@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { Attachment, NoticePart, OnboardingStepId, PermissionMode, SessionInfo } from "../../shared/protocol";
+import type { Attachment, NoticePart, PermissionMode, SessionInfo } from "../../shared/protocol";
 import type { AutomationDraft, Notice, NoticeLink } from "../../shared/work";
 import { canManagePeople, isAdmin, roleCan } from "../../shared/roles";
 import { ApiError, LOGIN_EVENT, api, setCsrf } from "./api";
@@ -24,7 +24,6 @@ import { NoticeToasts, NoticesPanel } from "./features/notices/Notices";
 import { UsoPanel } from "./features/uso/UsoPanel";
 import { useNotices } from "./features/notices/useNotices";
 import { ConnectorsPanel, useConnectors } from "./features/connectors/Connectors";
-import { Onboarding } from "./features/onboarding/Onboarding";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { FileViewer } from "./features/viewer/FileViewer";
 import { SessionContext } from "./state/session";
@@ -107,14 +106,11 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
   /** Con quién tiene abierto el chat: de eso no se le avisa. */
   const talking = useRef<string | null>(null);
   const onPerson = useCallback((id: string | null) => void (talking.current = id), []);
-  const [onboarding, setOnboarding] = useState(!session.onboarded);
-  const [onboardingAt, setOnboardingAt] = useState<OnboardingStepId | undefined>(undefined);
   const [viewer, setViewer] = useState<{ items: Attachment[]; index: number } | null>(null);
   const isMobile = useRef(window.matchMedia("(max-width: 53.75em)"));
 
   const { conversations, activeId, unseen, open, rename, remove, clearAll } = chat;
   const loadConnectors = connectors.load;
-  const onboarded = session.onboarded;
   useEffect(() => {
     const back = takeGoogleReturn();
     if (!back) return void loadConnectors();
@@ -139,9 +135,9 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
       .then((r) => toast("ok", `Google conectado como ${r.account}.`), (e) => toast("error", (e as Error).message))
       .finally(() => {
         void loadConnectors();
-        if (onboarded) setPanel({ id: "connectors" });
+        setPanel({ id: "connectors" });
       });
-  }, [loadConnectors, toast, onboarded]);
+  }, [loadConnectors, toast]);
 
   useEffect(() => {
     try {
@@ -184,10 +180,9 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     (a: NonNullable<NoticePart["action"]>, chatId?: string) => {
       if (a === "continue") return void chat.send("Continúa", []);
       if (a === "open-chat") return void (chatId && open(chatId));
-      if (a === "open-connectors") return setPanel({ id: "connectors" });
       if (a === "open-automation") return void (chatId && navigate({ page: "editor", id: chatId, tab: "editor" }));
-      setOnboardingAt(undefined);
-      setOnboarding(true);
+      // También los avisos guardados con una acción que ya no existe.
+      setPanel({ id: "connectors" });
     },
     [open, chat.send],
   );
@@ -315,11 +310,6 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
           setPanel({ id: "review" });
           closeMobile();
         }}
-        onOnboarding={() => {
-          setOnboardingAt(undefined);
-          setOnboarding(true);
-          closeMobile();
-        }}
         onDataStatus={api.deleteDataStatus}
         onDeleteData={async () => {
           try {
@@ -359,23 +349,6 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
     [session, sidebarCollapsed, mobileOpen, conversations, activeId, working, unseen, connectorsState, noticesCount, messagesCount, automationsCount, toggleSidebar, closeMobile, goChat, rename, remove, clearAll, toast, loadConnectors],
   );
 
-  const finishOnboarding = async () => {
-    setOnboarding(false);
-    if (!session.onboarded) {
-      await api.completeOnboarding().catch(() => undefined);
-      onSession({ ...session, onboarded: true });
-    }
-  };
-
-  if (onboarding) {
-    // "Terminar después" también cuenta como visto: la configuración sigue disponible en la barra lateral.
-    return (
-      <GooglePageContext.Provider value={googlePage}>
-        <Onboarding session={session} startAt={onboardingAt} connectors={connectors} onClose={() => void finishOnboarding()} onFinish={() => void finishOnboarding()} />
-      </GooglePageContext.Provider>
-    );
-  }
-
   return (
     <GooglePageContext.Provider value={googlePage}>
       <div className={`app ${sidebarCollapsed ? "is-collapsed" : ""}`}>
@@ -391,11 +364,9 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
             onOpenChat={(id) => goChat(id)}
             initial={autoDraft}
             onSetup={(arreglo) => {
-              // Azure, con su configuración inicial; la IA, en su panel (del admin); lo demás, en Conectores.
+              // La IA, en su panel (del admin); lo demás, en Conectores.
               if (arreglo === "ia") return isAdmin(session.user) ? setPanel({ id: "ai" }) : setPanel({ id: "messages", start: null });
-              if (arreglo !== "azure") return setPanel({ id: "connectors" });
-              setOnboardingAt(undefined);
-              setOnboarding(true);
+              setPanel({ id: "connectors" });
             }}
             onToggleSidebar={toggleSidebar}
           />
@@ -422,7 +393,7 @@ function Workspace({ session, onSession }: { session: SessionInfo; onSession: (s
         {isAdmin(session.user) && <AiPanel open={showing("ai")} onClose={closePanel} />}
         {multi && <PasswordDialog role={session.user.role} open={showing("password")} onClose={closePanel} />}
         <NoticeToasts notices={notices} />
-        <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} onProfile={(at) => { setOnboardingAt(at); setOnboarding(true); }} />
+        <ConnectorsPanel open={showing("connectors")} onClose={closePanel} state={connectors} />
         <FileViewer items={viewer?.items ?? []} index={viewer?.index ?? 0} onClose={() => setViewer(null)} onIndex={(i) => setViewer((v) => (v ? { ...v, index: i } : v))} />
         {!session.ai.configured && <span className="sr-only">Modo de acciones directas: el asistente de IA no está configurado.</span>}
       </div>

@@ -2,15 +2,14 @@ import type { LinkyProfile } from "../types.js";
 import { profilePath } from "../security/paths.js";
 import { readJsonFileOr, writePrivateJson } from "../storage/jsonFile.js";
 import { assertNoSecretInObject } from "../security/secrets.js";
+import { LinkyError } from "../cli/output.js";
 import { defaultProposedSchedule } from "../planning/scheduleParse.js";
 
 export function defaultSchedule(): LinkyProfile["schedule"] {
   const base = defaultProposedSchedule("America/Bogota");
   return {
     ...base,
-    lunchAsked: true,
     lunchMinutes: 60,
-    scheduleInterpretationConfirmed: false,
   };
 }
 
@@ -52,7 +51,13 @@ export function withCurrentPolicies<T extends object>(value: T): T {
 
 export async function loadProfile(dataDir?: string): Promise<LinkyProfile | null> {
   const p = await readJsonFileOr<LinkyProfile | null>(profilePath(dataDir), null);
-  return p && withCurrentPolicies(p);
+  return p && { ...withCurrentPolicies(p), azure: { ...p.azure, project: p.azure.project?.trim() || undefined } };
+}
+
+/** El proyecto, para lo que no puede trabajar sin uno. */
+export function projectOf(profile: LinkyProfile): string {
+  if (profile.azure.project) return profile.azure.project;
+  throw new LinkyError("Tu cuenta aún no tiene actividad en Azure que diga en qué proyecto trabajas: indica el proyecto.", `npm run linky -- profile --set '{"proyecto":"<nombre>"}'`);
 }
 
 export async function saveProfile(profile: LinkyProfile, dataDir?: string): Promise<string> {
@@ -71,12 +76,6 @@ export function createEmptyProfile(
 ): LinkyProfile {
   const partial = withCurrentPolicies(given);
   const now = new Date().toISOString();
-  if (!partial.azure.project?.trim()) {
-    throw new Error("azure.project es obligatorio (setup); no se infiere default.");
-  }
-  if (!partial.workContext?.occupation?.trim() || !partial.workContext?.projectContext?.trim()) {
-    throw new Error("workContext.occupation y projectContext son obligatorios en setup.");
-  }
   return {
     version: 1,
     createdAt: now,
@@ -94,9 +93,7 @@ export function createEmptyProfile(
     estimate: partial.estimate ?? defaultEstimate(),
     evidence: partial.evidence ?? defaultEvidence(),
     description: partial.description ?? defaultDescription(),
-    lastPermissionProbe: partial.lastPermissionProbe,
     processCache: partial.processCache,
-    secretBackend: partial.secretBackend,
     patLifecycle: partial.patLifecycle,
     messaging: partial.messaging ?? {
       mode: "draft_only",
@@ -110,14 +107,14 @@ export function createEmptyProfile(
 export function profileExistsSummary(profile: LinkyProfile): string[] {
   return [
     `Org: ${profile.azure.organizationUrl}`,
-    `Proyecto: ${profile.azure.project}`,
-    `Ocupación: ${profile.workContext.occupation}`,
-    `Contexto proyecto: ${profile.workContext.projectContext.slice(0, 80)}…`,
+    `Proyecto: ${profile.azure.project ?? "(aún sin actividad en Azure)"}`,
+    ...(profile.workContext.occupation ? [`Ocupación: ${profile.workContext.occupation}`] : []),
+    ...(profile.workContext.projectContext ? [`Trabajo: ${profile.workContext.projectContext.slice(0, 80)}…`] : []),
     `Asignado: ${profile.responsibility.assignedDisplayName ?? profile.azure.identityDisplayName ?? "(n/d)"}`,
     `Responsable tag/mención: ${profile.responsibility.responsibleTag ?? ""} / ${profile.responsibility.responsibleMention ?? ""}`,
-    `HU crea/refina: ${profile.huCreation} / ${profile.huRefine}`,
+    `HU crea/refina: ${profile.huCreation ?? "según su rol y Azure"} / ${profile.huRefine ?? "según su rol y Azure"}`,
     `Cierre solo con intención explícita: ${profile.closeRequiresExplicitUserIntent}`,
     `TZ jornada: ${profile.schedule.timezone} lun-jue ${profile.schedule.mondayToThursday.start}-${profile.schedule.mondayToThursday.end} vie ${profile.schedule.friday.start}-${profile.schedule.friday.end}`,
-    `Almuerzo: ${profile.schedule.lunchMinutes} min (asked=${profile.schedule.lunchAsked})`,
+    `Almuerzo: ${profile.schedule.lunchMinutes} min`,
   ];
 }

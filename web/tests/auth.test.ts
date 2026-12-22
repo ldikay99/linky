@@ -70,7 +70,7 @@ describe("equipo de la persona (modo single)", () => {
     const b = new Browser(a);
     await b.session();
     const base = { host: HOST, cookie: `${SESSION_COOKIE}=${b.sid}`, "content-type": "application/json" };
-    const post = (headers: Record<string, string>) => a.app.inject({ method: "POST", url: "/api/onboarding/complete", payload: "{}", headers: { ...base, ...headers } });
+    const post = (headers: Record<string, string>) => a.app.inject({ method: "PATCH", url: "/api/me/permissions", payload: JSON.stringify({ mode: "normal" }), headers: { ...base, ...headers } });
     expect((await post({ origin: "https://evil.example", "x-linky-csrf": b.csrf })).statusCode).toBe(403);
     expect((await post({ origin: ORIGIN })).statusCode).toBe(403);
     expect((await post({ origin: ORIGIN, "x-linky-csrf": "otro" })).statusCode).toBe(403);
@@ -287,7 +287,7 @@ describe.each(BACKENDS)("cuentas y sesiones en %s (modo multi)", (backend) => {
     const r = await admin.req("POST", "/api/auth/password", { current: GOOD, next });
     expect(r.status).toBe(200);
     expect(admin.sid).not.toBe(before);
-    expect((await admin.req("POST", "/api/onboarding/complete")).status).toBe(200); // el CSRF nuevo sirve
+    expect((await admin.req("PATCH", "/api/me/permissions", { mode: "normal" })).status).toBe(200); // el CSRF nuevo sirve
     expect((await other.session()).status).toBe(401);
     expect((await new Browser(a).login("admin@empresa.co", GOOD)).status).toBe(401);
     expect((await new Browser(a).login("admin@empresa.co", next)).status).toBe(200);

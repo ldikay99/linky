@@ -141,7 +141,6 @@ export function Sidebar({
   automationsCount,
   onHours,
   onReview,
-  onOnboarding,
   onDeleteData,
   onDataStatus,
   onPeople,
@@ -181,7 +180,6 @@ export function Sidebar({
   onHours: () => void;
   /** Revisión Azure del equipo (líder y admin). */
   onReview: () => void;
-  onOnboarding: () => void;
   onDeleteData: () => Promise<void>;
   /** Escrituras inciertas sin conciliar: mientras haya, no se puede borrar (el servidor responde 409). */
   onDataStatus: () => Promise<{ uncertain: number }>;
@@ -228,7 +226,6 @@ export function Sidebar({
     ...(canManagePeople(session.user, session.tenancy) ? ([{ id: "people", label: "Personas", icon: "account", onSelect: onPeople }] as MenuItem[]) : []),
     ...(admin && onAi ? ([{ id: "ai", label: "Inteligencia artificial", icon: "sliders", onSelect: onAi }] as MenuItem[]) : []),
     { id: "conn", label: "Conectores", icon: "plug", onSelect: onConnectors },
-    { id: "onb", label: "Configuración inicial", icon: "steps", onSelect: onOnboarding },
     { id: "sep1", separator: true },
     {
       id: "data",

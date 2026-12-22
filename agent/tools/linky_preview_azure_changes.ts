@@ -1,6 +1,7 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { loadProfile } from "#lib/profile/store";
+import { ensureProfile } from "#lib/profile/auto";
+import { projectOf } from "#lib/profile/store";
 import { buildDayPlan } from "#lib/planning/day";
 import { previewDayChanges } from "#lib/apply/preview";
 import { createMockAzureClient, createHttpAzureClient } from "#lib/azure/client";
@@ -35,15 +36,14 @@ export default defineTool({
     ),
   }),
   async execute(input) {
-    const profile = await loadProfile(input.dataDir);
-    if (!profile) return { error: "Sin perfil" };
-    const plan = buildDayPlan(profile, { date: input.date, activities: input.activities });
     try {
+      const profile = await ensureProfile(input.dataDir);
+      const plan = buildDayPlan(profile, { date: input.date, activities: input.activities });
       let client;
       if (process.env.LINKY_AZURE_MODE === "mock") client = createMockAzureClient().client;
       else {
         const access = await resolveAzureAccess({ org: input.org, dataDir: input.dataDir });
-        client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: profile.azure.project, ...access.auth });
+        client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: projectOf(profile), ...access.auth });
       }
       return await previewDayChanges(profile, plan, client, { allowHuCreate: input.allowHuCreate, intents: input.intents });
     } catch (e) {

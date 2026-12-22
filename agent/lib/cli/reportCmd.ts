@@ -15,7 +15,7 @@ import { writeScope, type WriteScope } from "../azure/scope.js";
 import { checkSprintRules, type SprintRulesReport } from "../azure/sprintRules.js";
 import { cachedTeamReview, reviewMessages } from "../azure/teamReview.js";
 import { workTimeZone } from "../planning/schedule.js";
-import { loadProfile } from "../profile/store.js";
+import { profileOrNull } from "../profile/auto.js";
 import { buildHoursReport, daysInRange } from "../report/hours.js";
 import { buildRulesReport } from "../report/rules.js";
 import { assertYmd, todayYmd } from "../planning/dates.js";
@@ -25,7 +25,7 @@ import { errorLine } from "../security/redact.js";
 import { resolveAzureAccess } from "./azureCmd.js";
 import type { Argv } from "./args.js";
 import { LinkyError, printJson, printUsage } from "./output.js";
-import { openRiporHttpFresh, requireRiporSetup } from "./riporHttp.js";
+import { currentRiporProfile, openRiporHttpFresh, requireRiporSetup } from "./riporHttp.js";
 
 const USAGE = `linky report <hours|rules|team-review>
   hours [--sprint <nombre o ruta>] [--org <url>]   horas del sprint por día: Azure, Ripor, jornada y diferencias (por defecto, el sprint actual)
@@ -53,7 +53,7 @@ export async function resolveLeaderTags(a: Argv | null, dataDir?: string, scope:
   if (scope?.leaderTags?.length) return scope.leaderTags;
   const known = [...(scope?.teamTag ? [scope.teamTag] : []), ...(scope?.tags ?? [])];
   if (known.length) return [...new Set(known)];
-  const tag = (await loadProfile(dataDir).catch(() => null))?.responsibility?.responsibleTag?.trim();
+  const tag = (await profileOrNull(dataDir))?.responsibility.responsibleTag?.trim();
   return tag ? [tag] : [];
 }
 
@@ -163,7 +163,7 @@ type RiporAdapter = Awaited<ReturnType<typeof openRiporHttpFresh>>["adapter"];
 
 /** Abre Ripor (sesión comprobada o renovada); va a la par con la lectura de Azure. */
 async function openRipor(dataDir?: string): Promise<RiporAdapter> {
-  const profile = requireRiporSetup(await loadRiporProfile(dataDir));
+  const profile = requireRiporSetup(await currentRiporProfile(dataDir));
   return (await openRiporHttpFresh(profile)).adapter;
 }
 

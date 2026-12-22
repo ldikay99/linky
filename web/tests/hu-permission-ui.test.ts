@@ -75,11 +75,9 @@ describe("«Puedo crear HU» desde la interfaz (navegador sin ventana)", () => {
     const ana = await addMember(a, admin, "ana.perez@ejemplo.com", "Ana Pérez", "203.0.113.54", { leaderId: camila.user.id });
     const eva = await addMember(a, admin, "eva.ruiz@ejemplo.com", "Eva Ruiz", "203.0.113.55");
     for (const m of [camila, jonathan, luis, ana, eva]) {
-      await a.store.updateUser(m.user.id, { onboarded: true });
       await a.store.forgetDevices(m.user.id);
     }
     const adminId = (await a.store.userByEmail("admin@empresa.co"))!.id;
-    await a.store.updateUser(adminId, { onboarded: true });
     await a.store.forgetDevices(adminId);
     denied.add(luis.user.id);
 
@@ -197,7 +195,7 @@ describe("«Puedo crear HU» desde la interfaz (navegador sin ventana)", () => {
       page.route(/\/api\/connectors(\/azure)?(\?.*)?$/, async (route) => {
         const res = await route.fetch();
         const body = (await res.json()) as { connectors?: Array<Record<string, unknown>> } & Record<string, unknown>;
-        const fix = (c: Record<string, unknown>) => (c.id === "azure" ? { ...c, state: "connected", hasOrg: true, profileDone: true, details: ["Conectado a EjemploOrg como principal"], orgs: [{ organizationUrl: "https://dev.azure.com/EjemploOrg", name: "EjemploOrg", primary: true, state: "connected" }] } : c);
+        const fix = (c: Record<string, unknown>) => (c.id === "azure" ? { ...c, state: "connected", hasOrg: true, details: ["Conectado a EjemploOrg como principal"], orgs: [{ organizationUrl: "https://dev.azure.com/EjemploOrg", name: "EjemploOrg", primary: true, state: "connected" }] } : c);
         await route.fulfill({ response: res, json: body.connectors ? { ...body, connectors: body.connectors.map(fix) } : fix(body) });
       }),
     );

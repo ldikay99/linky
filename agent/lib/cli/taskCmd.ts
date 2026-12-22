@@ -21,7 +21,8 @@ import {
   type TaskEvidence,
   type TaskPreview,
 } from "../azure/tasks.js";
-import { defaultEvidence, loadProfile } from "../profile/store.js";
+import { profileOrNull } from "../profile/auto.js";
+import { defaultEvidence } from "../profile/store.js";
 import { linkyDataDir } from "../security/paths.js";
 import { MissingFileError, readJsonFile, writePrivateJson } from "../storage/jsonFile.js";
 import { resolveAzureAccess } from "./azureCmd.js";
@@ -91,7 +92,7 @@ async function cmdPreview(a: Argv, dataDir?: string): Promise<void> {
     throw new LinkyError("Indica --parent <HU> (crear) o --id <Task> (actualizar).", 'npm run linky -- azure task preview --parent <HU> --title "…" --description "…"');
   }
   const acc = await access(a, a.arg("--org"), dataDir);
-  const profile = await loadProfile(dataDir);
+  const profile = await profileOrNull(dataDir, { mock: acc.modo === "mock" });
   const today = todayYmd();
   const ctx: TaskContext = {
     ...acc,

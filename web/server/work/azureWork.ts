@@ -3,9 +3,10 @@
  * dueña. Aplicar exige la huella de la vista previa, como en el panel.
  */
 import { randomUUID } from "node:crypto";
-import { rm } from "node:fs/promises";
+import { rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { loadAzureOrgs } from "../../../agent/lib/azure/orgs.js";
+import { profileReady } from "../../../agent/lib/profile/auto.js";
 import { loadProfile } from "../../../agent/lib/profile/store.js";
 import type { AzureApplied, AzureDetail, AzureRow } from "../../shared/protocol.js";
 import { NO_SALIO, SI_ES_ERROR } from "../../shared/uso.js";
@@ -27,19 +28,41 @@ export const DANINO = `${NO_SALIO} ${SI_ES_ERROR}`;
 /** Azure simulado (pruebas): ni organización ni perfil hacen falta. El CLI hereda el entorno del servidor, así que cuenta el de los dos. */
 const simulated = (ws: Workspace) => (ws.env.LINKY_AZURE_MODE ?? process.env.LINKY_AZURE_MODE) === "mock";
 
+const BAD_TOKEN = "Tu token de Azure no funciona (venció, lo revocaron o le faltan permisos): conéctalo de nuevo en Conectores.";
+/** Lo que responde el CLI cuando el problema es el token y no Azure (ver agent/lib/azure/client.ts y access.ts). */
+const isBadToken = (text: string) => /AZURE_AUTH_INVALID|credencial no válida|ya no funciona|Sin acceso a|HTTP 40[13]/i.test(text);
+/** Cada cuánto se vuelve a mirar por detrás un perfil que no se pudo armar. */
+const RETRY_MS = 10 * 60_000;
+
 export function azureWork(store: Store, workspaceFor: (u: UserRow) => Workspace, uso?: Uso) {
+  /** Por persona: lo último que se supo al armar su perfil. `rev`: su lista de organizaciones; al reconectar cambia y se mira otra vez. */
+  const seen = new Map<string, { at: number; rev: number; run: Promise<string | null>; problem: string | null }>();
+
+  /** Arma el perfil con lo que lee el token. Solo un token que no sirve es un problema: si Azure no contesta, se sigue. */
+  function repair(user: UserRow, ws: Workspace, rev: number): Promise<string | null> {
+    const run = cli(ws, ["profile"], { timeoutMs: 120_000 }).then((r) => (!r.ok && isBadToken(r.text) ? BAD_TOKEN : null), () => null);
+    const entry = { at: Date.now(), rev, run, problem: seen.get(user.id)?.rev === rev ? seen.get(user.id)!.problem : null };
+    seen.set(user.id, entry);
+    return run.then((problem) => (entry.problem = problem));
+  }
+
   return {
     /**
-     * Lo que falta para escribir en Azure con la credencial de la persona, sin llamar a Azure ni a ningún modelo: una
-     * organización conectada y la configuración inicial con su proyecto. null: nada.
+     * Lo que impide usar Azure con la credencial de la persona: que no lo haya conectado o que su token no funcione. null:
+     * nada. Si aún no tiene perfil, se arma en ese momento. `wait` false: responde con lo que ya se sabe y lo arma por detrás.
      */
-    async missing(user: UserRow): Promise<string | null> {
+    async missing(user: UserRow, wait = true): Promise<string | null> {
       const ws = workspaceFor(user);
       if (simulated(ws)) return null;
-      const [orgs, profile] = await Promise.all([loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] })), loadProfile(ws.linkyDir).catch(() => null)]);
+      const orgs = await loadAzureOrgs(ws.linkyDir).catch(() => ({ orgs: [] }));
       if (!orgs.orgs.length) return "No has conectado Azure: conéctalo en Conectores.";
-      if (!profile?.azure.project?.trim()) return "Falta tu configuración inicial de Azure (el proyecto donde trabajas): complétala en Conectores.";
-      return null;
+      if (await profileReady(ws.linkyDir).catch(() => false)) return null;
+      const rev = await stat(path.join(ws.linkyDir, "azure-orgs.json")).then((s) => s.mtimeMs, () => 0);
+      const last = seen.get(user.id);
+      const fresh = last?.rev === rev && Date.now() - last.at < RETRY_MS ? last : null;
+      if (wait) return fresh && !fresh.problem ? fresh.run : repair(user, ws, rev);
+      if (!fresh) void repair(user, ws, rev);
+      return last?.rev === rev ? last.problem : null;
     },
     /** Cómo aparece la persona en Azure según lo que ella misma configuró en Linky (su correo o su nombre de Azure). */
     async ownAccount(user: UserRow): Promise<string[]> {

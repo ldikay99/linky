@@ -41,7 +41,6 @@ async function open(ctx: TestContext) {
   cleanup.push(() => a.app.close());
   const admin = await bootstrapAdmin(a);
   const { user } = await addMember(a, admin, "persona@example.com", "Persona de Prueba");
-  await a.store.updateUser(user.id, { onboarded: true });
   const context = await ui!.browser.newContext({ locale: "es-CO", viewport: { width: 1280, height: 900 } });
   cleanup.push(() => context.close());
   // Nada sale a GitHub: la página que se abre con el botón se corta.

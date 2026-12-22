@@ -50,7 +50,6 @@ async function scene() {
   cleanup.push(() => a.app.close());
   const admin = await bootstrapAdmin(a);
   const { user } = await addMember(a, admin, "jonathan.contreras@ejemplo.com", "Jonathan Contreras");
-  await a.store.updateUser(user.id, { onboarded: true });
   const files = createFiles(a.t.dir, a.t.keys, a.store);
   const chat = await a.store.createConversation(user.id, "Archivos del trimestre");
   const att = (r: { id: string; name: string; mediaType: string; kind: string; size: number }): Attachment => ({ id: r.id, name: r.name, mediaType: r.mediaType, kind: r.kind as FileKind, size: r.size });

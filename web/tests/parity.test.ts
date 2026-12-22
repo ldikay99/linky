@@ -10,7 +10,6 @@ import { LIMITS, Schemas, fieldErrors } from "../shared/schemas.js";
 import { aiErrorMessage } from "../server/chat/engine.js";
 import { createFiles } from "../server/files/files.js";
 import { cliError } from "../server/linky/cliError.js";
-import { onboardingAnswers } from "../server/linky/connectors.js";
 import { KeyRing } from "../server/security/crypto.js";
 import { openStore } from "../server/store/db.js";
 
@@ -28,28 +27,13 @@ describe("reglas compartidas (misma validación en interfaz y servidor)", () => 
     const r = Schemas.azureConnect.safeParse({ organizationUrl: "http://otra.com", pat: "corto" });
     expect(fieldErrors(r.error!)).toEqual({ organizationUrl: MSG.orgUrl, pat: MSG.pat });
   });
-  it("horario: la salida va después de la entrada", () => {
-    const base = {
-      organizationUrl: "https://dev.azure.com/Org",
-      project: "P",
-      occupation: "Analista",
-      projectContext: "Contexto",
-      assignedDisplayName: "Persona",
-      mondayToThursday: { start: "18:00", end: "08:30" },
-      friday: { start: "08:00", end: "17:00" },
-      lunchStart: "12:00",
-      lunchEnd: "13:00",
-      huCreation: "leader_or_third_party_only",
-      taskClose: "leader_or_third_party",
-      huClose: "leader_or_third_party",
-    };
-    expect(fieldErrors(Schemas.profile.safeParse(base).error!)["mondayToThursday.end"]).toBe(MSG.range);
-    const ok = Schemas.profile.safeParse({ ...base, mondayToThursday: { start: "08:30", end: "18:00" } });
-    expect(ok.success).toBe(true);
-    // El vencimiento del PAT no se pregunta ni se inventa: el onboarding toma el que registró azure connect.
-    const answers = onboardingAnswers(ok.data!);
-    expect(answers).not.toHaveProperty("patExpiresOn");
-    expect(answers).toMatchObject({ scopeChoice: "full_access", lunchMinutes: 60 });
+  it("perfil de Azure: solo lo que cambia, y en el horario la salida va después de la entrada", () => {
+    const span = { start: "08:30", end: "18:00" };
+    const schedule = { mondayToThursday: { start: "18:00", end: "08:30" }, friday: span, lunch: { start: "12:00", end: "13:00" } };
+    expect(fieldErrors(Schemas.azureProfile.safeParse({ schedule }).error!)["schedule.mondayToThursday.end"]).toBe(MSG.range);
+    expect(Schemas.azureProfile.safeParse({ schedule: { ...schedule, mondayToThursday: span } }).success).toBe(true);
+    expect(Schemas.azureProfile.parse({ project: " Datos " })).toEqual({ project: "Datos" });
+    expect(Schemas.azureProfile.safeParse({}).success).toBe(false);
   });
   it("los mensajes citan los mismos límites que validan los esquemas", () => {
     expect(MSG.messageTooLong).toContain(formatCount(LIMITS.messageChars));

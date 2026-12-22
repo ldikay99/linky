@@ -10,6 +10,7 @@ import { commonlyFilledButMissing, fieldUsage } from "../azure/fieldUsage.js";
 import { canTransition, rejectCloseIntents, resolveTargetState, type DeliveryIntent } from "../azure/states.js";
 import { canClose, canCreateHu, outOfScope, writeScope } from "../azure/scope.js";
 import type { ApplyPreview, DayPlan, LinkyProfile, PlannedChange, AttachmentPlan, ProcessMeta } from "../types.js";
+import { projectOf } from "../profile/store.js";
 import { buildClientKey, hashPreviewSnapshot } from "./idempotency.js";
 import { jsonHash } from "../security/hash.js";
 
@@ -78,9 +79,11 @@ export async function previewDayChanges(
   }
 
   const changes: PlannedChange[] = [];
+  const project = projectOf(profile);
+  const work = [profile.workContext.occupation, profile.workContext.projectContext?.slice(0, 120)].filter(Boolean).join(" — ");
   const summary: string[] = [
-    `Preview para ${plan.date} (proyecto=${profile.azure.project})`,
-    `Contexto: ${profile.workContext.occupation} — ${profile.workContext.projectContext.slice(0, 120)}`,
+    `Preview para ${plan.date} (proyecto=${project})`,
+    ...(work ? [`Contexto: ${work}`] : []),
     "Estados: planeación / en curso / entregado. Linky no cierra work items: el cierre lo hace el líder del equipo.",
   ];
 
@@ -140,7 +143,7 @@ export async function previewDayChanges(
     }
 
     if (act.workItemId) {
-      const scope = `${profile.azure.organizationUrl}/${profile.azure.project}`;
+      const scope = `${profile.azure.organizationUrl}/${project}`;
       if (act.stateOnly) {
         summary.push(`#${act.workItemId}: solo cambio de estado (no se reescriben campos).`);
         // Reglas del área al avanzar de estado: sin Target Date no se puede cerrar ni planear (se completa con el día de
@@ -154,7 +157,7 @@ export async function previewDayChanges(
               changes.push({
                 op: "update",
                 workItemId: act.workItemId,
-                clientKey: buildClientKey(["update-target", plan.date, `${profile.azure.organizationUrl}/${profile.azure.project}`, act.workItemId, jsonHash(fill.fields, 12)]),
+                clientKey: buildClientKey(["update-target", plan.date, `${profile.azure.organizationUrl}/${project}`, act.workItemId, jsonHash(fill.fields, 12)]),
                 fields: fill.fields,
                 expectedRev: cur.rev,
               });
@@ -253,12 +256,12 @@ export async function previewDayChanges(
     } else {
       if (typeName === "User Story" || /user story|historia/i.test(typeName)) {
         // Decide el rol (lo fija la web); sin él, y para owner, la política del perfil.
-        if (!canCreateHu(access, profile, { organizationUrl: profile.azure.organizationUrl, project: profile.azure.project }) || !options.allowHuCreate) {
+        if (!canCreateHu(access, profile, { organizationUrl: profile.azure.organizationUrl, project }) || !options.allowHuCreate) {
           summary.push(`No se crea HU "${act.title}": política/aprobación. Indica workItemId existente.`);
           continue;
         }
         // Título de HU: un solo CECO; el código repetido se bloquea y un CECO distinto al del área se avisa.
-        const area = areaCecoFromProject(profile.azure.project);
+        const area = areaCecoFromProject(project);
         // Solo aplica a quien usa el formato HU_… (otros equipos titulan distinto).
         const titleCheck = /^HU[_-]/i.test(act.title) ? checkHuTitle(act.title, { area, conocidos: area ? [area] : [] }) : { problemas: [] as string[], corregido: undefined };
         if (titleCheck.problemas.some((p) => /Dos códigos|formato/.test(p))) {
@@ -279,9 +282,9 @@ export async function previewDayChanges(
       if (act.parentHuId != null) {
         try {
           parent = await client.getWorkItem(act.parentHuId);
-          const parentProject = String(parent.fields["System.TeamProject"] ?? profile.azure.project);
-          if (parentProject && parentProject !== profile.azure.project) {
-            summary.push(`Padre HU ${act.parentHuId} no está en el proyecto ${profile.azure.project}.`);
+          const parentProject = String(parent.fields["System.TeamProject"] ?? project);
+          if (parentProject && parentProject !== project) {
+            summary.push(`Padre HU ${act.parentHuId} no está en el proyecto ${project}.`);
             continue;
           }
         } catch (e) {
@@ -294,7 +297,7 @@ export async function previewDayChanges(
       const clientKey = buildClientKey([
         "create",
         plan.date,
-        `${profile.azure.organizationUrl}/${profile.azure.project}`,
+        `${profile.azure.organizationUrl}/${project}`,
         act.parentHuId,
         act.id,
         act.title,
@@ -335,7 +338,7 @@ export async function previewDayChanges(
         }
         if (has(START_DATE_REF) && desired[START_DATE_REF] === undefined) desired[START_DATE_REF] = startDateAt(target ?? plan.date);
         if (has(TARGET_DATE_REF) && desired[TARGET_DATE_REF] === undefined) desired[TARGET_DATE_REF] = targetDateAt(start ?? plan.date);
-        const ceco = parent && act.parentHuId != null ? huParentNote({ id: act.parentHuId, title: String(parent.fields["System.Title"] ?? ""), project: profile.azure.project }) : undefined;
+        const ceco = parent && act.parentHuId != null ? huParentNote({ id: act.parentHuId, title: String(parent.fields["System.Title"] ?? ""), project }) : undefined;
         if (ceco) summary.push(`Aviso "${act.title}": ${ceco}`);
       }
       let picked = pickWritableFields(meta, desired);
@@ -386,7 +389,7 @@ export async function previewDayChanges(
         ? [
             {
               rel: "System.LinkTypes.Hierarchy-Reverse",
-              url: `${profile.azure.organizationUrl}/${encodeURIComponent(profile.azure.project)}/_apis/wit/workItems/${act.parentHuId}`,
+              url: `${profile.azure.organizationUrl}/${encodeURIComponent(project)}/_apis/wit/workItems/${act.parentHuId}`,
             },
           ]
         : undefined;

@@ -252,7 +252,7 @@ export function AutomationsPage({
   onOpenChat: (id: string) => void;
   /** Un borrador que llega de otra parte (Azure, Mensajes): se abre en «nueva». `n` cambia con cada uno. */
   initial?: { draft: Partial<AutomationDraft>; n: number } | null;
-  /** Abre donde se arregla lo que le impide correr: la configuración inicial de Azure, Conectores o la IA. */
+  /** Abre donde se arregla lo que le impide correr: Conectores o la IA. */
   onSetup?: (arreglo: AutomationProblem["arreglo"]) => void;
   onToggleSidebar: () => void;
 }) {

@@ -10,7 +10,7 @@ export const CLI_COMMANDS: Record<string, string[]> = {
   alerts: [],
   reminders: [],
   cleanup: [],
-  onboarding: [],
+  profile: [],
   plan: [],
   preview: [],
   apply: [],
@@ -34,8 +34,8 @@ export const CLI_COMMANDS: Record<string, string[]> = {
 
 /**
  * Comandos sin herramienta MCP y por qué. Solo dos clases (la prueba de contrato lo exige):
- * "Login:" (navegador visible o entrada oculta de un secreto) y "Configuración:" (onboarding o ajustes que la
- * persona decide en su terminal). Todo lo demás tiene herramienta.
+ * "Login:" (navegador visible o entrada oculta de un secreto) y "Configuración:" (ajustes que la persona
+ * decide en su terminal). Todo lo demás tiene herramienta.
  */
 export const CLI_ONLY: Record<string, string> = {
   "azure connect": "Login: pide el PAT con entrada oculta (o LINKY_AZURE_PAT_INPUT en la terminal de la persona).",
@@ -45,9 +45,8 @@ export const CLI_ONLY: Record<string, string> = {
   "chat login": "Login: navegador visible para iniciar sesión en Google y elegir el chat de reporte.",
   "chat disconnect": "Configuración: olvida el chat de reporte; lo decide la persona.",
   "google login": "Login: navegador visible para iniciar sesión en Google.",
-  onboarding: "Configuración: perfil inicial a partir de las respuestas de la persona.",
-  "ripor catalog": "Configuración: onboarding de Ripor (proyectos, tareas y transportes de la persona).",
-  "ripor setup": "Configuración: onboarding de Ripor con el archivo que genera ripor catalog.",
+  "ripor catalog": "Configuración: proyectos, tareas y transportes que Ripor le ofrece a la persona.",
+  "ripor setup": "Configuración: proyecto de área, tarea y transporte de Ripor; Linky los toma solo del último día reportado.",
   "chat template": "Configuración: formato de los mensajes del área.",
   "github connect": "Login: «Conectar con GitHub» espera la autorización en pantalla, o pide el token con entrada oculta (o LINKY_GITHUB_TOKEN_INPUT). El asistente usa github_device.",
   "github disconnect": "Configuración: olvida una cuenta de GitHub y su acceso; lo decide la persona.",

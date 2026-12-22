@@ -133,7 +133,6 @@ describe("Drive, hojas y correo en el constructor y en el chat (navegador sin ve
     const camila = await addMember(a, admin, LEAD, "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
     const jonathan = await addMember(a, admin, MEMBER, "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
     for (const [m, email] of [[camila, LEAD], [jonathan, MEMBER]] as const) {
-      await a.store.updateUser(m.user.id, { onboarded: true });
       expect(await g.open(email, String((await m.browser.req("POST", "/api/connectors/google/puente/start")).body.url))).toMatch(/^Listo/);
       await a.store.forgetDevices(m.user.id);
     }

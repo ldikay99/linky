@@ -15,7 +15,7 @@ import { previewManage, type Action, type ManagePreview } from "../azure/manage.
 import { applyManage } from "../azure/manageApply.js";
 import { writeScope } from "../azure/scope.js";
 import { todayYmd } from "../planning/dates.js";
-import { loadProfile } from "../profile/store.js";
+import { profileOrNull } from "../profile/auto.js";
 import { loadRiporProfile } from "../ripor/profileStore.js";
 import { linkyDataDir } from "../security/paths.js";
 import { safeErrorText } from "../security/redact.js";
@@ -52,7 +52,7 @@ export async function runAzureProjects(a: Argv, dataDir?: string): Promise<void>
   const primary = (await access(a, undefined, dataDir).catch(() => null))?.organizationUrl ?? reg.primary;
   const orgs = asked ? [asked] : [...new Map([...(primary ? [primary] : []), ...reg.orgs.map((o) => o.organizationUrl)].map((o) => [orgKey(o), o])).values()];
   if (!orgs.length) throw new LinkyError("Sin organizaciones de Azure conectadas.", "npm run linky -- azure connect --org https://dev.azure.com/<org> --primary");
-  const profile = await loadProfile(dataDir);
+  const profile = await profileOrNull(dataDir, { mock: a.has("--mock") });
   const own = (org: string, p: string) => Boolean(primary) && orgKey(org) === orgKey(primary!) && p === (a.has("--mock") || process.env.LINKY_AZURE_MODE === "mock" ? DEMO_PROJECT : profile?.azure.project);
   const proyectos: Array<ProjectRow & { org: string; organizacion: string; principal: boolean; propio: boolean }> = [];
   const pendientes: Array<Row & { org: string }> = [];
@@ -77,11 +77,11 @@ export async function runAzureProjects(a: Argv, dataDir?: string): Promise<void>
 
 /**
  * Lecturas, de todo lo que el token puede leer. El proyecto por defecto es el del perfil (salvo que se pida otra
- * organización) y, sin perfil, el de los items más recientes de la persona: nada exige el onboarding.
+ * organización) y, si aún no se sabe, el de los items más recientes de la persona.
  */
 export async function runAzureRead(sub: "find" | "item" | "board" | "code", a: Argv, dataDir?: string): Promise<void> {
   const acc = await access(a, a.arg("--org"), dataDir);
-  const profile = await loadProfile(dataDir);
+  const profile = await profileOrNull(dataDir, { mock: a.has("--mock") });
   // El proyecto puede llegar por parte de su nombre («004», «sgdea»); con solo el repo, se busca dónde está.
   const asked = a.arg("--project");
   const repo = sub === "code" ? a.arg("--repo") : undefined;
@@ -136,7 +136,7 @@ export async function runAzureManage(sub: string | undefined, a: Argv, dataDir?:
     }
     if (!Array.isArray(actions)) actions = [actions];
     const acc = await access(a, a.arg("--org"), dataDir);
-    const profile = await loadProfile(dataDir);
+    const profile = await profileOrNull(dataDir, { mock: a.has("--mock") });
     const preview = await previewManage(actions as Action[], {
       organizationUrl: acc.organizationUrl,
       auth: acc.auth,

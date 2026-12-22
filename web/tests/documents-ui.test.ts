@@ -116,7 +116,6 @@ describe("documentos desde la interfaz (navegador sin ventana)", () => {
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
-    await a.store.updateUser(me.id, { onboarded: true });
 
     const context = await browser!.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 860 } });
     cleanup.push(() => context.close());

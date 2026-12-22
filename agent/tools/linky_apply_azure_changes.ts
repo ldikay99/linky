@@ -5,7 +5,8 @@ import { applyPreview } from "#lib/apply/apply";
 import { createMockAzureClient, createHttpAzureClient } from "#lib/azure/client";
 import { resolveAzureAccess } from "#lib/azure/access";
 import { errorOutput } from "#lib/cli/output";
-import { loadProfile } from "#lib/profile/store";
+import { ensureProfile } from "#lib/profile/auto";
+import { projectOf } from "#lib/profile/store";
 import type { ApplyPreview } from "#lib/types";
 
 export default defineTool({
@@ -27,14 +28,13 @@ export default defineTool({
   }),
   approval: always(),
   async execute(input) {
-    const profile = await loadProfile(input.dataDir);
-    if (!profile) return { error: "Sin perfil" };
     try {
+      const profile = await ensureProfile(input.dataDir);
       let client;
       if (process.env.LINKY_AZURE_MODE === "mock") client = createMockAzureClient().client;
       else {
         const access = await resolveAzureAccess({ org: input.org, dataDir: input.dataDir });
-        client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: profile.azure.project, ...access.auth });
+        client = createHttpAzureClient({ organizationUrl: access.organizationUrl, project: projectOf(profile), ...access.auth });
       }
       return await applyPreview(
         client,

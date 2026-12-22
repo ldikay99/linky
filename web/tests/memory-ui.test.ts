@@ -69,7 +69,6 @@ describe("memoria entre chats en la interfaz", () => {
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "jonathan@ejemplo.com", "Jonathan Contreras");
     const me = (await a.store.userByEmail("jonathan@ejemplo.com"))!;
-    await a.store.updateUser(me.id, { onboarded: true });
     const context = await ui.browser.newContext({ locale: "es-CO", timezoneId: "America/Bogota", viewport: { width: 1366, height: 800 } });
     cleanup.push(() => context.close());
     const page = await context.newPage();

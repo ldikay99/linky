@@ -56,14 +56,6 @@ const workItem = z.coerce.number({ error: MSG.invalid }).int({ error: MSG.invali
 const azurePlace = { org: z.string().trim().regex(ORG_URL_RE, { error: MSG.orgUrl }).optional(), proyecto: z.string().trim().min(1).max(200, { error: MSG.tooLong(200) }).optional() };
 const span = z.object({ start: hhmm, end: hhmm }).refine((s) => toMinutes(s.end) > toMinutes(s.start), { error: MSG.range, path: ["end"] });
 
-const isTimeZone = (v: string) => {
-  try {
-    return Boolean(new Intl.DateTimeFormat("es", { timeZone: v }));
-  } catch {
-    return false;
-  }
-};
-
 export const Schemas = {
   id,
 
@@ -184,37 +176,17 @@ export const Schemas = {
 
   meetingsQuery: z.object({ date: z.string().regex(/^20\d{2}-\d{2}-\d{2}$/, { error: MSG.invalid }).optional(), weeks: z.coerce.number().int().min(1).max(8).optional() }),
   riporSetup: z.object({ project: text(200), task: text(200), transport: text(120) }),
-  /** Respuestas de la configuración inicial a medias: solo lo que la persona ya confirmó. */
-  onboardingDraft: z.object({
-    project: z.string().trim().max(200).optional(),
-    tag: z.string().trim().max(120).optional(),
-    occupation: z.string().trim().max(300).optional(),
-    context: z.string().trim().max(1200).optional(),
-    leads: z.boolean().optional(),
-    schedule: z.object({ mondayToThursday: span, friday: span, lunchStart: hhmm, lunchEnd: hhmm }).optional(),
-    /** Preguntas que respondió o dejó para después (reuniones, chat, repositorios… y el perfil, que se completa luego). */
-    skipped: z.array(z.enum(["google", "ripor", "chat", "meetings", "dev", "profile"])).max(6).optional(),
-  }),
-
-  profile: z
+  /** Correcciones al perfil de Azure: solo lo que cambia; vacío, el proyecto y el contexto vuelven a salir de Azure. */
+  azureProfile: z
     .object({
-      organizationUrl: z.string().trim().regex(ORG_URL_RE, { error: MSG.orgUrl }),
-      project: text(200),
-      occupation: text(300),
-      projectContext: text(1200),
-      assignedDisplayName: text(200),
-      responsibleTag: z.string().trim().max(120, { error: MSG.tooLong(120) }).optional(),
-      mondayToThursday: span,
-      friday: span,
-      lunchStart: hhmm,
-      lunchEnd: hhmm,
-      /** Zona horaria del navegador de la persona. */
-      timeZone: z.string().max(60).refine(isTimeZone, { error: MSG.invalid }).optional(),
-      huCreation: z.enum(["user_or_ai_with_approval", "leader_or_third_party_only"]),
-      taskClose: z.enum(["same_user", "leader_or_third_party", "ask_each_time"]),
-      huClose: z.enum(["same_user", "leader_or_third_party", "ask_each_time"]),
+      project: z.string().trim().max(200, { error: MSG.tooLong(200) }),
+      tag: z.string().trim().max(120, { error: MSG.tooLong(120) }),
+      occupation: z.string().trim().max(300, { error: MSG.tooLong(300) }),
+      context: z.string().trim().max(1200, { error: MSG.tooLong(1200) }),
+      schedule: z.object({ mondayToThursday: span, friday: span, lunch: span }),
     })
-    .refine((p) => toMinutes(p.lunchEnd) > toMinutes(p.lunchStart), { error: MSG.range, path: ["lunchEnd"] }),
+    .partial()
+    .refine((p) => Object.values(p).some((v) => v !== undefined), { error: MSG.required }),
 };
 
 /**

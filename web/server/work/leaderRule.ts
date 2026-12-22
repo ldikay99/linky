@@ -117,7 +117,7 @@ export function leaderRule(deps: RuleDeps) {
     // Lo que no depende del modelo va primero: sin Azure listo no se gasta.
     const missing = await azure.missing(leader);
     if (missing) {
-      await tell(leader, from, request.id, "Linky no pudo revisar tu solicitud: tu líder aún no termina de configurar Azure en Linky. Le quedó en sus mensajes y te responde.");
+      await tell(leader, from, request.id, "Linky no pudo revisar tu solicitud: tu líder no tiene Azure conectado en Linky. Le quedó en sus mensajes y te responde.");
       return finish("fallida", { detail: [`La solicitud de ${nameOf(from)} te espera en Mensajes. ${missing}`] });
     }
     const model = deps.ai.modelFor?.(leader.id, "chat") ?? deps.ai.model;

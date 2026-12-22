@@ -90,7 +90,6 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     mustChangePassword: Number(r.must_change_password) === 1,
     permissionMode: r.permission_mode === "total" ? "total" : "normal",
     huProjects: huGrantsOf(r.hu_projects),
-    onboarded: Number(r.onboarded) === 1,
     createdAt: Number(r.created_at),
     disabledAt: r.disabled_at === null || r.disabled_at === undefined ? null : Number(r.disabled_at),
   });
@@ -244,12 +243,11 @@ export function openSqliteStore(dataDir: string, keys: KeyRing): Store & { migra
     },
     async createUser(name, email, role) {
       const id = randomUUID();
-      db.prepare("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES (?, ?, ?, ?, 0, ?)").run(id, name, email?.toLowerCase() ?? null, role, now());
+      db.prepare("INSERT INTO users (id, name, email, role, created_at) VALUES (?, ?, ?, ?, ?)").run(id, name, email?.toLowerCase() ?? null, role, now());
       return userById(id)!;
     },
     async updateUser(id, patch) {
       if (patch.name) db.prepare("UPDATE users SET name = ? WHERE id = ?").run(patch.name, id);
-      if (patch.onboarded !== undefined) db.prepare("UPDATE users SET onboarded = ? WHERE id = ?").run(patch.onboarded ? 1 : 0, id);
       if (patch.email !== undefined) db.prepare("UPDATE users SET email = ? WHERE id = ?").run(patch.email?.toLowerCase() ?? null, id);
       if (patch.role) db.prepare("UPDATE users SET role = ? WHERE id = ?").run(patch.role, id);
       if (patch.disabledAt !== undefined) db.prepare("UPDATE users SET disabled_at = ? WHERE id = ?").run(patch.disabledAt, id);

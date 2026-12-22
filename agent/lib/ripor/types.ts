@@ -76,6 +76,8 @@ export type RiporProfile = {
   /** Tope de la descripción breve (default 500; Ripor exige mínimo 50). */
   descriptionMaxChars?: number;
   notes?: string[];
+  /** Última vez que se buscó, sin encontrarlo, un día reportado de dónde tomar lo que falta. */
+  autoTriedAt?: string;
 };
 
 export type RiporExistingReport = {

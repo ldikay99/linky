@@ -1,10 +1,11 @@
 import { defineTool } from "eve/tools";
 import { z } from "zod";
-import { loadProfile } from "#lib/profile/store";
+import { errorOutput } from "#lib/cli/output";
+import { ensureProfile } from "#lib/profile/auto";
 import { buildDayPlan } from "#lib/planning/day";
 
 export default defineTool({
-  description: "Construye el plan del día reusando el perfil; lista solo preguntas faltantes. No escribe en Azure.",
+  description: "Construye el plan del día reusando el perfil; lista solo lo que falta. No escribe en Azure.",
   inputSchema: z.object({
     dataDir: z.string().optional(),
     date: z.string().optional(),
@@ -26,12 +27,10 @@ export default defineTool({
     ),
   }),
   async execute(input) {
-    const profile = await loadProfile(input.dataDir);
-    if (!profile) return { error: "Sin perfil. Ejecuta onboarding CLI primero." };
-    const plan = buildDayPlan(profile, {
-      date: input.date,
-      activities: input.activities,
-    });
-    return plan;
+    try {
+      return buildDayPlan(await ensureProfile(input.dataDir), { date: input.date, activities: input.activities });
+    } catch (e) {
+      return errorOutput(e);
+    }
   },
 });

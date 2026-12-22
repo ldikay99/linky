@@ -49,7 +49,6 @@ describe("conectores: editar, no solo desconectar (navegador sin ventana)", () =
     });
     const admin = await bootstrapAdmin(a);
     const { browser: me, user } = await addMember(a, admin, "persona@example.com", "Persona de Prueba");
-    await a.store.updateUser(user.id, { onboarded: true });
     expect((await me.req("POST", "/api/connectors/azure", { organizationUrl: ORG_A, pat: A1, primary: true })).status).toBe(200);
     expect((await me.req("POST", "/api/connectors/azure", { organizationUrl: ORG_B, pat: B1, primary: false })).status).toBe(200);
     expect((await me.req("POST", "/api/connectors/github", { token: "ghp_tokensinteticodeprueba" })).status).toBe(200);

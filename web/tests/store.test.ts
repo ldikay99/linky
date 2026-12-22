@@ -179,9 +179,9 @@ describe.each(BACKENDS)("store en %s", (backend) => {
     expect(await store.owner()).toBeNull();
     const owner = await store.createUser("Dueña", null, "owner");
     const m = await store.createUser("Persona", "persona@empresa.co", "usuario");
-    expect(await store.owner()).toMatchObject({ id: owner.id, role: "owner", onboarded: false });
-    await store.updateUser(m.id, { name: "Persona Nueva", onboarded: true });
-    expect(await store.userById(m.id)).toMatchObject({ name: "Persona Nueva", email: "persona@empresa.co", role: "usuario", onboarded: true });
+    expect(await store.owner()).toMatchObject({ id: owner.id, role: "owner" });
+    await store.updateUser(m.id, { name: "Persona Nueva" });
+    expect(await store.userById(m.id)).toMatchObject({ name: "Persona Nueva", email: "persona@empresa.co", role: "usuario" });
     expect(Math.abs(m.createdAt - Date.now())).toBeLessThan(60_000);
     expect(await store.userById(randomUUID())).toBeNull();
     expect(await store.userById("no-es-un-uuid")).toBeNull();
@@ -584,7 +584,7 @@ describe("SQLite: bases creadas antes de las migraciones", () => {
 
     const t = await openTestStore("sqlite", { dir, keys });
     expect(t.store.migration).toEqual({ applied: ALL, version: VERSION, existing: true });
-    expect(await t.store.owner()).toMatchObject({ id: userId, name: "Dueña de antes", onboarded: true, createdAt: t0 });
+    expect(await t.store.owner()).toMatchObject({ id: userId, name: "Dueña de antes", createdAt: t0 });
     expect(await t.store.listConversations(userId)).toEqual([{ id: convId, title: "Antes de migrar", updatedAt: t0 }]);
     expect((await t.store.memories(userId, "fact"))[0]).toMatchObject({ text: "Prefiere descripciones cortas", vector: [1, 0] });
     await t.store.close();

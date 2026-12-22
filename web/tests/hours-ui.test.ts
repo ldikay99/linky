@@ -137,7 +137,6 @@ describe("informe de horas desde la interfaz (navegador sin ventana)", () => {
     await me.page.keyboard.press("Escape");
 
     // El admin: la tabla del área.
-    await w.a.store.updateUser((await w.a.store.userByEmail("admin@empresa.co"))!.id, { onboarded: true });
     const admin = await open("admin@empresa.co");
     await admin.page.getByRole("button", { name: "Informe de horas" }).first().click();
     const apanel = admin.page.getByRole("dialog", { name: "Informe de horas" });

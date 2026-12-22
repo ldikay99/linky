@@ -1,5 +1,5 @@
 /**
- * Ninguna espera sin límite en la configuración inicial (y en el resto de llamadas al CLI): guardar el perfil no depende de
+ * Ninguna espera sin límite en las llamadas al CLI: corregir el perfil no depende de
  * Azure lento, de Google por el navegador que no contesta, de otra tarea colgada de la misma persona ni de que el servidor
  * esté lleno; cada llamada al CLI cuenta dentro de su tiempo lo que espera a Google y a un puesto libre; y la interfaz deja
  * de esperar y lo dice. Servidor real en modo multi con bóveda (sin llavero), CLI real y Azure simulado detrás de un proxy
@@ -17,9 +17,8 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => void (process.env.LINKY_WEB_MAX_PROCESOS = "1"));
 
 import { loadProfile } from "../../agent/lib/profile/store.js";
-import { ApiError, ONBOARDING_WAIT_MS, api } from "../client/src/api.js";
+import { ApiError, CONNECTOR_WAIT_MS, api } from "../client/src/api.js";
 import { MSG } from "../shared/messages.js";
-import { PROFILE_TIMEOUT_MS } from "../server/linky/connectors.js";
 import { NoSlot, createSlots } from "../server/linky/slots.js";
 import { cli, serializedFor, type Workspace } from "../server/linky/workspace.js";
 import { createPuente } from "../server/puente/puente.js";
@@ -61,6 +60,9 @@ async function slowProxy(target: string, delay: () => number) {
   cleanup.push(() => new Promise<void>((r) => (server.closeAllConnections(), server.close(() => r()))));
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, hits: () => hits };
 }
+
+/** Lo que el servidor le da a guardar una corrección (server/linky/profile.ts). */
+const SAVE_MS = 60_000;
 
 const until = async (ok: () => boolean, ms = 30_000) => {
   for (const end = Date.now() + ms; !ok(); ) {
@@ -125,8 +127,8 @@ describe("colas con límite", () => {
 });
 
 describe("la interfaz no se queda esperando", () => {
-  it("cada paso tiene un tiempo máximo mayor que el del servidor, y al pasarlo lo dice sin perder nada", async () => {
-    expect(ONBOARDING_WAIT_MS.profile).toBeGreaterThan(PROFILE_TIMEOUT_MS);
+  it("guardar el perfil tiene un tiempo máximo mayor que el del servidor, y al pasarlo lo dice", async () => {
+    expect(CONNECTOR_WAIT_MS.save).toBeGreaterThan(SAVE_MS);
     const asked: number[] = [];
     vi.spyOn(AbortSignal, "timeout").mockImplementation((ms: number) => {
       asked.push(ms);
@@ -136,19 +138,18 @@ describe("la interfaz no se queda esperando", () => {
     });
     // Un proxy o un túnel que nunca contesta.
     vi.stubGlobal("fetch", (_url: string, init: RequestInit) => new Promise((_, fail) => init.signal!.addEventListener("abort", () => fail(init.signal!.reason))));
-    const form = { organizationUrl: ORG, project: PROJECT } as Parameters<typeof api.saveProfile>[0];
-    const e = await api.saveProfile(form).catch((x: unknown) => x);
+    const e = await api.saveAzureProfile({ project: PROJECT }).catch((x: unknown) => x);
     expect(e).toBeInstanceOf(ApiError);
     expect([(e as ApiError).message, (e as ApiError).code]).toEqual([MSG.slowAnswer, "timeout"]);
-    expect(asked).toEqual([ONBOARDING_WAIT_MS.profile]);
+    expect(asked).toEqual([CONNECTOR_WAIT_MS.save]);
     // Un 504 del proxy sin cuerpo de Linky.
     vi.stubGlobal("fetch", async () => new Response("<html>Gateway Timeout</html>", { status: 504, headers: { "Content-Type": "text/html" } }));
-    await expect(api.onboardingDeduced()).rejects.toMatchObject({ message: MSG.unavailable, status: 504 });
+    await expect(api.azureProfile()).rejects.toMatchObject({ message: MSG.unavailable, status: 504 });
     vi.unstubAllGlobals();
   });
 });
 
-describe.each(BACKENDS)("guardar el perfil con todo en contra (%s)", (backend) => {
+describe.each(BACKENDS)("corregir el perfil con todo en contra (%s)", (backend) => {
   it("se guarda aunque Azure tarde, Google no conteste, otra tarea suya esté colgada y el servidor esté lleno", async () => {
     const pat = `e2e${randomBytes(36).toString("base64url")}`;
     const azure = await startFakeAzure({ day: ymd(1), previousDay: ymd(2), pat });
@@ -162,6 +163,8 @@ describe.each(BACKENDS)("guardar el perfil con todo en contra (%s)", (backend) =
     const { browser: me, user } = await addMember(a, admin, ME.mail, ME.displayName);
     const other = await addMember(a, admin, "luis.gomez@empresa.co", "Luis Gómez", "203.0.113.11");
     for (const b of [me, other.browser]) expect((await b.req("POST", "/api/connectors/azure", { organizationUrl: ORG, pat, primary: true })).status).toBe(200);
+    // El perfil se arma por detrás, sin hacer esperar a quien conecta.
+    await a.connectors.settled();
 
     // Google por el navegador: Linky abierta hace un momento, pero la página de Google no contesta.
     await a.store.saveBridge(user.id, "huella", { cuenta: ME.mail, version: 5, problemas: [], modo: "navegador" });
@@ -172,7 +175,7 @@ describe.each(BACKENDS)("guardar el perfil con todo en contra (%s)", (backend) =
     // Azure tarda más de lo que se espera al guardar, y otra persona ocupa el único puesto del servidor.
     slow = 40_000;
     const seen = proxy.hits();
-    const busy = cli(a.workspaces.forUser((await a.store.userById(other.user.id))!), ["onboarding", "--deduce"], { timeoutMs: 120_000 });
+    const busy = cli(a.workspaces.forUser((await a.store.userById(other.user.id))!), ["profile", "--deduce"], { timeoutMs: 120_000 });
     await until(() => proxy.hits() > seen);
 
     const mine = a.workspaces.forUser((await a.store.userById(user.id))!);
@@ -181,20 +184,13 @@ describe.each(BACKENDS)("guardar el perfil con todo en contra (%s)", (backend) =
     expect(Date.now() - t0).toBeLessThan(4_000);
     expect([full.ok, full.text]).toEqual([false, MSG.serverBusy]);
 
-    const span = { start: "08:30", end: "18:00" };
-    const profile = { organizationUrl: ORG, project: PROJECT, occupation: "Analista de datos", projectContext: "Tableros del área", assignedDisplayName: ME.displayName, mondayToThursday: span, friday: { start: "08:00", end: "17:00" }, lunchStart: "12:45", lunchEnd: "13:45", responsibleTag: "LIDER DEMO", huCreation: "leader_or_third_party_only", taskClose: "leader_or_third_party", huClose: "leader_or_third_party" };
     const t1 = Date.now();
-    const saved = await me.req("POST", "/api/onboarding/profile", profile);
+    const saved = await me.req("PUT", "/api/connectors/azure/profile", { project: "Otro Proyecto", tag: "MI LIDER", occupation: "Analista de datos" });
     const took = Date.now() - t1;
     expect(saved.status, saved.raw).toBe(200);
-    expect(took).toBeLessThan(PROFILE_TIMEOUT_MS);
+    expect(took).toBeLessThan(SAVE_MS);
     const stored = (await loadProfile(mine.linkyDir))!;
-    expect([stored.azure.project, stored.responsibility.responsibleTag]).toEqual([PROJECT, "LIDER DEMO"]);
-    expect(stored.lastPermissionProbe?.notes.join(" ")).toMatch(/no respondió a tiempo/);
-
-    // Dejar el perfil para después se guarda en el borrador.
-    expect((await me.req("PUT", "/api/onboarding/draft", { skipped: ["profile", "google"] })).status).toBe(200);
-    expect((await me.req("GET", "/api/onboarding/draft")).body).toEqual({ skipped: ["profile", "google"] });
+    expect([stored.azure.project, stored.responsibility.responsibleTag, stored.workContext.occupation]).toEqual(["Otro Proyecto", "MI LIDER", "Analista de datos"]);
 
     slow = 0;
     await busy;

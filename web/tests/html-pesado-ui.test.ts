@@ -58,7 +58,6 @@ describe("una página pesada en el visor", () => {
     await a.app.listen({ host: "127.0.0.1", port });
     cleanup.push(() => a.app.close());
     await bootstrapAdmin(a, "ana@ejemplo.com", "Ana Prueba");
-    await a.store.updateUser((await a.store.userByEmail("ana@ejemplo.com"))!.id, { onboarded: true });
     const c = await ui!.browser.newContext({ locale: "es-CO", viewport: { width: 1366, height: 860 } });
     cleanup.push(() => c.close());
     const page = await c.newPage();

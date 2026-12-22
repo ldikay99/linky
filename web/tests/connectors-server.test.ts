@@ -118,7 +118,7 @@ describe.each(BACKENDS)("conectores sin ventana en el servidor del área (%s)", 
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toEqual({ ok: true });
 
-    const meetings = await person.req("GET", `/api/onboarding/meetings?date=${DAY}`);
+    const meetings = await person.req("GET", `/api/connectors/google/meetings?date=${DAY}`);
     replies.push(meetings.body);
     expect(meetings.body).toEqual({ items: [{ title: "Revisión de avance", status: "pending" }, { title: "Pausa activa", status: "pending" }] });
     const ws = a.workspaces.forUser((await a.store.userById(user.id))!);
@@ -130,7 +130,7 @@ describe.each(BACKENDS)("conectores sin ventana en el servidor del área (%s)", 
     const off = await person.req("POST", "/api/connectors/calendar/disconnect", {});
     expect(off.status).toBe(200);
     const hitsBefore = cal.hits.length;
-    const after = await person.req("GET", `/api/onboarding/meetings?date=${DAY}`);
+    const after = await person.req("GET", `/api/connectors/google/meetings?date=${DAY}`);
     expect((after.body as { error?: string }).error).toBeTruthy();
     expect(cal.hits).toHaveLength(hitsBefore);
 

@@ -36,7 +36,7 @@ export const ORIGIN = `http://${HOST}`;
 export const GOOD = "una frase larga que solo yo sé";
 
 export type Workspaces = ReturnType<typeof createWorkspaces>;
-export type App = { app: FastifyInstance; store: OpenedStore; config: Config; t: TestStore; routes: RouteOptions[]; workspaces: Workspaces };
+export type App = { app: FastifyInstance; store: OpenedStore; config: Config; t: TestStore; routes: RouteOptions[]; workspaces: Workspaces; connectors: ReturnType<typeof createConnectors> };
 
 export type AppExtras = {
   /** Proveedor de IA de la prueba (p. ej. un modelo simulado); por defecto, el de la configuración (ninguno). */
@@ -85,7 +85,8 @@ export async function makeApp(
   const base = createWorkspaces(config, t.keys, t.store);
   const workspaces = extras.workspaces ? extras.workspaces(base) : base;
   createAuth(config, t.store, { passwordParams: params }).register(app);
-  const built = registerRoutes(app, { workOptions: extras.workOptions, puente: extras.puente, config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, createConnectors());
+  const connectors = createConnectors();
+  const built = registerRoutes(app, { workOptions: extras.workOptions, puente: extras.puente, config, ai, store: t.store, passwordParams: params, files: createFiles(t.dir, t.keys, t.store, { maxUploadBytes: config.maxUploadBytes, ...config.files }), workspaces, memory: createMemory(t.store, ai.embedder), hours: extras.hours, incorporation: extras.incorporation, reminders: extras.reminders?.({ store: t.store, workspaces }) }, connectors);
   extras.onRoutes?.(built);
   app.get("/api/prueba", async (req) => ({ user: req.user?.id, csrf: req.csrf }));
   if (extras.staticDir) {
@@ -96,7 +97,7 @@ export async function makeApp(
     });
   }
   await app.ready();
-  return { app, store: t.store, config, t, routes, workspaces };
+  return { app, store: t.store, config, t, routes, workspaces, connectors };
 }
 
 export type Reply = { status: number; body: Record<string, unknown>; events: StreamEvent[]; cookie?: { name: string; value: string; [attr: string]: unknown }; headers: Record<string, unknown>; raw: string };

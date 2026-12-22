@@ -97,7 +97,6 @@ describe("lienzo en 1366×768: ajustes abiertos, ramas que se juntan y un Si sob
     cleanup.push(() => a.app.close());
     const admin = await bootstrapAdmin(a);
     const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
-    await a.store.updateUser(camila.user.id, { onboarded: true });
     await a.store.forgetDevices(camila.user.id);
     const made: Record<string, Automation> = {};
     for (const [k, body] of Object.entries({ long, joined, onMail })) {

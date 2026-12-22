@@ -61,6 +61,7 @@ export const LABELS: Record<string, string> = {
   azure_orgs: "Leyendo organizaciones de Azure",
   linky_reminders: "Buscando días por registrar",
   linky_status: "Revisando el estado de Linky",
+  linky_profile: "Revisando tu perfil",
   secrets_audit: "Revisando el uso de tus credenciales",
   azure_day_plan: "Armando el plan del día en Azure",
   azure_day_reconcile: "Comprobando qué quedó en Azure",

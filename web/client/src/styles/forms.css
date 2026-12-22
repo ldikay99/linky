@@ -3,8 +3,7 @@
  * en toda la fila: aunque una etiqueta se parta o solo un campo tenga ayuda, los campos y el botón quedan a la misma altura.
  * Cuántos caben lo decide el ancho del panel, no el de la ventana. */
 .sheet,
-.az-form,
-.onb {
+.az-form {
   container-type: inline-size;
 }
 .sheet {

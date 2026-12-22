@@ -30,21 +30,9 @@ describe("contrato de salida del CLI", () => {
     const r = await cli(["ripor", "preview", "--mock"]);
     expect(r.code).toBe(1);
     expectError(r.json);
-    expect(r.json.error).toMatch(/Falta ripor setup/);
+    expect(r.json.error).toMatch(/Falta el proyecto de área de Ripor/);
     expect(r.json.siguiente).toBe("npm run linky -- ripor login");
     expect(r.stderr).not.toMatch(/at .*\.ts:\d+/);
-  }, 90_000);
-
-  it("onboarding desde la web: LINKY_SECRET_BACKEND=vault usa la bóveda de la persona y sin su llave se rechaza", async () => {
-    const answers = path.join(await tempDir("linky-contract-"), "respuestas.json");
-    writeFileSync(answers, "{}");
-    const base = { LINKY_DATA_DIR: await tempDir("linky-contract-"), LINKY_SECRET_ACTOR: "cli", LINKY_SECRET_BACKEND: "vault" };
-    const [conLlave, sinLlave] = await Promise.all([
-      runCli(["onboarding", "--answers", answers, "--mock"], 60_000, { env: { ...base, LINKY_VAULT_KEY: randomBytes(32).toString("base64") } }),
-      runCli(["onboarding", "--answers", answers, "--mock"], 60_000, { env: base }),
-    ]);
-    expect(conLlave.stdout).not.toMatch(/secret-backend/);
-    expect(JSON.parse(sinLlave.stdout).error).toMatch(/--secret-backend vault necesita LINKY_VAULT_KEY/);
   }, 90_000);
 
   it("entradas inválidas fallan antes de tocar servicios, con un mensaje que dice el formato", async () => {
@@ -108,7 +96,7 @@ describe("contrato de salida del CLI", () => {
       cli(["plan", "--day-json", "[1,2]"]),
     ]);
     expectError(plan.json);
-    expect(plan.json.siguiente).toMatch(/^npm run linky -- onboarding/);
+    expect(plan.json.siguiente).toMatch(/^npm run linky -- azure connect --org/);
     expectError(apply.json);
     expect(apply.json.error).toMatch(/No existe el archivo .*last-preview\.json/);
     expectError(badDay.json);
@@ -150,10 +138,10 @@ describe("contrato de salida del CLI", () => {
   }, 180_000);
 
   it("errorOutput: comando explícito o el que cita el mensaje; sin credenciales", () => {
-    expect(errorOutput(new LinkyError("Sin perfil.", "npm run linky -- onboarding --answers <json>"))).toEqual({
+    expect(errorOutput(new LinkyError("Sin perfil.", "npm run linky -- azure connect --org <url>"))).toEqual({
       ok: false,
       error: "Sin perfil.",
-      siguiente: "npm run linky -- onboarding --answers <json>",
+      siguiente: "npm run linky -- azure connect --org <url>",
     });
     expect(errorOutput(new Error("No hay chat configurado. Ejecuta: npm run linky -- chat login")).siguiente).toBe("npm run linky -- chat login");
     expect(errorOutput(new Error("Falta PAT: ejecuta primero npm run linky -- azure connect --org <url>.")).siguiente).toBe("npm run linky -- azure connect --org <url>");

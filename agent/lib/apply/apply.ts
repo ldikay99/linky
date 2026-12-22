@@ -13,6 +13,7 @@ import {
   markReconciled,
   markUnknown,
 } from "./idempotency.js";
+import { projectOf } from "../profile/store.js";
 import { enforcePoliciesOnChange } from "./policy.js";
 import { HU_TYPE, writeScope } from "../azure/scope.js";
 import { deniedNote, isHuDenied } from "../azure/huPermission.js";
@@ -168,7 +169,7 @@ export async function applyPreview(
         await markFailed(change.clientKey, (e as Error).message, options.dataDir);
         result.errors.push({ clientKey: change.clientKey, message: (e as Error).message });
         if (change.op === "create" && HU_TYPE.test(String(change.workItemType)) && isHuDenied((e as Error).message)) {
-          Object.assign(result, deniedNote({ organizationUrl: options.profile.azure.organizationUrl, project: options.profile.azure.project }));
+          Object.assign(result, deniedNote({ organizationUrl: options.profile.azure.organizationUrl, project: projectOf(options.profile) }));
         }
       }
     }

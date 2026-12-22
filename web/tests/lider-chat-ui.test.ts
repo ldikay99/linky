@@ -58,7 +58,6 @@ describe("Google Chat y el paquete del líder (navegador sin ventana)", () => {
     const jonathan = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.92", { leaderId: camila.user.id });
     await admin.req("PUT", "/api/admin/review/settings", { etiquetasLider: ["Equipo Datos"], excluir: [], proyecto: "Proyecto Demo" });
     for (const m of [camila, jonathan]) {
-      await a.store.updateUser(m.user.id, { onboarded: true });
       await a.store.forgetDevices(m.user.id);
     }
     await camila.browser.req("PUT", "/api/connectors/chat/space", { enlace: SPACE, nombre: "Equipo Datos", equipo: true });

@@ -885,13 +885,13 @@ export type AutomationRun = {
 };
 /**
  * Lo que impide que corra (un conector sin conectar, una hoja sin vincular, un enlace que no es de Drive, sin IA) y dónde se
- * arregla: azure (su conexión y configuración inicial), google, hoja (Conectores › Google › Hojas de cálculo), chat (el espacio o
+ * arregla: azure (su conexión), google, hoja (Conectores › Google › Hojas de cálculo), chat (el espacio o
  * la cuenta del área), ia (la conecta el admin) o editar (un dato del flujo).
  */
 export type AutomationProblem = { texto: string; arreglo: "azure" | "google" | "hoja" | "chat" | "ia" | "editar" };
 export type Automation = AutomationInput & {
   id: string;
-  /** Lo que le falta a su dueña para que los pasos de Azure puedan correr (p. ej. la configuración inicial). */
+  /** Lo que le falta a su dueña para que los pasos de Azure puedan correr (su conexión o su token). */
   falta?: string;
   /** Todo lo que hoy le impide correr, con su arreglo (incluye lo de `falta`). */
   problemas?: AutomationProblem[];

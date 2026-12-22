@@ -4,7 +4,6 @@
 import { loadAzureOrgs, orgKey, registerAzureOrg } from "../azure/orgs.js";
 import { parsePatMail, patExpiriesByOrg, type PatMail } from "../azure/patMail.js";
 import { gmailSearchMessages } from "../mail/gmail.js";
-import { loadProfile, saveProfile } from "../profile/store.js";
 
 export async function readPatMails(dataDir?: string, opts?: { days?: number; max?: number }): Promise<PatMail[]> {
   const msgs = await gmailSearchMessages({
@@ -27,13 +26,6 @@ export async function applyPatExpiriesFromMail(dataDir?: string, onlyOrg?: strin
     if (!mail || mail.expiresOn === o.expiresOn) continue;
     await registerAzureOrg({ ...o, expiresOn: mail.expiresOn }, { primary: reg.primary === o.organizationUrl, dataDir });
     updated.push({ organizacion: o.organizationUrl, vence: mail.expiresOn, fuente: `correo de Azure del ${mail.receivedOn ?? "?"}` });
-    // El perfil de trabajo (organización principal) guarda el mismo dato para sus recordatorios.
-    if (reg.primary === o.organizationUrl) {
-      const profile = await loadProfile(dataDir);
-      if (profile?.patLifecycle && profile.patLifecycle.expiresOn !== mail.expiresOn) {
-        await saveProfile({ ...profile, patLifecycle: { ...profile.patLifecycle, expiresOn: mail.expiresOn } }, dataDir);
-      }
-    }
   }
   const sinCorreo = reg.orgs.filter((o) => !latestAdded.has(orgKey(o.organizationUrl))).map((o) => o.organizationUrl);
   return { actualizados: updated, sinCorreo, avisosDeAzure: nearing };

@@ -14,7 +14,7 @@ import type { AssignableRole, PermissionMode } from "../../shared/roles";
 import type { BridgeSetup, BridgeStatus, BrowserLap, SheetLimit, SheetPreview, SheetView, SheetsView } from "../../shared/puente";
 import { MSG } from "../../shared/messages";
 import type { PlanFormatInput, PlanSuggestion, PlanTabAction } from "../../shared/plan";
-import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, FileVersion, MeetingItem, OnboardingDeduction, OnboardingDraft, ProfileForm, RiporDeduction, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit, LoginAttemptEntry } from "../../shared/protocol";
+import type { AdminReminder, IncorporationReport, AdminUser, ReminderView, AuditEntry, PlatformHealth, SecretAccessEntry, Attachment, Conversation, ConversationSummary, Connector, ConnectorId, ConnectorsResponse, FilePreview, FileVersion, MeetingItem, AzureProfile, AzureProfilePatch, RiporDefaults, SessionInfo, StreamEvent, ApprovalPart, EvidenceEdit, LoginAttemptEntry } from "../../shared/protocol";
 
 let csrf = "";
 export const setCsrf = (v: string) => {
@@ -90,11 +90,8 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
   return data;
 }
 
-/**
- * Tiempo máximo de cada paso de la configuración inicial: un poco más que el del servidor (web/server/onboarding.ts), que
- * siempre responde antes. Si aun así no llega nada, la pantalla lo dice y se reintenta sin perder lo llenado.
- */
-export const ONBOARDING_WAIT_MS = { draft: 20_000, deduce: 120_000, ripor: 150_000, riporSetup: 90_000, meetings: 210_000, classify: 90_000, profile: 90_000 } as const;
+/** Lecturas largas de los conectores: un poco más que el límite del servidor (server/linky/profile.ts), que siempre responde antes. */
+export const CONNECTOR_WAIT_MS = { azureProfile: 120_000, riporRead: 150_000, save: 90_000, meetings: 210_000 } as const;
 
 export type MemoryFact = { id: string; text: string; createdAt: number; /** Quiere cambiar quién es Linky o sus reglas: no se usa. */ ignorado?: boolean };
 
@@ -165,7 +162,6 @@ export const api = {
   testBackup: () => request<{ ok: true }>("POST", "/api/admin/backups/test", {}),
 
   session: () => request<SessionInfo>("GET", "/api/session"),
-  completeOnboarding: () => request<{ ok: true }>("POST", "/api/onboarding/complete", {}),
   setPermissionMode: (mode: PermissionMode) => request<{ ok: true; mode: PermissionMode }>("PATCH", "/api/me/permissions", { mode }),
   deleteDataStatus: () => request<{ uncertain: number }>("GET", "/api/me/data"),
   deleteMyData: () => request<{ ok: true; conversations: number; memories: number; files: number; space: "space" | "scratch" }>("DELETE", "/api/me/data"),
@@ -241,14 +237,12 @@ export const api = {
   devEvidence: () => request<{ ok: true; data: EvidenceRules | null }>("GET", "/api/connectors/dev/evidence"),
   setDevEvidence: (change: { exclude: string } | { include: string } | { all: true }) => request<{ ok: true; data: EvidenceRules | null }>("POST", "/api/connectors/dev/evidence", change),
 
-  onboardingDraft: () => request<OnboardingDraft>("GET", "/api/onboarding/draft", undefined, ONBOARDING_WAIT_MS.draft),
-  saveOnboardingDraft: (draft: OnboardingDraft) => request<{ ok: true }>("PUT", "/api/onboarding/draft", draft, ONBOARDING_WAIT_MS.draft),
-  onboardingDeduced: () => request<OnboardingDeduction>("GET", "/api/onboarding/deduced", undefined, ONBOARDING_WAIT_MS.deduce),
-  riporDeduced: () => request<RiporDeduction>("GET", "/api/onboarding/ripor", undefined, ONBOARDING_WAIT_MS.ripor),
-  saveRiporSetup: (s: { project: string; task: string; transport: string }) => request<{ ok: true }>("POST", "/api/onboarding/ripor", s, ONBOARDING_WAIT_MS.riporSetup),
-  meetings: (weeks: number) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/onboarding/meetings?weeks=${weeks}`, undefined, ONBOARDING_WAIT_MS.meetings),
-  classifyMeeting: (title: string, action: "confirm" | "ignore") => request<{ ok: true }>("POST", "/api/onboarding/meetings", { title, action }, ONBOARDING_WAIT_MS.classify),
-  saveProfile: (form: ProfileForm) => request<{ ok: true }>("POST", "/api/onboarding/profile", form, ONBOARDING_WAIT_MS.profile),
+  azureProfile: () => request<AzureProfile>("GET", "/api/connectors/azure/profile", undefined, CONNECTOR_WAIT_MS.azureProfile),
+  saveAzureProfile: (patch: AzureProfilePatch) => request<AzureProfile>("PUT", "/api/connectors/azure/profile", patch, CONNECTOR_WAIT_MS.save),
+  riporSetup: () => request<RiporDefaults>("GET", "/api/connectors/ripor/setup", undefined, CONNECTOR_WAIT_MS.riporRead),
+  saveRiporSetup: (s: { project: string; task: string; transport: string }) => request<{ ok: true }>("POST", "/api/connectors/ripor/setup", s, CONNECTOR_WAIT_MS.save),
+  meetings: (weeks: number) => request<{ items: MeetingItem[]; error?: string }>("GET", `/api/connectors/google/meetings?weeks=${weeks}`, undefined, CONNECTOR_WAIT_MS.meetings),
+  classifyMeeting: (title: string, action: "confirm" | "ignore") => request<{ ok: true }>("POST", "/api/connectors/google/meetings", { title, action }, CONNECTOR_WAIT_MS.save),
 
   memory: () => request<{ facts: MemoryFact[]; chunks: number; semantic: boolean }>("GET", "/api/memory"),
   addMemory: (text: string) => request<{ ok: true; id: string; duplicate: boolean }>("POST", "/api/memory", { text }),

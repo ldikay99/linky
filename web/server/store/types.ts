@@ -31,13 +31,11 @@ export type UserRow = {
   permissionMode: PermissionMode;
   /** «Puedo crear HU» por proyecto de Azure (ver linky/huPermission.ts). */
   huProjects: HuGrant[];
-  onboarded: boolean;
   createdAt: number;
   disabledAt: number | null;
 };
 export type UserPatch = {
   name?: string;
-  onboarded?: boolean;
   email?: string | null;
   role?: Role;
   disabledAt?: number | null;

@@ -1,3 +1,4 @@
+import { canCreateHu, writeScope } from "../azure/scope.js";
 import type { DayActivity, DayPlan, LinkyProfile } from "../types.js";
 import { validateDescription } from "./description.js";
 import { noDatesError } from "./noDates.js";
@@ -19,19 +20,6 @@ export function buildDayPlan(profile: LinkyProfile, input: DayInput): DayPlan {
   const missing: string[] = [];
   const warnings: string[] = [scheduleWindowLabel(profile, date)];
   const activities: DayActivity[] = [];
-
-  if (!profile.azure.project?.trim()) {
-    missing.push("Setup incompleto: falta proyecto Azure (obligatorio).");
-  }
-  if (!profile.workContext?.occupation || !profile.workContext?.projectContext) {
-    missing.push("Setup incompleto: ocupación y contexto del proyecto son obligatorios para redactar HU/Tasks.");
-  }
-  if (!profile.schedule.scheduleInterpretationConfirmed) {
-    warnings.push("Horario aún no confirmado en onboarding (interpretación lun–jue / viernes).");
-  }
-  if (!profile.schedule.lunchAsked) {
-    missing.push("Falta preguntar almuerzo (no inventar horario de almuerzo).");
-  }
 
   if (!input.activities.length) {
     missing.push("¿Qué actividades reales planeas o hiciste hoy? (título + descripción corta)");
@@ -96,7 +84,7 @@ export function buildDayPlan(profile: LinkyProfile, input: DayInput): DayPlan {
     if (
       (raw.kind === "planned" || raw.kind === "done") &&
       (typeName === "User Story" || /historia|user story/i.test(String(typeName))) &&
-      profile.huCreation === "leader_or_third_party_only" &&
+      !canCreateHu(writeScope(), profile, { organizationUrl: profile.azure.organizationUrl, project: profile.azure.project }) &&
       raw.workItemId == null
     ) {
       missing.push(

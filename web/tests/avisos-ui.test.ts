@@ -48,7 +48,6 @@ async function area() {
   const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
   const persona = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
   for (const m of [camila, persona]) {
-    await a.store.updateUser(m.user.id, { onboarded: true });
     await a.store.forgetDevices(m.user.id);
   }
   await a.app.listen({ host: "127.0.0.1", port });

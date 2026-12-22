@@ -1,7 +1,7 @@
 /**
- * Configuración inicial conversada y panel de conectores, en un Chrome o Edge sin ventana, con el servidor real en modo
- * multi, el CLI real y Azure, Ripor y Calendar simulados. La persona conecta Azure y solo confirma lo que Linky dedujo;
- * cierra a la mitad, vuelve a entrar y sigue donde iba. Sin Chrome ni Edge se salta.
+ * De una cuenta nueva a todo conectado, en un Chrome o Edge sin ventana, con el servidor real en modo multi, el CLI real y
+ * Azure, Ripor y Calendar simulados. La persona entra directo al chat, conecta en Conectores y no responde nada: su proyecto
+ * y lo demás salen de lo conectado, y en cada tarjeta lo ve y lo corrige. Sin Chrome ni Edge se salta.
  * Con LINKY_E2E_SCREENSHOTS=<carpeta> guarda capturas.
  */
 import { randomBytes } from "node:crypto";
@@ -10,7 +10,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Page } from "playwright-core";
+import type { Locator, Page } from "playwright-core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadProfile } from "../../agent/lib/profile/store.js";
 import { loadRiporProfile } from "../../agent/lib/ripor/profileStore.js";
@@ -34,10 +34,10 @@ afterEach(async () => {
 });
 afterAll(() => ui?.close(), 120_000);
 
-describe("configuración inicial conversada (navegador sin ventana)", () => {
-  it("deduce de Azure, Ripor y Calendar, se retoma a la mitad y deja todo listo para registrar el día", async (ctx) => {
+describe("conectar desde cero (navegador sin ventana)", () => {
+  it("entra al chat, conecta, y el perfil y Ripor quedan armados solos; se corrigen en su tarjeta", async (ctx) => {
     if (!ui) {
-      process.stdout.write(`\n  Configuración inicial: prueba saltada (no hay Chrome ni Edge en este equipo).\n`);
+      process.stdout.write(`\n  Conectores: prueba saltada (no hay Chrome ni Edge en este equipo).\n`);
       ctx.skip();
     }
     const pat = `e2e${randomBytes(36).toString("base64url")}`;
@@ -53,7 +53,7 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
       ics: ["BEGIN:VCALENDAR", ...event("a", "Comité de datos", ymd(2)), ...event("b", "Comité de datos", ymd(9)), ...event("c", "Pausa activa", ymd(4)), "END:VCALENDAR"].join("\r\n"),
     });
     cleanup.push(() => azure.close(), () => ripor.close(), () => cal.close());
-    const logs = await mkdtemp(path.join(tmpdir(), "linky-onb-"));
+    const logs = await mkdtemp(path.join(tmpdir(), "linky-conectores-"));
     cleanup.push(() => rm(logs, { recursive: true, force: true }));
     const netLog = path.join(logs, "red.jsonl");
     const net = { LINKY_TEST_NET_MAP: JSON.stringify({ "https://dev.azure.com": azure.url, "https://ripor.co": ripor.url, "https://calendar.google.com": cal.url }), LINKY_TEST_NET_LOG: netLog, NODE_OPTIONS: `--import=${GUARD}` };
@@ -88,95 +88,87 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
       await page.getByLabel("Correo").fill(ME.mail);
       await page.getByLabel("Contraseña", { exact: true }).fill(GOOD);
       await page.getByRole("button", { name: "Entrar" }).click();
-      await page.getByRole("button", { name: "Comenzar" }).click();
       return page;
     };
-    const ask = (page: Page, title: string | RegExp) =>
-      page.getByRole("heading", { level: 2, name: title }).waitFor({ timeout: 120_000 }).catch(async (e: Error) => {
-        throw new Error(`${e.message}\nEn pantalla: ${(await page.locator("body").innerText()).slice(0, 600)}`);
-      });
-    const press = (page: Page, name: string | RegExp) => page.getByRole("button", { name }).first().click();
+    const openPanel = async (page: Page) => {
+      await page.getByRole("button", { name: "Conectores" }).first().click();
+      const panel = page.getByRole("dialog", { name: "Conectores" });
+      return (name: string) => panel.locator(".conn", { has: page.locator(".conn__name", { hasText: new RegExp(`^${name}$`) }) });
+    };
+    const choose = async (page: Page, field: Locator, option: string) => {
+      await field.click();
+      await page.getByRole("option", { name: option }).first().click();
+    };
 
-    const p = await enter();
-    await ask(p, "Empecemos por tu Azure DevOps");
-    await shot(p, "onb-1-azure");
-    // Un token que Azure no acepta se dice ahí mismo y no queda conectado.
-    await p.getByLabel("Organización", { exact: true }).fill(ORG);
-    await p.getByLabel("Token personal (PAT)").fill("z".repeat(52));
-    await press(p, "Conectar de forma segura");
-    await p.getByText(/Azure no aceptó ese token/).waitFor();
-    await p.getByLabel("Token personal (PAT)").fill(pat);
-    await press(p, "Conectar de forma segura");
-
-    await ask(p, `¿Trabajas en «${PROJECT}»?`);
-    await shot(p, "onb-2-proyecto");
-    await press(p, "Sí, ese es");
-    await ask(p, "¿«LIDER DEMO» es la etiqueta de tu líder?");
-    await press(p, "Sí, esa es");
-    await ask(p, "¿A qué te dedicas?");
-    expect(await p.getByLabel("En qué estás trabajando").inputValue()).toBe("Trabaja en: Tablero de solicitudes por canal.");
-    await p.getByLabel("Tu trabajo").fill("Analista de datos");
-    await shot(p, "onb-3-trabajo");
-    await press(p, "Continuar");
-    await ask(p, "¿Este es tu horario?");
-    await p.context().close();
-
-    // Vuelve después, en un celular: sigue en el horario y no repite lo respondido.
-    const m = await enter({ width: 390, height: 844 });
-    await ask(m, "¿Este es tu horario?");
-    expect(await m.getByText("Analista de datos").isVisible()).toBe(true);
-    await shot(m, "onb-4-celular");
-    // Azure niega el proyecto al guardar: lo dice, y se puede seguir sin el perfil y responderlo después sin repetir nada.
-    azure.fault.noTypes = true;
-    await press(m, "Sí, ese es");
-    await ask(m, "No pude guardar tu perfil");
-    await m.getByText(/Sin acceso de lectura/).waitFor();
-    await press(m, "Seguir sin guardarlo");
-    await ask(m, "Conecta tu Google");
-    azure.fault.noTypes = false;
-    await m.locator(".onb__done li", { hasText: "Horario" }).getByRole("button", { name: "Responder" }).click();
-    await ask(m, "¿Este es tu horario?");
-    await press(m, "Sí, ese es");
-    await ask(m, "Conecta tu Google");
-    await m.context().close();
-    const profile = (await loadProfile(ws.linkyDir))!;
-    expect(profile.azure.project).toBe(PROJECT);
-    expect(profile.responsibility.responsibleTag).toBe("LIDER DEMO");
-    // Su rol es usuario: no crea HU ni cierra, y no se le pregunta.
-    expect([profile.huCreation, profile.taskClose, profile.huClose]).toEqual(["leader_or_third_party_only", "leader_or_third_party", "leader_or_third_party"]);
-
+    // Cuenta nueva: el chat, sin bienvenida ni preguntas.
     const q = await enter();
-    await ask(q, "Conecta tu Google");
-    await q.getByLabel("Dirección secreta de Calendar").fill(cal.address);
-    await press(q, "Conectar Calendar");
-    await ask(q, "Conecta Ripor para registrar tus horas");
-    await q.getByText("No puedo usar la barra de favoritos").click();
-    await q.getByLabel("Sesión de Ripor").fill(`cookie: ${RIPOR_AUTH_COOKIE}=${cookie}`);
-    await press(q, "Conectar con lo pegado");
-    await ask(q, "¿Registro tus horas igual que la última vez?");
-    await shot(q, "onb-5-ripor");
-    await press(q, "Sí, igual");
-    await ask(q, "¿Cuáles de estos eventos son reuniones de trabajo?");
-    expect(await q.getByText("· 2 veces").isVisible()).toBe(true);
-    await q.getByRole("group", { name: "Comité de datos" }).getByRole("button", { name: "De trabajo" }).click();
-    await q.getByRole("group", { name: "Pausa activa" }).getByRole("button", { name: "No cuenta" }).click();
-    await q.waitForTimeout(1500);
-    await shot(q, "onb-6-reuniones");
-    await press(q, "Continuar");
-    await ask(q, "¿Programas?");
-    await press(q, "No");
-    await ask(q, "Listo, ya puedo registrar tu día");
-    await shot(q, "onb-7-listo");
-    const r = (await loadRiporProfile(ws.linkyDir))!;
-    expect([r.areaProject?.label, r.defaultTransport?.label]).toEqual([RIPOR_AREA.label, RIPOR_TRANSPORT.label]);
+    await q.locator("textarea").first().waitFor();
+    expect(await q.getByText(/Configuración inicial|Comenzar/).count()).toBe(0);
+    await shot(q, "inicio-1-chat");
+
+    const card = await openPanel(q);
+    const azureCard = card("Azure DevOps");
+    // Un token que Azure no acepta se dice ahí mismo y no queda conectado.
+    await azureCard.getByLabel("Organización", { exact: true }).fill(ORG);
+    await azureCard.getByLabel("Token personal (PAT)").fill("z".repeat(52));
+    await azureCard.getByRole("button", { name: "Conectar de forma segura" }).click();
+    await q.getByText(/Azure no aceptó ese token/).first().waitFor();
+    await azureCard.getByLabel("Token personal (PAT)").fill(pat);
+    await azureCard.getByRole("button", { name: "Conectar de forma segura" }).click();
+    await azureCard.locator(".pill", { hasText: "Conectado" }).waitFor();
+    await a.connectors.settled();
+    expect(await loadProfile(ws.linkyDir)).toMatchObject({ azure: { project: PROJECT }, responsibility: { responsibleTag: "LIDER DEMO", assignedDisplayName: ME.displayName } });
+
+    // Ve lo que se dedujo y corrige solo lo suyo.
+    await azureCard.getByRole("button", { name: "Ver tu proyecto, etiqueta y horario" }).click();
+    await azureCard.getByLabel("A qué te dedicas (opcional)").fill("Analista de datos");
+    expect(await azureCard.getByLabel("De qué trata tu trabajo").inputValue()).toMatch(/Tablero de solicitudes por canal/);
+    expect(await azureCard.getByLabel("Proyecto principal").innerText()).toContain(PROJECT);
+    await shot(q, "inicio-2-perfil");
+    await azureCard.getByRole("button", { name: "Guardar cambios" }).click();
+    await q.getByText("Guardado.").first().waitFor();
+    expect(await loadProfile(ws.linkyDir)).toMatchObject({ workContext: { occupation: "Analista de datos" }, manual: ["ocupacion"] });
+    await azureCard.locator(".conn__head").click();
+
+    await card("Google").getByLabel("Dirección secreta de Calendar").fill(cal.address);
+    await card("Google").getByRole("button", { name: "Conectar Calendar" }).click();
+    await card("Google").getByRole("button", { name: "Elegir tus reuniones de trabajo" }).click();
+    await card("Google").getByText("· 2 veces").waitFor();
+    await card("Google").getByRole("group", { name: "Comité de datos" }).getByRole("button", { name: "De trabajo" }).click();
+    await card("Google").getByRole("group", { name: "Pausa activa" }).getByRole("button", { name: "No cuenta" }).click();
+    await q.waitForTimeout(2500);
+    await shot(q, "inicio-3-reuniones");
     const rules = JSON.parse(readFileSync(path.join(ws.linkyDir, "calendar.json"), "utf8")) as { meetings: string[]; ignore: string[] };
     expect([rules.meetings, rules.ignore]).toEqual([["comite de datos"], ["pausa activa"]]);
+    await card("Google").locator(".conn__head").click();
+
+    // Ripor: con iniciar sesión basta; el proyecto, la tarea y el transporte son los de su último día reportado.
+    await card("Ripor").getByText("No puedo usar la barra de favoritos").click();
+    await card("Ripor").getByLabel("Sesión de Ripor").fill(`cookie: ${RIPOR_AUTH_COOKIE}=${cookie}`);
+    await card("Ripor").getByRole("button", { name: "Conectar con lo pegado" }).click();
+    await card("Ripor").locator(".pill", { hasText: "Conectado" }).waitFor();
+    await a.connectors.settled();
+    const r = (await loadRiporProfile(ws.linkyDir))!;
+    expect([r.areaProject?.label, r.defaultTransport?.label]).toEqual([RIPOR_AREA.label, RIPOR_TRANSPORT.label]);
+    await card("Ripor").getByRole("button", { name: /Ver con qué proyecto/ }).click();
+    expect(await card("Ripor").getByLabel("Proyecto de área").innerText()).toContain(RIPOR_AREA.label);
+    await choose(q, card("Ripor").getByLabel("Transporte"), "Bicicleta");
+    await card("Ripor").getByRole("button", { name: "Guardar", exact: true }).click();
+    await expect.poll(async () => (await loadRiporProfile(ws.linkyDir))?.defaultTransport?.label, { timeout: 60_000 }).toMatch(/Bicicleta/);
+    await shot(q, "inicio-4-ripor");
+    await card("Ripor").locator(".conn__head").click();
+
+    // En un celular, lo mismo.
+    const m = await enter({ width: 390, height: 844 });
+    await m.getByRole("button", { name: "Abrir barra lateral" }).click();
+    const small = await openPanel(m);
+    await small("Azure DevOps").locator(".conn__head").click();
+    await small("Azure DevOps").getByRole("button", { name: "Ver tu proyecto, etiqueta y horario" }).click();
+    await small("Azure DevOps").getByLabel("Lunes a jueves: desde").waitFor();
+    await shot(m, "inicio-5-celular");
+    await m.context().close();
 
     // Conectores: cada uno con su cuenta y su última revisión; Ripor caído se dice sin dar la conexión por perdida.
-    await press(q, "Ir al chat");
-    await q.getByRole("button", { name: "Conectores" }).first().click();
-    const panel = q.getByRole("dialog", { name: "Conectores" });
-    const card = (name: string) => panel.locator(".conn", { has: q.locator(".conn__name", { hasText: new RegExp(`^${name}$`) }) });
     await card("Ripor").locator(".pill", { hasText: "Conectado" }).waitFor();
     await card("Azure DevOps").locator(".conn__head").click();
     await card("Azure DevOps").getByText(ME.displayName).first().waitFor();
@@ -193,7 +185,7 @@ describe("configuración inicial conversada (navegador sin ventana)", () => {
     await card("Ripor").locator(".pill", { hasText: "Conectado" }).waitFor();
     await card("Ripor").getByRole("button", { name: "Desconectar" }).click();
     await q.getByRole("alertdialog").or(q.getByRole("dialog", { name: "Desconectar Ripor" })).getByRole("button", { name: "Desconectar" }).click();
-    await card("Ripor").getByText(/inicia sesión/).first().waitFor();
+    await card("Ripor").getByText(/inicia sesión en Ripor/).first().waitFor();
 
     // Desconectar Azure deja a Linky sin el token: no queda ninguna copia con la que seguir leyendo.
     await card("Azure DevOps").locator(".conn__head").click();

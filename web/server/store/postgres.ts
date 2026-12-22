@@ -212,7 +212,6 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     mustChangePassword: Boolean(r.must_change_password),
     permissionMode: r.permission_mode === "total" ? "total" : "normal",
     huProjects: huGrantsOf(r.hu_projects),
-    onboarded: Boolean(r.onboarded),
     createdAt: ms(r.created_at),
     disabledAt: r.disabled_at ? ms(r.disabled_at) : null,
   });
@@ -357,14 +356,13 @@ export async function openPostgresStore(cfg: DatabaseConfig, keys: KeyRing, opts
     },
     async createUser(name, email, role) {
       const r = (
-        await pool.query("INSERT INTO users (id, name, email, role, onboarded, created_at) VALUES ($1, $2, $3, $4, false, $5) RETURNING *", [randomUUID(), name, email?.toLowerCase() ?? null, role, at()])
+        await pool.query("INSERT INTO users (id, name, email, role, created_at) VALUES ($1, $2, $3, $4, $5) RETURNING *", [randomUUID(), name, email?.toLowerCase() ?? null, role, at()])
       ).rows[0] as Row;
       return toUser(r);
     },
     async updateUser(id, patch) {
       if (!isUuid(id)) return;
       if (patch.name) await pool.query("UPDATE users SET name = $1 WHERE id = $2", [patch.name, id]);
-      if (patch.onboarded !== undefined) await pool.query("UPDATE users SET onboarded = $1 WHERE id = $2", [patch.onboarded, id]);
       if (patch.email !== undefined) await pool.query("UPDATE users SET email = $1 WHERE id = $2", [patch.email?.toLowerCase() ?? null, id]);
       if (patch.role) await pool.query("UPDATE users SET role = $1 WHERE id = $2", [patch.role, id]);
       if (patch.disabledAt !== undefined) await pool.query("UPDATE users SET disabled_at = $1 WHERE id = $2", [patch.disabledAt === null ? null : at(patch.disabledAt), id]);

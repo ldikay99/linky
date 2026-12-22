@@ -13,17 +13,16 @@ import { loadIcalAddress } from "../calendar/ical.js";
 import { loadMeetingRules } from "../calendar/meetings.js";
 import { hasGoogleSession } from "../chat/browser.js";
 import { myOpenTasks } from "../chat/dayMessages.js";
-import { loadProfile } from "../profile/store.js";
+import { profileOrNull } from "../profile/auto.js";
 import { describeRiporSession, loadRiporSession, resolveRiporSecretStore } from "../ripor/http/session.js";
 import { holidayName } from "../ripor/holidays.js";
 import { loadRiporJournal, riporJournalBlocksMutations } from "../ripor/journal.js";
 import { classifyMonth, monthDays } from "../ripor/month.js";
-import { loadRiporProfile } from "../ripor/profileStore.js";
 import { workTimeZone } from "../planning/schedule.js";
 import { expectedHoursForDate, isWorkday } from "../ripor/schedule.js";
 import { resolveAzureAccess, whoAmI } from "./azureCmd.js";
 import { applyPatExpiriesFromMail } from "./patMailCmd.js";
-import { openRiporHttpFresh } from "./riporHttp.js";
+import { currentRiporProfile, openRiporHttpFresh } from "./riporHttp.js";
 import type { Argv } from "./args.js";
 import { printJson } from "./output.js";
 import { errorLine } from "../security/redact.js";
@@ -33,7 +32,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
   const today = todayYmd();
   const now = new Intl.DateTimeFormat("en-GB", { timeZone: workTimeZone(), hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date());
   const errores: Record<string, string> = {};
-  const rp = await loadRiporProfile(dataDir);
+  const rp = await currentRiporProfile(dataDir);
   const laborableHoy = isWorkday(today) && !holidayName(today, rp?.extraHolidays);
   const wd = new Date(`${today}T12:00:00Z`).getUTCDay();
   const finJornada = rp ? (wd === 5 ? rp.schedule.friEnd : rp.schedule.monThuEnd) : undefined;
@@ -72,7 +71,7 @@ export async function runAlerts(a: Argv, dataDir?: string): Promise<void> {
 
   const azureJob = (async () => {
     const reg = await loadAzureOrgs(dataDir);
-    const profile = await loadProfile(dataDir);
+    const profile = await profileOrNull(dataDir);
     // Cada token se prueba de verdad (connectionData): si falla, aviso alto.
     const pats = await Promise.all(
       reg.orgs.map(async (o) => {

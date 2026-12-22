@@ -61,7 +61,7 @@ function requireApproval(p: Record<string, unknown>) {
 }
 
 const DEFINITIONS: ToolDef[] = [
-  { name: "linky_welcome", description: "Bienvenida de Linky (logo y créditos). Mostrarla tal cual al empezar el onboarding.", properties: {}, toArgs: () => ["welcome"] },
+  { name: "linky_welcome", description: "Bienvenida de Linky (logo y créditos). Mostrarla tal cual la primera vez.", properties: {}, toArgs: () => ["welcome"] },
   { name: "linky_doctor", description: "Estado de todo lo conectado y el arreglo exacto de cada problema (incluye las reglas del área sobre el sprint actual). Úsalo primero ante cualquier error.", properties: {}, browser: true, toArgs: () => ["doctor"] },
   {
     name: "linky_day",
@@ -86,6 +86,17 @@ const DEFINITIONS: ToolDef[] = [
   },
   { name: "linky_cleanup", description: "Cierra navegadores huérfanos de Linky (nunca el navegador personal).", properties: {}, toArgs: () => ["cleanup"] },
   { name: "linky_status", description: "Resumen del perfil de Linky: configurado o no, PAT presente (nunca su valor), recordatorio de vencimiento.", properties: {}, toArgs: () => ["status"] },
+  {
+    name: "linky_profile",
+    description:
+      "Perfil de la persona, que Linky arma solo desde Azure: proyecto principal, nombre, etiqueta de sus Tasks, de qué trata su trabajo y horario. Sin argumentos lo muestra; con deduce vuelve a leer Azure y dice qué proyectos y etiquetas hay para elegir. " +
+      "Con set lo corrige, solo con lo que la persona pidió cambiar: eso Linky ya no lo vuelve a tocar. No le preguntes estos datos: si falta uno, sigue sin él.",
+    properties: {
+      deduce: bool("Volver a leer Azure y completar lo que falte."),
+      set: { type: "object", description: "Solo lo que cambia: {proyecto?, nombre?, etiqueta?, ocupacion?, contexto?, horario?: {lunesAJueves, viernes, almuerzo: {start, end} en HH:mm}, creaHu?}. proyecto, nombre o contexto vacíos vuelven a salir de Azure." },
+    },
+    toArgs: (p) => ["profile", ...(p.set && typeof p.set === "object" ? [`--set=${JSON.stringify(p.set)}`] : p.deduce ? ["--deduce"] : [])],
+  },
   {
     name: "secrets_audit",
     description: "Registro de accesos a secretos de Linky (quién, qué secreto por nombre lógico, acción, resultado; nunca el valor). Solo lectura.",

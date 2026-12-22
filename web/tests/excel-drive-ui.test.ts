@@ -82,7 +82,6 @@ describe("Excel guardado en Drive en la interfaz", () => {
     const { browser: lider, user: jefe } = await addMember(a, admin, LIDER, "Persona Líder", "203.0.113.12", { role: "lider" });
     const { browser: ana, user } = await addMember(a, admin, ANA, "Ana Pérez", "203.0.113.13", { leaderId: jefe.id });
     for (const [p, email, id] of [[lider, LIDER, jefe.id], [ana, ANA, user.id]] as const) {
-      await a.store.updateUser(id, { onboarded: true });
       expect(await g.open(email, String((await p.req("POST", "/api/connectors/google/puente/start")).body.url))).toMatch(/^Listo/);
     }
     await a.app.listen({ host: "127.0.0.1", port });

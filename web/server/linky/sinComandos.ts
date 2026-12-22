@@ -7,7 +7,7 @@
 import { TOOLS } from "../../../agent/lib/mcp/tools.js";
 
 const NAMES = new Set(TOOLS.map((t) => t.name));
-/** Pasos que en la web se hacen desde el panel «Conectores» (inicios de sesión y configuración inicial). */
+/** Pasos que en la web se hacen desde el panel «Conectores» (inicios de sesión y lo que se elige una vez). */
 const PANEL = new Set(["login", "connect", "setup", "catalog", "device", "logout", "template"]);
 /** Banderas que no cuentan: son del flujo de aprobación (la web lo lleva sola) o del entorno. */
 const SKIP = new Set(["approve", "snapshot", "by", "mock", "no-browser", "out", "preview"]);
@@ -15,7 +15,7 @@ const SKIP = new Set(["approve", "snapshot", "by", "mock", "no-browser", "out", 
 const WORD_VALUE = new Set(["state", "sprint", "kind", "month", "org", "project", "topic", "tag", "type", "role", "intent"]);
 const VALUE = /^(?:"[^"]*"|'[^']*'|<[^>]*>|\{[^}]*\}|\d[\w:.\/+-]*|https?:\S+|[A-Z][A-Z0-9_]{2,}|[a-z]+=\S+)$/;
 
-const VERBS = "ripor|azure|report|reminders|day|doctor|alerts|calendar|mail|chat|dev|google|github|cleanup|onboarding|welcome|apply|preview|reconcile|status";
+const VERBS = "ripor|azure|report|reminders|day|doctor|alerts|calendar|mail|chat|dev|google|github|cleanup|profile|welcome|apply|preview|reconcile|status";
 /** `npm run linky -- …` (con o sin --silent) y, entre comillas invertidas, un comando que empieza por un paso del CLI. */
 const COMMAND = new RegExp(`(\`?)(?:npm run (?:--silent )?linky -- |(?<=\`)(?=(?:${VERBS}) [^\`]))([^\\n\`]*)(\`?)`, "g");
 

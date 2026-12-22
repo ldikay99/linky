@@ -23,23 +23,19 @@ export type ScheduleProfile = {
   timezone: string; // IANA; tipicamente America/Bogota
   mondayToThursday: WorkdayHours;
   friday: WorkdayHours;
-  /** Obligatoria en onboarding: no inventar. */
-  lunchAsked: true;
   lunchMinutes: number;
   lunchStart?: string;
   lunchEnd?: string;
-  /** Interpretación confirmada del texto ambiguo lun-vie. */
-  scheduleInterpretationConfirmed: boolean;
   holidays: string[];
   absences: string[];
 };
 
 /** Contexto para redactar/refinar HU y Tasks (sin secretos). */
 export type WorkContextProfile = {
-  /** A qué se dedica la persona (ocupación/rol). */
-  occupation: string;
-  /** Descripción del proyecto / dominio (obligatoria; no inferir). */
-  projectContext: string;
+  /** A qué se dedica la persona (ocupación/rol); solo si ella lo dijo. */
+  occupation?: string;
+  /** De qué trata su trabajo: con las palabras de Azure o las de la persona. */
+  projectContext?: string;
   /** Convención opcional de títulos (plantilla). */
   titleConvention?: string;
 };
@@ -91,8 +87,8 @@ export type DescriptionStyle = {
 
 export type AzureConnectionProfile = {
   organizationUrl: string;
-  /** Obligatorio en setup; nunca default inferido. */
-  project: string;
+  /** El de su actividad en Azure o el que eligió la persona; sin valor mientras Azure no lo diga (ver profile/auto.ts). */
+  project?: string;
   team?: string;
   identityDisplayName?: string;
   identityEmail?: string;
@@ -135,6 +131,10 @@ export type ProcessMeta = {
   transitions: Array<{ from: string; to: string }>;
 };
 
+/** Lo que la persona puede poner a mano en su perfil (`profile --set`). */
+export type ProfileField = "proyecto" | "nombre" | "etiqueta" | "ocupacion" | "contexto" | "horario" | "creaHu";
+
+/** Se arma solo desde Azure (ver profile/auto.ts); lo que no se sabe queda sin valor. */
 export type LinkyProfile = {
   version: 1;
   createdAt: string;
@@ -142,9 +142,10 @@ export type LinkyProfile = {
   azure: AzureConnectionProfile;
   responsibility: ResponsibilityProfile;
   workContext: WorkContextProfile;
-  huCreation: HuCreationPolicy;
+  /** Solo si la persona lo dijo; sin valor deciden su rol, «Puedo crear HU» y Azure (ver azure/scope.ts). */
+  huCreation?: HuCreationPolicy;
   /** Quién refina HU (puede coincidir con creación). */
-  huRefine: HuCreationPolicy;
+  huRefine?: HuCreationPolicy;
   taskDelivery: ClosePolicy;
   taskClose: ClosePolicy;
   huClose: ClosePolicy;
@@ -157,7 +158,6 @@ export type LinkyProfile = {
   estimate: EstimatePolicy;
   evidence: EvidencePolicy;
   description: DescriptionStyle;
-  lastPermissionProbe?: PermissionProbeResult;
   processCache?: Record<string, ProcessMeta>;
   messaging: {
     mode: "draft_only" | "adapter_user_channel";
@@ -165,8 +165,14 @@ export type LinkyProfile = {
     sendEndOfDay: boolean;
     schedulingEnabled: false;
   };
-  secretBackend?: "keyring" | "env" | "session" | "vault";
+  /** De perfiles anteriores: hoy el vencimiento va con cada organización (azure-orgs.json). */
   patLifecycle?: PatLifecycleProfile;
+  /** Lo que puso la persona: Linky no lo cambia. Sin la lista (perfil anterior), todo lo guardado es suyo. */
+  manual?: ProfileField[];
+  /** Última vez que se miró en Azure lo que faltaba. */
+  deducedAt?: string;
+  /** Lo que es de cada organización (proyecto, identidad, etiqueta), por si vuelve a ser la principal. */
+  otherOrgs?: Record<string, { azure: AzureConnectionProfile; responsibility: ResponsibilityProfile; manual: ProfileField[] }>;
 };
 
 export type DayActivity = {

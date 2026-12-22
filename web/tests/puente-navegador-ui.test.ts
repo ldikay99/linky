@@ -77,7 +77,6 @@ async function setup(who: { email: string; marcos: boolean }) {
   const admin = await bootstrapAdmin(a, ADMIN);
   const { user } = await addMember(a, admin, ANA, "Ana Pérez", "203.0.113.13");
   await addMember(a, admin, "luis@empresa.co", "Luis Gómez", "203.0.113.14");
-  for (const email of [ADMIN, ANA, "luis@empresa.co"]) await a.store.updateUser((await a.store.userByEmail(email))!.id, { onboarded: true });
   await admin.req("PUT", "/api/admin/google/bridge", { url: PUBLISHED });
   await a.app.listen({ host: "127.0.0.1", port });
   cleanup.push(() => a.app.close());

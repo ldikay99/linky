@@ -71,7 +71,6 @@ describe("plantillas de automatización (navegador sin ventana)", () => {
     const camila = await addMember(a, admin, "responsable.demo@ejemplo.com", "Camila Restrepo", "203.0.113.41", { role: "lider", teamTag: "CAMILA RESTREPO" });
     const jonathan = await addMember(a, admin, "persona.demo@ejemplo.com", "Jonathan Contreras", "203.0.113.42", { leaderId: camila.user.id });
     for (const m of [camila, jonathan]) {
-      await a.store.updateUser(m.user.id, { onboarded: true });
       await a.store.forgetDevices(m.user.id);
     }
     const errors: string[] = [];
