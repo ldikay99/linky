@@ -138,7 +138,7 @@ const sheet = object(
     totales: tableProps.totales,
     formulas: list(object({ celda: str("Por ejemplo B7 (los datos empiezan en la fila 2)."), formula: str("Como SUM(B2:B6) o B2*C2. Funciones: SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF.") }, ["celda", "formula"])),
     estilos: list(
-      object({ celdas: str("A2:D2, D:D (toda la columna) o varias con comas."), valor: { description: "Solo las celdas que dicen esto; sirve para el color de cada estado.", anyOf: [{ type: "string" }, { type: "number" }] }, fondo: str("Color por nombre o #RRGGBB."), color: str("De la letra; sin él, la que se lee sobre el fondo."), negrita: { type: "boolean" } }, ["celdas"]),
+      object({ celdas: str("Un rango con todo lo de en medio (A2:D2), una columna (D:D) o celdas sueltas con comas (C2,C5)."), valor: { description: "Solo las celdas que dicen esto; sirve para el color de cada estado.", anyOf: [{ type: "string" }, { type: "number" }] }, fondo: str("Color por nombre o #RRGGBB."), color: str("De la letra; sin él, la que se lee sobre el fondo."), negrita: { type: "boolean" } }, ["celdas"]),
       "Colores y negrita de las celdas. Los títulos y la fila de totales ya van resaltados.",
     ),
     graficas: list(sheetChart, "Gráficas de Excel con los datos de la hoja."),
