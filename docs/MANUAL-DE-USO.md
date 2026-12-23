@@ -501,7 +501,7 @@ previa, **Ver** y **Descargar**. La vista previa o [Ver](#ver-un-archivo) abren 
 | Formato | Qué lleva |
 |---|---|
 | Word | Portada opcional, títulos, párrafos con **negrita**, *cursiva* y enlaces, listas, recuadros destacados, tablas y gráficas. Las tablas repiten su encabezado en cada página; las gráficas son de Word: clic derecho, **Editar datos** |
-| Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel ligadas a sus celdas |
+| Excel | Una o más hojas con encabezado fijo y filtros; números, moneda, porcentajes y fechas con su formato real; fórmulas (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, ABS e IF) y gráficas de Excel ligadas a sus celdas; color y negrita por celda, fila, columna o según lo que diga la celda |
 | PowerPoint | Portada, agenda, secciones, columnas, comparaciones, cifras grandes, citas, imagen a toda la lámina, tablas, gráficas y diagramas editables, cierre y notas del orador |
 | PDF | El mismo contenido de Word, con gráficas vectoriales y números de página; una presentación sale lámina por lámina |
 | Texto (txt), Markdown y RTF | El texto con sus tablas; las gráficas van como la tabla de sus datos |
@@ -579,6 +579,7 @@ Súbelos y di qué cambia. Linky toca solo eso: el diseño, las macros y lo dem�
 | «No, una dona», «mejor horizontales», «verde y gris», «sin colores», «más grande» | Cambia la gráfica; los datos siguen igual |
 | «Quita la tabla», «cámbiale el título», «ponla en la segunda hoja» | Cambia esa pieza y deja las demás |
 | «Agrega a Centro con 60 y ordénalo de mayor a menor» | Cambia las filas; los totales, las fórmulas y la gráfica siguen cuadrando |
+| «Los hitos en gris y negrita», «Terminado en verde y En curso en azul» | Colorea esas celdas de la hoja; el color sigue a su fila al agregar, quitar u ordenar |
 | «Agrega un paso antes de aprobar», «en horizontal», «ese en verde», «quita el tercero» | Cambia el diagrama y vuelve a unir las flechas |
 | «Mete este diagrama en el Word», «pon esta foto a la derecha», «fírmalo aquí» | Agrega la pieza donde dices |
 | «Dame solo el diagrama en imagen» | Saca esa pieza aparte |
