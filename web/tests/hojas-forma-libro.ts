@@ -31,6 +31,7 @@ export function lookAt(ref: string): string {
 const allRefs = () => [...Array(9)].flatMap((_, i) => [...COLS].map((c) => `${c}${i + 1}`)).filter((ref) => FORMA[ref] !== undefined || lookAt(ref));
 /** El mismo cronograma, como lo guarda una hoja de Google. */
 export const FORMA_GOOGLE = {
+  merges: ["G1:H1", "I1:J1"],
   data: Array.from({ length: 9 }, (_, i) => [...COLS].map((c) => {
     const v = FORMA[`${c}${i + 1}`];
     return v === undefined ? "" : typeof v === "object" ? ("d" in v ? { fecha: v.d } : `=${v.f}`) : v;

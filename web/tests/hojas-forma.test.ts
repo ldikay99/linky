@@ -70,6 +70,7 @@ describe.each(["excel", "google"] as const)("la forma de la hoja (%s)", (kind) =
   it("lee cómo se ve: hitos grises, totales y qué color lleva cada estado", async () => {
     const { tool } = await setup(kind);
     const r = JSON.parse((await tool("hoja_leer", {})).text);
+    expect(r.columnas).toMatchObject({ C: "Tarea", H: "Noviembre · S4", J: "Diciembre · S4" });
     expect(r.filasDeTotales).toEqual([9]);
     expect(r.colores).toEqual({ columnas: "G–J", valores: { 0: "rojo", 1: "azul", 2: "verde", 3: "amarillo" } });
     expect(r.filas.find((f: { fila: number }) => f.fila === 3).formato).toBe("gris en A–F, negrita");
@@ -82,13 +83,13 @@ describe.each(["excel", "google"] as const)("la forma de la hoja (%s)", (kind) =
     const before = await grid();
     const p = await prepare({
       insertar: [{ antes: 9, filas: [
-        { valores: { A: "1.3", Tarea: "Correos", D: "HU", Tipo: "Hito", B: "100 %", F: "2026-12-21", J: 2 } },
+        { valores: { A: "1.3", Tarea: "Correos", D: "HU", Tipo: "Hito", B: "100 %", F: "2026-12-21", "Diciembre · S4": 2 } },
         { valores: { A: "1.3.1", C: "Validar", D: "Tareas: 2001", E: "Tareas", F: "21/12/2026", J: 2 } },
         { valores: { A: "1.3.2", C: "Enviar", D: "Tarea: 2002", E: "Tareas", F: "2026-12-22", J: 1 } },
       ] }],
     });
     expect(p.siempre).toMatch(/Agrega filas/);
-    expect(p.mostrarAlUsuario.join("\n")).toMatch(/Fila 9: Nivel: 1\.3 · .*S4 \(J\): 2 en verde — formato de la fila 6 \(gris en A–F, negrita\), con sus fórmulas en B/);
+    expect(p.mostrarAlUsuario.join("\n")).toMatch(/Fila 9: Nivel: 1\.3 · .*Diciembre · S4 \(J\): 2 en verde — formato de la fila 6 \(gris en A–F, negrita\), con sus fórmulas en B/);
     expect((await grid()).cell("A9")).toBeUndefined();
     await apply(p);
     const g = await grid();

@@ -119,7 +119,10 @@ export function readTab(s: BookSheet, titulo: string, tab: { encabezado: number;
     const row = rowOf(s, n, merges);
     return !allowed.can(n) && !row.v.every((v) => v === "") ? { n, ajena: true as const } : row;
   });
-  return { titulo, pestana: s.name, zona: "", idioma: "", encabezados: headersOf(s, tab.encabezado), filas, ultima: s.rows, maxima: MAX_ROW, columnas: MAX_COL, hayMas, ...(s.leyenda ? { leyenda: s.leyenda.filter((l) => /^[0-9A-F]{6}$/.test(l.fondo)).slice(0, 300) } : {}) };
+  const up = tab.encabezado - 1;
+  const over = merges.filter((m) => m.f1 === up);
+  const arriba = up > 0 ? Array.from({ length: Math.min(200, widthOf(s)) }, (_, i) => shown(cellAt(s, up, over.find((m) => i + 1 >= m.c1 && i + 1 <= m.c2)?.c1 ?? i + 1))) : [];
+  return { titulo, pestana: s.name, zona: "", idioma: "", arriba, encabezados: headersOf(s, tab.encabezado), filas, ultima: s.rows, maxima: MAX_ROW, columnas: MAX_COL, hayMas, ...(s.leyenda ? { leyenda: s.leyenda.filter((l) => /^[0-9A-F]{6}$/.test(l.fondo)).slice(0, 300) } : {}) };
 }
 
 /** ¿La celda quedó como se aprobó? */

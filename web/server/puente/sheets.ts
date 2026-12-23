@@ -14,7 +14,7 @@ import { expected } from "../errors.js";
 import type { Store, UserRow } from "../store/db.js";
 import type { GoogleTaskRow } from "../store/puente.js";
 import { NATIVE_SHEET, createExcel, expectedIn } from "./excel.js";
-import { arrange, shapeNotes, shapeOf, describe, type CellStyle, type ShapeAsk } from "./filas.js";
+import { arrange, shapeNotes, shapeOf, describe, titlesOf, type CellStyle, type ShapeAsk } from "./filas.js";
 import { newRowLine, type PlanInsert } from "./plan.js";
 import type { Puente } from "./puente.js";
 
@@ -341,7 +341,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       hoja: r.titulo,
       pestana: r.pestana,
       ...(tab.limite.tipo === "filas" ? { soloFilasDe: `${tab.limite.columna} = ${tab.limite.valor}` } : {}),
-      columnas: Object.fromEntries(r.encabezados.flatMap((h, i) => (h.trim() ? [[columnName(i + 1), h]] : []))),
+      columnas: Object.fromEntries(shape.titulos.flatMap((h, i) => (h.trim() ? [[columnName(i + 1), h]] : []))),
       filas: rows.map((x) => ({ fila: x.n, ...Object.fromEntries(x.v.flatMap((v, i) => (v === "" && !x.f[i + 1] ? [] : [[columnName(i + 1), x.t[i + 1] ?? v]]))), ...(Object.keys(x.f).length ? { conFormula: Object.keys(x.f).map((c) => columnName(Number(c))) } : {}), ...(describe(x, shape) ? { formato: describe(x, shape) } : {}) })),
       ...shapeNotes(shape),
       ultimaFila: r.ultima,
@@ -379,7 +379,8 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const file = fileInfo(user, sheet.archivo, signal);
     const r = q.leida ?? await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f), ...anchors])] }, signal);
     const rows = new Map(r.filas.map((x) => [x.n, x]));
-    const header = (c: number) => r.encabezados[c - 1]?.trim() ?? "";
+    const titles = titlesOf(r);
+    const header = (c: number) => titles[c - 1]?.trim() ?? "";
     const { limite } = tab;
     // Compartida solo para ver o con celdas protegidas: se dice antes de mostrar una tarjeta que no se podría cumplir.
     const info = await file;
@@ -432,7 +433,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
         if ((n <= tab.encabezado && !(q.lineas && n === tab.encabezado)) || (n > tab.encabezado && (!row || "ajena" in row))) throw expected(`La fila ${n} no es tuya: no se agregan filas ahí.`, 403);
       }
       if (q.lineas) continue;
-      const lines = x.filas.map((y) => newRowLine(y, r.encabezados));
+      const lines = x.filas.map((y) => newRowLine(y, titles));
       resumen.push(`${x.filas.length === 1 ? "Fila nueva" : `${x.filas.length} filas nuevas`} después de la ${x.despues}, con el formato y las fórmulas de la ${[...new Set(x.filas.map((y) => y.como))].join(" y la ")}: ${lines.join(" | ")}`);
     }
     for (const f of [...borrar, ...estilos.map((x) => x.f)]) {

@@ -446,6 +446,16 @@ function encabezados_(hoja, encabezado) {
   return encabezado ? hoja.getRange(encabezado, 1, 1, Math.min(MAX_COLUMNAS, Math.max(1, hoja.getLastColumn()))).getDisplayValues()[0] : [];
 }
 
+/** La fila de encima de los títulos (los meses sobre las semanas): lo de una celda combinada vale para todas sus columnas. */
+function arriba_(hoja, encabezado, zona) {
+  if (!(encabezado > 1)) return [];
+  var d = leer_(hoja, encabezado - 1, 1, zona);
+  return d.textos[0].map(function (texto, i) {
+    var m = d.combinadas[(encabezado - 1) + ':' + (i + 1)];
+    return m && m.f === encabezado - 1 ? d.textos[0][m.c - 1] : texto;
+  });
+}
+
 /**
  * Qué filas puede tocar la persona. `limite`: { tipo: 'todo' } o { tipo: 'filas', columna, valor } (las que en esa columna
  * tienen su valor; en una celda combinada vale el de la primera).
@@ -510,7 +520,7 @@ function hojaLeer_(t) {
       filas.push(fila);
     }
   });
-  return { leyenda: leyenda_(hoja), protegidas: t.filas ? protegidas_(hoja) : undefined, titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
+  return { arriba: arriba_(hoja, t.encabezado, zona), leyenda: leyenda_(hoja), protegidas: t.filas ? protegidas_(hoja) : undefined, titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
 }
 
 /** Cómo se ve una celda: su fondo («B7B7B7») y «*» si va en negrita. Blanco y sin negrita: nada. */

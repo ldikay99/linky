@@ -50,7 +50,18 @@ function mode<T>(list: T[], key: (x: T) => string): string | undefined {
 }
 const isCode = (v: unknown) => (typeof v === "number" && Number.isInteger(v) && Math.abs(v) < 100) || (typeof v === "string" && v.trim().length > 0 && v.trim().length <= 3);
 
-export function shapeOf(r: Pick<SheetRead, "filas" | "encabezados" | "pestana" | "ultima" | "leyenda">, encabezado: number): Shape {
+const UNDER = " · ";
+/**
+ * Los títulos como los lee una persona: «Diciembre · S4» cuando encima hay grupos (los meses sobre las semanas). Un solo texto arriba
+ * es el nombre de la tabla, no un grupo.
+ */
+export function titlesOf(r: Pick<SheetRead, "encabezados" | "arriba">): string[] {
+  const up = (r.arriba ?? []).map((x) => x.trim());
+  if (new Set(up.filter(Boolean)).size < 2) return r.encabezados;
+  return r.encabezados.map((h, i) => (h.trim() && up[i] && up[i] !== h.trim() ? `${up[i]}${UNDER}${h.trim()}` : h));
+}
+
+export function shapeOf(r: Pick<SheetRead, "filas" | "encabezados" | "arriba" | "pestana" | "ultima" | "leyenda">, encabezado: number): Shape {
   const filas = r.filas.filter((x): x is Row => "h" in x && x.n > encabezado).sort((a, b) => a.n - b.n);
   const data = filas.filter((x) => !isBlank(x));
   const spans = (x: Row) => Object.values(x.f).flatMap((f) => boxes(f, r.pestana)).filter((b) => b.sheet === r.pestana && b.r0 !== null && b.r1 !== null) as Array<{ r0: number; r1: number }>;
@@ -102,7 +113,7 @@ export function shapeOf(r: Pick<SheetRead, "filas" | "encabezados" | "pestana" |
   for (const [v, list] of byValue) colores.set(v, mode(list, (x) => x)!);
   if (codigos.size) for (const l of ranges) if (l.a && l.b && [...codigos].some((c) => c >= l.a!.c && c <= l.b!.c)) colores.set(l.valor, l.fondo);
 
-  return { filas, por: new Map(filas.map((x) => [x.n, x])), titulos: r.encabezados, pestana: r.pestana, totales, grupos, codigos, colores, seVe, ultima: data.at(-1)?.n ?? encabezado };
+  return { filas, por: new Map(filas.map((x) => [x.n, x])), titulos: titlesOf(r), pestana: r.pestana, totales, grupos, codigos, colores, seVe, ultima: data.at(-1)?.n ?? encabezado };
 }
 
 /** El nombre de un color, para decirlo sin códigos. */
@@ -247,7 +258,8 @@ export function typedLike(c: number, v: unknown, near: number, s: Shape, parse: 
 /** La columna que dice `name`: su letra o su título. Un título repetido (las semanas de cada mes) no dice cuál es. */
 export function columnOf(name: string, titulos: string[], max: number): number {
   const t = name.trim();
-  const hits = titulos.flatMap((x, i) => (x.trim() && plain(x) === plain(t) ? [i + 1] : []));
+  const same = (x: string) => plain(x) === plain(t) || (x.includes(UNDER) && plain(x.slice(x.indexOf(UNDER) + UNDER.length)) === plain(t));
+  const hits = titulos.flatMap((x, i) => (x.trim() && same(x) ? [i + 1] : []));
   if (hits.length === 1) return hits[0];
   if (hits.length > 1) throw expected(`Hay varias columnas «${t}» (${hits.map(columnName).join(", ")}): usa la letra.`, 400);
   const at = /^[A-Za-z]{1,3}$/.test(t) ? parseCell(`${t}1`) : null;
