@@ -6,10 +6,11 @@
 import { randomBytes } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { APICallError } from "ai";
 import { MockTranscriptionModelV4 } from "ai/test";
 import type { TranscriptionModelV4CallOptions } from "@ai-sdk/provider";
 import { afterEach, describe, expect, it } from "vitest";
-import { DICTATION_PROMPT } from "../shared/dictation.js";
+import { DICTATION_PROMPT, STT_CODE } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import { LIMITS } from "../shared/schemas.js";
 import type { Ai } from "../server/ai/providers.js";
@@ -102,11 +103,23 @@ describe("POST /api/transcribe", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it("la falla del transcriptor sale como 502 con su código: su 400 o 401 no se confunde con el audio ni con la sesión", async () => {
+    for (const statusCode of [400, 401, 403, undefined]) {
+      const { send } = await web(() => {
+        throw new APICallError({ message: "llave inválida", url: "http://proveedor.prueba", requestBodyValues: {}, statusCode, isRetryable: false });
+      });
+      const r = await send(WEBM);
+      expect(r.statusCode, String(statusCode)).toBe(502);
+      expect(r.json()).toEqual({ error: MSG.sttProvider, code: STT_CODE.provider });
+    }
+  });
+
   it("respeta el límite de 30 trozos por minuto", async () => {
     const { send } = await web();
     for (let i = 0; i < 30; i++) expect((await send(WEBM)).statusCode).toBe(200);
     const r = await send(WEBM);
     expect(r.statusCode).toBe(429);
-    expect(r.json().error).toBe(MSG.tooMany);
+    expect(r.json()).toEqual({ error: MSG.tooMany });
+    expect(Number(r.headers["retry-after"])).toBeGreaterThan(0);
   }, 120_000);
 });

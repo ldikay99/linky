@@ -26,6 +26,8 @@ export class ApiError extends Error {
     message: string,
     readonly status: number,
     readonly code?: string,
+    /** Segundos que el servidor pide esperar antes de repetir (429 y 503). */
+    readonly retryAfter?: number,
   ) {
     super(message);
   }
@@ -385,8 +387,10 @@ export async function transcribe(audio: Blob, context = "", signal?: AbortSignal
   form.append("audio", audio, `dictado.${ext}`);
   const res = await send("POST", "/api/transcribe", { body: form, signal });
   const data = (await res.json().catch(() => ({}))) as { text?: string } & ErrorBody;
-  if (!res.ok) throw new ApiError(data.error ?? MSG.sttUnavailable, res.status);
-  return data.text ?? "";
+  if (!res.ok) throw new ApiError(data.error ?? MSG.sttUnavailable, res.status, data.code, Number(res.headers.get("retry-after")) || undefined);
+  // Respuesta cortada a la mitad o de un proxy: sin el texto, el trozo no se da por transcrito.
+  if (typeof data.text !== "string") throw new ApiError(MSG.network, 0);
+  return data.text;
 }
 
 /** Lee una respuesta SSE; cada evento llega a onEvent. Devuelve si el servidor la cerró completa (evento «done»). */

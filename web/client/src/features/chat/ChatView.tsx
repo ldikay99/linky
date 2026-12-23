@@ -166,7 +166,7 @@ export function ChatView({ chat, session, onOpenFile, onAction, sidebarCollapsed
             <span className="waiting__go">Ver</span>
           </button>
         )}
-        <Composer mode={session.user.permissionMode} onMode={onMode} ref={composer} busy={chat.busy} onSend={chat.send} onStop={chat.stop} stt={session.stt} maxUploadMb={session.maxUploadMb} onOpen={(a) => onOpenFile(a, [a])} placeholder="Escribe o dicta lo que hiciste…" />
+        <Composer mode={session.user.permissionMode} onMode={onMode} ref={composer} owner={session.user.id} chatId={chat.activeId} visit={chat.visit} busy={chat.busy} onSend={chat.send} onStop={chat.stop} stt={session.stt} maxUploadMb={session.maxUploadMb} onOpen={(a) => onOpenFile(a, [a])} placeholder="Escribe o dicta lo que hiciste…" />
       </div>
 
       <div className={`dropzone ${dragging ? "is-active" : ""}`} aria-hidden={!dragging}>

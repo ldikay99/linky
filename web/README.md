@@ -431,6 +431,24 @@ pisar lo escrito. `Esc` cancela, **Listo** termina y `Enter` envía cuando termi
   dictado, la misma sesión sigue con él sin cortar ni perder lo dicho (lo avisa una vez). El audio no se guarda en disco ni
   en registros.
 
+Si el servidor se cae, se reinicia, no responde o falla la red, el dictado del servidor sigue grabando:
+
+| Qué pasa | Qué hace el dictado |
+| --- | --- |
+| Sin red, sin respuesta en 40 s, 408, 425 o 5xx | Los trozos esperan en orden y se prueba con uno, cada 1 a 15 s (cada minuto tras 5 minutos), hasta que responda |
+| 429 | Espera lo que pide el servidor |
+| Sesión vencida | Espera a que la persona entre de nuevo; si entra otra, se borra |
+| Audio rechazado (400, 413, 415), dictado apagado o sin consumo del día | No insiste: lo dice y ofrece **Reintentar** o **Dejar así** |
+| Se cierra el micrófono | Se detiene y transcribe lo dicho hasta ahí |
+
+- La barra del dictado dice qué pasa y cuántas partes faltan. Un mensaje enviado con partes pendientes sale al completarse;
+  si alguna falla, no sale.
+- Al cambiar de chat o de página el dictado se detiene y lo pendiente queda en el chat donde se dijo.
+- El audio pendiente vive solo en la memoria de la página, hasta 16 MB (más de una hora hablando): al llenarse se cierra el
+  micrófono. Cerrar la pestaña lo borra y el navegador pregunta antes.
+
+La fila de trozos está en `client/src/features/chat/dictationQueue.ts`; lo que espera fuera de su cuadro, en `dictationStore.ts`.
+
 Lógica común (pulido, unión de trozos, cortes) en `shared/dictation.ts`: muletillas y repeticiones fuera, «punto y
 aparte» y «nueva línea», mayúsculas y nombres como Azure, DevOps, HU, Task y Ripor.
 

@@ -3,18 +3,21 @@
  * - "browser": reconocimiento del navegador en español, continuo y con texto provisional; si el navegador lo corta
  *   (silencio largo, ~1 minuto de uso) se reanuda solo sin perder lo dicho.
  * - "server": graba y corta el audio en las pausas (shared/dictation.ts › Segmenter); cada trozo se transcribe en
- *   cuanto se cierra, en paralelo, y el texto se agrega en orden. El audio solo vive en memoria. Si el servidor no puede
- *   transcribir (sus proveedores fallan), la misma sesión sigue con el dictado del navegador sin perder lo ya dictado.
+ *   cuanto se cierra y el texto se agrega en orden. Si el servidor no responde se sigue grabando y los trozos esperan en
+ *   memoria (dictationQueue.ts). Si responde que no puede transcribir (sus proveedores fallan), la misma sesión sigue con
+ *   el dictado del navegador y lo pendiente entra en su lugar cuando se pueda.
  *
  * El hook entrega lo dictado desde el último `rebase()` como (final, provisional); el cuadro decide dónde va.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CONTEXT_CHARS, DICTATION_LANGS, Segmenter, afterServerFailure, joinSegments } from "../../../../shared/dictation";
+import { useCallback, useMemo, useRef, useState } from "react";
+import { DICTATION_LANGS, STT_CODE, Segmenter, joinSegments, type DictationFailure } from "../../../../shared/dictation";
 import { MSG } from "../../../../shared/messages";
-import { ApiError, transcribe } from "../../api";
+import type { DictationProblem, DictationQueue } from "./dictationQueue";
+import { heldFull, newQueue } from "./dictationStore";
 
 type Mode = "server" | "browser";
-export type VoiceState = "idle" | "listening" | "processing";
+/** "failed": ya no se graba ni queda nada en camino, pero hay trozos que no se pudieron transcribir. */
+export type VoiceState = "idle" | "listening" | "processing" | "failed";
 
 type Result = ArrayLike<{ transcript: string }> & { isFinal: boolean };
 type Recognition = {
@@ -72,35 +75,22 @@ function speechError(code: string): string {
   return MSG.sttUnavailable;
 }
 
-const wait = (ms: number, signal: AbortSignal) =>
-  new Promise<void>((resolve, reject) => {
-    if (signal.aborted) return reject(new DOMException("aborted", "AbortError"));
-    const t = setTimeout(resolve, ms);
-    signal.addEventListener("abort", () => (clearTimeout(t), reject(new DOMException("aborted", "AbortError"))), { once: true });
-  });
-
-/** Transcribe un trozo; ante límite por minuto o red caída reintenta un par de veces con espera. */
-async function transcribeChunk(audio: Blob, context: string, signal: AbortSignal): Promise<string> {
-  for (let attempt = 0; ; attempt++) {
-    try {
-      return await transcribe(audio, context, signal);
-    } catch (e) {
-      const retry = e instanceof ApiError && (e.status === 429 || e.status === 0) && attempt < 2;
-      if (!retry) throw e;
-      await wait(1_500 * (attempt + 1), signal);
-    }
-  }
-}
-
-type Chunk = { rec: MediaRecorder; keep: boolean };
+type Chunk = {
+  rec: MediaRecorder;
+  /** Entrega el audio a su lugar en la fila (null: no traía voz). */
+  fill: (audio: Blob | null) => void;
+  /** Vale la pena transcribirlo; sin decidir, lo cerró el navegador. */
+  keep?: boolean;
+};
 
 /** Una sesión de dictado. Cada callback comprueba que su sesión siga siendo la actual. */
 type Session = {
   live: boolean;
-  finals: string;
+  queue: DictationQueue;
+  /** Texto de la fila ya entregado al cuadro. */
+  shown: string;
   interim: string;
   activity: number;
-  abort: AbortController;
   stream?: MediaStream;
   ctx?: AudioContext;
   timers: number[];
@@ -114,9 +104,10 @@ type Session = {
   // servidor
   chunk?: Chunk;
   segmenter?: Segmenter;
-  chain: Promise<void>;
-  pending: number;
-  errShown: boolean;
+  /** Siguió con el dictado del navegador; "failed": tampoco sirvió y no se vuelve a probar. */
+  fallback?: "on" | "failed";
+  /** Un aviso por sesión, no uno por trozo. */
+  told: boolean;
 };
 
 export function useVoice(
@@ -132,24 +123,54 @@ export function useVoice(
 ) {
   const [state, setState] = useState<VoiceState>("idle");
   const [pending, setPending] = useState(0);
+  const [failed, setFailed] = useState(0);
+  const [problem, setProblem] = useState<DictationProblem | null>(null);
   const h = useRef(handlers);
   h.current = handlers;
   const run = useRef<Session | null>(null);
   const support = useMemo(() => voiceSupport(mode), [mode]);
 
-  const emit = (s: Session) => run.current === s && h.current.onText(s.finals, s.interim);
+  const emit = (s: Session) => run.current === s && h.current.onText(s.queue.text(), s.interim);
+
+  /** Suelta el micrófono y el medidor. */
+  const closeMic = (s: Session) => {
+    s.timers.forEach((t) => clearInterval(t));
+    s.timers = [];
+    s.stream?.getTracks().forEach((t) => t.stop());
+    s.stream = undefined;
+    void s.ctx?.close().catch(() => undefined);
+    s.ctx = undefined;
+    if (run.current === s || !run.current) h.current.onLevel(0);
+  };
 
   const finish = useCallback((s: Session) => {
     if (run.current !== s) return;
     run.current = null;
     s.live = false;
-    s.timers.forEach((t) => clearInterval(t));
-    s.stream?.getTracks().forEach((t) => t.stop());
-    void s.ctx?.close().catch(() => undefined);
-    h.current.onLevel(0);
+    closeMic(s);
+    s.queue.close();
     setPending(0);
+    setFailed(0);
+    setProblem(null);
     setState("idle");
   }, []);
+
+  /** Sin micrófono abierto: termina cuando no queda nada en camino; si algo falló, espera a que la persona decida. */
+  const settle = (s: Session) => {
+    if (run.current !== s || s.live || s.recog || s.chunk) return;
+    if (s.queue.pending) setState("processing");
+    else if (s.queue.failed) setState("failed");
+    else finish(s);
+  };
+
+  /** Cierra el trozo en curso; su audio llega un instante después y ya tiene su lugar en la fila. */
+  const closeChunk = (s: Session) => {
+    const c = s.chunk;
+    if (c?.rec.state !== "recording") return;
+    c.keep ??= !!s.segmenter?.hadSpeech;
+    if (!c.keep) c.fill(null);
+    c.rec.stop();
+  };
 
   /** Medidor (y, en modo servidor, el detector de pausas). Corre con intervalo: sigue aunque la pestaña no se vea. */
   const meter = (s: Session, stream: MediaStream, onFrame?: (rms: number, now: number) => void) => {
@@ -174,17 +195,17 @@ export function useVoice(
     );
   };
 
-  const fail = useCallback(
-    (s: Session, message: string) => {
-      if (run.current !== s) return;
-      h.current.onError(message);
-      s.abort.abort();
-      s.recog?.abort();
-      if (s.chunk?.rec.state === "recording") s.chunk.rec.stop();
-      finish(s);
-    },
-    [finish],
-  );
+  /** El micrófono o el reconocimiento fallaron: se deja de escuchar, pero lo ya dicho sigue su curso. */
+  const fail = useCallback((s: Session, message: string) => {
+    if (run.current !== s) return;
+    h.current.onError(message);
+    s.live = false;
+    s.recog?.abort();
+    s.recog = undefined;
+    closeChunk(s);
+    if (!s.chunk) closeMic(s);
+    settle(s);
+  }, []);
 
   const stop = useCallback(() => {
     const s = run.current;
@@ -192,36 +213,55 @@ export function useVoice(
     s.live = false;
     if (s.recog) {
       // Lo provisional que la persona ya vio se queda; lo que llegue después de detener no se inserta.
-      if (s.interim) {
-        s.finals = joinSegments(s.finals, s.interim);
-        s.interim = "";
-        emit(s);
-      }
+      keepInterim(s);
       s.recog.stop();
-      s.timers.push(window.setTimeout(() => (s.recog?.abort(), finish(s)), 1_500));
+      s.timers.push(
+        window.setTimeout(() => {
+          s.recog?.abort();
+          s.recog = undefined;
+          closeMic(s);
+          settle(s);
+        }, 1_500),
+      );
       return;
     }
     // Servidor: se cierra el último trozo y se espera a que terminen los que van en camino.
     setState("processing");
-    s.timers.forEach((t) => clearInterval(t));
-    h.current.onLevel(0);
-    const c = s.chunk;
-    if (c && c.rec.state === "recording") {
-      c.keep = !!s.segmenter?.hadSpeech;
-      c.rec.stop();
-    } else settle(s);
-  }, [finish]);
+    closeChunk(s);
+    if (!s.chunk) closeMic(s);
+    settle(s);
+  }, []);
 
-  /** Servidor: termina cuando no queda grabación ni transcripción pendiente. */
-  const settle = (s: Session) => {
-    if (run.current === s && !s.live && !s.chunk && s.pending === 0) finish(s);
+  const keepInterim = (s: Session) => {
+    if (!s.interim) return;
+    const t = s.interim;
+    s.interim = "";
+    s.queue.append(t);
   };
+
+  /** Deja de escuchar y entrega lo dictado con lo que falte por transcribir, para que siga sin este cuadro (null: no hay nada). */
+  const detach = useCallback((): DictationQueue | null => {
+    const s = run.current;
+    if (!s) return null;
+    s.live = false;
+    s.queue.listen(null);
+    keepInterim(s);
+    run.current = null;
+    s.recog?.abort();
+    closeChunk(s);
+    if (!s.chunk) closeMic(s);
+    setPending(0);
+    setFailed(0);
+    setProblem(null);
+    setState("idle");
+    if (!s.queue.empty) return s.queue;
+    s.queue.close();
+    return null;
+  }, []);
 
   const cancel = useCallback(() => {
     const s = run.current;
     if (!s) return;
-    s.finals = s.interim = "";
-    s.abort.abort();
     s.recog?.abort();
     if (s.chunk) {
       s.chunk.keep = false;
@@ -230,18 +270,62 @@ export function useVoice(
     finish(s);
   }, [finish]);
 
+  /** Se queda con el texto que hay y suelta lo que falta. */
+  const keep = useCallback(() => {
+    const s = run.current;
+    if (s && !s.live) s.queue.drop();
+  }, []);
+
+  const retry = useCallback(() => {
+    const s = run.current;
+    if (!s) return;
+    s.told = false;
+    s.queue.retry();
+  }, []);
+
   /** La persona editó el texto: desde aquí solo cuenta lo que se dicte después. */
   const rebase = useCallback(() => {
     const s = run.current;
     if (!s) return;
-    s.finals = s.interim = "";
+    s.queue.rebase();
+    s.shown = s.interim = "";
     // La frase en curso del navegador también se descarta: la persona ya decidió qué texto queda.
     s.base = s.committed = Math.max(s.seen, s.committed, s.base);
   }, []);
 
-  useEffect(() => () => cancel(), [cancel]);
+  const newSession = (queue = newQueue()): Session => {
+    const s: Session = { live: true, queue, shown: "", interim: "", activity: Date.now(), timers: [], base: 0, committed: 0, seen: 0, restarts: 0, lang: 0, told: false };
+    queue.listen({
+      onChange: () => {
+        if (run.current !== s) return;
+        const text = queue.text();
+        if (text !== s.shown) {
+          s.shown = text;
+          emit(s);
+        }
+        setPending(queue.waiting);
+        setFailed(queue.failed);
+        setProblem(queue.problem);
+        settle(s);
+      },
+      onFailure: (kind, e) => run.current === s && onFailure(s, kind, e),
+    });
+    return s;
+  };
 
-  const newSession = (): Session => ({ live: true, finals: "", interim: "", activity: Date.now(), abort: new AbortController(), timers: [], base: 0, committed: 0, seen: 0, restarts: 0, lang: 0, chain: Promise.resolve(), pending: 0, errShown: false });
+  /** Lo que el servidor no pudo transcribir ya quedó guardado en la fila: aquí se decide si se sigue escuchando y cómo. */
+  const onFailure = (s: Session, kind: DictationFailure, e: Error & { status?: number; code?: string }) => {
+    if (kind === "session") return stop();
+    if (kind === "wait" && e.code !== STT_CODE.provider) return;
+    if (kind !== "reject" && e.status !== 403 && s.live && !s.recog && !s.fallback && recognitionCtor()) return toBrowser(s);
+    if (kind === "wait") return;
+    if (!s.told) {
+      s.told = true;
+      h.current.onError(e.message || MSG.sttUnavailable);
+    }
+    // El servidor no va a transcribir: seguir grabando solo juntaría audio que nadie lee.
+    if (kind === "off" && !s.recog) stop();
+  };
 
   const watchIdle = (s: Session) =>
     s.timers.push(
@@ -255,6 +339,17 @@ export function useVoice(
 
   const startBrowser = (s: Session) => {
     const R = recognitionCtor()!;
+    /** Si se llegó aquí porque el servidor no transcribía, se vuelve a grabar: lo dicho espera y no se pierde. */
+    const broken = (message: string) => {
+      if (run.current !== s || !s.live || !s.fallback) return fail(s, message);
+      s.fallback = "failed";
+      const r = s.recog;
+      s.recog = undefined;
+      r?.abort();
+      closeMic(s);
+      s.interim = "";
+      void startServer(s);
+    };
     const launch = () => {
       const r = new R();
       r.lang = DICTATION_LANGS[s.lang];
@@ -270,17 +365,19 @@ export function useVoice(
         s.activity = Date.now();
         s.seen = e.results.length;
         let interim = "";
+        let finals = "";
         for (let i = Math.max(e.resultIndex, s.base); i < e.results.length; i++) {
           const res = e.results[i];
           const t = res[0]?.transcript ?? "";
           if (res.isFinal) {
             if (i >= s.committed) {
-              s.finals = joinSegments(s.finals, t);
               s.committed = i + 1;
+              finals = joinSegments(finals, t);
             }
           } else interim += ` ${t}`;
         }
         s.interim = interim.replace(/\s+/g, " ").trim();
+        if (finals) s.queue.append(finals);
         emit(s);
       };
       r.onerror = (e) => {
@@ -289,23 +386,24 @@ export function useVoice(
           s.lang++; // se reintenta con la siguiente variante de español al terminar
           return;
         }
-        fail(s, speechError(e.error));
+        broken(speechError(e.error));
       };
       r.onend = () => {
         if (run.current !== s) return;
-        if (s.interim) {
-          s.finals = joinSegments(s.finals, s.interim);
-          s.interim = "";
-          emit(s);
+        if (s.recog !== r) return;
+        keepInterim(s);
+        if (!s.live) {
+          s.recog = undefined;
+          closeMic(s);
+          return settle(s);
         }
-        if (!s.live) return finish(s);
         // El navegador corta tras un silencio o cerca del minuto: se reanuda. Si corta sin oír nada una y otra vez, se para.
         s.restarts = !heard && Date.now() - startedAt < 1_500 ? s.restarts + 1 : 0;
-        if (s.restarts > 4) return fail(s, MSG.sttUnavailable);
+        if (s.restarts > 4) return broken(MSG.sttUnavailable);
         try {
           launch();
         } catch {
-          fail(s, MSG.sttUnavailable);
+          broken(MSG.sttUnavailable);
         }
       };
       s.recog = r;
@@ -314,14 +412,14 @@ export function useVoice(
     try {
       launch(); // primero el reconocimiento: así no se pierde el inicio de la frase
     } catch (e) {
-      return fail(s, micError(e));
+      return broken(micError(e));
     }
     watchIdle(s);
     // El medidor se abre en paralelo y no retrasa el reconocimiento; sin medidor el dictado sigue igual.
     navigator.mediaDevices
       .getUserMedia(AUDIO)
       .then((stream) => {
-        if (run.current !== s) return stream.getTracks().forEach((t) => t.stop());
+        if (run.current !== s || !s.live || !s.recog) return stream.getTracks().forEach((t) => t.stop());
         s.stream = stream;
         meter(s, stream);
       })
@@ -330,20 +428,10 @@ export function useVoice(
 
   /** El servidor no transcribe: se deja de grabar y la misma sesión sigue con el reconocimiento del navegador. */
   const toBrowser = (s: Session) => {
-    if (run.current !== s || s.recog) return;
-    s.timers.forEach((t) => clearInterval(t));
-    s.timers = [];
-    const c = s.chunk;
+    s.fallback = "on";
+    closeChunk(s); // la frase que iba a la mitad también espera en la fila
     s.chunk = undefined;
-    s.segmenter = undefined;
-    if (c && c.rec.state === "recording") {
-      c.keep = false;
-      c.rec.stop();
-    }
-    s.stream?.getTracks().forEach((t) => t.stop());
-    s.stream = undefined;
-    void s.ctx?.close().catch(() => undefined);
-    s.ctx = undefined;
+    closeMic(s);
     s.activity = Date.now();
     h.current.onInfo(MSG.sttFallback);
     startBrowser(s);
@@ -360,46 +448,25 @@ export function useVoice(
     s.stream = stream;
     const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"].find((t) => MediaRecorder.isTypeSupported(t));
 
-    const send = (audio: Blob) => {
-      s.pending++;
-      setPending(s.pending);
-      const job = transcribeChunk(audio, s.finals.slice(-CONTEXT_CHARS), s.abort.signal);
-      job.catch(() => undefined); // se atiende en orden abajo
-      s.chain = s.chain.then(async () => {
-        try {
-          const text = await job;
-          if (run.current === s && text) {
-            s.finals = joinSegments(s.finals, text);
-            emit(s);
-          }
-        } catch (e) {
-          if (run.current !== s || s.abort.signal.aborted) return;
-          const next = afterServerFailure(e instanceof ApiError ? e.status : null, Boolean(recognitionCtor()));
-          if (next === "stop") return fail(s, (e as Error).message || MSG.sttUnavailable);
-          if (next === "browser" && s.live && !s.recog) return toBrowser(s);
-          if (!s.errShown) {
-            s.errShown = true; // un aviso por sesión, no uno por trozo
-            h.current.onError((e as Error).message || MSG.sttUnavailable);
-          }
-        } finally {
-          s.pending = Math.max(0, s.pending - 1);
-          if (run.current === s) setPending(s.pending);
-          settle(s);
-        }
-      });
-    };
-
     const record = () => {
       const rec = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 32_000 });
-      const chunk: Chunk = { rec, keep: false };
       const parts: Blob[] = [];
       rec.ondataavailable = (e) => e.data.size && parts.push(e.data);
       rec.onstop = () => {
-        if (s.chunk === chunk) s.chunk = undefined;
-        if (run.current === s && chunk.keep && parts.length) send(new Blob(parts, { type: rec.mimeType || mimeType || "audio/webm" }));
+        const current = s.chunk === chunk;
+        if (current) s.chunk = undefined;
+        // Nadie pidió cerrarlo: se desconectó el micrófono o se quitó el permiso.
+        const lost = chunk.keep === undefined;
+        chunk.fill((chunk.keep ?? seg.hadSpeech) ? new Blob(parts, { type: rec.mimeType || mimeType || "audio/webm" }) : null);
+        if (lost && run.current === s && s.live && current) {
+          s.live = false;
+          h.current.onError(MSG.sttMicLost);
+        }
+        if (current && !s.live) closeMic(s);
         settle(s);
       };
       rec.start();
+      const chunk: Chunk = { rec, fill: s.queue.reserve() };
       s.chunk = chunk;
     };
 
@@ -415,7 +482,12 @@ export function useVoice(
         if (!verdict || !s.chunk) return;
         // Corte en la pausa: se cierra este trozo y el siguiente empieza ya mismo sobre el mismo micrófono.
         s.chunk.keep = verdict === "cut";
-        s.chunk.rec.stop();
+        if (s.chunk.rec.state === "recording") s.chunk.rec.stop();
+        if (heldFull()) {
+          h.current.onInfo(MSG.sttFull);
+          s.chunk = undefined;
+          return stop();
+        }
         record();
       });
     } catch (e) {
@@ -434,5 +506,19 @@ export function useVoice(
     else void startServer(s);
   }, [mode, support]);
 
-  return { state, pending, supported: support.ok, unsupportedReason: support.ok ? null : support.reason, start, stop, cancel, rebase };
+  /** Retoma un dictado que quedó pendiente en este chat: ya no se graba, se espera lo que falta. false: ya estaba completo. */
+  const attach = useCallback((queue: DictationQueue): boolean => {
+    const s = newSession(queue);
+    s.live = false;
+    run.current = s;
+    s.shown = queue.text();
+    emit(s);
+    setPending(queue.waiting);
+    setFailed(queue.failed);
+    setProblem(queue.problem);
+    settle(s);
+    return run.current === s;
+  }, []);
+
+  return { state, pending, failed, problem, keep, retry, detach, attach, supported: support.ok, unsupportedReason: support.ok ? null : support.reason, start, stop, cancel, rebase };
 }

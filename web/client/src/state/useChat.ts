@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Attachment, ConversationSummary, EvidenceEdit, StreamEvent, UiMessage } from "../../../shared/protocol";
 import { MSG } from "../../../shared/messages";
 import { ApiError, api, followChat, stream } from "../api";
+import { forgetDictations } from "../features/chat/dictationStore";
 import { applyEvent } from "./chatEvents";
 import { isChatPath } from "./route";
 
@@ -39,6 +40,8 @@ export function useChat(onError: (message: string) => void) {
   /** Terminaron mientras la persona miraba otro chat. */
   const [unseen, setUnseen] = useState<ReadonlySet<string>>(new Set());
   const activeRef = useRef<string | null>(activeId);
+  /** Sube al abrir un chat; no cuando un chat nuevo recibe su id. */
+  const [visit, setVisit] = useState(0);
   const viewing = useRef<Viewing | null>(null);
   const workingRef = useRef(working);
   workingRef.current = working;
@@ -171,6 +174,7 @@ export function useChat(onError: (message: string) => void) {
     async (id: string | null) => {
       leave();
       activate(id);
+      setVisit((n) => n + 1);
       setMessages([]);
       if (!id) {
         setLoading(false);
@@ -247,6 +251,7 @@ export function useChat(onError: (message: string) => void) {
     async (text: string) => {
       leave();
       activate(null);
+      setVisit((n) => n + 1);
       setMessages([]);
       await send(text, []);
     },
@@ -302,7 +307,7 @@ export function useChat(onError: (message: string) => void) {
       setConversations((cs) => cs.filter((c) => c.id !== id));
       setWorking((s) => without(s, id));
       if (activeRef.current === id) void open(null);
-      await api.remove(id).catch((e: Error) => onError(e.message));
+      await api.remove(id).then(() => forgetDictations(id), (e: Error) => onError(e.message));
       void refreshList();
     },
     [onError, open, refreshList],
@@ -312,13 +317,15 @@ export function useChat(onError: (message: string) => void) {
   const clearAll = useCallback(async () => {
     leave();
     activate(null);
+    setVisit((n) => n + 1);
     setMessages([]);
     setUnseen(new Set());
     await refreshList();
+    forgetDictations(); // al final: el dictado del chat abierto se guarda al salir de él
   }, [activate, leave, refreshList]);
 
   return useMemo(
-    () => ({ conversations, activeId, messages, busy, loading, working, unseen, open, send, ask, decide, editEvidence, stop, rename, remove, clearAll }),
-    [conversations, activeId, messages, busy, loading, working, unseen, open, send, ask, decide, editEvidence, stop, rename, remove, clearAll],
+    () => ({ conversations, activeId, visit, messages, busy, loading, working, unseen, open, send, ask, decide, editEvidence, stop, rename, remove, clearAll }),
+    [conversations, activeId, visit, messages, busy, loading, working, unseen, open, send, ask, decide, editEvidence, stop, rename, remove, clearAll],
   );
 }
