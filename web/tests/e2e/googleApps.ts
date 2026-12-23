@@ -9,8 +9,8 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUENTE = path.resolve(HERE, "../../../google/puente/Puente.gs");
 export const LINKY = "https://linky.prueba.co";
 
-export type SheetSeed = { gid: number; name: string; data?: unknown[][]; merges?: string[]; reject?: Record<string, unknown[]>; locked?: string[]; formats?: unknown; conditional?: unknown; maxRows?: number; maxCols?: number };
-export type SheetState = { cells: Record<string, unknown>; formats: unknown; conditional: unknown; merges: string[]; sheets: number };
+export type SheetSeed = { gid: number; name: string; data?: unknown[][]; merges?: string[]; reject?: Record<string, unknown[]>; locked?: string[]; /** Cómo se ve cada celda: «fila:columna» → «B7B7B7*». */ looks?: Record<string, string>; formats?: unknown; conditional?: unknown; maxRows?: number; maxCols?: number };
+export type SheetState = { cells: Record<string, unknown>; formats: unknown; conditional: unknown; merges: string[]; sheets: number; looks: Record<string, string> };
 export type GoogleApps = Awaited<ReturnType<typeof startGoogleApps>>;
 
 /** `direct: false`: una dirección a la que Google no llega, con el manifiesto que le corresponde (sin salir a internet ni activadores). */

@@ -306,6 +306,12 @@ Un documento de Linky abre con el archivo tal como lo vas a descargar; **Conteni
 datos de cada gráfica, y aparece solo mientras el archivo termina de llegar. Lo que no se pueda mostrar igual que en su programa (un SmartArt sin dibujo, una imagen EMF, un formato
 antiguo) se dice en una línea arriba, y siempre puedes descargarlo.
 
+### Cambiar una hoja de Drive
+
+Pega el enlace de la hoja o del Excel y pide el cambio: «agrega el hito 1.3 con estas dos tareas antes de los totales», «borra la fila
+165», «pon en verde lo entregado», «la fila 20 con el formato de la 12». Linky conserva cómo se ve tu hoja: el gris de los hitos, el
+color de cada estado y las fórmulas. Antes muestra qué va a quedar; agregar y borrar filas siempre espera tu permiso.
+
 ### Preguntar sobre una hoja
 
 Adjunta el Excel o el CSV y pregunta: «¿Cuánto vendió cada sede en marzo?», «Los diez clientes con más pedidos», «Cruza esta hoja con

@@ -5,6 +5,9 @@
  */
 import { decodeEntities } from "../../files/extract/xml.ts";
 
+/** Las búsquedas de atributos ya armadas: un libro grande pregunta por los mismos cientos de miles de veces. */
+const ATTRS = new Map<string, RegExp>();
+
 export class Node {
   children: Node[] = [];
   parent: Node | null = null;
@@ -29,7 +32,10 @@ export class Node {
     return this.close < 0;
   }
   attr(name: string): string | undefined {
-    const m = new RegExp(`(?:^|\\s)${name.replace(/[.:]/g, "\\$&")}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`).exec(this.attrs);
+    if (!this.attrs) return undefined;
+    let re = ATTRS.get(name);
+    if (!re) ATTRS.set(name, (re = new RegExp(`(?:^|\\s)${name.replace(/[.:]/g, "\\$&")}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`)));
+    const m = re.exec(this.attrs);
     return m ? decodeEntities(m[1] ?? m[2] ?? "") : undefined;
   }
   child(name: string): Node | undefined {

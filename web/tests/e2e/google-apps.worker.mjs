@@ -54,12 +54,13 @@ function save(f, bytes, by) { f.xlsx = Buffer.from(bytes); f.revisions.push({ id
 const ymd = (d) => new Date(d.getTime() - 5 * 3600_000).toISOString();
 
 class Sheet {
-  constructor(book, s) { Object.assign(this, { book, gid: s.gid, name: s.name, rows: s.maxRows ?? 1000, cols: s.maxCols ?? 26, cells: new Map(), merges: s.merges ?? [], reject: s.reject ?? {}, locked: s.locked ?? [], closed: s.closed ?? [], formats: s.formats ?? {}, conditional: s.conditional ?? [] });
+  constructor(book, s) { Object.assign(this, { book, gid: s.gid, name: s.name, rows: s.maxRows ?? 1000, cols: s.maxCols ?? 26, cells: new Map(), merges: s.merges ?? [], reject: s.reject ?? {}, locked: s.locked ?? [], closed: s.closed ?? [], formats: s.formats ?? {}, conditional: s.conditional ?? [], looks: new Map(Object.entries(s.looks ?? {})) });
     (s.data ?? []).forEach((r, i) => r.forEach((v, j) => v !== null && v !== "" && this.put(i + 1, j + 1, v))); }
   put(f, c, v) { this.book.version = (this.book.version ?? 1) + 1; this.cells.set(`${f}:${c}`, typeof v === "string" && v.startsWith("=") ? { formula: v } : { v: typeof v === "object" && v.fecha ? new Date(`${v.fecha}T05:00:00Z`) : v }); }
   raw(f, c) { const x = this.cells.get(`${f}:${c}`); return x ? (x.formula ? this.calc(x.formula) : x.v) : ""; }
   calc(formula) {
     const m = /^=SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/.exec(formula);
+    if (/^=.*\b(COUNTA|COUNTIF|AVERAGEIF)\(/.test(formula)) return 1;
     if (!m) return /^=(TODAY\(\)|[A-Z]+\d+|\d+)$/.test(formula) ? 7 : "#NAME?";
     const [f1, c1] = cellAt(m[1]), [f2, c2] = cellAt(m[2]);
     let n = 0;
@@ -89,11 +90,13 @@ class Sheet {
   /** Como Google: las filas de abajo se corren y las fórmulas que las nombran también (un rango que termina justo antes no crece). */
   insertRows(at, n) {
     this.cells = new Map([...this.cells].map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f >= at ? f + n : f}:${c}`, v.formula ? { formula: shiftRows(v.formula, at, n) } : v]; }));
+    this.looks = new Map([...this.looks].map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f >= at ? f + n : f}:${c}`, v]; }));
     this.rows += n;
   }
   deleteRows(start, n) {
     const last = start + n - 1;
     this.cells = new Map([...this.cells].filter(([k]) => { const f = Number(k.split(":")[0]); return f < start || f > last; }).map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f > last ? f - n : f}:${c}`, v.formula ? { formula: shiftRows(v.formula, start, -n) } : v]; }));
+    this.looks = new Map([...this.looks].filter(([k]) => { const f = Number(k.split(":")[0]); return f < start || f > last; }).map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f > last ? f - n : f}:${c}`, v]; }));
     this.rows -= n;
   }
 }
@@ -106,7 +109,9 @@ const range = (s, f, c, h, w) => {
     getValues: () => grid((x, y) => s.raw(x, y)), getDisplayValues: () => grid((x, y) => s.text(x, y)), getFormulas: () => grid((x, y) => s.cells.get(`${x}:${y}`)?.formula ?? ""),
     getDisplayValue: () => s.text(f, c), getRow: () => f, getColumn: () => c, getNumRows: () => h, getNumColumns: () => w, getA1Notation: () => `${a1(f, c)}:${a1(f + h - 1, c + w - 1)}`,
     getMergedRanges: () => s.merges.map((m) => m.split(":").map(cellAt)).filter(([a, b]) => a[0] < f + h && b[0] >= f && a[1] < c + w && b[1] >= c).map(([a, b]) => range(s, a[0], a[1], b[0] - a[0] + 1, b[1] - a[1] + 1)),
-    copyTo: (dest, type) => { world.formatCopies = [...(world.formatCopies ?? []), { from: f, to: dest.getRow(), type }]; },
+    copyTo: (dest, type) => { world.formatCopies = [...(world.formatCopies ?? []), { from: f, to: dest.getRow(), type }]; for (let i = 0; i < dest.getNumRows(); i++) for (let j = 0; j < dest.getNumColumns(); j++) { const l = s.looks.get(`${f + i}:${c + j}`); const k = `${dest.getRow() + i}:${dest.getColumn() + j}`; l ? s.looks.set(k, l) : s.looks.delete(k); } },
+    getBackgrounds: () => grid((x, y) => `#${(s.looks.get(`${x}:${y}`) ?? "").replace("*", "").toLowerCase() || "ffffff"}`), getFontWeights: () => grid((x, y) => ((s.looks.get(`${x}:${y}`) ?? "").includes("*") ? "bold" : "normal")),
+    setBackground: (v) => { const l = s.looks.get(`${f}:${c}`) ?? ""; s.looks.set(`${f}:${c}`, `${v ? v.slice(1).toUpperCase() : ""}${l.includes("*") ? "*" : ""}`); }, setFontWeight: (v) => { const l = (s.looks.get(`${f}:${c}`) ?? "").replace("*", ""); s.looks.set(`${f}:${c}`, `${l}${v === "bold" ? "*" : ""}`); }, setFontColor: () => {},
     setValue: (v) => { world.writes = (world.writes ?? 0) + 1; world.onWrite?.(s, f, c); s.write(f, c, v); }, setFormula: (v) => { if (/;/.test(v)) throw new Error("Error de análisis de fórmula."); s.write(f, c, v); }, clearContent: () => s.write(f, c, ""),
   };
 };
@@ -114,9 +119,10 @@ const sheetApi = (s) => ({
   insertRowsAfter: (after, n) => { if (world.insertFails) throw new Error("Error de servicio: Hojas de cálculo"); s.insertRows(after + 1, n); },
   deleteRows: (start, n) => s.deleteRows(start, n),
   setName: (name) => { s.name = name; return sheetApi(s); },
-  copyTo: (book) => { const b = book.__b; const gid = Math.max(...b.sheets.map((x) => x.gid)) + 1000; const copy = new Sheet(b, { gid, name: `Copia de ${s.name}`, maxRows: s.rows, maxCols: s.cols, merges: [...s.merges], formats: s.formats, conditional: s.conditional }); copy.cells = new Map([...s.cells].map(([k, v]) => [k, { ...v }])); b.sheets.push(copy); return sheetApi(copy); },
+  copyTo: (book) => { const b = book.__b; const gid = Math.max(...b.sheets.map((x) => x.gid)) + 1000; const copy = new Sheet(b, { gid, name: `Copia de ${s.name}`, maxRows: s.rows, maxCols: s.cols, merges: [...s.merges], formats: s.formats, conditional: s.conditional }); copy.looks = new Map(s.looks); copy.cells = new Map([...s.cells].map(([k, v]) => [k, { ...v }])); b.sheets.push(copy); return sheetApi(copy); },
   // `closed`: zonas que el dueño protegió; `open`: lo que dejó libre dentro.
   getProtections: (type) => (type === "RANGE" ? s.closed : []).map((p) => { const at = (ref) => { const [a, b = a] = ref.split(":").map(cellAt); return range(s, a[0], a[1], b[0] - a[0] + 1, b[1] - a[1] + 1); }; return { isWarningOnly: () => Boolean(p.warn), canEdit: () => false, getRange: () => at(p.at), getUnprotectedRanges: () => (p.open ?? []).map(at) }; }),
+  getConditionalFormatRules: () => s.conditional.filter((r) => r && r.fondo).map((r) => { const [a, b] = r.rango.split(":").map(cellAt); return { getBooleanCondition: () => ({ getCriteriaType: () => "NUMBER_EQUAL_TO", getCriteriaValues: () => [r.valor], getBackground: () => `#${r.fondo.toLowerCase()}` }), getRanges: () => [range(s, a[0], a[1], b[0] - a[0] + 1, b[1] - a[1] + 1)] }; }),
   getSheetId: () => s.gid, getName: () => s.name, getType: () => "GRID", getLastRow: () => s.last(0), getLastColumn: () => s.last(1), getMaxRows: () => s.rows, getMaxColumns: () => s.cols,
   getRange: (f, c, h = 1, w = 1) => { if (f < 1 || c < 1 || f + h - 1 > s.rows || c + w - 1 > s.cols) throw new Error("Las coordenadas del intervalo están fuera de las dimensiones de la hoja."); return range(s, f, c, h, w); },
 });
@@ -343,7 +349,7 @@ const ops = {
   put: ({ id, gid, cell, value }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); s.put(...cellAt(cell), value); if (value === "") s.cells.delete(cellAt(cell).join(":")); },
   insertRow: ({ id, gid, before }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); s.cells = new Map([...s.cells].map(([k, v]) => { const [f, c] = k.split(":").map(Number); return [`${f >= before ? f + 1 : f}:${c}`, v]; })); },
   sheets: ({ id }) => world.files[id].sheets.map((x) => ({ gid: x.gid, name: x.name })),
-  read: ({ id, gid }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); return { cells: Object.fromEntries([...s.cells].map(([k, v]) => [a1(...k.split(":").map(Number)), v.formula ?? (isDate(v.v) ? { fecha: ymd(v.v).slice(0, 10) } : v.v)])), formats: s.formats, conditional: s.conditional, merges: s.merges, sheets: world.files[id].sheets.length }; },
+  read: ({ id, gid }) => { const s = world.files[id].sheets.find((x) => x.gid === gid); return { cells: Object.fromEntries([...s.cells].map(([k, v]) => [a1(...k.split(":").map(Number)), v.formula ?? (isDate(v.v) ? { fecha: ymd(v.v).slice(0, 10) } : v.v)])), formats: s.formats, conditional: s.conditional, merges: s.merges, sheets: world.files[id].sheets.length, looks: Object.fromEntries([...s.looks].filter(([, l]) => l)) }; },
 };
 function p0(email) { person(email).offset = 0; }
 

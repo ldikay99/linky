@@ -7,7 +7,7 @@ import { MSG } from "./messages.js";
 import type { PlanBody, PlanFormat, PlanView } from "./plan.js";
 
 export const PUENTE = {
-  version: 6,
+  version: 7,
   /** Vida del código que lleva a la persona de Linky a Google (o de Ripor a Linky). */
   codeMs: 10 * 60_000,
   /** Sin noticias por más de esto, el puente dejó de funcionar. */
@@ -62,7 +62,7 @@ const raw = z.union([z.string().max(50_000), z.number(), z.boolean(), z.object({
 const byColumn = z.record(z.string().regex(/^\d{1,3}$/), z.string().max(50_000)).default({});
 const row = z.union([
   z.object({ n: z.number().int().positive(), ajena: z.literal(true) }),
-  z.object({ n: z.number().int().positive(), h: z.string().max(40), v: z.array(raw).max(200), t: byColumn, f: byColumn, m: byColumn }),
+  z.object({ n: z.number().int().positive(), h: z.string().max(40), v: z.array(raw).max(200), t: byColumn, f: byColumn, m: byColumn, /** Cómo se ve cada celda con fondo o negrita: «B7B7B7», «B7B7B7*» (en negrita) o «*». */ e: z.record(z.string().regex(/^\d{1,3}$/), z.string().regex(/^([0-9A-F]{6})?\*?$/)).optional() }),
 ]);
 
 const deliveries = z.array(z.object({ id: z.string().min(1).max(80), datos: z.unknown().optional(), error: z.object({ clase: text(30), texto: text(300) }).optional() })).max(20).default([]);
@@ -83,7 +83,7 @@ export const PuenteSchemas = {
     pestanas: z.array(z.object({ gid: z.number().int().nonnegative(), nombre: text(200), filas: z.number().int().nonnegative(), columnas: z.number().int().nonnegative(), muestra: z.array(z.array(text(300)).max(200)).max(15) })).max(60),
   }),
   /** `protegidas`: zonas que el dueño protegió y la persona no puede cambiar (`libres`: lo que sí, dentro de ellas). */
-  hojaLeer: z.object({ protegidas: z.array(zone.extend({ libres: z.array(zone).max(200) })).max(200).optional(), titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
+  hojaLeer: z.object({ /** El color que el formato condicional pone a un valor exacto. */ leyenda: z.array(z.object({ valor: text(40), fondo: z.string().regex(/^[0-9A-F]{6}$/), rango: text(60) })).max(300).optional(), protegidas: z.array(zone.extend({ libres: z.array(zone).max(200) })).max(200).optional(), titulo: text(300), pestana: text(200), zona: text(60), idioma: text(20), encabezados: z.array(text(1_000)).max(200), filas: z.array(row).max(1_000), ultima: z.number().int(), maxima: z.number().int(), columnas: z.number().int(), hayMas: z.boolean() }),
   /** Crear, renombrar o borrar una pestaña (solo el líder, en la hoja del plan del área). */
   pestana: z.object({ gid: z.number().int().nonnegative(), nombre: text(200), borrada: z.boolean().optional() }),
   hojaCambio: z.object({ estado: z.enum(["hecha", "cambio", "rechazada", "incierta", "sin_aplicar", "distinta"]), motivo: text(400).optional(), celdas: z.array(text(12)).max(200).optional() }),

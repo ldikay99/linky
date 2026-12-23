@@ -151,11 +151,13 @@ class Book {
 class StyleBook {
   private pkg: Package;
   private made = new Map<string, string>();
+  private own: string | undefined;
   constructor(pkg: Package) {
     this.pkg = pkg;
+    this.own = pkg.rels(WB).find((r) => r.type === "styles")?.part;
   }
   private part() {
-    return this.pkg.rels(WB).find((r) => r.type === "styles")?.part;
+    return this.own;
   }
   private e(): XmlEditor {
     const p = this.part();
@@ -173,6 +175,12 @@ class StyleBook {
   }
   /** La clase de número que muestra un estilo: porcentaje, moneda o fecha. */
   kind(style: string | undefined): "fecha" | "porcentaje" | "moneda" | null {
+    const key = style ?? "0";
+    if (!this.kinds.has(key)) this.kinds.set(key, this.kindOf(style));
+    return this.kinds.get(key)!;
+  }
+  private kinds = new Map<string, "fecha" | "porcentaje" | "moneda" | null>();
+  private kindOf(style: string | undefined): "fecha" | "porcentaje" | "moneda" | null {
     if (!this.part()) return null;
     if (this.isDate(style)) return "fecha";
     const e = this.e();
@@ -181,6 +189,54 @@ class StyleBook {
     if ((id >= 5 && id <= 8) || id === 42 || id === 44) return "moneda";
     const code = e.root.all("numFmt").find((n) => Number(n.attr("numFmtId")) === id)?.attr("formatCode") ?? "";
     return /%/.test(code) ? "porcentaje" : /[$€£]/.test(code) ? "moneda" : null;
+  }
+  private looks = new Map<string, string>();
+  private themeColors: string[] | null = null;
+  /** Un color del libro como RRGGBB: escrito, del tema (con su tinte) o de la lista vieja de Excel. */
+  private color(n: Node | undefined): string {
+    if (!n) return "";
+    const rgb = n.attr("rgb");
+    if (rgb) return rgb.slice(-6).toUpperCase();
+    const indexed = Number(n.attr("indexed") ?? NaN);
+    if (Number.isInteger(indexed)) return INDEXED[indexed >= 8 ? indexed - 8 : indexed] ?? "";
+    const theme = Number(n.attr("theme") ?? NaN);
+    if (!Number.isInteger(theme)) return "";
+    if (!this.themeColors) {
+      const p = this.pkg.rels(WB).find((r) => r.type === "theme")?.part;
+      const e = p ? this.pkg.commit(p) : null;
+      const of = (k: string) => {
+        const c = e?.root.all(`a:${k}`)[0]?.children[0];
+        return (c?.attr("lastClr") ?? c?.attr("val") ?? "").toUpperCase();
+      };
+      this.themeColors = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6"].map(of);
+    }
+    const base = this.themeColors[theme] ?? "";
+    const tint = Number(n.attr("tint") ?? 0);
+    if (!/^[0-9A-F]{6}$/.test(base) || !tint) return base;
+    return [0, 2, 4].map((i) => parseInt(base.slice(i, i + 2), 16)).map((x) => Math.round(tint < 0 ? x * (1 + tint) : x + (255 - x) * tint).toString(16).padStart(2, "0")).join("").toUpperCase();
+  }
+  private fillOf(fill: Node | undefined, dxf = false): string {
+    const p = fill?.child("patternFill");
+    if (!p || (!dxf && p.attr("patternType") !== "solid") || p.attr("patternType") === "none") return "";
+    return dxf ? this.color(p.child("bgColor")) || this.color(p.child("fgColor")) : this.color(p.child("fgColor"));
+  }
+  /** Cómo se ve una celda con ese estilo: el color de fondo (RRGGBB) y «*» si va en negrita. Vacío: sin fondo ni negrita. */
+  look(style: string | undefined): string {
+    if (!this.part()) return "";
+    const key = style ?? "0";
+    const hit = this.looks.get(key);
+    if (hit !== undefined) return hit;
+    const e = this.e();
+    const xf = e.find("cellXfs")?.kids("xf")[Number(key)];
+    const fill = this.fillOf(e.find("fills")?.children[Number(xf?.attr("fillId") ?? 0)]);
+    const b = e.find("fonts")?.children[Number(xf?.attr("fontId") ?? 0)]?.child("b");
+    const out = `${fill === "FFFFFF" ? "" : fill}${b && b.attr("val") !== "0" ? "*" : ""}`;
+    this.looks.set(key, out);
+    return out;
+  }
+  /** El fondo que pone un formato condicional. */
+  dxf(id: number): string {
+    return this.part() ? this.fillOf(this.e().find("dxfs")?.children[id]?.child("fill"), true) : "";
   }
   private push(list: "fonts" | "fills", xml: string): number {
     const e = this.e();
@@ -252,6 +308,8 @@ class StyleBook {
   }
 }
 
+const INDEXED = ["000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF", "800000", "008000", "000080", "808000", "800080", "008080", "C0C0C0", "808080"];
+
 /** El día de una fecha ISO como lo guarda Excel. */
 function serial(iso: string): number | null {
   const m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(iso.trim());
@@ -297,14 +355,15 @@ export function editExcel(pkg: Package, changes: Change[], fragments: Array<Frag
       case "celdas": {
         const values = Object.entries((v.celdas as Record<string, unknown>) ?? v);
         if (!values.length) bad('falta «valores» con cada celda y su valor, por ejemplo {"B3": 25}');
-        for (const [raw, value] of values) {
-          const ref = cellRef(raw) ?? bad(`«${raw}» no es una celda, por ejemplo B3`);
+        const cells = values.map(([raw, value]) => ({ ...(cellRef(raw) ?? bad(`«${raw}» no es una celda, por ejemplo B3`)), value }));
+        for (const { value, ...ref } of cells) {
           const old = book.get(sheet.part, ref.col, ref.row);
           const before = old?.formula ? `=${old.formula}` : show(old?.value ?? null);
-          setCell(book, styles, sheet, ref.col, ref.row, value, bad);
-          const after = typeof value === "string" && value.startsWith("=") ? value : show((value ?? null) as Value);
+          const copied = value && typeof value === "object" ? (value as { copiada?: string }).copiada : undefined;
+          const after = copied ?? (typeof value === "string" && value.startsWith("=") ? value : show((value ?? null) as Value));
           done.push(`${sheet.name}, ${colLetter(ref.col)}${ref.row}: ${before === after ? "sigue igual" : `de ${short(before, 40)} a ${short(after, 40)}`}`);
         }
+        setCells(book, styles, sheet, cells, bad, v.heredar !== false);
         break;
       }
       case "reemplazar": {
@@ -336,6 +395,9 @@ export function editExcel(pkg: Package, changes: Change[], fragments: Array<Frag
       case "poner":
         done.push(...put(book, styles, sheet, t, v, fragments[at], bad));
         break;
+      case "vestir":
+        done.push(dress(book, styles, sheet, v, bad));
+        break;
       default:
         bad("esa acción no sirve en un Excel");
     }
@@ -352,6 +414,8 @@ function cellXml(book: Book, styles: StyleBook, col: number, row: number, value:
   if (value === null || value === undefined || value === "") return style ? `${open(style)}/>` : "";
   if (typeof value === "number" && Number.isFinite(value)) return `${open(style)}><v>${value}</v></c>`;
   if (typeof value === "boolean") return `${open(style, ' t="b"')}><v>${value ? 1 : 0}</v></c>`;
+  // Una fórmula que ya estaba en el libro, copiada a otra fila: se escribe igual aunque use funciones que Linky no calcula.
+  if (typeof value === "object" && typeof (value as { copiada?: unknown }).copiada === "string") return `${open(style)}><f>${xmlText((value as { copiada: string }).copiada.replace(/^=/, ""))}</f></c>`;
   if (typeof value !== "string") return bad("cada celda lleva un número, un texto, una fecha o una fórmula");
   if (value.startsWith("=")) {
     try {
@@ -367,40 +431,114 @@ function cellXml(book: Book, styles: StyleBook, col: number, row: number, value:
   return `${open(style, s.attrs)}>${s.inner}</c>`;
 }
 
-/** Escribe una celda en su lugar de la fila, con el formato que tenía (o el de la de arriba si estaba vacía). */
-function setCell(book: Book, styles: StyleBook, sheet: Sheet, col: number, row: number, value: unknown, bad: Bad) {
-  const rows = book.cells(sheet.part);
-  const cell = rows.get(row)?.get(col);
-  if (cell?.node.child("f")?.attr("t") === "array") bad(`${colLetter(col)}${row} es parte de una fórmula de matriz: cámbiala en Excel`);
-  const near = rows.get(row - 1)?.get(col);
-  const style = cell ? cell.style : near && near.value !== null && row - 1 !== book.header(sheet.part) ? near.style : undefined;
-  if (cell?.node.child("f")?.attr("t") === "shared") {
-    plainFormulas(book, sheet);
-    return setCell(book, styles, sheet, col, row, value, bad);
-  }
-  const xml = cellXml(book, styles, col, row, value, style, bad);
+/**
+ * El formato de unas celdas, sin tocar lo que dicen: el de otra celda (`de`) y, encima, fondo, negrita o color de letra. Todo se toma
+ * de como estaba la hoja antes de empezar, para que una celda ya vestida no contagie a otra.
+ */
+type Dress = { de?: string; fondo?: string | null; negrita?: boolean; letra?: string };
+const styleOf = (styles: StyleBook, base: string | undefined, d: Dress): string | undefined => {
+  const o: Parameters<StyleBook["with"]>[1] = {};
+  const font: Record<string, string | null> = {};
+  if (d.negrita !== undefined) font.b = d.negrita ? "<b/>" : null;
+  if (d.letra) font.color = `<color rgb="FF${d.letra}"/>`;
+  if (Object.keys(font).length) o.font = font;
+  if (d.fondo !== undefined) o.fill = d.fondo;
+  return Object.keys(o).length ? styles.with(base, o) : base;
+};
+function dress(book: Book, styles: StyleBook, sheet: Sheet, v: Record<string, unknown>, bad: Bad): string {
+  const cells = Object.entries((v.celdas ?? {}) as Record<string, Dress>);
+  const at = (raw: string) => cellRef(raw) ?? bad(`«${raw}» no es una celda, por ejemplo B3`);
+  const want = cells.map(([raw, d]) => {
+    const to = at(raw);
+    const from = d.de ? at(d.de) : to;
+    return { to, style: styleOf(styles, book.get(sheet.part, from.col, from.row)?.style, d) };
+  });
+  const missing: typeof want = [];
   const e = book.pkg.commit(sheet.part);
-  if (cell) {
-    const node = book.get(sheet.part, col, row)!.node;
-    if (xml) e.replace(node, xml);
-    else e.remove(node);
-  } else if (xml) {
-    const data = e.find("sheetData") ?? bad("la hoja no tiene celdas");
-    const line = data.kids("row").find((r) => Number(r.attr("r")) === row);
-    if (line) {
-      const next = line.kids("c").find((x) => (cellRef(x.attr("r") ?? "")?.col ?? 0) > col);
-      if (next) e.before(next, xml);
-      else e.append(line, xml);
-      if (line.attr("spans")) e.setAttrs(line, { spans: null });
-    } else {
-      const next = data.kids("row").find((r) => Number(r.attr("r")) > row);
-      const made = `<row r="${row}">${xml}</row>`;
-      if (next) e.before(next, made);
-      else e.append(data, made);
-    }
+  const rows = book.cells(sheet.part);
+  for (const w of want) {
+    const x = rows.get(w.to.row)?.get(w.to.col);
+    if (x) e.setAttrs(x.node, { s: w.style ?? null });
+    else if (w.style) missing.push(w);
   }
   book.pkg.commit(sheet.part);
-  book.dirty.push({ sheet: sheet.name, c0: col, c1: col, r0: row, r1: row });
+  newCells(book.pkg, sheet, missing.map((w) => ({ ...w.to, xml: `<c r="${colLetter(w.to.col)}${w.to.row}" s="${w.style!}"/>` })));
+  return `${sheet.name}: formato de ${cells.length} ${cells.length === 1 ? "celda" : "celdas"}`;
+}
+
+/** Escribe una celda en su lugar de la fila, con el formato que tenía (o el de la de arriba si estaba vacía). */
+function setCell(book: Book, styles: StyleBook, sheet: Sheet, col: number, row: number, value: unknown, bad: Bad) {
+  setCells(book, styles, sheet, [{ col, row, value }], bad);
+}
+
+/** Varias celdas de una vez: el libro se vuelve a leer una sola vez, no una por celda. */
+function setCells(book: Book, styles: StyleBook, sheet: Sheet, list: Array<{ col: number; row: number; value: unknown }>, bad: Bad, inherit = true) {
+  const kind = (x: { col: number; row: number }) => book.get(sheet.part, x.col, x.row)?.node.child("f")?.attr("t");
+  for (const x of list) if (kind(x) === "array") bad(`${colLetter(x.col)}${x.row} es parte de una fórmula de matriz: cámbiala en Excel`);
+  if (list.some((x) => kind(x) === "shared")) plainFormulas(book, sheet);
+  const rows = book.cells(sheet.part);
+  const header = inherit ? book.header(sheet.part) : 0;
+  // Una celda sin formato toma el de la de arriba solo si las dos filas se ven igual: debajo de un encabezado gris no queda gris.
+  const alike = (row: number) => {
+    const a = rows.get(row), b = rows.get(row - 1);
+    if (!a || !b) return true;
+    const both = [...a.values()].filter((x) => x.value !== null && b.get(x.col)?.value != null);
+    return !both.length || both.some((x) => styles.look(x.style) === styles.look(b.get(x.col)!.style));
+  };
+  const same = new Map<number, boolean>();
+  const given = new Map<string, string | undefined>();
+  const last = new Map(list.map((x) => [`${x.row}:${x.col}`, x]));
+  const made: Array<{ col: number; row: number; xml: string; node?: Node }> = [];
+  for (const { col, row, value } of [...last.values()].sort((a, b) => a.row - b.row || a.col - b.col)) {
+    const cell = rows.get(row)?.get(col);
+    let style = cell?.style;
+    if (!cell && inherit && row - 1 !== header) {
+      if (!same.has(row)) same.set(row, alike(row));
+      const near = rows.get(row - 1)?.get(col);
+      if (same.get(row)) style = given.has(`${row - 1}:${col}`) ? given.get(`${row - 1}:${col}`) : near && near.value !== null ? near.style : undefined;
+    }
+    if (value !== null && value !== undefined && value !== "") given.set(`${row}:${col}`, style);
+    made.push({ col, row, xml: cellXml(book, styles, col, row, value, style, bad), node: cell?.node });
+    book.dirty.push({ sheet: sheet.name, c0: col, c1: col, r0: row, r1: row });
+  }
+  const e = book.pkg.commit(sheet.part);
+  for (const m of made) if (m.node) m.xml ? e.replace(m.node, m.xml) : e.remove(m.node);
+  book.pkg.commit(sheet.part);
+  newCells(book.pkg, sheet, made.filter((m) => !m.node && m.xml), bad);
+}
+
+/** Celdas que no existían, cada una en su lugar de la fila, y las filas que falten. */
+function newCells(pkg: Package, sheet: Sheet, list: Array<{ col: number; row: number; xml: string }>, bad?: Bad) {
+  if (!list.length) return;
+  const e = pkg.commit(sheet.part);
+  const data = e.find("sheetData") ?? bad?.("la hoja no tiene celdas");
+  if (!data) return;
+  const lines = new Map(data.kids("row").map((r) => [Number(r.attr("r")), r]));
+  const byRow = new Map<number, typeof list>();
+  for (const x of [...list].sort((a, b) => a.row - b.row || a.col - b.col)) byRow.set(x.row, [...(byRow.get(x.row) ?? []), x]);
+  // Lo que va en el mismo hueco se escribe junto, en orden.
+  const before = new Map<Node, string>(), tail = new Map<Node, string>();
+  const put = (m: Map<Node, string>, n: Node, xml: string) => m.set(n, (m.get(n) ?? "") + xml);
+  for (const [row, cells] of byRow) {
+    const line = lines.get(row);
+    if (!line) {
+      const next = data.kids("row").find((r) => Number(r.attr("r")) > row);
+      const made = `<row r="${row}">${cells.map((x) => x.xml).join("")}</row>`;
+      if (next) put(before, next, made);
+      else put(tail, data, made);
+      continue;
+    }
+    const kids = line.kids("c").map((n) => ({ n, col: cellRef(n.attr("r") ?? "")?.col ?? 0 }));
+    for (const x of cells) {
+      const next = kids.find((k) => k.col > x.col)?.n;
+      if (next) put(before, next, x.xml);
+      else put(tail, line, x.xml);
+    }
+    if (line.attr("spans")) e.setAttrs(line, { spans: null });
+  }
+  for (const [n, xml] of before) e.before(n, xml);
+  for (const [n, xml] of tail) e.append(n, xml);
+  pkg.commit(sheet.part);
 }
 
 /** Las fórmulas compartidas escritas en cada celda: hace falta antes de mover celdas de sitio. */
@@ -663,6 +801,8 @@ function add(book: Book, styles: StyleBook, sheet: Sheet, c: Change, f: Fragment
     shift(book, sheet, "row", at, list.length, bad, typeof v.crecer === "number" ? v.crecer : undefined);
     // Lo nuevo copia el formato y las fórmulas de la fila de datos de al lado, o de la que se diga («como», una por fila o una para
     // todas, numerada como antes de insertar).
+    // `detalle`, por fila: las fórmulas que lleva (y solo esas) y las celdas de las que toma el formato en vez del de su fila modelo.
+    const detail = (Array.isArray(v.detalle) ? v.detalle : []) as Array<{ formulas?: Record<string, unknown>; estilos?: Record<string, Dress> } | undefined>;
     const likes = (Array.isArray(v.como) ? v.como : [v.como]).map((x) => (typeof x === "number" && Number.isInteger(x) && x >= 1 ? (x >= at ? x + list.length : x) : 0));
     const near = at - 1 > head ? at - 1 : at + list.length <= used.rows + list.length ? at + list.length : 0;
     const rowsXml = book.pkg.commit(sheet.part).find("sheetData")!.kids("row");
@@ -679,13 +819,22 @@ function add(book: Book, styles: StyleBook, sheet: Sheet, c: Change, f: Fragment
         if (Array.isArray(r)) r.forEach((x, j) => values.set(firstCol + j, x));
         else if (r && typeof r === "object") for (const [k, x] of Object.entries(r)) values.set(column(book, sheet, k, bad), x);
         else bad("cada fila es una lista de valores en el orden de las columnas, o {columna: valor}");
-        const wide = Math.max(...values.keys(), ...cells.keys(), 0);
+        const { formulas, estilos } = detail[i] ?? {};
+        const wide = Math.max(...values.keys(), ...cells.keys(), ...Object.keys(estilos ?? {}).map(Number), 0);
         let out = "";
         for (let col = 1; col <= wide; col++) {
           const m = cells.get(col);
+          const own = estilos?.[col];
+          const from = own?.de ? cellRef(own.de) : undefined;
+          const base = from ? book.get(sheet.part, from.col, from.row >= at ? from.row + list.length : from.row)?.style : m?.style;
+          const style = own ? styleOf(styles, base, own) : m?.style;
+          if (formulas) {
+            out += cellXml(book, styles, col, row, formulas[col] ?? values.get(col) ?? null, style, bad);
+            continue;
+          }
           const x = values.get(col);
           if ((x === undefined || x === null) && m?.formula) out += `<c r="${colLetter(col)}${row}"${m.style ? ` s="${m.style}"` : ""}><f>${xmlText(copyFormula(m.formula, row - model, 0))}</f></c>`;
-          else out += cellXml(book, styles, col, row, x ?? null, m?.style, bad);
+          else out += cellXml(book, styles, col, row, x ?? null, style, bad);
         }
         return `<row r="${row}"${attrs}>${out}</row>`;
       })
@@ -1430,7 +1579,7 @@ export function sheetGrid(pkg: Package): Content {
 export type BookValue = string | number | boolean | { fecha: string };
 /** `v`: valor (la fecha como AAAA-MM-DD); `t`: lo que se ve, si es otra cosa; `f`: la fórmula, con «=». */
 export type BookCell = { v: BookValue; t?: string; f?: string };
-export type BookSheet = { gid: number; name: string; hidden: boolean; rows: number; cols: number; cells: Record<string, BookCell>; merges: string[] };
+export type BookSheet = { gid: number; name: string; hidden: boolean; rows: number; cols: number; cells: Record<string, BookCell>; merges: string[]; /** Cómo se ve cada celda con fondo o negrita, tenga algo o no («B7B7B7*»). */ looks?: Record<string, string>; /** Los colores que pone el formato condicional a un valor exacto. */ leyenda?: Array<{ valor: string; fondo: string; rango: string }> };
 
 const pad2 = (n: number) => String(n).padStart(2, "0");
 /** Un número de serie de Excel como fecha, con hora solo si la tiene. */
@@ -1452,9 +1601,12 @@ export function bookGrid(pkg: Package, maxCells = 400_000): BookSheet[] {
   let total = 0;
   return book.sheets().map((s) => {
     const cells: Record<string, BookCell> = {};
+    const looks: Record<string, string> = {};
     let rows = 0, cols = 0;
     for (const [r, line] of book.cells(s.part))
       for (const [c, x] of line) {
+        const look = styles.look(x.style);
+        if (look) looks[`${r}:${c}`] = look;
         if (x.value === null && !x.formula) continue;
         if (++total > maxCells) throw new EditError("el libro tiene demasiadas celdas para leerlo completo");
         rows = Math.max(rows, r);
@@ -1473,7 +1625,16 @@ export function bookGrid(pkg: Package, maxCells = 400_000): BookSheet[] {
         else cell = { v };
         cells[`${r}:${c}`] = f ? { ...cell, f } : cell;
       }
-    const merges = pkg.commit(s.part).root.all("mergeCell").flatMap((n) => (n.attr("ref") ? [n.attr("ref")!] : []));
-    return { gid: ids.get(s.rid) ?? 0, name: s.name, hidden: Boolean(s.state && s.state !== "visible"), rows, cols, cells, merges };
+    const e = pkg.commit(s.part);
+    const leyenda = e.root.all("conditionalFormatting").flatMap((z) =>
+      z.kids("cfRule").flatMap((rule) => {
+        const f = rule.child("formula");
+        const valor = rule.attr("type") === "cellIs" && rule.attr("operator") === "equal" && f ? e.text(f).trim().replace(/^"([\s\S]*)"$/, "$1") : "";
+        const fondo = valor && rule.attr("dxfId") ? styles.dxf(Number(rule.attr("dxfId"))) : "";
+        return fondo && valor.length <= 40 && !/[(!]/.test(valor) ? (z.attr("sqref") ?? "").split(/\s+/).filter(Boolean).map((rango) => ({ valor, fondo, rango })) : [];
+      }),
+    );
+    const merges = e.root.all("mergeCell").flatMap((n) => (n.attr("ref") ? [n.attr("ref")!] : []));
+    return { gid: ids.get(s.rid) ?? 0, name: s.name, hidden: Boolean(s.state && s.state !== "visible"), rows, cols, cells, merges, looks, ...(leyenda.length ? { leyenda } : {}) };
   });
 }

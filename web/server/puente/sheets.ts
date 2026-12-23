@@ -9,10 +9,12 @@ import { DriveSchemas, PUENTE, PuenteSchemas, cannot, columnName, ownerOf, parse
 import { suggestPlan as suggestFrom, type PlanFormat, type PlanSuggestion, type PlanTabAction } from "../../shared/plan.js";
 import { leadsTeam, roleCan } from "../../shared/roles.js";
 import { todayYmd } from "../../../agent/lib/planning/dates.js";
+import { shiftFormula } from "../documents/edit/refs.js";
 import { expected } from "../errors.js";
 import type { Store, UserRow } from "../store/db.js";
 import type { GoogleTaskRow } from "../store/puente.js";
 import { NATIVE_SHEET, createExcel, expectedIn } from "./excel.js";
+import { arrange, shapeNotes, shapeOf, describe, type CellStyle, type ShapeAsk } from "./filas.js";
 import { newRowLine, type PlanInsert } from "./plan.js";
 import type { Puente } from "./puente.js";
 
@@ -21,22 +23,31 @@ const nameOf = (u: UserRow) => u.name || u.email || "Sin nombre";
 const plainName = (s: string) => s.trim().toLowerCase();
 
 export type CellValue = { tipo: "texto" | "numero" | "fecha" | "si_no" | "vacio" | "formula"; valor: RawValue };
-type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; despues: CellValue };
+type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; despues: CellValue; /** Una fórmula que ya estaba en la hoja (de su fila modelo, o la que tenía). */ copiada?: true };
 /**
  * Un cambio completo: lo que se firma, lo que recibe el script y lo que se muestra. `huellas`: las filas que deben seguir igual (las
  * del cambio y las de `verificar`). `excel`: la versión del archivo de Drive que se vio (md5).
  */
-export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string; /** Filas nuevas (plan del área), de abajo hacia arriba, después de escribir las celdas. */ insertar?: PlanInsert[] };
+export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string; /** Filas nuevas, de abajo hacia arriba, después de escribir las celdas. */ insertar?: PlanInsert[]; /** Filas que se borran al final, con el número que tenían en la vista previa. */ borrar?: number[]; /** Celdas que cambian de formato. */ estilos?: CellStyle[] };
 /** `plan`: la pestaña es la de la persona en el plan del área (o la propia del líder en su plan). */
 type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; sola?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit; plan?: PlanFormat }>; planDe?: { personas: Array<{ persona: string; gid: number }>; formato: PlanFormat } };
 /** `exacto`: al deshacer, el valor tal como estaba (un texto «5» no se vuelve número). */
-export type CellInput = { celda: string; valor?: unknown; formula?: string; exacto?: { tipo: CellValue["tipo"]; valor: RawValue } };
+export type CellInput = { celda: string; valor?: unknown; formula?: string; exacto?: { tipo: CellValue["tipo"]; valor: RawValue }; /** La puso Linky para respetar la forma de la hoja: ya se dice en la línea de su fila. */ auto?: true; /** Se agrega a su línea. */ nota?: string };
 
 const typeOf = (v: RawValue): CellValue["tipo"] => (v === "" ? "vacio" : typeof v === "number" ? "numero" : typeof v === "boolean" ? "si_no" : typeof v === "object" ? "fecha" : "texto");
 const show = (v: CellValue & { formula?: string }, text?: string) => (v.formula ? `${text ?? ""} (fórmula ${v.formula})`.trim() : v.tipo === "vacio" ? "vacía" : text !== undefined ? text : typeof v.valor === "object" ? v.valor.fecha : v.tipo === "si_no" ? (v.valor ? "sí" : "no") : v.tipo === "numero" ? String(v.valor).replace(".", ",") : String(v.valor));
-const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null, ...(c.insertar?.length ? [c.insertar] : [])])).digest("hex");
+const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null, ...(c.insertar?.length ? [c.insertar] : []), ...(c.borrar?.length || c.estilos?.length ? [{ borrar: c.borrar ?? [], estilos: c.estilos ?? [] }] : [])])).digest("hex");
+/** Lo que hizo un cambio, en pocas palabras. */
+const didWhat = (b: Change): string => {
+  const n = (k: number, one: string, many: string) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
+  const added = (b.insertar ?? []).reduce((k, x) => k + x.filas.length, 0);
+  return [...n(added, "fila nueva", "filas nuevas"), ...n(b.borrar?.length ?? 0, "fila borrada", "filas borradas"), ...(b.celdas.length || !(added || b.borrar?.length || b.estilos?.length) ? [`${b.celdas.length} celda${b.celdas.length === 1 ? "" : "s"}`] : []), ...(b.estilos?.length && !b.celdas.length && !added ? [`formato de ${b.estilos.length} ${b.estilos.length === 1 ? "celda" : "celdas"}`] : [])].join(", ");
+};
 /** Versión del puente de Google que sabe insertar filas y cambiar pestañas. */
 const PLAN_BRIDGE = 4;
+/** La que además borra filas y ve y pone colores. */
+const SHAPE_BRIDGE = 7;
+const OLD_SHAPE = "En una hoja de Google, borrar filas y cambiar colores necesita la versión nueva del puente: quien administra Linky la publica en Personas › Plataforma › Puente de Google y luego la persona pulsa Volver a conectar Google. En un Excel de Drive ya funciona.";
 export const NEW_BRIDGE = "Para el plan del área hace falta la versión nueva del puente de Google: quien administra Linky la publica en Personas › Plataforma › Puente de Google y luego cada persona pulsa Volver a conectar Google.";
 
 /** Lo que pide el asistente, como lo tomaría la hoja al escribirlo en la celda. */
@@ -287,7 +298,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
   const changeView = (t: GoogleTaskRow): SheetChange => {
     const b = t.body as Change;
     const verificado = Array.isArray(t.result?.verificado) ? (t.result.verificado as string[]) : undefined;
-    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha" && !b.insertar?.length, porConfirmar: t.status === "incierta", ...(verificado ? { verificado } : {}) };
+    return { id: t.id, hoja: b.hoja, pestana: b.pestana, estado: DONE[t.status], detalle: b.resumen, ...(t.result?.motivo ? { motivo: String(t.result.motivo) } : {}), creado: t.createdAt, deshacer: t.status === "hecha" && !b.borrar?.length, porConfirmar: t.status === "incierta", ...(verificado ? { verificado } : {}) };
   };
   const changes = async (user: UserRow, limit = 10) => (await store.googleTasks(user.id, { kind: "hoja_aplicar", status: ["pendiente", "entregada", "hecha", "cambio", "rechazada", "incierta", "vencida"], limit })).map(changeView);
 
@@ -325,12 +336,14 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const { sheet, tab } = await find(user, q.hoja, q.pestana);
     const r = await load(user, sheet, tab, { buscar: q.buscar ?? "", desde: q.desde ?? 1, cantidad: Math.min(200, q.cantidad ?? 60) }, signal);
     const rows = r.filas.filter((x): x is SheetReadRow => "h" in x);
+    const shape = shapeOf(r, tab.encabezado);
     return {
       hoja: r.titulo,
       pestana: r.pestana,
       ...(tab.limite.tipo === "filas" ? { soloFilasDe: `${tab.limite.columna} = ${tab.limite.valor}` } : {}),
       columnas: Object.fromEntries(r.encabezados.flatMap((h, i) => (h.trim() ? [[columnName(i + 1), h]] : []))),
-      filas: rows.map((x) => ({ fila: x.n, ...Object.fromEntries(x.v.flatMap((v, i) => (v === "" && !x.f[i + 1] ? [] : [[columnName(i + 1), x.t[i + 1] ?? v]]))), ...(Object.keys(x.f).length ? { conFormula: Object.keys(x.f).map((c) => columnName(Number(c))) } : {}) })),
+      filas: rows.map((x) => ({ fila: x.n, ...Object.fromEntries(x.v.flatMap((v, i) => (v === "" && !x.f[i + 1] ? [] : [[columnName(i + 1), x.t[i + 1] ?? v]]))), ...(Object.keys(x.f).length ? { conFormula: Object.keys(x.f).map((c) => columnName(Number(c))) } : {}), ...(describe(x, shape) ? { formato: describe(x, shape) } : {}) })),
+      ...shapeNotes(shape),
       ultimaFila: r.ultima,
       ...(r.hayMas ? { hayMas: `Sigue desde la fila ${rows.at(-1)!.n + 1}.` } : {}),
     };
@@ -341,27 +354,30 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
    * `verificar`: celdas que deben decir algo para que el cambio valga (como «A12 = Task 598070»): se comprueban en la vista previa y su
    * fila debe seguir igual al aplicar.
    */
-  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string; verificar?: Array<{ celda: string; valor: unknown }>; insertar?: PlanInsert[] }, signal?: AbortSignal): Promise<SheetPreview> {
+  async function prepare(user: UserRow, q: { hoja: string; pestana?: string; cambios: CellInput[]; formulas?: boolean; deshace?: string; verificar?: Array<{ celda: string; valor: unknown }>; insertar?: PlanInsert[]; borrar?: number[]; estilos?: CellStyle[]; /** Lo que se dice de las filas nuevas, borradas o con otro formato. */ lineas?: string[]; notas?: string[]; /** Lo ya leído para armar el cambio. */ leida?: SheetRead & { md5?: string } }, signal?: AbortSignal): Promise<SheetPreview> {
     const { sheet, tab } = await find(user, q.hoja, q.pestana);
-    const insertar = q.insertar ?? [];
-    if (!q.cambios.length && !insertar.length) throw expected("No hay celdas para cambiar.", 400);
-    if (insertar.length && !sheet.excel && ((await store.bridge(user.id))?.body.version ?? 0) < PLAN_BRIDGE) throw expected(NEW_BRIDGE, 409);
+    const insertar = q.insertar ?? [], borrar = q.borrar ?? [], estilos = q.estilos ?? [];
+    const structure = insertar.length + borrar.length + estilos.length > 0;
+    if (!q.cambios.length && !structure) throw expected("No hay celdas para cambiar.", 400);
+    const version = structure && !sheet.excel ? ((await store.bridge(user.id))?.body.version ?? 0) : Infinity;
+    if (insertar.length && version < PLAN_BRIDGE) throw expected(NEW_BRIDGE, 409);
+    if ((borrar.length || estilos.length) && version < SHAPE_BRIDGE) throw expected(OLD_SHAPE, 409);
     const cells = new Map<string, { f: number; c: number; input: CellInput }>();
     for (const x of q.cambios) {
       const at = parseCell(String(x.celda ?? ""));
       if (!at) throw expected(`«${String(x.celda).slice(0, 20)}» no es una celda. Usa la letra de la columna y el número de la fila, como D12.`, 400);
       cells.set(`${at.f}:${at.c}`, { ...at, input: x });
     }
-    if (cells.size > PUENTE.maxCells) throw expected(`Son ${cells.size} celdas: cambia hasta ${PUENTE.maxCells} a la vez.`, 400);
+    if (cells.size > (sheet.excel && q.cambios.some((x) => x.auto) ? PUENTE.maxCells * 10 : PUENTE.maxCells)) throw expected(`Son ${cells.size} celdas: cambia hasta ${PUENTE.maxCells} a la vez.`, 400);
     const list = [...cells.values()].sort((a, b) => a.f - b.f || a.c - b.c);
     const checks = (q.verificar ?? []).slice(0, 50).map((v) => {
       const at = parseCell(String(v.celda ?? ""));
       if (!at || v.valor === undefined || v.valor === null) throw expected(`Para verificar, di la celda (como A12) y lo que debe decir.`, 400);
       return { ...at, valor: String(v.valor).slice(0, 300) };
     });
-    const anchors = insertar.flatMap((x) => [x.despues, x.despues + 1, ...x.filas.map((y) => y.como)]);
+    const anchors = insertar.flatMap((x) => [x.despues, x.despues + 1, ...x.filas.map((y) => y.como)]).concat(borrar, estilos.map((x) => x.f)).filter((f) => f > 0);
     const file = fileInfo(user, sheet.archivo, signal);
-    const r = await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f), ...anchors])] }, signal);
+    const r = q.leida ?? await load(user, sheet, tab, { filas: [...new Set([...list.map((x) => x.f), ...checks.map((x) => x.f), ...anchors])] }, signal);
     const rows = new Map(r.filas.map((x) => [x.n, x]));
     const header = (c: number) => r.encabezados[c - 1]?.trim() ?? "";
     const { limite } = tab;
@@ -369,7 +385,9 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const info = await file;
     if (info && !info.puedeEditar) throw expected(`${cannot(info, "editarlo")} Pide permiso de edición a quien lo compartió, o haz el cambio en una copia tuya.`, 403);
     const inside = (z: { f: number; c: number; h: number; w: number }, f: number, c: number) => f >= z.f && f < z.f + z.h && c >= z.c && c < z.c + z.w;
-    const closed = list.filter((x) => r.protegidas?.some((z) => inside(z, x.f, x.c) && !z.libres.some((l) => inside(l, x.f, x.c)))).map((x) => `${columnName(x.c)}${x.f}`);
+    const gone = r.protegidas?.length && borrar.length ? borrar.filter((f) => r.protegidas!.some((z) => f >= z.f && f < z.f + z.h)) : [];
+    if (gone.length) throw expected(`En «${r.pestana}» la fila ${gone[0]} tiene celdas protegidas: solo la borra quien autorizó el dueño de la hoja${info?.dueno ? ` (${info.dueno})` : ""}.`, 403);
+    const closed = [...list, ...estilos].filter((x) => r.protegidas?.some((z) => inside(z, x.f, x.c) && !z.libres.some((l) => inside(l, x.f, x.c)))).map((x) => `${columnName(x.c)}${x.f}`);
     if (closed.length) throw expected(`En «${r.pestana}» ${closed.length === 1 ? `la celda ${closed[0]} está protegida` : `las celdas ${closed.slice(0, 10).join(", ")} están protegidas`}: solo las cambia quien autorizó el dueño de la hoja${info?.dueno ? ` (${info.dueno})` : ""}.`, 403);
     for (const v of checks) {
       const row = rows.get(v.f);
@@ -394,40 +412,90 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       const antes: Cell["antes"] = { tipo: typeOf(value), valor: value, ...(row.f[c] ? { formula: row.f[c] } : {}) };
       const isFormula = typeof input.formula === "string" && input.formula.trim() !== "";
       if (typeof input.valor === "string" && input.valor.trim().startsWith("=") && !isFormula) throw expected(`${a1}: para escribir una fórmula usa «formula» y solo si la persona la pidió.`, 400);
-      if ((antes.formula || isFormula) && !q.formulas) throw expected(`${a1} tiene una fórmula (${antes.formula ?? input.formula}). Solo se cambia si la persona lo pide.`, 409);
+      if ((antes.formula || isFormula) && !q.formulas && !input.auto) throw expected(`${a1} tiene una fórmula (${antes.formula ?? input.formula}). Solo se cambia si la persona lo pide.`, 409);
       const despues: CellValue = isFormula ? { tipo: "formula", valor: normalizeFormula(input.formula!) } : (input.exacto ?? valueOf(input.valor));
       if (!antes.formula && JSON.stringify(antes.valor) === JSON.stringify(despues.valor) && despues.tipo !== "formula") continue;
+      if (input.auto) {
+        celdas.push({ f, c, antes, despues, ...(despues.tipo === "formula" ? { copiada: true as const } : {}) });
+        continue;
+      }
       if (antes.formula || isFormula) avisos.push(`${a1}: ${antes.formula ? "se reemplaza una fórmula" : "se escribe una fórmula"}.`);
       celdas.push({ f, c, antes, despues });
       const who = row.v.map((v, i) => (i + 1 === c ? "" : (row.t[i + 1] ?? (typeof v === "string" ? v : "")))).find((v) => v.trim());
-      resumen.push(`${a1}${header(c) ? ` · ${header(c)}` : ""}${who ? ` · ${who.slice(0, 60)}` : ""}: ${show(antes, row.t[c] ?? (antes.formula ? String(value) : undefined))} → ${despues.tipo === "formula" ? String(despues.valor) : show(despues)}`);
+      resumen.push(`${a1}${header(c) ? ` · ${header(c)}` : ""}${who ? ` · ${who.slice(0, 60)}` : ""}: ${show(antes, row.t[c] ?? (antes.formula ? String(value) : undefined))} → ${despues.tipo === "formula" ? String(despues.valor) : show(despues)}${input.nota ? ` (${input.nota})` : ""}`);
     }
+    resumen.push(...(q.lineas ?? []));
+    avisos.push(...(q.notas ?? []));
     for (const x of insertar) {
       for (const n of [x.despues, ...x.filas.map((y) => y.como)]) {
         const row = rows.get(n);
-        if (n <= tab.encabezado || !row || "ajena" in row) throw expected(`La fila ${n} no es tuya: no se agregan filas ahí.`, 403);
+        if ((n <= tab.encabezado && !(q.lineas && n === tab.encabezado)) || (n > tab.encabezado && (!row || "ajena" in row))) throw expected(`La fila ${n} no es tuya: no se agregan filas ahí.`, 403);
       }
+      if (q.lineas) continue;
       const lines = x.filas.map((y) => newRowLine(y, r.encabezados));
       resumen.push(`${x.filas.length === 1 ? "Fila nueva" : `${x.filas.length} filas nuevas`} después de la ${x.despues}, con el formato y las fórmulas de la ${[...new Set(x.filas.map((y) => y.como))].join(" y la ")}: ${lines.join(" | ")}`);
     }
-    if (!celdas.length && !insertar.length) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
+    for (const f of [...borrar, ...estilos.map((x) => x.f)]) {
+      const row = rows.get(f);
+      if (row && "ajena" in row) throw expected(`La fila ${f} no es tuya: no se borra ni se le cambia el formato.`, 403);
+    }
+    // Una celda combinada con otra fila quedaría a medias.
+    for (const f of borrar) {
+      const row = rows.get(f) as SheetReadRow | undefined;
+      const half = Object.values(row?.m ?? {}).find((ref) => {
+        const [a, b] = ref.split(":").map((x) => parseCell(x));
+        return a && b && Array.from({ length: b.f - a.f + 1 }, (_, i) => a.f + i).some((n) => !borrar.includes(n));
+      });
+      if (half) throw expected(`La fila ${f} tiene celdas combinadas con otra (${half}): borra todas las del grupo o sepáralas antes en la hoja.`, 409);
+    }
+    if (!celdas.length && !structure) throw expected("La hoja ya tiene esos valores: no hay nada que cambiar.", 409);
     const de = info && ownerOf(info);
     if (de) avisos.push(`La hoja ${de}; el cambio lo ven quienes la tienen compartida.`);
     // Una hoja que vinculó el chat por su enlace: si no es de la persona, la ve gente de fuera o no se sabe, se pregunta en cualquier modo.
     const why = de ? `La hoja ${de}.` : !info?.acceso ? "No se sabe con quién está compartida la hoja." : seenOutside(info.acceso, user.email ?? "") ? "La ve gente de fuera de tu empresa." : undefined;
-    const siempre = sheet.sola ? why : undefined;
+    const siempre = borrar.length ? "Borra filas de la hoja." : insertar.length && q.lineas ? "Agrega filas a la hoja." : sheet.sola ? why : undefined;
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
     const change: Change = {
-      archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas),
-      huellas: Object.fromEntries([...new Set([...used((x) => x.f), ...checks.map((x) => x.f), ...anchors])].map((f) => [f, (rows.get(f) as SheetReadRow).h])),
+      archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas) || celdas.some((x) => x.despues.tipo === "formula" || Boolean(x.antes.formula)),
+      huellas: Object.fromEntries([...new Set([...used((x) => x.f), ...checks.map((x) => x.f), ...anchors])].flatMap((f) => (rows.get(f) && "h" in rows.get(f)! ? [[f, (rows.get(f) as SheetReadRow).h]] : []))),
       ...(checks.length ? { verificar: checks } : {}),
       ...(r.md5 ? { excel: { md5: r.md5 } } : {}),
       titulos: Object.fromEntries(tab.encabezado ? used((x) => x.c).map((c) => [c, r.encabezados[c - 1] ?? ""]) : []),
       hoja: r.titulo, pestana: r.pestana, resumen, avisos, ...(q.deshace ? { deshace: q.deshace } : {}),
       ...(insertar.length ? { insertar } : {}),
+      ...(borrar.length ? { borrar } : {}),
+      ...(estilos.length ? { estilos } : {}),
     };
+    if (sheet.excel && structure && q.lineas) {
+      const problem = await excel.rehearse(user, change);
+      if (problem) throw expected(problem, 409);
+    }
     const id = await store.addGoogleTask(user.id, "hoja_aplicar", "propuesta", change);
     return { id, snapshotHash: hashOf(change), resumen: [`${sheet.excel ? "Excel en Drive" : "Hoja"} «${r.titulo}», pestaña «${r.pestana}»`, ...resumen, ...checks.map((v) => `Comprobado: ${columnName(v.c)}${v.f} dice «${v.valor}»`)], avisos: [...avisos, ...(sheet.excel ? ["Se guarda como versión nueva del mismo archivo en Drive; antes y después se compara celda por celda."] : [])], ...(siempre ? { siempre } : {}) };
+  }
+
+  /**
+   * Vista previa de lo que pide el asistente, con la forma que ya tiene la hoja: valores con el tipo de su columna, filas nuevas con el
+   * formato y las fórmulas de la que más se les parece, el color que lleva cada valor, filas que se borran y formato.
+   */
+  async function prepareShaped(user: UserRow, q: ShapeAsk & { hoja: string; pestana?: string; verificar?: Array<{ celda: string; valor: unknown }> }, signal?: AbortSignal): Promise<SheetPreview> {
+    if (!q.cambios.length && !q.insertar?.length && !q.borrar?.length && !q.formato?.length) throw expected("No hay nada para cambiar.", 400);
+    const { sheet, tab } = await find(user, q.hoja, q.pestana);
+    const rowsIn = (s: unknown) => [...String(s ?? "").matchAll(/\d+/g)].map((m) => Number(m[0]));
+    const points = [...q.cambios.map((x) => parseCell(String(x.celda ?? ""))?.f ?? 0), ...(q.verificar ?? []).map((x) => parseCell(String(x.celda ?? ""))?.f ?? 0), ...(q.borrar ?? []).map(Number), ...(q.insertar ?? []).flatMap((x) => [x.antes ?? 0, x.despues ?? 0, ...x.filas.map((y) => y.como ?? 0)]), ...(q.formato ?? []).flatMap((x) => [...rowsIn(x.celdas), ...rowsIn(x.como)])].filter((n) => Number.isInteger(n) && n > 0);
+    // Sin decir dónde van las filas nuevas, van al final: hay que saber cuál es.
+    const open = (q.insertar ?? []).some((x) => x.antes === undefined && x.despues === undefined);
+    if (open || !points.length) points.push(Math.max(1, (await load(user, sheet, tab, { filas: [] }, signal)).ultima));
+    const want = new Set(points);
+    for (let d = 1; d <= 400 && want.size < 480; d++) for (const p of [Math.min(...points) - d, Math.max(...points) + (d <= 60 ? d : 0)]) if (p > tab.encabezado) want.add(p);
+    for (let n = Math.min(...points); n < Math.max(...points) && want.size < 480; n++) want.add(n);
+    const r = await load(user, sheet, tab, { filas: [...want].slice(0, 500) }, signal);
+    const s = shapeOf(r, tab.encabezado);
+    const { limite } = tab;
+    const key = limite.tipo === "filas" ? r.encabezados.findIndex((h) => plain(h) === plain(limite.columna)) + 1 : 0;
+    const x = arrange(q, s, valueOf, { encabezado: tab.encabezado, ...(key && limite.tipo === "filas" ? { clave: { c: key, valor: limite.valor } } : {}) });
+    const structure = x.insertar.length + x.borrar.length + x.estilos.length + x.lineas.length > 0;
+    return prepare(user, { hoja: q.hoja, pestana: q.pestana, cambios: x.cambios, formulas: q.formulas, verificar: q.verificar, insertar: x.insertar, borrar: x.borrar, estilos: x.estilos, ...(structure ? { lineas: x.lineas } : {}), notas: x.avisos, leida: r }, signal);
   }
 
   /** Qué puede hacer la persona con el archivo, de quién es y quién lo ve. undefined: no se pudo saber (un puente anterior o sin Drive). */
@@ -483,12 +551,53 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const t = await store.googleTask(user.id, id);
     if (!t || t.kind !== "hoja_aplicar" || t.status !== "hecha") throw expected("Ese cambio no existe o no se aplicó.", 404);
     const b = t.body as Change;
-    if (b.insertar?.length) throw expected("Un cambio que agregó filas se deshace en la hoja: borra esas filas allá.", 409);
+    if (b.borrar?.length) throw expected("Unas filas borradas se recuperan en la hoja: Archivo › Historial de versiones.", 409);
+    if (b.insertar?.length || b.estilos?.length) return undoShaped(user, id, b, signal);
     const p = await prepare(user, { hoja: `https://docs.google.com/spreadsheets/d/${b.archivo}/edit`, pestana: b.pestana, deshace: id, formulas: b.formulas, cambios: b.celdas.map((x) => ({ celda: `${columnName(x.c)}${x.f}`, ...(x.antes.formula ? { formula: x.antes.formula } : { exacto: { tipo: x.antes.tipo, valor: x.antes.valor } }) })) }, signal);
     const now = (await store.googleTask(user.id, p.id))!.body as Change;
     const moved = b.celdas.filter((x) => x.despues.tipo !== "formula" && !now.celdas.some((y) => y.f === x.f && y.c === x.c && JSON.stringify(y.antes.valor) === JSON.stringify(x.despues.valor)));
     if (moved.length) throw expected(`Después de ese cambio alguien modificó ${moved.map((x) => `${columnName(x.c)}${x.f}`).slice(0, 5).join(", ")}: no se deshace para no borrar ese trabajo.`, 409);
     return p;
+  }
+
+  /** Deshacer filas nuevas o formato: se borran las que siguen como quedaron, y las celdas y sus colores vuelven a lo que había. */
+  async function undoShaped(user: UserRow, id: string, b: Change, signal?: AbortSignal): Promise<SheetPreview> {
+    const hoja = `https://docs.google.com/spreadsheets/d/${b.archivo}/edit`;
+    const { sheet, tab } = await find(user, hoja, b.pestana);
+    const ins = b.insertar ?? [];
+    const now = (f: number) => f + ins.reduce((n, x) => n + (x.despues < f ? x.filas.length : 0), 0);
+    const added = ins.flatMap((x, k) => {
+      const above = ins.slice(k + 1).reduce((n, y) => n + y.filas.length, 0);
+      return x.filas.map((row, i) => ({ n: x.despues + 1 + above + i, row }));
+    });
+    const r = await load(user, sheet, tab, { filas: [...new Set([...added.map((x) => x.n), ...b.celdas.map((x) => now(x.f)), ...(b.estilos ?? []).map((x) => now(x.f))])] }, signal);
+    const rows = new Map(r.filas.map((x) => [x.n, x]));
+    const at = (f: number, c: number) => {
+      const row = rows.get(f);
+      return row && "h" in row ? { v: row.v[c - 1] ?? "", f: row.f[c] } : { v: "" as RawValue, f: undefined };
+    };
+    const moved = [
+      ...added.filter(({ n, row }) => {
+        const line = rows.get(n);
+        if (line && !("h" in line)) return true;
+        const cols = new Set([...Object.keys(row.valores).map(Number), ...(line?.v ?? []).flatMap((v, i) => (v !== "" ? [i + 1] : []))]);
+        return [...cols].some((c) => !at(n, c).f && JSON.stringify(at(n, c).v) !== JSON.stringify(row.valores[c]?.valor ?? ""));
+      }).map((x) => `la fila ${x.n}`),
+      ...b.celdas.filter((x) => (x.despues.tipo === "formula" ? !at(now(x.f), x.c).f : JSON.stringify(at(now(x.f), x.c).v) !== JSON.stringify(x.despues.valor))).map((x) => `${columnName(x.c)}${now(x.f)}`),
+    ];
+    if (moved.length) throw expected(`Después de ese cambio alguien modificó ${moved.slice(0, 5).join(", ")}: no se deshace para no borrar ese trabajo.`, 409);
+    const formula = (f: string) => ins.reduce((x, y) => shiftFormula(x, b.pestana, { sheet: b.pestana, axis: "row", at: y.despues + 1, n: y.filas.length }, false), f);
+    const cambios: CellInput[] = b.celdas.map((x) => ({ celda: `${columnName(x.c)}${now(x.f)}`, exacto: x.antes.formula ? { tipo: "formula", valor: formula(x.antes.formula) } : { tipo: x.antes.tipo, valor: x.antes.valor }, auto: true }));
+    const estilos: CellStyle[] = (b.estilos ?? []).map((x) => {
+      const row = rows.get(now(x.f));
+      return { f: now(x.f), c: x.c, antes: (row && "h" in row && row.e?.[x.c]) || "", fondo: x.antes.replace("*", "") || null, negrita: x.antes.includes("*") };
+    });
+    const lineas = [
+      ...(added.length ? [added.length === 1 ? `Se borra la fila ${added[0].n}, que se había agregado` : `Se borran las ${added.length} filas que se habían agregado (${added.map((x) => x.n).sort((x, y) => x - y).join(", ")})`] : []),
+      ...b.celdas.map((x) => `${columnName(x.c)}${now(x.f)}: vuelve a ${show(x.antes)}`),
+      ...(estilos.length ? [`Vuelve el color de ${estilos.length} ${estilos.length === 1 ? "celda" : "celdas"}`] : []),
+    ];
+    return prepare(user, { hoja, pestana: b.pestana, deshace: id, formulas: true, cambios, borrar: added.map((x) => x.n), estilos, lineas }, signal);
   }
 
   /** Aplica una propuesta permitida y espera el resultado. */
@@ -509,7 +618,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const done = await puente.finished(user, id);
     if (!done) return { ok: false, uncertain: true, text: "El cambio quedó en la cola de Google y aún no hay respuesta. No lo repitas: mira cómo va con hojas.", outcome: ["En cola: Google aún no responde"] };
     const reason = done.result?.motivo ? String(done.result.motivo) : "";
-    if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id, aplicado: b.resumen }), outcome: [`${b.celdas.length} celda${b.celdas.length === 1 ? "" : "s"} en «${b.hoja}»`] };
+    if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id, aplicado: b.resumen }), outcome: [`${didWhat(b)} en «${b.hoja}»`] };
     if (done.status === "incierta") return { ok: false, uncertain: true, text: `No se pudo confirmar si el cambio quedó. ${reason} Pídele a la persona que mire la hoja antes de repetirlo.`, outcome: ["Sin confirmar: mira la hoja"] };
     return { ok: false, text: `No se escribió nada. ${reason}`.trim(), outcome: [DONE[done.status], ...(reason ? [reason] : [])] };
   }
@@ -533,7 +642,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const reason = done.result.motivo ? String(done.result.motivo) : "";
     const verificado = (done.result.verificado as string[] | undefined) ?? [];
     const avisos = (done.result.avisos as string[] | undefined) ?? [];
-    if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id: t.id, aplicado: b.resumen, verificadoEnDrive: verificado, ...(avisos.length ? { avisos } : {}) }), outcome: [`${b.celdas.length} celda${b.celdas.length === 1 ? "" : "s"} en «${b.hoja}», comprobado en Drive`, ...verificado.slice(0, 5)] };
+    if (done.status === "hecha") return { ok: true, text: JSON.stringify({ ok: true, id: t.id, aplicado: b.resumen, verificadoEnDrive: verificado, ...(avisos.length ? { avisos } : {}) }), outcome: [`${didWhat(b)} en «${b.hoja}», comprobado en Drive`, ...verificado.slice(0, 5)] };
     if (done.status === "incierta") return { ok: false, uncertain: true, text: `No se pudo confirmar si el cambio quedó. ${reason}`, outcome: ["Sin confirmar: mira el archivo"] };
     return { ok: false, text: `${reason || "No se escribió nada."}`, outcome: [DONE[done.status], ...(reason ? [reason] : [])] };
   }
@@ -556,5 +665,5 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     return s ? { archivo: s.archivo, titulo: s.titulo } : null;
   }
 
-  return { view, link, reach, confirm, setShares, read, prepare, prepareAppend, copyTab, fileOf, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
+  return { view, link, reach, confirm, setShares, read, prepare, prepareShaped, prepareAppend, copyTab, fileOf, prepareUndo, apply, changes, uncertain, suggestPlan, setPlan, planTab, planOf, remove: (user: UserRow, id: string) => store.deleteSheet(user.id, id) };
 }

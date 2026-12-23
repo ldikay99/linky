@@ -81,6 +81,16 @@ export function copyFormula(formula: string, rows: number, cols: number): string
   return mapRefs(formula, (ref, _s, prefix) => prefix + ref.split(":").map(move).join(":"));
 }
 
+/** Los rangos de la misma hoja que empiezan en la fila `from` pasan a terminar en `to`: el grupo que suma una fila de encabezado. */
+export function endRanges(formula: string, own: string, from: number, to: number): string {
+  return mapRefs(formula, (ref, sheet, prefix) => {
+    const [a, b] = ref.split(":");
+    const x = end(a), y = b === undefined ? null : end(b);
+    if (!y || x.row !== from || y.row === null || (sheet ?? own).toLowerCase() !== own.toLowerCase()) return prefix + ref;
+    return `${prefix}${a}:${print({ ...y, row: Math.max(from, to) })}`;
+  });
+}
+
 /** Cambia el nombre de una hoja donde una fórmula la nombra. */
 export function renameSheet(formula: string, from: string, to: string): string {
   return formula.replace(/"(?:[^"]|"")*"|('(?:[^']|'')+'|[A-Za-z_À-ɏ][\w.À-ɏ]*)!/g, (m, s: string | undefined) => (s && sheetName(s).toLowerCase() === from.toLowerCase() ? `${quoteSheet(to)}!` : m));

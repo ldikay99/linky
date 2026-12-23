@@ -25,7 +25,7 @@
  *   clave de Linky en una cabecera: si ya se envió, no se repite.
  */
 var LINKY = 'https://linky.example.com';
-var VERSION = 6;
+var VERSION = 7;
 var MAX_CELDAS = 200;
 var MAX_COLUMNAS = 150;
 var MAX_FILAS = 500;
@@ -493,12 +493,15 @@ function hojaLeer_(t) {
   }
   var filas = [];
   tramos_(quiero).forEach(function (x) {
-    var d = leer_(hoja, x.desde, x.cuantas, zona);
+    var d = leer_(hoja, x.desde, x.cuantas, zona), rango = hoja.getRange(x.desde, 1, x.cuantas, d.columnas);
+    var fondos = rango.getBackgrounds(), pesos = rango.getFontWeights();
     for (var i = 0; i < x.cuantas; i++) {
       var n = x.desde + i, vacia = d.valores[i].every(function (v) { return v === ''; });
       if (!permiso.puede(n) && !vacia) { filas.push({ n: n, ajena: true }); continue; }
-      var fila = { n: n, h: huella_(d, i), v: d.valores[i], t: {}, f: {}, m: {} };
+      var fila = { n: n, h: huella_(d, i), v: d.valores[i], t: {}, f: {}, m: {}, e: {} };
       for (var c = 0; c < d.columnas; c++) {
+        var seVe = aspecto_(fondos[i][c], pesos[i][c]);
+        if (seVe) fila.e[c + 1] = seVe;
         if (d.textos[i][c] !== String(d.valores[i][c])) fila.t[c + 1] = d.textos[i][c];
         if (d.formulas[i][c]) fila.f[c + 1] = d.formulas[i][c];
         var m = d.combinadas[n + ':' + (c + 1)];
@@ -507,7 +510,27 @@ function hojaLeer_(t) {
       filas.push(fila);
     }
   });
-  return { protegidas: t.filas ? protegidas_(hoja) : undefined, titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
+  return { leyenda: leyenda_(hoja), protegidas: t.filas ? protegidas_(hoja) : undefined, titulo: libro.getName(), pestana: hoja.getName(), zona: zona, idioma: libro.getSpreadsheetLocale(), encabezados: encabezados_(hoja, t.encabezado), filas: filas, ultima: ultima, maxima: maxima, columnas: hoja.getMaxColumns(), hayMas: hayMas };
+}
+
+/** Cómo se ve una celda: su fondo («B7B7B7») y «*» si va en negrita. Blanco y sin negrita: nada. */
+function aspecto_(fondo, peso) {
+  var hex = String(fondo || '').replace('#', '').toUpperCase();
+  return (/^[0-9A-F]{6}$/.test(hex) && hex !== 'FFFFFF' ? hex : '') + (peso === 'bold' ? '*' : '');
+}
+
+/** El color que el formato condicional pone a un valor exacto. */
+function leyenda_(hoja) {
+  try {
+    var salida = [];
+    hoja.getConditionalFormatRules().forEach(function (regla) {
+      var cond = regla.getBooleanCondition();
+      if (!cond || !/^(NUMBER_EQUAL_TO|TEXT_EQUAL_TO)$/.test(String(cond.getCriteriaType()))) return;
+      var fondo = aspecto_(cond.getBackground(), ''), valor = String(cond.getCriteriaValues()[0]);
+      if (fondo && valor.length <= 40) regla.getRanges().forEach(function (r) { salida.push({ valor: valor, fondo: fondo, rango: r.getA1Notation() }); });
+    });
+    return salida.slice(0, 300);
+  } catch (err) { return []; }
 }
 
 /** Lo que el dueño de la hoja protegió y esta persona no puede cambiar: cada zona, con lo que dejó libre dentro. */
@@ -567,8 +590,8 @@ function distintas_(hoja, celdas, zona, lado) {
 
 /** Escribe las celdas aprobadas. Todo o nada: si algo no queda como se aprobó, se devuelve lo que había. */
 function hojaAplicar_(t) {
-  var insertar = t.insertar || [];
-  if ((!t.celdas.length && !insertar.length) || t.celdas.length > MAX_CELDAS) throw falla_('limite', 'Demasiadas celdas para un solo cambio.');
+  var insertar = t.insertar || [], borrar = t.borrar || [], estilos = t.estilos || [];
+  if ((!t.celdas.length && !insertar.length && !borrar.length && !estilos.length) || t.celdas.length > MAX_CELDAS) throw falla_('limite', 'Demasiadas celdas para un solo cambio.');
   var candado = LockService.getScriptLock(); // común a todas las personas: dos no escriben a la vez
   if (!candado.tryLock(20000)) throw falla_('ocupada', 'Otra persona está escribiendo. No se cambió nada.');
   try {
@@ -598,8 +621,13 @@ function hojaAplicar_(t) {
       if (l && huella_(l.d, l.i) !== t.huellas[f] && cambio.indexOf('fila ' + f) < 0) cambio.push('fila ' + f);
     });
     if (cambio.length) return { estado: 'cambio', motivo: 'Alguien cambió la hoja después de la vista previa.', celdas: cambio };
+    borrar.concat(estilos.map(function (x) { return x.f; })).forEach(function (f) {
+      var l = leidas[f], vacia = l && l.d.valores[l.i].every(function (v) { return v === ''; });
+      if (f <= t.encabezado || f > hoja.getMaxRows() || !(permiso.puede(f) || vacia)) throw falla_('limite', 'La fila ' + f + ' está fuera de lo que esta persona puede cambiar.');
+    });
     insertar.forEach(function (x) {
       [x.despues].concat(x.filas.map(function (y) { return y.como; })).forEach(function (f) {
+        if (f === x.despues && f === t.encabezado) return; // justo debajo de los títulos
         if (f <= t.encabezado || f > hoja.getMaxRows() || !permiso.puede(f)) throw falla_('limite', 'La fila ' + f + ' está fuera de lo que esta persona puede cambiar.');
       });
     });
@@ -616,7 +644,7 @@ function hojaAplicar_(t) {
     }
     var mal = motivo ? [] : distintas_(hoja, t.celdas, zona, 'despues');
     if (!motivo && !mal.length) {
-      if (!insertar.length) return { estado: 'hecha' };
+      if (!insertar.length) return terminar_(hoja, insertar, borrar, estilos);
       // Las filas nuevas, de abajo hacia arriba; si algo no queda como se aprobó, se quitan y las celdas vuelven a como estaban.
       var hechas = [];
       try {
@@ -626,7 +654,7 @@ function hojaAplicar_(t) {
         motivo = String((err && err.message) || err).slice(0, 300);
       }
       var nuevas = motivo ? [] : nuevasDistintas_(hoja, insertar, zona);
-      if (!motivo && !nuevas.length) return { estado: 'hecha' };
+      if (!motivo && !nuevas.length) return terminar_(hoja, insertar, borrar, estilos);
       hechas.slice().reverse().forEach(function (x) {
         try {
           hoja.deleteRows(x.despues + 1, x.filas.length);
@@ -653,6 +681,30 @@ function hojaAplicar_(t) {
   }
 }
 
+/**
+ * Lo último, cuando lo escrito ya está comprobado: el formato y, al final, las filas que se borran (de abajo hacia arriba), con el
+ * número que tienen después de agregar las nuevas. Si algo falla a mitad, no se adivina: lo mira la persona.
+ */
+function terminar_(hoja, insertar, borrar, estilos) {
+  var ahora = function (f) { return f + insertar.reduce(function (n, x) { return n + (x.despues < f ? x.filas.length : 0); }, 0); };
+  try {
+    estilos.forEach(function (x) { vestir_(hoja, hoja.getRange(ahora(x.f), x.c), x, x.de && { f: ahora(x.de.f), c: x.de.c }); });
+    borrar.map(ahora).sort(function (a, b) { return b - a; }).forEach(function (f) { hoja.deleteRows(f, 1); });
+    SpreadsheetApp.flush();
+    return { estado: 'hecha' };
+  } catch (err) {
+    return { estado: 'incierta', motivo: 'Google no terminó de ' + (borrar.length ? 'borrar las filas' : 'cambiar el formato') + ': ' + String((err && err.message) || err).slice(0, 200) };
+  }
+}
+
+/** El formato de una celda: el de otra y, encima, fondo, negrita o color de letra. */
+function vestir_(hoja, celda, x, de) {
+  if (de && (de.f !== celda.getRow() || de.c !== celda.getColumn())) hoja.getRange(de.f, de.c).copyTo(celda, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  if (x.fondo !== undefined) celda.setBackground(x.fondo ? '#' + x.fondo : null);
+  if (x.negrita !== undefined) celda.setFontWeight(x.negrita ? 'bold' : 'normal');
+  if (x.letra) celda.setFontColor('#' + x.letra);
+}
+
 /** Filas nuevas después de `despues`, con el formato y las fórmulas de su fila modelo, y las fórmulas que deben crecer. */
 function insertar_(hoja, x, zona) {
   var at = x.despues + 1, n = x.filas.length, columnas = Math.min(MAX_COLUMNAS, hoja.getMaxColumns());
@@ -661,6 +713,10 @@ function insertar_(hoja, x, zona) {
     var modelo = fila.comoAhora >= at ? fila.comoAhora + n : fila.comoAhora;
     hoja.getRange(modelo, 1, 1, columnas).copyTo(hoja.getRange(at + i, 1, 1, columnas), SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
     Object.keys(fila.formulas || {}).forEach(function (c) { hoja.getRange(at + i, Number(c)).setFormula(fila.formulas[c]); });
+    Object.keys(fila.estilos || {}).forEach(function (c) {
+      var x = fila.estilos[c];
+      vestir_(hoja, hoja.getRange(at + i, Number(c)), x, x.de && { f: x.de.f >= at ? x.de.f + n : x.de.f, c: x.de.c });
+    });
     Object.keys(fila.valores || {}).forEach(function (c) { escribir_(hoja.getRange(at + i, Number(c)), fila.valores[c], zona); });
   });
   (x.extender || []).forEach(function (e) { hoja.getRange(e.f, e.c).setFormula(e.formula); });
@@ -713,8 +769,8 @@ function pestanaCambiar_(t) {
 
 /** Sin escribir: cómo quedó un cambio cuya respuesta no llegó a Linky. */
 function hojaRevisar_(t) {
-  // Con filas nuevas, las celdas pudieron correrse: lo mira la persona.
-  if ((t.insertar || []).length) return { estado: 'distinta' };
+  // Con filas nuevas, borradas o con otro formato, las celdas pudieron correrse: lo mira la persona.
+  if ((t.insertar || []).concat(t.borrar || [], t.estilos || []).length) return { estado: 'distinta' };
   var libro = abrir_(t.archivo), hoja = pestana_(libro, t.gid), zona = libro.getSpreadsheetTimeZone();
   if (!distintas_(hoja, t.celdas, zona, 'despues').length) return { estado: 'hecha' };
   if (!distintas_(hoja, t.celdas, zona, 'antes').length) return { estado: 'sin_aplicar' };

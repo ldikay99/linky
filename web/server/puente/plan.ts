@@ -10,13 +10,18 @@
  */
 import type { RawValue, SheetReadRow } from "../../shared/puente.js";
 import { colNumber, fillPlanText, letterOf, plainText, weekColumn, type PlanFormat, type PlanRole } from "../../shared/plan.js";
-import { copyFormula, shiftFormula } from "../documents/edit/refs.js";
+import { copyFormula, endRanges, shiftFormula } from "../documents/edit/refs.js";
+import type { Style } from "./filas.js";
 import type { CellValue } from "./sheets.js";
 
 export type PlanTask = { id: number; titulo: string; fase: string; inicio?: string; entrega?: string; hu?: number };
 export type PlanHu = { id: number; titulo: string };
-/** Una fila nueva: la fila cuyo formato y fórmulas copia (`como`, en la pestaña de antes; `comoAhora`, al momento de insertarla). */
-export type PlanNewRow = { como: number; comoAhora: number; valores: Record<string, CellValue>; formulas: Record<string, string> };
+/**
+ * Una fila nueva: la fila cuyo formato y fórmulas copia (`como`, en la pestaña de antes; `comoAhora`, al momento de insertarla).
+ * `estilos`: columnas que toman el formato de otra celda (el color que corresponde a su valor), numerada al momento de insertarla.
+ * `propias`: sus fórmulas son exactamente las de `formulas`, no las de la modelo. `hijos`: cuántas filas de su grupo van debajo.
+ */
+export type PlanNewRow = { como: number; comoAhora: number; valores: Record<string, CellValue>; formulas: Record<string, string>; estilos?: Record<string, Style>; propias?: true; /** Las que pidió la persona: las demás ya estaban en la hoja. */ pedidas?: number[]; vacia?: true; hijos?: number };
 /**
  * Filas nuevas después de `despues`. `crecer`: solo crecen los rangos de fórmulas que empiezan antes de esa fila (un Hito nuevo no entra
  * en la suma de las Tareas del Hito de arriba, pero sí en el promedio de todos, que empieza en el primer Hito o antes). `extender`: las fórmulas que crecen, escritas (Google no lo hace solo).
@@ -273,17 +278,25 @@ export function planWork(f: PlanFormat, rows: SheetReadRow[], tasks: PlanTask[],
   const insertar: PlanInsert[] = [...inserts.values()]
     .sort((a, b) => b.despues - a.despues || Number(b.hito) - Number(a.hito))
     .map((x) => ({ despues: x.despues, ...(x.hito && lastHito ? { crecer: lastHito + 1 } : {}), filas: x.filas, extender: [] }));
-  // Al momento de insertar, las filas de abajo ya se corrieron por las inserciones anteriores (se insertan de abajo hacia arriba).
-  insertar.forEach((ins, k) => {
-    for (const r of ins.filas) r.comoAhora = r.como + insertar.slice(0, k).reduce((n, prev) => n + (prev.despues + 1 <= r.como ? prev.filas.length : 0), 0);
-  });
-  withFormulas(sorted, insertar, ctx.tab);
+  placeRows(sorted, insertar, ctx.tab);
   const cambios = [...writes].map(([k, v]) => {
     const [n, c] = k.split(":").map(Number);
     return { celda: `${letterOf(c)}${n}`, exacto: v };
   });
   if (!f.semanas) notas.push("El formato no tiene columnas de semanas: los estados no se marcan.");
   return { cambios, insertar, notas: [...new Set(notas)] };
+}
+
+/** Al momento de insertar, las filas de abajo ya se corrieron por las inserciones anteriores (se insertan de abajo hacia arriba). */
+export function placeRows(rows: SheetReadRow[], inserts: PlanInsert[], tab: string) {
+  inserts.forEach((ins, k) => {
+    const now = (n: number) => n + inserts.slice(0, k).reduce((m, prev) => m + (prev.despues + 1 <= n ? prev.filas.length : 0), 0);
+    for (const r of ins.filas) {
+      r.comoAhora = now(r.como);
+      for (const x of Object.values(r.estilos ?? {})) if (x.de) x.de = { ...x.de, f: now(x.de.f) };
+    }
+  });
+  withFormulas(rows, inserts, tab);
 }
 
 /**
@@ -308,7 +321,9 @@ function withFormulas(rows: SheetReadRow[], inserts: PlanInsert[], tab: string) 
     }
     ins.filas.forEach((row, i) => {
       const model = row.comoAhora >= at ? row.comoAhora + n : row.comoAhora;
-      row.formulas = Object.fromEntries([...(next.get(model) ?? [])].map(([c, x]) => [String(c), copyFormula(x, at + i - model, 0)]));
+      // Una fila que encabeza un grupo suma las filas nuevas que van debajo de ella, no tantas como sumaba su modelo.
+      const own = (x: string) => (row.hijos === undefined ? x : endRanges(x, tab, at + i + 1, at + i + Math.max(1, row.hijos)));
+      if (!row.vacia) row.formulas = { ...Object.fromEntries([...(next.get(model) ?? [])].map(([c, x]) => [String(c), own(copyFormula(x, at + i - model, 0))])), ...row.formulas };
       next.set(at + i, new Map(Object.entries(row.formulas).map(([c, x]) => [Number(c), x])));
     });
     fm = next;

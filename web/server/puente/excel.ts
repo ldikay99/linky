@@ -19,6 +19,7 @@ import { copyFormula, renameSheet, shiftFormula, shiftRef, type Shift } from "..
 import { expected, isExpected } from "../errors.js";
 import type { UserRow } from "../store/db.js";
 import type { Puente } from "./puente.js";
+import { lookOf, type Shape, type Style } from "./filas.js";
 import type { CellValue, Change } from "./sheets.js";
 
 const MAX_COLUMNS = 150, MAX_ROWS = 500, SAMPLE = 15;
@@ -86,6 +87,8 @@ function rowOf(s: BookSheet, n: number, merges: Box[]): SheetReadRow {
     const text = shown(x);
     if (text !== String(v)) row.t[c] = text;
     if (x?.f) row.f[c] = x.f;
+    const look = s.looks?.[`${n}:${c}`];
+    if (look) (row.e ??= {})[c] = look;
     const m = merges.find((b) => within(b, n, c));
     if (m && (m.f1 !== n || m.c1 !== c)) row.m[c] = m.ref;
   }
@@ -116,7 +119,7 @@ export function readTab(s: BookSheet, titulo: string, tab: { encabezado: number;
     const row = rowOf(s, n, merges);
     return !allowed.can(n) && !row.v.every((v) => v === "") ? { n, ajena: true as const } : row;
   });
-  return { titulo, pestana: s.name, zona: "", idioma: "", encabezados: headersOf(s, tab.encabezado), filas, ultima: s.rows, maxima: MAX_ROW, columnas: MAX_COL, hayMas };
+  return { titulo, pestana: s.name, zona: "", idioma: "", encabezados: headersOf(s, tab.encabezado), filas, ultima: s.rows, maxima: MAX_ROW, columnas: MAX_COL, hayMas, ...(s.leyenda ? { leyenda: s.leyenda.filter((l) => /^[0-9A-F]{6}$/.test(l.fondo)).slice(0, 300) } : {}) };
 }
 
 /** ¿La celda quedó como se aprobó? */
@@ -156,6 +159,17 @@ export function diffBooks(before: BookSheet[], after: BookSheet[]): { cells: Arr
   return { cells, recalculadas, estructura };
 }
 
+/** Celdas cuyo color o negrita no es el que debía quedar. En las que se escribieron no cuenta: una vacía toma el formato de la de arriba. */
+function lookDiff(want: BookSheet[], after: BookSheet[], gid: number, skip: Set<string>): string[] {
+  return want.flatMap((w) => {
+    const a = after.find((x) => x.gid === w.gid);
+    if (!a || !w.looks || !a.looks) return [];
+    return [...new Set([...Object.keys(w.looks), ...Object.keys(a.looks)])]
+      .filter((k) => (w.looks![k] ?? "") !== (a.looks![k] ?? "") && !(w.gid === gid && skip.has(k)))
+      .map((k) => `el formato de ${w.name}!${a1(Number(k.split(":")[0]), Number(k.split(":")[1]))}`);
+  });
+}
+
 /** El libro nuevo tiene exactamente lo aprobado: ni una celda más, ni una menos. Devuelve lo comprobado o qué sobra y qué falta. */
 export function checkOnly(change: Change, sheetGid: number, before: BookSheet[], after: BookSheet[]): { ok: true; verificado: string[]; recalculadas: number } | { ok: false; sobra: string[]; falta: string[] } {
   const d = diffBooks(before, after);
@@ -163,6 +177,7 @@ export function checkOnly(change: Change, sheetGid: number, before: BookSheet[],
   const approved = new Map(change.celdas.map((x) => [`${x.f}:${x.c}`, x]));
   const sheet = after.find((s) => s.gid === sheetGid);
   const sobra = [...d.estructura, ...d.cells.filter((x) => x.gid !== sheetGid || !approved.has(`${x.f}:${x.c}`)).map((x) => `${x.hoja}!${a1(x.f, x.c)}`)];
+  sobra.push(...lookDiff(before, after, sheetGid, new Set(change.celdas.map((x) => `${x.f}:${x.c}`))));
   const falta = change.celdas.filter((x) => !sheet || !matches(cellAt(sheet, x.f, x.c), x.despues)).map((x) => a1(x.f, x.c));
   if (sobra.length || falta.length) return { ok: false, sobra, falta };
   const name = sheet!.name;
@@ -171,18 +186,31 @@ export function checkOnly(change: Change, sheetGid: number, before: BookSheet[],
 }
 
 /**
- * El libro como debe quedar con un cambio del plan del área: las celdas aprobadas y, de abajo hacia arriba, las filas nuevas (las de
+ * El libro como debe quedar con un cambio que agrega o borra filas o da formato: las celdas aprobadas y, de abajo hacia arriba, las filas nuevas (las de
  * abajo se corren, las fórmulas que las nombran también, las nuevas copian las fórmulas de su fila modelo y los rangos que terminan
- * justo antes crecen según `crecer`).
+ * justo antes crecen según `crecer`); al final, sin las filas que se borran.
  */
 export function expectedBook(change: Change, gid: number, before: BookSheet[]): BookSheet[] {
-  const book = before.map((x) => ({ ...x, cells: { ...x.cells }, merges: [...x.merges] }));
+  const book = before.map((x) => ({ ...x, cells: { ...x.cells }, merges: [...x.merges], ...(x.looks ? { looks: { ...x.looks } } : {}) }));
   const sheet = book.find((x) => x.gid === gid);
   if (!sheet) return book;
   for (const x of change.celdas) {
     const key = `${x.f}:${x.c}`;
     if (x.despues.tipo === "vacio") delete sheet.cells[key];
     else sheet.cells[key] = x.despues.tipo === "formula" ? { v: "", f: String(x.despues.valor) } : { v: x.despues.valor };
+  }
+  const looks = sheet.looks;
+  const setLook = (key: string, l: string) => {
+    if (!looks) return;
+    if (l) sheet.looks![key] = l;
+    else delete sheet.looks![key];
+  };
+  // El formato se toma de como estaba la hoja antes del cambio.
+  const seen = (cells: Record<string, string>, f: number, c: number) => ({ por: new Map([[f, { e: { [c]: cells[`${f}:${c}`] ?? "" } }]]) }) as unknown as Shape;
+  const after = (cells: Record<string, string>, st: Style, f: number, c: number) => lookOf(st, { f, c }, seen(cells, (st.de ?? { f }).f, (st.de ?? { c }).c));
+  if (looks) {
+    const was = { ...looks };
+    for (const x of change.estilos ?? []) setLook(`${x.f}:${x.c}`, after(was, x, x.f, x.c));
   }
   for (const ins of change.insertar ?? []) {
     const at = ins.despues + 1, n = ins.filas.length;
@@ -194,6 +222,10 @@ export function expectedBook(change: Change, gid: number, before: BookSheet[]): 
       moved[`${f >= at ? f + n : f}:${c}`] = x;
     }
     sheet.cells = moved;
+    if (sheet.looks) sheet.looks = Object.fromEntries(Object.entries(sheet.looks).map(([k, l]) => {
+      const [f, c] = k.split(":").map(Number);
+      return [`${f >= at ? f + n : f}:${c}`, l];
+    }));
     sheet.merges = sheet.merges.map((m) => shiftRef(m, sh) ?? m);
     sheet.rows += n;
     ins.filas.forEach((row, i) => {
@@ -201,15 +233,41 @@ export function expectedBook(change: Change, gid: number, before: BookSheet[]): 
       const model = row.comoAhora >= at ? row.comoAhora + n : row.comoAhora;
       for (const [k, x] of Object.entries(sheet.cells)) {
         const [f, c] = k.split(":").map(Number);
-        if (f === model && x.f) sheet.cells[`${r}:${c}`] = { v: "", f: copyFormula(x.f, r - model, 0) };
+        if (f === model && x.f && !row.propias) sheet.cells[`${r}:${c}`] = { v: "", f: copyFormula(x.f, r - model, 0) };
       }
+      if (row.propias) for (const [c, f] of Object.entries(row.formulas)) sheet.cells[`${r}:${c}`] = { v: "", f };
       for (const [c, v] of Object.entries(row.valores)) if (v.tipo !== "vacio") sheet.cells[`${r}:${c}`] = { v: v.valor };
+      if (sheet.looks) {
+        const was = { ...sheet.looks };
+        for (const [k, l] of Object.entries(was)) if (Number(k.split(":")[0]) === model) sheet.looks[`${r}:${k.split(":")[1]}`] = l;
+        for (const [c, st] of Object.entries(row.estilos ?? {})) {
+          const from = st.de ? { ...st, de: { ...st.de, f: st.de.f >= at ? st.de.f + n : st.de.f } } : { ...st, de: { f: model, c: Number(c) } };
+          const l = after(was, from, r, Number(c));
+          if (l) sheet.looks[`${r}:${c}`] = l;
+          else delete sheet.looks[`${r}:${c}`];
+        }
+      }
     });
+  }
+  for (const f of afterInserts(change)) {
+    const sh: Shift = { sheet: sheet.name, axis: "row", at: f, n: -1 };
+    const up = <T>(cells: Record<string, T>) => Object.fromEntries(Object.entries(cells).flatMap(([k, x]) => {
+      const [r, c] = k.split(":").map(Number);
+      return r === f ? [] : [[`${r > f ? r - 1 : r}:${c}`, x]];
+    })) as Record<string, T>;
+    sheet.cells = up(sheet.cells);
+    if (sheet.looks) sheet.looks = up(sheet.looks);
+    for (const b of book) for (const [k, x] of Object.entries(b.cells)) if (x.f) b.cells[k] = { ...x, f: shiftFormula(x.f, b.name, sh) };
+    sheet.merges = sheet.merges.flatMap((m) => shiftRef(m, sh) ?? []);
+    sheet.rows--;
   }
   return book;
 }
 
-/** Con filas nuevas: el libro quedó exactamente como `expectedBook`, salvo los resultados de las fórmulas. */
+/** Las filas que se borran, de abajo hacia arriba, con el número que tienen después de agregar las nuevas. */
+export const afterInserts = (c: Pick<Change, "borrar" | "insertar">): number[] => [...(c.borrar ?? [])].sort((a, b) => b - a).map((f) => f + (c.insertar ?? []).reduce((n, x) => n + (x.despues < f ? x.filas.length : 0), 0));
+
+/** Con filas nuevas, borradas o con otro formato: el libro quedó exactamente como `expectedBook`, salvo los resultados de las fórmulas. */
 export function checkPlan(change: Change, gid: number, before: BookSheet[], after: BookSheet[]): { ok: true; verificado: string[]; recalculadas: number } | { ok: false; sobra: string[]; falta: string[] } {
   const want = expectedBook(change, gid, before);
   const sobra: string[] = [], falta: string[] = [];
@@ -231,10 +289,17 @@ export function checkPlan(change: Change, gid: number, before: BookSheet[], afte
       if (JSON.stringify(value(x)) !== JSON.stringify(value(y))) (value(x) !== "" ? falta : sobra).push(where);
     }
   }
+  // Donde se escribió sin pedir un formato, una celda vacía toma el de la de arriba: ahí no se compara.
+  const dressed = new Set((change.estilos ?? []).map((x) => `${x.f}:${x.c}`));
+  const moved = (f: number) => {
+    const g = f + (change.insertar ?? []).reduce((n, x) => n + (x.despues < f ? x.filas.length : 0), 0);
+    return g - afterInserts(change).filter((x) => x < g).length;
+  };
+  sobra.push(...lookDiff(want, after, gid, new Set(change.celdas.filter((x) => !dressed.has(`${x.f}:${x.c}`)).map((x) => `${moved(x.f)}:${x.c}`))));
   if (sobra.length || falta.length) return { ok: false, sobra, falta };
   const name = after.find((x) => x.gid === gid)?.name ?? "";
   const added = (change.insertar ?? []).reduce((n, x) => n + x.filas.length, 0);
-  const verificado = [...change.celdas.map((x) => `${name}!${a1(x.f, x.c)}: ${x.antes.formula ?? (x.antes.tipo === "vacio" ? "vacía" : typeof x.antes.valor === "object" ? x.antes.valor.fecha : String(x.antes.valor))} → ${typeof x.despues.valor === "object" ? x.despues.valor.fecha : String(x.despues.valor) || "vacía"}`), ...(added ? [`${name}: ${added === 1 ? "1 fila nueva" : `${added} filas nuevas`}, con su formato y sus fórmulas`] : [])];
+  const verificado = [...change.celdas.map((x) => `${name}!${a1(x.f, x.c)}: ${x.antes.formula ?? (x.antes.tipo === "vacio" ? "vacía" : typeof x.antes.valor === "object" ? x.antes.valor.fecha : String(x.antes.valor))} → ${typeof x.despues.valor === "object" ? x.despues.valor.fecha : String(x.despues.valor) || "vacía"}`), ...(added ? [`${name}: ${added === 1 ? "1 fila nueva" : `${added} filas nuevas`}, con su formato y sus fórmulas`] : []), ...(change.borrar?.length ? [`${name}: ${change.borrar.length === 1 ? "1 fila borrada" : `${change.borrar.length} filas borradas`}`] : []), ...(change.estilos?.length ? [`${name}: formato de ${change.estilos.length} ${change.estilos.length === 1 ? "celda" : "celdas"}`] : [])];
   return { ok: true, verificado, recalculadas };
 }
 
@@ -359,6 +424,7 @@ export function createExcel(deps: { puente: Puente }) {
       if ((cellAt(s, x.f, x.c)?.f || x.despues.tipo === "formula") && !c.formulas) return { status: "rechazada", motivo: `La celda ${a1(x.f, x.c)} tiene una fórmula.` };
       if (!wasBefore(cellAt(s, x.f, x.c), x.antes)) changed.push(a1(x.f, x.c));
     }
+    for (const f of c.borrar ?? []) if (f <= c.encabezado || !(allowed.can(f) || rowOf(s, f, merges).v.every((v) => v === ""))) return { status: "rechazada", motivo: `La fila ${f} está fuera de lo que puedes borrar.` };
     for (const [f, h] of Object.entries(c.huellas)) if (rowPrint(s, Number(f), widthOf(s)) !== h) changed.push(`fila ${f}`);
     for (const v of c.verificar ?? []) if (!expectedIn(cellAt(s, v.f, v.c), v.valor)) changed.push(`${a1(v.f, v.c)} (debía decir «${v.valor}»)`);
     return changed.length ? { status: "cambio", motivo: "El archivo ya no dice lo que se vio en la vista previa.", celdas: [...new Set(changed)] } : null;
@@ -398,6 +464,52 @@ export function createExcel(deps: { puente: Puente }) {
     return Boolean(r?.success && r.data.estado === "restaurada" && r.data.meta.md5 === base.meta.md5);
   }
 
+  /** El libro con el cambio, ya comprobado, sin subir nada; o por qué no se puede. */
+  async function edit(base: Loaded, sheet: BookSheet, c: Change): Promise<{ edited: Loaded; pending: number; check: typeof checkPlan } | { motivo: string }> {
+    let edited: Loaded;
+    let pending = 0;
+    const styles = (x: Style) => ({ ...(x.de ? { de: a1(x.de.f, x.de.c) } : {}), ...(x.fondo !== undefined ? { fondo: x.fondo } : {}), ...(x.negrita !== undefined ? { negrita: x.negrita } : {}), ...(x.letra ? { letra: x.letra } : {}) });
+    try {
+      const edits = [
+        // El formato primero: se copia de como estaba la hoja.
+        ...(c.estilos?.length ? [{ accion: "vestir", en: sheet.name, valores: { celdas: Object.fromEntries(c.estilos.map((x) => [a1(x.f, x.c), styles(x)])) } }] : []),
+        ...(c.celdas.length ? [{ accion: "celdas", en: sheet.name, valores: { celdas: Object.fromEntries(c.celdas.map((x) => [a1(x.f, x.c), x.copiada && x.despues.tipo === "formula" ? { copiada: String(x.despues.valor) } : toExcel(x.despues)])), ...(c.insertar?.length || c.estilos?.length ? { heredar: false } : {}) } }] : []),
+        // Las filas nuevas, de abajo hacia arriba, con el formato y las fórmulas de su fila modelo.
+        ...(c.insertar ?? []).map((ins) => ({
+          accion: "agregar",
+          en: sheet.name,
+          valores: {
+            filas: ins.filas.map((r) => Object.fromEntries(Object.entries(r.valores).map(([col, v]) => [columnName(Number(col)), toExcel(v)]))),
+            lugar: ins.despues + 1,
+            como: ins.filas.map((r) => r.comoAhora),
+            detalle: ins.filas.map((r) => ({ ...(r.propias ? { formulas: Object.fromEntries(Object.entries(r.formulas).map(([col, f]) => [col, r.pedidas?.includes(Number(col)) ? f : { copiada: f }])) } : {}), ...(r.estilos ? { estilos: Object.fromEntries(Object.entries(r.estilos).map(([col, x]) => [col, styles(x.de ? x : { ...x, de: { f: r.comoAhora, c: Number(col) } })])) } : {}) })),
+            ...(ins.crecer ? { crecer: ins.crecer } : {}),
+          },
+        })),
+        ...(c.borrar?.length ? [{ accion: "quitar", en: sheet.name, valores: { filas: afterInserts(c) } }] : []),
+      ];
+      const r = await setWorkbookCells(base.meta.nombre, base.bytes, edits);
+      pending = r.pending;
+      edited = { meta: base.meta, bytes: r.bytes, book: await workbookGrid(base.meta.nombre, r.bytes) };
+    } catch (e) {
+      return { motivo: `No se pudo armar el cambio: ${isExpected(e) ? (e as Error).message : "el archivo tiene una forma que Linky no cambia sin riesgo"}. No se subió nada.` };
+    }
+    if (edited.bytes.length > PUENTE.maxExcelBytes) return { motivo: "El archivo quedaría demasiado grande para subirlo por el puente. No se subió nada." };
+    const check = c.insertar?.length || c.borrar?.length || c.estilos?.length ? checkPlan : checkOnly;
+    const local = check(c, c.gid, base.book, edited.book);
+    if (!local.ok) return { motivo: `El cambio tocaba más de lo aprobado (${[...local.sobra, ...local.falta].slice(0, 5).join(", ")}). No se subió nada.` };
+    return { edited, pending, check };
+  }
+
+  /** Arma el cambio sin subirlo, antes de mostrarlo: lo que no se pueda hacer se dice en la vista previa y no después de permitirlo. */
+  async function rehearse(user: UserRow, c: Change): Promise<string | null> {
+    const base = cache.get(`${user.id}:${c.archivo}`);
+    const sheet = base?.book.find((x) => x.gid === c.gid);
+    if (!base || !sheet || base.meta.md5 !== c.excel?.md5) return null;
+    const r = await edit(base, sheet, c);
+    return "motivo" in r ? r.motivo.replace(" No se subió nada.", "") : null;
+  }
+
   /** Aplica un cambio aprobado. Nunca lanza: todo termina en un estado con su motivo. */
   async function apply(user: UserRow, c: Change): Promise<Outcome> {
     let base: Loaded;
@@ -415,24 +527,9 @@ export function createExcel(deps: { puente: Puente }) {
     }
     if (seen) return { status: seen.status, result: { motivo: seen.motivo, ...(seen.celdas ? { celdas: seen.celdas } : {}) } };
 
-    let edited: Loaded;
-    let pending = 0;
-    try {
-      const edits = [
-        ...(c.celdas.length ? [{ accion: "celdas", en: sheet.name, valores: { celdas: Object.fromEntries(c.celdas.map((x) => [a1(x.f, x.c), toExcel(x.despues)])) } }] : []),
-        // Las filas nuevas, de abajo hacia arriba, con el formato y las fórmulas de su fila modelo.
-        ...(c.insertar ?? []).map((ins) => ({ accion: "agregar", en: sheet.name, valores: { filas: ins.filas.map((r) => Object.fromEntries(Object.entries(r.valores).map(([col, v]) => [columnName(Number(col)), toExcel(v)]))), lugar: ins.despues + 1, como: ins.filas.map((r) => r.comoAhora), ...(ins.crecer ? { crecer: ins.crecer } : {}) } })),
-      ];
-      const r = await setWorkbookCells(base.meta.nombre, base.bytes, edits);
-      pending = r.pending;
-      edited = { meta: base.meta, bytes: r.bytes, book: await workbookGrid(base.meta.nombre, r.bytes) };
-    } catch (e) {
-      return { status: "rechazada", result: { motivo: `No se pudo armar el cambio: ${isExpected(e) ? (e as Error).message : "el archivo tiene una forma que Linky no cambia sin riesgo"}. No se subió nada.` } };
-    }
-    if (edited.bytes.length > PUENTE.maxExcelBytes) return { status: "rechazada", result: { motivo: "El archivo quedaría demasiado grande para subirlo por el puente. No se subió nada." } };
-    const check = c.insertar?.length ? checkPlan : checkOnly;
-    const local = check(c, c.gid, base.book, edited.book);
-    if (!local.ok) return { status: "rechazada", result: { motivo: `El cambio tocaba más de lo aprobado (${[...local.sobra, ...local.falta].slice(0, 5).join(", ")}). No se subió nada.` } };
+    const made = await edit(base, sheet, c);
+    if ("motivo" in made) return { status: "rechazada", result: { motivo: made.motivo } };
+    const { edited, pending, check } = made;
 
     const up = await upload(user, c.archivo, base.meta.md5, edited.bytes);
     if (up.status !== "subida") return up;
@@ -486,7 +583,7 @@ export function createExcel(deps: { puente: Puente }) {
     throw expected(`Al revisar el archivo después de subirlo: ${after.motivo} No se pudo restaurar la versión anterior: ábrelo en Drive › Historial de versiones.`, 409);
   }
 
-  return { info, read, apply, stillAsSeen, tabs };
+  return { info, read, apply, rehearse, stillAsSeen, tabs };
 }
 
 /** ¿La celda dice lo esperado? Se compara lo que se ve y el valor, sin tildes ni mayúsculas. */

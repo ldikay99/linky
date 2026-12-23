@@ -181,7 +181,22 @@ Por el navegador no se gastan activadores ni llamadas a internet. En directo, es
 | Queda lo aprobado o nada | Escribe, compara y, si Google guardó otra cosa o rechazó una celda, devuelve lo que había |
 | Una respuesta perdida no repite la escritura | Lo entregado sin respuesta se revisa solo leyendo; si no se puede saber, queda «Sin confirmar» y la persona lo dice |
 | No se aplica tarde | Lo que Google no recoge en 15 minutos se vence sin escribirse |
-| Formatos, pestañas y fórmulas | No los toca. Una fórmula se reemplaza solo si la persona lo pide, y la tarjeta lo avisa |
+| Formatos, pestañas y fórmulas | Se conservan. Cambian solo si la persona lo pide o si la fila nueva los necesita, y la tarjeta lo dice |
+
+### Agregar, borrar y dar formato
+
+En una hoja de Google (versión 7 del puente) o en un Excel en Drive. Agregar y borrar filas pide permiso en cualquier modo.
+
+| Qué | Cómo |
+|---|---|
+| Filas nuevas | Cada una toma el formato y las fórmulas de la fila que más se le parece (un hito, de otro hito; una tarea, de otra tarea), nunca de la de totales. La suma de cada grupo cuenta solo lo suyo |
+| Colores de estado | Salen del formato condicional de la hoja y de cómo están pintadas las demás filas. Al cambiar el código cambia el color |
+| Códigos como «1.23» | Quedan como texto si las demás filas los tienen así |
+| Borrar filas | La tarjeta dice qué trae cada una. No borra los títulos. Se recupera en el **Historial de versiones** de Drive |
+| Lo que ya venía mal | Dice qué suma se pasa de su grupo o qué total no llega hasta abajo |
+
+En una hoja de Google, el formato y el borrado van de último, con los valores ya comprobados. Si Google falla en ese punto, el cambio queda
+«Sin confirmar» y la persona mira la hoja.
 
 ### Plan de trabajo del área
 
@@ -315,7 +330,7 @@ en ripor.co con la sesión iniciada.
 | Script y manifiesto | `google/puente/` |
 | Conexión, vueltas y datos para los comandos | `web/server/puente/puente.ts` |
 | Por el navegador: quién abre, quién escucha y las vueltas | `web/client/src/state/googlePage.ts` |
-| Hojas | `web/server/puente/sheets.ts`, `web/server/linky/sheetTools.ts` |
+| Hojas | `web/server/puente/sheets.ts`, `web/server/linky/sheetTools.ts`; la forma de la hoja (grupos, totales, colores) en `web/server/puente/filas.ts` |
 | Drive y correo: con Google, en las automatizaciones y en el chat | `web/server/puente/drive.ts`, `web/server/work/google.ts`, `web/server/linky/googleTools.ts` |
 | Plan del área: qué cambiar en la pestaña de cada persona | `web/server/puente/plan.ts`, `web/shared/plan.ts` |
 | Excel en Drive: bajar, comprobar, cambiar, subir y restaurar | `web/server/puente/excel.ts`; el libro celda por celda, `bookGrid` en `web/server/documents/edit/excel.ts` |
