@@ -46,7 +46,7 @@ async function setup(kind: "excel" | "google") {
   const grid = async (): Promise<Grid> => {
     if (kind === "google") {
       const s = await g.read(GID, 7);
-      return { cell: (ref) => s.cells[ref], look: (ref) => s.looks[`${ref.slice(1)}:${ref.charCodeAt(0) - 64}`] ?? "" };
+      return { cell: (ref) => { const v = s.cells[ref]; return typeof v === "string" && v.startsWith("=") ? v.replaceAll(";", ",") : v; }, look: (ref) => s.looks[`${ref.slice(1)}:${ref.charCodeAt(0) - 64}`] ?? "" };
     }
     const s = (await workbookGrid("c.xlsx", Buffer.from((await g.drive(FORMA_XID)).xlsx, "base64")))[0];
     const key = (ref: string) => `${ref.slice(1)}:${ref.charCodeAt(0) - 64}`;
@@ -62,7 +62,7 @@ async function setup(kind: "excel" | "google") {
     expect(r, r.text).toMatchObject({ ok: true });
     return r;
   };
-  return { tool, grid, prepare, apply };
+  return { tool, grid, prepare, apply, g, ctx, hoja };
 }
 const row = (g: Grid, r: number) => "ABCDEFGHIJ".split("").map((c) => g.look(`${c}${r}`).replace(GRIS, "gris").replace(VERDE, "verde").replace(AZUL, "azul").replace(AMARILLO, "amarillo") || "-").join(" ");
 
@@ -155,10 +155,28 @@ describe.each(["excel", "google"] as const)("la forma de la hoja (%s)", (kind) =
     expect(row(g, 4)).toBe("gris* gris* gris* gris* gris* gris* verde - - -");
     expect(g.look("C7")).toBe(`${AMARILLO}*`);
     expect(g.cell("C4")).toBe("Tablero");
+    // Una fórmula que pide la persona, escrita como en español, en una celda y en una fila nueva.
+    await apply(await prepare({ formulas: true, cambios: [{ celda: "C12", formula: "=REDONDEAR($G$3*1,5;0)" }], insertar: [{ despues: 7, filas: [{ valores: { A: "1.2.3", C: "Cierre", D: "=REDONDEAR(G3;0)", E: "Tareas" } }] }] }));
+    g = await grid();
+    expect([g.cell("C13"), g.cell("D8")]).toEqual([kind === "google" ? "=ROUND($G$3*1,5,0)" : "=ROUND($G$3*1.5,0)", "=ROUND(G3,0)"]);
     // Los títulos no se borran, y un color que no existe se dice.
     expect(await tool("hoja_preparar", { borrar: [2] })).toMatchObject({ ok: false });
     expect(await tool("hoja_preparar", { formato: [{ celdas: "C7", fondo: "azulejo" }] })).toMatchObject({ ok: false, text: expect.stringMatching(/No conozco el color/) });
   });
+});
+
+it("lo aprobado dice el mes: si cambia el mes de encima no se escribe; las automatizaciones siguen viendo los títulos solos", async () => {
+  const { tool, prepare, grid, g, ctx, hoja } = await setup("google");
+  await tool("hoja_leer", {});
+  const read = await withMinutes(g, ANA, ctx.sheets.read(ctx.user, { hoja }));
+  expect(read.columnas).toMatchObject({ C: "Tarea", J: "S4" });
+  const p = await prepare({ insertar: [{ despues: 8, filas: [{ valores: { A: "1.2.3", C: "Pruebas", D: "Tareas: 3", E: "Tareas", J: 1 } }] }] });
+  await g.put(GID, 7, "I1", "Enero");
+  const r = await withMinutes(g, ANA, applySheet(p.text, p.snapshotHash, ctx));
+  expect(r).toMatchObject({ ok: false });
+  expect(r.text).toMatch(/encima de los títulos/);
+  expect((await grid()).cell("C9")).toBeUndefined();
+  expect((await tool("hoja_leer", {})).text).toContain("Enero · S4");
 });
 
 it("los colores se dicen por su nombre", () => {

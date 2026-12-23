@@ -316,7 +316,7 @@ const plural = (n: number, one: string, many: string) => (n === 1 ? one : many.r
 const sayValue = (v: CellValue) => (typeof v.valor === "object" ? v.valor.fecha : typeof v.valor === "number" ? String(v.valor).replace(".", ",") : String(v.valor));
 
 /** Lo que pidió la persona, con la forma que ya tiene la hoja. `clave`: la columna que dice de quién es cada fila y su nombre. */
-export function arrange(q: ShapeAsk, s: Shape, parse: (v: unknown) => CellValue, o: { encabezado: number; clave?: { c: number; valor: string } }): Shaped {
+export function arrange(q: ShapeAsk, s: Shape, parse: (v: unknown) => CellValue, o: { encabezado: number; clave?: { c: number; valor: string }; /** Una fórmula escrita por la persona, como la entiende la hoja. */ formula?: (raw: string) => string }): Shaped {
   const cols = Math.max(s.titulos.length, ...s.filas.map((r) => r.v.length), 0);
   const cambios: ShapedCell[] = [], lineas: string[] = [], avisos: string[] = [];
   const styles = new Map<string, CellStyle>();
@@ -340,7 +340,7 @@ export function arrange(q: ShapeAsk, s: Shape, parse: (v: unknown) => CellValue,
     for (const [c, v] of given) {
       if (typeof v === "string" && v.trim().startsWith("=")) {
         if (!q.formulas) throw expected(`${columnName(c)}: una fórmula solo se escribe si la persona la pidió.`, 400);
-        own[c] = v.trim();
+        own[c] = o.formula ? o.formula(v) : v.trim();
         continue;
       }
       if (model.f[c]) continue; // la calcula la fórmula de su columna

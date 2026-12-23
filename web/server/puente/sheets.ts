@@ -28,7 +28,7 @@ type Cell = { f: number; c: number; antes: CellValue & { formula?: string }; des
  * Un cambio completo: lo que se firma, lo que recibe el script y lo que se muestra. `huellas`: las filas que deben seguir igual (las
  * del cambio y las de `verificar`). `excel`: la versión del archivo de Drive que se vio (md5).
  */
-export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string; /** Filas nuevas, de abajo hacia arriba, después de escribir las celdas. */ insertar?: PlanInsert[]; /** Filas que se borran al final, con el número que tenían en la vista previa. */ borrar?: number[]; /** Celdas que cambian de formato. */ estilos?: CellStyle[] };
+export type Change = { archivo: string; gid: number; encabezado: number; limite: SheetLimit; celdas: Cell[]; huellas: Record<string, string>; titulos: Record<string, string>; /** Lo que va encima de esos títulos (el mes de cada semana), si la vista previa lo mostró. */ arriba?: Record<string, string>; formulas: boolean; verificar?: Array<{ f: number; c: number; valor: string }>; excel?: { md5: string }; hoja: string; pestana: string; resumen: string[]; avisos: string[]; deshace?: string; /** Filas nuevas, de abajo hacia arriba, después de escribir las celdas. */ insertar?: PlanInsert[]; /** Filas que se borran al final, con el número que tenían en la vista previa. */ borrar?: number[]; /** Celdas que cambian de formato. */ estilos?: CellStyle[] };
 /** `plan`: la pestaña es la de la persona en el plan del área (o la propia del líder en su plan). */
 type Access = { id: string; archivo: string; titulo: string; de?: string; excel?: boolean; sola?: boolean; pestanas: Array<SheetTab & { limite: SheetLimit; plan?: PlanFormat }>; planDe?: { personas: Array<{ persona: string; gid: number }>; formato: PlanFormat } };
 /** `exacto`: al deshacer, el valor tal como estaba (un texto «5» no se vuelve número). */
@@ -36,7 +36,7 @@ export type CellInput = { celda: string; valor?: unknown; formula?: string; exac
 
 const typeOf = (v: RawValue): CellValue["tipo"] => (v === "" ? "vacio" : typeof v === "number" ? "numero" : typeof v === "boolean" ? "si_no" : typeof v === "object" ? "fecha" : "texto");
 const show = (v: CellValue & { formula?: string }, text?: string) => (v.formula ? `${text ?? ""} (fórmula ${v.formula})`.trim() : v.tipo === "vacio" ? "vacía" : text !== undefined ? text : typeof v.valor === "object" ? v.valor.fecha : v.tipo === "si_no" ? (v.valor ? "sí" : "no") : v.tipo === "numero" ? String(v.valor).replace(".", ",") : String(v.valor));
-const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null, ...(c.insertar?.length ? [c.insertar] : []), ...(c.borrar?.length || c.estilos?.length ? [{ borrar: c.borrar ?? [], estilos: c.estilos ?? [] }] : [])])).digest("hex");
+const hashOf = (c: Change) => createHash("sha256").update(JSON.stringify([c.archivo, c.gid, c.encabezado, c.limite, c.celdas, c.huellas, c.titulos, c.formulas, c.verificar ?? null, c.excel ?? null, ...(c.arriba ? [{ arriba: c.arriba }] : []), ...(c.insertar?.length ? [c.insertar] : []), ...(c.borrar?.length || c.estilos?.length ? [{ borrar: c.borrar ?? [], estilos: c.estilos ?? [] }] : [])])).digest("hex");
 /** Lo que hizo un cambio, en pocas palabras. */
 const didWhat = (b: Change): string => {
   const n = (k: number, one: string, many: string) => (k ? [`${k} ${k === 1 ? one : many}`] : []);
@@ -63,7 +63,7 @@ function valueOf(v: unknown): CellValue {
 
 /** Funciones en español que la gente escribe y Apps Script solo entiende en inglés. */
 const ES: Record<string, string> = { SUMA: "SUM", SI: "IF", PROMEDIO: "AVERAGE", CONTAR: "COUNT", CONTARA: "COUNTA", "CONTAR.SI": "COUNTIF", "CONTAR.SI.CONJUNTO": "COUNTIFS", "SUMAR.SI": "SUMIF", "SUMAR.SI.CONJUNTO": "SUMIFS", BUSCARV: "VLOOKUP", BUSCARX: "XLOOKUP", Y: "AND", O: "OR", NO: "NOT", REDONDEAR: "ROUND", "SI.ERROR": "IFERROR", HOY: "TODAY", AHORA: "NOW", MAX: "MAX", MIN: "MIN", CONCATENAR: "CONCATENATE", FECHA: "DATE", DIA: "DAY", MES: "MONTH", AÑO: "YEAR", FILTRAR: "FILTER", ORDENAR: "SORT", UNICOS: "UNIQUE", COINCIDIR: "MATCH", INDICE: "INDEX" };
-/** Una fórmula en español (`;` y coma decimal) pasa a la forma que entiende Apps Script; los textos entre comillas no se tocan. */
+/** Una fórmula en español (`;` y coma decimal) pasa a la forma en inglés, la de los archivos de Excel; los textos entre comillas no se tocan. */
 export function normalizeFormula(raw: string): string {
   const f = raw.trim().startsWith("=") ? raw.trim() : `=${raw.trim()}`;
   return f
@@ -73,6 +73,35 @@ export function normalizeFormula(raw: string): string {
       const translated = part.replace(/([A-ZÁÉÍÓÚÑ][A-ZÁÉÍÓÚÑ0-9.]*)(?=\()/gi, (n) => ES[n.toUpperCase().replace("Í", "I").replace("Ú", "U")] ?? n);
       return f.includes(";") ? translated.replace(/(\d),(\d)/g, "$1.$2").replace(/;/g, ",") : translated;
     })
+    .join("");
+}
+
+/**
+ * La misma fórmula con los separadores del idioma de la hoja: donde el decimal es la coma, Google separa los argumentos con `;` (y las
+ * columnas de una matriz con `\\`) y con comas da error, aunque la escriba un script. Los nombres de las funciones van en inglés.
+ */
+export function localFormula(f: string, idioma: string): string {
+  let comma = false;
+  try {
+    comma = new Intl.NumberFormat(idioma.replace("_", "-")).format(1.5).includes(",");
+  } catch {
+    // Un idioma que no se conoce: como en inglés.
+  }
+  if (!idioma || !comma) return f;
+  const open: string[] = [];
+  return f
+    .split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/)
+    .map((part, i) =>
+      i % 2
+        ? part
+        : part.replace(/(\d)\.(\d)|[(){},]/g, (m, a?: string, b?: string) => {
+            if (a !== undefined) return `${a},${b}`;
+            if (m === "(" || m === "{") open.push(m);
+            else if (m !== ",") open.pop();
+            else return open.length ? (open.at(-1) === "{" ? "\\" : ";") : m; // fuera de paréntesis solo puede ser un decimal
+            return m;
+          }),
+    )
     .join("");
 }
 
@@ -337,11 +366,13 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const r = await load(user, sheet, tab, { buscar: q.buscar ?? "", desde: q.desde ?? 1, cantidad: Math.min(200, q.cantidad ?? 60) }, signal);
     const rows = r.filas.filter((x): x is SheetReadRow => "h" in x);
     const shape = shapeOf(r, tab.encabezado);
+    const byLetter = (titles: string[]): Record<string, string> => Object.fromEntries(titles.flatMap((h, i) => (h.trim() ? [[columnName(i + 1), h]] : [])));
     return {
       hoja: r.titulo,
       pestana: r.pestana,
       ...(tab.limite.tipo === "filas" ? { soloFilasDe: `${tab.limite.columna} = ${tab.limite.valor}` } : {}),
-      columnas: Object.fromEntries(shape.titulos.flatMap((h, i) => (h.trim() ? [[columnName(i + 1), h]] : []))),
+      columnas: byLetter(r.encabezados),
+      ...(shape.titulos !== r.encabezados ? { columnasConGrupo: byLetter(shape.titulos) } : {}),
       filas: rows.map((x) => ({ fila: x.n, ...Object.fromEntries(x.v.flatMap((v, i) => (v === "" && !x.f[i + 1] ? [] : [[columnName(i + 1), x.t[i + 1] ?? v]]))), ...(Object.keys(x.f).length ? { conFormula: Object.keys(x.f).map((c) => columnName(Number(c))) } : {}), ...(describe(x, shape) ? { formato: describe(x, shape) } : {}) })),
       ...shapeNotes(shape),
       ultimaFila: r.ultima,
@@ -361,7 +392,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     if (!q.cambios.length && !structure) throw expected("No hay celdas para cambiar.", 400);
     const version = structure && !sheet.excel ? ((await store.bridge(user.id))?.body.version ?? 0) : Infinity;
     if (insertar.length && version < PLAN_BRIDGE) throw expected(NEW_BRIDGE, 409);
-    if ((borrar.length || estilos.length) && version < SHAPE_BRIDGE) throw expected(OLD_SHAPE, 409);
+    if ((borrar.length || estilos.length || insertar.some((x) => x.filas.some((y) => Object.keys(y.estilos ?? {}).length))) && version < SHAPE_BRIDGE) throw expected(OLD_SHAPE, 409);
     const cells = new Map<string, { f: number; c: number; input: CellInput }>();
     for (const x of q.cambios) {
       const at = parseCell(String(x.celda ?? ""));
@@ -414,7 +445,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
       const isFormula = typeof input.formula === "string" && input.formula.trim() !== "";
       if (typeof input.valor === "string" && input.valor.trim().startsWith("=") && !isFormula) throw expected(`${a1}: para escribir una fórmula usa «formula» y solo si la persona la pidió.`, 400);
       if ((antes.formula || isFormula) && !q.formulas && !input.auto) throw expected(`${a1} tiene una fórmula (${antes.formula ?? input.formula}). Solo se cambia si la persona lo pide.`, 409);
-      const despues: CellValue = isFormula ? { tipo: "formula", valor: normalizeFormula(input.formula!) } : (input.exacto ?? valueOf(input.valor));
+      const despues: CellValue = isFormula ? { tipo: "formula", valor: localFormula(normalizeFormula(input.formula!), r.idioma) } : (input.exacto ?? valueOf(input.valor));
       if (!antes.formula && JSON.stringify(antes.valor) === JSON.stringify(despues.valor) && despues.tipo !== "formula") continue;
       if (input.auto) {
         celdas.push({ f, c, antes, despues, ...(despues.tipo === "formula" ? { copiada: true as const } : {}) });
@@ -456,12 +487,14 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const why = de ? `La hoja ${de}.` : !info?.acceso ? "No se sabe con quién está compartida la hoja." : seenOutside(info.acceso, user.email ?? "") ? "La ve gente de fuera de tu empresa." : undefined;
     const siempre = borrar.length ? "Borra filas de la hoja." : insertar.length && q.lineas ? "Agrega filas a la hoja." : sheet.sola ? why : undefined;
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
+    const columns = [...new Set([...used((x) => x.c), ...insertar.flatMap((x) => x.filas.flatMap((y) => Object.keys(y.valores).map(Number)))])].sort((a, b) => a - b);
     const change: Change = {
       archivo: sheet.archivo, gid: tab.gid, encabezado: tab.encabezado, limite, celdas, formulas: Boolean(q.formulas) || celdas.some((x) => x.despues.tipo === "formula" || Boolean(x.antes.formula)),
       huellas: Object.fromEntries([...new Set([...used((x) => x.f), ...checks.map((x) => x.f), ...anchors])].flatMap((f) => (rows.get(f) && "h" in rows.get(f)! ? [[f, (rows.get(f) as SheetReadRow).h]] : []))),
       ...(checks.length ? { verificar: checks } : {}),
       ...(r.md5 ? { excel: { md5: r.md5 } } : {}),
-      titulos: Object.fromEntries(tab.encabezado ? used((x) => x.c).map((c) => [c, r.encabezados[c - 1] ?? ""]) : []),
+      titulos: Object.fromEntries(tab.encabezado ? columns.map((c) => [c, r.encabezados[c - 1] ?? ""]) : []),
+      ...(titles !== r.encabezados && columns.length ? { arriba: Object.fromEntries(columns.map((c) => [c, r.arriba?.[c - 1] ?? ""])) } : {}),
       hoja: r.titulo, pestana: r.pestana, resumen, avisos, ...(q.deshace ? { deshace: q.deshace } : {}),
       ...(insertar.length ? { insertar } : {}),
       ...(borrar.length ? { borrar } : {}),
@@ -494,7 +527,7 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     const s = shapeOf(r, tab.encabezado);
     const { limite } = tab;
     const key = limite.tipo === "filas" ? r.encabezados.findIndex((h) => plain(h) === plain(limite.columna)) + 1 : 0;
-    const x = arrange(q, s, valueOf, { encabezado: tab.encabezado, ...(key && limite.tipo === "filas" ? { clave: { c: key, valor: limite.valor } } : {}) });
+    const x = arrange(q, s, valueOf, { encabezado: tab.encabezado, formula: (f) => localFormula(normalizeFormula(f), r.idioma), ...(key && limite.tipo === "filas" ? { clave: { c: key, valor: limite.valor } } : {}) });
     const structure = x.insertar.length + x.borrar.length + x.estilos.length + x.lineas.length > 0;
     return prepare(user, { hoja: q.hoja, pestana: q.pestana, cambios: x.cambios, formulas: q.formulas, verificar: q.verificar, insertar: x.insertar, borrar: x.borrar, estilos: x.estilos, ...(structure ? { lineas: x.lineas } : {}), notas: x.avisos, leida: r }, signal);
   }

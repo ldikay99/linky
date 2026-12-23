@@ -63,6 +63,14 @@ function rowPrint(s: BookSheet, f: number, cols: number): string {
 const widthOf = (s: BookSheet) => Math.min(MAX_COLUMNS, Math.max(1, s.cols));
 const headersOf = (s: BookSheet, encabezado: number) => (encabezado ? Array.from({ length: widthOf(s) }, (_, i) => shown(cellAt(s, encabezado, i + 1))) : []);
 
+/** La fila de encima de los títulos (los meses sobre las semanas): lo de una celda combinada vale para todas sus columnas. */
+function aboveOf(s: BookSheet, encabezado: number): string[] {
+  const up = encabezado - 1;
+  if (up < 1) return [];
+  const over = mergesOf(s).filter((m) => m.f1 === up);
+  return Array.from({ length: Math.min(200, widthOf(s)) }, (_, i) => shown(cellAt(s, up, over.find((m) => i + 1 >= m.c1 && i + 1 <= m.c2)?.c1 ?? i + 1)));
+}
+
 /** Qué filas puede tocar la persona (lo mismo que `permiso_` del script). */
 function owners(s: BookSheet, limite: SheetLimit, encabezado: number): { can: (f: number) => boolean; column: number; value?: string } {
   if (limite.tipo === "todo") return { can: () => true, column: 0 };
@@ -119,10 +127,7 @@ export function readTab(s: BookSheet, titulo: string, tab: { encabezado: number;
     const row = rowOf(s, n, merges);
     return !allowed.can(n) && !row.v.every((v) => v === "") ? { n, ajena: true as const } : row;
   });
-  const up = tab.encabezado - 1;
-  const over = merges.filter((m) => m.f1 === up);
-  const arriba = up > 0 ? Array.from({ length: Math.min(200, widthOf(s)) }, (_, i) => shown(cellAt(s, up, over.find((m) => i + 1 >= m.c1 && i + 1 <= m.c2)?.c1 ?? i + 1))) : [];
-  return { titulo, pestana: s.name, zona: "", idioma: "", arriba, encabezados: headersOf(s, tab.encabezado), filas, ultima: s.rows, maxima: MAX_ROW, columnas: MAX_COL, hayMas, ...(s.leyenda ? { leyenda: s.leyenda.filter((l) => /^[0-9A-F]{6}$/.test(l.fondo)).slice(0, 300) } : {}) };
+  return { titulo, pestana: s.name, zona: "", idioma: "", arriba: aboveOf(s, tab.encabezado), encabezados: headersOf(s, tab.encabezado), filas, ultima: s.rows, maxima: MAX_ROW, columnas: MAX_COL, hayMas, ...(s.leyenda ? { leyenda: s.leyenda.filter((l) => /^[0-9A-F]{6}$/.test(l.fondo)).slice(0, 300) } : {}) };
 }
 
 /** ¿La celda quedó como se aprobó? */
@@ -410,6 +415,8 @@ export function createExcel(deps: { puente: Puente }) {
   function stillAsSeen(c: Change, s: BookSheet): { status: "cambio" | "rechazada"; motivo: string; celdas?: string[] } | null {
     const titles = headersOf(s, c.encabezado);
     if (Object.entries(c.titulos).some(([col, t]) => (titles[Number(col) - 1] ?? "") !== t)) return { status: "cambio", motivo: "Las columnas del archivo cambiaron de lugar o de nombre." };
+    const above = c.arriba ? aboveOf(s, c.encabezado) : [];
+    if (Object.entries(c.arriba ?? {}).some(([col, t]) => (above[Number(col) - 1] ?? "") !== t)) return { status: "cambio", motivo: "Lo que va encima de los títulos (como el mes) cambió." };
     let allowed: ReturnType<typeof owners>;
     try {
       allowed = owners(s, c.limite, c.encabezado);

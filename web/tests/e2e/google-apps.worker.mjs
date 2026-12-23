@@ -58,9 +58,11 @@ class Sheet {
     (s.data ?? []).forEach((r, i) => r.forEach((v, j) => v !== null && v !== "" && this.put(i + 1, j + 1, v))); }
   put(f, c, v) { this.book.version = (this.book.version ?? 1) + 1; this.cells.set(`${f}:${c}`, typeof v === "string" && v.startsWith("=") ? { formula: v } : { v: typeof v === "object" && v.fecha ? new Date(`${v.fecha}T05:00:00Z`) : v }); }
   raw(f, c) { const x = this.cells.get(`${f}:${c}`); return x ? (x.formula ? this.calc(x.formula) : x.v) : ""; }
+  // La hoja está en español: con comas entre argumentos Google da error, aunque la escriba un script.
   calc(formula) {
+    if (/(?<!\d),|,(?!\d)/.test(formula.replace(/"[^"]*"/g, ""))) return "#ERROR!";
     const m = /^=SUM\(([A-Z]+\d+):([A-Z]+\d+)\)$/.exec(formula);
-    if (/^=.*\b(COUNTA|COUNTIF|AVERAGEIF)\(/.test(formula)) return 1;
+    if (/^=.*\b(COUNTA|COUNTIF|AVERAGEIF|ROUND)\(/.test(formula)) return 1;
     if (!m) return /^=(TODAY\(\)|[A-Z]+\d+|\d+)$/.test(formula) ? 7 : "#NAME?";
     const [f1, c1] = cellAt(m[1]), [f2, c2] = cellAt(m[2]);
     let n = 0;
@@ -112,7 +114,7 @@ const range = (s, f, c, h, w) => {
     copyTo: (dest, type) => { world.formatCopies = [...(world.formatCopies ?? []), { from: f, to: dest.getRow(), type }]; for (let i = 0; i < dest.getNumRows(); i++) for (let j = 0; j < dest.getNumColumns(); j++) { const l = s.looks.get(`${f + i}:${c + j}`); const k = `${dest.getRow() + i}:${dest.getColumn() + j}`; l ? s.looks.set(k, l) : s.looks.delete(k); } },
     getBackgrounds: () => grid((x, y) => `#${(s.looks.get(`${x}:${y}`) ?? "").replace("*", "").toLowerCase() || "ffffff"}`), getFontWeights: () => grid((x, y) => ((s.looks.get(`${x}:${y}`) ?? "").includes("*") ? "bold" : "normal")),
     setBackground: (v) => { const l = s.looks.get(`${f}:${c}`) ?? ""; s.looks.set(`${f}:${c}`, `${v ? v.slice(1).toUpperCase() : ""}${l.includes("*") ? "*" : ""}`); }, setFontWeight: (v) => { const l = (s.looks.get(`${f}:${c}`) ?? "").replace("*", ""); s.looks.set(`${f}:${c}`, `${l}${v === "bold" ? "*" : ""}`); }, setFontColor: () => {},
-    setValue: (v) => { world.writes = (world.writes ?? 0) + 1; world.onWrite?.(s, f, c); s.write(f, c, v); }, setFormula: (v) => { if (/;/.test(v)) throw new Error("Error de análisis de fórmula."); s.write(f, c, v); }, clearContent: () => s.write(f, c, ""),
+    setValue: (v) => { world.writes = (world.writes ?? 0) + 1; world.onWrite?.(s, f, c); s.write(f, c, v); }, setFormula: (v) => s.write(f, c, v), clearContent: () => s.write(f, c, ""),
   };
 };
 const sheetApi = (s) => ({

@@ -556,9 +556,11 @@ function protegidas_(hoja) {
 }
 
 var ERROR_FORMULA = /^#(¡|¿)?(ERROR|NAME|NOMBRE|REF|N\/A|VALUE|VALOR|DIV|NUM)/i;
+// Una fórmula que ya usan las demás filas puede dar esto mientras no hay datos (un hito sin tareas divide por cero): no está mal escrita.
+var ERROR_COPIADA = /^#(¡|¿)?(ERROR|NAME|NOMBRE|REF)/i;
 
 function igual_(d, i, c, x) {
-  if (x.tipo === 'formula') return !!d.formulas[i][c - 1] && !ERROR_FORMULA.test(d.textos[i][c - 1]);
+  if (x.tipo === 'formula') return !!d.formulas[i][c - 1] && !(x.copiada ? ERROR_COPIADA : ERROR_FORMULA).test(d.textos[i][c - 1]);
   return !d.formulas[i][c - 1] && JSON.stringify(d.valores[i][c - 1]) === JSON.stringify(x.valor);
 }
 
@@ -608,6 +610,8 @@ function hojaAplicar_(t) {
     var libro = abrir_(t.archivo), hoja = pestana_(libro, t.gid), zona = libro.getSpreadsheetTimeZone();
     var permiso = permiso_(hoja, t.limite, t.encabezado), titulos = encabezados_(hoja, t.encabezado);
     if (Object.keys(t.titulos || {}).some(function (c) { return (titulos[c - 1] || '') !== t.titulos[c]; })) return { estado: 'cambio', motivo: 'Las columnas de la hoja cambiaron de lugar o de nombre.' };
+    var encima = Object.keys(t.arriba || {}), arriba = encima.length ? arriba_(hoja, t.encabezado, zona) : [];
+    if (encima.some(function (c) { return (arriba[c - 1] || '') !== t.arriba[c]; })) return { estado: 'cambio', motivo: 'Lo que va encima de los títulos (como el mes) cambió.' };
     var leidas = {}, cambio = [];
     var filas = t.celdas.map(function (x) { return x.f; }).concat(Object.keys(t.huellas || {}).map(Number));
     tramos_(filas).forEach(function (r) {
@@ -685,7 +689,7 @@ function hojaAplicar_(t) {
     });
     // Si ni lo que había se puede confirmar, Linky lo trata como incierto.
     if (distintas_(hoja, escritas, zona, 'antes').length) return { estado: 'incierta', motivo: motivo };
-    return { estado: 'rechazada', motivo: motivo || 'Google guardó otro valor en ' + mal.join(', ') + '.', celdas: mal };
+    return { estado: 'rechazada', motivo: motivo || 'Google guardó otro valor, o la fórmula da error, en ' + mal.join(', ') + '.', celdas: mal };
   } finally {
     candado.releaseLock();
   }
@@ -740,7 +744,7 @@ function nuevasDistintas_(hoja, insertar, zona) {
     var desde = x.despues + 1 + arriba, d = leer_(hoja, desde, x.filas.length, zona);
     x.filas.forEach(function (fila, i) {
       Object.keys(fila.valores || {}).forEach(function (c) { if (!igual_(d, i, Number(c), fila.valores[c])) mal.push(celda_({ f: desde + i, c: Number(c) })); });
-      Object.keys(fila.formulas || {}).forEach(function (c) { if (!igual_(d, i, Number(c), { tipo: 'formula' })) mal.push(celda_({ f: desde + i, c: Number(c) })); });
+      Object.keys(fila.formulas || {}).forEach(function (c) { if (!igual_(d, i, Number(c), { tipo: 'formula', copiada: true })) mal.push(celda_({ f: desde + i, c: Number(c) })); });
     });
   });
   return mal;

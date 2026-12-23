@@ -21,7 +21,7 @@ import type { StoredHistory } from "../server/store/db.js";
 import { loadConfig } from "../server/config.js";
 import { createHttp } from "../server/http.js";
 import { BRIDGE_URL, createPuente } from "../server/puente/puente.js";
-import { headerRow, normalizeFormula } from "../server/puente/sheets.js";
+import { headerRow, localFormula, normalizeFormula } from "../server/puente/sheets.js";
 import type { Google } from "../server/puente/index.js";
 import { cleanup, runCleanup, walk } from "./e2e/day.js";
 import { LINKY, joinByBrowser, startGoogleApps, withMinutes, withPage, type SheetSeed } from "./e2e/googleApps.js";
@@ -727,5 +727,9 @@ describe("piezas", () => {
     expect(headerRow([])).toBe(0);
     expect(normalizeFormula('=SI(A1>0,5;SUMA(B1:B3);"a;b, SUMA(")')).toBe('=IF(A1>0.5,SUM(B1:B3),"a;b, SUMA(")');
     expect(normalizeFormula("=SUM(A1,B1)")).toBe("=SUM(A1,B1)");
+    // Google las pide con los separadores de la hoja.
+    expect(localFormula('=IF(A1>0.5,SUM(B1:B3),"a,b 1.5")', "es_CO")).toBe('=IF(A1>0,5;SUM(B1:B3);"a,b 1.5")');
+    expect(localFormula("=1,5*SUM({1,2},A1)", "es_ES")).toBe("=1,5*SUM({1\\2};A1)");
+    for (const idioma of ["en_US", "es_MX", ""]) expect(localFormula("=ROUND(A1*1.5,2)", idioma)).toBe("=ROUND(A1*1.5,2)");
   });
 });

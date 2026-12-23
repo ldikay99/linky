@@ -419,7 +419,9 @@ function cellXml(book: Book, styles: StyleBook, col: number, row: number, value:
   if (typeof value !== "string") return bad("cada celda lleva un número, un texto, una fecha o una fórmula");
   if (value.startsWith("=")) {
     try {
-      return `${open(style)}><f>${xmlText(parseFormula(value).text)}</f></c>`;
+      parseFormula(value); // solo funciones, celdas y cuentas permitidas; se escribe como la pidieron, con sus `$` y sin paréntesis de más
+      const text = value.trim().replace(/^=/, "").split(/("(?:[^"]|"")*"|'(?:[^']|'')*')/).map((x, i) => (i % 2 ? x : x.replace(/[A-Za-z_][\w.]*(?=\()/g, (n) => n.toUpperCase()))).join("");
+      return `${open(style)}><f>${xmlText(text)}</f></c>`;
     } catch (e) {
       if (e instanceof FormulaError) return bad(`la fórmula ${short(value, 60)}: ${e.message}`);
       throw e;

@@ -34,7 +34,7 @@ export const FORMA_GOOGLE = {
   merges: ["G1:H1", "I1:J1"],
   data: Array.from({ length: 9 }, (_, i) => [...COLS].map((c) => {
     const v = FORMA[`${c}${i + 1}`];
-    return v === undefined ? "" : typeof v === "object" ? ("d" in v ? { fecha: v.d } : `=${v.f}`) : v;
+    return v === undefined ? "" : typeof v === "object" ? ("d" in v ? { fecha: v.d } : `=${v.f.replaceAll(",", ";")}`) : v;
   })),
   looks: Object.fromEntries(allRefs().flatMap((ref) => (lookAt(ref) ? [[`${ref.slice(1)}:${ref.charCodeAt(0) - 64}`, lookAt(ref)]] : []))),
   conditional: [["1", AZUL], ["2", VERDE], ["3", AMARILLO], ["0", ROJO]].map(([valor, fondo]) => ({ valor, fondo, rango: "G3:J20" })),
