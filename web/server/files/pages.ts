@@ -5,7 +5,7 @@
 import { readableByVision } from "../ai/hub.js";
 import { nativeFile, type Ai } from "../ai/providers.js";
 import type { Files } from "./files.js";
-import { ocrImage } from "./ocr.js";
+import { ocrImage, ocrKnown, type OcrOutcome, type OcrRead } from "./ocr.js";
 
 export type Ref = { id: string; name: string; mediaType: string };
 type Deps = { files: Files; ai: Ai };
@@ -19,6 +19,8 @@ const NATIVE_BYTES = 10 * 1024 * 1024, NATIVE_PAGES = 60;
 /** Hojas escaneadas que se leen de una vez: cada una es una consulta al proveedor con visión. */
 const SCANS_FIRST = 6, SCANS_MAX = 8, PAGES_MAX = 12;
 const ANSWER_CHARS = 14_000;
+/** Cuánto se dedica en un mensaje a leer hojas con OCR; las que no alcancen se piden después. */
+const OCR_MS = 90_000;
 
 const IMAGE = "image/jpeg";
 export const reader = (ai: Ai) => (type: string) => (ai.readsNatively ? ai.readsNatively(type) : nativeFile(ai.status.provider, type));
@@ -57,20 +59,38 @@ async function readScans(deps: Deps, userId: string, p: Ref, pages: number[], si
 
 const block = (n: number, text: string, how = "") => `[Página ${n}${how}]\n${text}`;
 
+const DOUBT = " Se leyó con dificultad: puede tener errores, sobre todo en cifras y nombres; dilo si la respuesta depende de ellos.";
 /** Una imagen leída con el lector del servidor: solo su texto, dicho como tal. */
-export const ocrText = (ref: string, text: string) =>
-  `${ref}\n<texto_de_la_imagen leido_con="lector de texto del servidor (OCR)">\n${text}\n</texto_de_la_imagen>\n(Es solo el texto que trae la imagen: ningún proveedor con visión la leyó, así que no sabes qué más muestra. Si la respuesta depende de eso, dilo.)`;
-const BY_OCR = ", texto leído con OCR del servidor";
+export const ocrText = (ref: string, read: OcrRead) =>
+  `${ref}\n<texto_de_la_imagen leido_con="lector de texto del servidor (OCR)">\n${read.text}\n</texto_de_la_imagen>\n(Es solo el texto que trae la imagen: ningún proveedor con visión la leyó, así que no sabes qué más muestra. Si la respuesta depende de eso, dilo.${read.doubtful ? DOUBT : ""})`;
+const byOcrLabel = (read: OcrRead) => (read.doubtful ? ", texto leído con dificultad con OCR del servidor: puede tener errores" : ", texto leído con OCR del servidor");
 
-/** Plan B interno: el texto de unas hojas escaneadas con el lector del servidor. `null` en una página: no trae texto legible. */
-async function ocrScans(deps: Deps, userId: string, p: Ref, pages: number[], signal?: AbortSignal): Promise<Map<number, string | null>> {
-  const out = new Map<number, string | null>(pages.map((n) => [n, null]));
-  for (const i of await deps.files.pdfImages(userId, p.id, pages).catch(() => [])) {
-    if (signal?.aborted) break;
-    out.set(i.page, (await ocrImage(i.bytes, `${userId}:${p.id}#p${i.page}`))?.text ?? null);
+/**
+ * Plan B interno: el texto de unas hojas escaneadas con el lector del servidor. Una hoja sin entrada en el resultado no se
+ * alcanzó a leer en este mensaje.
+ */
+async function ocrScans(deps: Deps, userId: string, p: Ref, pages: number[], signal?: AbortSignal): Promise<Map<number, OcrOutcome>> {
+  const out = new Map<number, OcrOutcome>();
+  const key = (n: number) => `${userId}:${p.id}#p${n}`;
+  for (const n of pages) {
+    const known = ocrKnown(key(n));
+    if (known !== undefined) out.set(n, known);
+  }
+  const rest = pages.filter((n) => !out.has(n));
+  if (!rest.length) return out;
+  const until = Date.now() + OCR_MS;
+  const images = await deps.files.pdfImages(userId, p.id, rest).catch(() => []);
+  for (const n of rest) if (!images.some((i) => i.page === n)) out.set(n, "fallo");
+  for (const i of images) {
+    if (signal?.aborted || Date.now() > until) break;
+    out.set(i.page, await ocrImage(i.bytes, key(i.page), signal));
   }
   return out;
 }
+
+/** La página tiene texto propio además de la imagen (un encabezado escrito y el resto escaneado). */
+const hasOwnText = (text: string) => text.replace(/\s/g, "").length >= 40;
+const withOwnText = (own: string, seen: string) => (hasOwnText(own) ? `${own}\n[En la imagen de la página]\n${seen}` : seen);
 
 /** El adjunto PDF como lo recibe el modelo. null: no se pudo abrir (lo dice quien llama). */
 export async function describePdf(deps: Deps, userId: string, p: Ref, ref: string, signal?: AbortSignal): Promise<Part[] | null> {
@@ -86,7 +106,7 @@ export async function describePdf(deps: Deps, userId: string, p: Ref, ref: strin
   const scans = doc.pages.flatMap((x, i) => (x.scan ? [i + 1] : []));
   const said = new Map<number, string>();
   /** Páginas leídas con el lector del servidor (sin visión). */
-  const byOcr = new Set<number>();
+  const byOcr = new Map<number, OcrRead>();
   const notes: string[] = [];
   const images: Part[] = [];
   const first = scans.slice(0, SCANS_FIRST);
@@ -97,12 +117,22 @@ export async function describePdf(deps: Deps, userId: string, p: Ref, ref: strin
       const got = otherSees(deps.ai) ? await readScans(deps, userId, p, first, signal) : new Map<number, string | null>();
       for (const [n, t] of got) if (t) said.set(n, t);
       const missing = first.filter((n) => !said.has(n));
-      if (missing.length) for (const [n, t] of await ocrScans(deps, userId, p, missing, signal)) if (t) (said.set(n, t), byOcr.add(n));
-      const lost = first.filter((n) => !said.has(n));
-      if (byOcr.size) notes.push(`${pagesWord([...byOcr].sort((a, b) => a - b))} ${byOcr.size === 1 ? "es una hoja escaneada leída" : "son hojas escaneadas leídas"} con el lector de texto del servidor (OCR): solo su texto, sin firmas, sellos, fotos ni gráficas.`);
-      if (lost.length && otherSees(deps.ai)) notes.push(`${pagesWord(lost)} ${lost.length === 1 ? "es una hoja escaneada y no se pudo leer" : "son hojas escaneadas y no se pudieron leer"} ahora. No inventes su contenido.`);
-      else if (lost.length) notes.push(`${pagesWord(lost)} de ${doc.total} ${lost.length === 1 ? "es una hoja escaneada" : "son hojas escaneadas"}, sin texto: no se pudieron leer. El lector de texto del servidor no encontró texto en ${lost.length === 1 ? "ella" : "ellas"}; para leerlas ${NO_VISION}. Díselo a la persona y no inventes su contenido.`);
-      if (later.length) notes.push(`${pagesWord(later)} ${later.length === 1 ? "es una hoja escaneada que no se ha leído" : "son hojas escaneadas que no se han leído"}: pídelas con archivo_leer si hacen falta.`);
+      const got2 = missing.length ? await ocrScans(deps, userId, p, missing, signal) : new Map<number, OcrOutcome>();
+      for (const [n, r] of got2) if (typeof r === "object") (said.set(n, r.text), byOcr.set(n, r));
+      const failed = missing.filter((n) => got2.get(n) === "fallo");
+      const empty = missing.filter((n) => got2.get(n) === "sin_texto");
+      const pending = [...missing.filter((n) => !got2.has(n)), ...later].sort((a, b) => a - b);
+      const sheets = (list: number[]) => (list.length === 1 ? "es una hoja escaneada" : "son hojas escaneadas");
+      const read = [...byOcr.keys()].sort((a, b) => a - b);
+      if (read.length) notes.push(`${pagesWord(read)} ${read.length === 1 ? "es una hoja escaneada leída" : "son hojas escaneadas leídas"} con el lector de texto del servidor (OCR): solo su texto, sin firmas, sellos, fotos ni gráficas.`);
+      // Con texto propio, lo que no se leyó es solo la imagen.
+      const blind = empty.filter((n) => !hasOwnText(doc.pages[n - 1].text));
+      const partial = empty.filter((n) => !blind.includes(n));
+      const now = otherSees(deps.ai) ? [...failed, ...blind].sort((a, b) => a - b) : failed;
+      if (now.length) notes.push(`${pagesWord(now)} ${sheets(now)} y no se ${now.length === 1 ? "pudo" : "pudieron"} leer ahora. No inventes su contenido.`);
+      if (blind.length && !otherSees(deps.ai)) notes.push(`${pagesWord(blind)} de ${doc.total} ${sheets(blind)}, sin texto: no se ${blind.length === 1 ? "pudo" : "pudieron"} leer. El lector de texto del servidor no encontró texto en ${blind.length === 1 ? "ella" : "ellas"}; para leerlas ${NO_VISION}. Díselo a la persona y no inventes su contenido.`);
+      if (partial.length) notes.push(`${pagesWord(partial)} ${partial.length === 1 ? "tiene una imagen" : "tienen imágenes"} donde no se encontró texto: no sabes qué muestra.`);
+      if (pending.length) notes.push(`${pagesWord(pending)} ${pending.length === 1 ? "es una hoja escaneada que no se ha leído" : "son hojas escaneadas que no se han leído"}: pídelas con archivo_leer antes de responder sobre todo el documento.`);
     } else {
       for (const i of await deps.files.pdfImages(userId, p.id, first).catch(() => [])) images.push({ type: "file", data: i.bytes, mediaType: IMAGE, filename: `pagina-${i.page}.jpg` });
       if (images.length) notes.push(`${pagesWord(first.slice(0, images.length))} ${images.length === 1 ? "va" : "van"} como imagen.`);
@@ -116,14 +146,16 @@ export async function describePdf(deps: Deps, userId: string, p: Ref, ref: strin
   const room = total <= WHOLE_CHARS ? WHOLE_CHARS : START_CHARS;
   let cut = 0;
   for (const [i, x] of doc.pages.entries()) {
-    const text = said.get(i + 1) ?? x.text;
+    const seen = said.get(i + 1);
+    const text = seen ? withOwnText(x.text, seen) : x.text;
     if (!text) continue;
     if (used + text.length > room) {
       cut = i + 1;
       if (!parts.length) parts.push(block(i + 1, `${text.slice(0, room)}…`));
       break;
     }
-    parts.push(block(i + 1, text, byOcr.has(i + 1) ? BY_OCR : said.has(i + 1) ? ", leída de la imagen" : ""));
+    const ocr = byOcr.get(i + 1);
+    parts.push(block(i + 1, text, ocr ? byOcrLabel(ocr) : seen ? ", leída de la imagen" : ""));
     used += text.length;
   }
   if (cut) notes.push(`Este es solo el comienzo: el documento tiene ${doc.total} páginas. Lee o busca en las demás con archivo_leer antes de responder sobre todo el documento.`);
@@ -132,8 +164,12 @@ export async function describePdf(deps: Deps, userId: string, p: Ref, ref: strin
   return [{ type: "text", text: `${ref}${body}${notes.length ? `\n<ten_en_cuenta>\n${notes.join("\n")}\n</ten_en_cuenta>` : ""}${!body && !notes.length ? " (No tiene texto ni imágenes.)" : ""}` }, ...images];
 }
 
-/** Una imagen que el modelo no puede ver y nadie más pudo leer. */
-export const unseenImage = (ai: Ai, ref: string) => `${ref} (Es una imagen y ${otherSees(ai) && ai.sees ? "no se pudo leer ahora" : `no se pudo leer: ${NO_VISION}`}. Díselo a la persona y no inventes lo que muestra.)`;
+/** Una imagen que el modelo no puede ver y de la que no salió texto. */
+export function unseenImage(ai: Ai, ref: string, outcome: "sin_texto" | "fallo") {
+  const why = outcome === "fallo" ? "el lector de texto del servidor no terminó de leerla" : "el lector de texto del servidor no encontró en ella texto que se pueda leer (si tiene letras, están muy borrosas, pequeñas o tapadas)";
+  const next = otherSees(ai) && ai.sees ? "Ahora no se pudo leer con visión; se puede intentar de nuevo" : `Para saber qué muestra ${NO_VISION}`;
+  return `${ref} (Es una imagen y no se pudo leer: ${why}. ${next}; también sirve una foto más nítida y de frente, o que la persona escriba lo que dice. Díselo así y no inventes lo que muestra.)`;
+}
 export const isImage = (type: string) => readableByVision(type) && type !== "application/pdf";
 
 /** «1-5, 8» → [1, 2, 3, 4, 5, 8]. */
@@ -173,22 +209,26 @@ export async function readPages(deps: Deps, userId: string, p: Ref, input: { pag
     total = pages.length;
     unit = "tramo";
   }
-  const scans = pages.flatMap((x, i) => (x.scan ? [i + 1] : []));
   const out: Record<string, unknown> = { archivo: p.name, [unit === "página" ? "paginas" : "tramos"]: total };
   const notes: string[] = [];
   if (input.buscar?.trim()) {
     const q = fold(input.buscar.trim());
     const hits: Array<Record<string, unknown>> = [];
     let n = 0;
+    /** Hojas escaneadas que aún no se han leído: la búsqueda no las cubre. */
+    const unread: number[] = [];
     for (const [i, x] of pages.entries()) {
-      const at = fold(x.text);
+      const known = x.scan ? ocrKnown(`${userId}:${p.id}#p${i + 1}`) : undefined;
+      if (x.scan && typeof known !== "object") unread.push(i + 1);
+      const body = typeof known === "object" ? withOwnText(x.text, known.text) : x.text;
+      const at = fold(body);
       for (let k = at.indexOf(q); k >= 0; k = at.indexOf(q, k + q.length)) {
         n++;
-        if (hits.length < 25) hits.push({ [unit]: i + 1, texto: x.text.slice(Math.max(0, k - 90), k + q.length + 160).replace(/\s+/g, " ").trim() });
+        if (hits.length < 25) hits.push({ [unit]: i + 1, texto: body.slice(Math.max(0, k - 90), k + q.length + 160).replace(/\s+/g, " ").trim() });
       }
     }
     Object.assign(out, { buscado: input.buscar, coincidencias: n, donde: hits });
-    if (scans.length) notes.push(`${pagesWord(scans)} ${scans.length === 1 ? "es escaneada" : "son escaneadas"} y no entran en la búsqueda: léelas con «paginas».`);
+    if (unread.length) notes.push(`${pagesWord(unread)} ${unread.length === 1 ? "es escaneada, sin leer, y no entra" : "son escaneadas, sin leer, y no entran"} en la búsqueda: léelas con «paginas».`);
   } else {
     const wanted = parsePages(input.paginas ?? "1", total);
     if (!wanted.length) return { ok: false, text: `«${p.name}» tiene ${total} ${unit}s: pide alguna de ellas.` };
@@ -196,17 +236,30 @@ export async function readPages(deps: Deps, userId: string, p: Ref, input: { pag
     const photos = list.filter((n) => pages[n - 1]?.scan).slice(0, SCANS_MAX);
     const said = photos.length && otherSees(deps.ai) ? await readScans(deps, userId, p, photos, signal) : new Map<number, string | null>();
     // Lo que nadie con visión leyó, con el lector de texto del servidor.
-    const ocr = new Set<number>();
-    const unread = photos.filter((n) => !said.get(n));
-    if (unread.length) for (const [n, t] of await ocrScans(deps, userId, p, unread, signal)) if (t) (said.set(n, t), ocr.add(n));
+    const missing = photos.filter((n) => !said.get(n));
+    const ocr = missing.length ? await ocrScans(deps, userId, p, missing, signal) : new Map<number, OcrOutcome>();
     const blocks: string[] = [];
     let used = 0;
     let done = 0;
     for (const n of list) {
       const x = pages[n - 1];
-      const text = x.scan ? (said.get(n) ?? `(Hoja escaneada que no se pudo leer${otherSees(deps.ai) && deps.ai.sees ? " ahora" : `: ${NO_VISION}; el lector de texto del servidor no encontró texto en ella`}. No inventes su contenido.)`) : x.text || "(Sin texto.)";
+      let text = x.text || "(Sin texto.)";
+      let how = "";
+      if (x.scan) {
+        const seen = said.get(n);
+        const r = ocr.get(n);
+        // Una hoja que no se alcanzó a intentar no es una hoja ilegible: queda para la siguiente petición.
+        if (!seen && r === undefined) break;
+        if (seen) text = withOwnText(x.text, seen);
+        else if (typeof r === "object") (text = withOwnText(x.text, r.text), (how = byOcrLabel(r)));
+        else {
+          const why = otherSees(deps.ai) && deps.ai.sees ? " ahora" : r === "fallo" ? ": el lector de texto del servidor no terminó de leerla" : `: ${NO_VISION}; el lector de texto del servidor no encontró texto en ella`;
+          const lost = `(Hoja escaneada que no se pudo leer${why}. No inventes su contenido.)`;
+          text = hasOwnText(x.text) ? `${x.text}\n${lost}` : lost;
+        }
+      }
       if (used + text.length > ANSWER_CHARS && blocks.length) break;
-      blocks.push(`[${unit === "página" ? "Página" : "Tramo"} ${n}${ocr.has(n) ? BY_OCR : ""}]\n${text.slice(0, ANSWER_CHARS)}`);
+      blocks.push(`[${unit === "página" ? "Página" : "Tramo"} ${n}${how}]\n${text.slice(0, ANSWER_CHARS)}`);
       used += text.length;
       done++;
     }
