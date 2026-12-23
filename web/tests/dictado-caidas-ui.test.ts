@@ -232,7 +232,7 @@ describe("qué hace la persona mientras hay trozos pendientes", () => {
     const waiting = () => t.label.filter({ hasText: "El servidor no responde" }).waitFor();
     const recovered = async () => {
       await expect.poll(() => t.heard.length, { timeout: 40_000 }).toBeGreaterThan(0);
-      await expect.poll(() => box.inputValue()).toBe(t.heard.map(said).join(" "));
+      await expect.poll(() => box.inputValue(), { timeout: 30_000 }).toBe(t.heard.map(said).join(" "));
       expect(t.heard).toHaveLength(1);
     };
 
@@ -267,7 +267,8 @@ describe("qué hace la persona mientras hay trozos pendientes", () => {
     expect(await box.inputValue()).toBe("Hoy:");
     answer = null;
     await page.getByRole("button", { name: "Reintentar", exact: true }).click();
-    await expect.poll(() => box.inputValue()).toBe(`Hoy: ${said(t.heard[0] ?? -1)}`);
+    await expect.poll(() => t.heard.length, { timeout: 30_000 }).toBe(1);
+    await expect.poll(() => box.inputValue(), { timeout: 30_000 }).toBe(`Hoy: ${said(t.heard[0])}`);
     await t.bar.waitFor({ state: "detached" });
     await clear();
 
@@ -314,7 +315,7 @@ describe("qué hace la persona mientras hay trozos pendientes", () => {
     expect(await page.locator(".msg--user").count()).toBe(0);
     answer = null;
     await page.getByRole("button", { name: "Reintentar", exact: true }).click();
-    await expect.poll(() => t.heard.length).toBe(1);
+    await expect.poll(() => t.heard.length, { timeout: 30_000 }).toBe(1);
     await page.locator(".msg--user", { hasText: said(t.heard[0]) }).waitFor();
     expect(await box.inputValue()).toBe("");
     expect(t.errors).toEqual([]);

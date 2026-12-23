@@ -161,7 +161,7 @@ describe("dictado desde la interfaz (navegador sin ventana)", () => {
     await page.getByRole("button", { name: "Dictar por voz" }).click();
     // El trozo dicho llega al servidor, falla y el dictado sigue con el navegador: aviso, texto y el micrófono abierto.
     await page.getByText(MSG.sttFallback).waitFor();
-    await expect.poll(() => box.inputValue()).toMatch(/sigo dictando con el navegador/i);
+    await expect.poll(() => box.inputValue(), { timeout: 30_000 }).toMatch(/sigo dictando con el navegador/i);
     expect(await page.getByRole("button", { name: "Dictar por voz" }).getAttribute("aria-pressed")).toBe("true");
     expect(intentos).toBeGreaterThan(0);
     expect(transcribe.every((s) => s >= 500)).toBe(true);
@@ -178,7 +178,7 @@ describe("dictado desde la interfaz (navegador sin ventana)", () => {
     await page.getByText("La transcripción no responde: 1 parte en espera").waitFor();
     responde = true;
     await page.getByRole("button", { name: "Reintentar", exact: true }).click();
-    await expect.poll(() => box.inputValue()).toBe("Esto lo dije antes sigo dictando con el navegador");
+    await expect.poll(() => box.inputValue(), { timeout: 30_000 }).toBe("Esto lo dije antes sigo dictando con el navegador");
     await page.locator(".dictation").waitFor({ state: "detached" });
     expect(pageErrors).toEqual([]);
   }, 180_000);

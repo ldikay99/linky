@@ -318,10 +318,10 @@ export function useChat(onError: (message: string) => void) {
     leave();
     activate(null);
     setVisit((n) => n + 1);
-    forgetDictations();
     setMessages([]);
     setUnseen(new Set());
     await refreshList();
+    forgetDictations(); // al final: el dictado del chat abierto se guarda al salir de él
   }, [activate, leave, refreshList]);
 
   return useMemo(
