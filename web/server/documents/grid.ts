@@ -2,7 +2,7 @@
  * Tablas, hojas y datos de gráficas vistos como una misma cuadrícula (la fila 1 es el encabezado), para cambiar celdas, filas y
  * columnas igual en las tres. En un libro, lo que se corre arrastra sus fórmulas y sus gráficas.
  */
-import { colLetter, colNumber } from "../../shared/documents.js";
+import { areaText, cellAreas, colLetter, colNumber } from "../../shared/documents.js";
 import { shiftFormula } from "./formula.js";
 import { label, same, type Piece } from "./pieces.js";
 import type { ChartSpec, DocSpec, SheetSpec, TableSpec } from "./spec.js";
@@ -114,6 +114,20 @@ export function shiftAll(spec: DocSpec, sheet: SheetSpec, axis: "row" | "col", a
       return [{ celda: `${colLetter(col)}${row}`, formula }];
     });
     if (!h.formulas?.length) delete h.formulas;
+    if (own && h.estilos) {
+      h.estilos = h.estilos.flatMap((s) => {
+        const areas = (cellAreas(s.celdas) ?? []).flatMap((a) => {
+          const [from, end] = axis === "row" ? [a.r1, a.r2] : [a.c1, a.c2];
+          if (end === Infinity) return [a];
+          // El color de un estado también cubre lo que se agrega justo al final.
+          const grows = n > 0 && (end >= at || (axis === "row" && s.valor !== undefined && end === at - 1 && end > from));
+          const [x, y] = n > 0 ? [to(from), grows ? end + n : end] : [from >= at - n ? from + n : Math.min(from, at), end >= at - n ? end + n : Math.min(end, at - 1)];
+          return y < x ? [] : [axis === "row" ? { ...a, r1: x, r2: y } : { ...a, c1: x, c2: y }];
+        });
+        return areas.length ? [{ ...s, celdas: areas.map(areaText).join(",") }] : [];
+      });
+      if (!h.estilos.length) delete h.estilos;
+    }
     for (const g of h.graficas ?? []) {
       if (!(g.hoja ? same(g.hoja, sheet.nombre) : own)) continue;
       if (axis === "row") {

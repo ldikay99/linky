@@ -98,6 +98,7 @@ export async function buildDocument(input: unknown, who: { author: string; today
   const relaxed: string[] = [];
   const spec = parseSpec(input, relaxed);
   if (spec.tema && spec.tema !== "claro" && !DARK_FORMATS.has(spec.formato)) relaxed.push(`El tema «${spec.tema}» (fondo oscuro) se ve en PDF y en página web; en ${FORMAT_LABEL[spec.formato]} el papel queda blanco y el tema solo aviva los colores. Díselo a la persona si lo pidió.`);
+  if (spec.hojas?.some((h) => h.estilos?.length) && spec.formato !== "xlsx" && spec.formato !== "ods") relaxed.push(`Los colores de las celdas quedan en Excel y OpenDocument; en ${FORMAT_LABEL[spec.formato]} la tabla sale sin ellos. Díselo a la persona.`);
   const assets: Assets = await loadAssets(spec, who.image);
   return gate(async () => {
     const deadline = Date.now() + DOC_LIMITS.buildMs;

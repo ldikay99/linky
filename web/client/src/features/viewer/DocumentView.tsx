@@ -1,5 +1,5 @@
 import { Fragment, useMemo, useState, type CSSProperties } from "react";
-import { DOC_TEXT, chartAlt, formatValue, parseInline, type BlockIR, type ChartIR, type DocIR, type Lang, type TableIR, type Theme } from "../../../../shared/documents";
+import { DOC_TEXT, chartAlt, formatValue, parseInline, sheetLook, type BlockIR, type ChartIR, type DocIR, type Lang, type TableIR, type Theme } from "../../../../shared/documents";
 import { chartScene, chartSize } from "../../../../shared/chartScene";
 import { ExtraBlock, SlideFigure } from "../documents/ExtraBlocks";
 import "../../styles/documents.css";
@@ -19,7 +19,7 @@ function Inline({ text }: { text: string }) {
 
 const ALIGN = { izquierda: "is-left", centro: "is-center", derecha: "is-right" } as const;
 
-function DataTable({ t, lang, cell }: { t: TableIR; lang: Lang; cell?: (r: number, c: number) => string }) {
+function DataTable({ t, lang, cell, look }: { t: TableIR; lang: Lang; cell?: (r: number, c: number) => string; look?: (r: number, c: number) => CSSProperties | undefined }) {
   return (
     <div className="dv-table">
       <table>
@@ -36,7 +36,7 @@ function DataTable({ t, lang, cell }: { t: TableIR; lang: Lang; cell?: (r: numbe
           {t.filas.map((r, i) => (
             <tr key={i} className={t.totales && i === t.filas.length - 1 ? "is-total" : undefined}>
               {t.columnas.map((c, j) => (
-                <td key={j} className={ALIGN[c.alinear]}>
+                <td key={j} className={ALIGN[c.alinear]} style={look?.(i, j)}>
                   {cell ? cell(i, j) : formatValue(r[j] ?? null, c.formato, c.decimales, lang)}
                 </td>
               ))}
@@ -209,11 +209,17 @@ function Workbook({ doc }: { doc: DocIR }) {
     const v = sheet.filas[r]?.[c] ?? null;
     return formatValue(v !== null && typeof v === "object" ? v.v : v, sheet.columnas[c].formato, sheet.columnas[c].decimales, doc.idioma);
   };
+  const lookOf = sheetLook(sheet.estilos);
+  const look = (r: number, c: number): CSSProperties | undefined => {
+    const v = sheet.filas[r]?.[c] ?? null;
+    const l = lookOf(c + 1, r + 2, v !== null && typeof v === "object" ? v.v : v);
+    return l ? { ...(l.fondo ? { background: `#${l.fondo}` } : {}), ...(l.color ? { color: `#${l.color}` } : {}), ...(l.negrita === undefined ? {} : { fontWeight: l.negrita ? 600 : 400 }) } : undefined;
+  };
   const table: TableIR = { columnas: sheet.columnas, filas: sheet.filas.map((r) => r.map((v) => (v !== null && typeof v === "object" ? v.v : v))), totales: sheet.totales };
   return (
     <div className="dv dv--sheet" style={themeVars(doc.tema)}>
       <div className="dv-sheet">
-        {table.columnas.length > 0 && <DataTable t={table} lang={doc.idioma} cell={cell} />}
+        {table.columnas.length > 0 && <DataTable t={table} lang={doc.idioma} cell={cell} look={look} />}
         {sheet.graficas.map((g, i) => (
           <ChartView key={i} chart={{ ancho: 15.5, alto: 9.5, ...g }} lang={doc.idioma} room={560} />
         ))}

@@ -7,8 +7,10 @@ import {
   chartAlt,
   colLetter,
   excelSerial,
+  sheetLook,
   formatValue,
   imageBox,
+  type CellLook,
   type ChartIR,
   type ColIR,
   type DocIR,
@@ -33,7 +35,14 @@ class Styles {
   private numFmts = new Map<string, number>();
   private xfs: string[] = [];
   private index = new Map<string, number>();
+  private fonts: Array<{ b: boolean; c: string }>;
+  private fills: string[] = [];
   constructor(private theme: Theme) {
+    this.fonts = [
+      { b: false, c: theme.ink },
+      { b: true, c: theme.ink },
+      { b: true, c: theme.headInk },
+    ];
     this.xf({ font: 0, fill: 0, border: 0, fmt: "General", align: "izquierda" });
   }
   private fmtId(code: string): number {
@@ -59,14 +68,22 @@ class Styles {
     this.index.set(key, this.xfs.length - 1);
     return this.xfs.length - 1;
   }
+  /** La letra y el fondo que se pidieron para una celda; lo que no se pidió queda como estaba. */
+  look(l: CellLook | null, base: { font: number; fill: number }): { font: number; fill: number } {
+    if (!l) return base;
+    const was = this.fonts[base.font];
+    const f = { b: l.negrita ?? was.b, c: l.color ?? was.c };
+    let font = this.fonts.findIndex((x) => x.b === f.b && x.c === f.c);
+    if (font < 0) font = this.fonts.push(f) - 1;
+    if (!l.fondo) return { font, fill: "fondo" in l ? 0 : base.fill };
+    let fill = this.fills.indexOf(l.fondo);
+    if (fill < 0) fill = this.fills.push(l.fondo) - 1;
+    return { font, fill: fill + 4 };
+  }
   xml(): string {
     const PALETTE = this.theme;
     const FONT = this.theme.font;
-    const fonts = [
-      { b: false, c: PALETTE.ink },
-      { b: true, c: PALETTE.ink },
-      { b: true, c: PALETTE.headInk },
-    ]
+    const fonts = this.fonts
       .map((f) => `<font>${f.b ? "<b/>" : ""}<sz val="11"/><color rgb="FF${f.c}"/><name val="${FONT}"/><family val="2"/></font>`)
       .join("");
     const fills = `<fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF${PALETTE.head}"/><bgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="solid"><fgColor rgb="FF${PALETTE.zebra}"/><bgColor indexed="64"/></patternFill></fill>`;
@@ -79,7 +96,7 @@ class Styles {
     const numFmts = [...this.numFmts].map(([code, id]) => `<numFmt numFmtId="${id}" formatCode="${esc(code)}"/>`).join("");
     return (
       `${XML}<styleSheet ${SPREADSHEET}>${numFmts ? `<numFmts count="${this.numFmts.size}">${numFmts}</numFmts>` : ""}` +
-      `<fonts count="3">${fonts}</fonts><fills count="4">${fills}</fills><borders count="3">${borders}</borders>` +
+      `<fonts count="${this.fonts.length}">${fonts}</fonts><fills count="${4 + this.fills.length}">${fills}${this.fills.map((c) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`).join("")}</fills><borders count="3">${borders}</borders>` +
       `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
       `<cellXfs count="${this.xfs.length}">${this.xfs.join("")}</cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`
     );
@@ -122,9 +139,10 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
     return Math.min(60, Math.max(9, Math.ceil(w)));
   });
 
+  const lookOf = sheetLook(sheet.estilos);
   const head = cols
     .map((c, j) => {
-      const s = styles.xf({ font: FONT_HEAD, fill: FILL_HEAD, border: BORDER_NONE, fmt: "General", align: c.alinear, wrap: true });
+      const s = styles.xf({ ...styles.look(lookOf(j + 1, 1, c.titulo), { font: FONT_HEAD, fill: FILL_HEAD }), border: BORDER_NONE, fmt: "General", align: c.alinear, wrap: true });
       return `<c r="${colLetter(j + 1)}1" s="${s}" t="s"><v>${str(c.titulo)}</v></c>`;
     })
     .join("");
@@ -140,7 +158,7 @@ function sheetXml(sheet: SheetIR, o: { styles: Styles; strings: string[]; string
         const v: Scalar = formula ? formula.v : (raw as Scalar);
         const numeric = c.formato !== "texto" && c.formato !== "fecha";
         const quote = typeof v === "string" && FORMULA_TRIGGER.test(v);
-        const base = { font: total ? FONT_BOLD : FONT_BODY, fill: total ? FILL_TOTAL : FILL_NONE, border: total ? BORDER_TOTAL : BORDER_ROW, align: c.alinear };
+        const base = { ...styles.look(lookOf(j + 1, rowNo, v), { font: total ? FONT_BOLD : FONT_BODY, fill: total ? FILL_TOTAL : FILL_NONE }), border: total ? BORDER_TOTAL : BORDER_ROW, align: c.alinear };
         if (v === null || v === "") return `<c r="${ref}" s="${styles.xf({ ...base, fmt: "General" })}"/>`;
         if (typeof v === "number" && c.formato !== "texto") {
           const s = styles.xf({ ...base, fmt: numFmtCode(numeric ? c.formato : "decimal", c.decimales, lang) });

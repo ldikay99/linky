@@ -5,7 +5,7 @@
 import { z } from "zod";
 import { PALETTE_NAMES, parseColor } from "../../shared/colors.js";
 import { DIAGRAM_KINDS, NODE_SHAPES } from "../../shared/diagram/index.js";
-import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, SLIDE_LAYOUTS, TEMAS, parseIsoDate } from "../../shared/documents.js";
+import { CHART_KINDS, CROPS, DOC_FORMATS, DOC_LIMITS as L, FONTS, LABEL_KINDS, LEGENDS, SLIDE_LAYOUTS, TEMAS, cellAreas, parseIsoDate } from "../../shared/documents.js";
 
 const text = (max: number) => z.string({ error: "debe ser texto" }).trim().min(1, { error: "no puede estar vacío" }).max(max, { error: `máximo ${max} caracteres` });
 const bool = z.boolean({ error: "debe ser verdadero o falso" });
@@ -211,6 +211,21 @@ const sheet = z
     totales: bool.optional(),
     formulas: z.array(z.object({ celda: z.string().regex(A1, { error: "debe ser una celda, por ejemplo B7" }), formula: text(300) }).strict()).max(2_000, { error: "máximo 2000 fórmulas" }).optional(),
     graficas: z.array(sheetChart).max(6, { error: "máximo 6 gráficas por hoja" }).optional(),
+    estilos: z
+      .array(
+        z
+          .object({
+            celdas: z.string({ error: "faltan las celdas, por ejemplo A2:D2" }).max(400).refine((v) => cellAreas(v) !== null, { error: "deben ser celdas como A2:D2, D:D (una columna) o 3:3 (una fila)" }),
+            valor: z.union([text(200), z.number()]).optional(),
+            fondo: color.nullable().optional(),
+            color: color.nullable().optional(),
+            negrita: bool.optional(),
+          })
+          .strict()
+          .refine((s) => s.fondo !== undefined || s.color !== undefined || s.negrita !== undefined, { error: "falta fondo, color o negrita" }),
+      )
+      .max(500, { error: "máximo 500 estilos por hoja" })
+      .optional(),
     dibujos: z
       .array(z.discriminatedUnion("tipo", [z.object({ tipo: z.literal("imagen"), ...imageShape, ubicacion: anchor }).strict(), z.object({ tipo: z.literal("diagrama"), ...diagramShape, ubicacion: anchor }).strict().superRefine(diagramRules)], { error: "el tipo debe ser imagen o diagrama" }))
       .max(12, { error: "máximo 12 imágenes o diagramas por hoja" })

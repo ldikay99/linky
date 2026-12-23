@@ -237,7 +237,7 @@ function resolveSheets(specs: SheetSpec[], look: Look): SheetIR[] {
       const align: Align = d.spec.columnas[j].alinear ?? (NUMERIC.includes(fmt) ? "derecha" : c.alinear);
       return { ...c, formato: fmt, alinear: align, decimales: d.spec.columnas[j].decimales ?? (fmt === "decimal" ? 2 : defaultDecimals(fmt)) };
     });
-    const sheet: SheetIR = { nombre: d.spec.nombre, columnas: fixed, filas, totales: d.spec.totales ?? false, graficas: [] };
+    const sheet: SheetIR = { nombre: d.spec.nombre, columnas: fixed, filas, totales: d.spec.totales ?? false, graficas: [], ...(d.spec.estilos?.length ? { estilos: d.spec.estilos } : {}) };
     return sheet;
   });
   // Las gráficas, cuando ya están todas las hojas: una puede tomar sus datos de otra.

@@ -3,13 +3,13 @@
  * qué le hace; lo demás queda igual. Trabaja sobre el pedido (DocSpec), así que el resultado se valida y se arma como cualquier
  * otro. Cada cambio deja una línea con lo que había y lo que quedó, para mostrársela a la persona.
  */
-import { colLetter, colNumber, plain } from "../../shared/documents.js";
+import { areaText, cellAreas, colLetter, colNumber, plain } from "../../shared/documents.js";
 import { grid, shiftAll, type Bad, type Cell, type Grid } from "./grid.js";
 import { SpecError } from "./resolve.js";
 import { fillFormula } from "./formula.js";
 import { addNode, dropNode, linkEnds, linkName, nodeOf } from "./graph.js";
 import { FIELD, SLOTS, WHAT, diagramOf, label, fold, pieces, same, settle, short, show, titleOf, type Drawing, type Piece, type Section, type SheetChart, type Slot } from "./pieces.js";
-import type { BlockSpec, DocSpec, DiagramSpec, SheetSpec, SlideSpec, TableSpec } from "./spec.js";
+import { SPEC_KEYS, type BlockSpec, type DocSpec, type DiagramSpec, type SheetSpec, type SlideSpec, type TableSpec } from "./spec.js";
 import { ensureTotals, keepingTotals } from "./totals.js";
 
 export const ACTIONS = ["poner", "quitar", "agregar", "mover", "reemplazar", "celdas", "ordenar"] as const;
@@ -42,7 +42,15 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
     switch (c.accion) {
       case "poner":
         if (!Object.keys(values).length) bad("falta «valores» con los campos que cambian");
-        done.push(...put(find(c.en, at), values));
+        {
+          // Unas celdas de una hoja (h1!B2:D4): cómo se ven.
+          const m = /^(.+?)!([^!]+)$/.exec((c.en ?? "").trim());
+          const { rango, celda, celdas, ...rest } = values;
+          const cells = m?.[2] ?? rango ?? celda ?? celdas;
+          const p = find(m ? m[1].replace(/^'|'$/g, "") : c.en, at);
+          if (p.kind === "hoja" && (m || cells !== undefined || STYLE.some((k) => k in values))) done.push(dressCells(p, cells, m ? values : rest, bad));
+          else done.push(...put(p, values, bad));
+        }
         break;
       case "quitar": {
         const p = find(c.en, at);
@@ -107,8 +115,28 @@ export function applyChanges(original: DocSpec, changes: Change[]): { spec: DocS
 const shift = (old: unknown, now: unknown) => (empty(now) ? ": se quitó" : empty(old) ? `: ${show(now)}` : `, de ${show(old)} a ${show(now)}`);
 const empty = (v: unknown) => v === undefined || v === null || v === "";
 
-function put(p: Piece, values: Record<string, unknown>): string[] {
+const STYLE = ["fondo", "color", "negrita"];
+/** Color y negrita de unas celdas de una hoja hecha aquí. */
+function dressCells(p: Extract<Piece, { kind: "hoja" }>, cells: unknown, v: Record<string, unknown>, bad: Bad): string {
+  const areas = typeof cells === "string" ? cellAreas(cells) : null;
+  if (!areas) return bad("di en qué celdas, por ejemplo en: h1!A2:D2 (o h1!D:D para toda la columna)");
+  const extra = Object.keys(v).filter((k) => !STYLE.includes(k) && k !== "valor");
+  if (extra.length || !STYLE.some((k) => k in v)) return bad(`en unas celdas se cambia fondo, color (de la letra) y negrita${extra.length ? `, no ${extra.map((k) => `«${k}»`).join(", ")}` : ""}; lo que dicen, con la acción celdas; el formato de número y la alineación, en «columnas» de la hoja`);
+  const celdas = areas.map(areaText).join(",");
+  const { valor, ...look } = v;
+  const list = (p.node.estilos ??= []);
+  const old = list.findIndex((s) => s.celdas === celdas && s.valor === valor);
+  const was = old >= 0 ? list.splice(old, 1)[0] : {};
+  list.push({ ...was, celdas, ...(valor === undefined || valor === null ? {} : { valor }), ...look } as (typeof list)[number]);
+  const said = STYLE.filter((k) => k in v).map((k) => (k === "negrita" ? (v.negrita ? "negrita" : "sin negrita") : v[k] === null ? `sin ${FIELD[k] ?? k}` : `${k === "color" ? "letra" : k} ${show(v[k])}`));
+  return `${label(p)}, ${celdas}${valor === undefined || valor === null ? "" : ` donde dice «${short(String(valor), 30)}»`}: ${said.join(", ")}`;
+}
+
+function put(p: Piece, values: Record<string, unknown>, bad: Bad): string[] {
   const node = p.node as Record<string, unknown>;
+  // Lo que una hoja no tiene se dice: contarlo como hecho sería falso.
+  const none = p.kind === "hoja" ? Object.keys(values).filter((k) => !SPEC_KEYS.sheet.includes(k)) : [];
+  if (none.length) bad(`una hoja no lleva ${none.map((k) => `«${k}»`).join(", ")}: lleva ${SPEC_KEYS.sheet.join(", ")} (la fila 1 ya queda fija y con filtro)`);
   const out: string[] = [];
   for (const [k, v] of Object.entries(values)) {
     const old = node[k];
@@ -382,6 +410,11 @@ function sortRows(p: Piece, v: Record<string, unknown>, bad: Bad): string {
       // Una fórmula que mira su propia fila viaja con ella.
       return to === undefined ? f : { celda: `${m[1]}${to}`, formula: fillFormula(f.formula, to - Number(m[2]), Number(m[2])) };
     });
+  }
+  // El color de una fila viaja con ella; el de una zona de varias filas se queda donde está.
+  if (sheet?.estilos) {
+    const to = new Map(order.map((from, i) => [from + 2, i + 2]));
+    for (const s of sheet.estilos) s.celdas = cellAreas(s.celdas)!.map((a) => areaText(a.r1 === a.r2 && to.has(a.r1) ? { ...a, r1: to.get(a.r1)!, r2: to.get(a.r1)! } : a)).join(",");
   }
   order.forEach((from, to) => body[from].forEach((x, j) => g.set(j + 1, to + 2, x)));
   return `${label(p)}: ordenada por «${short(String(g.get(col, 1) ?? colLetter(col)), 30)}», de ${down ? "mayor a menor" : "menor a mayor"}`;

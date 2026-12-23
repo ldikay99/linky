@@ -158,7 +158,7 @@ export function outline(d: DocSpec, max = 90): string[] {
     });
   });
   d.hojas?.forEach((h, i) => {
-    out.push(`h${i + 1} hoja «${h.nombre}», datos en las filas 2 a ${h.filas.length + 1}${h.totales ? " (la última, totales)" : ""} (${cols(h)})${h.formulas?.length ? `, ${h.formulas.length} fórmulas` : ""}`);
+    out.push(`h${i + 1} hoja «${h.nombre}», datos en las filas 2 a ${h.filas.length + 1}${h.totales ? " (la última, totales)" : ""} (${cols(h)})${h.formulas?.length ? `, ${h.formulas.length} fórmulas` : ""}${h.estilos?.length ? `; estilos: ${short(h.estilos.map((e) => `${e.celdas}${e.valor === undefined ? "" : ` «${e.valor}»`}${e.fondo ? ` #${e.fondo}` : ""}${e.negrita ? " negrita" : ""}`).join(", "), 300)}` : ""}`);
     h.graficas?.forEach((g, j) => out.push(`h${i + 1}.g${j + 1} ${chart(g)}`));
     h.dibujos?.forEach((g, j) => (g.tipo === "diagrama" ? diagram(`h${i + 1}.i${j + 1}`, g) : picture(`h${i + 1}.i${j + 1}`, g)));
   });

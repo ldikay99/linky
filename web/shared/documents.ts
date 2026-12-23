@@ -5,6 +5,7 @@
  */
 
 import { PALETTES, inkOn, mix, readable } from "./colors.js";
+import { colLetter, colNumber } from "./columns.js";
 
 import type { DiagramIR } from "./diagram/index.js";
 
@@ -173,7 +174,51 @@ export type SheetChartIR = ChartIR & {
   /** Esquina superior izquierda de la gráfica (columna y fila, desde 1). */
   ancla: { col: number; fila: number };
 };
-export type SheetIR = { nombre: string; columnas: ColIR[]; filas: SheetCellIR[][]; totales: boolean; graficas: SheetChartIR[]; dibujos?: Array<(({ tipo: "imagen" } & ImageIR) | ({ tipo: "diagrama" } & DiagramIR)) & { ancla: { col: number; fila: number } }> };
+/** Cómo se ven unas celdas de una hoja: «A2:D2», «D:D» (una columna) o «3:3» (una fila), separadas por comas. */
+export type SheetStyle = { celdas: string; /** Solo las que dicen esto. */ valor?: string | number; fondo?: string | null; color?: string | null; negrita?: boolean };
+export type CellArea = { c1: number; r1: number; c2: number; r2: number };
+const AREA = /^(?:([A-Z]{1,3})(\d{1,7})?|(\d{1,7}))(?::(?:([A-Z]{1,3})(\d{1,7})?|(\d{1,7})))?$/;
+/** Una zona sin fila (o sin columna) llega hasta el final. Null si no se entiende. */
+export function cellAreas(raw: string): CellArea[] | null {
+  const out: CellArea[] = [];
+  for (const part of raw.toUpperCase().replace(/[\s$]/g, "").split(",")) {
+    const m = AREA.exec(part);
+    if (!m) return null;
+    const [c, r] = [m[1] ? colNumber(m[1]) : 0, Number(m[2] ?? m[3] ?? 0)];
+    const [d, s] = part.includes(":") ? [m[4] ? colNumber(m[4]) : 0, Number(m[5] ?? m[6] ?? 0)] : [c, r];
+    if (!c !== !d || !r !== !s || (!r && /\d/.test(part)) || (!c && !r)) return null;
+    out.push({ c1: c ? Math.min(c, d) : 1, c2: c ? Math.max(c, d) : Infinity, r1: r ? Math.min(r, s) : 1, r2: r ? Math.max(r, s) : Infinity });
+  }
+  return out;
+}
+export const areaText = (a: CellArea) => {
+  if (a.r2 === Infinity) return `${colLetter(a.c1)}:${colLetter(a.c2)}`;
+  if (a.c2 === Infinity) return `${a.r1}:${a.r2}`;
+  const [from, to] = [`${colLetter(a.c1)}${a.r1}`, `${colLetter(a.c2)}${a.r2}`];
+  return from === to ? from : `${from}:${to}`;
+};
+export type CellLook = { fondo?: string; color?: string; negrita?: boolean };
+/** Cómo se ve cada celda: lo último que se pidió manda. La fila 1 (los títulos) solo cambia si se nombra. */
+export function sheetLook(styles: SheetStyle[] | undefined): (col: number, row: number, value: unknown) => CellLook | null {
+  const list = (styles ?? []).flatMap((s) => (cellAreas(s.celdas) ?? []).map((a) => ({ s, a, want: s.valor === undefined ? null : plain(String(s.valor)).trim().toLowerCase() })));
+  if (!list.length) return () => null;
+  let row = -1, here: typeof list = [];
+  return (col, r, value) => {
+    if (r !== row) (row = r), (here = list.filter((x) => r >= x.a.r1 && r <= x.a.r2 && (r > 1 || x.a.r2 !== Infinity)));
+    let look: CellLook | null = null;
+    for (const { s, a, want } of here) {
+      if (col < a.c1 || col > a.c2 || (want !== null && plain(String(value ?? "")).trim().toLowerCase() !== want)) continue;
+      look ??= {};
+      if (s.fondo !== undefined) (look.fondo = s.fondo ?? undefined), delete look.color;
+      if (s.color !== undefined) look.color = s.color ?? undefined;
+      if (s.negrita !== undefined) look.negrita = s.negrita;
+    }
+    // Sobre un fondo, la letra es la que se lee.
+    if (look?.fondo && !look.color) look.color = inkOn(look.fondo);
+    return look;
+  };
+}
+export type SheetIR = { nombre: string; estilos?: SheetStyle[]; columnas: ColIR[]; filas: SheetCellIR[][]; totales: boolean; graficas: SheetChartIR[]; dibujos?: Array<(({ tipo: "imagen" } & ImageIR) | ({ tipo: "diagrama" } & DiagramIR)) & { ancla: { col: number; fila: number } }> };
 
 export const SLIDE_LAYOUTS = ["portada", "seccion", "agenda", "contenido", "dos_columnas", "comparacion", "cifra", "cita", "imagen", "cierre"] as const;
 export type SlideIR = {

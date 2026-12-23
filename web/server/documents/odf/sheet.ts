@@ -2,7 +2,7 @@
  * Hoja de OpenDocument (.ods): valores con su tipo (número, porcentaje, fecha), fórmulas que se recalculan, encabezado fijo y filtros.
  * Un texto que parece fórmula es texto: aquí una fórmula solo va en su propio atributo.
  */
-import { colLetter, formatValue, imageBox, parseIsoDate, type ColIR, type DocIR, type ImageIR, type Lang, type Scalar, type SheetIR } from "../../../shared/documents.js";
+import { colLetter, formatValue, imageBox, parseIsoDate, sheetLook, type CellLook, type ColIR, type DocIR, type ImageIR, type Lang, type Scalar, type SheetIR } from "../../../shared/documents.js";
 import { SHEET_CHART } from "../excel.js";
 import type { Assets } from "../images/index.js";
 import { esc } from "../ooxml.js";
@@ -49,12 +49,14 @@ export async function buildOds(doc: DocIR, created: Date, raw: Assets): Promise<
       const v = r[j] ?? null;
       return formatValue((v !== null && typeof v === "object" ? v.v : v) as Scalar, c.formato, c.decimales, lang);
     })].map((x) => Math.max(...x.split("\n").map((l) => l.length)) * 5.7 + 14))));
-    const cellStyle = (c: ColIR, o: { head?: boolean; total?: boolean; wrap?: boolean; plain?: boolean }) => {
+    const lookOf = sheetLook(s.estilos);
+    const cellStyle = (c: ColIR, o: { head?: boolean; total?: boolean; wrap?: boolean; plain?: boolean; look?: CellLook | null }) => {
       const data = o.head || o.plain ? null : dataStyle(c, lang, auto);
       const align = { izquierda: "start", centro: "center", derecha: "end" }[c.alinear];
       const border = o.head ? "" : o.total ? ` fo:border-top="0.75pt solid #${theme.ink}" fo:border-bottom="0.75pt solid #${theme.ink}"` : ` fo:border-bottom="0.5pt solid #${theme.lineSoft}"`;
-      const fill = o.head ? theme.head : o.total ? theme.zebra : null;
-      return auto.add("table-cell", `<style:table-cell-properties style:vertical-align="${o.wrap && !o.head ? "top" : "middle"}" style:text-align-source="fix"${o.head || o.wrap ? ' fo:wrap-option="wrap"' : ""}${fill ? ` fo:background-color="#${fill}"` : ""}${border}/><style:paragraph-properties fo:text-align="${align}"/>${o.head ? ink({ b: true, color: theme.headInk }) : o.total ? ink({ b: true }) : ""}`, { parent: "Default", ...(data ? { attrs: `style:data-style-name="${data}"` } : {}) });
+      const fill = o.look && "fondo" in o.look ? o.look.fondo : o.head ? theme.head : o.total ? theme.zebra : null;
+      const letter = { b: o.look?.negrita ?? Boolean(o.head || o.total), color: o.look?.color ?? (o.head ? theme.headInk : undefined) };
+      return auto.add("table-cell", `<style:table-cell-properties style:vertical-align="${o.wrap && !o.head ? "top" : "middle"}" style:text-align-source="fix"${o.head || o.wrap ? ' fo:wrap-option="wrap"' : ""}${fill ? ` fo:background-color="#${fill}"` : ""}${border}/><style:paragraph-properties fo:text-align="${align}"/>${letter.b || letter.color ? ink({ b: letter.b, ...(letter.color ? { color: letter.color } : {}) }) : ""}`, { parent: "Default", ...(data ? { attrs: `style:data-style-name="${data}"` } : {}) });
     };
     const lines = (text: string) => text.split("\n").map((l) => `<text:p>${textOf(l)}</text:p>`).join("");
     const rows = s.filas.map((r, i) => {
@@ -64,15 +66,16 @@ export async function buildOds(doc: DocIR, created: Date, raw: Assets): Promise<
         const cell = r[j] ?? null;
         const f = cell !== null && typeof cell === "object" ? cell : null;
         const v = (f ? f.v : cell) as Scalar;
+        const look = lookOf(j + 1, i + 2, v);
         const formula = f ? ` table:formula="${esc(toOdf(f.f))}"` : "";
-        if ((v === null || v === "") && !f) return `<table:table-cell table:style-name="${cellStyle(c, { total })}"/>`;
-        if (typeof v === "number" && c.formato !== "texto" && c.formato !== "fecha") return `<table:table-cell table:style-name="${cellStyle(c, { total })}"${formula} office:value-type="${c.formato === "porcentaje" ? "percentage" : "float"}" office:value="${v}">${lines(formatValue(v, c.formato, c.decimales, lang))}</table:table-cell>`;
-        if (typeof v === "number") return `<table:table-cell table:style-name="${cellStyle(c, { total, plain: true })}"${formula} office:value-type="float" office:value="${v}">${lines(String(v))}</table:table-cell>`;
-        if (c.formato === "fecha" && typeof v === "string" && parseIsoDate(v)) return `<table:table-cell table:style-name="${cellStyle(c, { total })}"${formula} office:value-type="date" office:date-value="${v}">${lines(formatValue(v, "fecha", 0, lang))}</table:table-cell>`;
+        if ((v === null || v === "") && !f) return `<table:table-cell table:style-name="${cellStyle(c, { look, total })}"/>`;
+        if (typeof v === "number" && c.formato !== "texto" && c.formato !== "fecha") return `<table:table-cell table:style-name="${cellStyle(c, { look, total })}"${formula} office:value-type="${c.formato === "porcentaje" ? "percentage" : "float"}" office:value="${v}">${lines(formatValue(v, c.formato, c.decimales, lang))}</table:table-cell>`;
+        if (typeof v === "number") return `<table:table-cell table:style-name="${cellStyle(c, { look, total, plain: true })}"${formula} office:value-type="float" office:value="${v}">${lines(String(v))}</table:table-cell>`;
+        if (c.formato === "fecha" && typeof v === "string" && parseIsoDate(v)) return `<table:table-cell table:style-name="${cellStyle(c, { look, total })}"${formula} office:value-type="date" office:date-value="${v}">${lines(formatValue(v, "fecha", 0, lang))}</table:table-cell>`;
         const text = String(v ?? "");
         const wrap = text.includes("\n") || text.length * 5.7 + 14 > widths[j];
         wrapped ||= wrap;
-        return `<table:table-cell table:style-name="${cellStyle(c, { total, wrap, plain: true })}"${formula} office:value-type="string">${lines(text)}</table:table-cell>`;
+        return `<table:table-cell table:style-name="${cellStyle(c, { look, total, wrap, plain: true })}"${formula} office:value-type="string">${lines(text)}</table:table-cell>`;
       });
       return `<table:table-row table:style-name="${tall(ROW, wrapped)}">${cells.join("")}</table:table-row>`;
     });
@@ -98,7 +101,7 @@ export async function buildOds(doc: DocIR, created: Date, raw: Assets): Promise<
     ].join("");
     if (cols.length && s.filas.length > 1) filters.push(`<table:database-range table:name="Datos${n + 1}" table:target-range-address="${esc(quoted(s.nombre))}.A1:${esc(quoted(s.nombre))}.${colLetter(cols.length)}${s.filas.length + (s.totales ? 0 : 1)}" table:display-filter-buttons="true"/>`);
     const column = (w: number) => `<table:table-column table:style-name="${auto.add("table-column", `<style:table-column-properties style:column-width="${pt(w)}"/>`)}" table:default-cell-style-name="Default"/>`;
-    const head = cols.length ? `<table:table-header-rows><table:table-row table:style-name="${tall(HEAD)}">${cols.map((c) => `<table:table-cell table:style-name="${cellStyle(c, { head: true })}" office:value-type="string">${lines(c.titulo)}</table:table-cell>`).join("")}</table:table-row></table:table-header-rows>` : "<table:table-row><table:table-cell/></table:table-row>";
+    const head = cols.length ? `<table:table-header-rows><table:table-row table:style-name="${tall(HEAD)}">${cols.map((c, j) => `<table:table-cell table:style-name="${cellStyle(c, { head: true, look: lookOf(j + 1, 1, c.titulo) })}" office:value-type="string">${lines(c.titulo)}</table:table-cell>`).join("")}</table:table-row></table:table-header-rows>` : "<table:table-row><table:table-cell/></table:table-row>";
     return `<table:table table:name="${esc(s.nombre)}" table:style-name="${own}">${shapes ? `<table:shapes>${shapes}</table:shapes>` : ""}${cols.length ? widths.map(column).join("") : column(64)}${head}${rows.join("")}</table:table>`;
   };
 
