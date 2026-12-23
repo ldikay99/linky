@@ -60,6 +60,8 @@ export type AppExtras = {
   onRoutes?: (r: ReturnType<typeof registerRoutes>) => void;
   /** Interfaz compilada que se sirve como en el arranque (index.ts): archivos estáticos y la SPA en cualquier ruta. */
   staticDir?: string;
+  /** Vuelve a encender esa web, ya apagada, con su base y su configuración. */
+  restart?: App;
 };
 
 /** `hardened`: el servidor del arranque (límites de peticiones y manejador de errores); si no, Fastify con cookies. */
@@ -71,11 +73,11 @@ export async function makeApp(
   hardened = false,
   extras: AppExtras = {},
 ): Promise<App> {
-  const t = await openTestStore(backend);
+  const t = extras.restart?.t ?? (await openTestStore(backend));
   const env = { LINKY_WEB_DATA_DIR: t.dir, LINKY_WEB_TENANCY: tenancy, LINKY_WEB_MASTER_KEY: randomBytes(32).toString("base64"), LINKY_WEB_SECRET_BACKEND: "vault" };
   // La plataforma (respaldos) respalda la misma base que el store de la prueba (en PostgreSQL, su esquema propio).
   const database = t.backend === "postgres" ? { ...PG!, schema: t.schema } : null;
-  const config = { ...loadConfig(env), database, ...overrides };
+  const config = extras.restart?.config ?? { ...loadConfig(env), database, ...overrides };
   const ai = extras.aiFor?.(t.store, config) ?? extras.ai ?? createAi(config);
   const app = hardened ? await createHttp(config, extras.logStream ? { logStream: extras.logStream } : { logger: false }) : Fastify();
   if (!hardened) await app.register(cookie);

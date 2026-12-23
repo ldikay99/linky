@@ -139,6 +139,14 @@ export const MSG = {
   sttNetwork: "Se perdió la conexión con el dictado. Revisa tu internet y vuelve a intentar.",
   sttIdle: "Detuve el dictado tras un minuto sin oír tu voz.",
   sttFallback: "La transcripción del servidor no respondió: sigo escuchando con el dictado del navegador.",
+  sttProvider: "La transcripción del servidor no respondió.",
+  sttSession: "Tu sesión venció. Entra de nuevo: lo que dictaste te espera aquí.",
+  sttFull: "Hay demasiado dictado en espera: detuve el micrófono. Lo que dijiste se escribe cuando vuelva el servidor.",
+  sttMicLost: "Se cerró el micrófono: detuve el dictado. Lo que dijiste hasta ahí se conserva.",
+  sttParked: "Detuve el dictado: lo que dijiste queda en el chat donde lo dictaste.",
+  sttParkedUnsent: "No envié tu mensaje: lo que dictaste queda en el chat donde lo dijiste.",
+  sttIncomplete: "No envié tu mensaje: falta una parte de lo que dictaste. Reintenta o pulsa «Dejar así».",
+  sttPending: "Falta una parte de lo que dictaste. Reintenta o pulsa «Dejar así» antes de enviar.",
 
   // conectores
   orgUrl: "Usa https://dev.azure.com/tu-organizacion.",

@@ -127,9 +127,11 @@ describe("dictado desde la interfaz (navegador sin ventana)", () => {
     const origin = `http://127.0.0.1:${port}`;
     // El transcriptor del servidor (el único proveedor conectado) falla siempre: el hub lo intenta y lanza su error.
     let intentos = 0;
+    let responde = false;
     const transcriber = new MockTranscriptionModelV4({
       doGenerate: async () => {
         intentos++;
+        if (responde) return { text: "esto lo dije antes", segments: [], language: "es", durationInSeconds: 3, warnings: [], response: { timestamp: new Date(), modelId: "m", headers: {} } };
         throw new Error("El proveedor no respondió");
       },
     });
@@ -169,10 +171,15 @@ describe("dictado desde la interfaz (navegador sin ventana)", () => {
       await page.screenshot({ path: path.join(SHOTS, "dictado-sigue-con-el-navegador.png") });
     }
 
-    // Detener deja lo dictado en el cuadro.
+    // Detener deja lo dictado en el cuadro; el trozo que falló sigue esperando y, al responder, entra antes de lo demás.
     await page.getByRole("button", { name: "Dictar por voz" }).click();
     await expect.poll(() => page.getByRole("button", { name: "Dictar por voz" }).getAttribute("aria-pressed")).toBe("false");
     expect(await box.inputValue()).toMatch(/sigo dictando con el navegador/i);
+    await page.getByText("La transcripción no responde: 1 parte en espera").waitFor();
+    responde = true;
+    await page.getByRole("button", { name: "Reintentar", exact: true }).click();
+    await expect.poll(() => box.inputValue()).toBe("Esto lo dije antes sigo dictando con el navegador");
+    await page.locator(".dictation").waitFor({ state: "detached" });
     expect(pageErrors).toEqual([]);
   }, 180_000);
 });

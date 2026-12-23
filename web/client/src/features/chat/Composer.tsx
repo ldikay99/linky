@@ -15,6 +15,8 @@ import { SignaturePad } from "../documents/SignaturePad";
 import { optimizeImage } from "./optimize";
 import { PermissionPicker } from "./PermissionPicker";
 import { useVoice } from "./useVoice";
+import type { DictationProblem } from "./dictationQueue";
+import { openDictations, parkDictation, sessionLost, takeDictation } from "./dictationStore";
 import { FileThumb, lookOf } from "./FileThumb";
 import { TrimDialog } from "./video/TrimDialog";
 import { VideoError, isVideo, prepareVideo, withoutAudio, type VideoProgress } from "./video/video";
@@ -55,11 +57,23 @@ export type ComposerHandle = { addFiles: (files: File[]) => void; setText: (t: s
 /** Dónde va el dictado: lo que había antes y después del cursor al empezar (o al último cambio de la persona). */
 type Anchor = { before: string; after: string; original: string; edited: boolean };
 
+const PROBLEM: Record<Exclude<DictationProblem, "busy">, string> = { server: "El servidor no responde", provider: "La transcripción no responde", session: "Tu sesión venció" };
+const parts = (n: number) => `${n} ${n === 1 ? "parte" : "partes"}`;
+
+/** Qué pasa con el dictado, en una línea. */
+function dictationStatus(v: Pick<ReturnType<typeof useVoice>, "state" | "pending" | "failed" | "problem">, sendAfter: boolean): string {
+  if (v.state === "failed") return `No pude transcribir ${parts(v.failed)} de tu dictado`;
+  const why = v.problem && v.problem !== "busy" && v.pending ? (v.problem === "server" && !navigator.onLine ? "Sin internet" : PROBLEM[v.problem]) : null;
+  if (v.state === "listening") return why ? `${why}: sigo escuchando · ${parts(v.pending)} en espera` : v.pending > 0 ? "Escuchando · transcribiendo…" : "Escuchando";
+  const then = sendAfter ? " · se envía al terminar" : "";
+  return (why ? `${why}: ${parts(v.pending)} en espera` : v.pending > 1 ? `Transcribiendo · faltan ${parts(v.pending)}` : "Terminando de transcribir…") + then;
+}
+
 const WAVE = 18;
 const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const SHORTCUT = `${MOD}+Shift+Espacio`;
 
-export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder, mode, onMode }: { mode: PermissionMode; onMode: (m: PermissionMode) => void; ref?: Ref<ComposerHandle>; busy: boolean; onSend: (text: string, atts: Attachment[]) => Promise<boolean>; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
+export function Composer({ ref, owner, chatId, visit, busy, onSend, onStop, stt, maxUploadMb, onOpen, placeholder, mode, onMode }: { mode: PermissionMode; onMode: (m: PermissionMode) => void; ref?: Ref<ComposerHandle>; /** De quién es lo dictado. */ owner: string; chatId: string | null; /** Cambia cada vez que se abre un chat: así el id que recibe un chat nuevo no se toma por otro chat. */ visit: number; busy: boolean; onSend: (text: string, atts: Attachment[]) => Promise<boolean>; onStop: () => void; stt: "server" | "browser"; maxUploadMb: number; onOpen: (a: Attachment) => void; placeholder: string }) {
   const [text, setText] = useState("");
   const [pending, setPending] = useState<Pending[]>([]);
   const pendingRef = useRef(pending);
@@ -73,7 +87,8 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   const mirror = useRef<HTMLDivElement>(null);
   const anchor = useRef<Anchor | null>(null);
   const caretAt = useRef<number | null>(null);
-  const sendAfter = useRef(false);
+  /** Pidió enviar mientras dictaba: sale cuando el texto esté completo. */
+  const [sendAfter, setSendAfter] = useState(false);
   /** Tramo provisional del dictado [inicio, fin) dentro del texto: se resalta hasta que se confirma. */
   const [mark, setMark] = useState<[number, number] | null>(null);
   const [signing, setSigning] = useState(false);
@@ -127,7 +142,9 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   /** Cancelar deja el texto como estaba (o como lo dejó la persona si lo editó mientras dictaba). */
   const cancelVoice = () => {
     const a = anchor.current;
-    sendAfter.current = false;
+    setSendAfter(false);
+    // Ya no se graba y solo falta decidir qué hacer con lo que falló: el texto que sí salió se queda.
+    if (voice.state === "failed") return voice.keep();
     voice.cancel();
     if (a) setText(a.edited ? a.before + a.after : a.original);
     anchor.current = null;
@@ -153,10 +170,53 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Reloj del dictado (directo al DOM).
-  const dictating = voice.state !== "idle";
+  // Cada dictado es del chat donde se dijo: al cambiar de chat, salir de esta página o vencer la sesión, lo que falta espera
+  // en memoria con su texto (dictationStore.ts) y vuelve al cuadro al abrir ese chat.
+  const latest = useRef({ text, sendAfter });
+  latest.current = { text, sendAfter };
+  const place = useRef({ chatId, visit });
+  const leaveChat = () => {
+    const a = anchor.current;
+    const queue = voice.detach();
+    if (!queue || !a) return;
+    toast("info", sessionLost() ? MSG.sttSession : latest.current.sendAfter ? MSG.sttParkedUnsent : MSG.sttParked);
+    parkDictation({ owner, chat: place.current.chatId, before: a.before, after: a.after, queue });
+    anchor.current = null;
+    caretAt.current = null;
+    latest.current = { text: "", sendAfter: false };
+    setSendAfter(false);
+    setMark(null);
+    setText("");
+  };
+  const enterChat = () => {
+    const p = takeDictation(place.current.chatId);
+    if (!p) return;
+    const own = latest.current.text;
+    const after = p.after + (own.trim() ? `\n\n${own}` : "");
+    anchor.current = { before: p.before, after, original: p.before + after, edited: true };
+    if (!voice.attach(p.queue)) anchor.current = null;
+  };
+  const moves = useRef({ leaveChat, enterChat });
+  moves.current = { leaveChat, enterChat };
   useEffect(() => {
-    if (!dictating) return;
+    openDictations(owner);
+    moves.current.enterChat();
+    return () => moves.current.leaveChat();
+  }, [owner]);
+  useEffect(() => {
+    const was = place.current;
+    if (was.chatId === chatId) return void (place.current = { chatId, visit });
+    if (was.chatId === null && was.visit === visit) return void (place.current = { chatId, visit }); // el chat nuevo recibió su id
+    moves.current.leaveChat();
+    place.current = { chatId, visit };
+    moves.current.enterChat();
+  }, [chatId, visit]);
+
+  // Reloj del dictado (directo al DOM): cuenta mientras se escucha.
+  const dictating = voice.state !== "idle";
+  const listening = voice.state === "listening";
+  useEffect(() => {
+    if (!listening) return;
     const t0 = Date.now();
     const tick = () => {
       const s = Math.floor((Date.now() - t0) / 1000);
@@ -165,7 +225,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
     tick();
     const t = window.setInterval(tick, 500);
     return () => clearInterval(t);
-  }, [dictating]);
+  }, [listening]);
 
   // Cursor al final de lo dictado y resaltado alineado con el cuadro.
   useLayoutEffect(() => {
@@ -346,9 +406,10 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
 
   const submit = () => {
     if (tooLong) return toast("error", MSG.messageTooLong);
+    if (voice.state === "failed") return toast("error", MSG.sttPending);
     // Dictando: se termina de transcribir lo dicho y se envía apenas quede listo.
     if (voice.state !== "idle") {
-      sendAfter.current = true;
+      setSendAfter(true);
       voice.stop();
       return;
     }
@@ -371,16 +432,26 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   // Fin del dictado: lo provisional ya quedó como texto; si la persona pidió enviar, se envía ahora.
   const submitRef = useRef(submit);
   submitRef.current = submit;
+  const dictated = useRef(false);
   useEffect(() => {
-    if (dictating) return;
+    if (dictating) return void (dictated.current = true);
+    if (!dictated.current) return;
+    dictated.current = false;
     anchor.current = null;
     caretAt.current = null;
     setMark(null);
-    if (sendAfter.current) {
-      sendAfter.current = false;
+    if (latest.current.sendAfter) {
+      setSendAfter(false);
       submitRef.current();
     }
   }, [dictating]);
+  // Falta una parte: un mensaje incompleto no sale solo.
+  const incomplete = voice.state === "failed" && sendAfter;
+  useEffect(() => {
+    if (!incomplete) return;
+    setSendAfter(false);
+    toast("error", MSG.sttIncomplete);
+  }, [incomplete, toast]);
 
   const status = (p: Pending) => {
     if (p.status === "error") return p.error ?? MSG.internal;
@@ -393,14 +464,16 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
   };
 
   const ratioOf = (p: Pending) => (p.video?.progress?.stage === "working" ? p.video.progress.ratio : 0);
+  /** El dictado espera por algo que no depende de la persona, o le falta una parte. */
+  const stuck = voice.state === "failed" || (voice.pending > 0 && voice.problem !== null && voice.problem !== "busy");
   const trimmed = pending.find((p) => p.key === trimming);
 
   return (
     <div className={`composer ${dictating ? "is-listening" : ""}`}>
       {dictating && (
-        <div className={`dictation dictation--${voice.state}`} role="status" aria-live="polite">
+        <div className={`dictation dictation--${voice.state} ${stuck ? "is-stuck" : ""}`} role="status" aria-live="polite">
           <span className="dictation__dot" aria-hidden="true" />
-          <span className="dictation__label">{voice.state === "processing" ? "Terminando de transcribir…" : voice.pending > 0 ? "Escuchando · transcribiendo…" : "Escuchando"}</span>
+          <span className="dictation__label">{dictationStatus(voice, sendAfter)}</span>
           <span className="dictation__wave" ref={wave} aria-hidden="true">
             {Array.from({ length: WAVE }, (_, i) => (
               <span key={i} />
@@ -408,12 +481,32 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
           </span>
           <span className="dictation__time" ref={clock} aria-hidden="true" />
           <span className="dictation__spacer" />
-          <button type="button" className="dictation__btn" onClick={cancelVoice}>
-            Cancelar
-          </button>
-          <button type="button" className="dictation__btn dictation__btn--primary" onClick={() => voice.stop()} disabled={voice.state !== "listening"}>
-            Listo
-          </button>
+          {stuck && !listening ? (
+            <>
+              <button
+                type="button"
+                className="dictation__btn"
+                onClick={() => {
+                  setSendAfter(false);
+                  voice.keep();
+                }}
+              >
+                Dejar así
+              </button>
+              <button type="button" className="dictation__btn dictation__btn--primary" onClick={voice.retry}>
+                Reintentar
+              </button>
+            </>
+          ) : (
+            <>
+              <button type="button" className="dictation__btn" onClick={cancelVoice}>
+                Cancelar
+              </button>
+              <button type="button" className="dictation__btn dictation__btn--primary" onClick={() => voice.stop()} disabled={!listening}>
+                Listo
+              </button>
+            </>
+          )}
         </div>
       )}
       {pending.length > 0 && (
@@ -509,7 +602,7 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
             onSelect={(e) => {
               // Si mueve el cursor mientras dicta, lo siguiente se dicta ahí.
               const el = e.currentTarget;
-              if (anchor.current && voice.state === "listening" && el.selectionStart === el.selectionEnd && el.selectionStart !== caretAt.current) reanchor(el.value, el.selectionStart);
+              if (anchor.current && dictating && el.selectionStart === el.selectionEnd && el.selectionStart !== caretAt.current) reanchor(el.value, el.selectionStart);
             }}
             onScroll={(e) => {
               if (mirror.current) mirror.current.scrollTop = e.currentTarget.scrollTop;
@@ -542,8 +635,8 @@ export function Composer({ ref, busy, onSend, onStop, stt, maxUploadMb, onOpen, 
         </div>
         <div className="composer__actions">
           <PermissionPicker mode={mode} onChange={onMode} />
-          <Tooltip text={!voice.supported ? (voice.unsupportedReason ?? MSG.sttUnavailable) : voice.state === "listening" ? `Detener dictado (${SHORTCUT})` : voice.state === "processing" ? "Transcribiendo" : `Dictar por voz (${SHORTCUT})`}>
-            <button type="button" className={`mic mic--${voice.state} ${voice.supported ? "" : "is-unavailable"}`} onClick={toggleVoice} disabled={voice.state === "processing"} aria-disabled={!voice.supported} aria-label="Dictar por voz" aria-keyshortcuts={`${MOD === "⌘" ? "Meta" : "Control"}+Shift+Space`} aria-pressed={voice.state === "listening"}>
+          <Tooltip text={!voice.supported ? (voice.unsupportedReason ?? MSG.sttUnavailable) : voice.state === "listening" ? `Detener dictado (${SHORTCUT})` : dictating ? "Falta terminar el dictado anterior" : `Dictar por voz (${SHORTCUT})`}>
+            <button type="button" className={`mic mic--${voice.state} ${voice.supported ? "" : "is-unavailable"}`} onClick={toggleVoice} disabled={dictating && !listening} aria-disabled={!voice.supported} aria-label="Dictar por voz" aria-keyshortcuts={`${MOD === "⌘" ? "Meta" : "Control"}+Shift+Space`} aria-pressed={voice.state === "listening"}>
               {voice.state === "processing" ? (
                 <Spinner size={16} />
               ) : voice.state === "listening" ? (

@@ -9,7 +9,7 @@ import { exportDocument } from "./documents/index.js";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type { UserRow } from "./store/db.js";
 import { transcribe } from "ai";
-import { cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
+import { STT_CODE, cleanTranscript, transcriptionOptions } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import type { Attachment, ConversationSummary, FileKind, GitHubDeviceCheck, GitHubDeviceStart, SessionInfo } from "../shared/protocol.js";
 import { LIMITS, Schemas, memorySchema } from "../shared/schemas.js";
@@ -565,10 +565,17 @@ export function registerRoutes(
     reply.raw.once("close", () => reply.raw.writableFinished || gone.abort());
     const signal = AbortSignal.any([gone.signal, AbortSignal.timeout(30_000)]);
     // Con el hub: el mejor transcriptor conectado y, si falla, el siguiente (anota el uso de la persona).
-    const text = ai.transcribe
-      ? await ai.transcribe(user(req).id, bytes, audioType, String(context ?? ""), signal, seconds)
-      : (await transcribe({ model: ai.transcriber!, audio: bytes, providerOptions: { openai: transcriptionOptions(String(context ?? "")) }, abortSignal: signal })).text;
-    return { text: cleanTranscript(text) };
+    try {
+      const text = ai.transcribe
+        ? await ai.transcribe(user(req).id, bytes, audioType, String(context ?? ""), signal, seconds)
+        : (await transcribe({ model: ai.transcriber!, audio: bytes, providerOptions: { openai: transcriptionOptions(String(context ?? "")) }, abortSignal: signal })).text;
+      return { text: cleanTranscript(text) };
+    } catch (e) {
+      if (isExpected(e)) return bad(reply, e.message, e.statusCode, e.statusCode === 429 ? { code: STT_CODE.daily } : {});
+      // El error del transcriptor trae su propio estado (un 401 de su llave): no es la sesión de la persona ni su audio.
+      if (!gone.signal.aborted) req.log.error(e);
+      return bad(reply, MSG.sttProvider, 502, { code: STT_CODE.provider });
+    }
   });
 
   // ---- conectores

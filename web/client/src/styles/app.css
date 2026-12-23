@@ -2874,9 +2874,22 @@ button.toast__main:hover strong {
   background: var(--text-3);
   box-shadow: none;
 }
+.dictation--failed .dictation__dot,
+.dictation--processing.is-stuck .dictation__dot {
+  background: var(--warn);
+  box-shadow: none;
+  animation: none;
+}
 .dictation__label {
   font-weight: 560;
   white-space: nowrap;
+}
+.dictation.is-stuck .dictation__label {
+  white-space: normal;
+}
+.dictation--processing .dictation__wave,
+.dictation--failed .dictation__wave {
+  display: none;
 }
 .dictation__wave {
   display: flex;
@@ -2902,6 +2915,7 @@ button.toast__main:hover strong {
   flex: 1;
 }
 .dictation__btn {
+  flex: none;
   height: 1.75rem;
   padding: 0 0.75rem;
   border-radius: var(--r-md);

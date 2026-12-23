@@ -2,7 +2,7 @@
  * Dictado: unión de trozos, texto provisional junto a lo escrito, pulido del texto y cortes del audio por pausas.
  */
 import { describe, expect, it } from "vitest";
-import { SEGMENT, Segmenter, afterServerFailure, cleanTranscript, composeDictation, joinSegments, polish, sanitizeContext, transcriptionOptions, type Cut } from "../shared/dictation.js";
+import { SEGMENT, Segmenter, STT_CODE, cleanTranscript, composeDictation, dictationFailure, joinSegments, polish, sanitizeContext, transcriptionOptions, type Cut } from "../shared/dictation.js";
 
 describe("unión de trozos", () => {
   it("une con un espacio y sin repetir lo que quedó en la unión", () => {
@@ -134,15 +134,11 @@ describe("transcriptor del servidor", () => {
 });
 
 describe("si el servidor no transcribe", () => {
-  it("sigue con el dictado del navegador cuando fallan el servidor o sus proveedores; sin permiso, para", () => {
-    for (const status of [0, 429, 500, 502, 503, 501, null]) expect(afterServerFailure(status, true), String(status)).toBe("browser");
-    expect(afterServerFailure(401, true)).toBe("stop");
-    expect(afterServerFailure(403, true)).toBe("stop");
-    // Un audio que el servidor rechaza no es una falla del servidor: se avisa y se sigue grabando.
-    expect(afterServerFailure(415, true)).toBe("notice");
-    expect(afterServerFailure(413, true)).toBe("notice");
-    // Sin dictado en el navegador: se avisa una vez; con el del servidor apagado, se para.
-    expect(afterServerFailure(502, false)).toBe("notice");
-    expect(afterServerFailure(501, false)).toBe("stop");
+  it("espera lo que se arregla solo, guarda hasta entrar de nuevo y no insiste con lo definitivo", () => {
+    for (const status of [null, 0, 408, 425, 429, 500, 502, 503, 504]) expect(dictationFailure(status), String(status)).toBe("wait");
+    expect(dictationFailure(502, STT_CODE.provider)).toBe("wait");
+    expect(dictationFailure(401)).toBe("session");
+    for (const [status, code] of [[403], [501], [429, STT_CODE.daily]] as [number, string?][]) expect(dictationFailure(status, code), String(status)).toBe("off");
+    for (const status of [400, 404, 413, 415, 422]) expect(dictationFailure(status), String(status)).toBe("reject");
   });
 });

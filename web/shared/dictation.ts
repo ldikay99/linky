@@ -184,17 +184,22 @@ export class Segmenter {
   }
 }
 
+/** Códigos que el servidor pone cuando el que falló es el transcriptor, o cuando a la persona no le queda consumo del día. */
+export const STT_CODE = { provider: "transcriptor", daily: "consumo" } as const;
+
 /**
- * Qué hacer cuando un trozo no se pudo transcribir en el servidor: sin permiso (401, 403), parar con su aviso; si falló el
- * servidor o todos sus proveedores (sin red, 429 tras reintentar, 5xx o el dictado del servidor apagado) y el navegador trae
- * el suyo, seguir con él sin cortar; si no, avisar una vez y seguir grabando (o parar, si el del servidor está apagado).
+ * Qué hacer con un trozo que no se pudo transcribir:
+ * - "wait": se guarda y se reintenta (sin red, sin respuesta a tiempo, límite por minuto, servidor caído o transcriptor fallando).
+ * - "session": se guarda hasta que la persona vuelva a entrar.
+ * - "off": el servidor no va a transcribir (apagado, sin permiso o sin consumo del día): los demás trozos fallarían igual.
+ * - "reject": el servidor no acepta este audio; reintentarlo solo no cambia nada.
  */
-export function afterServerFailure(status: number | null, browserDictation: boolean): "stop" | "browser" | "notice" {
-  if (status === 401 || status === 403) return "stop";
-  const serverSide = status === null || status === 0 || status === 429 || status >= 500;
-  if (serverSide && browserDictation) return "browser";
-  // Con el dictado del servidor apagado, los demás trozos fallarían igual.
-  return status === 501 ? "stop" : "notice";
+export type DictationFailure = "wait" | "session" | "off" | "reject";
+export function dictationFailure(status: number | null, code?: string): DictationFailure {
+  if (status === 401) return "session";
+  if (status === 403 || status === 501 || code === STT_CODE.daily) return "off";
+  if (!status || status === 408 || status === 425 || status === 429 || status >= 500) return "wait";
+  return "reject";
 }
 
 // ---- transcriptor del servidor

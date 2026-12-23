@@ -6,6 +6,7 @@
 import { randomBytes } from "node:crypto";
 import { MockTranscriptionModelV4 } from "ai/test";
 import { afterEach, describe, expect, it } from "vitest";
+import { STT_CODE } from "../shared/dictation.js";
 import { MSG } from "../shared/messages.js";
 import { USO_TOPES } from "../shared/limits.js";
 import type { Topes } from "../shared/uso.js";
@@ -265,6 +266,9 @@ describe("el dictado", () => {
     expect((await admin.req("PUT", "/api/admin/uso/topes", { ...DEF, transcripcion: 30 })).status).toBe(200);
     expect(await send(a, admin, await audioOf(40), "dictado.m4a")).toEqual({ status: 413, body: { error: MSG.transcribeLong(30) } });
     expect(await send(a, admin, lying(await audioOf(40), 5), "dictado.m4a")).toMatchObject({ status: 413 });
+    // Sin consumo del día: su código lo distingue del límite por minuto, que sí se arregla esperando.
+    expect((await admin.req("PUT", "/api/admin/uso/topes", { ...DEF, diario: 1 })).status).toBe(200);
+    expect(await send(a, admin, fx.fixture("voz.webm"))).toEqual({ status: 429, body: { error: MSG.transcribeDaily, code: STT_CODE.daily } });
     expect(lengths).toEqual([1]);
   });
 });
