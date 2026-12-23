@@ -356,6 +356,7 @@ export function arrange(q: ShapeAsk, s: Shape, parse: (v: unknown) => CellValue,
       const color = s.codigos.has(c) ? s.colores.get(String(v.valor)) : undefined;
       return `${title(c) || columnName(c)}${s.codigos.has(c) ? ` (${columnName(c)})` : ""}: ${sayValue(v)}${color ? ` en ${colorName(color)}` : ""}`;
     });
+    for (const [c, f] of Object.entries(own)) said.push(`${title(Number(c)) || columnName(Number(c))}: fórmula ${f}`);
     const how = s.seVe ? describe(model, s) : undefined;
     const line = `${blank ? "en blanco" : said.join(" · ")} — formato de la fila ${model.n}${how ? ` (${how})` : ""}${formulas.length ? `, con sus fórmulas en ${runs(formulas)}` : ""}`;
     return { model, group: s.grupos.has(model.n), values, own, styles: look2, line, blank };

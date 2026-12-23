@@ -63,6 +63,8 @@ function valueOf(v: unknown): CellValue {
 
 /** Funciones en español que la gente escribe y Apps Script solo entiende en inglés. */
 const ES: Record<string, string> = { SUMA: "SUM", SI: "IF", PROMEDIO: "AVERAGE", CONTAR: "COUNT", CONTARA: "COUNTA", "CONTAR.SI": "COUNTIF", "CONTAR.SI.CONJUNTO": "COUNTIFS", "SUMAR.SI": "SUMIF", "SUMAR.SI.CONJUNTO": "SUMIFS", BUSCARV: "VLOOKUP", BUSCARX: "XLOOKUP", Y: "AND", O: "OR", NO: "NOT", REDONDEAR: "ROUND", "SI.ERROR": "IFERROR", HOY: "TODAY", AHORA: "NOW", MAX: "MAX", MIN: "MIN", CONCATENAR: "CONCATENATE", FECHA: "DATE", DIA: "DAY", MES: "MONTH", AÑO: "YEAR", FILTRAR: "FILTER", ORDENAR: "SORT", UNICOS: "UNIQUE", COINCIDIR: "MATCH", INDICE: "INDEX" };
+/** Funciones que se conectan con otro sitio o archivo. */
+const OUTSIDE = /\b(IMPORT(DATA|XML|HTML|FEED|RANGE)|IMAGE|WEBSERVICE|GOOGLEFINANCE|RTD)\s*\(/i;
 /** Una fórmula en español (`;` y coma decimal) pasa a la forma en inglés, la de los archivos de Excel; los textos entre comillas no se tocan. */
 export function normalizeFormula(raw: string): string {
   const f = raw.trim().startsWith("=") ? raw.trim() : `=${raw.trim()}`;
@@ -485,7 +487,10 @@ export function createSheets(deps: { store: Store; puente: Puente }) {
     if (de) avisos.push(`La hoja ${de}; el cambio lo ven quienes la tienen compartida.`);
     // Una hoja que vinculó el chat por su enlace: si no es de la persona, la ve gente de fuera o no se sabe, se pregunta en cualquier modo.
     const why = de ? `La hoja ${de}.` : !info?.acceso ? "No se sabe con quién está compartida la hoja." : seenOutside(info.acceso, user.email ?? "") ? "La ve gente de fuera de tu empresa." : undefined;
-    const siempre = borrar.length ? "Borra filas de la hoja." : insertar.length && q.lineas ? "Agrega filas a la hoja." : sheet.sola ? why : undefined;
+    const typed = [...celdas.flatMap((x) => (x.despues.tipo === "formula" && !x.copiada && x.despues.valor !== x.antes.formula ? [String(x.despues.valor)] : [])), ...insertar.flatMap((x) => x.filas.flatMap((y) => (y.pedidas ?? []).map((c) => y.formulas[c] ?? "")))];
+    const outside = typed.some((f) => OUTSIDE.test(f.replace(/"[^"]*"/g, "")));
+    if (outside) avisos.push("La fórmula se conecta con otro sitio o archivo: puede traer datos de afuera o enviar los de la hoja.");
+    const siempre = outside ? "Escribe una fórmula que se conecta con otro sitio o archivo." : borrar.length ? "Borra filas de la hoja." : insertar.length && q.lineas ? "Agrega filas a la hoja." : sheet.sola ? why : undefined;
     const used = (pick: (x: Cell) => number) => [...new Set(celdas.map(pick))];
     const columns = [...new Set([...used((x) => x.c), ...insertar.flatMap((x) => x.filas.flatMap((y) => Object.keys(y.valores).map(Number)))])].sort((a, b) => a - b);
     const change: Change = {
