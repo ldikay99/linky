@@ -9,6 +9,7 @@ import { createFakeAzure, DEMO_ORG, DEMO_PROJECT } from "../agent/lib/azure/fake
 import { cecoCode, consecutiveFor, conventionOf, leaderTagFor, leaderTagsOf, matchFeature, serviceTagsOf, topicKey, usualFeature, type FeatureRef, type HuRef } from "../agent/lib/azure/huArea.js";
 import { placeholderOf, previewManage, type Action, type CreateStep } from "../agent/lib/azure/manage.js";
 import { applyManage } from "../agent/lib/azure/manageApply.js";
+import { previewTaskCreate } from "../agent/lib/azure/tasks.js";
 import { setWriteScope, type WriteScope } from "../agent/lib/azure/scope.js";
 import { tempDir } from "./support/tempDir.js";
 
@@ -210,6 +211,34 @@ describe("un líder crea HU con el formato del área para alguien de su equipo",
     const p = await preview({ accion: "crear_hu", titulo: "Respaldo semanal", descripcion: "Respaldo.", ceco: "421", persona: PEDRO.uniqueName, servicio: "administración", consecutivo: 50 });
     expect(creates(p)[0].fields["System.Title"]).toBe("HU_050_AD_421_RESPALDO SEMANAL");
     expect(p.avisos.some((x) => /consecutivo/.test(x))).toBe(false);
+  });
+});
+
+describe("una Task nueva bajo una HU lleva la etiqueta de líder de la HU", () => {
+  const task = (hu: number, extra: Partial<Action> = {}): Action => ({ accion: "crear_task", hu, titulo: "Revisar índices", descripcion: "Índices revisados.", dia: "2026-11-25", estimado: 1, como: 4102, ...extra });
+
+  it("sin que nadie la pida ni esté configurada; las demás etiquetas de la HU no pasan", async () => {
+    const { az, preview, creates, apply } = await setup({ role: "usuario", team: [] });
+    const p = await preview(task(9204), task(9204, { etiquetas: ["Urgente"] }));
+    expect(p.blockers).toEqual([]);
+    expect(creates(p).map((s) => s.fields["System.Tags"])).toEqual(["ANA ROJAS", "Urgente; ANA ROJAS"]);
+    const r = await apply(p);
+    expect(r.ok).toBe(true);
+    expect(az.items.get(r.resultados[0].id!)!.fields["System.Tags"]).toBe("ANA ROJAS");
+  });
+
+  it("si ya lleva la de un líder, no se le suma otra; una HU sin etiqueta de líder no inventa ninguna", async () => {
+    const { az, preview, creates } = await setup({ role: "usuario", team: [], leaderTags: ["LUIS MORA", "ANA ROJAS"] });
+    expect(creates(await preview(task(9204, { etiquetas: ["LUIS MORA"] })))[0].fields["System.Tags"]).toBe("LUIS MORA");
+    az.items.get(9204)!.fields["System.Tags"] = "ID";
+    expect(creates(await preview(task(9204)))[0].fields["System.Tags"]).toBeUndefined();
+  });
+
+  it("también al crearla con la vista previa de una sola Task", async () => {
+    const { az } = await setup(null);
+    const p = await previewTaskCreate({ parentId: 9204, title: "Revisar índices", description: "Índices revisados.", targetDate: "2026-11-25" }, { organizationUrl: DEMO_ORG, auth, fetchImpl: az.fetch, dateYmd: TODAY } as never);
+    expect(JSON.stringify(p)).toContain("ANA ROJAS");
+    expect(JSON.stringify(p)).not.toContain("ANA ROJAS; ID");
   });
 });
 

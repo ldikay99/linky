@@ -20,6 +20,7 @@ import { commonlyFilledButMissing, fieldUsage } from "./fieldUsage.js";
 import { fieldsToJsonPatch, pickWritableFields } from "./fields.js";
 import { escapeHtml, htmlToText } from "./html.js";
 import { createAzureReader, type AzureCredentials } from "./http.js";
+import { leaderTagsOf, withHuLeaderTag } from "./huArea.js";
 import { assigneeOf, canClose, outOfScope, samePerson, writeScope, type Identity } from "./scope.js";
 import { CLOSE_BY_LEADER, isClosedLikeState, resolveTargetState, stateBaseName, type DeliveryIntent } from "./states.js";
 import type { ItemStyle } from "./style.js";
@@ -377,8 +378,18 @@ export async function previewTaskCreate(req: TaskCreateRequest, ctx: TaskContext
   set(REF.iteration, parent.fields[REF.iteration], `HU #${req.parentId}`);
   set(REF.area, parent.fields[REF.area], `HU #${req.parentId}`);
   for (const [k, v] of Object.entries(ctx.profile?.azure.taskFieldDefaults ?? {})) set(k, v, "perfil");
-  const profileTags = [...(ctx.profile?.azure.defaultTags ?? []), ctx.profile?.responsibility.responsibleTag].filter(Boolean).join("; ");
-  set(REF.tags, profileTags, "perfil");
+  const profileTags = [...new Set([...(ctx.profile?.azure.defaultTags ?? []), ctx.profile?.responsibility.responsibleTag].filter((t): t is string => Boolean(t?.trim())))];
+  const huTags = String(parent.fields[REF.tags] ?? "").split(";").map((t) => t.trim()).filter(Boolean);
+  const known = [...(writeScope()?.leaderTags ?? []), ...(writeScope()?.tags ?? []), ctx.profile?.responsibility.responsibleTag].filter((t): t is string => Boolean(t?.trim()));
+  let tags = withHuLeaderTag(profileTags, huTags, known);
+  if (tags.length === profileTags.length && huTags.length && !profileTags.some((t) => known.includes(t))) {
+    // La etiqueta de líder de la HU nombra a quien la creó o a quien lleva su Feature.
+    const featureId = Number(parent.fields["System.Parent"]) || 0;
+    const feature = featureId ? await client.getWorkItem(featureId).catch(() => null) : null;
+    const hu = { id: req.parentId, title: "", iteration: "", tags: huTags, assigned: null, createdBy: assigneeOf(parent.fields["System.CreatedBy"]) };
+    tags = withHuLeaderTag(profileTags, huTags, leaderTagsOf([hu], feature ? [{ id: featureId, title: "", owner: assigneeOf(feature.fields[REF.assigned]) }] : [], known));
+  }
+  set(REF.tags, tags.join("; "), tags.length > profileTags.length ? `HU #${req.parentId}` : "perfil");
   for (const u of usage) {
     if (values.has(u.referenceName) || !u.allowedValues) continue;
     if (!u.required && !(u.of > 0 && u.filled / u.of >= 0.5)) continue;

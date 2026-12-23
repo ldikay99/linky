@@ -15,7 +15,7 @@ import { areaCecoFromProject, checkHuTitle, parseHuTitle } from "./ceco.js";
 import { childWorkItemIds, createHttpAzureClient, type WorkItem } from "./client.js";
 import { identityOf, isHu, meOf, phaseOf, type Phase } from "./explore.js";
 import { pickWritableFields } from "./fields.js";
-import { buildHuTitle, cecoCode, consecutiveFor, conventionOf, huName, leaderTagFor, leaderTagsOf, matchFeature, serviceCodeOf, serviceTagsOf, topicKey, usualFeature, type FeatureRef, type HuRef } from "./huArea.js";
+import { buildHuTitle, cecoCode, consecutiveFor, conventionOf, huName, leaderTagFor, leaderTagsOf, matchFeature, serviceCodeOf, serviceTagsOf, topicKey, usualFeature, withHuLeaderTag, type FeatureRef, type HuRef } from "./huArea.js";
 import { createAzureReader, mapLimited, type AzureCredentials, type AzureReader, type WorkItemFields } from "./http.js";
 import { assigneeOf, canClose, canCreateHu, outOfScope, samePerson, teamTagOf, writeProblem, type Identity, type WriteScope } from "./scope.js";
 import { DELIVERY_DATE_REF, fieldYmd, isBusinessDay, START_DATE_REF, startDateAt, TARGET_DATE_REF, targetDateAt } from "./targetDate.js";
@@ -462,7 +462,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     return steps.length - 1;
   };
 
-  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[]; forTeam?: boolean; lideres?: string[] }, porDefecto: Identity | null) => {
+  const newTask = async (t: NewTask, hu: { project: string; path: string; area: unknown; refs: WorkItem[]; id?: number; step?: number; etiquetas?: string[]; forTeam?: boolean; lideres?: string[]; etiquetasHu?: string[] }, porDefecto: Identity | null) => {
     const title = t.titulo?.trim();
     if (!title) throw new Blocked("Cada Task necesita su título.");
     texts([["El título", title], ["La descripción", t.descripcion]]);
@@ -484,7 +484,7 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
         [REF.assigned]: who ? account(who) : undefined,
         [REF.iteration]: hu.path,
         [REF.area]: hu.area,
-        [REF.tags]: withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], hu.forTeam, hu.lideres).join("; "),
+        [REF.tags]: withHuLeaderTag(withTeamTag(who, hu.etiquetas ?? ctx.profile?.azure.defaultTags ?? [], hu.forTeam, hu.lideres), hu.etiquetasHu ?? [], hu.lideres ?? []).join("; "),
         [REF.estimate]: t.estimado,
         ...dayFields(m, day, sprint, `«${clip(title, 60)}»`),
         ...otherFields(m, t.campos),
@@ -665,6 +665,15 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
   /** Etiquetas de líder que ya conoce Linky: las del administrador, la del rol y la del perfil. */
   const knownLeaderTags = () => [...(scope?.leaderTags ?? []), ...(scope?.tags ?? []), ...(scope ? [teamTagOf(scope, me)] : []), ctx.profile?.responsibility?.responsibleTag].filter((t): t is string => Boolean(t?.trim()));
 
+  /** Las etiquetas de líder que valen para las Tasks de una HU: las conocidas y, si la HU no lleva ninguna, las que nombran a quien lleva su servicio. */
+  const leadersOfHu = async (hu: WorkItem): Promise<string[]> => {
+    const known = knownLeaderTags();
+    const tags = splitTags(hu.fields[REF.tags]);
+    if (!tags.length || tags.some((t) => known.some((k) => plain(k) === plain(t)))) return known;
+    const [recent, features] = await Promise.all([recentHus(projectOf(hu), typeOf(hu)), featuresOf(projectOf(hu))]);
+    return leaderTagsOf([...recent, ...(await huRefs([hu.id]))], features, known);
+  };
+
   type AreaPlan = { title: string; feature?: number; tags: string[]; leaderTag?: string; leaderOrigen?: string; origen: string[]; lideres: string[] };
   /**
    * Arma la HU como las del área: con `ceco`, `servicio`, `tipo` o `consecutivo` (o un título que ya trae el formato), el
@@ -833,7 +842,10 @@ export async function previewManage(actions: Action[], ctx: ManageContext): Prom
     const who = (await assigneeFor(a, me, (a.tasks?.length ?? 1) > 1 ? "cada Task" : "la Task")) ?? null;
     const list: NewTask[] = a.tasks?.length ? a.tasks : [{ titulo: a.titulo ?? "", descripcion: a.descripcion, dia: a.dia, estimado: a.estimado, campos: a.campos }];
     const refs = await tasksUnder(hu, a.como);
-    for (const t of list) await newTask(t, { project, path, area: hu.fields[REF.area], refs, id: a.hu, etiquetas: a.etiquetas, forTeam: Boolean(a.si_no_esta) }, who);
+    // Sus Tasks llevan la etiqueta de líder de la HU, salvo que ya lleven otra.
+    const etiquetasHu = splitTags(hu.fields[REF.tags]);
+    const lideres = await leadersOfHu(hu);
+    for (const t of list) await newTask(t, { project, path, area: hu.fields[REF.area], refs, id: a.hu, etiquetas: a.etiquetas, forTeam: Boolean(a.si_no_esta), lideres, etiquetasHu }, who);
   };
 
   const clonar = async (a: Action) => {

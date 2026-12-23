@@ -128,6 +128,13 @@ export function leaderTagsOf(hus: HuRef[], features: FeatureRef[], conocidas: st
   return [...new Map([...conocidas, ...found].map((t) => [plain(t), t.trim()])).values()];
 }
 
+/** `tags` más las etiquetas de líder que lleva su HU, si aún no traen ninguna: una Task se sigue por la misma etiqueta que su HU. */
+export function withHuLeaderTag(tags: string[], huTags: string[], lideres: string[]): string[] {
+  const valid = new Set(lideres.map(plain));
+  if (tags.some((t) => valid.has(plain(t)))) return tags;
+  return [...tags, ...huTags.filter((t) => valid.has(plain(t)))];
+}
+
 export type LeaderTag = { tag?: string; origen: string };
 
 /** La etiqueta del líder de la HU de una persona en un servicio (ver el encabezado). */
